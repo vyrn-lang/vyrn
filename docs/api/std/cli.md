@@ -2,10 +2,15 @@
 
 The command line is a record type, and `@cli` writes its parser and help.
 
-  import { cli } from "std/cli"
+```vyrn
+import { cli } from "std/cli"
 
-  @cli
-  export type Serve = { port: Port, verbose: Bool }
+/// The port to listen on.
+export type Port = Int64 where value > 0 && value <= 65535
+
+@cli
+export type Serve = { port: Port, verbose: Bool }
+```
 
 `@cli` on a record type writes beside it `parse<Name>(argv) ->
 Validation<Name>` and `help<Name>() -> String`, exported when the record is.
@@ -17,25 +22,24 @@ the declaration:
 | `Bool` | `--verbose` | `false` |
 | `Option<T>` | `--host <value>` | `None` |
 | bare `T` | `--port <value>` | an `Issue` at path `port` |
-| `Array<String>` | the positionals, at most one field | empty |
+| `Array<T>` | the positionals, at most one field | empty |
 
 - The long name is the field name in kebab-case: `dryRun` is `--dry-run`.
 - The short name is the first byte of the field name, taken in declaration
   order and skipped on collision. `-h` is reserved for `--help`.
   `@Opt { short: "H" }` on a field names its short letter instead, before
   any first byte is taken, and `@Opt { short: "" }` turns the short form off.
-- An unknown option is an `Issue`: unlike `std/args`, a spec exists.
-- A value is validated by construction: `--port 99999` reaches
+- An unknown option is an `Issue`.
+- `T` is any type with an `impl Parse` (`std/parse`), or a refinement type
+  over one. Its `parse` reads the text, and a refusal says what its `expects`
+  does.
+- A refinement type is validated by construction: `--port 99999` reaches
   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's
   `Schema`, so the parser and the program run one check.
 - An option's help text is the `///` on its field, or without one the `///`
   above its named type.
 - `--help` is a question about argv, not a value in the record: ask it with
   `wantsHelp(argv)` before parsing.
-
-A field is `Bool`, `Int64`, `String`, a refinement type over `Int64` or
-`String`, an `Option` of those, or one `Array<String>` for the positionals.
-Anything else fails the generation with a sentence naming the field.
 
 Inspect the synthesized module with:  vyrn emit-gen <file>
 

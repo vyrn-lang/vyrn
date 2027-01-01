@@ -1,0 +1,87 @@
+/// A component of a desktop app without its window: where its elements stand, and what a
+/// click, a key, a form and the wheel do to them.
+import { print } from "std/io"
+import { AppPage, readFonts } from "std/desktop"
+import { attr, el, text } from "std/html"
+import { Cpu } from "std/kernels"
+import { round } from "std/math"
+import { components } from "std/vyx"
+import { Modifiers } from "std/window"
+import { counter, vyxCss } from components("./desktopui")
+
+fn main() -> Int64 {
+    let fonts = readFonts(["data/shapes.ttf", "data/no-such-font.ttf", "desktop.vyrn"])
+    if fonts.length == 0 {
+        return 1
+    }
+    let mut page = AppPage.of(vyxCss(), fonts)
+    print("outside the CSS of a window: \{page.refused()}")
+    print("and of another sheet: \{AppPage.of(["p { rotate: 45deg }", "p + p { color: red }"], fonts).refused()}")
+    page.resize(90.0, 100.0)
+    let mut before: Map<String, String> = [:]
+    page.show(counter(2))
+    show("at first", page, before)
+
+    page.click(75.0, 12.0)
+    page.show(counter(2))
+    show("after a click", page, before)
+
+    page.key("Tab")
+    page.show(counter(2))
+    page.write("AVO")
+    page.show(counter(2))
+    page.key("ArrowLeft")
+    page.key("Backspace")
+    page.show(counter(2))
+    show("after a text and Backspace", page, before)
+
+    let control = Modifiers { shift: false, control: true, alt: false, system: false }
+    for code in ["KeyA", "KeyX", "KeyV", "KeyV"] {
+        page.key("", code, control)
+        page.show(counter(2))
+    }
+    show("cut and pasted twice", page, before)
+
+    page.key("Tab")
+    page.key(" ")
+    page.show(counter(2))
+    show("after the box is checked by a key", page, before)
+
+    page.move(20.0, 90.0)
+    print("scrolled: \{page.scroll(20.0)}, and at the end: \{page.scroll(1000.0) && page.scroll(1.0)}")
+    page.show(counter(2))
+    show("after the wheel", page, before)
+
+    page.click(20.0, 32.0)
+    page.show(counter(2))
+    page.key("Enter")
+    page.show(counter(2))
+    show("after the form is sent", page, before)
+    let mut sum: UInt32 = 0
+    for p in page.paint(Cpu.threads()) {
+        sum = sum * 31 + p
+    }
+    print("\{page.wide()} pixels a row, all of them \{sum}")
+
+    let mut odd = AppPage.of(["p { --wide: 3; width: var(--wide) }"], fonts)
+    odd.resize(90.0, 100.0)
+    odd.show(el("main", [], [el("img", [], []), el("p", [], [text("V")]), el("input", [attr("type", "range")], [])]))
+    print("and of a view: \{odd.refused()}")
+    return 0
+}
+
+/// Prints the text and each element that moved or is new.
+fn show(when: String, page: AppPage, before: modify Map<String, String>) {
+    print("\{when}: \{page.words()}")
+    let mut now: Map<String, String> = [:]
+    for (path, a) in page.areas() {
+        let at = "\{near(a.x)}, \{near(a.y)}: \{near(a.wide)} by \{near(a.high)}"
+        if before[path] != Some(at.copy()) {
+            print("  [\{path}] \{at}")
+        }
+        now[path.copy()] = at
+    }
+    before = now
+}
+
+fn near(x: Float64) -> Float64 { return round(x * 100.0) / 100.0 }

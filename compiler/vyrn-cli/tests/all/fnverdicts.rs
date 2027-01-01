@@ -85,7 +85,6 @@ fn kernel_kind(kernel: &Result<Form, Unfit>) -> &'static str {
         Err(Unfit::Recursive) => "recursive",
         Err(Unfit::Type(.., Scalar::Float64)) => "Float64",
         Err(Unfit::Type(.., Scalar::Other)) => "other type",
-        Err(Unfit::Inexact(..)) => "inexact Float32",
         Err(Unfit::Loop(_)) => "loop",
         Err(Unfit::Callee(..) | Unfit::Stays(..)) => "callee",
         Err(Unfit::Param(..)) => "parameter",

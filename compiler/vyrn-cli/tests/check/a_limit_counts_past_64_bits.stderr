@@ -1,0 +1,3 @@
+a_limit_counts_past_64_bits.vyrn:9:0: `Zero<0>` breaks the `where` of `Zero`, `N != 0 && 16 % N == 0`: `N` is 0
+a_limit_counts_past_64_bits.vyrn:10:0: `Huge<Int64, 2305843009213693953>` breaks the `where` of `Huge`, `sizeOf<T>() * N <= 1024`: `sizeOf<T>() * N` is 18446744073709551624
+a_limit_counts_past_64_bits.vyrn:11:0: the compiler cannot decide the `where` of `Past` for `Past<4611686018427387904>`: `N * N * N * N > 3`

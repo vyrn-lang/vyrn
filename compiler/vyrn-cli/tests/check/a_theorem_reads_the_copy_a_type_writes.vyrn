@@ -1,0 +1,31 @@
+import { List, Nil, Cons } from "std/logic"
+
+type P = { n: Int64 }
+type Plain = { a: Array<Int64>, s: String }
+
+impl Copy for P {
+    fn copy(self) -> P {
+        return P { n: 0 }
+    }
+}
+
+fn zero() -> P { return P { n: 0 } }
+fn own(p: P) -> P { return p.copy() }
+fn plain(p: Plain) -> Plain { return p.copy() }
+fn any<T>(x: T) -> T { return x.copy() }
+
+theorem ofItsOwn(p: P) where own(p) == zero() { simp(own, zero) }
+
+/// No part of a `Plain` writes a copy.
+theorem ofPlain(p: Plain) where plain(p) == p { simp(plain) }
+
+/// Of a type that is not known, a claim says what it needs.
+theorem ofAnyType<T>(x: T) where (forall a: T, a.copy() == a) ==> any(x) == x {
+    intro(same)
+    simp(any, same)
+}
+
+fn main() -> Int64 {
+    let kept = plain(Plain { a: [], s: "" })
+    return own(P { n: 3 }).n + kept.a.length + any(0)
+}

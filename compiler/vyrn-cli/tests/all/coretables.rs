@@ -189,7 +189,7 @@ fn a_payload_binding_from_module_state_owes_no_release() {
 
 /// An `if let` over a parameter matches the caller's value, so this frame owes
 /// nothing for it; over a call result it owes the release. A release in the
-/// first shape frees an `args()` element (`examples/argsdemo.vyrn`).
+/// first shape frees what the caller still holds.
 #[test]
 fn an_if_let_over_a_parameter_owes_no_release() {
     let param = "fn show(v: Option<String>) -> Int64 {                  if let Some(s) = v { return s.byteLength } return 0 }                  fn main() -> Int64 { return show(Some(\"a\" + \"b\")) }";

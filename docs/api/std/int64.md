@@ -10,8 +10,15 @@ fn Int64.parse(s: String) -> Option<Int64>
 ```
 
 The whole number that `s` writes: digits, with an optional `-` before them.
-The result is `None` for any other text. A number too large for an `Int64`
-wraps around: `"9223372036854775808"` gives `Int64.min`.
+The result is `None` for any other text and for a number that does not fit.
+
+## Int
+
+```vyrn
+type Int<N: UInt32> where N == 8 || N == 16 || N == 32 || N == 64
+```
+
+A signed integer of `N` bits: `Int<64>` is `Int64`.
 
 ## IntN.clz
 

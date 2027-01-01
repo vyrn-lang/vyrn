@@ -8,6 +8,7 @@
 //! `test` block (both omitted), and a protocol with one documented method (gets
 //! a `###` section) beside one undocumented (does not).
 
+use std::path::Path;
 use std::process::Command;
 
 use crate::common;
@@ -263,4 +264,178 @@ fn verify_flags_a_stale_extra_page() {
         .output()
         .unwrap();
     assert_eq!(verified.status.code(), Some(1));
+}
+
+/// The faults of the code blocks in the doc comments of `source`, each with its line: a
+/// block without a language, one that is only indented, and Vyrn or JSON that does not
+/// parse. A block of Vyrn is a module or the statements of a body.
+fn block_faults(source: &str) -> Vec<(usize, String)> {
+    let mut faults = Vec::new();
+    let mut open: Option<(usize, String, String)> = None;
+    let (mut last, mut item) = (String::new(), false);
+    for (i, line) in source.lines().chain([""]).enumerate() {
+        let Some(text) = line.trim_start().strip_prefix("///") else {
+            if let Some((at, ..)) = open.take() {
+                faults.push((at, "the block does not end".to_string()));
+            }
+            (last, item) = (String::new(), false);
+            continue;
+        };
+        let text = text.strip_prefix(' ').unwrap_or(text);
+        let flat = text.trim();
+        if let Some((at, lang, mut body)) = open.take() {
+            if flat != "```" {
+                body.push_str(text);
+                body.push('\n');
+                open = Some((at, lang, body));
+            } else if let Err(why) = reads_as(&lang, &body) {
+                faults.push((at, why));
+            }
+        } else if let Some(lang) = flat.strip_prefix("```") {
+            if lang.is_empty() {
+                faults.push((i + 1, "the block names no language".to_string()));
+            }
+            open = Some((i + 1, lang.to_string(), String::new()));
+        } else {
+            let digits = flat.trim_start_matches(|c: char| c.is_ascii_digit());
+            let starts =
+                flat.starts_with("- ") || digits.len() < flat.len() && digits.starts_with(". ");
+            item = starts || item && !flat.is_empty();
+            let begins = last.is_empty() || last.ends_with(':');
+            if text.starts_with("  ") && !flat.is_empty() && !item && begins {
+                faults.push((i + 1, "the block is only indented".to_string()));
+            }
+        }
+        last = flat.to_string();
+    }
+    faults
+}
+
+fn reads_as(lang: &str, body: &str) -> Result<(), String> {
+    let parses = |src: &str| {
+        let tokens = vyrn_frontend::lexer::lex(src).map_err(|d| d.message)?;
+        vyrn_frontend::parser::parse(tokens)
+            .map(drop)
+            .map_err(|d| d.message)
+    };
+    match lang {
+        "vyrn" => parses(body).or_else(|why| {
+            parses(&format!("fn body() {{\n{body}\n}}\n"))
+                .map_err(|_| format!("the Vyrn does not parse: {why}"))
+        }),
+        "json" => vyrn_frontend::schema::parse_json(body).map(drop),
+        _ => Ok(()),
+    }
+}
+
+#[test]
+fn a_code_block_in_std_names_its_language_and_parses() {
+    let mut faults = Vec::new();
+    let mut paths = Vec::new();
+    common::roots_in(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std"),
+        &mut paths,
+    );
+    assert!(!paths.is_empty());
+    for path in paths {
+        let source = std::fs::read_to_string(&path).expect("a std module reads");
+        for (line, why) in block_faults(&source) {
+            faults.push(format!("{}:{line}: {why}", path.display()));
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
+}
+
+#[test]
+fn a_code_block_without_a_language_or_with_broken_vyrn_is_a_fault() {
+    let lines = |src: &str| {
+        let faults = block_faults(src);
+        faults.into_iter().map(|(line, _)| line).collect::<Vec<_>>()
+    };
+    assert_eq!(lines("/// So:\n///   let a = 1\nfn f() {}\n"), [2]);
+    assert_eq!(lines("/// So.\n///\n///     a  the first\n"), [3]);
+    assert_eq!(lines("/// ```\n/// a\n/// ```\n"), [1]);
+    assert_eq!(
+        lines("/// ```vyrn\n/// fn <Name>() -> Html\n/// ```\n"),
+        [1]
+    );
+    assert_eq!(lines("/// ```json\n/// { a }\n/// ```\n"), [1]);
+    assert_eq!(lines("/// ```vyrn\n/// let a = 1\n"), [1]);
+    assert!(lines("/// ```vyrn\n/// f(1)\n/// ```\n").is_empty());
+    assert!(lines("/// - a\n///   b\n///\n/// 1. c:\n///    d\n").is_empty());
+}
+
+/// Returns the line and the text of each Vyrn block in `source` that imports something,
+/// which makes it a file of its own and no piece of one.
+fn examples(source: &str) -> Vec<(usize, String)> {
+    let mut found = Vec::new();
+    let mut open: Option<(usize, String)> = None;
+    for (i, line) in source.lines().enumerate() {
+        let Some(text) = line.trim_start().strip_prefix("///") else {
+            open = None;
+            continue;
+        };
+        let text = text.strip_prefix(' ').unwrap_or(text);
+        if text == "```vyrn" {
+            open = Some((i + 1, String::new()));
+        } else if text == "```" {
+            found.extend(
+                open.take()
+                    .filter(|(_, body)| body.lines().any(|line| line.starts_with("import "))),
+            );
+        } else if let Some((_, body)) = &mut open {
+            body.push_str(text);
+            body.push('\n');
+        }
+    }
+    found
+}
+
+/// An example is checked beside the files of `tests/stdexamples`. One whose first line is
+/// `// name.vyrn` takes that name, so a later example can import it.
+#[test]
+fn an_example_in_std_compiles() {
+    let tests = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let dir = scratch("std-examples");
+    common::copy_dir(&tests.join("tests/stdexamples"), &dir);
+    let mut paths = Vec::new();
+    common::roots_in(&tests.join("../../std"), &mut paths);
+    let mut cases = Vec::new();
+    for path in paths {
+        let source = std::fs::read_to_string(&path).expect("a std module reads");
+        for (line, body) in examples(&source) {
+            let named = body
+                .lines()
+                .next()
+                .and_then(|first| first.strip_prefix("// "));
+            let file = match named.filter(|name| name.ends_with(".vyrn")) {
+                Some(name) => name.to_string(),
+                None => format!("example-{}.vyrn", cases.len()),
+            };
+            std::fs::write(dir.join(&file), body).expect("the example is written");
+            cases.push((format!("{}:{line}", path.display()), file));
+        }
+    }
+    assert!(!cases.is_empty());
+    let check = |(at, file): &(String, String)| {
+        let out = common::vyrn()
+            .arg("check")
+            .arg(file)
+            .current_dir(&dir)
+            .output();
+        let out = out.expect("vyrn runs");
+        (!out.status.success()).then(|| format!("{at}: {}", common::norm(&out.stderr)))
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let faults: Vec<String> = std::thread::scope(|s| {
+        let parts = cases.chunks(cases.len().div_ceil(threads));
+        let runs: Vec<_> = parts
+            .map(|part| s.spawn(|| part.iter().filter_map(check).collect::<Vec<_>>()))
+            .collect();
+        let faults = runs
+            .into_iter()
+            .flat_map(|run| run.join().expect("a check ends"));
+        faults.collect()
+    });
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

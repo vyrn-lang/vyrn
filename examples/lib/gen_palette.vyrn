@@ -26,14 +26,11 @@ export gen fn palette(dir: String) -> Code {
     let numColors = commas + 1
 
     // List the theme files (names are sorted for determinism).
-    let themes = match listDir(dir + "/themes") {
-        Ok(names) => names,
-        Err(e) => [],
-    }
+    let themes = listDir(dir + "/themes") ?? []
     let numThemes = themes.length
     let mut theme0 = "none"
     if themes.length > 0 {
-        theme0 = themes[0]
+        theme0 = themes[0].name.copy()
     }
 
     // Emit the module. Constants derive their values from the inputs.

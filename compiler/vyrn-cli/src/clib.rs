@@ -42,15 +42,20 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
         Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    // The loader lets std alone name a library the project does not.
-    let mut named = manifest::find(&dir)?.map_or_else(Vec::new, |m| m.libraries);
-    named.extend(manifest::std_libraries()?);
+    let project = manifest::find(&dir)?.map_or_else(Vec::new, |m| m.libraries);
+    let std = manifest::std_libraries()?;
     let clang = Clang::find()?;
-    let mut names: Vec<&str> = rows.iter().map(|r| r.library.as_str()).collect();
+    // std's library and the project's may have one name, so each is compiled for its own rows.
+    let of = |r: &'_ Row| (r.library.clone(), of_std(r));
+    let mut names: Vec<(String, bool)> = rows.iter().map(of).collect();
     names.sort_unstable();
     names.dedup();
-    for name in names {
-        let lib = match named.iter().find(|l| l.name == name) {
+    for key in names {
+        let name = key.0.as_str();
+        // A root file that is a module of std has no module in its rows. The loader lets std
+        // alone name a library the project does not.
+        let own = if key.1 { &[][..] } else { &project[..] };
+        let lib = match own.iter().chain(&std).find(|l| l.name == name) {
             Some(l) => l.clone(),
             None if name == foreign::HOST => Library::default(),
             None => return Err(format!("vyrn.json names no C library `{name}`")),
@@ -62,7 +67,7 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
         if name == foreign::HOST {
             text.push_str(cglue::HOST);
         }
-        for (k, r) in rows.iter().enumerate().filter(|(_, r)| r.library == name) {
+        for (k, r) in rows.iter().enumerate().filter(|(_, r)| of(r) == key) {
             let file = match r.module.is_empty() {
                 true => root,
                 false => &r.module,
@@ -70,16 +75,16 @@ pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
             text.push_str(&r.text(k, file));
         }
         let search = lib.flags();
-        let of = format!("C library `{name}`");
+        let what = format!("C library `{name}`");
         let mut args = search.clone();
         args.extend(cglue::FLAGS.iter().map(|f| f.to_string()));
         built
             .objects
-            .push(clang.object(&of, Source::Text(&text), &args)?);
+            .push(clang.object(&what, Source::Text(&text), &args)?);
         for s in &lib.sources {
             built
                 .objects
-                .push(clang.object(&of, Source::File(s), &search)?);
+                .push(clang.object(&what, Source::File(s), &search)?);
         }
         for arg in lib.link_args() {
             if !built.link.contains(&arg) {
@@ -235,6 +240,44 @@ pub struct Loaded {
     calls: Vec<Call>,
 }
 
+extern "C" {
+    fn vyrn_gpu_work(work: *const i32, words: i32) -> i32;
+}
+
+/// The C functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
+/// native build compiles. A program that calls no other runs with no C compiler.
+const BUILT_IN: &[(&str, &str, Call)] = &[("gpu", "vyrn_gpu_work", work)];
+
+/// `vyrn_gpu_work` in [`cglue`]'s shape.
+unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: the emitter passed the address and the length of an array of `memory`.
+    unsafe {
+        let at = memory.add(*slots as u32 as usize).cast_const().cast();
+        *slots = vyrn_gpu_work(at, *slots.add(1) as i32) as u32 as u64;
+    }
+    std::ptr::null()
+}
+
+/// The function of [`BUILT_IN`] that `r` calls, if any.
+fn built_in(r: &Row) -> Option<Call> {
+    let name = foreign::spoken(&r.import);
+    (BUILT_IN.iter())
+        .find(|(library, f, _)| r.library == *library && name == *f && of_std(r))
+        .map(|(.., call)| *call)
+}
+
+/// Whether `vyrn` and the host of a quick build hold the function that `r` calls.
+pub fn is_built_in(r: &Row) -> bool {
+    built_in(r).is_some()
+}
+
+/// Whether a module of std declares `r`.
+fn of_std(r: &Row) -> bool {
+    manifest::std_root().is_some_and(|root| {
+        (r.module.strip_prefix(root.as_str())).is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
 /// The instances of a program run on several threads, and nothing says that its
 /// libraries may.
 static ONE: Mutex<()> = Mutex::new(());
@@ -246,11 +289,18 @@ fn one() -> MutexGuard<'static, ()> {
 impl Loaded {
     /// Compiles and loads the C of `rows`, as [`build`] reads them.
     pub fn open(rows: &[Row], root: &str) -> Result<Loaded, String> {
+        let held: Vec<Option<Call>> = rows.iter().map(built_in).collect();
+        if let Some(calls) = held.iter().copied().collect() {
+            return Ok(Loaded { calls });
+        }
         let path = Clang::find()?.shared(&build(rows, root)?)?;
         let _one = one();
         let lib = system::open(&path)?;
-        let calls = (0..rows.len())
-            .map(|k| {
+        let calls = (held.into_iter().enumerate())
+            .map(|(k, held)| {
+                if let Some(call) = held {
+                    return Ok(call);
+                }
                 let name = cglue::symbol(k);
                 let at = system::symbol(lib, &name)
                     .ok_or_else(|| format!("{} holds no {name}", path.display()))?;

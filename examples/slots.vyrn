@@ -1,60 +1,49 @@
 // `std/slots`. The run ends in the dead-handle trap on purpose.
 
-import {
-    Slots,
-    Handle,
-    newSlots,
-    insert,
-    remove,
-    get,
-    alive,
-    count,
-    capacity,
-    handles,
-} from "std/slots"
+import { Slots, Handle } from "std/slots"
 import { print } from "std/io"
 
 type Person = { name: String, age: Int64 }
 
 fn main() -> Int64 {
-    let mut people: Slots<Person> = newSlots()
-    let ada = insert(people, Person { name: "ada", age: 36 })
-    let bob = insert(people, Person { name: "bob", age: 41 })
+    let mut people: Slots<Person> = Slots.new()
+    let ada = people.insert(Person { name: "ada", age: 36 })
+    let bob = people.insert(Person { name: "bob", age: 41 })
 
     people[ada].name = "lovelace"
     print(people[ada].name) // lovelace
     print(people[ada].age) // 36
 
-    print((get(people, bob) ?? Person { name: "?", age: 0 }).name) // bob
+    print((people.get(bob) ?? Person { name: "?", age: 0 }).name) // bob
 
-    remove(people, bob)
-    print(alive(people, bob)) // false
-    print((get(people, bob) ?? Person { name: "gone", age: 0 }).name) // gone
-    let carl = insert(people, Person { name: "carl", age: 7 })
+    people.remove(bob)
+    print(people.alive(bob)) // false
+    print((people.get(bob) ?? Person { name: "gone", age: 0 }).name) // gone
+    let carl = people.insert(Person { name: "carl", age: 7 })
     print(carl.slot == bob.slot) // true — the slot came back
-    print(alive(people, bob)) // false — and the old handle did not
-    print(count(people)) // 2
-    print(capacity(people)) // 2
+    print(people.alive(bob)) // false — and the old handle did not
+    print(people.length) // 2
+    print(people.capacity()) // 2
 
     let mut years = 0
     for p in people {
         years = years + p.age
     }
     print(years) // 43
-    print(handles(people).length) // 2
+    print(people.handles().length) // 2
 
-    let mut words: Slots<String> = newSlots()
+    let mut words: Slots<String> = Slots.new()
     let greeting = "hello" + " world"
-    let w = insert(words, greeting)
+    let w = words.insert(greeting)
     print(words[w]) // hello world
     words[w] = "replaced" + "!" // the store releases what the slot held
     print(words[w]) // replaced!
 
     let twin = words.copy()
-    print(alive(words, w)) // true
-    print(alive(twin, w)) // false — same slot, same generation, other container
+    print(words.alive(w)) // true
+    print(twin.alive(w)) // false — same slot, same generation, other container
 
-    remove(words, w)
+    words.remove(w)
     print(words[w]) // stops here: slots: handle is not alive
     return 0
 }

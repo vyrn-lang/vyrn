@@ -1,6 +1,6 @@
 // Benchmarks of an allocation, a concatenation and a generation check.
 
-import { Slots, newSlots, insert, remove } from "std/slots"
+import { Slots } from "std/slots"
 import * as stream from "std/stream"
 import { print } from "std/io"
 
@@ -172,15 +172,15 @@ fn slabChurn(n: Int64) -> Int64 {
 }
 
 fn slotsChurn(n: Int64) -> Int64 {
-    let mut s: Slots<Int64> = newSlots()
+    let mut s: Slots<Int64> = Slots.new()
     let mut t = 0
     let mut i = 0
     while i < n {
         let v = i
-        let h = insert(s, v)
+        let h = s.insert(v)
         s[h] = i + 1
         t = t + s[h] + s[h]
-        remove(s, h)
+        s.remove(h)
         i = i + 1
     }
     return t
@@ -190,11 +190,11 @@ fn slotsLifetime(n: Int64) -> Int64 {
     let mut t = 0
     let mut i = 0
     while i < n {
-        let mut s: Slots<Int64> = newSlots()
+        let mut s: Slots<Int64> = Slots.new()
         let mut j = 0
         while j < 16 {
             let v = j
-            let h = insert(s, v)
+            let h = s.insert(v)
             t = t + h.slot
             j = j + 1
         }
@@ -225,20 +225,20 @@ fn copyArray(n: Int64, xs: Array<Int64>) -> Int64 {
     return t
 }
 
-fn spliceConsuming(src: consume Array<String>) -> Int64 {
+fn spliceConsuming(src: consume Array<String>) -> Array<String> {
     let mut out: Array<String> = []
     for x in consume src {
         out.push(x)
     }
-    return out.length
+    return out
 }
 
-fn spliceCopying(src: Array<String>) -> Int64 {
+fn spliceCopying(src: Array<String>) -> Array<String> {
     let mut out: Array<String> = []
     for x in src {
         out.push(x.copy())
     }
-    return out.length
+    return out
 }
 
 fn words(n: Int64) -> Array<String> {
@@ -347,11 +347,11 @@ bench "byteLength of a 10 KB string, 500 reads" {
 }
 
 bench "splice 1000 Strings, consuming loop" {
-    blackBox(spliceConsuming(blackBox(words(blackBox(1000)))))
+    blackBox(spliceConsuming(blackBox(words(blackBox(1000))))).length
 }
 
 bench "splice 1000 Strings, copying loop" {
-    blackBox(spliceCopying(blackBox(words(blackBox(1000)))))
+    blackBox(spliceCopying(blackBox(words(blackBox(1000))))).length
 }
 
 bench "keys() of a 1000-key map, 10 snapshots" {

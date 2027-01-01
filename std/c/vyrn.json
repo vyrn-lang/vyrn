@@ -1,8 +1,20 @@
 {
     "c": {
+        "gpu": {
+            "headers": ["gpu.h"], "include": ["."], "sources": ["gpu.c"],
+            "on": { "linux": { "link": ["dl"] } }
+        },
+        "scene": {
+            "headers": ["scene.h"], "include": ["."], "sources": ["scene.c"],
+            "on": { "linux": { "link": ["m"] } }
+        },
         "sqlite": {
             "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"],
             "on": { "windows": { "link": ["winsqlite3"] } }
+        },
+        "window": {
+            "headers": ["window.h"], "include": ["."], "sources": ["window.c"],
+            "on": { "linux": { "link": ["dl"] } }
         }
     }
 }

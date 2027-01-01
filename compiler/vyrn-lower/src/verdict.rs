@@ -20,9 +20,9 @@
 
 use std::collections::HashMap;
 
-use vyrn_frontend::ast::{BinOp, FnId, Program, Type, TypeDecl, UnOp};
+use vyrn_frontend::ast::{FnId, Program, Type, TypeDecl};
 use vyrn_frontend::core::check::Invariant;
-use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Op, Rhs, St, Val};
+use vyrn_frontend::core::{rows, Body, BorrowKind, Callee, Rhs, St, Val};
 use vyrn_frontend::effects::{atom, Effect, Effects};
 
 use crate::World;
@@ -124,9 +124,6 @@ pub enum Unfit {
     /// A parameter, local or result is not an integer, `Float32` or `Bool`,
     /// or a `read` array or record of them: who, its type as spelled, and the type's kind.
     Type(String, String, Scalar),
-    /// An operation on `Float32` that Vulkan does not round as the CPU does
-    /// ([`exact`]), as spelled, and its line.
-    Inexact(String, usize),
     /// A loop that is no counter loop ([`crate::elide::counter_loop`]) and
     /// states no measure, at its first line.
     Loop(usize),
@@ -200,12 +197,9 @@ impl Unfit {
                 match kind {
                     Scalar::Float64 => "and WGSL has no 64-bit float",
                     Scalar::Other =>
-                        "not an integer, Float32, Bool or a read array or record of them",
+                        "no integer, Float32, Bool, record of them or read array of either",
                 }
             ),
-            Unfit::Inexact(what, l) => {
-                format!("a GPU rounds {what}{} in its own way", line(l))
-            }
             Unfit::Loop(l) => format!("the loop{} is no counter loop", line(l)),
             Unfit::Callee(f, l) => format!("it calls `{f}`{}, which is not a kernel", line(l)),
             Unfit::Param(p, cap) => format!("it takes `{p}` by `{cap}`"),
@@ -329,7 +323,6 @@ impl<'w> Graph<'w> {
         b: &'w Body,
         erased: Option<&Erased>,
     ) -> (Option<Cause>, Option<Cause>, Vec<Call>) {
-        let sums = world.summaries();
         let (mut own, mut hard): (Option<Cause>, Option<Cause>) = (None, None);
         let mut calls = Vec::new();
         let mut cause = |trap: Trap, line: usize| {
@@ -385,7 +378,7 @@ impl<'w> Graph<'w> {
             let f = world.fn_id(r);
             let generic = f.and_then(|f| program.functions.get(f.index()));
             match generic.filter(|d| !d.type_params.is_empty()) {
-                Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
+                Some(_) => (f.into_iter().flat_map(|f| world.instances_of(f)))
                     .for_each(|i| into(b.speech().name(r), Some(i), line, &mut cause)),
                 None => into(b.speech().name(r), f, line, &mut cause),
             }
@@ -458,7 +451,12 @@ pub fn backtracks(rhs: &Rhs) -> bool {
 /// row says so: at the constructor of a type over a string or an array, which
 /// no check row states, and at an argument that is a borrow, which no
 /// constructor takes.
-fn unstated(world: &World, types: &HashMap<String, TypeDecl>, b: &Body, rhs: &Rhs) -> bool {
+pub(crate) fn unstated(
+    world: &World,
+    types: &HashMap<String, TypeDecl>,
+    b: &Body,
+    rhs: &Rhs,
+) -> bool {
     use vyrn_frontend::core::{check::integer_rule, Arg};
     let Rhs::Call {
         callee, kind, args, ..
@@ -470,7 +468,7 @@ fn unstated(world: &World, types: &HashMap<String, TypeDecl>, b: &Body, rhs: &Rh
         Callee::Named => (vyrn_frontend::validate::of(types.get(callee.as_str())))
             .is_some_and(|d| !integer_rule(d) && !matches!(d.base, Type::Record(_))),
         Callee::Fn(_) => {
-            let to = world.summaries().runs(rhs).and_then(|id| world.body_at(id));
+            let to = world.called(rhs).and_then(|id| world.body_at(id));
             let params = to
                 .iter()
                 .flat_map(|to| to.params.iter().map(move |p| (to, p)));
@@ -484,6 +482,59 @@ fn unstated(world: &World, types: &HashMap<String, TypeDecl>, b: &Body, rhs: &Rh
         }
         _ => false,
     }
+}
+
+/// Whether the call `rhs` of `b` may trap: by itself, or by a check or a trap of a
+/// body its calls reach. A function that reaches itself may, so the answer is the
+/// same whichever function is asked first.
+pub(crate) fn call_traps(world: &World, b: &Body, rhs: &Rhs) -> bool {
+    call_traps_under(world, b, rhs, &mut Vec::new())
+}
+
+fn call_traps_under(world: &World, b: &Body, rhs: &Rhs, open: &mut Vec<FnId>) -> bool {
+    if !matches!(rhs, Rhs::Call { .. }) {
+        return backtracks(rhs);
+    }
+    let Some(effects) = world.call_effects(rhs) else {
+        return true;
+    };
+    if effects.has(Effect::Trap) || unstated(world, world.ownership.proto.types(), b, rhs) {
+        return true;
+    }
+    let runs = match rhs {
+        Rhs::Call {
+            kind: Callee::Fn(_),
+            ..
+        } => world.called(rhs),
+        Rhs::Call {
+            kind: Callee::Bound,
+            callee,
+            ..
+        } => world.fn_id(callee),
+        _ => return false,
+    };
+    runs.is_none_or(|f| fn_traps(world, f, open))
+}
+
+fn fn_traps(world: &World, f: FnId, open: &mut Vec<FnId>) -> bool {
+    let (Some(body), Some(Some(s))) = (world.body_at(f), world.bodies.get(&f)) else {
+        return true;
+    };
+    if let Some(t) = s.traps.get() {
+        return *t;
+    }
+    if open.contains(&f) {
+        return true;
+    }
+    open.push(f);
+    let traps = rows(&body.stmts).any(|(row, _)| match row {
+        St::Trap => true,
+        St::Check(c) => c.runs(),
+        St::Let(_, rhs) | St::Do { rhs, .. } => call_traps_under(world, body, rhs, open),
+        _ => false,
+    });
+    open.pop();
+    *s.traps.get_or_init(|| traps)
 }
 
 /// What a call row does about traps.
@@ -522,7 +573,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
         }
         Callee::Fn(f) => match program.functions.get(f.index()) {
             Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name())),
-            _ => Reach::Runs(world.summaries().runs(rhs)),
+            _ => Reach::Runs(world.called(rhs)),
         },
         Callee::Builtin | Callee::Reserved | Callee::Ctor | Callee::Named | Callee::Proven => {
             Reach::Free
@@ -642,10 +693,6 @@ impl Graph<'_> {
                     (_, Some(trap)) => Err(trap),
                     _ if cyclic => Err(Unfit::Recursive),
                     _ => own()
-                        .and_then(|f| match rules {
-                            Rules::Kernel => inexact(world, b).map_or(Ok(f), Err),
-                            Rules::Erased => Ok(f),
-                        })
                         .and_then(|f| unbounded_loop(b).map_or(Ok(f), |l| Err(Unfit::Loop(l))))
                         .and_then(callees),
                 };
@@ -705,7 +752,7 @@ fn effect_call(world: &World, s: &St) -> Option<FnId> {
     else {
         return None;
     };
-    world.summaries().runs(rhs)
+    world.called(rhs)
 }
 
 /// The judgment of every row a call row for its effect runs, in the bodies
@@ -774,13 +821,14 @@ pub fn line_of(s: &St, b: &Body) -> Option<usize> {
 }
 
 /// Each scalar and array a value of `ty` holds, by the fields that lead to it: one with no
-/// field where `ty` is no record. A kernel takes a record as these.
+/// field where `ty` is no record. A kernel takes a record as these. They stand in memory order,
+/// which two records of the same fields share whatever order each declares.
 pub fn leaves(ty: &Type, types: &dyn vyrn_frontend::types::Decls) -> Vec<(Vec<String>, Type)> {
     let Some(fields) = vyrn_frontend::types::record_fields(ty, types) else {
         return vec![(Vec::new(), ty.clone())];
     };
-    (fields.iter())
-        .flat_map(|f| {
+    (vyrn_frontend::layout::in_layout_order(&fields, types).iter())
+        .flat_map(|(f, _)| {
             (leaves(&f.ty, types).into_iter()).map(|(mut path, leaf)| {
                 path.insert(0, f.name.clone());
                 (path, leaf)
@@ -804,26 +852,27 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
         Type::Float => Err(Scalar::Float64),
         _ => Err(Scalar::Other),
     };
+    // A record of numbers alone: an element, or a result.
+    let numbers = |t: &Type| {
+        (leaves(t, decls).iter()).try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&scalar(leaf)?)))
+    };
     let mut form = Form::Native;
     for (i, info) in b.names.iter().enumerate() {
         let ty = resolve(&info.ty);
         let read =
             !matches!(&info.borrow_kind, Some(BorrowKind::Param { cap, .. }) if *cap != "read");
-        // An array is a borrow, and a record one or a parameter: one with no heap is a value.
+        // An array is a borrow or a parameter, alone or in a record.
         let lent = info.borrow || b.params.iter().any(|p| p.index() == i);
-        let part = |ty: &Type| {
-            let ty = resolve(ty);
-            match ty.elem().filter(|_| ty.is_seq()) {
-                Some(e) => scalar(e),
-                None => scalar(&ty),
-            }
-        };
-        let kind = match ty.is_seq() || matches!(ty, Type::Record(_)) {
-            true if !(lent && read) => Err(Scalar::Other),
-            true => (leaves(&ty, decls).iter())
-                .try_fold(Form::Native, |f, (_, leaf)| Ok(f.join(&part(leaf)?))),
-            false => scalar(&ty),
-        };
+        let kind = leaves(&ty, decls)
+            .iter()
+            .try_fold(Form::Native, |f, (_, leaf)| {
+                let leaf = resolve(leaf);
+                match leaf.elem().filter(|_| leaf.is_seq()) {
+                    Some(_) if !(lent && read) => Err(Scalar::Other),
+                    Some(e) => Ok(f.join(&numbers(e)?)),
+                    None => Ok(f.join(&scalar(&leaf)?)),
+                }
+            });
         match kind {
             Ok(f) => form = form.join(&f),
             Err(kind) => {
@@ -839,7 +888,7 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
     let said = |t: &Type| b.speech().ty(t).to_string();
     match returns {
         Some(Type::Unit) => Ok(form),
-        Some(t) => match scalar(&t) {
+        Some(t) => match numbers(&t) {
             Ok(f) => Ok(form.join(&f)),
             Err(kind) => Err(Unfit::Type("the result".into(), said(&t), kind)),
         },
@@ -849,44 +898,6 @@ fn kernel_form(world: &World, b: &Body, returns: Option<Type>) -> Result<Form, U
             Scalar::Other,
         )),
     }
-}
-
-/// Whether Vulkan gives `op` on a `Float32` operand, or into one, the result
-/// the CPU gives: it rounds `+`, `-`, `*` and a conversion from an integer
-/// correctly, and a comparison and a negation round nothing. It allows a
-/// quotient an error, and leaves a conversion out of an integer's range open.
-fn exact(op: &Op, to_float: bool) -> bool {
-    match op {
-        Op::Un(o) => *o == UnOp::Neg,
-        Op::Bin(o) => o.compare().is_some() || matches!(o, BinOp::Add | BinOp::Sub | BinOp::Mul),
-        Op::Conv(_) => to_float,
-        Op::Closure(_) => false,
-    }
-}
-
-/// The first operation of `b` on `Float32` that is not [`exact`].
-fn inexact(world: &World, b: &Body) -> Option<Unfit> {
-    let float =
-        |t: &Type| vyrn_frontend::types::resolve(t, world.ownership.proto.types()) == Type::Float32;
-    let named = |v: &Val| matches!(v, Val::Name(n) if float(&b.names[n.index()].ty));
-    rows(&b.stmts).find_map(|(s, _)| {
-        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
-            return None;
-        };
-        let Rhs::Prim(op, vs, _) = rhs else {
-            return None;
-        };
-        let to_float = matches!(op, Op::Conv(t) if float(t));
-        if exact(op, to_float) || !(to_float || vs.iter().any(named)) {
-            return None;
-        }
-        let what = match op {
-            Op::Bin(BinOp::Div) => "a division".into(),
-            Op::Conv(t) => format!("the conversion to {}", b.speech().ty(t)),
-            _ => "an operation".into(),
-        };
-        Some(Unfit::Inexact(what, line_of(s, b).unwrap_or(0)))
-    })
 }
 
 /// The result type of row `id`, with an instance's type arguments in place.

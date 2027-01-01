@@ -1,0 +1,22 @@
+import { print } from "std/io"
+import { Redis, RedisError } from "std/redis"
+import { Duration } from "std/duration"
+
+let cache: Redis = Redis.at("redis://localhost")
+
+fn greeting(name: String) -> Result<String, RedisError> {
+    if let Some(stored) = await cache.get("greeting:\{name}")? {
+        return Ok(stored)
+    }
+    let text = "Hello, \{name}"
+    await cache.set("greeting:\{name}", text, Some(Duration.minutes(1)))?
+    return Ok(text)
+}
+
+fn main() -> Int64 {
+    match await greeting("Ada") {
+        Ok(text) => print(text),
+        Err(e) => print("no Redis: \{e}"),
+    }
+    return 0
+}

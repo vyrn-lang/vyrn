@@ -1,4 +1,5 @@
 // mandelbrot, from the Computer Language Benchmarks Game.
+import { writeStdout } from "std/io"
 
 let order = 200
 

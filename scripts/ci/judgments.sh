@@ -11,14 +11,18 @@ if [ "$*" = guardmut ]; then
   exec cargo test --quiet -p vyrn-cli --features guardmut --test guardmut -- --ignored --nocapture
 fi
 if [ "$*" = stdproofs ]; then
-  exec cargo test --quiet --release -p vyrn-cli --test all -- --ignored --nocapture stdproofs::
+  [ -n "${VYRN_TESTS:-}" ] || cargo build --quiet --release -p vyrn-cli
+  exec sh ../scripts/ci/nextest.sh release run --success-output final --run-ignored only \
+    -E 'package(vyrn-cli) & binary(all) & test(/^stdproofs::/)'
 fi
 # One build of the suites and the vyrn binary, which resolves the runner.
-cargo test --quiet -p vyrn-cli --test all --no-run
+# With VYRN_TESTS set, build.sh has built both.
+[ -n "${VYRN_TESTS:-}" ] || cargo test --quiet --workspace --no-run
 filter=
 for t in "$@"; do
   case "$t" in guardmut | stdproofs) echo "$t runs alone: it has a build of its own" >&2; exit 2 ;; esac
   filter="${filter:+$filter|}$t"
 done
-sh ../scripts/ci/nextest.sh run -p vyrn-cli --test all --no-fail-fast --status-level fail \
-  --success-output final --run-ignored only -E "test(/^($filter)::/)"
+sh ../scripts/ci/nextest.sh debug run --no-fail-fast --status-level fail \
+  --success-output final --run-ignored only \
+  -E "package(vyrn-cli) & binary(all) & test(/^($filter)::/)"

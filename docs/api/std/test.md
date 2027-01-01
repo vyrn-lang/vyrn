@@ -6,7 +6,11 @@ A mark is an annotation on a `test` block. A test marked with a hook, such as
 `@BeforeEach`, is no test of its own: it runs around the others.
 
 ```vyrn
-import { AfterEach, BeforeEach, Retry, Skip } from "std/test"
+import { assert, assertEq } from "std/assert"
+import { BeforeEach, Retry, Skip } from "std/test"
+import { refund, statusOf } from "./shop"
+
+let mut cart: Array<String> = []
 
 @BeforeEach
 test "an empty cart" {
@@ -14,10 +18,14 @@ test "an empty cart" {
 }
 
 @Retry { times: 3 }
-test "the server answers" { .. }
+test "the server answers" {
+    assertEq(statusOf("/health"), 200)
+}
 
 @Skip { reason: "waits for the new API" }
-test "a refund" { .. }
+test "a refund" {
+    assert(refund(7))
+}
 ```
 
 A mark of your own joins in with one member. It may read the machine it runs on:
@@ -85,7 +93,7 @@ When a `test` block runs.
 ## TestPlan
 
 ```vyrn
-type TestPlan = { phase: TestPhase, skip: Option<String>, todo: Bool, fails: Bool, only: Bool, attempts: Int64, runs: Int64, timeout: Int64 }
+type TestPlan = { phase: TestPhase, skip: Option<String>, todo: Bool, fails: Bool, only: Bool, attempts: Int64, runs: Int64, timeout: Option<Duration> }
 ```
 
 How `vyrn test` runs one `test` block. Each mark on the block changes it.
@@ -114,9 +122,9 @@ How many times to run it at most, until it passes.
 
 How many times it must pass in a row.
 
-### `timeout: Int64`
+### `timeout: Option<Duration>`
 
-The most milliseconds of real time a run may take; 0 sets no limit.
+The most real time a run may take; `None` sets no limit.
 
 ## TestMark
 
@@ -186,10 +194,10 @@ Runs the test `times` times and fails if any run fails.
 ## Timeout
 
 ```vyrn
-type Timeout = { ms: Int64 }
+type Timeout = { limit: Duration }
 ```
 
-Fails a run that takes longer than `ms` milliseconds of real time.
+Fails a run that takes longer than `limit` of real time.
 
 ## planning
 
@@ -233,8 +241,9 @@ fn mock<F>(f: F, with: F) -> Unit
 Runs `with` in place of `f` until the test ends, whoever calls `f`.
 
 ```vyrn
+import { assertEq } from "std/assert"
 import { calls, mock } from "std/test"
-import { sendMail } from "./mail"
+import { sendMail, signUp } from "./mail"
 
 test "a new user gets one mail" {
     mock(sendMail, (to, text) -> Ok(1))

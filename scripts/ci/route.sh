@@ -1,16 +1,16 @@
 #!/bin/sh
 # The native route and what needs its tools: the route harness (wasm2c and
 # clang against the wasmtime CLI), the exit-residue ratchet, the ownership
-# shape sweep, the codegen tests that need wasmtime, universal pages and the
-# native bench harness. Run from the repository root with one part: "route"
-# runs the route harness, the residue ratchet and the bench harness, "sweep"
-# the rest, so CI runs the two halves at once. Each tool resolves through
+# shape sweep, the codegen tests that need wasmtime, universal pages, the
+# instructions of vyrn-x64 and the native bench harness. Run from the repository root with one part: "route"
+# runs the route harness, "residue" the ratchet and the bench harness, "sweep"
+# the rest, so CI runs the three at once. Each tool resolves through
 # vyrn.lock; clang is discovered, and installed where it is missing.
 # On failure it keeps fnvalarg's route build, its stderr and any refused
 # module in $RUNNER_TEMP/i444, or /tmp/i444 (#444: fnvalarg flakes on Linux).
 set -eu
-part=${1:?usage: route.sh route|sweep}
-case $part in route | sweep) ;; *) echo "no part named $part" >&2; exit 2 ;; esac
+part=${1:?usage: route.sh route|residue|sweep}
+case $part in route | residue | sweep) ;; *) echo "no part named $part" >&2; exit 2 ;; esac
 root=$PWD
 keep=${RUNNER_TEMP:-/tmp}/i444
 trap 'status=$?
@@ -23,31 +23,28 @@ command -v clang > /dev/null || { sudo apt-get update -qq && sudo apt-get instal
 cd compiler
 # Release throughout: each part then builds the compiler once. The debug
 # profile's checks reach a gate in the workspace suite.
-cargo build --quiet --release -p vyrn-cli
-vyrn=target/release/vyrn
+[ -n "${VYRN_TESTS:-}" ] || cargo build --quiet --release -p vyrn-cli
 # Fetches only what vyrn.lock pins for this platform and verifies each byte.
-$vyrn update --locked
+target/release/vyrn update --locked
+# `ignored FILTER`: the ignored tests FILTER names, each with its output.
+ignored() {
+  sh ../scripts/ci/nextest.sh release run --no-fail-fast --success-output final \
+    --run-ignored only -E "$1"
+}
 case $part in
-route)
-  cargo test --quiet --release -p vyrn-cli --test route -- --ignored --nocapture
+route) ignored 'package(vyrn-cli) & binary(route)' ;;
+residue)
   # Every corpus program under the accounting allocator, on both engines,
   # against tests/pins/residue-baseline.tsv.
-  cargo test --quiet --release -p vyrn-cli --test residue -- --ignored --nocapture
-  # The bench harness builds in scratch projects, which pin nothing.
-  VYRN_WASM2C=$($vyrn deps | awk '$1 == "wasm2c" { print $2 }')
-  VYRN_SIMDE=$($vyrn deps | awk '$1 == "simde" { print $2 }')
-  [ -n "$VYRN_WASM2C" ] && [ -n "$VYRN_SIMDE" ] || {
-    echo "the pins did not resolve: wasm2c='$VYRN_WASM2C' simde='$VYRN_SIMDE'" >&2
-    exit 1
-  }
-  export VYRN_WASM2C VYRN_SIMDE
+  ignored 'package(vyrn-cli) & binary(residue)'
   # Names a root program picks can collide with what the harness injects;
   # these tests pick them on purpose.
-  cargo test --quiet --release -p vyrn-cli --test benching -- --ignored
+  ignored 'package(vyrn-cli) & binary(benching)'
   ;;
 sweep)
-  cargo test --quiet --release -p vyrn-cli --test shapesweep -- --ignored --nocapture
-  cargo test --quiet --release -p vyrn-codegen -- --ignored --nocapture
-  cargo test --quiet --release -p vyrn-cli --test universal_pages -- --ignored
+  ignored 'package(vyrn-cli) & binary(shapesweep)'
+  ignored 'package(vyrn-codegen) | (package(vyrn-cli) & binary(universal_pages))'
+  # The machine code of `vyrn build --quick`, instruction by instruction.
+  ignored 'package(vyrn-x64) & test(=each_instruction_gives_what_wasmtime_gives)'
   ;;
 esac

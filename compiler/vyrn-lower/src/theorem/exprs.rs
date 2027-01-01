@@ -2,6 +2,8 @@
 
 use super::*;
 
+use vyrn_frontend::core::check::Flow;
+
 impl<'a> Elab<'a> {
     /// Whether `ty` is `Prop`, the sort of claims, however its level is
     /// written.
@@ -355,8 +357,23 @@ impl<'a> Elab<'a> {
                         return Ok(self.env.store.apps(f, &xs));
                     }
                 }
-                let sig = self.method(name, &args[0], scope)?;
-                self.instance(name, sig.c, sig.types, args, want, scope)
+                // A built-in member, which no impl of the receiver's type gives.
+                let flows = vyrn_frontend::prelude::flows(name);
+                let member = vyrn_frontend::prelude::method_surface(name);
+                if !flows.is_empty() {
+                    let recv = self.expr(&args[0], want, scope)?;
+                    let key = self.key_of(recv).ok();
+                    let own = key.and_then(|k| self.linked_member(&k, member)).is_some();
+                    // A push answers its receiver with the value after its elements.
+                    if !own && flows.contains(&Flow::Extend { from: 0, elem: 1 }) {
+                        return self.push(recv, &args[1], scope);
+                    }
+                    if !own && flows.contains(&Flow::Same { from: 0 }) {
+                        return self.copied(recv);
+                    }
+                }
+                let sig = self.method(member, &args[0], scope)?;
+                self.instance(member, sig.c, sig.types, args, want, scope)
             }
             // `T.fromNat(n)`: the member `T`'s bound gives.
             Expr::Call {
@@ -497,6 +514,19 @@ impl<'a> Elab<'a> {
                 }
                 let v = self.expr(body, Some(t), &inner)?;
                 Ok(self.s().bind(false, &xs, v))
+            }
+            Expr::ArrayLit { elems, .. } => {
+                let known = want.map(|t| self.elem(t)).transpose()?;
+                let mut of = known.map(|k| k.0);
+                let mut vs = Vec::new();
+                for e in elems {
+                    let v = self.expr(e, of, scope)?;
+                    of = of.or(Some(self.type_of(v)?));
+                    vs.push(v);
+                }
+                let elem = of.ok_or("an empty array needs a type the context gives")?;
+                let u = self.universe(elem)?;
+                Ok(self.listed(elem, u, &vs))
             }
             // The logic has no ownership: a moved value is the value.
             Expr::Consume { place, .. } => self.expr(place, want, scope),

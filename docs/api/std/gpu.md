@@ -2,52 +2,53 @@
 
 The machine's GPU as a device, with the results the CPU gives.
 
+## NoFloats
+
+```vyrn
+type NoFloats = {  }
+```
+
+What a GPU is opened for that computes no float.
+
 ## Gpu
 
 ```vyrn
-type Gpu = { id: Int64 }
+type Gpu<F = NoFloats> = { id: Int64 }
 ```
 
-A GPU for kernels of integers and `Bool`.
-
-## FloatGpu
-
-```vyrn
-type FloatGpu = { id: Int64 }
-```
-
-A GPU that also computes `Float32` as the CPU does: its driver promises to
-keep subnormals and signed zeros and to round to nearest even.
+A GPU for kernels of integers, `Bool` and the float types `F`, one type or a tuple of them. It
+computes them as the CPU does: its driver promises to keep subnormals and signed zeros and to
+round to nearest even. `Gpu` alone computes no float.
 
 ## Device
 
 ```vyrn
-type Device = Gpu | Cpu
+type Device<F = NoFloats> = Gpu<F> | Cpu
 ```
 
 A GPU if the machine has one, otherwise the CPU's threads.
 
-## FloatDevice
-
-```vyrn
-type FloatDevice = FloatGpu | Cpu
-```
-
-A GPU that computes `Float32` exactly, or the CPU's threads.
-
 ## Gpu.open
 
 ```vyrn
-fn Gpu.open() -> Option<Gpu>
+fn Gpu.open<F>() -> Option<Gpu<F>>
 ```
 
-The machine's GPU; `None` if there is no GPU.
+The machine's best GPU that computes `F` exactly, or its best GPU if the program was built
+with `--set std/spirv.nativeFloat=true`; `None` if there is no such GPU.
 
-## FloatGpu.open
+## Gpu.all
 
 ```vyrn
-fn FloatGpu.open() -> Option<FloatGpu>
+fn Gpu.all<F>() -> Array<Gpu<F>>
 ```
 
-The machine's GPU if its driver promises exact `Float32`, or if the
-program was built with `--set native-float`.
+Each GPU that `open` could give, the best first.
+
+## Gpu.info
+
+```vyrn
+fn Gpu.info<F>(self: Gpu<F>) -> DeviceInfo
+```
+
+What its driver says of it.

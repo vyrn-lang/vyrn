@@ -328,7 +328,8 @@ fn tactic_exprs<'t>(steps: &'t [crate::ast::TacticAt], out: &mut Vec<&'t Expr>) 
             | Tactic::Bounds
             | Tactic::Rfl
             | Tactic::Omega
-            | Tactic::Decide => {}
+            | Tactic::Decide
+            | Tactic::Turns => {}
         }
     }
 }
@@ -563,8 +564,6 @@ fn declaration_fingerprint(program: &Program) -> u64 {
     let sig = |f: &Function| {
         let mut s = String::from("f");
         crate::checker::recheck::head(&mut s, f);
-        let clauses: Vec<_> = f.params.iter().map(|p| &p.clause).collect();
-        s.push_str(&unplaced(&(clauses, &f.ret_clause)));
         s
     };
     let mut parts: Vec<String> =

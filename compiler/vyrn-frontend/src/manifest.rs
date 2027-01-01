@@ -108,6 +108,10 @@ pub struct Manifest {
     pub doc: Json,
     pub main: Option<String>,
     pub dependencies: Vec<(String, String)>,
+    /// The `settings` object: a build setting's name and value ([`crate::settings`]).
+    pub settings: Vec<(String, String)>,
+    /// The `settings` of the `build` object, which `vyrn build` reads after `settings`.
+    pub build_settings: Vec<(String, String)>,
     /// The `toolchain` object: tool name to version string, empty when
     /// absent. A tool is a dependency, resolved through the same lock, cache and
     /// `--offline`.
@@ -164,6 +168,32 @@ pub struct Library {
 }
 
 impl Library {
+    /// Takes the arrays of the entry `v`, whose manifest is in `base`, on `host`.
+    fn read(&mut self, at: &str, v: &Json, base: &str, host: &str) -> Result<(), String> {
+        let (on, keys): (Vec<_>, Vec<_>) = (object(v, at, "")?.iter())
+            .filter(|(k, _)| k != "from")
+            .partition(|(k, _)| k == "on");
+        for (k, v) in keys {
+            self.set(at, k, v, base)?;
+        }
+        for (_, v) in on {
+            let at = format!("{at}.on");
+            for (of, v) in object(v, &at, " of hosts by name")? {
+                if !HOSTS.contains(&of.as_str()) {
+                    return Err(format!("`{at}.{of}` is no host ({})", HOSTS.join(", ")));
+                }
+                let at = format!("{at}.{of}");
+                // Another host's keys are read too, so each host refuses the same manifests.
+                let mut other = Library::default();
+                let to = if of == host { &mut *self } else { &mut other };
+                for (k, v) in object(v, &at, "")? {
+                    to.set(&at, k, v, base)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Gives the key `k` of `at` the strings of `v`; a relative path starts at `base`.
     fn set(&mut self, at: &str, k: &str, v: &Json, base: &str) -> Result<(), String> {
         let (to, path) = match k {
@@ -176,7 +206,7 @@ impl Library {
             _ => {
                 return Err(format!(
                     "`{at}.{k}` is no key of a C library (headers, sources, include, search, \
-                     link, define)"
+                     link, define, from, on)"
                 ))
             }
         };
@@ -193,11 +223,7 @@ impl Library {
             let Json::Str(s) = item else {
                 return wrong(format!("{} in it", json_kind(item)));
             };
-            // `/lib` has a root and no drive, so Windows does not call it absolute.
-            to.push(match path && !Path::new(s).has_root() {
-                true => format!("{}/{s}", base.trim_end_matches('/')),
-                false => s.clone(),
-            });
+            to.push(if path { under(base, s) } else { s.clone() });
         }
         Ok(())
     }
@@ -474,10 +500,19 @@ pub fn app_root(start: &Path) -> PathBuf {
     nearest_manifest_dir(start).unwrap_or_else(|| start.to_path_buf())
 }
 
+/// The directories of a project that hold none of its source: build output, and what
+/// another tool or `vyrn vendor` fetched.
+pub const NO_SOURCE: [&str; 3] = ["target", "node_modules", "vyrn_vendor"];
+
+/// Whether a walk of a project enters no directory named `name`: a hidden one, or one of
+/// [`NO_SOURCE`].
+pub fn holds_no_source(name: &str) -> bool {
+    name.starts_with('.') || NO_SOURCE.contains(&name)
+}
+
 /// Appends the files under `dir` whose relative path matches the glob segments
 /// `segs`: `**` is any number of directories, `*` and `?` match within one name.
-/// A directory whose name starts with `.`, `target` and `node_modules` hold no
-/// source and are not entered; symbolic links are not followed, so the walk ends
+/// A directory that [`holds_no_source`] is not entered; symbolic links are not followed, so the walk ends
 /// on any tree. It stops at `cap` files.
 pub fn glob_files(dir: &Path, segs: &[&str], cap: usize, out: &mut Vec<PathBuf>) {
     let Some((first, rest)) = segs.split_first() else {
@@ -500,7 +535,7 @@ pub fn glob_files(dir: &Path, segs: &[&str], cap: usize, out: &mut Vec<PathBuf>)
         let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
             continue;
         };
-        if kind.is_dir() && (name.starts_with('.') || name == "target" || name == "node_modules") {
+        if kind.is_dir() && holds_no_source(&name) {
             continue;
         }
         if *first == "**" {
@@ -587,7 +622,9 @@ const HOSTS: [&str; 3] = ["linux", "macos", "windows"];
 
 /// Reads the `c` key of a manifest whose directory is `base`: an object of
 /// libraries by name, each an object of string arrays. An array under
-/// `on.<host>` replaces the library's own on that host.
+/// `on.<host>` replaces the library's own on that host. `from` names a directory
+/// whose own manifest describes the library, and an array beside it replaces
+/// that description's.
 fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>, String> {
     let Some(key) = key else {
         return Ok(Vec::new());
@@ -595,33 +632,85 @@ fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>,
     let mut out = Vec::new();
     for (name, v) in object(key, "c", " of C libraries by name")? {
         let at = format!("c.{name}");
-        let (on, keys): (Vec<_>, Vec<_>) =
-            (object(v, &at, "")?.iter()).partition(|(k, _)| k == "on");
         let mut lib = Library {
             name: name.clone(),
             ..Library::default()
         };
-        for (k, v) in keys {
-            lib.set(&at, k, v, base)?;
+        if let Some(from) = v.get("from") {
+            described(&mut lib, &at, from, base, host)?;
         }
-        for (_, v) in on {
-            let at = format!("{at}.on");
-            for (of, v) in object(v, &at, " of hosts by name")? {
-                if !HOSTS.contains(&of.as_str()) {
-                    return Err(format!("`{at}.{of}` is no host ({})", HOSTS.join(", ")));
-                }
-                let at = format!("{at}.{of}");
-                // Another host's keys are read too, so each host refuses the same manifests.
-                let mut other = Library::default();
-                let to = if of == host { &mut lib } else { &mut other };
-                for (k, v) in object(v, &at, "")? {
-                    to.set(&at, k, v, base)?;
-                }
-            }
-        }
+        lib.read(&at, v, base, host)?;
         out.push(lib);
     }
     Ok(out)
+}
+
+/// The build settings of the key `at`: each name and its value as source writes it.
+fn settings(v: Option<&Json>, at: &str) -> Result<Vec<(String, String)>, String> {
+    let Some(v) = v else { return Ok(Vec::new()) };
+    (object(v, at, " of build settings")?.iter())
+        .map(|(name, v)| {
+            let value = match v {
+                Json::Str(s) => s.clone(),
+                Json::Bool(b) => b.to_string(),
+                Json::Num(n) => n.to_string(),
+                other => {
+                    return Err(format!(
+                        "`{at}.{name}` must be a name, a number or a boolean, found {}",
+                        json_kind(other)
+                    ))
+                }
+            };
+            Ok((name.clone(), value))
+        })
+        .collect()
+}
+
+/// Gives `lib` what the manifest in the directory `from` says of it. That
+/// manifest has to describe the library itself, so a chain of `from` ends here.
+fn described(
+    lib: &mut Library,
+    at: &str,
+    from: &Json,
+    base: &str,
+    host: &str,
+) -> Result<(), String> {
+    let Json::Str(from) = from else {
+        return Err(format!(
+            "`{at}.from` must be a directory, found {}",
+            json_kind(from)
+        ));
+    };
+    if crate::loader::is_remote(from) {
+        return Err(format!(
+            "`{at}.from` must be a directory on this machine, and `{from}` is a remote import: \
+             copy the library into the project"
+        ));
+    }
+    let dir = under(base, from);
+    let file = format!("{dir}/vyrn.json");
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| format!("`{at}.from`: cannot read {file}: {e}"))?;
+    let doc = crate::schema::parse_json(&text)
+        .map_err(|e| format!("`{at}.from`: {file} is not valid JSON: {e}"))?;
+    let entry = (doc.get("c").and_then(|c| c.get(&lib.name)))
+        .ok_or_else(|| format!("`{at}.from`: {file} names no C library `{}`", lib.name))?;
+    if entry.get("from").is_some() {
+        return Err(format!(
+            "`{at}.from`: {file} takes `{}` from another directory: name that one",
+            lib.name
+        ));
+    }
+    (lib.read(at, entry, &dir, host)).map_err(|e| format!("{file}: {e}"))
+}
+
+/// The path `s` of a manifest whose directory is `base`.
+fn under(base: &str, s: &str) -> String {
+    // `/lib` has a root and no drive, so Windows does not call it absolute.
+    match Path::new(s).has_root() {
+        true => s.to_string(),
+        false => format!("{}/{s}", base.trim_end_matches('/')),
+    }
 }
 
 /// Reads the key `k` of a manifest, an object of strings that maps `what`.
@@ -684,6 +773,18 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
         }
     };
     let dependencies = str_map(&doc, "dependencies", "names to version strings")?;
+    let settings = settings(doc.get("settings"), "settings")?;
+    let build_settings = match doc.get("build") {
+        None => Vec::new(),
+        Some(b) => {
+            for (k, _) in object(b, "build", "")? {
+                if k != "settings" {
+                    return Err(format!("`build.{k}` is no key of `build` (settings)"));
+                }
+            }
+            self::settings(b.get("settings"), "build.settings")?
+        }
+    };
     let stylesheets = str_list("stylesheets")?;
     let inputs = str_list("inputs")?;
     let proved = str_list("proved")?;
@@ -729,6 +830,8 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
         languages,
         libraries,
         dependencies,
+        settings,
+        build_settings,
         toolchain,
         audience,
         artifacts,
@@ -1808,6 +1911,52 @@ mod tests {
         ] {
             let e = read(c).err().expect(c);
             assert!(e.starts_with(says), "{c}: {e}");
+        }
+    }
+
+    /// The project names the library and where it is; its own manifest says the rest.
+    #[test]
+    fn a_c_library_is_described_where_it_lives() {
+        let d = tmp("c-from");
+        let base = dos_to_slash(&d.to_string_lossy());
+        std::fs::create_dir_all(d.join("lib")).unwrap();
+        std::fs::write(
+            d.join("lib/vyrn.json"),
+            r#"{"c":{"z":{"sources":["z.c"],"link":["z"],"on":{"linux":{"link":["lz"]}}},
+                "y":{"from":"../y"},"x":{"libs":[]}}}"#,
+        )
+        .unwrap();
+        let read = |c: &str, host: &str| {
+            libraries(Some(&crate::schema::parse_json(c).unwrap()), &base, host)
+        };
+        let on = |c: &str, host: &str| read(c, host).unwrap().remove(0);
+        let plain = r#"{"z":{"from":"lib"}}"#;
+        assert_eq!(on(plain, "linux").sources, [format!("{base}/lib/z.c")]);
+        assert_eq!(on(plain, "linux").link, ["lz"]);
+        assert_eq!(on(plain, "macos").link, ["z"]);
+        let own = on(
+            r#"{"z":{"search":["s"],"link":["mine"],"from":"lib"}}"#,
+            "linux",
+        );
+        assert_eq!(own.link, ["mine"]);
+        assert_eq!(own.search, [format!("{base}/s")]);
+        assert_eq!(own.sources, [format!("{base}/lib/z.c")]);
+        for (c, says) in [
+            (r#"{"z":{"from":["lib"]}}"#, "must be a directory, found"),
+            (
+                r#"{"z":{"from":"github:a/b@v1/lib"}}"#,
+                "is a remote import",
+            ),
+            (r#"{"z":{"from":"none"}}"#, "cannot read"),
+            (r#"{"w":{"from":"lib"}}"#, "names no C library `w`"),
+            (r#"{"y":{"from":"lib"}}"#, "from another directory"),
+            (
+                r#"{"x":{"from":"lib"}}"#,
+                "`c.x.libs` is no key of a C library",
+            ),
+        ] {
+            let e = read(c, "linux").expect_err(c);
+            assert!(e.contains(says), "{c}: {e}");
         }
     }
 

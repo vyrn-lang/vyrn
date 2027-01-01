@@ -568,13 +568,12 @@ pub struct Program {
     /// found after the load has read the names a program spells, so the load
     /// reaches what it calls.
     pub keyed: bool,
+    /// Each protocol this module's own parse wrote in an `any P`, as it spelled
+    /// it; a link keeps none.
+    pub anys: std::collections::BTreeSet<String>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
-    /// The logging threshold ordinal; a log call below it is dropped at compile
-    /// time. [`DEFAULT_LOG_LEVEL`] without a `logging` block.
-    pub log_level: usize,
-    pub log_sink: LogSink,
     /// Kept out of `functions`, so a shipped binary contains no tests and the
     /// string pool and regex collection skip them. See [`NamedBlock`].
     pub tests: Vec<NamedBlock>,
@@ -587,6 +586,9 @@ pub struct Program {
     /// The imported modules' theorems, each with its module: a tactic that
     /// cites one has it proved then, so no check proves one no proof cites.
     pub lemmas: Vec<Theorem>,
+    /// The theorems whose two sides run, each side as a function a build may put
+    /// in the place of the other. Empty but where a host emits.
+    pub swaps: Vec<Swap>,
     /// The theorems each module's imports name, which its tactics cite by
     /// the name the import binds. Empty for a program no load linked.
     pub theorem_imports: std::sync::Arc<[TheoremImport]>,
@@ -594,6 +596,10 @@ pub struct Program {
     /// `module` spells it: `Some(None)` where it is the root. A type it
     /// declares exists only in proofs ([`Program::logic_only`]).
     pub logic: Option<Option<Name>>,
+    /// The paths of `export module to "a", "b"`: the only modules that may import this one.
+    pub module_to: std::sync::Arc<[String]>,
+    /// The line of `export module to`.
+    pub module_to_line: usize,
     /// The linked modules of [`crate::loader::INSTANCE_STATE`], as a
     /// declaration's `module` spells them. Each instance keeps their module
     /// state for itself, so a `--workers` handler may use it.
@@ -680,6 +686,9 @@ pub struct Host {
     pub test: bool,
     /// Whether the module counts how often each line runs (`vyrn test --coverage`).
     pub cover: bool,
+    /// Whether the module runs where no C library is: `vyrn build --target wasm`, and a page. No
+    /// device then runs a kernel, and the CPU computes each result.
+    pub no_c: bool,
 }
 
 /// A `test "name" { body }` or `bench "name" { body }` declaration.
@@ -702,6 +711,24 @@ pub struct NamedBlock {
     pub marked: bool,
 }
 
+/// A theorem that two calls are equal, with each side as the body of a function
+/// over the theorem's parameters.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Swap {
+    pub theorem: Name,
+    /// The theorem's module, `None` for the root.
+    pub module: Option<Name>,
+    pub line: usize,
+    pub sides: [FnId; 2],
+    /// Whether this build proved it.
+    pub proved: bool,
+}
+
+impl Swap {
+    /// What the name of each side ends with, after the theorem's.
+    pub const ENDS: [&'static str; 2] = ["@left", "@right"];
+}
+
 /// `theorem name<T>(params) where claim { tactics }`: a statement over the
 /// parameters, proved in the logic by its tactics.
 #[derive(Debug, Clone, PartialEq)]
@@ -719,7 +746,7 @@ pub struct Theorem {
     /// Whether another module may import it, as a function's.
     pub exported: bool,
     /// The modules `export to` names; empty for every module.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// The type an impl proves a protocol's theorem of, which `Self`
     /// names; `None` for a theorem written on its own.
     pub of: Option<Type>,
@@ -785,6 +812,9 @@ pub enum Tactic {
     /// Closes a body's goal from its premises and their products.
     Bounds,
     Decide,
+    /// `turns`: reads a loop over an array by what holds at the head of each
+    /// turn.
+    Turns,
     Induction(String, Vec<TacticArm>),
     /// Splits on a hypothesis by its name, or on a proposition.
     Cases(Expr, Vec<TacticArm>),
@@ -800,26 +830,6 @@ pub struct TacticArm {
     pub tactics: Vec<TacticAt>,
     pub from: crate::gen::Pos,
     pub to: crate::gen::Pos,
-}
-
-/// A logging destination.
-#[derive(Debug, Clone, PartialEq)]
-pub enum LogSink {
-    /// The default: keeps logs off the program's stdout.
-    Stderr,
-    Stdout,
-    /// Truncated and opened for writing at program start.
-    File(String),
-}
-
-/// `Info`: `trace` and `debug` are dropped unless a `logging` block lowers it.
-pub const DEFAULT_LOG_LEVEL: usize = 2;
-
-/// Whether `n` is a record only generation reads, with no declaration: what `lex`,
-/// `vyrnModule` and `vyrnType` answer. A program pays nothing for one it does not name;
-/// `types::record_fields` states the fields.
-pub fn is_gen_record(n: &str) -> bool {
-    matches!(n, "Token" | "VyrnNode" | "AnnotationInfo")
 }
 
 /// The call a tagged template's hole desugars to: it boxes a scalar as a `Value`, and
@@ -889,23 +899,6 @@ pub fn is_gen_handle(name: &str) -> bool {
     matches!(name, "Code" | "Name")
 }
 
-/// The five log levels, lowest first, in the spelling a call carries: the sugar
-/// turns `log.info(m)` into `@info(log, m)`. The index is the ordinal a
-/// `logging` block compares against. The words are not reserved: a module that
-/// declares or imports `info` gets the word back.
-pub const LOG_LEVELS: [&str; 5] = ["@trace", "@debug", "@info", "@warn", "@error"];
-
-/// Returns the ordinal of a log-level name, or `None` for an unknown name.
-pub fn log_level_ordinal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| l[1..] == *name)
-}
-
-/// Returns the ordinal of a log call's internal spelling (`@info` is 2), or
-/// `None` for any other call name.
-pub fn log_internal(name: &str) -> Option<usize> {
-    LOG_LEVELS.iter().position(|l| *l == name)
-}
-
 /// A top-level module-state binding: `let [mut] name [: Type] = init`. It lives
 /// for the whole program, is shared by every function, and is never dropped.
 #[derive(Debug, Clone, PartialEq)]
@@ -923,6 +916,9 @@ pub struct GlobalDecl {
     /// diagnostics uniform.
     pub module: Option<Name>,
     pub line: usize,
+    /// `export setting name: Type = init`: a constant whose value a build may give
+    /// ([`crate::settings`]).
+    pub setting: bool,
     /// Set for a program that continues another ([`crate::loader::LoadOptions::held`]).
     /// The initializer of the root's is then a placeholder ([`crate::held::State::ty`]).
     pub held: Option<Held>,
@@ -1053,7 +1049,7 @@ pub struct TypeDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1064,6 +1060,9 @@ pub struct TypeDecl {
     pub base: Type,
     /// A predicate over the variable `value`.
     pub predicate: Option<Expr>,
+    /// The part of the `where` clause that names only type parameters: what
+    /// each use of the type holds its arguments to ([`crate::limits`]).
+    pub limit: Option<Expr>,
     /// The members of the union this declaration names, each a validated
     /// scalar type, in source order; empty for any other declaration. Only
     /// `ctor::name_unions` fills it, before the checker, with `base` the
@@ -1176,6 +1175,8 @@ impl TypeDecl {
 pub struct IntrinsicType {
     pub name: String,
     pub type_params: Vec<TypeParam>,
+    /// The `where` on its parameters, as [`TypeDecl::limit`] is.
+    pub limit: Option<Expr>,
     pub exported: bool,
     pub doc: Option<String>,
     pub line: usize,
@@ -1251,7 +1252,7 @@ pub struct ProtocolDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1481,7 +1482,7 @@ pub struct ContractDecl {
     pub name: String,
     pub exported: bool,
     /// As [`Function::export_to`].
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1650,7 +1651,20 @@ pub struct ImplBlock {
     pub col: usize,
 }
 
+/// The function a server calls for each request ([`Function::is_served`]).
+pub const SERVED: &str = "handle";
+
 impl Function {
+    /// Whether this is `fn handle(req: Request) -> Response`, which makes its module a
+    /// server.
+    pub fn is_served(&self) -> bool {
+        let named = |t: &Type, name: &str| matches!(t, Type::Named(n) if n == name);
+        self.name == SERVED
+            && !self.is_extern
+            && matches!(&self.params[..], [p] if named(&p.ty, "Request"))
+            && named(&self.ret, "Response")
+    }
+
     /// The parameters after the receiver; none for a static member.
     pub fn operands(&self) -> &[Param] {
         match self.params.split_first() {
@@ -1781,7 +1795,7 @@ pub struct Function {
     /// The module specifiers of `export to "a", "b"`, as written: only those
     /// modules may import the declaration. Empty when every module may, and
     /// always empty when not `exported`.
-    pub export_to: Vec<String>,
+    pub export_to: std::sync::Arc<[String]>,
     /// `None` for the root module. Set by the loader.
     pub module: Option<Name>,
     pub doc: Option<String>,
@@ -1817,7 +1831,7 @@ pub struct Function {
     /// `gen fn`: an ordinary function that may also be an `import .. from
     /// gen(args)` target, run by the loader at compile time. The checker holds
     /// it and its transitive callees to comptime purity: no `extern`, module
-    /// state, `writeFile`, `readLine`, `args` or logging sinks.
+    /// state, `writeFile`, `readLine`, or `args`.
     pub is_gen: bool,
     /// `mut fn`: declares that the function changes state. Nothing checks it.
     /// Reflected as `FnInfo.mutates`, which `std/graphql` reads as Query versus
@@ -1887,6 +1901,9 @@ pub struct GivenNames {
 }
 
 impl GivenNames {
+    /// What stands among the names of a body that writes `await`.
+    pub const AWAIT: &str = "await";
+
     /// The names `text[at]` holds, each followed by one space.
     ///
     /// # Panics
@@ -1977,7 +1994,10 @@ impl Function {
     /// Whether the body writes `await` ([`Block::writes_await`]), so a call of
     /// the function waits, unless all it waits for is a function it is given.
     pub fn writes_await(&self) -> bool {
-        self.body.written().is_some_and(Block::writes_await)
+        match &self.body {
+            Body::Written(b) => b.writes_await(),
+            Body::Given(names) => names.iter().any(|n| n == GivenNames::AWAIT),
+        }
     }
 
     /// Marks the call of a function [`short_name`] names, whose full one waits.
@@ -1991,6 +2011,12 @@ impl Function {
         }
     }
 
+    /// Whether an import line may run the function: an exported `gen fn`, or
+    /// what a call of one that leaves arguments out runs ([`short_name`]).
+    pub fn generates(&self) -> bool {
+        self.is_gen && (self.exported || full_name(&self.name).is_some())
+    }
+
     /// Returns a function no source spells: line 0, column 0, in the root
     /// module, with no doc, type parameters or flags. A caller sets the rest
     /// with struct update.
@@ -1998,7 +2024,7 @@ impl Function {
         Function {
             name: name.into(),
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -2022,6 +2048,11 @@ impl Function {
             annotations: Vec::new(),
             rules: None,
         }
+    }
+
+    /// Whether the function is a side of a theorem ([`Swap`]), which no source declares.
+    pub fn is_side(&self) -> bool {
+        self.line == 0 && Swap::ENDS.iter().any(|e| self.name.ends_with(e))
     }
 
     /// Whether the wasm host supplies the function under the name it is spelled
@@ -2318,9 +2349,6 @@ pub enum Type {
     /// in the body as `O` is. A substitution that makes `O` an order makes
     /// it the order's element type ([`crate::types::substitute`]).
     Elem(Box<Type>),
-    /// A handle from `logger(name)` that the five level methods are called on.
-    /// Lowers to a `ptr` to its name.
-    Logger,
     /// `fn(T, U) -> R`, a function value type.
     Fn(Vec<Type>, Box<Type>),
     /// A deferred record field, `body: lazy String`, legal in field position
@@ -2379,9 +2407,11 @@ pub enum Intrinsic {
     Task,
     /// `Simd<T, N>`: `N` lanes of `T` as one value, with nothing to drop. Each
     /// lane-wise operation is an independent operation of `T`, so no
-    /// reassociation happens. A comparison gives a `Simd<Bool, N>`, whose lanes
-    /// are all-ones or all-zeros and as wide as the operands'.
+    /// reassociation happens.
     Simd,
+    /// `SimdMask<N>`: what comparing two vectors of `N` lanes gives. Its lanes are
+    /// all-ones or all-zeros and as wide as the operands'.
+    SimdMask,
     /// `Int<N>`, a signed integer of `N` bits, where `N` is a parameter. At a
     /// size the machine has it is [`Type::Int`] or a [`Type::IntN`]
     /// ([`Type::sized`]).
@@ -2447,6 +2477,14 @@ impl From<Vec<Arg>> for Args {
     }
 }
 
+/// One allocation, where the iterator knows its length.
+impl FromIterator<Arg> for Args {
+    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
+        let args: std::sync::Arc<[Arg]> = args.into_iter().collect();
+        Args((!args.is_empty()).then_some(args))
+    }
+}
+
 impl From<&[Arg]> for Args {
     fn from(args: &[Arg]) -> Args {
         Args((!args.is_empty()).then(|| args.into()))
@@ -2456,12 +2494,6 @@ impl From<&[Arg]> for Args {
 impl<const N: usize> From<[Arg; N]> for Args {
     fn from(args: [Arg; N]) -> Args {
         Args((N > 0).then(|| args.into()))
-    }
-}
-
-impl FromIterator<Arg> for Args {
-    fn from_iter<I: IntoIterator<Item = Arg>>(args: I) -> Args {
-        args.into_iter().collect::<Vec<_>>().into()
     }
 }
 
@@ -2645,16 +2677,20 @@ impl FromIterator<(String, Vec<Bounded>)> for Bounds {
     }
 }
 
-/// A parameter of a generic declaration: `T`, `N: UInt32`,
+/// A parameter of a generic declaration: `T`, `T = Int64`, `N: UInt32`,
 /// `N: UInt32 = 64` or `N: Positive`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeParam {
     pub name: String,
     pub kind: Kind,
-    /// A const parameter's constant where no argument or expected type
-    /// fixes it: an integer, which may name the parameters before it, a
-    /// `Bool` or a variant.
+    /// The argument where none is written and no argument or expected type
+    /// fixes it: a type or an integer, which may name the parameters before
+    /// it, a `Bool` or a variant.
     pub default: Option<Arg>,
+    /// Which parameter of the impl's type this parameter of an impl stands
+    /// for: 0 for `F` of `impl<F> Gpu<F>`. A call that fixes it nowhere takes
+    /// that parameter's default.
+    pub of: Option<usize>,
     /// The refined integer type that is a const parameter's kind, as
     /// `Positive` in `N: Positive`: every constant satisfies its predicate.
     /// The parser names it with `Kind::Type`; `ctor::refine_kinds` gives
@@ -2762,10 +2798,28 @@ impl std::fmt::Display for TypeParam {
             _ if self.kind == Kind::Ctor => write!(f, "{}<_>", self.name),
             (_, None, Some(r)) => write!(f, "{}: {r}", self.name),
             (_, Some(d), Some(r)) => write!(f, "{}: {r} = {d}", self.name),
-            (None, ..) => f.write_str(&self.name),
+            (None, None, _) => f.write_str(&self.name),
+            (None, Some(d), _) => write!(f, "{} = {d}", self.name),
             (Some(ty), None, _) => write!(f, "{}: {ty}", self.name),
             (Some(ty), Some(d), _) => write!(f, "{}: {ty} = {d}", self.name),
         }
+    }
+}
+
+impl TypeDecl {
+    /// The types the declaration writes: what it stands for, then the
+    /// defaults of its parameters.
+    pub fn types(&self) -> impl Iterator<Item = &Type> {
+        let defaults = self.type_params.iter().filter_map(|tp| tp.default.as_ref());
+        std::iter::once(&self.base).chain(defaults.filter_map(Arg::ty))
+    }
+
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let defaults = (self.type_params.iter_mut()).filter_map(|tp| match &mut tp.default {
+            Some(Arg::Type(t)) => Some(t),
+            _ => None,
+        });
+        std::iter::once(&mut self.base).chain(defaults)
     }
 }
 
@@ -2782,6 +2836,7 @@ impl TypeParam {
             name: name.into(),
             kind: Kind::Type,
             default: None,
+            of: None,
             refined: None,
         }
     }
@@ -2811,7 +2866,9 @@ impl Intrinsic {
             Intrinsic::Array | Intrinsic::Stream | Intrinsic::Task => {
                 return &Self::array_params()[..1]
             }
-            Intrinsic::Int | Intrinsic::UInt => return &Self::array_params()[1..],
+            Intrinsic::Int | Intrinsic::UInt | Intrinsic::SimdMask => {
+                return &Self::array_params()[1..]
+            }
             Intrinsic::Map => {
                 static KV: std::sync::LazyLock<[TypeParam; 2]> =
                     std::sync::LazyLock::new(|| [TypeParam::ty("K"), TypeParam::ty("V")]);
@@ -2835,6 +2892,7 @@ impl Intrinsic {
                     name: "N".to_string(),
                     kind: n,
                     default: None,
+                    of: None,
                     refined: None,
                 },
             ]
@@ -2867,6 +2925,7 @@ impl Intrinsic {
             Intrinsic::Stream => "Stream",
             Intrinsic::Task => "Task",
             Intrinsic::Simd => "Simd",
+            Intrinsic::SimdMask => "SimdMask",
             Intrinsic::Int => "Int",
             Intrinsic::UInt => "UInt",
             Intrinsic::Prop => "Prop",
@@ -2928,7 +2987,6 @@ macro_rules! children {
             | Type::Named(_)
             | Type::Literal(_)
             | Type::Param(_)
-            | Type::Logger
             | Type::Never
             | Type::Err => ($($ref_)+ [], $($ref_)+ [], $($ref_)+ [], $($ref_)+ [], [None, None]),
         };
@@ -2990,9 +3048,9 @@ impl Type {
         )
     }
 
-    /// Returns `Simd<lane, n>`.
+    /// Returns `Simd<lane, n>`, and `SimdMask<n>` where the lanes are `Bool`s.
     pub fn simd(lane: Type, n: usize) -> Type {
-        Type::inline(Intrinsic::Simd, lane, n)
+        crate::vector::with(lane, Norm::lit(n as i128))
     }
 
     /// Returns `Array<T, N>`, `BoundedArray<T, N>` or `Simd<T, N>`.
@@ -3087,10 +3145,8 @@ impl Type {
 
     /// Returns a SIMD type's lane count and lane type; a mask's lane is a `Bool`.
     pub fn lanes(&self) -> Option<(u8, Type)> {
-        match self.as_inline()? {
-            (Intrinsic::Simd, lane, n) => Some((u8::try_from(n).ok()?, lane.clone())),
-            _ => None,
-        }
+        let (lane, n) = crate::vector::of(self)?;
+        Some((u8::try_from(n.size()?).ok()?, lane.clone()))
     }
 
     /// Returns `String`, the refinement type `std/strings` declares over
@@ -3201,8 +3257,8 @@ impl Type {
     /// and [`crate::codec`] that every variant has one wire verdict.
     pub const VARIANTS: &'static [&'static str] = &[
         "Int", "IntN", "Float", "Float32", "Bool", "Unit", "Named", "Literal", "Union", "Record",
-        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Logger",
-        "Fn", "Lazy", "Never", "Err",
+        "Omit", "Pick", "Merge", "Partial", "Enum", "Param", "App", "Order", "Elem", "Fn", "Lazy",
+        "Never", "Err",
     ];
 
     /// Returns the variant's name. The `match` fails to compile when a variant
@@ -3228,7 +3284,6 @@ impl Type {
             Type::App(..) => "App",
             Type::Order(_) => "Order",
             Type::Elem(_) => "Elem",
-            Type::Logger => "Logger",
             Type::Fn(..) => "Fn",
             Type::Lazy(_) => "Lazy",
             Type::Never => "Never",
@@ -3370,7 +3425,6 @@ impl<'a> std::fmt::Display for Said<'a> {
                 }
                 f.write_str(">")
             }
-            Type::Logger => write!(f, "Logger"),
             Type::Fn(params, ret) => {
                 let ps: Vec<String> = params.iter().map(|p| say(p).to_string()).collect();
                 write!(f, "fn({})", ps.join(", "))?;
@@ -4468,7 +4522,67 @@ impl Binder {
     }
 }
 
+/// [`Program::logic_type`] for a reader that asks for many types: what it finds
+/// of a declared type is kept.
+#[derive(Default)]
+pub struct LogicTypes<'p> {
+    program: Option<&'p Program>,
+    /// The declarations by name, none in a program without std/logic, where
+    /// the search looks through none.
+    decls: std::collections::HashMap<&'p str, &'p TypeDecl>,
+    held: std::cell::RefCell<std::collections::HashMap<&'p str, Option<String>>>,
+}
+
+impl LogicTypes<'_> {
+    /// What [`Program::logic_type`] answers for `ty`.
+    pub fn of(&self, ty: &Type) -> Option<String> {
+        let mut found = None;
+        crate::types::walk_type(ty, &mut |t| match t {
+            _ if found.is_some() => {}
+            t if *t == Type::PROP => found = Some(Intrinsic::Prop.name().to_string()),
+            Type::Named(k) | Type::App(Head::Decl(k), _) => found = self.declared(k.as_str()),
+            _ => {}
+        });
+        found
+    }
+
+    fn declared(&self, name: &str) -> Option<String> {
+        let (&k, &d) = self.decls.get_key_value(name)?;
+        if let Some(held) = self.held.borrow().get(k) {
+            return held.clone();
+        }
+        let program = self.program?;
+        let found = match program.logic_only(&d.module) {
+            true => Some(k.to_string()),
+            false => {
+                let decl = |k: &str| self.decls.get(k).copied();
+                program.logic_in(&d.base, &decl, &mut vec![k])
+            }
+        };
+        self.held.borrow_mut().insert(k, found.clone());
+        found
+    }
+}
+
 impl Program {
+    /// Gives [`Program::module_to`] to each export that names no importers of its own.
+    pub fn narrow_exports(&mut self) {
+        let functions = (self.functions.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let types = (self.type_decls.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let protocols = (self.protocols.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let contracts = (self.contracts.iter_mut()).map(|d| (d.exported, &mut d.export_to));
+        let theorems = (self.theorems.iter_mut().chain(&mut self.lemmas))
+            .map(|d| (d.exported, &mut d.export_to));
+        for (exported, own) in (functions.chain(types).chain(protocols))
+            .chain(contracts)
+            .chain(theorems)
+        {
+            if exported && own.is_empty() {
+                *own = self.module_to.clone();
+            }
+        }
+    }
+
     /// Each derivation a member of this program may be spelled from: its own
     /// protocols' (an importer's memberless impl may ask for one), and a
     /// prelude protocol's where a memberless impl here asks for it.
@@ -4520,12 +4634,31 @@ impl Program {
     /// type the program declares over one: a value of it exists only in
     /// proofs.
     pub fn logic_type(&self, ty: &Type) -> Option<String> {
-        self.logic_in(ty, &mut Vec::new())
+        let decl = |k: &str| self.type_decls.iter().find(|d| d.name == k);
+        self.logic_in(ty, &decl, &mut Vec::new())
+    }
+
+    /// [`Program::logic_type`] for a reader that asks for many types.
+    pub fn logic_types(&self) -> LogicTypes<'_> {
+        let mut decls = std::collections::HashMap::<&str, &TypeDecl>::new();
+        for d in self.type_decls.iter().filter(|_| self.logic.is_some()) {
+            decls.entry(d.name.as_str()).or_insert(d);
+        }
+        LogicTypes {
+            program: Some(self),
+            decls,
+            held: Default::default(),
+        }
     }
 
     /// [`Program::logic_type`], past the declarations of `seen`: a recursive
-    /// type names itself.
-    fn logic_in<'p>(&'p self, ty: &Type, seen: &mut Vec<&'p str>) -> Option<String> {
+    /// type names itself. `decl` finds a type's declaration.
+    fn logic_in<'p>(
+        &'p self,
+        ty: &Type,
+        decl: &dyn Fn(&str) -> Option<&'p TypeDecl>,
+        seen: &mut Vec<&'p str>,
+    ) -> Option<String> {
         let mut found = None;
         crate::types::walk_type(ty, &mut |t| {
             if found.is_none() && *t == Type::PROP {
@@ -4535,14 +4668,14 @@ impl Program {
                 return;
             }
             if let (None, Type::Named(k) | Type::App(Head::Decl(k), _)) = (&found, t) {
-                let Some(d) = self.type_decls.iter().find(|d| &d.name == k) else {
+                let Some(d) = decl(k) else {
                     return;
                 };
                 if self.logic_only(&d.module) {
                     found = Some(k.to_string());
                 } else if !seen.contains(&d.name.as_str()) {
                     seen.push(d.name.as_str());
-                    found = self.logic_in(&d.base, seen);
+                    found = self.logic_in(&d.base, decl, seen);
                 }
             }
         });
@@ -4630,7 +4763,7 @@ impl Program {
         for t in &mut self.type_decls {
             let mut n = unit();
             let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-            for e in t.predicate.iter_mut().chain(anns) {
+            for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
                 n.expr(e);
             }
         }
@@ -5671,5 +5804,31 @@ pub fn place_path(e: &Expr) -> Option<(String, String)> {
         // A take (`consume d.title`) is not a place: the frame cannot
         // reach its storage, so it is an owner everywhere.
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_of_logic_types_answers_as_the_search() {
+        let src = "type Claim = Prop
+type Held = Array<Claim>
+type Twice = Array<Held>
+type Tree = { below: Array<Tree>, n: Int64 }
+";
+        let mut program = crate::parser::parse(crate::lexer::lex(src).unwrap()).unwrap();
+        for (logic, held) in [(None, false), (Some(Some("std/logic".into())), true)] {
+            program.logic = logic;
+            let table = program.logic_types();
+            let of = |name: &str| table.of(&Type::Named(name.into())).is_some();
+            let found = ["Claim", "Held", "Twice", "Tree", "Absent"].map(of);
+            assert_eq!(found, [held, held, held, false, false]);
+            for d in &program.type_decls {
+                let t = Type::Named(d.name.as_str().into());
+                assert_eq!(table.of(&t), program.logic_type(&t), "{t:?}");
+            }
+        }
     }
 }

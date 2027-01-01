@@ -1,7 +1,7 @@
 /// Call each generator from one site: the cache keys on argument strings, so a second spelling emits colliding exports.
 import { join } from "std/code"
 import { assertEq } from "std/assert"
-import { listDir } from "std/fs"
+import { listDir, readFile } from "std/fs"
 
 /// `items` as an array literal of strings.
 export gen fn quotedList(items: Array<String>) -> Code {
@@ -31,17 +31,38 @@ export gen fn lookup(fnName: String, param: String, ret: Code, branches: Array<C
 }
 
 export fn entriesOf(dir: String) -> Array<String> {
-    return match listDir(dir) {
-        Ok(names) => names.copy(),
-        Err(why) => [],
+    return (listDir(dir) ?? []).map(e -> e.name.copy())
+}
+
+/// The modules of `dir` and its folders that a program may import, as their paths below
+/// `dir`. Mirrors `documented` in `compiler/vyrn-frontend/src/loader.rs`, which a generator
+/// cannot call.
+export fn documentedStems(dir: String) -> Array<String> {
+    let mut out: Array<String> = []
+    for name in moduleStems(dir) {
+        let spec = "std/" + name
+        let closed = ("\n" + (readFile(dir + "/" + name + ".vyrn") ?? "")).contains("\nexport module to ")
+        if !closed && spec != "std/builtins" && spec != "std/arrayprotocols" && !spec.contains(".") {
+            out.push(name.copy())
+        }
     }
+    return out
 }
 
-/// Mirrors `is_fenced` in `compiler/vyrn-frontend/src/loader.rs`, which a generator cannot call.
-export fn fenced(name: String) -> Bool {
-    return name == "mem" || name == "runtime" || name == "methods" || name == "builtins" || name == "arrayprotocols" || name.endsWith(".page")
+/// The `.vyrn` files of `dir` and its folders, as their paths below `dir` without the extension.
+export fn moduleStems(dir: String) -> Array<String> {
+    let mut out = vyrnStems(dir)
+    for entry in listDir(dir) ?? [] {
+        if entry.isDir {
+            for stem in moduleStems(dir + "/" + entry.name) {
+                out.push(entry.name + "/" + stem)
+            }
+        }
+    }
+    return out
 }
 
+/// The `.vyrn` files of `dir`, without the extension.
 export fn vyrnStems(dir: String) -> Array<String> {
     let mut out: Array<String> = []
     for entry in entriesOf(dir) {

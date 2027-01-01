@@ -1,6 +1,5 @@
 /// The runtime in Vyrn. The compiler links
-/// it into every program; a user import of it or of `std/mem` is refused, and
-/// the loader puts it alone in `std/mem`'s audience.
+/// it into every program, and `export module to` keeps it from a program's imports.
 ///
 /// A `String` arrives here as an `Int32` address of an `Array<UInt8>` block:
 /// `Array.len` and `Array.cap`, then the bytes 16 bytes in. Nothing outside
@@ -9,9 +8,11 @@
 /// carries a `V` (`readFileV` for `readFile`), because the builtin's name is
 /// reserved.
 
+export module to "std/task", "std/par", "std/places", "std/turns"
+
 import {
     load8, load32, load64, store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap,
-    addr, adopt, load32At, load64At, store32At, store64At, ioTable, utf8Table, site,
+    addr, adopt, load32At, load64At, store32At, store64At, utf8Table, site,
     procExit,
     fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory, pathRemoveDirectory,
     pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet, argsGet,
@@ -694,7 +695,7 @@ fn mapMix(h: UInt64) -> UInt64 {
     return m ^ (m >> 32)
 }
 
-/// `Int64`'s `hash`: SplitMix64's finalizer, the mix `mapFindI64` probes a
+/// An integer's `hash`: SplitMix64's finalizer, the mix `mapFindI64` probes a
 /// map keyed by `Int64` with.
 export fn hashInt64V(k: Int64) -> UInt64 {
     let m1: UInt64 = 0xbf58_476d_1ce4_e5b9
@@ -703,6 +704,11 @@ export fn hashInt64V(k: Int64) -> UInt64 {
     h = (h ^ (h >> 30)) * m1
     h = (h ^ (h >> 27)) * m2
     return h ^ (h >> 31)
+}
+
+/// `Bool`'s `hash`: the one of 1 or 0.
+export fn hashBoolV(k: Bool) -> UInt64 {
+    return hashInt64V(if k { 1 } else { 0 })
 }
 
 /// `String`'s `hash`: FNV-1a over the UTF-8 bytes.
@@ -1238,13 +1244,14 @@ export fn strOf(s: Int32, from: Int64, to: Int64) -> Option<Int64> {
 //   4580   stdin buffer, 4,096 bytes     `readLineV` scatters fd 0 from here
 //   8676   stdin length                  what the last `fd_read` returned
 //   8680   stdin position                the next byte
-//   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`)
+//   8684   the length a slurp hands back (`readAll`, `slurpGen`, `readdirBlob`),
+//          or the errno of the slurp or `openAt` that failed
 //   8688   how far a moved value lies     the emitter's (`MOVED_BY` in `direct.rs`)
 //   8692   one byte: the newline `printStr` writes
 //   8693   one byte: whether `exitV` ends the program
 //   8696   32 bytes of scratch for the host imports' out-parameters
 //   8728   the fixed clock's monotonic counter, an `Int64`
-//   8736   32 bytes of digits, written backwards (`digitsAt`)
+//   8736   the emitter's `MEMORY_NUMBER`, then 28 bytes of digits, written backwards (`digitsAt`)
 //   8768   the allocator's first block
 //
 // One host call is in flight at a time, so the scratch is never shared. Both
@@ -1600,7 +1607,25 @@ export fn readLineV() -> Option<String> {
     return Some(adopt(buf))
 }
 
-/// `open_at`: a descriptor for `path`, or -1. WASI resolves every path under a
+/// Which of two preopens' errnos for one path to report: `noent` (44) says nothing
+/// is there, over `notcapable` (76), a preopen the path leaves, and any other
+/// failure wins over both.
+fn worse(a: Int32, b: Int32) -> Int32 {
+    return if a == 76 || b != 44 && b != 76 { b } else { a }
+}
+
+/// The `filetype` of what is at `path` under the preopen `fd`, 3 for a directory; 0
+/// if nothing is there or the program may not ask.
+fn typeUnder(fd: Int32, path: Int32) -> Int32 {
+    let st = malloc(64)
+    let e = pathFilestatGet(fd, 1, path + 16, Int32(load64At(path, "Array.len")), st)
+    let there = if e == 0 { Int32(load8(st + 16)) } else { 0 }
+    free(st)
+    return there
+}
+
+/// `open_at`: a descriptor for `path`, or -1 with the errno at 8684: the one
+/// `worse` keeps. WASI resolves every path under a
 /// preopened directory, so the preopens are tried from fd 3 until
 /// `fd_prestat_get` fails; the first that resolves the path wins. With no
 /// preopens (a browser) every path gives -1.
@@ -1611,18 +1636,25 @@ export fn openAt(path: Int32, oflags: Int32, rights: Int64, fdFlags: Int32) -> I
     let plen = Int32(load64At(path, "Array.len"))
     let sc = heapBase() + 8696
     let mut fd: Int32 = 3
+    let mut worst: Int32 = 76
     while fdPrestatGet(fd, sc) == 0 {
-        if pathOpen(fd, 1, path + 16, plen, oflags, rights, 0, fdFlags, sc + 8) == 0 {
+        let e = pathOpen(fd, 1, path + 16, plen, oflags, rights, 0, fdFlags, sc + 8)
+        if e == 0 {
             return Int32(load32(sc + 8))
         }
+        // Systems differ on why a directory is no file to open, and a file no
+        // directory: it is `isdir` (31) or `notdir` (54).
+        let there = typeUnder(fd, path)
+        worst = if there == 0 || (there == 3) == (oflags == 2) { worse(worst, e) } else if there == 3 { 31 } else { 54 }
         fd = fd + 1
     }
+    store32(heapBase() + 8684, UInt32(worst))
     return -1
 }
 
 /// `read_all`: the whole descriptor as the block of an `Array<UInt8>` with
 /// `cap == len`, its length also in the cell at 8684; 0 on a read error, the
-/// block freed. A read loop, so a pipe reads like a file; 1,024 bytes, then
+/// block freed and the errno at 8684. A read loop, so a pipe reads like a file; 1,024 bytes, then
 /// doubling.
 fn readAll(fd: Int32) -> Int32 {
     let base = heapBase()
@@ -1642,8 +1674,10 @@ fn readAll(fd: Int32) -> Int32 {
         store32(iov, UInt32(buf + 16 + len))
         store32(iov + 4, UInt32(cap - len))
         store32(iov + 8, 0)
-        if fdRead(fd, iov, 1, iov + 8) != 0 {
+        let e = fdRead(fd, iov, 1, iov + 8)
+        if e != 0 {
             free(buf)
+            store32(base + 8684, UInt32(e))
             return 0
         }
         let got = Int32(load32(iov + 8))
@@ -1658,26 +1692,14 @@ fn readAll(fd: Int32) -> Int32 {
     return buf
 }
 
-/// `err3`: one I/O message with the path between the two interned halves, as a
-/// fresh String the `Err` owns.
-fn err3(pre: Int32, mid: Int32, post: Int32) -> Int32 {
-    let t = strConcat(pre, mid)
-    let r = strConcat(t, post)
-    free(t)
-    return r
+/// The errno a slurp or `openAt` left at 8684, as the `Err` that `std/fs` makes a
+/// `FileError` of.
+fn failed() -> Result<Int64, Int64> {
+    return Err(Int64(load32(heapBase() + 8684)))
 }
 
-/// `trap.rs`'s I/O wording `k` about `path`, as a fresh String. `k` is the
-/// wording's position among the `IO` entries with a `%s`, which is the order
-/// `ioTable` lays them out in: 0 readerr, 1 writeerr, 2 utf8err, 3 listerr,
-/// 4 xdeverr, 5 mkdirerr, 6 rmerr.
-fn ioErr(k: Int32, path: Int32) -> Int64 {
-    let t = ioTable() + (k << 3)
-    return Int64(UInt32(err3(Int32(load32(t)), path, Int32(load32(t + 4)))))
-}
-
-/// Opens and slurps `path`: the block `readAll` answers, or 0 when the open or
-/// the read failed.
+/// Opens and slurps `path`: the block `readAll` answers, or 0 with the errno at
+/// 8684 when the open or the read failed.
 fn slurpFile(path: Int32) -> Int32 {
     let fd = openAt(path, 0, 2, 0)
     if fd < 0 {
@@ -1691,12 +1713,13 @@ fn slurpFile(path: Int32) -> Int32 {
 /// The slurp under a generation: `genRead` answers `(status << 32) | len` and
 /// stashes the bytes, and `genFetch` copies them into a buffer allocated here,
 /// because the host must not allocate in guest memory. A status other than 0
-/// answers 0; the length goes to 8684. The answer is the block of an `Array<UInt8>` with `cap == len`, which is a
+/// is an errno, goes to 8684 and answers 0; the length goes there too. The answer is the block of an `Array<UInt8>` with `cap == len`, which is a
 /// String's block too.
 fn slurpGen(path: Int32, mode: Int32) -> Int32 {
     let base = heapBase()
     let packed = UInt64(genRead(path, mode))
     if (packed >> 32) != 0 {
+        store32(base + 8684, UInt32(packed >> 32))
         return 0
     }
     let len = Int32(packed)
@@ -1706,24 +1729,24 @@ fn slurpGen(path: Int32, mode: Int32) -> Int32 {
     return s
 }
 
-/// `readFile` after the slurp: the UTF-8 check. The block is freed on a
-/// failure.
-fn readFileFrom(path: Int32, buf: Int32) -> Result<Int64, Int64> {
+/// `readFile` after the slurp: the UTF-8 check, whose errno is `ilseq` (25). The
+/// block is freed on a failure.
+fn readFileFrom(buf: Int32) -> Result<Int64, Int64> {
     let len = Int32(load64At(buf, "Array.len"))
     if !utf8Valid(buf + 16, len, utf8Table()) {
         free(buf)
-        return Err(ioErr(2, path))
+        return Err(25)
     }
     return Ok(Int64(UInt32(buf)))
 }
 
-/// `read_file`: `readFile` as a `Result<String, String>`.
+/// `read_file`: the text of a file, or an errno.
 fn readFileAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpFile(path)
     if buf == 0 {
-        return Err(ioErr(0, path))
+        return failed()
     }
-    return readFileFrom(path, buf)
+    return readFileFrom(buf)
 }
 
 /// `readFileAt` under a generation, in the host's String read mode, 0
@@ -1731,9 +1754,9 @@ fn readFileAt(path: Int32) -> Result<Int64, Int64> {
 fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 0)
     if buf == 0 {
-        return Err(ioErr(0, path))
+        return failed()
     }
-    return readFileFrom(path, buf)
+    return readFileFrom(buf)
 }
 
 /// `read_file_bytes`: the slurp without the UTF-8 check. A one-word
@@ -1741,7 +1764,7 @@ fn readFileGenAt(path: Int32) -> Result<Int64, Int64> {
 fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpFile(path)
     if buf == 0 {
-        return Err(ioErr(0, path))
+        return failed()
     }
     return Ok(Int64(UInt32(buf)))
 }
@@ -1750,48 +1773,36 @@ fn readFileBytesAt(path: Int32) -> Result<Int64, Int64> {
 fn readFileBytesGenAt(path: Int32) -> Result<Int64, Int64> {
     let buf = slurpGen(path, 1)
     if buf == 0 {
-        return Err(ioErr(0, path))
+        return failed()
     }
     return Ok(Int64(UInt32(buf)))
 }
 
 /// `write_file_bytes`: the only file writer. Creates the file, truncates it or
-/// with `append` starts at its end, and writes every byte; `Ok` carries 1 (`true`). The open, the write and the
-/// close share one message. The descriptor is closed on every path, and a
+/// with `append` starts at its end, and writes every byte; `Ok` carries 1 (`true`). The descriptor is closed on every path, and a
 /// failed close fails the write.
 fn writeBytesAt(path: Int32, p: Int32, n: Int32, append: Bool) -> Result<Int64, Int64> {
     let fd = if append { openAt(path, 1, 64, 1) } else { openAt(path, 9, 64, 0) }
     if fd < 0 {
-        return Err(ioErr(1, path))
+        return failed()
     }
     let wst = writeAll(fd, p, n)
-    if (fdClose(fd) | wst) != 0 {
-        return Err(ioErr(1, path))
+    let cst = fdClose(fd)
+    if (cst | wst) != 0 {
+        return Err(Int64(if wst != 0 { wst } else { cst }))
     }
     return Ok(1)
 }
 
-/// `writeFileBytes`: the array's elements and length.
-export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
+/// `std/fs`'s `writeFile`: the array's elements and length.
+export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
     let h = addr(b)
     return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
 }
 
-/// `appendFileBytes`.
-export fn appendFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, String> {
+/// `std/fs`'s `appendFile`.
+export fn appendFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
     let h = addr(b)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
-}
-
-/// `write_file`: a String's block is an `Array<UInt8>`'s.
-export fn writeFileV(path: String, s: String) -> Result<Bool, String> {
-    let h = addr(s)
-    return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), false))
-}
-
-/// `appendFile`.
-export fn appendFileV(path: String, s: String) -> Result<Bool, String> {
-    let h = addr(s)
     return adopt(writeBytesAt(addr(path), h + 16, Int32(load64At(h, "Array.len")), true))
 }
 
@@ -1802,38 +1813,39 @@ export fn writeStdoutV(b: Array<UInt8>) {
     writeAll(1, h + 16, Int32(load64At(h, "Array.len")))
 }
 
-/// `rename_file`: the atomic overwrite, as a `Result<Bool, String>`.
-/// Walks the preopens as `openAt` does, both paths under one descriptor.
-/// `errno::xdev` gives `@.io.xdeverr`, any other failure `@.io.writeerr`, both
-/// about the target. A failure is remembered, since a later preopen may still
-/// succeed; no preopen at all is an io failure.
+/// `rename_file`: the atomic overwrite. Walks the preopens as `openAt` does, both
+/// paths under one descriptor.
 fn renameAt(from: Int32, to: Int32) -> Result<Int64, Int64> {
     let flen = Int32(load64At(from, "Array.len"))
     let tlen = Int32(load64At(to, "Array.len"))
     let sc = heapBase() + 8696
     let mut fd: Int32 = 3
-    let mut xdev = false
+    let mut worst: Int32 = 76
     while fdPrestatGet(fd, sc) == 0 {
         let e = pathRename(fd, from + 16, flen, fd, to + 16, tlen)
         if e == 0 {
             return Ok(1)
         }
-        if e == 75 {
-            xdev = true
+        worst = worse(worst, e)
+        // A host may refuse, `acces` (2) or `perm` (63), to replace a directory by
+        // a file or a file by a directory, where others say why, as `openAt` does.
+        if e == 2 || e == 63 {
+            let there = typeUnder(fd, to)
+            if there == 3 {
+                worst = 31
+            } else if there != 0 && typeUnder(fd, from) == 3 {
+                worst = 54
+            }
         }
         fd = fd + 1
     }
-    if xdev {
-        return Err(ioErr(4, to))
-    }
-    return Err(ioErr(1, to))
+    return Err(Int64(worst))
 }
 
 /// One WASI call about `path` under each preopen, as `openAt` tries them, up to
 /// the first that succeeds: 0 creates a directory, 1 removes an empty one, 2
-/// removes a file, 3 writes the filestat at `out`. The answer is 0 or an errno:
-/// `noent` (44) says nothing is there, over a preopen the path leaves, and any
-/// other failure wins over both.
+/// removes a file, 3 writes the filestat at `out`. The answer is 0 or the errno
+/// `worse` keeps.
 fn onPath(op: Int32, path: Int32, out: Int32) -> Int32 {
     let p = path + 16
     let n = Int32(load64At(path, "Array.len"))
@@ -1853,28 +1865,31 @@ fn onPath(op: Int32, path: Int32, out: Int32) -> Int32 {
         if e == 0 {
             return 0
         }
-        if worst == 76 || e != 44 && e != 76 {
-            worst = e
-        }
+        worst = worse(worst, e)
         fd = fd + 1
     }
     return worst
+}
+
+fn isDirAt(path: Int32) -> Bool {
+    let st = malloc(64)
+    let there = onPath(3, path, st) == 0 && load8(st + 16) == 3
+    free(st)
+    return there
 }
 
 /// `makeDir`: `Ok` carries 0 if `path` is a directory already. The filestat
 /// decides that and not the errno, because a host may refuse for another reason
 /// a directory that exists.
 fn makeDirAt(path: Int32) -> Result<Int64, Int64> {
-    if onPath(0, path, 0) == 0 {
+    let e = onPath(0, path, 0)
+    if e == 0 {
         return Ok(1)
     }
-    let st = malloc(64)
-    let there = onPath(3, path, st) == 0 && load8(st + 16) == 3
-    free(st)
-    if there {
+    if isDirAt(path) {
         return Ok(0)
     }
-    return Err(ioErr(5, path))
+    return Err(Int64(e))
 }
 
 /// `removeDir` and `removeFile`, `op` 1 and 2 of `onPath`: `Ok` carries 0 if
@@ -1887,7 +1902,8 @@ fn removeAt(op: Int32, path: Int32) -> Result<Int64, Int64> {
     if e == 44 {
         return Ok(0)
     }
-    return Err(ioErr(6, path))
+    // Systems differ on why a directory is no file to remove: it is `isdir` (31).
+    return Err(if op == 2 && isDirAt(path) { 31 } else { Int64(e) })
 }
 
 /// `statFile`: three words of the filestat, the file type, the size and the
@@ -1896,9 +1912,10 @@ fn removeAt(op: Int32, path: Int32) -> Result<Int64, Int64> {
 fn statAt(path: Int32) -> Result<Int64, Int64> {
     let blk = malloc(80)
     let st = blk + 16
-    if onPath(3, path, st) != 0 {
+    let e = onPath(3, path, st)
+    if e != 0 {
         free(blk)
-        return Err(ioErr(0, path))
+        return Err(Int64(e))
     }
     store64(st, UInt64(load8(st + 16)))
     store64(st + 8, load64(st + 32))
@@ -1910,25 +1927,25 @@ fn statAt(path: Int32) -> Result<Int64, Int64> {
 
 /// `fsync_file`: the durability step: open, sync, close. The open asks
 /// for write and sync rights (without sync a host may refuse `ENOTCAPABLE`)
-/// and no oflags, so it neither creates nor truncates. Every failure is
-/// `@.io.writeerr` about the path.
+/// and no oflags, so it neither creates nor truncates.
 fn fsyncAt(path: Int32) -> Result<Int64, Int64> {
     let fd = openAt(path, 0, 80, 0)
     if fd < 0 {
-        return Err(ioErr(1, path))
+        return failed()
     }
     let st = fdSync(fd)
-    if (fdClose(fd) | st) != 0 {
-        return Err(ioErr(1, path))
+    let cst = fdClose(fd)
+    if (st | cst) != 0 {
+        return Err(Int64(if st != 0 { st } else { cst }))
     }
     return Ok(1)
 }
 
 /// `readdir_blob`: the directory's entry names joined with `\n`, as the block
-/// of an `Array<UInt8>`, its length at 8684; or 0 when the directory cannot be
-/// read. The encoding is the generator host's, so
-/// `splitNames` takes either. `.` and `..` are dropped; with `kinds` a
-/// directory's name gets a `/`. The order is the host's.
+/// of an `Array<UInt8>`, its length at 8684; or 0 with the errno at 8684 when the
+/// directory cannot be read. The encoding is the generator host's, so
+/// `splitNames` takes either. `.` and `..` are dropped, and a directory's name
+/// gets a `/`. The order is the host's; `std/fs` sorts.
 ///
 /// `fd_readdir` fills the buffer with as many entries as fit and may cut the
 /// last; asking again from its predecessor's `d_next` cookie re-reads it. A
@@ -1936,7 +1953,7 @@ fn fsyncAt(path: Int32) -> Result<Int64, Int64> {
 ///
 /// ponytail: a 4 KiB read buffer, so a name longer than that re-reads
 /// forever; NAME_MAX is 255.
-fn readdirBlob(path: Int32, kinds: Bool) -> Int32 {
+fn readdirBlob(path: Int32) -> Int32 {
     let base = heapBase()
     let fd = openAt(path, 2, 16384, 0)
     if fd < 0 {
@@ -1949,7 +1966,9 @@ fn readdirBlob(path: Int32, kinds: Bool) -> Int32 {
     let mut cookie: Int64 = 0
     let usedAt = base + 8696
     while true {
-        if fdReaddir(fd, rb, 4096, cookie, usedAt) != 0 {
+        let e = fdReaddir(fd, rb, 4096, cookie, usedAt)
+        if e != 0 {
+            store32(base + 8684, UInt32(e))
             free(buf)
             buf = 0
             break
@@ -1982,7 +2001,7 @@ fn readdirBlob(path: Int32, kinds: Bool) -> Int32 {
                 }
                 copy(buf + 16 + len, name, namlen)
                 len = len + namlen
-                if kinds && dtype == 3 {
+                if dtype == 3 {
                     store8(buf + 16 + len, '/')
                     len = len + 1
                 }
@@ -2018,11 +2037,7 @@ fn strCopy(p: Int32, n: Int32) -> Int32 {
 /// `Array<String>`, as an `Ok`. A name cannot contain a newline. An empty
 /// listing is `[]`, not `[""]`, and still gets a buffer. Each name is copied
 /// out, because its String header needs room in front; the blob is freed.
-/// `sort` sorts by `strCmp`, as the interpreter sorts; the generator host
-/// sorts before joining.
-///
-/// ponytail: insertion sort, quadratic in the listing's length.
-fn splitNames(blob: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
+fn splitNames(blob: Int32, len: Int32) -> Result<Int64, Int64> {
     let buf = blob + 16
     let mut n: Int32 = 0
     let mut i: Int32 = 0
@@ -2055,109 +2070,80 @@ fn splitNames(blob: Int32, len: Int32, sort: Bool) -> Result<Int64, Int64> {
     if len != 0 {
         store32(names + (k << 2), UInt32(strCopy(start, buf + len - start)))
     }
-    if sort {
-        i = 1
-        while UInt32(i) < UInt32(n) {
-            let own = Int32(load32(names + (i << 2)))
-            k = i
-            while k != 0 {
-                let prev = Int32(load32(names + ((k - 1) << 2)))
-                if strCmp(prev, own) <= 0 {
-                    break
-                }
-                store32(names + (k << 2), UInt32(prev))
-                k = k - 1
-            }
-            store32(names + (k << 2), UInt32(own))
-            i = i + 1
-        }
-    }
     free(blob)
     store64At(blk, "Array.len", UInt64(UInt32(n)))
     store64At(blk, "Array.cap", UInt64(UInt32(n)))
     return Ok(Int64(UInt32(blk)))
 }
 
-/// `list_dir`: `listDir` and `listDirKinds`, sorted.
-fn listDirAt(path: Int32, kinds: Bool) -> Result<Int64, Int64> {
-    let buf = readdirBlob(path, kinds)
+fn listDirAt(path: Int32) -> Result<Int64, Int64> {
+    let buf = readdirBlob(path)
     if buf == 0 {
-        return Err(ioErr(3, path))
+        return failed()
     }
-    return splitNames(buf, Int32(load32(heapBase() + 8684)), true)
+    return splitNames(buf, Int32(load32(heapBase() + 8684)))
 }
 
-/// `listDirV` under a generation: the listing comes sorted and recorded from
-/// the loader's resolver through `genRead`, in the interpreter's encoding, so
-/// either engine invalidates the same cache entry. `mode` is `vyrn-genwasm`'s
-/// `MODE_LIST` 2 or `MODE_LIST_KINDS` 4; the host appends the kind `/` before
-/// joining.
-fn listDirGenAt(path: Int32, mode: Int32) -> Result<Int64, Int64> {
-    let buf = slurpGen(path, mode)
+/// `listDirAt` under a generation: the listing comes recorded from the loader's
+/// resolver through `genRead`, in mode 2 (`vyrn-genwasm`'s `MODE_LIST`).
+fn listDirGenAt(path: Int32) -> Result<Int64, Int64> {
+    let buf = slurpGen(path, 2)
     if buf == 0 {
-        return Err(ioErr(3, path))
+        return failed()
     }
-    return splitNames(buf, Int32(load32(heapBase() + 8684)), false)
+    return splitNames(buf, Int32(load32(heapBase() + 8684)))
 }
 
 // The I/O builtins' typed faces: `loader::RT_MODULES` routes each call here,
 // and `loader::GEN_ROUTES` a generator host's. Each hands its operands'
 // addresses to the untyped body and adopts the value that body built.
 
-export fn readFileV(path: String) -> Result<String, String> {
+export fn readFileV(path: String) -> Result<String, Int64> {
     return adopt(readFileAt(addr(path)))
 }
 
-export fn readFileGenV(path: String) -> Result<String, String> {
+export fn readFileGenV(path: String) -> Result<String, Int64> {
     return adopt(readFileGenAt(addr(path)))
 }
 
-export fn readFileBytesV(path: String) -> Result<Array<UInt8>, String> {
+export fn readFileBytesV(path: String) -> Result<Array<UInt8>, Int64> {
     return adopt(readFileBytesAt(addr(path)))
 }
 
-export fn readFileBytesGenV(path: String) -> Result<Array<UInt8>, String> {
+export fn readFileBytesGenV(path: String) -> Result<Array<UInt8>, Int64> {
     return adopt(readFileBytesGenAt(addr(path)))
 }
 
-export fn renameFileV(from: String, to: String) -> Result<Bool, String> {
+export fn renameFileV(from: String, to: String) -> Result<Bool, Int64> {
     return adopt(renameAt(addr(from), addr(to)))
 }
 
-export fn fsyncFileV(path: String) -> Result<Bool, String> {
+export fn fsyncFileV(path: String) -> Result<Bool, Int64> {
     return adopt(fsyncAt(addr(path)))
 }
 
-export fn makeDirV(path: String) -> Result<Bool, String> {
+export fn makeDirV(path: String) -> Result<Bool, Int64> {
     return adopt(makeDirAt(addr(path)))
 }
 
-export fn removeDirV(path: String) -> Result<Bool, String> {
+export fn removeDirV(path: String) -> Result<Bool, Int64> {
     return adopt(removeAt(1, addr(path)))
 }
 
-export fn removeFileV(path: String) -> Result<Bool, String> {
+export fn removeFileV(path: String) -> Result<Bool, Int64> {
     return adopt(removeAt(2, addr(path)))
 }
 
-export fn statFileV(path: String) -> Result<Array<UInt64>, String> {
+export fn statFileV(path: String) -> Result<Array<UInt64>, Int64> {
     return adopt(statAt(addr(path)))
 }
 
-export fn listDirV(path: String) -> Result<Array<String>, String> {
-    return adopt(listDirAt(addr(path), false))
+export fn listDirV(path: String) -> Result<Array<String>, Int64> {
+    return adopt(listDirAt(addr(path)))
 }
 
-export fn listDirKindsV(path: String) -> Result<Array<String>, String> {
-    return adopt(listDirAt(addr(path), true))
-}
-
-export fn listDirGenV(path: String) -> Result<Array<String>, String> {
-    return adopt(listDirGenAt(addr(path), 2))
-}
-
-export fn listDirKindsGenV(path: String) -> Result<Array<String>, String> {
-    return adopt(listDirGenAt(addr(path), 4))
+export fn listDirGenV(path: String) -> Result<Array<String>, Int64> {
+    return adopt(listDirGenAt(addr(path)))
 }
 
 /// `appPath` under a generation: the host answers in mode 8 (`vyrn-genwasm`'s

@@ -127,6 +127,9 @@ pub struct Analysis {
     /// receiver and its jump. A refined field renders as written
     /// (`age: Int64 where value >= 18`).
     pub record_fields: Vec<RecordField>,
+    /// The base of each declared type that is no record or union of its own: its values
+    /// have the base's members too.
+    pub bases: HashMap<String, Type>,
     /// Every finite validated string type with its enumerated language, up to a
     /// cap, for string-literal completion: `t("` offers every
     /// `TransKey`. A type past the cap, infinite or not a regex is absent.
@@ -338,6 +341,8 @@ pub struct CostLine {
     pub line: usize,
     /// The verb's key in a profile's sites (`vyrn_lower::insight::Verb::word`).
     pub verb: &'static str,
+    /// Whether a run counts blocks for the row (`Verb::blocks`).
+    pub blocks: bool,
     /// The deepest loop nest among the line's facts of this verb.
     pub depth: u32,
     /// The row in a few plain words, for an inlay label.
@@ -933,6 +938,10 @@ fn analyze_inner(
             })
         })
         .collect();
+    let based = |t: &&ast::TypeDecl| !matches!(t.base, Type::Record(_) | Type::Union(_));
+    let bases = (member_src.type_decls.iter().filter(based))
+        .map(|t| (t.name.clone(), t.base.clone()))
+        .collect();
     let mut record_fields = Vec::new();
     for t in &member_src.type_decls {
         // Skip synthetic inline-refinement decls (`User.age`); the parent record
@@ -1081,6 +1090,7 @@ fn analyze_inner(
         protocols_read,
         type_param_bounds,
         record_fields,
+        bases,
         finite_string_types,
         fn_param_types,
         sequence_string_types,
@@ -1216,6 +1226,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         protocols_read: Vec::new(),
         type_param_bounds: Vec::new(),
         record_fields: Vec::new(),
+        bases: HashMap::new(),
         finite_string_types: Vec::new(),
         fn_param_types: Vec::new(),
         sequence_string_types: Vec::new(),
@@ -1434,13 +1445,20 @@ fn declared_member<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Nam
         return members.find(of).map(Named::Method);
     }
     let ty = resolve_receiver_type(analysis, tok.line, tok.col)?;
-    let field = declared_name(&ty).and_then(|n| {
+    member_of(analysis, &ty, tok)
+        .or_else(|| member_of(analysis, analysis.bases.get(declared_name(&ty)?)?, tok))
+}
+
+/// The member `tok` names on a receiver of `ty` itself, no base of it.
+fn member_of<'a, M>(analysis: &'a Analysis, ty: &Type, tok: &TokenInfo) -> Option<Named<'a, M>> {
+    let named = |m: &&MethodDecl| m.completion.label == tok.text;
+    let field = declared_name(ty).and_then(|n| {
         (analysis.record_fields.iter()).find(|f| f.of == n && f.completion.label == tok.text)
     });
     if let Some(f) = field {
         return Some(Named::Field(f));
     }
-    let key = crate::types::home_key(&ty);
+    let key = crate::types::home_key(ty);
     let home = analysis
         .homes
         .iter()
@@ -1450,7 +1468,7 @@ fn declared_member<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Nam
     {
         return Some(Named::NsMember(h, m));
     }
-    let mut methods = bound_members(analysis, &ty, tok.line).chain(impl_members_of(analysis, &ty));
+    let mut methods = bound_members(analysis, ty, tok.line).chain(impl_members_of(analysis, ty));
     methods.find(named).map(Named::Method)
 }
 
@@ -1704,11 +1722,10 @@ pub fn prelude_document(
     for b in crate::prelude::builtins() {
         lines.push(String::new());
         lines.extend(row_says(b).map(|(_, doc)| format!("/// {doc}")));
-        for (route, verb) in [(b.route, "Runs"), (b.gen_route, "A generator runs")] {
-            let Some(route) = route else { continue };
+        if let Some(route) = b.gen_route {
             let at = route_site(route, std_root, resolver).and_then(|(f, l)| link(&f, l));
             let at = at.map(|l| format!(" at {l}")).unwrap_or_default();
-            lines.push(format!("/// {verb} `{route}`{at}"));
+            lines.push(format!("/// A generator runs `{route}`{at}"));
         }
         let decl = row_declaration(b, &sp);
         let col = decl
@@ -1774,7 +1791,12 @@ fn row_says(b: &crate::prelude::Builtin) -> Option<(String, &'static str)> {
 
 /// The declaration of an ambient sum ([`crate::sums`]) or of one of its cases
 /// named `name`: its detail and its doc.
+///
+/// A type of the machine that states its parameters answers with its declaration.
 fn sum_symbol(name: &str, sp: &Spellings) -> Option<(String, Option<String>)> {
+    if let Some(d) = crate::prelude::stated_text(name) {
+        return Some((format!("type {d}"), None));
+    }
     let all = crate::sums::homing(name)?.declared();
     let decl = all.iter().find(|d| d.name == name)?;
     Some((type_decl_detail(decl, all, sp), decl.doc.clone()))
@@ -1873,12 +1895,9 @@ pub fn completions(analysis: &Analysis) -> Vec<Completion> {
             doc: d.doc.clone(),
         }));
     }
-    // A builtin a call names bare (`toJson`, `args`), by the contract hover
-    // shows. One with a home is left out, as an `export to` is.
-    for b in crate::prelude::builtins()
-        .iter()
-        .filter(|b| b.home.is_none())
-    {
+    // A builtin a call names bare (`toJson`, `appPath`), by the contract hover
+    // shows.
+    for b in crate::prelude::builtins() {
         if let (Some(f), false) = (&b.sig, b.name.starts_with('@')) {
             out.push(Completion {
                 label: b.name.to_string(),
@@ -2030,8 +2049,19 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
         Some(t) => t,
         None => return Vec::new(),
     };
+    let mut out = members_of(analysis, &ty, line);
+    // A type without a member of its own answers with its base's.
+    if let Some(base) = declared_name(&ty).and_then(|n| analysis.bases.get(n)) {
+        let own: std::collections::HashSet<String> = out.iter().map(|c| c.label.clone()).collect();
+        let of_base = members_of(analysis, base, line).into_iter();
+        out.extend(of_base.filter(|c| !own.contains(&c.label)));
+    }
+    out
+}
 
-    let mut out: Vec<Completion> = builtin_methods_for(&ty)
+/// The members of a value of `ty` itself, no base of it.
+fn members_of(analysis: &Analysis, ty: &Type, line: usize) -> Vec<Completion> {
+    let mut out: Vec<Completion> = builtin_methods_for(ty)
         .iter()
         .map(|b| Completion {
             label: b.name.to_string(),
@@ -2063,7 +2093,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
     }
     // A named record receiver offers its declaration's fields; an inline
     // structural receiver offers its own.
-    match &ty {
+    match ty {
         Type::Record(fields) => {
             for f in fields {
                 out.push(Completion {
@@ -2075,7 +2105,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
             }
         }
         _ => {
-            let n = declared_name(&ty);
+            let n = declared_name(ty);
             let fields = analysis
                 .record_fields
                 .iter()
@@ -2084,14 +2114,14 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
         }
     }
     // The functions of the home of the receiver's type, which `x.f()` reaches.
-    if let Some(key) = crate::types::home_key(&ty) {
+    if let Some(key) = crate::types::home_key(ty) {
         let home = analysis.homes.iter().find(|h| h.name == key);
         out.extend(
             home.into_iter()
                 .flat_map(|h| h.members.iter().map(home_completion)),
         );
     }
-    let methods = impl_members_of(analysis, &ty).chain(bound_members(analysis, &ty, line));
+    let methods = impl_members_of(analysis, ty).chain(bound_members(analysis, ty, line));
     // An `any P` has `P`'s members, and an impl of `P` that repeats them.
     let mut seen = std::collections::HashSet::new();
     out.extend(
@@ -2739,7 +2769,10 @@ fn decl_symbols(
     for t in &program.intrinsic_types {
         if keep(Of::Type, &t.name, t.exported) {
             // That the compiler supplies it changes nothing for one who uses it.
-            let detail = format!("type {}{}", t.name, binder(&t.type_params));
+            let detail = match crate::prelude::stated_text(&t.name) {
+                Some(d) => format!("type {d}"),
+                None => format!("type {}{}", t.name, binder(&t.type_params)),
+            };
             let s = sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone());
             out.push(one(Of::Type, s));
         }
@@ -3679,6 +3712,10 @@ fn binder(params: &[ast::TypeParam]) -> String {
 pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
     let name = format!("{}{}", say.name(&t.name), binder(&t.type_params));
+    // The part of the `where` that limits the parameters shows for every type.
+    let limit = (t.limit.as_ref())
+        .map(|l| format!(" where {}", crate::checker::pred_summary(l)))
+        .unwrap_or_default();
     match &t.base {
         Type::Record(fields) => {
             let fs = fields
@@ -3690,7 +3727,7 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
                 })
                 .collect::<Vec<_>>()
                 .join(", ");
-            format!("type {name} = {{ {fs} }}")
+            format!("type {name} = {{ {fs} }}{limit}")
         }
         _ => {
             let s = say.ty(&t.base).to_string();
@@ -3946,6 +3983,19 @@ pub fn module_doc(source: &str) -> ModuleDoc {
             doc: t.doc.clone(),
             members: member_doc_lines(t, &program.type_decls),
         });
+    }
+    // A type of the machine, where its declaration says more than its name.
+    for t in program.intrinsic_types.iter().filter(|t| t.exported) {
+        if let Some(d) = crate::prelude::stated_text(&t.name) {
+            exports.push(DocExport {
+                name: t.name.clone(),
+                kind: SymbolKind::Type,
+                line: t.line,
+                signature: format!("type {d}"),
+                doc: t.doc.clone(),
+                members: Vec::new(),
+            });
+        }
     }
     // Declaration order; a tie (synthetic only) falls back to the name.
     exports.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
@@ -4472,7 +4522,7 @@ fn mods_default_lib() -> SemMods {
 }
 
 /// A built-in method or function the checker handles inline, such as
-/// `Array.push` or `Logger.info`: a [`crate::prelude::Builtin`] row with hover
+/// `Array.push`: a [`crate::prelude::Builtin`] row with hover
 /// text, named by its method spelling. It has no definition site.
 #[derive(Clone)]
 struct BuiltinMethod {
@@ -4833,6 +4883,34 @@ mod tests {
                 (Some("api.vyrn"), 3)
             );
         }
+    }
+
+    #[test]
+    fn a_narrowed_type_has_its_own_members_and_its_bases() {
+        use crate::loader::LoadOptions;
+        let root = "protocol Label { fn label(self) -> String }\n\
+                    impl Label for String { fn label(self) -> String { return \"\" } }\n\
+                    type Tone = String where value =~ \"soft|solid\"\n\
+                    impl Tone { fn trim(self) -> String { return \"\" } }\n\
+                    fn main() -> Int64 {\n\
+                    \x20   let c: Tone = \"soft\"\n\
+                    \x20   return if c.startsWith(\"s\") { c.byteLength } else { 0 }\n\
+                    }";
+        let opts = LoadOptions {
+            std_root: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std").into()),
+            ..Default::default()
+        };
+        let resolver = crate::loader::DiskResolver;
+        let a = analyze_linked(root, "main.vyrn", &opts, &resolver, None);
+        assert!(a.diagnostics.is_empty(), "diags: {:?}", a.diagnostics);
+        let labels: Vec<String> = (member_completions(&a, 7, 19).into_iter())
+            .map(|c| c.label)
+            .collect();
+        for want in ["startsWith", "replace", "byteLength", "label", "trim"] {
+            let n = labels.iter().filter(|l| *l == want).count();
+            assert_eq!(n, 1, "{want}: {labels:?}");
+        }
+        assert!(resolve(&a, 7, 19).is_some(), "`startsWith` has a hover");
     }
 
     #[test]
@@ -5437,6 +5515,25 @@ fn main() -> Int64 {
         );
         let r = resolve(&a, 4, 9).expect("y resolves");
         assert!(r.hover.contains("y: Port | Age"), "{}", r.hover);
+    }
+
+    #[test]
+    fn a_type_hovers_with_the_limit_of_its_declaration() {
+        let a = analyze(
+            "type Ring<T, N: UInt32> = { v: Array<T, N> } where sizeOf<T>() * N <= 64
+fn f(r: Ring<Int8, 4>, v: Simd<Float32, 4>, n: Int<8>) -> Int64 {
+    return 0
+}
+",
+        );
+        for (col, limit) in [
+            (9, "where sizeOf<T>() * N <= 64"),
+            (27, "where sizeOf<T>() * N == 16 || "),
+            (48, "where N == 8 || N == 16 || "),
+        ] {
+            let r = resolve(&a, 2, col).expect("a type resolves");
+            assert!(r.hover.contains(limit), "{col}: {}", r.hover);
+        }
     }
 
     #[test]

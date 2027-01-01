@@ -38,9 +38,13 @@ impl<'a> Judge<'a> {
                     self.give(Given::Nil(t));
                 }
                 (Flow::Truncate { .. }, None)
-                | (Flow::Append { .. } | Flow::Write { .. } | Flow::SwapOut { .. }, _) => {
-                    self.writes(st, args, line)
-                }
+                | (
+                    Flow::Append { .. }
+                    | Flow::Write { .. }
+                    | Flow::SwapOut { .. }
+                    | Flow::Items { .. },
+                    _,
+                ) => self.writes(st, args, line),
             }
         }
         // The atoms each flow states of `t` and the arguments; one that

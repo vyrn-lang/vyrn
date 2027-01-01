@@ -1,9 +1,10 @@
+import { Duration } from "std/duration"
 import { Cache, slow } from "./defaulted"
 import { print } from "std/io"
 import { join, sleep } from "std/task"
 
 fn same<T>(x: consume T, ms: Int64 = 1) -> T {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return x
 }
 

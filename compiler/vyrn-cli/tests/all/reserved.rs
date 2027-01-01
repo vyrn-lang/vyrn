@@ -21,19 +21,16 @@ fn vyrn(verb: &str, file: &std::path::Path) -> String {
 /// own function (`Array.push`) is no top-level name.
 fn names() -> Vec<String> {
     let rows = (vyrn_frontend::prelude::builtins().iter()).map(|b| b.name.to_string());
-    let std = std::fs::read_dir(common::examples_dir().join("../std")).unwrap();
-    let intrinsics = std
-        .map(|f| f.unwrap().path())
-        .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
-        .flat_map(|p| {
-            let text = std::fs::read_to_string(p).unwrap();
-            let decl = |l: &str| {
-                let l = l.strip_prefix("export ").unwrap_or(l);
-                let name = l.strip_prefix("intrinsic fn ")?.split(['(', '<']).next()?;
-                Some(name.to_string())
-            };
-            text.lines().filter_map(decl).collect::<Vec<_>>()
-        });
+    let std = common::std_files(&common::examples_dir().join("../std"));
+    let intrinsics = (std.into_iter()).flat_map(|p| {
+        let text = std::fs::read_to_string(p).unwrap();
+        let decl = |l: &str| {
+            let l = l.strip_prefix("export ").unwrap_or(l);
+            let name = l.strip_prefix("intrinsic fn ")?.split(['(', '<']).next()?;
+            Some(name.to_string())
+        };
+        text.lines().filter_map(decl).collect::<Vec<_>>()
+    });
     let mut out: Vec<String> = rows
         .chain(intrinsics)
         .filter(|n| n.chars().all(|c| c.is_ascii_alphanumeric()))
@@ -120,19 +117,17 @@ fn an_extern_takes_no_builtins_name() {
     }
 }
 
-/// A type word converts where it is called, so no function takes one. The refusal names
+/// A built-in type's name converts where it is called, so no function takes one. The refusal names
 /// the declaration alone, in the root and in an imported module, though std's own text
 /// spells most of the words.
 #[test]
-fn no_function_takes_a_type_word() {
+fn no_function_takes_a_built_in_types_name() {
     let dir = common::scratch("type-words");
-    let words: Vec<&str> = (vyrn_frontend::lexer::CONTEXTUAL.iter().copied())
-        .filter(|w| w.starts_with(|c: char| c.is_ascii_uppercase()))
-        .collect();
+    let words: Vec<&str> = vyrn_frontend::spelled::names().collect();
     assert!(words.contains(&"Int64"), "{words:?}");
     let main = "import { print } from \"std/io\"\n\
-                import { parseInt64 } from \"std/num\"\n\
-                fn main() -> Int64 {\n    print(parseInt64(\"1\") ?? 0)\n    return 0\n}\n";
+                import { f64Str } from \"std/num\"\n\
+                fn main() -> Int64 {\n    print(f64Str(1.5))\n    return 0\n}\n";
     let (own, root) = (dir.join("own.vyrn"), dir.join("root.vyrn"));
     std::fs::write(&root, format!("import {{ one }} from \"./lib\"\n{main}")).unwrap();
     for w in words {
@@ -191,4 +186,11 @@ fn an_alias_leaves_the_builtin_its_name() {
         let got = vyrn("check", &f);
         assert!(!got.contains("is not in scope"), "{n}: {got}");
     }
+}
+
+/// `at(w, 0)` is the `at` of `w`'s own type, not the built-in a generator calls.
+#[test]
+fn a_projection_called_by_its_name_is_its_receivers() {
+    let example = common::examples_dir().join("projectionfree.vyrn");
+    assert_eq!(vyrn("run", &example), "2\n2\n3\n");
 }

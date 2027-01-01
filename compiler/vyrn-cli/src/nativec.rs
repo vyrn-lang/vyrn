@@ -54,8 +54,6 @@ pub struct Objects {
 pub struct Uses {
     /// The host operations the module starts ([`vyrn_codegen::toolchain::host_ops`]).
     pub ops: Vec<String>,
-    /// The module runs kernels ([`vyrn_codegen::toolchain::GPU_C`]).
-    pub kernels: bool,
     /// The module throws ([`vyrn_codegen::toolchain::throws`]).
     pub throws: bool,
 }
@@ -112,17 +110,15 @@ impl Native {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
 
-        let version = Command::new(clang)
-            .arg("--version")
-            .output()
-            .map_err(|e| eprintln!("error: failed to run clang ({}): {e}", clang.display()))?;
+        let version = vyrn_codegen::toolchain::version_text(clang)
+            .ok_or_else(|| eprintln!("error: failed to run clang ({})", clang.display()))?;
         let mut key = Vec::new();
         let mut part = |b: &[u8]| {
             key.extend((b.len() as u64).to_le_bytes());
             key.extend(b);
         };
         part(b"vyrn native cache 2");
-        part(&version.stdout);
+        part(&version);
         part(w2c.version.as_bytes());
         part(&read(&simde.join("simde").join("simde-common.h"))?);
         part(flags.join("\n").as_bytes());
@@ -192,12 +188,26 @@ impl Native {
 
     /// Returns the objects of `module`, the program's wasm: its own code and
     /// the WASI host written for it.
-    /// `foreign` are the C functions it calls.
+    /// `foreign` are the C functions it calls. Under `quick`, `vyrn-x64` writes the
+    /// program's own code where it can.
     pub fn program(
         &self,
         module: &[u8],
         foreign: &[vyrn_codegen::cglue::Row],
+        quick: bool,
     ) -> Result<Objects, ()> {
+        if quick {
+            let own = match vyrn_x64::target::Arch::HERE {
+                Some(arch) if cfg!(target_os = "linux") => {
+                    vyrn_x64::object::compile(arch, module, vyrn_frontend::par::threads())
+                }
+                _ => Err("`--quick` writes machine code only for x86-64, and for ARM on Linux, and on Windows only for programs without C libraries".to_string()),
+            };
+            match own {
+                Ok(object) => return self.linked_to(object, foreign),
+                Err(e) => eprintln!("note: clang builds this program, since {e}"),
+            }
+        }
         let pch = self.pch()?;
         // Headers that cannot be listed get a key no other build has.
         let deps = self.dir.join("pre.h.d");
@@ -222,9 +232,8 @@ impl Native {
             },
         );
         let mut paths = built.into_iter().collect::<Result<Vec<_>, ()>>()?;
-        let stem = named("host", &[headers, host.as_bytes()]);
-        paths.push(self.compiled(&stem, &host, &[])?);
-        let mut text = format!("{} {} {}\n", uses.kernels, uses.throws, uses.ops.join(" "));
+        paths.push(self.host(headers, &host)?);
+        let mut text = format!("{} {}\n", uses.throws, uses.ops.join(" "));
         for p in &paths {
             text.push_str(&p.file_name().unwrap_or_default().to_string_lossy());
             text.push('\n');
@@ -235,16 +244,42 @@ impl Native {
         Ok(Objects { paths, uses })
     }
 
+    /// The object of `text`, the host's C written for one program.
+    fn host(&self, headers: &[u8], text: &str) -> Result<PathBuf, ()> {
+        let stem = named("host", &[headers, text.as_bytes()]);
+        self.compiled(&stem, text, &[])
+    }
+
+    /// The objects of a program whose own code is `object`: that file, the memory's C and
+    /// the host's.
+    fn linked_to(
+        &self,
+        object: vyrn_x64::object::Object,
+        foreign: &[vyrn_codegen::cglue::Row],
+    ) -> Result<Objects, ()> {
+        // Writing it costs less than checking a copy an earlier build left.
+        let own = self.dir.join(named("x64", &[&object.elf]) + ".o");
+        place_file(&own, &object.elf)?;
+        let host = vyrn_codegen::toolchain::wasi_host_c(&object.header, foreign);
+        let paths = vec![
+            own,
+            self.host_part("reserve", vyrn_x64::MEMORY_C)?,
+            self.host(b"", &host)?,
+        ];
+        prune(&self.dir, PROGRAMS_CAP, IN_USE);
+        let ops = vyrn_codegen::toolchain::host_ops(&object.header);
+        let uses = Uses { ops, throws: false };
+        Ok(Objects { paths, uses })
+    }
+
     /// The objects the list `name` holds, while every one of them is whole.
     fn listed(&self, name: &str) -> Option<Objects> {
         let path = self.dir.join(name);
         let text = std::fs::read_to_string(&path).ok()?;
         let mut lines = text.lines();
-        let (kernels, rest) = lines.next()?.split_once(' ')?;
-        let (throws, ops) = rest.split_once(' ')?;
+        let (throws, ops) = lines.next()?.split_once(' ')?;
         let uses = Uses {
             ops: ops.split_whitespace().map(str::to_string).collect(),
-            kernels: kernels.parse().ok()?,
             throws: throws.parse().ok()?,
         };
         let paths = lines
@@ -270,7 +305,6 @@ impl Native {
         let host = vyrn_codegen::toolchain::wasi_host_c(&c.header, foreign);
         let uses = Uses {
             ops: vyrn_codegen::toolchain::host_ops(&c.header),
-            kernels: vyrn_codegen::toolchain::runs_kernels(&c.header),
             throws: vyrn_codegen::toolchain::throws(&c.header),
         };
         Ok((c.texts(), host, uses))
@@ -468,7 +502,7 @@ impl Native {
 
 /// The prefixes of the entries that belong to programs, which
 /// [`prune`] bounds.
-const PROGRAM_ENTRIES: [&str; 3] = ["prog-", "part-", "host-"];
+const PROGRAM_ENTRIES: [&str; 4] = ["prog-", "part-", "host-", "x64-"];
 
 /// Removes the programs' least recently used entries in `dir` above `cap`
 /// bytes together, but none used within `in_use`. Every failure is ignored: a
@@ -538,7 +572,14 @@ fn sum_of(path: &Path) -> PathBuf {
 /// Marks the entry at `path` as used now, for [`prune`]. A failure
 /// only makes the entry look older.
 fn touch(path: &Path) {
-    if let Ok(f) = std::fs::File::options().append(true).open(path) {
+    let mut open = std::fs::File::options();
+    #[cfg(not(windows))]
+    open.append(true);
+    // The right to change attributes alone (`FILE_WRITE_ATTRIBUTES`): a handle that may write
+    // makes the linker of a build beside this one fail to open the object.
+    #[cfg(windows)]
+    std::os::windows::fs::OpenOptionsExt::access_mode(&mut open, 0x100);
+    if let Ok(f) = open.open(path) {
         let _ = f.set_modified(std::time::SystemTime::now());
     }
 }
@@ -563,6 +604,34 @@ fn fed(c: &mut Command, input: Option<&str>) -> std::io::Result<std::process::Ex
 const TLS_LIB: &[u8] = include_bytes!(env!("VYRN_TLS_LIB"));
 const TLS_H: &str = include_str!(env!("VYRN_TLS_H"));
 const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
+
+/// The program of `module` as a finished executable, with no C and no linker, or why it
+/// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
+/// calls: a linker has to add those of a project's own libraries.
+pub fn ready(module: &[u8], foreign: &[vyrn_codegen::cglue::Row]) -> Result<Vec<u8>, String> {
+    // None for a module with 64-bit addresses, which no build makes yet.
+    const HOSTS: [[&[u8]; 2]; 2] = [
+        [include_bytes!(env!("VYRN_READY_HOST")), &[]],
+        [include_bytes!(env!("VYRN_READY_FULL")), &[]],
+    ];
+    if let Some(row) = foreign.iter().find(|r| !vyrn_cli::clib::is_built_in(r)) {
+        return Err(format!("the C library `{}`", row.library));
+    }
+    // The host holds the Mozilla roots alone. A name in the module follows its length.
+    let sends = || module.windows(14).any(|w| w == b"\x09vyrn_wait\x03tls");
+    if std::env::var_os("VYRN_TEST_TLS_ROOT").is_some() && sends() {
+        return Err("a TLS root of its own".into());
+    }
+    let threads = vyrn_frontend::par::threads();
+    let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;
+    vyrn_x64::program::finish(HOSTS, module, threads, stack, |name| {
+        let prefix = vyrn_frontend::trap::PREFIX;
+        format!(
+            "{prefix}{}\n",
+            vyrn_frontend::trap::extern_unavailable(name)
+        )
+    })
+}
 
 /// Writes `bytes` to `path` whole, through a temporary and a rename, so a concurrent build
 /// reads all of it or none.
@@ -721,6 +790,31 @@ mod tests {
         assert_eq!(left(20), [true, false, false, true, true]);
         assert_eq!(left(0), [true, false, false, false, true]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A linker shares what it reads with readers only. A build beside it still marks the
+    /// object as used, so its handle is one that the linker's open does not meet.
+    #[test]
+    #[cfg(windows)]
+    fn an_object_a_linker_reads_is_marked_as_used() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let object = scratch("touch");
+        std::fs::write(&object, "").unwrap();
+        let used = || std::fs::metadata(&object).unwrap().modified().unwrap();
+        let old = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        let f = std::fs::File::options().write(true).open(&object).unwrap();
+        f.set_modified(old).unwrap();
+        drop(f);
+        assert_eq!(used(), old);
+        let linker = std::fs::File::options()
+            .read(true)
+            .share_mode(1)
+            .open(&object)
+            .unwrap();
+        touch(&object);
+        assert_ne!(used(), old);
+        drop(linker);
+        std::fs::remove_dir_all(object.parent().unwrap()).unwrap();
     }
 
     #[test]

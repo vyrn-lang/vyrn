@@ -1,7 +1,9 @@
 /// Compares a test's text with the one a file keeps, and shows what changed.
 ///
 /// ```vyrn
+/// import { toHtmlString } from "std/html"
 /// import { assertSnapshot } from "std/snapshot"
+/// import { cartPage } from "./shop"
 ///
 /// test "the cart page" {
 ///     assertSnapshot("cart.html", toHtmlString(cartPage([])))
@@ -66,7 +68,7 @@ fn refused(name: String, text: String) -> Option<String> {
         return Some("\{why}. Snapshots go under the directory `vyrn test` runs in")
     }
     if let Err(why) = writeFile(path, text) {
-        return Some(why)
+        return Some("\{why}")
     }
     return None
 }

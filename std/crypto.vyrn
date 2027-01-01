@@ -21,7 +21,7 @@
 
 import { assert, assertEq } from "std/assert"
 import { readUIntBig } from "std/bytes"
-import { hexEncodeBytes } from "std/codecs"
+import { hexEncode } from "std/codecs"
 import { bigEndian, sha1, shaPadding } from "std/hash"
 
 /// `n` unpredictable bytes from the host's CSPRNG: a key, a salt or a session
@@ -272,17 +272,17 @@ fn repeated(unit: String, times: Int64) -> Array<UInt8> {
 fn macHex(key: Array<UInt8>, data: String) -> String {
     let mut mac: Hmac<Sha256> = hmac(key)
     mac.update(bytes(data))
-    return hexEncodeBytes(mac.finish())
+    return hexEncode(mac.finish())
 }
 
 test "SHA-256 matches FIPS 180-4's examples" {
-    assertEq(hexEncodeBytes(sha256([])), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
-    assertEq(hexEncodeBytes(sha256(bytes("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    assertEq(hexEncode(sha256([])), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    assertEq(hexEncode(sha256(bytes("abc"))), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     assertEq(
-        hexEncodeBytes(sha256(bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))),
+        hexEncode(sha256(bytes("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"))),
         "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
     )
-    assertEq(hexEncodeBytes(sha256(repeated("a", 1000000))), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
+    assertEq(hexEncode(sha256(repeated("a", 1000000))), "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0")
 }
 
 test "a hash is of the whole input, however it is cut" {
@@ -320,7 +320,7 @@ test "HMAC takes another hash" {
     // RFC 2202, case 2.
     let mut mac: Hmac<Sha1> = hmac(bytes("Jefe"))
     mac.update(bytes("what do ya want for nothing?"))
-    assertEq(hexEncodeBytes(mac.finish()), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79")
+    assertEq(hexEncode(mac.finish()), "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79")
 }
 
 test "timingSafeEqual is equality" {

@@ -1,2 +1,2 @@
-copy_from_refuses_a_task.vyrn:13:8: this copies a value of `Task<Int64>`, which has a release and no `impl Copy`, so both copies would release it
+copy_from_refuses_a_task.vyrn:14:8: this copies a value of `Task<Int64>`, which has a release and no `impl Copy`, so both copies would release it
   fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`

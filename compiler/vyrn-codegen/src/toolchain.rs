@@ -5,8 +5,10 @@
 //! the driver, because the wasm generation engine is an excluded
 //! crate and this crate is the nearest one both depend on.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 /// Step 1 of every tool's order: a variable naming a path, honoured only when
@@ -209,13 +211,7 @@ pub fn wasm2c_from(start: &Path) -> Result<Option<Wasm2c>, String> {
             exe.display()
         ));
     }
-    let version = Command::new(&exe)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| first_line(&o.stdout))
-        .unwrap_or_else(|| UNKNOWN_VERSION.to_string());
+    let version = version(&exe);
     Ok(Some(Wasm2c {
         exe,
         version,
@@ -266,20 +262,6 @@ const HEADER_MARKER: &str = "/* @VYRN_W2C_HEADER@ */";
 /// The TLS client, which a module that imports `vyrn_wait.tls` links
 /// beside the host: the operations of `vyrn-cli/src/tls.rs`.
 pub const WASI_TLS_C: &str = concat!(include_str!("wasi_ops.h"), include_str!("wasi_tls.c"));
-
-/// The GPU host, which a module that imports `vyrn_gpu` links beside the host, and which
-/// `vyrn` links for `vyrn run`: a Vulkan dispatch over the contract of `gpu.h`.
-pub const GPU_C: &str = concat!(
-    include_str!("gpu.h"),
-    include_str!("gpu_vk.h"),
-    include_str!("gpu.c")
-);
-
-/// Whether the module whose wasm2c header is `w2c_header` runs kernels: it imports
-/// `vyrn_gpu`, so its host defines `VYRN_GPU` and links [`GPU_C`].
-pub fn runs_kernels(w2c_header: &str) -> bool {
-    w2c_header.contains("w2c_vyrn__gpu_host")
-}
 
 /// Whether the module whose wasm2c header is `w2c_header` throws: it holds a region with an
 /// `else`, and its program links wabt's `wasm-rt-exceptions-impl.c`.
@@ -427,17 +409,13 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             block.push_str("#define VYRN_TURNS 1\n");
         }
     }
-    if runs_kernels(w2c_header) {
-        block.push_str("#define VYRN_GPU 1\n");
-        block.push_str(include_str!("gpu.h"));
-    }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
         block.push_str(&stubs);
     }
     if !calls.is_empty() {
         block.push_str(
-            "struct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
+            "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
         );
     }
     WASI_HOST_C
@@ -446,8 +424,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
         .replacen(HEADER_MARKER, w2c_header, 1)
 }
 
-/// The import `sym` of the C function at `k` of the module's rows. Only the main
-/// instance calls one: `std/par` takes no function that does.
+/// The import `sym` of the C function at `k` of the module's rows, on the memory of the
+/// instance that calls it. One thread at a time is in a library.
 fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     use std::fmt::Write;
     let f = crate::cglue::symbol(k);
@@ -465,7 +443,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     }
     let _ = writeln!(
         c,
-        "    const char* e = {f}(g_inst.w2c_memory.data, s);\n    if (e) {{\n        \
+        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) {{\n        \
          fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
     );
     let _ = match ret {
@@ -607,20 +585,32 @@ pub fn find_clang() -> Option<PathBuf> {
 /// libc and linker, so no portable archive builds everywhere. Memoized for the
 /// process, because `--version` is a spawn on a hot path.
 pub fn clang_from() -> Option<(PathBuf, String, &'static str)> {
-    static FOUND: std::sync::OnceLock<Option<(PathBuf, String, &'static str)>> =
-        std::sync::OnceLock::new();
+    static FOUND: OnceLock<Option<(PathBuf, String, &'static str)>> = OnceLock::new();
     FOUND.get_or_init(discover_clang).clone()
 }
 
-/// The first line of `clang --version`, trimmed and not normalized, or
+/// What `exe --version` prints, or `None` if it does not run or fails. Each
+/// executable is asked once per process, since a spawn costs 10 ms and more; a
+/// second caller waits for the first one's answer.
+pub fn version_text(exe: &Path) -> Option<Arc<Vec<u8>>> {
+    type Answer = Arc<OnceLock<Option<Arc<Vec<u8>>>>>;
+    static ASKED: Mutex<BTreeMap<PathBuf, Answer>> = Mutex::new(BTreeMap::new());
+    let answer = {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        asked.entry(exe.to_path_buf()).or_default().clone()
+    };
+    let ask = || {
+        let out = Command::new(exe).arg("--version").output().ok()?;
+        out.status.success().then(|| Arc::new(out.stdout))
+    };
+    answer.get_or_init(ask).clone()
+}
+
+/// The first line of [`version_text`], trimmed and not normalized, or
 /// [`UNKNOWN_VERSION`].
-fn clang_version(exe: &Path) -> String {
-    Command::new(exe)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| first_line(&o.stdout))
+fn version(exe: &Path) -> String {
+    version_text(exe)
+        .and_then(|t| first_line(&t))
         .unwrap_or_else(|| UNKNOWN_VERSION.to_string())
 }
 
@@ -637,21 +627,20 @@ fn discover_clang() -> Option<(PathBuf, String, &'static str)> {
     if let Ok(c) = std::env::var("CLANG") {
         let p = PathBuf::from(c);
         if p.exists() {
-            let v = clang_version(&p);
+            let v = version(&p);
             return Some((p, v, "override: environment"));
         }
     }
     // If `clang --version` runs from PATH, use the bare name.
-    if let Ok(out) = Command::new("clang").arg("--version").output() {
-        if out.status.success() {
-            let v = first_line(&out.stdout).unwrap_or_else(|| UNKNOWN_VERSION.to_string());
-            return Some((PathBuf::from("clang"), v, "discovered: PATH"));
-        }
+    let named = PathBuf::from("clang");
+    if version_text(&named).is_some() {
+        let v = version(&named);
+        return Some((named, v, "discovered: PATH"));
     }
     if cfg!(windows) {
         let default = PathBuf::from(windows_clang!());
         if default.exists() {
-            let v = clang_version(&default);
+            let v = version(&default);
             return Some((default, v, concat!("discovered: ", windows_clang!())));
         }
     }

@@ -6,13 +6,22 @@ A `Handle<T>` is a plain value: a slot, the generation live when it was
 issued, and the identity of the container that issued it. It owns no heap, so
 it copies freely and is never released.
 
-    import { Slots, Handle, newSlots, insert, remove, get } from "std/slots"
+```vyrn
+import { print } from "std/io"
+import { Slots } from "std/slots"
 
-    let mut people: Slots<Person> = newSlots()
-    let h = insert(people, Person { name: "ada" })
-    people[h].name = "lovelace"       // traps on a dead handle, like a[i] on OOB
-    match get(people, h) { Some(p) => .., None => .. }     // liveness as a value
-    let gone = remove(people, h)      // the payload; the generation bumps
+type Person = { name: String }
+
+fn rename() -> Option<Person> {
+    let mut people: Slots<Person> = Slots.new()
+    let h = people.insert(Person { name: "ada" })
+    people[h].name = "lovelace"  // stops the program if `h` is dead, as `a[i]` does out of bounds
+    if let Some(p) = people.get(h) {
+        print(p.name)
+    }
+    return people.remove(h)  // every copy of `h` is dead from here
+}
+```
 
 A handle from another container of the same element type is dead, not
 plausible: every container takes an identity and every handle carries it.
@@ -43,40 +52,40 @@ iteration order and then the last `free`, the most recently freed first.
 at their positions, so `remove` is O(1) and moves a payload out, and
 iteration reads `vals` in order.
 
-## newSlots
+## Slots.new
 
 ```vyrn
-fn newSlots<T>() -> Slots<T>
+fn Slots.new<T>() -> Slots<T>
 ```
 
 An empty slab. The element type comes from the context:
-`let mut people: Slots<Person> = newSlots()`.
+`let mut people: Slots<Person> = Slots.new()`.
 
-## insert
+## Slots.insert
 
 ```vyrn
-fn insert<T>(s: modify Slots<T>, v: consume T) -> Handle<T>
+fn Slots.insert<T>(modify self: Slots<T>, v: consume T) -> Handle<T>
 ```
 
 Puts `v` in the slab and returns a handle to it. Reuses a free slot when there
 is one: the first free position is the one after the live ones, where `v`
 lands.
 
-## alive
+## Slots.alive
 
 ```vyrn
-fn alive<T>(s: Slots<T>, h: Handle<T>) -> Bool
+fn Slots.alive<T>(self: Slots<T>, h: Handle<T>) -> Bool
 ```
 
-Whether `h` still names a live element of `s`. False for a handle from
+Whether `h` still names a live element. False for a handle from
 another container, an out-of-range slot, a slot whose generation has moved
 on, and a free slot: `remove` sets the generation the next `insert` will
 issue, so a handle built by hand can match a free slot's generation.
 
-## get
+## Slots.get
 
 ```vyrn
-fn get<T>(s: Slots<T>, h: Handle<T>) -> Option<T>
+fn Slots.get<T>(self: Slots<T>, h: Handle<T>) -> Option<T>
 ```
 
 The element `h` names, copied out, or `None` when `h` is not alive.
@@ -84,36 +93,28 @@ The element `h` names, copied out, or `None` when `h` is not alive.
 Use `s[h]` to read in place, or `if let Some(v) = s.tryAt(h)` when the value
 does not outlive the test; neither copies.
 
-## remove
+## Slots.remove
 
 ```vyrn
-fn remove<T>(s: modify Slots<T>, h: Handle<T>) -> Option<T>
+fn Slots.remove<T>(modify self: Slots<T>, h: Handle<T>) -> Option<T>
 ```
 
-Takes the element `h` names out of `s`: bumps the slot's generation, so every
+Takes the element `h` names out: bumps the slot's generation, so every
 handle to it is dead, and returns the slot to the free list. Answers the
 element, or `None` when `h` was not alive, so removing twice is a no-op.
 
-## count
+## Slots.capacity
 
 ```vyrn
-fn count<T>(s: Slots<T>) -> Int64
-```
-
-How many elements are live.
-
-## capacity
-
-```vyrn
-fn capacity<T>(s: Slots<T>) -> Int64
+fn Slots.capacity<T>(self: Slots<T>) -> Int64
 ```
 
 How many slots the table holds, live and free together.
 
-## handles
+## Slots.handles
 
 ```vyrn
-fn handles<T>(s: Slots<T>) -> Array<Handle<T>>
+fn Slots.handles<T>(self: Slots<T>) -> Array<Handle<T>>
 ```
 
 A handle to every live element, in iteration order.

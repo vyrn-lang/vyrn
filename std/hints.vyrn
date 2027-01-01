@@ -7,8 +7,9 @@
 /// project's levels and waivers once and returns the reports:
 ///
 /// ```vyrn
+/// import { Warning } from "std/diag"
+/// import { readFile } from "std/fs"
 /// import { Finding, noPolicy, reports } from "std/hints"
-/// import { Severity } from "std/diag"
 ///
 /// export gen fn myHints(path: String) -> Code {
 ///     let src = match readFile(path) { Ok(t) => t, Err(e) => "" }

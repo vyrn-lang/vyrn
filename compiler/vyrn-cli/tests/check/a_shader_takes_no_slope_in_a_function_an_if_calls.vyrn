@@ -1,0 +1,29 @@
+import { Gpu } from "std/gpu"
+import { Ink, Pixel, Placed, Renderer, ink } from "std/scene"
+import { Vec4, vec3, vec4 } from "std/vector"
+
+type Corner = { at: Vec4, across: Float32 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+fn corner(scene: Int64, i: Int64) -> Corner {
+    let x = Float32(i % 2)
+    let y = Float32(i / 2)
+    return Corner { at: vec4(x, y, 0.5, 1.0), across: x }
+}
+
+fn edge(pixel: Pixel, across: Float32) -> Float32 { return pixel.dx(across) }
+
+fn color(scene: Int64, c: Corner, pixel: Pixel) -> Ink {
+    if c.across > 0.5 { return ink(vec3(1.0, edge(pixel, c.across), 0.0)) }
+    return ink(vec3(0.0, 0.0, 0.0))
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(renderer) = Renderer.hidden(gpu, 64, 64) else { return 1 }
+    let Ok(_) = renderer.pipeline(corner, color) else { return 1 }
+    return 0
+}

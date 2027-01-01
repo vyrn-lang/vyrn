@@ -545,6 +545,9 @@ pub struct Await {
     /// The `await`'s call, the plan's key for the edge's releases.
     pub site: NodeId,
     pub line: usize,
+    /// Whether the call is of a bound's member, so the type decides whether it
+    /// waits ([`crate::effects::Mark::AwaitBound`]).
+    pub bound: bool,
 }
 
 /// A `fn` parameter position that reads its argument. A pass-through
@@ -1261,7 +1264,7 @@ impl Rhs {
         (crate::types::decl_name(&names[c.index()].ty) == Some(callee)).then_some(*c)
     }
 
-    fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {
+    pub fn operands(&self, f: &mut dyn FnMut(&Val, Use)) {
         match self {
             Rhs::Val(v) => f(v, Use::Read),
             Rhs::Read(p) | Rhs::Take(p) => p.operands(f),

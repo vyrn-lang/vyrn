@@ -1,0 +1,50 @@
+/// What a renderer refuses, and the draws that stop the program, one for each argument.
+import { print } from "std/io"
+import { args } from "std/env"
+import { Gpu } from "std/gpu"
+import { Ink, Pixel, Placed, Renderer, flat, ink } from "std/scene"
+import { Vec4, vec3 } from "std/vector"
+
+type Page = { shade: Float32 }
+
+type Corner = { at: Vec4 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+fn corner(page: Page, i: Int64) -> Corner {
+    return Corner { at: flat(if i % 3 == 1 { 3.0 } else { -1.0 }, if i % 3 == 2 { 3.0 } else { -1.0 }) }
+}
+
+fn color(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(vec3(page.shade, 1.0, 1.0)) }
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    for (wide, high) in [(4294967297, 8), (8, 4294967304), (1000000, 1)] {
+        match Renderer.hidden(gpu, wide, high, 1) {
+            Ok(_) => print("a picture of \{wide} by \{high}"),
+            Err(e) => print("\{wide} by \{high}: \{e.toString().startsWith("a picture on this GPU has sides of 1 to ")}"),
+        }
+    }
+    let Ok(renderer) = Renderer.hidden(gpu, 8, 8, 1) else { return 1 }
+    let Ok(other) = Renderer.hidden(gpu, 8, 8, 1) else { return 1 }
+    let Ok(target) = other.target(8, 8) else { return 1 }
+    let Ok(own) = renderer.target(8, 8) else { return 1 }
+    let Ok(all) = renderer.pipeline(corner, color) else { return 1 }
+    let how = if args().length > 0 { args()[0] } else { "" }
+    for turn in 0..40 {
+        let Some(frame) = renderer.next() else { return 1 }
+        frame.into(if how == "picture" { target } else { own }, vec3(0.0, 0.0, 0.0))
+        frame.background(vec3(0.0, 0.0, 0.0))
+        frame.draw(all, if how == "count" { 5000000000 } else { 3 }, Page { shade: 1.0 })
+    }
+    let mut white = 0
+    for p in renderer.pixels() ?? [] {
+        if p == 0xffffff {
+            white += 1
+        }
+    }
+    print("\{white} of 64 pixels are white")
+    return 0
+}

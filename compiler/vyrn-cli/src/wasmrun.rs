@@ -130,7 +130,7 @@ impl Record {
 }
 
 impl Run {
-    fn gauge(&self) -> Gauge {
+    pub fn gauge(&self) -> Gauge {
         match (&self.debugger, self.sampled, self.limited) {
             (Some(_), ..) => Gauge::Debug,
             (None, true, _) => Gauge::Time,
@@ -156,8 +156,6 @@ pub struct Extra {
     /// line 0 the table's address.
     checks: Arc<Vec<String>>,
     waits: Waits,
-    /// The arrays a GPU holds of this memory.
-    gpu: crate::gpu::Held,
     /// The samples of a guest under [`Gauge::Time`], and what makes them come.
     sampler: Option<(Sampler, Ticker)>,
     /// What moves the epoch of a guest under [`Gauge::Limit`].
@@ -171,6 +169,9 @@ pub struct Extra {
     lanes: Option<Lanes>,
     /// In an instance of such a thread, its turn to trap, and whether it took it.
     halts: Option<(Arc<Halts>, bool)>,
+    /// The library, a row of [`Compiled::foreign`], of the last C function the module called:
+    /// the module may hold an address of its memory.
+    outside: Option<usize>,
     /// Whether the instance outlives a trap ([`Resident`], [`entries::Entries`]).
     resident: bool,
     /// Whether a debugger may stop the module ([`enter`]).
@@ -776,7 +777,6 @@ fn open(
     let extra = Extra {
         checks: module.checks.clone(),
         waits: Waits::new(run),
-        gpu: Default::default(),
         sampler: None,
         limiter: None,
         record: run.record.clone().map(|keep| Record {
@@ -788,6 +788,7 @@ fn open(
         lanes: crew.is_some().then(|| module.lanes(run)),
         crew,
         halts: None,
+        outside: None,
         resident: false,
         debugged: run.debugger.is_some(),
         stops: false,
@@ -904,7 +905,6 @@ fn link_host(
         },
     )?;
     link_workers(linker)?;
-    link_gpu(linker)?;
     link_foreign(linker, module, foreign)?;
     // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
     // Only a browser page supplies that namespace. A terminal answers each
@@ -975,6 +975,7 @@ fn link_foreign(
                 })
                 .chain([0])
                 .collect();
+            c.data_mut().x.outside = Some(k);
             let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
             if let Err(why) = loaded.call(k, mem.data_mut(&mut c), &mut slots) {
                 c.data_mut().wasi.write_err(trap::line(&why).as_bytes());
@@ -1042,62 +1043,6 @@ fn link_workers(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
             let mem = (c.data().wasi.mem).ok_or_else(no_job)?;
             mem.write(&mut c, at as u32 as usize, &image.bytes)?;
             Ok(image.at)
-        },
-    )?;
-    Ok(())
-}
-
-/// The host functions of `std/gpu` over [`crate::gpu`].
-fn link_gpu(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
-    let module = vyrn_codegen::direct::GPU_IMPORTS;
-    let [lanes, send, home, drop] = vyrn_codegen::direct::GPU_HOST;
-    linker.func_wrap(
-        module,
-        lanes,
-        |mut c: Caller<'_, Host>,
-         code: i32,
-         size: i32,
-         spans: i32,
-         count: i32,
-         n: i32,
-         how: i32|
-         -> i32 {
-            let Some(mem) = c.data().wasi.mem else {
-                return 0;
-            };
-            let at = |v: i32| v as u32 as usize;
-            let (code, spans) = ((at(code), at(size)), (at(spans), at(count)));
-            let (bytes, host) = mem.data_and_store_mut(&mut c);
-            let gpu = &host.x.gpu;
-            i32::from(crate::gpu::run(
-                gpu, bytes, code, spans, n as u32, how as u32,
-            ))
-        },
-    )?;
-    type Copies = fn(&crate::gpu::Held, &mut [u8], u32, u32) -> bool;
-    let copies: [(&str, Copies); 2] = [
-        (send, crate::gpu::Held::send),
-        (home, crate::gpu::Held::home),
-    ];
-    for (name, copy) in copies {
-        linker.func_wrap(
-            module,
-            name,
-            move |mut c: Caller<'_, Host>, at: i32, len: i32| -> i32 {
-                let Some(mem) = c.data().wasi.mem else {
-                    return 0;
-                };
-                let (bytes, host) = mem.data_and_store_mut(&mut c);
-                i32::from(copy(&host.x.gpu, bytes, at as u32, len as u32))
-            },
-        )?;
-    }
-    linker.func_wrap(
-        module,
-        drop,
-        |c: Caller<'_, Host>, at: i32, end: i32| -> i32 {
-            c.data().x.gpu.drop_from(at as u32, end as u32);
-            0
         },
     )?;
     Ok(())
@@ -1455,7 +1400,54 @@ pub fn instantiate(
     })
 }
 
+/// What a module's `main` left behind: its memory, which holds all its state, and its clocks.
+/// Each worker of `--workers` starts from a copy.
+pub struct Left {
+    bytes: Vec<u8>,
+    started: std::time::Instant,
+    waits: std::time::Instant,
+    now: u64,
+}
+
+/// An instance of `module` that goes on from what `left` holds, so `_start` never runs in it.
+pub fn resume(module: &Compiled, run: &Run, left: &Left) -> Result<Resident, String> {
+    let mut r = instantiate(module, run, None)?;
+    let store = &mut r.store;
+    let mem = (store.data().wasi.mem).ok_or("the module has no memory")?;
+    let more = left.bytes.len().saturating_sub(mem.data_size(&*store));
+    let pages = (more as u64).div_ceil(mem.page_size(&*store));
+    (mem.grow(&mut *store, pages)).map_err(|e| format!("the worker's memory: {e}"))?;
+    mem.data_mut(&mut *store)[..left.bytes.len()].copy_from_slice(&left.bytes);
+    let host = store.data_mut();
+    host.wasi.count_from(left.started);
+    (host.x.waits.start, host.x.waits.now) = (left.waits, left.now);
+    Ok(r)
+}
+
 impl Resident {
+    /// What the module left, or why no copy of it can go on: what the module holds that is not
+    /// in its memory.
+    pub fn left(&self, module: &Compiled) -> Result<Left, String> {
+        let host = self.store.data();
+        if host.wasi.holds_files() {
+            return Err("leaves a file open".to_string());
+        }
+        if host.x.waits.net.sockets.holds() {
+            return Err("leaves a connection open".to_string());
+        }
+        if let Some(k) = host.x.outside {
+            let library = &module.foreign.0[k].library;
+            return Err(format!("calls the C library `{library}`"));
+        }
+        let mem = host.wasi.mem.ok_or("has no memory")?;
+        Ok(Left {
+            bytes: mem.data(&self.store).to_vec(),
+            started: host.wasi.started(),
+            waits: host.x.waits.start,
+            now: host.x.waits.now,
+        })
+    }
+
     /// What the calls so far measured ([`Outcome::profile`]).
     pub fn profile(&mut self) -> Option<Profile> {
         self.info.so_far(&self.inst, &mut self.store)

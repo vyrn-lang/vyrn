@@ -2,6 +2,7 @@
 // that runs goes on without an owner and frees its result at its end, one that
 // ended is freed at the trap, and a handle a fork argument moved into a worker
 // stays the worker's.
+import { Duration } from "std/duration"
 import { join, sleep } from "std/task"
 
 let mut freed: Int64 = 0
@@ -17,13 +18,13 @@ impl Owned for Note {
 }
 
 fn note(ms: Int64) -> Note {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return Note { n: 1 }
 }
 
 fn holdThenTrap(ms: Int64) -> Int64 {
     let p = fork note(ms)
-    await sleep(5)
+    await sleep(Duration.millis(5))
     panic("the holder trapped")
     return 0
 }
@@ -37,7 +38,7 @@ fn worker(p: consume Task<Note>) -> Int64 {
 fn forkThenTrap() -> Int64 {
     let p = fork note(10)
     let w = fork worker(p)
-    await sleep(5)
+    await sleep(Duration.millis(5))
     panic("the forker trapped")
     return 0
 }
@@ -45,21 +46,21 @@ fn forkThenTrap() -> Int64 {
 test "a held task that runs on frees its result at its end" {
     freed = 0
     let h = fork holdThenTrap(10)
-    await sleep(30)
+    await sleep(Duration.millis(30))
     assertEq(freed, 1)
 }
 
 test "a held task that ended is freed at its holder's trap" {
     freed = 0
     let h = fork holdThenTrap(1)
-    await sleep(30)
+    await sleep(Duration.millis(30))
     assertEq(freed, 1)
 }
 
 test "a handle a fork argument moved survives its forker's trap" {
     freed = 0
     let h = fork forkThenTrap()
-    await sleep(30)
+    await sleep(Duration.millis(30))
     assertEq(got, 1)
     assertEq(freed, 1)
 }
@@ -69,7 +70,7 @@ test "repeated traps leave no handle held" {
     let mut i: Int64 = 0
     while i < 50 {
         let h = fork holdThenTrap(1 + i % 2 * 10)
-        await sleep(20)
+        await sleep(Duration.millis(20))
         i = i + 1
     }
     assertEq(freed, 50)

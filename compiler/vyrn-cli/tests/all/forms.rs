@@ -77,7 +77,7 @@ const CONTEXTUAL_COLUMNS: &[(&str, &[&str])] = &[
 /// position.
 const CONTEXTUAL_WORDS: &[&str] = &[
     "read", "modify", "consume", "gen", "test", "bench", "panic", "from", "as", "extern", "lazy",
-    "logging", "contract", "to", "await",
+    "contract", "to", "await",
 ];
 
 fn repo_root() -> PathBuf {
@@ -523,7 +523,6 @@ fn count_tokens(tokens: &[vyrn_frontend::lexer::Token], into: &mut Uses) {
                     matches!(after, Some(Tok::Ident(_)))
                         && matches!(tokens.get(i + 2).map(|n| &n.tok), Some(Tok::LBrace))
                 }
-                "logging" => matches!(after, Some(Tok::LBrace)),
                 "lazy" => matches!(after, Some(Tok::Ident(_))),
                 "from" => i > 0 && matches!(after, Some(Tok::Str(_) | Tok::Ident(_))),
                 "as" => i > 0 && matches!(after, Some(Tok::Ident(_))),
@@ -575,6 +574,8 @@ fn count_source(src: &str, into: &mut Uses) -> bool {
         ("theorems", program.theorems.len()),
         // A module's theorems are an importer's lemmas, written alike.
         ("lemmas", program.theorems.len()),
+        // A build may replace code by them.
+        ("swaps", program.theorems.len()),
         ("words", program.words.len()),
     ];
     for (field, n) in written {

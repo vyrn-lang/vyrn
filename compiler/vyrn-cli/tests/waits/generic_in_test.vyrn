@@ -1,14 +1,15 @@
 // A generic function that only a test calls waits there as it does anywhere.
+import { Duration } from "std/duration"
 import { assertEq } from "std/assert"
 import { join, sleep } from "std/task"
 
 fn later<T>(x: consume T) -> T {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return x
 }
 
 fn plain(n: Int64) -> Int64 {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return n
 }
 

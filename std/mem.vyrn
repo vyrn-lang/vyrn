@@ -3,9 +3,10 @@
 ///
 /// Every function is an `intrinsic fn`: the emitter maps each call to one wasm
 /// instruction or one host-import `call`. A load, a store, `copy` and `fill`
-/// trap out of bounds, and a host call may trap, so each declares `trap`. The
-/// loader limits the audience to `std/runtime`, so a user import is refused.
+/// trap out of bounds, and a host call may trap, so each declares `trap`.
 /// An address is an `Int32` because the route is wasm32.
+
+export module to "std/runtime", "std/par", "std/places", "std/turns"
 
 /// `i32.load8_u`: the byte at `addr`.
 export intrinsic fn load8(addr: Int32) -> UInt8 effects trap
@@ -78,10 +79,6 @@ export intrinsic fn store32At(base: Int32, part: String, v: UInt32) effects trap
 
 /// Stores `v` where `load64At(base, part)` reads.
 export intrinsic fn store64At(base: Int32, part: String, v: UInt64) effects trap
-
-/// The address of `trap.rs`'s `IO` table: for each wording with a `%s`, in
-/// the table's order, the interned text before it and after it, two `Int32`s.
-export intrinsic fn ioTable() -> Int32
 
 /// The address of the UTF-8 DFA table `utf8Valid` walks.
 export intrinsic fn utf8Table() -> Int32

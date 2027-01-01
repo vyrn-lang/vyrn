@@ -1,6 +1,6 @@
 // fasta, from the Computer Language Benchmarks Game.
 
-import { print } from "std/io"
+import { print, writeStdout } from "std/io"
 
 let order = 1000
 

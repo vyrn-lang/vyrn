@@ -99,13 +99,6 @@ pub fn converts_open(name: &str) -> bool {
     SIZED.contains(&name)
 }
 
-/// Why `ty` is no integer: `Int<12>`. A size that names a parameter decides later.
-pub fn size_fault(ty: &Type) -> Option<crate::rules::Rule> {
-    ty.open_int()?;
-    let (_, n) = ty.int_size()?;
-    (!n.mentions_param()).then(|| crate::rules::rule!(IntSize, ty))
-}
-
 /// `Int32`.
 pub const INT32: Type = Type::IntN {
     bits: 32,
@@ -144,7 +137,7 @@ pub fn owner_key(ty: &Type) -> Option<Cow<'static, str>> {
 
 /// The key a type's home is found by ([`crate::prelude::TYPE_HOMES`]): its
 /// [`type_key`], or the name of a vector or mask,
-/// `Logger`, `Stream`, `Array` or `Map`, which no impl keys on.
+/// `Stream`, `Array` or `Map`, which no impl keys on.
 pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
     match built_in_key(ty) {
         Some(k) => Some(k.into()),
@@ -176,9 +169,8 @@ pub fn built_in_key(ty: &Type) -> Option<&'static str> {
         Type::Int => "Int64",
         Type::Float => "Float64",
         Type::Float32 => "Float32",
-        Type::App(Head::Intrinsic(Intrinsic::Simd), _) => "Simd",
+        Type::App(Head::Intrinsic(k @ (Intrinsic::Simd | Intrinsic::SimdMask)), _) => k.key(),
         Type::App(Head::Intrinsic(k @ (Intrinsic::Int | Intrinsic::UInt)), _) => k.key(),
-        Type::Logger => "Logger",
         Type::App(Head::Intrinsic(Intrinsic::Stream), _) => "Stream",
         Type::App(Head::Intrinsic(Intrinsic::Task), _) => "Task",
         Type::Enum(vs) => return crate::sums::of_variants(vs).map(|s| s.name),
@@ -466,16 +458,25 @@ impl Impls {
     /// the projection. A builtin container has none: it indexes through the
     /// seeded row.
     /// The linked name of the static member `name`, one with no `self`, of
-    /// the impl of the type `b`, or of the constructor `b`'s head.
-    pub fn static_member(&self, b: &Bound, name: &str) -> Option<String> {
-        let key = match b {
-            Bound::Type(ty) => type_key(ty)?,
-            Bound::Ctor(c) => type_key(&Type::App(c.head.clone(), crate::ast::Args::NONE))?
-                .into_owned()
-                .into(),
+    /// the impl of the type `b`, or of the constructor `b`'s head, and what
+    /// `b` fixes of that impl's own parameters: `N` of `Int<N>` for `Int8`.
+    pub fn static_member(
+        &self,
+        b: &Bound,
+        name: &str,
+        decls: &dyn Decls,
+    ) -> Option<(String, HashMap<String, Bound>)> {
+        let on = match b {
+            Bound::Type(ty) => self.read_as(ty, decls, name, None)?,
+            Bound::Ctor(c) => Cow::Owned(Type::App(c.head.clone(), crate::ast::Args::NONE)),
             _ => return None,
         };
-        self.statics(&key, name).next()?.member(name)
+        let imp = self.statics(&type_key(&on)?, name).next()?;
+        let mut fixed = HashMap::new();
+        if let Bound::Type(_) = b {
+            solve_param(&imp.ty, &on, &mut fixed);
+        }
+        Some((imp.member(name)?, fixed))
     }
 
     /// The impls of the type keyed `key` with a static member `name`, one
@@ -613,13 +614,14 @@ pub fn renders_written(impls: &Impls, written: &Type, base: &Type) -> bool {
 
 /// The `impl Show` method a value renders through, or `None` where the
 /// language renders it ([`renders_written`]) or nothing is declared. The impl
-/// is keyed by `written`.
+/// is keyed by `written`, else by `base`.
 pub fn show_dispatch(impls: &Impls, written: &Type, base: &Type) -> Option<String> {
     if renders_written(impls, written, base) {
         return None;
     }
     use crate::prelude::Role::Show;
-    impls.method(Show.name(), written, Show.member(0))
+    let of = |t| impls.method(Show.name(), t, Show.member(0));
+    of(written).or_else(|| of(base))
 }
 
 /// Returns the `impl Iterate` of `ty`, its flattened `size` name and its
@@ -1130,18 +1132,18 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
                 type_schema(&inner, cx)
             )
         }
-        Ok(Wire::Map(val)) => {
-            format!(
-                "{{\"type\":\"object\",\"additionalProperties\":{}}}",
-                type_schema(&val, cx)
-            )
-        }
-        // Keys are canonical decimal texts.
-        Ok(Wire::MapI(val)) => {
-            format!(
-                    "{{\"type\":\"object\",\"propertyNames\":{{\"pattern\":\"^-?(0|[1-9][0-9]*)$\"}},\"additionalProperties\":{}}}",
-                    type_schema(&val, cx)
-                )
+        Ok(Wire::Map(key, val)) => {
+            // The texts a key is written as.
+            let names = match crate::codec::wire(&key, cx.types, false) {
+                Ok(Wire::Int | Wire::IntN { signed: true, .. }) => {
+                    r#""propertyNames":{"pattern":"^-?(0|[1-9][0-9]*)$"},"#
+                }
+                Ok(Wire::IntN { .. }) => r#""propertyNames":{"pattern":"^(0|[1-9][0-9]*)$"},"#,
+                Ok(Wire::Bool) => r#""propertyNames":{"enum":["true","false"]},"#,
+                _ => "",
+            };
+            let val = type_schema(&val, cx);
+            format!(r#"{{"type":"object",{names}"additionalProperties":{val}}}"#)
         }
         Ok(Wire::Record(fields)) => record_schema(&fields, docs, cx),
         Ok(Wire::Result(ok, err)) => {
@@ -2135,25 +2137,30 @@ fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
 pub fn type_const_fault(ty: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
     let mut fault = None;
     walk_type(ty, &mut |t| {
-        let Type::App(head, args) = t else { return };
-        let params: &[crate::ast::TypeParam] = match head {
-            Head::Intrinsic(k) => k.params(),
-            Head::Decl(name) => match types.decl(name) {
-                Some(d) => &d.type_params,
-                None => return,
-            },
-            Head::Param(_) => return,
-        };
-        for (tp, a) in params.iter().zip(args) {
-            if let (None, Arg::Const(n)) = (&fault, a) {
-                fault = const_fault(n, tp, types);
-            }
-        }
         fault = (fault.take())
-            .or_else(|| size_fault(t))
-            .or_else(|| crate::vector::fault(t, types));
+            .or_else(|| use_fault(t, types))
+            .or_else(|| crate::limits::within(t, types));
     });
     fault
+}
+
+/// Why the application `t` is no type, its arguments read alone.
+pub fn use_fault(t: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
+    let Type::App(head, args) = t else {
+        return None;
+    };
+    let params: &[crate::ast::TypeParam] = match head {
+        Head::Intrinsic(k) => k.params(),
+        Head::Decl(name) => &types.decl(name)?.type_params,
+        Head::Param(_) => return None,
+    };
+    (params.iter().zip(args))
+        .find_map(|(tp, a)| match a {
+            Arg::Const(n) => const_fault(n, tp, types),
+            _ => None,
+        })
+        .or_else(|| crate::vector::fault(t, types))
+        .or_else(|| crate::limits::fault(t, types))
 }
 
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name
@@ -2402,10 +2409,13 @@ pub fn reaches(ty: &Type, types: &dyn Decls, at: &dyn Fn(&Type) -> Reach) -> boo
                     .any(|a| go(a, types, at, seen))
                     || (!seen.contains(&n.as_str())
                         && types.decl(n).is_some_and(|d| {
+                            // Kept past the walk: a second way in has the same answer.
+                            // One allocation holds the declarations most types reach.
+                            if seen.capacity() == 0 {
+                                seen.reserve(32);
+                            }
                             seen.push(n);
-                            let r = go(&d.base, types, at, seen);
-                            seen.pop();
-                            r
+                            go(&d.base, types, at, seen)
                         }))
             }
             Type::Fn(..) => false,
@@ -2559,6 +2569,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             type_bounds: Default::default(),
             base: based(ty, types, |_| true)?,
             sum: None,
+            limit: None,
             released: false,
             ..d.clone()
         }),
@@ -3243,70 +3254,15 @@ fn resolve_d<'a>(ty: &'a Type, types: &'a dyn Decls, depth: usize) -> Cow<'a, Ty
         // The builtin opaque `Code` and `Name` resolve to themselves; a user
         // declaration wins.
         Type::Named(n) if crate::ast::is_gen_handle(n) && types.decl(n).is_none() => Borrowed(ty),
-        // The builtin record `lex()` returns; a user `type Token` wins.
-        // The builtin record `vyrnModule` and `vyrnType` return; a user's type wins.
-        Type::Named(n) if n == "VyrnNode" && types.decl(n).is_none() => {
-            let field = |name: &str, ty: Type| Field {
-                name: name.to_string(),
-                ty,
-            };
-            Owned(Type::Record(vec![
-                field("rule", Type::string()),
-                field("start", Type::Int),
-                field("stop", Type::Int),
-                field("kids", Type::array(Type::Int)),
-            ]))
-        }
-        // One annotation of a reflected type (`TypeInfo.annotations`). `name` is
-        // its declaration as written and `module` the specifier of that
-        // declaration's module, as `TypeInfo.module` spells one. `member` is the
-        // field, variant or parameter it sits on, `""` for the declaration;
-        // `value` is its record as JSON, or its arguments by parameter name,
-        // which `fromJson` reads; `origin` is where its `@` is.
-        Type::Named(n) if n == "AnnotationInfo" && types.decl(n).is_none() => {
-            let field = |name: &str, ty: Type| Field {
-                name: name.to_string(),
-                ty,
-            };
-            let named = |n: &str| Type::Named(n.into());
-            Owned(Type::Record(vec![
-                field("name", Type::string()),
-                field("module", Type::string()),
-                field("member", Type::string()),
-                field("value", Type::string()),
-                field("origin", named("Origin")),
-            ]))
-        }
-        Type::Named(n) if n == "Token" && types.decl("Token").is_none() => {
-            Owned(Type::Record(vec![
-                Field {
-                    name: "kind".to_string(),
-                    ty: Type::string(),
-                },
-                Field {
-                    name: "text".to_string(),
-                    ty: Type::string(),
-                },
-                Field {
-                    name: "line".to_string(),
-                    ty: Type::Int,
-                },
-                Field {
-                    name: "col".to_string(),
-                    ty: Type::Int,
-                },
-                Field {
-                    name: "start".to_string(),
-                    ty: Type::Int,
-                },
-            ]))
-        }
         Type::Named(n) => match types.decl(n) {
             Some(d) => match types.joined(d) {
                 Some(c) => Borrowed(&c.sum),
                 None => resolve_d(&d.base, types, depth + 1),
             },
-            None => Owned(Type::Unit),
+            None => match crate::prelude::gen_record(n) {
+                Some(d) => Borrowed(&d.base),
+                None => Owned(Type::Unit),
+            },
         },
         Type::Literal(l) => Owned(l.ty()),
         // A union's members share one base.
@@ -3689,7 +3645,6 @@ mod struct_key_tests {
             Type::Omit(Box::new(Type::Named("R".into())), vec!["b".into()]),
             Type::Pick(Box::new(Type::Named("R".into())), vec!["a".into()]),
             Type::Partial(Box::new(Type::Named("R".into()))),
-            Type::Logger,
             Type::Never,
             Type::Err,
         ];
@@ -4039,6 +3994,16 @@ mod json_schema_tests {
     }
 }
 
+/// The argument type `aty` as the parameter type `pty` reads it: a type over a
+/// container counts as that container where `pty` spells one, so
+/// [`solve_param`] binds from it.
+pub fn taken_as<'t>(pty: &Type, aty: &'t Type, decls: &'t dyn Decls) -> Cow<'t, Type> {
+    match (pty, aty) {
+        (Type::App(..), Type::Named(_)) => resolved(aty, decls),
+        _ => Cow::Borrowed(aty),
+    }
+}
+
 /// Binds type parameters by matching a parameter type against a concrete
 /// argument type, as the checker's `unify` does without its errors: the same
 /// constructor recurses, a different one binds nothing. The outer match has no
@@ -4160,7 +4125,6 @@ pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
         | Type::Named(_)
         | Type::Literal(_)
         | Type::Union(_)
-        | Type::Logger
         | Type::Never
         | Type::Order(_)
         | Type::Err => {}

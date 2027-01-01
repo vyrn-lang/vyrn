@@ -94,7 +94,7 @@ This handler counts the visits of each browser:
 [websession](../../guide/websession.vyrn)
 
 1. `cookies(req)` The cookies the browser sent.
-2. `lasting(3600)` The browser deletes the cookie after an hour.
+2. `lasting(Duration.hours(1))` The browser deletes the cookie after an hour.
 
 The response contains this header:
 

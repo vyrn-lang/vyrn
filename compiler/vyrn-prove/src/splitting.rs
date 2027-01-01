@@ -5,8 +5,7 @@ use super::*;
 impl Prover<'_> {
     /// `items` as a std/logic `List` of `ty`, a type of the universe `z`.
     pub(super) fn list(&mut self, z: LevelId, ty: ExprId, items: &[ExprId]) -> ExprId {
-        let [nil, cons] =
-            ["Nil", "Cons"].map(|c| self.cnst(&format!("{}.{c}", vyrn_logic::LIST), &[z]));
+        let [nil, cons] = [vyrn_logic::NIL, vyrn_logic::CONS].map(|c| self.cnst(c, &[z]));
         let nil = self.s.store().app(nil, ty);
         (items.iter().rev()).fold(nil, |l, x| self.s.store().apps(cons, &[ty, *x, l]))
     }
@@ -300,6 +299,264 @@ impl Prover<'_> {
             }),
         ));
         Ok(Vec::new())
+    }
+
+    /// The first call in `t` that unfolds to a recursion on a hypothesis whose
+    /// step reads the elements after its own by its answer for them alone: the
+    /// call, and the recursor with its arguments. One that carries a value from
+    /// turn to turn comes first, as a loop that writes a name does and a
+    /// function given by a `match` may not.
+    fn looping(&mut self, t: ExprId) -> Option<(ExprId, ExprId, Vec<ExprId>)> {
+        let rec = self.s.store().name(&format!("{}.rec", vyrn_logic::LIST));
+        let mut calls = Vec::new();
+        self.s.store().replace(t, &mut |st, y, _| {
+            if matches!(st.node(y), Expr::App(..)) && st.bvars(y) == 0 {
+                calls.push(y);
+            }
+            None
+        });
+        let mut plain = None;
+        for c in calls {
+            let (head, args) = self.s.store().spine(c);
+            let Expr::Const(f, ls) = self.s.store().node(head) else {
+                continue;
+            };
+            let Some(k) = self.s.env().get(f) else {
+                continue;
+            };
+            let Kind::Def { value, .. } = k.kind else {
+                continue;
+            };
+            let params = k.params.clone();
+            let levels = self.s.store().levels(ls).to_vec();
+            let value = self.s.store().inst_params(value, &params, &levels);
+            let mut r = self.s.store().apps(value, &args);
+            loop {
+                let (h, xs) = self.s.store().spine(r);
+                match self.s.store().node(h) {
+                    Expr::Lam(_, b) if !xs.is_empty() => {
+                        let b = self.s.store().instantiate(b, &xs[..1]);
+                        r = self.s.store().apps(b, &xs[1..]);
+                    }
+                    Expr::Const(n, _) if n == rec && xs.len() >= 5 => {
+                        // A recursion that keeps its elements, as a `match`'s
+                        // may, is no loop.
+                        let on = matches!(self.s.store().node(xs[4]), Expr::FVar(_));
+                        if on && self.runs_on(xs[3]) {
+                            if xs.len() > 5 {
+                                return Some((c, h, xs));
+                            }
+                            plain = plain.or(Some((c, h, xs)));
+                        }
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
+        plain
+    }
+
+    /// Whether the step `cons` of a recursion reads the elements after its
+    /// own only by what it answers for them.
+    fn runs_on(&mut self, cons: ExprId) -> bool {
+        let Expr::Lam(_, b) = self.s.store().node(cons) else {
+            return false;
+        };
+        let Expr::Lam(_, b) = self.s.store().node(b) else {
+            return false;
+        };
+        // Its second binder is unread where instantiating it moves nothing.
+        let nat = self.s.store().name("_unread");
+        let mark = self.s.store().cnst(nat, &[]);
+        let at = self.s.store().instantiate(b, &[mark]);
+        !self.mentions(at, mark)
+    }
+
+    /// The goals [`Tactic::Turns`] opens. With `q(ys, v)` the goal of the
+    /// array `ys` whose loop answers `v`, `nil(s)` what follows the loop at
+    /// the values `s` of the names it writes, and `kept(ys, s)` for
+    /// `q(ys, nil(s))`: every `ys` and `s` with `kept(ys, s)` gives
+    /// `q(onto(rest, ys), rec(rest, s))`, by recursion on `rest`.
+    pub(super) fn turns(&mut self, h: usize, g: &Goal) -> Res<Vec<(usize, Goal)>> {
+        let Some((call, rec, args)) = self.looping(g.target) else {
+            return Err(self.fail(g, "`turns` finds no loop over an array in the goal"));
+        };
+        let [elem, motive, nil, cons, xs] = args[..5] else {
+            unreachable!("looping answers a whole recursor");
+        };
+        let start = args[5..].to_vec();
+        let u = self.type_level(g, elem)?;
+        let zero = self.s.store().zero();
+        let list = self.s.local_type(xs);
+        // The loop's own result type, after the values it starts from.
+        let run = match self.s.store().node(motive) {
+            Expr::Lam(_, b) if self.s.store().bvars(b) == 0 => b,
+            _ => return Err(self.fail(g, "a loop whose result's type is no one type")),
+        };
+        let hole = {
+            let mut t = run;
+            for a in &start {
+                let Expr::Pi(_, b) = self.s.store().node(t) else {
+                    return Err(self.fail(g, "a loop of an unexpected type"));
+                };
+                t = self.s.store().instantiate(b, &[*a]);
+            }
+            self.s.local(t)
+        };
+        let goal = (self.s.store()).replace(g.target, &mut |_, y, _| (y == call).then_some(hole));
+        let q = |me: &mut Self, ys: ExprId, v: ExprId| {
+            me.s.store().replace(goal, &mut |_, y, _| match y {
+                y if y == xs => Some(ys),
+                y if y == hole => Some(v),
+                _ => None,
+            })
+        };
+        let of = |me: &mut Self, ys: ExprId, e: ExprId| {
+            (me.s.store()).replace(e, &mut |_, y, _| (y == xs).then_some(ys))
+        };
+        let kept = |me: &mut Self, ys: ExprId, s: &[ExprId]| {
+            let end = me.s.store().apps(nil, s);
+            let end = betas(me.s.store(), end);
+            let end = of(me, ys, end);
+            q(me, ys, end)
+        };
+        let state = |me: &mut Self| {
+            let mut t = run;
+            let mut s = Vec::new();
+            for _ in &start {
+                let Expr::Pi(d, b) = me.s.store().node(t) else {
+                    unreachable!("read above");
+                };
+                let x = me.s.local(d);
+                t = me.s.store().instantiate(b, &[x]);
+                s.push(x);
+            }
+            s
+        };
+        let [none, cell, onto, append] = [
+            format!("{}.Nil", vyrn_logic::LIST),
+            format!("{}.Cons", vyrn_logic::LIST),
+            format!("{}.onto", vyrn_logic::LOGIC),
+            vyrn_logic::APPEND.to_string(),
+        ]
+        .map(|n| self.cnst(&n, &[u]));
+        let none = self.s.store().app(none, elem);
+        let next = |me: &mut Self, ys: ExprId, x: ExprId| {
+            let one = me.s.store().apps(cell, &[elem, x, none]);
+            me.s.store().apps(append, &[elem, ys, one])
+        };
+
+        // The goal at no element.
+        let first = kept(self, none, &start);
+        // The goal of a turn, over any answer `more` of the turns after it.
+        let (ys, x, rest, more) = (
+            self.s.local(list),
+            self.s.local(elem),
+            self.s.local(list),
+            self.s.local(run),
+        );
+        let s = state(self);
+        let holds = kept(self, ys, &s);
+        let holds = self.s.local(holds);
+        let after = next(self, ys, x);
+        let whole = self.s.store().apps(onto, &[elem, rest, after]);
+        let s2 = state(self);
+        let keeps = kept(self, after, &s2);
+        let on = self.s.store().apps(more, &s2);
+        let on = q(self, whole, on);
+        let on = self.s.store().pi(keeps, on);
+        let on = self.s.bind(true, &s2, on);
+        let goes = self.s.local(on);
+        let mut body = vec![x, rest, more];
+        body.extend(&s);
+        let body = self.s.store().apps(cons, &body);
+        let body = betas(self.s.store(), body);
+        let body = of(self, whole, body);
+        let step = q(self, whole, body);
+        let mut given = vec![ys, x, rest, more];
+        given.extend(&s);
+        given.extend([holds, goes]);
+        let step = self.s.bind(true, &given, step);
+        let subs = [self.hole(), self.hole()];
+
+        // The recursion over the elements left, then the array itself.
+        let loop_of = |me: &mut Self, ys: ExprId, rest: ExprId| {
+            let (nil, cons) = (of(me, ys, nil), of(me, ys, cons));
+            me.s.store().apps(rec, &[elem, motive, nil, cons, rest])
+        };
+        let turn = self.s.local(step);
+        let claim = |me: &mut Self, rest: ExprId| {
+            let ys = me.s.local(list);
+            let s = state(me);
+            let holds = kept(me, ys, &s);
+            let whole = me.s.store().apps(onto, &[elem, rest, ys]);
+            let run = loop_of(me, whole, rest);
+            let run = me.s.store().apps(run, &s);
+            let to = q(me, whole, run);
+            let to = me.s.store().pi(holds, to);
+            me.s.bind(true, &[&[ys][..], &s].concat(), to)
+        };
+        let over = self.s.local(list);
+        let told = claim(self, over);
+        let by = self.s.bind(false, &[over], told);
+        let base = {
+            let ys = self.s.local(list);
+            let s = state(self);
+            let holds = kept(self, ys, &s);
+            let holds = self.s.local(holds);
+            self.s
+                .bind(false, &[&[ys][..], &s, &[holds]].concat(), holds)
+        };
+        let step_case = {
+            let (x, rest) = (self.s.local(elem), self.s.local(list));
+            let ih = claim(self, rest);
+            let ih = self.s.local(ih);
+            let ys = self.s.local(list);
+            let s = state(self);
+            let holds = kept(self, ys, &s);
+            let holds = self.s.local(holds);
+            let after = next(self, ys, x);
+            let whole = self.s.store().apps(onto, &[elem, rest, after]);
+            let more = loop_of(self, whole, rest);
+            let goes = self.s.store().app(ih, after);
+            let mut to = vec![ys, x, rest, more];
+            to.extend(&s);
+            to.extend([holds, goes]);
+            let e = self.s.store().apps(turn, &to);
+            self.s
+                .bind(false, &[&[x, rest, ih, ys][..], &s, &[holds]].concat(), e)
+        };
+        let ind = self.cnst(&format!("{}.rec", vyrn_logic::LIST), &[zero, u]);
+        let begun = self.s.local(first);
+        let st = self.s.store();
+        let e = st.apps(ind, &[elem, by, base, step_case, xs, none]);
+        let e = st.apps(e, &start);
+        let e = st.app(e, begun);
+        let looped = self.cnst(&format!("{}.looped", vyrn_logic::LOGIC), &[u]);
+        let of_all = {
+            let ys = self.s.local(list);
+            let run = loop_of(self, ys, xs);
+            let run = self.s.store().apps(run, &start);
+            let t = q(self, ys, run);
+            self.s.bind(false, &[ys], t)
+        };
+        let e = self.s.store().apps(looped, &[elem, xs, of_all, e]);
+        self.fills[h] = Some((
+            subs.to_vec(),
+            Box::new(move |s, ps| {
+                (s.store()).replace(e, &mut |_, y, _| match y {
+                    y if y == begun => Some(ps[0]),
+                    y if y == turn => Some(ps[1]),
+                    _ => None,
+                })
+            }),
+        ));
+        let goal = |target| Goal {
+            hyps: g.hyps.clone(),
+            target,
+        };
+        Ok(vec![(subs[0], goal(first)), (subs[1], goal(step))])
     }
 
     /// How a split of the goal `g` on `x`, a proof or a value of the type

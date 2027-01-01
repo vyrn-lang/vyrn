@@ -1,0 +1,4 @@
+// `Array` would be the parameter in `x: Array` and the built-in type in `Array<Int64>`.
+fn id<Array>(x: Array, y: Array<Int64>) -> Array { return x }
+
+fn main() -> Int64 { return 0 }

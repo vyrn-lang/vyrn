@@ -4,12 +4,6 @@ answer	answerStreams
 answer	answerNext
 answer	answerEnd
 answer	serveStream
-args	cli
-args	cliOf
-args	flag
-args	opt
-args	positionals
-args	rest
 arrays	Array.reserve	-> value.length == self.length	-> all(k in 0..self.length, value[k] == self[k])
 arrays	Array.clear	-> value.length == 0
 arrays	Array.copyFrom	-> value.length == ys.length	-> all(k in 0..ys.length, value[k] == ys[k])
@@ -55,7 +49,9 @@ cli	cliValue
 cli	cliIssues
 cli	wantsHelp
 cli	cliMissing
-cli	cliNotNumber
+cli	cliRead
+cli	cliFree
+cli	cliRefusedFree
 cli	cliRefused
 cli	cliUnexpected
 cli	cli
@@ -63,12 +59,12 @@ code	join
 code	arm
 code	ifChain
 code	ifChainOr
+code	isIntegerKind
+code	isFloatKind
 codecs	hexEncode
-codecs	hexEncodeBytes
 codecs	hexDecode
 codecs	hexDecodeBytes
 codecs	base64Encode
-codecs	base64EncodeBytes
 codecs	base64Decode
 codecs	base64DecodeBytes
 codecs	base64UrlEncode
@@ -127,11 +123,14 @@ deflate	inflate
 deflate	crc32
 deflate	gzip
 deflate	gunzip
+desktop	readFonts
+desktop	app
 diag	report
 diag	reportHere
 dom	every
 dom	keydown
 dom	patchView
+dom	holdView
 dom	mountedView
 dom	subscribeTo
 dom	stopEvent
@@ -141,6 +140,7 @@ dotenv	parseEnvFile
 dotenv	readEnvFile
 embed	embedFile
 env	env
+env	args
 event	onPlain
 event	onMouse
 event	onWheel
@@ -164,30 +164,35 @@ fncode	translation
 fncode	refused
 forms	formOf
 forms	formWithin
+fs	textAt
+fs	bytesAt
+fs	writeBytes
+fs	appendBytes
+fs	renameAt
+fs	fsyncAt
+fs	removeFileAt
+fs	removeDirAt
+fs	makeDir
+fs	statFile
+fs	namesAt
 fs	readFile
 fs	readFileBytes
 fs	writeFile
-fs	writeFileBytes
 fs	appendFile
-fs	appendFileBytes
 fs	copyFile
 fs	renameFile
 fs	fsyncFile
 fs	removeFile
 fs	removeDir
-fs	makeDir
 fs	createDir
-fs	statFile
 fs	fileInfo
 fs	exists
 fs	listDir
-fs	listDirKinds
-gpu	hostLanes
-gpu	hostSend
-gpu	hostHome
-gpu	hostDrop
 gpu	runLanes
 gpu	laneTurns
+gpu	arraySend
+gpu	askDevice
+gpu	sharedDevice
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -207,7 +212,6 @@ graphql	gqlArgError
 graphql	gqlAnswer
 graphql	graphqlServer
 hash	fnv1a
-hash	fnv1aStr
 hash	shaPadding
 hash	bigEndian
 hash	sha1
@@ -323,6 +327,8 @@ int64	IntN.ctz
 int64	IntN.popcount
 io	print
 io	printError
+io	writeStdout
+io	readLine
 json	scanNumber	from: value >= 0
 json	numberFault
 json	numberOf
@@ -377,14 +383,16 @@ jsondec	skipMember
 jsondec	tagAt
 jsondec	takeIssues
 jsondec	putIssues
-jsondec	dStr
+jsondec	dString
 jsondec	dBool
-jsondec	dInt64
-jsondec	dIntKey
-jsondec	dIntRange
-jsondec	dUIntMax
+jsondec	dInt
+jsondec	dUInt
 jsondec	dFloat64
 jsondec	dFloat32
+jsondec	keyInt
+jsondec	keyUInt
+jsondec	keyBool
+jsondec	keyString
 jsondec	jsonDecoders
 jsonread	jsonReader
 jsonread	jsonRefused
@@ -407,31 +415,35 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	checkSizes
 kernels	turnsOf	-> value.count == n
-kernels	arraySend
 kernels	arrayHome
 kernels	arrayCount
 kernels	arrayForget
+kernels	started
 kernels	deviceArray
-kernels	sentArray
 kernels	claim
 kernels	reduceSize
 kernels	reduceRuns
 kernels	reduceEnd
+kernels	reduceThere
+kernels	fullRun
 kerneltests	integerKernels
 kerneltests	floatKernels
 kerneltests	subnormalKernels
+layout	pathName
+layout	leadsTo
+layout	attrsOf
+layout	attrOf
+layout	lineReach
 live	sse
 live	ws
-log	Logger.trace
-log	Logger.debug
-log	Logger.info
-log	Logger.warn
-log	Logger.error
+log	setLogging
+log	logger
 logic	append
 logic	reverse
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
-map	Map.keys	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
+map	Map.keys	-> value.length == self.length	-> all(i in 0..value.length, value[i] == nth(self, i))	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
 map	Map.tallyBytes
 mapmodel	get
@@ -499,7 +511,6 @@ mem	load32At
 mem	load64At
 mem	store32At
 mem	store64At
-mem	ioTable
 mem	utf8Table
 mem	trap
 mem	fdWrite
@@ -524,11 +535,6 @@ mem	fdReaddir
 mem	genRead
 mem	genFetch
 message	headerOf
-metrics	describeMetric
-metrics	countOne
-metrics	countBy
-metrics	setGauge
-metrics	observe
 metrics	metricsText
 metrics	metricsPage
 narrow	toFloat16
@@ -547,15 +553,12 @@ net	askSocket
 net	netReply
 net	takeSocket
 net	lookupHost
+net	readAll
 num	exactInt
-num	parseFloat64
 num	parseFloat64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
-num	parseFloat32
 num	parseFloat32Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
-num	parseInt64
-num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
-num	parseUInt64
-num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
+num	digits	start: value >= 0	end: value <= s.byteLength
+num	signed	start: value >= 0	end: value <= s.byteLength	bits: value >= 1	bits: value <= 64
 num	f64Str
 num	appendFloat64
 num	f32Str
@@ -567,6 +570,7 @@ num	float32FromBits
 openapi	openapi
 option	isSome
 option	isNone
+order	orderBefore
 order	before
 order	sorted	-> value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))	-> !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 order	strict	-> value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))	-> !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
@@ -624,23 +628,15 @@ places	abandon
 places	close
 places	allocate
 places	release
+png	readPng	most: value >= 0
+png	png	across: value > 0
 process	hostProcess
 process	runCommand
 process	exit
 process	stopSignal
 random	hostRandomSeed
 random	randomSeed
-random	seededRng
-random	nextInt
-random	nextInRange
-regex	compile
 regex	matchesWhole
-regex	find
-regex	countMatches
-regex	replaceAll
-regex	captures
-regex	capture
-regex	named
 rpc.editor	vyrnSymbolMapsRpc
 rpc.editor	vyrnDevServerRpc
 rpc	validateContract
@@ -668,6 +664,7 @@ runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
 runtime	hashInt64V
+runtime	hashBoolV
 runtime	hashStringV
 runtime	mapProbe
 runtime	mapFind
@@ -700,8 +697,6 @@ runtime	readLineV
 runtime	openAt
 runtime	writeFileBytesV
 runtime	appendFileBytesV
-runtime	writeFileV
-runtime	appendFileV
 runtime	writeStdoutV
 runtime	readFileV
 runtime	readFileGenV
@@ -714,28 +709,17 @@ runtime	removeDirV
 runtime	removeFileV
 runtime	statFileV
 runtime	listDirV
-runtime	listDirKindsV
 runtime	listDirGenV
-runtime	listDirKindsGenV
 runtime	appPathGenV
 runtime	printI64
 runtime	boolStr
 runtime	trapV
 runtime	trapAt
-scan	newScanner
-scan	cssScanner
-scan	scanner
-scan	atEnd
-scan	peek
-scan	peekAt
-scan	looksAt
-scan	advance
-scan	skipWs
-scan	ident
-scan	quotedString
-scan	until
-scan	untilStr
-scan	balanced
+scene	runLanes
+scene	ink
+scene	nothing
+scene	solid
+scene	flat
 screen	showView
 screen	renderAgain
 screen	screenHtml
@@ -786,20 +770,14 @@ serve	clientAddress
 simd	Simd.lane
 simd	Simd.replaceLane
 simd	Simd.total
-simd	Simd.anyTrue
-simd	Simd.allTrue
-simd	Simd.select
-slots	newSlots
-slots	insert
-slots	alive
-slots	get
-slots	remove
-slots	count
-slots	capacity
-slots	handles
+simd	SimdMask.lane
+simd	SimdMask.anyTrue
+simd	SimdMask.allTrue
+simd	SimdMask.select
 snapshot	assertSnapshot
+spirv	matrixProduct
 spirv	spirv
-spirv	floatSpirv
+spirv	shaders
 sql	sql
 sql	listed
 sql	sqlName
@@ -818,6 +796,11 @@ static	writeStatic
 storage	loadFile
 storage	loadFileOr
 storage	writeAtomic
+stream	fromArray
+stream	fromStep
+stream	boxStream
+stream	unboxStream
+stream	pullAt
 stream	cursorGet
 stream	cursorSet
 stream	unfold
@@ -827,7 +810,9 @@ stream	keep
 stream	keptNext
 stream	keptEnd
 stream	Stream.close
+strings	stringOf
 strings	validUtf8
+style	elementOf
 sum	sum
 symbolmap	symbol
 symbolmap	strField
@@ -852,18 +837,10 @@ task	settled
 task	runningTask
 task	cancel
 task	stopTask
-task	newBell
-task	awaitBell
-task	ringBell
 task	both
 task	race
 task	timeout
 task	joinAll
-task	group	limit: value >= 1
-task	room
-task	add
-task	joinGroup
-task	cancelGroup
 test	planning
 test	planWith
 test	planBegin
@@ -929,6 +906,8 @@ turns	runSend
 turns	runLand
 turns	runAnswer
 turns	runClose
+turns	textEnd
+turns	textOf
 turns	unrun
 tw.editor	vyrnClassCallTw
 tw.editor	vyrnStylesheetTw
@@ -963,12 +942,10 @@ ui	uiErrorPayload
 ui	uiDataResponse
 ui	uiDataMiss
 ui	uiErrorResponseOf
+ui	uiParam
 ui	pagesStatic
-ui	pagesStaticWith
 ui	pages
-ui	pagesWith
 ui	pagesClient
-ui	pagesClientWith
 uikit	pinPattern
 uikit	pinKeys
 uikit	ratingChoices
@@ -989,6 +966,9 @@ uikit	initials
 uint64	UIntN.clz
 uint64	UIntN.ctz
 uint64	UIntN.popcount
+vector	vec2
+vector	vec3
+vector	vec4
 viewstate	stateOf
 viewstate	shownState
 viewstate	keepState
@@ -999,8 +979,6 @@ von	emitVon
 von	toVon
 von	jsonToVon
 vyx-hints	vyxHints
-vyx-hints	vyxHintsWith
-vyx-hints	vyxHintsConfigured
 vyx.editor	vyrnCompleteVyx
 vyx.editor	vyxScriptView
 vyx.editor	vyxHasTemplate
@@ -1026,8 +1004,6 @@ vyx	vyxTagOf
 vyx	vyxIsIdentifier
 vyx	componentApi
 vyx	components
-vyx	componentsThemed
-vyx	componentsWith
 vyx	vyxDataFormIsLazy
 vyx	vyxDataFormHasParams
 vyx	vyxDataRunner
@@ -1036,13 +1012,9 @@ vyx	vyxPageInterface
 vyx	vyxPageShape
 vyx	vyxPage
 vyx	vyxPageClient
-vyx	vyxPageWith
-vyx	vyxPageClientWith
 vyx	vyxDirOf
 vyx	vyxLayout
-vyx	vyxLayoutWith
 vyx	vyxError
-vyx	vyxErrorWith
 websocket	publishTo
 websocket	hearers
 websocket	openSocket
@@ -1057,6 +1029,20 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+window	native
+window	keepWindow
+window	pixelsOf
+window	lightOf
+window	windowReason
+window	useGamepads
+window	rumble
+window	setMotion
+window	windowEvents
+window	setPointerShape
+window	isDark
+window	copyText
+window	pastedText
+wire	openWire
 wire	textOf
 wire	isLocal
 wire	encryptedBy

@@ -332,32 +332,37 @@ fn resolve_origin_path(ctx: &Context<'_>, path: &str) -> Result<String, String> 
     } else {
         format!("{}/{path}", ctx.importer_dir)
     };
-    let (resolved, climbed) = normalize_slashes(&joined);
-    if climbed {
+    let (resolved, climbs) = normalize_slashes(&joined);
+    // The importer's own directory may lie above the working directory.
+    if climbs > normalize_slashes(ctx.importer_dir).1 {
         return Err(format!("path `{path}` climbs out of the importing module"));
     }
     if !ctx.project.is_empty() {
-        let base = OriginMaps::norm_path_key(ctx.project);
+        let base = OriginMaps::norm_path_key(&normalize_slashes(ctx.project).0);
         let under = OriginMaps::norm_path_key(&resolved);
         // A relative path against an absolute project is inside it, as in
         // `audience::relative_to`.
         let relative_spelling =
             !crate::audience::is_absolute(&resolved) && crate::audience::is_absolute(ctx.project);
-        if !relative_spelling && under != base && !under.starts_with(&format!("{base}/")) {
+        let inside = match base.as_str() {
+            "" => under != ".." && !under.starts_with("../"),
+            base => under == base || under.starts_with(&format!("{base}/")),
+        };
+        if !relative_spelling && !inside {
             return Err(format!("path `{path}` names a file outside the project"));
         }
     }
     Ok(resolved)
 }
 
-/// Collapses `.` and `..` segments and returns whether a `..` found nothing to
-/// pop. A copy of the loader's `normalize`, so `origin` does not depend on it.
+/// Collapses `.` and `..` segments and returns how many `..` found nothing to
+/// pop, which stay in front. A copy of the loader's `normalize`, so `origin` does not depend on it.
 ///
 /// The root (`/` or `n:/`) is split off first, so no `..` can consume it and
 /// the climb verdict is the same on every platform. A backslash is a separator:
 /// [`OriginMaps::norm_path_key`] folds it before the project check, so a
 /// backslash climb must count here too.
-fn normalize_slashes(p: &str) -> (String, bool) {
+fn normalize_slashes(p: &str) -> (String, usize) {
     let p = &p.replace('\\', "/");
     let root_len = if p.starts_with('/') {
         1
@@ -368,15 +373,19 @@ fn normalize_slashes(p: &str) -> (String, bool) {
     };
     let (root, rest) = p.split_at(root_len);
     let mut out: Vec<&str> = Vec::new();
-    let mut climbed = false;
+    let mut climbs = 0;
     for seg in rest.split('/') {
         match seg {
             "" | "." => {}
-            ".." => climbed |= out.pop().is_none(),
+            ".." if out.len() > climbs => drop(out.pop()),
+            ".." => {
+                out.push(seg);
+                climbs += 1;
+            }
             s => out.push(s),
         }
     }
-    (format!("{root}{}", out.join("/")), climbed)
+    (format!("{root}{}", out.join("/")), climbs)
 }
 
 #[cfg(test)]
@@ -428,6 +437,32 @@ mod tests {
         let mut maps = OriginMaps::new();
         maps.add_spans(banner, &source, &rows, c);
         maps
+    }
+
+    #[test]
+    fn an_origin_resolves_from_an_importer_in_any_spelling_of_its_place() {
+        let at = |importer_dir, project, path: &str| {
+            let ctx = Context {
+                importer_dir,
+                project,
+            };
+            anchor(&format!("{path}:1:1"), &ctx).map(|o| o.file)
+        };
+        let is = |file: &str| Ok(file.to_string());
+        assert_eq!(at(".", ".", "./a.txt"), is("a.txt"));
+        assert_eq!(at("./app", ".", "../a.txt"), is("a.txt"));
+        assert_eq!(at("../app", "../app", "./a.txt"), is("../app/a.txt"));
+        assert_eq!(at("../app/src", "../app", "../a.txt"), is("../app/a.txt"));
+        assert_eq!(at("..", "..", "./a.txt"), is("../a.txt"));
+        for (importer_dir, project, path) in [
+            (".", ".", "../a.txt"),
+            ("../app", "../app", "../a.txt"),
+            ("../app", "../app", "../../a.txt"),
+            ("..", "..", "../a.txt"),
+            ("/app", "/app", "../../a.txt"),
+        ] {
+            assert!(at(importer_dir, project, path).is_err(), "{path}");
+        }
     }
 
     #[test]

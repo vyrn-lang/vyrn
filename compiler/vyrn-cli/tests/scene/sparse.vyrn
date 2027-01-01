@@ -1,0 +1,72 @@
+/// Patches of which few have a triangle, and a check that fails while their sizes are asked for.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Ink, Pixel, Placed, Renderer, Size, Triangle, flat, ink, solid } from "std/scene"
+import { Vec4, vec3 } from "std/vector"
+
+/// Patch `p` is a square on pixel `p % 4096`, if it is a multiple of `step` past `first`.
+type Page = { step: Int64, first: Int64, sizes: Array<Int64>, bad: Int64 }
+
+type Corner = { at: Vec4 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+fn size(page: Page, p: Int64) -> Size {
+    let some = p % page.step == 0 && p >= page.first
+    return Size { corners: 4, triangles: page.sizes[if some { 1 + page.bad } else { 0 }] }
+}
+
+fn joins(page: Page, p: Int64, t: Int64) -> Triangle {
+    return if t == 0 { Triangle { a: 0, b: 1, c: 3 } } else { Triangle { a: 0, b: 3, c: 2 } }
+}
+
+fn corner(page: Page, p: Int64, i: Int64) -> Corner {
+    let x = Float32(p % 64 + i % 2) / 32.0 - 1.0
+    let y = Float32(p % 4096 / 64 + i / 2) / 32.0 - 1.0
+    return Corner { at: flat(x, y) }
+}
+
+fn color(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(vec3(1.0, 1.0, 1.0)) }
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(renderer) = Renderer.hidden(gpu, 64, 64, 1) else { return 1 }
+    let Ok(all) = renderer.patches(size, joins, corner, color, solid().sparse()) else {
+        print(renderer.failure())
+        return 1
+    }
+    // The last draw has more patches than one command takes.
+    for (count, step, first) in [(1, 1, 0), (4096, 1, 0), (4000, 7, 100), (4096, 5000, 0), (5000000, 13, 4999000)] {
+        if let Some(frame) = renderer.next() {
+            frame.draw(all, count, Page { step: step, first: first, sizes: [0, 2], bad: 0 })
+        }
+        let pixels = renderer.pixels() ?? []
+        let mut want: Array<Bool> = []
+        for _ in 0..4096 {
+            want.push(false)
+        }
+        let mut p = first / step * step
+        while p < count {
+            if p >= first {
+                want[p % 4096] = true
+            }
+            p += step
+        }
+        let mut wrong = 0
+        for i in 0..4096 {
+            let there = pixels[(63 - i / 64) * 64 + i % 64] != 0
+            if there != want[i] {
+                wrong += 1
+            }
+        }
+        print("\{count}: \{wrong} pixels are wrong")
+    }
+    if let Some(frame) = renderer.next() {
+        frame.draw(all, 100, Page { step: 9, first: 0, sizes: [0, 2], bad: 5 })
+    }
+    let _ = renderer.pixels()
+    print("a failed check stopped nothing")
+    return 0
+}

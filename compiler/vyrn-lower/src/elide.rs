@@ -43,7 +43,7 @@ use std::sync::{Arc, Mutex};
 use vyrn_frontend::ast::{
     BinOp, Capability, Field, FnId, Head, Intrinsic, NodeId, Type, TypeDecl, UnOp,
 };
-use vyrn_frontend::effects::Effect;
+use vyrn_frontend::effects::{Effect, Effects};
 use vyrn_frontend::prelude::{self, ShapeMap, LENGTH};
 use vyrn_frontend::prim::Cmp;
 
@@ -56,8 +56,8 @@ use vyrn_frontend::core::check::{
     Raises, Side, Site, Verdict, Why,
 };
 use vyrn_frontend::core::{
-    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, HeadTerm, Lit, Name, NameInfo, Op, Place, Rhs,
-    St, Target, Test, Val,
+    rows, Arg, Arm, Body, BorrowKind, Callee, Ctor, Ensured, HeadTerm, Lit, Name, NameInfo, Op,
+    Place, Rhs, St, Target, Test, Val,
 };
 use vyrn_frontend::par::in_parallel;
 
@@ -283,6 +283,8 @@ pub struct Summaries {
     state: Arc<HashMap<FnId, StateUse>>,
     /// What a call may do to each `modify` argument's lengths ([`frames`]).
     frames: Frames,
+    /// The effects each declaration without a body states ([`Walk::origin_of`]).
+    pub(crate) stated_effects: Arc<HashMap<vyrn_frontend::ast::Name, Effects>>,
 }
 
 /// What [`invariants`] reads besides the bodies, made once per program.
@@ -682,11 +684,26 @@ impl Summaries {
     }
 
     /// The summaries a demanded walk reads ([`demanded`]): each callee's
-    /// declared result clause, by the row a direct call names, and nothing
-    /// inferred. A call to a generic function reads none.
-    pub fn declared(clauses: impl IntoIterator<Item = (FnId, Ensures)>) -> Summaries {
+    /// declared result clause at its type arguments, by the row a direct call
+    /// names, and nothing inferred. Two instances of one function whose
+    /// clauses differ share its row, so the second reads none.
+    pub fn declared(clauses: impl IntoIterator<Item = Ensured>) -> Summaries {
         let mut s = Summaries::default();
-        for (f, e) in clauses {
+        for Ensured {
+            id: f,
+            solved,
+            clause: e,
+        } in clauses
+        {
+            let known = s.at.get(&f).map(|i| &s.values[*i].ensures);
+            let same = known.map(|k| k.as_ref() == Some(&e));
+            if same != Some(false) && !solved.is_empty() {
+                let of = Arc::make_mut(&mut s.instances).entry(f).or_default();
+                of.push((solved, f));
+            }
+            if same.is_some() {
+                continue;
+            }
             s.at.insert(f, s.values.len());
             s.values.push(Summary {
                 params: Vec::new(),
@@ -705,20 +722,6 @@ impl Summaries {
     pub fn decided(&self, f: FnId) -> Option<Body> {
         self.decided.get(&f)?.lock().ok()?.take()
     }
-
-    /// The row whose body the call row `rhs` runs ([`runs`]).
-    pub(crate) fn runs(&self, rhs: &Rhs) -> Option<FnId> {
-        runs(&self.instances, rhs)
-    }
-
-    /// The rows of the instances of the generic function `g`.
-    pub(crate) fn instances_of(&self, g: FnId) -> impl Iterator<Item = FnId> + '_ {
-        self.instances
-            .get(&g)
-            .into_iter()
-            .flatten()
-            .map(|(_, f)| *f)
-    }
 }
 
 /// Whether the model's contracts read term `t` of a fact a body states: the
@@ -736,7 +739,10 @@ fn part(t: &Term) -> bool {
 /// Per generic function's row, each instance's row under the type arguments
 /// that spell it, by parameter name in the function's order: the body the
 /// emitter runs for a call row whose `solved` they equal.
-pub type Instances = HashMap<FnId, Vec<(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)>>;
+pub type Instances = HashMap<FnId, Vec<Instance>>;
+
+/// An instance's type arguments and its row.
+pub type Instance = (Vec<(String, vyrn_frontend::ast::Bound)>, FnId);
 
 /// [`Summaries`] borrowed: the solver's values while one body is walked.
 #[derive(Clone, Copy)]
@@ -747,6 +753,7 @@ struct View<'a> {
     facts: &'a RecordFacts,
     state: &'a HashMap<FnId, StateUse>,
     frames: &'a Frames,
+    stated_effects: &'a HashMap<vyrn_frontend::ast::Name, Effects>,
 }
 
 impl<'a> View<'a> {
@@ -802,9 +809,22 @@ impl<'a> From<&'a Summaries> for View<'a> {
             facts: &s.facts,
             state: &s.state,
             frames: &s.frames,
+            stated_effects: &s.stated_effects,
         }
     }
 }
+
+/// The effects that read what is outside the program.
+const OUTSIDE: [Effect; 8] = [
+    Effect::ReadInput,
+    Effect::FsRead,
+    Effect::FsList,
+    Effect::FsInfo,
+    Effect::Args,
+    Effect::Env,
+    Effect::Clock,
+    Effect::Random,
+];
 
 /// The row whose body a direct call row runs ([`direct_call`], [`runs`]).
 fn instance(instances: &Instances, rhs: &Rhs) -> Option<FnId> {
@@ -869,6 +889,7 @@ pub fn summaries<'a>(
     records: Option<&Records>,
     instances: Arc<Instances>,
     state: Arc<HashMap<FnId, StateUse>>,
+    stated_effects: Arc<HashMap<vyrn_frontend::ast::Name, Effects>>,
 ) -> Summaries {
     let mut bodies: Vec<(FnId, &Body)> = bodies.collect();
     bodies.sort_by_key(|(f, _)| f.index());
@@ -990,6 +1011,7 @@ pub fn summaries<'a>(
                     facts: &RecordFacts::default(),
                     state: &state,
                     frames: &frames,
+                    stated_effects: &stated_effects,
                 };
                 invariants(&bodies, scans, decls, r, view, &closed, keep.as_deref())
             }
@@ -1002,6 +1024,7 @@ pub fn summaries<'a>(
             facts: &facts,
             state: &state,
             frames: &frames,
+            stated_effects: &stated_effects,
         };
         let start: BTreeSet<usize> =
             in_parallel(&bodies, weigh, || (), |(), (_, b)| seeds(b, decls, view))
@@ -1019,6 +1042,7 @@ pub fn summaries<'a>(
             facts: &facts,
             state: &state,
             frames: &frames,
+            stated_effects: &stated_effects,
         };
         let pres = in_parallel(
             &bodies,
@@ -1074,6 +1098,7 @@ pub fn summaries<'a>(
                 facts: &facts,
                 state: &state,
                 frames: &frames,
+                stated_effects: &stated_effects,
             };
             callers.retain(|b| rows(&b.stmts).any(|(s, _)| view.pre(s).is_some()));
             let batch: Vec<&Body> = callers.drain(..(callers.len() * 2).div_ceil(3)).collect();
@@ -1102,6 +1127,7 @@ pub fn summaries<'a>(
                 facts: &facts,
                 state: &state,
                 frames: &frames,
+                stated_effects: &stated_effects,
             };
             let proved = in_parallel(
                 &under,
@@ -1146,6 +1172,7 @@ pub fn summaries<'a>(
             facts,
             state,
             frames,
+            stated_effects,
         };
     }
 }
@@ -1243,7 +1270,7 @@ impl Moves {
     /// How a builtin row that states `map` moves its receiver.
     fn of(map: ShapeMap) -> Moves {
         match map {
-            ShapeMap::Copies(0) | ShapeMap::Writes(_) => Moves::Keeps,
+            ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Fills => Moves::Keeps,
             ShapeMap::Pushes(_) | ShapeMap::Appends(_) => Moves::Grows,
             ShapeMap::DropsLast | ShapeMap::SwapsOut(_) | ShapeMap::Empties => Moves::Shrinks,
             ShapeMap::Copies(_) | ShapeMap::Unknown => Moves::Any,
@@ -1728,6 +1755,8 @@ fn element_rows(
     frames: &mut Frames,
 ) {
     let (at, values, facts) = (HashMap::new(), Vec::new(), RecordFacts::default());
+    // These walks give no check a reason, so none asks where a value comes from.
+    let stated_effects = HashMap::new();
     loop {
         let live = |(f, b): &&(FnId, &Body)| {
             (0..b.params.len()).any(|k| frames.get(&(*f, k)).is_some_and(|r| r.result || r.own))
@@ -1740,6 +1769,7 @@ fn element_rows(
             facts: &facts,
             state,
             frames,
+            stated_effects: &stated_effects,
         };
         let found: Vec<(FnId, (Vec<bool>, Vec<bool>))> = (todo.iter())
             .map(|(f, b)| (*f, rows_of(b, decls, view)))
@@ -1799,6 +1829,8 @@ fn solve(
     state: &HashMap<FnId, StateUse>,
     frames: &Frames,
 ) -> Vec<Summary> {
+    // These walks give no check a reason, so none asks where a value comes from.
+    let stated_effects = HashMap::new();
     let mut seen = vec![false; bodies.len()];
     start.iter().for_each(|&i| seen[i] = true);
     // Per body, the bodies whose facts its facts went into: visited again
@@ -1814,6 +1846,7 @@ fn solve(
             facts,
             state,
             frames,
+            stated_effects: &stated_effects,
         };
         returns(bodies[i].1, decls, view, &values[i])
     };
@@ -2624,7 +2657,11 @@ fn through_borrow<'p>(p: &'p Place, defs: &[Option<&'p Rhs>], uses: &[u32]) -> &
 fn grows(map: ShapeMap) -> bool {
     matches!(
         map,
-        ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Pushes(_) | ShapeMap::Appends(_)
+        ShapeMap::Copies(0)
+            | ShapeMap::Writes(_)
+            | ShapeMap::Fills
+            | ShapeMap::Pushes(_)
+            | ShapeMap::Appends(_)
     )
 }
 
@@ -4447,7 +4484,7 @@ impl<'a> Walk<'a> {
         let follows = |t: &Lin, x: Name| {
             let k = t.coef(Term::Len(x));
             match map {
-                ShapeMap::Copies(0) | ShapeMap::Writes(_) => true,
+                ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Fills => true,
                 ShapeMap::Pushes(_) | ShapeMap::Appends(_) => k >= 0,
                 ShapeMap::DropsLast | ShapeMap::SwapsOut(_) => k <= 0,
                 _ => k == 0,
@@ -4507,7 +4544,7 @@ impl<'a> Walk<'a> {
                     None => return,
                 }
             }
-            ShapeMap::Unknown => return,
+            ShapeMap::Fills | ShapeMap::Unknown => return,
         };
         if !ts.is_empty() {
             st.elems.insert(n, ts);
@@ -6938,7 +6975,7 @@ impl<'a> Walk<'a> {
             | ShapeMap::Pushes(_)
             | ShapeMap::DropsLast
             | ShapeMap::SwapsOut(_) => return None,
-            ShapeMap::Copies(0) | ShapeMap::Writes(_) => (old.clone(), old),
+            ShapeMap::Copies(0) | ShapeMap::Writes(_) | ShapeMap::Fills => (old.clone(), old),
             ShapeMap::Empties => (Lin::k(0), Lin::k(0)),
             ShapeMap::Appends(i) => {
                 let sum = old.add(&len(i)?)?;
@@ -6974,8 +7011,12 @@ impl<'a> Walk<'a> {
         }
         // A `modify` builtin that may change an element keeps no template of it.
         if let (Callee::Builtin | Callee::Reserved, Rhs::Call { callee, .. }) = (kind, rhs) {
-            let keeps = prelude::builtin(callee)
-                .is_some_and(|r| !matches!(r.shape(), ShapeMap::Unknown | ShapeMap::Copies(1..)));
+            let keeps = prelude::builtin(callee).is_some_and(|r| {
+                !matches!(
+                    r.shape(),
+                    ShapeMap::Unknown | ShapeMap::Fills | ShapeMap::Copies(1..)
+                )
+            });
             if !keeps {
                 for (a, _) in args.iter().filter(|(_, c)| *c == Capability::Modify) {
                     if let Some(n) = root(a) {
@@ -7668,19 +7709,8 @@ impl<'a> Walk<'a> {
                     Origin::Call(n, None)
                 }
                 Callee::Builtin
-                    if matches!(
-                        prelude::builtin(callee).and_then(|b| b.effect),
-                        Some(
-                            Effect::ReadInput
-                                | Effect::FsRead
-                                | Effect::FsList
-                                | Effect::FsInfo
-                                | Effect::Args
-                                | Effect::Env
-                                | Effect::Clock
-                                | Effect::Random
-                        )
-                    ) =>
+                    if (self.sums.stated_effects.get(callee.as_str()))
+                        .is_some_and(|e| OUTSIDE.iter().any(|o| e.has(*o))) =>
                 {
                     Origin::Input(n)
                 }
@@ -8596,7 +8626,7 @@ fn mark(
 }
 
 /// Hands `f` each name the check `g` compares.
-fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
+pub(crate) fn guard_names(g: &Guard, f: &mut dyn FnMut(Name)) {
     let mut val = |v: &Val| {
         if let Val::Name(n) = v {
             f(*n)

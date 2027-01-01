@@ -96,10 +96,10 @@ expect ^Expected(pty=token, aty=found)
 row IntOutOfRange
 row UnicodeEscapeDigits
 row UnicodeEscapeScalar
-row DuplicateLogging
 row ContractOpenRuleTwice
 row ContractMemberFormChange
 row ContractMemberTwice
+row RedefinesBuiltinType
 row ImplAssocTypeClash
 row ProjectionReceiver
 row InlineWhereBase
@@ -169,13 +169,17 @@ byteBody = eof ^UnterminatedByte@q
 Ident = ident fail ^ExpectedIdent(found=found)!
 Close = split '>'
 
-Module = many Item until eof recover decl ItemStart
-ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let' / 'logging'
+Module = (&(doc* ModuleHead) doc* ModuleTo)? many Item until eof recover decl ItemStart
+// The only modules that may import this one: `export to` for each of its exports.
+ModuleHead = 'export' 'module' 'to' plainStr
+ModuleTo = 'export' 'module' 'to' plainStr (&(',' plainStr) ',' plainStr)* ';'?
+ItemStart = 'fn' / 'type' / 'protocol' / 'impl' / 'import' / 'export' / 'let'
           / 'mut' 'fn' / 'extern' 'fn' / 'extern' plainStr ('fn' / 'type') / 'intrinsic' ('fn' / 'type' / 'theorem')
           / 'gen' 'fn' / 'test' plainStr / 'bench' plainStr
           / 'theorem' ident
-          / ContractHead / '@'
+          / ContractHead / SettingHead / '@'
 ContractHead = 'contract' ident '{'
+SettingHead = 'setting' ident ':'
 Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
 
 // An annotation sits on a type declaration, a field of its outermost record, a
@@ -186,12 +190,14 @@ Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
 ExportTo = &('to' plainStr) 'to' plainStr (&(',' plainStr) ',' plainStr)*
 ExportTarget = &('fn' / 'type' / 'protocol' / 'extern' 'fn' / 'intrinsic' ('fn' / 'type' / 'theorem') / 'gen' 'fn' / ContractHead / 'mut' 'fn' / 'theorem') Decl
+             / &SettingHead Setting
+             / &('module' 'to' plainStr) ^ModuleToFirst
              / &'let' ^ModuleStateExport
              / q:('extern' plainStr) ^ForeignExport@q
              / ^ExportNeedsDecl
 
 Decl = Import / PropDecl / TypeDecl / FnDecl / GenFn / MutFn / Protocol / Contract / Impl / Global
-     / Extern / Foreign / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / Logging / ~^TopLevelExpected(found=found)
+     / &SettingHead ^SettingNotExported / Extern / Foreign / Intrinsic / IntrinsicType / Axiom / Test / Bench / Theorem / ~^TopLevelExpected(found=found)
 
 Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident ('from' / ^ImportStarFrom(ns=ns, found=found)@(i,here)!) Source
                     / 'type'? '{' ('}' ^ImportEmpty@(i,here) / list ImportName sep ',' until '}' '}')
@@ -204,6 +210,10 @@ TypeDecl = 'type' DeclName DeclBinder? '=' +collect(Type) ('where' Expr)? ';'?
 // A proposition by its rules: each states a claim it proves, as a theorem does.
 PropDecl = &('type' Ident TypeBinder? '(') 'type' DeclName TypeBinder? Params '->' Type '=' '{' list PRule sep ',' until '}' '}' ';'?
 PRule = doc* Ident Params? 'where' +nostruct(Expr)
+
+// A constant a build may give another value (`--set`), so a name outside the module
+// writes it.
+Setting = 'setting' DeclName ':' Type '=' Expr ';'?
 
 Global = 'let' 'mut'? n:DeclName (':' Type)? ('=' / ^GlobalNeedsInit(name=n)) Expr ';'?
 
@@ -218,20 +228,19 @@ TestBody = Block
 GenFn = &('gen' 'fn') 'gen' FnDecl
 MutFn = &('mut' 'fn') 'mut' FnDecl
 TypeBinder = '<' list TParam sep ',' until '>' Close
-// A parameter bounded by an integer type alone is a const parameter, and
-// may have a default.
-TParam = TName CtorHole? (':' (IntType ('=' Const)? / TBound ('+' TBound)*))?
+// A parameter bounded by an integer type alone is a const parameter, which the
+// host knows by the bound's name, and may have a default.
+TParam = TName CtorHole? (':' TBound (('+' TBound)+ / '=' Const)?)?
 // A bound may fix the protocol's associated types: `Mul<Other = K, Output = V>`.
 TBound = Ident ('<' list AssocFix sep ',' until '>' Close)?
 AssocFix = Ident '=' Type
 // The host marks the name before it a constructor parameter.
 CtorHole = '<' '_' Close
-IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
 // A type declaration's parameter: a type, a constant of an integer type or
 // of a refined integer type, or a value of a type, which a lowerCamelCase
-// name declares; a constant may have a default.
+// name declares; a type and a constant may have a default.
 DeclBinder = '<' list DParam sep ',' until '>' Close
-DParam = TName (':' Type ('=' ('true' / 'false' / Const))?)?
+DParam = TName (':' Type)? ('=' TypeArg)?
 // A name a type then reads as bound: `TypeName` sets `scoped` for it.
 TName = Ident
 Params = '(' (Alone / list Param sep ',' until ')') ')'
@@ -261,7 +270,7 @@ Intrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? Params R
 // A type the compiler supplies: its spelling and operations are the compiler's, and the
 // module that declares it is its home (`T.f` reaches that module's exports). Its fields,
 // where it states them, are its run-time layout in declared order.
-IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ';'?
+IntrinsicType = &('intrinsic' 'type') 'intrinsic' 'type' DeclName DeclBinder? RecordBody? ('where' Expr)? ';'?
 // A theorem the logic takes with no proof: its statement alone.
 Axiom = &('intrinsic' 'theorem') 'intrinsic' 'theorem' DeclName Params 'where' +nostruct(Expr) ';'?
 Effects = &('effects' ident) 'effects' Ident ('+' Ident)*
@@ -275,7 +284,7 @@ Tactics = '{' many TacItem until '}' '}'
 TacItem = ';' / Tactic
 Tactic = 'intro' '(' list Ident sep ',' until ')' ')'
        / ('exact' / 'apply') +nostruct(Expr)
-       / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl' / 'omega' / 'bounds' / 'decide'
+       / 'rw' Lemmas / 'simp' Lemmas? / 'ring' / 'rfl' / 'omega' / 'bounds' / 'decide' / 'turns'
        / 'induction' Ident TacArms / 'cases' +nostruct(Expr) TacArms
        / ^TacticExpected(found=found)
 Lemmas = '(' list Expr sep ',' until ')' ')'
@@ -283,13 +292,6 @@ TacArms = '{' list TacArm sep ',' until '}' '}'
 // An arm names a constructor, its fields and then its induction hypotheses. A split
 // on a proposition or a Bool names `true` or `false`.
 TacArm = (Ident / 'true' / 'false') ('(' list Ident sep ',' until ')' ')')? (',' Ident)* '=>' many TacItem until (',' / '}')
-
-// The host refuses a second block as this closes.
-LogHead = 'logging'
-Logging = LogHead '{' (Alone / list LogField sep ',' until '}') '}'
-LogField = k:'level' ':' LogLevel / k:'sink' ':' Sink / k:Ident ':' ^UnknownLoggingField(other=k)@k
-LogLevel = 'trace' / 'debug' / 'info' / 'warn' / 'error' / n:Ident ^UnknownLogLevel(name=n)@k
-Sink = 'stderr' / 'stdout' / s:'file' '(' (plainStr / ^FileSinkPath(found=found)@s!) ')' / n:Ident ^UnknownSink(other=n)@n
 
 Protocol = 'protocol' pname:DeclName (':' Ident ('+' Ident)*)? '{' (Alone / many PAssoc until (doc* !'type') many PItem until '}') '}'
 PAssoc = doc* 'type' TName ('=' Type)? ';'?
@@ -380,25 +382,7 @@ CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
-NamedType = Primitive
-          / &('Stream' / 'Task' / 'Array' / 'BoundedArray' / 'Simd' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
-          / TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
-Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
-          / 'Float64' / 'Float32'
-          / 'Prop'
-          / 'Bool' / 'String' / 'Unit' / 'Logger'
-Constructor = 'Stream' '<' Type Close
-            / 'Task' '<' Type Close
-            / 'Array' '<' Type (',' TypeArg)? Close
-            / 'BoundedArray' '<' Type (',' / ^BoundedArrayNeedsCapacity) TypeArg Close
-            / 'Simd' '<' Type (',' / ^SimdNeedsCount) TypeArg Close
-            / 'Map' '<' Type ',' Type Close
-            / 'Option' '<' Type Close
-            / 'Result' '<' Type ',' Type Close
-            / n:('Omit' / 'Pick') '<' Type ((',' Ident)+ Close / Close ^NeedsField(name=n))
-            / 'Merge' '<' Type ',' Type Close
-            / 'Partial' '<' Type Close
-            / 'Readonly' '<' Type Close
+NamedType = TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 // The host marks a name in scope as bound, and sets `scoped` as this closes: a
 // type parameter or an associated type takes no type arguments, and only a
 // constructor parameter takes its one: `F<A>`.
@@ -538,7 +522,7 @@ Quote = +quote( @(Type eof) / @(Expr eof)
 // item past them says which list the text is.
 Lead = doc / Let / splice
 LeadStart = doc / 'let' / splice (doc / 'let' / splice / eof / DeclStart)
-// `fn (` starts a type, and a `logging` that opens no block is a name.
-DeclStart = !'let' !('fn' '(') !('logging' !'{') ItemStart
+// `fn (` starts a type.
+DeclStart = !'let' !('fn' '(') ItemStart
 // A hole alone in its brackets stands for the whole list there, possibly empty.
 Alone = ?quote &(splice (')' / '}')) splice

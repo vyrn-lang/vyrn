@@ -10,7 +10,7 @@ use crate::diagnostics::menu;
 
 const HINT: &str = "generators run at compile time: they may not use `extern`, \
                     module state, `print`, `writeFile`, `readLine`, `args`, \
-                    the clock, entropy, or logging sinks";
+                    the clock, or entropy";
 
 /// A row as it is written: its sentence and its fixes name each hole as
 /// `{hole}`.
@@ -101,6 +101,8 @@ pub enum Hole {
     Type(Type),
     Decl(String),
     Parts(Vec<Hole>),
+    /// A sentence inside a sentence.
+    Rule(Box<Rule>),
 }
 
 /// A declaration's linked name, to fill a rule hole ([`Hole::Decl`]).
@@ -110,7 +112,7 @@ impl Hole {
     fn sentence<'a>(speech: &Speech<'a>, holes: &[&Hole]) -> Speech<'a> {
         fn collect<'h>(h: &'h Hole, types: &mut Vec<&'h Type>, names: &mut Vec<&'h str>) {
             match h {
-                Hole::Text(_) => {}
+                Hole::Text(_) | Hole::Rule(_) => {}
                 Hole::Type(t) => types.push(t),
                 Hole::Decl(n) => names.push(n.as_str()),
                 Hole::Parts(ps) => ps.iter().for_each(|p| collect(p, types, names)),
@@ -129,6 +131,7 @@ impl Hole {
             Hole::Type(t) => speech.ty(t).to_string(),
             Hole::Decl(n) => speech.name(n),
             Hole::Parts(ps) => ps.iter().map(|p| p.said(speech)).collect(),
+            Hole::Rule(r) => r.render_in(speech),
         }
     }
 }
@@ -179,6 +182,12 @@ impl<T: IntoHole + ?Sized> IntoHole for Box<T> {
 impl IntoHole for Type {
     fn hole(&self) -> Hole {
         Hole::Type(self.clone())
+    }
+}
+
+impl IntoHole for Rule {
+    fn hole(&self) -> Hole {
+        Hole::Rule(Box::new(self.clone()))
     }
 }
 
@@ -536,7 +545,7 @@ rules! {
     MapKeyPart { key, part }
         "`{key}` can be a `Map` key once every part of it can, and `{part}` inside it has no `Hashable`";
     MapKeyType { key }
-        "a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
+        "a `Map` key is `String`, an integer, `Bool`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `{key}`";
     FnTypeTakesFn {} "a function type may not take another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
@@ -609,6 +618,12 @@ rules! {
     ScopedState { ty }
         "`{ty}` may not be module state: it holds a `Scoped` value, which stays in the \
         scope that made it, and module state outlives every scope";
+    SettingType { name, ty }
+        "the setting `{name}` has type {ty}, and a build can write only a `Bool`, an \
+        integer or a member with no fields of a union";
+    SettingDefault { name }
+        "the default of the setting `{name}` is not a constant: write `true`, `false`, an \
+        integer or the name of a member with no fields";
     InitMismatch { name, declared, vty }
         "`{name}` declared {declared} but initializer is {vty}";
     RegionEscape { name }
@@ -774,11 +789,24 @@ rules! {
     MatchOperands { l, r } "`=~` needs a String and a pattern, found {l} and {r}";
     LaneType { what, lane, t } "{what} takes {lane} lanes, found {t}";
     LaneCount { what, lanes, got } "`{what}(..)` takes {lanes} lanes, got {got}";
-    IntSize { ty } "`{ty}` is no integer type: an integer has 8, 16, 32 or 64 bits";
-    VectorShape { ty }
-        "`{ty}` is no vector: the lanes of a vector are numbers that fill 16, 32 or 64 bytes \
-        together, such as `Simd<Float32, 4>`, and a mask `Simd<Bool, N>` has 2, 4, 8, 16, 32 or \
-        64 lanes";
+    LimitChoice { ty, name, part, is, want }
+        "`{ty}` breaks the `where` of `{name}`: `{part}` is {is}, and it must be {want}";
+    LimitBroken { ty, name, clause, read }
+        "`{ty}` breaks the `where` of `{name}`, `{clause}`: {read}";
+    LimitUndecided { ty, name, clause }
+        "the compiler cannot decide the `where` of `{name}` for `{ty}`: `{clause}`";
+    LimitWithin { ty, why } "in `{ty}`, {why}";
+    LimitMixed { part }
+        "`{part}` names a parameter of the type and something else: a part of the `where` \
+        limits the parameters or states a rule of the fields, never both";
+    LimitNotBool { part }
+        "`{part}` is no condition on the type's parameters: it compares numbers, the \
+        parameters that are numbers and `sizeOf<T>()`";
+    LimitAlias { name }
+        "`{name}` is another name for a type, so it has no `where` on its parameters: declare a \
+        record, or state it on the type that `{name}` names";
+    VectorLane { ty, lane }
+        "`{ty}` is no vector: `{lane}` is no number, and the lanes of a vector are numbers";
     LaneRule { ty, lane }
         "`{ty}` is no vector: `{lane}` has a `where`, and a lane has none, so use the number type \
         that `{lane}` is based on";
@@ -861,11 +889,6 @@ rules! {
     MapKeyMismatch { key, k } "the map is keyed by {key}, but the key here is {k}";
     IndexReceiver { other } "indexing needs an Array or String, found {other}";
     IndexType { i } "`at` index must be an Int64, found {i}";
-    StreamAddress { name, at } "`{name}` needs a boxed stream's address, found {at}";
-    StreamElementContext { name, want }
-        "`{name}` needs the element type from context: \
-        write `let x: {want} = {name}(a)`";
-    StreamElementMismatch { name, want, exp } "`{name}` answers a `{want}`, not {exp}";
     TakesNone { name } "`{name}` takes no arguments";
     SwapRemoveArity { got } "`swapRemove` takes 1 argument (an index), got {got}";
     ArrayOpIndex { op, i } "`{op}` index must be an Int64, found {i}";
@@ -892,10 +915,6 @@ rules! {
     ContractOfName {} "`contractOf` needs a contract name";
     ToJsonArity { got } "`toJson` takes 1 argument (a value), got {got}";
     ToJsonUncodable { off } "`toJson` cannot encode `{off}` (not a codable type)";
-    ValueType { t } "`value` boxes an Int64, Bool, or String, found {t}";
-    ValueTypeNoShow { t, key }
-        "`value` boxes an Int64, Bool, or String, found {t}: say how it renders \
-        with `impl Show for {key}`";
     ListType { other } "`@list` needs an Array, found {other}";
     SomePayload { aty, want } "`Some` payload is {aty} but Option<{want}> was expected";
     InferVariant { name }
@@ -1341,7 +1360,6 @@ rules! {
         two digits";
     UnexpectedChar { c } "unexpected character {c}";
     ExpectedIdent { found } "expected identifier, found {found}";
-    DuplicateLogging {} "duplicate `logging` config block";
     TheoremUnproved { name, why } "theorem `{name}` is not proved: {why}";
     PropByRules { name, why } "`{name}` is no proposition by its rules: {why}";
     ProofUnproved { name, why } "the proof of `{name}` does not hold: {why}";
@@ -1354,8 +1372,8 @@ rules! {
         "expected a tactic (`intro`, `exact`, `apply`, `rw`, `simp`, `ring`, `rfl`, `omega`, \
         `decide`, `induction` or `cases`), found {found}";
     TopLevelExpected { found }
-        "expected `fn`, `type`, `protocol`, `contract`, `impl`, `let`, or \
-        `logging` at top level, found {found}";
+        "expected `fn`, `type`, `protocol`, `contract`, `impl`, or `let` at top level, \
+        found {found}";
     AssocTypeAfterMethods { aname, name }
         "`type {aname}` must be declared before the methods of `{name}`: an \
         associated type is resolved where it is named, so a signature above \
@@ -1399,11 +1417,6 @@ rules! {
         cannot share a name";
     ConsumeResult {}
         "a result is owned by its caller already: `-> consume T` is spelled `-> T`";
-    UnknownLogLevel { name } "unknown log level `{name}` (trace/debug/info/warn/error)";
-    UnknownLoggingField { other }
-        "unknown `logging` field `{other}` (expected `level` or `sink`)";
-    FileSinkPath { found } "`file(..)` sink needs a string path, found {found}";
-    UnknownSink { other } "unknown sink `{other}` (expected stderr, stdout, or file(\"..\"))";
     ImportStarAs { found } "expected `as` after `import *`, found {found}";
     ImportStarFrom { ns, found } "expected `from` after `import * as {ns}`, found {found}";
     ImportEmpty {} "an import must name at least one binding: `import {{ name }} from \"..\"`";
@@ -1461,11 +1474,6 @@ rules! {
         may state a theorem the logic takes with no proof"
         fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
-    SimdNeedsCount {} "`Simd` needs its number of lanes: `Simd<Float32, 4>`";
-    BoundedArrayNeedsCapacity {}
-        "`BoundedArray<T, N>` needs an inline capacity, e.g. \
-        `BoundedArray<Int64, 16>`";
-    NeedsField { name } "`{name}` needs at least one field, e.g. `{name}<T, field>`";
     NestingTooDeep { max } "nesting exceeds {max} levels";
     AwaitNotCall {} "`await` marks a call: write `await f(..)`";
     ForkNotCall { operand }
@@ -1521,9 +1529,6 @@ rules! {
     DeriveWroteDerive {} "a `toJson` or `fromJson` generator wrote a `toJson` or `fromJson` call";
     AudienceCannotImport { importer, from, imported, to }
         "`{importer}` is {from} and cannot import `{imported}`, which is {to}";
-    AudienceRuntime { shown, fenced }
-        "`{shown}` cannot import `{fenced}`, whose audience is the runtime";
-    AwayFromHome { name, home } "only `{home}` may call `{name}`";
     ImplAwayFromType { protocol, ty, home, key }
         "`impl {protocol} for {ty}` must be declared in `{home}`, the module that declares `{key}`";
     ImplAwayFromPackages { protocol, ty }
@@ -1541,7 +1546,8 @@ rules! {
         likely imports itself with a growing argument";
     ImportCycle { cycle, key } "import cycle: {cycle} -> {key}";
     CannotLoad { key, why } "cannot load `{key}`: {why}";
-    LoggingRootOnly { key } "`{key}`: only the root module may configure `logging {{ .. }}`";
+    NoStdModule { module } "std has no module `{module}`";
+    MovedStdModule { module, homes } "std has no module `{module}`: import {homes}";
     LawLost { name, clause, lock }
         "`{name}` no longer promises `{clause}`, which `{lock}` records and a caller \
         outside the build may rest on"
@@ -1573,12 +1579,18 @@ rules! {
     SingleQuotedString {}
         "single-quoted strings are not allowed: '..' is a single byte \
         (e.g. 'a', '\\n', '\\x41'); use \"..\" for text";
+    SettingNotExported {}
+        "a build sets a `setting` from outside its module, so it is exported: \
+        `export setting name: Bool = false`";
+    ModuleToFirst {}
+        "`export module to` names who may import the file, so it stands once, before the first \
+        declaration";
     ModuleStateExport {}
         "module state is not exportable: export accessor functions \
         (a top-level `let` is module-private in every module)";
     ExportNeedsDecl {}
         "`export` must be followed by `fn`, `type`, `protocol`, `contract`, \
-        `extern fn`, `gen fn`, `mut fn`, or `theorem`";
+        `setting`, `extern fn`, `gen fn`, `mut fn`, or `theorem`";
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
     ForeignExport {}
@@ -1668,6 +1680,11 @@ rules! {
     NotExported { name, target }
         "`{name}` exists in `{target}` but is not exported: \
         add `export` to its declaration";
+    SettingImported { name, target }
+        "`{name}` of `{target}` is a setting, which only its own module reads: export a \
+        function that returns it";
+    ModuleOnlyTo { target, importers }
+        "`{target}` may be imported only by {importers}";
     ExportedOnlyTo { name, target, importers }
         "`{name}` is exported from `{target}` only to {importers}";
     NotDefinedIn { name, target, def_module }
@@ -1677,9 +1694,9 @@ rules! {
     NotImported { what, name, def_module }
         "{what} `{name}` is defined in `{def_module}` but not \
         imported here: add it to an `import {{ .. }} from` list";
-    NotImportedList { what, name, list }
-        "{what} `{name}` is defined in `{list}` but not imported here: add \
-        it to an `import {{ .. }} from` list";
+    MemberNotImported { name, protocol, module, others }
+        "`{name}` is a member of the protocol `{protocol}`, which is not imported here: add \
+        `import {{ {protocol} }} from \"{module}\"`{others}";
     MockOutsideTest { verb, name }
         "`{verb}` is only available inside a `test` block, and `{name}` calls it";
     MockNoFunction { verb }
@@ -1717,19 +1734,25 @@ rules! {
         fix "`{s}.copy()` if both sides need a value";
     // A use after a placed release.
     Released { s, what } "`{s}` is {what} here after it was released";
-    // A read of an alias whose place was written, at the write.
-    AliasRead { place, s, here, what, src, at }
-        "`{place}` is written here while `{s}` still reads out of it\nline {here}: ... and \
+    // A read of an alias whose place was written, at the write. `written` says who
+    // writes: this line, or another task during its `await`.
+    AliasRead { place, written, s, here, what, src, at }
+        "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here"
         fix "`{src}.copy()` on line {at}, so `{s}` is a value of its own";
+    // An operand that a later operand of its expression writes, at the operand.
+    OperandChanged { s, what }
+        "`{s}` is {what} here, but a later part of the same expression changes it first"
+        fix "`{s}.copy()`, so the value from before the change is used"
+        fix "a `let` before this line for the part that changes `{s}`, so the changed value is used";
     // A `consume` argument and a place overlapping it, handed to one call.
     ConsumedAndPassed { s, by, o }
         "`{s}` is consumed by {by}, and `{o}` is passed to the same call, so the callee could \
         read what it frees"
         fix "`{s}.copy()` for the `consume` parameter";
     // An argument that reads a global the callee stores into.
-    StateRead { place, s, here, what }
-        "`{place}` is written here while `{s}` still reads out of it\nline {here}: ... and \
+    StateRead { place, written, s, here, what }
+        "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here";
     WholeWithHole { s, path, here, l }
         "`{s}{path}` was taken out of `{s}` here\nline {here}: ... and `{s}` is used as a \

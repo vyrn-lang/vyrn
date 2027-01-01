@@ -134,6 +134,12 @@
 # Cutting further therefore means the two harnesses themselves — a change to
 # them, not to this file.
 
+# BUILT ONCE, since 2026-12-31. By then a pull request took 16 to 18 min again:
+# 14 jobs each compiled the compiler, and 13 of them found no cache on run
+# 52895282261 (`seed` says why). `build` and `build-release` now make every test
+# binary once and hand them on as artifacts, so the long suites split into more
+# jobs at the cost of a checkout and a download each.
+
 name: CI
 
 on:
@@ -245,11 +251,11 @@ env:
   BENCH_THRESHOLD: "2.0"
 
 jobs:
-  test:
-    # One of four shards of the workspace suite. Each shard builds for itself,
-    # because a build job and a test archive would put a build and a transfer
-    # in series before the first test.
-    name: tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/2)
+  build:
+    name: build (debug) — ${{ matrix.os }}
+    # Every test binary of the workspace, built once a host. `test`, `wasmhash`,
+    # `fixtures`, `judgments` and `lean` each built them again: on run
+    # 52895282261 those six jobs spent 31 of their 63 minutes building.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -260,7 +266,6 @@ jobs:
         # three, and the free plan runs few macOS jobs at once (a pull
         # request's macOS jobs queued past their timeout on 2026-12-09).
         os: &hosts ${{ fromJSON(github.event_name == 'push' && '["macos-latest"]' || (github.event_name == 'merge_group' || inputs.every-host) && '["ubuntu-latest", "ubuntu-24.04-arm", "windows-latest"]' || '["ubuntu-latest"]') }}
-        shard: [1, 2]
     defaults: &bash
       run:
         # Every step below is a POSIX shell script — `set -e`, `$(…)`, `for f
@@ -269,22 +274,132 @@ jobs:
         # the four legs running byte-identical scripts instead of forking every
         # step on `runner.os`.
         shell: bash
-    steps: &test-steps
+    steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Rust cache
-        # Unlike actions/cache with a lockfile key (which never re-uploads
-        # after the first hit, so every run rebuilt all vyrn-* crates from a
-        # stale target), rust-cache refreshes the saved target dir per run
-        # and prunes stale artifacts.
         # Swatinem/rust-cache@v2
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          # `compiler` alone now: the LSP crate moved to the `checks` job, and a
-          # workspace listed here that this job never builds is a target tree
-          # saved and restored for nothing — which matters against the 10 GB
-          # repository cache cap the split already pushes on.
           workspaces: compiler
+          shared-key: debug
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build every test binary
+        run: sh scripts/ci/build.sh debug
+      - name: Hand them to the test jobs
+        # actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tests-${{ runner.os }}-${{ runner.arch }}-debug
+          path: compiler/target/built
+          compression-level: 0
+          retention-days: 1
+
+  build-release:
+    name: build (release)
+    # The same for the Linux jobs whose suites need a release build: `route`,
+    # `gen-engine` and `stdproofs`. Apart from `build`, so that the debug jobs
+    # do not wait for it.
+    if: &not-push github.event_name != 'push'
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+          shared-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the release test binaries
+        run: sh scripts/ci/build.sh release
+      - name: Hand them to the test jobs
+        # actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tests-${{ runner.os }}-${{ runner.arch }}-release
+          path: compiler/target/built
+          compression-level: 0
+          retention-days: 1
+
+  seed:
+    name: dependencies for the caches — ${{ matrix.os }}, ${{ matrix.key }}
+    # A run reads the caches its own branch or main wrote, and a pull request's
+    # first run finds only main's. Main runs macOS alone, so no Linux, arm or
+    # Windows job had a cache to read: on run 52895282261 13 of 14 found none
+    # and compiled wasmtime again. So main fills one cache for each host and
+    # build, and only main writes: a pull request's own copies pushed main's
+    # out of the 10 GB a repository gets. A cache that is there costs its
+    # restore, and nothing is built.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+        key: [debug, checks]
+        include:
+          - os: ubuntu-latest
+            key: release
+          - key: checks
+            workspaces: |
+              compiler
+              compiler/vyrn-lsp
+              compiler/vyrn-genwasm
+    defaults: *bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        id: cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: ${{ matrix.workspaces || 'compiler' }}
+          shared-key: ${{ matrix.key }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build what the cache keeps
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: compiler
+        run: |
+          set -eu
+          case ${{ matrix.key }} in
+          debug) cargo test --quiet --workspace --no-run ;;
+          release) cargo test --quiet --release -p vyrn-cli -p vyrn-codegen -p vyrn-x64 --no-run ;;
+          checks)
+            cargo build --quiet --release -p vyrn-cli
+            cargo test --quiet --manifest-path vyrn-lsp/Cargo.toml --no-run
+            cargo test --quiet --manifest-path vyrn-genwasm/Cargo.toml --no-run
+            ;;
+          esac
+
+  test:
+    needs: build
+    # One of three shards of the workspace suite, over the binaries `build`
+    # made. A shard costs a checkout and a download, not a build.
+    name: tests (workspace) — ${{ matrix.os }} (${{ matrix.shard }}/3)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: *hosts
+        shard: [1, 2, 3]
+    defaults: *bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &debug-tests
+        name: The debug test binaries
+        # actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tests-${{ runner.os }}-${{ runner.arch }}-debug
+          path: compiler/target/built
+      - &debug-vyrn
+        name: Put them in place
+        shell: bash
+        run: sh scripts/ci/unpack.sh debug
       - name: Pinned test-runner cache
         # `cargo-nextest` is a pinned tool like wasmtime: a row in
         # `toolpin.rs`, a version in `vyrn.json`, four hash-locked lines in
@@ -309,7 +424,7 @@ jobs:
           key: vyrn-nextest-v2-${{ matrix.os }}-${{ hashFiles('vyrn.lock') }}
       - name: Formatting gate and workspace tests
         env:
-          VYRN_SHARD: slice:${{ matrix.shard }}/2
+          VYRN_SHARD: slice:${{ matrix.shard }}/3
         run: sh scripts/ci/test.sh
 
   checks:
@@ -329,12 +444,7 @@ jobs:
     #
     # The cost this pays, stated: a second job per platform is a second checkout
     # (2-9 s), a second cache restore (4-42 s) and its own build. It is worth it
-    # only because the two halves are each hundreds of seconds. The ceiling to
-    # watch is the repository's 10 GB cache cap — this takes the Rust cache slots
-    # from 7 to 11, and if eviction starts making runs partially cold, merging
-    # this job's `compiler` slot with the test job's via rust-cache's
-    # `shared-key` is the first thing to try.
-    #
+    # only because the two halves are each hundreds of seconds.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -352,10 +462,9 @@ jobs:
             compiler
             compiler/vyrn-lsp
             compiler/vyrn-genwasm
-          # Its own slot: this job builds vyrn-cli in RELEASE and the test job
-          # builds it in debug, and one slot holding both target trees would be
-          # twice the size for two jobs that never read each other's half.
-          prefix-key: checks
+          # Two target trees no other job has, and vyrn in release on each host.
+          shared-key: checks
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build vyrn (release)
         working-directory: compiler
         # `--release`, and the bench step below is why. `vyrn bench --check`
@@ -479,6 +588,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   wasmhash:
+    needs: build
     name: wasm bytes identical across the matrix — ${{ matrix.os }}
     # The same source must produce the same wasm on every host.
     # `tests/all/wasmhash.rs` builds every example `vyrn check` accepts with
@@ -501,15 +611,13 @@ jobs:
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Rust cache
-        # Swatinem/rust-cache@v2
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: compiler
+      - *debug-tests
+      - *debug-vyrn
       - name: Every example's wasm hashes to the recorded manifest
         run: sh scripts/ci/wasmhash.sh
 
   fixtures:
+    needs: build
     name: compiled run prints the recorded output — ${{ matrix.os }}
     # `tests/all/fixtures.rs` runs every example with
     # `vyrn run` — the direct backend's module, in the wasmtime
@@ -533,11 +641,8 @@ jobs:
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Rust cache
-        # Swatinem/rust-cache@v2
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: compiler
+      - *debug-tests
+      - *debug-vyrn
       - name: Every example prints what was recorded, as compiled wasm
         run: sh scripts/ci/fixtures.sh
       - name: Upload fnvalarg's wasm (#444)
@@ -550,6 +655,7 @@ jobs:
           if-no-files-found: ignore
 
   judgments:
+    needs: build
     name: corpus judgments — ${{ matrix.suites }}
     # The ignored corpus judgments and the refusal-guard mutation run
     # (scripts/ci/judgments.sh). Linux x86 only: they judge the compiler's
@@ -557,36 +663,79 @@ jobs:
     # took 32.9 min in series: given 467 s, guardmut 219 s with its build,
     # fnverdicts 170, canon 165, parallel 158, effects 151, typed 148,
     # verdicts 125, kernel 100 after an 80 s build, coretables 98, testsweep
-    # 66 and syntaxgate 18. At opt-level 1 under nextest, all at once, one
-    # job runs the twelve; guardmut has its own, for its feature build, and
-    # stdproofs its own, a release build: every build trusts the answers
-    # std/proofs.lock holds, so no change of them, of the model or of the
-    # kernel lands unproved. Not on a push to main, nor are the
+    # 66 and syntaxgate 18. At opt-level 1 under nextest, one
+    # job ran the thirteen in 818 s on run 52895282261, so three share them,
+    # about 900 s of test time each. guardmut has its own, for its feature
+    # build. Not on a push to main, nor are the
     # other Linux-only gates below: the merge queue ran them on that commit.
-    if: &not-push github.event_name != 'push'
+    if: *not-push
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        suites:
-          - given fnverdicts coretables canon parallel kernel testsweep effects typed verdicts syntaxgate refusaldoc debugger
-          - guardmut
-          - stdproofs
+        include:
+          - suites: given syntaxgate verdicts typed
+            build: debug
+          - suites: canon effects kernel testsweep refusaldoc
+            build: debug
+          - suites: parallel fnverdicts debugger coretables
+            build: debug
+          - suites: guardmut
+            build: guardmut
     env:
       # A missing external tool fails a test instead of skipping it.
       VYRN_REQUIRE_TOOLS: "1"
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: The debug test binaries
+        if: matrix.build != 'guardmut'
+        # actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tests-${{ runner.os }}-${{ runner.arch }}-debug
+          path: compiler/target/built
+      - name: Put them in place
+        if: matrix.build != 'guardmut'
+        run: sh scripts/ci/unpack.sh debug
       - name: Rust cache
+        if: matrix.build == 'guardmut'
         # Swatinem/rust-cache@v2
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
           workspaces: compiler
+          shared-key: debug
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Corpus judgments and guard mutations
         run: sh scripts/ci/judgments.sh ${{ matrix.suites }}
 
+  stdproofs:
+    needs: build-release
+    name: every row of std/proofs.lock proved again
+    # Every build trusts the answers std/proofs.lock holds, so no change of
+    # them, of the model or of the kernel lands unproved. It took 400 s of
+    # search on run 52895282261, in release.
+    if: *not-push
+    runs-on: ubuntu-latest
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &release-tests
+        name: The release test binaries
+        # actions/download-artifact@v8.0.2
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: tests-${{ runner.os }}-${{ runner.arch }}-release
+          path: compiler/target/built
+      - &release-vyrn
+        name: Put them in place
+        shell: bash
+        run: sh scripts/ci/unpack.sh release
+      - name: Prove every claim std's bodies make
+        run: sh scripts/ci/judgments.sh stdproofs
+
   lean:
+    needs: build
     name: theorems re-checked by Lean's nanoda_bin
     # Stage 8 of the Lean-level proof plan: an independent check that each
     # theorem the logic kernel accepts is a Lean theorem. `vyrn emit-lean`
@@ -602,40 +751,35 @@ jobs:
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Rust cache
-        # Swatinem/rust-cache@v2
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: compiler
+      - *debug-tests
+      - *debug-vyrn
       - name: Every theorem re-checked by nanoda_bin
         run: sh scripts/ci/lean.sh
 
   route:
+    needs: build-release
     name: native route — ${{ matrix.part }}
     # The route harness, the residue ratchet, the shape sweep and the tests
     # that need wasmtime, wasm2c and clang (scripts/ci/route.sh). x86 only:
     # the module targets wasm32, so a second host adds only what the C
-    # compiler decides. Two parts at once: on PR run 49181054539 the one job
+    # compiler decides. Three parts at once: on PR run 49181054539 the one job
     # took 12.6 min, 5 of them building, then route 112 s, residue 75 s,
     # shapesweep 178 s, codegen and pages 22 s, and benching 63 s, in series.
-    # Both parts build in release alone: on run 49196730968 the sweep part
-    # spent 2.3 min on a debug build for codegen, pages and benching.
+    # On run 52895282261 route took 316 s, residue and benching 295 s and the
+    # sweep 312 s. All use the one release build.
     if: *not-push
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        part: [route, sweep]
+        part: [route, residue, sweep]
     env:
       VYRN_REQUIRE_TOOLS: "1"
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Rust cache
-        # Swatinem/rust-cache@v2
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: compiler
+      - *release-tests
+      - *release-vyrn
       - name: Native route and what needs its tools
         run: sh scripts/ci/route.sh ${{ matrix.part }}
       - name: Kernels on a software Vulkan device
@@ -651,23 +795,16 @@ jobs:
           if-no-files-found: ignore
 
   gen-engine:
+    needs: build-release
     name: generation is deterministic over the corpus
-    # Its own job rather than a step in `test`: it is the only thing in CI that
-    # builds wasmtime + cranelift, which is minutes of compile the other jobs
-    # must not wait on or share a cache with.
+    # Its own job, because it needs the release build and no tool of `route`.
     if: *not-push
     runs-on: ubuntu-latest
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Rust cache
-        # Swatinem/rust-cache@v2
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-        with:
-          workspaces: compiler
-          # Distinct build graph (vyrn-genwasm and its wasmtime tree) — its own
-          # slot.
-          prefix-key: genwasm
+      - *release-tests
+      - *release-vyrn
       # No wasm toolchain here, deliberately. This job used to restore the same
       # tool cache as the route job and export WASI_SYSROOT/WASI_BUILTINS into
       # the test — three tarballs (~150 MB unpacked) for two variables NOTHING
@@ -685,8 +822,8 @@ jobs:
         # corpus with an empty artifact cache, 20 s release against 98 s debug.
         working-directory: compiler
         run: |
-          cargo test --quiet -p vyrn-cli --release \
-            --test all -- --ignored --nocapture genwasm::
+          sh ../scripts/ci/nextest.sh release run --success-output final --run-ignored only \
+            -E 'package(vyrn-cli) & binary(all) & test(/^genwasm::/)'
 
   bench:
     name: benchmarks (regression gate)
@@ -927,13 +1064,15 @@ jobs:
         # Swatinem/rust-cache@v2
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          workspaces: |
-            compiler
-            base/compiler
-          prefix-key: check-allocs
+          workspaces: compiler
+          shared-key: release
+          save-if: false
       - name: Build head and base, release, with the allocation counter
         run: |
           set -eu
+          # The base starts from the dependencies the cache holds for the head.
+          mkdir -p compiler/target
+          cp -a compiler/target base/compiler/target
           cargo build --quiet --release --manifest-path compiler/Cargo.toml -p vyrn-cli --features allocs
           cargo build --quiet --release --manifest-path base/compiler/Cargo.toml -p vyrn-cli --features allocs
       - name: The largest allocation budget a compared commit declares
@@ -999,13 +1138,15 @@ jobs:
         # Swatinem/rust-cache@v2
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
         with:
-          workspaces: |
-            compiler
-            base/compiler
-          prefix-key: corpus
+          workspaces: compiler
+          shared-key: release
+          save-if: false
       - name: Build head and base, release
         run: |
           set -eu
+          # The base starts from the dependencies the cache holds for the head.
+          mkdir -p compiler/target
+          cp -a compiler/target base/compiler/target
           cargo build --quiet --release --manifest-path compiler/Cargo.toml -p vyrn-cli
           cargo build --quiet --release --manifest-path base/compiler/Cargo.toml -p vyrn-cli
       - name: Check both corpora and compare
@@ -1050,7 +1191,8 @@ jobs:
           workspaces: |
             compiler
             compiler/vyrn-lsp
-          prefix-key: pins
+          shared-key: release
+          save-if: false
       - name: Pinned tool cache
         # Restore only: the bench job saves this key. The
         # shape sweep's route leg needs wabt and simde; under
@@ -1111,7 +1253,7 @@ jobs:
     # cancelled. A skipped job passes: the hosts a pull request does not run
     # skip, and `pins` and `bench` are not gates. So a job added here or
     # renamed needs no change to branch protection.
-    needs: [test, checks, wasmhash, fixtures, judgments, lean, route, gen-engine, base, check-allocs, corpus]
+    needs: [build, build-release, test, checks, wasmhash, fixtures, judgments, stdproofs, lean, route, gen-engine, base, check-allocs, corpus]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:

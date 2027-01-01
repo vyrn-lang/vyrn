@@ -25,7 +25,8 @@ use vyrn_frontend::consteval::ConstVal;
 use vyrn_frontend::gen::GenEngine;
 use vyrn_frontend::gen::GenRead;
 use vyrn_frontend::gen::{
-    Author, GenError, GenInputs, GenOutput, Island, Kind, Pos, Rope, Span, Spliced, Written,
+    Author, Cell, GenError, GenInputs, GenOutput, Island, Kind, Pos, Rope, Rows, Span, Spliced,
+    Written,
 };
 use vyrn_frontend::loader::GEN_HOST;
 
@@ -131,7 +132,7 @@ fn run(
 
 /// Serves one capability request from the guest as `Interp::gen_read_file` /
 /// `gen_list_dir` do: scope the path, read through the resolver, record the
-/// bytes, and answer a status (0 ok, 1 io).
+/// bytes, and answer a status, 0 or an errno.
 ///
 /// `Err` is a scoping violation or an unreadable remote pin; it aborts
 /// generation and the guest never sees it.
@@ -194,31 +195,23 @@ fn serve(
         )?;
         return Ok(Served::Bytes(0, rel.into_bytes()));
     }
-    if mode == MODE_LIST || mode == MODE_LIST_KINDS {
+    if mode == MODE_LIST {
         return match inputs.resolver.list_kinds(&resolved) {
             Ok(mut names) => {
-                // Both modes record the kinds listing under the directory key,
-                // the listing the cache re-hashes, so a changed listing or kind
-                // misses.
+                // Recorded under the directory key as the cache re-hashes it, so
+                // a changed listing or kind misses.
                 names.sort();
                 let joined = names.join("\n").into_bytes();
                 reads.push((format!("{resolved}/"), Some(joined.clone())));
-                if mode == MODE_LIST {
-                    for n in &mut names {
-                        if n.ends_with('/') {
-                            n.pop();
-                        }
-                    }
-                    names.sort();
-                    names.dedup();
-                    return Ok(Served::Bytes(0, names.join("\n").into_bytes()));
-                }
                 Ok(Served::Bytes(0, joined))
             }
             Err(_) => {
                 // Recorded as absent, so the entry misses when it appears.
                 reads.push((format!("{resolved}/"), None));
-                Ok(Served::Bytes(1, Vec::new()))
+                Ok(Served::Bytes(
+                    why_unread(inputs, &resolved, mode),
+                    Vec::new(),
+                ))
             }
         };
     }
@@ -237,18 +230,47 @@ fn serve(
         }
         Err(why) => {
             let remote = vyrn_frontend::loader::is_remote(&resolved);
+            let status = if remote {
+                0
+            } else {
+                why_unread(inputs, &resolved, mode)
+            };
             reads.push((resolved, None));
             if remote {
                 // A pinned dependency that cannot be produced aborts with the
-                // resolver's refusal, as `Interp::gen_read_file` does; status 1
-                // would lose the remedy.
+                // resolver's refusal, as `Interp::gen_read_file` does; an
+                // errno would lose the remedy.
                 return Err(why);
             }
             if let Some(key) = grammar {
                 return syntax_parser(inputs, reads, (path, mode), key, None);
             }
-            Ok(Served::Bytes(1, Vec::new()))
+            Ok(Served::Bytes(status, Vec::new()))
         }
+    }
+}
+
+/// The WASI errno for a read or a listing of `resolved` that failed, which
+/// `std/fs` makes a `FileError` of. A resolver answers with text alone, so the
+/// errno comes from what it serves beside it.
+fn why_unread(inputs: &GenInputs<'_>, resolved: &str, mode: i32) -> i32 {
+    const ILSEQ: i32 = 25;
+    const IO: i32 = 29;
+    const ISDIR: i32 = 31;
+    const NOENT: i32 = 44;
+    const NOTDIR: i32 = 54;
+    if mode != MODE_BYTES && inputs.resolver.read_bytes(resolved).is_ok() {
+        return if mode == MODE_LIST { NOTDIR } else { ILSEQ };
+    }
+    let (dir, name) = resolved.rsplit_once('/').unwrap_or((".", resolved));
+    let beside = inputs.resolver.list_kinds(dir).unwrap_or_default();
+    if beside.iter().any(|n| n.strip_suffix('/') == Some(name)) {
+        return if mode == MODE_LIST { IO } else { ISDIR };
+    }
+    if beside.iter().any(|n| n == name) {
+        IO
+    } else {
+        NOENT
     }
 }
 
@@ -398,14 +420,14 @@ pub fn run_pure(
     Some(run())
 }
 
-/// Whether the engine can serve this function: an exported `gen fn` returning
-/// `Code`, a module, or `String`, an editor companion's answer, and taking
-/// its reflected parameters ([`reflected`]) and then `String` or `Int64`
-/// parameters (written to argv and read back, `Int64` by `parse`). A translator
-/// answers a `Translation`. The loader links only a `Code` result.
+/// Whether the engine can serve this function: an exported `gen fn`, or what
+/// passes the defaults of one. It returns `Code`, a module, or `String`, an
+/// editor companion's answer, and takes its reflected parameters
+/// ([`reflected`]) and then `String` or `Int64` parameters (written to argv and
+/// read back, `Int64` by `parse`). A translator answers a `Translation`. The
+/// loader links only a `Code` result.
 fn dispatchable(f: &Function, p: &Program) -> bool {
-    f.is_gen
-        && f.exported
+    f.generates()
         && (returns_code(f) || f.ret.is_string() || translates(f, p))
         && f.params[reflected(f, p)..]
             .iter()
@@ -1077,8 +1099,6 @@ fn reflect_of(mode: i32) -> Option<vyrn_frontend::schema_reflect::Reflect> {
         _ => None,
     }
 }
-/// `listDirKinds`: `MODE_LIST`'s encoding with `/` appended to each directory.
-const MODE_LIST_KINDS: i32 = 4;
 /// Not a read: `codeAt` asks for the bytes a read already served.
 const MODE_CODE_AT: i32 = 5;
 /// `syntaxParser`: a read, whose bytes the host thread writes a parser from.
@@ -1093,7 +1113,7 @@ const MODE_APP_PATH: i32 = 8;
 /// that finds a string means the two walks disagreed.
 pub enum Atom {
     Int(i64),
-    Str(Vec<u8>),
+    Str(std::borrow::Cow<'static, str>),
 }
 
 /// The host side of the `vyrn_gen` imports: the code arena, the atom stream,
@@ -1103,7 +1123,7 @@ pub enum Atom {
 pub struct GenState {
     /// The last served read or `render`, waiting for `fetch` to copy it into
     /// guest memory. The host never allocates on the guest's side.
-    stash: Vec<u8>,
+    stash: std::borrow::Cow<'static, [u8]>,
     /// The code-quote arena. Per generation run, so a handle from one run is
     /// meaningless in the next.
     code: Arena,
@@ -1350,11 +1370,17 @@ impl GenState {
     /// encoder, and fails the run.
     fn stream(&mut self, ty: &Type, lit: &Expr) -> wasmtime::Result<()> {
         self.drained()?;
-        let mut atoms = Vec::new();
-        encode(ty, lit, &self.types, &mut atoms).map_err(wasmtime::Error::msg)?;
-        self.atoms = atoms;
+        self.atoms.clear();
         self.cursor = 0;
-        Ok(())
+        encode(ty, lit, &self.types, &mut self.atoms).map_err(wasmtime::Error::msg)
+    }
+
+    /// [`GenState::stream`] of an `Array` the host made as rows.
+    fn stream_rows(&mut self, rows: Rows) -> wasmtime::Result<()> {
+        self.drained()?;
+        self.atoms.clear();
+        self.cursor = 0;
+        encode_rows(rows, &self.types, &mut self.atoms).map_err(wasmtime::Error::msg)
     }
 
     fn drained(&self) -> wasmtime::Result<()> {
@@ -1368,15 +1394,16 @@ impl GenState {
         Ok(())
     }
 
-    fn next_atom(&mut self) -> wasmtime::Result<&Atom> {
-        let a = self.atoms.get(self.cursor).ok_or_else(|| {
+    /// The next atom, moved out: the decoder reads each once.
+    fn next_atom(&mut self) -> wasmtime::Result<Atom> {
+        let a = self.atoms.get_mut(self.cursor).ok_or_else(|| {
             wasmtime::Error::msg(
                 "generator decoder read past the end of a reflected value \u{2014} the host and guest \
                  walks of the reflected type disagree",
             )
         })?;
         self.cursor += 1;
-        Ok(a)
+        Ok(std::mem::replace(a, Atom::Int(0)))
     }
 }
 
@@ -1389,102 +1416,202 @@ pub fn encode(
     types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
     out: &mut Vec<Atom>,
 ) -> Result<(), String> {
-    let wrong = || format!("cannot encode {lit:?} as {ty}");
-    let resolved = vyrn_frontend::types::resolve(ty, types);
-    // As in `Decoders::materialize`: the payload comes from the reader.
-    let opt = vyrn_frontend::types::option_payload(&resolved).cloned();
-    let option = vyrn_frontend::sums::option();
-    match resolved {
-        ref t if t.is_string() => match lit {
-            Expr::Str(s, _) => out.push(Atom::Str(s.clone().into_bytes())),
-            _ => return Err(wrong()),
-        },
-        Type::Int | Type::IntN { .. } => match lit {
-            Expr::Int(n, _) => out.push(Atom::Int(*n)),
-            _ => return Err(wrong()),
-        },
-        Type::Bool => match lit {
-            Expr::Bool(b, _) => out.push(Atom::Int(*b as i64)),
-            _ => return Err(wrong()),
-        },
-        // A reflected type: its spelling, which the decoder turns into `Code`.
-        Type::Named(n) if n == "Code" => match lit {
-            Expr::Call { name, args, .. } if name == vyrn_codegen::GEN_CODE => {
+    let mut shapes = Shapes::new(types);
+    let at = shapes.of(ty);
+    shapes.encode(at, lit, out)
+}
+
+/// Pushes `rows` as an `Array` of the record they name. A field takes its column
+/// by name, as [`encode`] takes one from a literal.
+fn encode_rows(
+    rows: Rows,
+    types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    out: &mut Vec<Atom>,
+) -> Result<(), String> {
+    let ty = Type::Named(rows.of.into());
+    let fields = vyrn_frontend::types::record_fields(&ty, types)
+        .ok_or_else(|| format!("`{}` is not a record", rows.of))?;
+    let columns = (fields.iter())
+        .map(|f| rows.fields.iter().position(|c| *c == f.name))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| format!("a field of `{}` has no column", rows.of))?;
+    let width = rows.fields.len();
+    let mut cells = rows.cells;
+    out.reserve(1 + cells.len());
+    out.push(Atom::Int((cells.len() / width) as i64));
+    for row in cells.chunks_exact_mut(width) {
+        for &c in &columns {
+            match std::mem::replace(&mut row[c], Cell::Int(0)) {
+                Cell::Int(n) => out.push(Atom::Int(n)),
+                Cell::Str(s) => out.push(Atom::Str(s)),
+                Cell::Ints(ns) => {
+                    out.push(Atom::Int(ns.len() as i64));
+                    out.extend(ns.into_iter().map(|n| Atom::Int(n as i64)));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What [`encode`] walks for one type.
+#[derive(Clone)]
+enum Shape {
+    Str,
+    Int,
+    Bool,
+    /// A reflected type: its spelling, which the decoder turns into `Code`.
+    Code,
+    /// One presence atom, then the payload if there is one.
+    Option(usize),
+    /// The variant's index, then its payloads.
+    Enum(std::rc::Rc<[Case]>),
+    Array(usize),
+    Record(std::rc::Rc<[(String, usize)]>),
+    /// A type no reflection answers with.
+    Other,
+}
+
+struct Case {
+    name: String,
+    payload: Vec<usize>,
+    /// The stored fields' names, where the case is a record type.
+    fields: Vec<String>,
+}
+
+/// The shapes of the types one [`encode`] meets, each resolved once however many
+/// values it has.
+struct Shapes<'a> {
+    types: &'a std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    at: std::collections::HashMap<Type, usize>,
+    all: Vec<(Type, Shape)>,
+}
+
+impl<'a> Shapes<'a> {
+    fn new(
+        types: &'a std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    ) -> Shapes<'a> {
+        Shapes {
+            types,
+            at: Default::default(),
+            all: Vec::new(),
+        }
+    }
+
+    /// The index of `ty`'s shape. It is taken before the shape is made, because a
+    /// type may hold itself.
+    fn of(&mut self, ty: &Type) -> usize {
+        if let Some(&at) = self.at.get(ty) {
+            return at;
+        }
+        let at = self.all.len();
+        self.at.insert(ty.clone(), at);
+        self.all.push((ty.clone(), Shape::Other));
+        self.all[at].1 = self.make(ty);
+        at
+    }
+
+    fn make(&mut self, ty: &Type) -> Shape {
+        let types = self.types;
+        let resolved = vyrn_frontend::types::resolved(ty, types);
+        // As in `Decoders::materialize`: the payload comes from the reader.
+        let opt = vyrn_frontend::types::option_payload(&resolved).cloned();
+        match &*resolved {
+            t if t.is_string() => Shape::Str,
+            Type::Int | Type::IntN { .. } => Shape::Int,
+            Type::Bool => Shape::Bool,
+            Type::Named(n) if n == "Code" => Shape::Code,
+            _ if let Some(of) = opt => Shape::Option(self.of(&of)),
+            // As in `Decoders::materialize`.
+            Type::Enum(variants) => {
+                // A case of a union is a type, which the link may have renamed.
+                let written = |n: &str| types.get(n).map_or(n, |d| d.written()).to_string();
+                let case = |v: &vyrn_frontend::ast::EnumVariant| Case {
+                    name: written(v.name.as_str()),
+                    payload: v.payload.iter().map(|p| self.of(p)).collect(),
+                    fields: {
+                        let of = Type::Named(v.name.as_str().into());
+                        let stored = vyrn_frontend::types::case_fields(&of, types);
+                        stored.iter().map(|f| f.name.clone()).collect()
+                    },
+                };
+                Shape::Enum(variants.iter().map(case).collect())
+            }
+            arr_ty if let Some(inner) = arr_ty.array_of() => Shape::Array(self.of(&inner)),
+            Type::Record(fields) => {
+                let field = |f: &vyrn_frontend::ast::Field| (f.name.clone(), self.of(&f.ty));
+                Shape::Record(fields.iter().map(field).collect())
+            }
+            _ => Shape::Other,
+        }
+    }
+
+    fn encode(&self, at: usize, lit: &Expr, out: &mut Vec<Atom>) -> Result<(), String> {
+        let (ty, shape) = &self.all[at];
+        let wrong = || format!("cannot encode {lit:?} as {ty}");
+        let option = vyrn_frontend::sums::option();
+        let text = |s: &String| Atom::Str(s.clone().into());
+        match (shape, lit) {
+            (Shape::Str, Expr::Str(s, _)) => out.push(text(s)),
+            (Shape::Int, Expr::Int(n, _)) => out.push(Atom::Int(*n)),
+            (Shape::Bool, Expr::Bool(b, _)) => out.push(Atom::Int(*b as i64)),
+            (Shape::Code, Expr::Call { name, args, .. }) if name == vyrn_codegen::GEN_CODE => {
                 match args.as_slice() {
-                    [Expr::Str(s, _)] => out.push(Atom::Str(s.clone().into_bytes())),
+                    [Expr::Str(s, _)] => out.push(text(s)),
                     _ => return Err(wrong()),
                 }
             }
-            _ => return Err(wrong()),
-        },
-        // One presence atom, then the payload if there is one.
-        _ if opt.is_some() => match lit {
-            Expr::Call { name, args, .. } if name == option.success() && args.len() == 1 => {
+            (Shape::Option(of), Expr::Call { name, args, .. })
+                if name == option.success() && args.len() == 1 =>
+            {
                 out.push(Atom::Int(1));
-                encode(&opt.clone().ok_or_else(wrong)?, &args[0], types, out)?;
+                self.encode(*of, &args[0], out)?;
             }
-            Expr::Var { name, .. } if name == option.failure() => out.push(Atom::Int(0)),
-            _ => return Err(wrong()),
-        },
-        // As in `Decoders::materialize`: the variant's index, then its payloads.
-        Type::Enum(variants) => {
-            let name = match lit {
-                Expr::Call { name, .. } | Expr::Var { name, .. } => name.as_str(),
-                Expr::StructLit { name, .. } => name,
-                _ => return Err(wrong()),
-            };
-            // A case of a union is a type, which the link may have renamed.
-            let written = |n| types.get(n).map_or(n, |d| d.written());
-            let i = (variants
-                .iter()
-                .position(|v| written(v.name.as_str()) == name))
-            .ok_or_else(wrong)?;
-            let args: Vec<&Expr> = match lit {
-                Expr::Call { args, .. } => args.iter().collect(),
-                Expr::StructLit { fields, .. } => {
-                    let of = Type::Named(variants[i].name.as_str().into());
-                    let stored = vyrn_frontend::types::case_fields(&of, types);
-                    let field = |f: &vyrn_frontend::ast::Field| {
-                        Some(&fields.iter().find(|(k, _)| *k == f.name)?.1)
-                    };
-                    (stored.iter().map(field).collect::<Option<_>>()).ok_or_else(wrong)?
+            (Shape::Option(_), Expr::Var { name, .. }) if name == option.failure() => {
+                out.push(Atom::Int(0))
+            }
+            (Shape::Enum(cases), _) => {
+                let name = match lit {
+                    Expr::Call { name, .. } | Expr::Var { name, .. } => name.as_str(),
+                    Expr::StructLit { name, .. } => name,
+                    _ => return Err(wrong()),
+                };
+                let i = (cases.iter().position(|c| c.name == name)).ok_or_else(wrong)?;
+                let case = &cases[i];
+                let args: Vec<&Expr> = match lit {
+                    Expr::Call { args, .. } => args.iter().collect(),
+                    Expr::StructLit { fields, .. } => {
+                        let field = |f: &String| Some(&fields.iter().find(|(k, _)| k == f)?.1);
+                        (case.fields.iter().map(field).collect::<Option<_>>()).ok_or_else(wrong)?
+                    }
+                    _ => Vec::new(),
+                };
+                if case.payload.len() != args.len() {
+                    return Err(wrong());
                 }
-                _ => Vec::new(),
-            };
-            if variants[i].payload.len() != args.len() {
-                return Err(wrong());
+                out.push(Atom::Int(i as i64));
+                for (&p, a) in case.payload.iter().zip(args) {
+                    self.encode(p, a, out)?;
+                }
             }
-            out.push(Atom::Int(i as i64));
-            for (p, a) in variants[i].payload.iter().zip(args) {
-                encode(p, a, types, out)?;
-            }
-        }
-        ref arr_ty if let Some(inner) = arr_ty.array_of() => match lit {
-            Expr::ArrayLit { elems, .. } => {
+            (Shape::Array(of), Expr::ArrayLit { elems, .. }) => {
                 out.push(Atom::Int(elems.len() as i64));
                 for e in elems {
-                    encode(&inner, e, types, out)?;
+                    self.encode(*of, e, out)?;
+                }
+            }
+            (Shape::Record(decl), Expr::StructLit { fields, .. }) => {
+                for (name, of) in decl.iter() {
+                    let v = (fields.iter().find(|(k, _)| k == name))
+                        .map(|(_, v)| v)
+                        .ok_or_else(|| format!("reflected literal has no field `{name}`"))?;
+                    self.encode(*of, v, out)?;
                 }
             }
             _ => return Err(wrong()),
-        },
-        Type::Record(_) => {
-            let Expr::StructLit { fields, .. } = lit else {
-                return Err(wrong());
-            };
-            let decl = vyrn_frontend::types::record_fields(ty, types).ok_or_else(wrong)?;
-            for f in decl.iter() {
-                let v = fields
-                    .iter()
-                    .find(|(k, _)| *k == f.name)
-                    .map(|(_, v)| v)
-                    .ok_or_else(|| format!("reflected literal has no field `{}`", f.name))?;
-                encode(&f.ty, v, types, out)?;
-            }
         }
-        _ => return Err(wrong()),
+        Ok(())
     }
-    Ok(())
 }
 
 /// The guest's end of the capability channel.
@@ -1561,7 +1688,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
                 .map_err(|_| Error::msg("generator host is gone"))?;
             // A scoping violation traps.
             let (value, bytes) = denied(served.and_then(|s| streams.code.answer(s)))?;
-            streams.stash = bytes;
+            streams.stash = bytes.into();
             Ok(value)
         },
     )?;
@@ -1702,7 +1829,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "render",
         |mut caller: Caller<'_, T<X>>, h: i64| -> Result<i64> {
             let s = &mut caller.data_mut().gen;
-            s.stash = denied(s.code.render(h))?.into_bytes();
+            s.stash = denied(s.code.render(h))?.into_bytes().into();
             Ok(s.stash.len() as i64)
         },
     )?;
@@ -1764,8 +1891,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
                     streams.stream(&ty, &lit)
                 }
                 vyrn_codegen::REFLECT_LEX => {
-                    let lit = vyrn_frontend::gen::gen_lex_tokens_lit(&arg);
-                    streams.stream(&Type::array(Type::Named("Token".into())), &lit)
+                    streams.stream_rows(vyrn_frontend::gen::gen_lex_tokens(&arg))
                 }
                 vyrn_codegen::REFLECT_VYRN_MODULE | vyrn_codegen::REFLECT_VYRN_TYPE => {
                     let start = match kind {
@@ -1774,12 +1900,10 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
                         }
                         _ => vyrn_frontend::recognizer::Start::Type,
                     };
-                    let lit = vyrn_frontend::gen::gen_vyrn_nodes_lit(&arg, start);
-                    streams.stream(&Type::array(Type::Named("VyrnNode".into())), &lit)
+                    streams.stream_rows(vyrn_frontend::gen::gen_vyrn_nodes(&arg, start))
                 }
                 vyrn_codegen::REFLECT_CODE_RUNS => {
-                    let lit = vyrn_frontend::gen::gen_code_runs_lit(&arg);
-                    streams.stream(&Type::array(Type::Named("CodeRun".into())), &lit)
+                    streams.stream_rows(vyrn_frontend::gen::gen_code_runs(&arg))
                 }
                 vyrn_codegen::REFLECT_TEST_IMPORTS => {
                     let lit = vyrn_frontend::gen::gen_test_imports_lit(&arg);
@@ -1794,7 +1918,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "nextInt",
         |mut caller: Caller<'_, T<X>>| -> Result<i64> {
             match caller.data_mut().gen.next_atom()? {
-                Atom::Int(n) => Ok(*n),
+                Atom::Int(n) => Ok(n),
                 Atom::Str(_) => Err(Error::msg("reflected value: expected an Int atom")),
             }
         },
@@ -1805,11 +1929,11 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         "nextStr",
         |mut caller: Caller<'_, T<X>>| -> Result<i64> {
             let s = &mut caller.data_mut().gen;
-            let bytes = match s.next_atom()? {
-                Atom::Str(b) => b.clone(),
+            s.stash = match s.next_atom()? {
+                Atom::Str(std::borrow::Cow::Borrowed(t)) => t.as_bytes().into(),
+                Atom::Str(std::borrow::Cow::Owned(t)) => t.into_bytes().into(),
                 Atom::Int(_) => return Err(Error::msg("reflected value: expected a Str atom")),
             };
-            s.stash = bytes;
             Ok(s.stash.len() as i64)
         },
     )?;
@@ -1944,6 +2068,9 @@ fn wasm_engine() -> &'static wasmtime::Engine {
         // Fuel, not epochs: an epoch is wall-clock, and the same generator must
         // pass or fail on every machine.
         cfg.consume_fuel(true);
+        // A generator runs for milliseconds: the optimizer takes a quarter of the
+        // compile and its runs measure the same.
+        cfg.cranelift_opt_level(wasmtime::OptLevel::None);
         wasmtime::Engine::new(&cfg).unwrap_or_default()
     })
 }
@@ -2025,22 +2152,12 @@ struct Prepared {
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
-/// Links the hosts of `std/par` and `std/gpu` for a generator, which has one worker and no
-/// GPU: the module then runs every job and every kernel itself.
+/// Links the host of `std/par` for a generator, which has one worker: the module then runs every
+/// job itself.
 #[cfg(feature = "host")]
 fn no_workers(linker: &mut wasmtime::Linker<wasi::Guest<()>>) -> wasmtime::Result<()> {
     let [workers, ..] = vyrn_codegen::direct::PAR_HOST;
     linker.func_wrap(vyrn_codegen::direct::PAR_IMPORTS, workers, || 1i32)?;
-    let from = vyrn_codegen::direct::GPU_IMPORTS;
-    let [lanes, send, home, drop] = vyrn_codegen::direct::GPU_HOST;
-    linker.func_wrap(
-        from,
-        lanes,
-        |_: i32, _: i32, _: i32, _: i32, _: i32, _: i32| 0i32,
-    )?;
-    linker.func_wrap(from, send, |_: i32, _: i32| 0i32)?;
-    linker.func_wrap(from, home, |_: i32, _: i32| 0i32)?;
-    linker.func_wrap(from, drop, |_: i32| 0i32)?;
     Ok(())
 }
 

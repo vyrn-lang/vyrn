@@ -289,6 +289,23 @@ pub fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Copies the directory `from` and all it holds to `to`.
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create");
+    for e in std::fs::read_dir(from)
+        .expect("the directory reads")
+        .flatten()
+    {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        match e.file_type().expect("type").is_dir() {
+            true => copy_dir(&src, &dst),
+            false => {
+                std::fs::copy(&src, &dst).expect("copy");
+            }
+        }
+    }
+}
+
 /// The options and resolver `vyrn` loads `root` with: the std root and the
 /// nearest manifest's keys.
 pub fn cli_load(root: &str) -> vyrn_frontend::loader::LoadOptions {
@@ -450,7 +467,8 @@ pub fn norm(bytes: &[u8]) -> String {
 
 /// The std functions [`with_imports`] imports, by module.
 const STD_IMPORTS: &[(&str, &[&str])] = &[
-    ("std/io", &["print"]),
+    ("std/io", &["print", "readLine", "writeStdout"]),
+    ("std/env", &["args"]),
     ("std/assert", &["panic", "assert", "assertEq"]),
     (
         "std/fs",
@@ -458,11 +476,9 @@ const STD_IMPORTS: &[(&str, &[&str])] = &[
             "readFile",
             "readFileBytes",
             "writeFile",
-            "writeFileBytes",
             "renameFile",
             "fsyncFile",
             "listDir",
-            "listDirKinds",
         ],
     ),
 ];
@@ -815,4 +831,11 @@ pub fn deadline(test: &'static str, secs: u64) -> Deadline {
         }
     });
     Deadline(tx)
+}
+
+/// Every std module under the std directory `std`, its folders included, in the order of
+/// the paths.
+pub fn std_files(std: &Path) -> Vec<PathBuf> {
+    let modules = vyrn_frontend::laws::std_modules(std).expect("read std");
+    modules.into_iter().map(|(_, path)| path).collect()
 }

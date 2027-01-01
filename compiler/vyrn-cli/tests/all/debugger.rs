@@ -322,7 +322,8 @@ raw: Array<UInt8> = [1, 2]
     assert_eq!(d.go("continue"), "exit 0");
 }
 
-const STEPS: &str = r#"import { sleep } from "std/task"
+const STEPS: &str = r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 
 fn fact(n: Int64) -> Int64 {
     if n <= 1 {
@@ -334,7 +335,7 @@ fn fact(n: Int64) -> Int64 {
 
 fn slow(n: Int64) -> Int64 {
     let before = n + 1
-    await sleep(5)
+    await sleep(Duration.millis(5))
     return before * 2
 }
 
@@ -355,21 +356,21 @@ fn steps_go_into_calls_over_them_and_out() {
     let (_dir, file) = program("debug-steps", STEPS);
     let mut d = Adapter::new(&[]);
     d.start(&file, &[], r#","stopOnEntry":true"#);
-    assert_eq!(d.stop(), "entry main:22");
+    assert_eq!(d.stop(), "entry main:23");
     for (how, at) in [
-        ("stepIn", "step fact:4 main:22"),
-        ("next", "step fact:7 main:22"),
-        ("stepIn", "step fact:4 fact:7 main:22"),
-        ("stepOut", "step fact:7 main:22"),
+        ("stepIn", "step fact:5 main:23"),
+        ("next", "step fact:8 main:23"),
+        ("stepIn", "step fact:5 fact:8 main:23"),
+        ("stepOut", "step fact:8 main:23"),
         // Over the inner calls, though they pass this line's successor too.
-        ("next", "step fact:8 main:22"),
-        ("stepOut", "step main:22"),
-        ("next", "step main:23"),
+        ("next", "step fact:9 main:23"),
+        ("stepOut", "step main:23"),
         ("next", "step main:24"),
-        ("stepIn", "step slow:12 main:24"),
-        ("next", "step slow:13 main:24"),
+        ("next", "step main:25"),
+        ("stepIn", "step slow:13 main:25"),
+        ("next", "step slow:14 main:25"),
         // The program waits here, and `main` runs it on.
-        ("next", "step slow:14 main:24"),
+        ("next", "step slow:15 main:25"),
     ] {
         assert_eq!(d.go(how), at, "after {how}");
     }
@@ -377,7 +378,8 @@ fn steps_go_into_calls_over_them_and_out() {
     assert_eq!(d.go("continue"), "exit 0");
 }
 
-const WAITS: &str = r#"import { sleep } from "std/task"
+const WAITS: &str = r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 import { print } from "std/io"
 
 fn slow(s: Int64) -> Int64 {
@@ -385,7 +387,7 @@ fn slow(s: Int64) -> Int64 {
     let sizes = [s, s + 1]
     let gone = "g\{s}"
     let n = took(gone)
-    await sleep(2)
+    await sleep(Duration.millis(2))
     let k = n + sizes[1]
     print("\{url} \{k}")
     return k
@@ -408,23 +410,44 @@ fn each(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
 }
 "#;
 
+const PUSHES: &str = r#"fn main() -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..3 { out.push(i * i) }
+    let mut sum = 0
+    for x in out {
+        sum = sum + x
+    }
+    return sum - 5
+}
+"#;
+
+/// A build joins the two loops, and then no array is left to show.
+#[test]
+fn an_array_that_a_build_joins_away_is_shown() {
+    let (_dir, file) = program("debug-pushes", PUSHES);
+    let mut d = Adapter::new(&[]);
+    d.start(&file, &["6"], "");
+    assert_eq!(d.stop(), "breakpoint main:6");
+    assert_eq!(d.eval("out"), "[0, 1, 4]");
+}
+
 #[test]
 fn a_value_that_outlives_a_wait_is_shown_after_it() {
     let (_dir, file) = program("debug-waits", WAITS);
     let mut d = Adapter::new(&[]);
-    d.start(&file, &["11", "20", "24"], "");
-    assert_eq!(d.stop(), "breakpoint main:20");
+    d.start(&file, &["12", "21", "25"], "");
+    assert_eq!(d.stop(), "breakpoint main:21");
     assert_eq!(
         d.go("continue"),
-        "breakpoint lambda in main:20 each:28 main:20"
+        "breakpoint lambda in main:21 each:29 main:21"
     );
-    d.points(&file, &[r#""line":11"#, r#""line":24"#]);
-    assert_eq!(d.go("continue"), "breakpoint slow:11 main:21");
+    d.points(&file, &[r#""line":12"#, r#""line":25"#]);
+    assert_eq!(d.go("continue"), "breakpoint slow:12 main:22");
     assert_eq!(
         d.variables(0),
         "s: Int64 = 3\nurl: String = \"u3\"\nsizes: Array<Int64, 2> = [3, 4]\nn: Int64 = 2\nk: Int64 = 6\n"
     );
-    assert_eq!(d.go("continue"), "breakpoint main:24");
+    assert_eq!(d.go("continue"), "breakpoint main:25");
     assert_eq!(d.eval("xs"), "[2, 4, 6]");
     assert_eq!(d.eval("long.byteLength"), "80000");
     assert_eq!(d.eval("long == other"), "false");

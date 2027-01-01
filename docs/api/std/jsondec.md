@@ -286,10 +286,10 @@ fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: Int64) -
 
 Appends `late[a..b]`, end excluded, to `iss`.
 
-## dStr
+## dString
 
 ```vyrn
-fn dStr(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<String>
+fn dString(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<String>
 ```
 
 ## dBool
@@ -298,41 +298,23 @@ fn dStr(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify
 fn dBool(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Bool>
 ```
 
-## dInt64
+## dInt
 
 ```vyrn
-fn dInt64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Int64>
+fn dInt(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, bits: Int64) -> Array<Int64>
 ```
 
-A JSON integer-syntax number as an exact `Int64`. A fraction, an exponent or
-a magnitude outside `Int64` is `expected integer`, never a rounded value.
+A JSON integer-syntax number, exact, that fits `bits` bits. A fraction, an
+exponent or a magnitude outside them is `expected integer`, never a rounded or
+wrapped value.
 
-## dIntKey
+## dUInt
 
 ```vyrn
-fn dIntKey(key: String, path: String, iss: modify Array<Issue>) -> Array<Int64>
+fn dUInt(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64>
 ```
 
-An object key read as an `Int64`, the wire form of `Map<Int64, V>`, in the
-map at `path`. Only the canonical text (`n.toString()`) passes: `"007"`
-and `"+7"` would otherwise collapse into the key `"7"` with no Issue.
-
-## dIntRange
-
-```vyrn
-fn dIntRange(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, lo: Int64, hi: Int64) -> Array<Int64>
-```
-
-`dInt64` restricted to `[lo, hi]`, for the sized signed integers.
-
-## dUIntMax
-
-```vyrn
-fn dUIntMax(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, hi: UInt64) -> Array<UInt64>
-```
-
-A JSON integer-syntax number as an exact `UInt64` in `[0, hi]`.
-`parseInt64` cannot serve: it has no room above `Int64.max`.
+[`dInt`](#dint) of an integer of at least 0, which may pass `Int64.max`.
 
 ## dFloat64
 
@@ -340,8 +322,8 @@ A JSON integer-syntax number as an exact `UInt64` in `[0, hi]`.
 fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float64>
 ```
 
-A JSON number as a `Float64`, correctly rounded (`std/num`). Integer syntax is
-accepted: `1` decodes into a `Float64` target as `1.0`.
+A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
+is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
 
 ## dFloat32
 
@@ -349,8 +331,29 @@ accepted: `1` decodes into a `Float64` target as `1.0`.
 fn dFloat32(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>) -> Array<Float32>
 ```
 
-A JSON number as a `Float32`, rounded once: decimal -> `Float64` ->
-`Float32` rounds twice and is wrong near a `Float32` tie.
+## keyInt
+
+```vyrn
+fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<Int64>
+```
+
+## keyUInt
+
+```vyrn
+fn keyUInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64>
+```
+
+## keyBool
+
+```vyrn
+fn keyBool(key: String, path: String, iss: modify Array<Issue>) -> Array<Bool>
+```
+
+## keyString
+
+```vyrn
+fn keyString(key: String, path: String, iss: modify Array<Issue>) -> Array<String>
+```
 
 ## jsonDecoders
 

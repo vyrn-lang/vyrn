@@ -3,9 +3,9 @@
 What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
 a tree of files.
 
-```text
-import { componentsWith } from "std/vyx"
-import { review } from componentsWith("./components", "std/codekit")
+```vyrn
+import { components } from "std/vyx"
+import { review } from components("./components", "std/codekit")
 ```
 
 Each component reads its colours from the palettes in `std/codekit/code.json`, through

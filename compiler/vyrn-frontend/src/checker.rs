@@ -384,16 +384,11 @@ pub(crate) fn refinements(program: &Program) -> impl Iterator<Item = (usize, &Ty
         .filter_map(|t| Some((t.line, t.refined()?)))
 }
 
-/// Whether no function may take `name`: a type word of the grammar, which converts
+/// Whether no function may take `name`: a built-in type's, which converts
 /// where it is called, or a variant `std/option` or `std/result` declares. A builtin's
 /// name is free: the link renames a declaration of one apart from it.
 pub fn reserved(name: &str) -> bool {
-    type_word(name) || crate::sums::of_variant(name).is_some()
-}
-
-/// Whether the parser reads `name` as a built-in type wherever a type stands.
-pub(crate) fn type_word(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_uppercase()) && crate::lexer::CONTEXTUAL.contains(&name)
+    crate::spelled::is_built_in(name) || crate::sums::of_variant(name).is_some()
 }
 
 /// The parameters a call to `f` writes: all but the caller's line
@@ -771,11 +766,11 @@ fn check_accum_inner(
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
-        // the grammar's type words are the keys of built-in types: the parser
-        // reads one as the built-in type wherever a type stands. The link drops
+        // a built-in type's name is its key: the parser reads one as the
+        // built-in type wherever a type stands. The link drops
         // what the home of an ambient type (`prelude::ambient_type`) or sum
         // declares of it.
-        if type_word(&t.name) || crate::sums::homing(&t.name).is_some() {
+        if crate::spelled::is_built_in(&t.name) || crate::sums::homing(&t.name).is_some() {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -1553,12 +1548,9 @@ fn check_accum_inner(
     }
 
     // 4. `main`, a whole-program error at line 0. A library (any export), a
-    // file with tests or benches, and a served module (exactly
-    // `fn handle(req: Request) -> Response`) need none.
+    // file with tests or benches, and a server need
+    // none.
     let sig = |name: &str| fn_decls.get(name).map(|d| sigs.get(d.index()));
-    let has_served_handle = sig("handle").is_some_and(|(params, ret)| {
-        params == [Type::Named("Request".into())] && *ret == Type::Named("Response".into())
-    });
     let is_library = program.functions.iter().map(|f| f.exported).any(|e| e)
         || program.type_decls.iter().any(|t| t.exported)
         || program.protocols.iter().any(|p| p.exported)
@@ -1566,7 +1558,7 @@ fn check_accum_inner(
         || !program.tests.is_empty()
         || !program.benches.is_empty()
         || !program.theorems.is_empty()
-        || has_served_handle;
+        || program.functions.iter().any(Function::is_served);
     match sig("main") {
         None if !is_library => out.push(cerr!(0, NoMain)),
         None => {}
@@ -3393,7 +3385,7 @@ impl<'a> Checker<'a> {
             {
                 return Err(cerr!(line, GenOnlyType, name = n));
             }
-            Type::Named(n) if crate::ast::is_gen_record(n) && self.decl(n).is_none() => {
+            Type::Named(n) if crate::prelude::is_gen_record(n) && self.decl(n).is_none() => {
                 if !self.frame.borrow().in_gen {
                     return Err(cerr!(line, GenOnlyType, name = n));
                 }
@@ -3429,7 +3421,7 @@ impl<'a> Checker<'a> {
             }
             Type::Named(n) => match self.decl(n) {
                 None if crate::prelude::ambient_type(n).is_some() => {}
-                None => return Err(cerr!(line; crate::sums::unknown_type(n))),
+                None => return Err(cerr!(line; crate::spelled::refused(n, &[]))),
                 Some(d) if !d.type_params.is_empty() => {
                     return Err(cerr!(line, GenericNeedsArgs, n))
                 }
@@ -3444,7 +3436,7 @@ impl<'a> Checker<'a> {
             }
             Type::App(Head::Decl(name), args) => {
                 let d = (self.decl(name))
-                    .ok_or_else(|| cerr!(line; crate::sums::unknown_type(name)))?;
+                    .ok_or_else(|| cerr!(line; crate::spelled::refused(name, args)))?;
                 if d.type_params.len() != args.len() {
                     return Err(cerr!(
                         line,
@@ -3475,6 +3467,10 @@ impl<'a> Checker<'a> {
                             ));
                         }
                     }
+                }
+                let fault = crate::limits::fault(ty, self);
+                if let Some(rule) = fault.or_else(|| crate::limits::within(ty, self)) {
+                    return Err(cerr!(line; rule));
                 }
             }
             // A key implements `Hashable`: a built-in type where std/builtins
@@ -3522,7 +3518,7 @@ impl<'a> Checker<'a> {
                 for c in ty.children() {
                     self.ensure_type_exists(c, line)?;
                 }
-                let fault = crate::types::size_fault(ty).or_else(|| vector::fault(ty, self));
+                let fault = vector::fault(ty, self).or_else(|| crate::limits::fault(ty, self));
                 if let Some(rule) = fault {
                     return Err(cerr!(line; rule));
                 }
@@ -4016,6 +4012,26 @@ impl<'a> Checker<'a> {
                 None => {}
             }
         }
+        // A default is an argument, held to its parameter's bounds as a
+        // written one is.
+        if tps
+            .iter()
+            .filter_map(|tp| tp.default.as_ref())
+            .any(|d| d.ty().is_some())
+        {
+            let mut args: Vec<Arg> = Vec::new();
+            for tp in tps {
+                let own: HashMap<String, Bound> = (tps.iter().zip(&args))
+                    .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
+                    .collect();
+                args.push(match &tp.default {
+                    Some(d) => crate::types::substitute_arg(d, &own),
+                    None => tp.bound().arg().expect("a parameter is an argument"),
+                });
+            }
+            let whole = Type::App(Head::Decl(name.to_string().into()), args.into());
+            self.ensure_type_exists(&whole, line)?;
+        }
         Ok(())
     }
 
@@ -4040,6 +4056,12 @@ impl<'a> Checker<'a> {
     }
 
     fn check_type_decl_body(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
+        if let Some(rule) = crate::limits::unread(t).or_else(|| crate::limits::mixed(t)) {
+            return Err(cerr!(t.line; rule));
+        }
+        if t.limit.is_some() && !matches!(t.base, Type::Record(_) | Type::Enum(_)) {
+            return Err(cerr!(t.line, LimitAlias, name = DeclName(&t.name)));
+        }
         if t.predicate.is_some() && self.contains_fn(&t.base) {
             return Err(cerr!(t.line, FnTypeWhere));
         }
@@ -4086,7 +4108,7 @@ impl<'a> Checker<'a> {
                 // makes or reads one.
                 let mut gen_record = false;
                 crate::loader::type_heads(&f.ty, &mut |n| {
-                    gen_record |= crate::ast::is_gen_record(n) && self.decl(n).is_none()
+                    gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
                 });
                 let gen = gen_record || self.gen_only(&f.ty, crate::prelude::type_decls().len());
                 if !(t.line == 0 && gen) {
@@ -4702,6 +4724,18 @@ impl<'a> Checker<'a> {
                         ));
                     }
                     self.prove_coercion(&g.init, declared, g.line)?;
+                    if g.setting {
+                        let types = self.types;
+                        if !crate::settings::settable(declared, &|n| {
+                            Some(types.get(n)?.1.base.clone())
+                        }) {
+                            let ty = declared;
+                            return Err(cerr!(g.line, SettingType, name = DeclName(&g.name), ty));
+                        }
+                        if !crate::settings::constant(&g.init) {
+                            return Err(cerr!(g.line, SettingDefault, name = DeclName(&g.name)));
+                        }
+                    }
                 }
                 Ok(g.ty.clone().unwrap_or_else(|| self.slot(vty, g.mutable)))
             });
@@ -6572,12 +6606,7 @@ impl<'a> Checker<'a> {
                         let (want, got) = (d.type_params.len(), type_args.len());
                         return Err(cerr!(*line, TypeArity, name = DeclName(&d.name), want, got));
                     }
-                    Some(d)
-                        if d.members.is_empty()
-                            && (matches!(d.base, Type::Int | Type::Bool) || d.base.is_string()) =>
-                    {
-                        d.base.clone()
-                    }
+                    Some(d) if d.members.is_empty() && d.base.is_scalar() => d.base.clone(),
                     _ => return self.judged(),
                 };
                 if args.len() != 1 {
@@ -6834,10 +6863,9 @@ impl<'a> Checker<'a> {
         if let Some(f) = private.filter(|_| !self.in_derived(scope)) {
             self.field_visible(&Type::Named(name.into()), f, "build", line)?;
         }
-        // A generation record has no declaration; `types::record_fields` states its
-        // fields. A synthesized decoder builds one in generation code
+        // No program declares a generation record; `prelude::gen_record` does. A synthesized decoder builds one in generation code
         // (`vyrn_genwasm`'s `Decoders::materialize`).
-        if decl.is_none() && !(crate::ast::is_gen_record(name) && self.frame.borrow().in_gen) {
+        if decl.is_none() && !(crate::prelude::is_gen_record(name) && self.frame.borrow().in_gen) {
             return self.judged();
         }
         let named = Type::Named(name.into());
@@ -8304,11 +8332,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The `impl Show for T` a value of the written type `t` renders through.
-    fn show_dispatch(&self, t: &Type) -> Option<String> {
-        crate::types::show_dispatch(self.impls, t, &self.base(t))
-    }
-
     /// The type inside `t`, which has no impl of `role`, that lacks one of its
     /// own: an array of `F` renders once `F` does. A declared type's fields are
     /// read where `fields` asks.
@@ -8340,35 +8363,6 @@ impl<'a> Checker<'a> {
             }
         }
         t
-    }
-
-    /// Whether an `impl Show` renders `args[0]`, of written type `t`. A
-    /// concrete type's `toString` call is typed here. A type parameter only needs
-    /// the `Show` bound: the impl is selected per specialization.
-    fn renders_by_declaration(
-        &self,
-        t: &Type,
-        args: &[Expr],
-        line: usize,
-        scope: &Scope,
-        fn_ret: Option<&Type>,
-    ) -> Result<bool, Diagnostic> {
-        if let Type::Param(p) = t {
-            return Ok(self.param_has_bound(p, Role::Show.name()));
-        }
-        let Some(m) = self.show_dispatch(t) else {
-            return Ok(!self.base(t).is_scalar() && self.has_impl(Role::Show.name(), t));
-        };
-        self.call_declared(
-            &m,
-            (args, false),
-            &[],
-            line,
-            scope,
-            Some(&Type::string()),
-            fn_ret,
-        )?;
-        Ok(true)
     }
 
     /// Types the call `at` (its node, and how it is written).
@@ -8592,9 +8586,9 @@ impl<'a> Checker<'a> {
     }
 
     /// The callee of `recv.name(..)` where the type of `recv` has its own
-    /// `name`, as `impl T { .. }` declares it; `None` where it has none.
-    /// Refused where that function takes no `self`, or where a protocol the
-    /// type implements declares `name` too.
+    /// `name`, as `impl T { .. }` declares it, or the type it narrows has; `None`
+    /// where neither has one. Refused where that function takes no `self`, or where
+    /// a protocol the type implements declares `name` too.
     fn owned_callee(
         &self,
         name: &str,
@@ -8619,30 +8613,40 @@ impl<'a> Checker<'a> {
             let (key, module) = self.home_of(&u)?;
             Some((self.owned_fn(&key, module, name)?, key.into_owned()))
         };
-        let (callee, key) = match self.owned_fn(&key, module, name) {
-            Some(f) => (f, key),
-            None => match of_union() {
-                Some((f, key)) => (f, std::borrow::Cow::Owned(key)),
+        // A type over another without its own answers with that type's.
+        let of_base = || {
+            let (_, d) = self.types.get(&*key)?;
+            if matches!(d.base, Type::Record(_) | Type::Enum(_)) {
+                return None;
+            }
+            let (key, module) = self.home_of(&self.base(&ty))?;
+            Some((self.owned_fn(&key, module, name)?, key.into_owned()))
+        };
+        let (callee, other) = match self.owned_fn(&key, module, name) {
+            Some(f) => (f, None),
+            None => match of_base().or_else(of_union) {
+                Some((f, of)) => (f, Some(of)),
                 None => return Ok(None),
             },
         };
-        self.owned_method(callee, &key, name, line)?;
-        let protocol = (self.protocol_methods.get(name))
-            .find(|(p, _)| self.implements(p, &key))
-            .filter(|_| {
-                let here = self.frame.borrow();
-                (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
-            });
+        let of = other.as_deref().unwrap_or(&key);
+        self.owned_method(callee, of, name, line)?;
+        let answers = |key: &str| {
+            (self.protocol_methods.get(name))
+                .find(|(p, _)| self.implements(p, key))
+                .filter(|_| {
+                    let here = self.frame.borrow();
+                    (self.spellings).reaches_method(self.protocols, here.here.as_deref(), name)
+                })
+        };
+        let protocol = answers(of);
+        // An impl for the type itself is nearer than a function of its base.
+        if protocol.is_none() && other.is_some() && answers(&key).is_some() {
+            return Ok(None);
+        }
         if let Some((protocol, _)) = protocol {
             let recv = receiver_text(Some(recv));
-            return Err(cerr!(
-                line,
-                AmbiguousOwned,
-                recv,
-                name,
-                ty = &*key,
-                protocol
-            ));
+            return Err(cerr!(line, AmbiguousOwned, recv, name, ty = of, protocol));
         }
         Ok(Some(callee))
     }
@@ -8674,6 +8678,25 @@ impl<'a> Checker<'a> {
         let answers = self.impls.answers_dot(&ty, member, self)
             && (self.spellings).reaches_method(self.protocols, here.here.as_deref(), member);
         Ok(answers.then_some(member))
+    }
+
+    /// Whether `args[0].name()` is a protocol's member rather than the builtin
+    /// function `name`: a bound answers it, or an impl that writes a body for
+    /// it. An intrinsic member is the builtin's row.
+    fn written_member(
+        &self,
+        name: &str,
+        args: &[Expr],
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<bool, Diagnostic> {
+        let (Some(recv), true) = (args.first(), self.protocol_methods.contains(name)) else {
+            return Ok(false);
+        };
+        let ty = self.receiver(recv, scope, fn_ret)?;
+        let written = |i: &ImplBlock| (i.methods.iter()).any(|m| m.name == name && !m.is_intrinsic);
+        Ok(param_head(&ty).is_some()
+            || crate::types::type_key(&ty).is_some_and(|k| self.impls.of_key(&k).any(written)))
     }
 
     /// Refuses a dot call of `callee`, `ty.name`, where it takes no `self`.
@@ -9274,6 +9297,10 @@ impl<'a> Checker<'a> {
                 return Ok(code());
             }
         }
+        let row = match row {
+            Some(_) if dot && self.written_member(name, args, scope, fn_ret)? => None,
+            row => row,
+        };
         if let Some(row) = row {
             if let Some(a) = &row.arity {
                 if !a.counts.contains(&args.len()) {
@@ -9436,36 +9463,6 @@ impl<'a> Checker<'a> {
                 return Err(cerr!(line, ArrayOpIndex, op = "nth", i));
             }
             return Ok(item.clone());
-        }
-        // `boxStream(s)` moves a stream into a heap box and answers its address,
-        // `unboxStream(a)` takes it back out, `pullAt(a)` pulls one element;
-        // `std/stream` builds its lazy combinators on them. The address is an
-        // `Int64` (no pointers), and `unboxStream` of anything else traps.
-        // `movecheck` reads box as a disposal and unbox as an acquisition, so
-        // a chain that fails to close its source does not compile.
-        if name == "unboxStream" || name == "pullAt" {
-            let at = self.expr(&args[0], scope, Some(&Type::Int), fn_ret)?;
-            let at = self.base(&at);
-            if !matches!(at, Type::Err) && at != Type::Int {
-                return Err(cerr!(line, StreamAddress, name, at));
-            }
-            // The address says nothing of its element type, so the context must.
-            let want = if name == "unboxStream" {
-                "Stream<T>"
-            } else {
-                "Option<T>"
-            };
-            let Some(exp) = expected else {
-                return Err(cerr!(line, StreamElementContext, name, want));
-            };
-            let ok = match name {
-                "unboxStream" => self.base(exp).stream_of().is_some(),
-                _ => crate::types::option_payload(&self.base(exp)).is_some(),
-            };
-            if !ok {
-                return Err(cerr!(line, StreamElementMismatch, name, want, exp));
-            }
-            return Ok(exp.clone());
         }
         if name == "@pop" {
             let elem = self.mut_array_receiver(&args[0], scope, line, "pop", fn_ret)?;
@@ -9687,27 +9684,6 @@ impl<'a> Checker<'a> {
             });
             return Ok(Type::string());
         }
-        if name == crate::ast::TAG_VALUE {
-            let written = self.expr(&args[0], scope, None, fn_ret)?;
-            let t = self.base(&written);
-            if matches!(t, Type::Err) {
-                return Ok(Type::Err);
-            }
-            if !(matches!(t, Type::Int | Type::Bool) || t.is_string()) {
-                // Any type that declares how it renders boxes as its string;
-                // `Value` stays the closed three-variant set.
-                if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {
-                    return Ok(Type::Named("Value".into()));
-                }
-                return Err(
-                    match crate::types::show_key(&self.lacking(Role::Show, &written, false)) {
-                        Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
-                        None => cerr!(line, ValueType, t),
-                    },
-                );
-            }
-            return Ok(Type::Named("Value".into()));
-        }
         // Tagged-template desugar: a fixed array as a growable one.
         if name == "@list" {
             if args.len() != 1 {
@@ -9873,7 +9849,7 @@ impl<'a> Checker<'a> {
         let seeded = match self.sig(name).is_some() {
             true => None,
             false => (self.cx.intrinsics.iter().find(|f| f.name == name))
-                .or_else(|| crate::prelude::checkable(name)),
+                .or_else(|| crate::prelude::checkable(name).filter(|_| !member)),
         };
         let seeded_sig = seeded.map(|f| {
             (
@@ -10084,15 +10060,33 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
-            // A parameter no argument mentions (`fn newSlots<T>() -> Slots<T>`)
+            // An impl's parameter has the default of the parameter of its type
+            // it stands for. That one may name the type's other parameters, so
+            // it is read at the impl's.
+            let of = (d.key.rsplit_once('.')).and_then(|(of, _)| self.decl(of));
+            let default = |tp: &TypeParam| {
+                tp.default.clone().or_else(|| {
+                    let tps = &of?.type_params;
+                    let own: HashMap<String, Bound> = (type_params.iter())
+                        .filter_map(|p| Some((tps.get(p.of?)?.name.clone(), p.bound())))
+                        .collect();
+                    let d = tps.get(tp.of?)?.default.as_ref()?;
+                    Some(crate::types::substitute_arg(d, &own))
+                })
+            };
+            // A parameter no argument mentions (`fn Slots.new<T>() -> Slots<T>`)
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {
                     let mut from_ctx: HashMap<String, Bound> = HashMap::new();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         let mut late: Vec<&String> = Vec::new();
-                        for (_, f) in &pairs {
-                            if let (false, Some(t)) = (subst.contains_key(f), from_ctx.get(f)) {
+                        for (tp, f) in &pairs {
+                            // What an outer call still solves fixes nothing, so
+                            // the default stands: `size(made())`.
+                            let open = |t: &Bound| still_open(t) && default(tp).is_some();
+                            let t = from_ctx.get(f).filter(|t| !open(t));
+                            if let (false, Some(t)) = (subst.contains_key(f), t) {
                                 subst.insert(f.clone(), t.clone());
                                 late.push(f);
                             }
@@ -10143,10 +10137,13 @@ impl<'a> Checker<'a> {
                         .map_err(|d| argued(d, shown, i))?;
                 }
             }
-            // A const parameter nothing fixed takes its default.
+            // A parameter nothing fixed takes its default.
             for (tp, (_, f)) in type_params.iter().zip(&pairs) {
-                if let (false, Some(d)) = (subst.contains_key(f), &tp.default) {
-                    let d = crate::types::substitute_arg(d, &pairs[..]);
+                if subst.contains_key(f) {
+                    continue;
+                }
+                if let Some(d) = default(tp) {
+                    let d = crate::types::substitute_arg(&d, &pairs[..]);
                     subst.insert(f.clone(), crate::types::substitute_arg(&d, &subst).into());
                 }
             }
@@ -10263,8 +10260,13 @@ impl<'a> Checker<'a> {
                                 let lacks = self.lacking(Role::Show, concrete, false);
                                 let here = self.frame.borrow().here.clone();
                                 let hidden = crate::implied::hidden(&lacks, &here, self);
-                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
                                 // No source spells the call of a template's hole.
+                                let shown = if unspelled {
+                                    Role::Show.member(0)
+                                } else {
+                                    shown
+                                };
+                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
                                 return Err(match args {
                                     [hole] if unspelled => on_start(d, hole.start()),
                                     _ => d,
@@ -11624,6 +11626,19 @@ fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
     found
 }
 
+/// Whether `b` mentions a parameter that a call or a literal around it renamed
+/// apart ([`Checker::rename_apart`]) and has not solved.
+fn still_open(b: &Bound) -> bool {
+    let mut found = false;
+    let mut see = |n: &str| found |= n.contains('\'');
+    match b {
+        Bound::Type(t) => crate::types::each_param(t, &mut see),
+        Bound::Const(n) => n.each_param(&mut |p| see(p)),
+        _ => {}
+    }
+    found
+}
+
 /// The value an integer literal `n` was written as. The lexer wraps u64-range
 /// literals into the i64 bit pattern, so a negative `n` is a literal above
 /// `i64::MAX`, and its unsigned reading is what was written.
@@ -11723,8 +11738,8 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
 }
 
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,
-/// through any call chain, an `extern`, module state, or an atom
-/// [`crate::effects::gen_refusal`] refuses, naming the effect and the chain.
+/// through any call chain, module state or a declaration
+/// [`crate::effects::decl_gen_refusal`] refuses, naming the effect and the chain.
 /// Every `gen fn` is checked, even one called only at run time, because any
 /// may be an import target.
 fn check_comptime_purity<'a>(
@@ -11885,7 +11900,10 @@ impl<'p, 'm> FenceCx<'p, 'm> {
                     ))
                 })
                 .collect(),
-            globals: program.globals.iter().map(|g| g.name.clone()).collect(),
+            // A setting is one constant for the whole build, so a generator may read it.
+            globals: (program.globals.iter().filter(|g| !g.setting))
+                .map(|g| g.name.clone())
+                .collect(),
             through,
             impls_called,
             owned,
@@ -11901,10 +11919,7 @@ impl<'p, 'm> FenceCx<'p, 'm> {
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals) {
             true => Some("reads or writes module state".to_string()),
-            false => (calls.iter()).find_map(|c| {
-                let why = self.extern_refusals.get(c.as_str()).cloned();
-                why.or_else(|| crate::effects::gen_refusal(c))
-            }),
+            false => (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned()),
         };
         // A method call edge reaches the impl the check dispatched it to.
         calls.extend(
@@ -12344,19 +12359,6 @@ fn by_rules(f: &Function, rules: &[crate::ast::PropRule], body: &Block) -> Resul
 #[cfg(test)]
 mod tests {
 
-    /// `logging { level: .. }` compares against the ordinal, so reordering the
-    /// table would change which calls a threshold suppresses.
-    #[test]
-    fn the_log_level_ordinals_are_the_table_order() {
-        use crate::ast::{log_level_ordinal, DEFAULT_LOG_LEVEL};
-        assert_eq!(log_level_ordinal("trace"), Some(0));
-        assert_eq!(log_level_ordinal("debug"), Some(1));
-        assert_eq!(log_level_ordinal("info"), Some(2));
-        assert_eq!(log_level_ordinal("warn"), Some(3));
-        assert_eq!(log_level_ordinal("error"), Some(4));
-        assert_eq!(log_level_ordinal("shout"), None);
-        assert_eq!(log_level_ordinal("info"), Some(DEFAULT_LOG_LEVEL));
-    }
     use super::*;
     use crate::{lexer::lex, parser::parse};
 
@@ -12493,16 +12495,6 @@ mod tests {
         ))
         .unwrap_err();
         assert!(e.contains("`Age`"), "{e}");
-    }
-
-    #[test]
-    fn io_builtins_have_their_signatures() {
-        // Types flow: args() -> Array<String>, readLine() -> Option<String>.
-        let src = "fn main() -> Int64 { \
-                       let a: Array<String> = args() \
-                       let l: Option<String> = readLine() \
-                       return a.length }";
-        assert!(check_src(src).is_ok(), "{:?}", check_src(src));
     }
 
     /// A file with exports is a library and needs no `main`; a file with

@@ -2,8 +2,11 @@
 
 Data files and Markdown pages as typed values, read while a program compiles.
 
-  import { document } from von("./site.von")
-  import { pages } from content("./content", "./site", "PageHeader")
+```vyrn
+import { content, von } from "std/content"
+import { document } from von("./site.von")
+import { pages } from content("./content", "./site", "PageHeader")
+```
 
 `von` loads one VON document as a value of the record type its header names.
 
@@ -11,16 +14,18 @@ Data files and Markdown pages as typed values, read while a program compiles.
 its header, one field of the record type `PageHeader` a line, each value a
 literal as `std/von` reads it:
 
-  ---
-  title: "Values and types"
-  order: 3
-  ---
+```markdown
+---
+title: "Values and types"
+order: 3
+---
 
-  ## Numbers {#numbers}
+## Numbers {#numbers}
 
-  Every number type states its width.
+Every number type states its width.
 
-  [numbers](../../guide/numbers.vyrn)
+[numbers](../../guide/numbers.vyrn)
+```
 
 The compiler checks the header against its type, so a missing field and a
 value a `where` clause refuses are errors in the `.md` file. A `##` line

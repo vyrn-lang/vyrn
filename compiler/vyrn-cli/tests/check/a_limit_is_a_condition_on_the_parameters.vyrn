@@ -1,0 +1,10 @@
+type NoBool<N: UInt32> = { n: Int64 } where N + 1
+type Mixed<N: UInt32> = { n: Int64 } where N && 1 == 1
+type NoNumber<T> = { v: T } where sizeOf<T>()
+type Name<N: UInt32> = Array<Int8, N> where N <= 4
+type Itself<T> = { r: Array<Itself<Int8>, 1>, v: T } where sizeOf<Itself<Int8>>() <= 8 && sizeOf<T>() == 1
+
+fn main() -> Int64 {
+    let n: UInt<12> = 1
+    return 0
+}

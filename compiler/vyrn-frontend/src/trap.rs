@@ -250,23 +250,11 @@ pub fn validation_of(decl: &TypeDecl) -> String {
     validation(decl.written(), crate::validate::is_cross_field(decl))
 }
 
-/// The I/O error wordings: canonical strings, never OS text, so
-/// every engine produces identical `Err` payloads. `%s` is the path. The
-/// direct wasm backend splits each on its `%s` into `std/mem`'s `ioTable`,
-/// which `std/runtime`'s `ioErr` indexes by position among the entries with a
-/// `%s`, so that order is a protocol; [`io_at`] joins it.
+/// The wordings the compiler shares with a program, by name. `%s` is a path, which
+/// [`io_at`] fills in. `std/fs` words a program's own file errors.
 pub const IO: &[(&str, &str)] = &[
     ("readerr", "cannot read `%s`"),
-    ("writeerr", "cannot write `%s`"),
-    ("utf8err", "`%s` is not valid UTF-8"),
-    // `listDir`, reached from compiled code only on the generator
-    // host path.
     ("listerr", "cannot list `%s`"),
-    // A cross-device (`EXDEV`) rename is reported, not degraded to a copy.
-    // Other rename failures use `writeerr`.
-    ("xdeverr", "cannot rename `%s` across devices"),
-    ("mkdirerr", "cannot create the directory `%s`"),
-    ("rmerr", "cannot remove `%s`"),
     // Byte-bridge errors, with no path: fixed payloads for `stringFromBytes`.
     // `tallyBytes` traps where `stringFromBytes` answers: a count
     // map's key must be a `String`, and `stringFromBytes` gives the reason.

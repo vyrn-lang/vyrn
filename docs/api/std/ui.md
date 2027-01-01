@@ -3,13 +3,21 @@
 File-based routing as a generator: `pages(dir)` scans a
 directory of page modules at generation time and returns a router module.
 
-  import { pages } from "std/ui"
-  import { route } from pages("./pages")
-  fn handle(req: Request) -> Response { return route(req) }
+```vyrn
+import { pages } from "std/ui"
+import { route } from pages("./pages")
+import { Request, Response } from "std/message"
 
-  pages/index.vyrn        -> GET /
-  pages/items/index.vyrn  -> GET /items
-  pages/items/[id].vyrn   -> GET /items/:id
+fn handle(req: Request) -> Response {
+    return route(req)
+}
+```
+
+| Page module | Route |
+|---|---|
+| `pages/index.vyrn` | `GET /` |
+| `pages/items/index.vyrn` | `GET /items` |
+| `pages/items/[id].vyrn` | `GET /items/:id` |
 
 A page module exports what the `Page` contract below allows. A page with
 `[bracket]` segments exports `type Params`, whose field names must equal the
@@ -77,9 +85,11 @@ type Head = { title: Option<String>, root: Array<Attr>, nodes: Array<Html> }
 What a page or a layout contributes to the document: its title, attributes
 of the `html` element, and the nodes of its `<head>` in order.
 
-    export fn head() -> Head {
-        return Head { title: Some("Home"), root: [], nodes: [moduleScript("/app.js")] }
-    }
+```vyrn
+export fn head() -> Head {
+    return Head { title: Some("Home"), root: [], nodes: [moduleScript("/app.js")] }
+}
+```
 
 ## noHead
 
@@ -135,9 +145,11 @@ type Query<T> = { run: fn() -> T }
 A page's data, produced by a deferred call. The page blocks until the data
 lands; return a [`Lazy`](#lazy) to render first and fill in later.
 
-    export fn data() -> Query<Array<Paste>> {
-        return query(|| listPastes().pastes)
-    }
+```vyrn
+export fn data() -> Query<Array<Paste>> {
+    return query(() -> listPastes().pastes)
+}
+```
 
 ## Lazy
 
@@ -159,9 +171,11 @@ type ParamQuery<P, T> = { run: fn(P) -> T }
 A page's data when it depends on the route parameters. `P` is the page's own
 `Params`, which `std/ui` cannot name.
 
-    export fn data() -> ParamQuery<Params, Result<Paste, PageError>> {
-        return paramQuery(|p: Params| fetch(p.id))
-    }
+```vyrn
+export fn data() -> ParamQuery<Params, Result<Paste, PageError>> {
+    return paramQuery(p -> fetch(p.id))
+}
+```
 
 ## ParamLazy
 
@@ -214,51 +228,28 @@ The default for a page without `paths`.
 ## pagesStatic
 
 ```vyrn
-fn pagesStatic(dir: String) -> Code
+fn pagesStatic(dir: String, own: String = "", kit: String = "") -> Code
 ```
 
 The router of [`pages`](#pages) for a site written to files, with `pagePaths()`: the
 path of every page, a dynamic page's from its `paths()`. A dynamic page
 without one is refused.
 
-## pagesStaticWith
-
-```vyrn
-fn pagesStaticWith(dir: String, own: String, kit: String) -> Code
-```
-
-[`pagesStatic`](#pagesstatic) with shared components, as [`pagesWith`](#pageswith) takes them.
-
 ## pages
 
 ```vyrn
-fn pages(dir: String) -> Code
+fn pages(dir: String, own: String = "", kit: String = "") -> Code
 ```
 
-Scans `dir` for `.vyrn` and `.vyx` pages and returns the router module.
-
-## pagesWith
-
-```vyrn
-fn pagesWith(dir: String, own: String, kit: String) -> Code
-```
-
-[`pages`](#pages). A `.vyx` page, layout or error page may also call the components of
-the folder `own`, then those of the folder `kit`, which the ones in `own` may call
-too. `own` is `""` for none. A `theme.json` in the kit checks the classes of them all.
+Scans `dir` for `.vyrn` and `.vyx` pages and returns the router module. A
+`.vyx` page, layout or error page may also call the components of the folder
+`own`, then those of the folder `kit`, which the ones in `own` may call too.
+Either is `""` for none. A `theme.json` in the kit checks the classes of them all.
 
 ## pagesClient
 
 ```vyrn
-fn pagesClient(dir: String) -> Code
+fn pagesClient(dir: String, own: String = "", kit: String = "") -> Code
 ```
 
-The client page bundle for `dir`.
-
-## pagesClientWith
-
-```vyrn
-fn pagesClientWith(dir: String, own: String, kit: String) -> Code
-```
-
-[`pagesClient`](#pagesclient) with shared components; the server side is [`pagesWith`](#pageswith).
+The client page bundle for `dir`, with `own` and `kit` as [`pages`](#pages) takes them.

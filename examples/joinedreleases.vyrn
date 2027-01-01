@@ -1,0 +1,173 @@
+// A type may say what its release does, and a program shows that here with a line. Such an
+// item goes with its array, after the rows between the loop that reads it and the end of the
+// array's block. In one loop each item would go as its turn ends, so the two loops stay. The
+// line above each function says how many calls and arrays the built program still makes in
+// it, which `tests/all/joins.rs` compares with the lowered dump.
+
+import { print } from "std/io"
+
+type Ticket = { name: String }
+
+impl Owned for Ticket {
+    fn release(consume self) {
+        print("bye \{self.name}")
+    }
+}
+
+impl Copy for Ticket {
+    fn copy(self) -> Ticket {
+        print("copy \{self.name}")
+        return Ticket { name: self.name + "c" }
+    }
+}
+
+fn ticket(i: Int64) -> Ticket {
+    return Ticket { name: "t\{i}" }
+}
+
+fn tickets(n: Int64) -> Array<Ticket> {
+    let mut out: Array<Ticket> = []
+    for i in 0..n {
+        out.push(ticket(i))
+    }
+    return out
+}
+
+// 1 left: the line stands before the three releases.
+fn readThenTold(n: Int64) -> Int64 {
+    let mut out: Array<Ticket> = []
+    for i in 0..n {
+        out.push(ticket(i))
+    }
+    let mut bytes = 0
+    for t in out {
+        bytes = bytes + t.name.byteLength
+    }
+    print("read")
+    return bytes
+}
+
+// 1 left: every item is made before one is released.
+fn madeThenCounted(n: Int64) -> Int64 {
+    let mut out: Array<Ticket> = []
+    for i in 0..n {
+        print("making \{i}")
+        out.push(ticket(i))
+    }
+    return out.length
+}
+
+// 1 left: a call makes the array.
+fn readFromACall(n: Int64) -> Int64 {
+    let mut count = 0
+    for t in tickets(n) {
+        count = count + 1
+    }
+    print("counted")
+    return count
+}
+
+type Seat = { ticket: Ticket, row: Int64 }
+
+// 1 left: a field of the item has the release.
+fn inARecord(n: Int64) -> Int64 {
+    let mut out: Array<Seat> = []
+    for i in 0..n {
+        out.push(Seat { ticket: ticket(i), row: i })
+    }
+    let mut rows = 0
+    for s in out {
+        rows = rows + s.row
+    }
+    print("seated")
+    return rows
+}
+
+type Booked = { ticket: Ticket }
+
+type Free = { row: Int64 }
+
+type Place = Booked | Free
+
+// 1 left: one member of a union has it.
+fn inAUnion(n: Int64) -> Int64 {
+    let mut out: Array<Place> = []
+    for i in 0..n {
+        if i % 2 == 0 {
+            out.push(Booked { ticket: ticket(i) })
+        } else {
+            out.push(Free { row: i })
+        }
+    }
+    let mut free = 0
+    for p in out {
+        match p {
+            Booked(t) => {}
+            Free(row) => {
+                free = free + 1
+            }
+        }
+    }
+    print("free \{free}")
+    return free
+}
+
+// 1 left: an item is an array of them.
+fn inAnArray(n: Int64) -> Int64 {
+    let mut out: Array<Array<Ticket>> = []
+    for i in 0..n {
+        out.push([ticket(i), ticket(i + 10)])
+    }
+    let mut count = 0
+    for pair in out {
+        count = count + pair.length
+    }
+    print("paired")
+    return count
+}
+
+// 1 left: each copy that passes is made before one goes.
+fn filtered(ts: Array<Ticket>) -> Int64 {
+    let kept = ts.filter(t -> t.name != "t1")
+    print("filtered")
+    return kept.length
+}
+
+// 1 left: all of them go at the early `return` too.
+fn stopsEarly(n: Int64) -> Int64 {
+    let mut out: Array<Ticket> = []
+    for i in 0..n {
+        out.push(ticket(i))
+    }
+    for t in out {
+        if t.name == "t1" {
+            return t.name.byteLength
+        }
+    }
+    return 0
+}
+
+// 1 left: a copy that says it is made is made, and goes at the end.
+fn copied(ts: Array<Ticket>) -> Int64 {
+    let own = ts.copy()
+    let mut bytes = 0
+    for t in own {
+        bytes = bytes + t.name.byteLength
+    }
+    print("copied")
+    return bytes
+}
+
+fn main() -> Int64 {
+    print(readThenTold(3))
+    print(madeThenCounted(3))
+    print(readFromACall(3))
+    print(inARecord(3))
+    print(inAUnion(3))
+    print(inAnArray(2))
+    let ts = tickets(3)
+    print(filtered(ts))
+    print(stopsEarly(3))
+    print(copied(ts))
+    return 0
+}

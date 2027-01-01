@@ -480,8 +480,9 @@ fn a_value_that_is_no_mark_is_refused_at_its_test() {
 fn a_run_past_its_limit_fails_and_the_next_test_runs() {
     let (code, said) = tested(
         "timeout",
-        r#"import { Timeout } from "std/test"
-@Timeout { ms: 50 }
+        r#"import { Duration } from "std/duration"
+import { Timeout } from "std/test"
+@Timeout { limit: Duration.millis(50) }
 test "spins" {
     let mut i = 0
     while i >= 0 { i = i + 1 - 1 }
@@ -690,6 +691,7 @@ fn coverage_adds_up_the_files_and_counts_what_no_test_loads() {
 const MOCKED: &str = r#"import { calls, mock } from "std/test"
 import { assertEq } from "std/assert"
 import { readFile } from "std/fs"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 import { now } from "std/time"
 
@@ -714,7 +716,7 @@ fn half(n: Int64) -> Int64 where value <= n || n < 0 {
 }
 
 fn slow(n: Int64) -> Int64 {
-    await sleep(1000)
+    await sleep(Duration.seconds(1))
     return n
 }
 

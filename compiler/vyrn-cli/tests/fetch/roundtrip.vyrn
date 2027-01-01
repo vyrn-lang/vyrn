@@ -1,6 +1,7 @@
 // The round trips `tests/all/fetch.rs` runs on every host. The test serves
 // `upstream` and gives `closed` a port nothing listens on; the ports here are
 // placeholders it replaces.
+import { Duration } from "std/duration"
 import { fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse, TooManyRedirects } from "std/fetch"
 import { timeout } from "std/task"
 import { Header } from "std/message"
@@ -54,7 +55,7 @@ fn main() -> Int64 {
     }
     show(await fetchText(closed + "/"))
     show(await fetchText("ftp://127.0.0.1/"))
-    match await timeout(200, fork slow()) {
+    match await timeout(Duration.millis(200), fork slow()) {
         Some(r) => show(r),
         None => print("slow: timed out"),
     }

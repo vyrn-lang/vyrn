@@ -1,0 +1,27 @@
+import { Duration } from "std/duration"
+import { S3, S3Error, S3Keys } from "std/s3"
+import { sleep } from "std/task"
+
+type Roster = { names: Array<String> }
+
+let roster = Roster { names: ["ada", "grace"] }
+let photos = S3.at("photos", S3Keys { id: "id", secret: "secret" })
+
+fn letters(r: Roster) -> Int64 {
+    let mut n = 0
+    for name in r.names {
+        await sleep(Duration.millis(1))
+        n = n + name.byteLength
+    }
+    return n
+}
+
+export fn twice() -> Int64 {
+    let first = roster.names
+    return await letters(roster) + await letters(roster) + first.length
+}
+
+export fn keep(name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
+    await photos.put(name, photo, "image/jpeg")?
+    return Ok(photos.link(name, Duration.hours(1)))
+}

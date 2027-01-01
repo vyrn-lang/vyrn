@@ -7,9 +7,10 @@
 
 use crate::World;
 use std::collections::{HashMap, HashSet};
-use vyrn_frontend::ast::{FnId, Type};
+use vyrn_frontend::ast::{Bound, Expr, FnId, NodeId, Program, Type};
 use vyrn_frontend::core::{Arg, Body, Name, Place, Rhs, St, Target, Val};
-use vyrn_frontend::prelude::{intrinsic_op, Spec};
+use vyrn_frontend::prelude::{intrinsic_op, Away, Spec};
+use vyrn_frontend::project::{walk_bare, walk_block};
 use vyrn_frontend::types;
 
 #[derive(Default)]
@@ -42,21 +43,112 @@ fn intrinsic(callee: &str, is: fn(&Spec) -> bool) -> bool {
     intrinsic_op(callee).is_some_and(|o| is(&o.spec))
 }
 
-/// The translators `b` names for the turns of a loop ([`Spec::DeviceTurns`]).
-pub fn translators(b: &Body) -> impl Iterator<Item = &str> {
+/// The type a call passes to a translator, if any: the first type argument of the intrinsic it
+/// calls, which no parameter of it names.
+pub fn given(solved: &[(String, Bound)]) -> Option<&Type> {
+    solved.first()?.1.ty().filter(|t| !matches!(t, Type::Never))
+}
+
+/// The translators `b` names for the turns of a loop ([`Spec::DeviceTurns`]), each with the type
+/// passed to it and the function that hosts its device.
+pub fn translators(b: &Body) -> impl Iterator<Item = (&str, Option<&Type>, &str)> {
     vyrn_frontend::core::rows(&b.stmts)
         .filter_map(|(s, _)| call(s))
         .filter_map(|r| match r {
             Rhs::Call {
-                callee, targets, ..
+                callee,
+                targets,
+                solved,
+                ..
             } if intrinsic(callee, |s| matches!(s, Spec::DeviceTurns)) => {
                 match targets.as_slice() {
-                    [Target::Fn(with)] => Some(with.as_str()),
+                    [Target::Fn(with), Target::Fn(host)] => {
+                        Some((with.as_str(), given(solved), host.as_str()))
+                    }
                     _ => None,
                 }
             }
             _ => None,
         })
+}
+
+/// Whether an intrinsic takes the host of a device last.
+const HOSTED: fn(&Spec) -> bool = |s| {
+    matches!(
+        s,
+        Spec::Kernels | Spec::DeviceTurns | Spec::Away(Away::Send | Away::Ask)
+    )
+};
+
+/// The functions `b` names as the host of a device: what its intrinsics take last.
+pub fn hosts(b: &Body) -> impl Iterator<Item = &str> {
+    vyrn_frontend::core::rows(&b.stmts)
+        .filter_map(|(s, _)| call(s))
+        .filter_map(|r| match r {
+            Rhs::Call {
+                callee, targets, ..
+            } if intrinsic(callee, HOSTED) => match targets.last() {
+                Some(Target::Fn(host)) => Some(host.as_str()),
+                _ => None,
+            },
+            _ => None,
+        })
+}
+
+/// The functions the program names as the host of a device and nowhere else, and what only they
+/// call. Only a device calls such a host, so a module that has no device holds no code of it.
+///
+/// It reads the source, because a check builds no body of a std module.
+pub(crate) fn hosts_alone(program: &Program) -> HashSet<String> {
+    let fns: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+    let mut hosts: HashSet<NodeId> = HashSet::new();
+    // Each function named: by which one, and where.
+    let mut named: Vec<(Option<&str>, String, NodeId)> = Vec::new();
+    let mut read = |of, e: &mut Expr| match e {
+        Expr::Var { name, .. } | Expr::Call { name, .. } if fns.contains(name.as_str()) => {
+            let name = name.clone();
+            named.push((of, name, e.id()));
+        }
+        Expr::Call { name, args, .. } if intrinsic(name, HOSTED) => {
+            hosts.extend(args.last().map(Expr::id));
+        }
+        _ => {}
+    };
+    let members = (program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
+    for f in program.functions.iter().chain(members) {
+        if let Some(b) = f.body.written() {
+            walk_block(&mut b.clone(), &mut |e| read(Some(f.name.as_str()), e));
+        }
+    }
+    for t in program.tests.iter().chain(&program.benches) {
+        walk_block(&mut t.body.clone(), &mut |e| read(None, e));
+    }
+    let predicates = program
+        .type_decls
+        .iter()
+        .filter_map(|t| t.predicate.as_ref());
+    for e in (program.globals.iter().map(|g| &g.init)).chain(predicates) {
+        walk_bare(&mut e.clone(), &mut |e| read(None, e));
+    }
+    let mut alone: HashSet<String> = HashSet::new();
+    loop {
+        let covered = |(of, _, at): &(Option<&str>, String, NodeId)| {
+            hosts.contains(at) || of.is_some_and(|f| alone.contains(f))
+        };
+        let open: HashSet<&str> = (named.iter())
+            .filter(|n| !covered(n))
+            .map(|n| n.1.as_str())
+            .collect();
+        let more: Vec<String> = (named.iter())
+            .map(|n| &n.1)
+            .filter(|n| !open.contains(n.as_str()) && !alone.contains(*n))
+            .cloned()
+            .collect();
+        if more.is_empty() {
+            return alone;
+        }
+        alone.extend(more);
+    }
 }
 
 /// The name an argument reads, or reads a part of.
@@ -124,7 +216,7 @@ impl Sends {
     fn runs(&self, world: &World, r: &Rhs) -> bool {
         matches!(r, Rhs::Call { callee, .. }
             if intrinsic(callee, |s| matches!(s, Spec::Kernels))
-                || world.summaries().runs(r).is_some_and(|f| self.run.contains(&f)))
+                || world.called(r).is_some_and(|f| self.run.contains(&f)))
     }
 
     /// The names a kernel run under the call `r` reads.
@@ -133,7 +225,7 @@ impl Sends {
             return Vec::new();
         };
         let mut at = Vec::new();
-        if let Some(read) = world.summaries().runs(r).and_then(|f| self.read.get(&f)) {
+        if let Some(read) = world.called(r).and_then(|f| self.read.get(&f)) {
             at.extend(read.iter().copied());
         }
         if self.runs(world, r) {
@@ -168,8 +260,7 @@ fn copies(world: &World, ty: &Type) -> bool {
     let forgets = |f: &String| {
         let away = |b| calls_intrinsic(b, |s| matches!(s, Spec::Away(_)));
         world.fn_id(f).is_some_and(|f| {
-            (world.summaries().instances_of(f).chain([f]))
-                .any(|f| world.body_at(f).is_some_and(away))
+            (world.instances_of(f).chain([f])).any(|f| world.body_at(f).is_some_and(away))
         })
     };
     if proto.declares_release(ty).is_some() && proto.declared_releases(ty).iter().any(forgets) {

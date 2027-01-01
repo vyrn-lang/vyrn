@@ -66,7 +66,7 @@ fn run_hands_help_to_the_program() {
     let file = dir.join("h.vyrn");
     std::fs::write(
         &file,
-        "import { print } from \"std/io\"\n\
+        "import { args } from \"std/env\"\nimport { print } from \"std/io\"\n\
          fn main() -> Int64 {\n    print(args()[0])\n    return 0\n}\n",
     )
     .expect("write h.vyrn");
@@ -97,7 +97,7 @@ fn profile_writes_the_table_to_stderr_and_not_to_stdout() {
          \x20   let a = args()\n\
          \x20   print(work(1000) + a.length)\n\
          \x20   return 0\n\
-         }\nimport { print } from \"std/io\"\n",
+         }\nimport { args } from \"std/env\"\nimport { print } from \"std/io\"\n",
     )
     .unwrap();
 
@@ -259,7 +259,7 @@ fn the_profile_counts_blocks_per_line() {
     let table = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(
         table.contains(
-            "1,141 blocks; 1,403,376 bytes; 1,141 freed; peak live bytes 337,960; live blocks at exit 0"
+            "1,139 blocks; 1,403,168 bytes; 1,139 freed; peak live bytes 337,960; live blocks at exit 0"
         ),
         "{table}"
     );
@@ -367,4 +367,56 @@ fn check_json_prints_every_diagnostic_as_one_array() {
         panic!("`fixes` is an array")
     };
     assert!(!fixes.is_empty() && !text(&rows[0], "message").contains("fix:"));
+}
+
+/// `vyrn test` solves for no proof: that takes longer than the checks it would
+/// remove. `vyrn run` of the same file does.
+#[test]
+fn a_test_run_proves_no_check_away() {
+    let dir = common::scratch("test-keeps-checks");
+    let file = dir.join("a.vyrn");
+    let text = "fn at(a: Array<Int64>, i: Int64) -> Int64 {\n    return a[i % 2]\n}\n\n\
+                fn main() -> Int64 {\n    return at([0, 1], 2)\n}\n\n\
+                test \"reads\" {\n    assert(at([0, 1], 1) == 1)\n}\n";
+    std::fs::write(&file, text).expect("write a.vyrn");
+    let solves = |command: &str| {
+        let out = (vyrn().arg(command).arg(&file))
+            .env("VYRN_BUILD_PROFILE", "1")
+            .output()
+            .expect("run vyrn");
+        assert!(
+            out.status.success(),
+            "{command}: {}",
+            common::norm(&out.stderr)
+        );
+        common::norm(&out.stderr).contains("elide: summaries")
+    };
+    assert_eq!((solves("run"), solves("test")), (true, false));
+}
+
+/// A native build asks clang for its version once: each question is a process.
+#[cfg(unix)]
+#[test]
+fn a_native_build_asks_clang_for_its_version_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let found = vyrn_codegen::toolchain::find_clang();
+    let Some(clang) = common::require_tools("clang", "CLANG", found) else {
+        return;
+    };
+    let dir = common::scratch("clang-asked-once");
+    let (file, log, asks) = (dir.join("a.vyrn"), dir.join("log"), dir.join("clang"));
+    std::fs::write(&file, "fn main() -> Int64 {\n    return 0\n}\n").expect("write a.vyrn");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo asked >> '{}'\nexec '{}' \"$@\"\n",
+        log.display(),
+        clang.display()
+    );
+    std::fs::write(&asks, script).expect("write clang");
+    std::fs::set_permissions(&asks, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let out = (vyrn().arg("build").arg(&file).arg("-o").arg(dir.join("a")))
+        .env("CLANG", &asks)
+        .output()
+        .expect("run vyrn build");
+    assert!(out.status.success(), "{}", common::norm(&out.stderr));
+    assert_eq!(std::fs::read_to_string(&log).expect("read log"), "asked\n");
 }

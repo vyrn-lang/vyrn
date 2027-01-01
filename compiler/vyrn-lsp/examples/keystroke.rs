@@ -19,25 +19,37 @@
 //! - `doc` appends a protocol whose doc comment and member's doc comment
 //!   name the edit.
 //!
+//! `VYRN_EDIT_IN` names a file the root imports, and the edits go there instead,
+//! as in an editor that has both files open.
+//!
 //! Only `line` moves a line. Prints the best and the median of `VYRN_RUNS` edits
 //! (5 by default) after three warm-up edits, then how many bodies one more edit
 //! typed and replayed (`checker::recheck`) and judged and served (the judgment
 //! memo). `VYRN_BUILD_PROFILE=1` adds the phase table of that edit.
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use vyrn_frontend::loader::{DiskResolver, LoadOptions, ModuleResolver};
 use vyrn_frontend::manifest::{pinned_blob, Lock};
 use vyrn_frontend::session::Session;
 
-/// The session's disk, and a remote import pinned in the project's lock, as
-/// the server reads them.
-struct Resolver(Option<String>, Arc<Session>);
+/// The session's disk and a remote import pinned in the project's lock, as the
+/// server reads them, and the imported file the last edit changed: its key and
+/// its text.
+struct Resolver(
+    Option<String>,
+    Arc<Session>,
+    RefCell<Option<(String, String)>>,
+);
 
 impl ModuleResolver for Resolver {
     fn read(&self, resolved: &str) -> Result<String, String> {
         if !vyrn_frontend::loader::is_remote(resolved) {
-            return self.1.read(resolved);
+            return match &*self.2.borrow() {
+                Some((key, text)) if key == resolved => Ok(text.clone()),
+                _ => self.1.read(resolved),
+            };
         }
         let dir = self.0.as_deref().ok_or("no project")?;
         let (_, sha) = Lock::in_project(dir)?
@@ -78,11 +90,7 @@ fn main() {
 }
 
 fn probe(path: &str, runs: usize) {
-    let path = std::fs::canonicalize(path)
-        .unwrap()
-        .to_string_lossy()
-        .trim_start_matches(r"\\?\")
-        .replace('\\', "/");
+    let path = absolute(path);
     let src = std::fs::read_to_string(&path).unwrap();
     let session = Session::new(true);
     let mut opts = LoadOptions {
@@ -90,7 +98,7 @@ fn probe(path: &str, runs: usize) {
         session: Some(session.clone()),
         ..Default::default()
     };
-    let mut resolver = Resolver(None, session.clone());
+    let mut resolver = Resolver(None, session.clone(), RefCell::new(None));
     let engine = vyrn_genwasm::engine();
     let dir = std::path::Path::new(&path).parent().unwrap();
     if let Ok(Some(m)) = vyrn_frontend::manifest::find(dir) {
@@ -117,12 +125,23 @@ fn probe(path: &str, runs: usize) {
             &vyrn_lower::JUDGE,
         )
     };
+    let edited_in = std::env::var("VYRN_EDIT_IN").ok().map(|p| {
+        let text = std::fs::read_to_string(&p).unwrap();
+        (absolute(&p), text)
+    });
+    let turn = |i: usize| match &edited_in {
+        Some((key, text)) => {
+            *resolver.2.borrow_mut() = Some((key.clone(), edit(text, i)));
+            src.clone()
+        }
+        None => edit(&src, i),
+    };
     for i in 0..3 {
-        analyze(&edit(&src, i));
+        analyze(&turn(i));
     }
     let mut ms: Vec<f64> = (0..runs)
         .map(|i| {
-            let edited = edit(&src, i + 3);
+            let edited = turn(i + 3);
             let t = std::time::Instant::now();
             analyze(&edited);
             t.elapsed().as_secs_f64() * 1000.0
@@ -132,7 +151,7 @@ fn probe(path: &str, runs: usize) {
     let _ = vyrn_frontend::prof::phase_table();
     let _ = session.recheck_tally();
     vyrn_frontend::movecheck::reset_judgment_tally();
-    analyze(&edit(&src, runs + 3));
+    analyze(&turn(runs + 3));
     let (checked, replayed) = session.recheck_tally();
     let (judged, served) = vyrn_frontend::movecheck::judgment_tally();
     eprint!("{}", vyrn_frontend::prof::phase_table());
@@ -149,7 +168,14 @@ fn probe(path: &str, runs: usize) {
     }
 }
 
-/// The root after edit `i` of the kind `VYRN_EDIT` names.
+/// The key the loader gives the file at `path`.
+fn absolute(path: &str) -> String {
+    let full = std::fs::canonicalize(path).unwrap();
+    let full = full.to_string_lossy();
+    full.trim_start_matches(r"\\?\").replace('\\', "/")
+}
+
+/// The source after edit `i` of the kind `VYRN_EDIT` names.
 fn edit(src: &str, i: usize) -> String {
     match std::env::var("VYRN_EDIT").as_deref() {
         Ok("body") => {

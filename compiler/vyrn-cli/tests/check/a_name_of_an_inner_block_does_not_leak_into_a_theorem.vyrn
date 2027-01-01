@@ -1,0 +1,12 @@
+// `n` of the `if` ends with its block, so `f` answers `x` and the claim is false.
+import { Nat } from "std/logic"
+
+fn f(b: Bool, x: Int64) -> Int64 {
+    let n = x
+    if b { let n: Int64 = 2 }
+    return n
+}
+
+theorem leaks(x: Int64) where f(true, x) == 2 { simp(f) }
+
+fn main() -> Int64 { return f(true, 0) }

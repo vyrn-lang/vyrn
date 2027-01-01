@@ -1,8 +1,9 @@
 // `copyFrom` copies each element, and a task has one owner.
+import { Duration } from "std/duration"
 import { sleep, joinAll } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms
 }
 

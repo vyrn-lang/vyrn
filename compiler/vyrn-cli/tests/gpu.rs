@@ -1,7 +1,7 @@
 //! Kernels on the Vulkan devices of this machine: the programs of `tests/gpu/` print what they
 //! print on the CPU, `kernels` with the shared kernels of `std/kerneltests` among them, and
 //! each module `std/spirv` writes is valid. A device that promises less of `Float32` runs only what
-//! a program asks for by `--set native-float`.
+//! a program asks for by `--set std/spirv.nativeFloat=true`.
 //!
 //! What needs `spirv-val` or a driver is ignored: run it with
 //! `cargo test --release -p vyrn-cli --test gpu -- --ignored --nocapture`. Mesa's `lavapipe`
@@ -12,7 +12,61 @@ mod common;
 use common::*;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use vyrn_cli::gpu::{self, Floats};
+use vyrn_cli as _;
+
+/// What a device promises of a float of one width (`struct vyrn_gpu_floats`): that it keeps subnormals,
+/// rounds to nearest even, and keeps signed zeros, infinities and NaN.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Floats {
+    subnormals: u32,
+    round_to_even: u32,
+    signed_zero_inf_nan: u32,
+}
+
+/// The rest of `std/c/gpu.h`, which `vyrn` holds.
+mod gpu {
+    use super::Floats;
+    use std::ffi::{c_char, c_int, CStr};
+
+    extern "C" {
+        fn vyrn_gpu_device(device: u32, floats: *mut [Floats; 2]) -> *const c_char;
+        fn vyrn_gpu_adapt(code: *mut u32, words: *mut usize, floats: *const [Floats; 2]) -> c_int;
+    }
+
+    /// Each device that runs every kernel, by name, with what it promises of `Float32` and `Float16`. The C takes one thread
+    /// at a time.
+    pub fn devices() -> &'static [(String, [Floats; 2])] {
+        static ALL: std::sync::OnceLock<Vec<(String, [Floats; 2])>> = std::sync::OnceLock::new();
+        ALL.get_or_init(ask)
+    }
+
+    fn ask() -> Vec<(String, [Floats; 2])> {
+        let mut out = Vec::new();
+        loop {
+            let mut floats = <[Floats; 2]>::default();
+            // SAFETY: the library writes `floats` and answers NULL or a string it never frees.
+            let name = unsafe {
+                let name = vyrn_gpu_device(out.len() as u32, &mut floats);
+                if name.is_null() {
+                    return out;
+                }
+                CStr::from_ptr(name)
+            };
+            out.push((name.to_string_lossy().into_owned(), floats));
+        }
+    }
+
+    /// `module` as a device that promises `floats` takes it, or `None` where it was built strict
+    /// and the device promises less than it asks.
+    pub fn adapt(module: &[u32], floats: [Floats; 2]) -> Option<Vec<u32>> {
+        let (mut out, mut words) = (module.to_vec(), module.len());
+        // SAFETY: the library writes at most the `words` words `out` holds.
+        let runs = unsafe { vyrn_gpu_adapt(out.as_mut_ptr(), &mut words, &floats) };
+        out.truncate(words);
+        (runs != 0).then_some(out)
+    }
+}
 
 const ALL: Floats = Floats {
     subnormals: 1,
@@ -36,9 +90,15 @@ fn modules(dir: &Path, src: &Path, flags: &[&str]) -> Vec<Vec<u32>> {
         .output()
         .expect("vyrn build");
     assert!(out.status.success(), "{}", norm(&out.stderr));
-    let bytes = std::fs::read(&wasm).unwrap();
-    let magic = 0x0723_0203u32.to_le_bytes();
-    let starts = (0..bytes.len()).filter(|&i| bytes[i..].starts_with(&magic));
+    held(&wasm, 3)
+}
+
+/// Each SPIR-V module of version 1.`minor` that the file `built` holds.
+fn held(built: &Path, minor: u32) -> Vec<Vec<u32>> {
+    let bytes = std::fs::read(built).unwrap();
+    let mut head = 0x0723_0203u32.to_le_bytes().to_vec();
+    head.extend((1u32 << 16 | minor << 8).to_le_bytes());
+    let starts = (0..bytes.len()).filter(|&i| bytes[i..].starts_with(&head));
     starts.map(|i| module(&bytes[i..])).collect()
 }
 
@@ -82,7 +142,7 @@ fn validate(dir: &Path, words: &[u32]) {
 #[ignore = "needs spirv-val (scripts/ci/gpu.sh)"]
 fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
     let dir = scratch("gpu-modules");
-    let host = include_str!("../../vyrn-codegen/src/gpu.h");
+    let host = include_str!("../../../std/c/gpu.h");
     let group = (host.lines())
         .find_map(|l| l.strip_prefix("#define VYRN_GROUP ")?.strip_suffix('u'))
         .and_then(|n| n.parse().ok())
@@ -94,16 +154,28 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "lanes.vyrn",
         "totals.vyrn",
         "records.vyrn",
+        "elements.vyrn",
+        "balls.vyrn",
+        "wide.vyrn",
+        "narrow.vyrn",
+        "half.vyrn",
+        "halfsubnormals.vyrn",
+        "both.vyrn",
+        "matrices.vyrn",
     ] {
-        for words in modules(&dir, &program(src), &["--set", "native-float"]) {
+        for words in modules(
+            &dir,
+            &program(src),
+            &["--set", "std/spirv.nativeFloat=true"],
+        ) {
             validate(&dir, &words);
-            validate(&dir, &gpu::adapt(&words, Floats::default()).unwrap());
+            validate(&dir, &gpu::adapt(&words, <[Floats; 2]>::default()).unwrap());
             assert_eq!(local_size(&words), Some([group, 1, 1]), "{src}");
             count += 1;
         }
     }
     println!("{count} modules");
-    assert!(count > 60, "{count} modules");
+    assert!(count > 120, "{count} modules");
 }
 
 fn local_size(words: &[u32]) -> Option<[u32; 3]> {
@@ -121,8 +193,8 @@ fn local_size(words: &[u32]) -> Option<[u32; 3]> {
 
 /// Each program under `tests/gpu/` prints the same on every device, natively and under `vyrn run`,
 /// as with no GPU. The log names the kernel that opens the device, then each fill, so a fill that
-/// ran on the CPU in silence fails here. `FloatGpu.open()` is `None` where the device does not
-/// promise the CPU's results, and `--set native-float` opens it there.
+/// ran on the CPU in silence fails here. `Gpu.open<Float32>()` is `None` where the device does not
+/// promise the CPU's results, and `--set std/spirv.nativeFloat=true` opens it there.
 #[test]
 #[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
 fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
@@ -135,25 +207,36 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         let (gpu, said): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.starts_with("gpu: "));
         // An array that crosses by itself has a line of its own.
         let tried = gpu.iter().filter(|l| l.contains(" lanes, ")).count();
-        let ran = gpu.iter().filter(|l| l.contains(" ran ")).count();
+        let ran = gpu
+            .iter()
+            .filter(|l| l.contains(" ran ") || l.contains(" started "))
+            .count();
         let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
         (printed, ran, tried)
     };
     let devices = gpu::devices();
     assert!(!devices.is_empty(), "no Vulkan device");
-    // Each with the kernels it runs on a `Gpu` and on a `FloatGpu`, the one that opens the
+    // Each with the kernels it runs on a `Gpu` and on a `Gpu`, the one that opens the
     // device among them, and the check its last kernel fails.
     let programs = [
         ("fills.vyrn", 7, 0, ""),
         ("floats.vyrn", 0, 3, ""),
         ("arrays.vyrn", 4, 0, ""),
         ("sums.vyrn", 0, 5, ""),
-        ("kernels.vyrn", 135, 64, ""),
+        ("kernels.vyrn", 148, 73, ""),
         ("subnormals.vyrn", 0, 17, ""),
-        ("records.vyrn", 4, 0, "error: array index 5 out of bounds"),
+        ("records.vyrn", 5, 0, "error: array index 5 out of bounds"),
+        (
+            "elements.vyrn",
+            16,
+            0,
+            "error: validation failed: `Range` violates its `where` clause",
+        ),
+        ("balls.vyrn", 0, 3, ""),
         ("shrinks.vyrn", 232, 0, ""),
         ("bytes.vyrn", 2, 0, ""),
-        ("kept.vyrn", 57, 0, "error: division by zero"),
+        ("kept.vyrn", 58, 0, "error: division by zero"),
+        ("loops.vyrn", 13, 0, ""),
         ("lanes.vyrn", 44, 0, "error: division by zero"),
         ("totals.vyrn", 50, 0, "error: array index 9 out of bounds"),
         (
@@ -164,7 +247,21 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("maps.vyrn", 17, 0, "error: division by zero"),
         ("checks.vyrn", 3, 0, "error: "),
+        ("jobs.vyrn", 5, 0, ""),
+        ("started.vyrn", 8, 0, ""),
+        ("joined.vyrn", 5, 0, ""),
         ("rules.vyrn", 3, 0, "error: validation failed for `Small`"),
+        ("wide.vyrn", 5, 3, ""),
+        ("narrow.vyrn", 3, 6, ""),
+        ("half.vyrn", 0, 3, ""),
+        ("halfsubnormals.vyrn", 0, 2, ""),
+        ("both.vyrn", 0, 3, ""),
+        (
+            "matrices.vyrn",
+            34,
+            0,
+            "error: `matmul` of 6 and 6 elements",
+        ),
     ];
     for (name, ints, floats, says) in programs {
         let src = program(name);
@@ -177,17 +274,26 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             assert!(out.status.success(), "{}", norm(&out.stderr));
             exe
         };
-        let (exe, any) = (built(&[]), built(&["--set", "native-float"]));
+        let (exe, any) = (built(&[]), built(&["--set", "std/spirv.nativeFloat=true"]));
         let (cpu, ran, tried) = run(vyrn().arg("run").arg(&src), "off");
         let opened = |n: usize| usize::from(n > 0);
-        assert_eq!((ran, tried), (0, opened(ints) + opened(floats)), "{name}");
+        assert_eq!((ran, tried), (0, 0), "{name}");
         assert!(cpu.1.starts_with(says), "{name}: {}", cpu.1);
         assert_eq!(cpu.1.is_empty(), says.is_empty(), "{name}: {}", cpu.1);
-        for (gpu, promises) in &devices {
+        for (gpu, promises) in devices {
             let all = (cpu.clone(), ints + floats, ints + floats);
-            let want = match *promises == ALL {
+            // What `Float32` needs, or for these programs `Float16` too or alone.
+            let exact = match name {
+                "half.vyrn" | "halfsubnormals.vyrn" => promises[1] == ALL,
+                "both.vyrn" => *promises == [ALL; 2],
+                _ => promises[0] == ALL,
+            };
+            let want = match exact {
                 true => all.clone(),
-                false => (cpu.clone(), ints, ints + opened(floats)),
+                false => {
+                    let named = devices.iter().filter(|d| d.0.contains(gpu.as_str()));
+                    (cpu.clone(), ints, ints + opened(floats) * named.count())
+                }
             };
             assert_eq!(
                 run(vyrn().arg("run").arg(&src), gpu),
@@ -196,32 +302,413 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             );
             assert_eq!(run(&mut Command::new(&exe), gpu), want, "{name} on {gpu}");
             // A device that takes a subnormal as a zero gives something else for one.
-            if name != "subnormals.vyrn" || promises.subnormals == 1 {
+            let keeps = match name {
+                "subnormals.vyrn" => promises[0].subnormals == 1,
+                "halfsubnormals.vyrn" => promises[1].subnormals == 1,
+                _ => true,
+            };
+            if keeps {
                 assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
             }
         }
     }
 }
 
+/// The first of two devices of one name, which the name of the second begins with.
+fn pair() -> &'static str {
+    let names = || gpu::devices().iter().map(|d| &d.0);
+    names()
+        .find(|n| names().filter(|m| m.contains(n.as_str())).count() > 1)
+        .expect("two devices of one name")
+}
+
+/// The program `name` in `dir`, with a group of every device where it opens one.
+fn on_a_group(dir: &Path, name: &str) -> PathBuf {
+    let mut src = std::fs::read_to_string(program(name)).unwrap();
+    for of in ["<Float32>", "<Float16>", "<(Float32, Float16)>", ""] {
+        let group = format!("DeviceGroup.of(Gpu.all{of}())");
+        src = (src.replace(&format!("Gpu.open{of}() ?? Cpu.threads()"), &group))
+            .replace(&format!(" Gpu.open{of}()"), &format!(" Some({group})"));
+        for (ty, end) in [("Gpu", ","), ("Device", ","), ("Device", ")")] {
+            src = src.replace(
+                &format!(": {ty}{of}{end}"),
+                &format!(": DeviceGroup<Gpu{of}>{end}"),
+            );
+        }
+    }
+    src = src.replace(
+        " } from \"std/kernels\"",
+        ", DeviceGroup } from \"std/kernels\"",
+    );
+    let file = dir.join(name);
+    std::fs::write(&file, src).unwrap();
+    file
+}
+
+/// Each program that opens a group of every device instead of one prints the same there. The
+/// lanes of a kernel are shared, so the log has a line for each device that ran some.
 #[test]
-fn a_setting_no_translator_reads_is_refused() {
-    let dir = scratch("gpu-settings");
-    let out = dir.join("fills.wasm");
-    for (set, says) in [
-        ("native-float", ""),
-        (
-            "native-float,native-flot",
-            "error: the program's translators read no setting `native-flot`, only `native-float`\n",
-        ),
-    ] {
-        let _ = std::fs::remove_file(&out);
-        let built = (vyrn().args(["build", "--target", "wasm", "--set", set, "-o"]))
-            .args([&out, &program("fills.vyrn")])
+#[ignore = "needs two Vulkan devices and clang (scripts/ci/gpu.sh)"]
+fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
+    let dir = scratch("gpu-group");
+    let run = |cmd: &mut Command, gpu: &str| {
+        let out = (cmd.env("VYRN_GPU", gpu).env("VYRN_GPU_LOG", "1"))
+            .output()
+            .expect("the program runs");
+        let log = norm(&out.stderr);
+        let (gpu, said): (Vec<&str>, Vec<&str>) = log.lines().partition(|l| l.starts_with("gpu: "));
+        let ran: Vec<String> = (gpu.iter())
+            .filter_map(|l| Some(l["gpu: ".len()..].split_once(" ran ")?.0.to_owned()))
+            .collect();
+        assert!(!log.contains(" did not "), "{log}");
+        let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
+        (printed, ran)
+    };
+    let pair = pair();
+    let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&program(""));
+    let wasm2c = wasm2c.unwrap().expect("wasm2c");
+    let (simde, _) = vyrn_codegen::toolchain::simde_from(&program("")).expect("simde");
+    let mut shared = 0;
+    for entry in std::fs::read_dir(program("")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // One measures time, two ask what a device does with a subnormal, and a group multiplies
+        // no matrices.
+        let alone = [
+            "speed.vyrn",
+            "subnormals.vyrn",
+            "halfsubnormals.vyrn",
+            "matrices.vyrn",
+        ];
+        if alone.contains(&name.as_str()) {
+            continue;
+        }
+        let (file, exe) = (on_a_group(&dir, &name), dir.join(format!("{name}-exe")));
+        // The compiler looks for its tools from the program's directory, which is no project here.
+        let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true", "-o"]))
+            .args([&exe, &file])
+            .env("VYRN_WASM2C", &wasm2c.exe)
+            .env("VYRN_SIMDE", &simde)
             .output()
             .expect("vyrn build");
-        assert_eq!(norm(&built.stderr), says, "{set}");
-        assert_eq!(out.exists(), says.is_empty(), "{set}");
+        assert!(out.status.success(), "{name}: {}", norm(&out.stderr));
+        let (cpu, none) = run(vyrn().arg("run").arg(&path), "off");
+        assert_eq!(none.len(), 0, "{name}");
+        let (group, ran) = run(&mut Command::new(&exe), pair);
+        assert_eq!(group, cpu, "{name}");
+        let first = ran.first().unwrap_or_else(|| panic!("{name} ran nowhere"));
+        shared += ran.iter().filter(|d| *d != first).count();
     }
+    assert!(shared > 100, "the second device ran {shared} kernels");
+}
+
+/// Builds `src`, a Vulkan loader over the machine's, in `dir`, and answers where the machine's is.
+#[cfg(target_os = "linux")]
+fn loader(dir: &Path, src: &str) -> String {
+    // It loads the machine's loader.
+    assert!(!gpu::devices().is_empty(), "no Vulkan device");
+    let maps = std::fs::read_to_string("/proc/self/maps").unwrap();
+    let real = (maps.lines())
+        .filter_map(|l| l.split_whitespace().last())
+        .find(|f| f.contains("/libvulkan.so"))
+        .expect("the Vulkan loader");
+    let clang = vyrn_codegen::toolchain::find_clang().expect("clang");
+    let made = (Command::new(clang).args(["-shared", "-fPIC", "-o"]))
+        .arg(dir.join("libvulkan.so.1"))
+        .arg(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests")
+                .join(src),
+        )
+        .output()
+        .expect("clang runs");
+    assert!(made.status.success(), "{}", norm(&made.stderr));
+    real.to_owned()
+}
+
+/// A GPU with no integers of 64 bits, no floats of 16 and no arrays of 16 or 8 runs each kernel in its last form,
+/// and prints what the CPU does.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
+    let dir = scratch("gpu-plain");
+    let real = loader(&dir, "plain_gpu.c");
+    let mut ran = 0;
+    for entry in std::fs::read_dir(program("")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // One measures time, and one asks what a device does with a subnormal.
+        if ["speed.vyrn", "subnormals.vyrn"].contains(&name.as_str()) {
+            continue;
+        }
+        let exe = dir.join(format!("{name}-exe"));
+        let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true", "-o"]))
+            .args([&exe, &path])
+            .output()
+            .expect("vyrn build");
+        assert!(out.status.success(), "{name}: {}", norm(&out.stderr));
+        let run = |gpu: &str| {
+            let out = (Command::new(&exe).env("LD_LIBRARY_PATH", &dir))
+                .envs([("VYRN_GPU", gpu), ("VYRN_GPU_LOG", "1")])
+                .env("REAL_VULKAN", &real)
+                .output()
+                .expect("the program runs");
+            let log = norm(&out.stderr);
+            let (gpu, said): (Vec<&str>, Vec<&str>) =
+                log.lines().partition(|l| l.starts_with("gpu: "));
+            assert!(!log.contains(" did not "), "{name}: {log}");
+            let lanes = gpu.iter().filter(|l| l.contains(" lanes")).count();
+            let printed = (norm(&out.stdout), said.join("\n"), out.status.code());
+            (printed, lanes)
+        };
+        let (cpu, none) = run("off");
+        assert_eq!(none, 0, "{name}");
+        let (plain, lanes) = run(&gpu::devices()[0].0);
+        assert_eq!(plain, cpu, "{name}");
+        assert!(lanes > 0, "{name} ran nowhere");
+        ran += lanes;
+    }
+    println!("{ran} kernels");
+}
+
+/// Each program of `tests/scene` draws and reads its pixels, on a device with mesh shaders and
+/// integers of 64 bits and
+/// on one with neither. If the driver opens no device that draws, a kernel still runs.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
+    let dir = scratch("gpu-scene");
+    let real = loader(&dir, "plain_gpu.c");
+    let plain = [
+        ("LD_LIBRARY_PATH", dir.to_str().unwrap()),
+        ("REAL_VULKAN", &real),
+    ];
+    for (name, says) in [
+        ("shapes", "10 frames as they should be\n"),
+        ("kernels", "40 frames as they should be\n"),
+        ("layers", "0 pixels are wrong\n"),
+        (
+            "sparse",
+            "1: 0 pixels are wrong\n4096: 0 pixels are wrong\n4000: 0 pixels are wrong\n\
+             4096: 0 pixels are wrong\n5000000: 0 pixels are wrong\n",
+        ),
+        (
+            "pictures",
+            "a picture whose last row is short\n3 frames as they should be\n",
+        ),
+        (
+            "limits",
+            "4294967297 by 8: true\n8 by 4294967304: true\n1000000 by 1: true\n\
+             64 of 64 pixels are white\n",
+        ),
+        (
+            "patches",
+            "1: 0 of 4096 pixels are wrong\n2: 0 of 4096 pixels are wrong\n\
+             8: 0 of 4096 pixels are wrong\n64: 0 of 4096 pixels are wrong\n\
+             400: 0 pixels are bare\n",
+        ),
+    ] {
+        let src = program(&format!("../scene/{name}.vyrn"));
+        let exe = dir.join(format!("{name}-exe"));
+        let out = (vyrn().args(["build", "-o"]).args([&exe, &src]).output()).expect("vyrn build");
+        assert!(out.status.success(), "{}", norm(&out.stderr));
+        let run = |env: &[(&str, &str)]| {
+            let out = (Command::new(&exe).env("VYRN_GPU", &gpu::devices()[0].0))
+                .envs(env.iter().copied())
+                .output()
+                .expect("the program runs");
+            let why = match name {
+                "patches" => "a check of `corner` failed in a shader",
+                "sparse" => "a check of `size` failed in a shader",
+                "layers" => "the pipeline has 4 layers, and the pictures to draw into are 1",
+                _ => "",
+            };
+            let said = norm(&out.stderr);
+            assert!(
+                said.contains(why) && said.is_empty() == why.is_empty(),
+                "{said}"
+            );
+            norm(&out.stdout)
+        };
+        assert_eq!(run(&[]), says);
+        assert_eq!(run(&plain), says);
+        if name == "shapes" {
+            let refused = run(&[plain[0], plain[1], ("REFUSES_DRAWING", "1")]);
+            assert!(refused.contains("driver cannot draw"), "{refused}");
+            assert!(refused.ends_with("a kernel still runs\n"), "{refused}");
+        }
+        // Mesh shaders are of version 1.4. The validator refuses each of them, for a rule that the
+        // Khronos validation layer does not find broken.
+        let shaders = held(&exe, 3);
+        assert!(!shaders.is_empty(), "{name}");
+        for words in shaders {
+            validate(&dir, &words);
+        }
+    }
+}
+
+/// A draw the GPU cannot take stops the program with the reason: one past the largest count, one into
+/// a picture of another renderer, and one the GPU has no room for.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_draw_that_fails_stops_the_program_with_its_reason() {
+    let dir = scratch("gpu-draws");
+    let real = loader(&dir, "full_gpu.c");
+    let exe = dir.join("limits-exe");
+    let out = (vyrn().args(["build", "-o"]))
+        .args([&exe, &program("../scene/limits.vyrn")])
+        .output()
+        .expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let full = [
+        ("LD_LIBRARY_PATH", dir.to_str().unwrap()),
+        ("REAL_VULKAN", &real),
+        ("ALL_FULL", "1"),
+        ("FULL_AFTER", "20"),
+    ];
+    for (how, env, why) in [
+        (
+            "count",
+            &full[..0],
+            "a draw of 5000000000, and 4294967295 is the most",
+        ),
+        ("picture", &full[..0], "a picture of another renderer"),
+        (
+            "",
+            &full[..],
+            "a draw failed: the GPU has no memory left (vkAllocateDescriptorSets)",
+        ),
+    ] {
+        let out = (Command::new(&exe).arg(how))
+            .env("VYRN_GPU", &gpu::devices()[0].0)
+            .envs(env.iter().copied())
+            .output()
+            .expect("the program runs");
+        let said = norm(&out.stderr);
+        assert!(!out.status.success() && said.contains(why), "{how}: {said}");
+    }
+}
+
+/// The first device of a group takes all lanes, and gives every total, where the second has no
+/// room for the kernel. The program stops where the second runs out of room halfway, as where a
+/// GPU by itself does not run a kernel. `Gpu.all()` runs one kernel on each device.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "needs two Vulkan devices and clang (scripts/ci/gpu.sh)"]
+fn a_group_with_a_full_gpu_loses_nothing_in_silence() {
+    let (dir, pair) = (scratch("gpu-full"), pair());
+    let real = loader(&dir, "full_gpu.c");
+    let file = on_a_group(&dir, "joined.vyrn");
+    let run = |gpu: &str, room: &str| {
+        let out = (vyrn().arg("run").arg(&file))
+            .envs([("VYRN_GPU", gpu), ("VYRN_GPU_LOG", "1")])
+            .envs([("FULL_AFTER", room), ("REAL_VULKAN", &real)])
+            .env("LD_LIBRARY_PATH", &dir)
+            .output()
+            .expect("vyrn run");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    let cpu = (vyrn().arg("run").arg(program("joined.vyrn")))
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    let cpu = norm(&cpu.stdout);
+    let (alone, log) = run(pair, "1");
+    assert_eq!(alone, cpu, "{log}");
+    assert_eq!(log.matches(" ran 100000 lanes").count(), 4, "{log}");
+    assert!(!log.contains(" did not "), "{log}");
+    let (halfway, log) = run(pair, "2");
+    assert_eq!(halfway, "", "{log}");
+    let stops = format!("error: the GPU did not run a kernel: {pair} (2) has no memory left");
+    assert!(log.lines().any(|l| l.starts_with(&stops)), "{log}");
+}
+
+/// A GPU says what it is, and why it does not run a kernel: here an array of one element more
+/// than it allows, that a `fill` makes and a loop changes, on it alone and in a group.
+#[test]
+#[ignore = "needs a Vulkan driver (scripts/ci/gpu.sh)"]
+fn a_gpu_tells_its_limits_and_names_the_one_a_kernel_passes() {
+    let dir = scratch("gpu-limits");
+    let file = dir.join("limits.vyrn");
+    let run = |work: &str| {
+        let src = format!(
+            "import {{ print }} from \"std/io\"\nimport {{ Gpu }} from \"std/gpu\"\n\
+             import {{ Cpu, DeviceGroup, Kernels }} from \"std/kernels\"\n\n\
+             fn main() -> Int64 {{\n    let Some(gpu) = Gpu.open() else {{ return 9 }}\n    \
+             let info = gpu.info()\n    let n = info.largestArray / 8 + 1\n    {work}\n    \
+             return 0\n}}\n"
+        );
+        std::fs::write(&file, src).unwrap();
+        let out = (vyrn().arg("run").arg(&file))
+            .env("VYRN_GPU", &gpu::devices()[0].0)
+            .env_remove("VYRN_GPU_LOG")
+            .output()
+            .expect("vyrn run");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    let told = "print(\"\\{info.name}\\n\\{info.kind}\\n\\{info.largestArray}\\n\\{info.memory ?? 0}\")\n    \
+                print(\"\\{info.driver ?? \"\"}\\n\\{(info.id ?? \"\").byteLength}\")";
+    let (said, errors) = run(told);
+    assert_eq!(errors, "");
+    let said: Vec<&str> = said.lines().collect();
+    let [name, kind, largest, memory, driver, id] = said[..] else {
+        panic!("{said:?}")
+    };
+    assert_eq!(name, gpu::devices()[0].0);
+    assert!(["discrete", "integrated", "virtual", "software", "other"].contains(&kind));
+    let largest: u64 = largest.parse().unwrap();
+    // What Vulkan asks of every device.
+    assert!(largest >= 1 << 27, "{largest}");
+    assert!(memory.parse::<u64>().unwrap() > 0);
+    assert!(!driver.is_empty());
+    assert_eq!(id, "32");
+    if largest > 1 << 30 {
+        return;
+    }
+    let takes = largest / 8 * 8 + 8;
+    for work in [
+        "print(\"\\{gpu.fill(n, i -> i).length}\")",
+        "let mut xs = Cpu.threads().fill(n, i -> i)\n    parallel i in gpu.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
+        "let mut xs = Cpu.threads().fill(n, i -> i)\n    let all = DeviceGroup.of([gpu])\n    \
+         parallel i in all.lanes(n) { xs[i] += i }\n    print(\"\\{xs[1]}\")",
+    ] {
+        let (printed, errors) = run(work);
+        assert_eq!(printed, "", "{work}");
+        let says = format!(
+            "error: the GPU did not run a kernel: an array takes {takes} bytes, and {name} allows {largest} in one array"
+        );
+        assert!(errors.starts_with(&says), "{work}: {errors}");
+    }
+}
+
+/// A kernel that fails a check after `start` returned stops the program where it asks for the
+/// elements.
+#[test]
+#[ignore = "needs a Vulkan driver (scripts/ci/gpu.sh)"]
+fn a_started_kernel_that_fails_a_check_stops_at_finish() {
+    let dir = scratch("gpu-started");
+    let file = dir.join("late.vyrn");
+    let src = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\n\
+               import { Kernels } from \"std/kernels\"\n\nfn main() -> Int64 {\n    \
+               let Some(dev) = Gpu.open() else { return 9 }\n    let xs = [5, 2, 0]\n    \
+               let last = dev.start(3, i -> 10 / xs[i])\n    print(\"started\")\n    \
+               return last.finish()[0]\n}\n";
+    std::fs::write(&file, src).unwrap();
+    let out = (vyrn().arg("run").arg(&file))
+        .env("VYRN_GPU", &gpu::devices()[0].0)
+        .env_remove("VYRN_GPU_LOG")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(norm(&out.stdout), "started\n");
+    assert_eq!(out.status.code(), Some(1));
+    let said = norm(&out.stderr);
+    assert!(
+        said.starts_with("error: a kernel that `start` ran failed a check"),
+        "{said}"
+    );
 }
 
 #[test]
@@ -241,32 +728,38 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
             ..ALL
         },
     ];
-    let main = |open: &str, of: &str| {
+    let main = |open: &str, given: &str, of: &str| {
         let src = format!(
             "import {{ {open} }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
-             fn main() -> Int64 {{\n    let Some(dev) = {open}.open() else {{ return 1 }}\n    \
+             fn main() -> Int64 {{\n    let Some(dev) = {open}.open{given}() else {{ return 1 }}\n    \
              return dev.fill(9, i -> {of}(i) + {of}(i)).length\n}}\n"
         );
         let file = dir.join("twice.vyrn");
         std::fs::write(&file, src).unwrap();
         file
     };
-    for (open, of, flags, runs) in [
-        ("FloatGpu", "Float32", &[][..], false),
-        ("FloatGpu", "Float32", &["--set", "native-float"], true),
+    for (open, given, of, flags, runs) in [
+        ("Gpu", "<Float32>", "Float32", &[][..], false),
+        (
+            "Gpu",
+            "<Float32>",
+            "Float32",
+            &["--set", "std/spirv.nativeFloat=true"],
+            true,
+        ),
         // A module with no `Float32` asks for no control.
-        ("Gpu", "Int32", &[], true),
+        ("Gpu", "", "Int32", &[], true),
     ] {
-        let built = modules(&dir, &main(open, of), flags);
+        let built = modules(&dir, &main(open, given, of), flags);
         assert_eq!(
             built.len(),
-            2,
-            "the kernel that opens the device, and the fill"
+            4,
+            "two forms of the kernel that opens the device, and of the fill"
         );
         for words in built {
-            assert_eq!(gpu::adapt(&words, ALL).as_ref(), Some(&words));
+            assert_eq!(gpu::adapt(&words, [ALL; 2]).as_ref(), Some(&words));
             for offers in lacks {
-                let fitted = gpu::adapt(&words, offers);
+                let fitted = gpu::adapt(&words, [offers, Floats::default()]);
                 assert_eq!(fitted.is_some(), runs, "{offers:?}");
                 assert_eq!(
                     fitted.is_some_and(|f| f.len() < words.len()),
@@ -275,4 +768,149 @@ fn only_a_native_module_takes_a_device_that_lacks_a_float_control() {
             }
         }
     }
+    // A device exact for `Float16` alone takes the two forms of each kernel that compute it by
+    // the device's instructions, and no other.
+    let file = dir.join("half.vyrn");
+    std::fs::write(
+        &file,
+        "import { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\n\
+         import { toFloat16 } from \"std/narrow\"\nfn main() -> Int64 {\n    \
+         let Some(dev) = Gpu.open<Float16>() else { return 1 }\n    \
+         return dev.fill(9, i -> toFloat16(0.5) + toFloat16(0.25)).length\n}\n",
+    )
+    .unwrap();
+    let taken: Vec<bool> = (modules(&dir, &file, &[]).iter())
+        .map(|words| gpu::adapt(words, [Floats::default(), ALL]).as_ref() == Some(words))
+        .collect();
+    assert_eq!(taken, [true, true, false, false].repeat(2));
+}
+
+/// A module that may call no C has no device: `vyrn build --target wasm` and a page take a program
+/// that asks for a GPU, and it runs on the CPU there. A page that calls a C library itself is
+/// refused, a GPU beside it or not.
+#[test]
+fn a_page_has_no_gpu_and_builds() {
+    let dir = scratch("gpu-page");
+    let wasm = dir.join("fills.wasm");
+    let built = (vyrn().args(["build", "--target", "wasm", "-o"]))
+        .args([&wasm, &program("fills.vyrn")])
+        .output()
+        .expect("vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let bytes = std::fs::read(&wasm).unwrap();
+    assert!(!bytes.windows(6).any(|w| w == b"vyrn_c"));
+
+    let page = |name: &str, import: &str, more: &str| {
+        let src = format!(
+            "import {{ Gpu }} from \"std/gpu\"\nimport {{ Kernels }} from \"std/kernels\"\n\
+             {import}\nexport extern fn go() -> Int64 {{\n    \
+             let Some(dev) = Gpu.open() else {{ return 7 }}\n{more}    \
+             return dev.fill(9, i -> i)[8]\n}}\n"
+        );
+        let file = dir.join(name);
+        std::fs::write(&file, src).unwrap();
+        let map =
+            format!("{{\"artifacts\":{{\"p\":{{\"entry\":\"{name}\",\"target\":\"browser\"}}}}}}");
+        std::fs::write(dir.join("vyrn.json"), map).unwrap();
+        let out = vyrn().arg("check").arg(&file).output().expect("vyrn check");
+        (out.status.success(), norm(&out.stderr))
+    };
+    let (ok, said) = page("gpu.vyrn", "", "");
+    assert!(ok, "{said}");
+    let (ok, said) = page(
+        "both.vyrn",
+        "import { Sqlite } from \"std/sqlite\"\n",
+        "    match Sqlite.open(\"x\") { Ok(_) => { return 1 }, Err(_) => {} }\n",
+    );
+    assert!(!ok);
+    assert!(said.contains("it calls a C library"), "{said}");
+    assert!(said.contains("std/sqlite.vyrn"), "{said}");
+}
+
+/// A project's own `std/narrow.vyrn` is not std's: its `Float16` adds as it says, in a kernel too,
+/// and needs no GPU that computes a `Float16`.
+#[test]
+fn a_file_of_a_project_with_the_name_of_one_of_std_keeps_its_own_operators() {
+    let dir = own_narrow();
+    let out = (vyrn().args(["run", "main.vyrn"]).current_dir(&dir))
+        .env("VYRN_STD", std_dir())
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(norm(&out.stderr), "");
+    assert_eq!(norm(&out.stdout), "[15, 16, 17] [15, 16, 17]\n");
+}
+
+/// The same on a GPU opened for std's `Float16`, where std's operators are instructions.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_gpu_keeps_the_operators_of_a_file_with_the_name_of_one_of_std() {
+    let dir = own_narrow();
+    let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&program(""));
+    let (simde, _) = vyrn_codegen::toolchain::simde_from(&program("")).expect("simde");
+    let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true"]))
+        .args(["main.vyrn", "-o", "own"])
+        .current_dir(&dir)
+        .env("VYRN_STD", std_dir())
+        .env("VYRN_WASM2C", &wasm2c.unwrap().expect("wasm2c").exe)
+        .env("VYRN_SIMDE", &simde)
+        .output()
+        .expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let out = (Command::new(dir.join("own")).env("VYRN_GPU_LOG", "1"))
+        .env("VYRN_GPU", &gpu::devices()[0].0)
+        .output()
+        .expect("the program runs");
+    let log = norm(&out.stderr);
+    assert_eq!(log.matches(" ran 3 lanes").count(), 2, "{log}");
+    assert_eq!(norm(&out.stdout), "[15, 16, 17] [15, 16, 17]\n");
+}
+
+fn std_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join("std")
+}
+
+/// A project with a `std/narrow.vyrn`, whose `main.vyrn` adds by it in two kernels.
+fn own_narrow() -> Scratch {
+    let dir = scratch("gpu-own-std");
+    std::fs::create_dir_all(dir.join("std")).unwrap();
+    std::fs::write(
+        dir.join("std/narrow.vyrn"),
+        "export type Float16 = { export v: UInt32 }\n\nimpl Add for Float16 {\n    \
+         fn add(self, o: Float16) -> Float16 {\n        \
+         return Float16 { v: self.v + o.v * 3 }\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.vyrn"),
+        "import { print } from \"std/io\"\n\
+         import { Float16 } from \"./std/narrow\"\n\
+         import { Float16 as Half } from \"std/narrow\"\n\
+         import { Gpu } from \"std/gpu\"\n\
+         import { Cpu, Kernels } from \"std/kernels\"\n\n\
+         fn tripled(i: Int64) -> UInt32 {\n    \
+         return (Float16 { v: UInt32(i) } + Float16 { v: 5 }).v\n}\n\n\
+         fn main() -> Int64 {\n    \
+         let halves = (Gpu.open<Half>() ?? Cpu.threads()).fill(3, tripled)\n    \
+         let plain = (Gpu.open() ?? Cpu.threads()).fill(3, tripled)\n    \
+         print(\"\\{halves} \\{plain}\")\n    return 0\n}\n",
+    )
+    .unwrap();
+    dir
+}
+
+/// `vyrn run` holds the C of `std/gpu`, so a program that uses a GPU needs no C compiler.
+#[test]
+fn a_gpu_program_runs_with_no_c_compiler() {
+    let out = (vyrn().arg("run").arg(program("fills.vyrn")))
+        .env("CLANG", "/no/such/clang")
+        .env("PATH", "")
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
 }

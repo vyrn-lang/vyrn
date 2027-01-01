@@ -30,7 +30,7 @@
 /// makes it possessive, an atomic group around it. A search of a pattern with a
 /// backreference, an atomic group or a possessive repeat backtracks from each
 /// offset in turn, which takes time exponential in the pattern in the worst case,
-/// so one call of `find`, `countMatches`, `replaceAll` or `captures` takes at most
+/// so one call of `find`, `count`, `replaceAll` or `captures` takes at most
 /// 1000000 steps and 1000 more per byte of the haystack, and past them it traps
 /// with `a backtracking pattern ran past its step budget of N steps`. A repeat
 /// that comes back to its loop at the offset it left it ends there, as a thread
@@ -47,7 +47,7 @@
 /// lookaround is refused.
 ///
 /// `captures` gives a match's groups, numbered from 1 in the order of their `(`;
-/// `(?:..)` and `(?i:..)` do not count. `capture` and `named` read one.
+/// `(?:..)` and `(?i:..)` do not count. `group` and `named` read one.
 ///
 /// Leftmost-first, as Perl, PCRE and RE2 match: of the matches that start
 /// leftmost, the one the pattern prefers, so an earlier alternative wins, a greedy
@@ -1501,15 +1501,6 @@ fn byteClasses(bd: Builder) -> Array<UInt8> {
     return of
 }
 
-/// Compiles `pattern`, or says what is wrong with it. Compile once and search
-/// often: the whole cost of a pattern is paid here.
-export fn compile(pattern: String) -> Result<Regex, String> {
-    return match rx.parseRegexPattern(pattern) {
-        Ok(tree) => build(pattern, tree),
-        Err(errors) => Err(regexSay(errors[0].row)),
-    }
-}
-
 /// A builder with nothing emitted.
 fn newBuilder() -> Builder {
     return Builder { op: [], a: [], b: [], cls: [], err: None, expanded: 0, fold: false, dotAll: false, lines: false, groupAt: [], names: [], lookDepth: 0, lookKeys: [], lookBehind: [], lookStart: [], lookEnd: [], lookRegular: [], refPc: [], refName: [], irregular: 0 }
@@ -2340,7 +2331,7 @@ fn trapPastBudget(bt: Back) {
 /// every search of this module 22% more fuel (regexredux, 2026-11-28); a memo the
 /// emitter owns, one slot per pattern, if a program matches often.
 export fn matchesWhole(hay: String, pattern: String) -> Bool {
-    let re = match compile(pattern) {
+    let re = match Regex.compile(pattern) {
         Ok(r) => r,
         Err(why) => panic("`\{pattern}`: \{why}"),
     }
@@ -2367,41 +2358,65 @@ fn nextMatch(re: Regex, hay: Array<UInt8>, from: Int64 where value >= 0, se: mod
     return Some(Match { at: matchStart(re.rev, hay, from, end, se.rev), end: end })
 }
 
-/// The first match at or after `from`, or `None`. It reads `hay` from `from` to the
-/// match's end, and back to its start.
-export fn find(re: Regex, hay: String, from: Int64) -> Option<Match> {
-    let raw = bytes(hay)
-    let mut se = newSearch(re, raw, dfaCap)
-    return nextMatch(re, raw, from, se)
-}
-/// How many non-overlapping matches `re` has in `hay`: `aa` in `aaa` is one. An
-/// empty match advances by one byte.
-export fn countMatches(re: Regex, hay: String) -> Int64 {
-    let raw = bytes(hay)
-    let mut se = newSearch(re, raw, dfaCap)
-    let mut n = 0
-    let mut i = 0
-    while let Some(m) = nextMatch(re, raw, i, se) {
-        n = n + 1
-        i = if m.end > m.at { m.end } else { m.at + 1 }
+impl Regex {
+    /// Compiles `pattern`, or says what is wrong with it. Compile once and search
+    /// often: the whole cost of a pattern is paid here.
+    fn compile(pattern: String) -> Result<Regex, String> {
+        return match rx.parseRegexPattern(pattern) {
+            Ok(tree) => build(pattern, tree),
+            Err(errors) => Err(regexSay(errors[0].row)),
+        }
     }
-    return n
-}
 
-/// `hay` with every non-overlapping match replaced by `with`, taken literally:
-/// `$1` is two characters, not a group.
-export fn replaceAll(re: Regex, hay: String, with: String) -> String {
-    let raw = bytes(hay)
-    let mut se = newSearch(re, raw, dfaCap)
-    let mut out = ""
-    let mut kept = 0
-    let mut i = 0
-    while let Some(m) = nextMatch(re, raw, i, se) {
-        out = out + hay.substring(kept, m.at) + with
-        kept = m.end
-        i = if m.end > m.at { m.end } else { m.at + 1 }
+    /// The first match at or after `from`, or `None`. It reads `hay` from `from` to the
+    /// match's end, and back to its start.
+    fn find(self, hay: String, from: Int64 = 0) -> Option<Match> {
+        let raw = bytes(hay)
+        let mut se = newSearch(self, raw, dfaCap)
+        return nextMatch(self, raw, from, se)
     }
-    return out + hay.substring(kept, raw.length)
+
+    /// How many non-overlapping matches there are in `hay`: `aa` in `aaa` is one. An
+    /// empty match advances by one byte.
+    fn count(self, hay: String) -> Int64 {
+        let raw = bytes(hay)
+        let mut se = newSearch(self, raw, dfaCap)
+        let mut n = 0
+        let mut i = 0
+        while let Some(m) = nextMatch(self, raw, i, se) {
+            n = n + 1
+            i = if m.end > m.at { m.end } else { m.at + 1 }
+        }
+        return n
+    }
+
+    /// `hay` with every non-overlapping match replaced by `with`, taken literally:
+    /// `$1` is two characters, not a group.
+    fn replaceAll(self, hay: String, with: String) -> String {
+        let raw = bytes(hay)
+        let mut se = newSearch(self, raw, dfaCap)
+        let mut out = ""
+        let mut kept = 0
+        let mut i = 0
+        while let Some(m) = nextMatch(self, raw, i, se) {
+            out = out + hay.substring(kept, m.at) + with
+            kept = m.end
+            i = if m.end > m.at { m.end } else { m.at + 1 }
+        }
+        return out + hay.substring(kept, raw.length)
+    }
+
+    /// The first match at or after `from` and its groups, or `None`. The groups cost a
+    /// Thompson simulation over the match alone; a backtracking search has them.
+    fn captures(self, hay: String, from: Int64 = 0) -> Option<Captures> {
+        let raw = bytes(hay)
+        let mut se = newSearch(self, raw, dfaCap)
+        if let Some(m) = nextMatch(self, raw, from, se) {
+            let spans = if self.backtrack { se.back.caps.copy() } else { spansOf(self, raw, m, se.fwd.bits) }
+            return Some(Captures { whole: m, spans: spans, names: self.names.copy() })
+        }
+        return None
+    }
 }
 
 /// A match and the span of each group of its pattern that took part in it.
@@ -2410,47 +2425,39 @@ export type Captures = {
     // The offsets group `k` starts and ends at, at `2 * k - 2` and `2 * k - 1`, or
     // -1 for a group that took no part. A group in a repeat spans its last turn.
     spans: Array<Int64>,
+    // The names of the pattern's groups, as `Regex` holds them.
+    names: Array<String>,
 }
 
-/// The first match at or after `from` and its groups, or `None`. The groups cost a
-/// Thompson simulation over the match alone; a backtracking search has them.
-export fn captures(re: Regex, hay: String, from: Int64) -> Option<Captures> {
-    let raw = bytes(hay)
-    let mut se = newSearch(re, raw, dfaCap)
-    if let Some(m) = nextMatch(re, raw, from, se) {
-        let spans = if re.backtrack { se.back.caps.copy() } else { spansOf(re, raw, m, se.fwd.bits) }
-        return Some(Captures { whole: m, spans: spans })
-    }
-    return None
-}
-
-/// Group `k` of `c`: the whole match for 0, or `None` if the group took no part or the
-/// pattern does not have it.
-export fn capture(c: Captures, k: Int64) -> Option<Match> {
-    if k == 0 {
-        return Some(c.whole)
-    }
-    if k < 1 || 2 * k > c.spans.length {
-        return None
-    }
-    let at = c.spans[2 * k - 2]
-    let end = c.spans[2 * k - 1]
-    if at < 0 || end < 0 {
-        return None
-    }
-    return Some(Match { at: at, end: end })
-}
-
-/// The group of `c` that `re` names `name`, or `None`.
-export fn named(re: Regex, c: Captures, name: String) -> Option<Match> {
-    let mut k = 0
-    while k < re.names.length {
-        if name != "" && re.names[k] == name {
-            return capture(c, k + 1)
+impl Captures {
+    /// Group `k`: the whole match for 0, or `None` if the group took no part or the
+    /// pattern does not have it.
+    fn group(self, k: Int64) -> Option<Match> {
+        if k == 0 {
+            return Some(self.whole)
         }
-        k = k + 1
+        if k < 1 || 2 * k > self.spans.length {
+            return None
+        }
+        let at = self.spans[2 * k - 2]
+        let end = self.spans[2 * k - 1]
+        if at < 0 || end < 0 {
+            return None
+        }
+        return Some(Match { at: at, end: end })
     }
-    return None
+
+    /// The group with this name, or `None`.
+    fn named(self, name: String) -> Option<Match> {
+        let mut k = 0
+        while k < self.names.length {
+            if name != "" && self.names[k] == name {
+                return self.group(k + 1)
+            }
+            k = k + 1
+        }
+        return None
+    }
 }
 
 /// The pattern's own start: operand `a` of the split of the loop `build` puts first.
@@ -2550,420 +2557,420 @@ fn addSpans(p: Program, pcs: modify Array<Int64>, spans: modify Array<Array<Int6
 }
 
 test "a literal is found, counted and replaced" {
-    let re = match compile("abc") {
+    let re = match Regex.compile("abc") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, "abcabc"), 2)
-    assertEq(countMatches(re, "xxabcyy"), 1)
-    assertEq(countMatches(re, "ab"), 0)
-    assertEq(replaceAll(re, "xabcy", "-"), "x-y")
-    assertEq(replaceAll(re, "abcabc", ""), "")
+    assertEq(re.count("abcabc"), 2)
+    assertEq(re.count("xxabcyy"), 1)
+    assertEq(re.count("ab"), 0)
+    assertEq(re.replaceAll("xabcy", "-"), "x-y")
+    assertEq(re.replaceAll("abcabc", ""), "")
 }
 
 test "alternation takes the first branch that matches" {
-    let re = match compile("a|ab") {
+    let re = match Regex.compile("a|ab") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(re, "ab", "<>"), "<>b")
-    let later = match compile("b|ab") {
+    assertEq(re.replaceAll("ab", "<>"), "<>b")
+    let later = match Regex.compile("b|ab") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
     // A match that starts earlier wins over an earlier branch.
-    assertEq(replaceAll(later, "ab", "<>"), "<>")
+    assertEq(later.replaceAll("ab", "<>"), "<>")
 }
 
 test "a lazy repeat takes as little as it can" {
-    let tag = match compile("<.*?>") {
+    let tag = match Regex.compile("<.*?>") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(tag, "<a><b>", "|"), "||")
-    let plus = match compile("a+?") {
+    assertEq(tag.replaceAll("<a><b>", "|"), "||")
+    let plus = match Regex.compile("a+?") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(plus, "aaa"), 3)
-    let opt = match compile("a??b") {
+    assertEq(plus.count("aaa"), 3)
+    let opt = match Regex.compile("a??b") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(opt, "ab", "_"), "_")
-    let count = match compile("a{2,3}?") {
+    assertEq(opt.replaceAll("ab", "_"), "_")
+    let count = match Regex.compile("a{2,3}?") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(count, "aaaa"), 2)
+    assertEq(count.count("aaaa"), 2)
 }
 
 test "a class matches its members and a negated one everything else" {
-    let re = match compile("[cgt]") {
+    let re = match Regex.compile("[cgt]") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, "acgta"), 3)
-    let neg = match compile("[^>]") {
+    assertEq(re.count("acgta"), 3)
+    let neg = match Regex.compile("[^>]") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(neg, "a>b>c"), 3)
-    let range = match compile("[a-f]") {
+    assertEq(neg.count("a>b>c"), 3)
+    let range = match Regex.compile("[a-f]") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(range, "abcxyzf"), 4)
+    assertEq(range.count("abcxyzf"), 4)
 }
 
 test "a dot and a negated class match a whole character" {
-    let dot = match compile(".") {
+    let dot = match Regex.compile(".") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(dot, "\u{e9}", "x"), "x")
-    assertEq(countMatches(dot, "a\u{e9}\u{20ac}\u{1f600}"), 4)
-    let neg = match compile("[^a]") {
+    assertEq(dot.replaceAll("\u{e9}", "x"), "x")
+    assertEq(dot.count("a\u{e9}\u{20ac}\u{1f600}"), 4)
+    let neg = match Regex.compile("[^a]") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(neg, "a\u{e9}b", "_"), "a__")
+    assertEq(neg.replaceAll("a\u{e9}b", "_"), "a__")
 }
 
 test "the three repeats" {
-    let star = match compile("ab*c") {
+    let star = match Regex.compile("ab*c") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(star, "ac"), 1)
-    assertEq(countMatches(star, "abbbc"), 1)
-    let plus = match compile("ab+c") {
+    assertEq(star.count("ac"), 1)
+    assertEq(star.count("abbbc"), 1)
+    let plus = match Regex.compile("ab+c") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(plus, "ac"), 0)
-    assertEq(countMatches(plus, "abc"), 1)
-    let opt = match compile("ab?c") {
+    assertEq(plus.count("ac"), 0)
+    assertEq(plus.count("abc"), 1)
+    let opt = match Regex.compile("ab?c") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(opt, "ac"), 1)
-    assertEq(countMatches(opt, "abc"), 1)
-    assertEq(countMatches(opt, "abbc"), 0)
+    assertEq(opt.count("ac"), 1)
+    assertEq(opt.count("abc"), 1)
+    assertEq(opt.count("abbc"), 0)
 }
 
 test "a star is greedy" {
-    let re = match compile("<[^>]*>") {
+    let re = match Regex.compile("<[^>]*>") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(re, "a<bcd>e", "|"), "a|e")
-    assertEq(replaceAll(re, "<>", "|"), "|")
+    assertEq(re.replaceAll("a<bcd>e", "|"), "a|e")
+    assertEq(re.replaceAll("<>", "|"), "|")
     // Two tags, not one run across both, because `[^>]` cannot cross a `>`.
-    assertEq(replaceAll(re, "<a><b>", "|"), "||")
+    assertEq(re.replaceAll("<a><b>", "|"), "||")
 }
 
 test "a shorthand, a control escape and a dot mean what they mean after =~" {
-    let re = match compile("\\d+|\\s|\\W|\\t|.") {
+    let re = match Regex.compile("\\d+|\\s|\\W|\\t|.") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, "ab 42\r"), 5)
+    assertEq(re.count("ab 42\r"), 5)
 }
 
 test "an escape is the byte after it, not the metacharacter" {
-    let re = match compile("\\|[^|][^|]*\\|") {
+    let re = match Regex.compile("\\|[^|][^|]*\\|") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(re, "x|ab|y", "-"), "x-y")
+    assertEq(re.replaceAll("x|ab|y", "-"), "x-y")
 }
 
 test "an escape is a control, a code point, a line break or a quote" {
-    let re = match compile("\\x41\\u{e9}\\cJ\\o{102}") {
+    let re = match Regex.compile("\\x41\\u{e9}\\cJ\\o{102}") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, "xA\u{e9}\nBA\u{e9}\nB"), 2)
-    let breaks = match compile("\\R") {
+    assertEq(re.count("xA\u{e9}\nBA\u{e9}\nB"), 2)
+    let breaks = match Regex.compile("\\R") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(breaks, "a\r\nb\nc\rd"), 3)
-    let quote = match compile("\\Q.*\\E+") {
+    assertEq(breaks.count("a\r\nb\nc\rd"), 3)
+    let quote = match Regex.compile("\\Q.*\\E+") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(quote, "a.**b.x", "-"), "a-b.x")
-    let cls = match compile("[\\x{e9}\\h\\b]+") {
+    assertEq(quote.replaceAll("a.**b.x", "-"), "a-b.x")
+    let cls = match Regex.compile("[\\x{e9}\\h\\b]+") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(cls, "a\u{e9} \tb", "-"), "a-b")
+    assertEq(cls.replaceAll("a\u{e9} \tb", "-"), "a-b")
 }
 
 test "an escape with no meaning is refused" {
-    match compile("\\y") {
+    match Regex.compile("\\y") {
         Ok(r) => panic("an unknown escape compiled"),
         Err(w) => assert(w == "the escape `\\y` means nothing: a backslash makes only ASCII punctuation literal"),
     }
-    match compile("\\b*") {
+    match Regex.compile("\\b*") {
         Ok(r) => panic("a repeated boundary compiled"),
         Err(w) => assert(w == "a repeat after an assertion, which matches no character"),
     }
-    match compile("(?=(a))") {
+    match Regex.compile("(?=(a))") {
         Ok(r) => panic("a capture in a lookaround compiled"),
         Err(w) => assert(w == "a capturing group inside a lookaround: write `(?:..)`"),
     }
-    match compile("\\x{110000}") {
+    match Regex.compile("\\x{110000}") {
         Ok(r) => panic("a code point past 10FFFF compiled"),
         Err(w) => assert(w == "a code point escape above `10FFFF` or in the surrogates `D800` to `DFFF`"),
     }
-    match compile("[\\1]") {
+    match Regex.compile("[\\1]") {
         Ok(r) => panic("a backreference in a class compiled"),
         Err(w) => assert(w == "an anchor or a backreference (`\\1`) cannot stand inside a character class"),
     }
 }
 
 test "a class is a set of code points" {
-    let vowels = match compile("[a-z&&[^aeiou]]+") {
+    let vowels = match Regex.compile("[a-z&&[^aeiou]]+") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(vowels, "street", "-"), "-ee-")
-    let posix = match compile("[[:upper:][:digit:]]+") {
+    assertEq(vowels.replaceAll("street", "-"), "-ee-")
+    let posix = match Regex.compile("[[:upper:][:digit:]]+") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(posix, "aB1cD"), 2)
-    let wide = match compile("[\\u{e0}-\\u{ff}]") {
+    assertEq(posix.count("aB1cD"), 2)
+    let wide = match Regex.compile("[\\u{e0}-\\u{ff}]") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(wide, "caf\u{e9}\u{20ac}", "_"), "caf_\u{20ac}")
-    let rest = match compile("[\\w--\\d]+|[a-c~~b-d]") {
+    assertEq(wide.replaceAll("caf\u{e9}\u{20ac}", "_"), "caf_\u{20ac}")
+    let rest = match Regex.compile("[\\w--\\d]+|[a-c~~b-d]") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(rest, "ab12d", "."), ".12.")
+    assertEq(rest.replaceAll("ab12d", "."), ".12.")
 }
 
 test "a group names, folds or comments" {
-    let date = match compile("(?<y>\\d{4})-(?:\\d\\d)(?#day follows)-(?P<d>\\d\\d)") {
+    let date = match Regex.compile("(?<y>\\d{4})-(?:\\d\\d)(?#day follows)-(?P<d>\\d\\d)") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(date, "on 2026-11-27.", "D"), "on D.")
-    let fold = match compile("a(?i)b|c|(?-i:d)") {
+    assertEq(date.replaceAll("on 2026-11-27.", "D"), "on D.")
+    let fold = match Regex.compile("a(?i)b|c|(?-i:d)") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(fold, "aB C D d"), 3)
-    let dot = match compile("(?s:a.b)|a.c") {
+    assertEq(fold.count("aB C D d"), 3)
+    let dot = match Regex.compile("(?s:a.b)|a.c") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(dot, "a\nb a\nc"), 1)
-    match compile("(?<n>a)(?<n>b)") {
+    assertEq(dot.count("a\nb a\nc"), 1)
+    match Regex.compile("(?<n>a)(?<n>b)") {
         Ok(r) => panic("a name twice compiled"),
         Err(w) => assert(w == "a group name that names two groups"),
     }
-    let twice = match compile("(?<n>a){2}") {
+    let twice = match Regex.compile("(?<n>a){2}") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(twice, "aaa"), 1)
+    assertEq(twice.count("aaa"), 1)
 }
 
 test "the patterns regex-redux counts" {
     let dna = "agggtaaacccagggtaaacttttaccctgg"
-    let re = match compile("agggtaaa|tttaccct") {
+    let re = match Regex.compile("agggtaaa|tttaccct") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, dna), 3)
-    let cls = match compile("agggtaa[cgt]|[acg]ttaccct") {
+    assertEq(re.count(dna), 3)
+    let cls = match Regex.compile("agggtaa[cgt]|[acg]ttaccct") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(cls, "agggtaacXXcttaccct"), 2)
+    assertEq(cls.count("agggtaacXXcttaccct"), 2)
 }
 
 test "a group is a term the repeats apply to" {
-    let re = match compile("(ab)+c") {
+    let re = match Regex.compile("(ab)+c") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, "ababc"), 1)
-    assertEq(countMatches(re, "c"), 0)
-    let alt = match compile("(a|b)c") {
+    assertEq(re.count("ababc"), 1)
+    assertEq(re.count("c"), 0)
+    let alt = match Regex.compile("(a|b)c") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(alt, "ac bc"), 2)
+    assertEq(alt.count("ac bc"), 2)
 }
 
 test "find says where, and searching from there finds the next" {
-    let re = match compile("aa") {
+    let re = match Regex.compile("aa") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    if let Some(m) = find(re, "xxaayyaa", 0) {
+    if let Some(m) = re.find("xxaayyaa") {
         assertEq(m.at, 2)
         assertEq(m.end, 4)
     } else {
         panic("the first match is at 2")
     }
-    if let Some(m) = find(re, "xxaayyaa", 4) {
+    if let Some(m) = re.find("xxaayyaa", 4) {
         assertEq(m.at, 6)
     } else {
         panic("the second match is at 6")
     }
-    if let Some(m) = find(re, "xxaayyaa", 7) {
+    if let Some(m) = re.find("xxaayyaa", 7) {
         panic("there is no third match, got \{m.at}")
     }
 }
 
 test "a count repeats its term" {
-    let re = match compile("a{2,3}") {
+    let re = match Regex.compile("a{2,3}") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, "a"), 0)
-    assertEq(countMatches(re, "aaaaa"), 2)
-    let pair = match compile("(ab){2}x{0}y{1,}") {
+    assertEq(re.count("a"), 0)
+    assertEq(re.count("aaaaa"), 2)
+    let pair = match Regex.compile("(ab){2}x{0}y{1,}") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    if let Some(m) = find(pair, "ababyyy", 0) {
+    if let Some(m) = pair.find("ababyyy") {
         assertEq(m.end, 7)
     } else {
         panic("no match")
     }
-    assertEq(countMatches(pair, "abyy"), 0)
+    assertEq(pair.count("abyy"), 0)
 }
 
 test "an escaped anchor is literal and the empty pattern matches the empty string" {
-    let escaped = match compile("\\^a\\$") {
+    let escaped = match Regex.compile("\\^a\\$") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(escaped, "a ^a$"), 1)
-    let empty = match compile("") {
+    assertEq(escaped.count("a ^a$"), 1)
+    let empty = match Regex.compile("") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(empty, "ab"), 3)
+    assertEq(empty.count("ab"), 3)
 }
 
 test "what it refuses, it refuses by name" {
-    match compile("a(b") {
+    match Regex.compile("a(b") {
         Ok(r) => panic("an unbalanced group compiled"),
         Err(w) => assert(w == "a group with no closing `)`"),
     }
-    match compile("[abc") {
+    match Regex.compile("[abc") {
         Ok(r) => panic("an unterminated class compiled"),
         Err(w) => assert(w == "a character class with no closing `]`"),
     }
-    match compile("[]") {
+    match Regex.compile("[]") {
         Ok(r) => panic("an empty class compiled"),
         Err(w) => assert(w == "a character class with no members"),
     }
-    match compile("a{3,2}") {
+    match Regex.compile("a{3,2}") {
         Ok(r) => panic("a count below its minimum compiled"),
         Err(w) => assert(w == "a counted repetition whose maximum is below its minimum"),
     }
-    match compile("a{256}") {
+    match Regex.compile("a{256}") {
         Ok(r) => panic("a count above 255 compiled"),
         Err(w) => assert(w == "a repetition count above 255"),
     }
-    match compile("((a{99}){99}){2}") {
+    match Regex.compile("((a{99}){99}){2}") {
         Ok(r) => panic("a count past the budget compiled"),
         Err(w) => assert(w == "counted repetition that expands the pattern past 16384 terms"),
     }
-    match compile("a*??") {
+    match Regex.compile("a*??") {
         Ok(r) => panic("a second lazy mark compiled"),
         Err(w) => assert(w == "a repeat (`*`, `+` or `?`) with no term before it"),
     }
-    match compile("[z-a]") {
+    match Regex.compile("[z-a]") {
         Ok(r) => panic("a backwards range compiled"),
         Err(w) => assert(w == "a character range that runs backwards"),
     }
 }
 
 test "an anchor holds at the text's ends, or a line's under m" {
-    let ends = match compile("^a|a$") {
+    let ends = match Regex.compile("^a|a$") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(ends, "aba\na", "_"), "_ba\n_")
-    let lines = match compile("(?m)^a|a$") {
+    assertEq(ends.replaceAll("aba\na", "_"), "_ba\n_")
+    let lines = match Regex.compile("(?m)^a|a$") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(lines, "aba\na", "_"), "_b_\n_")
-    let last = match compile("a\\Z") {
+    assertEq(lines.replaceAll("aba\na", "_"), "_b_\n_")
+    let last = match Regex.compile("a\\Z") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(last, "a\na\n"), 1)
+    assertEq(last.count("a\na\n"), 1)
     // `^` is the text's start, so a search from an offset past it finds none.
-    assertEq(spanText(find(ends, "ba", 1)), "1..2")
-    let start = match compile("^b") {
+    assertEq(spanText(ends.find("ba", 1)), "1..2")
+    let start = match Regex.compile("^b") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(spanText(find(start, "ab", 1)), "none")
+    assertEq(spanText(start.find("ab", 1)), "none")
 }
 
 test "a word boundary holds between a word character and another" {
-    let word = match compile("\\bfoo\\b") {
+    let word = match Regex.compile("\\bfoo\\b") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(word, "foo foobar (foo)"), 2)
-    let inside = match compile("\\Bo") {
+    assertEq(word.count("foo foobar (foo)"), 2)
+    let inside = match Regex.compile("\\Bo") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(inside, "oo o", "0"), "o0 o")
-    let starts = match compile("\\<\\w") {
+    assertEq(inside.replaceAll("oo o", "0"), "o0 o")
+    let starts = match Regex.compile("\\<\\w") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(starts, "ab cd-ef"), 3)
+    assertEq(starts.count("ab cd-ef"), 3)
 }
 
 test "a lookaround tests the text beside a position and sees before from" {
-    let behind = match compile("(?<=a)b") {
+    let behind = match Regex.compile("(?<=a)b") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(behind, "abcb", "x"), "axcb")
-    assertEq(spanText(find(behind, "ab", 1)), "1..2")
-    let ahead = match compile("\\w+(?=;)") {
+    assertEq(behind.replaceAll("abcb", "x"), "axcb")
+    assertEq(spanText(behind.find("ab", 1)), "1..2")
+    let ahead = match Regex.compile("\\w+(?=;)") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(spanText(find(ahead, "ab cd;", 0)), "3..5")
-    let not = match compile("(?<!\\.)\\b[a-z]+(?!\\()") {
+    assertEq(spanText(ahead.find("ab cd;")), "3..5")
+    let not = match Regex.compile("(?<!\\.)\\b[a-z]+(?!\\()") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(replaceAll(not, "a.b c(", "_"), "_.b c(")
+    assertEq(not.replaceAll("a.b c(", "_"), "_.b c(")
     // A lookbehind whose body grows and holds a lookahead.
-    let nested = match compile("(?<=^a+(?=b))b") {
+    let nested = match Regex.compile("(?<=^a+(?=b))b") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(spanText(find(nested, "aab", 0)), "2..3")
-    assertEq(spanText(find(nested, "acb", 0)), "none")
-    let group = match compile("(a)(?=b)") {
+    assertEq(spanText(nested.find("aab")), "2..3")
+    assertEq(spanText(nested.find("acb")), "none")
+    let group = match Regex.compile("(a)(?=b)") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    match captures(group, "ab", 0) {
-        Some(c) => assertEq(spanText(capture(c, 1)), "0..1"),
+    match group.captures("ab") {
+        Some(c) => assertEq(spanText(c.group(1)), "0..1"),
         None => panic("no match"),
     }
 }
@@ -2977,48 +2984,48 @@ fn spanText(o: Option<Match>) -> String {
 }
 
 test "captures give each group's span, by number or by name" {
-    let re = match compile("(?<key>[a-z]+)=(\\d+)(?:;(x))?") {
+    let re = match Regex.compile("(?<key>[a-z]+)=(\\d+)(?:;(x))?") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    match captures(re, " ab=12 ", 0) {
+    match re.captures(" ab=12 ") {
         Some(c) => {
-            assertEq(spanText(capture(c, 0)), "1..6")
-            assertEq(spanText(capture(c, 1)), "1..3")
-            assertEq(spanText(named(re, c, "key")), "1..3")
-            assertEq(spanText(capture(c, 2)), "4..6")
-            assertEq(spanText(capture(c, 3)), "none")
-            assertEq(spanText(capture(c, 4)), "none")
-            assertEq(spanText(named(re, c, "value")), "none")
+            assertEq(spanText(c.group(0)), "1..6")
+            assertEq(spanText(c.group(1)), "1..3")
+            assertEq(spanText(c.named("key")), "1..3")
+            assertEq(spanText(c.group(2)), "4..6")
+            assertEq(spanText(c.group(3)), "none")
+            assertEq(spanText(c.group(4)), "none")
+            assertEq(spanText(c.named("value")), "none")
         }
         None => panic("no match"),
     }
-    match captures(re, "k=1;x", 0) {
-        Some(c) => assertEq(spanText(capture(c, 3)), "4..5"),
+    match re.captures("k=1;x") {
+        Some(c) => assertEq(spanText(c.group(3)), "4..5"),
         None => panic("no match"),
     }
 }
 
 test "a group in a repeat spans its last turn" {
-    let re = match compile("(a|b)+(c){2}") {
+    let re = match Regex.compile("(a|b)+(c){2}") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    match captures(re, "abcc", 0) {
+    match re.captures("abcc") {
         Some(c) => {
-            assertEq(spanText(capture(c, 1)), "1..2")
-            assertEq(spanText(capture(c, 2)), "3..4")
+            assertEq(spanText(c.group(1)), "1..2")
+            assertEq(spanText(c.group(2)), "3..4")
         }
         None => panic("no match"),
     }
-    let lazy = match compile("(a+?)(a*)") {
+    let lazy = match Regex.compile("(a+?)(a*)") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    match captures(lazy, "aaa", 0) {
+    match lazy.captures("aaa") {
         Some(c) => {
-            assertEq(spanText(capture(c, 1)), "0..1")
-            assertEq(spanText(capture(c, 2)), "1..3")
+            assertEq(spanText(c.group(1)), "0..1")
+            assertEq(spanText(c.group(2)), "1..3")
         }
         None => panic("no match"),
     }
@@ -3177,7 +3184,7 @@ test "a search finds the match a backtracking search finds from each offset" {
     let mut round = 0
     while round < 300 {
         let pattern = genPattern(seed, 2, false)
-        let re = match compile(pattern) {
+        let re = match Regex.compile(pattern) {
             Ok(r) => r,
             Err(w) => panic("`\{pattern}`: \{w}"),
         }
@@ -3236,8 +3243,8 @@ fn spansText(spans: Array<Int64>) -> String {
 
 /// The first match of `pattern` in `hay` from 0, as `at..end`, or "none".
 fn firstMatch(pattern: String, hay: String) -> String {
-    return match compile(pattern) {
-        Ok(re) => spanText(find(re, hay, 0)),
+    return match Regex.compile(pattern) {
+        Ok(re) => spanText(re.find(hay)),
         Err(w) => "refused: \{w}",
     }
 }
@@ -3264,21 +3271,21 @@ test "a backreference matches its group's text again" {
     assertEq(firstMatch("\\1", "a"), "refused: a backreference to a group the pattern does not have")
     assertEq(firstMatch("(a)\\k<n>", "a"), "refused: a backreference to a group the pattern does not have")
     assertEq(firstMatch("(a)\\g{-2}", "a"), "refused: a backreference to a group the pattern does not have")
-    let re = match compile("(.)\\1") {
+    let re = match Regex.compile("(.)\\1") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    assertEq(countMatches(re, "aabbcd"), 2)
-    assertEq(replaceAll(re, "aabbcd", "-"), "--cd")
-    let groups = match compile("(a+)(b)\\1") {
+    assertEq(re.count("aabbcd"), 2)
+    assertEq(re.replaceAll("aabbcd", "-"), "--cd")
+    let groups = match Regex.compile("(a+)(b)\\1") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
-    match captures(groups, "aaba", 0) {
+    match groups.captures("aaba") {
         Some(c) => {
-            assertEq(spanText(capture(c, 0)), "1..4")
-            assertEq(spanText(capture(c, 1)), "1..2")
-            assertEq(spanText(capture(c, 2)), "2..3")
+            assertEq(spanText(c.group(0)), "1..4")
+            assertEq(spanText(c.group(1)), "1..2")
+            assertEq(spanText(c.group(2)), "2..3")
         }
         None => panic("no match"),
     }
@@ -3286,13 +3293,13 @@ test "a backreference matches its group's text again" {
 
 test "a backtracking search runs out of steps, not of time" {
     let raw = bytes("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
-    let regular = match compile("(a|a)*b") {
+    let regular = match Regex.compile("(a|a)*b") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
     assert(!regular.backtrack)
-    assertEq(spanText(find(regular, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0)), "none")
-    let re = match compile("(a|a)*b\\1") {
+    assertEq(spanText(regular.find("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")), "none")
+    let re = match Regex.compile("(a|a)*b\\1") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
@@ -3472,12 +3479,12 @@ test "an atomic group and a possessive repeat keep what they took" {
     assertEq(firstMatch("x(?=a*+a)", "xaa"), "none")
     assertEq(firstMatch("(?>)", ""), "0..0")
     assertEq(firstMatch("(?>(a))\\1", "aa"), "0..2")
-    let re = match compile("[a-z]++,") {
+    let re = match Regex.compile("[a-z]++,") {
         Ok(r) => r,
         Err(w) => panic("compile: \{w}"),
     }
     assert(re.backtrack)
-    assertEq(countMatches(re, "ab,c,d"), 2)
+    assertEq(re.count("ab,c,d"), 2)
 }
 
 test "a backtracking search finds the match a recursive oracle finds" {
@@ -3487,7 +3494,7 @@ test "a backtracking search finds the match a recursive oracle finds" {
     let mut verdicts = 0
     while round < 600 {
         let pattern = if round % 2 == 0 { genBackPattern(seed) } else { genAtomPattern(seed) }
-        let re = match compile(pattern) {
+        let re = match Regex.compile(pattern) {
             Ok(r) => r,
             Err(w) => panic("`\{pattern}`: \{w}"),
         }
@@ -3517,7 +3524,7 @@ test "a backtracking search of a regular pattern finds what the NFA finds" {
     let mut round = 0
     while round < 300 {
         let pattern = genPattern(seed, 2, false)
-        let re = match compile(pattern) {
+        let re = match Regex.compile(pattern) {
             Ok(r) => r,
             Err(w) => panic("`\{pattern}`: \{w}"),
         }
@@ -3529,11 +3536,11 @@ test "a backtracking search of a regular pattern finds what the NFA finds" {
         }
         let mut from = 0
         while from <= hay.byteLength {
-            let want = match captures(re, hay, from) {
+            let want = match re.captures(hay, from) {
                 Some(c) => "\{c.whole.at}..\{c.whole.end} \{spansText(c.spans)}",
                 None => "none",
             }
-            let got = match captures(back, hay, from) {
+            let got = match back.captures(hay, from) {
                 Some(c) => "\{c.whole.at}..\{c.whole.end} \{spansText(c.spans)}",
                 None => "none",
             }

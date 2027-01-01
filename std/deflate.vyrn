@@ -316,7 +316,8 @@ fn compress(b: modify BitWriter, data: Array<UInt8>) {
     // unless the one at `i` is longer.
     let mut held = 0
     while i < data.length {
-        let found = seen.longest(data, i, seen.enter(data, i), held >> 32)
+        let last = seen.enter(data, i)
+        let found = seen.longest(data, i, last, held >> 32)
         if held > 0 && held >> 32 >= found >> 32 {
             tokens.push(held)
             let end = i - 1 + (held >> 32)

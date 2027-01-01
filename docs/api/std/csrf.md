@@ -10,7 +10,7 @@ import { randomBytes } from "std/crypto"
 let KEY: CsrfKey = randomBytes(32)
 
 fn form(session: String) -> String {
-    return "<input type=hidden name=csrf value=\{csrfToken(KEY, session, 3600)}>"
+    return "<input type=hidden name=csrf value=\{csrfToken(KEY, session, Duration.hours(1))}>"
 }
 
 fn accepted(session: String, sent: String) -> Bool {
@@ -34,10 +34,10 @@ token, and an empty one is what a missing setting gives.
 ## csrfToken
 
 ```vyrn
-fn csrfToken(key: CsrfKey, session: String, seconds: Int64) -> String
+fn csrfToken(key: CsrfKey, session: String, time: Duration) -> String
 ```
 
-A token for `session`, valid for `seconds`. `session` is what names the
+A token for `session`, valid for `time`. `session` is what names the
 user's session on every request, such as the session cookie's value. Its
 characters are letters, digits, `-` and `_`, so it needs no escape in HTML
 or a URL.

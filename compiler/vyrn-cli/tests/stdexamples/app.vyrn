@@ -1,0 +1,10 @@
+import { Sub } from "std/dom"
+import { Html, el, text } from "std/html"
+
+export fn view() -> Html {
+    return el("p", [], [text("Hello")])
+}
+
+export fn subs() -> Array<Sub> {
+    return []
+}

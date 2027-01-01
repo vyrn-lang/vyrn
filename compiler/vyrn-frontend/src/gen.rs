@@ -7,6 +7,7 @@
 
 use crate::ast::{Expr, Id, Name, Program};
 use crate::diagnostics::Diagnostic;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -486,27 +487,41 @@ pub(crate) fn is_bare_identifier(s: &str) -> bool {
     }
 }
 
-/// Returns the `lex` token list as an `Array<Token>` record literal, which the
-/// wasm generation engine encodes for the guest.
-pub fn gen_lex_tokens_lit(source: &str) -> Expr {
-    Expr::ArrayLit {
-        id: Id::NEW,
-        elems: lexed(source)
-            .into_iter()
-            .map(|(kind, text, line, col, start)| Expr::StructLit {
-                id: Id::NEW,
-                name: "Token".to_string(),
-                fields: vec![
-                    ("kind".to_string(), Expr::str(kind)),
-                    ("text".to_string(), Expr::str(text)),
-                    ("line".to_string(), Expr::int(line)),
-                    ("col".to_string(), Expr::int(col)),
-                    ("start".to_string(), Expr::int(start)),
-                ],
-                line: 0,
-            })
-            .collect(),
-        line: 0,
+/// What a structured builtin answers: an array of the record `of`, one row after
+/// another, each a cell per name of `fields`. A generator lexes megabytes, so the
+/// rows are not a literal, which would name every field of every token.
+pub struct Rows {
+    pub of: &'static str,
+    pub fields: &'static [&'static str],
+    pub cells: Vec<Cell>,
+}
+
+/// One field of one of the [`Rows`].
+pub enum Cell {
+    Int(i64),
+    Str(Cow<'static, str>),
+    /// An `Array<Int64>`.
+    Ints(Vec<usize>),
+}
+
+/// Returns the `lex` token list as rows of `Token`, which the wasm generation
+/// engine encodes for the guest.
+pub fn gen_lex_tokens(source: &str) -> Rows {
+    let cells = lexed(source)
+        .into_iter()
+        .flat_map(|(kind, text, line, col, start)| {
+            [
+                Cell::Str(kind.into()),
+                Cell::Str(text.into()),
+                Cell::Int(line),
+                Cell::Int(col),
+                Cell::Int(start),
+            ]
+        });
+    Rows {
+        of: "Token",
+        fields: &["kind", "text", "line", "col", "start"],
+        cells: cells.collect(),
     }
 }
 
@@ -526,66 +541,52 @@ pub fn gen_test_imports_lit(source: &str) -> Expr {
     }
 }
 
-/// Returns the `codeRuns` list as an `Array<CodeRun>` record literal, which the
-/// wasm generation engine encodes for the guest. A source that does not lex has
-/// no runs, so it shows with no colour.
-pub fn gen_code_runs_lit(source: &str) -> Expr {
+/// Returns the `codeRuns` list as rows of `CodeRun`. A source that does not lex
+/// has no runs, so it shows with no colour.
+pub fn gen_code_runs(source: &str) -> Rows {
     let runs = crate::classify::code_runs(source).unwrap_or_default();
-    Expr::ArrayLit {
-        id: Id::NEW,
-        elems: (runs.into_iter())
-            .map(|r| Expr::StructLit {
-                id: Id::NEW,
-                name: "CodeRun".to_string(),
-                fields: vec![
-                    ("start".to_string(), Expr::int(r.start as i64)),
-                    ("stop".to_string(), Expr::int(r.stop as i64)),
-                    ("class".to_string(), Expr::str(r.class.css())),
-                ],
-                line: 0,
-            })
-            .collect(),
-        line: 0,
+    let cells = runs.into_iter().flat_map(|r| {
+        [
+            Cell::Int(r.start as i64),
+            Cell::Int(r.stop as i64),
+            Cell::Str(r.class.css().into()),
+        ]
+    });
+    Rows {
+        of: "CodeRun",
+        fields: &["start", "stop", "class"],
+        cells: cells.collect(),
     }
 }
 
-/// Returns the `vyrnModule` or `vyrnType` answer as an `Array<VyrnNode>` record
-/// literal, which the wasm generation engine encodes for the guest.
-pub fn gen_vyrn_nodes_lit(source: &str, start: crate::recognizer::Start) -> Expr {
-    let ints = |ix: Vec<usize>| Expr::ArrayLit {
-        id: Id::NEW,
-        elems: ix.into_iter().map(|i| Expr::int(i as i64)).collect(),
-        line: 0,
-    };
-    Expr::ArrayLit {
-        id: Id::NEW,
-        elems: (crate::reader::read(source, start).into_iter())
-            .map(|n| Expr::StructLit {
-                id: Id::NEW,
-                name: "VyrnNode".to_string(),
-                fields: vec![
-                    ("rule".to_string(), Expr::str(n.rule)),
-                    ("start".to_string(), Expr::int(n.start as i64)),
-                    ("stop".to_string(), Expr::int(n.stop as i64)),
-                    ("kids".to_string(), ints(n.kids)),
-                ],
-                line: 0,
-            })
-            .collect(),
-        line: 0,
+/// Returns the `vyrnModule` or `vyrnType` answer as rows of `VyrnNode`.
+pub fn gen_vyrn_nodes(source: &str, start: crate::recognizer::Start) -> Rows {
+    let nodes = crate::reader::read(source, start).into_iter();
+    let cells = nodes.flat_map(|n| {
+        [
+            Cell::Str(n.rule.into()),
+            Cell::Int(n.start as i64),
+            Cell::Int(n.stop as i64),
+            Cell::Ints(n.kids),
+        ]
+    });
+    Rows {
+        of: "VyrnNode",
+        fields: &["rule", "start", "stop", "kids"],
+        cells: cells.collect(),
     }
 }
 
 /// Runs the lexer over `source` as `(kind, text, line, col, byte start)` rows: the one
 /// place the `lex` builtin's token list is decided. A source that does not lex is one
 /// `error` row: the refusal's sentence, where it sits.
-pub(crate) fn lexed(source: &str) -> Vec<(String, String, i64, i64, i64)> {
+pub(crate) fn lexed(source: &str) -> Vec<(&'static str, String, i64, i64, i64)> {
     let scan = match crate::lexer::scan(source) {
         Ok(scan) => scan,
         Err(d) => {
             let start = crate::lexer::offset_of(source, d.line, d.col);
             let row = (d.line as i64, d.col as i64, start as i64);
-            return vec![("error".to_string(), d.message, row.0, row.1, row.2)];
+            return vec![("error", d.message, row.0, row.1, row.2)];
         }
     };
     let starts: Vec<usize> = (scan.items.iter())
@@ -1375,17 +1376,8 @@ pub enum Untranslated {
     Failed { with: String, why: String },
 }
 
-/// What a translator of `std/fncode` answers.
-#[derive(Debug, Clone, Default)]
-pub struct Translated {
-    pub bytes: Vec<u8>,
-    /// The settings the translator says it reads.
-    pub reads: Vec<String>,
-}
-
-/// The bytes the translator `program` links as `with` makes of the functions `fns`, an array
-/// literal of `Func`, under the build's `settings`. It runs as the generator of a `toJson` site
-/// does ([`derive`]).
+/// The bytes the translator `program` links as `with` makes of the `CheckedCode` of the
+/// fields `code`. It runs as the generator of a `toJson` site does ([`derive`]).
 ///
 /// # Errors
 ///
@@ -1393,25 +1385,18 @@ pub struct Translated {
 pub fn translate(
     program: &Program,
     with: &str,
-    fns: &Expr,
-    settings: &[String],
+    code: &[(String, Expr)],
     engine: Option<&GenEngine>,
     linker: Option<crate::symbols::Linker<'_>>,
-) -> Result<Translated, Untranslated> {
-    let list = |elems| Expr::ArrayLit {
-        id: crate::ast::Id::NEW,
-        elems,
-        line: 0,
-    };
+) -> Result<Vec<u8>, Untranslated> {
     let failed = |why| Untranslated::Failed {
         with: declared(program, with).1.to_string(),
         why,
     };
-    let set = list(settings.iter().map(|s| Expr::str(s.clone())).collect());
     let code = Expr::StructLit {
         id: crate::ast::Id::NEW,
         name: "CheckedCode".into(),
-        fields: vec![("fns".into(), fns.clone()), ("settings".into(), set)],
+        fields: code.to_vec(),
         line: 0,
     };
     let text = answer(program, with, &code, true, engine, linker).map_err(|f| match f {
@@ -1426,14 +1411,10 @@ pub fn translate(
         let has = parts.next().ok_or_else(bad)?.to_string();
         return Err(Untranslated::Has { at, line, has });
     }
-    let mut words = text.strip_prefix('+').ok_or_else(bad)?.split(' ');
-    let hex = words.next().unwrap_or_default().as_bytes();
+    let hex = text.strip_prefix('+').ok_or_else(bad)?.as_bytes();
     let digit = |b: u8| char::from(b).to_digit(16).ok_or_else(bad);
     let byte = |c: &[u8]| Ok((digit(c[0])? << 4 | digit(*c.get(1).ok_or_else(bad)?)?) as u8);
-    Ok(Translated {
-        bytes: hex.chunks(2).map(byte).collect::<Result<_, _>>()?,
-        reads: words.map(str::to_string).collect(),
-    })
+    hex.chunks(2).map(byte).collect()
 }
 
 /// The module key and the declared name of the generator `program` links as

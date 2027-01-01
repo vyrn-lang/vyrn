@@ -3,7 +3,7 @@
 /// ```vyrn
 /// import { env } from "std/env"
 /// import { MySql } from "std/mysql"
-/// import { SqlError, row, sql } from "std/sql"
+/// import { Database, SqlError, row, sql } from "std/sql"
 ///
 /// let db: MySql = MySql.at(env("DATABASE_URL") ?? "mysql://app@localhost/app")
 ///
@@ -27,20 +27,21 @@
 /// Each connection sets `ANSI_QUOTES`, so `"name"` names a column as it does in
 /// every other database, and `'text'` is text.
 
+import { Duration } from "std/duration"
 import { assert, assertEq, panic } from "std/assert"
-import { base64DecodeBytes, hexEncodeBytes } from "std/codecs"
+import { base64DecodeBytes, hexEncode } from "std/codecs"
 import { Hasher, Sha1, randomBytes, sha256 } from "std/crypto"
 import { Connection, Listener, NetError } from "std/net"
-import { float64Bits, float64FromBits, parseFloat64 } from "std/num"
+import { float64Bits, float64FromBits } from "std/num"
 import {
-    Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline, SqlQuery,
-    SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
+    Database, Rows, SqlBool, SqlBytes, SqlConstraint, SqlError, SqlFloat, SqlInt, SqlNull, SqlOffline,
+    SqlQuery, SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
 } from "std/sql"
 import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/sqlpool"
 import { join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
-    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, parseAddress, textOf,
+    Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire, parseAddress, textOf,
 } from "std/wire"
 
 fn online<T>(r: consume Result<T, NetError>) -> Result<T, SqlError> {
@@ -389,7 +390,7 @@ fn textValue(b: Array<UInt8>, m: modify Message, c: Column) -> SqlValue {
         }
     }
     if c.kind == 4 || c.kind == 5 {
-        if let Some(x) = parseFloat64(text) {
+        if let Some(x) = Float64.parse(text) {
             return SqlFloat(x)
         }
     }
@@ -720,11 +721,11 @@ fn say(line: modify Line, after: Int64, b: consume Array<UInt8>) -> Result<Bool,
 /// Connects to `p` and logs in.
 fn entered(p: consume Place) -> Result<Line, SqlError> {
     let mut line = Line {
-        wire: online(await Wire.open(p.host, p.port))?,
+        wire: online(await openWire(p.host, p.port))?,
         came: Inbox.empty(),
         known: [:],
         state: 0,
-        used: 0,
+        used: Duration.nanos(0),
     }
     let mut hello = await greeted(line)?
     let mut can = abilities()
@@ -744,7 +745,7 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
             came: Inbox.empty(),
             known: [:],
             state: 0,
-            used: 0,
+            used: Duration.nanos(0),
         }
     } else if p.encrypted == "always" {
         return Err(SqlOffline("the server at \{p.host} does not encrypt; add `?ssl-mode=disabled` to the address to send everything in the open"))
@@ -1053,6 +1054,14 @@ impl MySql {
         return MySql { seat: seatOf(newPool(placed(address, roots), most)) }
     }
 
+    /// Closes the connections that no query uses, and each other one when its
+    /// query ends. A query after it is refused.
+    fn close(self) {
+        closePool(self.seat.pool)
+    }
+}
+
+impl Database for MySql {
     /// Runs one statement. Each value is a hole: a `?` that the text writes itself is
     /// refused.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
@@ -1064,26 +1073,8 @@ impl MySql {
     /// transaction is a part of it that can fail alone. MySQL ends a
     /// transaction at a statement such as `CREATE TABLE`, and what ran before
     /// it holds then.
-    ///
-    /// ```vyrn
-    /// import { MySql } from "std/mysql"
-    /// import { SqlError, sql } from "std/sql"
-    ///
-    /// fn move(db: MySql, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
-    ///     return await db.transaction(tx -> {
-    ///         await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
-    ///         return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
-    ///     })
-    /// }
-    /// ```
     fn transaction<T>(self, work: fn(MySql) -> Result<T, SqlError>) -> Result<T, SqlError> {
         return await changed(self, work)
-    }
-
-    /// Closes the connections that no query uses, and each other one when its
-    /// query ends. A query after it is refused.
-    fn close(self) {
-        closePool(self.seat.pool)
     }
 }
 
@@ -1116,9 +1107,9 @@ test "a login proves the password in each way" {
     // The values are those of another implementation, in Python's hashlib.
     let nonce = counted(1, 21)
     let sha2 = proof("caching_sha2_password", "secret", nonce) ?? []
-    assertEq(hexEncodeBytes(sha2), "746ebe205d56a0707acb3e796e834e0dd7b1d61743b26bd5202c7a623230c7c9")
+    assertEq(hexEncode(sha2), "746ebe205d56a0707acb3e796e834e0dd7b1d61743b26bd5202c7a623230c7c9")
     let native = proof("mysql_native_password", "secret", nonce) ?? []
-    assertEq(hexEncodeBytes(native), "b32bb3a583e1340c0a1108d58b1be49781ad8c2f")
+    assertEq(hexEncode(native), "b32bb3a583e1340c0a1108d58b1be49781ad8c2f")
     let key = keyOf("""
         -----BEGIN PUBLIC KEY-----
         MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDQJjX5H6xTIZdgF3528WJdb9WX
@@ -1128,7 +1119,7 @@ test "a login proves the password in each way" {
         -----END PUBLIC KEY-----
         """) ?? []
     let closed = sealed(key, joined(bytes("secret"), [0]), nonce)
-    assertEq(hexEncodeBytes(sha256(closed)), "d65f14b00d7bffdf6ac5cc00cc783e2d473f315764fc10ededf2cdd399d7bc0d")
+    assertEq(hexEncode(sha256(closed)), "d65f14b00d7bffdf6ac5cc00cc783e2d473f315764fc10ededf2cdd399d7bc0d")
     assert(!keyOf("not a key").isSuccess())
 }
 
@@ -1139,7 +1130,7 @@ fn shownValue(v: SqlValue) -> String {
         SqlInt(n) => n.toString(),
         SqlFloat(x) => x.toString(),
         SqlText(s) => "'\{s}'",
-        SqlBytes(b) => "x" + hexEncodeBytes(b),
+        SqlBytes(b) => "x" + hexEncode(b),
     }
 }
 
@@ -1173,7 +1164,7 @@ fn dripped(c: Connection, b: Array<UInt8>) -> Result<Bool, NetError> {
     while at < b.length {
         let to = if at + 7 < b.length { at + 7 } else { b.length }
         await c.write(b.slice(at, to))?
-        await sleep(0)
+        await sleep(Duration.nanos(0))
         at = to
     }
     return Ok(true)
@@ -1262,6 +1253,6 @@ test "an answer in pieces, a refusal and a lost connection" {
     let heard = await join(server) ?? []
     let mut run: Array<UInt8> = [23, 7, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 253, 0, 1]
     run.append(bytes("x"))
-    assertEq(hexEncodeBytes(heard.slice(heard.length - run.length)), hexEncodeBytes(run))
+    assertEq(hexEncode(heard.slice(heard.length - run.length)), hexEncode(run))
     db.close()
 }

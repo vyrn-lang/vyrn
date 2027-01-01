@@ -1,6 +1,6 @@
 import { importsOf } from "./guidecode"
-import { quotedList, branch, lookup, entriesOf, vyrnStems, fenced } from "./gensrc"
-import { readFile, listDirKinds } from "std/fs"
+import { quotedList, branch, lookup, documentedStems } from "./gensrc"
+import { readFile, listDir } from "std/fs"
 
 /// `uses` are the modules a file's code imports; `tests` the ones only its
 /// `test` and `bench` blocks import, as the loader decides it (`testImports`).
@@ -33,31 +33,14 @@ gen fn usesOf(dir: String, name: String, shown: String) -> Uses {
     return Uses { path: shown.copy(), uses: uses.copy(), tests: tests }
 }
 
-/// The subdirectories of `dir`. A file listed as a directory is an input the
-/// cache lists again on every hit.
-gen fn dirsOf(dir: String) -> Array<String> {
-    let names = match listDirKinds(dir) {
-        Ok(names) => names.copy(),
-        Err(why) => [],
-    }
-    let mut out: Array<String> = []
-    for name in names {
-        if name.endsWith("/") {
-            out.push(name.substring(0, name.byteLength - 1))
-        }
-    }
-    return out
-}
-
 gen fn walk(root: String, sub: String, depth: Int64) -> Array<Uses> {
     let dir = if sub.byteLength == 0 { root.copy() } else { root + "/" + sub }
-    let dirs = dirsOf(dir)
     let mut out: Array<Uses> = []
-    for entry in entriesOf(dir) {
-        let shown = if sub.byteLength == 0 { entry.copy() } else { sub + "/" + entry }
-        if entry.endsWith(".vyrn") {
-            out.push(usesOf(dir, entry, shown))
-        } else if depth > 0 && dirs.includes(entry) {
+    for entry in listDir(dir) ?? [] {
+        let shown = if sub.byteLength == 0 { entry.name.copy() } else { sub + "/" + entry.name }
+        if entry.name.endsWith(".vyrn") {
+            out.push(usesOf(dir, entry.name, shown))
+        } else if depth > 0 && entry.isDir {
             for deeper in walk(root, shown, depth - 1) {
                 out.push(deeper)
             }
@@ -94,13 +77,8 @@ gen fn depthOf(m: String, all: Array<String>, edges: Array<Uses>, walking: Array
 }
 
 export gen fn moduleDeps(stdDir: String, examplesDir: String) -> Code {
-    // The graph draws what the reference lists, and `std/task` imports the fenced runtime.
-    let mut all: Array<String> = []
-    for m in vyrnStems(stdDir) {
-        if !fenced(m) {
-            all.push(m.copy())
-        }
-    }
+    // The graph draws what the reference lists, and `std/task` imports the closed runtime.
+    let all = documentedStems(stdDir)
     let mut edges: Array<Uses> = []
     for m in all {
         edges.push(usesOf(stdDir, m + ".vyrn", m))

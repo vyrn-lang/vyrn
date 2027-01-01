@@ -31,7 +31,6 @@ const SHELL_MARK = 'class="wordmark"';
 const PAGE_TAGS = {
   "docs/index.vyx": "docs.html",
 };
-const DOCS_TAGS = ["docs/std/[module].vyx"];
 
 function tagsOf(src) {
   return [...src.matchAll(/<Icon\s([^>]*?)\/>/g)].map((m) => ({
@@ -77,7 +76,7 @@ test("every template carrying tags is one this gate maps to pages", async () => 
   carrying.sort();
   assert.deepEqual(
     carrying,
-    [SHELL, ...Object.keys(PAGE_TAGS), ...DOCS_TAGS].sort(),
+    [SHELL, ...Object.keys(PAGE_TAGS)].sort(),
     "a template gained `<Icon>` tags and this file does not know which pages it makes — add it to PAGE_TAGS",
   );
 });

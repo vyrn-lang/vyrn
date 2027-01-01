@@ -1,0 +1,82 @@
+/// Patches of 40 corners and 56 triangles, by a mesh shader or by corners, and a check that fails.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Ink, Pixel, Placed, Renderer, Size, Triangle, flat, ink } from "std/scene"
+import { Vec4, vec3 } from "std/vector"
+
+/// A page of `across` by `across` patches, each a grid of 7 by 4 cells of two triangles.
+type Page = { across: Int64, corners: Int64, odd: Array<Bool>, bad: Int64 }
+
+type Corner = { at: Vec4, u: Float32, v: Float32, odd: Bool, patch: Int64 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+fn size(page: Page, patch: Int64) -> Size { return Size { corners: page.corners, triangles: 56 } }
+
+fn joins(page: Page, patch: Int64, t: Int64) -> Triangle {
+    let a = t / 2 / 7 * 8 + t / 2 % 7
+    return if t % 2 == 0 { Triangle { a: a, b: a + 1, c: a + 9 } } else { Triangle { a: a, b: a + 9, c: a + 8 } }
+}
+
+fn corner(page: Page, patch: Int64, i: Int64) -> Corner {
+    let u = Float32(i % 8) / 7.0
+    let v = Float32(i / 8) / 4.0
+    let wide = 2.0 / Float32(page.across)
+    let x = (Float32(patch % page.across) + u) * wide - 1.0
+    let y = (Float32(patch / page.across) + v) * wide - 1.0
+    return Corner { at: flat(x, y), u: u, v: v, odd: page.odd[(patch + patch / page.across) % 2 + page.bad], patch: patch }
+}
+
+fn color(page: Page, c: Corner, pixel: Pixel) -> Ink {
+    return ink(vec3(0.0, c.u, if c.odd { 1.0 } else { 0.0 }))
+}
+
+/// Counts the pixels whose patch is not the one that lies there.
+fn wrongIn(pixels: Array<UInt32>, across: Int64) -> Int64 {
+    let mut wrong = 0
+    for i in 0..pixels.length {
+        let x = i % 64 * across / 64
+        let y = (63 - i / 64) * across / 64
+        let blue: UInt32 = if (x + y) % 2 == 1 { 255 } else { 0 }
+        if pixels[i] & 255 != blue || pixels[i] >> 16 != 0 {
+            wrong += 1
+        }
+    }
+    return wrong
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(renderer) = Renderer.hidden(gpu, 64, 64, 1) else { return 1 }
+    let Ok(all) = renderer.patches(size, joins, corner, color) else {
+        print(renderer.failure())
+        return 1
+    }
+    // The last draw has 160,000 patches, more than one command takes.
+    for across in [1, 2, 8, 64, 400] {
+        if let Some(frame) = renderer.next() {
+            frame.background(vec3(1.0, 0.0, 0.0))
+            frame.draw(all, across * across, Page { across: across, corners: 40, odd: [false, true], bad: 0 })
+        }
+        let pixels = renderer.pixels() ?? []
+        if across <= 64 {
+            print("\{across}: \{wrongIn(pixels, across)} of \{pixels.length} pixels are wrong")
+        } else {
+            let mut bare = 0
+            for v in pixels {
+                if v >> 16 != 0 {
+                    bare += 1
+                }
+            }
+            print("\{across}: \{bare} pixels are bare")
+        }
+    }
+    if let Some(frame) = renderer.next() {
+        frame.draw(all, 4, Page { across: 2, corners: 40, odd: [false, true], bad: 5 })
+    }
+    let _ = renderer.pixels()
+    print("a failed check stopped nothing")
+    return 0
+}

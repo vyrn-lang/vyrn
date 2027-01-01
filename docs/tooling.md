@@ -77,21 +77,22 @@ many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
 `wasmtime run` lacks these imports and refuses such a module.
 
-A module that uses `std/gpu` imports `vyrn_gpu.hostLanes(code, size, spans,
-count, lanes, how) -> ran`, `hostSend(at, size) -> ran`, `hostHome(at, size) ->
-ran` and `hostDrop(at)` (compiler.md, "A kernel called from a program"). `vyrn
-run` and a native binary run the kernel through the machine's Vulkan driver, on
-a discrete GPU first. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
-picks the device with that name, a software one included. `VYRN_GPU_LOG=1`
+A program that uses `std/gpu` calls std's C library `gpu` (compiler.md, "A kernel
+called from a program"). `vyrn run`, which holds that library and needs no clang for it,
+and a native binary run the kernel through the machine's Vulkan driver, on a discrete GPU
+first. A module of `vyrn build --target wasm` and a page call no C, so `Gpu.open()` is
+`None` there. `VYRN_GPU=off` uses none, and `VYRN_GPU=<part of a name>`
+picks the devices with that name, a software one included. `VYRN_GPU_LOG=1`
 prints a line per kernel on stderr: the device, whether it ran, and the bytes
-it copied to the device and back, and a line per array copied by itself. The
+it copied to the device and back, and a line per array copied by itself, from another
+GPU too. A group prints a line for each GPU with the lanes it ran. The
 first is the kernel `Gpu.open()` tries.
 
 The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
 of an export the time the host began the call. A host waits out real time
 before it delivers a timer, but the time the program computes never moves a
-later deadline: a loop of work and `sleep(10)` keeps its rate, and wakes at
+later deadline: a loop of work and `sleep(Duration.millis(10))` keeps its rate, and wakes at
 once when it falls behind. So the order of wakes is `vyrn test`'s on every
 host and machine. A reply is delivered when it arrives, and now becomes its
 arrival. `vyrn test` delivers every pending reply, in start order, before the
@@ -317,6 +318,11 @@ it, and prints `ok`. It also runs the instantiation bound, so a `check` that
 passes predicts that `build` terminates. `run` refuses what `check` refuses,
 with the same sentence.
 
+A file in another language is checked by the module that reads it: the one its
+`languages` entry in `vyrn.json` names, or `std/grammar` for a `.syntax` file.
+`vyrn check orders.calc` prints what the editor shows on `orders.calc`. Any other
+command that takes a program refuses such a file.
+
 Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,
@@ -354,24 +360,34 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--set name,..]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
 
-`--set name,..` gives the build names that a translator of `std/fncode` reads. A name
-no translator of the program states with `reading` is refused.
-`std/spirv` reads `native-float`. A kernel of `Float32` gives the CPU's bits, NaN
-payloads aside, and runs only where the driver promises to keep subnormals, to
-round to nearest even and to keep signed zeros, infinities and NaN. NVIDIA's 610.88
-does not promise the first. `--set native-float` runs the kernel there too, and
-then a result may differ from the CPU's where a subnormal takes part. It is a build
-option, because whether results must match is the program's property.
+A kernel of `Float32` gives the CPU's bits, NaN payloads aside, and runs only where the
+driver promises to keep subnormals, to round to nearest even and to keep signed zeros,
+infinities and NaN. NVIDIA's 610.88 does not promise the first.
+`--set std/spirv.nativeFloat=true` runs the kernel there too, and then a result may
+differ from the CPU's where a subnormal takes part. It is a build setting, because
+whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
 Windows). The route is the same module through `wasm2c`, compiled by clang
 with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
 `wasm-rt`. The module stays beside the output as `<out>.wasm`.
+
+With `--quick`, the build takes a fraction of the time and the program runs slower.
+Every runtime check stays, so no time goes into proving that one can go, and
+`vyrn-x64` writes the finished program: its machine code, behind a host that `vyrn`
+carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a program
+that speaks TLS or uses `std/gpu`. If a project has C libraries of its own, clang compiles
+and links them. On Linux the program's own code comes from `vyrn-x64` even then. The
+program prints what a build without `--quick` prints. This works on Linux, macOS and
+Windows, each with an x86-64 or an ARM processor (AArch64). On any other machine, and for
+a program that uses something `vyrn-x64` does not know yet, clang compiles the program's
+code too, and the build says why. Theorems and contracts are proved or refused as in
+every build.
 
 A repeat build compiles only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.
@@ -416,7 +432,9 @@ prints `no tests` and exits 0. Timers wake in the order every host gives them wi
 waiting out their deadlines, so a test that sleeps an hour ends at once. `assert` and
 `assertEq` are legal only inside a test body. The root's test blocks are type-checked
 with the program and stripped from `run` and `build`; an imported module's are neither
-parsed nor checked.
+parsed nor checked. Every check at run time stays, also the ones a build proves away:
+a test is over sooner than such a proof. Under `--profile` the tests run as a build
+ships them.
 
 With no file, inside a project, it runs every module under the manifest's directory
 that declares a test; with a directory, every one under that. Each file runs in a
@@ -514,8 +532,8 @@ sockets. So these answer alike:
   it, and `vyrn build app.vyrn -o app` makes a native server, run as
   `./app --port 8080 --host 0.0.0.0`.
 - A `main` that ends with `return await serve(handle, Listen { host, port })`
-  or `return await serveArgs(handle)`, which reads `--port` and `--host`
-  (`std/serve`).
+  or `return await serveArgs(handle)`, which reads `--port`, `--host` and
+  `--max-body` and refuses any other argument (`std/serve`).
 
 On a loopback address the server refuses a request whose `Host` or `Origin`
 names another site (403), so no page elsewhere reaches a server on this
@@ -539,8 +557,11 @@ state keeps what the handler wrote, and heap blocks it held leak.
 
 `--workers N`, of `vyrn serve` and `vyrn dev` alone, runs `handle` on N threads, each with its own instance, which
 interleaves its own waiting requests as the one instance does; an idle worker
-takes the next connection. Startup refuses it, naming the call path, if `handle` reaches module
-state transitively, through a call or a function value. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
+takes the next connection. Startup refuses it, naming the call path, if `handle` changes module
+state, through a call or a function value too. `main` runs once, and each instance
+starts from a copy of the memory it leaves, so state that `handle` only reads is the same in all of them.
+So the server needs about that much memory for each worker.
+Startup also refuses a program that, before it serves, leaves a file or a connection open or calls a C library, as `std/gpu` does, because a copy of the memory does not hold those. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
 line stays atomic.
 
 ### `vyrn dev [--port N] [--workers N]`
@@ -679,8 +700,7 @@ compile, except `--contract`.
   no effect but `trap`; it traps only by a kept check or a `panic`, which ends
   the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
-  and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
+  array or record of them, so `Float64` is a named reason; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
   integers and `Bool`, `packed` for 8- and 16-bit integers held in `u32`
@@ -792,6 +812,8 @@ policy.
 | `server`, `client`, `public` | `vyrn dev`'s server module, client module and static directory |
 | `dependencies` | alias to import specifier; `import { x } from "alias"` |
 | `toolchain` | tool name to version: `wasmtime`, `cargo-nextest`, `wabt`, `simde`, `binaryen`, `lean` |
+| `settings` | build settings and their values, for every command: `{ "std/log.lowest": "Debug" }` |
+| `build` | `{ "settings": { .. } }`, which `vyrn build` reads over `settings` |
 | `nativeTarget` | the default for `--native-target` |
 | `audience` | which directory segments are server, client or universal code |
 | `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |
@@ -816,6 +838,17 @@ are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `c` counts.
+
+A dependency that has its own C describes it in the `vyrn.json` of its
+directory. The root project allows it by name with `from`, the path of that
+directory:
+
+```json
+"c": { "sqlite3": { "from": "libs/sqlite" } }
+```
+
+An array beside `from` replaces the dependency's own. `from` cannot name a
+remote import, and the entry it names has no `from` itself.
 
 `on` holds what differs by host: an object of these arrays under `linux`,
 `macos` or `windows`. An array there replaces the library's own on that host.
@@ -1380,7 +1413,8 @@ all of them.
 To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is
 Markdown. A block that is one link to a program of `site/guide/` shows that
-program and what it prints; one to a file of `site/compare/` shows the same
+program and what it prints. One to another file there, such as a `.syntax`
+grammar, shows the file. One to a file of `site/compare/` shows the same
 program in several languages. One to a `.vyx` file of `std/` shows what that
 component takes, read from the file, and one to a file of `site/demos/` shows the
 example live with its source, or the source alone when the example takes props.
@@ -1393,7 +1427,8 @@ in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
 install commands, and the addresses that moved. `site/home.von`,
 `site/why.von` and `site/bench.von` hold the rows and the texts of those three pages. A
-refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`. The sidebar, the pager, the search index, the page heads, the sitemap and the
+refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`, and
+the others are in `site/home/`, with the output that `pagesays` compares in a `.stdout` file. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 

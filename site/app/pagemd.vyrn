@@ -1,7 +1,7 @@
 import { ContentBlock, ContentPage, Embed, Prose } from "std/content"
 import { PageHeader } from "./shape"
 import { pictureId, pictureMarkdown } from "./pictures"
-import { chapters, chapterAt, programOf, blockOf, blockSource, vyxOf } from "./guide"
+import { chapters, chapterAt, programOf, blockOf, blockSource, vyxOf, fileOf, fileText, endingOf } from "./guide"
 import { vyxMarkdown } from "./kit"
 import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"
 import { staticHref, staticName } from "std/static"
@@ -82,6 +82,9 @@ fn chapterMd(p: ContentPage<PageHeader>) -> String {
                     out = out + "Built output:\n\n" + fenced("", printed)
                 }
             }
+            if let Some(name) = fileOf(b) {
+                out = out + fenced(endingOf(name), fileText(name))
+            }
             if let Some(key) = vyxOf(b) {
                 out = out + vyxMarkdown(key)
             }
@@ -94,7 +97,7 @@ fn moduleMd(name: String) -> String {
     let mut out = "# std/\{name}\n\n" + apiIntro(name) + "\n"
     for e in apiEntries(name) {
         out = out + "\n## \{e.name}\n\n`\{e.kind}`, at line \{e.line}.\n\n"
-        out = out + fenced("vyrn", asMarkdown(markupString(e.sig)))
+        out = out + fenced("vyrn", e.sig)
         if e.doc != "" {
             out = out + e.doc + "\n\n"
         }

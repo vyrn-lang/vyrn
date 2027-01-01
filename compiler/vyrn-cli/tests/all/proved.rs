@@ -21,13 +21,7 @@ fn slash(p: &Path) -> String {
 #[test]
 fn std_proved_record_is_what_checking_std_gives() {
     let std = std_dir();
-    let mut files: Vec<PathBuf> = std::fs::read_dir(&std)
-        .expect("read std")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x == "vyrn"))
-        .collect();
-    files.sort();
+    let files = common::std_files(&std);
     let opts = vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&std)),
         expansions: vyrn_frontend::project::Expansions::shared(),
@@ -52,13 +46,16 @@ fn std_proved_record_is_what_checking_std_gives() {
         let Ok((program, _)) = loaded.0 else {
             panic!("{} checks", path.display());
         };
-        let stem = path.file_stem().and_then(|s| s.to_str()).expect("a stem");
+        let below = path.strip_prefix(&std).expect("a module of std");
+        let module = slash(&below.with_extension(""));
         // Every theorem the module states, its impls' included, is proved.
-        if let Err(why) = vyrn_lower::theorem::library(&program, &format!("std.{stem}")) {
+        if let Err(why) =
+            vyrn_lower::theorem::library(&program, &format!("std.{}", module.replace('/', ".")))
+        {
             panic!("{}: {why}", path.display());
         }
         for (p, k, ts) in vyrn_frontend::proved::rows(&program) {
-            text.push_str(&format!("{stem}\t{p}\t{k}\t{ts}\n"));
+            text.push_str(&format!("{module}\t{p}\t{k}\t{ts}\n"));
         }
     }
     let file = std.join("proved.lock");

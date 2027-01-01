@@ -1,0 +1,6 @@
+a_limit_holds_for_the_types_a_type_holds.vyrn:11:0: in `Outer<9>`, `P<Int64, 9>` breaks the `where` of `P`, `sizeOf<T>() * N <= 16`: `sizeOf<T>() * N` is 72
+a_limit_holds_for_the_types_a_type_holds.vyrn:12:0: in `Deep<2>`, `P<Int64, 3>` breaks the `where` of `P`, `sizeOf<T>() * N <= 16`: `sizeOf<T>() * N` is 24
+a_limit_holds_for_the_types_a_type_holds.vyrn:13:0: in `U<9>`, `UInt<9>` breaks the `where` of `UInt`: `N` is 9, and it must be 8, 16, 32 or 64
+a_limit_holds_for_the_types_a_type_holds.vyrn:14:0: in `V<3>`, `Simd<Int32, 3>` breaks the `where` of `Simd`: `sizeOf<T>() * N` is 12, and it must be 16, 32 or 64
+a_limit_holds_for_the_types_a_type_holds.vyrn:15:0: `P<Int8, 17>` breaks the `where` of `P`, `sizeOf<T>() * N <= 16`: `sizeOf<T>() * N` is 17
+a_limit_holds_for_the_types_a_type_holds.vyrn:16:0: in `Q<17>`, `P<Int8, 17>` breaks the `where` of `P`, `sizeOf<T>() * N <= 16`: `sizeOf<T>() * N` is 17

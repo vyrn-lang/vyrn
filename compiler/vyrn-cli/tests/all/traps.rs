@@ -129,8 +129,8 @@ fn no_trap_wording_is_spelled_outside_the_table() {
 
     let needles = needles();
     assert!(
-        needles.len() >= 20,
-        "the table should hold at least 20 wordings, \
+        needles.len() >= 15,
+        "the table should hold at least 15 wordings, \
          built {} needles",
         needles.len()
     );

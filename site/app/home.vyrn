@@ -1,42 +1,265 @@
 /// The main page's data, `site/home.von`, with the programs it names.
 import { von } from "std/content"
 import { document } from von("../home.von")
-import { refusedCode } from "./refusedcode"
-import { refusedLines, refusedSays } from refusedCode("../../compiler/vyrn-cli/tests/check", "main_page_")
-import { Booked, Door, HomePage, Refused, Shown } from "./shape"
-import { runBars, rustSpread } from "./bench"
-import { barsOf } from "./pictures"
+import { homeCode } from "./homecode"
+import { homeLines, homeMarks, homeRefused, homeSays, homeTyped } from homeCode("../home", "../../compiler/vyrn-cli/tests/check", "main_page_", "../content/tooling")
+import { Booked, Charted, Door, Feature, HomePage, Marked, Played, Shown, Step, Tried, Try, Typed, Written } from "./shape"
+import { Chart, charts } from "./bench"
+import { drawingHtml } from "./scenes"
 import { blockCode, blockOf, blockSource, chapterAt } from "./guide"
-import { terminalHtml } from "./code"
-import { metaOf } from "./meta"
+import { codeMarkup, escapeHtml, terminalHtml } from "./code"
+import { metaOf, stripTags } from "./meta"
 import { staticHref } from "std/static"
+import { Tab } from "std/components"
 import { Markup, TrustedMarkup } from "std/html"
+import { max } from "std/math"
 import { isSome } from "std/option"
-import { assert } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 
 export fn home() -> HomePage {
     return document()
 }
 
 /// A program as the page shows it. `says` is what the compiler prints for a refused
-/// program, otherwise what a run prints, or empty.
-export type Panel = { export file: String, export code: Markup, export says: Markup, export refused: Bool }
+/// program, otherwise what a run prints, or empty. `mark` is the line under the error, or
+/// what stands on the lines at the first step. `tips` are the reasons of an editor's marks.
+export type Panel = { export file: String, export code: Markup, export mark: Markup, export says: Markup, export refused: Bool, export tips: Array<Tip> }
+
+/// Why an editor's mark is there. `text` is Markdown.
+export type Tip = { export sign: String, export title: String, export text: String }
 
 export fn panelOf(shown: Shown) -> Panel {
     return match shown {
-        Refused(id) => Panel {
-            file: id + ".vyrn",
-            code: TrustedMarkup(String.join(refusedLines(id), "\n")),
-            says: TrustedMarkup(terminalHtml(refusedSays(id))),
-            refused: true,
+        Written(file) => Panel {
+            file: file.copy(),
+            code: if file.endsWith(".syntax") { codeMarkup("syntax", plain(String.join(homeLines(file), "\n"))) } else { TrustedMarkup(String.join(homeLines(file), "\n")) },
+            mark: TrustedMarkup(if homeRefused(file) { errorMark(homeLines(file), homeSays(file)) } else { "" }),
+            says: TrustedMarkup(said(homeSays(file))),
+            refused: homeRefused(file),
+            tips: [],
         },
+        Played(file, moves, steps) => Panel {
+            file: file.copy(),
+            code: TrustedMarkup(String.join(homeLines(file), "\n")),
+            mark: TrustedMarkup(stepMark(moves, stepsOf(shown)[0])),
+            says: TrustedMarkup(said(homeSays(file))),
+            refused: false,
+            tips: [],
+        },
+        Marked(file) => markedPanel(file),
         Booked(id) => Panel {
             file: id + ".vyrn",
             code: blockCode(id),
-            says: TrustedMarkup(if blockOf(id).output == "" { "" } else { terminalHtml(blockOf(id).output) }),
+            mark: TrustedMarkup(""),
+            says: TrustedMarkup(said(blockOf(id).output)),
             refused: false,
+            tips: [],
+        },
+        Typed(typed, program) => Panel {
+            file: if program == "" { "terminal" } else { program + ".vyrn" },
+            code: if program == "" { codeMarkup("console", homeTyped(typed)) } else { blockCode(program) },
+            mark: TrustedMarkup(""),
+            says: TrustedMarkup(if program == "" { "" } else { said(homeTyped(typed)) }),
+            refused: false,
+            tips: [],
         },
     }
+}
+
+/// Where a program stands at a step: the line `at`, and the tag behind column `col` of the
+/// line `by`. Both count from 0.
+export type Stand = { export at: Int64, export by: Int64, export col: Int64, export tag: String, export printed: Int64, export note: String }
+
+/// The steps of a program that a reader runs, or none.
+export fn stepsOf(shown: Shown) -> Array<Stand> {
+    return match shown {
+        Played(file, moves, steps) => standsIn(homeLines(file), steps),
+        Written(file) => [],
+        Marked(file) => [],
+        Booked(id) => [],
+        Typed(typed, program) => [],
+    }
+}
+
+fn standsIn(lines: Array<String>, steps: Array<Step>) -> Array<Stand> {
+    let mut out: Array<Stand> = []
+    for s in steps {
+        let by = lineAt(lines, s.by)
+        out.push(Stand { at: lineAt(lines, s.at), by: by, col: plain(lines[by]).byteLength + 1, tag: s.tag.copy(), printed: s.printed, note: s.note.copy() })
+    }
+    return out
+}
+
+fn stepMark(moves: String, s: Stand) -> String {
+    return "<i class=\"at\" style=\"--at:\{s.at}\"></i><b class=\"tag \{moves}\" style=\"--at:\{s.by};--col:\{s.col}\">\{escapeHtml(s.tag)}</b>"
+}
+
+type LineText = { line: Int64, text: String }
+
+type PlaceText = { line: Int64, col: Int64, text: String }
+
+type Mark = { line: Int64, col: Int64, sign: String, title: String, text: String }
+
+type EditorMarks = { lenses: Array<LineText>, hints: Array<PlaceText>, marks: Array<Mark> }
+
+fn marksOf(file: String) -> EditorMarks {
+    match fromJson<EditorMarks>(homeMarks(file)) {
+        Valid(marks) => {
+            return marks
+        },
+        Invalid(issues) => {
+            return panic("\{file}: \{issues[0].path}: \{issues[0].message}")
+        },
+    }
+}
+
+/// A program with the words an editor puts above its lines and the marks in them.
+fn markedPanel(file: String) -> Panel {
+    let shown = marksOf(file)
+    let lines = homeLines(file)
+    let mut tips: Array<Tip> = []
+    let mut out: Array<String> = []
+    for i in 0..lines.length {
+        for l in shown.lenses {
+            if l.line == i + 1 {
+                out.push("<span class=\"lens\">\{escapeHtml(l.text)}</span>")
+            }
+        }
+        let mut line = lines[i].copy()
+        for h in shown.hints {
+            if h.line == i + 1 {
+                line = inserted(line, h.col - 1, "<span class=\"hint\">\{escapeHtml(h.text)}</span>")
+            }
+        }
+        let mut pushed = 0
+        for m in shown.marks {
+            if m.line == i + 1 {
+                line = inserted(line, m.col - 1 + pushed, "<button type=\"button\" class=\"glyph\" data-tip=\"\{tips.length}\" aria-label=\"\{escapeHtml(m.title)}\">\{escapeHtml(m.sign)}</button>")
+                pushed += 1
+                tips.push(Tip { sign: m.sign.copy(), title: m.title.copy(), text: m.text.copy() })
+            }
+        }
+        out.push(line)
+    }
+    return Panel {
+        file: file.copy(),
+        code: TrustedMarkup(String.join(out, "\n")),
+        mark: TrustedMarkup(""),
+        says: TrustedMarkup(""),
+        refused: false,
+        tips: tips,
+    }
+}
+
+/// `line`, which is markup, with `piece` behind its first `col` characters.
+fn inserted(line: String, col: Int64, piece: String) -> String {
+    let mut i = 0
+    let mut seen = 0
+    while i < line.byteLength {
+        let closes = line.substring(i, line.byteLength).startsWith("</")
+        if seen == col && !closes {
+            break
+        }
+        if line[i] == '<' {
+            while line[i] != '>' {
+                i += 1
+            }
+        } else {
+            if line[i] == '&' {
+                while line[i] != ';' {
+                    i += 1
+                }
+            }
+            // A character of several bytes counts once.
+            while i + 1 < line.byteLength && line[i + 1] >= 128 && line[i + 1] < 192 {
+                i += 1
+            }
+            seen += 1
+        }
+        i += 1
+    }
+    return line.substring(0, i) + piece + line.substring(i, line.byteLength)
+}
+
+fn said(text: String) -> String {
+    return if text == "" { "" } else { terminalHtml(text) }
+}
+
+/// The line, from 0, whose text starts with `start`. The lines are markup.
+fn lineAt(lines: Array<String>, start: String) -> Int64 {
+    for i in 0..lines.length {
+        if plain(lines[i]).trim().startsWith(start) {
+            return i
+        }
+    }
+    return panic("no line of the program starts with `\{start}`")
+}
+
+fn plain(line: String) -> String {
+    return stripTags(line).replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
+/// A wave under the word that `says`, a message such as `age.vyrn:4:19: ..`, points at. The
+/// line counts from 1. Column 0 is the whole line.
+fn errorMark(lines: Array<String>, says: String) -> String {
+    let place = says.split(":")
+    let at = (Int64.parse(place[1]) ?? 1) - 1
+    let text = plain(lines[at])
+    let col = Int64.parse(place[2]) ?? 0
+    let from = if col > 0 { col - 1 } else { text.byteLength - text.trimStart().byteLength }
+    let mut to = from
+    while to < text.byteLength && (col == 0 || isWord(text[to])) {
+        to += 1
+    }
+    return "<i class=\"wave\" style=\"--at:\{at};--col:\{from};--len:\{max(to - from, 1)}\"></i>"
+}
+
+fn isWord(b: UInt8) -> Bool {
+    return b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z' || b >= '0' && b <= '9'
+}
+
+/// A tab of a group and what it opens.
+export type Pane = { export id: String, export note: String, export drawing: Markup, export panel: Panel, export steps: Array<Stand> }
+
+export fn panesOf(group: String, tries: Array<Try>) -> Array<Pane> {
+    let mut out: Array<Pane> = []
+    for t in tries {
+        out.push(Pane { id: paneId(group, out.length), note: t.note.copy(), drawing: drawingHtml(t.drawing), panel: panelOf(t.code), steps: stepsOf(t.code) })
+    }
+    return out
+}
+
+export fn tabsOf(group: String, tries: Array<Try>) -> Array<Tab> {
+    let mut out: Array<Tab> = []
+    for t in tries {
+        out.push(Tab { id: paneId(group, out.length), label: t.label.copy() })
+    }
+    return out
+}
+
+fn paneId(group: String, at: Int64) -> String {
+    return "\{group}-\{at + 1}"
+}
+
+/// The programs of a group, or none for a group of charts.
+export fn triesOf(f: Feature) -> Array<Try> {
+    return match f.shows {
+        Tried(tries) => tries.copy(),
+        Charted => [],
+    }
+}
+
+export fn speedCharts() -> Array<Chart> {
+    return charts(document().engines, document().own)
+}
+
+export fn chartTabs() -> Array<Tab> {
+    return speedCharts().map(c -> Tab { id: c.id.copy(), label: c.label.copy() })
+}
+
+/// The program whose number a reader changes.
+export fn opening() -> Panel {
+    return panelOf(Written { written: document().opening })
 }
 
 export fn doorHref(d: Door) -> String {
@@ -45,26 +268,35 @@ export fn doorHref(d: Door) -> String {
     return staticHref(at[0]) + (if at.length > 1 { "#" + at[1] } else { "" })
 }
 
-export fn speedBars() -> Markup {
-    return TrustedMarkup(barsOf(runBars(document().engines)))
-}
-
-/// How far one program stands from the sum.
-export fn speedSpread() -> String {
-    let spread = rustSpread()
-    return "Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust."
+fn allTries() -> Array<Try> {
+    let mut out: Array<Try> = []
+    for f in document().groups {
+        for t in triesOf(f) {
+            out.push(t.copy())
+        }
+    }
+    return out
 }
 
 test "every program of the main page is there, and a refused one says why" {
-    let mut all: Array<Shown> = [document().opening.copy()]
-    for p in document().points {
-        all.push(p.code.copy())
-    }
-    for s in all {
-        match s {
-            Refused(id) => {
-                assert(refusedLines(id).length > 3)
-                assert(refusedSays(id).startsWith(id + ".vyrn:"))
+    for t in allTries() {
+        match t.code {
+            Written(file) => {
+                assert(homeLines(file).length > 3)
+                assert(!homeRefused(file) || homeSays(file).startsWith(file + ":"))
+            },
+            Played(file, moves, steps) => {
+                let most = homeSays(file).split("\n").length
+                for s in steps {
+                    assert(lineAt(homeLines(file), s.at) > 0)
+                    assert(s.printed <= most)
+                }
+            },
+            Marked(file) => {
+                assert(marksOf(file).marks.length > 0)
+            },
+            Typed(typed, program) => {
+                assert(homeTyped(typed).startsWith(typed))
             },
             Booked(id) => {
                 assert(blockSource(id).byteLength > 0)
@@ -73,10 +305,12 @@ test "every program of the main page is there, and a refused one says why" {
     }
 }
 
-test "every door of the main page opens a page" {
+test "every link of the main page opens a page" {
     let mut doors = document().doors.copy()
-    for p in document().points {
-        doors.push(p.more.copy())
+    for f in document().groups {
+        for d in f.items {
+            doors.push(d.copy())
+        }
     }
     for r in document().racks {
         for d in r.items {
@@ -86,6 +320,19 @@ test "every door of the main page opens a page" {
     for d in doors {
         let path: String = d.path.copy()
         let page = path.split("#")[0].copy()
-        assert(isSome(metaOf(page)) || isSome(chapterAt(page)))
+        if !isSome(metaOf(page)) && !isSome(chapterAt(page)) {
+            panic("no page at \{page}")
+        }
     }
+}
+
+test "the wave is under the word that the message names" {
+    assertEq(errorMark(["fn f() {", "    let a = Age(5)"], "a.vyrn:2:17: no"), "<i class=\"wave\" style=\"--at:1;--col:16;--len:1\"></i>")
+    assertEq(errorMark(["fn f() {", "    g(t)"], "a.vyrn:2:0: no"), "<i class=\"wave\" style=\"--at:1;--col:4;--len:4\"></i>")
+}
+
+test "a mark stands behind its column, outside of the colours that end there" {
+    assertEq(inserted("  <span>ab</span>c", 4, "!"), "  <span>ab</span>!c")
+    assertEq(inserted("a &lt; b", 3, "!"), "a &lt;! b")
+    assertEq(inserted("ab", 2, "!"), "ab!")
 }

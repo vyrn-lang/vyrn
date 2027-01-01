@@ -3,6 +3,23 @@
 The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
 supplies.
 
+## UInt
+
+```vyrn
+type UInt<N: UInt32> where N == 8 || N == 16 || N == 32 || N == 64
+```
+
+An unsigned integer of `N` bits: `UInt<64>` is `UInt64`.
+
+## UInt64.parse
+
+```vyrn
+fn UInt64.parse(s: String) -> Option<UInt64>
+```
+
+`s` as a decimal number: digits and nothing else. `None` for any other
+text and for a number that does not fit.
+
 ## UIntN.clz
 
 ```vyrn

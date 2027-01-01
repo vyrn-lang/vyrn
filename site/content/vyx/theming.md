@@ -18,7 +18,7 @@ The file `std/uikit/ui.json` contains the values of all components: sizes such a
 Copy the folder `std/uikit` into your project, edit its `ui.json`, and pass the copy as the kit:
 
 ```vyrn
-import { signUp } from componentsWith("./components", "./uikit")
+import { signUp } from components("./components", "./uikit")
 ```
 
 After you add a colour named `brand`, all components accept it:

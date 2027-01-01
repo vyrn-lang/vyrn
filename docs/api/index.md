@@ -1,7 +1,6 @@
 # API Reference
 
 - [std/answer](std/answer.md) — The stream a handler answers a request with: `serveStream` hands it over, and
-- [std/args](std/args.md) — Command-line argument parsing over `args()`, in Vyrn.
 - [std/arith](std/arith.md) — Arithmetic in the logic, proved in Vyrn: the laws a number type states, and the theorems the `ring` and `omega` tactics rest on.
 - [std/arrays](std/arrays.md) — Higher-order array helpers such as `any` and `sortBy`, and std's impls of
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
@@ -10,7 +9,6 @@
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
-- [std/c](std/c.md) — Text and pointers a C library hands back, for the code the compiler writes.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
@@ -27,21 +25,24 @@
 - [std/decimal](std/decimal.md) — `Decimal`, a decimal number held exactly: `0.1 + 0.2 == 0.3`, for prices
 - [std/deflate](std/deflate.md) — Compression: DEFLATE (RFC 1951) and its gzip form (RFC 1952), which
 - [std/deque](std/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
+- [std/desktop](std/desktop.md) — Shows a `.vyx` component in a window of its own. Vyrn draws it, without a browser.
 - [std/diag](std/diag.md) — A generator reports a diagnostic, anchored in a file it read.
 - [std/dom](std/dom.md) — The program's side of a mounted view: what `web/vyrn-dom.js` calls after each
 - [std/dotenv](std/dotenv.md) — `.env` files: the settings of a development machine, one `NAME=value` a
+- [std/draw](std/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
+- [std/duration](std/duration.md) — A length of time: how long `sleep` waits, when `timeout` gives up, how long a
 - [std/embed](std/embed.md) — A file's text, read while the program compiles and linked as a constant.
-- [std/env](std/env.md) — Environment variables: the settings a deployment hands a program without
+- [std/env](std/env.md) — What a program is started with: its arguments, and the environment variables, the
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
 - [std/fncode](std/fncode.md) — A checked function as data, for a library that turns it into code of another machine.
+- [std/font](std/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/forms](std/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/fs](std/fs.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/grammar](std/grammar.md) — The language of a `.syntax` file: the file format, `std/syntax.syntax`, which
-- [std/grammar.editor](std/grammar.editor.md) — Editor support for the `.syntax` files `std/grammar` reads.
 - [std/graphql](std/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/heap](std/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
@@ -52,7 +53,6 @@
 - [std/htmljson](std/htmljson.md) — A view tree as the JSON that `web/vyrn-dom.js` builds: the answer of a page to a browser
 - [std/htmlspec](std/htmlspec.md) — What HTML allows: its elements, their attributes and what each may hold.
 - [std/http](std/http.md) — The REST projection: hand-written routes over the same
-- [std/http.editor](std/http.editor.md) — Editor support for the generators `std/http` exports.
 - [std/http1](std/http1.md) — HTTP/1.1 and WebSocket messages as bytes: what `std/serve` reads off a
 - [std/httpclient](std/httpclient.md) — HTTP/1.1 requests over the sockets of `std/net` and `std/tls`: how
 - [std/httpwire](std/httpwire.md) — The connection an HTTP/1.1 client sends its request over: what
@@ -62,7 +62,7 @@
 - [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/int32](std/int32.md) — The home of `Int32`: its methods are those of every size, in `std/int64`.
 - [std/int64](std/int64.md) — The home of `Int64` and of the methods of every `Int<N>`. `Int64.parse(s)`
-- [std/io](std/io.md) — Standard output and standard error: `print` and `printError` write a value and a newline.
+- [std/io](std/io.md) — Standard input, output and error: `print` and `printError` write a value and a newline,
 - [std/json](std/json.md) — The JSON value tree and its canonical writer.
 - [std/json5](std/json5.md) — A JSON5 reader that builds the `Json` tree of `std/json`.
 - [std/jsondec](std/jsondec.md) — The untyped half of `fromJson`, and the generator of the
@@ -71,8 +71,9 @@
 - [std/kerneltests](std/kerneltests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/keys](std/keys.md) — Keys a container is known to hold, which the compiler proves present, so a
 - [std/lawful](std/lawful.md) — Lawful equality and hashing: the protocols whose impls prove `==` is
+- [std/layout](std/layout.md) — Places the elements of a view in a window: blocks, rows and columns of flexbox, and lines
 - [std/live](std/live.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
-- [std/log](std/log.md) — The home of `Logger`, the handle `logger(name)` gives: its levels, which the
+- [std/log](std/log.md) — Log lines with a name and a level: `logger("api").info("ready")` writes
 - [std/logic](std/logic.md) — The logic's own types and the definitions theorems read: a value of a
 - [std/map](std/map.md) — The home of `Map<K, V>`, the hash map that keeps insertion order: its keys,
 - [std/mapmodel](std/mapmodel.md) — The logic's model of a `Map<K, V>`: its entries in insertion order, each
@@ -89,10 +90,13 @@
 - [std/order](std/order.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/packed](std/packed.md) — Packed fields: how a request to the host and its reply cross the boundary.
 - [std/par](std/par.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/paragraph](std/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
+- [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/perm](std/perm.md) — Permutations: `perm(xs, ys)` states in a clause that two arrays hold the
 - [std/permit](std/permit.md) — Permits: a limit on how many tasks do one thing at the same time, such as
 - [std/places](std/places.md) — Memory allocators written in Vyrn, and the regions that use them.
+- [std/png](std/png.md) — PNG pictures, read into pixels and written from them.
 - [std/postgres](std/postgres.md) — PostgreSQL databases, over TCP, TLS or a Unix socket.
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
 - [std/random](std/random.md) — Deterministic pseudo-randomness with a host-seeded escape.
@@ -100,9 +104,9 @@
 - [std/regex](std/regex.md) — A regular expression that searches, counts and replaces.
 - [std/result](std/result.md) — Failure as a value: `Result<T, E>` is `Ok(T)` or `Err(E)`, and nothing
 - [std/rpc](std/rpc.md) — Typed RPC as a library, built on generator imports.
-- [std/rpc.editor](std/rpc.editor.md) — Editor support for the generators `std/rpc` exports.
 - [std/s3](std/s3.md) — Files in S3 and in every store that speaks its protocol, such as R2, MinIO
 - [std/scan](std/scan.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/scene](std/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
 - [std/screen](std/screen.md) — Tests of a view without a browser: show it, find its elements, click and type, and
 - [std/seqmodel](std/seqmodel.md) — The logic's model of an array: a list of its elements, and the
 - [std/serve](std/serve.md) — An HTTP/1.1 server: `serve` listens and answers every request with a
@@ -115,10 +119,11 @@
 - [std/sql](std/sql.md) — SQL queries whose values never become SQL text, and typed rows from what
 - [std/sqlite](std/sqlite.md) — SQLite databases: a file, or memory, that the program reads and writes with
 - [std/sqlpool](std/sqlpool.md) — Queries and transactions over the pool of a database server. `std/postgres`
-- [std/static](std/static.md)
+- [std/static](std/static.md) — A router's pages as files, for a host that only serves files: documents, data, relative links, a sitemap, and a check of every link.
 - [std/storage](std/storage.md)
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)
+- [std/style](std/style.md) — Reads the part of CSS a desktop app draws, and gives each element of a view its style.
 - [std/sum](std/sum.md) — The exact sum of an `Array<Float64>`, written in Vyrn.
 - [std/symbolmap](std/symbolmap.md) — The symbol map of a generated module: for each
 - [std/syntax](std/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
@@ -133,19 +138,18 @@
 - [std/tls](std/tls.md) — TLS on a connection of `std/net`: what a client says and hears is encrypted,
 - [std/turns](std/turns.md) — Runs of a loop's turns on several CPU threads.
 - [std/tw](std/tw.md) — Theme-derived utility classes as a checked type. `tw(theme)` reads
-- [std/tw.editor](std/tw.editor.md) — Editor support for the theme modules `std/tw` writes.
 - [std/ui](std/ui.md) — File-based routing as a generator: `pages(dir)` scans a
-- [std/ui.editor](std/ui.editor.md) — Editor support for the `.vyx` pages `std/ui` claims.
 - [std/uikit](std/uikit.md) — What the components in `std/uikit` share, and the folder itself.
 - [std/uint32](std/uint32.md) — The home of `UInt32`: its methods are those of every size, in `std/uint64`.
 - [std/uint64](std/uint64.md) — The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
 - [std/uuid](std/uuid.md) — UUIDs (RFC 9562): random ids, ids that sort by the time they were made, and
+- [std/vector](std/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
 - [std/viewstate](std/viewstate.md) — The state of the components a view shows, which outlives each render of it.
 - [std/von](std/von.md) — VON, Vyrn Object Notation, Vyrn's literal grammar saved to a file.
 - [std/vyx](std/vyx.md) — The `.vyx` single-file component compiler, in comptime-pure Vyrn.
 - [std/vyx-hints](std/vyx-hints.md) — Accessibility, security and performance rules for `.vyx` components.
-- [std/vyx.editor](std/vyx.editor.md) — Editor support for the `.vyx` files `std/vyx` claims.
 - [std/websocket](std/websocket.md) — Two-way WebSockets: a function that talks with one client, and topics that
+- [std/window](std/window.md) — Windows of the desktop, and what a person does in them.
 - [std/wire](std/wire.md) — What the drivers of network databases share: an address, a connection that
 - [std/wsaccept](std/wsaccept.md) — How a server proves in its handshake that it speaks WebSocket: `std/http`
 - [std/wsclient](std/wsclient.md) — A WebSocket client: `connectWebSocket` opens one, and what it answers is the

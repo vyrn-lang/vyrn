@@ -1,14 +1,14 @@
 # Devices: a GPU, an NPU or CPU threads as a value
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
-`fill`, `map`, `reduce` and arrays that stay on the device, on `Gpu`, `FloatGpu` and `Cpu.threads()`
-(`std/kernels`, `std/gpu`). Everything under "Not built" waits
+`fill`, `map`, `reduce` and arrays that stay on the device, and `Tensors` with `matmul` of
+`Int8`, on `Gpu` and `Cpu.threads()` (`std/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
 
 ```vyrn
-protocol Kernels { fill, map, reduce, .. }  // Gpu, FloatGpu, Cpu.threads()
+protocol Kernels { fill, map, reduce, .. }  // Gpu, Cpu.threads()
 protocol Tensors { matmul, conv, .. }       // Npu, Gpu, Cpu
 protocol Digest  { sha256, .. }             // a hashing ASIC, Cpu
 
@@ -23,8 +23,35 @@ let weights = dev.fill(1000000, i -> weigh(xs, k, i))
   Nothing falls back by itself. A chain is one type with the protocols that all
   its members have.
 - A device's impl lives in std or in a library, over its host API: Vulkan,
-  Metal, WebGPU, WebNN, CUDA, DirectML. It is an external boundary.
+  Metal, WebGPU, WebNN, CUDA, DirectML. It is an external boundary. The library's
+  translator writes the kernel's code and its host function runs it
+  (`docs/compiler.md`), as `std/spirv` and `std/c/gpu.c` do for Vulkan.
 - `VYRN_GPU_LOG=1` says which device ran each call.
+
+## Several GPUs
+
+```vyrn
+let gpus = Gpu.all()                       // the best first
+print(gpus[0].info().name)
+let a = gpus[0].start(n, i -> weigh(xs, i))   // returns at once
+let b = gpus[1].start(n, i -> price(ys, i))
+let (weights, prices) = (a.finish(), b.finish())
+
+let both = DeviceGroup.of(gpus)            // a device of its own, for one long kernel
+let all = both.fill(n, i -> weigh(xs, i))
+```
+
+- `info()` is what the driver says of one GPU: its name, kind, maker, driver, memory and
+  largest array. A field an API may lack is an `Option`. It is for choosing and for sizes; what
+  a kernel may use is in the device's type.
+- A group is a `DeviceGroup<Gpu>`. It takes any device type that implements `Shares`, three
+  members that run one kernel on several devices, and has no `info()` of its own.
+- A group gives the results of one GPU. It hands out parts of the lanes, and a faster GPU
+  takes more of them.
+- Each GPU of a group gets a copy of every array the kernel reads. A `parallel` loop also
+  copies each array it writes to all of them and back.
+- A `DeviceArray` is on the GPU that made it, and `keep` and `send` on a group put it on
+  each. A kernel on another GPU gets it copied once, through the program's memory.
 
 ## What a kernel may run
 
@@ -40,10 +67,14 @@ time holds a function to the rules of every device it may be.
 A type gives one result on every device. `Int64` and narrower integers do so on
 Vulkan. `Float32` does where the driver promises to keep subnormals and signed
 zeros and to round to nearest even, and only such a GPU runs a kernel of it.
-`--set native-float` gives that up for a build. A GPU may run integers exactly and
-not `Float32`, so there are two to open: `FloatGpu.open()` is `None` where the
+`--set std/spirv.nativeFloat=true` gives that up for a build. A GPU may run integers exactly and
+not `Float32`, so a program names the float types it needs: `Gpu.open<Float32>()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
-`vyrn check`. `reduce` has one fixed order on every device: each run of 256
+`vyrn check`. `Float16` is a promise of its own: a Tesla T4 makes it and not the one of
+`Float32`, so `Gpu.open<Float16>()` finds it. There the operators of `Float16` are
+instructions of the GPU. On that T4 they made a kernel of 1,000 operations on each of
+4,000,000 numbers take 7 ms, against 112 ms as `std/narrow` computes them, and a sum of
+256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each run of 256
 elements from its first, then `zero` and the runs' answers in order. So a sum of
 `Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
@@ -109,9 +140,9 @@ threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds:
 | collatz | 4,000 | 1,035 | 545 | 681 |
 | collatz | 16,000 | 1,163 | 1,683 | 2,940 |
 | collatz | 4,000,000 | 44,367 | 407,634 | 902,386 |
-| mandelbrot, `--set native-float` | 16,000 | 1,995 | 1,357 | 1,861 |
-| mandelbrot, `--set native-float` | 64,000 | 2,424 | 5,014 | 7,385 |
-| mandelbrot, `--set native-float` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 16,000 | 1,995 | 1,357 | 1,861 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 64,000 | 2,424 | 5,014 | 7,385 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
 | `i * k + 1` | 256,000 | 1,918 | 2,615 | 1,176 |
 | `i * k + 1` | 4,000,000 | 29,587 | 42,756 | 20,062 |
 
@@ -125,9 +156,9 @@ those of the RTX runs:
 | collatz | 16,000 | 553 | 1,677 | 392 | 1,221 |
 | collatz | 64,000 | 566 | 4,989 | 828 | 5,136 |
 | collatz | 4,000,000 | 4,028 | 293,844 | 49,435 | 371,431 |
-| mandelbrot, `--set native-float` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
-| mandelbrot, `--set native-float` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
-| mandelbrot, `--set native-float` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
+| mandelbrot, `--set std/spirv.nativeFloat=true` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
 | `i * k + 1` | 1,000,000 | 1,495 | 1,904 | 2,359 | 1,245 |
 | `i * k + 1` | 4,000,000 | 4,302 | 5,109 | 10,706 | 5,085 |
 | `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |
@@ -175,6 +206,62 @@ A turn of a few operations belongs on the threads at every size, because they
 work in the program's memory and the arrays have to cross to the GPU and back.
 A long turn wins on the T4 from about 64,000 turns.
 
+Up to 200 steps of collatz per lane on one Tesla T4 and on a group of two (driver 580,
+Vulkan) on 2026-12-31 at 7c6c8674, the fastest of three runs of 11 turns, in
+microseconds:
+
+| Lanes | `fill`, one | `fill`, two | `map`, one | `map`, two | 256 counters, one | 256 counters, two |
+|---|---|---|---|---|---|---|
+| 1,000 | 305 | 622 | 366 | 726 | 334 | 610 |
+| 64,000 | 731 | 1,142 | 952 | 1,359 | 750 | 1,127 |
+| 1,000,000 | 3,749 | 3,395 | 4,707 | 4,875 | 3,672 | 3,286 |
+| 4,000,000 | 15,540 | 11,655 | 18,978 | 17,926 | 14,433 | 11,445 |
+| 16,000,000 | 75,727 | 42,254 | 95,292 | 82,483 | 64,884 | 32,035 |
+
+Two GPUs take longer below about 1,000,000 of these lanes. `map` gains less, because
+each GPU gets the whole array.
+
+A `parallel` loop's totals are in the GPU's own memory while it runs. Before, each update
+crossed to the program's memory. On the same T4, 4,000,000 updates of 256 counters and
+a sum took 39,183 microseconds before and 7,031 after, and 16,000,000 lanes of
+collatz with counters took 138 ms before, on one GPU or on two. The counters in the
+table of `parallel` loops above were measured before.
+
+A GPU without integers of 64 bits runs the second form of a kernel, where each is two
+words. Both forms on one Tesla T4 (driver 580, Vulkan) on 2026-12-31 at b743a84c, the best
+of three runs of 7 turns, in milliseconds:
+
+| Kernel | Lanes | 64-bit integers | Two words |
+|---|---|---|---|
+| one multiplication of `Int32` | 4,000,000 | 2.9 | 2.9 |
+| 256 reads of an `Int32` array | 4,000,000 | 10.5 | 11.4 |
+| 1,000 steps in `Int32` | 4,000,000 | 4.6 | 10.0 |
+| 1,000 multiplications of `Int64` | 4,000,000 | 11.6 | 22.3 |
+| 3,000 shifts of `Int64` | 4,000,000 | 16.1 | 22.5 |
+| 400 divisions of small `Int64` | 4,000,000 | 17.8 | 19.4 |
+| 200 divisions of large `Int64` | 400,000 | 2.2 | 19.8 |
+
+The `Int32` kernel counts its steps in an `Int64`, which is what takes the time there.
+
+`matmul` runs on the matrix unit of that T4. The same product as a kernel of the program,
+kept on the device too, on 2026-12-31 at 1dd77154, the best of 5 turns in the second of two
+runs, in milliseconds, with the same results:
+
+| Rows, inner, columns | `matmul` | Kernel |
+|---|---|---|
+| 256, 256, 256 | 0.06 | 0.17 |
+| 512, 512, 512 | 0.18 | 0.94 |
+| 1,024, 1,024, 1,024 | 0.92 | 6.80 |
+| 2,048, 2,048, 2,048 | 7.0 | 65.0 |
+| 1,000, 1,000, 1,000 | 1.24 | 7.10 |
+| 64, 4,096, 512 | 0.22 | 1.22 |
+
+Sizes the tiles of the unit do not divide, as 1,000, are filled up with zeros first, by
+kernels whose time is in the table.
+
+`robustBufferAccess` is on: a module that reads past an array gets a value of the
+program or 0. Over 63 rows the median time with it was 0.99 of the time without it.
+
 ## What the language has, and lacks
 
 Tried on 2026-12-25 with a `Kernels` protocol whose `fill` is generic and takes
@@ -198,11 +285,11 @@ a lambda:
 
 ## Open
 
-- A record as an element. A kernel holds integers, `Bool`, `Float32` and `read`
-  arrays and records of them, and `vyrn check` refuses any other function by its calls and
-  line.
+- A union, an `Option` or an array of fixed size as an element or a result. A kernel holds
+  integers, `Bool`, `Float32`, records of them and `read` arrays of either, and `vyrn check`
+  refuses any other function by its calls and line.
 
 ## Not built
 
-`Npu` and `Tensors`, `Digest` and other fixed-function protocols, and every host
+`Npu`, the other members of `Tensors`, `Digest` and other fixed-function protocols, and every host
 API but Vulkan.

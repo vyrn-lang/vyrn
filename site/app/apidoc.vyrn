@@ -1,5 +1,5 @@
-import { highlightSrc, lineStarts } from "./hl"
-import { quotedList, branch, lookup, vyrnStems, fenced } from "./gensrc"
+import { lineStarts } from "./hl"
+import { quotedList, branch, lookup, documentedStems } from "./gensrc"
 import { join } from "std/code"
 import { markdownLine, plainLook } from "std/markdown"
 import { assertEq } from "std/assert"
@@ -13,16 +13,23 @@ gen fn offsetOf(starts: Array<Int64>, t: Token) -> Int64 {
     return starts[t.line - 1] + t.col - 1
 }
 
-/// The brace rule goes first: a record's closing `}` is itself in column 1. A
-/// signature with no body, an `intrinsic fn`'s, ends at the next line that
-/// starts in column 1.
+/// The brace rule goes first: a record's closing `}` is itself in column 1. A brace between a
+/// function's parentheses is of a default value, not the body. A signature with no body, an
+/// `intrinsic fn`'s, ends at the next line that starts in column 1.
 gen fn sigEnd(toks: Array<Token>, from: Int64, head: String) -> Int64 {
     let mut depth = 0
+    let mut parens = 0
     let mut i = from
     while i < toks.length {
         let t = toks[i]
+        if t.kind == "punct" && t.text == "(" {
+            parens = parens + 1
+        }
+        if t.kind == "punct" && t.text == ")" {
+            parens = parens - 1
+        }
         if t.kind == "punct" && t.text == "{" {
-            if depth == 0 && head == "fn" {
+            if depth == 0 && parens == 0 && head == "fn" {
                 return i
             }
             depth = depth + 1
@@ -116,10 +123,24 @@ gen fn implOwner(toks: Array<Token>, i: Int64) -> String {
     return toks[j].text.copy()
 }
 
+/// The types a module declares and does not export.
+gen fn privateTypes(toks: Array<Token>) -> Array<String> {
+    let mut out: Array<String> = []
+    let mut i = 0
+    while i + 1 < toks.length {
+        if toks[i].text == "type" && toks[i].col == 1 {
+            out.push(toks[i + 1].text.copy())
+        }
+        i = i + 1
+    }
+    return out
+}
+
 /// An export at column 1, and each member of an inherent impl block, named
-/// `T.f` as `vyrn doc` names it.
+/// `T.f` as `vyrn doc` names it. A type the module keeps to itself shows no member.
 gen fn exportsOf(src: String, toks: Array<Token>) -> Array<Entry> {
     let starts = lineStarts(src)
+    let hidden = privateTypes(toks)
     let mut out: Array<Entry> = []
     let mut docBuf: Array<String> = []
     let mut docEnd = 0 - 2
@@ -136,6 +157,9 @@ gen fn exportsOf(src: String, toks: Array<Token>) -> Array<Entry> {
         } else {
             if t.col == 1 && t.kind == "keyword" && t.text == "impl" {
                 owner = implOwner(toks, i)
+                if hidden.includes(owner) {
+                    owner = ""
+                }
             } else if t.col == 1 && t.text == "}" {
                 owner = ""
             }
@@ -204,50 +228,14 @@ gen fn headerDoc(toks: Array<Token>) -> String {
     return String.join(out, "\n")
 }
 
-fn indentOf(line: String) -> Int64 {
-    return line.byteLength - line.trimStart().byteLength
-}
-
-/// A doc comment as Markdown. Lines two blanks deep, after a blank line or a `:`, are a program.
+/// A doc comment as Markdown: outside its fences, each doc link is a link of the page.
 fn docMarkdown(doc: String, names: Array<String>) -> String {
-    let lines = doc.split("\n")
     let mut out: Array<String> = []
     let mut fenced = false
-    let mut item = false
-    let mut margin = 0
-    let mut i = 0
-    while i < lines.length {
-        let line = lines[i]
-        let flat = line.trim()
-        let depth = indentOf(line)
-        if margin > 0 && flat != "" && depth < 2 {
-            out.push("```")
-            out.push("")
-            margin = 0
-        }
-        if flat.startsWith("```") && margin == 0 {
-            out.push(if flat == "```" && !fenced { "```vyrn" } else { flat.copy() })
-            fenced = !fenced
-        } else if fenced {
-            out.push(line.copy())
-        } else if margin > 0 {
-            out.push(line.substring(if depth < margin { depth } else { margin }, line.byteLength))
-        } else {
-            let last = if i > 0 { lines[i - 1].trim() } else { "" }
-            item = flat.startsWith("- ") || item && flat != ""
-            if depth > 1 && !item && (last == "" || last.endsWith(":")) {
-                out.push("")
-                out.push("```vyrn")
-                margin = depth
-                out.push(flat.copy())
-            } else {
-                out.push(linked(line, names))
-            }
-        }
-        i = i + 1
-    }
-    if margin > 0 {
-        out.push("```")
+    for line in doc.split("\n") {
+        let fence = line.trim().startsWith("```")
+        out.push(if fence || fenced { line.copy() } else { linked(line, names) })
+        fenced = fence != fenced
     }
     return String.join(out, "\n")
 }
@@ -297,28 +285,21 @@ fn summaryOf(doc: String) -> String {
     return markdownLine(linked(flat.substring(0, cut), []), plainLook())
 }
 
-/// A `Markup` holding `html`, which this file rendered.
-gen fn trusted(html: String) -> Code {
-    return vyrn"TrustedMarkup(\{html})"
-}
-
 export gen fn apiDocs(stdDir: String) -> Code {
     let mut mods: Array<Mod> = []
-    for name in vyrnStems(stdDir) {
-        if !fenced(name) {
-            let src = match readFile(stdDir + "/" + name + ".vyrn") {
-                Ok(text) => text,
-                Err(why) => "",
-            }
-            let toks = lex(src)
-            mods.push(Mod {
-                name: name.copy(),
-                doc: headerDoc(toks),
-                entries: exportsOf(src, toks),
-                tests: testNames(toks),
-                internal: isInternal(toks),
-            })
+    for name in documentedStems(stdDir) {
+        let src = match readFile(stdDir + "/" + name + ".vyrn") {
+            Ok(text) => text,
+            Err(why) => "",
         }
+        let toks = lex(src)
+        mods.push(Mod {
+            name: name.copy(),
+            doc: headerDoc(toks),
+            entries: exportsOf(src, toks),
+            tests: testNames(toks),
+            internal: isInternal(toks),
+        })
     }
 
     let mut names: Array<String> = []
@@ -342,9 +323,8 @@ export gen fn apiDocs(stdDir: String) -> Code {
         intros.push(branch("m", m.name, vyrn"\{docMarkdown(m.doc, exported)}"))
         let mut es: Array<Code> = []
         for e in m.entries {
-            let sig = trusted(highlightSrc(e.sig))
             let doc = docMarkdown(e.doc, exported)
-            es.push(vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{sig}, doc: \{doc}, line: \{e.line} }")
+            es.push(vyrn"DocEntry { name: \{e.name}, kind: \{e.kind}, sig: \{e.sig}, doc: \{doc}, line: \{e.line} }")
         }
         let entries = join(es, vyrn", ")
         entryLists.push(branch("m", m.name, vyrn"[\{entries}]"))
@@ -360,7 +340,6 @@ export gen fn apiDocs(stdDir: String) -> Code {
     let testsFn = lookup("docTests", "m", vyrn"Array<String>", testLists, vyrn"[]")
     let countFn = lookup("docCount", "m", vyrn"Int64", counts, vyrn"0")
     return vyrn"""
-        import { Markup, TrustedMarkup } from "std/html"
         /// Every documented module, sorted.
         export fn docModules() -> Array<String> { return \{modules} }
         /// The modules that state a language, or export to modules they name: one may export nothing to a program.
@@ -369,8 +348,8 @@ export gen fn apiDocs(stdDir: String) -> Code {
         \{summaryFn}
         /// A module's header block, as Markdown.
         \{introFn}
-        export type DocEntry = { name: String, kind: String, sig: Markup, doc: String, line: Int64 }
-        /// A module's exports in declaration order, each signature coloured by the compiler's classifier and its doc comment as Markdown.
+        export type DocEntry = { name: String, kind: String, sig: String, doc: String, line: Int64 }
+        /// A module's exports in declaration order, each doc comment as Markdown.
         \{entriesFn}
         /// The name of every `test` block the module keeps, in source order.
         \{testsFn}
@@ -386,11 +365,8 @@ test "a doc link to an export links its entry, and any other reads as code" {
     assertEq(linked("[`b`](x) and [a]", ["b"]), "[`b`](x) and [a]")
 }
 
-test "the shapes of a doc comment are Markdown" {
-    assertEq(docMarkdown("one\ntwo", []), "one\ntwo")
-    assertEq(docMarkdown("so:\n    let a = 1\n\n      b\nend", []), "so:\n\n```vyrn\nlet a = 1\n\n  b\n```\n\nend")
-    assertEq(docMarkdown("- a\n    more", []), "- a\n    more")
-    assertEq(docMarkdown("```\n  [`x`]\n```", []), "```vyrn\n  [`x`]\n```")
+test "a doc comment keeps its code as written and links the text around it" {
+    assertEq(docMarkdown("[`x`]\n```vyrn\n  [`x`]\n```\n[`x`]", ["x"]), "[`x`](#e-x)\n```vyrn\n  [`x`]\n```\n[`x`](#e-x)")
 }
 
 test "the summary is the first sentence of the first paragraph" {

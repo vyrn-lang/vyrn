@@ -1,0 +1,8 @@
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { toFloat16 } from "std/narrow"
+
+fn main() -> Int64 {
+    let dev = Gpu.open<Float16>() ?? Cpu.threads()
+    return dev.fill(4, i -> toFloat16(Float32(i))).length
+}

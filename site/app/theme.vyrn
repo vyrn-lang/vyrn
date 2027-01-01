@@ -1,6 +1,6 @@
 import { Html, el, A, TrustedMarkup, Raw } from "std/html"
 import { meta } from "std/ui"
-import { readFile, listDir } from "std/fs"
+import { FileError, readFile, listDir } from "std/fs"
 import { assert, assertEq } from "std/assert"
 
 /// Before the stylesheet link in every head: the colour scheme, the colours of the
@@ -74,17 +74,17 @@ fn paperColours() -> Array<String> {
 }
 
 /// The files in `site/public/css` in name order, which is the cascade order.
-export fn siteSheet() -> Result<String, String> {
+export fn siteSheet() -> Result<String, FileError> {
     let mut sheet = ""
-    for name in listDir("site/public/css")? {
-        sheet = sheet + readFile("site/public/css/\{name}")?
+    for entry in listDir("site/public/css")? {
+        sheet = sheet + readFile("site/public/css/\{entry.name}")?
     }
     return Ok(stripCssComments(sheet))
 }
 
-/// What only the playground needs, beside [`siteSheet`].
-export fn playSheet() -> Result<String, String> {
-    return Ok(stripCssComments(readFile("site/public/play.css")?))
+/// `site/public/<name>`, which one page needs beside [`siteSheet`].
+export fn pageSheet(name: String) -> Result<String, FileError> {
+    return Ok(stripCssComments(readFile("site/public/\{name}")?))
 }
 
 /// It skips quoted strings, because `content: "/*"` is legal CSS.
@@ -152,7 +152,7 @@ test "the published stylesheet keeps every rule and none of the prose" {
 
     let shipped = match siteSheet() {
         Ok(text) => text,
-        Err(why) => why,
+        Err(why) => "\{why}",
     }
     assert(shipped.contains(".band { padding: var(--sect) 0;"))
     assert(!shipped.contains("/*"))

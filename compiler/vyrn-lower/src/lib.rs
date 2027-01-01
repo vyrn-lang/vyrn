@@ -20,9 +20,12 @@ mod fact_flow;
 mod factcert;
 pub use factcert::{Modeled, MODELED};
 pub mod attempts;
+mod decide;
 pub mod facts;
 mod fixpoint;
+mod idle;
 pub mod insight;
+mod join;
 pub mod kernel;
 pub mod lanes;
 mod laws;
@@ -33,6 +36,7 @@ pub mod provenance;
 pub mod rules;
 pub mod sends;
 pub mod stdrows;
+mod swaps;
 pub mod theorem;
 pub mod totals;
 pub mod typed;
@@ -388,7 +392,7 @@ impl<'a> Lowered<'a> {
     /// The instances declared in the root module, which `vyrn emit-lowered`
     /// prints by default.
     pub fn root(&self) -> impl Iterator<Item = &Instance<'a>> {
-        self.instances.iter().filter(|i| i.func.module.is_none())
+        (self.instances.iter()).filter(|i| i.func.module.is_none() && !i.func.is_side())
     }
 
     pub fn exprs(&self) -> usize {
@@ -412,7 +416,7 @@ pub fn render(program: &Program, world: &World, source: &str) -> String {
     let mut out = format!("; vyrn lowered {VERSION} -- {source}\n");
     for inst in lowered.root() {
         out.push('\n');
-        if let Some(body) = world.body_of(&inst.spelling()) {
+        if let Some(body) = world.emitted_of(&inst.spelling()) {
             out.push_str(&body.render());
             continue;
         }
@@ -675,10 +679,19 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the member of its role a builtin's call runs on its argument
     /// `a`, where the impl is generic: only that member has an instance.
     fn argument_member(&mut self, role: vyrn_frontend::prelude::Role, a: &Expr) {
+        let own = |t: &Type| {
+            vyrn_frontend::types::type_key(t).and_then(|k| self.impls.get(role.name(), &k))
+        };
+        // A type over another without the impl answers with that type's.
+        let base = |t: &Type| match t {
+            Type::Named(_) if own(t).is_none() => {
+                Some(vyrn_frontend::types::resolved(t, self.decls).into_owned())
+            }
+            _ => None,
+        };
         let generic = |t: &Type| {
-            vyrn_frontend::types::type_key(t)
-                .and_then(|k| self.impls.get(role.name(), &k))
-                .is_some_and(|i| !i.type_params.is_empty())
+            let over = base(t);
+            own(over.as_ref().unwrap_or(t)).is_some_and(|i| !i.type_params.is_empty())
         };
         // The written type answers without a copy unless a parameter heads it.
         let ty = match self.recorded.node_types.get(&a.id()) {
@@ -689,6 +702,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             _ => None,
         };
         if let Some(ty) = ty {
+            let ty = base(&ty).unwrap_or(ty);
             self.member_instance(role, 0, &ty);
         }
     }
@@ -735,9 +749,13 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         };
         let mut solved = HashMap::new();
-        vyrn_frontend::types::solve_param(&imp.ty, &l, &mut solved);
+        let mut solve = |p, a| {
+            let a = vyrn_frontend::types::taken_as(p, a, self.decls);
+            vyrn_frontend::types::solve_param(p, &a, &mut solved);
+        };
+        solve(&imp.ty, &l);
         for p in f.operands() {
-            vyrn_frontend::types::solve_param(&p.ty, &r, &mut solved);
+            solve(&p.ty, &r);
         }
         if let Some(callee) = imp.member(&f.name) {
             self.calls.push((callee, solved));
@@ -761,7 +779,8 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         };
         let mut solved = HashMap::new();
-        vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
+        let on = vyrn_frontend::types::taken_as(&imp.ty, &ty, self.decls);
+        vyrn_frontend::types::solve_param(&imp.ty, &on, &mut solved);
         if let Some(callee) = imp.member(&f.name) {
             self.calls.push((callee, solved));
         }
@@ -826,6 +845,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &checked,
+            self.decls,
         );
         self.calls.push((f, solved));
     }
@@ -842,19 +862,21 @@ impl<'a, 'r> Walk<'a, 'r> {
             }
             _ => apply_arg(&Bound::Type(Type::Param(f.into())), &self.chain),
         };
-        let Some(callee) = self.impls.static_member(&fixed, name) else {
+        let Some((callee, on)) = self.impls.static_member(&fixed, name, self.decls) else {
             return;
         };
         let Some(target) = self.functions.iter().find(|g| g.name == callee) else {
             return;
         };
         let tys = args.iter().map(|a| self.recorded(a).map(Cow::Owned));
-        let solved = member_args(
+        let mut solved = member_args(
             target,
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &[],
+            self.decls,
         );
+        solved.extend(on);
         self.calls.push((callee, solved));
     }
 
@@ -1204,20 +1226,30 @@ struct Walked<'a> {
     lambda_bodies: std::collections::HashSet<NodeId>,
 }
 
-/// [`walk`] of `f`'s body, or for a given body the calls its stored row
+/// `func`'s type parameters by name, each at its argument.
+fn subst_of(func: &Function, type_args: &[Bound]) -> BTreeMap<String, Bound> {
+    (func.type_params.iter().map(|tp| tp.name.clone()))
+        .zip(type_args.iter().cloned())
+        .collect()
+}
+
+/// [`walk`] of `f`'s body at the type arguments `args`, or for a given body the calls its stored row
 /// keeps, with no facts and no lambda body.
 fn walk_of<'a>(
     recorded: &checker::Recorded,
     program: &'a Program,
     f: &'a Function,
-    subst: HashMap<String, Bound>,
+    args: &[Bound],
     given: &crate::stdrows::Given,
 ) -> Walked<'a> {
     match &f.body {
-        vyrn_frontend::ast::Body::Written(b) => walk(recorded, program, b, subst, Some(&f.ret)),
+        vyrn_frontend::ast::Body::Written(b) => {
+            let subst = subst_of(f, args).into_iter().collect();
+            walk(recorded, program, b, subst, Some(&f.ret))
+        }
         vyrn_frontend::ast::Body::Given(_) => Walked {
             facts: NodeTypes::default(),
-            calls: given.calls(f),
+            calls: given.calls(f, args),
             lambda_bodies: Default::default(),
         },
     }
@@ -1495,11 +1527,7 @@ fn build<'a>(
     // thread would. `ahead` holds a walk for each of the first bodies in the
     // queue, so a body queued after the wave waits for the next one.
     let mut ahead: VecDeque<Walked> = VecDeque::new();
-    let subst_of = |func: &Function, type_args: &[Bound]| -> BTreeMap<String, Bound> {
-        (func.type_params.iter().map(|tp| tp.name.clone()))
-            .zip(type_args.iter().cloned())
-            .collect()
-    };
+    let swaps = swaps::Patterns::of(program, |f| walk_of(recorded, program, f, &[], given).calls);
     while let Some((func_id, func, type_args)) = queue.pop_front() {
         let subst = subst_of(func, &type_args);
         let flat: HashMap<String, Bound> = subst.clone().into_iter().collect();
@@ -1524,9 +1552,8 @@ fn build<'a>(
                 },
                 || (),
                 |_, (_, f, args, kept)| {
-                    let flat = || subst_of(f, args).into_iter().collect();
                     kept.is_none()
-                        .then(|| walk_of(recorded, program, f, flat(), given))
+                        .then(|| walk_of(recorded, program, f, args, given))
                 },
             );
             for ((id, f, args, kept), fresh) in wave.into_iter().zip(fresh) {
@@ -1534,8 +1561,7 @@ fn build<'a>(
                     (Some(w), _) => w,
                     // `fresh` holds a walk for every body `kept` does not.
                     (None, fresh) => {
-                        let flat = subst_of(f, args).into_iter().collect();
-                        let w = fresh.unwrap_or_else(|| walk_of(recorded, program, f, flat, given));
+                        let w = fresh.unwrap_or_else(|| walk_of(recorded, program, f, args, given));
                         if let Some(ws) = &mut walks {
                             ws.keep(id, args, &w);
                         }
@@ -1571,6 +1597,20 @@ fn build<'a>(
                 .into_iter()
                 .map(|(f, s)| (f.to_string(), s)),
         );
+        if !swaps.is_empty() && !swaps.states(func_id) {
+            // An instance of a theorem's sides the limits refuse is a theorem not used.
+            follow(
+                &func.name,
+                &swaps.met(&calls),
+                &by_name,
+                program,
+                recorded,
+                decls,
+                &mut seen,
+                &mut queue,
+                &mut Vec::new(),
+            );
+        }
         follow(
             &func.name,
             &calls,
@@ -1630,10 +1670,11 @@ pub fn as_written<'a>(
     (program.functions.iter().enumerate())
         .filter(|(_, f)| !f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
         .filter(|(i, f)| keep(FnId::nth(*i), f))
-        .map(|(i, func)| {
+        // A given one was judged so in the load that wrote its rows.
+        .filter_map(|(i, func)| Some((i, func, func.body.written()?)))
+        .map(|(i, func, body)| {
             let func_id = FnId::nth(i);
             let type_args: Vec<Bound> = func.type_params.iter().map(|tp| tp.bound()).collect();
-            let body = func.body.written().expect("a generic is written");
             let facts = walk(&recorded, program, body, HashMap::new(), Some(&func.ret)).facts;
             Instance {
                 func,
@@ -1761,9 +1802,12 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
 /// argument where that argument's type has an impl: a row's own role, and
 /// `Show` for the builtins that render their argument.
 pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
-    use vyrn_frontend::prelude::{row_role, Role};
+    use vyrn_frontend::prelude::{builtin, intrinsic_op, row_role, Role, Spec};
     row_role(internal).or_else(|| {
-        matches!(internal, "print" | vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
+        let op = || intrinsic_op(internal).map(|op| &op.spec);
+        let spec = builtin(internal).and_then(|b| b.spec.as_ref()).or_else(op);
+        let renders = spec.is_some_and(|s| matches!(s, Spec::Renders(_)));
+        renders.then_some(Role::Show)
     })
 }
 
@@ -1775,8 +1819,9 @@ pub(crate) fn member_args<'t>(
     args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
     ret: Option<&Type>,
     checked: &[(String, Bound)],
+    decls: &dyn vyrn_frontend::types::Decls,
 ) -> HashMap<String, Bound> {
-    use vyrn_frontend::types::solve_param;
+    use vyrn_frontend::types::{solve_param, taken_as};
     // No argument's type names a constructor parameter alone (`traverse`'s
     // `G` stands under a function's result), so each takes the checker's
     // solution of the protocol member's, the k-th for the k-th.
@@ -1792,7 +1837,9 @@ pub(crate) fn member_args<'t>(
         |t: &Type| (!ctors.is_empty()).then(|| vyrn_frontend::types::substitute(t, &ctors));
     for (p, a) in target.params.iter().zip(args) {
         if let Some(a) = a {
-            solve_param(applied(&p.ty).as_ref().unwrap_or(&p.ty), &a, &mut solved);
+            let bound = applied(&p.ty);
+            let p = bound.as_ref().unwrap_or(&p.ty);
+            solve_param(p, &taken_as(p, &a, decls), &mut solved);
         }
     }
     if let Some(r) = ret {

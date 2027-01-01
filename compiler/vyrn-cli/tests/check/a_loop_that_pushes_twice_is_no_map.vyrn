@@ -1,0 +1,33 @@
+import { List, Nil, Cons, append } from "std/logic"
+
+fn mapped<A, B>(xs: List<A>, f: fn(A) -> B) -> List<B> {
+    return match xs {
+        Nil => Nil,
+        Cons(h, t) => Cons(f(h), mapped(t, f)),
+    }
+}
+
+theorem mappedNext<A, B>(xs: List<A>, v: A, f: fn(A) -> B) where mapped(append(xs, Cons(v, Nil)), f) == append(mapped(xs, f), Cons(f(v), Nil)) {
+    induction xs {
+        Nil => simp(append, mapped),
+        Cons(h, t), ih => simp(append, mapped, ih),
+    }
+}
+
+fn copyOf<A, B>(xs: Array<A>, f: fn(A) -> B) -> Array<B> {
+    let mut out: Array<B> = []
+    for x in xs { out.push(f(x)) out.push(f(x)) }
+    return out
+}
+
+theorem same<A, B>(xs: Array<A>, f: fn(A) -> B) where copyOf(xs, f) == mapped(xs, f) {
+    turns
+    simp(mapped)
+    intro(before, x, rest, more, out, sofar, next)
+    apply next
+    simp(mappedNext, sofar)
+}
+
+fn main() -> Int64 {
+    return copyOf([1], x -> x).length
+}

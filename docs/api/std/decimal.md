@@ -65,16 +65,6 @@ fn Decimal.scaled(units: BigInt, scale: Int64 where value >= 0) -> Decimal
 `units / 10^scale`: `Decimal.scaled(BigInt.of(1999), 2)` is 19.99, from
 an amount kept in cents.
 
-## Decimal.parse
-
-```vyrn
-fn Decimal.parse(s: String) -> Option<Decimal>
-```
-
-The number `s` writes: digits with an optional sign, fraction and
-exponent, `-12.50` or `1.2e-3`; `None` for any other text. An exponent
-past 9999 either way is `None` too, because its digits would fill memory.
-
 ## Decimal.round
 
 ```vyrn

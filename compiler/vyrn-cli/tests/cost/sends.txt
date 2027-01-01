@@ -1,13 +1,12 @@
 compiler/vyrn-cli/tests/cost/sends.vyrn
-fn looked(dev: Gpu, t: Table, turns: Int64) -> Int64
+fn looked(dev: Gpu<NoFloats>, t: Table, turns: Int64) -> Int64
    18  loop 1   index check: it needs the value of line 18 non-empty, and that value is the result of `Kernels$Gpu*Int64$fill(..)` at line 18, whose signature does not state it; index check: the value of line 18 is read from a field, an element or module state, and the compiler keeps no facts about such reads
        loop 1   each run on a GPU copies `t` there, because no device holds it
-fn chained(dev: Gpu, xs: Array<Int64>) -> Int64
+fn chained(dev: Gpu<NoFloats>, xs: Array<Int64>) -> Int64
    27           index check: it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
 fn main() -> Int64
    37           allocates `Array<Int64>`
    38           allocates `String` x2: rendering a value as text, `String`: joining Strings
-   39           allocates in `Gpu.open(..)` from std/gpu
    40           allocates `String` x2: rendering a value as text, `String`: joining Strings
                 each run on a GPU copies `xs` x2, the value of line 40 there, because no device holds it
    41           allocates `Array<Int64>`, `Table`, `String` x2: rendering a value as text, `String`: joining Strings
@@ -15,10 +14,10 @@ fn main() -> Int64
 fn scaled(dev: D, xs: Array<Int64>, by: Int64) -> Array<Int64>
    11           index check: it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
                 each run on a GPU copies `xs` there, because no device holds it
-summary: allocating rows 13 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 4 (1 in loops), checks proved 1 (0 in loops)
-  looked: trap-free: no, it keeps an index check at line 18; kernel: no, its effect set is alloc, module-state, trap
-  chained: trap-free: no, it calls `Gpu.keep` at line 27, which is not trap-free; kernel: no, its effect set is alloc, module-state, trap
+summary: allocating rows 12 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 4 (1 in loops), checks proved 1 (0 in loops)
+  looked: trap-free: no, it keeps an index check at line 18; kernel: no, its effect set is alloc, module-state, trap, device
+  chained: trap-free: no, it calls `Gpu.keep` at line 27, which is not trap-free; kernel: no, its effect set is alloc, module-state, trap, device
   threaded: trap-free: no, it calls `Cpu.reduce` at line 33, which is not trap-free; kernel: no, its effect set is alloc, trap
-  main: trap-free: no, it calls `looked` at line 41, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state, trap
+  main: trap-free: no, it calls `looked` at line 41, which is not trap-free; kernel: no, its effect set is alloc, write-output, module-state, trap, device
   scaled: trap-free: no, it calls `Cpu.fill` at line 11, which is not trap-free; kernel: no, its effect set is alloc, trap
   type Table: invariant width <= rows.length and width >= 1 (inferred); every body that writes one shows it

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use vyrn_frontend::ast::FnId;
 use vyrn_frontend::par::in_parallel;
 
 /// A join semilattice of finite height: the value an analysis keeps per body.
@@ -11,6 +12,23 @@ pub(crate) trait Lattice {
     /// Raises `self` to its join with `other` and returns whether `self`
     /// grew. A value that never grows past a finite height ends every loop.
     fn join(&mut self, other: &Self) -> bool;
+}
+
+/// Per row of `rows`, whether it is one of `seeds` or `next` leads to it from one. Each
+/// row's own are pushed once.
+pub(crate) fn closure<'a>(
+    rows: usize,
+    seeds: impl IntoIterator<Item = FnId>,
+    next: impl Fn(FnId) -> &'a [FnId],
+) -> Vec<bool> {
+    let mut seen = vec![false; rows];
+    let mut stack: Vec<FnId> = seeds.into_iter().collect();
+    while let Some(f) = stack.pop() {
+        if !std::mem::replace(&mut seen[f.index()], true) {
+            stack.extend(next(f));
+        }
+    }
+    seen
 }
 
 /// The strongly connected components of a call graph ([`components`]).

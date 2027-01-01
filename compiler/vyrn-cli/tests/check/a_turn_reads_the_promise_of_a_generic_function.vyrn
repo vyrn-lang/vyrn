@@ -1,0 +1,19 @@
+import { Cpu, Turns, Kernels } from "std/kernels"
+
+type Pool<T> = { id: Int64 }
+type Small = {}
+
+impl<T> Pool<T> {
+    fn lines(self, n: Int64) -> Turns where value.count == n {
+        return Cpu.threads().lanes(n)
+    }
+}
+
+fn main() -> Int64 {
+    let pool: Pool<Small> = Pool { id: 1 }
+    let mut xs = [0, 0, 0, 0]
+    parallel a in pool.lines(2) {
+        parallel i in pool.lines(2) { xs[2 * a + i] = i }
+    }
+    return 0
+}
