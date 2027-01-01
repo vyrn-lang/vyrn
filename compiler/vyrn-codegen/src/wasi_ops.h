@@ -19,6 +19,9 @@ typedef WSAPOLLFD poll_t;
 #include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
+#ifdef __linux__
+#include <sys/epoll.h>
+#endif
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -138,7 +141,8 @@ struct op {
     short events;
     uint64_t until;
     size_t of;
-    size_t place; /* where it is parked, from 1 */
+    size_t place;             /* where it is parked, from 1 */
+    struct op *kin, *beside; /* the next that is parked on `of`, and on `at` */
     void (*stop)(intptr_t);
     void (*end)(intptr_t);
     intptr_t on;
@@ -165,6 +169,12 @@ int vyrn_op_on(struct op* q, sock_t s, int close);
 /* Asks each operation that waits on the number `of` again: it was closed, or got
    back what a cancelled operation took. */
 void vyrn_ops_again(size_t of);
+
+/* The parked `q` is due at the event loop's next look. */
+void vyrn_op_due(struct op* q);
+
+/* A read of `s` filled its room, so more may be there. */
+void vyrn_sock_more(sock_t s);
 
 /* Milliseconds that only grow. */
 uint64_t vyrn_ms(void);

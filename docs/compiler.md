@@ -1417,9 +1417,11 @@ protocol: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
 `wasi_socket.c`.
 
 No socket blocks. An operation runs as far as it can when it starts; one that has
-to wait says for what, and the event loop polls all of those at once
+to wait says for what, and the event loop waits for all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
-or its time came. So a connection that waits costs no thread, a read waits beside
+or its time came. A native program on Linux names each socket to the system once
+(`epoll`) and hears only of those with news; every other host hands the whole list to
+`poll` each time. So a connection that waits costs no thread, a read waits beside
 a write, and a cancelled read leaves its bytes for the next. While replies are
 there, the loop polls once for each batch the last poll found and 16 replies more,
 so a program that never waits holds up no socket. The native host keeps the lines of

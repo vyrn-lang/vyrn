@@ -50,12 +50,15 @@ static size_t g_ndone;
    holds up none that does. */
 #define TURNS 16
 static size_t g_turns = 1;
-/* The parked operations, which only the event loop's thread reaches. Row `k` of
-   `g_polled` is what the operation `g_parked[k]` waits for; row 0 is the socket
-   that ends a poll (`wake`). */
+/* The parked operations, from 1, which only the event loop's thread reaches, and those
+   of them that are on a number, by its lowest bits. */
 static struct op** g_parked;
-static poll_t* g_polled;
 static size_t g_nparked, g_capparked;
+static struct op* g_kin[1024];
+#define KIN(of) (&g_kin[(of) % (sizeof g_kin / sizeof *g_kin)])
+/* No parked operation is due before this, 0 where none has a time. One that left may
+   have set it. */
+static uint64_t g_soonest;
 /* A socket that is connected to itself, from the first operation that waits,
    and whether the event loop polls. */
 static sock_t g_wake = NO_SOCK;
@@ -108,7 +111,38 @@ uint64_t vyrn_ms(void) {
 #endif
 }
 
+#ifdef __linux__
+/* What the system tells of each socket, by its number: whether it is asked, what it said
+   that no operation took yet, and the operations that wait for it. It tells each change
+   once (`EPOLLET`), so a socket is named to it once and a thousand silent ones cost a
+   wait nothing. */
+struct watch {
+    struct op* first;
+    uint32_t said;
+    int asked;
+};
+static struct watch* g_watch;
+static size_t g_nwatch;
+static int g_epoll = -1;
+
+static struct watch* watch_of(sock_t s) {
+    if ((size_t)s >= g_nwatch) {
+        size_t n = g_nwatch ? g_nwatch : 64;
+        while (n <= (size_t)s) n *= 2;
+        g_watch = realloc(g_watch, n * sizeof *g_watch);
+        if (!g_watch) oom();
+        memset(g_watch + g_nwatch, 0, (n - g_nwatch) * sizeof *g_watch);
+        g_nwatch = n;
+    }
+    return &g_watch[s];
+}
+#endif
+
 void vyrn_sock_open(sock_t s) {
+#ifdef __linux__
+    /* A new socket may have the number of a closed one. */
+    *watch_of(s) = (struct watch){0};
+#endif
 #ifdef _WIN32
     u_long on = 1;
     ioctlsocket(s, FIONBIO, &on);
@@ -144,42 +178,140 @@ static void open_wake(void) {
     vyrn_sock_open(g_wake);
 }
 
+#ifdef __linux__
+/* What `said` holds for the one that waits for `events`. */
+static uint32_t heard(uint32_t said, short events) {
+    uint32_t of = EPOLLERR | EPOLLHUP;
+    if (events & POLLIN) of |= EPOLLIN | EPOLLRDHUP;
+    if (events & POLLOUT) of |= EPOLLOUT;
+    return said & of;
+}
+
+/* What `w` said is taken. The end of a connection stays said. */
+static void take(struct watch* w, uint32_t said) {
+    w->said &= ~(said & (EPOLLIN | EPOLLOUT | EPOLLERR));
+}
+
+/* Whether what `q` waits for came before it waited. */
+static int came(struct op* q) {
+    if (q->at == NO_SOCK) return 0;
+    struct watch* w = watch_of(q->at);
+    uint32_t said = heard(w->said, q->events);
+    take(w, said);
+    return said != 0;
+}
+
+static void ask(sock_t s) {
+    struct epoll_event e = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data = {.fd = s}};
+    if (g_epoll < 0) g_epoll = epoll_create1(EPOLL_CLOEXEC);
+    if (g_epoll < 0 || (epoll_ctl(g_epoll, EPOLL_CTL_ADD, s, &e) && errno != EEXIST)) {
+        perror("host: no wait for a socket");
+        exit(1);
+    }
+}
+
+static void watch(struct op* q) {
+    if (q->at == NO_SOCK) return;
+    struct watch* w = watch_of(q->at);
+    q->beside = w->first;
+    w->first = q;
+    if (w->asked) return;
+    w->asked = 1;
+    ask(q->at);
+}
+
+static void unwatch(struct op* q) {
+    if (q->at == NO_SOCK) return;
+    struct op** at = &watch_of(q->at)->first;
+    while (*at != q) at = &(*at)->beside;
+    *at = q->beside;
+}
+
+void vyrn_sock_more(sock_t s) {
+    watch_of(s)->said |= EPOLLIN;
+}
+#else
+/* Row `k` is what the operation `g_parked[k]` waits for; row 0 is the socket that ends a
+   poll (`open_wake`). */
+static poll_t* g_polled;
+static size_t g_cappolled;
+
+static int came(struct op* q) {
+    (void)q;
+    return 0;
+}
+
+static void watch(struct op* q) {
+    if (g_cappolled < g_capparked) {
+        g_cappolled = g_capparked;
+        if (!(g_polled = realloc(g_polled, g_cappolled * sizeof *g_polled))) oom();
+    }
+    poll_t* row = &g_polled[q->place];
+    row->fd = q->at == NO_SOCK ? g_wake : q->at;
+    row->events = q->at == NO_SOCK ? 0 : q->events;
+    row->revents = 0;
+}
+
+/* The last one gets the place of `q`. */
+static void unwatch(struct op* q) {
+    g_polled[q->place] = g_polled[g_nparked];
+}
+
+void vyrn_sock_more(sock_t s) {
+    (void)s;
+}
+#endif
+
+/* `q` is due at `until`, where that is not 0. */
+static void due(uint64_t until) {
+    if (until && (!g_soonest || until < g_soonest)) g_soonest = until;
+}
+
+void vyrn_op_due(struct op* q) {
+    q->until = 1;
+    if (q->place) due(1);
+}
+
 /* Parks `q`, which waits. */
 static void park(struct op* q) {
     if (g_wake == NO_SOCK) open_wake();
     if (g_nparked + 1 >= g_capparked) {
         g_capparked = g_capparked ? g_capparked * 2 : 16;
-        g_parked = realloc(g_parked, g_capparked * sizeof *g_parked);
-        g_polled = realloc(g_polled, g_capparked * sizeof *g_polled);
-        if (!g_parked || !g_polled) oom();
+        if (!(g_parked = realloc(g_parked, g_capparked * sizeof *g_parked))) oom();
     }
-    size_t k = q->place = ++g_nparked;
-    g_parked[k] = q;
-    g_polled[k].fd = q->at == NO_SOCK ? g_wake : q->at;
-    g_polled[k].events = q->at == NO_SOCK ? 0 : q->events;
-    g_polled[k].revents = 0;
+    g_parked[q->place = ++g_nparked] = q;
+    q->kin = *KIN(q->of);
+    *KIN(q->of) = q;
+    due(q->until);
+    watch(q);
 }
 
 /* Takes `q` from its place, which the last one gets. */
 static void unpark(struct op* q) {
-    size_t k = q->place;
-    g_parked[k] = g_parked[g_nparked];
-    g_parked[k]->place = k;
-    g_polled[k] = g_polled[g_nparked--];
+    unwatch(q);
+    struct op** at = KIN(q->of);
+    while (*at != q) at = &(*at)->kin;
+    *at = q->kin;
+    g_parked[q->place] = g_parked[g_nparked--];
+    g_parked[q->place]->place = q->place;
     q->place = 0;
 }
 
 /* Runs `q` as far as it can. */
 static int step(struct op* q) {
-    q->at = NO_SOCK;
-    q->until = 0;
-    int how = q->now ? q->now(q) : OP_BLOCKS;
-    q->began = 1;
-    if (how == OP_WAITS) park(q);
-    return how;
+    for (;;) {
+        q->at = NO_SOCK;
+        q->until = 0;
+        int how = q->now ? q->now(q) : OP_BLOCKS;
+        q->began = 1;
+        if (how != OP_WAITS) return how;
+        if (came(q)) continue;
+        park(q);
+        return how;
+    }
 }
 
-/* Asks the parked `q` again. Returns whether it finished. */
+/* Asks the parked `q` again, which asks no other one. Returns whether it finished. */
 static int again(struct op* q) {
     unpark(q);
     if (step(q) != OP_DONE) return 0;
@@ -190,8 +322,10 @@ static int again(struct op* q) {
 }
 
 void vyrn_ops_again(size_t of) {
-    for (size_t k = g_nparked; k; k--)
-        if (g_parked[k]->of == of) again(g_parked[k]);
+    for (struct op *q = *KIN(of), *next; q; q = next) {
+        next = q->kin;
+        if (q->of == of) again(q);
+    }
 }
 
 static struct buf g_kept;
@@ -208,67 +342,100 @@ void vyrn_say(void) {
     g_kept.n = 0;
 }
 
-/* How many operations one look at the last poll's rows finishes. With a thousand
-   connections ready at once, a new connection or a timer waits for this many answers,
-   not for a thousand. A smaller number costs speed: a client that waits for each
-   small batch sleeps in between, and waking it makes each send dearer. */
+/* How many operations one look at the sockets finishes. With a thousand connections
+   ready at once, a new connection or a timer waits for this many answers, not for a
+   thousand. A smaller number costs speed: a client that waits for each small batch
+   sleeps in between, and waking it makes each send dearer. */
 #define LOOKS 128
+
+#ifdef __linux__
+/* Waits at most `ms` for the sockets, and asks the operations again whose socket is
+   ready. What is ready past `LOOKS` waits in the system for the next look. Returns
+   whether `g_wake` rang. */
+static int look(int ms) {
+    static struct epoll_event got[LOOKS];
+    static int asked;
+    if (!asked) asked = 1, ask(g_wake);
+    int rang = 0, n = epoll_wait(g_epoll, got, LOOKS, ms);
+    for (int k = 0; k < n; k++) {
+        sock_t s = got[k].data.fd;
+        rang |= s == g_wake;
+        struct watch* w = watch_of(s);
+        uint32_t said = w->said |= got[k].events;
+        for (struct op *q = w->first, *next; q; q = next) {
+            next = q->beside;
+            uint32_t mine = heard(said, q->events);
+            if (!mine) continue;
+            take(watch_of(s), mine);
+            again(q);
+        }
+    }
+    return rang;
+}
+#else
 /* The rows up to this one were not looked at since the last poll. A row that moves
    down into them was looked at, or came later: it waits for nothing that came. */
 static size_t g_look;
 
-/* Asks the operations again that the last poll found ready or whose time is over,
-   until `LOOKS` finished. Returns how many did. */
-static size_t look(void) {
+/* Asks the operations again that the last poll found ready, until `LOOKS` finished.
+   Returns how many did. */
+static size_t ready(void) {
     size_t done = 0;
-    uint64_t now = vyrn_ms();
     if (g_look > g_nparked) g_look = g_nparked;
     while (g_look && done < LOOKS) {
         size_t k = g_look--;
-        struct op* q = g_parked[k];
         int came = g_polled[k].revents != 0;
         g_polled[k].revents = 0;
-        if (came || (q->until && q->until <= now)) done += again(q);
-    }
-    if (done) {
-        LOCK();
-        g_turns = g_ndone + TURNS;
-        UNLOCK();
+        if (came) done += again(g_parked[k]);
     }
     return done;
+}
+
+/* Waits at most `ms` for the sockets, where the last poll left none that is ready, and
+   asks the operations again whose socket is. Returns whether `g_wake` rang. */
+static int look(int ms) {
+    if (ready()) return 0;
+    g_polled[0].fd = g_wake;
+    g_polled[0].events = POLLIN;
+    g_polled[0].revents = 0;
+    int n = sock_poll(g_polled, (unsigned)(g_nparked + 1), ms);
+    g_look = n > 0 ? g_nparked : 0;
+    int rang = n > 0 && g_polled[0].revents;
+    ready();
+    return rang;
+}
+#endif
+
+/* Asks the operations again whose time is over, once the soonest may be. */
+static void overdue(void) {
+    uint64_t now = vyrn_ms();
+    if (!g_soonest || g_soonest > now) return;
+    for (size_t k = g_nparked; k; k--)
+        if (g_parked[k]->until && g_parked[k]->until <= now) again(g_parked[k]);
+    g_soonest = 0;
+    for (size_t k = 1; k <= g_nparked; k++) due(g_parked[k]->until);
 }
 
 /* Waits at most `ms`, for ever where that is negative, for a parked operation's
    socket or for a thread to finish one, and asks what is ready again. */
 static void poll_parked(int64_t ms) {
-    if (look()) return;
     vyrn_say();
     LOCK();
     g_polling = 1;
     if (g_done_first) ms = 0;
     UNLOCK();
-    uint64_t now = vyrn_ms();
-    for (size_t k = 1; k <= g_nparked; k++) {
-        uint64_t until = g_parked[k]->until;
-        if (!until) continue;
-        int64_t left = until > now ? (int64_t)(until - now) : 0;
+    if (g_soonest) {
+        uint64_t now = vyrn_ms();
+        int64_t left = g_soonest > now ? (int64_t)(g_soonest - now) : 0;
         if (ms < 0 || left < ms) ms = left;
     }
-    g_polled[0].fd = g_wake;
-    g_polled[0].events = POLLIN;
-    int n = sock_poll(g_polled, (unsigned)(g_nparked + 1), ms > INT32_MAX ? INT32_MAX : (int)ms);
+    int rang = look(ms > INT32_MAX ? INT32_MAX : (int)ms);
     LOCK();
     g_polling = 0;
     UNLOCK();
-    if (n > 0 && g_polled[0].revents) {
-        char b[64];
-        while (recv(g_wake, b, sizeof b, 0) > 0) {
-        }
+    for (char b[64]; rang && recv(g_wake, b, sizeof b, 0) > 0;) {
     }
-    if (n <= 0)
-        for (size_t k = 1; k <= g_nparked; k++) g_polled[k].revents = 0;
-    g_look = g_nparked;
-    if (look()) return;
+    overdue();
     LOCK();
     g_turns = g_ndone + TURNS;
     UNLOCK();
