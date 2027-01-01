@@ -677,6 +677,7 @@ compiler/vyrn-cli/tests/check/a_tactics_argument_of_another_type_is_refused.vyrn
 compiler/vyrn-cli/tests/check/a_tactics_own_name_shadows_a_theorem.vyrn	0	cbf29ce484222325	20	19	5fa5a7f771931f34
 compiler/vyrn-cli/tests/check/a_tag_takes_its_own_type_for_a_hole.vyrn	0	cbf29ce484222325	20	16	20f453da7a86bf34
 compiler/vyrn-cli/tests/check/a_task_in_module_state_is_refused.vyrn	0	cbf29ce484222325	20	19	68299ecfe8db25b1
+compiler/vyrn-cli/tests/check/a_template_hole_takes_what_print_takes.vyrn	0	cbf29ce484222325	20	18	4ea02cc47bc736e1
 compiler/vyrn-cli/tests/check/a_test_joined_by_and_gives_what_each_part_says.vyrn	0	cbf29ce484222325	20	14	20f66a30b5c1200a
 compiler/vyrn-cli/tests/check/a_test_joined_by_or_gives_no_part.vyrn	0	cbf29ce484222325	20	17	563218355630d92d
 compiler/vyrn-cli/tests/check/a_test_word_before_no_string_is_no_declaration.vyrn	4	6884440090f31ea2	20	20	527548d619a8b5fe
