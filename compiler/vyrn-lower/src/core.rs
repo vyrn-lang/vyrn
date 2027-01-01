@@ -15187,9 +15187,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     (w.refusals, w.typed) = (r.kernel, r.typed);
 }
 
-/// The type of each value a row of `top` copies ([`copied`]), or a lambda of it
-/// captures, whose copy runs an `impl Copy`. A copy of the lambda's function value
-/// copies what it captures.
+/// The type of each value a row of `top` copies ([`copied`]), a lambda of it
+/// captures or a turn of a `parallel` loop reads from outside, whose copy runs an
+/// `impl Copy`. A copy of the lambda's function value copies what it captures, and a
+/// worker gets a copy of what its turns read.
 fn copied_types(top: &Body) -> Vec<Type> {
     fn frame(b: &Body, out: &mut Vec<Type>) {
         each_copied(b, &mut |i| {
@@ -15200,6 +15201,17 @@ fn copied_types(top: &Body) -> Vec<Type> {
         let captured = |i: &&NameInfo| i.borrow_kind == Some(BorrowKind::Capture);
         let held = b.names.iter().filter(captured);
         out.extend((held.filter(|i| !i.copies.is_empty())).map(|i| i.ty.clone()));
+        if b.names.iter().any(|i| !i.copies.is_empty()) {
+            for (s, _) in rows(&b.stmts) {
+                let St::Loop { lanes: Some(at), .. } = s else {
+                    continue;
+                };
+                let outline = crate::lanes::outline(b, *at);
+                let read = outline.iter().flat_map(|o| &o.body.params);
+                let read = read.map(|n| &b.names[n.index()]);
+                out.extend((read.filter(|i| !i.copies.is_empty())).map(|i| i.ty.clone()));
+            }
+        }
         b.lambdas.iter().for_each(|l| frame(l, out));
     }
     let mut out = Vec::new();
