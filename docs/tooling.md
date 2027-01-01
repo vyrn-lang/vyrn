@@ -1394,7 +1394,8 @@ all of them.
 To add a page, write `site/content/<area>/<page>.md`: its header states the
 title, the description, the group and the place in the group, and its text is
 Markdown. A block that is one link to a program of `site/guide/` shows that
-program and what it prints; one to a file of `site/compare/` shows the same
+program and what it prints. One to another file there, such as a `.syntax`
+grammar, shows the file. One to a file of `site/compare/` shows the same
 program in several languages. One to a `.vyx` file of `std/` shows what that
 component takes, read from the file, and one to a file of `site/demos/` shows the
 example live with its source, or the source alone when the example takes props.
@@ -1407,7 +1408,8 @@ in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
 install commands, and the addresses that moved. `site/home.von`,
 `site/why.von` and `site/bench.von` hold the rows and the texts of those three pages. A
-refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`. The sidebar, the pager, the search index, the page heads, the sitemap and the
+refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`, and
+the others are in `site/home/`, with the output that `pagesays` compares in a `.stdout` file. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 

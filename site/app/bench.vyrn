@@ -1,7 +1,8 @@
 /// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
 import { von } from "std/content"
 import { document } from von("../bench.von")
-import { Bar, BenchGroup, BenchProgram, Engine, Line, Order } from "./shape"
+import { Amount } from "./pictures"
+import { BenchGroup, BenchProgram, Engine, Line } from "./shape"
 import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
 import { readFile } from "std/fs"
@@ -451,19 +452,47 @@ export fn frontLanes() -> Array<Lane> {
     return lanesOf(summed(), false)
 }
 
-/// The run time of the front page's programs added up, as a bar for each engine that `keys` names.
-export fn runBars(keys: Array<Line>) -> Array<Bar> {
-    let mut out: Array<Bar> = []
-    for c in summed() {
-        if keys.any(k -> k == c.contestant) {
-            out.push(Bar { label: seriesOf(c.contestant).name.copy(), micros: Order?(c.p50Us) ?? panic("the record has no run of `\{c.contestant}`") })
+/// A chart of one number per engine, the least first.
+export type Chart = { export id: String, export label: String, export note: String, export bars: Array<Amount> }
+
+/// What the main page compares of the engines `keys`: their times, their memory and their
+/// start, over the programs of the first group. `ours` is the engine whose bars stand out.
+export fn charts(keys: Array<Line>, ours: String) -> Array<Chart> {
+    let mut time: Array<Amount> = []
+    let mut memory: Array<Amount> = []
+    let mut start: Array<Amount> = []
+    for key in keys {
+        let name: String = seriesOf(key).name.copy()
+        let own = key == ours
+        let mut micros = 0
+        let mut held = 0
+        for p in front().programs {
+            let c = cellOf(p.key, key)
+            micros += recorded(c.p50Us, key)
+            held += recorded(c.peakBytes, key)
         }
+        let boot = recorded(cellOf(front().programs[0].key, key).startUs, key)
+        time.push(Amount { label: name.copy(), size: micros, text: msOf(micros), own: own })
+        memory.push(Amount { label: name.copy(), size: held, text: memOf(held), own: own })
+        start.push(Amount { label: name, size: boot, text: msOf(boot), own: own })
     }
-    return out.sortBy(b -> b.micros)
+    let spread = rustSpread()
+    return [
+        Chart { id: "speed-time", label: "Run time", note: "The ten Benchmarks Game programs, added up. Program by program, Vyrn takes between \{spread[0]} and \{spread[1]} the time of Rust.", bars: time.sortBy(a -> a.size) },
+        Chart { id: "speed-memory", label: "Memory", note: "The most memory each of the ten programs holds at once, added up.", bars: memory.sortBy(a -> a.size) },
+        Chart { id: "speed-start", label: "Start", note: "An empty program, from its start to its end.", bars: start.sortBy(a -> a.size) },
+    ]
+}
+
+fn recorded(amount: Int64, engine: String) -> Int64 {
+    if amount <= 0 {
+        panic("the record lacks a number of `\{engine}`")
+    }
+    return amount
 }
 
 /// The least and the greatest of Vyrn native's run times over Rust's, a program at a time.
-export fn rustSpread() -> Array<String> {
+fn rustSpread() -> Array<String> {
     let ratios = front().programs.map(p -> ratioOf(p.key, "vyrn-native", "rust")).sortBy(r -> r)
     return [ratioText(ratios[0]), ratioText(ratios[ratios.length - 1])]
 }

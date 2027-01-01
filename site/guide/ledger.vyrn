@@ -1,0 +1,13 @@
+import { print } from "std/io"
+import { syntax } from "std/syntax"
+import { parseLedger } from syntax("./ledger.syntax")
+
+fn main() -> Int64 {
+    let text = "pay rent 1200\npay power 85\n"
+    if let Ok(ledger) = parseLedger(text) {
+        for p in ledger.payments {
+            print("\{p.account.text} gets \{p.amount.text}")
+        }
+    }
+    return 0
+}

@@ -1,0 +1,25 @@
+import { print } from "std/io"
+
+type Ticket = { seat: String }
+
+impl Owned for Ticket {
+    fn release(consume self) {
+        print("\{self.seat} freed")
+    }
+}
+
+fn show(t: Ticket) {
+    print("seat \{t.seat}")
+}
+
+fn redeem(t: consume Ticket) {
+    print("\{t.seat} taken")
+}
+
+fn main() -> Int64 {
+    let t = Ticket { seat: "12A" }
+    show(t)
+    redeem(t)
+    print("the end")
+    return 0
+}

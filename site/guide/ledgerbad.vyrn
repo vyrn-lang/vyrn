@@ -1,0 +1,13 @@
+import { print } from "std/io"
+import { syntax } from "std/syntax"
+import { Expected, parseLedger } from syntax("./ledger.syntax")
+
+fn main() -> Int64 {
+    if let Err(errors) = parseLedger("pay rent 1200\npay 85 power") {
+        for e in errors {
+            let Expected(found) = e.row
+            print("line \{e.line}, column \{e.col}: cannot read `\{found}` here")
+        }
+    }
+    return 0
+}

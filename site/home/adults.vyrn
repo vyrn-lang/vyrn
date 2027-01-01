@@ -1,0 +1,16 @@
+import { print } from "std/io"
+
+fn adults(ages: Array<Int64>) -> Array<Int64> {
+    let mut found = []
+    for i in 0..ages.length {
+        if ages[i] >= 18 {
+            found.push(ages[i])
+        }
+    }
+    return found
+}
+
+fn main() -> Int64 {
+    print(adults([41, 17, 30]))
+    return 0
+}

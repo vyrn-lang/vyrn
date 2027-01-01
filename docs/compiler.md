@@ -438,12 +438,21 @@ The pass joins two loops if
 
 - only the pushes, the reader and the array's release name the array,
 - neither loop reads a name that the other writes,
-- the reader has no `break` and no `return`,
+- no push stands in a `region`, whose memory the reader's values would outlive,
 - at most one of them prints, writes or calls what the compiler does not know, and
   then the other always ends and cannot fail.
 
 A function that a loop calls counts with everything its body does, checks that can
 fail included.
+
+A reader that stops early joins too. A `break` sets a flag, and no turn of the reader
+runs once it is set. If the loop that makes the items shows nothing, cannot fail and
+always ends, it stops with the reader. Otherwise it runs to its end, because a line it
+prints or a failure must stay. A `return` leaves both loops in the first case. In the
+second its answer waits in locals until the maker has ended. So the answer must be made
+of numbers and `Bool`s there: a path that keeps no answer would have no value to release.
+The two loops stay if the answer is a text, for example. They also stay if the `return`
+stands in a loop inside the turn, or if the reader takes its items with `consume`.
 
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
@@ -459,8 +468,8 @@ pass reads, so two builds of one source are the same.
 
 The pass runs after the checks are decided and the releases are placed. `emit-lowered`
 prints its result, `vyrn why` and the proofs read the body before it, and
-`vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
-and `examples/joinedmaps.vyrn` say of each function what stays.
+`vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`,
+`examples/joinedmaps.vyrn` and `examples/joinedexits.vyrn` say of each function what stays.
 
 ### Copies read in place
 

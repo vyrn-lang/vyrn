@@ -140,7 +140,7 @@ jobs:
         run: compiler/target/release/vyrn run site/markup.vyrn
 
       - name: Formatting
-        run: compiler/target/release/vyrn fmt --check site/app/*.vyrn site/guide/*.vyrn site/export.vyrn site/markup.vyrn site/playparts.vyrn
+        run: compiler/target/release/vyrn fmt --check site/app/*.vyrn site/guide/*.vyrn site/home/*.vyrn site/export.vyrn site/markup.vyrn site/playparts.vyrn
 
       - name: The playground module
         # Built from its own directory: its `.cargo/config.toml` sets the stack size the compiler's recursion needs.
