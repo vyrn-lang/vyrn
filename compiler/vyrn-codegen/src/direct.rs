@@ -2277,7 +2277,7 @@ fn emit_here<'p>(
 /// What every body's emitter reads and none writes: the program's tables and the indices and
 /// addresses fixed before the first body.
 struct Base<'a> {
-    /// The width of an address, as `std/runtime/memory` declares it.
+    /// The width of an address, as `std/runtime/address` declares it.
     width: Width,
     program: &'a Program,
     types: &'a HashMap<String, TypeDecl>,
@@ -20785,6 +20785,10 @@ mod tests {
                 (
                     "std/runtime/memory.vyrn",
                     include_str!("../../../std/runtime/memory.vyrn"),
+                ),
+                (
+                    "std/runtime/address.vyrn",
+                    include_str!("../../../std/runtime/address.vyrn"),
                 ),
                 // The runtime's `intStr` makes a `String` from bytes, whose check is
                 // `std/text`'s, so every linked program needs the module.

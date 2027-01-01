@@ -87,6 +87,10 @@ const STD: &[(&str, &str)] = &[
         include_str!("../../../std/runtime/memory.vyrn"),
     ),
     (
+        "std/runtime/address.vyrn",
+        include_str!("../../../std/runtime/address.vyrn"),
+    ),
+    (
         "std/numbers.vyrn",
         include_str!("../../../std/numbers.vyrn"),
     ),

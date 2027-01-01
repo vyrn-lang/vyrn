@@ -639,10 +639,10 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
             .std_root
             .as_deref()
             .ok_or_else(crate::manifest::std_root_missing)?;
-        let twin = if opts.page && PAGE_MODULES.contains(&rest) {
-            ".page"
-        } else {
-            ""
+        let twin = opts.runs.twin().unwrap_or("");
+        let twin = match TWINS.contains(&(rest, twin)) {
+            true => twin,
+            false => "",
         };
         return Ok(normalize(&with_ext(format!("{root}/{rest}{twin}"))));
     }
@@ -708,10 +708,39 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     ))
 }
 
-/// The std modules with a page twin: `std/<stem>.page.vyrn` stands for `std/<stem>` in a
-/// load for a page ([`LoadOptions::page`]), whose host lacks what the module needs. The two
-/// export the same functions. `build.rs` lists them from the std tree.
-pub const PAGE_MODULES: &[&str] = include!(concat!(env!("OUT_DIR"), "/page_modules.rs"));
+/// Each std module with a twin, and the twin's suffix: `std/<stem><suffix>.vyrn` stands for
+/// `std/<stem>` in a load whose program runs where [`Runs::twin`] names the suffix. The two
+/// export the same names. `build.rs` lists them from the std tree.
+pub const TWINS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/twins.rs"));
+
+/// Where a program runs.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub enum Runs {
+    /// In the wasm engine of `vyrn run`, or in a wasm host that is no page.
+    #[default]
+    Engine,
+    /// In a page, whose host lacks some of what std needs.
+    Page,
+    /// By itself on the machine, as `vyrn build` writes it. Its addresses have 64 bits.
+    Native,
+}
+
+impl Runs {
+    /// The suffix of the std modules written for such a program.
+    pub fn twin(self) -> Option<&'static str> {
+        match self {
+            Runs::Engine => None,
+            Runs::Page => Some(".page"),
+            Runs::Native => Some(".native"),
+        }
+    }
+
+    /// Whether the std module `stem` is a twin.
+    fn names(stem: &str) -> bool {
+        let of = |r: Runs| r.twin().is_some_and(|t| stem.ends_with(t));
+        of(Runs::Page) || of(Runs::Native)
+    }
+}
 
 /// Options for a load: the std root and the manifest's dependency aliases.
 /// `aliases` maps a bare specifier (`"pad"`) to a real one; a relative target
@@ -729,10 +758,10 @@ pub struct LoadOptions {
     /// The artifacts the manifest declares, or `None`. The floor
     /// ([`crate::floor`]) runs only when the root is one artifact's entry point.
     pub artifacts: Option<crate::artifacts::ArtifactMap>,
-    /// Whether the program runs in a page, so each of [`PAGE_MODULES`] is its page twin. A
-    /// load whose root is the entry of a `browser` artifact sets it itself; a generator
-    /// runs on the machine that compiles, so its load clears it.
-    pub page: bool,
+    /// Where the program runs, which picks a module's twin of [`TWINS`]. A load whose root
+    /// is the entry of a `browser` artifact sets it itself; a generator runs in the engine
+    /// of the compiler, so its load resets it.
+    pub runs: Runs,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     pub proved: crate::manifest::Proved,
     /// The C libraries the manifest names.
@@ -1293,6 +1322,9 @@ pub const RUNTIME_SPEC: &str = "std/runtime";
 /// The raw-memory primitives.
 pub const MEM_SPEC: &str = "std/runtime/memory";
 
+/// How wide an address is.
+pub const ADDRESS_SPEC: &str = "std/runtime/address";
+
 /// The logic's own types and definitions: a type it declares exists only in
 /// proofs ([`Program::logic_only`]).
 pub const LOGIC_SPEC: &str = "std/logic";
@@ -1300,14 +1332,18 @@ pub const LOGIC_SPEC: &str = "std/logic";
 /// Whether `spec` has no reader outside the compiler: a module behind the
 /// runtime fence, `std/types/builtins`, which only the table `prelude::BUILT_IN`
 /// and `prelude::built_in_member` read, `std/types/array-protocols`, which only the
-/// tables `prelude::methods` writes read, and a page twin ([`PAGE_MODULES`]),
+/// tables `prelude::methods` writes read, and a twin ([`TWINS`]),
 /// which no import names. [`documented`] leaves these modules out of the listings
 /// for readers.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/types/array-protocols"
-    ) || spec.ends_with(".page")
+        MEM_SPEC
+            | ADDRESS_SPEC
+            | RUNTIME_SPEC
+            | crate::prelude::BUILT_IN_HOME
+            | "std/types/array-protocols"
+    ) || Runs::names(spec)
 }
 
 /// Whether the listings for readers (`vyrn doc --std`, the site's reference) hold the std
@@ -1471,6 +1507,9 @@ pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &d
 /// to one of them to one instruction, not a `call`.
 pub const MEM_PREFIX: &str = "mem$";
 
+/// The reserved prefix of the two types of `std/runtime/address`.
+pub const ADDRESS_PREFIX: &str = "address$";
+
 /// The reserved prefix of every `std/runtime` declaration.
 pub const RUNTIME_PREFIX: &str = "runtime$";
 
@@ -1521,7 +1560,7 @@ impl GenHost {
 pub enum RtWord {
     I32,
     I64,
-    /// An address, of the width `std/runtime/memory` declares.
+    /// An address, of the width `std/runtime/address` declares.
     Addr,
 }
 
@@ -1565,6 +1604,12 @@ macro_rules! runtime_calls {
 /// ([`audit_build`]) names it.
 const AUDITED: &str = "@audited";
 
+/// What brings the region arena's rows: the statement's keyword ([`crate::ast::spelled`]).
+pub const REGION: &str = "region";
+
+/// The builtins that build a `String` of bytes they check.
+const BYTES_CHECKED: [&str; 2] = ["stringFromBytes", "tallyBytes"];
+
 runtime_calls! {
     // The request is an `i64` so `cap * stride` cannot wrap at an `i32` call site; it is the
     // signature `__vyrn_malloc` exports.
@@ -1581,7 +1626,7 @@ runtime_calls! {
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.
-    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64);
+    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64) for BYTES_CHECKED;
     strlen = "strLen" (Addr) -> (Addr);
     strcmp = "strCmp" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
@@ -1593,7 +1638,7 @@ runtime_calls! {
     utf8_valid = "utf8Valid" (Addr; 3) -> (I32) for [];
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
-    regex_run = "regexRun" (Addr; 4) -> (I32);
+    regex_run = "regexRun" (Addr; 4) -> (I32) for [crate::gen::REGEX_ISLAND];
     // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
     // the value for an `Int64` key, a zero-extended address otherwise. The others take the
     // header and the entry bytes of both columns.
@@ -1643,8 +1688,8 @@ runtime_calls! {
     // nesting counter and its trap stay inline (see [`Fn_::region_enter`]).
     /// A `return` out of a region calls neither: the value it carries is arena memory the
     /// caller owns, so the bump stays.
-    region_enter = "regionEnter" () -> (Addr);
-    region_exit = "regionExit" (Addr) -> ();
+    region_enter = "regionEnter" () -> (Addr) for [REGION];
+    region_exit = "regionExit" (Addr) -> () for [REGION];
     // The leak instrument's two ends, which only an audited build calls.
     audit_init = "auditInit" (Addr; 5) -> () for [AUDITED];
     audit_exit = "auditExit" () -> () for [AUDITED];
@@ -1796,8 +1841,36 @@ pub fn profile_build(gen_host: bool) -> bool {
 /// only when [`audit_build`] says it is audited.
 pub fn audit_hook(name: &str) -> bool {
     name.strip_prefix(RUNTIME_PREFIX)
-        .is_some_and(|n| n.starts_with("audit"))
+        .is_some_and(|n| n.starts_with(AUDIT_HOOKS))
 }
+
+/// Takes the calls of the audit's hooks out of a body of `std/runtime`, so a build that is not
+/// audited reaches, lowers and emits none of the instrument.
+fn drop_audit(b: &mut Block) {
+    b.stmts.retain(|s| match s {
+        Stmt::Expr(Expr::Call { name, .. }, _) => !name.starts_with(AUDIT_HOOKS),
+        _ => true,
+    });
+    for s in &mut b.stmts {
+        match s {
+            Stmt::If {
+                then_block,
+                else_block,
+                ..
+            } => {
+                drop_audit(then_block);
+                else_block.iter_mut().for_each(drop_audit);
+            }
+            Stmt::While { body, .. } | Stmt::ForIn { body, .. } | Stmt::Region { body, .. } => {
+                drop_audit(body)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// How each of `std/runtime`'s audit hooks begins.
+const AUDIT_HOOKS: &str = "audit";
 
 /// Every runtime module, in load order.
 pub const RT_MODULES: &[RtModule] = &[
@@ -1848,7 +1921,7 @@ pub const RT_MODULES: &[RtModule] = &[
     // The float formatter. Desugared, because `@str` is type-directed and only
     // its float case is a call. `print` formats a float without `@str`, so it
     // links the module too. Nearly every program links it, and only one that
-    // writes a float takes its functions ([`FLOAT_STRS`]).
+    // writes a float takes its functions ([`CALLED_FOR`]).
     RtModule {
         spec: "std/numbers",
         prefix: "num$",
@@ -1979,6 +2052,14 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Named(&[]),
     },
+    RtModule {
+        spec: ADDRESS_SPEC,
+        prefix: ADDRESS_PREFIX,
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
 ];
 
 /// The reserved spellings of the functions of `std/test` that a marked `test`
@@ -1996,9 +2077,15 @@ pub const PLAN_TEXT: &str = "test$planText";
 pub const F64_STR: &str = "num$f64Str";
 pub const F32_STR: &str = "num$f32Str";
 
-/// Each float formatter with the type that brings it: a program that writes the type, or a
-/// literal of it, in no module has no value to format.
-const FLOAT_STRS: &[(&str, &[&str])] = &[(F64_STR, &["Float64"]), (F32_STR, &["Float32"])];
+/// The functions of other modules than `std/runtime` that the emitter calls only for what some
+/// names spell, each with its module's prefix and those names. A program that writes a float type,
+/// or a literal of it, in no module has no value to format, and one that builds no `String` of
+/// bytes has none to check.
+const CALLED_FOR: &[(&str, &str, &[&str])] = &[
+    ("num$", F64_STR, &["Float64"]),
+    ("num$", F32_STR, &["Float32"]),
+    ("text$", STRING_FAULT, &BYTES_CHECKED),
+];
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
@@ -2168,6 +2255,7 @@ pub fn load_with_origins(
 ) {
     let read_parse = crate::prof::phase("load: read+parse+resolve");
     let loaded = load_modules(root_source, root_path, opts, resolver, engine);
+    crate::pack::save();
     drop(read_parse);
     match loaded {
         Err((diags, origins)) => (Err(diags), origins, Vec::new(), Vec::new(), None),
@@ -2408,7 +2496,7 @@ fn load_modules(
         .and_then(|m| m.artifact_for(&root_key))
         .filter(|a| a.target == crate::artifacts::Target::Browser)
         .map(|_| LoadOptions {
-            page: true,
+            runs: Runs::Page,
             ..opts.clone()
         });
     let opts = paged.as_ref().unwrap_or(opts);
@@ -3841,7 +3929,10 @@ fn std_root_module<'o>(key: &str, opts: &'o LoadOptions) -> Option<(&'o str, Str
 /// outermost load of a host that emits nothing does: an emitting host, a
 /// generator's load and the floor read bodies.
 pub fn std_given(opts: &LoadOptions) -> bool {
-    !crate::movecheck::emitting() && opts.nest.depth == 0 && opts.artifacts.is_none() && !opts.page
+    !crate::movecheck::emitting()
+        && opts.nest.depth == 0
+        && opts.artifacts.is_none()
+        && opts.runs == Runs::Engine
 }
 
 /// Whether this load gives each non-generic std function no run reaches
@@ -5961,7 +6052,7 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     let mut inner = opts.clone();
     inner.root_spans = None;
     inner.doors = None;
-    inner.page = false;
+    inner.runs = Runs::Engine;
     inner.nest.depth += 1;
     inner.nest.gen = None;
     inner.nest.importers.push(caller.to_string());
@@ -9641,14 +9732,10 @@ type Waiting<'a> = (
 );
 
 /// The functions the emitter calls only for what some names spell, each with the prefix of its
-/// runtime module, its name there and those names ([`RUNTIME_CALLS_FOR`], [`FLOAT_STRS`]).
+/// runtime module, its name there and those names ([`RUNTIME_CALLS_FOR`], [`CALLED_FOR`]).
 fn called_for() -> impl Iterator<Item = (&'static str, &'static str, &'static [&'static str])> {
     let runtime = (RUNTIME_CALLS_FOR.iter()).map(|(n, of)| (RUNTIME_PREFIX, *n, *of));
-    runtime.chain(
-        FLOAT_STRS
-            .iter()
-            .map(|(n, of)| ("num$", unprefixed(n), *of)),
-    )
+    runtime.chain(CALLED_FOR.iter().map(|(p, n, of)| (*p, unprefixed(n), *of)))
 }
 
 /// Whether the name `n` brings a function of [`called_for`].
@@ -10041,6 +10128,12 @@ fn parse_reached(
     resolver: &dyn ModuleResolver,
     read: &mut HashMap<String, Option<String>>,
 ) -> Result<(), Vec<Diagnostic>> {
+    let audited = audit_build(opts.nest.gen.is_some());
+    let runtime = |m: &&mut Module| !audited && m.injected == Some(RUNTIME_PREFIX);
+    for m in modules.iter_mut().filter(runtime) {
+        let bodies = m.program.functions.iter_mut();
+        (bodies.filter_map(|f| f.body.written_mut())).for_each(drop_audit);
+    }
     let generators = generators(modules);
     // Each module's cut functions, held apart from `modules`, which the end
     // writes.
@@ -10251,6 +10344,9 @@ fn parse_reached(
             ds.into_iter().map(|d| in_module(d, &m.key, "")).collect()
         };
         let mut body = b.parse(&r.cut, &b.params(r)).map_err(in_key)?;
+        if !audited && m.injected == Some(RUNTIME_PREFIX) {
+            drop_audit(&mut body);
+        }
         let site = site_file(&m.key, "", opts.std_root.as_deref());
         let panics = panic_locals(&m.program);
         crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
@@ -12004,6 +12100,33 @@ mod tests {
             import_specifier("", "D:/a/vyrn/std/logic/lawful-equality.vyrn", Some(root)),
             "std/logic/lawful-equality"
         );
+    }
+
+    /// The walk of [`drop_audit`] lists the statements that hold a block, so a call of a hook in
+    /// another place would stay and be emitted in every program.
+    #[test]
+    fn no_body_of_the_runtime_keeps_an_audit_call() {
+        let source = include_str!("../../../std/runtime.vyrn");
+        let mut program = crate::parser::parse(lexer::lex(source).unwrap()).unwrap();
+        let hooks = |b: &Block| {
+            let mut n = 0;
+            crate::ast::each_expr(b, &mut |e| {
+                n += usize::from(
+                    matches!(e, Expr::Call { name, .. } if name.starts_with(AUDIT_HOOKS)),
+                );
+                true
+            });
+            n
+        };
+        let bodies = program.functions.iter_mut();
+        let (mut before, mut after) = (0, 0);
+        for b in bodies.filter_map(|f| f.body.written_mut()) {
+            before += hooks(b);
+            drop_audit(b);
+            after += hooks(b);
+        }
+        assert!(before > 0, "std/runtime calls no audit hook");
+        assert_eq!(after, 0);
     }
 
     /// A torn key would tag entries no other process trusts, for this process's life.
