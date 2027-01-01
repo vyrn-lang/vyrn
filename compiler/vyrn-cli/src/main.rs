@@ -494,10 +494,11 @@ const COMMANDS: &[Cmd] = &[
     cmd("repl", Host::Emit, Pos::None, repl::repl_cmd, "a prompt: runs each declaration, statement and expression as it is entered, and shows the value", &[]),
     cmd("debug", Host::Emit, Pos::None, debug_cmd, "a debugger an editor drives, over the Debug Adapter Protocol on stdin and stdout: breakpoints, steps, the call stack and variables", &[]),
     cmd("fix", Host::Report, Pos::File, fix_cmd, "applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
-    cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
+    cmd("build", Host::Emit, Pos::File, build, "a native executable", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
-        Flag("--quick", None, "builds in a fraction of the time: every check stays, and Vyrn writes the program itself, with no clang"),
+        Flag("--quick", None, "builds in less time: every check stays in the program, also those that a proof would remove"),
+        Flag("--clang", None, "builds through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)"),
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
         Flag("--name", Some("substring"), "runs the tests whose name holds it"),
@@ -966,7 +967,7 @@ fn generated(graph: &loader::ModuleGraph) -> Vec<(&str, &str)> {
 }
 
 use vyrn_frontend::diagnostics::{Diagnostic, Fix, Severity};
-use vyrn_frontend::loader;
+use vyrn_frontend::loader::{self, Runs};
 
 use vyrn_frontend::manifest::{
     dos_to_slash, find as find_manifest, real_path, std_root, web_root, Manifest,
@@ -985,7 +986,9 @@ struct Project {
     /// The diagnostics of each load as JSON objects, for `check --json`; `None`
     /// prints them to stderr instead.
     json: Option<std::cell::RefCell<Vec<String>>>,
-    /// `--quick` of `build`: Vyrn writes the program's machine code itself.
+    /// `--clang` of `build`: clang writes the program's machine code.
+    clang: bool,
+    /// `--quick` of `build`: every check stays, and Vyrn's own generator writes the program.
     quick: bool,
     /// The modules go into files, not into the engine in this process.
     builds: bool,
@@ -1117,6 +1120,7 @@ impl Project {
             resolver,
             flags,
             json: None,
+            clang: false,
             quick: false,
             builds: false,
         })
@@ -1353,6 +1357,24 @@ impl Project {
                 ExitCode::from(2)
             }),
         }
+    }
+
+    /// Who writes the native program of `path`: Vyrn's own generator, or clang where
+    /// `--clang` asks for it, for a processor other than the default one, with debug
+    /// symbols, and on a machine the generator does not know.
+    ///
+    /// # Errors
+    ///
+    /// As [`Project::native_target`].
+    fn tools(&self, path: &str) -> Result<Tools, ExitCode> {
+        let target = self.native_target()?;
+        let known = target == DEFAULT_NATIVE_TARGET || !cfg!(target_arch = "x86_64");
+        let symbols = std::env::var_os("VYRN_DEBUG_SYMBOLS").is_some();
+        let here = vyrn_x64::target::Arch::HERE.is_some();
+        Ok(match self.clang || symbols || !known || !here {
+            true => Tools::ask(target, path),
+            false => Tools::late(target),
+        })
     }
 }
 
@@ -4184,7 +4206,8 @@ fn bench_cmd(call: &Call) -> Outcome {
         return Err(call.refuse("--check cannot be combined with --json or --compare"));
     }
 
-    let (p, path) = call.root()?;
+    let (mut p, path) = call.root()?;
+    p.opts.runs = Runs::Native;
     let source = read_source(&path)?;
     let doors = vyrn_frontend::bodies::Doors {
         bench: true,
@@ -4327,7 +4350,7 @@ import {{ benchOne }} from \"std/test/benchmark\"
 
     // The route and target `vyrn build` ships, so the timing describes the
     // artifact.
-    let target = p.native_target()?;
+    let tools = p.tools(path)?;
     let stem = Path::new(path)
         .file_stem()
         .and_then(|s| s.to_str())
@@ -4350,7 +4373,6 @@ import {{ benchOne }} from \"std/test/benchmark\"
         stem.to_string()
     };
     let out_path = dir.join(&exe_name);
-    let tools = Tools::ask(target, path);
     let world = vyrn_lower::analyze(&program);
     let out = out_path.to_string_lossy();
     let built = build_wasm2c(p, path, &program, world, &out, tools);
@@ -5729,16 +5751,19 @@ fn build(call: &Call) -> Outcome {
             return Err(call.refuse(&format!("unknown target `{other}` (expected `wasm`)")))
         }
     };
-    let quick = call.has("--quick");
-    if quick {
+    if call.has("--quick") {
         vyrn_lower::check::keep();
     }
     let (mut p, path) = call.root()?;
     // A wasm module runs in a page unless its artifact says where else.
     let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
-    p.opts.page =
-        wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
-    p.quick = quick;
+    let page = artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
+    p.opts.runs = match wasm {
+        true if page => Runs::Page,
+        true => Runs::Engine,
+        false => Runs::Native,
+    };
+    (p.clang, p.quick) = (call.has("--clang"), call.has("--quick"));
     p.builds = true;
     build_to(&p, &path, call.value("-o"), wasm)
 }
@@ -5756,8 +5781,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // build ignores it.
     let tools = match wasm {
         true => None,
-        false if p.quick => Some(Tools::late(p.native_target()?)),
-        false => Some(Tools::ask(p.native_target()?, path)),
+        false => Some(p.tools(path)?),
     };
     let source = with_server_main(read_source(path)?);
     let (mut program, world) = p.checked(path, &source)?;
@@ -5777,9 +5801,9 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     if let Some(tools) = tools {
         build_wasm2c(p, path, &program, world, &out_path, tools).map_err(|()| ExitCode::FAILURE)?;
     } else {
-        let given = match p.opts.page {
-            true => failed(p.page_libraries())?,
-            false => Vec::new(),
+        let given = match p.opts.runs {
+            Runs::Page => failed(p.page_libraries())?,
+            _ => Vec::new(),
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
         let bytes = failed(p.compile(path, &program, world))?;
@@ -5890,9 +5914,11 @@ fn write_program(path: &Path, program: &[u8]) -> Result<(), ()> {
 
 /// What the clang build of a program needs. It is asked for while the program is
 /// loaded and checked, since each tool answers `--version`, which costs 10 ms and
-/// more, and a program that is refused waits for none. A quick build asks late,
-/// if at all.
+/// more, and a program that is refused waits for none. Where Vyrn's own generator
+/// writes the program, the build asks late, if at all.
 struct Tools {
+    /// Whether Vyrn's own generator writes the program.
+    own: bool,
     target: NativeTarget,
     wasm2c: Option<std::thread::JoinHandle<Wasm2cFound>>,
 }
@@ -5906,6 +5932,7 @@ impl Tools {
         std::thread::spawn(find_clang);
         let wasm2c = std::thread::spawn(move || vyrn_codegen::toolchain::wasm2c_from(&start));
         Tools {
+            own: false,
             target,
             wasm2c: Some(wasm2c),
         }
@@ -5913,6 +5940,7 @@ impl Tools {
 
     fn late(target: NativeTarget) -> Tools {
         Tools {
+            own: true,
             target,
             wasm2c: None,
         }
@@ -5964,10 +5992,10 @@ impl Tools {
     }
 }
 
-/// The native route: the program's wasm through wasm2c to C, compiled by clang
-/// with the WASI host and wabt's wasm-rt into an executable. Under `optimize`
-/// the module passes through [`wasm_opt`] first. A quick build writes the
-/// executable itself ([`nativec::ready`]), if it can.
+/// The native route. Vyrn writes the executable itself ([`nativec::ready`]), if it can
+/// and [`Project::tools`] says so. Otherwise the program's wasm goes through wasm2c to C,
+/// compiled by clang with the WASI host and wabt's wasm-rt. Under `optimize` the module
+/// passes through [`wasm_opt`] first.
 ///
 /// The module stays beside the output as `<out>.wasm`.
 fn build_wasm2c(
@@ -5981,8 +6009,9 @@ fn build_wasm2c(
     let optimize = p.flags.wasm_opt;
     let start = source_dir(path);
     let target = tools.target;
-    // A quick build looks for them only where it needs one.
-    let tools = match p.quick {
+    // Vyrn's own generator needs them only for what it does not write.
+    let own = tools.own;
+    let tools = match own {
         true => Err(tools),
         false => Ok(tools.found(&start)?),
     };
@@ -6004,7 +6033,7 @@ fn build_wasm2c(
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
     let foreign = vyrn_cli::clib::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
-    if p.quick {
+    if own {
         match nativec::ready(&bytes, &foreign) {
             Ok(program) => {
                 let stage = vyrn_frontend::manifest::stage_beside(&out);
@@ -6017,7 +6046,7 @@ fn build_wasm2c(
     let native = nativec::Native::open(&clang, &w2c, &simde, target)?;
     let said = |e: String| eprintln!("error: {e}");
     let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, p.quick)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, own)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();

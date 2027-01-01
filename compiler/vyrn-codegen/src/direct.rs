@@ -1068,8 +1068,17 @@ fn compile_linked(
         // After the flush, so a leaking program's output precedes the report, and before the
         // exit, because the report replaces the exit code with 135.
         if let Some(ti) = teardown_index {
+            let from = b.here();
+            // The run queue is freed here too, and a host that gives up a wake asks it what
+            // is left. `taskTrapped` reads this word first. Only a wake is given up: a host
+            // that runs tests or answers requests goes on after an exit in `_start`.
+            if main_waits || ran.is_some() {
+                b.addr(STATICS_LIMIT + exiting(width))
+                    .ins(&Instruction::I32Const(1))
+                    .ins(&Instruction::I32Store8(byte()));
+            }
             b.ins(&Instruction::Call(ti));
-            b.instrument_since(b.here() - 1);
+            b.instrument_since(from);
         }
         if let Some((_, exit, _)) = audit {
             b.ins(&Instruction::Call(exit));
@@ -2277,7 +2286,7 @@ fn emit_here<'p>(
 /// What every body's emitter reads and none writes: the program's tables and the indices and
 /// addresses fixed before the first body.
 struct Base<'a> {
-    /// The width of an address, as `std/runtime/memory` declares it.
+    /// The width of an address, as `std/runtime/address` declares it.
     width: Width,
     program: &'a Program,
     types: &'a HashMap<String, TypeDecl>,
@@ -5148,7 +5157,8 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// The fields of the record `ty` that own heap, with their offsets: what
-    /// [`Fn_::copy_body`] copies and [`Fn_::rel_body`] frees.
+    /// [`Fn_::copy_body`] copies and [`Fn_::rel_body`] frees. They stand by name. A release can
+    /// run the program's own code, and memory order depends on how wide an address is.
     fn owning_fields(
         &self,
         rel: bool,
@@ -5158,10 +5168,12 @@ impl<'p> Fn_<'_, 'p> {
         let l = self.cx.layout(ty, line)?;
         let fields =
             (self.cx.fields(ty)).ok_or_else(|| gap(&format!("the fields of `{ty}`"), line))?;
-        Ok((fields.iter().enumerate())
+        let mut owning: Vec<_> = (fields.iter().enumerate())
             .filter(|(_, f)| self.owns_heap(&f.ty) || !rel && self.dups(&f.ty))
             .map(|(i, f)| (l.fields[i], f.clone()))
-            .collect())
+            .collect();
+        owning.sort_by(|(_, f), (_, g)| f.name.cmp(&g.name));
+        Ok(owning)
     }
 
     /// Per variant of the sum `ty` that has any, its tag, its name, and the payloads that own
@@ -12699,6 +12711,11 @@ fn arena_on(w: Width) -> u32 {
 /// names ([`Dup::Moved`]).
 fn moved_by(w: Width) -> u32 {
     part("Heap.moved", w)
+}
+
+/// Offset from `heapBase()` of whether the program ends (`std/runtime`'s `exited`).
+fn exiting(w: Width) -> u32 {
+    part("Heap.exiting", w)
 }
 
 /// Offset from `heapBase()` of the number a device's host knows this memory by, 0 until it gives
@@ -20785,6 +20802,10 @@ mod tests {
                 (
                     "std/runtime/memory.vyrn",
                     include_str!("../../../std/runtime/memory.vyrn"),
+                ),
+                (
+                    "std/runtime/address.vyrn",
+                    include_str!("../../../std/runtime/address.vyrn"),
                 ),
                 // The runtime's `intStr` makes a `String` from bytes, whose check is
                 // `std/text`'s, so every linked program needs the module.

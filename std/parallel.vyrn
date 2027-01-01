@@ -1,10 +1,10 @@
 /// Runs pure functions on several CPU threads, with the results a sequential run gives.
 
 import { free, malloc } from "std/runtime"
+import { Addr, UAddr } from "std/runtime/address"
 import {
-    Addr, UAddr, copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt,
-    memorySize,
-    partAt, regionWord, storeAddr, storeAddrAt,
+    copy as copyBytes, fill, heapBase, load32, load32At, loadAddr, loadAddrAt, memorySize, partAt,
+    regionWord, storeAddr, storeAddrAt,
 } from "std/runtime/memory"
 import { assert, panic } from "std/assert"
 

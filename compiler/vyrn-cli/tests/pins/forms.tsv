@@ -9,7 +9,7 @@ Stmt::If	2	2	0	0	5	0	0	0	9
 Stmt::While	2	2	0	0	4	0	0	0	8
 Stmt::ForIn	2	4	0	0	6	0	0	0	12
 Stmt::Drop	1	5	0	0	3	0	0	0	9
-Stmt::Expr	3	3	0	0	9	0	0	0	15
+Stmt::Expr	3	3	0	0	8	0	0	0	14
 Stmt::Region	1	3	0	0	3	0	0	0	7
 Expr::Int	4	9	0	0	12	0	0	1	26
 Expr::Byte	2	4	0	0	8	0	0	1	15
@@ -19,7 +19,7 @@ Expr::Str	4	3	0	0	12	0	0	2	21
 Expr::Var	18	39	1	0	73	0	0	0	131
 Expr::Unary	4	5	0	0	8	0	0	1	18
 Expr::Binary	10	4	0	0	18	0	0	0	32
-Expr::Call	22	29	1	0	69	0	0	0	121
+Expr::Call	22	29	1	0	68	0	0	0	120
 Expr::Match	7	5	0	0	19	0	0	0	31
 Expr::IfExpr	1	3	0	0	8	0	0	0	12
 Expr::Try	3	2	0	0	6	0	0	0	11
@@ -39,4 +39,4 @@ Pattern::Wild	0	2	0	0	5	0	0	0	7
 Pattern::Success	1	4	0	0	6	0	0	0	11
 Pattern::Failure	1	3	0	0	4	0	0	0	8
 Pattern::Other	1	3	0	0	3	0	0	0	7
-all	143	221	3	0	437	0	0	11	815
+all	143	221	3	0	435	0	0	11	813

@@ -270,7 +270,7 @@ fn the_stack_row_survives_a_wider_exception_frame() {
     let exe = scratch.join("stack.exe");
     let build = vyrn()
         .current_dir(&dir)
-        .arg("build")
+        .args(["build", "--clang"])
         .arg("stack-exhausted.vyrn")
         .arg("-o")
         .arg(&exe)
