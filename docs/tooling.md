@@ -382,8 +382,6 @@ one in a wasm module has 32. The module stays beside the output as `<out>.wasm`.
 Clang compiles the program in these cases:
 
 - `--clang` asks for it.
-- The machine is a Mac and `--quick` is not given: there the speed of the programs is not
-  measured yet. An address then has 32 bits.
 - The program is for a processor other than the default one (`--native-target`), or has
   debug symbols (`VYRN_DEBUG_SYMBOLS=1`).
 - The program uses something that `vyrn-x64` does not know yet, or the machine is another

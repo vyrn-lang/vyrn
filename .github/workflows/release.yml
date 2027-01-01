@@ -384,7 +384,7 @@ jobs:
 
           VS Code support: download `vyrn-vscode-<version>.vsix` below and run `code --install-extension vyrn-vscode-<version>.vsix`. One file for every platform. It needs the `vyrn-lsp` server, which ships inside the archives above and beside `vyrn` — so an install through the script or the archive already has it.
 
-          `vyrn run`, `vyrn check`, `vyrn test` and `vyrn build` need nothing beyond this archive. A project with C libraries of its own needs `clang` on `PATH`, and so does `vyrn build` on a Mac without `--quick`.
+          `vyrn run`, `vyrn check`, `vyrn test` and `vyrn build` need nothing beyond this archive. A project with C libraries of its own needs `clang` on `PATH`.
           EOF
           sed -i "s|__REPO__|${GITHUB_REPOSITORY}|g" notes.md
           if grep -q __REPO__ notes.md; then echo "notes.md still holds __REPO__"; exit 1; fi

@@ -150,4 +150,4 @@ esac
 
 say ""
 say "vyrn run, check, test and build --target wasm need nothing else."
-say "A project with C libraries of its own also needs clang, and so does vyrn build on a Mac without --quick; vyrn deps shows where it finds it."
+say "A project with C libraries of its own also needs clang; vyrn deps shows where it finds it."

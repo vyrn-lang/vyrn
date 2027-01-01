@@ -105,10 +105,7 @@ fn every_example_prints_what_was_recorded() {
                     false => [norm(&build.stdout), notes, "1".to_string()],
                 }
             };
-            // On a Mac clang writes these, which `tests/route.rs` compares.
-            if !cfg!(target_os = "macos") {
-                runs.push(("build", build(&[])));
-            }
+            runs.push(("build", build(&[])));
             runs.push(("quick build", build(&["--quick"])));
         }
         let before = failures.len();

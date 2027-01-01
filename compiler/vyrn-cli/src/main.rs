@@ -227,11 +227,6 @@ impl NativeTarget {
     }
 }
 
-/// Whether `vyrn build` and `vyrn bench` use Vyrn's own generator on this system without
-/// `--quick`: its programs are as fast as clang's wherever both were timed, and no Mac was
-/// yet.
-const OWN_BY_DEFAULT: bool = !cfg!(target_os = "macos");
-
 /// v2, not v1: without SSE4.1, `trunc` of four Float32 lanes is four calls of
 /// `truncf` (0.43x of C); SSE4.1's `roundps` makes the loop 2.1x faster.
 const DEFAULT_NATIVE_TARGET: NativeTarget = NativeTarget::V2;
@@ -1364,15 +1359,6 @@ impl Project {
         }
     }
 
-    /// How a native program runs. Its addresses have 64 bits, but clang makes slower
-    /// programs of those, so they keep 32 where it is still the default.
-    fn native(&self) -> Runs {
-        match OWN_BY_DEFAULT || self.quick {
-            true => Runs::Native,
-            false => Runs::Engine,
-        }
-    }
-
     /// Who writes the native program of `path`: Vyrn's own generator, or clang where
     /// `--clang` asks for it, for a processor other than the default one, with debug
     /// symbols, and on a machine the generator does not know.
@@ -1385,8 +1371,7 @@ impl Project {
         let known = target == DEFAULT_NATIVE_TARGET || !cfg!(target_arch = "x86_64");
         let symbols = std::env::var_os("VYRN_DEBUG_SYMBOLS").is_some();
         let here = vyrn_x64::target::Arch::HERE.is_some();
-        let own = OWN_BY_DEFAULT || self.quick;
-        Ok(match self.clang || symbols || !known || !here || !own {
+        Ok(match self.clang || symbols || !known || !here {
             true => Tools::ask(target, path),
             false => Tools::late(target),
         })
@@ -4222,7 +4207,7 @@ fn bench_cmd(call: &Call) -> Outcome {
     }
 
     let (mut p, path) = call.root()?;
-    p.opts.runs = p.native();
+    p.opts.runs = Runs::Native;
     let source = read_source(&path)?;
     let doors = vyrn_frontend::bodies::Doors {
         bench: true,
@@ -5776,7 +5761,7 @@ fn build(call: &Call) -> Outcome {
     p.opts.runs = match wasm {
         true if page => Runs::Page,
         true => Runs::Engine,
-        false => p.native(),
+        false => Runs::Native,
     };
     (p.clang, p.quick) = (call.has("--clang"), call.has("--quick"));
     p.builds = true;
