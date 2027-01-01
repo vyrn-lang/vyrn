@@ -285,7 +285,6 @@ HomePage {
         },
     ],
     engines: ["vyrn-native", "c", "rust", "js"],
-    builders: ["vyrn-wasm", "c", "rust", "vyrn-native"],
     racks: [
         Rack {
             heading: "Standard library",

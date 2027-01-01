@@ -13,7 +13,7 @@ record keeps the median and the slowest round.
 
 Tasks:
 
-* **release**: one program with optimizations: `clang -O2`, `rustc -C opt-level=3`,
+* **release**: each program with optimizations: `clang -O2`, `rustc -C opt-level=3`,
   `vyrn build`, and `vyrn build --target wasm`.
 * **quick**: the build for trying a change: `clang -O0`, `rustc` without flags, and
   `vyrn build --quick`, which is left out if this `vyrn` has no such flag.
@@ -47,7 +47,8 @@ from pathlib import Path
 
 import run
 
-PROGRAMS = [p for p in run.PROGRAMS if p.n_let and "c" not in p.without][:8]
+# The ten of the Benchmarks Game, which the site adds up.
+PROGRAMS = run.PROGRAMS[:10]
 TESTS = run.HARNESS / "tests"
 
 
@@ -57,13 +58,13 @@ def timed(cmd: list, **kw) -> float:
     return time.perf_counter() - start
 
 
-def edited(text: str, lang: str, prog: run.Program | None, round_: int) -> str:
-    """`text` after an edit: another number in it. C and Rust take N as an argument, so there
-    a function with the number is added."""
-    if lang == "vyrn" and prog:
-        return re.sub(rf"^let {prog.n_let} = \d+$", f"let {prog.n_let} = {prog.fixture_n + round_}", text, count=1, flags=re.M)
+def edited(text: str, lang: str, round_: int) -> str:
+    """`text` after an edit: another number in it. In Vyrn it is the number `main` returns,
+    because a function that nothing calls is not in the program, and the build of an unchanged
+    program is answered from the cache. C and Rust have no such cache."""
     if lang == "vyrn":
-        return text + f"\nfn edited() -> Int64 {{\n    return {round_}\n}}\n"
+        changed, count = re.subn(r"(?ms)^(fn main\(\) -> Int64 \{\n.*?^    return )0$", rf"\g<1>{round_}", text, count=1)
+        return changed if count else text + f"\nfn edited() -> Int64 {{\n    return {round_}\n}}\n"
     if lang == "c":
         return text + f"\nint edited(void) {{ return {round_}; }}\n"
     if lang == "js":
@@ -80,12 +81,12 @@ class Work:
 
     def source(self, lang: str, prog: run.Program) -> Path:
         home, end = {"c": (run.HARNESS / "c", ".c"), "rust": (run.HARNESS / "rust", ".rs"), "vyrn": (run.EXAMPLES, ".vyrn")}[lang]
-        return self.write(lang, prog, home / f"{prog.name}{end}")
+        return self.write(lang, home / f"{prog.name}{end}")
 
-    def write(self, lang: str, prog: run.Program | None, original: Path) -> Path:
+    def write(self, lang: str, original: Path) -> Path:
         out = self.at / lang / original.name
         out.parent.mkdir(exist_ok=True)
-        out.write_text(edited(original.read_text(encoding="utf-8"), lang, prog, self.round), encoding="utf-8", newline="")
+        out.write_text(edited(original.read_text(encoding="utf-8"), lang, self.round), encoding="utf-8", newline="")
         return out
 
     def exe(self, name: str) -> Path:
@@ -134,12 +135,12 @@ def commands(vyrn: Path) -> dict:
 
     def test(w):
         def rust():
-            s = w.write("rust", None, TESTS / "clamp.rs")
+            s = w.write("rust", TESTS / "clamp.rs")
             return timed(["rustc", "--test", "-o", w.exe("tests"), s], cwd=run.ROOT) + timed([w.exe("tests")])
         return {
             "rust": rust,
-            "js": lambda: timed(["node", "--test", w.write("js", None, TESTS / "clamp.test.js")], cwd=run.ROOT),
-            "vyrn": lambda: timed([vyrn, "test", w.write("vyrn", None, run.ROOT / "site" / "guide" / "tests.vyrn")], cwd=run.ROOT),
+            "js": lambda: timed(["node", "--test", w.write("js", TESTS / "clamp.test.js")], cwd=run.ROOT),
+            "vyrn": lambda: timed([vyrn, "test", w.write("vyrn", run.ROOT / "site" / "guide" / "tests.vyrn")], cwd=run.ROOT),
         }
 
     return {"release": release, "quick": quick, "check": check, "format": format_, "test": test}
