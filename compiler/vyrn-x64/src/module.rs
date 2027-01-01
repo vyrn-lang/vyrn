@@ -1,6 +1,6 @@
 //! The finished module as the generator reads it.
 
-use crate::inline::Small;
+use crate::inline::{self, Given, Small};
 use wasmparser::{
     CompositeInnerType, ConstExpr, DataKind, ExternalKind, FuncType, FunctionBody, Operator,
     Parser, Payload, TypeRef, ValType,
@@ -25,6 +25,9 @@ pub struct Module<'a> {
     /// The types of the module's own functions, whose indices follow the imports'.
     pub funcs: Vec<u32>,
     pub bodies: Vec<FunctionBody<'a>>,
+    /// The functions after those of the file: each is one of them with some of its arguments
+    /// known. By that function and the arguments, its place.
+    pub given: Given,
     /// Each of them that may stand in its callers.
     pub small: Vec<Option<Small<'a>>>,
     pub globals: Vec<Global>,
@@ -44,6 +47,7 @@ impl<'a> Module<'a> {
             imports: Vec::new(),
             funcs: Vec::new(),
             bodies: Vec::new(),
+            given: Given::default(),
             small: Vec::new(),
             globals: Vec::new(),
             wide: false,
@@ -122,6 +126,7 @@ impl<'a> Module<'a> {
         m.small = (0..m.bodies.len())
             .map(|k| Small::of(&m, k))
             .collect::<Result<_, _>>()?;
+        inline::specialize(&mut m)?;
         Ok(m)
     }
 

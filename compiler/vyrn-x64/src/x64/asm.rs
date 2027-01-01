@@ -8,8 +8,8 @@ use super::packed::Packed;
 use super::{enter, runtime, ROOM};
 use crate::func::{Code, Gen, Step, Test};
 use crate::target::{
-    Abi, Alu, Cond, Float, FloatOp, Frame, Label, Lane, Locals, Mem, Narrow, Reg, Reloc, Round,
-    Shift, Size, Target, Xmm,
+    Abi, Alu, Cond, Float, FloatOp, Frame, Label, Lane, Locals, Mark, Mem, Narrow, Reg, Reloc,
+    Round, Shift, Size, Target, Xmm,
 };
 use wasmparser::{FuncType, Operator, ValType};
 
@@ -70,7 +70,9 @@ pub struct Asm {
     labels: Vec<u32>,
     /// The labels in the order of their places.
     bound: Vec<Label>,
-    /// Jumps to a label not bound yet: the end of the 32-bit field, and the label.
+    /// Where [`Target::mark`] was asked for.
+    marked: Option<u32>,
+    /// Jumps to a label not bound yet, or to one before the mark from behind it: the end of the 32-bit field, and the label.
     jumps: Vec<(u32, Label)>,
     relocs: Vec<Reloc>,
     /// Cells of jump tables: where, the start of the table, and the label.
@@ -428,7 +430,10 @@ impl Asm {
     // Control.
 
     fn jump(&mut self, short: &[u8], long: &[u8], to: Label) {
-        let target = self.labels[to.0 as usize];
+        let mut target = self.labels[to.0 as usize];
+        if self.marked.is_some_and(|m| target <= m) {
+            target = UNBOUND;
+        }
         if target != UNBOUND {
             let by = i64::from(target) - i64::from(self.here()) - 2;
             if let Ok(by) = i8::try_from(by) {
@@ -703,6 +708,36 @@ impl Target for Asm {
         let at = &mut self.labels[l.0 as usize];
         assert!(*at == UNBOUND, "a label with two places");
         *at = here;
+    }
+
+    fn mark(&mut self) -> Mark {
+        self.tested = None;
+        self.marked = Some(self.here());
+        Mark {
+            at: self.here(),
+            labels: self.bound.len(),
+            jumps: self.jumps.len(),
+            relocs: self.relocs.len(),
+            cells: self.cells.len(),
+        }
+    }
+
+    fn insert(&mut self, m: Mark, code: &[u8]) {
+        let (at, by) = (m.at as usize, code.len() as u32);
+        self.code.splice(at..at, code.iter().copied());
+        for l in &self.bound[m.labels..] {
+            self.labels[l.0 as usize] += by;
+        }
+        for (at, _) in &mut self.jumps[m.jumps..] {
+            *at += by;
+        }
+        for r in &mut self.relocs[m.relocs..] {
+            r.at += by;
+        }
+        for (at, start, _) in &mut self.cells[m.cells..] {
+            *at += by;
+            *start += by;
+        }
     }
 
     fn jmp(&mut self, to: Label) {

@@ -105,7 +105,7 @@ fn shared_hosts() {
     }
 }
 
-/// The C library of `std/gpu`, which `clib::BUILT_IN` calls, so a program under `vyrn run` needs
+/// The C library of `std/gpu`, which `foreign::BUILT_IN` calls, so a program under `vyrn run` needs
 /// no C compiler for it.
 fn built_in_library() {
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/c");
@@ -118,8 +118,8 @@ fn built_in_library() {
 }
 
 /// Builds the host that `vyrn build --quick` puts a program behind (`vyrn_x64::program`),
-/// from the texts a native program's build compiles. A second
-/// host also holds what few programs use and is large: TLS, with the library
+/// for each width of an address, from the texts a native program's build compiles. A second
+/// host of each width also holds what few programs use and is large: TLS, with the library
 /// `tls`, its header in `include` and the roots `pem`, and the library of `std/gpu`. On a
 /// machine `vyrn-x64` writes no program for, the files are empty.
 fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
@@ -202,11 +202,12 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
     )
     .expect("write the roots");
     let gpu = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/c");
-    for full in [false, true] {
+    let widths = [("32", None), ("64", Some("-DVYRN_WIDE"))];
+    for ((width, define), full) in widths.iter().flat_map(|w| [(w, false), (w, true)]) {
         let name = if full { "full" } else { "host" };
-        let to = out.join(format!("ready-{name}.exe"));
+        let to = out.join(format!("ready-{name}-{width}.exe"));
         println!(
-            "cargo:rustc-env=VYRN_READY_{}={}",
+            "cargo:rustc-env=VYRN_READY_{}_{width}={}",
             name.to_uppercase(),
             to.display()
         );
@@ -217,7 +218,7 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
             continue;
         };
         let mut c = Command::new(first.get_program());
-        c.args(first.get_args());
+        c.args(first.get_args()).args(define);
         c.envs(first.get_envs().filter_map(|(k, v)| Some((k, v?))));
         c.arg("-I").arg(own.join("host"));
         c.args(

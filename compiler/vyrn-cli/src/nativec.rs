@@ -613,10 +613,15 @@ const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
 /// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
 /// calls: a linker has to add those of a project's own libraries.
 pub fn ready(module: &[u8], foreign: &[vyrn_codegen::foreign::Row]) -> Result<Vec<u8>, String> {
-    // None for a module with 64-bit addresses, which no build makes yet.
     const HOSTS: [[&[u8]; 2]; 2] = [
-        [include_bytes!(env!("VYRN_READY_HOST")), &[]],
-        [include_bytes!(env!("VYRN_READY_FULL")), &[]],
+        [
+            include_bytes!(env!("VYRN_READY_HOST_32")),
+            include_bytes!(env!("VYRN_READY_HOST_64")),
+        ],
+        [
+            include_bytes!(env!("VYRN_READY_FULL_32")),
+            include_bytes!(env!("VYRN_READY_FULL_64")),
+        ],
     ];
     if let Some(row) = foreign.iter().find(|r| !vyrn_cli::foreign::is_built_in(r)) {
         return Err(format!("the library `{}`", row.library));

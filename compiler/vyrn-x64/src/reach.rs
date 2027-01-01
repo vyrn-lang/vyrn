@@ -28,7 +28,7 @@ pub fn shift(arg: &MemArg) -> Option<u8> {
 }
 
 /// The address of an access, the power of two of its bytes, and whether it is a store.
-fn access<'o>(op: &'o mut Operator) -> Option<(&'o mut MemArg, u32, bool)> {
+pub fn access<'o>(op: &'o mut Operator) -> Option<(&'o mut MemArg, u32, bool)> {
     use Operator as O;
     Some(match op {
         O::I32Load8U { memarg }
