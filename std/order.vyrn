@@ -36,8 +36,8 @@ export fn before<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool {
 /// Whether no value of `xs` is before the one ahead of it under `O`. In a
 /// clause it states a fact the prover tracks and nothing checks at run time.
 export fn sorted<O: Order>(xs: Array<Elem<O>>) -> Bool
-where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])))
-&& (!value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))) {
+        where value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))
+        where !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1])) {
     let mut i = 1
     while i < xs.length where 1 <= i && all(k in 1..i, !before<O>(xs[k], xs[k - 1])) {
         if before<O>(xs[i], xs[i - 1]) {
@@ -51,8 +51,8 @@ where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])))
 /// Whether each value of `xs` is before the next under `O`: sorted, with no
 /// two values that tie.
 export fn strict<O: Order>(xs: Array<Elem<O>>) -> Bool
-where (value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])))
-&& (!value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))) {
+        where value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k]))
+        where !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k])) {
     let mut i = 1
     while i < xs.length where 1 <= i && all(k in 1..i, before<O>(xs[k - 1], xs[k])) {
         if before<O>(xs[i - 1], xs[i]) {
@@ -87,7 +87,8 @@ fn lastUp<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where
 
 /// Takes the last `n` values of `xs` and returns them sorted by `Desc<O>`,
 /// where values that tie turn their order round.
-fn lastDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
+fn lastDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>>
+        where sorted<Desc<O>>(value) {
     if n <= 16 {
         return fewDown<O>(xs, n)
     }
@@ -98,7 +99,8 @@ fn lastDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> whe
 
 /// `lastDown` for few values: an insertion sort, which moves them less than
 /// merges do.
-fn fewDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
+fn fewDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>>
+        where sorted<Desc<O>>(value) {
     let mut down: Array<Elem<O>> = []
     down.reserve(n)
     let mut left = n
@@ -109,15 +111,15 @@ fn fewDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> wher
         let mut carried = xs.swapRemove(xs.length - 1)
         let mut at = down.length
         while at > 0 && before<O>(down[at - 1], carried)
-        where 0 <= at && at <= down.length && all(k in at..down.length, before<O>(down[k], carried)) {
+        where 0 <= at <= down.length && all(k in at..down.length, before<O>(down[k], carried)) {
             at = at - 1
         }
         while at < down.length
-        where 0 <= at && at <= down.length
-        && all(k in 1..at, !before<O>(down[k - 1], down[k]))
-        && all(k in at + 1..down.length, !before<O>(down[k - 1], down[k]))
-        && (at >= 1 ==> all(k in at - 1..at, !before<O>(down[k], carried)))
-        && (down.length >= at + 1 ==> all(k in at..at + 1, !before<O>(carried, down[k]))) {
+                where 0 <= at <= down.length
+                where all(k in 1..at, !before<O>(down[k - 1], down[k]))
+                where all(k in at + 1..down.length, !before<O>(down[k - 1], down[k]))
+                where at >= 1 ==> all(k in at - 1..at, !before<O>(down[k], carried))
+                where down.length >= at + 1 ==> all(k in at..at + 1, !before<O>(carried, down[k])) {
             carried = down.replace(at, carried)
             at = at + 1
         }
@@ -142,9 +144,13 @@ fn mergeDown<O: Order>(
     // The last element is the largest, so `swapRemove` takes it out and moves
     // no other.
     while xs.length > 0 && ys.length > 0
-    where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
-    && (xs.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1])))
-    && (ys.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1]))) {
+            where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))
+            where all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1]))
+            where all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+            where xs.length >= 1 && down.length >= 1
+                ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1]))
+            where ys.length >= 1 && down.length >= 1
+                ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1])) {
         if before<O>(ys[ys.length - 1], xs[xs.length - 1]) {
             down.push(xs.swapRemove(xs.length - 1))
         } else {
@@ -153,14 +159,18 @@ fn mergeDown<O: Order>(
     }
     if xs.length > 0 {
         while xs.length > 0
-        where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
-        && (xs.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1]))) {
+                where all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1]))
+                where all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+                where xs.length >= 1 && down.length >= 1
+                    ==> all(k in down.length - 1..down.length, !before<O>(down[k], xs[xs.length - 1])) {
             down.push(xs.swapRemove(xs.length - 1))
         }
     } else {
         while ys.length > 0
-        where all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1])) && all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
-        && (ys.length >= 1 && down.length >= 1 ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1]))) {
+                where all(k in 1..ys.length, !before<O>(ys[k], ys[k - 1]))
+                where all(k in 1..down.length, !before<O>(down[k - 1], down[k]))
+                where ys.length >= 1 && down.length >= 1
+                    ==> all(k in down.length - 1..down.length, !before<O>(down[k], ys[ys.length - 1])) {
             down.push(ys.swapRemove(ys.length - 1))
         }
     }
@@ -235,7 +245,7 @@ export fn dedupSorted<O: Order>(
 export fn lowerBound<O: Order>(
     xs: Array<Elem<O>> where sorted<O>(value),
     v: Elem<O>,
-) -> Int64 where value >= 0 && value <= xs.length {
+) -> Int64 where 0 <= value <= xs.length {
     let mut lo = 0
     let mut hi = xs.length
     while lo < hi {
@@ -316,7 +326,8 @@ where sorted<O>(old(xs)) && !before<O>(v, old(xs)[old(xs.length) - 1]) ==> sorte
     case result => omega
 }
 
-fn sortedPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit where sorted<O>(old(xs)) ==> sorted<O>(xs) {
+fn sortedPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit
+        where sorted<O>(old(xs)) ==> sorted<O>(xs) {
     xs.pop()
 } proof {
     case result => omega
@@ -340,7 +351,8 @@ where strict<O>(old(xs)) && before<O>(old(xs)[old(xs.length) - 1], v) ==> strict
     case result => omega
 }
 
-fn strictPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit where strict<O>(old(xs)) ==> strict<O>(xs) {
+fn strictPop<O: Order>(xs: modify Array<Elem<O>>) -> Unit
+        where strict<O>(old(xs)) ==> strict<O>(xs) {
     xs.pop()
 } proof {
     case result => omega

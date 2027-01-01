@@ -1,6 +1,6 @@
 import { Request, Response } from "std/message"
 
-type NewNote = { text: String where value.byteLength > 0 && value.byteLength <= 80 }
+type NewNote = { text: String where 0 < value.byteLength <= 80 }
 
 type Note = { id: Int64, text: String }
 

@@ -2,7 +2,7 @@
 
 import { print } from "std/io"
 
-type Age = Int64 where value >= 0 && value <= 130
+type Age = Int64 where 0 <= value <= 130
 
 type Username = String where value.byteLength >= 1
 

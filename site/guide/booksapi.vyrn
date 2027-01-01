@@ -1,7 +1,7 @@
 /// A book's number.
 export type BookId = Int64 where value > 0
 
-export type Title = String where value.byteLength > 0 && value.byteLength <= 60
+export type Title = String where 0 < value.byteLength <= 60
 
 export type Book = { export id: BookId, export title: Title }
 

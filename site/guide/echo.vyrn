@@ -7,7 +7,7 @@ fn answerOne(listener: Listener) -> Result<Bool, NetError> {
     return await client.write(asked)
 }
 
-fn ask(port: Int64 where value >= 0 && value <= 65535) -> Result<String, NetError> {
+fn ask(port: Int64 where 0 <= value <= 65535) -> Result<String, NetError> {
     let server = await Connection.open("127.0.0.1", port)?
     await server.write(bytes("hello"))?
     return Ok(String.fromBytesOr(await server.read(1024)?, "not text"))

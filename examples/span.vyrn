@@ -6,9 +6,14 @@ type Span = { lo: Int64, hi: Int64 }
 /// The first index of `s` whose element of `xs` is above `key`, or `s.hi`
 /// where none is. The model keeps each field of a record in a slot of its
 /// own, so the index the loop reads through `at.lo` is proved in range.
-fn firstAbove(xs: Array<Int64>, s: Span where 0 <= value.lo && value.lo <= value.hi && value.hi <= xs.length, key: Int64) -> Int64 where s.lo <= value && value <= s.hi && all(k in s.lo..value, xs[k] <= key) {
+fn firstAbove(xs: Array<Int64>, s: Span where 0 <= value.lo <= value.hi && value.hi <= xs.length, key: Int64) -> Int64
+        where s.lo <= value <= s.hi
+        where all(k in s.lo..value, xs[k] <= key) {
     let mut at = Span { lo: s.lo, hi: s.hi }
-    while at.lo < at.hi where s.lo <= at.lo && at.lo <= s.hi && at.hi == s.hi && all(k in s.lo..at.lo, xs[k] <= key) {
+    while at.lo < at.hi
+            where s.lo <= at.lo <= s.hi
+            where at.hi == s.hi
+            where all(k in s.lo..at.lo, xs[k] <= key) {
         if xs[at.lo] > key {
             return at.lo
         }

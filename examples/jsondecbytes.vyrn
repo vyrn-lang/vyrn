@@ -2,7 +2,7 @@ import { print } from "std/io"
 import { assertEq } from "std/assert"
 
 // The exact bytes `fromJson` produces.
-type Age = Int64 where value > 0 && value < 200
+type Age = Int64 where 0 < value < 200
 
 type Kid = { name: String, age: Age }
 type Fam = { sur: String, kids: Array<Kid>, note: Option<String> }

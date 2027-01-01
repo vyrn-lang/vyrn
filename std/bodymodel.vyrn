@@ -1808,7 +1808,7 @@ theorem someDivisor(k: Nat) where 1 <= OfNat(Succ(k)) {
     apply intoFloor
 }
 
-theorem sharesAll(n: Nat, less: Nat) where OfNat(Succ(less)) * share(n, OfNat(n), OfNat(Succ(less))) <= OfNat(n) && OfNat(n) < OfNat(Succ(less)) * share(n, OfNat(n), OfNat(Succ(less))) + OfNat(Succ(less)) {
+theorem sharesAll(n: Nat, less: Nat) where OfNat(Succ(less)) * share(n, OfNat(n), OfNat(Succ(less))) <= OfNat(n) < OfNat(Succ(less)) * share(n, OfNat(n), OfNat(Succ(less))) + OfNat(Succ(less)) {
     apply shares
     apply intoFloor
     apply someDivisor
@@ -1895,7 +1895,7 @@ theorem putPast(xs: List<Int>, i: Int, v: Int, j: Int) where i + 1 <= j ==> at(p
     exact h
 }
 
-theorem putCount(xs: List<Int>, i: Int, v: Int) where count(putAt(xs, i, v)) <= count(xs) && count(xs) <= count(putAt(xs, i, v)) {
+theorem putCount(xs: List<Int>, i: Int, v: Int) where count(putAt(xs, i, v)) <= count(xs) <= count(putAt(xs, i, v)) {
     apply sameOrders
     apply countPut
 }
@@ -1917,7 +1917,7 @@ theorem pushOff(xs: List<Int>, v: Int, j: Int) where j + 1 <= count(xs) ==> at(s
     exact h
 }
 
-theorem pushCount(xs: List<Int>, v: Int) where count(snoc(xs, v)) <= count(xs) + 1 && count(xs) + 1 <= count(snoc(xs, v)) {
+theorem pushCount(xs: List<Int>, v: Int) where count(snoc(xs, v)) <= count(xs) + 1 <= count(snoc(xs, v)) {
     apply sameOrders
     apply countPush
 }

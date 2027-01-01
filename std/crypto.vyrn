@@ -135,7 +135,7 @@ let SHA256_K: Array<UInt32, 64> = [
 ]
 
 /// The 16 big-endian words of `data` from `at`.
-fn loaded(data: Array<UInt8>, at: Int64 where value >= 0 && value <= data.length - 64) -> Schedule {
+fn loaded(data: Array<UInt8>, at: Int64 where 0 <= value <= data.length - 64) -> Schedule {
     let mut w: Schedule = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
     for t in 0..16 {
         let p = at + t * 4

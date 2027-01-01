@@ -18,7 +18,7 @@ type Returned = {}
 
 type Status = Pending | Paid | Shipped | Delivered | Returned
 
-type Qty = Int64 where value >= 1 && value <= 1000
+type Qty = Int64 where 1 <= value <= 1000
 
 type Geo = { lat: Float64, lon: Float64 }
 

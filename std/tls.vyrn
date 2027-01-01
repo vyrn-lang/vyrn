@@ -43,7 +43,7 @@ intrinsic fn hostTls(request: Array<UInt8>) -> Array<UInt8> effects socket
 
 /// Which directions of a session a value holds: 0 both, 1 the input and 2 the
 /// output of a connection that was split.
-type TlsSide = Int64 where value >= 0 && value <= 2
+type TlsSide = Int64 where 0 <= value <= 2
 
 /// A TLS session and the socket it runs on, by their numbers. Its release says
 /// that no more bytes follow, and closes the two.
@@ -167,7 +167,7 @@ export type TlsConnection = { channel: Channel, export peerHost: String, export 
 impl TlsConnection {
     /// Connects to `port` of `host` and speaks TLS from the first byte. The
     /// certificate has to name `host` and lead to a public authority's root.
-    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<TlsConnection, NetError> {
+    fn open(host: String, port: Int64 where 0 <= value <= 65535) -> Result<TlsConnection, NetError> {
         return await TlsConnection.over(await Connection.open(host, port)?, host, "")
     }
 

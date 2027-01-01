@@ -2,7 +2,7 @@ import { args } from "std/env"
 import { cli, Opt, wantsHelp } from "std/cli"
 import { print } from "std/io"
 
-type Times = Int64 where value >= 1 && value <= 5
+type Times = Int64 where 1 <= value <= 5
 
 /// Greets someone.
 @cli

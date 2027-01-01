@@ -67,7 +67,7 @@ export type HomePage = { export opening: Line, export groups: Array<Feature>, ex
 /// in degrees, and `text` Markdown.
 export type Feature = { export id: Line, export label: Line, export hue: Hue, export heading: Line, export text: Line, export shows: Shows, export items: Array<Door> }
 
-export type Hue = Int64 where value >= 0 && value < 360
+export type Hue = Int64 where 0 <= value < 360
 
 export type Shows = Tried | Charted
 

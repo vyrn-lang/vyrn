@@ -202,7 +202,7 @@ impl DrawStyle {
     fn onTop(self) -> DrawStyle { return DrawStyle { bits: self.bits | 8 } }
 
     /// Drawn into `count` pictures at once, which `frame.intoAll` names. See `ink.beside`.
-    fn layers(self, count: Int32 where value >= 1 && value <= 4) -> DrawStyle {
+    fn layers(self, count: Int32 where 1 <= value <= 4) -> DrawStyle {
         return DrawStyle { bits: (self.bits & 63) + (count - 1) * 64 }
     }
 

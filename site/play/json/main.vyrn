@@ -2,7 +2,7 @@
 import { print, readLine } from "std/io"
 
 type Email = String where value =~ "[a-z0-9_.]+@[a-z0-9]+\\.[a-z]+"
-type Quantity = Int64 where value >= 1 && value <= 100
+type Quantity = Int64 where 1 <= value <= 100
 type Line = { product: String, quantity: Quantity, cents: Int64 where value >= 0 }
 type Order = { customer: Email, lines: Array<Line>, note: Option<String> }
 

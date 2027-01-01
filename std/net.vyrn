@@ -127,7 +127,7 @@ fn numberAt(f: Fields, k: Int64) -> Int64 {
 
 /// Which directions of a socket a value holds: 0 both, 1 the input and 2 the
 /// output of a connection that was split, 3 none, because `takeSocket` took it.
-type Side = Int64 where value >= 0 && value <= 3
+type Side = Int64 where 0 <= value <= 3
 
 /// A socket this program holds. Its release closes it, or its direction.
 type Held = { id: Int64, side: Side }
@@ -260,7 +260,7 @@ fn opened(address: consume String, port: Int64) -> Result<Connection, NetError> 
 impl Connection {
     /// Connects to `port` of `host`, a name or an address. Each address of a
     /// name is tried in turn; the error is the last one's.
-    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Connection, NetError> {
+    fn open(host: String, port: Int64 where 0 <= value <= 65535) -> Result<Connection, NetError> {
         let all = await lookupHost(host)?
         let mut last: NetError = HostNotFound
         let mut i = 0
@@ -353,7 +353,7 @@ impl Listener {
     /// Listens on `port` of `host`: `127.0.0.1` reaches it from this machine
     /// alone, `0.0.0.0` or `::` from the network. Port 0 takes a free one, which
     /// `port` then names.
-    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Listener, NetError> {
+    fn open(host: String, port: Int64 where 0 <= value <= 65535) -> Result<Listener, NetError> {
         let all = await lookupHost(host)?
         if all.length == 0 {
             return Err(HostNotFound)
@@ -388,7 +388,7 @@ impl Datagrams {
     /// Takes `port` of this machine at the address `host`, or a free one for 0:
     /// what a program that only asks passes, with `0.0.0.0`, or `::` if it
     /// sends to IPv6 addresses.
-    fn open(host: String, port: Int64 where value >= 0 && value <= 65535) -> Result<Datagrams, NetError> {
+    fn open(host: String, port: Int64 where 0 <= value <= 65535) -> Result<Datagrams, NetError> {
         let f = netReply(await askSocket(field("bind") + field(host), bytes(port.toString())))?
         return Ok(Datagrams { socket: held(numberAt(f, 1)), port: numberAt(f, 2) })
     }
