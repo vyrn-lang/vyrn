@@ -24,7 +24,8 @@ one() {
   [ -f "$root/examples/$n.stdin" ] && i=$root/examples/$n.stdin
   if [ -f "$root/examples/$n.args" ]; then while IFS= read -r l; do a+=("$l"); done < "$root/examples/$n.args"; fi
   cd "$out/run" && [ "$n" = processes ] && cd "$root/examples"
-  "$o" ${a[@]+"${a[@]}"} < "$i" > "$o.out" 2> "$o.err"
+  # A program that hangs ends after 30 seconds, with 142.
+  perl -e 'alarm 30; exec @ARGV' "$o" ${a[@]+"${a[@]}"} < "$i" > "$o.out" 2> "$o.err"
   x=$? e=$root/examples/expected/$n
   if [ "$x" = "$(cat "$e.exit" 2> /dev/null || echo 0)" ] && cmp -s "$o.out" "$e.stdout" && cmp -s "$o.err" "$e.stderr"; then
     echo ok
@@ -34,6 +35,23 @@ one() {
   rm -f "$o"
 }
 export -f one
+# What a program does that is not through after a few seconds.
+if [ "$(uname)" = Darwin ]; then
+  echo "build $(date +%T)"
+  time "$real" build --quick "$root/examples/annotatedvalues.vyrn" -o "$out/probe"
+  codesign -dvv "$out/probe" 2>&1 | head -12
+  echo "run $(date +%T)"
+  perl -e 'alarm 40; exec @ARGV' "$out/probe" > "$out/probe.out" 2> "$out/probe.err" &
+  p=$!
+  sleep 5
+  if kill -0 $p 2> /dev/null; then
+    ps -o pid,stat,time,wchan,command -p $p
+    sample $p 1 2>&1 | head -60
+    perl -e 'alarm 60; exec @ARGV' lldb -b -p $p -o "register read" -o "disassemble -p -c 8" -o bt 2>&1 | head -90
+    kill -9 $p
+  fi
+  head -c 300 "$out/probe.out" "$out/probe.err"
+fi
 start=$SECONDS
 ls examples/*.vyrn | xargs -n1 basename | sed 's/\.vyrn$//' | xargs -P4 -I{} bash -c 'one {}' | sort | uniq -c > "$out/all"
 cat "$out/all"
@@ -48,7 +66,7 @@ grep -q "ok$" "$out/all" || bad=1
 
 # A page over TLS, by the roots the host holds.
 sed 's#https://127.0.0.1:1#https://example.com#' compiler/vyrn-cli/tests/fetch/tls.vyrn > "$out/tls.vyrn"
-"$real" build --quick "$out/tls.vyrn" -o "$out/tls" && "$out/tls" | head -c 60 | tee "$out/tls.out"
+"$real" build --quick "$out/tls.vyrn" -o "$out/tls" && perl -e 'alarm 30; exec @ARGV' "$out/tls" | head -c 60 | tee "$out/tls.out"
 echo
 grep -q "^body: " "$out/tls.out" || { echo "failed: a page over TLS"; bad=1; }
 
@@ -82,6 +100,6 @@ exec "$0.real" "$@"
 S
 chmod +x "$real"
 case $tests in /*) ;; *) tests=$PWD/$tests ;; esac
-(cd vyrn-cli && "$tests" fetch:: serve:: process:: clib:: parallel:: waits:: net:: allocators:: boundaries:: memory:: traps::) || bad=1
+(cd vyrn-cli && perl -e 'alarm 400; exec @ARGV' "$tests" fetch:: serve:: process:: clib:: parallel:: waits:: net:: allocators:: boundaries:: memory:: traps::) || bad=1
 mv -f "$real.real" "$real"
 exit $bad
