@@ -7,8 +7,8 @@
 use super::{neon::Neon, runtime, ROOM};
 use crate::func::{Code, Gen, Step, Test};
 use crate::target::{
-    Abi, Alu, Cond, Float, FloatOp, Frame, Label, Lane, Locals, Mem, Narrow, Reg, Reloc, Round,
-    Shift, Size, Target, Xmm,
+    Abi, Alu, Cond, Float, FloatOp, Frame, Label, Lane, Locals, Mark, Mem, Narrow, Reg, Reloc,
+    Round, Shift, Size, Target, Xmm,
 };
 use wasmparser::{FuncType, Operator, ValType};
 
@@ -859,6 +859,35 @@ impl Target for Asm {
         let at = &mut self.labels[l.0 as usize];
         assert!(*at == UNBOUND, "a label with two places");
         *at = here;
+    }
+
+    fn mark(&mut self) -> Mark {
+        self.tested = None;
+        Mark {
+            at: self.here(),
+            labels: self.bound.len(),
+            jumps: self.jumps.len(),
+            relocs: self.relocs.len(),
+            cells: self.cells.len(),
+        }
+    }
+
+    fn insert(&mut self, m: Mark, code: &[u8]) {
+        let (at, by) = (m.at as usize, code.len() as u32);
+        self.code.splice(at..at, code.iter().copied());
+        for l in &self.bound[m.labels..] {
+            self.labels[l.0 as usize] += by;
+        }
+        for (at, ..) in &mut self.jumps[m.jumps..] {
+            *at += by;
+        }
+        for r in &mut self.relocs[m.relocs..] {
+            r.at += by;
+        }
+        for (at, start, _) in &mut self.cells[m.cells..] {
+            *at += by;
+            *start += by;
+        }
     }
 
     fn jmp(&mut self, to: Label) {
