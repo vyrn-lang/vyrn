@@ -11,6 +11,9 @@ use std::hash::{BuildHasherDefault, Hasher};
 /// shorter ways.
 pub type QuickMap<K, V> = HashMap<K, V, Quickly>;
 
+/// A set, as [`QuickMap`].
+pub type QuickSet<K> = std::collections::HashSet<K, Quickly>;
+
 /// What makes a [`Quick`] for each key.
 pub type Quickly = BuildHasherDefault<Quick>;
 

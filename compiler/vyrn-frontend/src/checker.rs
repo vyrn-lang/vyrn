@@ -2345,6 +2345,9 @@ struct Checker<'a> {
     cx: &'a Cx<'a>,
     /// The function being checked ([`Checker::enter`]).
     frame: RefCell<Frame>,
+    /// Whether each prelude record asked about is generation-only
+    /// ([`Checker::gen_only`]).
+    gen_records: RefCell<crate::hash::QuickMap<String, bool>>,
     /// Scope depths at each enclosing `region` entry. A binding below the top
     /// depth is outer: a heap value assigned to it would dangle when the
     /// region frees.
@@ -2724,6 +2727,7 @@ impl<'a> Checker<'a> {
         Checker {
             cx,
             frame: Default::default(),
+            gen_records: Default::default(),
             region_floor: Default::default(),
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
@@ -3355,15 +3359,29 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `ty` names `Code`, `Name` or a prelude record that holds one,
-    /// directly or through another prelude record. `fuel` is the prelude's
-    /// type count: a longer descent repeats a record.
-    fn gen_only(&self, ty: &Type, fuel: usize) -> bool {
+    /// directly or through another prelude record. Each record is visited
+    /// once. One met again on its own visit counts as none, so a visit that
+    /// finds one drops the answers it found without it.
+    fn gen_only(&self, ty: &Type) -> bool {
         let mut hit = false;
         crate::loader::type_heads(ty, &mut |n| {
             hit = hit
                 || match self.decl(n) {
                     None => crate::ast::is_gen_handle(n),
-                    Some(d) => d.line == 0 && fuel > 0 && self.gen_only(&d.base, fuel - 1),
+                    Some(d) if d.line == 0 => {
+                        let seen = self.gen_records.borrow().get(n.as_str()).copied();
+                        seen.unwrap_or_else(|| {
+                            self.gen_records.borrow_mut().insert(n.to_string(), false);
+                            let holds = self.gen_only(&d.base);
+                            let mut known = self.gen_records.borrow_mut();
+                            if holds {
+                                known.retain(|_, held| *held);
+                            }
+                            known.insert(n.to_string(), holds);
+                            holds
+                        })
+                    }
+                    Some(_) => false,
                 }
         });
         hit
@@ -3382,7 +3400,7 @@ impl<'a> Checker<'a> {
             Type::Named(n)
                 if self.decl(n).is_some_and(|d| d.line == 0)
                     && !self.frame.borrow().in_gen
-                    && self.gen_only(ty, crate::prelude::type_decls().len()) =>
+                    && self.gen_only(ty) =>
             {
                 return Err(cerr!(line, GenOnlyType, name = n));
             }
@@ -4112,7 +4130,7 @@ impl<'a> Checker<'a> {
                     crate::loader::type_heads(&f.ty, &mut |n| {
                         gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
                     });
-                    gen_record || self.gen_only(&f.ty, crate::prelude::type_decls().len())
+                    gen_record || self.gen_only(&f.ty)
                 };
                 if t.line != 0 || !gen() {
                     self.ensure_type_exists(&f.ty, t.line)?;
