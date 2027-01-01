@@ -1132,6 +1132,13 @@ impl Module {
         self.refs.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
     }
 
+    /// Whether a declaration or a body of it, cut ones included, writes the intrinsic type
+    /// `name`. A cut body's map literal counts once the body is reached
+    /// ([`crate::ast::spelled`]).
+    fn writes_type(&self, name: &str) -> bool {
+        self.program.heads.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
+    }
+
     /// Whether it exports a `gen fn` and spells a builtin that reflects a
     /// module.
     fn reflects(&self) -> bool {
@@ -1382,16 +1389,21 @@ pub enum RtWord {
 }
 
 /// Declares the `std/runtime` functions the emitter calls by name: each by the name the module
-/// declares it under, with the wasm signature the emitter calls it with. The loader keeps each
-/// one in every program it emits, whatever the program spells ([`drop_unreached`]); the
-/// emitter reserves an index per row and checks the declared signature against it.
+/// declares it under, with the wasm signature the emitter calls it with. The loader keeps a row
+/// with no `for` in every program it emits, and a row `for ["a"]` in one that spells `a`
+/// ([`parse_reached`]); the emitter reserves an index per row and checks the declared signature
+/// against it.
 macro_rules! runtime_calls {
-    ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*);)*) => {
+    ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*) $(for $of:tt)?;)*) => {
         /// Every row: the name, the parameters and the results.
         pub const RUNTIME_CALLS: &[(&str, &[RtWord], &[RtWord])] = {
             use RtWord::{I32, I64};
             &[$(($name, &[$($p)*], &[$($r)*])),*]
         };
+
+        /// The rows with a `for`, each with the names that bring it: the type whose values it
+        /// works on, or the builtin that calls it. None bring a row `std/runtime` alone calls.
+        pub const RUNTIME_CALLS_FOR: &[(&str, &[&str])] = &[$($(($name, &$of),)?)*];
 
         /// A value per row of [`RUNTIME_CALLS`], one field per row.
         #[derive(Debug, Clone, Copy, Default)]
@@ -1431,33 +1443,33 @@ runtime_calls! {
     strlen = "strLen" (I32) -> (I32);
     strcmp = "strCmp" (I32, I32) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
-    starts = "starts" (I32, I32) -> (I32);
+    starts = "starts" (I32, I32) -> (I32) for [];
     int_str = "intStr" (I64, I32) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
-    str_i64 = "strI64" (I32) -> (I64);
+    str_i64 = "strI64" (I32) -> (I64) for [];
     /// Called only from `std/runtime`; the row reserves its index.
-    utf8_valid = "utf8Valid" (I32, I32, I32) -> (I32);
+    utf8_valid = "utf8Valid" (I32, I32, I32) -> (I32) for [];
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
     regex_run = "regexRun" (I32, I32, I32, I32) -> (I32);
     // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
     // the value for an `Int64` key, a zero-extended address otherwise. The others take the
     // header and the entry bytes of both columns.
-    map_find = "mapFind" (I32, I32, I32, I64, I32, I32) -> (I32);
-    map_append = "mapAppend" (I32; 4) -> (I32);
-    map_remove_at = "mapRemoveAt" (I32; 4) -> ();
-    map_settle = "mapSettle" (I32; 3) -> ();
-    map_nth = "mapNth" (I32, I32) -> (I32);
-    map_keys_copy = "mapKeysCopy" (I32; 2) -> (I32);
+    map_find = "mapFind" (I32, I32, I32, I64, I32, I32) -> (I32) for ["Map"];
+    map_append = "mapAppend" (I32; 4) -> (I32) for ["Map"];
+    map_remove_at = "mapRemoveAt" (I32; 4) -> () for ["Map"];
+    map_settle = "mapSettle" (I32; 3) -> () for ["Map"];
+    map_nth = "mapNth" (I32, I32) -> (I32) for ["Map"];
+    map_keys_copy = "mapKeysCopy" (I32; 2) -> (I32) for ["Map"];
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
-    map_probe = "mapProbe" (I32; 4) -> (I32);
+    map_probe = "mapProbe" (I32; 4) -> (I32) for ["Map"];
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
     // takes a full block and returns the greater one; the emitter frees the old block after it
     // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
     arr_grow = "arrGrow" (I32; 2) -> (I32);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
-    bounded_push = "boundedPush" (I32, I64) -> (I64);
+    bounded_push = "boundedPush" (I32, I64) -> (I64) for ["BoundedArray"];
     arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);
     arr_append = "arrAppend" (I32; 3) -> (I32);
     arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32);
@@ -1471,10 +1483,10 @@ runtime_calls! {
     /// The ONE place bytes leave a program, with the stdout buffer behind it.
     write_all = "writeAll" (I32; 3) -> (I32);
     print_str = "printStr" (I32) -> ();
-    now_millis = "nowMillis" (I32) -> (I64);
-    mono_nanos = "monoNanos" (I32) -> (I64);
-    random_seed = "randomSeedV" (I32) -> (I64);
-    open_at = "openAt" (I32, I32, I64, I32) -> (I32);
+    now_millis = "nowMillis" (I32) -> (I64) for ["hostNowMillis"];
+    mono_nanos = "monoNanos" (I32) -> (I64) for ["hostMonotonicNanos"];
+    random_seed = "randomSeedV" (I32) -> (I64) for ["hostRandomSeed"];
+    open_at = "openAt" (I32, I32, I64, I32) -> (I32) for [];
     // The traps and renderers. `boolStr` takes the two interned literals; `trapAt`'s table is
     // `trap::Rule`'s, laid out by `runtime`.
     /// Write the canonical line on descriptor 2 and exit 1; every refusal this backend emits
@@ -2375,6 +2387,7 @@ fn load_modules(
                     instance_state: std::sync::Arc::default(),
                     keyed: false,
                     anys: Default::default(),
+                    heads: Default::default(),
                     words: Vec::new(),
                     units: 0,
                     host: Host::default(),
@@ -9444,6 +9457,12 @@ type Waiting<'a> = (
     Vec<(usize, usize)>,
 );
 
+/// The names that bring the function `name` of `std/runtime` ([`RUNTIME_CALLS_FOR`]).
+fn brought_by(name: &str) -> &'static [&'static str] {
+    let row = RUNTIME_CALLS_FOR.iter().find(|(row, _)| *row == name);
+    row.map_or(&[], |(_, of)| of)
+}
+
 /// Moves each function `n` names, or that the builtin `n` routes to, from
 /// `waiting` to `work`.
 fn reach(n: &str, (waiting, rows): &mut Waiting, work: &mut Vec<(usize, usize)>) {
@@ -9852,6 +9871,11 @@ fn parse_reached(
                 by_name.push((n, (mi, ri)));
             }
         }
+        if modules[mi].injected == Some(RUNTIME_PREFIX) {
+            for (ri, r) in b.rows.iter().enumerate() {
+                by_name.extend(brought_by(b.name(r)).iter().map(|n| (*n, (mi, ri))));
+            }
+        }
     }
     if by_name.is_empty() {
         return Ok(());
@@ -9956,7 +9980,12 @@ fn parse_reached(
     names.append(&mut tested);
     // The emitter's calls reach only where a module is emitted.
     if !std_given(opts) {
-        names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n));
+        let fixed = |n: &&str| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == n);
+        names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n).filter(fixed));
+        for (_, of) in RUNTIME_CALLS_FOR {
+            let wrote = |n: &str| modules.iter().any(|m| m.writes_type(n));
+            names.extend(of.iter().filter(|n| wrote(n)));
+        }
     }
     // A call the engine adds names a runtime function by its reserved
     // spelling, which the link gives it after this walk.

@@ -571,6 +571,9 @@ pub struct Program {
     /// Each protocol this module's own parse wrote in an `any P`, as it spelled
     /// it; a link keeps none.
     pub anys: std::collections::BTreeSet<String>,
+    /// The name of each intrinsic type this module's own parse wrote, a map literal's `Map`
+    /// included; a link keeps none.
+    pub heads: std::collections::BTreeSet<&'static str>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
     pub words: Vec<(usize, usize)>,
@@ -5584,6 +5587,7 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
                 self.0.push(name)
             }
             Expr::Field { field, .. } => self.0.push(field),
+            Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
             _ => {}
         }
         true
@@ -5591,7 +5595,7 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target. A local and a field count too, so the names hold every
+/// a store target, and `Map` for a map literal. A local and a field count too, so the names hold every
 /// function and module state `b` reaches, before the link or after it: a
 /// namespace member `ns.f` is a field until the link resolves it.
 pub fn spelled<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
