@@ -160,6 +160,7 @@ fetch	fetchText
 float32	Float32.sqrt
 float64	Float64.sqrt
 fncode	translated
+fncode	translates
 fncode	translation
 fncode	refused
 forms	formOf
@@ -778,6 +779,7 @@ simd	SimdMask.select
 snapshot	assertSnapshot
 spirv	matrixProduct
 spirv	spirv
+spirv	shader
 spirv	shaders
 sql	sql
 sql	listed

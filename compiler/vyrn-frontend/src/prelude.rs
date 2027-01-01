@@ -1963,6 +1963,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("runTurns", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
             op("translated", Spec::Translated),
+            op("translates", Spec::Translates),
             op("runLanes", Spec::Kernels),
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
@@ -2278,6 +2279,9 @@ pub enum Spec {
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
+    /// `std/fncode`'s `translates(f, with)`: whether the translator `with` takes `f`, which only
+    /// a claim of a `where` clause asks.
+    Translates,
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
     /// which `code` computes, or an empty array with room for them where none ran it. `host` is
     /// the library's function that passes the work to the device.

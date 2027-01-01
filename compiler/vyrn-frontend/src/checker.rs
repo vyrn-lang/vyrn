@@ -846,6 +846,30 @@ fn check_accum_inner(
                 .in_file(f.module.clone()),
         );
     }
+    // What a clause says of its function names no value of a call.
+    for f in &program.functions {
+        let Some(of) = crate::ast::claimed(&f.name) else {
+            continue;
+        };
+        let full = program.functions.iter().find(|g| g.name == *of);
+        let value =
+            |n: &str| n == "value" || full.is_some_and(|g| g.params.iter().any(|p| p.name == *n));
+        let mut met = None;
+        if let Some(b) = f.body.written() {
+            crate::ast::each_expr(b, &mut |e| {
+                if let Expr::Var { name, line, .. } = e {
+                    met = met
+                        .take()
+                        .or_else(|| value(name).then(|| (name.clone(), *line)));
+                }
+                met.is_none()
+            });
+        }
+        if let Some((value, line)) = met {
+            let rule = rule!(ClaimOfValue, name = DeclName(of), value);
+            out.push(cerr!(line; rule).in_file(f.module.clone()));
+        }
+    }
     // A type's own functions live in the module that declares it, and a
     // method takes no field's name.
     let mut away: HashSet<(&Option<Name>, &str)> = HashSet::new();
@@ -4284,7 +4308,17 @@ impl<'a> Checker<'a> {
                 let of = |u: &&TypeDecl| reads(u) && crate::types::names_type(u, &t.name, self);
                 reads(t) || program.type_decls.iter().any(|u| of(&u))
             }
-            Annotated::Fn(_) => false,
+            // The editor reads one on a translator, a `gen fn` that takes a type of `home`
+            // (`vyrn_lower::runs_on`).
+            Annotated::Fn(f) => {
+                f.is_gen
+                    && f.params.first().is_some_and(|p| match &p.ty {
+                        Type::Named(n) => self
+                            .decl(n)
+                            .is_some_and(|t| t.module.as_ref() == Some(home)),
+                        _ => false,
+                    })
+            }
         };
         let reflected = program.reflectors.contains(home);
         match (beside || reflected && on.exported(), reflected) {
@@ -4814,7 +4848,10 @@ impl<'a> Checker<'a> {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), GenTakesFn));
                 }
                 if p.effects.is_some()
-                    && !matches!(*crate::types::resolved(&p.ty, self), Type::Fn(..))
+                    && !matches!(
+                        *crate::types::resolved(&p.ty, self),
+                        Type::Fn(..) | Type::Param(_)
+                    )
                 {
                     return Err(cerr_at!(
                         f.line,
@@ -10280,8 +10317,10 @@ impl<'a> Checker<'a> {
             for (tp, f) in pairs.iter().filter(|(tp, _)| tp.kind == Kind::Type) {
                 let tp = tp.name.as_str();
                 if !subst.contains_key(f) && !named(f) && !named(tp) {
-                    // The default a short function passes may name it.
-                    if crate::ast::full_name(d.key).is_some() {
+                    // Where no clause ranges over it, the body may name it, and so may the default
+                    // a short function passes: the call has to say.
+                    let declared = self.fn_decls.get(d.key).map(|i| &self.functions[i.index()]);
+                    if declared.is_some_and(|g| !g.ranges(tp)) {
                         return Err(cerr!(line, InferParam, tp, name = DeclName(shown)));
                     }
                     subst.insert(f.clone(), Bound::Type(Type::Never));
@@ -10856,6 +10895,9 @@ impl<'a> Checker<'a> {
     /// Refuses a generic, `extern` or `gen` function used as a value.
     fn storable_named_fn(&self, name: &str, line: usize) -> Result<(), Diagnostic> {
         if self.type_params(name).is_some() {
+            if crate::ast::claimed(&self.frame.borrow().name).is_some_and(|f| *f == *name) {
+                return Err(cerr!(line, ClaimGeneric, name = DeclName(name)));
+            }
             return Err(cerr!(line, GenericFnValue, name));
         }
         if self.extern_fns.contains(name) {
@@ -10869,8 +10911,12 @@ impl<'a> Checker<'a> {
 
     /// Refuses a function value whose target takes a parameter by other than
     /// `read`. A `Type::Fn` carries no capabilities, so a call through a
-    /// value passes every argument as `read`.
+    /// value passes every argument as `read`. A clause about the function itself
+    /// ([`crate::ast::claim_name`]) runs nothing, so it may name any.
     fn reads_every_param(&self, name: &str, line: usize) -> Result<(), Diagnostic> {
+        if crate::ast::claimed(&self.frame.borrow().name) == Some(name) {
+            return Ok(());
+        }
         let Some(d) = self.resolve_fn(name) else {
             return Ok(());
         };

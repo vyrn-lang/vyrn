@@ -1,0 +1,24 @@
+import { CheckedCode, Translation, refused, translates, translation } from "std/fncode"
+
+type Calculator = {}
+
+impl Calculator {
+    fn takes<A>(f: A effects trap) -> Bool {
+        return translates(f, keys)
+    }
+}
+
+export gen fn keys(code: CheckedCode) -> Translation {
+    if code.fns.length > 1 {
+        return refused(0, 0, "a call of another function, and a calculator has no key for it")
+    }
+    return translation([])
+}
+
+fn twice(x: Int64) -> Int64 where Calculator.takes(twice) {
+    return x + x
+}
+
+fn four(x: Int64) -> Int64 where Calculator.takes(four) {
+    return twice(twice(x))
+}

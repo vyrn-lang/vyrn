@@ -10492,7 +10492,8 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     if callees.is_empty() {
         return;
     }
-    let short = p.functions.iter().filter(|f| f.is_short());
+    let short =
+        (p.functions.iter()).filter(|f| f.is_short() && crate::ast::claimed(&f.name).is_none());
     let defaults: HashMap<Name, Expr> = short
         .filter_map(|f| match f.body.written()?.stmts.first()? {
             Stmt::Return {
