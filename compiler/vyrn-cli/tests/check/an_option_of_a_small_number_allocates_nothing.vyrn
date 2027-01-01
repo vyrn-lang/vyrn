@@ -1,0 +1,14 @@
+fn half(i: Int32) -> Option<Int32>
+        effects trap {
+    return if i % 2 == 0 { Some(i / 2) } else { None }
+}
+
+fn ratio(a: Float32, b: Float32) -> Result<Float32, Bool>
+        effects trap {
+    return if b == 0.0 { Err(a == 0.0) } else { Ok(a / b) }
+}
+
+fn main() -> Int64 {
+    let r = ratio(1.0, 2.0) ?? 0.0
+    return Int64(half(8) ?? 0) + Int64(r)
+}
