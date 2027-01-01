@@ -1,7 +1,7 @@
 /// What the GPU runs to draw Rocks. A corner function places one corner of a triangle, and a color
 /// function gives one pixel its color. Each is an ordinary function, so a test can call it.
-import { Ink, Picture, Pixel, Placed, Size, Triangle, View, ink } from "std/scene"
-import { Vec3, Vec4, vec3 } from "std/vector"
+import { Ink, Picture, Pixel, Placed, Size, Triangle, View, ink } from "std/graphics/scene"
+import { Vec3, Vec4, vec3 } from "std/graphics/vector"
 import { Rock } from "./game"
 
 /// What one frame hands the shaders. `view` is the sun's while its shadows are drawn, and the player's after.

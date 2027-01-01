@@ -309,7 +309,7 @@ pub fn dependencies_of(json: &str) -> Result<Vec<(String, String)>, String> {
 
 /// The toolchain's own languages: entries before a project's, so a project's
 /// entry over the same file wins. Their globs match anywhere.
-const DEFAULT_LANGUAGES: [(&str, &str); 1] = [("**/*.syntax", "std/grammar")];
+const DEFAULT_LANGUAGES: [(&str, &str); 1] = [("**/*.syntax", "std/generator/grammar")];
 
 /// Returns the globs of the toolchain's own languages, which match anywhere.
 pub fn default_language_globs() -> impl Iterator<Item = &'static str> {
@@ -2058,7 +2058,10 @@ mod tests {
         assert_eq!(language_of(Some(&m), &file("x/a.syntax")), calc);
         let off = Some((file("vyrn.json"), None));
         assert_eq!(language_of(Some(&m), &file("off/a.syntax")), off);
-        let std = Some((file("x/a.syntax"), Some("std/grammar".to_string())));
+        let std = Some((
+            file("x/a.syntax"),
+            Some("std/generator/grammar".to_string()),
+        ));
         assert_eq!(language_of(None, &file("x/a.syntax")), std);
         assert_eq!(language_of(Some(&m), &file("a.txt")), None);
         let e = read(r#"{"languages":[{"files":"*.calc","module":"./none"}]}"#)

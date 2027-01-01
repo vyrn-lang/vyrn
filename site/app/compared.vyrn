@@ -1,6 +1,6 @@
 import { entriesOf, branch, lookup } from "./gensrc"
-import { join } from "std/code"
-import { readFile } from "std/fs"
+import { join } from "std/generator/code"
+import { readFile } from "std/files"
 import { assertEq } from "std/assert"
 
 /// A program under a heading: the fence's language, the heading, and the source.

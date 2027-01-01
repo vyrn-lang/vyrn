@@ -1,5 +1,5 @@
-//! Corpus-wide guarantees for the formatter: over `examples/`,
-//! `examples/lib/` and `std/`, `fmt` is the identity, idempotent, and keeps the
+//! Corpus-wide guarantees for the formatter: over `examples/` and `std/` with
+//! their folders, `fmt` is the identity, idempotent, and keeps the
 //! token sequence but for `;` and a `,` before a closer.
 
 use std::path::PathBuf;
@@ -10,20 +10,21 @@ use vyrn_frontend::lexer::{lex, Tok};
 fn corpus() -> Vec<PathBuf> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut files = Vec::new();
-    for dir in ["examples", "examples/lib", "std"] {
-        let d = root.join(dir);
+    let mut dirs = vec![root.join("examples"), root.join("std")];
+    while let Some(d) = dirs.pop() {
         let rd = std::fs::read_dir(&d)
             .unwrap_or_else(|e| panic!("corpus dir {} unreadable: {e}", d.display()));
-        for entry in rd.flatten() {
-            let p = entry.path();
-            if p.extension().and_then(|s| s.to_str()) == Some("vyrn") {
+        for p in rd.flatten().map(|entry| entry.path()) {
+            if p.is_dir() {
+                dirs.push(p);
+            } else if p.extension().is_some_and(|e| e == "vyrn") {
                 files.push(p);
             }
         }
     }
     files.sort();
     assert!(
-        files.len() >= 45,
+        files.len() >= 300,
         "expected the full corpus, found {}",
         files.len()
     );

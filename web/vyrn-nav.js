@@ -1,7 +1,7 @@
 // vyrn-nav.js - soft navigation for Vyrn's MPA pages.
 //
 // Plain, dependency-free JavaScript, a sibling of vyrn-dom.js. It gives an
-// ordinary server-rendered site (std/ui pages) an SPA *feel* without giving up
+// ordinary server-rendered site (std/web/pages pages) an SPA *feel* without giving up
 // the MPA *truth*: the server renders every page, and only the page transition
 // goes soft. No flash, no lost scroll, no rebooted wasm.
 //

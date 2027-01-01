@@ -263,7 +263,7 @@ pub fn validation_of(decl: &TypeDecl) -> String {
 }
 
 /// The wordings the compiler shares with a program, by name. `%s` is a path, which
-/// [`io_at`] fills in. `std/fs` words a program's own file errors.
+/// [`io_at`] fills in. `std/files` words a program's own file errors.
 pub const IO: &[(&str, &str)] = &[
     ("readerr", "cannot read `%s`"),
     ("listerr", "cannot list `%s`"),

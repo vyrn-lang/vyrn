@@ -1,7 +1,7 @@
 // The requests `tests/all/fetch.rs` counts the connections of. Its server names
 // the connection and the request on it in each answer; the port here is a
 // placeholder the test replaces.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { fetch, FetchRequest } from "std/fetch"
 import { sleep } from "std/task"

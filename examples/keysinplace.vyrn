@@ -1,7 +1,7 @@
 // `nth` reads an element or a map's key where it is, and the container keeps
 // it: a value that needs one of its own takes a `.copy()`.
 import { print } from "std/io"
-import { Set } from "std/set"
+import { Set } from "std/collections/set"
 
 type Rec = { name: String, n: Int64 }
 impl Eq for Rec {}

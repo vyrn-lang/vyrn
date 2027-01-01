@@ -1467,7 +1467,7 @@ cannot splice {t} into a code quote (expected String, number, Bool, Name or Code
 
 cannot splice an `Array<Code>` into a code quote
 
-- Fix: join the elements with `join(xs, sep)` from `std/code`
+- Fix: join the elements with `join(xs, sep)` from `std/generator/code`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r72_an_array_of_code_in_a_hole.vyrn)
 

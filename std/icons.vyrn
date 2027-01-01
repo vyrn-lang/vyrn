@@ -35,12 +35,12 @@
 /// accessible name) and `class`; any other attribute is refused.
 
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { parseJson } from "std/jsonread"
-import { fieldsOf, numText, tagOf } from "std/jsondec"
+import { parseJson } from "std/json/reader"
+import { fieldsOf, numText, tagOf } from "std/json/decoder"
 import { el, toHtmlString, Html, Attr, Cls, Id, A, On, Key, TrustedMarkup, Empty, Text, Raw, El } from "std/html"
-import { report, reportHere, Severity, Error } from "std/diag"
+import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// One function per glyph in `names` (space-separated Iconify names), read
 /// from `collection`: a relative `.json` path or a `vyrn.json` dependency alias.

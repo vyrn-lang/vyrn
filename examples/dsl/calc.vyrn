@@ -2,7 +2,7 @@
 /// written parser reads a ledger and refuses a broken line. Its companion,
 /// `calc.editor.vyrn`, also refuses an account the ledger does not know.
 
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import * as ledger from syntax("./calc.syntax")
 
 /// The sum of the amounts `text` pays, or the first refusal's line.

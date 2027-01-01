@@ -1,5 +1,5 @@
-import { staticHref } from "std/static"
-import { Head, meta } from "std/ui"
+import { staticHref } from "std/web/static-site"
+import { Head, meta } from "std/web/pages"
 import { metaOf } from "./meta"
 import { areas, covers, menu, siteDescription } from "./site"
 import { Markup, A } from "std/html"

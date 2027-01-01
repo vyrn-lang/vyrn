@@ -1,11 +1,11 @@
 import { print } from "std/io"
-import { parMap } from "std/par"
+import { parallelMap } from "std/parallel"
 
 fn square(n: Int64) -> Int64 {
     return n * n
 }
 
 fn main() -> Int64 {
-    print(parMap([1, 2, 3], square))
+    print(parallelMap([1, 2, 3], square))
     return 0
 }

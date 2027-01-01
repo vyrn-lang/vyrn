@@ -307,7 +307,7 @@ fn a_root_protocol_doc_edit_keeps_an_imported_instances_verdict() {
 /// The fact refusal the fact witnesses turn on.
 const UNSORTED: &str = "needs `sorted<Asc<Int64>>` of `xs`";
 
-const A_SEARCHES: &str = "import { Asc, lowerBound } from \"std/order\"\n\
+const A_SEARCHES: &str = "import { Asc, lowerBound } from \"std/sorting\"\n\
     export fn find(xs: Array<Int64>) -> Int64 {\n  return lowerBound<Asc<Int64>>(xs, 3)\n}\n";
 
 const ROOT_FINDS: &str = "import { find } from \"./a\"\n\
@@ -331,7 +331,7 @@ fn a_root_keystroke_keeps_a_served_bodys_fact_refusal() {
 
 fn b_needs(clause: &str) -> String {
     format!(
-        "import {{ Asc, sorted }} from \"std/order\"\n\
+        "import {{ Asc, sorted }} from \"std/sorting\"\n\
          export fn need(xs: Array<Int64>{clause}) -> Int64 {{\n  return xs.length\n}}\n"
     )
 }
@@ -362,7 +362,7 @@ fn an_imported_clause_edit_moves_another_imported_fact_verdict() {
     assert!(got.is_none(), "{}", got.unwrap_or_default());
 }
 
-const A_SORTS_FOR_A_CALLBACK: &str = "import { Asc, sort, lowerBound } from \"std/order\"\n\
+const A_SORTS_FOR_A_CALLBACK: &str = "import { Asc, sort, lowerBound } from \"std/sorting\"\n\
     let mut g: Array<Int64> = [1, 2, 3]\n\
     export fn bump() -> Int64 {\n  g.push(4)\n  return 0\n}\n\
     fn helper(xs: consume Array<Int64>) -> Array<Int64> {\n  return sort<Asc<Int64>>(xs)\n}\n\

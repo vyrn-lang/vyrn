@@ -7,7 +7,7 @@ order: 3
 
 ## Connect over TCP {#tcp}
 
-For web requests, use [std/fetch](/howto/requests.html). `std/net` is for other protocols. This program contains a server that sends back what it receives, and a client:
+For web requests, use [std/fetch](/howto/requests.html). `std/sockets` is for other protocols. This program contains a server that sends back what it receives, and a client:
 
 [echo](../../guide/echo.vyrn)
 

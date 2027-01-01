@@ -2313,7 +2313,7 @@ struct Cx<'a> {
     gen_fns: &'a std::collections::HashSet<String>,
     /// [`Program::islands`].
     islands: &'a [crate::gen::Island],
-    /// `std/order`'s compiler-known declarations.
+    /// `std/sorting`'s compiler-known declarations.
     orders: &'a crate::order::Names,
     /// [`Program::homes`].
     homes: &'a std::collections::BTreeMap<String, String>,
@@ -3563,7 +3563,7 @@ impl<'a> Checker<'a> {
                     return Err(cerr!(line; rule));
                 }
             }
-            // A key implements `Hashable`: a built-in type where std/builtins
+            // A key implements `Hashable`: a built-in type where std/types/builtins
             // says so, a parameter by its bound, or a user type by its impl.
             // A user key that owns heap or a payload also implements `Eq`,
             // and the emitter calls both impls. Floats are refused by name.
@@ -4273,7 +4273,7 @@ impl<'a> Checker<'a> {
             }
             return Ok(());
         }
-        // `std/order`'s types are compiler-known, and an alias of an order is
+        // `std/sorting`'s types are compiler-known, and an alias of an order is
         // the order (`order::name`).
         if self.orders.known(&t.name).is_some() || matches!(t.base, Type::Order(_) | Type::Err) {
             return Ok(());
@@ -4495,7 +4495,7 @@ impl<'a> Checker<'a> {
     }
 
     /// What each impl of `protocol` for `ty` fixes its associated types to:
-    /// the program's impls, and std/builtins' for a built-in type.
+    /// the program's impls, and std/types/builtins' for a built-in type.
     fn impl_fixes(&self, ty: &Type, protocol: &str) -> Vec<HashMap<String, Bound>> {
         let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
             return Vec::new();
@@ -4614,7 +4614,7 @@ impl<'a> Checker<'a> {
             // Only `Asc`, `Desc` and `Then` make an order; no impl does.
             t if order => matches!(t, Type::Order(_)),
             // A protocol: satisfied if the type implements it, in the program
-            // or, for a built-in type, in std/builtins. An impl's type has
+            // or, for a built-in type, in std/types/builtins. An impl's type has
             // what the protocol requires (`ImplLacksRequired`), which a
             // generic body may call, so an implied one is asked for here; a
             // `T: Hashable` key that owns heap or a payload is compared
@@ -5665,7 +5665,7 @@ impl<'a> Checker<'a> {
                     }
                     // `name[index] = value`, in place.
                     Step::Index(index) => {
-                        // A builtin container is keyed as its std/builtins
+                        // A builtin container is keyed as its std/types/builtins
                         // `atSet` states, a user one by what its `atSet` takes,
                         // looked up by the declared type, which the impl head names.
                         let mut base_ty = self.base(&bty);
@@ -5780,7 +5780,7 @@ impl<'a> Checker<'a> {
                     (None, t) if t.stream_of().is_some() => {
                         t.stream_of().expect("a stream").clone()
                     }
-                    // Where std/builtins implements `Iterate`: an array yields
+                    // Where std/types/builtins implements `Iterate`: an array yields
                     // its elements, a Map its keys in order, a String its bytes.
                     (e, t) if crate::prelude::built_in(Role::Iterate.name(), t) => match (e, t) {
                         (Some(e), _) => e.clone(),
@@ -5949,7 +5949,7 @@ impl<'a> Checker<'a> {
     }
 
     /// The type of `at[index]` on a builtin container, the item its
-    /// std/builtins `at` states: a Map's is the `Option` of its value, because
+    /// std/types/builtins `at` states: a Map's is the `Option` of its value, because
     /// a missing key is `None`, never a trap. `Type::Err` where the typed
     /// judgment states why.
     fn builtin_at(
@@ -6715,7 +6715,7 @@ impl<'a> Checker<'a> {
                 }
                 match self.base(&ety) {
                     Type::Err => Ok(Type::Err),
-                    // Only where std/builtins implements the member's
+                    // Only where std/types/builtins implements the member's
                     // protocol, so a record's `length` field still reads.
                     t if (crate::prelude::measured_by(field))
                         .is_some_and(|r| crate::prelude::built_in(r.name(), &t)) =>
@@ -8013,7 +8013,7 @@ impl<'a> Checker<'a> {
             };
         }
         let code = |t: &Type| matches!(t, Type::Named(n) if n == "Code");
-        // A built-in type's `+`, `<` and `==` are its impls in std/builtins.
+        // A built-in type's `+`, `<` and `==` are its impls in std/types/builtins.
         let has = |role: Role, t: &Type| crate::prelude::built_in(role.name(), t);
         match op {
             Implies => Err(cerr!(line, ImpliesOutside)),
@@ -9508,7 +9508,7 @@ impl<'a> Checker<'a> {
                 return ret;
             }
             // A member the language gives a built-in type is called by name
-            // as its declaration in std/builtins types it; the core lowers
+            // as its declaration in std/types/builtins types it; the core lowers
             // the call as the member's operator or form.
             _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
                 let base = self.base(&recv);
@@ -9564,7 +9564,7 @@ impl<'a> Checker<'a> {
     }
 
     /// Types `recv.f(..)`, `args[0]` the receiver, where `f` is the member
-    /// a built-in impl declares, as `std/builtins` declares it, under the
+    /// a built-in impl declares, as `std/types/builtins` declares it, under the
     /// receiver's type arguments.
     fn check_built_in_member(
         &self,
@@ -10750,7 +10750,7 @@ impl<'a> Checker<'a> {
                     self.ensure_type_exists(&crate::types::substitute(t, &subst), line)?;
                 }
             }
-            // `fromJson<T>(s)` calls what `std/jsondec`'s generator writes for
+            // `fromJson<T>(s)` calls what `std/json/decoder`'s generator writes for
             // `T`, and the solve is the one place `T` is known. A type
             // parameter has no decoder; the bound refuses it per instance.
             if d.key == "fromJson" {

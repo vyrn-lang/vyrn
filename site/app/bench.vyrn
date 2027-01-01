@@ -1,11 +1,11 @@
-/// Cuts the record with `indexOf` instead of parsing it: `std/jsonread` is too slow under the interpreter.
+/// Cuts the record with `indexOf` instead of parsing it: `std/json/reader` is too slow under the interpreter.
 import { von } from "std/content"
 import { document } from von("../bench.von")
 import { Amount } from "./pictures"
 import { BenchGroup, BenchProgram, Engine, Line } from "./shape"
 import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// Times in integer microseconds; -1 marks a field the reader could not cut.
 export type Measure = {

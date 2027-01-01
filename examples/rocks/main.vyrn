@@ -1,11 +1,11 @@
 /// Rocks, a small game in three dimensions: fly between the rocks with the arrow keys. It needs a
 /// GPU and SDL 3.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Renderer, View, solid } from "std/scene"
-import { Vec3, vec3 } from "std/vector"
-import { Closed, KeyDown, KeyUp, Window, WindowInput, windowEvents } from "std/window"
+import { Renderer, View, solid } from "std/graphics/scene"
+import { Vec3, vec3 } from "std/graphics/vector"
+import { Closed, KeyDown, KeyUp, Window, WindowInput, windowEvents } from "std/graphics/window"
 import { Game, newGame, step } from "./game"
 import { Sky, flame, flameCorner, grid, groundCorner, nearness, rockCorner, rockJoins, rockSize, shipCorner, stone, sunward } from "./shaders"
 

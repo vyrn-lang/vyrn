@@ -41,7 +41,7 @@ A meeting is at 10:00 in Kyiv. This program prints when that is in UTC and in To
 3. `kyiv.instantOf(meeting)` The moment, with summer time taken into account.
 4. `tokyo.dateTime(moment)` The date and time in Tokyo.
 
-The table of zones adds about 120 KB to a program that imports [std/zone](/docs/std/zone.html).
+The table of zones adds about 120 KB to a program that imports [std/time/zone](/docs/std/time/zone.html).
 
 ## Random numbers {#random}
 

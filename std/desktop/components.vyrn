@@ -1,0 +1,220 @@
+/// The `.vyx` components of a desktop app, checked while the program is built.
+///
+/// [`views`] makes what `components` of `std/vyx` does. What a window cannot show in the
+/// `<style>` or `<template>` of a component is an error at its line:
+///
+/// ```vyrn ignore
+/// import { app, readFonts } from "std/desktop"
+/// import { views } from "std/desktop/components"
+/// import { tasks, vyxCss } from views("./ui")
+///
+/// fn main() -> Int64 {
+///     return app("Tasks", () -> tasks("Tasks"), vyxCss(), readFonts(["fonts/Inter.otf"]))
+/// }
+/// ```
+///
+/// A component of another folder, and a value through `var(..)`, are checked by `app` when it
+/// shows them.
+
+import { Error, report } from "std/generator/diagnostics"
+import { listDir, readFile } from "std/files"
+import { unshown } from "std/desktop/layout"
+import { isNone } from "std/option"
+import { Sheet } from "std/desktop/style"
+import { syntax } from "std/generator/syntax"
+import { lineAt } from "std/text"
+import { components } from "std/vyx"
+import * as vx from syntax("std/vyx.syntax")
+
+/// The components of the folder `dir` for a desktop app. `kit` and `theme` are those of
+/// `components` of `std/vyx`.
+export gen fn views(dir: String, kit: String = "", theme: String = "") -> Code {
+    let mut out = components(dir, kit, theme)
+    for entry in listDir(dir) ?? [] {
+        if !entry.name.endsWith(".vyx") {
+            continue
+        }
+        let path = "\{dir}/\{entry.name}"
+        let source = readFile(path) ?? ""
+        // `components` reports a file that does not parse.
+        let Ok(file) = vx.parseVyxFile(source) else { continue }
+        let mut faults: Array<Fault> = []
+        if let Some(style) = file.style {
+            for item in style.body.items {
+                match item {
+                    vx.VyxCssItemVyxCssRule(r) => { ofRule(r, faults) }
+                    vx.VyxCssItemVyxCssAt(a) => { ofAt(a, faults) }
+                }
+            }
+        }
+        if let Some(section) = file.template {
+            ofNodes(section.body.nodes, faults)
+        }
+        let raw = source.bytes()
+        for f in faults {
+            out = out + report(Error, path, lineAt(raw, f.at), columnAt(raw, f.at), "a window cannot show \{f.what}")
+        }
+    }
+    return out
+}
+
+/// What a window cannot show, and its offset in the file.
+type Fault = { what: String, at: Int64 }
+
+fn columnAt(raw: Array<UInt8>, at: Int64) -> Int64 {
+    let mut column = 1
+    while column <= at && raw[at - column] != '\n' {
+        column += 1
+    }
+    return column
+}
+
+/// Adds the lines of `css` that `std/desktop/style` refuses, except those in `known`.
+fn judge(css: String, known: Array<String>, at: Int64, faults: modify Array<Fault>) -> Array<String> {
+    let refused = Sheet.read([css.copy()]).refused
+    for what in refused {
+        if !known.includes(what) {
+            faults.push(Fault { what: what.copy(), at: at })
+        }
+    }
+    return refused.copy()
+}
+
+/// Adds what is refused in `rule`, each declaration at its own place.
+fn ofRule(rule: vx.VyxCssRule, faults: modify Array<Fault>) {
+    let head = unscoped(rule.selector.text).trim()
+    let known = judge("\{head} {}", [], rule.selector.start, faults)
+    let raw = rule.decls.text.bytes()
+    let mut from = 0
+    while from < raw.length {
+        let (at, to) = declaration(raw, from)
+        if at < to {
+            let _ = judge("\{head} {\{rule.decls.text.slice(at, to) ?? ""}}", known, rule.decls.start + at, faults)
+        }
+        from = to + 1
+    }
+}
+
+/// Adds what is refused in `rule`, such as an `@media` and the rules in it.
+fn ofAt(rule: vx.VyxCssAt, faults: modify Array<Fault>) {
+    let query = match rule.prelude {
+        Some(p) => p.text.trim(),
+        None => "",
+    }
+    let before = faults.length
+    let _ = judge("@\{rule.name.text} \{query} {}", [], rule.start, faults)
+    if faults.length > before {
+        return
+    }
+    if let Some(block) = rule.block {
+        for item in block.items {
+            match item {
+                vx.VyxCssInnerVyxCssAt(a) => { ofAt(a, faults) }
+                vx.VyxCssInnerVyxCssRule(r) => { ofRule(r, faults) }
+                vx.VyxCssInnerVyxCssDecl(d) => { faults.push(Fault { what: "`\{d.text.text.trim()}` outside a rule", at: d.start }) }
+            }
+        }
+    }
+}
+
+/// Adds each element of `nodes` that a window cannot show.
+fn ofNodes(nodes: Array<vx.VyxNode>, faults: modify Array<Fault>) {
+    for n in nodes {
+        if let vx.VyxNodeVyxElem(e) = n {
+            let mut attrs: Array < (String, String) > = []
+            for a in e.attrs {
+                let written = isNone(a.dyn) && isNone(a.evt)
+                if a.name.text == "type" && !written {
+                    // `app` reads the value when it shows the element.
+                    attrs.push(("type", "text"))
+                }
+                if a.name.text == "v-html" {
+                    faults.push(Fault { what: "markup by `v-html`", at: a.start })
+                }
+                if written {
+                    // `multiple` alone says what `multiple=""` does.
+                    let said = match a.value {
+                        Some(v) => v.text.slice(1, v.text.byteLength - 1) ?? "",
+                        None => "",
+                    }
+                    attrs.push((a.name.text.copy(), said))
+                }
+            }
+            if let Some(what) = unshown(e.tag.text, attrs) {
+                faults.push(Fault { what: what, at: e.start })
+            }
+            if let Some(kids) = e.body {
+                ofNodes(kids.nodes, faults)
+            }
+        }
+    }
+}
+
+/// `selector` with each `:global(s)` of a component as `s`.
+fn unscoped(selector: String) -> String {
+    let mark = ":global("
+    let Some(at) = selector.indexOf(mark) else { return selector.copy() }
+    let raw = selector.bytes()
+    let from = at + mark.byteLength
+    let mut end = from
+    let mut deep = 1
+    while end < raw.length {
+        if raw[end] == '(' {
+            deep += 1
+        }
+        if raw[end] == ')' {
+            deep -= 1
+            if deep == 0 {
+                break
+            }
+        }
+        end += 1
+    }
+    let inner = selector.slice(from, end) ?? ""
+    return "\{selector.slice(0, at) ?? ""}\{inner}\{unscoped(selector.slice(end + 1, raw.length) ?? "")}"
+}
+
+/// Where the next declaration of `raw` begins and ends, from `from` on. White space and comments
+/// before it are no part of it.
+fn declaration(raw: Array<UInt8>, from: Int64) -> (Int64, Int64) {
+    let mut start = -1
+    let mut quote: UInt8 = 0
+    let mut deep = 0
+    let mut i = from
+    while i < raw.length {
+        let b = raw[i]
+        if quote != 0 {
+            if b == quote {
+                quote = 0
+            }
+            i += 1
+            continue
+        }
+        if b == '/' && i + 1 < raw.length && raw[i + 1] == '*' {
+            i += 2
+            while i + 1 < raw.length && !(raw[i] == '*' && raw[i + 1] == '/') {
+                i += 1
+            }
+            i += 2
+            continue
+        }
+        if b == ';' && deep == 0 {
+            break
+        }
+        if b == '"' || b == '\'' {
+            quote = b
+        }
+        if b == '(' {
+            deep += 1
+        }
+        if b == ')' {
+            deep -= 1
+        }
+        if b > ' ' && start < 0 {
+            start = i
+        }
+        i += 1
+    }
+    let end = if i < raw.length { i } else { raw.length }
+    return (if start < 0 { end } else { start }, end)
+}

@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 /// Records as what a kernel answers, reads, stores and passes on. Their fields are of each width, so
 /// a record's order in memory is not the one it declares, and some bytes are no field's.

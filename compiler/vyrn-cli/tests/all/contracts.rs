@@ -1,6 +1,6 @@
 //! Tests module contracts end to end through the `vyrn` binary: a
 //! `contract` declaration, `contractOf` and `moduleInterface` reflection,
-//! `std/contract:checkContract`, and the diagnostics a generator bakes into the
+//! `std/generator/contract:checkContract`, and the diagnostics a generator bakes into the
 //! app, which prints them. The generator cache is off so a stale entry never
 //! masks a change.
 
@@ -39,8 +39,8 @@ fn scratch(tag: &str) -> PathBuf {
 
 /// Each `gen fn` reflects a module and bakes `checkContract`'s issues into a
 /// function returning them.
-const GEN: &str = r#"import { checkContract, suppliesMember } from "std/contract"
-import { join } from "std/code"
+const GEN: &str = r#"import { checkContract, suppliesMember } from "std/generator/contract"
+import { join } from "std/generator/code"
 
 /// What a page module may export.
 export contract Page {
@@ -399,8 +399,8 @@ fn contract_of_is_comptime_only_and_has_no_native_lowering() {
 
 /// Alternative signatures: a member name declared more than once is satisfied
 /// by any one shape. The generator reports the issues and which shape matched.
-const ALT_GEN: &str = r#"import { checkContract, matchedMember } from "std/contract"
-import { join } from "std/code"
+const ALT_GEN: &str = r#"import { checkContract, matchedMember } from "std/generator/contract"
+import { join } from "std/generator/code"
 
 /// One name, three shapes.
 export contract Shaped {
@@ -585,11 +585,11 @@ fn why_contract_reports_the_matched_shape_of_a_real_page() {
         "the role, discovered from the generator call site:\n{text}"
     );
     assert!(
-        text.contains("contract: Page (std/ui)"),
+        text.contains("contract: Page (std/web/pages)"),
         "the resolved contract:\n{text}"
     );
     assert!(
-        text.contains("std/ui.vyrn"),
+        text.contains("std/web/pages.vyrn"),
         "where it is declared:\n{text}"
     );
     // Laziness is a type, so the report reads `data`'s shape off the declaration.
@@ -622,7 +622,7 @@ fn why_contract_reports_the_matched_shape_of_a_real_page() {
 }
 
 /// A `.http` projection sits in the api directory but is not a procedure module:
-/// `std/rpc`'s scan skips a dotted stem, so it is in no role.
+/// `std/web/rpc`'s scan skips a dotted stem, so it is in no role.
 #[test]
 fn why_contract_refuses_to_grade_a_projection() {
     let proj = repo_dir("examples/bin/server/api/pastes.http.vyrn");
@@ -660,7 +660,7 @@ fn why_contract_refuses_to_grade_a_projection() {
         .expect("why");
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     assert!(out.status.success(), "{text}");
-    assert!(text.contains("contract: Api (std/rpc)"), "{text}");
+    assert!(text.contains("contract: Api (std/web/rpc)"), "{text}");
     assert!(
         text.contains("ok        recent: matches the open rule"),
         "{text}"
@@ -693,7 +693,7 @@ fn why_contract_reports_every_status_class() {
     std::fs::create_dir_all(dir.join("pages")).unwrap();
     std::fs::write(
         dir.join("app.vyrn"),
-        "import { pages } from \"std/ui\"\n\
+        "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./pages\")\n\
          fn main() -> Int64 { return 0 }\n",
     )
@@ -706,7 +706,7 @@ fn why_contract_reports_every_status_class() {
     std::fs::write(
         dir.join("pages/index.vyx"),
         "<script>\n\
-         import { Query, query } from \"std/ui\"\n\
+         import { Query, query } from \"std/web/pages\"\n\
          export fn data() -> Query<Int64> {\n    return query(one)\n}\n\
          export fn dta() -> Int64 {\n    return 1\n}\n\
          export fn helper() -> Int64 {\n    return 2\n}\n\
@@ -741,7 +741,7 @@ fn why_contract_reports_every_status_class() {
     );
     assert!(
         text.contains(
-            "UNKNOWN   helper: unknown export `helper` (contract `Page`, std/ui is closed)"
+            "UNKNOWN   helper: unknown export `helper` (contract `Page`, std/web/pages is closed)"
         ),
         "the far miss, still reported and never silent:\n{text}"
     );
@@ -765,7 +765,7 @@ fn why_contract_resolves_the_open_component_contract() {
     assert!(text.contains("contract: Component (std/vyx)"), "{text}");
 }
 
-/// `why --contract` reports what `std/contract` reports, so it agrees with the
+/// `why --contract` reports what `std/generator/contract` reports, so it agrees with the
 /// generator. An export of the wrong arity is a mismatch, not shape 1.
 #[test]
 fn why_contract_reports_what_the_generator_reports() {

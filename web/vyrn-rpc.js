@@ -1,6 +1,6 @@
 // vyrn-rpc.js — the browser transport for typed RPC.
 //
-// A wasm module built with std/rpc's `rpcClient` generator imports one shared
+// A wasm module built with std/web/rpc's `rpcClient` generator imports one shared
 // extern, `vyrn.vyrnRpcCall(name, body) -> Int64`, and exports one completion
 // dispatcher per procedure, `vyrnRpcDone<Proc>(id, status, body)`. The directory
 // form (`client`) imports the same extern with the procedure and
@@ -58,7 +58,7 @@ export function makeRpcTransport({ baseUrl = "", fetchImpl } = {}) {
     exportsRef[name](BigInt(id), BigInt(status), body);
   }
 
-  // The single shared extern, in both shapes std/rpc emits. `rpcClient` (one
+  // The single shared extern, in both shapes std/web/rpc emits. `rpcClient` (one
   // module) passes `(name, body)`: the name is the URL and the dispatcher both.
   // `client` (a derived api directory) passes `(proc, path, body)`,
   // because a derived — or pinned — path no longer says which dispatcher owns the

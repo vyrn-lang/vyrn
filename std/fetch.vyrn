@@ -3,7 +3,7 @@
 /// A `race` or `timeout` that cancels a fetch aborts its request on the host.
 ///
 /// `fetch` follows redirects, as a browser does, and `fetchOnce` hands them out.
-/// `std/httpclient` speaks HTTP/1.1 and keeps each connection for the next
+/// `std/web/http-client` speaks HTTP/1.1 and keeps each connection for the next
 /// request to its origin; in a page the browser sends the request.
 ///
 /// A request waits as long as the server takes, and the whole body is held in
@@ -11,7 +11,7 @@
 ///
 /// ```vyrn
 /// import { FetchError, fetchText } from "std/fetch"
-/// import { Duration } from "std/duration"
+/// import { Duration } from "std/time/duration"
 /// import { timeout } from "std/task"
 ///
 /// fn page() -> Option<Result<String, FetchError>> {
@@ -20,9 +20,9 @@
 /// ```
 
 import { assertEq } from "std/assert"
-import { NoReply } from "std/http1"
-import { exchange } from "std/httpclient"
-import { Header, HeaderValue, Response } from "std/message"
+import { NoReply } from "std/web/http-messages"
+import { exchange } from "std/web/http-client"
+import { Header, HeaderValue, Response } from "std/http"
 
 /// An outbound request. `url` is absolute, `http://` or `https://`.
 export type FetchRequest = {
@@ -85,7 +85,7 @@ export fn fetchOnce(req: FetchRequest) -> Result<Response, FetchError> {
 }
 
 /// Why there is no response, as a `FetchError` says it.
-export to "./wsclient" fn errorOf(why: NoReply) -> FetchError {
+export to "std/web/websocket-client" fn errorOf(why: NoReply) -> FetchError {
     return match why {
         "badUrl" => BadUrl,
         "unreachable" => Unreachable,

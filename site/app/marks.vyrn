@@ -3,7 +3,7 @@
 /// one that the example before does not have.
 import { lineHtml } from "./markdown"
 import { siteLink } from "./say"
-import { diffRows } from "std/textdiff"
+import { diffRows } from "std/text/diff"
 import { max } from "std/math"
 import { assert, assertEq, panic } from "std/assert"
 

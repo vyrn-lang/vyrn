@@ -1,8 +1,8 @@
 import { Gpu } from "std/gpu"
-import { Duration } from "std/duration"
-import { Ink, Pixel, Placed, Renderer, ink } from "std/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/vector"
-import { Closed, Window, windowEvents } from "std/window"
+import { Duration } from "std/time/duration"
+import { Ink, Pixel, Placed, Renderer, ink } from "std/graphics/scene"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Closed, Window, windowEvents } from "std/graphics/window"
 
 type Scene = { corners: Array<Vec3> }
 

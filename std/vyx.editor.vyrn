@@ -4,14 +4,14 @@
 /// nothing for it. A tool finds it beside `std/vyx` by its name.
 
 import { vyxOutlineOf, vyxIsIdent, vyxIsIdentifier, vyxCharStart, vyxSlice, vyxFindLast, vyxDirOf, vyxParseScriptAt, vyxLineAt, vyxColAt } from "std/vyx"
-import { join } from "std/code"
-import { htmlNames } from "std/htmlspec"
+import { join } from "std/generator/code"
+import { htmlNames } from "std/html/specification"
 import { htmlEventNames } from htmlNames()
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { Json, JsonField, emit, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { assertEq } from "std/assert"
-import { readFile, listDir } from "std/fs"
+import { readFile, listDir } from "std/files"
 
 /// Where a completion cursor sits in a `.vyx` template. `kind` is `"tag"` (a
 /// tag name), `"attr"` (an attribute name on `tag`), `"event"` (after `@`), or
@@ -247,7 +247,7 @@ export gen fn vyrnCompleteVyx(root: String, path: String, line: Int64, col: Int6
 /// replaced by blanks and each LF kept: the Vyrn a tool reads in a `.vyx`,
 /// copied at the file's own lines and columns. A section never closed keeps
 /// nothing.
-export to "./ui.editor" gen fn vyxScriptView(path: String, src: String) -> Code {
+export to "std/web/pages.editor" gen fn vyxScriptView(path: String, src: String) -> Code {
     let ba = bytes(src)
     if let Some(part) = vyxClosedScript(src) {
         let from = part.body.start
@@ -280,7 +280,7 @@ gen fn vyxBlankLines(ba: Array<UInt8>, a: Int64, b: Int64) -> Code {
 
 /// Whether `src` has a `<template>` section outside its `<script>`, closed or
 /// not.
-export to "./ui.editor" gen fn vyxHasTemplate(src: String) -> Bool {
+export to "std/web/pages.editor" gen fn vyxHasTemplate(src: String) -> Bool {
     return match vyxOutlineOf(src).template {
         Some(t) => true,
         None => false,
@@ -288,7 +288,7 @@ export to "./ui.editor" gen fn vyxHasTemplate(src: String) -> Bool {
 }
 
 /// The file name of `path` without its `.vyx` extension.
-export to "./ui.editor" gen fn vyxStemOf(path: String) -> String {
+export to "std/web/pages.editor" gen fn vyxStemOf(path: String) -> String {
     let pb = bytes(path)
     let name = vyxSlice(pb, vyxFindLast(pb, bytes("/"), 0) + 1, pb.length)
     let nb = bytes(name)

@@ -473,7 +473,7 @@ const ROWS: &[Row] = &[
     Row {
         export: "slotsContainer",
         today: Shape::Steady,
-        why: "`std/slots` declares `impl<T> Owned for Slots<T>`, and the release gives \
+        why: "`std/collections/slots` declares `impl<T> Owned for Slots<T>`, and the release gives \
               back every element and then the five buffers. Two refusals had to move for it — \
               a `mut` binding may take a declared release (the interpreter reads the slot now), \
               and a generic impl carries a row (the drop site solves the type arguments and asks \
@@ -782,7 +782,7 @@ const ROWS: &[Row] = &[
 fn shapes_fixture() -> String {
     let pad = "x".repeat(900);
     format!(
-        r#"import {{ Slots }} from "std/slots"
+        r#"import {{ Slots }} from "std/collections/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
 import {{ args }} from "std/env"
 import {{ monotonic }} from "std/time"
@@ -799,7 +799,7 @@ type Row = {{ name: String, n: Int64 }}
 type Doc = {{ title: String, body: String }}
 
 /// A type that reaches ITSELF — `Twig` holds `Array<Twig>`, the shape
-/// `std/vyx.syntax`'s `VyxNode` and `std/graphql`'s `GqlSel` have.
+/// `std/vyx.syntax`'s `VyxNode` and `std/web/graphql`'s `GqlSel` have.
 type Tip = {{ value: String }}
 type Fork = {{ name: String, kids: Array<Twig> }}
 type Twig = Tip | Fork
@@ -2666,7 +2666,7 @@ import { print } from \"std/io\"\n";
 /// copy: each comes back to the caller owned, and each is disposed of once.
 #[test]
 fn a_must_use_element_is_replaced_sorted_and_removed_by_moves() {
-    let src = r#"import { Slots } from "std/slots"
+    let src = r#"import { Slots } from "std/collections/slots"
 
 type Txn = { label: String, n: Int64 }
 
@@ -2859,10 +2859,10 @@ fn a_unit_parameter_is_one_unread_word() {
     let shapes = [
         ("declared", "fn f(u: Unit, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(f(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("generic", "fn g<T>(x: T, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(g(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("fork", "import { Duration } from \"std/duration\"\nimport { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("fork", "import { Duration } from \"std/time/duration\"\nimport { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("stored", "fn f(u: Unit) -> Int64 {\n    return 3\n}\nfn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    print(call(f))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("lambda", "fn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    let k = 2\n    print(call(u -> k + 1))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("waits", "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("waits", "import { Duration } from \"std/time/duration\"\nimport { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
     ];
     for (stem, body) in shapes {
         let src = format!(
@@ -4159,7 +4159,7 @@ fn main() -> Int64 {
 /// the array's deep release.
 #[test]
 fn an_array_of_a_generic_owned_type_releases_each_element() {
-    let src = "import { Slots } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = Slots.new()                let h = s.insert(\"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
+    let src = "import { Slots } from \"std/collections/slots\"                fn main() -> Int64 { let mut s: Slots<String> = Slots.new()                let h = s.insert(\"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
     clean_on_both_routes(&common::scratch("slots-array"), "slots", src, "1");
 }
 
@@ -4237,7 +4237,7 @@ import { print } from "std/io"
 /// its elements to the heap there. Each is released once on both sides.
 #[test]
 fn a_full_bounded_array_traps_and_a_small_array_moves_to_the_heap() {
-    let src = r#"import { SmallArray } from "std/smallarray"
+    let src = r#"import { SmallArray } from "std/collections/small-array"
 import { print } from "std/io"
 fn filled<N: UInt32>(n: Int64) -> SmallArray<String, N> {
     let mut xs: SmallArray<String, N> = []
@@ -4270,7 +4270,7 @@ fn main() -> Int64 {
         "error: push: the BoundedArray is full\n".to_string(),
     );
     assert_eq!(audited_run("full", full), refused);
-    let many = r#"import { bounded } from "std/inline"
+    let many = r#"import { bounded } from "std/arrays/fixed"
 fn held<N: UInt32>(xs: consume Array<String, 3>) -> BoundedArray<String, N> { return bounded(xs) }
 fn main() -> Int64 {
     let xs = held<4>(["a\{1}", "b", "c"])
@@ -4287,7 +4287,7 @@ fn main() -> Int64 {
 #[test]
 fn a_push_that_grows_keeps_every_element() {
     let src = r#"import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 type P = { s: String, n: Int64, m: Int64 }
 type Q = { a: Int64, b: Int64, c: Int64 }
 type Held = { qs: Array<Q>, names: Array<String> }
@@ -4401,7 +4401,7 @@ fn main() -> Int64 {
 /// inner loop and a `break` see the same pick.
 #[test]
 fn a_loop_picks_an_array_again_after_a_write_to_either() {
-    let src = r#"import { SmallArray } from "std/smallarray"
+    let src = r#"import { SmallArray } from "std/collections/small-array"
 import { print } from "std/io"
 type Held = { xs: SmallArray<String, 2>, n: Int64 }
 fn grows(n: Int64) -> String {
@@ -4723,7 +4723,7 @@ const PAYLOADS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "a body that waits",
-        r#"import { Duration } from "std/duration"
+        r#"import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
     let h: Option<fn(Int64) -> Int64> = Some(f)
@@ -4738,12 +4738,12 @@ fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
     ),
     (
         "a result of another thread",
-        r#"import { parMap } from "std/par"
+        r#"import { parallelMap } from "std/parallel"
 "#,
         r#"let mut ns: Array<Int64> = []
     for i in 0..5000 { ns.push(i) }
     let mut sum = 0
-    for w in parMap(ns, n -> Some(adds("\{n}"))) { sum += ran(w) }
+    for w in parallelMap(ns, n -> Some(adds("\{n}"))) { sum += ran(w) }
     print(sum)"#,
         "23890\n",
     ),
@@ -5633,7 +5633,7 @@ fn a_constant_a_modify_call_replaces_is_freed() {
 
 /// Two tasks read module state declared without `mut` across their waits.
 const LENT_ACROSS_WAITS: &str = r#"import { print } from "std/io"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, join } from "std/task"
 type R = { names: Array<String>, m: Map<String, Int64> }
 let g = R { names: ["ada\{1 + 1}", "grace"], m: ["a": 1] }
@@ -5673,7 +5673,7 @@ fn module_state_without_mut_is_read_across_waits() {
 
 /// A type whose `impl Owned` is generic.
 const HELD: &str = r#"import { print } from "std/io"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 type Held<T> = { xs: Array<T> }
 impl<T> Owned for Held<T> {
@@ -5716,7 +5716,7 @@ fn a_generic_release_runs_for_a_value_no_binding_names() {
 
 /// Values made of parts, where a later part returns or waits.
 const LEFT_BEFORE_A_PART: &str = r#"import { print } from "std/io"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { cancel, sleep } from "std/task"
 type O = { a: Option<String>, b: String }
 fn rep(n: Int64) -> String { return "a".repeat(n) }

@@ -21,7 +21,7 @@
 
 import { assert, assertEq } from "std/assert"
 import { readUIntBig } from "std/bytes"
-import { hexEncode } from "std/codecs"
+import { hexEncode } from "std/encoding"
 import { bigEndian, sha1, shaPadding } from "std/hash"
 
 /// `n` unpredictable bytes from the host's CSPRNG: a key, a salt or a session

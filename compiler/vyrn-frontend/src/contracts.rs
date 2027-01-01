@@ -41,7 +41,7 @@ impl std::fmt::Display for RoleScope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Role {
     pub scope: RoleScope,
-    /// The contract's module as a reader types it (`std/ui`, `./gen`).
+    /// The contract's module as a reader types it (`std/web/pages`, `./gen`).
     pub module: String,
     /// The module's resolved file, when discovery resolved the generator's own
     /// import, so `./gen` is not re-resolved against a page elsewhere. `None` for
@@ -56,7 +56,7 @@ pub struct Role {
     pub except: Option<Vec<String>>,
 }
 
-/// Splits `spec` as `module:Contract` (`"std/ui:Page"`). `None` without a
+/// Splits `spec` as `module:Contract` (`"std/web/pages:Page"`). `None` without a
 /// `:`; the caller ignores a malformed entry, and the generator's own check
 /// reports a bad contract.
 fn split_spec(spec: &str) -> Option<(String, String)> {
@@ -70,10 +70,10 @@ fn split_spec(spec: &str) -> Option<(String, String)> {
 /// Returns the roles in a `vyrn.json` document's `"roles"` key:
 ///
 /// ```json
-/// { "roles": { "routes": "std/ui:Page", "widgets": "std/vyx:Component" } }
+/// { "roles": { "routes": "std/web/pages:Page", "widgets": "std/vyx:Component" } }
 /// ```
 ///
-/// A value may be an object, `{ "contract": "std/ui:Page", "except":
+/// A value may be an object, `{ "contract": "std/web/pages:Page", "except":
 /// ["layout", "error"] }`, to state the chrome stems; the string form leaves
 /// [`Role::except`] to the module's companion. An empty result means no
 /// `roles` key. It takes the parsed document because a parse failure belongs
@@ -171,7 +171,7 @@ pub fn roles_for_project(
 /// `(path, source)` pairs of a project's entry points. A root module that says
 ///
 /// ```vyrn
-/// import { pages } from "std/ui"
+/// import { pages } from "std/web/pages"
 /// import { handle } from pages("./routes", "", ".")
 /// ```
 ///
@@ -249,7 +249,7 @@ fn read_module(
 ///
 /// A dotted stem marks a protocol projection over the modules beside it,
 /// and every generator that scans a role's directory skips one:
-/// `std/rpc`'s `rpcScan` tests for a `.` in the stem. Roles attach by
+/// `std/web/rpc`'s `rpcScan` tests for a `.` in the stem. Roles attach by
 /// directory, so without this a projection would be graded against the
 /// contract of the modules it projects.
 pub fn is_projection(path: &str) -> bool {
@@ -325,12 +325,12 @@ fn last_run(comps: &[&str], scope: &str) -> Option<usize> {
 /// One declared shape of a member; a name may carry several.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ContractShape {
-    /// `"fn"` or `"let"`, as `std/contract`'s `Export.kind`.
+    /// `"fn"` or `"let"`, as `std/generator/contract`'s `Export.kind`.
     pub kind: &'static str,
     /// Return or value type spelling; `""` for a `Unit` return, as
-    /// `std/contract` spells it.
+    /// `std/generator/contract` spells it.
     pub ret: String,
-    /// The whole shape as `std/contract` spells it: `fn(T) -> Head`.
+    /// The whole shape as `std/generator/contract` spells it: `fn(T) -> Head`.
     pub spelling: String,
     /// Whether the shape has a default (`= noHead()`).
     pub optional: bool,
@@ -349,7 +349,7 @@ pub struct ContractMemberView {
     /// The member's `///` doc, from the first declaration of a repeated name.
     pub doc: Option<String>,
     /// Whether the module may omit the export: true when any shape has a default,
-    /// as `std/contract`'s `nameOptional`.
+    /// as `std/generator/contract`'s `nameOptional`.
     pub optional: bool,
     /// The first declaration's name position, for go-to-definition.
     pub line: usize,
@@ -377,7 +377,7 @@ impl ContractView {
     pub fn member(&self, name: &str) -> Option<&ContractMemberView> {
         self.members.iter().find(|m| m.name == name)
     }
-    /// Returns `contract `Page` (std/ui)`, the phrase every hover ends with.
+    /// Returns `contract `Page` (std/web/pages)`, the phrase every hover ends with.
     pub fn site(&self) -> String {
         if self.module.is_empty() {
             format!("contract `{}`", self.name)
@@ -484,7 +484,7 @@ fn name_columns(source: &str) -> std::collections::HashMap<(usize, String), (usi
     out
 }
 
-/// Returns the type spelling `std/contract` compares: a `Unit` return is `""`
+/// Returns the type spelling `std/generator/contract` compares: a `Unit` return is `""`
 /// on both sides.
 fn ret_spelling(ty: &Type) -> String {
     if *ty == Type::Unit {
@@ -504,7 +504,7 @@ fn shape_of(m: &ContractMember) -> ContractShape {
             variadic: false,
             line: m.line,
             // A module cannot `export let` (module state is private), so the
-            // snippet is the accessor function `std/contract:matchIndex` accepts.
+            // snippet is the accessor function `std/generator/contract:matchIndex` accepts.
             snippet: if *ty == Type::Unit {
                 format!("export fn {}() {{\n    $0\n}}", m.name)
             } else {
@@ -574,7 +574,7 @@ fn param_hint(ty: &Type) -> String {
 pub struct ContractCompletion {
     /// The member's name: what the user types.
     pub label: String,
-    /// The shape as `std/contract` spells it, and its contract.
+    /// The shape as `std/generator/contract` spells it, and its contract.
     pub detail: String,
     pub doc: Option<String>,
     pub snippet: String,
@@ -657,7 +657,7 @@ pub struct ContractFix {
     pub end_col: usize,
 }
 
-/// The Damerau-Levenshtein threshold of `std/contract:nearThreshold`, so the
+/// The Damerau-Levenshtein threshold of `std/generator/contract:nearThreshold`, so the
 /// editor and the generator ask the same question.
 pub const NEAR_THRESHOLD: usize = 2;
 
@@ -697,7 +697,7 @@ pub fn contract_fixes(view: &ContractView, module_source: &str) -> Vec<ContractF
 }
 
 /// Returns the member nearest `name` within [`NEAR_THRESHOLD`]; ties go to
-/// declaration order, as `std/contract:didYouMean`.
+/// declaration order, as `std/generator/contract:didYouMean`.
 fn did_you_mean(view: &ContractView, name: &str) -> Option<String> {
     let mut best: Option<(usize, &str)> = None;
     for m in &view.members {

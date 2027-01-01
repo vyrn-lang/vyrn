@@ -109,12 +109,12 @@ fn last(v: &str) -> &str {
 }
 
 /// A std gen fn whose name a program spells stays linked, and a load that builds it
-/// links what it calls: `row` of `std/sql` decodes an annotation with `fromJson`.
+/// links what it calls: `row` of `std/database/sql` decodes an annotation with `fromJson`.
 #[test]
 fn a_built_std_generator_links_what_it_calls() {
     let dir = common::scratch("stdgen");
     let path = dir.join("main.vyrn");
-    let src = "import { sql } from \"std/sql\"\n\
+    let src = "import { sql } from \"std/database/sql\"\n\
                fn main() -> Int64 {\n    \
                let row = sql\"a \\{1}\".values.length\n    \
                return row - 1\n}\n";

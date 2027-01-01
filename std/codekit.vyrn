@@ -15,16 +15,16 @@
 /// that wants others writes a file of its own.
 
 import { assert, assertEq } from "std/assert"
-import { join } from "std/code"
-import { urlEncode } from "std/codecs"
-import { Error, reportHere } from "std/diag"
-import { readFile } from "std/fs"
+import { join } from "std/generator/code"
+import { urlEncode } from "std/encoding"
+import { Error, reportHere } from "std/generator/diagnostics"
+import { readFile } from "std/files"
 import { Ink, Languages, inkHtmlBetween, inkHtml, inksOf, languageOf, languagesIn, readOn, reading, languageNames, ruleTexts } from "std/highlight"
 import { languages } from languagesIn("./highlight")
 import { Markup, TrustedMarkup, markupString } from "std/html"
 import { Rng } from "std/random"
 import { MarkdownLook, markdownBlocks, plainLook } from "std/markdown"
-import { DiffRow, FileChange, FileDiff, Hunk, Mark, countOf, patchFiles, splitRows, wordMarks } from "std/textdiff"
+import { DiffRow, FileChange, FileDiff, Hunk, Mark, countOf, patchFiles, splitRows, wordMarks } from "std/text/diff"
 
 /// A stroke of an icon in a square of 16 by 16: its colour, one of the palette's such as `key`,
 /// and its path.

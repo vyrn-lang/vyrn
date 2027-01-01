@@ -1,1 +1,1 @@
-foreign_c_helpers_are_fenced.vyrn:1:0: `std/c` may be imported only by `std/c`
+foreign_c_helpers_are_fenced.vyrn:1:0: `std/runtime/c` may be imported only by `std/runtime/c`

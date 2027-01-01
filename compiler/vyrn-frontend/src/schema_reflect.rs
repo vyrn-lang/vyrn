@@ -24,7 +24,7 @@
 //! writes, and each shape node, paired with itself as `Code` ([`Reflect::Code`]).
 //!
 //! `contractOf(Name)` reflects a `contract` declaration the same
-//! way, so `std/contract:checkContract` compares expectation against reality
+//! way, so `std/generator/contract:checkContract` compares expectation against reality
 //! in Vyrn:
 //! ```text
 //! MemberInfo   { name, kind, spelling, params: Array<String>, ret, optional, doc }
@@ -311,7 +311,7 @@ impl Reflect {
 /// Builds the `ContractInfo` literal for a contract declaration.
 ///
 /// This is all the compiler knows of contracts: which exports a contract
-/// demands and how a mismatch is reported is `std/contract:checkContract`'s
+/// demands and how a mismatch is reported is `std/generator/contract:checkContract`'s
 /// policy, in Vyrn, so a third-party generator can replace it. A default
 /// expression is not reflected: a generator needs to know a default exists
 /// (`optional`), not its value.
@@ -784,7 +784,7 @@ const PH: &str = "VyrnRt_";
 
 /// Each placeholder prefix generated source writes for a reserved name it
 /// cannot spell, and the prefix [`crate::gen::derive`] folds it onto:
-/// `std/json`'s names and `std/jsondec`'s. [`RULE`] is a `where` type's.
+/// `std/json`'s names and `std/json/decoder`'s. [`RULE`] is a `where` type's.
 pub(crate) const PLACEHOLDERS: &[(&str, &str)] = &[
     (PH, crate::loader::RT_PREFIX),
     ("VyrnRd_", crate::loader::JSONDEC_PREFIX),

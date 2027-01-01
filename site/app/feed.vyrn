@@ -1,7 +1,7 @@
 import { Release, releaseRows, fixtureReleaseRows, wholeOf } from "./history"
 import { releaseUrlOf, isPrerelease } from "./repo"
 import { siteOrigin } from "./site"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { escapeHtml } from "./code"
 import { assert, assertEq } from "std/assert"
 

@@ -1,9 +1,9 @@
 /// The operators of `Float16` over subnormals too, on a GPU that keeps them.
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 import { print } from "std/io"
-import { float32Bits, float32FromBits } from "std/num"
-import { Float16, Narrow, toFloat16 } from "std/narrow"
+import { float32Bits, float32FromBits } from "std/numbers"
+import { Float16, Narrow, toFloat16 } from "std/narrow-numbers"
 
 /// Each operator, over two numbers of any sign and exponent.
 fn mixed(hs: Array<Float16>, i: Int64) -> Float16 {

@@ -179,7 +179,7 @@ exit 1
 #[test]
 fn an_entry_waits_for_a_task_and_a_failed_one_leaves_none() {
     says(
-        r#"import { Duration } from "std/duration"
+        r#"import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 fn slow(n: Int64) -> Int64 {
     await sleep(Duration.millis(1))
@@ -387,7 +387,7 @@ mod terminal {
         let home = scratch("repl-stop");
         let mut t = Terminal::new(&home);
         t.sees("1> ");
-        t.types("import { Duration } from \"std/duration\"\r");
+        t.types("import { Duration } from \"std/time/duration\"\r");
         t.sees("2> ");
         t.types("import { sleep } from \"std/task\"\r");
         t.sees("3> ");

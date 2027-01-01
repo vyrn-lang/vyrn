@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { parMap, parReduce } from "std/par"
+import { parallelMap, parallelReduce } from "std/parallel"
 
 fn primesFrom(from: Int64) -> Int64 {
     let mut found = 0
@@ -22,7 +22,7 @@ fn main() -> Int64 {
     for k in 0..100 {
         starts.push(k * 1000)
     }
-    let counts = parMap(starts, primesFrom)
-    print("primes below 100000: \{parReduce(counts, 10, 0, (a, b) -> a + b)}")
+    let counts = parallelMap(starts, primesFrom)
+    print("primes below 100000: \{parallelReduce(counts, 10, 0, (a, b) -> a + b)}")
     return 0
 }

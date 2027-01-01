@@ -1,6 +1,6 @@
 // A call changes an outside value in place, and the `else` finds it as it was before the region.
 
-import { Bump, units } from "std/places"
+import { Bump, units } from "std/allocators"
 
 fn grow(names: modify Array<String>) {
     names.push("Grace")

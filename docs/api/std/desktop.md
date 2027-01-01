@@ -15,7 +15,7 @@ fn main() -> Int64 {
 The view of a `.vyx` file goes in the same place: `components` of `std/vyx` makes a function of
 each file in a directory, and `vyxCss` of their styles.
 
-State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
+State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/desktop/style`
 reads. Pictures are PNG files, and `src` is a path from the folder the app runs in. Tables and
 `v-html` are not there yet. `app` names whatever it cannot show on the standard error, and if
 that is in the first view, it opens no window. An [`AppPage`](#apppage) is the same app without a window, so a test clicks and types in it and
@@ -64,7 +64,7 @@ A page with the rules of `css` and the fonts to write with, of which there is on
 fn AppPage.refused(self: AppPage) -> Array<String>
 ```
 
-What a window cannot show, a line for each: the CSS that `std/style` does not read, and
+What a window cannot show, a line for each: the CSS that `std/desktop/style` does not read, and
 after `show` the elements of the view too.
 
 ## AppPage.name

@@ -1,7 +1,7 @@
 // A caller in another module reads a shelf's clause through its public field,
 // and a locker's through the public predicate that stands for its private one.
 import { Shelf, Locker, holds, emptyShelf, emptyLocker } from "./containers/lockers"
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 type Point = { x: Int64 }
 

@@ -2,11 +2,11 @@
 /// click, a key, a form and the wheel do to them.
 import { print } from "std/io"
 import { AppPage, readFonts } from "std/desktop"
-import { views } from "std/desktop-views"
+import { views } from "std/desktop/components"
 import { attr, el, text } from "std/html"
-import { Cpu } from "std/kernels"
+import { Cpu } from "std/gpu/kernels"
 import { round } from "std/math"
-import { Modifiers } from "std/window"
+import { Modifiers } from "std/graphics/window"
 import { counter, vyxCss } from views("./desktopui")
 
 fn main() -> Int64 {

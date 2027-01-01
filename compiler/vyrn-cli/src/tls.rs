@@ -1,7 +1,7 @@
 //! TLS for the embedded engine: the sessions a module opens through
 //! `vyrn_wait.tls`, which `std/tls` packs ([`crate::wire`]). A session turns
 //! bytes into bytes and touches no socket, so every operation is done when it
-//! starts; the module moves what it answers over a connection of `std/net`.
+//! starts; the module moves what it answers over a connection of `std/sockets`.
 //! `vyrn-codegen`'s `wasi_tls.c` does the same for a native binary.
 //!
 //! - `client` a name and the PEM roots to trust, none for the web's: `ok` and the

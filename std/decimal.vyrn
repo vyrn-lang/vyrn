@@ -7,7 +7,7 @@
 
 import { panic, assert, assertEq } from "std/assert"
 import { BigInt } from "std/bigint"
-import { Figures } from "std/figures"
+import { Figures } from "std/i18n/message-values"
 import { Parse } from "std/parse"
 
 /// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the

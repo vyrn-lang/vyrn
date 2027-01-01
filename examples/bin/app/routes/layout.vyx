@@ -2,7 +2,7 @@
 // The app shell, written once: every page body renders into the <slot/>. The
 // `head` owns the stylesheets and the nav-runtime module, so no page repeats
 // that plumbing.
-import { Head, stylesheet, moduleScript } from "std/ui"
+import { Head, stylesheet, moduleScript } from "std/web/pages"
 import { i18n } from "std/i18n"
 import * as t from i18n("../../strings")
 

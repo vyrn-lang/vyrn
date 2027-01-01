@@ -1,6 +1,6 @@
 // A run-time integer's `+` is a function of its operands a theorem knows
 // nothing more of, and `==` and `<` compare values.
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 theorem equalSums(a: UInt8, b: UInt8, c: UInt8) where a == b ==> a + c == b + c {
     intro(h)

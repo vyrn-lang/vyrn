@@ -2,17 +2,17 @@
 ///
 /// ```vyrn
 /// import { Json, JsonField, emit, emitPretty, jsonEq } from "std/json"
-/// import { parseJson } from "std/jsonread"
+/// import { parseJson } from "std/json/reader"
 /// ```
 ///
-/// The reader, `std/jsonread`, imports this module, never the reverse. So a
+/// The reader, `std/json/reader`, imports this module, never the reverse. So a
 /// caller that only serializes, such as `toJson`, links no parser. A `JNum`
 /// writes the number as it was read and objects keep their stored field order,
 /// so `emit` is byte-stable through a parse and generators can depend on the
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat64, exactInt, parseFloat64Range, signed } from "std/num"
+import { appendFloat64, exactInt, parseFloat64Range, signed } from "std/numbers"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -229,7 +229,7 @@ export fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber {
 /// The reading projections: `j[i]` is an element of a `JArr` and
 /// `j.field(key)` a member of a `JObj`, read in place with no copy. Both trap on
 /// a kind mismatch or a miss, as `a[i]` traps out of range. For a result that
-/// outlives the document, use `elemAt` and `fieldAt` in `std/jsondec`.
+/// outlives the document, use `elemAt` and `fieldAt` in `std/json/decoder`.
 impl Index for Json {
     fn at(read self, i: Int64) -> read Json {
         let JArr(items) = self
@@ -807,7 +807,7 @@ gen fn jsonTagged(tag: String, value: Code) -> Code {
         """
 }
 
-/// A cursor over one document, which `std/jsonread`'s functions read. It is
+/// A cursor over one document, which `std/json/reader`'s functions read. It is
 /// declared here so that `fromJson`'s generated decoders can name it. `depth`
 /// counts the arrays and objects open at `pos`; `err` is the refusal, or `""` if nothing
 /// was refused.

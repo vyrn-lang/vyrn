@@ -2,7 +2,7 @@
 ///
 /// `components(dir)` reads every `<Name>.vyx` in `dir` at compile time and
 /// synthesizes one module that exports one pure view function per component,
-/// built from `std/html` calls. `std/ui`'s `pages` compiles `.vyx` pages,
+/// built from `std/html` calls. `std/web/pages`'s `pages` compiles `.vyx` pages,
 /// layouts and error pages through `vyxPage`, `vyxLayout` and `vyxError`.
 /// [`vyxParseTemplate`] gives a generator or a tool the parsed `<template>`.
 ///
@@ -52,7 +52,7 @@
 ///
 /// Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
 /// rules per component with a block, in directory order, then the chunks of each
-/// components module its scripts import. `std/ui`'s router serves the
+/// components module its scripts import. `std/web/pages`'s router serves the
 /// chunks of every page, layout and error page it routes, each once, at
 /// `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
 /// rule. A component only a client program reaches is outside the server's
@@ -68,12 +68,12 @@
 /// | `slot="x"` on a child | Fills the slot named `x`. The view holds a named slot as `slot_x: Array<Html>` and the unnamed one as `children`. |
 /// | `v-if="c"`, `v-else-if="c"`, `v-else` | One branch of the chain, or nothing. Each `v-else-if` and `v-else` is the next sibling element. Whitespace and comments may stand between. |
 /// | `v-for="x in expr"` | A loop, with a required `:key="expr"`. A `<template>` takes neither a `v-for` nor a `v-if`, because a browser does not show it. |
-/// | `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/attr:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
+/// | `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/html/attributes:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
 /// | `name="..."` | A fixed attribute. `class` is checked if the module is themed. |
 /// | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
 /// | `<msg.accept :count="n"><a slot="terms" href="/terms"></a></msg.accept>` | A call of a function of the imported namespace `msg`, such as a message of `std/i18n`. An attribute and a child with a `slot` are each the argument of that name. The child is a tag of the message, whose text goes after the child's own content, or to the `<slot/>` of a component. A child that closes itself (`<Icon slot="icon"/>`) is a tag without text. |
 /// | `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
-/// | `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/event`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
+/// | `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/html/events`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
 ///
 /// State. The `state` block says what each copy of the component keeps between
 /// renders. The template and the code of an event read it as `state`, only the code of
@@ -100,7 +100,7 @@
 /// A copy is known by its place in the template and the `:key` of each `v-for` around
 /// it, so a row that moves keeps its state and one that goes loses it. A starting value
 /// follows the props until an event changes the copy. State is stored as JSON
-/// (`std/viewstate`), so its type must be one `toJson` takes, and a changed copy is read
+/// (`std/html/component-state`), so its type must be one `toJson` takes, and a changed copy is read
 /// back on each render: large data belongs in a module. A view called from Vyrn code
 /// twice is one copy; `popup_at(place, ...)` takes the place that tells two apart.
 /// The view of a component with state reads module state, which
@@ -111,7 +111,7 @@
 /// `<!-- ... -->` comments are inert, and a lone `{` in text is literal. The grammar
 /// is `std/vyx.syntax`, and each of its rows has its sentence in `std/vyx.errors`.
 ///
-/// Every generation failure is a `std/diag` report at the `.vyx` line it came
+/// Every generation failure is a `std/generator/diagnostics` report at the `.vyx` line it came
 /// from. `vyrn emit-gen <file>` shows the synthesized module.
 ///
 /// Generation-time components. A capitalized tag resolves first
@@ -145,7 +145,7 @@
 /// ```
 ///
 /// - `attrs`: the tag's static attributes as a JSON object of strings, in source order, or
-///   `{}` if it has none. `std/json` writes it, and `std/jsonread` reads it back exactly.
+///   `{}` if it has none. `std/json` writes it, and `std/json/reader` reads it back exactly.
 /// - `file`: the `.vyx` file that holds the tag.
 /// - `line`: the tag's line in that file, counted from 1.
 /// - `col`: always 1, because a template node carries no column.
@@ -166,25 +166,25 @@ import { fnv1a } from "std/hash"
 // `components` checks its emitted surface against the `Component` contract.
 // `Html` is imported only for that contract; the generated module's
 // `std/html` import is separate, emitted text.
-import { checkContract } from "std/contract"
+import { checkContract } from "std/generator/contract"
 import { Html } from "std/html"
 // A provider tag's static attributes travel as one JSON string argument;
 // `std/json`'s writer makes that lossless.
 import { Json, JsonField, emit, JStr, JObj } from "std/json"
-import { report, reportHere, Severity, Error } from "std/diag"
-import { join, arm, ifChainOr } from "std/code"
-import { Symbol, symbol, strField, symbolMapFn } from "std/symbolmap"
+import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { join, arm, ifChainOr } from "std/generator/code"
+import { Symbol, symbol, strField, symbolMapFn } from "std/generator/symbol-map"
 import { catalogue } from "std/i18n"
-import { htmlNames } from "std/htmlspec"
+import { htmlNames } from "std/html/specification"
 import { htmlEventKind, isHtmlFlag } from htmlNames()
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import { isNone } from "std/option"
 import { lineAt } from "std/text"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as vx from syntax("./vyx.syntax")
 import * as say from catalogue("./vyx.errors")
 import { assert, assertEq } from "std/assert"
-import { readFile, listDir } from "std/fs"
+import { readFile, listDir } from "std/files"
 
 /// What a components module exports: one view per component, each returning
 /// `Html`. View names are the application's, so the contract is open. Every
@@ -341,7 +341,7 @@ fn vyxCollapseWs(s: String) -> String {
 }
 
 /// Whether `a` is `@name`.
-export to "./vyx-hints" fn vyxEvt(a: vx.VyxAttr) -> Bool {
+export to "std/vyx/hints" fn vyxEvt(a: vx.VyxAttr) -> Bool {
     return match a.evt {
         Some(mark) => true,
         None => false,
@@ -349,7 +349,7 @@ export to "./vyx-hints" fn vyxEvt(a: vx.VyxAttr) -> Bool {
 }
 
 /// Whether `a` is `:name`, whose value is a Vyrn expression.
-export to "./vyx-hints" fn vyxDyn(a: vx.VyxAttr) -> Bool {
+export to "std/vyx/hints" fn vyxDyn(a: vx.VyxAttr) -> Bool {
     return match a.dyn {
         Some(mark) => true,
         None => false,
@@ -365,7 +365,7 @@ fn vyxBare(a: vx.VyxAttr) -> Bool {
 }
 
 /// The quoted text of `a`, trimmed, or `""` for a bare attribute.
-export to "./vyx-hints" fn vyxAttrText(a: vx.VyxAttr) -> String {
+export to "std/vyx/hints" fn vyxAttrText(a: vx.VyxAttr) -> String {
     return match a.value {
         Some(v) => vyxSlice(bytes(v.text), 1, bytes(v.text).length - 1).trim(),
         None => "",
@@ -374,7 +374,7 @@ export to "./vyx-hints" fn vyxAttrText(a: vx.VyxAttr) -> String {
 
 /// The value of `a` in the `.vyx` bytes `ba`: the quoted text, trimmed, and its
 /// position, or `""` at the name for a bare attribute (`disabled`).
-export to "./vyx-hints" fn vyxAttrValue(ba: Array<UInt8>, a: vx.VyxAttr) -> VyxSpan {
+export to "std/vyx/hints" fn vyxAttrValue(ba: Array<UInt8>, a: vx.VyxAttr) -> VyxSpan {
     return match a.value {
         Some(v) => vyxSpanAt(ba, v.start + 1, v.end - 1),
         None => VyxSpan { text: "", line: vyxLineAt(ba, a.name.start), col: vyxColAt(ba, a.name.start) },
@@ -713,7 +713,7 @@ fn vyxTextOf(raw: String) -> String {
 
 /// Whether `tag` calls a component: it starts with an uppercase letter, or names a
 /// namespace.
-export to "./vyx-hints" fn vyxIsComponent(tag: String) -> Bool {
+export to "std/vyx/hints" fn vyxIsComponent(tag: String) -> Bool {
     let ba = bytes(tag)
     return (ba[0] >= 'A' && ba[0] <= 'Z') || vyxFind(ba, bytes("."), 0) >= 0
 }
@@ -721,7 +721,7 @@ export to "./vyx-hints" fn vyxIsComponent(tag: String) -> Bool {
 /// Whether `tag` calls a function, such as a message of `std/i18n`: it names a member of
 /// a namespace that starts with a lowercase letter. Each child with a `slot` is then the
 /// argument of that name.
-export to "./vyx-hints" fn vyxIsCall(tag: String) -> Bool {
+export to "std/vyx/hints" fn vyxIsCall(tag: String) -> Bool {
     let t = vyxTagOf(tag)
     let ba = bytes(t.name)
     return t.ns != "" && ba.length > 0 && ba[0] >= 'a' && ba[0] <= 'z'
@@ -1443,7 +1443,7 @@ fn vyxSlotParam(name: String) -> String {
 export type VyxTemplate = { export nodes: Array<vx.VyxNode>, export err: String }
 
 /// Parses the `<template>` section of the `.vyx` text `source` into its tree, for a
-/// generator or a checker such as `std/vyx-hints`. It reads no props or imports,
+/// generator or a checker such as `std/vyx/hints`. It reads no props or imports,
 /// resolves no component and groups no directive: `v-if`, `v-for` and `v-html` stay
 /// attributes, a comment is no node, and `<slot/>` is an element. `err` is set when
 /// `source` has no `<template>`, or it does not parse. Call it during generation only.
@@ -1452,7 +1452,7 @@ export type VyxTemplate = { export nodes: Array<vx.VyxNode>, export err: String 
 ///
 /// ```vyrn
 /// // outline.vyrn
-/// import { syntax } from "std/syntax"
+/// import { syntax } from "std/generator/syntax"
 /// import * as vx from syntax("std/vyx.syntax")
 /// import { vyxParseTemplate } from "std/vyx"
 ///
@@ -1984,7 +1984,7 @@ gen fn vyxCssImports(pulls: Array<VyxCssPull>) -> Code {
 
 /// `export fn vyxCss() -> Array<String>`: the scoped rules of each component of
 /// `comps` that has a style block, one chunk each in source order, then the chunks
-/// of each of `pulls`, and of each of the `folders` it calls. `std/ui`'s router serves every chunk its pages reach, each
+/// of each of `pulls`, and of each of the `folders` it calls. `std/web/pages`'s router serves every chunk its pages reach, each
 /// once, at `/vyx.css`.
 gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, folders: Array<String>) -> Code {
     let mut own: Array<Code> = []
@@ -2211,7 +2211,7 @@ type VyxShared = { tag: String, from: String, dir: String, comp: VyxComp }
 
 /// A folder of components a script imports as a namespace: `import * as <alias> from
 /// components("<dir>")`. `dir` resolves where the script's own component does.
-export to "./vyx-hints" type VyxFolder = { export alias: String, export dir: String }
+export to "std/vyx/hints" type VyxFolder = { export alias: String, export dir: String }
 
 /// Where a module's shared components and classes come from: the program's own
 /// directory of `.vyx` components, which call those of the kit in `dir`, each `""` for
@@ -2254,15 +2254,15 @@ fn vyxFoldersOf(c: VyxComp) -> Array<VyxFolder> {
 
 /// The folders the script of `<name>.vyx` in `dir`, whose text is `source`, imports as a
 /// namespace, for a tool that follows its tags.
-export to "./vyx-hints" gen fn vyxFolders(source: String, dir: String, name: String) -> Array<VyxFolder> {
+export to "std/vyx/hints" gen fn vyxFolders(source: String, dir: String, name: String) -> Array<VyxFolder> {
     return vyxFoldersOf(vyxCompileComponent(name, source, dir))
 }
 
 /// The namespace and the name of `tag`: `base` and `Tone` of `base.Tone`, and no
 /// namespace of `Tone`.
-export to "./vyx-hints" type VyxTag = { export ns: String, export name: String }
+export to "std/vyx/hints" type VyxTag = { export ns: String, export name: String }
 
-export to "./vyx-hints" fn vyxTagOf(tag: String) -> VyxTag {
+export to "std/vyx/hints" fn vyxTagOf(tag: String) -> VyxTag {
     let ba = bytes(tag)
     let dot = vyxFind(ba, bytes("."), 0)
     return VyxTag { ns: if dot < 0 { "" } else { vyxSlice(ba, 0, dot) }, name: vyxSlice(ba, dot + 1, ba.length) }
@@ -2920,7 +2920,7 @@ gen fn vyxEmitFor(v: String, it: VyxSpan, key: VyxSpan, body: Array<VyxFlow>, li
 /// expression-bearing attribute is hoisted into its own `let` in `pre`, named
 /// from `clsBase`; static attributes stay inline in the list it returns. A bound
 /// attribute may leave itself out, so from the first one on the list is built in `pre`
-/// by `std/attr`, and what it returns is that list's name.
+/// by `std/html/attributes`, and what it returns is that list's name.
 gen fn vyxEmitAttrs(attrs: Array<vx.VyxAttr>, reg: VyxRegistry, src: VyxSource, clsBase: String, pre: modify Array<Code>, errs: modify Array<VyxErr>) -> Code {
     let mut parts: Array<Code> = []
     let list = name(clsBase + "_at")
@@ -2934,7 +2934,7 @@ gen fn vyxEmitAttrs(attrs: Array<vx.VyxAttr>, reg: VyxRegistry, src: VyxSource, 
         if vyxEvt(a) {
             parts.push(vyxEmitEvent(a, src, clsBase + "_a" + ai.toString(), pre, errs))
         } else if n == "class" && reg.themed {
-            // Themed class: a static literal is checked against `Tw` at
+            // Themed class: a static literal is checked against `UtilityClasses` at
             // compile time, a dynamic one at run time.
             let cv = if dyn { vyxCopyScript(src, v) } else { vyrn"\{v.text}" }
             pre.push(at(vyrn"let \{slot}: Attr = vyxTheme.cls(\{cv})", src.path, v.line, v.col))
@@ -2977,7 +2977,7 @@ gen fn vyxListPush(list: Name, building: Bool, parts: Array<Code>, pre: modify A
     }
 }
 
-/// Emits `@event="code"` as `On(event, handler)`, for which `std/event` has the
+/// Emits `@event="code"` as `On(event, handler)`, for which `std/html/events` has the
 /// constructor of the event's kind. The handler is bound to `slot` in `pre`.
 gen fn vyxEmitEvent(a: vx.VyxAttr, src: VyxSource, slot: String, pre: modify Array<Code>, errs: modify Array<VyxErr>) -> Code {
     let n = a.name.text
@@ -3497,23 +3497,23 @@ gen fn vyxBuildModule(set: consume Array<VyxComp>, kit: VyxKit, extra: Array<Str
     for n in vyxHtmlNames() {
         own.push(vyrn"\{name(n)}")
     }
-    let mut top: Array<Code> = [vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"", vyrn"import * as vyxAttr from \"std/attr\"", vyrn"import * as vyxHtml from \"std/html\""]
+    let mut top: Array<Code> = [vyrn"import { \{join(own, vyrn", ")} } from \"std/html\"", vyrn"import * as vyxAttr from \"std/html/attributes\"", vyrn"import * as vyxHtml from \"std/html\""]
     // A set with no `@` has no event, and its module loads no event code.
     let mut events = false
     for c in reg.comps {
         events = events || vyxFind(c.src.bytes, bytes("@"), 0) >= 0
     }
     if events {
-        top.push(vyrn"import * as vyxEvent from \"std/event\"")
+        top.push(vyrn"import * as vyxEvent from \"std/html/events\"")
     }
     if reg.placed.length > 0 {
-        top.push(vyrn"import * as vyxState from \"std/viewstate\"")
+        top.push(vyrn"import * as vyxState from \"std/html/component-state\"")
     }
     if themed {
         // `theme` is a String hole, so it is a string literal; no injection is
         // possible.
-        top.push(vyrn"import { tw } from \"std/tw\"")
-        top.push(vyrn"import * as vyxTheme from tw(\{kit.theme})")
+        top.push(vyrn"import { utilityCss } from \"std/web/utility-css\"")
+        top.push(vyrn"import * as vyxTheme from utilityCss(\{kit.theme})")
     }
     // Each folder is one module, however many modules call it.
     let mut folders: Array<String> = []
@@ -3844,8 +3844,8 @@ fn vyxDocAbove(lines: Array<String>, line: Int64) -> String {
 /// kit.
 ///
 /// `theme` is a theme file, and without one a `theme.json` in the kit is the theme
-/// of both folders. With a theme the module imports `tw(<theme>)` as `vyxTheme`, a
-/// static class literal is checked against `Tw` at compile time at its `.vyx`
+/// of both folders. With a theme the module imports `utilityCss(<theme>)` as `vyxTheme`, a
+/// static class literal is checked against `UtilityClasses` at compile time at its `.vyx`
 /// position, and a dynamic `:class` is coerced at run time. Without one no class
 /// is checked.
 export gen fn components(dir: String, kit: String = "", theme: String = "") -> Code {
@@ -3878,21 +3878,21 @@ export gen fn components(dir: String, kit: String = "", theme: String = "") -> C
 
 // `.vyx` pages. A page's `<script>` has a `params { ... }`
 // block, helpers, imports, and optionally `export fn data()` (the `data` member
-// of `std/ui:Page`). The module `vyxPage` writes for a page exports `page`,
+// of `std/web/pages:Page`). The module `vyxPage` writes for a page exports `page`,
 // `Params`, `load` and `Data`;
 // `load` is a generated wrapper around `data`.
 
-/// What `std/ui` needs to route a `.vyx` page: its `params` fields (parallel
+/// What `std/web/pages` needs to route a `.vyx` page: its `params` fields (parallel
 /// arrays), its loader, the loader's return-type spelling,
 /// and whether it opts out of the layout with `layout="none"`. `err` is the
 /// message of a params or loader fault at the generator call, `""` for none.
 type VyxPageShape = { export paramNames: Array<String>, export paramTypes: Array<String>, export paramSpecs: Array<String>, export hasLoad: Bool, export loadHasParams: Bool, export loadLazy: Bool, export loadRet: String, export layoutNone: Bool, export err: String }
 
-// `head` and `data` are members of the `std/ui:Page` contract. A `.vyx` page
+// `head` and `data` are members of the `std/web/pages:Page` contract. A `.vyx` page
 // is compiled into a module, so the accessors are read from source text, but
 // their names are declared: a misspelling is the contract's `unknown export`.
 
-/// Which alternative signature of the `std/ui:Page` `data` member a return-type
+/// Which alternative signature of the `std/web/pages:Page` `data` member a return-type
 /// spelling names, numbered as `matchedMember` reports, or -1 for none:
 ///
 /// - 0, `Query<T>`: blocking, no params.
@@ -3916,17 +3916,17 @@ fn vyxDataForm(ret: String) -> Int64 {
 }
 
 /// Whether a `data` form renders lazily.
-export to "./ui" fn vyxDataFormIsLazy(form: Int64) -> Bool {
+export to "std/web/pages" fn vyxDataFormIsLazy(form: Int64) -> Bool {
     return form == 1 || form == 3
 }
 
 /// Whether a `data` form's deferred call takes the page's `Params`.
-export to "./ui" fn vyxDataFormHasParams(form: Int64) -> Bool {
+export to "std/web/pages" fn vyxDataFormHasParams(form: Int64) -> Bool {
     return form == 2 || form == 3
 }
 
-/// The `std/ui` runner that turns a `data` form into the loaded value.
-export to "./ui" fn vyxDataRunner(form: Int64) -> String {
+/// The `std/web/pages` runner that turns a `data` form into the loaded value.
+export to "std/web/pages" fn vyxDataRunner(form: Int64) -> String {
     return match form {
         1 => "runLazy",
         2 => "runParamQuery",
@@ -3951,9 +3951,9 @@ gen fn vyxTypeArgs(spelling: String) -> Array<String> {
 
 /// The data type a `data` return-type spelling carries ("" when `ret` is none
 /// of the four): the last type argument, since a params type comes first. This
-/// is what the synthesized `load()` returns, and how `std/ui` reads a `.vyrn`
+/// is what the synthesized `load()` returns, and how `std/web/pages` reads a `.vyrn`
 /// page's `data`.
-export to "./ui" gen fn vyxQueryDataType(ret: String) -> String {
+export to "std/web/pages" gen fn vyxQueryDataType(ret: String) -> String {
     let args = vyxTypeArgs(ret)
     if vyxDataForm(ret) < 0 || args.length == 0 {
         return ""
@@ -4033,7 +4033,7 @@ gen fn vyxDataShapeOf(sc: VyxScript) -> VyxDataShape {
 /// The public surface of a `.vyx` page's `<script>`, its `export fn` declarations, as
 /// reflection for a contract check. The page has no `moduleInterface`; unexported
 /// helpers are outside the contract.
-export to "./ui" gen fn vyxPageInterface(source: String) -> ModuleInterface {
+export to "std/web/pages" gen fn vyxPageInterface(source: String) -> ModuleInterface {
     let outline = vyxOutlineOf(source)
     let mut fns: Array<FnInfo> = []
     if vyxScriptUnclosed(outline) {
@@ -4058,7 +4058,7 @@ fn vyxShapeErr(err: String) -> VyxPageShape {
 /// Reflects a `.vyx` page's `<script>`: its `params` fields, the
 /// module each field's type is imported from, and its loader. `err` is
 /// set on a malformed `params` block.
-export to "./ui", "./ui.editor" gen fn vyxPageShape(source: String) -> VyxPageShape {
+export to "std/web/pages", "std/web/pages.editor" gen fn vyxPageShape(source: String) -> VyxPageShape {
     let outline = vyxOutlineOf(source)
     if vyxScriptUnclosed(outline) {
         return vyxShapeErr("the `<script>` section is never closed \u{2014} an unterminated string or `/* \u{2026} */` comment swallows the closing `</script>`, so the page's params and loader are unknown")
@@ -4137,7 +4137,7 @@ fn vyxHeadArgsOk(ptypes: Array<String>, hasParams: Bool, hasLoad: Bool) -> Bool 
 
 /// The imports of [`vyxHeadFn`] and [`vyxHeadTitleFn`], under names no script spells.
 gen fn vyxHeadImports() -> Code {
-    return vyrn"import { Head as UiHead, PageAt as UiPageAt, noHead as uiNoHead, headTitleOf, joinHeads } from \"std/ui\""
+    return vyrn"import { Head as UiHead, PageAt as UiPageAt, noHead as uiNoHead, headTitleOf, joinHeads } from \"std/web/pages\""
 }
 
 /// `head(<sig>) -> Head`, what the page's `head(..)` accessor returns for `args`.
@@ -4495,7 +4495,7 @@ gen fn vyxLoadFn(runner: String, ret: Code, hasParams: Bool) -> Code {
 /// Builds the module of the `.vyx` page `source`, read from `srcPath`: the
 /// template compiles to a `uiPageBody(<params>[, data: Data])` view, and the
 /// module exports `page` and `Params`, and on the server `load`, `head` and
-/// `encodeProps`. The `client` module, for `std/ui`'s
+/// `encodeProps`. The `client` module, for `std/web/pages`'s
 /// `pagesClient`, keeps the view and exports `clientRender` instead.
 gen fn vyxBuildPageModule(source: String, srcPath: String, kit: VyxKit, client: Bool) -> Code {
     let ba = bytes(source)
@@ -4606,22 +4606,22 @@ gen fn vyxBuildPageModule(source: String, srcPath: String, kit: VyxKit, client: 
         return vyxReports(errs)
     }
 
-    // The router calls wrappers, not the accessors: `std/ui` turns a `Head` and
+    // The router calls wrappers, not the accessors: `std/web/pages` turns a `Head` and
     // a query into the shapes the router consumes. The client needs neither.
     let runner = vyxDataRunner(vyxDataForm(if hasLoad { sc.fns[dataAt].ret } else { "" }))
     let mut top: Array<Code> = []
     if ds.hasData && client == false {
-        top.push(vyrn"import { \{name(runner)} } from \"std/ui\"")
+        top.push(vyrn"import { \{name(runner)} } from \"std/web/pages\"")
     }
     if hasHeadFn || client == false {
         top.push(vyxHeadImports())
     }
     if client {
-        top.push(vyrn"import * as vyxJson from \"std/htmljson\"")
+        top.push(vyrn"import * as vyxJson from \"std/html/json\"")
     }
-    // `PageData` is defined once in std/ui, so its constructors register once.
+    // `PageData` is defined once in std/web/pages, so its constructors register once.
     if lazy {
-        top.push(vyrn"import { PageData, Loading, Ready } from \"std/ui\"")
+        top.push(vyrn"import { PageData, Loading, Ready } from \"std/web/pages\"")
     }
     top.push(module)
     if hasParams {
@@ -4704,13 +4704,13 @@ gen fn vyxPageOf(vyxPath: String, kit: VyxKit, client: Bool) -> Code {
 /// components of the folder `own`, then those of `kit` ([`components`]). The
 /// argument is the full `.vyx` path, because the generator sandbox admits reads
 /// of exactly its path arguments.
-export to "./ui" gen fn vyxPage(vyxPath: String, own: String, kit: String) -> Code {
+export to "std/web/pages" gen fn vyxPage(vyxPath: String, own: String, kit: String) -> Code {
     return vyxPageOf(vyxPath, vyxKitOf(own, kit), false)
 }
 
 /// [`vyxPage`] for the client bundle: no `load`, head or
-/// title, for `std/ui`'s `pagesClient`.
-export to "./ui" gen fn vyxPageClient(vyxPath: String, own: String, kit: String) -> Code {
+/// title, for `std/web/pages`'s `pagesClient`.
+export to "std/web/pages" gen fn vyxPageClient(vyxPath: String, own: String, kit: String) -> Code {
     return vyxPageOf(vyxPath, vyxKitOf(own, kit), true)
 }
 
@@ -4782,7 +4782,7 @@ gen fn vyxBuildLayoutModule(source: String, srcPath: String, kit: VyxKit) -> Cod
 
 /// Synthesizes a `.vyx` layout module from `vyxPath`, with `own` and `kit` as
 /// [`vyxPage`] takes them.
-export to "./ui" gen fn vyxLayout(vyxPath: String, own: String, kit: String) -> Code {
+export to "std/web/pages" gen fn vyxLayout(vyxPath: String, own: String, kit: String) -> Code {
     let read = vyxReadFileOf(vyxPath)
     if read.err != "" {
         return reportHere(Error, vyxCannotRead(vyxPath, read.err))
@@ -4823,7 +4823,7 @@ gen fn vyxBuildErrorModule(source: String, srcPath: String, kit: VyxKit) -> Code
         return vyxReports(errs)
     }
     return vyrn"""
-        import { PageError } from "std/ui"
+        import { PageError } from "std/web/pages"
         \{module}
         export fn errorPage(e: PageError) -> Html {
             return uiErrorBody(e)
@@ -4833,7 +4833,7 @@ gen fn vyxBuildErrorModule(source: String, srcPath: String, kit: VyxKit) -> Code
 
 /// Synthesizes a `.vyx` error-page module from `vyxPath`, with `own` and `kit` as
 /// [`vyxPage`] takes them.
-export to "./ui" gen fn vyxError(vyxPath: String, own: String, kit: String) -> Code {
+export to "std/web/pages" gen fn vyxError(vyxPath: String, own: String, kit: String) -> Code {
     let read = vyxReadFileOf(vyxPath)
     if read.err != "" {
         return reportHere(Error, vyxCannotRead(vyxPath, read.err))

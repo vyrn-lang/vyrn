@@ -1,6 +1,6 @@
 // k-nucleotide, from the Computer Language Benchmarks Game.
 
-import { Asc, Desc, Then, sort } from "std/order"
+import { Asc, Desc, Then, sort } from "std/sorting"
 import { print, readLine } from "std/io"
 import { panic } from "std/assert"
 

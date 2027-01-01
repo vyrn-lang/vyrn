@@ -2,14 +2,14 @@
 /// Int64 (a non-integer 404s first); the query fetches the real book and the page
 /// server-renders it. A missing id (or the reserved 999) yields the router's 422.
 ///
-/// `data` is a declared member of the `std/ui:Page` contract; its
+/// `data` is a declared member of the `std/web/pages:Page` contract; its
 /// `ParamQuery` return TYPE is what says the deferred call takes this route's
 /// `Params`.
 import { detailPage } from "../../view"
 import { byId } from "../../api/books"
 import { Book, IdReq } from "../../../shared/wire"
 import { Html } from "std/html"
-import { ParamQuery, paramQuery } from "std/ui"
+import { ParamQuery, paramQuery } from "std/web/pages"
 
 export type Params = { id: Int64 }
 export type Data = { found: Book }

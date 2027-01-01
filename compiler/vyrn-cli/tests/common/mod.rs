@@ -480,7 +480,7 @@ const STD_IMPORTS: &[(&str, &[&str])] = &[
     ("std/env", &["args"]),
     ("std/assert", &["panic", "assert", "assertEq"]),
     (
-        "std/fs",
+        "std/files",
         &[
             "readFile",
             "readFileBytes",

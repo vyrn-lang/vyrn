@@ -45,35 +45,35 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 const REVIEWED: &[(&str, &str)] = &[
     (
         "Error",
-        "std/log's highest level and std/diag's worst severity; a program that needs both renames one",
+        "std/log's highest level and std/generator/diagnostics's worst severity; a program that needs both renames one",
     ),
     (
         "Frame",
-        "std/http1's message of a WebSocket and std/scene's picture being drawn; a program that needs both renames one",
+        "std/web/http-messages's message of a WebSocket and std/graphics/scene's picture being drawn; a program that needs both renames one",
     ),
     (
         "Ink",
-        "std/highlight's colored part of a text and std/scene's color of a pixel; a program that needs both renames one",
+        "std/highlight's colored part of a text and std/graphics/scene's color of a pixel; a program that needs both renames one",
     ),
     (
         "Key",
-        "std/html's attribute that keys an element and std/keys' key a container holds; a program that needs both renames one",
+        "std/html's attribute that keys an element and std/map/known-keys' key a container holds; a program that needs both renames one",
     ),
     (
         "Set",
-        "std/set's collection and std/bodymodel's assignment statement in proofs",
+        "std/collections/set's collection and std/logic/body-model's assignment statement in proofs",
     ),
     (
         "Skip",
-        "std/test's mark of a test and std/bodymodel's empty statement in proofs",
+        "std/test's mark of a test and std/logic/body-model's empty statement in proofs",
     ),
     (
         "join",
-        "std/code joins pieces and std/task joins a task; a program that needs both renames one",
+        "std/generator/code joins pieces and std/task joins a task; a program that needs both renames one",
     ),
     (
         "append",
-        "std/inline appends an element to an inline array and std/logic appends two lists in proofs",
+        "std/arrays/fixed appends an element to an inline array and std/logic appends two lists in proofs",
     ),
 ];
 

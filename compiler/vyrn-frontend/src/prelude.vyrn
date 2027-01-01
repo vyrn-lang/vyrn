@@ -108,12 +108,12 @@ type FnInfo = {
     // The same answer for the return type, `codec::encodable`'s way
     // round - a return is ENCODED. `Unit` reports itself here (nothing
     // is codable that is not a value); a caller that means "nothing is
-    // sent" tests `ret == ""` first, which is what `std/rpc` does.
+    // sent" tests `ret == ""` first, which is what `std/web/rpc` does.
     retUncodable: String,
     // `mut fn` - the author declared that this procedure changes state.
     // Never inferred: Vyrn does not track effects, so
     // this is exactly what the declaration said and nothing more. One
-    // bit, three spellings - `std/graphql` reads it as Mutation vs
+    // bit, three spellings - `std/web/graphql` reads it as Mutation vs
     // Query, an HTTP projection as not-a-`GET`, gRPC ignores it.
     mutates: Bool,
     // Where the procedure was declared: a generated stub knows which
@@ -149,7 +149,7 @@ type ModuleInterface = { functions: Array<FnInfo>, types: Array<TypeInfo> }
 
 // Contract reflection: `contractOf(Name)` returns the declared
 // shape of a module contract - `moduleInterface`'s counterpart on the
-// *expectation* side, so `std/contract:checkContract(iface, contractOf(P))`
+// *expectation* side, so `std/generator/contract:checkContract(iface, contractOf(P))`
 // compares two ordinary records in ordinary Vyrn code and the compiler stays
 // ignorant of any particular contract. Injected like `ModuleInterface` so a
 // generator can name them without an import.

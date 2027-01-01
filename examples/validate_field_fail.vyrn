@@ -2,7 +2,7 @@
 // record inside an array literal traps with the same words as a bound one.
 
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Span = { lo: Int64, hi: Int64 } where lo < hi
 type Pair = { s: Span, k: Int64 }

@@ -1,6 +1,6 @@
 /// The rules of Rocks: a ship moves aside, and rocks fly at it. Nothing here draws.
 import { assert, assertEq } from "std/assert"
-import { Vec2, vec2 } from "std/vector"
+import { Vec2, vec2 } from "std/graphics/vector"
 
 export type Rock = { export at: Vec2, export size: Float32, export shape: Float32 }
 

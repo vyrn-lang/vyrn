@@ -2,7 +2,7 @@
 
 import { panic } from "std/assert"
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 fn half(i: Int64, x: Int64) -> Int64 {
     if x == 0 {
         panic("no half of \{i}")

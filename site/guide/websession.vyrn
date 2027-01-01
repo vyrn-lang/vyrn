@@ -1,6 +1,6 @@
-import { Duration } from "std/duration"
-import { cookie, cookies } from "std/cookies"
-import { Request, Response } from "std/message"
+import { Duration } from "std/time/duration"
+import { cookie, cookies } from "std/web/cookies"
+import { Request, Response } from "std/http"
 
 fn handle(req: Request) -> Response {
     let sent = cookies(req)

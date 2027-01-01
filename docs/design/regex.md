@@ -334,7 +334,7 @@ itself has the diagnostic's squiggle and no colour of its own.
 
 9. Costs and licences
 
-- =~ wasm: minimization shrinks every =~ table (twdemo's Tw: 781 states, 799,744
+- =~ wasm: minimization shrinks every =~ table (twdemo's UtilityClasses: 781 states, 799,744
   bytes at 1 KB a state). The manifest moves once, in T3.1, every moved row a
   smaller table of an equal language; T3.2 moves no row. Byte-class columns
   (the ponytail note in direct.rs regex_dfa) stay out until a size target exists.

@@ -1,6 +1,6 @@
 // The end of a value calls its release, so the call has no place for an `await`,
 // and an `await` on the copy of a value reaches no copy of a part.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { sleep } from "std/task"
 

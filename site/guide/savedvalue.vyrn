@@ -1,5 +1,5 @@
-import { writeAtomic, loadFile, LoadResult, Missing, Unreadable, Corrupt, Loaded } from "std/storage"
-import { writeFile, removeFile } from "std/fs"
+import { writeAtomic, loadFile, LoadResult, Missing, Unreadable, Corrupt, Loaded } from "std/files/safe-writes"
+import { writeFile, removeFile } from "std/files"
 import { print } from "std/io"
 
 type Config = { port: Int64 where value > 0, name: String }

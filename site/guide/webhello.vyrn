@@ -1,4 +1,4 @@
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 
 fn handle(req: Request) -> Response {
     if req.path == "/" {

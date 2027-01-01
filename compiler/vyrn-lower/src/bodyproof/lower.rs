@@ -1,4 +1,4 @@
-//! A body's statements and claims, written as terms of std/bodymodel.
+//! A body's statements and claims, written as terms of std/logic/body-model.
 
 use super::*;
 

@@ -1,0 +1,47 @@
+/// The home of `UInt64` and of the methods of every `UInt<N>`, which the machine
+/// supplies.
+
+import { assertEq } from "std/assert"
+import { digits } from "std/numbers"
+
+/// A whole number from 0 to 18,446,744,073,709,551,615.
+export intrinsic type UInt64
+
+/// An unsigned integer of `N` bits: `UInt<64>` is `UInt64`.
+export intrinsic type UInt<N: UInt32>
+where N == 8 || N == 16 || N == 32 || N == 64
+
+impl UInt64 {
+    /// `s` as a decimal number: digits and nothing else. `None` for any other
+    /// text and for a number that does not fit.
+    fn parse(s: String) -> Option<UInt64> {
+        return digits(s, 0, s.byteLength, 18446744073709551615)
+    }
+}
+
+/// The methods of every unsigned integer, each at the operand's size.
+impl<N: UInt32> UInt<N> {
+    /// How many zero bits come before the highest bit that is 1. For 0 it is all
+    /// the bits: 64 for a 64-bit integer.
+    intrinsic fn clz(self) -> UInt<N>
+
+    /// How many zero bits come after the lowest bit that is 1. For 0 it is all
+    /// the bits: 64 for a 64-bit integer.
+    intrinsic fn ctz(self) -> UInt<N>
+
+    /// How many of the bits are 1.
+    intrinsic fn popcount(self) -> UInt<N>
+}
+
+test "parse takes the whole range and no sign" {
+    let none: UInt64 = 7
+    assertEq(UInt64.parse("18446744073709551615") ?? none, 18446744073709551615)
+    assertEq(UInt64.parse("9223372036854775808") ?? none, 9223372036854775808)
+    assertEq(UInt64.parse("18446744073709551616") ?? none, none)
+    assertEq(UInt64.parse("29999999999999999999") ?? none, none)
+    assertEq(UInt64.parse("100000000000000000000") ?? none, none)
+    assertEq(UInt64.parse("0018446744073709551615") ?? none, 18446744073709551615)
+    assertEq(UInt64.parse("00") ?? none, 0)
+    assertEq(UInt64.parse("-1") ?? none, none)
+    assertEq(UInt64.parse("") ?? none, none)
+}

@@ -1,0 +1,204 @@
+/// A checked function as data, for a library that turns it into code of another machine.
+///
+/// The compiler hands a `CheckedCode` to a translator, a `gen fn` a library exports, while the
+/// program compiles:
+///
+/// ```vyrn
+/// import { CheckedCode, Translation, translation } from "std/generator/checked-code"
+///
+/// export gen fn count(code: CheckedCode) -> Translation {
+///     return translation([UInt8(code.fns.length)])
+/// }
+/// ```
+///
+/// Each check of the function is spelled out as a comparison and a `Fail`, each generic function
+/// is one per type, and a record is a value or an array per field, or the parts of an element. No
+/// row allocates, does I/O or calls its own function again.
+
+/// An integer of 8, 16, 32 or 64 bits.
+export type IntKind = { export bits: Int64, export signed: Bool }
+
+export type Float32Kind = {}
+
+/// A `Bool`, which an array holds as a byte that is 0 or 1.
+export type BoolKind = {}
+
+export type Kind = IntKind | Float32Kind | BoolKind
+
+/// What a function computes in: a number per value. One that is `once` is made by one row,
+/// and read only by later rows of the same block or of a block inside it.
+export type Value = { export kind: Kind, export once: Bool }
+
+/// A parameter that is a copy in value `value`.
+export type ByValue = { export value: Int64 }
+
+/// A parameter that is the caller's value, in `value`: what the function sets, the caller reads.
+export type ByPlace = { export value: Int64 }
+
+/// A number that an element of an array holds, `at` bytes after the element's first.
+export type Part = { export kind: Kind, export at: Int64 }
+
+/// How an array holds an element: its parts and the `size` bytes it takes. A record has a part
+/// for each number in it and in the records inside it, in the order of their places, and maybe
+/// bytes that are no part. Anything else is one part.
+export type Layout = { export parts: Array<Part>, export size: Int64 }
+
+/// A parameter that is an array. The rows of a function name its arrays by number, in the
+/// order of its parameters. Two parameters may be one array.
+export type ByArray = { export element: Layout, export written: Bool }
+
+export type Param = ByValue | ByPlace | ByArray
+
+export type Plus = {}
+export type Minus = {}
+export type Times = {}
+
+/// The quotient, rounded toward zero. The divisor is not 0, and the quotient fits.
+export type Quotient = {}
+
+/// The remainder, with the sign of the dividend. The divisor is not 0, and by -1 it is 0.
+export type Remainder = {}
+export type And = {}
+export type Or = {}
+export type Xor = {}
+
+/// A shift by 0 up to the bits of the kind, that number excluded. `ShiftRight` of a signed integer
+/// repeats its sign.
+export type ShiftLeft = {}
+export type ShiftRight = {}
+export type Equal = {}
+export type Unequal = {}
+export type Less = {}
+export type LessEqual = {}
+
+/// An operation on two values of one kind. An integer result wraps to its kind, a `Float32`
+/// one is rounded to nearest even, and each from `Equal` on makes a `Bool`. A comparison with a
+/// NaN is false, and `Unequal` is true. `a > b` is `Less` of `b` and `a`.
+export type BinaryOp = Plus | Minus | Times | Quotient | Remainder | And | Or | Xor | ShiftLeft | ShiftRight | Equal | Unequal | Less | LessEqual
+
+export type Negate = {}
+
+/// The other `Bool`, or an integer with each bit flipped.
+export type Not = {}
+
+/// How many of an integer's bits are 0 above its highest 1, or below its lowest: all of them if
+/// it is 0.
+export type Leading = {}
+export type Trailing = {}
+
+/// How many of an integer's bits are 1.
+export type Ones = {}
+
+/// The square root of a `Float32`, rounded to nearest even. It is NaN below zero.
+export type Root = {}
+
+export type UnaryOp = Negate | Not | Leading | Trailing | Ones | Root
+
+/// Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits.
+export type Const = { export to: Int64, export bits: Int64 }
+
+export type Unary = { export op: UnaryOp, export to: Int64, export a: Int64 }
+
+export type Binary = { export op: BinaryOp, export to: Int64, export a: Int64, export b: Int64 }
+
+/// Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`. A
+/// `Float32` loses its fraction and becomes an integer of 64 bits: the nearest one if it is out of
+/// range, and 0 if it is NaN.
+export type Convert = { export to: Int64, export a: Int64 }
+
+/// Makes `to` of the bits of `a`: a `Float32` of a `UInt32`, or a `UInt32` of a `Float32`. The sign
+/// and the payload of a NaN that arithmetic made are the machine's.
+export type Bits = { export to: Int64, export a: Int64 }
+
+/// Makes `to`, an `Int64`, the length of `array`.
+export type Count = { export to: Int64, export array: Int64 }
+
+/// Makes `to` part `part` of element `at`, an `Int64` inside the array.
+export type Load = { export to: Int64, export array: Int64, export at: Int64, export part: Int64 }
+
+/// Stores `value` as part `part` of element `at`, which no other run of the entry reads or stores.
+export type Store = { export array: Int64, export at: Int64, export part: Int64, export value: Int64 }
+
+/// Stores element `at` joined with `value` by `op`, in one step: other runs of the entry may
+/// join a value to it at the same time. The element is one integer.
+export type Join = { export op: BinaryOp, export array: Int64, export at: Int64, export value: Int64 }
+
+/// Sets `to`, which is not `once`, to what `a` holds.
+export type Set = { export to: Int64, export a: Int64 }
+
+/// Calls function `callee` and makes a value of `to` of each of its results. `args` holds a value
+/// or an array per parameter.
+export type Call = { export callee: Int64, export to: Array<Int64>, export args: Array<Int64> }
+
+export type If = { export holds: Int64, export then: Array<Row>, export other: Array<Row> }
+
+/// Repeats `body` until a `Leave` or a `Return` leaves it.
+export type Cycle = { export body: Array<Row> }
+export type Leave = {}
+export type Again = {}
+
+/// Leaves the function with a value for each of its results.
+export type Return = { export values: Array<Int64> }
+
+/// Ends this run of the entry: a check failed. The program prints `text`, then the value `number`,
+/// if there is one, in decimal, and then `rest`.
+export type Fail = { export text: String, export number: Option<Int64>, export rest: String }
+
+export type Action = Const | Unary | Binary | Convert | Bits | Count | Load | Store | Join | Set | Call | If | Cycle | Leave | Again | Return | Fail
+
+/// One step and the source line it comes from. A `Leave`, an `Again`, a `Return` and a `Fail`
+/// are the last row of their block, and so is an `If` or a `Cycle` no path leaves at its end.
+export type Row = { export line: Int64, export does: Action }
+
+/// One function. It has no result, one, or the parts of a record. `file` is `std/math.vyrn` for
+/// one of std's, empty for one of the program's main file, and starts with `./` for one of another
+/// file in the project's folder, so `./std/math.vyrn` is not std's. A translator may write a machine's
+/// own instruction for a call, if `name` and `file` name a function the machine has: the rows are
+/// what the program computes without that machine, and the two may round differently.
+export type Func = { export name: String, export file: String, export results: Array<Kind>, export params: Array<Param>, export values: Array<Value>, export rows: Array<Row> }
+
+/// The functions a function calls and itself, the entry, at 0. The entry's parameters are what it
+/// captures and then its own. `answer` says how an array holds what the entry answers, a part for
+/// each result, and is `None` if it answers nothing. `given` is the type `T` of
+/// `translated<T>(f, with)` first, and then the types in it, or is empty if the call names none.
+/// A tuple is a node of kind `tuple`.
+export type CheckedCode = { export fns: Array<Func>, export answer: Option<Layout>, export given: Array<TypeNode> }
+
+/// What a translator answers.
+export type Translation = { export text: String }
+
+/// What a translator writes for: `@Machine { name: "GPU" }` above its `gen fn`. The editor
+/// says the name above each function that a program hands to the translator, and above what such
+/// a function calls.
+export type Machine = { export name: String }
+
+/// The bytes the translator `with` makes of `f`'s checked code while the program compiles.
+/// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
+/// `CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
+/// `CheckedCode.given`, such as what a device was opened for.
+export intrinsic fn translated<T, A, R>(f: fn(A) -> R effects trap + lane, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+
+/// Whether the translator `with` takes `f`, a function of any parameters. Only a `where` clause asks
+/// it, through a function of the library that has `with`, and the compiler answers while the
+/// program compiles.
+export intrinsic fn translates<T, A>(f: A effects trap, with: fn(CheckedCode) -> Translation) -> Bool
+
+fn digit(n: UInt8) -> UInt8 {
+    return if n > 9 { n + 87 } else { n + '0' }
+}
+
+/// The bytes the program holds.
+export fn translation(bytes: Array<UInt8>) -> Translation {
+    let mut hex: Array<UInt8> = ['+']
+    for b in bytes {
+        hex.push(digit(b >> 4))
+        hex.push(digit(b & 15))
+    }
+    return Translation { text: String.fromBytesOr(hex, "") }
+}
+
+/// Refuses the program for what function `at` has at `line`, or for the whole function if
+/// `line` is 0. `has` follows "it has", as in `a division of Float32`.
+export fn refused(at: Int64, line: Int64, has: String) -> Translation {
+    return Translation { text: "-\{at} \{line} \{has}" }
+}

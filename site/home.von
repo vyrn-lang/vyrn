@@ -137,7 +137,7 @@ HomePage {
                     Try {
                         label: "On every core",
                         code: Written { written: "squares.vyrn" },
-                        note: "`parMap` runs a function on all CPU threads.",
+                        note: "`parallelMap` runs a function on all CPU threads.",
                         drawing: Lanes { lanes: [Lane { name: "thread 1", gets: "1", gives: "1" }, Lane { name: "thread 2", gets: "2", gives: "4" }, Lane { name: "thread 3", gets: "3", gives: "9" }] },
                     },
                 ],

@@ -10,9 +10,9 @@
 /// from an absent one.
 import { StoreFile } from "../shared/wire/paste"
 import { panic } from "std/assert"
-import { FileError, createDir } from "std/fs"
+import { FileError, createDir } from "std/files"
 import { logger } from "std/log"
-import { loadFile, writeAtomic, Missing, Unreadable, Corrupt, Loaded } from "std/storage"
+import { loadFile, writeAtomic, Missing, Unreadable, Corrupt, Loaded } from "std/files/safe-writes"
 
 /// The store file, relative to the process cwd (examples/bin/ under vyrn dev).
 let dir = "data"

@@ -21,9 +21,9 @@ An item is checked only with the pull request that did it and the file or comman
 ## Stage 2: the model
 
 - [x] `model.rs`, and the model gate: each function the model reads, evaluated in the kernel, equals its wasm run. #438 (`compiler/vyrn-cli/tests/all/modelgate.rs`).
-- [x] `Cert.check` and `check_sound`, reflected, so a proved row's proof is `check_sound c g rfl`. #438 (since 2026-12-24 `theorem followsOf` in `std/arith.vyrn`).
+- [x] `Cert.check` and `check_sound`, reflected, so a proved row's proof is `check_sound c g rfl`. #438 (since 2026-12-24 `theorem followsOf` in `std/logic/arithmetic.vyrn`).
 - [x] `facts::Cert::verify` is a kernel check. #474 (stage 7 step 1, every row).
-- [x] The model of a body and the proof of its verifier written in Vyrn: `std/bodymodel.vyrn` (`outcomeOf`, `wp`, theorem `runs`), 2026-12-24. `Logic.lean` is deleted. The linear certificate and its check are std/arith's `Cert` and `check`.
+- [x] The model of a body and the proof of its verifier written in Vyrn: `std/logic/body-model.vyrn` (`outcomeOf`, `wp`, theorem `runs`), 2026-12-24. `Logic.lean` is deleted. The linear certificate and its check are std/logic/arithmetic's `Cert` and `check`.
 
 ## Stage 3: theorems
 
@@ -53,12 +53,12 @@ An item is checked only with the pull request that did it and the file or comman
 
 ## Stage 5: facts as theorems
 
-- [x] `sorted` and `strict` stated by theorems in `std/order`, read by shape; no fact rule names a function or word. #482 (`compiler/vyrn-lower/src/laws.rs`; `Vyrn.Seq` defines no `Sorted`).
+- [x] `sorted` and `strict` stated by theorems in `std/sorting`, read by shape; no fact rule names a function or word. #482 (`compiler/vyrn-lower/src/laws.rs`; `Vyrn.Seq` defines no `Sorted`).
 - [x] `std/option`'s clause intrinsics gone: clauses state array windows and variants by shape, for any case of any union. #482, #483, #484.
 - [x] `Map.get` over `Key<m>`. #441 (`std/map.vyrn`, `examples/mapkeys.vyrn`).
 - [x] `factcert` kernel-checks each fact the walk derives. #476, #481, #482.
 - [x] B3: insertion sort over an array, in place with a `modify` parameter, returns a sorted permutation (`examples/sortinplace.vyrn`).
-- [x] `perm` as a definition, with the theorem that a trade of two elements keeps it (`std/perm.vyrn`).
+- [x] `perm` as a definition, with the theorem that a trade of two elements keeps it (`std/logic/permutations.vyrn`).
 - [ ] The `Map` model in std/logic as a list of distinct keys, and the `sameKeys` clause on `Map`'s `Mappable` impl. Open: no `sameKeys` in `std/`; `std/logic.vyrn` declares no `Map`.
 - [ ] `postulates.tsv` shrinks as std/logic gives builtins definitions. Open: 7 rows (`compiler/vyrn-cli/tests/pins/postulates.tsv`); no target set.
 - [x] B7: a key proven present in a map, read without `Option`, through a literal, a loop over the map, `map` and generic calls (`examples/keptkeys.vyrn`).
@@ -74,7 +74,7 @@ An item is checked only with the pull request that did it and the file or comman
 - [x] The proof model reads every type. #479, #480, #486.
 - [x] Whole-body proofs: `vyrn why --cost` names a body whose removed checks the kernel proves. #486, #487, #488 (613 of 946 bodies the model reads; 934 of 2,292 removed rows).
 - [x] The walk is search only, and `elide.rs` and `facts.rs` leave the trusted base: a build leaves out a check only where the logic kernel proves the body without it (`World::keep_unproved`; `modelgate` `a_check_removed_without_a_proof_is_kept` marks a check removed by hand and finds it kept).
-- [ ] `verdict::trap_free` is a theorem. Open: `trapFree` in `std/bodymodel.vyrn` states it of one body's checks; the verdict's walk over panics and callees is Rust.
+- [ ] `verdict::trap_free` is a theorem. Open: `trapFree` in `std/logic/body-model.vyrn` states it of one body's checks; the verdict's walk over panics and callees is Rust.
 
 ## Stage 8: export gate
 

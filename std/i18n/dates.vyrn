@@ -1,0 +1,84 @@
+/// Dates and times as a language writes them: what a module of `std/i18n` calls for a
+/// `:date`, `:time` or `:datetime` of a message.
+///
+/// The module holds the names and the order of its own languages alone. Every date is
+/// one of the Gregorian calendar.
+
+import { assertEq } from "std/assert"
+import { Civil, DateTime, weekday } from "std/time"
+import { counted } from "std/i18n/numbers"
+
+/// A date a message can show: `Civil`, `DateTime`, or a type of a program.
+///
+/// An `Instant` is none, because its date depends on the place: pass
+/// `zone.dateTime(at)` (`std/time/zone`), or `dateTime(at)` (`std/time`) for UTC.
+export protocol Dated {
+    fn civilDate(self) -> Civil
+}
+
+/// A date and a time of day a message can show.
+export protocol Timed: Dated {
+    fn wallClock(self) -> DateTime
+}
+
+impl Dated for Civil {
+    fn civilDate(self) -> Civil {
+        return self.copy()
+    }
+}
+
+impl Dated for DateTime {
+    fn civilDate(self) -> Civil {
+        return self.date.copy()
+    }
+}
+
+impl Timed for DateTime {
+    fn wallClock(self) -> DateTime {
+        return self.copy()
+    }
+}
+
+/// The `n`th of `names` from 0, or nothing where a date's field has no such name.
+export to "std/i18n" fn named(names: Array<String>, n: Int64) -> String {
+    if n < 0 || n >= names.length {
+        return ""
+    }
+    return names[n].copy()
+}
+
+/// The day of the week of `c`, 0 for Sunday.
+export to "std/i18n" fn dayOf(c: Civil) -> Int64 {
+    return weekday(c)
+}
+
+/// A year as a short date writes it: two digits for 1950 to 2049, which no reader
+/// takes for another century's, and the whole year otherwise.
+export to "std/i18n" fn shortYear(year: Int64, digits: String) -> String {
+    if year < 1950 || year > 2049 {
+        return counted(year, 1, digits)
+    }
+    return counted(year % 100, 2, digits)
+}
+
+/// The hour a 12-hour clock shows, 12 at midnight and noon.
+export to "std/i18n" fn twelve(hour: Int64) -> Int64 {
+    return if hour % 12 == 0 { 12 } else { hour % 12 }
+}
+
+test "a short date keeps a far year whole" {
+    assertEq(shortYear(2026, ""), "26")
+    assertEq(shortYear(2003, ""), "03")
+    assertEq(shortYear(1926, ""), "1926")
+}
+
+test "a 12-hour clock has no zero" {
+    assertEq(twelve(0), 12)
+    assertEq(twelve(12), 12)
+    assertEq(twelve(13), 1)
+}
+
+test "a field past its names shows none" {
+    assertEq(named(["a", "b"], 1), "b")
+    assertEq(named(["a", "b"], 2), "")
+}

@@ -146,7 +146,7 @@ pub fn home_key(ty: &Type) -> Option<std::borrow::Cow<'static, str>> {
 }
 
 /// The part `x.length` reads in a clause over a value of `ty`: `length` on a
-/// type `std/builtins` implements `Length` for, the declaration's
+/// type `std/types/builtins` implements `Length` for, the declaration's
 /// [`TypeDecl::measure`] on a user type. `None` where no `Length` answers.
 pub fn length_part<'d>(ty: &Type, decls: &'d dyn Decls) -> Option<&'d str> {
     let length = crate::prelude::Role::Length;

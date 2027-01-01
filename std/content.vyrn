@@ -31,9 +31,9 @@
 /// a file, by a path from the page, embeds that file: the program decides how.
 
 import { parseVon, Von, VonDoc, VRecord } from "std/von"
-import { report, reportHere, Error } from "std/diag"
-import { join } from "std/code"
-import { readFile, listDir } from "std/fs"
+import { report, reportHere, Error } from "std/generator/diagnostics"
+import { join } from "std/generator/code"
+import { readFile, listDir } from "std/files"
 import { assertEq } from "std/assert"
 
 export type Prose = { export value: String }

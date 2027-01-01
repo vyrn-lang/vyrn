@@ -40,7 +40,7 @@
 /// }
 /// ```
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { emit, JBool, JNull, JsonNumber, JNum, JObj, JStr, JsonField } from "std/json"
 import { assertEq, panic } from "std/assert"
 

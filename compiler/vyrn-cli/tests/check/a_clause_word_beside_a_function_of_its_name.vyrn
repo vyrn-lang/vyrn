@@ -1,8 +1,8 @@
 // `old` is a word of a clause alone and `decreases` of a loop alone, whatever a module declares: this one,
-// the one it imports, and std/order, whose clauses read `old(xs)`.
+// the one it imports, and std/sorting, whose clauses read `old(xs)`.
 import { grow, halved } from "./a_clause_word_beside_a_function_of_its_name_lib"
 import { print } from "std/io"
-import { Asc, sort } from "std/order"
+import { Asc, sort } from "std/sorting"
 
 fn old(n: Int64) -> Bool { return n > 65 }
 

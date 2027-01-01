@@ -4,14 +4,14 @@
 // wasm exports — nothing here is privileged, and a third party could write a
 // competing runtime against the same exports.
 //
-// The Elm Architecture, host-side. The app exports what `std/dom` answers:
+// The Elm Architecture, host-side. The app exports what `std/web/dom` answers:
 //   - `vyrnPatch() -> String`: the ops from the view last returned to the current
 //     one, starting from `Empty`. We call it at mount and after every event, and
 //     apply the ops to the DOM.
 //   - `vyrnView() -> String`: the whole view, for `remount` to build under a new
 //     element.
 //   - `vyrnEvent(report: String) -> Bool`: runs the handlers of one event
-//     from the report `std/event` describes. Events are
+//     from the report `std/html/events` describes. Events are
 //     delegated, one listener per event type on the mount root, and the view tree in
 //     the program holds the handlers: we say which element the event met, as child
 //     indexes from the root, and the program climbs from there. `true` asks for
@@ -280,11 +280,11 @@ export function patchPageView(view, json) {
 }
 
 // ---------------------------------------------------------------------------
-// The report of an event, which `std/event` reads: `name=value` parts, encoded as a
+// The report of an event, which `std/html/events` reads: `name=value` parts, encoded as a
 // form's are. A field that is absent, false or empty is left out.
 // ---------------------------------------------------------------------------
 function encode(entries) {
-  // `std/codecs` reads `%20`, and a `+` is a plus.
+  // `std/encoding` reads `%20`, and a `+` is a plus.
   return new URLSearchParams(entries).toString().replaceAll("+", "%20");
 }
 
@@ -408,7 +408,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   }
 
   // --- the patch protocol -------------------------------------------------
-  // `vyrnPatch()` returns a `PatchOp` stream (std/htmldiff's `diff`). Paths are
+  // `vyrnPatch()` returns a `PatchOp` stream (std/html/diff's `diff`). Paths are
   // child-index vectors from the mount root; each vnode is exactly one DOM node
   // so a path indexes `childNodes` directly. Ops apply strictly in order — the
   // differ emits them so each op's path/index is valid at its turn (see

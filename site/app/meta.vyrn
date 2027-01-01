@@ -171,7 +171,7 @@ test "a long sentence is cut where a reader would stop, not where the byte count
 }
 
 test "the tail survives the cut, because it is the fact the prose does not carry" {
-    let long = "std/symbolmap — the shared shape of a generated module&#39;s symbol map: for each exported symbol, the source declaration it stands for, plus any derived facts."
+    let long = "std/generator/symbol-map — the shared shape of a generated module&#39;s symbol map: for each exported symbol, the source declaration it stands for, plus any derived facts."
     let out = blurbFrom(long, " 5 exports.")
     assert(out.byteLength <= blurbLimit())
     assert(out.endsWith(" 5 exports."))

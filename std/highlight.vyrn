@@ -40,9 +40,9 @@
 /// An editor keeps a `Reading` for each line and colours a line on its own with `readOn`:
 /// an edit is done once a line ends in the `Reading` it ended in before.
 
-import { join } from "std/code"
-import { listDir, readFile } from "std/fs"
-import { report, reportHere, Error } from "std/diag"
+import { join } from "std/generator/code"
+import { listDir, readFile } from "std/files"
+import { report, reportHere, Error } from "std/generator/diagnostics"
 import { isNone, isSome } from "std/option"
 import { assert, assertEq, panic } from "std/assert"
 

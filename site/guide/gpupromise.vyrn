@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn square(n: Int64) -> Int64 where Gpu.runs(square) {
     return n * n

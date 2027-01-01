@@ -1,17 +1,17 @@
 /// The browser client root: the create island that hydrates #app on the home
 /// page. `client/draft.vyrn` holds the draft, and after a create the host
 /// soft-navigates to the new paste through the takeNav extern.
-import { client } from "std/rpc"
+import { client } from "std/web/rpc"
 import * as api from client("../server/api")
 import { components } from "std/vyx"
 import { createForm } from components("../app/widgets", "", "../theme.json")
 import { RawCreate, draft, draftIssues, takeTarget } from "./draft"
-import { fireEvent, mountedView, patchView } from "std/dom"
+import { fireEvent, mountedView, patchView } from "std/web/dom"
 import { Html, toHtmlString } from "std/html"
 // The universal page bundle: the same app/routes/ tree compiled for the
 // client, exporting renderPage(payloadJson) so a soft nav renders the next page
 // itself (vyrn-nav v3) instead of fetching HTML.
-import { pagesClient } from "std/ui"
+import { pagesClient } from "std/web/pages"
 import { renderPage, resolvePage } from pagesClient("../app/routes", "", "..")
 import { assert, assertEq } from "std/assert"
 

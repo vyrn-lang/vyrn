@@ -1,27 +1,27 @@
-arith	Semiring	Nat	sumSwap sumGroup sumZero timesSwap timesGroup timesSum timesZero timesOne numberNext
-arith	Ordered	Nat	loose reach shift next rise meet
-arith	Natural	Nat	floor
-arith	Semiring	Int	sumSwap sumGroup sumZero timesSwap timesGroup timesSum timesZero timesOne numberNext
-arith	Ordered	Int	loose reach shift next rise meet
-arith	Ring	Int	restore undo
-lawful	LawfulEq	Nat	reflexive sound
-lawful	LawfulEq	Int	reflexive sound
-lawful	LawfulEq	List	reflexive sound
-lawful	LawfulEq	Int8	reflexive sound
-lawful	LawfulEq	Int16	reflexive sound
-lawful	LawfulEq	Int32	reflexive sound
-lawful	LawfulEq	Int64	reflexive sound
-lawful	LawfulEq	UInt8	reflexive sound
-lawful	LawfulEq	UInt16	reflexive sound
-lawful	LawfulEq	UInt32	reflexive sound
-lawful	LawfulEq	UInt64	reflexive sound
-lawful	LawfulHash	Int8	respects
-lawful	LawfulHash	Int16	respects
-lawful	LawfulHash	Int32	respects
-lawful	LawfulHash	Int64	respects
-lawful	LawfulHash	UInt8	respects
-lawful	LawfulHash	UInt16	respects
-lawful	LawfulHash	UInt32	respects
-lawful	LawfulHash	UInt64	respects
-lawful	LawfulEq	String	reflexive sound
-lawful	LawfulHash	String	respects
+logic/arithmetic	Semiring	Nat	sumSwap sumGroup sumZero timesSwap timesGroup timesSum timesZero timesOne numberNext
+logic/arithmetic	Ordered	Nat	loose reach shift next rise meet
+logic/arithmetic	Natural	Nat	floor
+logic/arithmetic	Semiring	Int	sumSwap sumGroup sumZero timesSwap timesGroup timesSum timesZero timesOne numberNext
+logic/arithmetic	Ordered	Int	loose reach shift next rise meet
+logic/arithmetic	Ring	Int	restore undo
+logic/lawful-equality	LawfulEq	Nat	reflexive sound
+logic/lawful-equality	LawfulEq	Int	reflexive sound
+logic/lawful-equality	LawfulEq	List	reflexive sound
+logic/lawful-equality	LawfulEq	Int8	reflexive sound
+logic/lawful-equality	LawfulEq	Int16	reflexive sound
+logic/lawful-equality	LawfulEq	Int32	reflexive sound
+logic/lawful-equality	LawfulEq	Int64	reflexive sound
+logic/lawful-equality	LawfulEq	UInt8	reflexive sound
+logic/lawful-equality	LawfulEq	UInt16	reflexive sound
+logic/lawful-equality	LawfulEq	UInt32	reflexive sound
+logic/lawful-equality	LawfulEq	UInt64	reflexive sound
+logic/lawful-equality	LawfulHash	Int8	respects
+logic/lawful-equality	LawfulHash	Int16	respects
+logic/lawful-equality	LawfulHash	Int32	respects
+logic/lawful-equality	LawfulHash	Int64	respects
+logic/lawful-equality	LawfulHash	UInt8	respects
+logic/lawful-equality	LawfulHash	UInt16	respects
+logic/lawful-equality	LawfulHash	UInt32	respects
+logic/lawful-equality	LawfulHash	UInt64	respects
+logic/lawful-equality	LawfulEq	String	reflexive sound
+logic/lawful-equality	LawfulHash	String	respects

@@ -1,4 +1,4 @@
-import { Cpu, Turns, Kernels } from "std/kernels"
+import { Cpu, Turns, Kernels } from "std/gpu/kernels"
 
 type Pool<T> = { id: Int64 }
 type Small = {}

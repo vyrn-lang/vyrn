@@ -7,20 +7,20 @@
 /// shelf's browser bundle is an island (the widgets), not a page bundle, so a
 /// `.vyrn` page here never reaches a browser and may read the store through the
 /// api module beside it.
-import { Request, Response } from "std/message"
-import { rpc } from "std/rpc"
+import { Request, Response } from "std/http"
+import { rpc } from "std/web/rpc"
 import { rpcHandle } from rpc("./server/api")
-import { connectServer } from "std/connect"
+import { connectServer } from "std/web/connect-rpc"
 import { connectHandle } from connectServer("./server/api/books")
-import { openapi } from "std/openapi"
+import { openapi } from "std/web/openapi"
 import { openapiJson } from openapi("./server/api/books")
-import { sdl, graphqlServer } from "std/graphql"
+import { sdl, graphqlServer } from "std/web/graphql"
 import { sdlText } from sdl("./server/api/books")
 import { graphqlHandle } from graphqlServer("./server/api/books")
-import { pages } from "std/ui"
+import { pages } from "std/web/pages"
 import { route } from pages("./server/routes")
-import { tw } from "std/tw"
-import * as theme from tw("./theme.json")
+import { utilityCss } from "std/web/utility-css"
+import * as theme from utilityCss("./theme.json")
 import { print } from "std/io"
 import { logger } from "std/log"
 

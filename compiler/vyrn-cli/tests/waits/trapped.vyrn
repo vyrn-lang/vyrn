@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 fn boom(ms: Int64) -> Int64 {

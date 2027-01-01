@@ -1,6 +1,6 @@
 //! `fromJson` pinned by a digest over every input where a decoder can differ.
 //!
-//! `std/jsonread` and the generated per-type walk are the only decoder, so a
+//! `std/json/reader` and the generated per-type walk are the only decoder, so a
 //! differential test would compare it with itself. One generated program prints a
 //! line per input, and the test pins the SHA-256 of the transcript. Spot pins say
 //! where a change landed; the digest alone catches the rest (a `UInt16` bound

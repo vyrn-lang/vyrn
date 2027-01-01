@@ -1,5 +1,5 @@
 /// A translator that fails a check of its own: the build names it and the function it was given.
-import { translated, CheckedCode, Translation, translation } from "std/fncode"
+import { translated, CheckedCode, Translation, translation } from "std/generator/checked-code"
 import { print } from "std/io"
 export gen fn boom(code: CheckedCode) -> Translation {
     let few: Array<Int64> = [7]

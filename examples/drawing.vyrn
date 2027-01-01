@@ -1,10 +1,10 @@
 /// A page of boxes, a shadow, a clipped picture and text, drawn as pixels and shown as marks.
 /// The same page in other units has twice the pixels.
 import { print } from "std/io"
-import { readFileBytes } from "std/fs"
-import { Font } from "std/font"
-import { Cpu } from "std/kernels"
-import { Area, Canvas, Color } from "std/draw"
+import { readFileBytes } from "std/files"
+import { Font } from "std/graphics/font"
+import { Cpu } from "std/gpu/kernels"
+import { Area, Canvas, Color } from "std/graphics/draw"
 
 fn main() -> Int64 {
     let Some(font) = Font.read(readFileBytes("data/shapes.ttf") ?? []) else {

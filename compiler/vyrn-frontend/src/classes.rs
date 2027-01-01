@@ -116,7 +116,7 @@ pub fn app_sheet_paths(root: &Path) -> Vec<(PathBuf, Source)> {
 }
 
 /// The stylesheet URLs a layout links: the literal of each `stylesheet("..")`
-/// call, `std/ui`'s node for a linked sheet.
+/// call, `std/web/pages`'s node for a linked sheet.
 fn linked_urls(layout: &str) -> Vec<String> {
     (layout.split("stylesheet(\"").skip(1))
         .filter_map(|rest| rest.split_once('"').map(|(url, _)| url.to_string()))

@@ -1,8 +1,8 @@
-// `Set` from std/set, and the loops over a `Map`'s entries: each value once,
+// `Set` from std/collections/set, and the loops over a `Map`'s entries: each value once,
 // in the order added, and a value the set is known to hold as a `Key<s>`.
 import { print } from "std/io"
-import { Key } from "std/keys"
-import { Set } from "std/set"
+import { Key } from "std/map/known-keys"
+import { Set } from "std/collections/set"
 
 type Cell = { row: Int64, col: Int64 }
 

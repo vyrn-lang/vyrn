@@ -629,7 +629,7 @@ pub struct Program {
     pub expansions: std::sync::Arc<crate::project::Expansions>,
     /// How a sentence spells a declaration the loader renamed apart.
     pub spellings: std::sync::Arc<Spellings>,
-    /// The linked names of `std/order`'s compiler-known declarations, which
+    /// The linked names of `std/sorting`'s compiler-known declarations, which
     /// the loader records at the link.
     pub orders: crate::order::Names,
     /// Each function's orders over its `Order` type parameters, as it
@@ -1497,7 +1497,7 @@ impl ProtocolDecl {
 ///
 /// A contract is to a module what a [`ProtocolDecl`] is to a type. It is
 /// comptime-only: `contractOf(Page)` reflects one into a `ContractInfo` record,
-/// and `std/contract:checkContract` compares in Vyrn code.
+/// and `std/generator/contract:checkContract` compares in Vyrn code.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractDecl {
     pub name: String,
@@ -1858,7 +1858,7 @@ pub struct Function {
     /// state, `writeFile`, `readLine`, or `args`.
     pub is_gen: bool,
     /// `mut fn`: declares that the function changes state. Nothing checks it.
-    /// Reflected as `FnInfo.mutates`, which `std/graphql` reads as Query versus
+    /// Reflected as `FnInfo.mutates`, which `std/web/graphql` reads as Query versus
     /// Mutation.
     pub is_mut: bool,
     /// The last parameter is [`CALLER_LINE`] of a std function: the line of
@@ -2470,7 +2470,7 @@ pub enum Type {
     /// `BoundedArray<Int64, 8>`. The parser builds an intrinsic head with its
     /// arguments' kinds; the checker refuses a const argument to a declaration.
     App(Head, Args),
-    /// An order of `std/order` in its normal form (`crate::order::name`). A
+    /// An order of `std/sorting` in its normal form (`crate::order::name`). A
     /// type argument only: no value has it.
     Order(Box<crate::order::Order>),
     /// `Elem<O>` of a type parameter `O`: the type the order compares, opaque
@@ -2484,7 +2484,7 @@ pub enum Type {
     /// `Fn([], T)`. Construction takes a thunk; each read forces it, with no
     /// memo.
     ///
-    /// Distinct from `std/ui`'s `lazy(..)` function; type position keeps `lazy`
+    /// Distinct from `std/web/pages`'s `lazy(..)` function; type position keeps `lazy`
     /// from becoming a keyword.
     Lazy(Box<Type>),
     /// The bottom type: only `panic(msg)` has it. `assignable(Never, _)` holds
@@ -3031,7 +3031,7 @@ impl Intrinsic {
 impl Intrinsic {
     /// The owner key of the members its `impl` block declares: `Array<T, N>`
     /// keeps `Array`'s spelling and needs a key of its own, and `Int` is a type
-    /// of std/arith.
+    /// of std/logic/arithmetic.
     pub fn key(self) -> &'static str {
         match self {
             Intrinsic::ArrayN => "ArrayN",
@@ -4057,7 +4057,7 @@ pub enum Stmt {
     /// exits, and the checker refuses a value that escapes it.
     ///
     /// `region in a { .. }` takes its memory from the allocator `a`: `open` is the call
-    /// `open(a)` of `std/places`, and every allocation until the block ends comes from `a`.
+    /// `open(a)` of `std/allocators`, and every allocation until the block ends comes from `a`.
     Region {
         open: Option<Box<Stmt>>,
         body: Block,

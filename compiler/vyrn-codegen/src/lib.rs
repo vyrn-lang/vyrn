@@ -219,11 +219,11 @@ pub mod observe {
 }
 
 /// Every `wasi_snapshot_preview1` call a module imports, with its witx signature, in import
-/// order. `std/mem` names each in lowerCamelCase: `fd_write` is `fdWrite`.
+/// order. `std/runtime/memory` names each in lowerCamelCase: `fd_write` is `fdWrite`.
 ///
 /// Each host implements exactly this set, and a test on each side compares its set with this
 /// table: `vyrn-genwasm/src/wasi.rs` for the embedded engine, `wasi_host.c` for the wasm2c
-/// route. `std/mem` declares each call as a Vyrn function and `web/wasi-min.js` implements it
+/// route. `std/runtime/memory` declares each call as a Vyrn function and `web/wasi-min.js` implements it
 /// for the browser, degraded: no argv, EOF on stdin, no preopens, every `path_open` NOENT.
 pub const WASI_IMPORTS: &[(&str, &[RtWord], &[RtWord])] = {
     use RtWord::{Addr, I32, I64};
@@ -255,7 +255,7 @@ pub const WASI_IMPORTS: &[(&str, &[RtWord], &[RtWord])] = {
     ]
 };
 
-/// The `WASI_IMPORTS` name of a `std/mem` host primitive: `fdWrite` is `fd_write`.
+/// The `WASI_IMPORTS` name of a `std/runtime/memory` host primitive: `fdWrite` is `fd_write`.
 pub(crate) fn wasi_snake(camel: &str) -> String {
     camel
         .chars()
@@ -603,7 +603,7 @@ mod tests {
         );
     }
 
-    /// `std/mem` declares each `WASI_IMPORTS` call, with the table's signature, and no other:
+    /// `std/runtime/memory` declares each `WASI_IMPORTS` call, with the table's signature, and no other:
     /// the checker reads these declarations and the emitter reads the table. A declaration is a
     /// wasi call when its doc line opens with the call's name and a parenthesis.
     #[test]
@@ -618,7 +618,7 @@ mod tests {
         };
         let mut declared: BTreeMap<String, (Vec<RtWord>, Vec<RtWord>)> = BTreeMap::new();
         let mut doc = None;
-        let text = include_str!("../../../std/mem.vyrn");
+        let text = include_str!("../../../std/runtime/memory.vyrn");
         for line in text.lines() {
             if let Some(d) = line.strip_prefix("/// `") {
                 let name = d.split_once('(').map(|(n, _)| n);

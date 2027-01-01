@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { FileError, readFile, readFileBytes, writeFile } from "std/fs"
+import { FileError, readFile, readFileBytes, writeFile } from "std/files"
 
 fn showRead(r: Result<String, FileError>) -> String {
     return match r {

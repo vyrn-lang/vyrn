@@ -1,5 +1,5 @@
 //! A checked function as data: what `translated` and the loops of `laneTurns` hand to a library's
-//! translator, as `std/fncode` declares it. No word of a machine or of a target stands here.
+//! translator, as `std/generator/checked-code` declares it. No word of a machine or of a target stands here.
 //!
 //! The entry is a function the program hands over, or the turns of a `parallel` loop. Each value
 //! is the one `direct` computes, bit for bit. A check is a comparison and a [`Step::Fail`]: the
@@ -74,7 +74,7 @@ pub enum Alone {
     Root,
 }
 
-/// What a row does; `std/fncode` says what each means.
+/// What a row does; `std/generator/checked-code` says what each means.
 #[derive(Debug, Clone)]
 pub enum Step {
     Const(usize, i64),
@@ -1871,7 +1871,7 @@ impl Kind {
     }
 }
 
-/// The operation `op` as `std/fncode` names it.
+/// The operation `op` as `std/generator/checked-code` names it.
 fn operation(op: BinOp) -> Expr {
     let name = match op {
         BinOp::Add => "Plus",

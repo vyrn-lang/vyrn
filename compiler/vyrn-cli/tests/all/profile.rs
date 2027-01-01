@@ -179,7 +179,7 @@ fn a_saved_run_answers_by_any_path_to_the_program() {
 /// Each write takes a fraction of the time between two samples.
 #[test]
 fn many_short_host_calls_are_the_hosts_time() {
-    let source = "import { writeFile } from \"std/fs\"
+    let source = "import { writeFile } from \"std/files\"
 fn main() -> Int64 {
     let s = \"x\".repeat(200000)
     let mut i = 0

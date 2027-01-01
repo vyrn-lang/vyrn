@@ -1,7 +1,7 @@
-// A program's own type gets `ring` and `omega` by proving the laws std/arith
+// A program's own type gets `ring` and `omega` by proving the laws std/logic/arithmetic
 // states of it: each reads as arithmetic on the `Nat` it holds.
-import { Natural, Ordered, Semiring } from "std/arith"
-import { LawfulEq } from "std/lawful"
+import { Natural, Ordered, Semiring } from "std/logic/arithmetic"
+import { LawfulEq } from "std/logic/lawful-equality"
 import { Nat } from "std/logic"
 
 type Length = { units: Nat }

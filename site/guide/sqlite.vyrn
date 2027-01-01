@@ -1,6 +1,6 @@
 import { print } from "std/io"
-import { Database, row, sql, SqlError } from "std/sql"
-import { Sqlite } from "std/sqlite"
+import { Database, row, sql, SqlError } from "std/database/sql"
+import { Sqlite } from "std/database/sqlite"
 
 @row
 type Novel = { title: String, pages: Int64 }

@@ -1,6 +1,6 @@
 // A hundred thousand values through one slot.
 
-import { Slots } from "std/slots"
+import { Slots } from "std/collections/slots"
 import { print } from "std/io"
 
 fn main() -> Int64 {

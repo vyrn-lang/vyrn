@@ -1,5 +1,5 @@
 // `copyFrom` copies each element, and a task has one owner.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, joinAll } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {

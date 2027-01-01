@@ -25,8 +25,8 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 
 ## Language
 
-- Compile-time facts on values: `sorted` under an order, `unique` and `grouped` under an equivalence, `all` under a predicate, `subsetOf` and `disjointFrom` between two values. Each is proven with no run-time check and kept by an operation exactly where it stays true; user functions, comparators, keys and containers take part. Built: the builtin shape maps, `vyrn why --provenance` (#178), the orders of `std/order` and the `sorted` and `strict` facts. Not built: `unique`, `grouped`, `all`, `subsetOf` and `disjointFrom`.
-- Field and variant docs in reflection (`FieldInfo.doc`). Blocked by a parser change: `ast::Field` has no doc. It would remove the source re-scans in `std/http`, `std/graphql` and `std/cli`.
+- Compile-time facts on values: `sorted` under an order, `unique` and `grouped` under an equivalence, `all` under a predicate, `subsetOf` and `disjointFrom` between two values. Each is proven with no run-time check and kept by an operation exactly where it stays true; user functions, comparators, keys and containers take part. Built: the builtin shape maps, `vyrn why --provenance` (#178), the orders of `std/sorting` and the `sorted` and `strict` facts. Not built: `unique`, `grouped`, `all`, `subsetOf` and `disjointFrom`.
+- Field and variant docs in reflection (`FieldInfo.doc`). Blocked by a parser change: `ast::Field` has no doc. It would remove the source re-scans in `std/web/routes`, `std/web/graphql` and `std/cli`.
 - `FromElements` and `FromEntries`, so `[]` and `[:]` build user containers. Blocked by a receiver-less protocol method dispatched by expected type.
 - A `Codable` protocol in place of the codec's hand-written verdicts. Designed, not started.
 - Payload enums as `Map` keys, and a wire form for record-keyed maps. Blocked by a program that needs them.
@@ -44,9 +44,9 @@ Open work, one line each, with what blocks it. [docs/decisions.md](docs/decision
 - `std/cli` subcommands and shell completions. Blocked by variant docs in reflection.
 - `std/term` colour and environment options. Blocked by an environment-variable builtin and a decision on ambient authority.
 - `std/cli` raw mode and a TUI. Blocked by a trap hook, because Vyrn does not unwind.
-- A character-position API for columns and padding in `std/scan`, `std/strings` and `std/vyx`, which count bytes. Not designed.
+- A character-position API for columns and padding in `std/generator/text-scanner`, `std/strings` and `std/vyx`, which count bytes. Not designed.
 - GraphQL: select before encoding so `lazy` fields pay off. Designed, not built. Introspection and variables are not designed.
-- `std/openapi` should send read-only procedures as GET. Blocked by a wire design for the query string.
+- `std/web/openapi` should send read-only procedures as GET. Blocked by a wire design for the query string.
 - Bidirectional WebSocket. Blocked by a per-message handler design.
 - Compiled reactivity (dirty bits instead of render and diff). Blocked by a profile that shows the diff is the cost.
 - Shared components inside `.vyx` pages; `.vyx` pages in the `pages()` router. Blocked by a components-directory convention and a page call convention.

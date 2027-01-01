@@ -1,7 +1,7 @@
 import { apiDocs } from "./apidoc"
 import { docModules, docInternal, docSummary, docIntro, docEntries, docTests, docCount } from apiDocs("../../std")
-import { Set } from "std/set"
-import { staticHref } from "std/static"
+import { Set } from "std/collections/set"
+import { staticHref } from "std/web/static-site"
 import { blob } from "./repo"
 import { areas } from "./site"
 import { blurbFrom } from "./meta"
@@ -131,7 +131,7 @@ test "every signature the reference renders is a whole declaration" {
 }
 
 test "a type a module keeps to itself shows no member" {
-    let names = apiEntries("font").map(e -> e.name.copy())
+    let names = apiEntries("graphics/font").map(e -> e.name.copy())
     assert(names.includes("Font.draw"))
     assert(!names.includes("Tables.glyph"))
 }
@@ -144,7 +144,7 @@ test "every module has a name, a summary and an export, or is internal" {
         assert(m.summary.byteLength > 0)
         assert(m.count > 0 || m.internal)
     }
-    assert(docInternal().includes("grammar"))
+    assert(docInternal().includes("generator/grammar"))
 }
 
 test "a module's exports arrive in declaration order" {
@@ -160,7 +160,7 @@ test "a module's exports arrive in declaration order" {
 
 test "a member of an inherent impl block is an entry named T.f" {
     let mut names: Array<String> = []
-    for m in ["strings", "arrays", "int64"] {
+    for m in ["strings", "arrays", "types/int64"] {
         for e in apiEntries(m) {
             names.push(e.name.copy())
         }

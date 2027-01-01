@@ -1,6 +1,6 @@
 import { highlightRows } from "./hl"
 import { quotedList, branch, entriesOf, lookup } from "./gensrc"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 import { assertEq } from "std/assert"
 
 /// The files of the main page: those of `home`, with the output recorded in the `.stdout`

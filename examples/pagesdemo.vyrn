@@ -1,6 +1,6 @@
 // File-based routing on generator imports.
-import { Request } from "std/message"
-import { pages } from "std/ui"
+import { Request } from "std/http"
+import { pages } from "std/web/pages"
 import { route, hrefUsersId, hrefItemsId, rootPath, itemsPath } from pages("./pages")
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"

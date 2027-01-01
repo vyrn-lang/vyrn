@@ -1,4 +1,4 @@
-import { CheckedCode, Translation, refused, translates, translation } from "std/fncode"
+import { CheckedCode, Translation, refused, translates, translation } from "std/generator/checked-code"
 
 type Calculator = {}
 

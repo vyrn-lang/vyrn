@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, timeout, cancel } from "std/task"
 
 fn slow() -> String {

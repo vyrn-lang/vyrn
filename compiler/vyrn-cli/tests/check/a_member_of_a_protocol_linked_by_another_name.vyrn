@@ -1,5 +1,5 @@
 // The program's own `Places` has the protocol linked by another name. The refusal says the
-// one std/places declares.
+// one std/allocators declares.
 import { small } from "./a_member_of_a_protocol_linked_by_another_name_lib"
 
 type Places = { free: Int64 }

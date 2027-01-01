@@ -1,5 +1,5 @@
 // The host calls `step` while it answers `ask`, in the middle of a task of `go`.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { Bell, join, sleep } from "std/task"
 
 extern fn ask() -> Unit

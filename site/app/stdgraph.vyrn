@@ -412,7 +412,7 @@ test "a module sits deeper than everything it imports" {
 test "the graph and the reference agree about what imports what" {
     assertEq(depUses("assert").length, 0)
     assert(depUsedBy("json").length > 3)
-    assert(depUses("jsonread").length > 0)
+    assert(depUses("json/reader").length > 0)
     assert(examplesUsing("json").length > 0)
     assertEq(examplesUsing("nope").length, 0)
 }

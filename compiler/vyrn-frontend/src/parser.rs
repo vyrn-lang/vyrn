@@ -22,7 +22,7 @@ use std::collections::HashSet;
 /// Whether `name` in a contract member's type is an implicit type parameter:
 /// one uppercase ASCII letter, optionally followed by digits (`T`,
 /// `T1`). The narrow rule keeps a typo such as `Haed` a named type the checker
-/// must resolve. `std/contract:isTypeParam` states the same rule in Vyrn.
+/// must resolve. `std/generator/contract:isTypeParam` states the same rule in Vyrn.
 pub fn is_member_type_param(name: &str) -> bool {
     let mut cs = name.chars();
     match cs.next() {
@@ -3008,7 +3008,7 @@ impl<'a> Build<'a> {
             }));
             b.eat(&Tok::Colon);
             // `field: lazy T`. `lazy` is contextual: read only where a field's
-            // type begins, a position no call occupies, so `std/ui`'s `lazy(..)` keeps its
+            // type begins, a position no call occupies, so `std/web/pages`'s `lazy(..)` keeps its
             // name.
             let lazy = b.eat_word("lazy");
             let ty = b.type_();
@@ -3800,7 +3800,7 @@ impl<'a> Build<'a> {
             return t;
         }
         if applied {
-            // A module's own `Int` wins, as std/arith's does.
+            // A module's own `Int` wins, as std/logic/arithmetic's does.
             let args: Args = args.collect();
             if let ([Arg::Const(n)], true) = (args.as_slice(), self.sizes(&full)) {
                 return Type::sized(&*full == "Int", n.clone());
@@ -5698,7 +5698,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
 
     /// An `impl` method overrides a method-form builtin for its receiver type only;
     /// counting it as a module declaration would take the builtin from every other
-    /// receiver (`std/slots`, `examples/container.vyrn`).
+    /// receiver (`std/collections/slots`, `examples/container.vyrn`).
     #[test]
     fn an_impl_method_does_not_claim_a_method_builtin_name() {
         let p = parse_src(
@@ -7076,7 +7076,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
 
     #[test]
     fn contract_is_a_contextual_keyword_not_a_reserved_word() {
-        // `std/rpc`, `std/connect`, `std/openapi` and `std/graphql` take a parameter
+        // `std/web/rpc`, `std/web/connect-rpc`, `std/web/openapi` and `std/web/graphql` take a parameter
         // named `contract`, so the word starts a declaration only as
         // `contract <Ident> {`.
         let src = "fn f(contract: String) -> String {

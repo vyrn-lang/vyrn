@@ -1,5 +1,5 @@
 <script>
-import { Head, PageAt, stylesheet, moduleScript } from "std/ui"
+import { Head, PageAt, stylesheet, moduleScript } from "std/web/pages"
 import { navHere, navOwns, navRows } from "../nav"
 import { areaRows, inDocs } from "../docshell"
 import { cardNodes } from "../crawler"

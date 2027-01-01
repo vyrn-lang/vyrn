@@ -55,7 +55,7 @@ pub struct Law {
 /// its file stem.
 pub fn stated(module: &str, program: &Program) -> Vec<Law> {
     // An `intrinsic fn` of `std/methods` is a builtin every program calls
-    // unexported, and so is a member std/builtins gives a home's type.
+    // unexported, and so is a member std/types/builtins gives a home's type.
     let exported = (program.functions.iter()).filter(|f| f.exported || f.is_intrinsic);
     let given: Vec<Function> =
         crate::prelude::home_built_in_methods(&program.intrinsic_types).collect();

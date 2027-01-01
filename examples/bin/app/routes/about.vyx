@@ -38,7 +38,7 @@ fn pluralRows() -> Array<PluralRow> {
 <template>
 <main>
     <h2>About</h2>
-    <p>A tiny pastebin dogfooding the Vyrn stack: std/html, std/ui pages, std/rpc, std/i18n, std/tw, Map on the wire, stored-closure middleware, and — the point — persistence to disk via readFile/writeFile.</p>
+    <p>A tiny pastebin dogfooding the Vyrn stack: std/html, std/web/pages pages, std/web/rpc, std/i18n, std/web/utility-css, Map on the wire, stored-closure middleware, and — the point — persistence to disk via readFile/writeFile.</p>
     <h3>CLDR plurals</h3>
     <p class="sub">The same count message for 1 / 2 / 5 — English has two forms, Ukrainian three (one / few / many).</p>
     <table class="plurals">

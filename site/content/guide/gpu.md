@@ -129,7 +129,7 @@ site/refused/gpupromise.vyrn:3:0: `square` breaks its `where` clause: a device c
 Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a GPU opened for it:
 
 - `Gpu.open<Float32>()` returns `None` if the driver does not guarantee the CPU's rounding.
-- `vyrn build --set std/spirv.nativeFloat=true` skips that check. Use it when a different last digit is acceptable.
+- `vyrn build --set std/gpu/spirv.nativeFloat=true` skips that check. Use it when a different last digit is acceptable.
 
 ## Pick a GPU {#device}
 

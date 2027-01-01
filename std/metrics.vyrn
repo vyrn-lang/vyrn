@@ -2,7 +2,7 @@
 /// and the tools that read its format collect.
 ///
 /// ```vyrn
-/// import { Request, Response } from "std/message"
+/// import { Request, Response } from "std/http"
 /// import { Counter, metricsPage } from "std/metrics"
 ///
 /// let views = Counter.of("page_views_total", "Pages shown")
@@ -23,9 +23,9 @@
 /// user's id.
 
 import { assertEq, panic } from "std/assert"
-import { Response } from "std/message"
-import { Asc, sort } from "std/order"
-import { serverStats } from "std/serve"
+import { Response } from "std/http"
+import { Asc, sort } from "std/sorting"
+import { serverStats } from "std/web/server"
 
 /// The name of a metric: letters, digits, `_` and `:`, with no digit first.
 /// By custom it ends in its unit, and a counter's in `_total`.

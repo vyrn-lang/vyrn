@@ -1,6 +1,6 @@
 import { importsOf } from "./guidecode"
 import { quotedList, branch, lookup, documentedStems } from "./gensrc"
-import { readFile, listDir } from "std/fs"
+import { readFile, listDir } from "std/files"
 
 /// `uses` are the modules a file's code imports; `tests` the ones only its
 /// `test` and `bench` blocks import, as the loader decides it (`testImports`).

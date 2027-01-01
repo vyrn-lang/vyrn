@@ -1,7 +1,7 @@
 // A binary search over any order: every element ahead of the split is before
 // the key and every element past it is after, by what `sorted` states of
 // neighbours and by what is not after chaining.
-import { Asc, Desc, Order, Elem, before, sorted } from "std/order"
+import { Asc, Desc, Order, Elem, before, sorted } from "std/sorting"
 
 type At = { i: Int64 }
 type Missing = { at: Int64 }

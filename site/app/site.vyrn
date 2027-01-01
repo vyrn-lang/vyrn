@@ -2,7 +2,7 @@
 import { von } from "std/content"
 import { document } from von("../site.von")
 import { Area, InstallTarget, Line, MenuRow, PageRow } from "./shape"
-import { Moved } from "std/static"
+import { Moved } from "std/web/static-site"
 import { assert, assertEq } from "std/assert"
 
 export fn siteDescription() -> String {

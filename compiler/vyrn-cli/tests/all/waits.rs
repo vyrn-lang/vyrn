@@ -217,7 +217,7 @@ const FORKED: [Forked; 5] = [
 /// them with `form`, and what it prints. The second task's wait is the shorter.
 fn fork_family(form: &str) -> (String, String) {
     let mut src =
-        "import { Duration } from \"std/duration\"\nimport { both, race, sleep, Race, First, Second } from \"std/task\"\ntype P = { x: Int64, s: String }\n"
+        "import { Duration } from \"std/time/duration\"\nimport { both, race, sleep, Race, First, Second } from \"std/task\"\ntype P = { x: Int64, s: String }\n"
             .to_string();
     for (k, ty, val, show, _) in FORKED {
         let ret = |e: &str| match e {
@@ -304,7 +304,18 @@ fn say(o: &std::process::Output) -> String {
 
 /// Builds `<from>/<name>` for `target` with the free audit.
 fn audited_build(from: &std::path::Path, name: &str, target: &[&str], out: &std::path::Path) {
-    let built = vyrn()
+    audited_build_with(vyrn(), from, name, target, out);
+}
+
+/// [`audited_build`] by the command `vyrn`.
+fn audited_build_with(
+    mut vyrn: std::process::Command,
+    from: &std::path::Path,
+    name: &str,
+    target: &[&str],
+    out: &std::path::Path,
+) {
+    let built = vyrn
         .arg("build")
         .args(target)
         .args([name, "-o"])
@@ -319,6 +330,15 @@ fn audited_build(from: &std::path::Path, name: &str, target: &[&str], out: &std:
 /// What the program `<from>/<name>` prints under `vyrn run`, with its exit code, once the native
 /// build printed the same. Both carry the free audit.
 pub fn on_both_engines(from: &std::path::Path, name: &str) -> String {
+    on_both_engines_by(&vyrn, from, name)
+}
+
+/// [`on_both_engines`] by the command `vyrn` makes.
+pub fn on_both_engines_by(
+    vyrn: &dyn Fn() -> std::process::Command,
+    from: &std::path::Path,
+    name: &str,
+) -> String {
     let _end = deadline("on_both_engines", 300);
     let dir = scratch(&format!("hosts-{}", name.trim_end_matches(".vyrn")));
     let engine = vyrn()
@@ -330,7 +350,7 @@ pub fn on_both_engines(from: &std::path::Path, name: &str) -> String {
         .expect("run vyrn run");
     let engine = say(&engine);
     let exe = dir.join("native.exe");
-    audited_build(from, name, &[], &exe);
+    audited_build_with(vyrn(), from, name, &[], &exe);
     let native = std::process::Command::new(&exe)
         .current_dir(&dir)
         .output()

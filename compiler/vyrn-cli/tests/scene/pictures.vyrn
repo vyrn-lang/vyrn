@@ -1,8 +1,8 @@
 /// Pictures a program fills and draws into, read by shaders in each way.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Ink, Picture, Pixel, Placed, Renderer, flat, ink } from "std/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/vector"
+import { Ink, Picture, Pixel, Placed, Renderer, flat, ink } from "std/graphics/scene"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
 
 /// Tiles of 16 by 16 pixels, four in a row, each with a picture of its own.
 type Wall = { tiles: Array<Picture>, how: Array<Int32>, drawing: Picture }

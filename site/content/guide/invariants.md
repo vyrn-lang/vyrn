@@ -31,7 +31,7 @@ A binary search requires a sorted array, and `sort` promises one:
 2. `lowerBound<` The binary search.
 3. `let times = sort` Sorted from here on.
 
-[std/order](/docs/std/order.html) has orders by a field, in reverse, and by several fields.
+[std/sorting](/docs/std/sorting.html) has orders by a field, in reverse, and by several fields.
 
 ## Split a long proof {#helpers}
 

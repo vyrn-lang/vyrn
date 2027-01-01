@@ -1,7 +1,7 @@
 // A region with an `else`: where its memory runs out, what it changed is as before, and the
 // `else` runs.
 import { print } from "std/io"
-import { Bump, FreeLists, Places, units } from "std/places"
+import { Bump, FreeLists, Places, units } from "std/allocators"
 
 type Row = { name: String, xs: Array<Int64> }
 

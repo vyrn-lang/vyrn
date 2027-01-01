@@ -36,7 +36,7 @@ The program needs SDL 3.4 or later on the machine where it runs. A build does no
 
 ## Draw {#draw}
 
-`std/draw` also works without a window. This program prints its picture as text:
+`std/graphics/draw` also works without a window. This program prints its picture as text:
 
 [drawing](../../guide/drawing.vyrn)
 
@@ -67,7 +67,7 @@ page.text(face, "Hello", 20.0, 40.0, 16.0, Color.of(0xffffff))
 
 The numbers are the left end of the line on which the letters stand, and the size. `text` returns the place where the text ends.
 
-`std/font` draws no colour emoji, and does not join letters as Arabic needs.
+`std/graphics/font` draws no colour emoji, and does not join letters as Arabic needs.
 
 ## Draw with a GPU {#gpu}
 

@@ -68,7 +68,7 @@ import type { User, Port } from "./user.schema.json"
 
 ## JSON with no fixed shape {#any}
 
-For a document whose shape is unknown, [std/json](/docs/std/json.html) has the type `Json`. [std/json5](/docs/std/json5.html) reads JSON with comments and trailing commas.
+For a document whose shape is unknown, [std/json](/docs/std/json.html) has the type `Json`. [std/json/json5](/docs/std/json/json5.html) reads JSON with comments and trailing commas.
 
 ## Config files {#von}
 

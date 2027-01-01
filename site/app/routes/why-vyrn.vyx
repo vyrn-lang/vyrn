@@ -1,5 +1,5 @@
 <script>
-import { Head } from "std/ui"
+import { Head } from "std/web/pages"
 import { pageHeadOf } from "../nav"
 import { vyrnHtml } from "../snippets"
 import { von } from "std/content"

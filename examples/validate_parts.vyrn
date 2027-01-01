@@ -2,7 +2,7 @@
 // parent's storage and checked there, as a bound one is.
 
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Span = { lo: Int64, hi: Int64 } where lo < hi
 type Tag = { name: String, n: Int64 } where n > 0

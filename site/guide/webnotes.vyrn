@@ -1,4 +1,4 @@
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 
 type NewNote = { text: String where 0 < value.byteLength <= 80 }
 

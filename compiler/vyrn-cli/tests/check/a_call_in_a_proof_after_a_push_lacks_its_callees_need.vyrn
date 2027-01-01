@@ -1,6 +1,6 @@
 // A push of any value breaks `mySorted`, so the goal `pre` that
 // `needSorted`'s parameter clause states at the call is refused.
-import { before, Asc } from "std/order"
+import { before, Asc } from "std/sorting"
 
 fn mySorted(xs: Array<Int64>) -> Bool where (value ==> all(k in 1..xs.length, !before<Asc<Int64>>(xs[k], xs[k - 1]))) && (!value ==> any(k in 1..xs.length, before<Asc<Int64>>(xs[k], xs[k - 1]))) {
     let mut i = 1

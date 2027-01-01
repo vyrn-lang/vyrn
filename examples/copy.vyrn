@@ -1,9 +1,9 @@
 // `x.copy()`: a value that shares no heap with the receiver.
 
-import { Slots } from "std/slots"
+import { Slots } from "std/collections/slots"
 import { Json, JsonField, emit, JStr, JObj } from "std/json"
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Inner = { tag: String }
 

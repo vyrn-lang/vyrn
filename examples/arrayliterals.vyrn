@@ -1,7 +1,7 @@
 // An array literal builds a value of any type with a `FromItems` impl.
 
 import { print } from "std/io"
-import { Set } from "std/set"
+import { Set } from "std/collections/set"
 
 type Stack<T> = { items: Array<T>, most: Int64 }
 

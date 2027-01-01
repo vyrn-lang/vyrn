@@ -2,7 +2,7 @@ import { parseVon, Von, VRecord, VVariant, VArray, VMap, VStr, VInt, VFloat, VBo
 import { vonFault } from "std/content"
 import { iconsModule } from "std/icons"
 import { branch, lookup } from "./gensrc"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// `drawing(icon)`: the drawing of each name a field `icon` of the VON document at `path`
 /// states, from the icon collection `collection`. A name the collection lacks fails the

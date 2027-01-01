@@ -12,12 +12,12 @@ import { pictureHtml, pictureId, pictureIds } from "./pictures"
 import { compared } from "./compared"
 import { comparison } from compared("../compare")
 import { Snippet } from "./snippets"
-import { base64Encode } from "std/codecs"
+import { base64Encode } from "std/encoding"
 import { codeMarkup, coloured, escapeHtml, escapeText, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
 import { componentKeys, demoNames, demoOf, demoText, vyxHtml, vyxKey } from "./kit"
 import { blurbFrom, stripTags } from "./meta"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { isSome } from "std/option"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
@@ -501,7 +501,7 @@ test "the block on the page is the program that ran" {
 }
 
 test "an export a program in the book imports or calls carries that program" {
-    let d = demosFor("order", "sort")[0]
+    let d = demosFor("sorting", "sort")[0]
     assert(d.chapter.startsWith("/"))
     assert(d.section.byteLength > 0)
     assert(d.play.startsWith("/play.html#c="))
@@ -510,5 +510,5 @@ test "an export a program in the book imports or calls carries that program" {
     // An array has a `slice` too, and a call does not say whose it is.
     assertEq(demosFor("arrays", "Array.slice").length, 0)
     assertEq(demosFor("strings", "String.editDistance").length, 0)
-    assertEq(demosFor("graphql", "graphqlSdl").length, 0)
+    assertEq(demosFor("web/graphql", "graphqlSdl").length, 0)
 }

@@ -1819,7 +1819,7 @@ fn handle_completion(server: &Server, params: serde_json::Value) -> Option<Compl
         return input_completion(server, uri, line, col);
     }
     let (analysis, _uri) = lookup(server, uri)?;
-    // In a string literal: the class alphabet for a sequence type (`Tw`), else
+    // In a string literal: the class alphabet for a sequence type (`UtilityClasses`), else
     // the language of a finite string type (`t("` -> every key).
     if string_context(&raw, line, col) {
         if let Some(cls) = class_items(server, uri, &analysis, &raw, line, col) {

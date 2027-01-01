@@ -36,9 +36,9 @@
 /// `light-dark()` follows the reader's system, or `data-theme="light"` or `"dark"` on
 /// `<html>`.
 
-import { join } from "std/code"
-import { readFile } from "std/fs"
-import { reportHere, Severity, Error } from "std/diag"
+import { join } from "std/generator/code"
+import { readFile } from "std/files"
+import { reportHere, Severity, Error } from "std/generator/diagnostics"
 import { assert, assertEq } from "std/assert"
 import { floor, pow, round } from "std/math"
 

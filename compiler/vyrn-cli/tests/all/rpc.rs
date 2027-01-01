@@ -1,4 +1,4 @@
-//! Typed RPC: the `std/rpc` generators driven through the real
+//! Typed RPC: the `std/web/rpc` generators driven through the real
 //! `vyrn` binary against the `examples/fullstack` api directory. Wire paths are derived
 //! (`/_/<module>/<name>`); nothing in the tree declares a route. The tests `serve` the
 //! server root and assert the wire (200, 422 with exact issue bytes, 405, 404, the

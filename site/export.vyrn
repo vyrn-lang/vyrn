@@ -1,11 +1,11 @@
 import { args } from "std/env"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 import { wholeWords } from "./app/code"
-import { pagesStatic } from "std/ui"
+import { pagesStatic } from "std/web/pages"
 import { examplesJson } from "./app/play"
 import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath, hrefDocsStdFolderModule, hrefDocsStdModule, hrefExplorePackage } from pagesStatic("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
-import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/static"
+import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/web/static-site"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
 import { pageSheet, siteSheet } from "./app/theme"
@@ -24,7 +24,7 @@ import { mdPaths, mdName, markdownOf } from "./app/pagemd"
 import { feedName, feedXml } from "./app/feed"
 import { print } from "std/io"
 import { assert, assertEq } from "std/assert"
-import { readFile, listDir, exists } from "std/fs"
+import { readFile, listDir, exists } from "std/files"
 
 fn documentRequest(path: String) -> Request {
     return Request { method: "GET", path: path.copy(), headers: ["accept": "text/html"], body: [] }
@@ -148,7 +148,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 263500)
+    assert(indexJsonOf(rows()).byteLength <= 274500)
 }
 
 fn missingHistory() -> Bool {

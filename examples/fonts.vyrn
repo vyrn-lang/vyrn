@@ -1,9 +1,9 @@
 /// Two fonts of five shapes each, one of each kind of outline: their letters drawn, the
 /// distance between them, a damaged file, and a text broken into lines.
 import { print } from "std/io"
-import { readFileBytes } from "std/fs"
-import { Drawn, Font } from "std/font"
-import { Paragraph } from "std/paragraph"
+import { readFileBytes } from "std/files"
+import { Drawn, Font } from "std/graphics/font"
+import { Paragraph } from "std/graphics/paragraph"
 
 fn main() -> Int64 {
     for name in ["shapes.ttf", "shapes.otf"] {

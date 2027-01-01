@@ -9,7 +9,7 @@ import * as kit from components("std/codekit")
 import { FileNode, codeLook, fileTree } from "std/codekit"
 import { hasLanguage, inkClasses, inksOf, languageOf, languagesIn } from "std/highlight"
 import { languages } from languagesIn("std/highlight")
-import { fileDiff, patchFiles, withoutHunk } from "std/textdiff"
+import { fileDiff, patchFiles, withoutHunk } from "std/text/diff"
 import { theme } from "std/theme"
 import { everyPalette } from theme("std/codekit/code.json")
 

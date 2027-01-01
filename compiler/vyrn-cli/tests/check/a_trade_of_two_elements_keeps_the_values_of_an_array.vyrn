@@ -1,4 +1,4 @@
-import { perm } from "std/perm"
+import { perm } from "std/logic/permutations"
 
 /// Trades the ends of `xs`, whose values stay the ones it started with.
 fn swapEnds(xs: modify Array<Int64>) -> Unit where perm(xs, old(xs)) {

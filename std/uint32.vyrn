@@ -1,4 +1,0 @@
-/// The home of `UInt32`: its methods are those of every size, in `std/uint64`.
-
-/// A whole number from 0 to 4,294,967,295.
-export intrinsic type UInt32

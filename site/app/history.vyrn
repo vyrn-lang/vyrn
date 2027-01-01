@@ -1,8 +1,8 @@
 import { JsonField } from "std/json"
-import { parseJson } from "std/jsonread"
-import { fieldsOf, itemsOf, fieldAt, tagOf, numText } from "std/jsondec"
+import { parseJson } from "std/json/reader"
+import { fieldsOf, itemsOf, fieldAt, tagOf, numText } from "std/json/decoder"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 export type Day = { date: String, commits: Int64, prs: Int64 }
 

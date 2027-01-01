@@ -9,7 +9,7 @@ use crate::common;
 use common::*;
 
 /// The module, and the one function in it that holds `marker`, as WAT. A body that
-/// allocates or copies elementwise calls the allocator or `std/mem`'s copy; a body that
+/// allocates or copies elementwise calls the allocator or `std/runtime/memory`'s copy; a body that
 /// writes through its header calls only the trap its bounds checks branch to.
 fn module_and_body(src: &str, marker: &str) -> (String, String) {
     static NTH: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -487,7 +487,7 @@ fn a_field_read_through_a_dead_slots_handle_traps_in_at() {
     let file = dir.join("dead.vyrn");
     std::fs::write(
         &file,
-        "import { Slots, Handle } from \"std/slots\"\n\
+        "import { Slots, Handle } from \"std/collections/slots\"\n\
          type Node = { value: Int64, next: Option<Handle<Node>> }\n\
          fn nextValue(s: Slots<Node>, h: Handle<Node>) -> Int64 {\n\
          let n = s[h].next.copy()\n\
@@ -511,7 +511,7 @@ fn a_field_read_through_a_dead_slots_handle_traps_in_at() {
     assert_eq!(norm(&out.stdout), "7\n");
     let err = runtime_err(&out.stderr);
     assert!(
-        err.starts_with("error: slots: handle is not alive (std/slots.vyrn:"),
+        err.starts_with("error: slots: handle is not alive (std/collections/slots.vyrn:"),
         "{err}"
     );
 }
@@ -525,7 +525,7 @@ fn a_drop_of_a_slots_calls_its_release() {
     let file = dir.join("drop.vyrn");
     std::fs::write(
         &file,
-        "import { Slots } from \"std/slots\"\n\
+        "import { Slots } from \"std/collections/slots\"\n\
          fn main() -> Int64 {\n\
          let mut s = Slots<String>.new()\n\
          let h = s.insert(\"a\".copy())\n\
@@ -791,7 +791,7 @@ fn a_member_wins_over_a_function_of_its_name() {
     let dir = scratch("member-wins");
     let file = dir.join("s.vyrn");
     let source = r##"import { print } from "std/io"
-import { Slots } from "std/slots"
+import { Slots } from "std/collections/slots"
 
 type Money = { cents: Int64 }
 

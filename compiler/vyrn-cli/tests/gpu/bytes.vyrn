@@ -1,7 +1,7 @@
 import { print } from "std/io"
 import { readUInt } from "std/bytes"
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 /// Bytes a device made or was sent come back before a number is read from them: `readUInt`
 /// takes an `Array`, and `toArray` is the one way from a `DeviceArray` to it.

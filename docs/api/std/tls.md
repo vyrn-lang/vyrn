@@ -1,11 +1,11 @@
 # std/tls
 
-TLS on a connection of `std/net`: what a client says and hears is encrypted,
+TLS on a connection of `std/sockets`: what a client says and hears is encrypted,
 and the server is who its certificate names.
 
 ```vyrn
 import { print } from "std/io"
-import { NetError, Socket } from "std/net"
+import { NetError, Socket } from "std/sockets"
 import { TlsConnection } from "std/tls"
 
 fn greet() -> Result<String, NetError> {

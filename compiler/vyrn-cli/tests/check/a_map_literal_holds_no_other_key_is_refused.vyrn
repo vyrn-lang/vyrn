@@ -1,5 +1,5 @@
 // A key the literal does not write, and one removed since, are not held.
-import { Key } from "std/keys"
+import { Key } from "std/map/known-keys"
 
 fn at(m: Map<Int64, Int64>, k: Key<m>) -> Int64 {
     return m.get(k)

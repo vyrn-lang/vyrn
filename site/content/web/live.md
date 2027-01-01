@@ -65,4 +65,4 @@ chat.onopen = () => chat.send("hello")
 | Use it for | updates from the server | messages in both directions | single requests |
 | After a lost connection | the browser connects again | your script connects again | the call returns `Failed` |
 
-[std/websocket](/docs/std/websocket.html) describes the limits on message size and slow clients.
+[std/web/websocket](/docs/std/web/websocket.html) describes the limits on message size and slow clients.

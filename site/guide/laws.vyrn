@@ -1,5 +1,5 @@
 import { Nat } from "std/logic"
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 protocol Combine {
     fn combine(self, other: Self) -> Self

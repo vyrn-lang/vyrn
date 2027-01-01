@@ -1,5 +1,5 @@
-import { FileError } from "std/fs"
-import { loadFileOr, writeAtomic } from "std/storage"
+import { FileError } from "std/files"
+import { loadFileOr, writeAtomic } from "std/files/safe-writes"
 
 export type Author = String where 0 < value.byteLength <= 40
 

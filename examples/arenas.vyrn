@@ -2,7 +2,7 @@
 // wait inside regions at once never bump or free one arena. Worker `x` leaves
 // its region first and writes a long line in a new one; with one arena, that
 // line would land on the bytes of `y`'s strings, which `y` prints later.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { both, sleep } from "std/task"
 import { print } from "std/io"
 

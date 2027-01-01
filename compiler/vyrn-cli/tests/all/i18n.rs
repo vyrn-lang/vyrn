@@ -542,7 +542,7 @@ fn a_value_is_written_as_its_language_writes_it() {
         r#"
 import { Money } from "std/money"
 import { Decimal } from "std/decimal"
-import { Figures } from "std/figures"
+import { Figures } from "std/i18n/message-values"
 import { civilOfDay } from "std/time"
 type Cents = { value: Int64 }
 impl Figures for Cents { fn figures(self) -> String { return (Float64(self.value) / 100.0).toString() } }

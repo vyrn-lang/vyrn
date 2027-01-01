@@ -1,7 +1,7 @@
 // Loops whose turns share totals, each beside the same loop in order.
 
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Stats = { counts: Array<Int64>, seen: Int64, near: Array<Int64, 4>, name: String }
 

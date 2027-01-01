@@ -47,8 +47,8 @@ A page's module that sends requests also imports `vyrn_wait.fetch(request, lengt
 The host copies the packed request ([compiler.md](compiler.md), Host waits),
 sends it, and wakes the id with the address of the packed reply, a String it
 wrote with the module's `__vyrn_malloc`, which the module owns. A cancelled
-request is aborted. Outside a page `std/fetch` is `std/httpclient`, HTTP/1.1 in
-Vyrn over the operations of `std/net` and `std/tls`; `vyrn build --target wasm`
+request is aborted. Outside a page `std/fetch` is `std/web/http-client`, HTTP/1.1 in
+Vyrn over the operations of `std/sockets` and `std/tls`; `vyrn build --target wasm`
 builds that form for an artifact whose target is `wasi`. A native binary links
 sockets (`wasi_socket.c`) only when it imports `vyrn_wait.socket`, and TLS
 (`wasi_tls.c`) only when it imports `vyrn_wait.tls`. The embedded wasmtime and
@@ -61,7 +61,7 @@ off. A native build also trusts the PEM root that `VYRN_TEST_TLS_ROOT` names and
 says so on stderr; `tests/all/fetch.rs` uses it for its own server. The shim sends each request with the page's `fetch` and
 aborts it with an `AbortController`, so a page reads only what CORS lets it.
 
-A module that uses `std/par` imports `vyrn_par.hostWorkers() -> n`,
+A module that uses `std/parallel` imports `vyrn_par.hostWorkers() -> n`,
 `hostStart(at, end) -> id`, `hostJoin(id) -> size` and `hostTake(id, at) -> from`,
 and exports `parRoom(size) -> at`, `parRun(at, by) -> start` and `parEnd() -> end`. A worker is a
 thread with an instance of the module. The host copies the bytes from `at` to
@@ -158,7 +158,7 @@ called. The tree leaves out the paths under one percent. A recursive call
 counts at the function's first place on the path, so recursion adds no depth.
 Under `vyrn test`, each test is a root of the tree under its name, and a test
 that fails is still measured. A program that traps is measured up to the trap. A measured
-run starts no `std/par` workers: each job runs on the calling thread, so its work
+run starts no `std/parallel` workers: each job runs on the calling thread, so its work
 is in the tree.
 
 A server's profile is on disk while it answers, under `vyrn serve`, `vyrn dev`
@@ -172,8 +172,8 @@ profiling: `vyrn profile app.vyrn` answers while this runs
 ```
 
 Its `run` line counts the `requests`. One that a client sent before the answer
-to its last is not counted. The server is `std/serve` and runs in the program, so its
-functions and those of `std/http1` are rows beside `handle`. The time in which
+to its last is not counted. The server is `std/web/server` and runs in the program, so its
+functions and those of `std/web/http-messages` are rows beside `handle`. The time in which
 the server waits for a request is in no row. A row under `live` that grows with
 the requests is a leak. The server saves when it next waits, and rests 19 times
 as long as a save took before the next, so a report can miss the last few
@@ -319,7 +319,7 @@ passes predicts that `build` terminates. `run` refuses what `check` refuses,
 with the same sentence.
 
 A file in another language is checked by the module that reads it: the one its
-`languages` entry in `vyrn.json` names, or `std/grammar` for a `.syntax` file.
+`languages` entry in `vyrn.json` names, or `std/generator/grammar` for a `.syntax` file.
 `vyrn check orders.calc` prints what the editor shows on `orders.calc`. Any other
 command that takes a program refuses such a file.
 
@@ -368,7 +368,7 @@ With `--target wasm` (or `wasm32-wasi`), writes the module (default
 A kernel of `Float32` gives the CPU's bits, NaN payloads aside, and runs only where the
 driver promises to keep subnormals, to round to nearest even and to keep signed zeros,
 infinities and NaN. NVIDIA's 610.88 does not promise the first.
-`--set std/spirv.nativeFloat=true` runs the kernel there too, and then a result may
+`--set std/gpu/spirv.nativeFloat=true` runs the kernel there too, and then a result may
 differ from the CPU's where a subnormal takes part. It is a build setting, because
 whether results must match is the program's property.
 
@@ -479,13 +479,13 @@ whatever failed before them.
 test ends, for every caller, and `calls(f)` is the arguments of each call of `f` since the
 test began. `f` may be a function of any module, std's and the host's too, or a method.
 
-[`assertSnapshot`](api/std/snapshot.md) compares a text with the file
+[`assertSnapshot`](api/std/test/snapshot.md) compares a text with the file
 `snapshots/<test file>/<name>` beside the test file. A run writes a file that is missing,
 fails on one that differs and shows the lines that changed. Where the variable `CI` is
 set, a missing file fails too. A snapshot no test read is named only after a run in which
 every test of the file ran and passed. The files must be under the working directory.
 
-[`std/screen`](api/std/screen.md) tests a view with no browser. `showView(view)` renders a
+[`std/test/views`](api/std/test/views.md) tests a view with no browser. `showView(view)` renders a
 function that returns `Html`, a `.vyx` component included; `clickOn`, `typeInto`, `pressKey`
 and `sendForm` send events to the element a selector finds, and `textOf`, `countAll` and
 `valueOf` read what the view shows then. It has no layout and runs no JavaScript, so what
@@ -513,17 +513,17 @@ Runs the root file's `bench "name" { ... }` blocks in declaration order.
   a comment), whose regressions are reported and do not fail the command.
 
 `--check` excludes `--json` and `--compare`. The harness is imported from
-`std/bench` and loaded with the program once, never merged into it.
+`std/test/benchmark` and loaded with the program once, never merged into it.
 
 ### `vyrn serve [file] [--port N] [--workers N]`
 
 Serves the file's `fn handle(req: Request) -> Response` over HTTP/1.1 on
 `127.0.0.1`. The default port is 8080, and `--port 0` takes a free one. The
 line `listening on http://127.0.0.1:8080` on stderr names it. `Request` and
-`Response` are records of `std/message`, so `handle` is an ordinary function that
+`Response` are records of `std/http`, so `handle` is an ordinary function that
 tests and `main` can call. A body crosses as bytes both ways.
 
-The server is `std/serve`, which runs in the program: it reads the requests,
+The server is `std/web/server`, which runs in the program: it reads the requests,
 calls `handle` and writes the answers, and the host only moves bytes on
 sockets. So these answer alike:
 
@@ -533,7 +533,7 @@ sockets. So these answer alike:
   `./app --port 8080 --host 0.0.0.0`.
 - A `main` that ends with `return await serve(handle, Listen { host, port })`
   or `return await serveArgs(handle)`, which reads `--port`, `--host` and
-  `--max-body` and refuses any other argument (`std/serve`).
+  `--max-body` and refuses any other argument (`std/web/server`).
 
 On a loopback address the server refuses a request whose `Host` or `Origin`
 names another site (403), so no page elsewhere reaches a server on this
@@ -690,7 +690,7 @@ compile, except `--contract`.
 - `vyrn why <file>`: the module's audience, the path segment that decided it,
   and every import chain that reaches it.
 - `vyrn why --contract <file>`: the module contract that governs the file and
-  each export's status against it, as `std/contract` reports it. A `.vyrn`
+  each export's status against it, as `std/generator/contract` reports it. A `.vyrn`
   module is linked first, as `moduleInterface` links it, so a type reached
   through `import * as m` reads as the generator reads it; a module that does
   not link prints the loader's diagnostics and exits 1, with no report. A
@@ -758,7 +758,7 @@ compile, except `--contract`.
   `kernel: yes, emulated Int64`. A callee's form counts, so the type may be a
   callee's. A counter loop opens with `while k < c`, where `c` is a literal
   or a value the loop does not write, and each turn steps `k` by a positive
-  literal, its only write. `std/spirv` uses
+  literal, its only write. `std/gpu/spirv` uses
   the device's own `Float32` and 8-, 16- and 64-bit integers in place of the packed and
   emulated forms.
 - `vyrn why --postulates <file>`: each clause on a declaration with no body,
@@ -868,11 +868,11 @@ policy.
 | `nativeTarget` | the default for `--native-target` |
 | `audience` | which directory segments are server, client or universal code |
 | `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |
-| `roles` | directory to module contract, for example `"routes": "std/ui:Page"` |
-| `hints` | per-rule severity for the hint libraries (`std/hints`, `std/vyx-hints`) |
+| `roles` | directory to module contract, for example `"routes": "std/web/pages:Page"` |
+| `hints` | per-rule severity for the hint libraries (`std/generator/hint-levels`, `std/vyx/hints`) |
 | `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
-| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
+| `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
 | `c` | the C libraries an `extern "name"` declaration may name (below) |
 
@@ -1060,7 +1060,7 @@ over that grammar, mapped onto the legend. A change to any open document reads
 every other open language document again, so a grammar edit reaches them. The server registers the
 globs of the entries with a module with the client, the defaults at start and a project's beside
 its `inputs`, and publishes the manifest's warnings on its `vyrn.json`; a file an entry leaves to
-no module is served nothing. `std/grammar.editor` serves `.syntax` files. Every `vyrn.json` under a
+no module is served nothing. `std/generator/grammar.editor` serves `.syntax` files. Every `vyrn.json` under a
 workspace folder is a module root, found at start by the walk owner discovery
 makes, and its globs are registered relative to its directory. An event that
 creates, changes or deletes a `vyrn.json` withdraws that module's globs and
@@ -1227,7 +1227,7 @@ function or what it calls uses them. A library may run a kernel again on the
 CPU to find the check that failed, and the lens does not count that.
 
 The compiler names no machine. The words come from the library's translator:
-`@Machine { name: "GPU" }` of `std/fncode` stands above its `gen fn`. For
+`@Machine { name: "GPU" }` of `std/generator/checked-code` stands above its `gen fn`. For
 a translator without one, the lens is the name of the translator. See
 `vyrn_lower::runs_on`.
 
@@ -1316,7 +1316,7 @@ a dependency.
 - `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),
   the current section (`data-spy`) and a choice kept on `<html>` (`data-cycle`), for
   `std/components` and any markup that states the same.
-- `vyrn-rpc.js`, `vyrn-query.js`: the client halves of `std/rpc` and page data.
+- `vyrn-rpc.js`, `vyrn-query.js`: the client halves of `std/web/rpc` and page data.
 
 `web/build.ps1` builds the demo modules.
 
@@ -1474,8 +1474,8 @@ cargo test --release
 
 The website is a Vyrn program. `site/app/` holds the pages and helpers,
 `site/app/routes/` the `.vyx` pages, `site/guide/` the programs the chapters
-show, and `site/export.vyrn` the static export. `pagesStatic()` from `std/ui` builds the
-router and lists every path, and `writeStatic()` from `std/static` writes each
+show, and `site/export.vyrn` the static export. `pagesStatic()` from `std/web/pages` builds the
+router and lists every path, and `writeStatic()` from `std/web/static-site` writes each
 page twice: the document as `<name>.html` and the soft-navigation payload as
 `<name>.data.json`. It writes the site's other files and `sitemap.xml` beside
 them, and refuses a link that leads nowhere and two pages with one title or

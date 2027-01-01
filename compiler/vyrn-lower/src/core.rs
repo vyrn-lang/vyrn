@@ -93,7 +93,7 @@ fn empties(f: &Function, name: &str) -> bool {
     found
 }
 
-/// The number a `std/mem` function answers that asks only for a width: of an
+/// The number a `std/runtime/memory` function answers that asks only for a width: of an
 /// address, or of the fields of the `intrinsic type` a literal names.
 fn width_of(e: &Expr, w: Width) -> Option<Lit> {
     let Expr::Call { name, args, .. } = e else {
@@ -114,7 +114,7 @@ fn width_of(e: &Expr, w: Width) -> Option<Lit> {
     Some(Lit::Int(n))
 }
 
-/// A `std/mem` access to the header part `"T.f"` of the value at `base`, which
+/// A `std/runtime/memory` access to the header part `"T.f"` of the value at `base`, which
 /// [`layout::header_part`] states: the primitive that reads or writes it, `None`
 /// for the part's address alone, then the base, the part's offset and the stored
 /// value. The core builder lowers it to that primitive at base plus the offset, so
@@ -10660,7 +10660,7 @@ impl<'a> Builder<'a> {
                 // A String `+` is `@concat`, and a comparison and a `=~` read
                 // operands the same way, so an allocating operand is an
                 // argument at `(@concat, side)`. A `+` concatenates where its
-                // own type has std/builtins' `Add` and is no number.
+                // own type has std/types/builtins' `Add` and is no number.
                 let concat = matches!(op, BinOp::Add)
                     && self.ty_of(e).is_ok_and(|t| {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());

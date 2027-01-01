@@ -2,7 +2,7 @@
 // stands at the function that prints.
 
 import { print } from "std/io"
-import { Places } from "std/places"
+import { Places } from "std/allocators"
 
 type Loud = { size: Int64, used: Int64 }
 

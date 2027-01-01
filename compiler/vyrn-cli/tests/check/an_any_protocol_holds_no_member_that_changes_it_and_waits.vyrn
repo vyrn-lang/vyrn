@@ -1,5 +1,5 @@
 // A cancelled wait would leave the value taken out of its place.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 protocol Step {
     fn step(modify self) -> Int64

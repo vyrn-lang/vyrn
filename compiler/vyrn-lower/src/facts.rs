@@ -12,7 +12,7 @@
 //! the state or a length axiom taken a whole number of times, whose sum the
 //! goal exceeds by a constant.
 //! [`Cert::verify`] has the logic kernel check a proof term over that sum,
-//! std/arith's `followsOf`, sharing no code with the search.
+//! std/logic/arithmetic's `followsOf`, sharing no code with the search.
 //!
 //! A traced state ([`Tags`]) also names where each fact comes from, for
 //! `vyrn why --proofs` (`elide::proofs`). Every insert takes a [`Src`], so no
@@ -438,7 +438,7 @@ impl Cert {
     }
 }
 
-/// std/arith's theorem `followsOf`, loaded from the image a test wrote from
+/// std/logic/arithmetic's theorem `followsOf`, loaded from the image a test wrote from
 /// its Vyrn proof, and what the kernel answered for each
 /// question. One lock holds both, so each distinct question is checked once
 /// whatever the threads' order.
@@ -451,7 +451,7 @@ thread_local! {
     static ASK: RefCell<(Vec<Term>, Vec<i128>)> = const { RefCell::new((Vec::new(), Vec::new())) };
 }
 
-/// Whether the logic kernel accepts std/arith's `followsOf` as a proof of
+/// Whether the logic kernel accepts std/logic/arithmetic's `followsOf` as a proof of
 /// `follows(facts, low, high)`: over the integers, `goal >= 0` wherever each
 /// of `uses` is. A form is an order `low <= high`, its negative part at most
 /// its positive one, and an atom is a term's place in the order of the terms.
@@ -513,10 +513,10 @@ fn kernel_accepts(uses: &[(i64, Lin)], goal: &Lin) -> bool {
         let _p = vyrn_frontend::prof::phase("logic: ask");
         let (uses, goal) = key[1..].split_at(key.len() - width - 2);
         let accepted = lg.scoped(|lg| {
-            let mut facts = lg.app("std.arith.Facts.NoFacts", 0, &[]);
+            let mut facts = lg.app("std.logic.arithmetic.Facts.NoFacts", 0, &[]);
             for u in uses.chunks(width + 2).rev() {
                 let (low, high) = (side(lg, &u[1..], -1), side(lg, &u[1..], 1));
-                facts = lg.app("std.arith.Facts.Fact", 0, &[low, high, facts]);
+                facts = lg.app("std.logic.arithmetic.Facts.Fact", 0, &[low, high, facts]);
             }
             let (low, high) = (side(lg, goal, -1), side(lg, goal, 1));
             let nat = lg.nat_ty();
@@ -526,10 +526,14 @@ fn kernel_accepts(uses: &[(i64, Lin)], goal: &Lin) -> bool {
                 weights = lg.app("std.logic.List.Cons", 1, &[nat, k, weights]);
             }
             let (once, spare) = (lg.nat(1), lg.nat_wide(spare));
-            let cert = lg.app("std.arith.Cert.Sum", 0, &[weights, once, spare]);
-            let claim = lg.app("std.arith.follows", 0, &[facts, low, high]);
+            let cert = lg.app("std.logic.arithmetic.Cert.Sum", 0, &[weights, once, spare]);
+            let claim = lg.app("std.logic.arithmetic.follows", 0, &[facts, low, high]);
             let yes = lg.refl_true();
-            let proof = lg.app("std.arith.followsOf", 0, &[facts, low, high, cert, yes]);
+            let proof = lg.app(
+                "std.logic.arithmetic.followsOf",
+                0,
+                &[facts, low, high, cert, yes],
+            );
             lg.check(claim, proof).is_ok()
         });
         decided.insert(key[..].into(), accepted);
@@ -538,30 +542,30 @@ fn kernel_accepts(uses: &[(i64, Lin)], goal: &Lin) -> bool {
 }
 
 /// The part of the form `row`, a constant and its coefficients, whose numbers
-/// have the sign `sign`, as a `Term` of std/arith.
+/// have the sign `sign`, as a `Term` of std/logic/arithmetic.
 fn side(lg: &mut crate::model::Logic, row: &[i128], sign: i128) -> vyrn_logic::ExprId {
     let mut out = None;
     for (i, k) in row.iter().enumerate().filter(|(_, k)| k.signum() == sign) {
         let n = lg.nat_wide(k.unsigned_abs());
         let mut t = match i {
-            0 => lg.app("std.arith.Term.Num", 0, &[n]),
+            0 => lg.app("std.logic.arithmetic.Term.Num", 0, &[n]),
             _ => {
                 let i = lg.nat(i as u64 - 1);
-                lg.app("std.arith.Term.Atom", 0, &[i])
+                lg.app("std.logic.arithmetic.Term.Atom", 0, &[i])
             }
         };
         if i > 0 && k.unsigned_abs() != 1 {
-            let n = lg.app("std.arith.Term.Num", 0, &[n]);
-            t = lg.app("std.arith.Term.Times", 0, &[n, t]);
+            let n = lg.app("std.logic.arithmetic.Term.Num", 0, &[n]);
+            t = lg.app("std.logic.arithmetic.Term.Times", 0, &[n, t]);
         }
         out = Some(match out {
-            Some(sum) => lg.app("std.arith.Term.Plus", 0, &[sum, t]),
+            Some(sum) => lg.app("std.logic.arithmetic.Term.Plus", 0, &[sum, t]),
             None => t,
         });
     }
     out.unwrap_or_else(|| {
         let n = lg.nat(0);
-        lg.app("std.arith.Term.Num", 0, &[n])
+        lg.app("std.logic.arithmetic.Term.Num", 0, &[n])
     })
 }
 

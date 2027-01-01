@@ -11,17 +11,17 @@
 /// paints the next page itself. `server/routes` holds the raw endpoint, which
 /// answers with `respond` and is never bundled — it is server-only, and saying so
 /// in the tree is the point.
-import { Request, Response } from "std/message"
-import { rpc } from "std/rpc"
+import { Request, Response } from "std/http"
+import { rpc } from "std/web/rpc"
 import { rpcHandle } from rpc("./server/api")
-import { openapi } from "std/openapi"
+import { openapi } from "std/web/openapi"
 import { openapiJson } from openapi("./server/api/pastes")
-import { pages } from "std/ui"
+import { pages } from "std/web/pages"
 import * as appPages from pages("./app/routes", "", ".")
 import * as rawPages from pages("./server/routes", "", ".")
-import { tw } from "std/tw"
-import * as theme from tw("./theme.json")
-import { mount, surface } from "std/http"
+import { utilityCss } from "std/web/utility-css"
+import * as theme from utilityCss("./theme.json")
+import { mount, surface } from "std/web/routes"
 import * as pastesHttp from "./server/api/pastes.http"
 import { print } from "std/io"
 import { logger } from "std/log"

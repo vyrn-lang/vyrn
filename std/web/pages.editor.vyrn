@@ -1,0 +1,52 @@
+/// Editor support for the `.vyx` pages `std/web/pages` claims.
+///
+/// No program links this module, so a program that uses `std/web/pages` pays
+/// nothing for it. A tool finds it beside `std/web/pages` by its name.
+
+import { vyxScriptView, vyxHasTemplate, vyxStemOf } from "std/vyx.editor"
+import { vyxPageShape } from "std/vyx"
+import { join } from "std/generator/code"
+import { readFile } from "std/files"
+
+/// The file stems in a `pages` directory that are chrome, not pages: a
+/// `layout.vyx` wraps every page and an `error.vyx` renders a failure, so
+/// neither answers the `Page` contract.
+gen fn uiChrome() -> Array<String> {
+    return ["layout", "error"]
+}
+
+/// The chrome stems of a `pages` directory, `layout` and `error`, one per
+/// line: a tool grades every other file there against `Page`.
+export gen fn vyrnChromeUi() -> String {
+    return String.join(uiChrome(), "\n")
+}
+
+/// The view of the page source `src`, read from `path` with file stem `stem`:
+/// `std/vyx.editor`'s [`vyxScriptView`], then the `page` its `<template>`
+/// compiles to. A [`uiChrome`] file is not a page and declares nothing more.
+gen fn uiPageView(path: String, src: String, stem: String) -> Code {
+    let view = vyxScriptView(path, src)
+    if uiChrome().includes(stem) || vyxHasTemplate(src) == false {
+        return view
+    }
+    let shape = vyxPageShape(src)
+    let mut params: Array<Code> = []
+    if shape.paramNames.length > 0 {
+        params.push(vyrn"p: Params")
+    }
+    if shape.hasLoad {
+        params.push(vyrn"d: Data")
+    }
+    let list = join(params, vyrn", ")
+    return view + vyrn"\n" + vyrn"export fn page(\{list}) -> Html {}" + vyrn"\n"
+}
+
+/// The Vyrn a tool reads in the `.vyx` page at `path`: its `<script>` at the
+/// file's own positions, then the `page` its `<template>` compiles to.
+export gen fn vyrnSourceUi(path: String) -> Code {
+    let src = match readFile(path) {
+        Ok(s) => s,
+        Err(e) => "",
+    }
+    return uiPageView(path, src, vyxStemOf(path))
+}

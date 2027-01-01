@@ -1,5 +1,5 @@
 //! The module's sockets for the embedded engine: the operations it starts
-//! through `vyrn_wait.socket`, which `std/net` packs ([`crate::wire`]). This host
+//! through `vyrn_wait.socket`, which `std/sockets` packs ([`crate::wire`]). This host
 //! moves bytes; a protocol is the module's. `vyrn-codegen`'s `wasi_socket.c` does
 //! the same for a native binary.
 //!
@@ -258,7 +258,7 @@ pub fn refusal(word: &str, why: &str) -> Vec<u8> {
     reply(&[b"error", word.as_bytes(), why.as_bytes()])
 }
 
-/// `e` as a reply: the word `std/net` reads, and the sentence.
+/// `e` as a reply: the word `std/sockets` reads, and the sentence.
 fn failed(e: &Error) -> Vec<u8> {
     let word = match e.kind() {
         // A path with no socket behind it has no server either.

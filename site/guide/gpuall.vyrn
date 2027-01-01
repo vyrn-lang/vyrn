@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, DeviceGroup, Kernels } from "std/kernels"
+import { Cpu, DeviceGroup, Kernels } from "std/gpu/kernels"
 
 fn squares<D: Kernels>(device: D) -> Array<Int64> {
     return await device.fill(1000, i -> i * i)

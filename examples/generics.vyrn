@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 fn id<T>(x: T) -> T {
     return x.copy()

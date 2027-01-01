@@ -1,6 +1,6 @@
 // A sentence spells a module as the importer imports it, never by the
 // machine's path to it.
-import { takeIdentity } from "std/slots"
+import { takeIdentity } from "std/collections/slots"
 
 fn main() -> Int64 {
     return 0

@@ -15,14 +15,14 @@ The goal is what Reka UI v3 and Nuxt UI offer Vue, written in `.vyx`, with the f
 | reka-ui #808, #2595, nuxt-ui #6296 | The whole library loads for one component | A page links only the components it calls |
 | nuxt-ui #5529 | Server and client render different ids | An id is a prop or derived from one, never counted |
 | nuxt-ui #5115 | A handler's argument has another type than its form's | Handlers are checked against the event they bind |
-| nuxt/hints, html-validate | Invalid nesting, repeated ids, missing names, checked on a rendered page while developing | `std/vyx-hints` checks the composed tree at every build |
+| nuxt/hints, html-validate | Invalid nesting, repeated ids, missing names, checked on a rendered page while developing | `std/vyx/hints` checks the composed tree at every build |
 
 ## Decisions
 
 1. **Native first.** A primitive uses the element the browser already gives behaviour: `<details>`, `<dialog>`, `popover`, invoker commands, anchor positioning, native inputs. A script is written only for what no native element does. As of 2026-12-24 `focusgroup` and `interestfor` ship in Chrome only, so arrow keys in a composite widget need a script.
 2. **The server's HTML works alone.** Disclosure, tabs, menus and dialogs open with no script loaded.
 3. **One runtime, keyed on attributes.** `web/vyrn-ui.js` reads what the markup states, such as `role="tablist"`, and names no component.
-4. **HTML's facts are data.** `std/htmlspec.json` holds elements, attributes and content models, and `std/vyx-hints` judges by it.
+4. **HTML's facts are data.** `std/html/specification.json` holds elements, attributes and content models, and `std/vyx/hints` judges by it.
 5. **Composition is what gets checked.** A nesting fault exists between two files that are both valid alone, so the check replaces each component call by its template and reports in the file that joins the two.
 6. **A variant is data.** A theme file names the axes, such as `color`, and the properties each value sets. `std/theme` writes a type per axis, so a misspelled variant does not compile, and computes the contrast of the pairs the file states, over every combination and both colour schemes.
 7. **State has one spelling.** A primitive shows its state as an attribute the browser sets, such as `open` or `aria-expanded`, and as `data-state` only where no native attribute exists.

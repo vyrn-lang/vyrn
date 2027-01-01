@@ -23,7 +23,7 @@ const FIXTURE: &str = r#"fn main() -> Int64 {
     return 0
 }
 import { print } from "std/io"
-import { writeFile } from "std/fs"
+import { writeFile } from "std/files"
 "#;
 
 /// A WASI stub: one preopened directory, a `path_open` that always succeeds, and

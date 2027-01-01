@@ -5,7 +5,7 @@
 /// lists the commands, which the page's palette, help and keys read, and
 /// `site/play/hosts.json` the hosts whose repositories the page opens.
 import { assert, assertEq } from "std/assert"
-import { listDir, readFile } from "std/fs"
+import { listDir, readFile } from "std/files"
 import { isNone } from "std/option"
 
 type Row = { id: String, title: String, about: String, group: String, path: Option<String> }

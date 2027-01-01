@@ -61,7 +61,7 @@
 /// match starts and ends on a character boundary.
 
 import { catalogue } from "std/i18n"
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as rx from syntax("./regex.syntax")
 import * as say from catalogue("./regex.errors")

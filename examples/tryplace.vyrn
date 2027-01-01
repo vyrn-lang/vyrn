@@ -1,6 +1,6 @@
 // `if let Some(v) = s.tryAt(h)`.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { Json, JsonField, JStr, JObj } from "std/json"
 import { print } from "std/io"
 

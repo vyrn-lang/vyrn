@@ -1,4 +1,4 @@
-//! `ring` and `omega` over any type with std/arith's laws.
+//! `ring` and `omega` over any type with std/logic/arithmetic's laws.
 
 use super::*;
 
@@ -40,7 +40,7 @@ impl Prover<'_> {
     }
 
     /// The arithmetic of `ty` the tactic `by` reads, where `ty` proves the
-    /// laws it needs: std/arith's `Semiring` or `Ordered`.
+    /// laws it needs: std/logic/arithmetic's `Semiring` or `Ordered`.
     fn ops(&mut self, g: &Goal, ty: ExprId, by: &str) -> Res<Ops> {
         let mut op = |p: &str, m: &str| {
             let (p, m) = (self.s.store().name(p), self.s.store().name(m));
@@ -48,11 +48,11 @@ impl Prover<'_> {
         };
         let found = (op("Add", "add"), op("Mul", "mul"), op("FromNat", "fromNat"));
         let (protocol, law) = match by {
-            "ring" => ("std.arith.Semiring", "sumSwap"),
-            _ => ("std.arith.Ordered", "reach"),
+            "ring" => ("std.logic.arithmetic.Semiring", "sumSwap"),
+            _ => ("std.logic.arithmetic.Ordered", "reach"),
         };
         let proved = op(protocol, law);
-        let sub = op("Sub", "sub").filter(|_| op("std.arith.Ring", "undo").is_some());
+        let sub = op("Sub", "sub").filter(|_| op("std.logic.arithmetic.Ring", "undo").is_some());
         let sort = self.s.infer(ty).ok();
         let level = sort.and_then(|t| match self.s.store().node(t) {
             Expr::Sort(l) => match self.s.store().level_node(l) {
@@ -67,8 +67,12 @@ impl Prover<'_> {
             let ty = self.type_name(g, ty);
             let protocol = protocol.rsplit('.').next().unwrap_or(protocol);
             let why = match param {
-                true => format!("`{by}` needs the bound `{ty}: {protocol}`, std/arith's"),
-                false => format!("`{by}` needs an impl of std/arith's `{protocol}` for `{ty}`"),
+                true => {
+                    format!("`{by}` needs the bound `{ty}: {protocol}`, std/logic/arithmetic's")
+                }
+                false => format!(
+                    "`{by}` needs an impl of std/logic/arithmetic's `{protocol}` for `{ty}`"
+                ),
             };
             return Err(self.fail(g, &why));
         };
@@ -95,7 +99,7 @@ impl Prover<'_> {
         shown.rsplit('.').next().unwrap_or(&shown).to_string()
     }
 
-    /// std/arith's `name`, a theorem about any type with the laws, at the
+    /// std/logic/arithmetic's `name`, a theorem about any type with the laws, at the
     /// type of `ops`, applied to `args`.
     fn about(&mut self, g: &Goal, name: &str, ops: Ops, args: &[ExprId]) -> Res<ExprId> {
         let n = format!("{}.{name}", vyrn_logic::ARITH);
@@ -111,7 +115,9 @@ impl Prover<'_> {
                 let ty = self.type_name(g, ops.ty);
                 let law = taken.map_or(String::new(), |t| self.s.store().show_name(t.member));
                 let why = match vyrn_logic::LAWS.contains(&&*law) || law == EQUALS {
-                    true => format!("`{ty}` needs an impl of std/lawful's `LawfulEq`"),
+                    true => {
+                        format!("`{ty}` needs an impl of std/logic/lawful-equality's `LawfulEq`")
+                    }
                     false => format!("`{ty}` has no proved `{law}` to use here"),
                 };
                 return Err(self.fail(g, &why));
@@ -121,7 +127,7 @@ impl Prover<'_> {
         Ok(self.s.store().apps(out, args))
     }
 
-    /// std/arith's `name` applied to `args`.
+    /// std/logic/arithmetic's `name` applied to `args`.
     fn arith(&mut self, name: &str, args: &[ExprId]) -> ExprId {
         let c = self.cnst(&format!("{}.{name}", vyrn_logic::ARITH), &[]);
         self.s.store().apps(c, args)
@@ -148,7 +154,7 @@ impl Prover<'_> {
         self.s.store().nat_lit(n.into())
     }
 
-    /// The constructor `ctor` of std/arith's `Term`.
+    /// The constructor `ctor` of std/logic/arithmetic's `Term`.
     fn part(&mut self, ctor: &str, args: &[ExprId]) -> ExprId {
         self.arith(&format!("Term.{ctor}"), args)
     }
@@ -197,7 +203,7 @@ impl Prover<'_> {
         (made && self.s.is_def_eq(e, number).unwrap_or(false)).then_some(n)
     }
 
-    /// `s` as a `std.arith.Signed`, and the `Term` it takes away.
+    /// `s` as a `std.logic.arithmetic.Signed`, and the `Term` it takes away.
     fn signed(&mut self, s: &Shape) -> (ExprId, ExprId) {
         s.minus.unwrap_or_else(|| {
             let whole = self.arith("Signed.Whole", &[s.up]);
@@ -206,7 +212,7 @@ impl Prover<'_> {
     }
 
     /// Where `a` or `b` has a difference, both as `Signed`, and the two sums
-    /// `std.arith.cross` moves a relation of them to.
+    /// `std.logic.arithmetic.cross` moves a relation of them to.
     fn crossed(&mut self, a: &Shape, b: &Shape) -> Option<([ExprId; 2], [ExprId; 2])> {
         a.minus.or(b.minus)?;
         let ((sa, da), (sb, db)) = (self.signed(a), self.signed(b));
@@ -215,7 +221,7 @@ impl Prover<'_> {
         Some(([sa, sb], [low, high]))
     }
 
-    /// `e`, the operation `op` of `x` and `y`, as `std.arith.part` splits it.
+    /// `e`, the operation `op` of `x` and `y`, as `std.logic.arithmetic.part` splits it.
     fn joins(&mut self, op: Op, e: ExprId, [x, y]: [Shape; 2], ops: Ops) -> Shape {
         let plain = x.minus.or(y.minus).is_none();
         let (ctor, signed) = match op {
@@ -279,7 +285,7 @@ impl Prover<'_> {
         self.part(ctor, &sides)
     }
 
-    /// `e` as a `std.arith.Term` over `atoms`. A constructor application
+    /// `e` as a `std.logic.arithmetic.Term` over `atoms`. A constructor application
     /// that is definitionally `x + 1` or `0` reads as that.
     fn reflect(&mut self, g: &Goal, e: ExprId, ops: Ops, atoms: &mut Vec<ExprId>) -> Res<Shape> {
         let whole = |up| Shape { up, minus: None };
@@ -402,7 +408,7 @@ impl Prover<'_> {
         let sa = self.linear(g, a, ops, &mut atoms)?;
         let sb = self.linear(g, b, ops, &mut atoms)?;
         // A type with nothing below zero has that of each atom.
-        let natural = ["std.arith.Natural", "floor"].map(|n| self.s.store().name(n));
+        let natural = ["std.logic.arithmetic.Natural", "floor"].map(|n| self.s.store().name(n));
         if let Some(floor) = self.member(g, ty, natural[0], natural[1]) {
             for (i, a) in atoms.iter().enumerate() {
                 let i_lit = self.lit(i as u128);
@@ -451,7 +457,7 @@ impl Prover<'_> {
     }
 
     /// The proof that `low` is at most `high` over `atoms`, from `facts`, by
-    /// std/arith's `orderOf` and the certificate the search finds.
+    /// std/logic/arithmetic's `orderOf` and the certificate the search finds.
     fn order(
         &mut self,
         g: &Goal,

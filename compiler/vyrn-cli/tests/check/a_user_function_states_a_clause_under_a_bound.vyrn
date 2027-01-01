@@ -3,7 +3,7 @@
 // whose types do not reads nothing, so the promise that needs it is refused,
 // naming the missing impl. A generic key stored as a copy is the key the
 // clause names: the copy is its value.
-import { LawfulEq, LawfulHash } from "std/lawful"
+import { LawfulEq, LawfulHash } from "std/logic/lawful-equality"
 
 fn remember<V: Eq>(m: modify Map<Int64, V>, k: Int64, v: consume V) where V: LawfulEq => m.has(k) {
     m[k] = v

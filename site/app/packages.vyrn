@@ -1,17 +1,17 @@
 import { Json, JsonField, JArr } from "std/json"
-import { parseJson } from "std/jsonread"
-import { fieldsOf, fieldAt, tagOf } from "std/jsondec"
+import { parseJson } from "std/json/reader"
+import { fieldsOf, fieldAt, tagOf } from "std/json/decoder"
 import { apiHref, apiKnown, apiModules, exportPhrase } from "./docs"
 import { examplesUsing } from "./stdgraph"
 import { blob } from "./repo"
 import { ghSpec } from "./github"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { blurbFrom } from "./meta"
 import { entriesOf } from "./gensrc"
 import { readmeHtml } from "./markdown"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 export type Package = { export slug: String, export name: String, kind: String, export summary: String, exports: Int64, deps: Int64, href: String }
 
