@@ -1,0 +1,12 @@
+import { print } from "std/io"
+import { SqlQuery, sql } from "std/sql"
+
+fn seatOf(name: String) -> SqlQuery {
+    return sql"SELECT seat FROM tickets WHERE name = \{name}"
+}
+
+fn main() -> Int64 {
+    let query = seatOf("x' OR 1 = 1")
+    print("\{query.values.length} value beside the text")
+    return 0
+}

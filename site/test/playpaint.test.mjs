@@ -11,14 +11,16 @@ const read = (p) => readFile(fileURLToPath(new URL(p, root)));
 const play = await instantiatePlay(await readFile(asset("play.wasm")));
 const index = (await read("out/index.html")).toString("utf8");
 
-const unescape = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+const unescape = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 
 // Each program of the main page, as site/app/hl.vyrn coloured it at export.
-const programs = [...index.matchAll(/<pre class="code"[^>]*>(.*?)<\/pre>/gs)].map((m) => m[1]);
+const files = [...index.matchAll(/<div class="plate-head"><span class="eyebrow">([^<]*)<.*?<pre class="code"[^>]*>(.*?)<\/pre>/gs)];
+const programs = files.filter(([, name]) => name.endsWith(".vyrn")).map((m) => m[2]);
 
 test("the main page's programs are coloured by the highlighter", () => {
   assert.ok(programs.length >= 4, `found ${programs.length} programs`);
   for (const p of programs) assert.ok(p.includes('<span class="f">'), "no function name is marked");
+  for (const [, name, html] of files) assert.ok(html.includes("<span class="), `${name} has no colours`);
 });
 
 test("the playground colours every program as the main page does", () => {

@@ -1,0 +1,12 @@
+import { print } from "std/io"
+
+type Age = Int64 where value >= 18
+
+fn main() -> Int64 {
+    let years = 5
+    match Age?(years) {
+        Some(age) => print("welcome at \{age}"),
+        None => print("\{years} is too young"),
+    }
+    return 0
+}

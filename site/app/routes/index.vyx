@@ -1,24 +1,37 @@
 <script>
-import { Head } from "std/ui"
-import { InstallTarget } from "../shape"
+import { Head, stylesheet } from "std/ui"
+import { Feature, InstallTarget } from "../shape"
 import { pageHeadOf } from "../nav"
 import { shellHtml } from "../code"
 import { installTargets } from "../site"
 import { say } from "../say"
-import { doorHref, home, panelOf, speedBars, speedSpread } from "../home"
+import { Markup, TrustedMarkup } from "std/html"
+import { Chart } from "../bench"
+import { barsOf } from "../pictures"
+import { chartTabs, doorHref, home, opening, panesOf, speedCharts, tabsOf, triesOf, walks } from "../home"
 
 export fn head() -> Head {
-    return pageHeadOf("/")
+    let mut out = pageHeadOf("/")
+    out.nodes.push(stylesheet("/home.css"))
+    return out
 }
 
 fn osId(p: InstallTarget) -> String {
     return "os-" + p.id
 }
+
+fn hueOf(f: Feature) -> String {
+    return "--hue:\{f.hue}"
+}
+
+fn barsIn(c: Chart) -> Markup {
+    return TrustedMarkup(barsOf(c.bars))
+}
 </script>
 
 <template>
 <main class="page home">
-    <section class="row">
+    <section class="row top">
         <div>
             <h1>A systems language with the expressiveness of TypeScript</h1>
             <p class="lede">Write a rule on a type. The compiler proves that the program keeps it, or adds a check, or refuses the program. Vyrn compiles to native code and WebAssembly.</p>
@@ -40,34 +53,39 @@ fn osId(p: InstallTarget) -> String {
             </fieldset>
             <div class="acts"><a class="cta" href="/guide/getting-started.html">Get started</a><a class="cta second" href="/play.html">Open the playground</a></div>
         </div>
-        <CodePanel :panel="panelOf(home().opening)"/>
+        <div class="stage agebox" data-age>
+            <label class="ager"><span>Change the age</span><input type="range" min="0" max="40" value="5" disabled="disabled"/></label>
+            <CodePanel :panel="opening()"/>
+        </div>
     </section>
 
-    <section class="row" v-for="p in home().points" :key="p.id" :id="p.id">
+    <section class="row" v-for="f in home().groups" :key="f.id" :id="f.id" :style="hueOf(f)">
         <div>
-            <h2>{{ p.heading }}</h2>
-            <p v-html="say(p.text)"></p>
-            <p><a class="more" :href="doorHref(p.more)">{{ p.more.label }}</a></p>
+            <p class="tag">{{ f.label }}</p>
+            <h2>{{ f.heading }}</h2>
+            <p v-html="say(f.text)"></p>
+            <ul class="chips">
+                <li v-for="d in f.items" :key="d.path"><a :href="doorHref(d)">{{ d.label }}</a></li>
+            </ul>
         </div>
-        <CodePanel :panel="panelOf(p.code)"/>
-    </section>
-
-    <section class="row" id="speed">
-        <div>
-            <h2>Native programs run about as fast as C and Rust</h2>
-            <p>The bars add up the run times of the ten Benchmarks Game programs on one machine. {{ speedSpread() }}</p>
-            <p><a class="more" href="/benchmarks.html">Results by program</a></p>
+        <div class="stage">
+            <Tries v-if="triesOf(f).length > 0" :label="f.label" :tabs="tabsOf(f.id, triesOf(f))" :panes="panesOf(f.id, triesOf(f))" :walk="walks(f)"/>
+            <Tabs v-else class="switch race" :label="f.label" :tabs="chartTabs()">
+                <TabPane v-for="c in speedCharts()" :key="c.id" :id="c.id">
+                    <div v-html="barsIn(c)"></div>
+                    <p class="note">{{ c.note }}</p>
+                </TabPane>
+            </Tabs>
         </div>
-        <div v-html="speedBars()"></div>
     </section>
 
     <section class="next" id="more">
-        <h2>Also in Vyrn</h2>
+        <h2>What comes with it</h2>
         <div class="racks">
             <div v-for="r in home().racks" :key="r.heading">
                 <h3>{{ r.heading }}</h3>
-                <ul>
-                    <li v-for="d in r.items" :key="d.path"><a :href="doorHref(d)">{{ d.label }}</a><span v-html="say(d.text)"></span></li>
+                <ul class="chips">
+                    <li v-for="d in r.items" :key="d.path"><a :href="doorHref(d)">{{ d.label }}</a></li>
                 </ul>
             </div>
         </div>

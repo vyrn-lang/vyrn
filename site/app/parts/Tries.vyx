@@ -1,0 +1,17 @@
+<script>
+import { Tab } from "std/components"
+import { Pane } from "../home"
+import { say } from "../say"
+
+props { label: String, tabs: Array<Tab>, panes: Array<Pane>, walk: Bool }
+</script>
+
+<template>
+<Tabs class="switch" :label="label" :tabs="tabs" :data-walk="walk">
+    <TabPane v-for="p in panes" :key="p.id" :id="p.id">
+        <div v-html="p.drawing"></div>
+        <p class="note" v-html="say(p.note)"></p>
+        <CodePanel :panel="p.panel"/>
+    </TabPane>
+</Tabs>
+</template>

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";
-import { play, sheet as css, site } from "./sheet.mjs";
+import { home, play, sheet as css, site } from "./sheet.mjs";
 
 const strip = (text) => text.replace(/\/\*[\s\S]*?\*\//g, "");
 const bare = strip(css);
@@ -97,8 +97,8 @@ test("the playground sets its sizes in one rule, a second one for a finger, and 
   assert.match(strip(play), /--ed-lh: 19px/);
 });
 
-test("each sheet stays inside its byte ceiling, both halves", () => {
-  for (const [name, text, raw, zipped] of [["style.css", site, 81100, 16500], ["play.css", play, 36300, 7400]]) {
+test("each sheet stays inside its byte ceiling", () => {
+  for (const [name, text, raw, zipped] of [["style.css", site, 78600, 15900], ["play.css", play, 36300, 7400], ["home.css", home, 12600, 3200]]) {
     const shipped = strip(text).replace(/\n[ \t]*(?=\n)/g, "").replace(/\n{2,}/g, "\n");
     assert.ok(shipped.length <= raw, `the published ${name} is ${shipped.length} bytes, ceiling ${raw}`);
     const gz = gzipSync(Buffer.from(shipped, "utf8"), { level: 9 }).length;

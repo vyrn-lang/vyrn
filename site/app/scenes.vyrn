@@ -1,0 +1,73 @@
+/// The drawings of the main page, in the colour of their group. The note of a tab says the
+/// same in words, so a drawing is hidden from a screen reader.
+import { Chip, Columns, Count, Drawing, Grid, Odds, Room, Rooms } from "./shape"
+import { escapeHtml } from "./code"
+import { max } from "std/math"
+import { Markup, TrustedMarkup } from "std/html"
+import { assert, assertEq } from "std/assert"
+
+export fn drawingHtml(d: Drawing) -> Markup {
+    return TrustedMarkup(match d {
+        Rooms(rooms, arrows) => roomsHtml(rooms, arrows),
+        Columns(values, find, broken) => columnsHtml(values, find, broken),
+        Odds(side) => oddsHtml(side),
+        Grid(cells, waves) => gridHtml(cells, waves),
+    })
+}
+
+fn roomsHtml(rooms: Array<Room>, arrows: Bool) -> String {
+    let mut out = "<div class=\"rooms\{if arrows { " arrows" } else { "" }}\" aria-hidden=\"true\">"
+    let mut at = 0
+    for room in rooms {
+        out = out + "<div class=\"room\"><b>\{escapeHtml(room.name)}</b><div>"
+        for chip in room.chips {
+            out = out + "<span class=\"chip \{chip.tone}\" style=\"--i:\{at}\">\{escapeHtml(chip.text)}</span>"
+            at += 1
+        }
+        out = out + "</div></div>"
+    }
+    return out + "</div>"
+}
+
+fn columnsHtml(values: Array<Count>, find: Int64, broken: Int64) -> String {
+    let mut most = 1
+    for v in values {
+        most = max(most, v)
+    }
+    let mut out = "<div class=\"columns\" aria-hidden=\"true\" style=\"--find:\{find * 100 / most}%\">"
+    for i in 0..values.length {
+        let bad = if i >= broken { " class=\"bad\"" } else { "" }
+        out = out + "<i\{bad} style=\"--h:\{values[i] * 100 / most}%;--i:\{i}\"><b>\{values[i]}</b></i>"
+    }
+    return out + "<u><b>\{find}</b></u></div>"
+}
+
+fn oddsHtml(side: Int64) -> String {
+    let mut out = "<div class=\"odds\" aria-hidden=\"true\" style=\"--side:\{side}\">"
+    for y in 0..side {
+        for x in 0..side {
+            out = out + "<i style=\"--i:\{max(x, y)}\"></i>"
+        }
+    }
+    return out + "</div>"
+}
+
+fn gridHtml(cells: Int64, waves: Int64) -> String {
+    let mut out = "<div class=\"cells\" aria-hidden=\"true\">"
+    let mut i = 0
+    while i < cells {
+        out = out + "<i style=\"--i:\{i * waves / max(cells, 1)}\"></i>"
+        i += 1
+    }
+    return out + "</div>"
+}
+
+test "the odd numbers make the square" {
+    assertEq(oddsHtml(5).split("--i:4").length - 1, 9)
+    assertEq(oddsHtml(5).split("<i ").length - 1, 25)
+}
+
+test "a grid lights in as many steps as it has waves" {
+    assert(gridHtml(8, 2).contains("--i:1"))
+    assert(!gridHtml(8, 2).contains("--i:2"))
+}

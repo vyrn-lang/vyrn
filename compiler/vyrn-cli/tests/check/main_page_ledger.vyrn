@@ -1,0 +1,10 @@
+import { syntax } from "std/syntax"
+import { LedgerText, parsedLedger } from syntax("./main_page_ledger.syntax")
+
+fn entries(text: LedgerText) -> Int64 {
+    return parsedLedger(text).lines.length
+}
+
+fn main() -> Int64 {
+    return entries("pay rent 1200 pay power lots")
+}

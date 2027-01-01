@@ -1,59 +1,257 @@
-/// The main page: the program beside its heading, a section for each point, the engines
-/// its chart compares, what else there is, and where a reader goes next.
-import type { HomePage, Point, Refused, Booked, Rack, Door } from "./app/shape"
+/// The main page: the program beside its heading, the groups of key features, the engines
+/// its charts compare, what comes with the language, and where a reader goes next.
+import type { HomePage, Feature, Tried, Charted, Try, Written, Paused, Booked, Rooms, Room, Chip, Columns, Odds, Grid, Rack, Door } from "./app/shape"
 
 HomePage {
-    opening: Refused { refused: "age" },
-    points: [
-        Point {
+    opening: "age.vyrn",
+    groups: [
+        Feature {
+            id: "rules",
+            label: "Rules and proofs",
+            hue: 265,
+            heading: "The compiler proves your rules",
+            text: "A rule is part of a type or a function. Each use is proved, checked when the program runs, or refused.",
+            shows: Tried {
+                tries: [
+                    Try {
+                        label: "Sorted",
+                        code: Written { written: "sorted.vyrn" },
+                        note: "A binary search needs a sorted array, and `sort` promises one.",
+                        drawing: Columns { values: [17, 30, 41], find: 18, broken: 3 },
+                    },
+                    Try {
+                        label: "After a push",
+                        code: Written { written: "ages.vyrn" },
+                        note: "The push can break the order, and the search after it does not compile.",
+                        drawing: Columns { values: [17, 30, 41, 25], find: 18, broken: 3 },
+                    },
+                    Try {
+                        label: "Theorem",
+                        code: Booked { booked: "firsttheorem" },
+                        note: "1 + 3 + 5 + 7 + 9 is a square. The proof covers every such sum.",
+                        drawing: Odds { side: 5 },
+                    },
+                    Try {
+                        label: "Known later",
+                        code: Written { written: "admit.vyrn" },
+                        note: "A value from outside is checked when the program runs, and the result is an `Option`.",
+                        drawing: Rooms { rooms: [Room { name: "years", chips: [Chip { text: "5", tone: "plain" }] }, Room { name: "Age?", chips: [Chip { text: "value >= 18", tone: "bad" }] }, Room { name: "Option", chips: [Chip { text: "None", tone: "good" }] }], arrows: true },
+                    },
+                ],
+                walk: false,
+            },
+            items: [
+                Door { label: "Types with a rule", text: "", path: "/guide/values#validated" },
+                Door { label: "Clauses", text: "", path: "/guide/rules#clauses" },
+                Door { label: "Theorems", text: "", path: "/guide/theorems" },
+                Door { label: "Proved modules", text: "", path: "/guide/proved" },
+            ],
+        },
+        Feature {
             id: "memory",
+            label: "Memory",
+            hue: 160,
             heading: "Memory is freed without a garbage collector",
-            text: "Each value has one owner, and its memory is freed when the owner ends. A parameter states what the function does with its argument: read it, `modify` it or `consume` it. `redeem` consumes the ticket, so the line that reads it afterwards does not compile.",
-            code: Refused { refused: "ticket" },
-            more: Door { label: "Ownership", text: "", path: "/guide/ownership" },
+            text: "Each value has one owner, and it is freed where its owner ends.",
+            shows: Tried {
+                tries: [
+                    Try {
+                        label: "Made",
+                        code: Paused { paused: "seat.vyrn", at: "let t =", printed: 0 },
+                        note: "`main` owns the ticket.",
+                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "ticket 12A", tone: "good" }] }, Room { name: "redeem", chips: [] }], arrows: false },
+                    },
+                    Try {
+                        label: "Read",
+                        code: Paused { paused: "seat.vyrn", at: "show(t)", printed: 1 },
+                        note: "`show` reads the ticket. `main` still owns it.",
+                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "ticket 12A", tone: "good" }] }, Room { name: "show", chips: [Chip { text: "reads", tone: "ghost" }] }], arrows: false },
+                    },
+                    Try {
+                        label: "Given away",
+                        code: Paused { paused: "seat.vyrn", at: "redeem(t)", printed: 3 },
+                        note: "`redeem` takes the ticket and frees it at its end.",
+                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "ticket", tone: "ghost" }] }, Room { name: "redeem", chips: [Chip { text: "ticket 12A", tone: "good" }] }, Room { name: "freed", chips: [Chip { text: "12A", tone: "ghost" }] }], arrows: true },
+                    },
+                    Try {
+                        label: "Used again",
+                        code: Written { written: "ticket.vyrn" },
+                        note: "Reading a ticket after it was given away does not compile.",
+                        drawing: Rooms { rooms: [Room { name: "main", chips: [Chip { text: "t.seat", tone: "bad" }] }, Room { name: "redeem", chips: [Chip { text: "ticket 12A", tone: "good" }] }], arrows: true },
+                    },
+                ],
+                walk: true,
+            },
+            items: [
+                Door { label: "Ownership", text: "", path: "/guide/ownership#capabilities" },
+                Door { label: "Regions", text: "", path: "/guide/ownership#regions" },
+                Door { label: "Copies", text: "", path: "/guide/copies#rule" },
+                Door { label: "Your own release", text: "", path: "/guide/ownership#release" },
+            ],
         },
-        Point {
-            id: "facts",
-            heading: "A result keeps the facts proved about it",
-            text: "`sort` returns an array that is known to be sorted, and the binary search `lowerBound` requires one. The push can break the order, so the compiler refuses the search and names the push.",
-            code: Refused { refused: "ages" },
-            more: Door { label: "Facts about data", text: "", path: "/guide/invariants" },
+        Feature {
+            id: "types",
+            label: "Types",
+            hue: 295,
+            heading: "A new case shows you what to change",
+            text: "`match` covers every case of a union. When a case is added, the compiler names each `match` that lacks it.",
+            shows: Tried {
+                tries: [
+                    Try {
+                        label: "Every case",
+                        code: Written { written: "shapes.vyrn" },
+                        note: "Each shape has its line in `match`.",
+                        drawing: Rooms { rooms: [Room { name: "Shape", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }] }, Room { name: "match", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }] }], arrows: false },
+                    },
+                    Try {
+                        label: "A new case",
+                        code: Written { written: "line.vyrn" },
+                        note: "`Shape` gains a line, and `match` lacks it.",
+                        drawing: Rooms { rooms: [Room { name: "Shape", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }, Chip { text: "╱ Line", tone: "good" }] }, Room { name: "match", chips: [Chip { text: "● Circle", tone: "good" }, Chip { text: "■ Square", tone: "good" }, Chip { text: "╱ Line", tone: "bad" }] }], arrows: false },
+                    },
+                ],
+                walk: false,
+            },
+            items: [
+                Door { label: "Unions", text: "", path: "/guide/unions" },
+                Door { label: "Open lists", text: "", path: "/guide/unions#any" },
+                Door { label: "Sizes in types", text: "", path: "/guide/generics#constants" },
+                Door { label: "Operators", text: "", path: "/guide/operators" },
+            ],
         },
-        Point {
-            id: "server",
-            heading: "A web server is one function",
-            text: "`vyrn serve` calls `handle` for each request. Routes, JSON, WebSockets and HTML components are modules of the standard library.",
-            code: Booked { booked: "webhello" },
-            more: Door { label: "Web servers", text: "", path: "/web/server" },
+        Feature {
+            id: "functions",
+            label: "Functions",
+            hue: 85,
+            heading: "A function states its effects",
+            text: "`effects pure` allows no printing, no files and no allocation, also in everything that the function calls.",
+            shows: Tried {
+                tries: [
+                    Try {
+                        label: "Pure",
+                        code: Written { written: "double.vyrn" },
+                        note: "`double` only computes.",
+                        drawing: Rooms { rooms: [Room { name: "in", chips: [Chip { text: "21", tone: "plain" }] }, Room { name: "double", chips: [Chip { text: "n + n", tone: "good" }] }, Room { name: "out", chips: [Chip { text: "42", tone: "plain" }] }], arrows: true },
+                    },
+                    Try {
+                        label: "Prints",
+                        code: Written { written: "noisy.vyrn" },
+                        note: "The same clause with a `print` inside does not compile.",
+                        drawing: Rooms { rooms: [Room { name: "in", chips: [Chip { text: "21", tone: "plain" }] }, Room { name: "double", chips: [Chip { text: "print", tone: "bad" }, Chip { text: "n + n", tone: "good" }] }, Room { name: "out", chips: [Chip { text: "42", tone: "plain" }] }], arrows: true },
+                    },
+                    Try {
+                        label: "On every core",
+                        code: Written { written: "squares.vyrn" },
+                        note: "`parMap` runs a function on all CPU threads.",
+                        drawing: Rooms { rooms: [Room { name: "thread 1", chips: [Chip { text: "1", tone: "plain" }, Chip { text: "1", tone: "good" }] }, Room { name: "thread 2", chips: [Chip { text: "2", tone: "plain" }, Chip { text: "4", tone: "good" }] }, Room { name: "thread 3", chips: [Chip { text: "3", tone: "plain" }, Chip { text: "9", tone: "good" }] }], arrows: false },
+                    },
+                ],
+                walk: false,
+            },
+            items: [
+                Door { label: "Effects", text: "", path: "/guide/functions#effects" },
+                Door { label: "Closures", text: "", path: "/guide/functions#closures" },
+                Door { label: "Tasks", text: "", path: "/guide/tasks" },
+                Door { label: "Streams", text: "", path: "/guide/streams" },
+            ],
         },
-        Point {
-            id: "gpu",
-            heading: "The same program runs on the GPU or the CPU",
-            text: "`Gpu.open()` returns the GPU if one exists, otherwise the program continues on all CPU threads. The functions are ordinary Vyrn, and the results are the same on both.",
-            code: Booked { booked: "gpumap" },
-            more: Door { label: "Work on the GPU", text: "", path: "/guide/gpu" },
+        Feature {
+            id: "languages",
+            label: "Other languages",
+            hue: 350,
+            heading: "Write other languages inside Vyrn",
+            text: "The compiler reads the text of each language, your own included, and shows an error at its place in the text.",
+            shows: Tried {
+                tries: [
+                    Try {
+                        label: "Your own",
+                        code: Written { written: "ledger.vyrn" },
+                        note: "An amount is a number, and `lots` is not.",
+                        drawing: Rooms { rooms: [Room { name: "line 1", chips: [Chip { text: "pay", tone: "plain" }, Chip { text: "rent", tone: "good" }, Chip { text: "1200", tone: "good" }] }, Room { name: "line 2", chips: [Chip { text: "pay", tone: "plain" }, Chip { text: "power", tone: "good" }, Chip { text: "lots", tone: "bad" }] }], arrows: false },
+                    },
+                    Try {
+                        label: "Its grammar",
+                        code: Written { written: "ledger.syntax" },
+                        note: "This file is the whole language. The parser and its types are generated from it.",
+                        drawing: Rooms { rooms: [Room { name: "keyword", chips: [Chip { text: "pay", tone: "plain" }] }, Room { name: "name", chips: [Chip { text: "[a-z]+", tone: "good" }] }, Room { name: "number", chips: [Chip { text: "[0-9]+", tone: "good" }] }], arrows: true },
+                    },
+                    Try {
+                        label: "Regular expressions",
+                        code: Written { written: "slug.vyrn" },
+                        note: "A pattern is compiled with the program, and a `]` is missing here.",
+                        drawing: Rooms { rooms: [Room { name: "pattern", chips: [Chip { text: "[a-z]+", tone: "good" }, Chip { text: "(-", tone: "plain" }, Chip { text: "[a-z+", tone: "bad" }, Chip { text: ")*", tone: "plain" }] }], arrows: false },
+                    },
+                    Try {
+                        label: "SQL",
+                        code: Written { written: "query.vyrn" },
+                        note: "The name travels beside the query, never as a part of its text.",
+                        drawing: Rooms { rooms: [Room { name: "text", chips: [Chip { text: "name = ?", tone: "good" }] }, Room { name: "value", chips: [Chip { text: "x' OR 1 = 1", tone: "plain" }] }], arrows: false },
+                    },
+                ],
+                walk: false,
+            },
+            items: [
+                Door { label: "Your own language", text: "", path: "/guide/languages" },
+                Door { label: "Generators", text: "", path: "/guide/generators" },
+                Door { label: "HTML components", text: "", path: "/vyx" },
+                Door { label: "JSON Schema", text: "", path: "/guide/json#import" },
+            ],
+        },
+        Feature {
+            id: "speed",
+            label: "Speed",
+            hue: 40,
+            heading: "Native programs run about as fast as C and Rust",
+            text: "Proved checks are left out, calls are direct, and no collector runs beside the program.",
+            shows: Charted {},
+            items: [
+                Door { label: "All results", text: "", path: "/benchmarks" },
+                Door { label: "What a line costs", text: "", path: "/guide/profiling#cost" },
+                Door { label: "Vectors", text: "", path: "/guide/simd" },
+                Door { label: "Threads", text: "", path: "/guide/threads" },
+            ],
+        },
+        Feature {
+            id: "targets",
+            label: "Where it runs",
+            hue: 215,
+            heading: "One program for the CPU, the GPU and the browser",
+            text: "`vyrn build` writes a native program or a WebAssembly module. A function for the GPU is an ordinary function.",
+            shows: Tried {
+                tries: [
+                    Try {
+                        label: "GPU or CPU",
+                        code: Booked { booked: "gpumap" },
+                        note: "`Gpu.open()` returns the GPU if one exists, otherwise the program uses all CPU threads.",
+                        drawing: Grid { cells: 160, waves: 16 },
+                    },
+                    Try {
+                        label: "Web server",
+                        code: Booked { booked: "webhello" },
+                        note: "`vyrn serve` calls `handle` for each request.",
+                        drawing: Rooms { rooms: [Room { name: "browser", chips: [Chip { text: "/greet/ada", tone: "plain" }] }, Room { name: "handle", chips: [Chip { text: "Request", tone: "good" }] }, Room { name: "browser", chips: [Chip { text: "hello, ada", tone: "plain" }] }], arrows: true },
+                    },
+                ],
+                walk: false,
+            },
+            items: [
+                Door { label: "Native and WebAssembly", text: "", path: "/tooling/commands#output" },
+                Door { label: "GPU", text: "", path: "/guide/gpu" },
+                Door { label: "C libraries", text: "", path: "/tooling/projects#c" },
+                Door { label: "Server and browser", text: "", path: "/web/api" },
+            ],
         },
     ],
     engines: ["vyrn-native", "c", "rust", "js"],
     racks: [
         Rack {
-            heading: "Language",
-            items: [
-                Door { label: "Unions", text: "A `match` that misses a case does not compile.", path: "/guide/unions" },
-                Door { label: "Your own types", text: "`==`, `print` and map keys work without extra code.", path: "/guide/protocols#derive" },
-                Door { label: "Open lists", text: "`Array<any Widget>` holds each type that implements `Widget`.", path: "/guide/unions#any" },
-                Door { label: "Effects", text: "`effects pure` on a function is checked by the compiler.", path: "/guide/functions#effects" },
-                Door { label: "Theorems", text: "A claim about all values, proved in Vyrn itself.", path: "/guide/theorems" },
-            ],
-        },
-        Rack {
             heading: "Standard library",
             items: [
-                Door { label: "CPU threads", text: "`parMap` runs a function on every core.", path: "/guide/threads" },
+                Door { label: "Web", text: "Servers, routes, WebSockets and HTML.", path: "/web/server" },
                 Door { label: "APIs", text: "RPC, REST, GraphQL and OpenAPI from one module.", path: "/web/api" },
-                Door { label: "Live updates", text: "Server-sent events and WebSockets.", path: "/web/live" },
-                Door { label: "User interfaces", text: "Vyx components: forms, menus, tables, diffs, file trees.", path: "/vyx" },
-                Door { label: "C libraries", text: "Declare a C function and call it.", path: "/tooling/projects#c" },
+                Door { label: "User interfaces", text: "Forms, menus, tables, diffs and file trees.", path: "/vyx" },
+                Door { label: "Data", text: "JSON, dates, decimals, maps, queues and heaps.", path: "/guide/collections" },
+                Door { label: "Security", text: "Password hashes, ids and tokens.", path: "/howto/passwords" },
             ],
         },
         Rack {

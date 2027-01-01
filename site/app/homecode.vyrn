@@ -1,0 +1,56 @@
+import { highlightRows } from "./hl"
+import { quotedList, branch, entriesOf, lookup } from "./gensrc"
+import { readFile } from "std/fs"
+
+/// The files of the main page: those of `home`, with the output recorded in the `.stdout`
+/// beside a program, and those of `checks` whose name starts with `prefix`, with what
+/// `vyrn check` prints in the `.stderr` beside a refused one. The compiler's tests
+/// `pagesays` and `check` compare both records with a run. `prefix` is left out of every
+/// name and text.
+export gen fn homeCode(home: String, checks: String, prefix: String) -> Code {
+    let mut lines: Array<Code> = []
+    let mut says: Array<Code> = []
+    let mut refused: Array<Code> = []
+    for file in entriesOf(home) {
+        if !isSource(file) {
+            continue
+        }
+        lines.push(rowsOf(file, readFile(home + "/" + file) ?? ""))
+        says.push(saidOf(file, readFile(home + "/" + file.replace(".vyrn", ".stdout")) ?? ""))
+    }
+    for entry in entriesOf(checks) {
+        if !entry.startsWith(prefix) || !isSource(entry) {
+            continue
+        }
+        let file = entry.replace(prefix, "")
+        lines.push(rowsOf(file, (readFile(checks + "/" + entry) ?? "").replace(prefix, "")))
+        if file.endsWith(".vyrn") {
+            says.push(saidOf(file, (readFile(checks + "/" + entry.replace(".vyrn", ".stderr")) ?? "").replace(prefix, "")))
+            refused.push(branch("file", file, vyrn"true"))
+        }
+    }
+    let linesFn = lookup("homeLines", "file", vyrn"Array<String>", lines, vyrn"[]")
+    let saysFn = lookup("homeSays", "file", vyrn"String", says, vyrn"\"\"")
+    let refusedFn = lookup("homeRefused", "file", vyrn"Bool", refused, vyrn"false")
+    return vyrn"""
+        /// A file of the main page, coloured, one string per line.
+        \{linesFn}
+        /// What a run of a program prints, or what the compiler prints for a refused one.
+        \{saysFn}
+        /// Whether the compiler refuses a program.
+        \{refusedFn}
+
+        """
+}
+
+fn isSource(file: String) -> Bool {
+    return file.endsWith(".vyrn") || file.endsWith(".syntax")
+}
+
+gen fn rowsOf(file: String, src: String) -> Code {
+    return branch("file", file, quotedList(highlightRows(src)))
+}
+
+gen fn saidOf(file: String, text: String) -> Code {
+    return branch("file", file, vyrn"\{text.trimEnd()}")
+}

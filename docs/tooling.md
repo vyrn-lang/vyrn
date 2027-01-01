@@ -1408,7 +1408,8 @@ in order, the icons, the menu, the titles and descriptions of the pages written
 as components, the group of each `std` module, the address of the site, the
 install commands, and the addresses that moved. `site/home.von`,
 `site/why.von` and `site/bench.von` hold the rows and the texts of those three pages. A
-refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`. The sidebar, the pager, the search index, the page heads, the sitemap and the
+refused program of the main page is `compiler/vyrn-cli/tests/check/main_page_<id>.vyrn`, and
+the others are in `site/home/`, with the output that `pagesays` compares in a `.stdout` file. The sidebar, the pager, the search index, the page heads, the sitemap and the
 Markdown copies are read from these files. `site/app/shape.vyrn` declares their
 types, so a missing field fails the build at its line.
 
