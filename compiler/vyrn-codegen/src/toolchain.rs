@@ -5,8 +5,10 @@
 //! the driver, because the wasm generation engine is an excluded
 //! crate and this crate is the nearest one both depend on.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 /// Step 1 of every tool's order: a variable naming a path, honoured only when
@@ -209,13 +211,7 @@ pub fn wasm2c_from(start: &Path) -> Result<Option<Wasm2c>, String> {
             exe.display()
         ));
     }
-    let version = Command::new(&exe)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| first_line(&o.stdout))
-        .unwrap_or_else(|| UNKNOWN_VERSION.to_string());
+    let version = version(&exe);
     Ok(Some(Wasm2c {
         exe,
         version,
@@ -589,20 +585,32 @@ pub fn find_clang() -> Option<PathBuf> {
 /// libc and linker, so no portable archive builds everywhere. Memoized for the
 /// process, because `--version` is a spawn on a hot path.
 pub fn clang_from() -> Option<(PathBuf, String, &'static str)> {
-    static FOUND: std::sync::OnceLock<Option<(PathBuf, String, &'static str)>> =
-        std::sync::OnceLock::new();
+    static FOUND: OnceLock<Option<(PathBuf, String, &'static str)>> = OnceLock::new();
     FOUND.get_or_init(discover_clang).clone()
 }
 
-/// The first line of `clang --version`, trimmed and not normalized, or
+/// What `exe --version` prints, or `None` if it does not run or fails. Each
+/// executable is asked once per process, since a spawn costs 10 ms and more; a
+/// second caller waits for the first one's answer.
+pub fn version_text(exe: &Path) -> Option<Arc<Vec<u8>>> {
+    type Answer = Arc<OnceLock<Option<Arc<Vec<u8>>>>>;
+    static ASKED: Mutex<BTreeMap<PathBuf, Answer>> = Mutex::new(BTreeMap::new());
+    let answer = {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        asked.entry(exe.to_path_buf()).or_default().clone()
+    };
+    let ask = || {
+        let out = Command::new(exe).arg("--version").output().ok()?;
+        out.status.success().then(|| Arc::new(out.stdout))
+    };
+    answer.get_or_init(ask).clone()
+}
+
+/// The first line of [`version_text`], trimmed and not normalized, or
 /// [`UNKNOWN_VERSION`].
-fn clang_version(exe: &Path) -> String {
-    Command::new(exe)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| first_line(&o.stdout))
+fn version(exe: &Path) -> String {
+    version_text(exe)
+        .and_then(|t| first_line(&t))
         .unwrap_or_else(|| UNKNOWN_VERSION.to_string())
 }
 
@@ -619,21 +627,20 @@ fn discover_clang() -> Option<(PathBuf, String, &'static str)> {
     if let Ok(c) = std::env::var("CLANG") {
         let p = PathBuf::from(c);
         if p.exists() {
-            let v = clang_version(&p);
+            let v = version(&p);
             return Some((p, v, "override: environment"));
         }
     }
     // If `clang --version` runs from PATH, use the bare name.
-    if let Ok(out) = Command::new("clang").arg("--version").output() {
-        if out.status.success() {
-            let v = first_line(&out.stdout).unwrap_or_else(|| UNKNOWN_VERSION.to_string());
-            return Some((PathBuf::from("clang"), v, "discovered: PATH"));
-        }
+    let named = PathBuf::from("clang");
+    if version_text(&named).is_some() {
+        let v = version(&named);
+        return Some((named, v, "discovered: PATH"));
     }
     if cfg!(windows) {
         let default = PathBuf::from(windows_clang!());
         if default.exists() {
-            let v = clang_version(&default);
+            let v = version(&default);
             return Some((default, v, concat!("discovered: ", windows_clang!())));
         }
     }

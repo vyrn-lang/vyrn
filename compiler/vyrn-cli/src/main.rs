@@ -4216,15 +4216,10 @@ import {{ benchOne }} from \"std/bench\"
         stem.to_string()
     };
     let out_path = dir.join(&exe_name);
+    let tools = Tools::ask(target, path);
     let world = vyrn_lower::analyze(&program);
-    let built = build_wasm2c(
-        p,
-        path,
-        &program,
-        world,
-        &out_path.to_string_lossy(),
-        target,
-    );
+    let out = out_path.to_string_lossy();
+    let built = build_wasm2c(p, path, &program, world, &out, tools);
     if built.is_err() {
         let _ = std::fs::remove_dir_all(&dir);
         return Err(ExitCode::FAILURE);
@@ -5615,7 +5610,10 @@ fn stem(path: &str) -> &str {
 fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // Before the compile, so a misspelled `nativeTarget` fails first. A wasm
     // build ignores it.
-    let native_target = if wasm { None } else { Some(p.native_target()?) };
+    let tools = match wasm {
+        true => None,
+        false => Some(Tools::ask(p.native_target()?, path)),
+    };
     let source = with_server_main(read_source(path)?);
     let (mut program, world) = p.checked(path, &source)?;
     let stem = stem(path);
@@ -5631,7 +5629,9 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
 
     // The emitter's module, written as is. The native route starts from the
     // same bytes.
-    if wasm {
+    if let Some(tools) = tools {
+        build_wasm2c(p, path, &program, world, &out_path, tools).map_err(|()| ExitCode::FAILURE)?;
+    } else {
         program.host.no_c = true;
         let bytes = failed(p.compile(path, &program, world))?;
         let c = failed(vyrn_cli::clib::rows(&bytes))?;
@@ -5644,10 +5644,6 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
             )));
         }
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
-    } else {
-        let target = native_target.unwrap_or(DEFAULT_NATIVE_TARGET);
-        build_wasm2c(p, path, &program, world, &out_path, target)
-            .map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
     Ok(ExitCode::SUCCESS)
@@ -5730,6 +5726,26 @@ fn wasm_opt(start: &Path, wasm: &Path) -> Result<(), ()> {
     }
 }
 
+/// The tools of a native build, asked for while the program is loaded and
+/// checked: each answers `--version`, which costs 10 ms and more. A program
+/// that is refused waits for none of them.
+struct Tools {
+    target: NativeTarget,
+    wasm2c: std::thread::JoinHandle<Wasm2cFound>,
+}
+
+type Wasm2cFound = Result<Option<vyrn_codegen::toolchain::Wasm2c>, String>;
+
+impl Tools {
+    fn ask(target: NativeTarget, path: &str) -> Tools {
+        let start = source_dir(path);
+        // `find_clang` keeps its answer, so the build that needs it waits there.
+        std::thread::spawn(find_clang);
+        let wasm2c = std::thread::spawn(move || vyrn_codegen::toolchain::wasm2c_from(&start));
+        Tools { target, wasm2c }
+    }
+}
+
 /// The native route: the program's wasm through wasm2c to C, compiled by clang
 /// with the WASI host and wabt's wasm-rt into an executable. Under `optimize`
 /// the module passes through [`wasm_opt`] first.
@@ -5741,11 +5757,12 @@ fn build_wasm2c(
     program: &vyrn_frontend::ast::Program,
     world: std::sync::Arc<vyrn_lower::World>,
     out_path: &str,
-    native_target: NativeTarget,
+    tools: Tools,
 ) -> Result<(), ()> {
     let optimize = p.flags.wasm_opt;
     let start = source_dir(path);
-    let w2c = match vyrn_codegen::toolchain::wasm2c_from(&start) {
+    let asked = (tools.wasm2c.join()).unwrap_or_else(|p| std::panic::resume_unwind(p));
+    let w2c = match asked {
         Ok(Some(t)) => t,
         Ok(None) => {
             eprintln!(
@@ -5794,7 +5811,7 @@ fn build_wasm2c(
         bytes = std::fs::read(&wasm_path)
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    let native = nativec::Native::open(&clang, &w2c, &simde, native_target)?;
+    let native = nativec::Native::open(&clang, &w2c, &simde, tools.target)?;
     let said = |e: String| eprintln!("error: {e}");
     let foreign = vyrn_cli::clib::rows(&bytes).map_err(said)?;
     let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;

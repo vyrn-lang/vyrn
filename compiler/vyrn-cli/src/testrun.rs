@@ -494,6 +494,11 @@ fn shuffle<T>(xs: &mut [T], seed: u64) {
 /// A file with no tests prints `no tests` and exits 0.
 pub(super) fn test_cmd(call: &Call) -> Outcome {
     let asked = Asked::of(call)?;
+    // A test ends within milliseconds, and proving checks away takes longer than
+    // running them. A measured run describes what a build ships.
+    if call.flags.profile.is_none() {
+        vyrn_lower::check::keep();
+    }
     let project = match call.pos.is_empty() {
         true => Project::of(None, call.flags.clone())?
             .manifest
