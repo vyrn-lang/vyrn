@@ -1,0 +1,3 @@
+a_byte_literal_arm_no_value_reaches_is_refused.vyrn:1:34: duplicate `97` arm
+a_byte_literal_arm_no_value_reaches_is_refused.vyrn:2:34: the values of UInt8 cannot be listed, so this `match` needs an arm `_`
+a_byte_literal_arm_no_value_reaches_is_refused.vyrn:3:45: the literal 97 never matches a value of type String
