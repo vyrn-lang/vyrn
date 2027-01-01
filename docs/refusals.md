@@ -2951,6 +2951,12 @@ this `push` has no place to write back to, so it would silently do nothing. Its 
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
 
+## PatRangeEnd
+
+a range in a pattern ends at an integer or a byte literal, found {found}
+
+[Example](../compiler/vyrn-cli/tests/check/a_range_ends_at_a_literal.vyrn)
+
 ## UnexpectedToken
 
 unexpected token in expression: {found}
