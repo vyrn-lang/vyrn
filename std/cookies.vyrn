@@ -9,11 +9,12 @@
 ///     if let Some(session) = sent["session"] {
 ///         return Response.text(200, "text/plain", "hello again, \{session}")
 ///     }
-///     let fresh = cookie("session", "a1b2").lasting(3600)
+///     let fresh = cookie("session", "a1b2").lasting(Duration.hours(1))
 ///     return Response.text(200, "text/plain", "hello").with("Set-Cookie", fresh.line())
 /// }
 /// ```
 
+import { Duration } from "std/duration"
 import { HeaderName, HeaderValue, Request } from "std/message"
 import { assertEq } from "std/assert"
 
@@ -61,7 +62,7 @@ export type Cookie = {
     export value: CookieValue,
     export path: CookieScope,
     export domain: CookieScope,
-    export maxAge: Option<Int64>,
+    export maxAge: Option<Duration>,
     export httpOnly: Bool,
     export secure: Bool,
     export sameSite: SameSite,
@@ -85,10 +86,10 @@ export fn cookie(name: HeaderName, value: CookieValue) -> Cookie {
 }
 
 impl Cookie {
-    /// This cookie, kept for `seconds`; 0 removes the one the browser holds.
-    fn lasting(consume self, seconds: Int64) -> Cookie {
+    /// This cookie, kept for `time`; no time at all removes the one the browser holds.
+    fn lasting(consume self, time: Duration) -> Cookie {
         let mut out = self
-        out.maxAge = Some(seconds)
+        out.maxAge = Some(time.copy())
         return out
     }
 
@@ -101,8 +102,8 @@ impl Cookie {
         if self.domain != "" {
             out = out + "; Domain=\{self.domain}"
         }
-        if let Some(seconds) = self.maxAge {
-            out = out + "; Max-Age=\{seconds}"
+        if let Some(time) = self.maxAge {
+            out = out + "; Max-Age=\{time.toSeconds()}"
         }
         if self.httpOnly {
             out = out + "; HttpOnly"
@@ -137,7 +138,7 @@ export fn cookies(req: Request) -> Map<String, String> {
 
 test "a cookie is closed to scripts and other sites unless it says so" {
     assertEq(cookie("sid", "a1").line(), "sid=a1; Path=/; HttpOnly; Secure; SameSite=Lax")
-    let mut open = cookie("theme", "dark").lasting(60)
+    let mut open = cookie("theme", "dark").lasting(Duration.minutes(1))
     open.httpOnly = false
     open.secure = false
     open.domain = CookieScope("example.com")

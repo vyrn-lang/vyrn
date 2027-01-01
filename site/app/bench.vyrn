@@ -2,7 +2,6 @@
 import { von } from "std/content"
 import { document } from von("../bench.von")
 import { Bar, BenchGroup, BenchProgram, Engine, Line, Order } from "./shape"
-import { parseFloat64 } from "std/num"
 import { ghBlob, openHref } from "./github"
 import { assert, assertEq, panic } from "std/assert"
 import { readFile } from "std/fs"
@@ -163,7 +162,7 @@ fn charOf(cp: Int64) -> String {
 }
 
 fn microsOf(text: String) -> Int64 {
-    return match parseFloat64(text) {
+    return match Float64.parse(text) {
         Some(s) => Int64(s * 1000000.0 + 0.5),
         None => 0 - 1,
     }
@@ -296,7 +295,7 @@ fn msOf(us: Int64) -> String {
 }
 
 fn wholeOf(text: String) -> Int64 {
-    return match parseFloat64(text) {
+    return match Float64.parse(text) {
         Some(v) => Int64(v),
         None => 0 - 1,
     }

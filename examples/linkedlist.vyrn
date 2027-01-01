@@ -1,6 +1,6 @@
 // A singly-linked list over `std/slots`.
 
-import { Slots, Handle, newSlots, insert, remove } from "std/slots"
+import { Slots, Handle } from "std/slots"
 import { print } from "std/io"
 
 type Node = { value: Int64, next: Option<Handle<Node>> }
@@ -23,16 +23,16 @@ fn freeList(nodes: modify Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
 }
 fn freeNode(nodes: modify Slots<Node>, h: Handle<Node>) -> Int64 {
     let tail = nodes[h].next.copy() // read before remove, or the access would trap
-    remove(nodes, h)
+    nodes.remove(h)
     return freeList(nodes, tail)
 }
 
 fn main() -> Int64 {
-    let mut nodes: Slots<Node> = newSlots()
+    let mut nodes: Slots<Node> = Slots.new()
     let mut head: Option<Handle<Node>> = None
     let mut i = 5
     while i > 0 {
-        head = Some(insert(nodes, Node { value: i, next: head }))
+        head = Some(nodes.insert(Node { value: i, next: head }))
         i = i - 1
     }
 

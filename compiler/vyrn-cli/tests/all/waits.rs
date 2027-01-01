@@ -217,7 +217,7 @@ const FORKED: [Forked; 5] = [
 /// them with `form`, and what it prints. The second task's wait is the shorter.
 fn fork_family(form: &str) -> (String, String) {
     let mut src =
-        "import { both, race, sleep, Race, First, Second } from \"std/task\"\ntype P = { x: Int64, s: String }\n"
+        "import { Duration } from \"std/duration\"\nimport { both, race, sleep, Race, First, Second } from \"std/task\"\ntype P = { x: Int64, s: String }\n"
             .to_string();
     for (k, ty, val, show, _) in FORKED {
         let ret = |e: &str| match e {
@@ -226,7 +226,7 @@ fn fork_family(form: &str) -> (String, String) {
         };
         let val = if k == "int" { "ms" } else { val };
         src += &format!(
-            "fn later{k}(ms: Int64) -> {ty} {{\n    await sleep(ms)\n{}}}\n",
+            "fn later{k}(ms: Int64) -> {ty} {{\n    await sleep(Duration.millis(ms))\n{}}}\n",
             ret(val)
         );
         src += &format!("fn show{k}(v: {ty}) -> String {{\n    return {show}\n}}\n");
@@ -408,7 +408,7 @@ after main
         (
             "trapped.vyrn",
             "exit Some(1)
-error: the released task trapped (trapped.vyrn:5)
+error: the released task trapped (trapped.vyrn:6)
 ",
         ),
         (
@@ -641,7 +641,7 @@ fn a_group_with_no_room_traps_at_its_making() {
     assert_eq!(norm(&out.stdout), "");
     assert_eq!(
         norm(&out.stderr),
-        "error: validation failed for parameter `limit` of `group`\n"
+        "error: validation failed for parameter `limit` of `Group.atMost`\n"
     );
 }
 

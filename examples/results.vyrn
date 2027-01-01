@@ -1,5 +1,6 @@
 // A waiting export returns a value. `main` awaits it as any waiting call; a
 // host that calls it starts a task and reads the result once the task ends.
+import { Duration } from "std/duration"
 import { both, sleep } from "std/task"
 import { print } from "std/io"
 
@@ -7,7 +8,7 @@ type Reading = { name: String, value: Int64 }
 
 fn measure(name: String, ms: Int64) -> Reading {
     let label = "\{name}:\{ms}"
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return Reading { name: label, value: ms * 10 }
 }
 
@@ -22,7 +23,7 @@ export extern fn total(ms: Int64) -> Int64 {
 }
 
 export extern fn ready(ms: Int64) -> Bool {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms > 2
 }
 

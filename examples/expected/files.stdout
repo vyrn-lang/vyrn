@@ -1,5 +1,5 @@
 ok: Hello from a file — Vyrn can read now.
-error: cannot read `data/no_such_file.txt`
+error: cannot find `data/no_such_file.txt`
 wrote: true
 ok: three lines
 written by

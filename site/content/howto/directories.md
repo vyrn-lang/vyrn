@@ -9,8 +9,8 @@ order: 1
 
 [howwalk](../../guide/howwalk.vyrn)
 
-1. `listDirKinds(dir)?` The names in one directory. If it cannot be read, the walk ends with an error that contains the path.
-2. `name.endsWith("/")` The names of directories end in `/`.
+1. `listDir(dir)?` The entries of one directory. If it cannot be read, the walk ends with an error that contains the path.
+2. `entry.isDir` Whether the entry is a directory.
 3. `total += walk(` The function calls itself for a directory.
 4. `createDir("walk.tmp/notes")` The example makes its own files, and removes them at the end.
 

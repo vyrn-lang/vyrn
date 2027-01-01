@@ -27,6 +27,8 @@
 /// A program that calls `serve` needs the `socket` and `process` capabilities,
 /// which a page's artifact lacks.
 
+import { Duration } from "std/duration"
+import { args } from "std/env"
 import { Request, Response } from "std/message"
 import { CloseCode, RequestHead, Refused, foreign, headEnd, headLimit, headTooLarge, malformed, parseHead, part, responseBytes, streamBytes } from "std/http1"
 import { NetError, askSocket, lookupHost, netReply } from "std/net"
@@ -35,9 +37,9 @@ import { ClientAddress, answerBegin, answerClient, answerEnd, answerNext, answer
 import { exit, stopSignal } from "std/process"
 import { WebSocket, asksSocket, closeSockets, dropOpening, runTalk, socketBegin, socketEnd, socketGone, socketHears, socketSays, socketsBeat } from "std/websocket"
 import { cancel, race, runningTask, settled, sleep, stopTask, timeout } from "std/task"
-import { printError } from "std/io"
+import { print, printError } from "std/io"
 import { stringFromBytes } from "std/text"
-import { cli, opt, positionals } from "std/args"
+import { cli, wantsHelp } from "std/cli"
 import { monotonic } from "std/time"
 
 /// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
@@ -45,8 +47,8 @@ import { monotonic } from "std/time"
 /// one, which the line on standard error names.
 export type Listen = { export host: String, export port: Int64 where value >= 0 && value <= 65535 }
 
-/// What a server takes at most: the bytes of a request's body, and in
-/// milliseconds how long a client may take to send a request, how long a connection
+/// What a server takes at most: the bytes of a request's body, and
+/// how long a client may take to send a request, how long a connection
 /// without a request stays open, and how long a server that was asked
 /// to stop waits for its handlers.
 ///
@@ -54,16 +56,16 @@ export type Listen = { export host: String, export port: Int64 where value >= 0 
 /// it is read. A connection that waits costs no thread.
 export type Limits = {
     export body: Int64 where value >= 0,
-    export request: Int64 where value > 0,
-    export idle: Int64 where value > 0,
-    export stop: Int64 where value >= 0,
+    export request: Duration,
+    export idle: Duration,
+    export stop: Duration,
 }
 
 /// The limits of `serve`: 8 MiB of body, 30 seconds to send a request, 65 for an
 /// idle connection, since a proxy in front often keeps one for 60, and 10 for the
 /// stop.
 export fn usualLimits() -> Limits {
-    return Limits { body: 8388608, request: 30000, idle: 65000, stop: 10000 }
+    return Limits { body: 8388608, request: Duration.seconds(30), idle: Duration.seconds(65), stop: Duration.seconds(10) }
 }
 
 /// What the server knows for every connection: the handler, its limits, whether
@@ -74,7 +76,7 @@ type Server = { run: fn(Request) -> Response, limits: Limits, local: Bool, front
 
 /// The server of this program. It is module state because a task that `fork`
 /// starts takes no function value.
-let mut server: Server = Server { run: req -> Response.bytes(503, "", []), limits: Limits { body: 0, request: 1, idle: 1, stop: 0 }, local: true, front: false, tail: "" }
+let mut server: Server = Server { run: req -> Response.bytes(503, "", []), limits: Limits { body: 0, request: Duration.nanos(0), idle: Duration.nanos(0), stop: Duration.nanos(0) }, local: true, front: false, tail: "" }
 
 /// A connection: the client's address, the task that reads and answers its
 /// requests, whether that one waits for the next request, and the task that runs
@@ -97,21 +99,21 @@ let mut beating: Int64 = 0
 /// How many requests each status answered.
 let mut answered: Map<Int64, Int64> = [:]
 
-/// How many requests a handler answered, and the nanoseconds that took.
+/// How many requests a handler answered, and the time that took.
 let mut handled: Int64 = 0
 
-let mut spent: Int64 = 0
+let mut spent: Duration = Duration.nanos(0)
 
 /// What the server did so far: the connections open now, the requests whose
 /// handler runs now, how many requests each status answered, and how many
-/// handlers ended and the nanoseconds they took together. The time a handler
+/// handlers ended and the time they took together. The time a handler
 /// waits counts, and the time a stream runs does not.
 export type ServerStats = {
     export connections: Int64,
     export active: Int64,
     export answered: Map<Int64, Int64>,
     export handled: Int64,
-    export nanos: Int64,
+    export time: Duration,
 }
 
 /// The numbers of this program's server. `std/metrics` writes them out.
@@ -122,7 +124,7 @@ export fn serverStats() -> ServerStats {
             active = if h.handler != 0 { active + 1 } else { active }
         }
     }
-    return ServerStats { connections: held.length, active: active, answered: answered.copy(), handled: handled, nanos: spent }
+    return ServerStats { connections: held.length, active: active, answered: answered.copy(), handled: handled, time: spent.copy() }
 }
 
 /// The bytes that came on connection `c`: none once the client sends no more.
@@ -158,8 +160,15 @@ export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
     return await serveWithin(handler, at, usualLimits())
 }
 
-/// `serve` with limits of the program's own, such as a larger body for uploads.
+/// `serve` with limits of the program's own, such as a larger body for uploads. A
+/// limit of no time for a request or an idle connection is refused as an address
+/// it cannot listen at is.
 export fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64 {
+    let none = Duration.nanos(0)
+    if limits.request <= none || limits.idle <= none {
+        printError("error: a server's limits `request` and `idle` must be longer than \{none}")
+        return 1
+    }
     match await listening(at) {
         Ok(on) => { await answerAll(handler, at, limits, on) },
         Err(why) => {
@@ -214,11 +223,10 @@ fn finish() {
             }
         }
     }
-    let mut left: Int64 = server.limits.stop
+    let from = monotonic()
     while held.length > 0 {
-        await sleep(10)
-        left = left - 10
-        if left <= 0 {
+        await sleep(Duration.millis(10))
+        if monotonic() - from >= server.limits.stop {
             for c in held.keys() {
                 if let Some(h) = held[c] {
                     stopTask(if h.handler != 0 { h.handler } else { h.talk })
@@ -228,26 +236,46 @@ fn finish() {
     }
 }
 
+/// Answers HTTP requests with the program's handler.
+@cli
+type Serve = {
+    /// The port to listen on, 8080 if it is left out. 0 takes a free one.
+    port: Option<Port>,
+    /// The address to listen on, 127.0.0.1 if it is left out.
+    host: Option<String>,
+    /// The most bytes a request's body may have, 8 MiB if it is left out.
+    maxBody: Option<ByteCount>,
+}
+
+type Port = Int64 where value >= 0 && value <= 65535
+
+type ByteCount = Int64 where value >= 0
+
 /// `serve` with the settings of the command line: `--port N`, 8080 without it, `--host
-/// ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
-/// `main` starts here.
+/// ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. Any other
+/// argument is refused with exit code 2, and `--help` lists the three. A program with a
+/// `handle` and no `main` starts here.
 export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
-    let a = cli()
-    let port = Int64.parse(opt(a, "--port") ?? "8080") ?? -1
-    if port < 0 || port > 65535 {
-        printError("error: --port takes a number from 0 to 65535")
-        return 2
+    let argv = args()
+    if wantsHelp(argv) {
+        print(helpServe())
+        return 0
     }
-    let usual = usualLimits()
-    let most = Int64.parse(opt(a, "--max-body") ?? usual.body.toString()) ?? -1
-    if most < 0 {
-        printError("error: --max-body takes a number of bytes")
-        return 2
+    match parseServe(argv) {
+        Valid(s) => {
+            let usual = usualLimits()
+            let limits = Limits { body: s.maxBody ?? usual.body, request: usual.request.copy(), idle: usual.idle.copy(), stop: usual.stop.copy() }
+            let code = await serveWithin(handler, Listen { host: consume s.host ?? "127.0.0.1", port: s.port ?? 8080 }, limits)
+            // The program is the server: a task a handler left running ends with it.
+            exit(code)
+        }
+        Invalid(issues) => {
+            for i in issues {
+                printError("error: \{i.message}")
+            }
+            return 2
+        }
     }
-    let limits = Limits { body: most, request: usual.request, idle: usual.idle, stop: usual.stop }
-    let code = await serveWithin(handler, Listen { host: opt(a, "--host") ?? "127.0.0.1", port: port }, limits)
-    // The program is the server: a task a handler left running ends with it.
-    exit(code)
 }
 
 /// One connection, closed whatever ends its last request.
@@ -290,9 +318,9 @@ fn talks(c: String, idle: Bool) {
 }
 
 /// Reads the next request of connection `c`, which starts with the bytes `sent`,
-/// and answers it. The client has `limit` milliseconds to start one. Answers
+/// and answers it. The client has `limit` to start one. Answers
 /// the bytes that came after the request, or `None` if the connection ends.
-fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Int64) -> Option<Array<UInt8>> {
+fn converse(c: consume String, id: Int64, sent: consume Array<UInt8>, limit: Duration) -> Option<Array<UInt8>> {
     let mut first = sent
     talks(c, first.length == 0)
     if first.length == 0 {
@@ -410,7 +438,7 @@ export fn clientAddress() -> Option<ClientAddress> {
 /// task that starts this one answers for it.
 fn answer(req: consume Request, id: Int64, c: consume String) -> Response {
     handles(c, id)
-    await sleep(0)
+    await sleep(Duration.nanos(0))
     let run = server.run.copy()
     return await call(run, req)
 }
@@ -575,9 +603,9 @@ fn speaks(c: consume String, id: Int64, by: Int64, client: WebSocket) {
 /// one is open.
 fn beat() {
     beating = runningTask()
-    await sleep(30000)
+    await sleep(Duration.seconds(30))
     while socketsBeat() > 0 {
-        await sleep(30000)
+        await sleep(Duration.seconds(30))
     }
     beating = 0
 }

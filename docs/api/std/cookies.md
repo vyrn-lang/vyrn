@@ -11,7 +11,7 @@ fn handle(req: Request) -> Response {
     if let Some(session) = sent["session"] {
         return Response.text(200, "text/plain", "hello again, \{session}")
     }
-    let fresh = cookie("session", "a1b2").lasting(3600)
+    let fresh = cookie("session", "a1b2").lasting(Duration.hours(1))
     return Response.text(200, "text/plain", "hello").with("Set-Cookie", fresh.line())
 }
 ```
@@ -65,7 +65,7 @@ them. A browser takes the last only if the cookie is
 ## Cookie
 
 ```vyrn
-type Cookie = { name: HeaderName, value: CookieValue, path: CookieScope, domain: CookieScope, maxAge: Option<Int64>, httpOnly: Bool, secure: Bool, sameSite: SameSite }
+type Cookie = { name: HeaderName, value: CookieValue, path: CookieScope, domain: CookieScope, maxAge: Option<Duration>, httpOnly: Bool, secure: Bool, sameSite: SameSite }
 ```
 
 A cookie a response sets. If `domain` is empty, only the host that set the cookie gets
@@ -85,10 +85,10 @@ for anything else.
 ## Cookie.lasting
 
 ```vyrn
-fn Cookie.lasting(consume self: Cookie, seconds: Int64) -> Cookie
+fn Cookie.lasting(consume self: Cookie, time: Duration) -> Cookie
 ```
 
-This cookie, kept for `seconds`; 0 removes the one the browser holds.
+This cookie, kept for `time`; no time at all removes the one the browser holds.
 
 ## Cookie.line
 

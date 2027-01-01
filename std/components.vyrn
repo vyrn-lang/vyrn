@@ -7,8 +7,8 @@
 /// it.
 ///
 /// ```vyrn
-/// import { componentsWith } from "std/vyx"
-/// import { home } from componentsWith("./components", "std/components")
+/// import { components } from "std/vyx"
+/// import { home } from components("./components", "std/components")
 /// ```
 
 import { Markup } from "std/html"

@@ -75,10 +75,12 @@ export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
 
 /// The variables the file at `path` sets, or why it cannot be read or parsed.
 export fn readEnvFile(path: String) -> Result<Map<String, String>, String> {
-    let text = readFile(path)?
-    return match parseEnvFile(text) {
-        Ok(m) => Ok(m),
-        Err(e) => Err("\{path}, \{e}"),
+    return match readFile(path) {
+        Ok(text) => match parseEnvFile(text) {
+            Ok(m) => Ok(m),
+            Err(e) => Err("\{path}, \{e}"),
+        },
+        Err(e) => Err("\{e}"),
     }
 }
 

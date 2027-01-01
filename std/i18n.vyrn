@@ -32,7 +32,6 @@ import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { report, reportHere, Severity, Error } from "std/diag"
 import { arm, ifChainOr, join } from "std/code"
-import { parseInt64 } from "std/num"
 import { syntax } from "std/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as mf from syntax("./i18n.syntax")
@@ -419,7 +418,7 @@ gen fn mfNumberKey(k: String) -> Bool {
     if k == "*" || k == "zero" || k == "one" || k == "two" || k == "few" || k == "many" || k == "other" {
         return true
     }
-    return match parseInt64(k) {
+    return match Int64.parse(k) {
         Some(n) => true,
         None => false,
     }
@@ -685,7 +684,7 @@ gen fn mfMatch(m: mf.I18nMatcher, decls: Array<Decl>, args: Array<Arg>, tag: Str
         return ifChainOr(arms, bodies[star])
     }
     while i < keys.length {
-        if let Some(exact) = parseInt64(keys[i]) {
+        if let Some(exact) = Int64.parse(keys[i]) {
             arms.push(arm(vyrn"\{v} == \{exact}", bodies[i]))
         }
         i = i + 1
@@ -890,13 +889,10 @@ export gen fn catalogue(dir: String) -> Code {
 /// The module of the locales under `dir`, or why they do not agree: the functions
 /// alone for a `catalogue`.
 gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
-    let files = match listDir(dir) {
-        Ok(ns) => ns,
-        Err(err) => [],
-    }
     let mut tags: Array<String> = []
     let mut datas: Array<LocaleData> = []
-    for name in files {
+    for entry in listDir(dir) ?? [] {
+        let name = entry.name
         if name.endsWith(".json") {
             let tag = name.substring(0, name.byteLength - 5)
             let src = match readFile(dir + "/" + name) {

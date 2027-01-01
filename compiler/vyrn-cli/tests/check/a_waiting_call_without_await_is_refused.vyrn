@@ -1,6 +1,7 @@
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 export fn pause(ms: Int64) -> Int64 {
-    sleep(ms)
+    sleep(Duration.millis(ms))
     return ms
 }

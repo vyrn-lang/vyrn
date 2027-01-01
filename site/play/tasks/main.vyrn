@@ -1,16 +1,17 @@
 // `fork` starts a call and gives back its task. A task that waits lets the others run.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { joinAll, sleep, timeout } from "std/task"
 
 fn fetch(name: String, ms: Int64) -> String {
     print("ask  \{name}")
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     print("got  \{name} after \{ms} ms")
     return "\{name} page"
 }
 
 fn slow() -> String {
-    await sleep(500)
+    await sleep(Duration.millis(500))
     return "an answer that comes too late"
 }
 
@@ -25,7 +26,7 @@ fn main() -> Int64 {
         print("read \{page}")
     }
 
-    match await timeout(50, fork slow()) {
+    match await timeout(Duration.millis(50), fork slow()) {
         Some(answer) => print(answer),
         None => print("gave up after 50 ms, and the task was cancelled"),
     }

@@ -28,10 +28,10 @@ What a view listens to beside its own elements, by the name the host knows it un
 ## every
 
 ```vyrn
-fn every(ms: Int64, run: consume fn()) -> Sub
+fn every(time: Duration, run: consume fn()) -> Sub
 ```
 
-Runs `run` every `ms` milliseconds.
+Runs `run` each time `time` has passed.
 
 ## keydown
 

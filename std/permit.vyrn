@@ -3,13 +3,14 @@
 ///
 /// ```vyrn
 /// import { Permits, permits } from "std/permit"
+/// import { Duration } from "std/duration"
 /// import { sleep } from "std/task"
 ///
 /// let calls: Permits = permits(4)
 ///
 /// fn ask(n: Int64) -> Int64 {
 ///     let held = await calls.take()
-///     await sleep(10)
+///     await sleep(Duration.millis(10))
 ///     return n * 2
 /// }
 ///
@@ -19,7 +20,7 @@
 /// ```
 
 import { assertEq } from "std/assert"
-import { Bell, awaitBell, cancel, join, newBell, ringBell, sleep } from "std/task"
+import { Bell, cancel, join, sleep } from "std/task"
 
 /// A task that waits for a permit.
 type Turn = { number: Int64, bell: Bell }
@@ -50,7 +51,7 @@ fn giveBack(gate: Int64) {
         return
     }
     let left = gates[gate].turns.copy()
-    ringBell(left[0].bell)
+    left[0].bell.ring()
     gates[gate].turns = left.filter(t -> t.number != left[0].number)
 }
 
@@ -87,11 +88,11 @@ impl Permits {
             gates[gate].free = gates[gate].free - 1
             return Permit { gate: gate }
         }
-        let bell = newBell()
+        let bell = Bell.new()
         turnsGiven = turnsGiven + 1
         let mut turn = Waiting { gate: gate, number: turnsGiven, over: false }
         gates[gate].turns.push(Turn { number: turn.number, bell: bell })
-        await awaitBell(bell)
+        await bell.wait()
         turn.over = true
         return Permit { gate: gate }
     }
@@ -106,7 +107,7 @@ fn worked(p: Permits, n: Int64) -> Int64 {
     busy = busy + 1
     most = if busy > most { busy } else { most }
     order = order + n.toString()
-    await sleep(1)
+    await sleep(Duration.millis(1))
     busy = busy - 1
     return n
 }
@@ -120,7 +121,7 @@ test "no more tasks run than there are permits, in the order they came" {
     for n in 0..6 {
         ts.push(fork worked(p, n))
     }
-    await sleep(2)
+    await sleep(Duration.millis(2))
     cancel(ts.swapRemove(5))
     let mut sum = 0
     for t in consume ts {

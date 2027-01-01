@@ -253,14 +253,18 @@ fn decl(name: String, base: Type, line: usize) -> TypeDecl {
     }
 }
 
-/// Adds a case for each of `entries` that `program` holds none of. Returns
+/// Adds a case for each of `entries` that `program` holds none of and whose
+/// `any P` it writes. Returns
 /// whether it added one, so the program must be checked again, or why a member
 /// cannot be called on one, by line.
 pub(crate) fn close(program: &mut Program, entries: &[Entry]) -> Result<bool, Vec<(usize, Rule)>> {
     // The record's order is the check's, which runs on every thread.
     let mut fresh: Vec<(String, &Type, &str)> = (entries.iter())
         .map(|(p, ty)| (case_name(ty, p), ty, p.as_str()))
-        .filter(|(n, ..)| program.type_decls.iter().all(|d| d.name != *n))
+        .filter(|(n, _, p)| {
+            let mut decls = program.type_decls.iter();
+            decls.clone().all(|d| d.name != *n) && decls.any(|d| of_decl(d) == Some(p))
+        })
         .collect();
     fresh.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     fresh.dedup_by(|a, b| a.0 == b.0);
