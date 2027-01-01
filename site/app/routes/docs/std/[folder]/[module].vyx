@@ -1,0 +1,36 @@
+<script>
+import { apiBlurb, apiKnown, apiModules } from "../../../../docs"
+import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
+import { pageHeadWith } from "../../../../nav"
+params { folder: String, module: String }
+
+export fn head(name: String) -> Head {
+    return pageHeadWith("std/" + name + " — Vyrn", apiBlurb(name))
+}
+
+export fn paths() -> Array<Params> {
+    let mut out: Array<Params> = []
+    for m in apiModules() {
+        if let Some(at) = m.name.indexOf("/") {
+            out.push(Params { folder: m.name.substring(0, at), module: m.name.substring(at + 1, m.name.byteLength) })
+        }
+    }
+    return out
+}
+
+export fn data() -> ParamQuery<Params, Result<String, PageError>> {
+    return paramQuery(fetchModule)
+}
+
+fn fetchModule(p: Params) -> Result<String, PageError> {
+    let name = p.folder + "/" + p.module
+    if !apiKnown(name) {
+        return Err(notFound("std/" + name + " is not a module"))
+    }
+    return Ok(name)
+}
+</script>
+
+<template>
+<ModuleReference :name="data"/>
+</template>

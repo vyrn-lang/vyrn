@@ -1,5 +1,5 @@
 //! Writes the std export index of the types the compiler supplies: each
-//! `export intrinsic type` line of a top-level `std/*.vyrn` module, as
+//! `export intrinsic type` line of a module under `std/`, as
 //! `(type key, module spec)` rows sorted by key (`prelude::TYPE_HOMES`), and
 //! each function of an `impl T { .. }` of such a module as `(type key, name)`
 //! rows (`prelude::TYPE_HOME_FNS`), and the text of each such module that
@@ -15,7 +15,8 @@
 //! no row for it, so no other `.map` program carries that state: a program
 //! that has a value of its type has imported it.
 //! An intrinsic is no home function: no program links it.
-//! Each module `<stem>.page.vyrn` is a row `"<stem>"` (`loader::PAGE_MODULES`).
+//! Each module `<stem>.page.vyrn` is a row `"<stem>"` (`loader::PAGE_MODULES`), a
+//! stem being the path below `std/`.
 //! Read at build time, because a load that read the index from its std root
 //! would read every std module on each mention of a home.
 //!
@@ -34,14 +35,10 @@ fn main() {
     let mut named = Vec::new();
     let mut sources = Vec::new();
     let mut pages = Vec::new();
-    for entry in std::fs::read_dir(&std_dir).expect("the std tree beside the compiler") {
-        let path = entry.expect("a std entry").path();
-        let Some(stem) = path
-            .file_name()
-            .and_then(|n| n.to_str()?.strip_suffix(".vyrn"))
-        else {
-            continue;
-        };
+    let mut modules = Vec::new();
+    walk(&std_dir, "", &mut modules);
+    for (stem, path) in modules {
+        let stem = stem.as_str();
         if let Some(stem) = stem.strip_suffix(".page") {
             println!("cargo:rerun-if-changed={}", path.display());
             pages.push(format!("    \"{stem}\",\n"));
@@ -158,4 +155,20 @@ fn main() {
         })
         .collect();
     write("method_sources.rs", &sources);
+}
+
+/// Adds each module under `dir`, as `prefix` and its path below `std/` without the
+/// extension.
+fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) {
+    for entry in std::fs::read_dir(dir).expect("the std tree beside the compiler") {
+        let path = entry.expect("a std entry").path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if path.is_dir() {
+            walk(&path, &format!("{prefix}{name}/"), out);
+        } else if let Some(stem) = name.strip_suffix(".vyrn") {
+            out.push((format!("{prefix}{stem}"), path));
+        }
+    }
 }

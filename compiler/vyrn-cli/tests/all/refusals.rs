@@ -1441,6 +1441,18 @@ fn census() -> Vec<Row> {
             "a region with an `else` may not take `text` from outside it, because the `else` finds it as it was before the region",
             Kernel::Its,
         ),
+        row(
+            "r415_an_import_of_no_std_module.vyrn",
+            "an import names a module that std has",
+            "std has no module `std/nowhere`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r416_an_import_of_a_name_from_another_std_module.vyrn",
+            "an import of a std module that does not exist is told where its names are",
+            "std has no module `std/filesystem`: import `readFile` from `std/fs`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -4054,15 +4066,8 @@ fn std_module_run(tag: &str, module: &str, lib: &str, root: &str) -> (i32, Strin
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {
     let std_dir = dir.join("std");
-    std::fs::create_dir_all(&std_dir).expect("create the std copy");
     let repo_std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    for e in std::fs::read_dir(repo_std).expect("read std") {
-        let e = e.expect("a std entry").path();
-        if e.is_file() {
-            let name = e.file_name().expect("a std file name");
-            std::fs::copy(&e, std_dir.join(name)).expect("copy a std file");
-        }
-    }
+    common::copy_dir(&repo_std, &std_dir);
     std_dir
 }
 

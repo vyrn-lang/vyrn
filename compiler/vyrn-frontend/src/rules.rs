@@ -1550,6 +1550,8 @@ rules! {
         likely imports itself with a growing argument";
     ImportCycle { cycle, key } "import cycle: {cycle} -> {key}";
     CannotLoad { key, why } "cannot load `{key}`: {why}";
+    NoStdModule { module } "std has no module `{module}`";
+    MovedStdModule { module, homes } "std has no module `{module}`: import {homes}";
     LawLost { name, clause, lock }
         "`{name}` no longer promises `{clause}`, which `{lock}` records and a caller \
         outside the build may rest on"

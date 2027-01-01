@@ -2339,14 +2339,8 @@ fn a_runtime_modules_private_function_takes_its_callers_facts() {
     let run = |high: &str, i: i64| {
         let dir = scratch("elide-rt-entry");
         let std_dir = dir.join("std");
-        std::fs::create_dir_all(&std_dir).unwrap();
         let repo_std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-        for e in std::fs::read_dir(repo_std).unwrap() {
-            let e = e.unwrap().path();
-            if e.is_file() {
-                std::fs::copy(&e, std_dir.join(e.file_name().unwrap())).unwrap();
-            }
-        }
+        common::copy_dir(&repo_std, &std_dir);
         let text = std_dir.join("text.vyrn");
         let mut src = std::fs::read_to_string(&text).unwrap();
         src.push_str(&format!(
