@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The cross-language benchmark runner.
 
-Eight contestants: C, Rust, Go, JavaScript under node and under bun, Vyrn native, Vyrn wasm, and Vyrn wasm after `wasm-opt -O3`. A program names
-those that have no entry for it. The runner builds every one of them, proves
-they all print the same bytes, and only then times anything.
+Eight contestants: C, Rust, Go, JavaScript under node and under bun, Vyrn
+native, Vyrn wasm, and Vyrn wasm after `wasm-opt -O3`. A program names those
+that have no entry for it. The runner builds every one of them, proves they all
+print the same bytes, and only then times anything. The web server is
+`server.py`, which this runner calls last.
 
     python run.py                      # build, verify, time, write the record
     python run.py --runs 200
@@ -621,6 +623,8 @@ def sh(cmd: list, **kw) -> subprocess.CompletedProcess:
 MAKE: dict[tuple[str, str], float] = {}
 MAKE_PEAK: dict[tuple[str, str], int] = {}
 BUILDS = 3
+# A run of a server takes four seconds, so the web server gets fewer.
+SERVER_RUNS = 20
 
 
 def timed_sh(key: tuple[str, str], cmd: list, before=lambda: None, **kw):
@@ -1156,7 +1160,7 @@ def summarize(ts: list[float], cpus: list[float], peaks: list[int], told: list[d
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", type=int, default=100, help="timed runs per contestant (default 100)")
-    ap.add_argument("--only", default="", help="comma-separated program names")
+    ap.add_argument("--only", default="", help="comma-separated program names, or `server`")
     ap.add_argument("--contestants", default=",".join(CONTESTANTS))
     ap.add_argument("--no-build", action="store_true")
     ap.add_argument("--skip-verify", action="store_true", help="calibration only; never for a committed record")
@@ -1173,7 +1177,7 @@ def main() -> int:
         if c not in CONTESTANTS:
             die(f"unknown contestant {c} (known: {', '.join(CONTESTANTS)})")
     names = [n.strip() for n in args.only.split(",") if n.strip()]
-    progs = [BY_NAME[n] for n in names] if names else PROGRAMS
+    progs = [BY_NAME[n] for n in names if n != "server"] if names else PROGRAMS
 
     started = time.time()
     print("toolchain")
@@ -1227,6 +1231,14 @@ def main() -> int:
     for c, v in boot.items():
         print(f"  {c:<12} p50 {v['p50_s'] * 1000:9.1f} ms", flush=True)
 
+    served = {}
+    if "server" in names or not args.only:
+        import server
+
+        rounds = min(args.runs, SERVER_RUNS)
+        print(f"web server ({rounds} runs each)")
+        served = server.measure(want, rounds)
+
     record = {
         "date": date.today().isoformat(),
         "runs": args.runs,
@@ -1244,12 +1256,14 @@ def main() -> int:
             "gz_bytes": "the contestant's source files, gzipped together at level 9",
             "artifact_bytes": "the file the contestant ships: the executable, the .wasm module, or for node and bun the source",
             "step_max_ns": "for a program that times its own steps: the slowest step of a run, median of the runs; step_p50_ns and step_p999_ns likewise",
+            "server": "per contestant, the web server: answers a second, and the 50th and 99th percentile and the slowest of their times, medians of the runs",
             "startup": "per contestant, an empty program run as that contestant runs: p50_s by nearest rank, and runs_s",
         },
         "environment": env,
         "verification": verification,
         "startup": boot,
         "results": results,
+        "server": served,
         "elapsed_s": round(time.time() - started, 1),
     }
 
