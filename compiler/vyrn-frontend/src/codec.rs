@@ -304,25 +304,34 @@ fn resolving_head(ty: &Type) -> bool {
 /// Checks that `toJson` may encode `ty`, or names the first non-codable type.
 /// A fixed `Array<T, N>` encodes as an ordinary array.
 pub fn encodable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
-    codable(ty, types, false, &mut Vec::new())
+    codable(ty, types, Walk::Encode, &mut Vec::new())
 }
 
 /// Checks that `ty` may be a `fromJson` target, or names the first
 /// non-codable type.
 pub fn decodable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
-    codable(ty, types, true, &mut Vec::new())
+    codable(ty, types, Walk::Decode, &mut Vec::new())
+}
+
+/// Checks that `anyValue` can make a `ty`, or names the first type it cannot make: what
+/// [`decodable`] admits, and a tuple.
+pub fn makeable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
+    codable(ty, types, Walk::Make, &mut Vec::new())
+}
+
+/// What [`codable`] asks of a type.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    Encode,
+    Decode,
+    Make,
 }
 
 /// The gate, as a walk over [`Wire`]: it asks only whether every leaf has a
 /// wire form. The diagnostic stays here: a refusal names the user's spelling,
 /// so a named type re-badges a structural refusal, and a `Result`'s payload names
 /// its case.
-fn codable(
-    ty: &Type,
-    types: &dyn Decls,
-    decode: bool,
-    seen: &mut Vec<String>,
-) -> Result<(), String> {
+fn codable(ty: &Type, types: &dyn Decls, walk: Walk, seen: &mut Vec<String>) -> Result<(), String> {
     let display = type_display(ty);
     if is_validation(ty) {
         return Err("Validation".to_string());
@@ -339,7 +348,7 @@ fn codable(
             return Err(n.to_string());
         }
         seen.push(n.to_string());
-        let r = codable_wire(ty, &display, types, decode, seen);
+        let r = codable_wire(ty, &display, types, walk, seen);
         seen.pop();
         // Keep the variant or the member that a sum's refusal names; re-badge any
         // other refusal with the user's name.
@@ -354,11 +363,11 @@ fn codable(
             return Ok(());
         }
         seen.push(key);
-        let r = codable_wire(ty, &display, types, decode, seen);
+        let r = codable_wire(ty, &display, types, walk, seen);
         seen.pop();
         return r.map_err(|_| display);
     }
-    codable_wire(ty, &display, types, decode, seen)
+    codable_wire(ty, &display, types, walk, seen)
 }
 
 /// `codable` after the cycle guard: asks [`wire`] what the type is and
@@ -368,10 +377,18 @@ fn codable_wire(
     ty: &Type,
     display: &str,
     types: &dyn Decls,
-    decode: bool,
+    walk: Walk,
     seen: &mut Vec<String>,
 ) -> Result<(), String> {
-    match wire(ty, types, decode) {
+    // A tuple has no wire form, and its parts are values.
+    if walk == Walk::Make {
+        if let Type::Record(fields) = crate::types::resolve(ty, types) {
+            if crate::ast::positional(&fields) {
+                return (fields.iter()).try_for_each(|f| codable(&f.ty, types, walk, seen));
+            }
+        }
+    }
+    match wire(ty, types, walk != Walk::Encode) {
         Err(_) => Err(display.to_string()),
         Ok(
             Wire::Int | Wire::IntN { .. } | Wire::Float | Wire::Float32 | Wire::Bool | Wire::Str,
@@ -381,10 +398,10 @@ fn codable_wire(
             | Wire::Array(inner)
             | Wire::FixedArray(inner, _)
             | Wire::Map(_, inner),
-        ) => codable(&inner, types, decode, seen),
+        ) => codable(&inner, types, walk, seen),
         Ok(Wire::Record(fields)) => {
             for f in &fields {
-                codable(&f.ty, types, decode, seen)?;
+                codable(&f.ty, types, walk, seen)?;
             }
             Ok(())
         }
@@ -392,13 +409,13 @@ fn codable_wire(
         Ok(Wire::Result(ok, err)) => {
             let sum = crate::sums::result();
             for (case, p) in [(sum.success(), ok), (sum.failure(), err)] {
-                codable(&p, types, decode, seen).map_err(|_| payload_offender(&p, case))?;
+                codable(&p, types, walk, seen).map_err(|_| payload_offender(&p, case))?;
             }
             Ok(())
         }
         Ok(Wire::Cases(ms, _)) => {
             for m in &ms {
-                codable(m, types, decode, seen)?;
+                codable(m, types, walk, seen)?;
             }
             Ok(())
         }
@@ -590,7 +607,8 @@ mod tests {
             for decode in [false, true] {
                 let _ = wire(ty, &types, decode);
                 // The gate refuses exactly when the leaf it walks to has no wire form.
-                let gate = codable(ty, &types, decode, &mut Vec::new());
+                let walk = if decode { Walk::Decode } else { Walk::Encode };
+                let gate = codable(ty, &types, walk, &mut Vec::new());
                 if gate.is_ok() {
                     assert!(
                         wire(ty, &types, decode).is_ok(),

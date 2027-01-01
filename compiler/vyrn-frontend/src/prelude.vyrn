@@ -200,7 +200,8 @@ type TypeNode = {
 // `named` whether the source names it. `values` are the numbers it states. In a
 // `TypeArg`, `call` is the function that decides it, `reads` the node's members
 // it reads (none: it reads the value), and `traps` whether it may trap on a value
-// that breaks a rule before it.
+// that breaks a rule before it. `pattern` is the regular expression it holds the
+// value to, and empty where it states none.
 type TypeRule = {
     rule: String,
     named: Bool,
@@ -208,6 +209,7 @@ type TypeRule = {
     call: String,
     reads: Array<Int64>,
     traps: Bool,
+    pattern: String,
 }
 
 type RuleValue = { name: String, value: Int64 }

@@ -1,0 +1,1206 @@
+/// Values that a `test` block asks for instead of writing them.
+///
+/// ```vyrn
+/// import { assertEq, panic } from "std/assert"
+/// import { anyValue } from "std/test/values"
+///
+/// type Order = { id: Int64 where value > 0, tags: Array<String> }
+///
+/// test "JSON gives back the order it was made from" {
+///     let order = anyValue<Order>()
+///     let Valid(read) = fromJson<Order>(toJson(order)) else {
+///         panic("it does not read back")
+///     }
+///     assertEq(read, order)
+/// }
+/// ```
+///
+/// `vyrn test` runs such a test 100 times, each time with other values. If a run fails, it
+/// looks for the smallest values that still fail and prints them as code. The values are the
+/// same in every `vyrn test`; `--seed` chooses others.
+///
+/// A generator of your own is a function that calls these and builds its result:
+///
+/// ```vyrn
+/// import { anyOf, anyValue } from "std/test/values"
+///
+/// type Range = { from: Int64, to: Int64 }
+///
+/// fn anyRange() -> Range {
+///     let from = anyValue<Int32>()
+///     let length = anyOf([0, 1, 10, 1000])
+///     return Range { from: Int64(from), to: Int64(from) + length }
+/// }
+/// ```
+
+import { assertEq, panic } from "std/assert"
+import { float64FromBits } from "std/numbers"
+import { isNone, isSome } from "std/option"
+import { Rng } from "std/random"
+import { Regex } from "std/regex"
+import { join } from "std/generator/code"
+import { ruleCalls } from "std/validation"
+
+// A case is one run of a test. Each random decision in it is a choice: a number from 0 to a
+// limit. 0 is always the simplest answer, such as an empty array. So `vyrn test` makes a case
+// simpler by removing choices and by making them smaller, and it knows nothing of types.
+/// The choices this case repeats, and how many of them it took.
+let mut given: Array<UInt64> = []
+
+let mut taken = 0
+
+/// Whether choices after `given` are random. Otherwise each is 0.
+let mut random = false
+
+/// The choices this case made.
+let mut made: Array<UInt64> = []
+
+/// The choices each part of a value was made from: its kind, its first choice and the one
+/// after its last.
+let mut parts: Array<Part> = []
+
+type Part = { kind: String, from: Int64, to: Int64 }
+
+/// How large the values may get, 0 to 100.
+let mut size = 0
+
+/// How many parts of a value the one being made is in.
+let mut depth = 0
+
+/// Whether a host runs cases.
+let mut running = false
+
+/// Whether the case met no rule or assumption, so it says nothing about the test.
+let mut leftOut = false
+
+/// The values as code, each after its line, where the case is told to show them.
+let mut showing = false
+
+let mut shown: Array<String> = []
+
+/// The numbers and texts that the program's source holds, which a value takes at times.
+let mut numbers: Array<Int64> = []
+
+let mut words: Array<Array<Int64>> = []
+
+let mut source = Rng.seeded(0)
+
+/// The most choices of one case.
+let mostChoices = 20000
+
+/// How often a part is made again that breaks its rule.
+let mostTries = 200
+
+/// From this depth on, a value takes its shortest form.
+let deepest = 6
+
+// What `vyrn test` calls.
+
+/// Starts a case. It repeats the choices given since the last one, then goes on by `seed`,
+/// or with 0 if `seed` is below 0. `large` is 0 to 100. If `show` is 1, the case keeps its
+/// values as code.
+export to "std/test/values" fn caseBegin(seed: Int64, large: Int64, show: Int64) {
+    taken = 0
+    random = seed >= 0
+    source = Rng.seeded(seed)
+    made = []
+    parts = []
+    size = large
+    depth = 0
+    running = true
+    leftOut = false
+    showing = show == 1
+    shown = []
+}
+
+/// Adds `choice` to those the next case repeats.
+export to "std/test/values" fn caseGive(choice: Int64) {
+    given.push(UInt64(choice))
+}
+
+/// Removes the choices to repeat.
+export to "std/test/values" fn caseForget() {
+    given = []
+}
+
+/// Adds something the program's source holds: a number, or the code point of a text if
+/// `inText` is 1. A code point below 0 starts the next text.
+export to "std/test/values" fn caseWord(n: Int64, inText: Int64) {
+    if inText != 1 {
+        numbers.push(n)
+    } else if n < 0 {
+        words.push([])
+    } else {
+        words[words.length - 1].push(n)
+    }
+}
+
+/// What the case did, in lines: `out` if it was left out, its choices, its parts as kind,
+/// first choice and end, and each value it showed.
+export to "std/test/values" fn caseText() -> String {
+    running = false
+    let mut out = if leftOut { "out\n" } else { "in\n" }
+    for c in made {
+        out = out + "\{c} "
+    }
+    out = out + "\n"
+    for p in parts {
+        out = out + "\{p.kind} \{p.from} \{p.to} "
+    }
+    for s in shown {
+        out = out + "\n\{s}"
+    }
+    return out
+}
+
+// The choices.
+
+/// The largest choice.
+let allBits: UInt64 = 18446744073709551615
+
+/// The next choice, at most `limit`: the one to repeat, or else `likely`.
+fn choose(limit: UInt64, likely: UInt64) -> UInt64 {
+    if made.length >= mostChoices {
+        leave()
+    }
+    let mut c: UInt64 = 0
+    if taken < given.length {
+        c = given[taken]
+    } else if random {
+        c = likely
+    }
+    c = if c > limit { limit } else { c }
+    taken += 1
+    made.push(c)
+    return c
+}
+
+/// Leaves the case out: the test does not count it.
+export to "std/test/values" fn leave() {
+    leftOut = true
+    panic("the values meet no rule")
+}
+
+/// One of `n` answers, each as likely.
+export to "std/test/values" fn oneOf(n: Int64) -> Int64 {
+    return Int64(choose(UInt64(n - 1), UInt64(source.between(0, n - 1))))
+}
+
+/// One of `n` shapes of a value, the shallowest first. Deep in a value it is that one.
+export to "std/test/values" fn shape(n: Int64) -> Int64 {
+    let likely = if depth > deepest { 0 } else { source.between(0, n - 1) }
+    return Int64(choose(UInt64(n - 1), UInt64(likely)))
+}
+
+/// A random number with up to `bits` bits, each count of bits as likely, so small numbers
+/// come often.
+fn spread(bits: Int64) -> UInt64 {
+    let n = source.between(0, bits)
+    if n == 0 {
+        return 0
+    }
+    return UInt64(source.next()) >> UInt64(64 - n)
+}
+
+/// How many bits a number has at the case's size.
+fn sizeBits() -> Int64 {
+    return 4 + size * 60 / 100
+}
+
+/// A number from 0 to `limit`, small ones often and the ends at times.
+fn upTo(limit: UInt64) -> UInt64 {
+    let way = source.between(0, 15)
+    let likely = if way == 0 {
+        limit
+    } else if way < 4 && limit < 1024 {
+        UInt64(source.between(0, Int64(limit)))
+    } else {
+        spread(sizeBits())
+    }
+    return choose(limit, if likely > limit { likely % (limit + 1) } else { likely })
+}
+
+// Numbers. A choice counts away from the number nearest 0: 0, 1, -1, 2, -2 and so on. Where
+// one side ends, the other goes on alone.
+
+/// The distance from 0 that both signs reach between `lo` and `hi`, `lo` below 0 and `hi`
+/// above it.
+fn bothSides(lo: Int64, hi: Int64) -> UInt64 {
+    let below = 0 - UInt64(lo)
+    return if below < UInt64(hi) { below } else { UInt64(hi) }
+}
+
+fn numberOf(c: UInt64, lo: Int64, hi: Int64) -> Int64 {
+    if lo >= 0 {
+        return Int64(UInt64(lo) + c)
+    }
+    if hi <= 0 {
+        return Int64(UInt64(hi) - c)
+    }
+    let both = bothSides(lo, hi)
+    if c <= both * 2 {
+        return if c % 2 == 1 { Int64((c + 1) / 2) } else { Int64(0 - c / 2) }
+    }
+    return if UInt64(hi) > both { Int64(c - both) } else { Int64(0 - (c - both)) }
+}
+
+/// The choice that [`numberOf`] gives `n` for.
+fn choiceOf(n: Int64, lo: Int64, hi: Int64) -> UInt64 {
+    if lo >= 0 {
+        return UInt64(n) - UInt64(lo)
+    }
+    if hi <= 0 {
+        return UInt64(hi) - UInt64(n)
+    }
+    let both = bothSides(lo, hi)
+    let far = if n < 0 { 0 - UInt64(n) } else { UInt64(n) }
+    if far > both {
+        return far + both
+    }
+    return if n > 0 { far * 2 - 1 } else { far * 2 }
+}
+
+/// A number from `lo` to `hi`, `lo` at most `hi`.
+export to "std/test/values" fn whole(lo: Int64, hi: Int64) -> Int64 {
+    let limit = UInt64(hi) - UInt64(lo)
+    // A number of the program's source, or one beside it, is often where its code branches.
+    if random && numbers.length > 0 && source.between(0, 7) == 0 {
+        let near = numbers[source.between(0, numbers.length - 1)]
+        let n = Int64(UInt64(near) + UInt64(source.between(0 - 1, 1)))
+        if n >= lo && n <= hi {
+            return numberOf(choose(limit, choiceOf(n, lo, hi)), lo, hi)
+        }
+    }
+    return numberOf(upTo(limit), lo, hi)
+}
+
+/// A number of the signed type with `bits` bits, between `lo` and `hi` too. A type and its
+/// rule that share no number leave the case out.
+export to "std/test/values" fn signed(bits: Int64, lo: Option<Int64>, hi: Option<Int64>) -> Int64 {
+    let top = Int64((UInt64(1) << UInt64(bits - 1)) - 1)
+    let least = 0 - top - 1
+    let from = if (lo ?? least) > least { lo ?? least } else { least }
+    let to = if (hi ?? top) < top { hi ?? top } else { top }
+    if from > to {
+        leave()
+    }
+    return whole(from, to)
+}
+
+/// As [`signed`], of an unsigned type.
+export to "std/test/values" fn unsigned(
+    bits: Int64,
+    lo: Option<Int64>,
+    hi: Option<Int64>,
+) -> UInt64 {
+    let top = allBits >> UInt64(64 - bits)
+    let least = UInt64(if (lo ?? 0) > 0 { lo ?? 0 } else { 0 })
+    let mut to = top
+    if let Some(h) = hi {
+        if h < 0 {
+            leave()
+        }
+        to = if UInt64(h) < top { UInt64(h) } else { top }
+    }
+    if least > to {
+        leave()
+    }
+    if to <= 9223372036854775807 {
+        return UInt64(whole(Int64(least), Int64(to)))
+    }
+    return least + upTo(to - least)
+}
+
+/// The floats that code forgets, the simplest first.
+fn oddFloats() -> Array<Float64> {
+    return [
+        -0.0,
+        float64FromBits(0x7ff0_0000_0000_0000),
+        float64FromBits(0xfff0_0000_0000_0000),
+        float64FromBits(0x7ff8_0000_0000_0000),
+        float64FromBits(0x7fef_ffff_ffff_ffff),
+        float64FromBits(0x0010_0000_0000_0000),
+        1.0e-323,
+        9007199254740992.0,
+        0.1,
+    ]
+}
+
+/// A number with a fraction, a whole one often, and infinities and `NaN` at times.
+export to "std/test/values" fn float() -> Float64 {
+    let way = source.between(0, 9)
+    let likely = if way < 4 { 0 } else if way < 7 { 1 } else if way < 9 { 2 } else { 3 }
+    match choose(3, UInt64(likely)) {
+        0 => {
+            return Float64(whole(0 - 9007199254740992, 9007199254740992))
+        }
+        1 => {
+            let mut x = Float64(whole(0 - 1000000000, 1000000000))
+            for _ in 0..oneOf(20) + 1 {
+                x = x / 2.0
+            }
+            return x
+        }
+        2 => {
+            let odd = oddFloats()
+            return odd[oneOf(odd.length)]
+        }
+        _ => {
+            return float64FromBits(upTo(allBits))
+        }
+    }
+}
+
+// Arrays, maps and texts.
+
+/// About how many elements the next array has.
+export to "std/test/values" fn about() -> Int64 {
+    if made.length > mostChoices / 4 {
+        return 0
+    }
+    return source.between(0, 2 + size / 4) / (1 + depth * depth)
+}
+
+/// Whether an array of `n` elements takes another: the place of the element's first choice,
+/// or a number below 0. It has at least `least` elements and at most `most`, and likely
+/// about `likely`. [`close`] ends the element.
+export to "std/test/values" fn more(n: Int64, least: Int64, most: Int64, likely: Int64) -> Int64 {
+    if n >= most {
+        return -1
+    }
+    let from = made.length
+    if n >= least {
+        let go = depth <= deepest && source.between(0, likely) > 0
+        if choose(1, if go { 1 } else { 0 }) == 0 {
+            return -1
+        }
+    }
+    depth += 1
+    return from
+}
+
+/// Opens a part of a value, and answers the place of its first choice.
+export to "std/test/values" fn open() -> Int64 {
+    depth += 1
+    return made.length
+}
+
+/// Ends the part of the kind `kind` whose first choice is at `from`. A part inside another
+/// of its kind can stand in its place.
+export to "std/test/values" fn close(kind: String, from: Int64) {
+    depth -= 1
+    parts.push(Part { kind: kind.copy(), from: from, to: made.length })
+}
+
+/// The ASCII characters that print, the simplest first.
+let printed = "abcdefghijklmnopqrstuvwxyz0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ_-.,:;/\\\"'`!?@#$%^&*()+=<>[]{}|~"
+
+/// The code point of choice `c`: first those of [`printed`], then the control characters,
+/// then the rest in order.
+fn charOf(c: Int64) -> Int64 {
+    if c < printed.byteLength {
+        return Int64(printed[c])
+    }
+    if c < 127 {
+        return c - printed.byteLength
+    }
+    if c == 127 {
+        return 127
+    }
+    // No character has a number from 0xd800 to 0xdfff.
+    return if c < 0xd800 { c } else { c + 0x800 }
+}
+
+/// The choice that [`charOf`] gives `cp` for.
+fn choiceOfChar(cp: Int64) -> Int64 {
+    if cp < 32 {
+        return cp + printed.byteLength
+    }
+    if cp < 127 {
+        for i in 0..printed.byteLength {
+            if Int64(printed[i]) == cp {
+                return i
+            }
+        }
+    }
+    return if cp < 0xd800 { cp } else { cp - 0x800 }
+}
+
+/// A choice of a character: a letter or digit often, any other at times.
+fn likelyChar() -> Int64 {
+    let way = source.between(0, 99)
+    if way < 75 {
+        return source.between(0, 36)
+    }
+    if way < 92 {
+        return source.between(0, 127)
+    }
+    if way < 97 {
+        return source.between(128, 0x3000)
+    }
+    return source.between(128, 0x10ffff - 0x800)
+}
+
+/// Adds the code point `cp` to `out` in UTF-8.
+fn pushChar(out: modify Array<UInt8>, cp: Int64) {
+    if cp < 0x80 {
+        out.push(UInt8(cp))
+    } else if cp < 0x800 {
+        out.push(UInt8(0xc0 | (cp >> 6)))
+        out.push(UInt8(0x80 | (cp & 0x3f)))
+    } else if cp < 0x10000 {
+        out.push(UInt8(0xe0 | (cp >> 12)))
+        out.push(UInt8(0x80 | ((cp >> 6) & 0x3f)))
+        out.push(UInt8(0x80 | (cp & 0x3f)))
+    } else {
+        out.push(UInt8(0xf0 | (cp >> 18)))
+        out.push(UInt8(0x80 | ((cp >> 12) & 0x3f)))
+        out.push(UInt8(0x80 | ((cp >> 6) & 0x3f)))
+        out.push(UInt8(0x80 | (cp & 0x3f)))
+    }
+}
+
+/// A text of `least` to `most` bytes.
+export to "std/test/values" fn text(least: Int64, most: Int64) -> String {
+    let mut out: Array<UInt8> = []
+    // A text of the program's source, at times, and more after it.
+    let mut word: Array<Int64> = []
+    if random && words.length > 0 && source.between(0, 7) == 0 {
+        word = words[source.between(0, words.length - 1)].copy()
+    }
+    let likely = if word.length > 0 { source.between(0, 1) } else { about() }
+    let mut n = 0
+    while out.length < most {
+        let from = made.length
+        let inWord = n < word.length
+        if out.length >= least {
+            let go = inWord || source.between(0, likely) > 0
+            if choose(1, if go { 1 } else { 0 }) == 0 {
+                break
+            }
+        }
+        // Another byte must fit, and a character past ASCII has up to four.
+        let top = if most - out.length < 4 { 127 } else { 0x10ffff - 0x800 }
+        let c = if inWord { choiceOfChar(word[n]) } else { likelyChar() }
+        pushChar(out, charOf(Int64(choose(UInt64(top), UInt64(c)))))
+        parts.push(Part { kind: "item", from: from, to: made.length })
+        n += 1
+    }
+    return String.fromBytesOr(out, "")
+}
+
+/// A text that `pattern` matches, if none of its assertions and references speaks against it.
+export to "std/test/values" fn matching(pattern: String) -> String {
+    return match Regex.compile(pattern) {
+        Ok(re) => re.example(n -> oneOf(n)),
+        Err(why) => "",
+    }
+}
+
+/// Goes back to `from` for another try at a part that broke its rule. After too many tries
+/// it leaves the case out.
+export to "std/test/values" fn again(from: Int64, tries: Int64) {
+    if tries >= mostTries {
+        leave()
+    }
+    while made.length > from {
+        made.pop()
+    }
+    while parts.length > 0 && parts[parts.length - 1].to > from {
+        parts.pop()
+    }
+}
+
+/// How many choices the case made so far.
+export to "std/test/values" fn place() -> Int64 {
+    return made.length
+}
+
+// The values as code.
+
+/// Traps unless a host runs cases, and answers whether it wants the values as code.
+export to "std/test/values" fn shows() -> Bool {
+    if !running {
+        panic("values come only from a test that `vyrn test` runs")
+    }
+    return showing
+}
+
+/// Shows the value with the code `code`, which line `line` asked for.
+export to "std/test/values" fn show(line: Int64, code: String) {
+    shown.push("\{line} \{code}")
+}
+
+/// The code of `x`.
+export to "std/test/values" fn floatCode(x: Float64) -> String {
+    if x != x {
+        return "0.0 / 0.0"
+    }
+    if x - x != 0.0 {
+        return if x > 0.0 { "1.0 / 0.0" } else { "-1.0 / 0.0" }
+    }
+    let s = x.toString()
+    return if s.contains(".") || s.contains("e") { s } else { s + ".0" }
+}
+
+/// `parts` as one text, with `between` between them.
+export to "std/test/values" fn joined(parts: Array<String>, between: String) -> String {
+    return String.join(parts, between)
+}
+
+/// `n` in hexadecimal, without zeros in front.
+fn shortHex(n: Int64) -> String where n >= 0 {
+    let digit = String.fromBytesOr(["0123456789abcdef" [n % 16]], "")
+    return if n < 16 { digit } else { shortHex(n / 16) + digit }
+}
+
+/// The code of `s`.
+export to "std/test/values" fn textCode(s: String) -> String {
+    let mut out = "\""
+    for c in s.chars() {
+        let cp = Int64(c)
+        out = out + match cp {
+            '\n' => "\\n",
+            '\t' => "\\t",
+            '\r' => "\\r",
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            32..=126 => String.fromBytesOr([UInt8(cp)], ""),
+            _ => "\\u{\{shortHex(cp)}}",
+        }
+    }
+    return out + "\""
+}
+
+// What a test calls.
+
+/// A value of the type `T`, which follows every `where` of `T`.
+///
+/// `T` is a number, a `Bool`, a `String`, or a record, tuple, union, `Option`, `Result`,
+/// array or map of them. A `where` with a range, a length or a pattern gives the values
+/// their form. For any other rule the value is made again until it holds, up to 200 times. A
+/// run whose value never holds does not count.
+export intrinsic fn anyValue<T>() -> T
+
+/// A number from `lo` to `hi`, both included, or `lo` if `hi` is below it.
+export fn anyBetween(lo: Int64, hi: Int64, callerLine: Int64) -> Int64 {
+    let visible = shows()
+    let n = if hi < lo { lo } else { whole(lo, hi) }
+    if visible {
+        show(callerLine, "\{n}")
+    }
+    return n
+}
+
+/// One of `xs`, the first ones simpler than the last. It traps if there is none.
+export fn anyOf<T: Copy + Show>(xs: Array<T>, callerLine: Int64) -> T {
+    let i = oneAmong(xs.length)
+    if shows() {
+        show(callerLine, "\{xs[i]}")
+    }
+    return xs[i].copy()
+}
+
+fn oneAmong(n: Int64) -> Int64 {
+    shows()
+    if n == 0 {
+        panic("`anyOf` needs at least one value")
+    }
+    return oneOf(n)
+}
+
+/// Leaves the run out unless `c` holds: `assume(to > from)` for a test of ranges that are
+/// not empty. Prefer a type's `where`, which finds such values faster.
+export fn assume(c: Bool) {
+    if !c {
+        leave()
+    }
+}
+
+// The generator. Node `i` gets two functions: `m` and its name makes a value, and `s` and
+// its name is the value's code. An array or a map has a third, `a`, which makes one with a
+// number of elements between two.
+
+/// Writes `anyValue` for each root.
+export to "std/test/values" gen fn valueMakers(t: TypeArg) -> Code {
+    let mut out = vyrn""
+    for r in t.roots {
+        let n = t.nodes[r]
+        out = out + vyrn"""
+            fn \{name(n.shape.name)}(callerLine: Int64) -> \{n.code} {
+                let visible = VyrnTv_shows()
+                let x = \{makerOf(t, r)}()
+                if visible {
+                    VyrnTv_show(callerLine, \{coderOf(t, r)}(x))
+                }
+                return x
+            }
+
+            """
+    }
+    let deep = heights(t)
+    let mut i = 0
+    for each in t.nodes {
+        out = out + vyrn"""
+            fn \{makerOf(t, i)}() -> \{each.code} {
+                \{makeBody(t, i, deep)}
+            }
+
+            fn \{coderOf(t, i)}(v: \{each.code}) -> String {
+                \{codeBody(t, i)}
+            }
+
+            """ + madeWith(t, i)
+        i = i + 1
+    }
+    return out
+}
+
+gen fn makerOf(t: TypeArg, i: Int64) -> Name {
+    return name("m" + t.nodes[i].shape.name)
+}
+
+gen fn coderOf(t: TypeArg, i: Int64) -> Name {
+    return name("s" + t.nodes[i].shape.name)
+}
+
+/// The most elements of an array with no rule.
+gen fn unbounded() -> Code {
+    return vyrn"9223372036854775807"
+}
+
+/// How deep the shallowest value of each node is, so a type that holds itself ends.
+gen fn heights(t: TypeArg) -> Array<Int64> {
+    let far = t.nodes.length + 1
+    let mut deep: Array<Int64> = []
+    for n in t.nodes {
+        deep.push(far)
+    }
+    for _ in 0..far {
+        for i in 0..t.nodes.length {
+            let n = t.nodes[i].shape
+            let mut h = 0
+            match n.kind {
+                "where" => {
+                    h = deep[n.args[0]]
+                }
+                "record" | "tuple" => {
+                    for m in n.members {
+                        let below = deep[m.args[0]] + 1
+                        h = if below > h { below } else { h }
+                    }
+                }
+                "cases" | "result" => {
+                    h = far
+                    for m in n.members {
+                        let below = deep[m.args[0]] + 1
+                        h = if below < h { below } else { h }
+                    }
+                }
+                _ => {},
+            }
+            deep[i] = h
+        }
+    }
+    return deep
+}
+
+/// The number the rules of `n` state as `name`: of several the highest if `high` holds,
+/// otherwise the lowest.
+gen fn bound(n: TypeNode, name: String, high: Bool) -> Option<Int64> {
+    let mut out: Option<Int64> = None
+    for r in n.rules {
+        for v in r.values {
+            if v.name == name {
+                let was = out ?? v.value
+                out = Some(if (v.value > was) == high { v.value } else { was })
+            }
+        }
+    }
+    return out
+}
+
+gen fn optional(n: Option<Int64>) -> Code {
+    return match n {
+        Some(x) => vyrn"Some(\{x})",
+        None => vyrn"None",
+    }
+}
+
+/// The regular expression a rule of `n` states, or "" for none.
+gen fn patternOf(n: TypeNode) -> String {
+    for r in n.rules {
+        if r.pattern != "" {
+            return r.pattern.copy()
+        }
+    }
+    return ""
+}
+
+/// The bits of the integer kind `kind`: 8 of `UInt8` and of `Int<8>`.
+gen fn bitsOf(kind: String) -> Int64 {
+    let mut n = 0
+    for b in bytes(kind) {
+        if b >= '0' && b <= '9' {
+            n = n * 10 + Int64(b - '0')
+        }
+    }
+    return n
+}
+
+/// The call that makes a value of the scalar node `of`, within the rules of `n`.
+gen fn scalar(of: TypeArgNode, n: TypeNode) -> Code {
+    let kind = of.shape.kind
+    if kind == "Bool" {
+        return vyrn"VyrnTv_oneOf(2) == 1"
+    }
+    if kind == "Float64" {
+        return vyrn"VyrnTv_float()"
+    }
+    if kind == "Float32" {
+        return vyrn"Float32(VyrnTv_float())"
+    }
+    if kind == "String" {
+        let pattern = patternOf(n)
+        if pattern != "" {
+            return vyrn"VyrnTv_matching(\{pattern})"
+        }
+        let least = bound(n, "minLength", true) ?? 0
+        let most = bound(n, "maxLength", false) ?? 9223372036854775807
+        return vyrn"VyrnTv_text(\{least}, \{most})"
+    }
+    let lo = optional(bound(n, "min", true))
+    let hi = optional(bound(n, "max", false))
+    let from = if kind.startsWith("U") { vyrn"VyrnTv_unsigned" } else { vyrn"VyrnTv_signed" }
+    return vyrn"\{of.code}(\{from}(\{bitsOf(kind)}, \{lo}, \{hi}))"
+}
+
+/// The `N` of an `Array<T, N>`'s node, or `None` for any other node.
+gen fn fixedSize(n: TypeNode) -> Option<Int64> {
+    if n.kind == "array" {
+        for m in n.members {
+            return Int64.parse(m.name)
+        }
+    }
+    return None
+}
+
+/// The value the one-value type `n` holds, of the base kind `base`.
+gen fn onlyValue(n: TypeNode, base: String) -> Code {
+    let text = n.members[0].name
+    if base == "String" {
+        return vyrn"\{text}"
+    }
+    if base == "Bool" {
+        return if text == "true" { vyrn"true" } else { vyrn"false" }
+    }
+    return vyrn"\{Int64.parse(text) ?? 0}"
+}
+
+gen fn makeBody(t: TypeArg, i: Int64, deep: Array<Int64>) -> Code {
+    let each = t.nodes[i]
+    let n = each.shape
+    match n.kind {
+        "where" => {
+            return makeRuled(t, n)
+        }
+        "literal" => {
+            return vyrn"return \{onlyValue(n, t.nodes[n.args[0]].shape.kind)}"
+        }
+        "union" | "cases" | "result" => {
+            return makeCase(t, i, deep)
+        }
+        "option" => {
+            return vyrn"""
+                if VyrnTv_shape(2) == 0 {
+                    return None
+                }
+                let from = VyrnTv_open()
+                let x = \{makerOf(t, n.args[0])}()
+                VyrnTv_close("item", from)
+                return Some(x)
+                """
+        }
+        "array" => {
+            if let Some(size) = fixedSize(n) {
+                let mut items: Array<Code> = []
+                for _ in 0..size {
+                    items.push(vyrn"\{makerOf(t, n.args[0])}()")
+                }
+                return vyrn"return [\{join(items, vyrn", ")}]"
+            }
+            return vyrn"return \{name("a" + n.name)}(0, \{unbounded()})"
+        }
+        "map" => {
+            return vyrn"return \{name("a" + n.name)}(0, \{unbounded()})"
+        }
+        "record" | "tuple" => {
+            return makeRecord(t, n)
+        }
+        _ => {
+            return vyrn"return \{scalar(each, n)}"
+        }
+    }
+}
+
+gen fn makeRecord(t: TypeArg, n: TypeNode) -> Code {
+    let mut lets = vyrn""
+    let mut inits: Array<Code> = []
+    let mut i = 0
+    for m in n.members {
+        let f = name("f" + i.toString())
+        lets = lets + vyrn"""
+            let \{f} = \{makerOf(t, m.args[0])}()
+
+            """
+        inits.push(if n.kind == "tuple" { vyrn"\{f}" } else { vyrn"\{name(m.name)}: \{f}" })
+        i = i + 1
+    }
+    let fields = join(inits, vyrn", ")
+    if n.kind == "tuple" {
+        return vyrn"""
+            \{lets}
+            return (\{fields})
+            """
+    }
+    return vyrn"""
+        \{lets}
+        return \{recordName(n)} { \{fields} }
+        """
+}
+
+/// The type a literal of the record `n` names. A type argument and a record without a name
+/// are no part of a literal, so such a type gets an alias ([`madeWith`]).
+gen fn recordName(n: TypeNode) -> Name {
+    return if isPlain(n.spelling) { name(n.spelling) } else { name("r" + n.name) }
+}
+
+/// Makes the base value until every rule of `n` holds.
+gen fn makeRuled(t: TypeArg, n: TypeNode) -> Code {
+    let of = t.nodes[n.args[0]]
+    let base = of.shape
+    let mut make = vyrn"\{makerOf(t, n.args[0])}()"
+    let mut reads = [vyrn"b"]
+    match base.kind {
+        "where" | "union" | "literal" | "cases" | "result" | "option" | "tuple" => {},
+        "array" | "map" => {
+            if isNone(fixedSize(base)) {
+                let least = bound(n, "minLength", true) ?? 0
+                let most = bound(n, "maxLength", false) ?? 9223372036854775807
+                make = vyrn"\{name("a" + base.name)}(\{least}, \{most})"
+            }
+        }
+        "record" => {
+            reads = []
+            for m in base.members {
+                reads.push(vyrn"b.\{name(m.name)}")
+            }
+        }
+        _ => {
+            make = scalar(of, n)
+        }
+    }
+    return vyrn"""
+        let from = VyrnTv_place()
+        let mut tries = 0
+        let mut b = \{make}
+        while !(\{join(ruleCalls(n, reads), vyrn" && ")}) {
+            tries = tries + 1
+            VyrnTv_again(from, tries)
+            b = \{make}
+        }
+        return b
+        """
+}
+
+/// Chooses a case, the shallowest first.
+gen fn makeCase(t: TypeArg, i: Int64, deep: Array<Int64>) -> Code {
+    let n = t.nodes[i].shape
+    let mut arms = vyrn""
+    let mut left: Array<Int64> = []
+    for k in 0..n.members.length {
+        left.push(k)
+    }
+    // A member of a union of values with rules is a value of their one base.
+    let whole = if n.kind == "union" { t.nodes[n.args[0]].code } else { t.nodes[i].code }
+    let mut at = 0
+    while left.length > 0 {
+        let mut best = 0
+        for j in 0..left.length {
+            if deep[n.members[left[j]].args[0]] < deep[n.members[left[best]].args[0]] {
+                best = j
+            }
+        }
+        let k = left[best]
+        let mut rest: Array<Int64> = []
+        for j in 0..left.length {
+            if j != best {
+                rest.push(left[j])
+            }
+        }
+        left = rest
+        let x = vyrn"\{makerOf(t, n.members[k].args[0])}()"
+        let made = if n.kind == "result" { vyrn"\{t.nodes[i].ctors[k]}(\{x})" } else { x }
+        let pattern = if left.length == 0 { vyrn"_" } else { vyrn"\{at}" }
+        arms = arms + vyrn"""
+            \{pattern} => {
+                let x: \{whole} = \{made}
+                VyrnTv_close(\{n.name}, from)
+                return x
+            }
+
+            """
+        at = at + 1
+    }
+    return vyrn"""
+        let from = VyrnTv_open()
+        match VyrnTv_shape(\{n.members.length}) {
+            \{arms}
+        }
+        """
+}
+
+/// The declarations the functions of node `i` need beside them.
+gen fn madeWith(t: TypeArg, i: Int64) -> Code {
+    let each = t.nodes[i]
+    let n = each.shape
+    if n.kind == "record" && !isPlain(n.spelling) {
+        let mut fields: Array<Code> = []
+        for m in n.members {
+            fields.push(vyrn"\{name(m.name)}: \{t.nodes[m.args[0]].code}")
+        }
+        return vyrn"""
+            type \{recordName(n)} = { \{join(fields, vyrn", ")} }
+
+            """
+    }
+    if n.kind != "array" && n.kind != "map" || isSome(fixedSize(n)) {
+        return vyrn""
+    }
+    let mut empty = vyrn"[]"
+    let mut add = vyrn"out.push(\{makerOf(t, n.args[0])}())"
+    if n.kind == "map" {
+        empty = vyrn"[:]"
+        add = vyrn"""
+            let key = \{makerOf(t, n.args[0])}()
+            out[key] = \{makerOf(t, n.args[1])}()
+            """
+    }
+    return vyrn"""
+        fn \{name("a" + n.name)}(least: Int64, most: Int64) -> \{each.code} {
+            let mut out: \{each.code} = \{empty}
+            let likely = VyrnTv_about()
+            let mut from = VyrnTv_more(0, least, most, likely)
+            while from >= 0 {
+                \{add}
+                VyrnTv_close("item", from)
+                from = VyrnTv_more(out.length, least, most, likely)
+            }
+            return out
+        }
+
+        """
+}
+
+/// The code of a value `v` of node `i`.
+gen fn codeBody(t: TypeArg, i: Int64) -> Code {
+    let n = t.nodes[i].shape
+    match n.kind {
+        "where" | "union" | "literal" => {
+            let base = t.nodes[n.args[0]]
+            // The rule's type names a record that has no name of its own.
+            let named = base.shape.kind != "record" || typeName(base.shape.spelling) != ""
+            let head = if named { "" } else { typeName(n.spelling) + " " }
+            return vyrn"""
+                let b: \{base.code} = v
+                return \{head} + \{coderOf(t, n.args[0])}(b)
+                """
+        }
+        "cases" | "result" => {
+            let mut arms = vyrn""
+            for k in 0..n.members.length {
+                arms = arms + codeArm(t, n, k, t.nodes[i].ctors[k])
+            }
+            return vyrn"""
+                match v {
+                    \{arms}
+                }
+                """
+        }
+        "option" => {
+            return vyrn"""
+                return match v {
+                    Some(x) => "Some(" + \{coderOf(t, n.args[0])}(x) + ")",
+                    None => "None",
+                }
+                """
+        }
+        "array" => {
+            return vyrn"""
+                let mut out = "["
+                for i in 0..v.length {
+                    out = out + (if i > 0 { ", " } else { "" }) + \{coderOf(t, n.args[0])}(v[i])
+                }
+                return out + "]"
+                """
+        }
+        "map" => {
+            return vyrn"""
+                if v.length == 0 {
+                    return "[:]"
+                }
+                let mut out = ""
+                for k in v.keys() {
+                    if let Some(x) = v[k] {
+                        out = out + (if out == "" { "[" } else { ", " }) + \{coderOf(t, n.args[0])}(k)
+                            + ": " + \{coderOf(t, n.args[1])}(x)
+                    }
+                }
+                return out + "]"
+                """
+        }
+        "record" => {
+            let mut parts: Array<Code> = []
+            for m in n.members {
+                parts.push(vyrn"v.\{name(m.name)}")
+            }
+            return vyrn"return \{recordCode(t, n, parts)}"
+        }
+        "tuple" => {
+            let mut binds: Array<Code> = []
+            let mut code: Array<Code> = []
+            for k in 0..n.members.length {
+                let p = name("p" + k.toString())
+                binds.push(vyrn"\{p}")
+                code.push(vyrn"\{coderOf(t, n.members[k].args[0])}(\{p})")
+            }
+            return vyrn"""
+                let (\{join(binds, vyrn", ")}) = v
+                return "(" + VyrnTv_joined([\{join(code, vyrn", ")}], ", ") + ")"
+                """
+        }
+        "String" => {
+            return vyrn"return VyrnTv_textCode(v)"
+        }
+        "Float64" | "Float32" => {
+            return vyrn"return VyrnTv_floatCode(Float64(v))"
+        }
+        _ => {
+            return vyrn"return v.toString()"
+        }
+    }
+}
+
+/// The code of the record `n` whose fields' values are `parts`.
+gen fn recordCode(t: TypeArg, n: TypeNode, parts: Array<Code>) -> Code {
+    let head = typeName(n.spelling)
+    if n.members.length == 0 {
+        return vyrn"\{head}"
+    }
+    let mut out = [vyrn"\{head + (if head == "" { "{ " } else { " { " })}"]
+    for k in 0..n.members.length {
+        let m = n.members[k]
+        let label = (if k > 0 { ", " } else { "" }) + m.name + ": "
+        out.push(vyrn"\{label}")
+        out.push(vyrn"\{coderOf(t, m.args[0])}(\{parts[k]})")
+    }
+    return vyrn"VyrnTv_joined([\{join(out, vyrn", ")}, \" }\"], \"\")"
+}
+
+/// The name that a literal of the type spelled `s` starts with, or "" for a record without
+/// a name.
+gen fn typeName(s: String) -> String {
+    let mut out = ""
+    for part in s.split("<") {
+        out = part.copy()
+        break
+    }
+    return if isPlain(out) { out } else { "" }
+}
+
+/// The arm that answers the code of the case `k` of the union `n`, which `tag` names.
+gen fn codeArm(t: TypeArg, n: TypeNode, k: Int64, tag: Code) -> Code {
+    let m = n.members[k]
+    if n.kind == "result" {
+        return vyrn"""
+            \{tag}(x) => {
+                return \{m.name + "("} + \{coderOf(t, m.args[0])}(x) + ")"
+            }
+
+            """
+    }
+    let mut of = m.args[0]
+    while t.nodes[of].shape.kind == "where" {
+        of = t.nodes[of].shape.args[0]
+    }
+    let record = t.nodes[of].shape
+    let mut binds: Array<Code> = []
+    let mut parts: Array<Code> = []
+    for f in record.members {
+        let at = t.nodes[f.args[0]].shape
+        // A pattern binds no field with one value.
+        if at.kind == "literal" {
+            parts.push(onlyValue(at, t.nodes[at.args[0]].shape.kind))
+        } else {
+            let p = vyrn"\{name("p" + binds.length.toString())}"
+            binds.push(p)
+            parts.push(p)
+        }
+    }
+    let mut head = vyrn"\{tag}"
+    if binds.length > 0 {
+        head = vyrn"\{tag}(\{join(binds, vyrn", ")})"
+    }
+    let named = TypeNode {
+        kind: record.kind.copy(),
+        name: record.name.copy(),
+        spelling: m.name.copy(),
+        args: record.args.copy(),
+        members: record.members.copy(),
+        predicate: record.predicate.copy(),
+        rules: record.rules.copy(),
+    }
+    return vyrn"""
+        \{head} => {
+            return \{recordCode(t, named, parts)}
+        }
+
+        """
+}
+
+/// Whether `s` is an identifier.
+gen fn isPlain(s: String) -> Bool {
+    for b in bytes(s) {
+        let word = (b >= 'a' && b <= 'z')
+            || (b >= 'A' && b <= 'Z')
+            || (b >= '0' && b <= '9')
+            || b == '_'
+        if !word {
+            return false
+        }
+    }
+    return true
+}
+
+test "a number and its choice name each other" {
+    let least = -9223372036854775808
+    let top = 9223372036854775807
+    for (lo, hi) in [(0, 9), (-9, -2), (-3, 10), (-10, 3), (least, top), (least, 5), (-5, top)] {
+        for n in [lo, hi, lo + 1, hi - 1, lo / 2 + hi / 2] {
+            assertEq(numberOf(choiceOf(n, lo, hi), lo, hi), n)
+        }
+    }
+    assertEq(numberOf(0, -3, 10), 0)
+    assertEq(numberOf(2, -3, 10), -1)
+}
+
+test "a character and its choice name each other" {
+    for c in [0, 31, 32, 97, 126, 127, 128, 0xd7ff, 0xe000, 0x10ffff] {
+        assertEq(charOf(choiceOfChar(c)), c)
+    }
+    assertEq(charOf(0), 97)
+}
+
+test "a text's code escapes what does not print" {
+    assertEq(textCode("a\"\\\n\u{7f}é"), "\"a\\\"\\\\\\n\\u{7f}\\u{e9}\"")
+}

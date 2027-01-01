@@ -112,6 +112,7 @@
 - [std/test](std/test.md) — How `vyrn test` runs a test: marks that skip, retry or time one, and hooks around each.
 - [std/test/benchmark](std/test/benchmark.md) — The runtime the `vyrn bench` transform links against.
 - [std/test/snapshot](std/test/snapshot.md) — Compares a test's text with the one a file keeps, and shows what changed.
+- [std/test/values](std/test/values.md) — Values that a `test` block asks for instead of writing them.
 - [std/test/views](std/test/views.md) — Tests of a view without a browser: show it, find its elements, click and type, and
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
 - [std/text/diff](std/text/diff.md) — What changed between two texts: lines, words, and patches as git writes them.

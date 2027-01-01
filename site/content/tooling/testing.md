@@ -54,7 +54,38 @@ test "it reaches the server" { .. }
 ```
 
 - Other hooks: `@BeforeAll`, `@AfterEach` and `@AfterAll`.
-- Other marks: `@Only`, `@Todo`, `@Timeout`, `@Fails` and `@Repeat`.
+- Other marks: `@Only`, `@Todo`, `@Timeout`, `@Fails`, `@Repeat` and `@Cases`.
+
+## Ask for values {#values}
+
+A test can ask for values instead of listing them. `anyValue<T>()` of [`std/test/values`](/docs/std/test/values.html) makes a value of the type `T` that follows each `where` of `T`.
+
+```vyrn
+type Order = { id: Int64 where value > 0, tags: Array<String> }
+
+test "no order has a tag" {
+    let order = anyValue<Order>()
+    assertEq(order.tags.length, 0)
+}
+```
+
+`vyrn test` runs this test 100 times with different values. If a run fails, it prints the smallest values that still fail:
+
+```text
+test "no order has a tag" ... FAILED: assertion failed at line 9: 1 != 0
+    line 8: order = Order { id: 1, tags: [""] }
+```
+
+- The values are the same each time you run the tests. `--seed 7` chooses others.
+- `anyBetween(1, 6)` makes a number in a range, and `anyOf(["a", "b"])` takes one of a list.
+- `assume(from < to)` leaves a run out if its values do not fit the test.
+- `@Cases { count: 1000 }` changes the number of runs.
+
+## Search for failures {#fuzz}
+
+`vyrn test --fuzz 60` spends 60 seconds on each test that asks for values. It changes the values that reached new lines of your code, so it gets past checks that random values fail.
+
+It saves what it finds in `cases/` beside the test file. Commit that file: `vyrn test` runs the saved cases first, so a fixed bug stays fixed.
 
 ## Replace a function {#mocks}
 
@@ -89,7 +120,7 @@ To test a server, call its `handle` with a `Request`, as the [guest book](/howto
 
 ## Test a rule for all values {#laws}
 
-A test covers the values you list. To cover all values, state a [theorem](/guide/theorems.html). To require a property from all implementations of a protocol, put a [law](/guide/laws.html) into the protocol.
+A test covers the values it lists or asks for. To cover all values, state a [theorem](/guide/theorems.html). To require a property from all implementations of a protocol, put a [law](/guide/laws.html) into the protocol.
 
 ## Time a function {#bench}
 

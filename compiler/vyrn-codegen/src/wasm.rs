@@ -289,6 +289,8 @@ pub struct Module {
     paths: bool,
     /// Whether every line counts its runs ([`Module::count_lines`]).
     lines: bool,
+    /// Whether to export where the statics end ([`Module::tell_statics_end`]).
+    statics_end: bool,
     /// Where the statics begin.
     base: u32,
     /// The import the memory is, when it is not the module's own ([`Module::in_memory`]).
@@ -315,6 +317,7 @@ impl Module {
             site: false,
             paths: false,
             lines: false,
+            statics_end: false,
             base: DATA_BASE,
             memory: None,
         }
@@ -362,6 +365,12 @@ impl Module {
     /// whose lines never run. Not in a module that counts paths, which has the same memory.
     pub fn count_lines(&mut self) {
         self.lines = true;
+    }
+
+    /// Makes [`Module::finish`] export the address where the statics end, as
+    /// [`STATICS_END_EXPORT`]: a test host puts back what lies below it between two runs.
+    pub fn tell_statics_end(&mut self) {
+        self.statics_end = true;
     }
 
     /// Whether [`Module::count_lines`] was asked for.
@@ -993,6 +1002,17 @@ impl Module {
             );
             exports.export(NESTING_EXPORT, ExportKind::Global, nesting);
         }
+        if self.statics_end {
+            exports.export(STATICS_END_EXPORT, ExportKind::Global, globals.len());
+            globals.global(
+                GlobalType {
+                    val_type: self.width.val(),
+                    mutable: false,
+                    shared: false,
+                },
+                &at(self.data_end()),
+            );
+        }
 
         // Runs of zeros are not written, because wasm memory arrives zeroed. A
         // segment costs about nine bytes, so only a wider gap splits one.
@@ -1380,6 +1400,9 @@ pub const SP: u32 = 0;
 /// The export name of [`SP`], which every module exports: a host reads it to
 /// tell a shadow-stack overflow, and restores it after a trap.
 pub const SP_EXPORT: &str = "__stack_pointer";
+
+/// The export name of the address [`Module::tell_statics_end`] tells.
+pub const STATICS_END_EXPORT: &str = "__vyrn_statics_end";
 
 /// The export name of the memory [`Module::count_lines`] counts in.
 pub const LINES_EXPORT: &str = "__vyrn_line_counts";

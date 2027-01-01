@@ -454,7 +454,9 @@ the file's own, or pass `--jobs 1`.
   `@Timeout` sets no other limit. Without either, a test has no limit. A run under
   `--profile` has none, because measuring slows it.
 - `--shuffle`: runs each file's tests in another order every time and prints the seed;
-  `--seed <N>` repeats an order. A test that fails only then depends on another.
+  `--seed <N>` repeats an order. A test that fails only then depends on another. The seed
+  also chooses the values of a test that asks for some.
+- `--fuzz <seconds>`: goes on for this long with each test that asks for values, below.
 - `--shard <i/n>`: runs the i-th of n equal parts of the files, one part for each CI job.
 - `--reporter <name[=file]>`: how the run is told. `list` (the default) prints a line for
   each test, `failures` only the failed ones and `dots` a character for each. `json`,
@@ -478,6 +480,23 @@ whatever failed before them.
 [`mock(f, with)`](api/std/test.md#mock) puts `with` in place of the function `f` until the
 test ends, for every caller, and `calls(f)` is the arguments of each call of `f` since the
 test began. `f` may be a function of any module, std's and the host's too, or a method.
+
+A test that calls [`anyValue`](api/std/test/values.md) or a function beside it asks for
+values. It runs 100 times, or as often as `@Cases` says, with different values, small ones
+first. Each run starts from the memory the test before it left, hooks included, and prints
+nothing. If a run fails, the search for the smallest values goes on for at most 3,000 runs
+or 10 seconds, and takes only a failure at the same place for the same one: the line the
+message names. The report shows those values and what the test printed with them. A run
+whose values meet no rule, or that `assume` leaves out, does not count, and a test fails if
+ten times as many are left out as it asks for. The values depend on the test's name, the
+seed and the numbers and texts in the test's file, which are tried as values too.
+
+`--fuzz` keeps the cases that ran a new line of the project's own code, or ran one far more
+often, and makes the next ones from them. A run that takes over 5 seconds fails, where no
+other limit is set. A failing case is written to `cases/<test file>.txt` beside the test
+file, and every `vyrn test` runs the cases there first. Such a case is the list of choices
+the values were made from, so it stands for other values once the type or the generator
+changes; the line above it says which values it stood for.
 
 [`assertSnapshot`](api/std/test/snapshot.md) compares a text with the file
 `snapshots/<test file>/<name>` beside the test file. A run writes a file that is missing,

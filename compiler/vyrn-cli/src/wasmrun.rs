@@ -1471,6 +1471,17 @@ pub struct Left {
     now: u64,
 }
 
+/// A module's memory between two calls ([`Resident::mark`]): the statics, which start at the
+/// address `from`, and the heap.
+pub struct Mark {
+    from: usize,
+    statics: Vec<u8>,
+    heap: Vec<u8>,
+}
+
+/// Where the heap starts.
+const HEAP: usize = vyrn_codegen::wasm::STATICS_LIMIT as usize;
+
 /// An instance of `module` that goes on from what `left` holds, so `_start` never runs in it.
 pub fn resume(module: &Compiled, run: &Run, left: &Left) -> Result<Resident, String> {
     let mut r = instantiate(module, run, None)?;
@@ -1510,6 +1521,56 @@ impl Resident {
         })
     }
 
+    /// The memory in use between two calls: the statics and the heap. `None` if the module
+    /// holds a file, a connection or a C library's state, which no copy of it puts back.
+    pub fn mark(&mut self) -> Option<Mark> {
+        let host = self.store.data();
+        let outside = host.wasi.holds_files() || host.x.waits.net.sockets.holds();
+        if outside || host.x.outside.is_some() {
+            return None;
+        }
+        let mem = host.wasi.mem?;
+        let global = |r: &mut Self, name| {
+            let g = r.inst.get_global(&mut r.store, name)?;
+            addressed(g.get(&mut r.store))
+        };
+        // The stack below its pointer holds nothing between two calls.
+        let from = global(self, vyrn_codegen::wasm::SP_EXPORT)?;
+        let end = global(self, vyrn_codegen::wasm::STATICS_END_EXPORT)?;
+        let all = mem.data(&self.store);
+        Some(Mark {
+            from,
+            statics: all.get(from..end)?.to_vec(),
+            heap: all.get(HEAP..)?.to_vec(),
+        })
+    }
+
+    /// Puts the memory back to what it was at `mark`, so the next call finds no trace of those
+    /// since.
+    pub fn back_to(&mut self, mark: &Mark) {
+        let Some(mem) = self.store.data().wasi.mem else {
+            return;
+        };
+        let all = mem.data_mut(&mut self.store);
+        all[mark.from..][..mark.statics.len()].copy_from_slice(&mark.statics);
+        let (old, new) = all[HEAP..].split_at_mut(mark.heap.len());
+        old.copy_from_slice(&mark.heap);
+        // Memory never shrinks. What it grew by is as new again.
+        new.fill(0);
+    }
+
+    /// The counters of [`Resident::line_counts`], in its order.
+    pub fn line_counters(&mut self) -> Vec<u64> {
+        let mem = self.inst.get_memory(&mut self.store, LINES_EXPORT);
+        let data = mem.map_or(&[][..], |m| m.data(&self.store));
+        let count = |b: &[u8]| {
+            let mut word = [0; 8];
+            word.copy_from_slice(b);
+            u64::from_le_bytes(word)
+        };
+        data.chunks_exact(8).map(count).collect()
+    }
+
     /// What the calls so far measured ([`Outcome::profile`]).
     pub fn profile(&mut self) -> Option<Profile> {
         self.info.so_far(&self.inst, &mut self.store)
@@ -1518,13 +1579,7 @@ impl Resident {
     /// How often each line of `rows`, the module's [`vyrn_codegen::wasm::LINES_SECTION`], ran: per function its
     /// name, then a line and its count. A function comes once for each instance of it.
     pub fn line_counts(&mut self, rows: &str) -> Vec<(String, Vec<(u32, u64)>)> {
-        let mem = self.inst.get_memory(&mut self.store, LINES_EXPORT);
-        let data = mem.map_or(&[][..], |m| m.data(&self.store));
-        let mut counts = data.chunks_exact(8).map(|b| {
-            let mut word = [0; 8];
-            word.copy_from_slice(b);
-            u64::from_le_bytes(word)
-        });
+        let mut counts = self.line_counters().into_iter();
         let row = |row: &str| {
             let mut fields = row.split('\t');
             let name = fields.next().unwrap_or_default().to_string();
@@ -1788,6 +1843,21 @@ impl Resident {
         };
         let (out, msg) = trap::split(&said);
         (out.to_string(), Some(msg.map_or(host, str::to_string)))
+    }
+
+    /// Calls door `door`, which answers nothing, with `args`.
+    pub fn order(&mut self, door: &str, args: &[i64]) -> Result<(), String> {
+        let args: Vec<Val> = args.iter().map(|a| Val::I64(*a)).collect();
+        match self.call(door, &args)? {
+            Ok(_) => Ok(()),
+            Err(e) => Err(self.trapped(door, e)),
+        }
+    }
+
+    /// Takes what the guest wrote to standard output since the last drain, where
+    /// [`Run::capture_stdout`] keeps it.
+    pub fn drain_out(&mut self) -> Vec<u8> {
+        (self.store.data_mut().wasi.stdout.as_mut()).map_or(Vec::new(), std::mem::take)
     }
 
     /// Calls door `door` with `args` for its one result; a trap is the

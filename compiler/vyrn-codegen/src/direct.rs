@@ -576,6 +576,9 @@ fn compile_linked(
     if program.host.cover {
         m.count_lines();
     }
+    if program.host.test {
+        m.tell_statics_end();
+    }
 
     // The first `body_of` of a function decides its checks, about a fifth of this compile. The
     // answer is memoized and the same on any thread, so the signatures below find it ready.
@@ -16147,7 +16150,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             // A routed builtin is a declared call, through the signature
             // [`Fn_::core_sig`] answers for the function it names.
-            Some(Spec::Routes(_)) | None => {}
+            // A call of what a generator writes is a call of that function.
+            Some(Spec::Routes(_) | Spec::Written(_)) | None => {}
         }
         // `T(v)` of a validated type: the operand at the base, then the check, which does
         // not run on a crossing the checker proved (`Callee::Proven`). A validated integer
@@ -19735,7 +19739,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     fn core_user_callee(&self, callee: &str, kind: Callee) -> bool {
         matches!(
             core_builtin(self.cx, callee, kind),
-            None | Some(Spec::Routes(_))
+            None | Some(Spec::Routes(_) | Spec::Written(_))
         ) && self.core_named(callee, kind).is_none()
             && !(kind.direct() && self.is_extern(callee))
             && !self.cx.mem.contains_key(callee)
@@ -20077,7 +20081,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // ([`Fn_::core_rebuilt`]), a built aggregate as an aggregate call
             // ([`Fn_::core_agg_call`]), and a routed builtin as the declared
             // call [`Fn_::core_sig`] answers for; none alone.
-            Some(Spec::Rebuilds | Spec::Routes(_) | Spec::Pulls) | None => false,
+            Some(Spec::Rebuilds | Spec::Routes(_) | Spec::Written(_) | Spec::Pulls) | None => false,
         }
     }
 

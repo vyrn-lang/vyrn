@@ -300,6 +300,7 @@ Site {
                         "test",
                         "test/benchmark",
                         "test/snapshot",
+                        "test/values",
                         "test/views",
                         "time",
                         "time/duration",
