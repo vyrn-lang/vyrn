@@ -20,15 +20,18 @@
 /* The bindings of the slots, which hold whether a lane failed, and of the results. */
 #define VYRN_SLOTS 0
 #define VYRN_RESULTS 1
-/* How a kernel runs: its results come back when it ends, or stay on the device, or the program
-   goes on while it runs and asks for them later. */
-enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER };
+/* How a kernel runs: the program stands still until its results are back; or it goes on, and the
+   results stay on the device, or come back once it asks for them (`VYRN_ASKED_NEXT`). The arrays
+   of the last two are lent: nothing writes or frees them until the kernel ends. */
+enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER, VYRN_HOW_LENT };
 /* What a kernel does with a span, in the low four bits of its third word: reads it, answers it,
    or changes it in place. A kernel that changes one answers none. Of one whose elements are
    totals the next four bits name the operator that joins two updates, and the next eight the
    bytes of an element. `VYRN_SPAN_PARTS` is set where a kernel stores an element in parts. */
 enum { VYRN_SPAN_READ, VYRN_SPAN_RESULTS, VYRN_SPAN_CHANGED };
 #define VYRN_SPAN_PARTS (1u << 16)
+/* Set where other code of the program may write the array while the kernel runs. */
+#define VYRN_SPAN_LOOSE (1u << 17)
 enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XOR };
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16
@@ -61,15 +64,18 @@ struct vyrn_gpu_floats {
 };
 
 /* The bytes of one binding. `key` names them where the device may hold an array of them: the
-   program's memory in its high half and their address there in its low one. */
+   number of the program's memory, from 1, and their address there. */
+struct vyrn_gpu_key {
+    uint64_t memory, at;
+};
 struct vyrn_gpu_span {
     uint8_t* at;
     uint32_t len;
     uint32_t role;
-    uint64_t key;
+    struct vyrn_gpu_key key;
 };
 
-/* The words of the table that says what a device is asked (`std/kernels`): where the table
+/* The words, of 64 bits, of the table that says what a device is asked (`std/kernels`): where the table
    is in the program's memory, what is asked, the devices, a bit for each, the lanes, how they
    run, where the module is and its size, and where the memory's number is, 0 until this file
    gives it one. Then three words for each span: where its bytes are, how many, and its role. */
@@ -87,21 +93,45 @@ enum {
 /* The most devices. */
 #define VYRN_MOST_DEVICES 16
 /* The words of a table that asks for a text: which one, then the answer: whether there is one,
-   its bytes, and the text, four bytes to a word (`std/turns`, `textOf`). */
+   and 2 if it is what a failed check prints,
+   its bytes, and the text, eight bytes to a word (`std/devicetable`, `textOf`). */
 #define VYRN_TEXT_BYTES 256
-enum { VYRN_TEXT_WHICH = 3, VYRN_TEXT_KNOWN, VYRN_TEXT_LENGTH, VYRN_TEXT_AT, VYRN_TEXT_END = VYRN_TEXT_AT + VYRN_TEXT_BYTES / 4 };
+enum { VYRN_TEXT_WHICH = 3, VYRN_TEXT_KNOWN, VYRN_TEXT_LENGTH, VYRN_TEXT_AT, VYRN_TEXT_END = VYRN_TEXT_AT + VYRN_TEXT_BYTES / 8 };
 /* The texts of a device: its name, its driver, and what names it after a restart. */
 enum { VYRN_TEXT_NAME, VYRN_TEXT_DRIVER, VYRN_TEXT_ID };
 /* What follows the text of a device: its `VkPhysicalDeviceType`, the number of its maker, and
-   three counts of bytes in two words each, the low one first: the largest array, its memory, and
-   what the program may still take of it, below 0 if the driver does not say. */
-enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_TELL_MEMORY = VYRN_TELL_LARGEST + 2, VYRN_TELL_FREE = VYRN_TELL_MEMORY + 2, VYRN_TELL_WORDS = VYRN_TELL_FREE + 2 };
+   three counts of bytes: the largest array, its memory, and what the program may still take of
+   it, below 0 if the driver does not say. */
+enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_TELL_MEMORY, VYRN_TELL_FREE, VYRN_TELL_WORDS };
 /* To run a kernel; to hold a copy of the span; to copy what the device holds of the span into
    it; to forget each array whose bytes begin at the span or above, and below its second word;
    for the text that says why the last kernel did not run; to tell of a device; for the text
-   `VYRN_GPU` holds; for the address of a `vyrn_gpu_shared`, in the two words from
-   `VYRN_TEXT_AT` on, the low one first. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED };
+   `VYRN_GPU` holds; for the address of a `vyrn_gpu_shared`, in the word `VYRN_TEXT_AT`; to go one step towards having the span, on the device
+   where the table's `VYRN_WORK_HOW` is `VYRN_HOW_KEEP` and else in the program's memory, or, if
+   `VYRN_WORK_LANES` says how many elements it has, element `VYRN_WORK_CODE` of it there, where
+   `VYRN_WORK_HOW` is whether the program waited for it before; to go
+   one step towards having what the turns of a loop wrote in the program's memory, where
+   `VYRN_WORK_HOW` is the loop's number, or 0 for the one started last; to end that loop, which
+   then writes nothing. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_NEXT, VYRN_ASKED_LAND, VYRN_ASKED_LEAVE };
+/* The answer to `VYRN_ASKED_NEXT`, after its one span: whether the device has the array and no
+   lane that made it failed; then what to wait for before the next step:
+   the address of a function that waits on any thread, and its two arguments (`hostForeign`). The
+   address is 0 after the last step. About a loop the first word is a `VYRN_TURNS_*`, and the
+   table's `VYRN_WORK_HOW` is the loop's number. */
+enum { VYRN_NEXT_GOOD = VYRN_WORK_SPANS + 3, VYRN_NEXT_WAIT, VYRN_NEXT_WORDS = VYRN_NEXT_WAIT + 3 };
+enum { VYRN_TURNS_DONE, VYRN_TURNS_RUN, VYRN_TURNS_FAILED };
+
+/* The text `id` of a module of `words` words (`OpString`). */
+static inline const char* vyrn_text_of(const uint32_t* module, size_t words, uint32_t id) {
+    for (size_t at = 5; at < words;) {
+        const uint32_t len = module[at] >> 16;
+        if ((module[at] & 0xffff) == 7 && module[at + 1] == id) return (const char*)&module[at + 2];
+        if (!len) break;
+        at += len;
+    }
+    return "a check failed";
+}
 
 /* An open device, for another library of the program that uses it (`scene.c`): Vulkan's own
    handles, and `get`, its `vkGetInstanceProcAddr`. `draws` is whether the queue draws with
@@ -116,7 +146,7 @@ struct vyrn_gpu_shared {
     int (*pick)(const void* gpu, const uint8_t** code, size_t* len);
     uint32_t family;
     int32_t draws, shows, meshes;
-    uint64_t (*kept)(void* gpu, uint64_t key, uint32_t len);
+    uint64_t (*kept)(void* gpu, uint64_t memory, uint64_t at, uint32_t len);
     void (*drawn)(void* gpu);
     int32_t open, renderers;
 };
@@ -124,7 +154,7 @@ struct vyrn_gpu_shared {
 
 /* Does what the table of `words` words at `work` asks; 0 where no device could. One that tells
    writes its answer into the table. One thread at a time, here and below. */
-int32_t vyrn_gpu_work(const int32_t* work, int32_t words);
+int32_t vyrn_gpu_work(const int64_t* work, int32_t words);
 
 /* The name of a device and what it offers for a 32-bit float and then for one of 16 bits; NULL
    past the last. */

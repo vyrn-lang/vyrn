@@ -309,7 +309,8 @@ layouts no std module declares. Stream can get a declaration later.
 
 D10. The two runtime heap numbers (476, 8768) duplicated in direct.rs and
 wasm.rs. Recommendation: std/runtime declares them as module constants and
-the same written table carries them, in S1.
+the same written table carries them, in S1. Done as fields: `std/runtime` states
+its words as the `intrinsic type Heap`, so no number is written twice.
 
 D11. The map key column (kind 0, 1, 2 and the stride 4, 8, klen), stated in
 MapKey and in mapKeyStride. Recommendation: std/runtime is its home and the

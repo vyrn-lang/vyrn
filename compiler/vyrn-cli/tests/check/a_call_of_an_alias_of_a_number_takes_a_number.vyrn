@@ -1,0 +1,4 @@
+type Id = Int64
+type Row = Id
+
+fn main() -> Int64 { return Row("7") }

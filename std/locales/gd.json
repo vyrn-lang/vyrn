@@ -1,0 +1,14 @@
+{
+  "gd": {
+    "plural": {"one": "n = 1,11", "two": "n = 2,12", "few": "n = 3..10,13..19"},
+    "ordinal": {"one": "n = 1,11", "two": "n = 2,12", "few": "n = 3,13"},
+    "list": {"end": "{0} agus {1}", "2": "{0} agus {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"THB": "฿", "USD": "$", "PHP": null, "XXX": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "RON": "leu", "RUR": "р.", "THB": null, "TWD": null, "USD": null},
+    "date": {"day-weekday long": "EEEE, d", "day-weekday medium": "E, d", "day-weekday short": "E, dd", "month-day long": "d'mh 'MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d'mh 'MMMM y", "year-month-day medium": "d'mh 'MMM y", "year-month-day short": "dd/MM/y", "year-month-day-weekday long": "EEEE, d'mh 'MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, dd/MM/y"},
+    "time": {"hour 12": "ha", "minute 12": "h:mma", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'aig' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["DiD", "DiL", "DiM", "DiC", "Dia", "Dih", "DiS"], "EEEE": ["DiDòmhnaich", "DiLuain", "DiMàirt", "DiCiadain", "DiarDaoin", "DihAoine", "DiSathairne"], "MMM": ["Faoi", "Gearr", "Màrt", "Gibl", "Cèit", "Ògmh", "Iuch", "Lùna", "Sult", "Dàmh", "Samh", "Dùbh"], "MMMM": ["dhen Fhaoilleach", "dhen Ghearran", "dhen Mhàrt", "dhen Ghiblean", "dhen Chèitean", "dhen Ògmhios", "dhen Iuchar", "dhen Lùnastal", "dhen t-Sultain", "dhen Dàmhair", "dhen t-Samhain", "dhen Dùbhlachd"], "a": ["m", "f"], "ccc": ["DiD", "DiL", "DiM", "DiC", "Dia", "Dih", "DiS"], "cccc": ["DiDòmhnaich", "DiLuain", "DiMàirt", "DiCiadain", "DiarDaoin", "DihAoine", "DiSathairne"], "ccccc": ["D", "L", "M", "C", "A", "H", "S"]}
+  }
+}

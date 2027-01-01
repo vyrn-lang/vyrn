@@ -34,17 +34,17 @@ fn seen(w: Window, i: Int64) -> Int64 {
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
     let w = Window { shade: Shade { by: -7, on: true }, xs: [3, 5, 8, 13, 21], few: [1, 2, 250], start: 2 }
-    for x in dev.fill(3, i -> seen(w, i)) {
+    for x in await dev.fill(3, i -> seen(w, i)) {
         print("\{x}")
     }
     let range = Range { low: 2, high: 9 }
-    print("\{dev.fill(1, i -> width(range))[0]}")
+    print("\{(await dev.fill(1, i -> width(range)))[0]}")
     let at = 1
-    for x in dev.fill(3, i -> w[i] * 2 + w.start + at) {
+    for x in await dev.fill(3, i -> w[i] * 2 + w.start + at) {
         print("\{x}")
     }
     // The last lane reads past the end.
-    for x in dev.fill(4, i -> w[i]) {
+    for x in await dev.fill(4, i -> w[i]) {
         print("\{x}")
     }
     return 0

@@ -6,7 +6,7 @@ They use each step of a `CheckedCode`, so a library that translates one for anot
 target runs them on it:
 
 ```vyrn
-for line in integerKernels(dev) { print(line) }
+for line in await integerKernels(dev) { print(line) }
 ```
 
 ## integerKernels

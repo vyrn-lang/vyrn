@@ -1,0 +1,13 @@
+{
+  "eu": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0} eta {1}", "2": "{0} eta {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "minus": "−", "percent": "% #,##0", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"ESP": "₧", "THB": "฿", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "ESP": null, "THB": null, "TWD": null},
+    "date": {"day-weekday short": "d, E", "month-day long": "MMMM'ren 'd'(a)'", "month-day medium": "MMM d'(a)'", "month-day short": "M/d", "month-day-weekday long": "MMMM'ren 'd'(a), 'EEEE", "month-day-weekday medium": "MMM d'(a), 'E", "month-day-weekday short": "M/d, E", "year-month-day long": "y'(e)ko 'MMMM'ren 'd'(a)'", "year-month-day medium": "y'(e)ko 'MMM d'(a)'", "year-month-day short": "yy/M/d", "year-month-day-weekday long": "y'(e)ko 'MMMM'ren 'd'(a), 'EEEE", "year-month-day-weekday medium": "y MMM d'(a), 'E", "year-month-day-weekday short": "yy/M/d, E"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} ({0})", "medium": "{1} ({0})", "short": "{1} ({0})"},
+    "names": {"E": ["ig.", "al.", "ar.", "az.", "og.", "or.", "lr."], "EEEE": ["igandea", "astelehena", "asteartea", "asteazkena", "osteguna", "ostirala", "larunbata"], "MMM": ["urt.", "ots.", "mar.", "api.", "mai.", "eka.", "uzt.", "abu.", "ira.", "urr.", "aza.", "abe."], "MMMM": ["urtarrila", "otsaila", "martxoa", "apirila", "maiatza", "ekaina", "uztaila", "abuztua", "iraila", "urria", "azaroa", "abendua"], "ccc": ["ig.", "al.", "ar.", "az.", "og.", "or.", "lr."], "cccc": ["igandea", "astelehena", "asteartea", "asteazkena", "osteguna", "ostirala", "larunbata"], "ccccc": ["I", "A", "A", "A", "O", "O", "L"]}
+  }
+}

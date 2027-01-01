@@ -1,0 +1,13 @@
+type Frame = { x: Int64 }
+
+impl Frame {
+    fn place(modify self, n: Int64) -> Int64 {
+        self.x += n
+        return self.x
+    }
+}
+
+export fn placed() -> Int64 {
+    let mut f = Frame { x: 1 }
+    return f.place(2)
+}

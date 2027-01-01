@@ -5,8 +5,10 @@
 //! the driver, because the wasm generation engine is an excluded
 //! crate and this crate is the nearest one both depend on.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex, OnceLock};
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 
 /// Step 1 of every tool's order: a variable naming a path, honoured only when
@@ -209,13 +211,7 @@ pub fn wasm2c_from(start: &Path) -> Result<Option<Wasm2c>, String> {
             exe.display()
         ));
     }
-    let version = Command::new(&exe)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| first_line(&o.stdout))
-        .unwrap_or_else(|| UNKNOWN_VERSION.to_string());
+    let version = version(&exe);
     Ok(Some(Wasm2c {
         exe,
         version,
@@ -285,6 +281,11 @@ pub const WASI_PROCESS_C: &str = concat!(
     include_str!("process.c"),
     include_str!("wasi_process.c")
 );
+
+/// The waits for the work of a C library, which a module that imports `vyrn_wait.foreign` links
+/// beside the host.
+pub const WASI_FOREIGN_C: &str =
+    concat!(include_str!("wasi_ops.h"), include_str!("wasi_foreign.c"));
 
 /// The operations of [`HOST_OPS`] the module whose wasm2c header is `w2c_header` imports, by
 /// the field of `vyrn_wait`. Its host defines `VYRN_OPS`, which lists them, and links
@@ -422,10 +423,19 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
         );
     }
+    // The stack pointer is an address.
+    let guest = match w2c_header.contains("u64* w2c_prog_0x5F_stack_pointer(") {
+        true => "u64",
+        false => "u32",
+    };
     WASI_HOST_C
         .replace(FOREIGN_CALLS_MARKER, &calls)
         .replace(EXTERN_STUBS_MARKER, &block)
-        .replacen(HEADER_MARKER, w2c_header, 1)
+        .replacen(
+            HEADER_MARKER,
+            &format!("{w2c_header}\ntypedef {guest} guest;\n"),
+            1,
+        )
 }
 
 /// The import `sym` of the C function at `k` of the module's rows, on the memory of the
@@ -589,20 +599,32 @@ pub fn find_clang() -> Option<PathBuf> {
 /// libc and linker, so no portable archive builds everywhere. Memoized for the
 /// process, because `--version` is a spawn on a hot path.
 pub fn clang_from() -> Option<(PathBuf, String, &'static str)> {
-    static FOUND: std::sync::OnceLock<Option<(PathBuf, String, &'static str)>> =
-        std::sync::OnceLock::new();
+    static FOUND: OnceLock<Option<(PathBuf, String, &'static str)>> = OnceLock::new();
     FOUND.get_or_init(discover_clang).clone()
 }
 
-/// The first line of `clang --version`, trimmed and not normalized, or
+/// What `exe --version` prints, or `None` if it does not run or fails. Each
+/// executable is asked once per process, since a spawn costs 10 ms and more; a
+/// second caller waits for the first one's answer.
+pub fn version_text(exe: &Path) -> Option<Arc<Vec<u8>>> {
+    type Answer = Arc<OnceLock<Option<Arc<Vec<u8>>>>>;
+    static ASKED: Mutex<BTreeMap<PathBuf, Answer>> = Mutex::new(BTreeMap::new());
+    let answer = {
+        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+        asked.entry(exe.to_path_buf()).or_default().clone()
+    };
+    let ask = || {
+        let out = Command::new(exe).arg("--version").output().ok()?;
+        out.status.success().then(|| Arc::new(out.stdout))
+    };
+    answer.get_or_init(ask).clone()
+}
+
+/// The first line of [`version_text`], trimmed and not normalized, or
 /// [`UNKNOWN_VERSION`].
-fn clang_version(exe: &Path) -> String {
-    Command::new(exe)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .and_then(|o| first_line(&o.stdout))
+fn version(exe: &Path) -> String {
+    version_text(exe)
+        .and_then(|t| first_line(&t))
         .unwrap_or_else(|| UNKNOWN_VERSION.to_string())
 }
 
@@ -619,21 +641,20 @@ fn discover_clang() -> Option<(PathBuf, String, &'static str)> {
     if let Ok(c) = std::env::var("CLANG") {
         let p = PathBuf::from(c);
         if p.exists() {
-            let v = clang_version(&p);
+            let v = version(&p);
             return Some((p, v, "override: environment"));
         }
     }
     // If `clang --version` runs from PATH, use the bare name.
-    if let Ok(out) = Command::new("clang").arg("--version").output() {
-        if out.status.success() {
-            let v = first_line(&out.stdout).unwrap_or_else(|| UNKNOWN_VERSION.to_string());
-            return Some((PathBuf::from("clang"), v, "discovered: PATH"));
-        }
+    let named = PathBuf::from("clang");
+    if version_text(&named).is_some() {
+        let v = version(&named);
+        return Some((named, v, "discovered: PATH"));
     }
     if cfg!(windows) {
         let default = PathBuf::from(windows_clang!());
         if default.exists() {
-            let v = clang_version(&default);
+            let v = version(&default);
             return Some((default, v, concat!("discovered: ", windows_clang!())));
         }
     }
@@ -732,11 +753,12 @@ mod tests {
     /// catches a missing or mistyped call only in a program that makes it.
     #[test]
     fn the_c_host_defines_exactly_the_declared_wasi_calls() {
-        use crate::wasm::ValType;
         use std::collections::BTreeMap;
+        use vyrn_frontend::loader::RtWord;
         let ty = |c: &str| match c {
-            "uint32_t" => Some(ValType::I32),
-            "uint64_t" => Some(ValType::I64),
+            "uint32_t" => Some(RtWord::I32),
+            "uint64_t" => Some(RtWord::I64),
+            "guest" => Some(RtWord::Addr),
             _ => None,
         };
         let prefix = "w2c_wasi__snapshot__preview1_";
@@ -748,7 +770,7 @@ mod tests {
             let (name, rest) = rest.split_once('(').expect("a definition");
             let (params, _) = rest.split_once(") {").expect("a definition");
             let ret = head.rsplit('\n').next().unwrap_or_default().trim();
-            let params: Vec<ValType> = params
+            let params: Vec<RtWord> = params
                 .split(',')
                 .skip(1)
                 .map(|p| ty(p.split_whitespace().next().unwrap_or_default()).expect(p))

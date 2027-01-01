@@ -1,0 +1,38 @@
+// A function that reads an array on a device runs in a kernel alone: in what `fill` takes, and not
+// in a `test`, a loop of the CPU's threads or the function that folds on the CPU.
+import { Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/kernels"
+
+fn summed(a: DeviceArray<Int64>) -> Int64 {
+    let mut sum = 0
+    for k in 0..a.length {
+        sum += a[k]
+    }
+    return sum
+}
+
+fn inKernels() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let kept = await dev.keep(10, i -> i * i)
+    let sums = await dev.fill(3, i -> summed(kept) + i)
+    let mut out = [0, 0, 0]
+    await parallel i in dev.lanes(3) {
+        out[i] = sums[i] + kept[i]
+    }
+    return out[2] + await kept.get(1)
+}
+
+test "a sum" {
+    let kept = Cpu.threads().keep(10, i -> i * i)
+    assert(summed(kept) == 285)
+}
+
+fn main() -> Int64 {
+    let cpu = Cpu.threads()
+    let kept = cpu.keep(10, i -> i * i)
+    let mut out = [0, 0]
+    parallel i in cpu.lanes(2) {
+        out[i] = kept[i]
+    }
+    return await inKernels() + cpu.reduce(out, 0, (x, y) -> x + y + kept[0])
+}

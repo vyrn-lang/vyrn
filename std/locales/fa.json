@@ -1,0 +1,19 @@
+{
+  "fa": {
+    "plural": {"one": "i = 0 or n = 1"},
+    "list": {"start": "{0}،‏ {1}", "middle": "{0}،‏ {1}", "end": "{0}، و {1}", "2": "{0} و {1}"},
+    "number": {"digits": "۰۱۲۳۴۵۶۷۸۹", "decimal": "٫", "group": "٬", "currency decimal": "٫", "currency group": "٬", "minus": "‎−", "plus": "‎+", "percent sign": "٪", "currency": "‎¤#,##0.00", "currency by letters": "‎¤ #,##0.00", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "‎¤ #,##0.00;‎(¤ #,##0.00)"},
+    "symbol": {"AFN": "؋", "CAD": "$CA", "CNY": "¥CN", "HKD": "$HK", "IRR": "ریال", "JPY": "¥", "MXN": "$MX", "NZD": "$NZ", "THB": "฿", "USD": "$", "XCD": "$EC", "XOF": "فرانک CFA", "PHP": null, "XCG": null},
+    "narrow": {"BYN": "Br", "CHF": "Fr.‎", "PHP": "₱", "AFN": null, "JPY": null, "THB": null, "USD": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E d", "month-day long": "d LLLL", "month-day medium": "d LLL", "month-day short": "M/d", "month-day-weekday long": "EEEE d LLLL", "month-day-weekday medium": "E d LLL", "month-day-weekday short": "E M/d", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "y/M/d", "year-month-day-weekday long": "EEEE d MMMM y", "year-month-day-weekday medium": "E d MMM y", "year-month-day-weekday short": "E y/M/d"},
+    "time": {"hour": "H", "minute": "H:mm", "second": "H:mm:ss"},
+    "joined": {"long": "{1} ساعت {0}", "medium": "{1}، {0}", "short": "{1}, {0}"},
+    "names": {"E": ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"], "EEEE": ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"], "LLL": ["ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر"], "LLLL": ["ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر"], "MMM": ["ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر"], "MMMM": ["ژانویه", "فوریه", "مارس", "آوریل", "مه", "ژوئن", "ژوئیه", "اوت", "سپتامبر", "اکتبر", "نوامبر", "دسامبر"], "a": ["ق.ظ.", "ب.ظ."], "ccc": ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"], "cccc": ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"], "ccccc": ["ی", "د", "س", "چ", "پ", "ج", "ش"]}
+  },
+  "fa-AF": {
+    "number": {"currency": "¤ #,##0.00", "currency by letters": "¤ #,##0.00", "accounting": "¤ #,##0.00;‎(¤ #,##0.00)", "accounting by letters": "¤ #,##0.00;‎(¤ #,##0.00)"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "MMMM d", "month-day medium": "MMM d", "month-day-weekday medium": "E, MMM d", "month-day-weekday short": "E, M/d", "year-month-day-weekday medium": "E, MMM d, y", "year-month-day-weekday short": "E, M/d/y"},
+    "time": {"hour": "HH"},
+    "names": {"LLLL": ["جنوری", "فبروری", "مارچ", "اپریل", "می", "جون", "جولای", "اگست", "سپتمبر", "اکتوبر", "نومبر", "دسمبر"], "MMM": ["جنو", "فبروری", "مارچ", "اپریل", "می", "جون", "جول", "اگست", "سپتمبر", "اکتوبر", "نومبر", "دسم"], "MMMM": ["جنوری", "فبروری", "مارچ", "اپریل", "می", "جون", "جولای", "اگست", "سپتمبر", "اکتوبر", "نومبر", "دسمبر"], "LLL": null}
+  }
+}

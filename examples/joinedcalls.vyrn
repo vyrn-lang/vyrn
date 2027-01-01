@@ -157,7 +157,7 @@ fn filed(n: Int64) -> Array<P> {
     return out
 }
 
-// 1 left: an array takes the records that hold an odd number.
+// 0 left: only the records that hold an odd number are counted.
 fn oddBits(n: Int64) -> Int64 {
     let mut kept: Array<P> = []
     for p in bits(n) {

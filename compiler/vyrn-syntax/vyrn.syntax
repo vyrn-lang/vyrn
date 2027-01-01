@@ -52,7 +52,9 @@ token LtEq '<='
 token GtEq '>='
 token AndAnd '&&'
 token OrOr '||'
-// `a..b` is the range of a bounded quantifier.
+// `a..=b` is a pattern's range with `b` in it.
+token DotDotEq '..='
+// `a..b` is the range of a `for`, of a pattern and of a bounded quantifier.
 token DotDot '..'
 // Maximal munch, so two postfix `?` are written `(x?)?`.
 token QuestionQuestion '??'
@@ -116,7 +118,7 @@ row SkeletonUnparsable
 // What a reader that lays text out calls the lists some rules hold. `vyrn fmt` takes a
 // limit for each one that has a separator, by these names.
 group parameters = Params MParams OFn OIntrinsic CFn Lambda LambdaHead
-group arguments = Args
+group arguments = Args Values
 group fields = RecordBody StructBody
 group elements = ArrayLit
 group names = Import
@@ -200,7 +202,7 @@ Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
 // An annotation sits on a type declaration, a field of its outermost record, a
 // variant, a function, a parameter of one or a test.
 Annotated = Annotation+ (&(('export' ExportTo?)? ('type' / 'fn' / ('mut' / 'gen') 'fn') / 'test' plainStr) (Export / Decl) / ^AnnotationTarget)
-Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
+Annotation = '@' Ident ('.' Ident)? (Values / StructBody)?
 
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
 ExportTo = &('to' plainStr) 'to' plainStr (&(',' plainStr) ',' plainStr)*
@@ -219,7 +221,7 @@ Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident
                       ('from' / ^ImportFrom(found=found)@(i,here)!) Source ) ';'?
 ImportName = Ident ('as' Ident)?
 DeclName = Ident
-Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
+Source = plainStr / &(ident '(') ident Values / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
 TypeDecl = 'type' DeclName DeclBinder? '=' +collect(Type) ('where' Expr)? ';'?
 // A proposition by its rules: each states a claim it proves, as a theorem does.
@@ -433,8 +435,9 @@ Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(E
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr) ('where' +nostruct(Expr))? Block)
 // `for i in a..b` counts from `a` to the value before `b`.
 For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
-// The turns of a loop that may run at once.
-Parallel = &('parallel' ident 'in') 'parallel' Ident 'in' +nostruct(Expr) Block
+// The turns of a loop that may run at once, and with `await` on a device's lanes.
+Parallel = &('parallel' ident 'in') 'parallel' Lanes / &('await' 'parallel' ident 'in') 'await' 'parallel' Lanes
+Lanes = Ident 'in' +nostruct(Expr) Block
 // A name, or the parts of a tuple or a record by name.
 Binding = &('(' / ident ('.' ident)* '{') PatAtom / Ident
 Region = 'region' ('in' +nostruct(Expr) Block ('else' Block)? / Block)
@@ -479,7 +482,13 @@ Postfix = r:(Primary many Link until !('?' / '.' / '[' / &('::' ident '.' ident 
           (c:'::' p:Ident ^ProtocolCallNoValue(receiver=r, protocol=p)@c)?
 // `t.0` is the first part of a tuple.
 Link = '?' / '.' (int / Ident (&'<' @(TypeArgs &'('))? Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
-Args = '(' -nostruct(list Expr sep ',' until ')') ')'
+Args = '(' -nostruct(list Arg sep ',' until ')') ')'
+// `f(to: x)` gives `x` to the parameter `to`. The checker, which finds the callee,
+// says what is no name of it. Those with a name come last.
+Arg = &(ident ':') Ident ':' Expr (&(',' !(ident ':' / ')')) ',' ^ArgBeforeNamed)? / Expr
+// Arguments that go to no function of the program, so none has a name.
+Values = '(' -nostruct(list Value sep ',' until ')') ')'
+Value = &(ident ':') ^ArgNameHere / Expr
 
 Primary = &(ident '->') Lambda
         / !?nostruct &(ident '.' ident '{') NsStruct
@@ -508,7 +517,7 @@ Tagged = ident tagged
 // `Box<Int64, 4>.of(..)` calls a function of the applied type.
 IdentExpr = ident (&('.' ident '?' '(') Folded)* (&('?' '(') Fallible)? (&'<' @(TypeArgs (&('.' ident '(') Folded / &('?' '(') Fallible)? &'('))? (Args / !?nostruct StructBody / )
 Folded = '.' ident
-Fallible = '?'
+Fallible = '?' (&('(' ident ':') '(' ^ArgNameHere)?
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
 SField = Ident ':' Expr
@@ -523,8 +532,10 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
 Pattern = PatAtom ('|' PatAtom)*
-nest PatAtom = '(' Pattern (',' Pattern)* ')' / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
+nest PatAtom = '(' Pattern (',' Pattern)* ')' / End (('..=' / '..') (End / ^PatRangeEnd(found=found)))? / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
 PatField = Ident (':' Pattern)?
+// An integer a pattern compares with, alone or as the end of a range.
+End = '-'? whole / byte
 IfExpr = i:'if' IfTail
 IfTail = &'let' ^IfLetExpr@(i,here) / +nostruct(Expr) IfBranch ('else' (i:'if' IfTail / IfBranch))?
 IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'break' / 'continue') ^IfExprStatements

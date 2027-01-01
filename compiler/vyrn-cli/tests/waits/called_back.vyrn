@@ -1,0 +1,42 @@
+// The host calls `step` while it answers `ask`, in the middle of a task of `go`.
+import { Duration } from "std/duration"
+import { Bell, join, sleep } from "std/task"
+
+extern fn ask() -> Unit
+extern fn say(what: String) -> Unit
+
+let mut names: Array<String> = ["ada"]
+
+fn nap() {
+    await sleep(Duration.millis(5))
+}
+
+fn rename(b: Bell) {
+    await b.wait()
+    names = ["grace"]
+    say("renamed")
+}
+
+fn first(all: Array<String>, b: Bell) -> String {
+    b.ring()
+    ask()
+    return all[0].copy()
+}
+
+export extern fn step() -> Unit {
+    await nap()
+    say("step ends")
+}
+
+export extern fn go() -> Unit {
+    let b = Bell.new()
+    let t = fork rename(b)
+    say(first(names.copy(), b))
+    await nap()
+    await join(t)
+    say("go ends with \{names[0]}")
+}
+
+fn main() -> Int64 {
+    return 0
+}

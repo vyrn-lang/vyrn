@@ -1,0 +1,2 @@
+a_loop_that_waits_writes_no_lent_module_state.vyrn:16:0: `heights` may be written by another task during this `await` while `heights` still reads out of it
+line 16: ... and `heights` is read by `raise(..)` again here

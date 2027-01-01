@@ -138,29 +138,41 @@ export fn asMarkdown(html: String) -> String {
         out = out + decodeEntities(html.substring(text, i))
         let tag = html.substring(i + 1, close)
         let name = tagName(tag)
-        if name == "a" {
-            href = absolute(attr(tag, "href"))
-            out = out + "["
-        } else if name == "/a" {
-            out = out + "](\{href})"
-        } else if name == "pre" {
-            fence = true
-            out = out + "```vyrn\n"
-        } else if name == "/pre" {
-            fence = false
-            out = out + "\n```\n\n"
-        } else if name == "code" || name == "/code" {
-            out = out + if fence { "" } else { "`" }
-        } else if name == "/p" || name == "br" || name == "/div" {
-            out = out + "\n\n"
-        } else if name == "li" {
-            out = out + "- "
-        } else if name == "/li" || name == "/ul" || name == "/ol" {
-            out = out + "\n"
-        } else if name == "strong" || name == "/strong" || name == "b" || name == "/b" {
-            out = out + "**"
-        } else if name == "em" || name == "/em" || name == "i" || name == "/i" {
-            out = out + "*"
+        match name {
+            "a" => {
+                href = absolute(attr(tag, "href"))
+                out = out + "["
+            }
+            "/a" => {
+                out = out + "](\{href})"
+            }
+            "pre" => {
+                fence = true
+                out = out + "```vyrn\n"
+            }
+            "/pre" => {
+                fence = false
+                out = out + "\n```\n\n"
+            }
+            "code" | "/code" => {
+                out = out + if fence { "" } else { "`" }
+            }
+            "/p" | "br" | "/div" => {
+                out = out + "\n\n"
+            }
+            "li" => {
+                out = out + "- "
+            }
+            "/li" | "/ul" | "/ol" => {
+                out = out + "\n"
+            }
+            "strong" | "/strong" | "b" | "/b" => {
+                out = out + "**"
+            }
+            "em" | "/em" | "i" | "/i" => {
+                out = out + "*"
+            }
+            _ => {}
         }
         i = close + 1
         text = i

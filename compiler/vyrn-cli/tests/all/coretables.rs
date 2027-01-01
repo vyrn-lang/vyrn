@@ -83,7 +83,6 @@ fn core_holes(src: &str, binding: &str) -> Vec<String> {
 fn core_releases(src: &str, which: &str, binding: &str) -> bool {
     core_body(src, which)
         .frames()
-        .iter()
         .flat_map(|f| f.names.iter())
         .find(|n| n.source == binding)
         .unwrap_or_else(|| panic!("no `{binding}` in `{which}`"))
@@ -321,6 +320,7 @@ fn literal(v: &Val, ops: &mut BTreeMap<String, usize>) {
         Lit::Float(_) => "float",
         Lit::Bool(_) => "bool",
         Lit::Str(_) => "string",
+        Lit::Const(_) => "const",
         Lit::Opaque(_) => "opaque",
     };
     *ops.entry(format!("lit {what}")).or_default() += 1;

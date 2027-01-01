@@ -1,0 +1,11 @@
+// The ends of a range in a pattern are known before the program runs, so a name is none.
+fn part(n: Int64, most: Int64) -> Int64 {
+    return match n {
+        0..most => 1,
+        _ => 2,
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}

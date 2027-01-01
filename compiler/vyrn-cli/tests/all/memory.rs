@@ -4090,6 +4090,70 @@ fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
     );
 }
 
+/// Arguments with names run as they are written and reach their parameters: owned ones,
+/// `modify` ones, a lambda with a capture, a default between them, through a function, a
+/// type's own function, a protocol's member and a bound.
+#[test]
+fn arguments_with_names_run_as_written_and_reach_their_parameters() {
+    let src = r#"
+protocol Grows {
+    fn grown(self, by: Int64, most: Int64) -> Int64
+}
+
+type Box = { w: Int64 }
+
+impl Grows for Box {
+    fn grown(self, by: Int64, most: Int64) -> Int64 {
+        return if self.w + by > most { most } else { self.w + by }
+    }
+}
+
+impl Box {
+    fn of(w: Int64, h: Int64) -> Box {
+        return Box { w: w * 10 + h }
+    }
+
+    fn put(modify self, at: Int64, to: Int64 = -9, twice: Bool = false) {
+        self.w = at * 100 + to * (if twice { 2 } else { 1 })
+    }
+}
+
+fn say(text: String) -> String {
+    print("runs \{text}")
+    return text + "."
+}
+
+fn join(left: consume String, mid: fn(String) -> String, right: String) -> String {
+    return left + mid("-") + right
+}
+
+fn note(into: modify Array<String>, what: consume String) {
+    into.push(what)
+}
+
+fn bound<T: Grows>(s: T) -> Int64 {
+    return s.grown(most: 5, by: 3)
+}
+
+fn main() -> Int64 {
+    let name = say("name")
+    print(join(right: say("right"), mid: s -> s + name, left: say("left")))
+    let mut log = [name.copy()]
+    note(what: say("what"), into: log)
+    note(log, what: name)
+    print("\{log}")
+    let mut b = Box.of(h: 4, w: 3)
+    print("\{b.grown(most: 50, by: 1)} \{bound(b)} \{b::Grows.grown(most: 1, by: 1)}")
+    b.put(2, twice: true)
+    print("\{b.w}")
+    print("\{[1, 2].fold(f: (a, x) -> a + x, init: 4)}")
+    return 0
+}
+"#;
+    let prints = "runs name\nruns right\nruns left\nleft.-name.right.\nruns what\n[name., what., name.]\n35 5 1\n182\n7";
+    clean_on_both_routes(&common::scratch("argument-names"), "names", src, prints);
+}
+
 /// An array of a generic type with a declared release, `Array<Slots<String>>`, releases each
 /// element through that release at the element's type, which the lowering instantiates from
 /// the array's deep release.
@@ -5118,6 +5182,31 @@ fn the_indices_of_a_place_run_in_order() {
     }
 }
 
+/// A conversion to the type a value already has is no step, but one of a mutable name is its
+/// value from before what stands after it writes the name.
+#[test]
+fn a_conversion_to_its_own_type_reads_before_a_later_write() {
+    let source = r#"import { print } from "std/io"
+
+fn inc(n: modify Int64) -> Int64 {
+    n += 1
+    return n
+}
+
+fn add(a: Int64, b: Int64) -> Int64 { return a * 100 + b }
+
+fn main() -> Int64 {
+    let mut m = 5
+    let sum = add(Int64(m), inc(m))
+    let pair = [Int64(m), inc(m)]
+    print("\{sum} \{pair[0]} \{pair[1]} \{Int64(m) * 10 + inc(m)}")
+    return 0
+}
+"#;
+    let dir = common::scratch("conversion-before-write");
+    prints(&dir.join("s.vyrn"), source, "a conversion", "506 6 7 78\n");
+}
+
 /// `blackBox` of a name is that name: a statement, an operand or an arm of it
 /// frees nothing, and `blackBox` of a new value frees that value once.
 const HANDED_BACK: &str = r#"type Row = { s: String, xs: Array<String> }
@@ -5578,6 +5667,191 @@ fn module_state_without_mut_is_read_across_waits() {
         &dir.join("s.vyrn"),
         LENT_ACROSS_WAITS,
         "state lent across waits",
+        want,
+    );
+}
+
+/// A type whose `impl Owned` is generic.
+const HELD: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { sleep } from "std/task"
+type Held<T> = { xs: Array<T> }
+impl<T> Owned for Held<T> {
+    fn release(consume self) { print("\{self.xs.length} gone") }
+}
+fn held<T>(xs: consume Array<T>) -> Held<T> { return Held { xs: xs } }
+fn size<T>(h: Held<T>) -> Int64 { return h.xs.length }
+fn nap() {
+    await sleep(Duration.millis(1))
+    print("nap")
+}
+let mut state: Array<Held<String>> = []
+"#;
+
+/// The generic release of a value that no `let` of its type names runs: a temporary's, a
+/// result's nobody takes, and that of what a store replaces.
+#[test]
+fn a_generic_release_runs_for_a_value_no_binding_names() {
+    let dir = common::scratch("unnamed-releases");
+    for (at, (main, want)) in [
+        (
+            r#"let n = size(held(["a", "b"])) print("\{n}")"#,
+            "2 gone\n2\n",
+        ),
+        (
+            r#"let n = held(["a", "b"]).xs.length print("\{n}")"#,
+            "2 gone\n2\n",
+        ),
+        (r#"for i in 0..2 { held(["a"]) }"#, "1 gone\n1 gone\n"),
+        (r#"state = [held(["a"])] state = []"#, "1 gone\n"),
+        ("fork nap()", "nap\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = format!("{HELD}fn main() -> Int64 {{ {main} return 0 }}\n");
+        prints(&dir.join(format!("r{at}.vyrn")), &source, main, want);
+    }
+}
+
+/// Values made of parts, where a later part returns or waits.
+const LEFT_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { cancel, sleep } from "std/task"
+type O = { a: Option<String>, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn late(n: Int64) -> Option<String> {
+  await sleep(Duration.millis(5))
+  return opt(n)
+}
+fn tag(parts: Array<String>, holes: consume Array<Value>) -> String {
+  return match holes[1] { StrVal(s) => s.copy(), IntVal(_) => "int", BoolVal(_) => "bool" }
+}
+fn template(n: Int64) -> Option<String> { return Some(tag"\{rep(n)}\{opt(n)?}") }
+fn array(n: Int64) -> Option<String> {
+  let x = [[rep(n)], [opt(n)?], [rep(n)]]
+  return Some(x[1][0] + x[2][0])
+}
+fn record(n: Int64) -> Option<String> {
+  let x = O { a: Some(rep(n)), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn tuple(n: Int64) -> Option<String> {
+  let x = ([rep(n)], opt(n)?)
+  return Some(x.1.copy())
+}
+fn waits(n: Int64) -> Option<String> {
+  let x = [Some(rep(n)), Some(await late(n)?), Some(rep(n))]
+  return x[1].copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(template(n) ?? "none")
+    print(array(n) ?? "none")
+    print(record(n) ?? "none")
+    print(tuple(n) ?? "none")
+    print(await waits(n) ?? "none")
+  }
+  let t = fork waits(1)
+  await sleep(Duration.millis(1))
+  cancel(t)
+  await sleep(Duration.millis(10))
+  return 0
+}
+"#;
+
+/// A part made before one that may leave the function has storage of its own, freed
+/// where the function leaves.
+#[test]
+fn a_part_before_an_early_return_is_freed() {
+    let dir = common::scratch("left-before-a-part");
+    let want = "o\noa\no\no\no\nnone\nnone\nnone\nnone\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        LEFT_BEFORE_A_PART,
+        "an early return",
+        want,
+    );
+}
+
+/// A lambda and a case with its own release, before a part that returns.
+const HELD_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+type Quiet = {}
+type Loud = { n: Int64 }
+type Q = Quiet | Loud
+impl Owned for Quiet { fn release(consume self) { print("released") } }
+type F = { f: fn() -> String, b: String }
+type C = { q: Q, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn lambda(n: Int64) -> Option<String> {
+  let s = rep(n)
+  let x = F { f: () -> s.copy(), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn case(n: Int64) -> Option<String> {
+  let x = C { q: Quiet, b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lambda(n) ?? "none")
+    print(case(n) ?? "none")
+  }
+  return 0
+}
+"#;
+
+/// A `?` releases a lambda and a case that stand before it in the same value.
+#[test]
+fn an_early_return_releases_a_lambda_and_a_case() {
+    let dir = common::scratch("held-before-a-part");
+    let want = "o\nreleased\no\nnone\nreleased\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        HELD_BEFORE_A_PART,
+        "a lambda before an early return",
+        want,
+    );
+}
+
+/// A field taken out and only read.
+const TAKEN_TO_READ: &str = r#"import { print } from "std/io"
+type R = { a: String, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn read(a: String, b: String) -> String { return a + b }
+fn lent(n: Int64) -> Option<String> {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  let t = read(consume r.a, opt(n)?)
+  return Some(t + r.b)
+}
+fn compared(n: Int64) -> String {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  if (consume r.a) == "a" {
+    return "one"
+  }
+  return r.b.copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lent(n) ?? "none")
+    print(compared(n))
+  }
+  return 0
+}
+"#;
+
+/// `consume r.a` where a value is read is freed after the read.
+#[test]
+fn a_field_taken_to_be_read_is_freed() {
+    let dir = common::scratch("taken-to-read");
+    let want = "aob\none\nnone\nbbb\n";
+    prints(
+        &dir.join("s.vyrn"),
+        TAKEN_TO_READ,
+        "a field taken to be read",
         want,
     );
 }

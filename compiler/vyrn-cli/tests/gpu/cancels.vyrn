@@ -1,0 +1,85 @@
+import { Duration } from "std/duration"
+import { Gpu } from "std/gpu"
+import { print } from "std/io"
+import { Cpu, Kernels } from "std/kernels"
+import { cancel, join, sleep } from "std/task"
+
+// A task may be cancelled while the device reads or writes the task's arrays. What it lent stays
+// until the device is done, so arrays made after the cancel keep their elements.
+fn heavy(x: Int64) -> Int64 {
+    let mut y = x
+    for _ in 0..300 {
+        y = (y * 31 + 7) % 1000003
+    }
+    return y
+}
+
+fn numbers(n: Int64, first: Int64) -> Array<Int64> {
+    let mut xs: Array<Int64> = []
+    for i in 0..n {
+        xs.push(first + i)
+    }
+    return xs
+}
+
+fn sum(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in xs {
+        s += x
+    }
+    return s
+}
+
+fn filled(n: Int64) -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let xs = numbers(n, 1)
+    return sum(await dev.fill(n, i -> heavy(xs[i])))
+}
+
+fn kept(n: Int64) -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let first = await dev.keep(n, i -> heavy(i))
+    let second = await dev.keep(n, i -> heavy(first[i]))
+    return await second.get(7)
+}
+
+fn reduced(n: Int64) -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let xs = numbers(n, 1)
+    return await dev.reduce(xs, 0, (a, b) -> (a + b) % 1000003)
+}
+
+fn looped(n: Int64) -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let mut out = numbers(n, 0)
+    await parallel i in dev.lanes(n) {
+        out[i] = heavy(i)
+    }
+    return sum(out)
+}
+
+fn main() -> Int64 {
+    let n = 100000
+    let want = sum(numbers(n, -9))
+    for round in 0..4 {
+        let a = fork filled(n)
+        let b = fork kept(n)
+        let c = fork reduced(n)
+        let d = fork looped(n)
+        if round % 2 == 1 {
+            await sleep(Duration.millis(2))
+        }
+        cancel(a)
+        cancel(b)
+        cancel(c)
+        cancel(d)
+        let after = numbers(n, -9)
+        print("\{round} \{sum(after) == want}")
+    }
+    let a = fork filled(n)
+    let b = fork kept(n)
+    let c = fork reduced(n)
+    let d = fork looped(n)
+    print("\{await join(a)} \{await join(b)} \{await join(c)} \{await join(d)}")
+    return 0
+}

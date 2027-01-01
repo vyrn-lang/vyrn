@@ -10,7 +10,7 @@ use super::*;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 use vyrn_frontend::ast::NamedBlock;
-use vyrn_frontend::bodies::{door, lift, plan_door, FLUSH_DOOR};
+use vyrn_frontend::bodies::{door, plan_door, Doors, FLUSH_DOOR};
 use vyrn_frontend::mock::UNMOCK;
 use vyrn_frontend::schema::{parse_json, Json};
 
@@ -494,6 +494,11 @@ fn shuffle<T>(xs: &mut [T], seed: u64) {
 /// A file with no tests prints `no tests` and exits 0.
 pub(super) fn test_cmd(call: &Call) -> Outcome {
     let asked = Asked::of(call)?;
+    // A test ends within milliseconds, and proving checks away takes longer than
+    // running them. A measured run describes what a build ships.
+    if call.flags.profile.is_none() {
+        vyrn_lower::check::keep();
+    }
     let project = match call.pos.is_empty() {
         true => Project::of(None, call.flags.clone())?
             .manifest
@@ -510,23 +515,22 @@ pub(super) fn test_cmd(call: &Call) -> Outcome {
 }
 
 fn one_file(call: &Call, asked: &Asked, path: &str) -> Outcome {
+    wasmrun::warm();
     let p = Project::of(Some(path), call.flags.clone())?;
     let source = read_source(path)?;
-    let (program, _) = p.checked(path, &source)?;
-    let named = |t: &&NamedBlock| asked.name.as_ref().is_none_or(|s| t.name.contains(s));
-    // What a marked block is, only its plan says.
-    let bodies: Vec<_> = (program.tests.iter())
-        .filter(|t| t.marked || named(t))
-        .cloned()
-        .collect();
-    let stamp = || measured::stamp(&source, &program.module_hashes);
+    let doors = Doors {
+        bench: false,
+        named: asked.name.clone(),
+    };
+    let loaded = p.opened(path, &source, &doors)?;
+    let stamp = || measured::stamp(&source, &loaded.0.module_hashes);
     let profile = call.flags.profile.map(|how| (how, stamp()));
-    let run = match bodies.is_empty() {
+    let run = match doors.of(&loaded.0).is_empty() {
         true => FileRun {
             file: path.to_string(),
             ..FileRun::default()
         },
-        false => run_bodies(&p, path, &program, "test", &bodies, profile, asked)?,
+        false => run_bodies(&p, path, loaded, "test", &doors, profile, asked)?,
     };
     if let Some(live) = asked.told.live {
         match run.cases.is_empty() && run.left_out == 0 {
@@ -553,13 +557,8 @@ fn ended(live: &Reporter, run: &FileRun, passed: &str, seed: Option<u64>) {
     }
 }
 
-/// `vyrn bench --check`: runs each of `bodies` once.
-pub(super) fn check_benches(
-    p: &Project,
-    path: &str,
-    program: &vyrn_frontend::ast::Program,
-    bodies: &[NamedBlock],
-) -> Outcome {
+/// `vyrn bench --check`: runs each block of `loaded` that `doors` opens once.
+pub(super) fn check_benches(p: &Project, path: &str, loaded: Loaded, doors: &Doors) -> Outcome {
     let live = REPORTERS.iter().find(|r| r.name == DEFAULT);
     let asked = Asked {
         name: None,
@@ -574,7 +573,7 @@ pub(super) fn check_benches(
             documents: Vec::new(),
         },
     };
-    let run = run_bodies(p, path, program, "bench", bodies, None, &asked)?;
+    let run = run_bodies(p, path, loaded, "bench", doors, None, &asked)?;
     if let Some(live) = live {
         ended(live, &run, "ok", None);
     }
@@ -746,7 +745,8 @@ impl Plan {
     }
 }
 
-/// Runs `bodies` as compiled wasm and prints each as it ends.
+/// Runs each block of the program that `doors` opens as compiled wasm and prints each as it
+/// ends.
 ///
 /// One module and one instance, with body `k` an export ([`door`]), so a body sees
 /// the module state the one before it wrote. A trap ends the call, not the
@@ -762,17 +762,18 @@ impl Plan {
 fn run_bodies(
     p: &Project,
     path: &str,
-    program: &vyrn_frontend::ast::Program,
+    (mut prog, world): Loaded,
     kind: &str,
-    bodies: &[NamedBlock],
+    doors: &Doors,
     profile: Option<(Instrument, String)>,
     asked: &Asked,
 ) -> Result<FileRun, ExitCode> {
-    let mut prog = lift(program, bodies);
+    let bodies: Vec<NamedBlock> = doors.of(&prog).into_iter().cloned().collect();
     prog.host.cover = asked.covers();
+    let (main, world) = vyrn_lower::without_main(&mut prog, world);
+    keep_to_exit(world.clone());
     // A body that reaches a `gen fn` compiles the module as a generator host;
     // otherwise it pays for no `vyrn_gen` import.
-    let world = vyrn_lower::analyze(&prog);
     let reach = vyrn_codegen::direct::gen_reach(&prog, &world);
     let generation = (0..bodies.len()).any(|k| reach.contains(&door(k)));
     let table = match &profile {
@@ -780,10 +781,12 @@ fn run_bodies(
         None => Vec::new(),
     };
     let compiled = if generation {
-        vyrn_genwasm::prepare(&mut prog)
+        // Of a copy, because it makes the generators plain functions, which `Coverage` counts.
+        let mut host = prog.clone();
+        vyrn_genwasm::prepare(&mut host)
             .ok_or_else(|| "a `test` block calls a generator this route cannot compile".to_string())
             .and_then(|()| {
-                vyrn_codegen::direct::compile_gen_host(&prog).map_err(|e| match e {
+                vyrn_codegen::direct::compile_gen_host(&host).map_err(|e| match e {
                     vyrn_frontend::gen::GenError::Failed(e) => e,
                     vyrn_frontend::gen::GenError::Refused(ds) => {
                         ds.iter().map(|d| d.render()).collect()
@@ -994,7 +997,7 @@ fn run_bodies(
         && run.cases.len() == tests.len()
         && run.cases.iter().all(|c| c.status == Status::Passed);
     if let Some(rows) = &covered {
-        run.coverage = Coverage::read(program, path, res.line_counts(rows));
+        run.coverage = Coverage::read(&prog, main.as_ref(), path, res.line_counts(rows));
     }
     run.notes = snapshots.notes(res.opened(), whole);
 
@@ -1007,6 +1010,7 @@ fn run_bodies(
         let args = [format!("vyrn {kind}")];
         keep_profile(measured, &prog, &table, &spelled, path, &args, stamp);
     }
+    keep_to_exit((prog, main, res));
     Ok(run)
 }
 

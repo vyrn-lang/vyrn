@@ -2,7 +2,9 @@
 
 import { free as heapFree, malloc as heapMalloc } from "std/runtime"
 import {
-    addr, adopt, fullRegion, load32, load64, regionWord, store32, store64,
+    Addr, UAddr, addr, addrBytes, adopt, fieldBytes, fullRegion, load32, load32At, load64, load64At,
+    loadAddr, loadAddrAt, partAt, regionWord, store32, store32At, store64, store64At, storeAddr,
+    storeAddrAt,
 } from "std/mem"
 import { panic } from "std/assert"
 
@@ -120,26 +122,31 @@ impl Places for FreeLists {
     }
 }
 
-// A region's buffer is one block, aligned to 256 bytes. It comes from the region
-// outside it, or from the heap:
-//
-//    0  the region word outside this region
-//    4  the allocator's address
-//    8  `ask`, a function value of two words
-//   24  the room, in units
-//   32  the high mark: no unit from here on was ever used
-//   40  how many blocks are in use
-//   44  1 while the region is open
-//   48  the address of unit 0
-//   52  the address of the block it lies in
-//   56  1 where the region has an `else`, 2 where only one outside it has
-//   60  the address the buffer ends at
-//   64  a bit per unit under the high mark, set where the unit is free
-//
-// A block's first unit is its header: the buffer's address, the block's units,
-// an unused word, and the class word, 1. The runtime's own classes start at 3,
-// so `free` knows a region's block by that word, wherever it is freed.
-//
+/// What a region's buffer, one block aligned to 256 bytes, starts with. It comes from the
+/// region outside it, or from the heap. A bit per unit under the high mark follows, set
+/// where the unit is free, and then the units.
+intrinsic type Region {
+    // The region word outside this region.
+    outer: Addr,
+    // The allocator's address, and what asks it: a function value of two words.
+    of: Addr, ask: Array<Int64, 2>,
+    // The room, in units, and the high mark: no unit from there on was ever used.
+    room: Int64, high: Int64,
+    // How many blocks are in use, and 1 while the region is open.
+    blocks: Int32, open: Int32,
+    // The address of unit 0, and of the block the buffer lies in.
+    units: Addr, block: Addr,
+    // 1 where the region has an `else`, 2 where only one outside it has.
+    orElse: Int32,
+    // The address the buffer ends at.
+    end: Addr,
+}
+
+/// A block's first unit is its header: the buffer's address and the block's units. Its
+/// last word is the class word, 1. The runtime's own classes start at 3, so `free` knows
+/// a region's block by that word, wherever it is freed.
+intrinsic type Unit { of: Addr, count: Int32 }
+
 // The region word holds the open buffer's address and, in its low byte, how
 // many regions are open. A host saves and restores that one word around a call,
 // so a trap also closes the regions it left.
@@ -149,11 +156,11 @@ impl Places for FreeLists {
 // is freed, so no value ever loses its memory.
 
 /// Moves `x` into the block at `at`.
-intrinsic fn moveInto<T>(at: Int32, x: consume T)
+intrinsic fn moveInto<T>(at: Addr, x: consume T)
 
 /// What a region asks its allocator, one question at a time. The allocator lies
 /// at `p`; it is moved out for the answer and put back. `like` names its type.
-fn asked<A: Places>(like: Option<A>, p: Int32, question: Int32, at: Int64, count: Int64) -> Int64 {
+fn asked<A: Places>(like: Option<A>, p: Addr, question: Int32, at: Int64, count: Int64) -> Int64 {
     let mut a: A = adopt(p)
     let mut answer: Int64 = 0
     if question == 0 {
@@ -177,14 +184,14 @@ export fn open<A: Places>(a: modify A) {
 /// Opens a region with an `else` over `a`.
 export fn openElse<A: Places>(a: modify A) {
     open(a)
-    store32((Int32(load32(regionWord())) & -256) + 56, 1)
+    store32At(loadAddr(regionWord()) & -256, "Region.orElse", 1)
 }
 
 /// Whether a region with an `else` ends with room to spare. Nobody knows before it
 /// has run, so the compiler proves both sides. The emitter runs the first, and the
 /// second where [`allocate`] finds no room.
 export fn attempt() -> Bool {
-    return load32(regionWord()) != 4294967295
+    return loadAddr(regionWord()) != -1
 }
 
 /// The empty `Option` for a value like `like`.
@@ -194,15 +201,15 @@ export fn unset<T>(like: T) -> Option<T> {
 
 /// Ends the region of the buffer `r` and every one inside it, with all that was
 /// allocated in it: nothing outside has any of it yet.
-export fn abandon(r: Int32) {
-    store32(regionWord(), load32(r))
-    release(Int32(load32(r + 52)))
+export fn abandon(r: Addr) {
+    storeAddr(regionWord(), loadAddrAt(r, "Region.outer"))
+    release(loadAddrAt(r, "Region.block"))
 }
 
 /// `ask` may only allocate, trap and loop: an allocation has no other effect a caller
 /// could see.
-fn start(a: Int32, room: Int64, ask: consume fn(Int32, Int32, Int64, Int64) -> Int64 effects alloc + trap + unbounded) {
-    let was = load32(regionWord())
+fn start(a: Addr, room: Int64, ask: consume fn(Addr, Int32, Int64, Int64) -> Int64 effects alloc + trap + unbounded) {
+    let was = loadAddr(regionWord())
     if (was & 255) >= 64 {
         panic("region nesting exceeds 64")
     }
@@ -210,50 +217,51 @@ fn start(a: Int32, room: Int64, ask: consume fn(Int32, Int32, Int64, Int64) -> I
         panic("a region's allocator has between 0 and 134217727 units of room")
     }
     let bits = ((room + 63) / 64) * 8
-    let block = allocate(bits + room * 16 + 256 + 64 + 16)
+    let block = allocate(bits + room * 16 + 256 + Int64(fieldBytes("Region")) + 16)
     let r = (block + 255) & -256
-    store32(r, was)
-    store32(r + 4, UInt32(a))
-    moveInto(r + 8, ask)
-    store64(r + 24, UInt64(room))
-    store64(r + 32, 0)
-    store32(r + 40, 0)
-    store32(r + 44, 1)
-    store32(r + 48, UInt32((r + 64 + Int32(bits) + 15) & -16))
-    store32(r + 52, UInt32(block))
-    store32(r + 56, if was < 256 || load32(Int32(was & 4294967040) + 56) == 0 { 0 } else { 2 })
-    store32(r + 60, UInt32(block + Int32(bits + room * 16) + 336))
-    store32(regionWord(), UInt32(r) | ((was & 255) + 1))
+    let units = (r + fieldBytes("Region") + Addr(bits) + 15) & -16
+    storeAddrAt(r, "Region.outer", was)
+    storeAddrAt(r, "Region.of", a)
+    moveInto(partAt(r, "Region.ask"), ask)
+    store64At(r, "Region.room", UInt64(room))
+    store64At(r, "Region.high", 0)
+    store32At(r, "Region.blocks", 0)
+    store32At(r, "Region.open", 1)
+    storeAddrAt(r, "Region.units", units)
+    storeAddrAt(r, "Region.block", block)
+    store32At(r, "Region.orElse", if UAddr(was) < 256 || load32At(was & -256, "Region.orElse") == 0 { 0 } else { 2 })
+    storeAddrAt(r, "Region.end", block + Addr(bits + room * 16) + 256 + fieldBytes("Region") + 16)
+    storeAddr(regionWord(), r | ((was & 255) + 1))
 }
 
 /// Ends the region that `word` names, and nothing where it has ended: a `return`
 /// ends it before it frees the allocator.
-export fn close(word: Int32) {
-    if Int32(load32(regionWord())) != word {
+export fn close(word: Addr) {
+    if loadAddr(regionWord()) != word {
         return
     }
     let r = word & -256
-    store32(regionWord(), load32(r))
-    store32(r + 44, 0)
-    if load32(r + 40) == 0 {
-        release(Int32(load32(r + 52)))
+    storeAddr(regionWord(), loadAddrAt(r, "Region.outer"))
+    store32At(r, "Region.open", 0)
+    if load32At(r, "Region.blocks") == 0 {
+        release(loadAddrAt(r, "Region.block"))
     }
 }
 
 /// Asks the allocator of the buffer `r`. What the allocator itself allocates
 /// comes from outside its region.
-fn put(r: Int32, question: Int32, at: Int64, count: Int64) -> Int64 {
-    let word = load32(regionWord())
-    store32(regionWord(), load32(r))
-    let ask: fn(Int32, Int32, Int64, Int64) -> Int64 = adopt(r + 8)
-    let answer = ask(Int32(load32(r + 4)), question, at, count)
-    store32(regionWord(), word)
+fn put(r: Addr, question: Int32, at: Int64, count: Int64) -> Int64 {
+    let word = loadAddr(regionWord())
+    storeAddr(regionWord(), loadAddrAt(r, "Region.outer"))
+    let ask: fn(Addr, Int32, Int64, Int64) -> Int64 = adopt(partAt(r, "Region.ask"))
+    let answer = ask(loadAddrAt(r, "Region.of"), question, at, count)
+    storeAddr(regionWord(), word)
     return answer
 }
 
 /// The word of bits for unit `at`.
-fn wordOf(r: Int32, at: Int64) -> Int32 {
-    return r + 64 + (Int32(at >> 6) << 3)
+fn wordOf(r: Addr, at: Int64) -> Addr {
+    return r + fieldBytes("Region") + (Addr(at >> 6) << 3)
 }
 
 /// The bits of the units from `at` up to `end` in the word that holds `at`.
@@ -268,7 +276,7 @@ fn maskOf(at: Int64, end: Int64) -> UInt64 {
 }
 
 /// Marks the units from `at` up to `end` free.
-fn markFree(r: Int32, at: Int64, end: Int64) {
+fn markFree(r: Addr, at: Int64, end: Int64) {
     let mut u = at
     while u < end {
         let w = wordOf(r, u)
@@ -278,7 +286,7 @@ fn markFree(r: Int32, at: Int64, end: Int64) {
 }
 
 /// Takes the units from `at` up to `end`; the program ends where one is in use.
-fn take(r: Int32, at: Int64, end: Int64) {
+fn take(r: Addr, at: Int64, end: Int64) {
     let mut u = at
     while u < end {
         let w = wordOf(r, u)
@@ -293,19 +301,19 @@ fn take(r: Int32, at: Int64, end: Int64) {
 }
 
 /// Raises the high mark from `high` to `end`: the units between are in use.
-fn raise(r: Int32, high: Int64, end: Int64) {
+fn raise(r: Addr, high: Int64, end: Int64) {
     let mut w = (high + 63) >> 6
     let last = (end + 63) >> 6
     while w < last {
-        store64(r + 64 + (Int32(w) << 3), 0)
+        store64(r + fieldBytes("Region") + (Addr(w) << 3), 0)
         w = w + 1
     }
-    store64(r + 32, UInt64(end))
+    store64At(r, "Region.high", UInt64(end))
 }
 
 /// `malloc` in a program that uses a region with an allocator.
-export fn allocate(n: Int64) -> Int32 {
-    let r = Int32(load32(regionWord()) & 4294967040)
+export fn allocate(n: Int64) -> Addr {
+    let r = loadAddr(regionWord()) & -256
     if r == 0 {
         return heapMalloc(n)
     }
@@ -314,26 +322,26 @@ export fn allocate(n: Int64) -> Int32 {
     }
     let count = (n + 31) >> 4
     let at = put(r, 0, 0, count)
-    let high = Int64(load64(r + 32))
+    let high = Int64(load64At(r, "Region.high"))
     let end = at + count
-    if at != high || end > Int64(load64(r + 24)) {
+    if at != high || end > Int64(load64At(r, "Region.room")) {
         settle(r, at, count, high)
     } else {
         raise(r, high, end)
     }
-    let p = Int32(load32(r + 48)) + (Int32(at) << 4)
-    store32(p, UInt32(r))
-    store32(p + 4, UInt32(count))
+    let p = loadAddrAt(r, "Region.units") + (Addr(at) << 4)
+    storeAddrAt(p, "Unit.of", r)
+    store32At(p, "Unit.count", UInt32(count))
     store32(p + 12, 1)
-    store32(r + 40, load32(r + 40) + 1)
+    store32At(r, "Region.blocks", load32At(r, "Region.blocks") + 1)
     return p + 16
 }
 
 /// Checks a block that does not start at the high mark, and takes it.
-fn settle(r: Int32, at: Int64, count: Int64, high: Int64) {
-    let room = Int64(load64(r + 24))
+fn settle(r: Addr, at: Int64, count: Int64, high: Int64) {
+    let room = Int64(load64At(r, "Region.room"))
     if at == -1 {
-        if load32(r + 56) == 1 {
+        if load32At(r, "Region.orElse") == 1 {
             fullRegion(r)
         }
         panic("a region's allocator has no room for a block")
@@ -356,7 +364,7 @@ fn settle(r: Int32, at: Int64, count: Int64, high: Int64) {
 }
 
 /// `free` in a program that uses a region with an allocator.
-export fn release(p: Int32) {
+export fn release(p: Addr) {
     if p == 0 {
         return
     }
@@ -364,15 +372,15 @@ export fn release(p: Int32) {
         heapFree(p)
         return
     }
-    let r = Int32(load32(p - 16))
-    let count = Int64(load32(p - 12))
-    let at = Int64((p - 16 - Int32(load32(r + 48))) >> 4)
+    let r = loadAddrAt(p - 16, "Unit.of")
+    let count = Int64(load32At(p - 16, "Unit.count"))
+    let at = Int64((p - 16 - loadAddrAt(r, "Region.units")) >> 4)
     store32(p - 4, 2)
-    let live = load32(r + 40) - 1
-    store32(r + 40, live)
-    if load32(r + 44) == 0 {
+    let live = load32At(r, "Region.blocks") - 1
+    store32At(r, "Region.blocks", live)
+    if load32At(r, "Region.open") == 0 {
         if live == 0 {
-            release(Int32(load32(r + 52)))
+            release(loadAddrAt(r, "Region.block"))
         }
         return
     }

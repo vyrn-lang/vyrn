@@ -42,12 +42,12 @@ thread_local! {
 /// the builtins and their method spellings, the protocols and
 /// their members, the built-in impls, the type homes, the layouts' fields and
 /// the runtime calls.
-fn known() -> &'static std::collections::HashSet<&'static str> {
-    static KNOWN: std::sync::OnceLock<std::collections::HashSet<&'static str>> =
+fn known() -> &'static crate::hash::QuickSet<&'static str> {
+    static KNOWN: std::sync::OnceLock<crate::hash::QuickSet<&'static str>> =
         std::sync::OnceLock::new();
     KNOWN.get_or_init(|| {
         use crate::prelude as p;
-        let mut s = std::collections::HashSet::with_capacity(1024);
+        let mut s = crate::hash::QuickSet::with_capacity_and_hasher(1024, Default::default());
         s.extend(grammar::CONTEXTUAL);
         s.extend(crate::spelled::names());
         s.extend((p::builtins().iter()).map(|b| b.name.trim_start_matches('@')));

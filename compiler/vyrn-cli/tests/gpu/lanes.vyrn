@@ -20,7 +20,7 @@ fn hash<T>(xs: Array<T>, f: fn(T) -> Int64) -> Int64 {
 fn stencil<D: Kernels>(dev: D, n: Int64) -> Int64 {
     let src = nums(n)
     let mut out = nums(n)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         let left = if i > 0 { src[i - 1] } else { 0 }
         let right = if i + 1 < src.length { src[i + 1] } else { 0 }
         out[i] += left * 3 + src[i] * 5 + right * 7
@@ -32,7 +32,7 @@ fn stencil<D: Kernels>(dev: D, n: Int64) -> Int64 {
 fn picture(dev: Device, w: Int64 where value >= 0 && value <= 1000) -> Int64 {
     let src = nums(w * w)
     let mut out = nums(w * w)
-    parallel y in dev.lanes(w) {
+    await parallel y in dev.lanes(w) {
         for x in 0..w {
             out[y * w + x] = src[(y * 31 + x * 17) % src.length] - out[y * w + x]
         }
@@ -46,7 +46,7 @@ fn small(dev: Device, n: Int64) -> Int64 {
     let mut odd: Array<Bool> = []
     let mut halves: Array<Int16> = []
     for i in 0..n { bytes.push(7) odd.push(false) halves.push(-3) }
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         if i % 3 != 0 { bytes[i] = UInt8(i % 251) }
         odd[i] = i % 2 == 1
         halves[i] = halves[i] * Int16(i % 100)
@@ -57,10 +57,10 @@ fn small(dev: Device, n: Int64) -> Int64 {
 /// Arrays in the fields of a record.
 fn bodies(dev: Device, n: Int64) -> Int64 {
     let mut b = Body { x: nums(n), y: nums(n), mass: 5 }
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         b.x[i] += b.y[i] * b.mass
     }
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         b.y[i] = b.x[i] - i
     }
     return hash(b.x, x -> x) * 3 + hash(b.y, x -> x)
@@ -79,7 +79,7 @@ fn steps(at: Int64) -> Int64 {
 /// Two elements of one turn, and an array of an array's.
 fn pairs(dev: Device, n: Int64) -> Int64 {
     let mut out = nums(2 * n)
-    parallel i in dev.lanes(n) {
+    await parallel i in dev.lanes(n) {
         out[2 * i] = steps(i)
         out[2 * i + 1] += out[2 * i]
     }
@@ -88,7 +88,7 @@ fn pairs(dev: Device, n: Int64) -> Int64 {
 
 /// A function of its own that takes the array.
 fn twice(dev: Device, xs: modify Array<Int64>, by: Int64) {
-    parallel i in dev.lanes(xs.length) { xs[i] = xs[i] * by }
+    await parallel i in dev.lanes(xs.length) { xs[i] = xs[i] * by }
 }
 
 fn bump(x: modify Int64, by: Int64) { x += by }
@@ -96,32 +96,32 @@ fn bump(x: modify Int64, by: Int64) { x += by }
 /// A turn that hands an element of its own to a function that changes it.
 fn bumped(dev: Device, n: Int64) -> Int64 {
     let mut xs = nums(n)
-    parallel i in dev.lanes(n) { bump(xs[i], i) }
-    twice(dev, xs, 3)
+    await parallel i in dev.lanes(n) { bump(xs[i], i) }
+    await twice(dev, xs, 3)
     return hash(xs, x -> x)
 }
 
 /// Arrays of a length in their type, and one the device holds.
 fn held(dev: Device, n: Int64) -> Int64 {
-    let far = dev.keep(n + 6, i -> i * i)
+    let far = await dev.keep(n + 6, i -> i * i)
     let mut four: Array<Int64, 4> = [1, 2, 3, 4]
-    parallel i in dev.lanes(4) { four[i] = four[i] * n + far[i + 2] + far.length }
+    await parallel i in dev.lanes(4) { four[i] = four[i] * n + far[i + 2] + far.length }
     return four[0] * 1000003 + four[3]
 }
 
 fn all(dev: Device) {
     for n in [0, 1, 5, 64, 1000] {
-        print("\{n} \{stencil(dev, n)} \{picture(dev, n % 60)} \{small(dev, n)} \{bodies(dev, n)} \{pairs(dev, n)} \{bumped(dev, n)} \{held(dev, n)}")
+        print("\{n} \{await stencil(dev, n)} \{await picture(dev, n % 60)} \{await small(dev, n)} \{await bodies(dev, n)} \{await pairs(dev, n)} \{await bumped(dev, n)} \{await held(dev, n)}")
     }
 }
 
 fn main() -> Int64 {
     let dev = Gpu.open() ?? Cpu.threads()
-    all(dev)
+    await all(dev)
     // Lane 3 divides by zero, so the arrays are what the turns before it leave.
     let by = [1, 2, 3, 0, 5]
     let mut out = nums(5)
-    parallel i in dev.lanes(5) { out[i] = 60 / by[i] }
+    await parallel i in dev.lanes(5) { out[i] = 60 / by[i] }
     print("\{out[0]}")
     return 0
 }

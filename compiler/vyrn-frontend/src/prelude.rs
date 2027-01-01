@@ -16,6 +16,7 @@ use crate::ast::{
 };
 use crate::core::check::Flow;
 use crate::effects::Effect;
+use crate::layout::Leaf;
 use crate::project::ELEM;
 use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
@@ -115,6 +116,57 @@ pub fn type_decls() -> &'static [TypeDecl] {
     &prelude().type_decls
 }
 
+/// For each type that brings a runtime function ([`crate::loader::brings`]) and that a prelude
+/// type holds, the names that bring a value of it: the prelude types that hold it, themselves or through another
+/// one, and the builtins that answer one of those.
+pub fn holders() -> &'static [Holders] {
+    static HOLDERS: OnceLock<Vec<Holders>> = OnceLock::new();
+    HOLDERS.get_or_init(|| holders_of(type_decls(), builtins(), &crate::loader::brings))
+}
+
+/// A row of [`holders`]: the type, and the names.
+type Holders = (&'static str, Vec<&'static str>);
+
+fn holders_of(
+    decls: &'static [TypeDecl],
+    builtins: &'static [Builtin],
+    brings: &dyn Fn(&str) -> bool,
+) -> Vec<Holders> {
+    let mut heads: Vec<&'static str> = Vec::new();
+    for d in decls {
+        crate::types::walk_type(&d.base, &mut |t| {
+            heads.extend(t.called_head().filter(|h| brings(h) && !heads.contains(h)));
+        });
+    }
+    let holds = |ty: &Type, head: &str, names: &[&str]| {
+        let mut found = false;
+        crate::types::walk_type(ty, &mut |t| {
+            let named = crate::types::decl_name(t).is_some_and(|n| names.contains(&n));
+            found |= named || t.called_head() == Some(head);
+        });
+        found
+    };
+    let names = |head| {
+        let mut names: Vec<&'static str> = Vec::new();
+        loop {
+            let before = names.len();
+            for d in decls {
+                if !names.contains(&d.name.as_str()) && holds(&d.base, head, &names) {
+                    names.push(&d.name);
+                }
+            }
+            if names.len() == before {
+                break;
+            }
+        }
+        let answers = |b: &&Builtin| (b.sig.iter()).any(|f| holds(&f.ret, "", &names));
+        let calls: Vec<_> = builtins.iter().filter(answers).map(|b| b.name).collect();
+        names.extend(calls);
+        (head, names)
+    };
+    heads.into_iter().map(names).collect()
+}
+
 /// The declaration of `name` where it is a type every program names
 /// without an import though a std module declares it: `String`, a refinement
 /// type over `Array<UInt8>`. The link drops the home's own copy, so no pass
@@ -208,7 +260,7 @@ pub struct Member {
     /// The member's own type parameters, `map<A, B>`: each name, its kind (a
     /// constructor `G<_>`, a constant `N: UInt32`), and its bounds.
     binder: &'static [(&'static str, crate::ast::Kind, &'static [&'static str])],
-    params: &'static [(Ty, Capability)],
+    params: &'static [(&'static str, Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
     pub result_cap: Option<Capability>,
@@ -339,9 +391,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                         )
                     })
                     .collect(),
-                params: m.params.iter().map(|(t, _)| t.ty()).collect(),
-                names: Vec::new(),
-                param_caps: m.params.iter().map(|&(_, c)| c).collect(),
+                params: m.params.iter().map(|(_, t, _)| t.ty()).collect(),
+                names: m.params.iter().map(|(n, ..)| n.to_string()).collect(),
+                param_caps: m.params.iter().map(|&(.., c)| c).collect(),
                 param_effects: vec![None; m.params.len()],
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
@@ -398,20 +450,31 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
 pub use built_in::BUILT_IN;
 
 /// One part of a built-in type's run-time layout, as its `intrinsic type`
-/// declaration states the field ([`layouts`]). An `Int32` field is an address,
-/// as `std/mem` reads one; the type's elements stored in place are `Inline`.
+/// declaration states the field ([`layouts`]): one scalar, so many of one, or the
+/// type's elements stored in place. An address is `std/mem`'s `Addr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPart {
-    Ptr,
-    I64,
+    Addr,
+    Addrs(usize),
+    One(Leaf),
+    Many(Leaf, usize),
     Inline,
 }
 
 /// Whether the language gives `ty` a method `name`: a protocol that declares
 /// one has a built-in impl for it.
 pub fn gives(ty: &Type, name: &str) -> bool {
+    given_by(&[], ty, name).is_some()
+}
+
+/// The protocol by which the language gives `ty` a method `name` ([`gives`]), of those
+/// `declared`, a program's protocols, does not replace by name.
+pub fn given_by(declared: &[ProtocolDecl], ty: &Type, name: &str) -> Option<&'static str> {
     let method = |m: &Member| m.name == name && m.result_cap.is_none();
-    (PROTOCOLS.iter()).any(|p| p.members.iter().any(method) && built_in(p.name, ty))
+    (PROTOCOLS.iter())
+        .find(|p| p.members.iter().any(method) && built_in(p.name, ty))
+        .filter(|p| !declared.iter().any(|d| d.name == p.name))
+        .map(|p| p.name)
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
@@ -617,7 +680,7 @@ pub fn at_defaults(
         t => Some(t),
     };
     let operand = match m.params.first() {
-        Some((t, _)) => Some(read(t)?),
+        Some((_, t, _)) => Some(read(t)?),
         None => None,
     };
     Some((operand, read(&m.ret)?))
@@ -1911,6 +1974,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
         let mut rows = vec![
             op("print", Spec::Renders(Unit)),
+            op("numberAt", Spec::Loads),
             op("num$float32Bits", Spec::Bits(Float32, uint(32))),
             op("num$float32FromBits", Spec::Bits(uint(32), Float32)),
             op("num$float64Bits", Spec::Bits(Float, uint(64))),
@@ -1947,20 +2011,25 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("task$taskLeave", Spec::Tasks),
             op("task$taskWait", Spec::HostWait(Unit)),
             op("task$hostResume", Spec::Resumes),
+            op("task$hostStop", Spec::Resumes),
             op("blockFor", Spec::Blocks),
             op("blockPut", Spec::Blocks),
             op("blockMoved", Spec::Blocks),
             op("runTurns", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
             op("translated", Spec::Translated),
+            op("translates", Spec::Translates),
             op("runLanes", Spec::Kernels),
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
             op("arraySend", Spec::Away(Away::Send)),
             op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayHeld", Spec::Away(Away::Home)),
+            op("arrayElement", Spec::Away(Away::Element)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
+            op("arrayAsk", Spec::Away(Away::About)),
             routed(
                 "fs$textAt",
                 "runtime$readFileV",
@@ -2005,7 +2074,13 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
 /// The host's operations: each intrinsic passes packed fields (`std/packed`), waits, and
 /// answers packed fields. `hostX` is the import `vyrn_wait.x` ([`host_op_import`]), and each
 /// host has code for `x`.
-pub const HOST_OPS: [&str; 4] = ["hostFetch", "hostSocket", "hostProcess", "hostTls"];
+pub const HOST_OPS: [&str; 5] = [
+    "hostFetch",
+    "hostSocket",
+    "hostProcess",
+    "hostTls",
+    "hostForeign",
+];
 
 /// The field of the import module `vyrn_wait` that the host operation `name` calls.
 pub fn host_op_import(name: &str) -> String {
@@ -2024,6 +2099,12 @@ pub fn intrinsic_op(name: &str) -> Option<&'static IntrinsicOp> {
 pub fn builtins() -> &'static [Builtin] {
     static ROWS: OnceLock<Vec<Builtin>> = OnceLock::new();
     ROWS.get_or_init(table)
+}
+
+/// Whether `name` is a built-in or one of the program's `intrinsics`, called by that name,
+/// `name(x)`: a method's row has an internal spelling (`@push`), which no member shares.
+pub fn plain_row(name: &str, intrinsics: &[Function]) -> bool {
+    !name.starts_with('@') && (builtin(name).is_some() || intrinsics.iter().any(|f| f.name == name))
 }
 
 /// The row a call site's name keys, in constant time: every call expression
@@ -2117,6 +2198,12 @@ pub fn surface_of(internal: &str) -> Option<&'static str> {
     declared.or_else(|| row_role(internal).map(|role| role.member(0)))
 }
 
+/// The row that answers `x::protocol.name(..)` for a type with no impl of its own.
+pub fn named_row(protocol: &str, name: &str) -> Option<&'static str> {
+    let is = |role: Role| role.name() == protocol && role.member(0) == name;
+    (ROLE_ROWS.iter().find(|&&(role, _)| is(role))).map(|&(_, row)| row)
+}
+
 /// The row the role member whose linked name is `f` answers: the impl
 /// member `Contains$Bag$has` answers `@has`.
 pub fn member_row(f: &str) -> Option<&'static str> {
@@ -2157,8 +2244,13 @@ pub enum Away {
     Home,
     /// How many elements there are, here or away.
     Count,
+    /// One element of an array whose elements are away, which the host has brought into its place.
+    Element,
     /// Ends the device's hold.
     Forget,
+    /// A table of words about the array, which each device's host reads and may change until one
+    /// answers.
+    About,
     /// The array itself, a table of words the library's host has read and may have changed. It
     /// names no array a device holds.
     Ask,
@@ -2249,9 +2341,16 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
+    /// `std/bytes`'s `numberAt(b, at)`: the little-endian number at byte `at` of `b`, in one
+    /// load of the result type's size. It checks nothing: the clause of `readUInt`, its one
+    /// caller, holds the bytes inside `b`.
+    Loads,
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
+    /// `std/fncode`'s `translates(f, with)`: whether the translator `with` takes `f`, which only
+    /// a claim of a `where` clause asks.
+    Translates,
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
     /// which `code` computes, or an empty array with room for them where none ran it. `host` is
     /// the library's function that passes the work to the device.
@@ -2336,6 +2435,26 @@ pub fn lends(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A prelude type brings what its fields hold, through the types between, and so does a
+    /// builtin that answers one.
+    #[test]
+    fn a_prelude_type_brings_what_its_fields_hold() {
+        let text = "type Issue = { values: Map<String, Int64> }\n\
+                    type Invalid = { issues: Array<Issue> }\n\
+                    type Validation<T> = { bad: Option<Invalid>, value: T }\n\
+                    type Plain = { n: Int64 }\n";
+        let decls = Box::leak(Box::new(super::section(text).type_decls));
+        let held = super::holders_of(decls, super::builtins(), &|h| h == "Map");
+        let [(head, names)] = &held[..] else {
+            panic!("one type is held: {held:?}");
+        };
+        assert_eq!(*head, "Map");
+        for n in ["Issue", "Invalid", "Validation", "fromJson"] {
+            assert!(names.contains(&n), "{n} is not in {names:?}");
+        }
+        assert!(!names.contains(&"Plain"));
+    }
 
     #[test]
     fn a_protocols_impls_parse_alone_as_in_the_whole() {
@@ -2841,21 +2960,27 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     fn the_layouts_are_fresh() {
         let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
         for (_, src) in std_files() {
-            for (at, line) in src
-                .lines()
-                .map(|l| (l.as_ptr() as usize - src.as_ptr() as usize, l))
-            {
-                let t = line.strip_prefix("export ").unwrap_or(line);
-                let Some((head, _)) =
-                    (t.strip_prefix("intrinsic type ")).and_then(|r| r.split_once('{'))
-                else {
-                    continue;
+            // Without the comment lines, so a field may have a note of its own.
+            let code: Vec<&str> = (src.lines())
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect();
+            let code = code.join("\n");
+            for (at, _) in code.match_indices("intrinsic type ") {
+                let (head, body) = match code[at..].split_once(['{', '\n']) {
+                    Some((head, body)) if code[at + head.len()..].starts_with('{') => (head, body),
+                    _ => continue,
                 };
-                // The fields may take several lines.
-                let body = src[at..].split_once('{').expect("a `{`").1;
+                let head = &head["intrinsic type ".len()..];
                 let name = head.split(['<', ' ']).next().unwrap_or(head).to_string();
-                let body = body.split_once('}').expect("a field list").0;
-                let fields = (body.split(',').filter(|f| !f.trim().is_empty()))
+                let body = body.split_once('}').expect("a field list ends").0;
+                // A field ends at a comma outside `<..>`.
+                let mut depth = 0;
+                let ends = |c: char| {
+                    depth += i32::from(c == '<') - i32::from(c == '>');
+                    c == ',' && depth == 0
+                };
+                let fields = (body.split(ends))
+                    .filter(|f| !f.trim().is_empty())
                     .map(|f| f.split_once(':').expect("a field `name: Type`"))
                     .map(|(n, ty)| (n.trim().to_string(), ty.trim().to_string()))
                     .collect();
@@ -2875,22 +3000,43 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                 .collect();
             let last = fields.len() - 1;
             let parts: Vec<String> = (fields.iter().enumerate())
-                .map(|(i, (f, ty))| match ty.as_str() {
-                    "Int32" => "Ptr",
-                    "Int64" => "I64",
-                    _ if i == last => "Inline",
-                    _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
+                .map(|(i, (f, ty))| {
+                    let leaf = |ty: &str| match ty {
+                        "UInt8" => Some("Leaf::I8"),
+                        "Int32" => Some("Leaf::I32"),
+                        "Int64" => Some("Leaf::I64"),
+                        _ => None,
+                    };
+                    let run = (ty.strip_prefix("Array<"))
+                        .and_then(|r| r.strip_suffix('>')?.split_once(", "))
+                        .map(|(of, n)| (of, leaf(of), n));
+                    match (leaf(ty), run) {
+                        _ if ty == "Addr" => "LayoutPart::Addr".to_string(),
+                        (_, Some(("Addr", _, n))) => format!("LayoutPart::Addrs({n})"),
+                        (Some(l), _) => format!("LayoutPart::One({l})"),
+                        (_, Some((_, Some(l), n))) => format!("LayoutPart::Many({l}, {n})"),
+                        _ if i == last => "LayoutPart::Inline".to_string(),
+                        _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
+                    }
                 })
-                .map(|p| format!("LayoutPart::{p}"))
                 .collect();
             out.push_str(&format!("\n/// `{name}`.\npub mod {snake} {{\n"));
-            out.push_str("    use super::LayoutPart;\n");
             let parts = parts.join(", ");
+            let uses = match parts.contains("Leaf::") {
+                true => "{LayoutPart, Leaf}",
+                false => "LayoutPart",
+            };
+            out.push_str(&format!("    use super::{uses};\n"));
             out.push_str(&format!(
                 "    pub const PARTS: &[LayoutPart] = &[{parts}];\n"
             ));
             for (i, (f, _)) in fields.iter().enumerate() {
-                let f = f.to_ascii_uppercase();
+                let f = f
+                    .chars()
+                    .fold(String::new(), |s, c| match c.is_ascii_uppercase() {
+                        true => s + "_" + &c.to_string(),
+                        false => s + &c.to_ascii_uppercase().to_string(),
+                    });
                 out.push_str(&format!("    pub const {f}: usize = {i};\n"));
             }
             out.push_str("}\n");
@@ -2915,6 +3061,7 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
 //! VYRN_PIN=write rewrites it.
 
 pub use super::LayoutPart;
+pub use crate::layout::Leaf;
 ";
 
     const BUILT_IN_HEADER: &str =
@@ -3182,7 +3329,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
-                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty_code(t)))
+                    .zip(&m.names)
+                    .map(|((t, c), n)| format!("({n:?}, {}, Capability::{c:?})", ty_code(t)))
                     .collect();
                 let cap = |c: Option<Capability>| {
                     c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
@@ -3249,7 +3397,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
             let mut p = p.clone();
             p.methods.iter_mut().for_each(|m| {
-                (m.clause, m.names) = (None, Vec::new());
+                m.clause = None;
                 m.doc = m.doc.as_deref().map(one_line);
             });
             // Nor a derivation: [`derives`] parses those when a type asks.

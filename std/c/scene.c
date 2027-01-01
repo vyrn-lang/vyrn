@@ -828,23 +828,12 @@ static void empty(struct sets* d) {
     }
 }
 
-/* The text `id` of a module (`OpString`), which has its words first. */
-static const char* text_of(const uint32_t* module, uint32_t id) {
-    for (uint32_t at = 6; at < module[0];) {
-        const uint32_t len = module[at] >> 16;
-        if ((module[at] & 0xffff) == 7 && module[at + 1] == id) return (const char*)&module[at + 2];
-        if (!len) break;
-        at += len;
-    }
-    return "a check of a shader failed";
-}
-
 /* Whether every check of the shaders passed in the frame `f`, which is done. */
 static bool passed(struct scene* s, struct frame* f) {
     for (int32_t i = 0; i < s->pipeline_count; i++) {
         uint32_t* word = (uint32_t*)(f->reports->at + i * APART);
         if (!*word) continue;
-        because("%s", text_of(s->modules[i], *word));
+        because("%s", vyrn_text_of(s->modules[i] + 1, s->modules[i][0], *word));
         *word = 0;
         s->failed = true;
         return false;
@@ -1052,23 +1041,26 @@ static VkDescriptorSet list_of(struct scene* s, struct frame* f) {
     return s->list = set;
 }
 
-int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
+int32_t vyrn_scene_work(const int64_t* work, int64_t words) {
     struct scene* s = find(work[VYRN_WORK_DEVICE]);
     if (!s) return 0;
     if (!s->layers) return because("there is no open frame");
     struct frame* f = &s->frames[s->turn % AHEAD];
-    const uint8_t* memory = (const uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
+    const uint8_t* memory = (const uint8_t*)work - (size_t)work[VYRN_WORK_AT];
     const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS + 1), list_of(s, f)};
     if (!sets[0] || !sets[1]) return 0;
     VkDescriptorBufferInfo arrays[MOST_ARRAYS];
     uint32_t n = 0, number;
-    memcpy(&number, memory + (uint32_t)work[VYRN_WORK_NUMBER], sizeof number);
+    memcpy(&number, memory + (size_t)work[VYRN_WORK_NUMBER], sizeof number);
     for (int64_t at = VYRN_WORK_SPANS; at + 3 <= words; at += 3) {
-        const uint32_t *span = (const uint32_t*)&work[at], len = span[1];
+        const uint64_t* span = (const uint64_t*)&work[at];
         if ((span[2] & 15) == VYRN_SPAN_RESULTS) continue;
+        /* No buffer of a device holds more. */
+        if (span[1] > UINT32_MAX) return because("an array is too large for a device");
+        const uint32_t len = (uint32_t)span[1];
         if (n == MOST_ARRAYS) return because("a shader reads at most %d arrays", MOST_ARRAYS - 1);
         /* What a kernel left on the device is there already. */
-        const uint64_t kept = number ? g_gpu->kept(g_gpu->gpu, (uint64_t)number << 32 | span[0], len) : 0;
+        const uint64_t kept = number ? g_gpu->kept(g_gpu->gpu, number, span[0], len) : 0;
         if (kept == VYRN_KEPT_LOST) return because("the device lost an array");
         if (kept) {
             arrays[n++] = (VkDescriptorBufferInfo){(VkBuffer)kept, 0, VK_WHOLE_SIZE};

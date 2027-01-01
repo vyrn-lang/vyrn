@@ -23,12 +23,21 @@ fn named(l: &str) -> Option<String> {
 }
 
 /// How the dump spells the calls that make a copy.
-const COPIES: [&str; 2] = ["= builtin @keys(", "= reserved @copy("];
+const COPIES: [&str; 3] = [
+    "= builtin @keys(",
+    "= reserved @copy(",
+    "= reserved @copyParts(",
+];
 
 /// The example `file` says above each function how many arrays the built program makes
 /// in it, itself or by a call.
 fn check(file: &str, functions: usize) {
     let (source, dump) = lowered(file);
+    counts(&source, &dump, &makes(&source), functions);
+}
+
+/// How the dump of `source` spells what makes an array.
+fn makes(source: &str) -> Vec<String> {
     let lines = source.lines();
     let makers = lines.filter(|l| l.contains("-> Array<")).filter_map(named);
     let mut makes: Vec<String> = makers.map(|n| format!("= fn {n}(")).collect();
@@ -40,7 +49,7 @@ fn check(file: &str, functions: usize) {
         "= fn Filterable$Array$filter(",
     ];
     makes.extend(std.map(String::from));
-    counts(&source, &dump, &makes, functions);
+    makes
 }
 
 /// The line above each function of `source` says how many of the calls `makes` its body in
@@ -87,6 +96,19 @@ fn a_function_given_to_a_call_runs_in_the_joined_loop() {
 #[test]
 fn a_loop_that_stops_early_joins_the_code_that_makes_its_array() {
     check("examples/joinedexits.vyrn", 18);
+}
+
+#[test]
+fn a_release_that_can_be_told_keeps_its_place() {
+    let (source, dump) = lowered("examples/joinedreleases.vyrn");
+    let mut all = makes(&source);
+    all.extend(COPIES.map(String::from));
+    counts(&source, &dump, &all, 9);
+}
+
+#[test]
+fn an_array_that_is_only_counted_is_not_made() {
+    check("examples/joinedcounts.vyrn", 13);
 }
 
 #[test]

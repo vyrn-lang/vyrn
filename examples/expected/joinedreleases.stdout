@@ -1,0 +1,53 @@
+read
+bye t0
+bye t1
+bye t2
+6
+making 0
+making 1
+making 2
+bye t0
+bye t1
+bye t2
+3
+counted
+bye t0
+bye t1
+bye t2
+3
+seated
+bye t0
+bye t1
+bye t2
+3
+free 1
+bye t0
+bye t2
+1
+paired
+bye t0
+bye t10
+bye t1
+bye t11
+4
+copy t0
+copy t2
+filtered
+bye t0c
+bye t2c
+2
+bye t0
+bye t1
+bye t2
+2
+copy t0
+copy t1
+copy t2
+copied
+bye t0c
+bye t1c
+bye t2c
+9
+bye t0
+bye t1
+bye t2

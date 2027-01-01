@@ -4,20 +4,25 @@
 
 use std::collections::VecDeque;
 use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 /// How many threads type, build, place and emit bodies: `VYRN_THREADS`, else the
 /// machine's available parallelism. One works on the calling thread, as a
 /// target without threads (wasm32) does, and keeps `VYRN_KERNEL_TRACE` in
 /// body order.
-pub(crate) fn threads() -> usize {
+pub fn threads() -> usize {
     static N: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
     *N.get_or_init(|| {
-        (std::env::var("VYRN_THREADS").ok())
-            .and_then(|v| v.parse().ok())
-            .filter(|&n| n > 0)
-            .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
+        asked().unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()))
     })
+}
+
+/// The count `VYRN_THREADS` names.
+fn asked() -> Option<usize> {
+    static N: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let read = || std::env::var("VYRN_THREADS").ok()?.parse().ok();
+    N.get_or_init(read).filter(|&n| n > 0)
 }
 
 /// The summed weight below which [`in_parallel`] works on the calling thread,
@@ -30,9 +35,27 @@ pub(crate) fn threads() -> usize {
 /// cost differs about 16 times, so one cut is approximate.
 const SERIAL_BELOW: usize = 400;
 
+/// The weight a process works through on one thread before it starts the
+/// [`helpers`]. Starting them costs the process about what they save on this
+/// much work, so a process that ends before it never pays, and a longer one
+/// loses at most that once. Measured on 2027-01-01 on 4 cores, two copies of
+/// each binary in random order: `vyrn check` of ten small programs 116.6 ms
+/// in sum with no limit, 113.9 with this one.
+const START_AT: usize = 16_000;
+
+/// Whether a call of weight `w` may use the helpers: one started before, or
+/// the work so far, this call's included, comes to [`START_AT`]. A count
+/// [`asked`] for is used from the first call.
+fn pays_to_start(w: usize) -> bool {
+    static SO_FAR: AtomicUsize = AtomicUsize::new(0);
+    let before = SO_FAR.fetch_add(w, Ordering::Relaxed);
+    asked().is_some() || before.saturating_add(w) >= START_AT
+}
+
 /// Returns `work` of each of `items`, in `items`' order, run on up to
 /// [`threads`] of the [`helpers`], or on the calling thread alone when the
-/// weights sum below [`SERIAL_BELOW`]. A call made by a helper, inside a
+/// weights sum below [`SERIAL_BELOW`] or the process did little so far
+/// ([`START_AT`]). A call made by a helper, inside a
 /// worker, runs one worker itself and offers the rest.
 /// Workers take items from one counter, heaviest first by `weight`, so the
 /// longest body does not start last; `VYRN_SHUFFLE=<seed>` permutes that
@@ -80,18 +103,18 @@ pub fn in_parallel_keep<T: Sync, S: Send, R: Send>(
             order.swap(i, (x % (i as u64 + 1)) as usize);
         }
     }
-    let next = std::sync::atomic::AtomicUsize::new(0);
+    let next = AtomicUsize::new(0);
     // Measure: `next` only grows, and a worker stops once it passes `order`.
     let worker = || {
         let mut state = fresh();
         let mut done = Vec::new();
-        while let Some(&i) = order.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+        while let Some(&i) = order.get(next.fetch_add(1, Ordering::Relaxed)) {
             done.push((i, work(&mut state, &items[i])));
         }
         (done, state)
     };
     let n = match weights.iter().sum::<usize>() {
-        w if w < SERIAL_BELOW => 1,
+        w if w < SERIAL_BELOW || !pays_to_start(w) => 1,
         _ => threads().min(items.len()),
     };
     let mut done = if n <= 1 {

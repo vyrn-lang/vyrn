@@ -8,8 +8,8 @@
 //! `@`.
 
 use crate::ast::{
-    ArmBody, BinOp, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern, Spellings,
-    Stmt, TUPLE,
+    ArgName, ArmBody, BinOp, Block, CallForm, Expr, Function, LambdaBody, MatchArm, Pattern,
+    Spellings, Stmt, TUPLE,
 };
 
 /// `f`'s signature, then its body.
@@ -129,6 +129,19 @@ fn list(es: &[Expr], depth: usize, sp: &Spellings, out: &mut String) {
     }
 }
 
+/// The arguments `es` of a call, the last of them with the names `names`.
+fn given(es: &[Expr], names: &[ArgName], depth: usize, sp: &Spellings, out: &mut String) {
+    let (bare, named) = es.split_at(es.len() - names.len());
+    list(bare, depth, sp, out);
+    for (i, (n, e)) in names.iter().zip(named).enumerate() {
+        if i > 0 || !bare.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(&format!("{}: ", n.name));
+        expr(e, depth, sp, out);
+    }
+}
+
 fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
     match e {
         Expr::Int(n, _) => out.push_str(&n.to_string()),
@@ -159,18 +172,19 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
             name: n,
             args,
             form,
+            given: to,
             ..
         } => match (form, args.split_first()) {
             (CallForm::Method, Some((recv, rest))) => {
                 operand(recv, depth, sp, out);
                 out.push_str(&format!(".{}(", name(n, sp)));
-                list(rest, depth, sp, out);
+                given(rest, to.names(), depth, sp, out);
                 out.push(')');
             }
             _ => {
                 out.push_str(name(n, sp));
                 out.push('(');
-                list(args, depth, sp, out);
+                given(args, to.names(), depth, sp, out);
                 out.push(')');
             }
         },
@@ -297,8 +311,7 @@ fn arm(a: &MatchArm, depth: usize, sp: &Spellings, out: &mut String) {
         Pattern::Success(b) => out.push_str(&format!("Ok({})", name(&b.name, sp))),
         Pattern::Failure(b) => out.push_str(&format!("Err({})", name(&b.name, sp))),
         Pattern::Literals(ls, _) => {
-            let ls: Vec<String> = ls.iter().map(|l| l.to_string()).collect();
-            out.push_str(&ls.join(" | "));
+            out.push_str(&crate::patterns::spelled(ls));
         }
         Pattern::Wild(_) | Pattern::Other => out.push('_'),
     }

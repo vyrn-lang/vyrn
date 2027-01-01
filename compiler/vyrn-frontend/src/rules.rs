@@ -716,6 +716,7 @@ rules! {
     AlternativeTypes { name, a, b }
         "`{name}` is {a} in one alternative and {b} in another, and the arm has one body: \
         write an arm for each";
+    PatternEmptyRange {} "this range holds no value: it ends before it starts";
     PatternUnreached {}
         "this pattern never runs: the patterns above it take every value it matches, and \
         `_` or a name does not stand for the variants a `match` leaves out";
@@ -1207,6 +1208,22 @@ rules! {
         given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
+    ClaimEffects { name, callee, most, over, why }
+        "`{name}` breaks its `where` clause: `{callee}` takes a function whose effects are at \
+        most {most}, and `{name}` also has {over}{why}"
+        fix "move that work out of `{name}`, or remove that part of its clause";
+    ClaimOfValue { name, value }
+        "`{value}` stands in a part of the `where` clause of `{name}` that is about `{name}` \
+        itself: the compiler settles that part, and no call gives it a value"
+        fix "join the two parts with `&&`";
+    ClaimGeneric { name }
+        "`{name}` is generic, so its `where` clause cannot be about `{name}` itself: the compiler \
+        settles such a part once, and each type of a call makes another function"
+        fix "promise it of a function that calls `{name}` with its types";
+    ClaimOutside { callee }
+        "`{callee}` asks about a function while the program compiles, and only the `where` clause \
+        of that function can ask"
+        fix "write it after the result type of the function, as in `where {callee}(..)`";
     LaneApart { window, why }
         "two turns of this loop may meet at one element: a turn has {window} to itself, and \
         this index may be outside it: {why}"
@@ -1233,6 +1250,10 @@ rules! {
         "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
         also has {over}{why}"
         fix "do that work before or after the loop";
+    LaneOutside { name, why }
+        "{name} reads what a device holds, and only a kernel may{why}"
+        fix "read it in a function or loop the device runs, or with a call that waits, such as \
+        `await a.get(i)`";
     ElseLeaves { what }
         "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
         it ends"
@@ -1509,6 +1530,8 @@ rules! {
         record field or an array element of one (`r.xs.push(v)`, \
         `a[i].xs.push(v)`), not a temporary. \
         An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
+    PatRangeEnd { found }
+        "a range in a pattern ends at an integer or a byte literal, found {found}";
     UnexpectedToken { found } "unexpected token in expression: {found}";
     InInterpolation { detail } "in interpolation: {detail}";
     InterpolationTrailing { src } "unexpected tokens after interpolation expression `{src}`";
@@ -1628,6 +1651,19 @@ rules! {
     LambdaNotHere { form, fix }
         "`{form} ...` is not a lambda here; a lambda takes its parameters before an arrow"
         fix "{fix}";
+    ArgNameHere {} "an argument has a name only in a call of a function"
+        fix "leave the name out";
+    ArgNamesNothing { name }
+        "`{name}` is not a declared function, so its arguments have no names"
+        fix "leave the names out";
+    ArgNamesCase { name, fix } "`{name}(..)` takes its values without names" fix "{fix}";
+    ArgNoParam { name, arg, has } "`{name}` has no parameter `{arg}`; it has {has}";
+    ArgGivenTwice { name, arg } "the call gives `{arg}` of `{name}` twice";
+    ArgBeforeNamed {} "an argument without a name comes before those with one";
+    ArgLeftOut { name, arg } "the call of `{name}` gives no `{arg}`";
+    ArgSkipsDefault { name, arg }
+        "the call of `{name}` leaves out `{arg}`, whose default is no literal, and gives a later one"
+        fix "give `{arg}` too";
     SkeletonDetail { detail } "`vyrn\"..\"` skeleton does not parse: {detail}";
     SkeletonUnparsable {} "`vyrn\"..\"` skeleton does not parse as Vyrn code";
     ImportNamespaceBuiltin { spec }
@@ -1740,6 +1776,11 @@ rules! {
         "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here"
         fix "`{src}.copy()` on line {at}, so `{s}` is a value of its own";
+    // Module state that a lambda reads, captured at the call that takes the lambda.
+    StateCaptured { place, written, here, by }
+        "`{place}` {written} while the function given to {by} still reads it at line {here}"
+        fix "copy it to a name of its own before this line, `let own = {place}.copy()`, and read \
+        `own` in the function";
     // An operand that a later operand of its expression writes, at the operand.
     OperandChanged { s, what }
         "`{s}` is {what} here, but a later part of the same expression changes it first"

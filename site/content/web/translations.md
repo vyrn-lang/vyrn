@@ -1,6 +1,6 @@
 ---
 title: "Translations"
-description: "One JSON file for each language, with plural forms, and compile errors for missing messages."
+description: "One JSON file for each language, with plurals, links, prices and dates, and compile errors for missing messages."
 group: "The page"
 order: 5
 ---
@@ -44,10 +44,82 @@ Your cart: Hello, Ada! 1 item, 3 items, 5 items
 
 `*` covers all forms that are not listed. The syntax is Unicode MessageFormat 2.
 
+## Links and other tags {#tags}
+
+A tag marks the part of a message that becomes a link, a bold word or a component. Each translation places it where its sentence needs it:
+
+```text
+en.json  I accept {#terms}the terms{/terms}.
+uk.json  Приймаю {#terms}умови{/terms}.
+```
+
+The program says what each tag is. It passes a function from the content between the tags to new content:
+
+[translate-tags](../../guide/translate-tags.vyrn)
+
+1. `text -> link("/terms", text)` Makes the link. `std/i18n` has no tags of its own.
+2. `tAcceptText()` The same message as plain text, for a title or an email.
+
+- `{#icon/}` is a tag with no text in it. Its argument is a function without parameters.
+- The content can be any type with an `impl FromString`, such as `Html`.
+- A translation file holds no HTML: `<b>` in a message is shown as text.
+
+## Translations in a template {#templates}
+
+In a `.vyx` template, a message is a tag. Its attributes are the values, and each child with a `slot` says what the tag of that name is:
+
+```vyx
+<script>
+import { i18n } from "std/i18n"
+import * as msg from i18n("../locales")
+props { name: String }
+</script>
+<template>
+<form>
+  <h1><msg.welcome :name="name"/></h1>
+  <p>
+    <msg.accept>
+      <a slot="terms" href="/terms"></a>
+    </msg.accept>
+  </p>
+</form>
+</template>
+```
+
+- The child can be an element or a component: `<Link slot="terms" to="/terms"></Link>`. A component shows the text at its `<slot/>`.
+- The translated text comes after what the child already holds, such as an icon.
+- A child for a tag without text closes itself: `<Icon slot="icon"/>` for `{#icon/}`.
+- A missing child and a misspelled `slot` are compile errors.
+
+## Prices, dates and numbers {#formats}
+
+A function in a placeholder writes its value as the language does:
+
+```text
+en.json  Order of {$day :date length=long}: {$total :currency}, {$off :percent} off
+```
+
+[translate-formats](../../guide/translate-formats.vyrn)
+
+| Function | Takes | Options |
+| --- | --- | --- |
+| `:number`, `:integer`, `:percent` | Any number, `Decimal` and `BigInt` | `maximumFractionDigits`, `signDisplay`, `useGrouping` |
+| `:currency` | `Money`, or a number with `currency=UAH` | `currencyDisplay`, `fractionDigits` |
+| `:date` | `Civil` or `DateTime` | `fields`, `length` |
+| `:time`, `:datetime` | `DateTime` | `precision`, `hour12` |
+| `:list` | `Array<String>` | |
+
+- Options go after the name: `{$day :date fields=month-day length=short}`. A wrong one is a compile error that lists the right ones.
+- A moment in time needs a zone first: `zone.dateTime(now())` with [std/zone](/docs/std/zone.html).
+- Your own price or number type works with an `impl Priced` or `impl Figures` from [std/figures](/docs/std/figures.html).
+
+The formats of 420 locales come from Unicode CLDR. A page holds only those that its messages use: a second language adds less than 1 KB, compressed.
+
 ## What is checked {#checked}
 
 These are compile errors, with the file and the key:
 
 - a message that one language has and another does not
-- a message whose parameters differ between languages
+- a message whose parameters or tags differ between languages
+- a tag that is not closed
 - a message with a syntax error

@@ -6,7 +6,7 @@
 ///
 /// fn main() -> Int64 {
 ///     let css = ["p { padding: 20px; color: navy }"]
-///     return app("Hello", () -> el("p", [], [text("Hello from Vyrn")]), css, readFonts(["fonts/Inter.otf"]))
+///     return await app("Hello", () -> el("p", [], [text("Hello from Vyrn")]), css, readFonts(["fonts/Inter.otf"]))
 /// }
 /// ```
 ///
@@ -670,7 +670,7 @@ impl AppPage {
         for n in 0..self.layout.order.length {
             self.draw(self.layout.order[n].box, self.layout.order[n].clip, self.layout.order[n].opacity)
         }
-        return self.canvas.paint(dev)
+        return await self.canvas.paint(dev)
     }
 
     /// How many pixels a row of [`paint`] has.
@@ -919,7 +919,7 @@ export fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Arra
             if let Some(at) = page.caret() {
                 window.setCaret(at.x, at.y, at.wide, at.high)
             }
-            window.show(page.paint(device), page.wide())
+            window.show(await page.paint(device), page.wide())
         }
     }
     return 0

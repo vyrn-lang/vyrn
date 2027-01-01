@@ -51,6 +51,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
+| `vyrn-x64` | the native generator of `vyrn build --quick`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -441,6 +442,8 @@ The pass joins two loops if
 - only the pushes, the reader and the array's release name the array,
 - neither loop reads a name that the other writes,
 - no push stands in a `region`, whose memory the reader's values would outlive,
+- no release of an item runs a function that the program declares, because each item goes
+  as its turn ends and not with the array (`examples/joinedreleases.vyrn`),
 - at most one of them prints, writes or calls what the compiler does not know, and
   then the other always ends and cannot fail.
 
@@ -455,6 +458,13 @@ second its answer waits in locals until the maker has ended. So the answer must 
 of numbers and `Bool`s there: a path that keeps no answer would have no value to release.
 The two loops stay if the answer is a text, for example. They also stay if the `return`
 stands in a loop inside the turn, or if the reader takes its items with `consume`.
+
+A body that only asks an array's `length` needs no array either. The pass reads the
+question as a loop that adds one for each item, so `xs.filter(p).length` counts in the
+loop that would push. Each row that asks gets that one count. The array stays if the code
+that makes it asks the length too, or if a row reads an item. A call also stays if its
+body has more than 32 rows from the array on, as `split` has: a count would save the
+array alone, and a copy of the body costs more code than that is worth.
 
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
@@ -471,7 +481,8 @@ pass reads, so two builds of one source are the same.
 The pass runs after the checks are decided and the releases are placed. `emit-lowered`
 prints its result, `vyrn why` and the proofs read the body before it, and
 `vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`,
-`examples/joinedmaps.vyrn` and `examples/joinedexits.vyrn` say of each function what stays.
+`examples/joinedmaps.vyrn`, `examples/joinedexits.vyrn` and
+`examples/joinedcounts.vyrn` say of each function what stays.
 
 ### Copies read in place
 
@@ -518,11 +529,13 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-two
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-three
   effects: `alloc`, the I/O effects, `extern`, `foreign`, `socket`, `process`, module state, `trap`,
-  generation-only, `waits`, `net`, `device` and `unbounded`, which no atom has: a loop
+  generation-only, `waits`, `net`, `device`, `lane` and `unbounded`, which no atom has: a loop
   that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net`, `socket` or `process` also waits
-  (`Effect::set`). The floor asks it what an artifact reaches
+  (`Effect::set`). A parameter whose clause names `lane` answers for it, so neither
+  its function nor the one that builds the lambda has it (`effects::lanes`), and an
+  entry with it is refused (`Judged::outside_rule`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
   those globals, its own arguments' too. A frame whose own atoms wait may
@@ -941,17 +954,33 @@ The module's shape:
   the parts; arguments by value come first.
 - Layout (`vyrn_frontend::layout`, below the emitter so the checker reads
   it): `shape_of` maps a type to a `Shape` of `Leaf`s, and sizes, alignments,
-  offsets, loads, stores and the call ABI are all read off it. An address is
-  `PTR_BYTES` wide. Equal shapes are one representation. Every size is a
+  offsets, loads, stores and the call ABI are all read off it. An address has
+  the `Width` that `std/mem`'s `Addr` declares (`Width::of`), 32 or 64 bits. Equal shapes are one representation. Every size is a
   checked `u32`. A built-in header's parts and field indexes come from
   `prelude::layouts`, which a test writes from the `intrinsic type`
-  declarations in std; `header_part` gives a field's offset. A leaf's wasm
-  type, load and store are `wasm.rs`'s.
+  declarations in std; `header_part` gives a field's offset. The runtime's own
+  words are such types too (`Heap`, `Region`), so the emitter reads their
+  offsets there. A leaf's wasm type, load and store are `wasm.rs`'s.
+- Addresses in std: `std/mem` names the type of an address, `Addr`, and its
+  unsigned twin, `UAddr`; both have 32 bits because the route is wasm32. The
+  two lines are the one place that says so. A
+  module over `std/mem` converts a number it adds to one, `p + Addr(n)`, and
+  measures with `addrBytes()`, `fieldBytes("Heap")` and part names, which the
+  core builder writes as constants. `addresses::std_checks_with_addresses_of_64_bits`
+  checks those modules with both types at 64 bits, where a block still has at
+  most 2 GiB (`malloc`'s classes).
+- Addresses in the emitter: `Frame::addr*` push, add and compare one, and
+  `addr_of_i64` and its siblings convert, each at the module's width, so no
+  other code names the width. What is a number and no address (a tag, a map's
+  position, a file descriptor) stays an `i32`. With both types at 64 bits the
+  module has a 64-bit memory. The hosts of `vyrn run` and `vyrn debug`
+  (`vyrn_genwasm::wasi::Address`) and `wasi_host.c` (`guest`) read the width
+  from the module. `web/wasi-min.js` takes 32 bits only.
 - Control flow: `St::If`, `St::Loop`, `St::Block` and `St::Switch` map onto
   wasm's `if`, `block` and `loop`, and `break` and `continue` onto `br`. A body never emits `return`, which would skip the frame's
   epilogue; a `return` is a `br` to the body's outer block.
-- Waiting bodies: a function that waits takes one more `i32`, its frame, and
-  returns one more `i32`, its status: 0 done, 1 cancelled, else the frame's
+- Waiting bodies: a function that waits takes one more address, its frame, and
+  returns one more, its status: 0 done, 1 cancelled, else the frame's
   address while it waits. The frame is a heap block (`Frame::heap_prologue`).
   A body waits when its core holds an awaited call and the program waits.
   Each awaited call row is a resume point, numbered in source order; one
@@ -1077,6 +1106,15 @@ given. Only the emitter knows which function a call hands on, so
 `vyrn check` emits a program with a `main` that calls `translated`. A library with
 none and the editor show no such refusal.
 
+A function may promise that a translator accepts it: `where Gpu<Float32>.runs(weigh)`. The parser
+moves the parts of a result clause that pass the function its own name into a function of their
+own, `weigh@where() -> Bool` (`ast::claim_name`), so every pass checks them as it checks any body,
+and nothing calls it. `fncode::settle` answers each one before a module is emitted: `decide::claims`
+follows the core's rows as it does for a build setting's `if`, and at `translates(f, with)` it writes
+the `CheckedCode` of `f`, runs `with` and keeps only whether it accepted. `vyrn check` settles a
+program with no `main` too, and the editor and the playground load the file as a build does if a
+clause of it is of this kind (`fncode::unsettled`), because their own analysis builds no body.
+
 ### SPIR-V
 
 `std/spirv` writes a module with one entry point, `main`. A dispatch runs the function
@@ -1125,14 +1163,15 @@ and the answers on the CPU.
 `fill(n, f)` on a `std/gpu` device calls the intrinsic
 `runLanes(n, device, how, f, code, host)` with `code` from `translated`, and each `f` gives an
 instance of its own. `runLanes` passes `f`'s captures in the order its
-`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int32>) -> Bool effects foreign`, and the
+`CheckedCode` has them, before the lane. `host` is a function of the library, `fn(Array<Int64>) -> Bool effects foreign`, and the
 one way from a kernel to a device: the emitter knows no GPU and no import of its own.
 It calls `host` with a table of words in its frame (`Fn_::work`), which says where the
 table is, what is asked, the devices, the lanes, how they run, where the code is and its
 size, where the memory's number is, and then for each binding its address, its length and
 its role: read, results, or changed in place (`std/c/gpu.h`), with a bit for elements a
-kernel stores in parts, which `gpu.c` makes in the device's own memory and then copies. `how` is 0 where the results
-come back, 1 for `keep` and 2 for `start`. `std/gpu`'s host passes the table to
+kernel stores in parts, which `gpu.c` makes in the device's own memory and then copies, and a bit
+for an array that other code may write while the kernel runs. `how` is 0 where the program stands
+still until the results are back, 1 for `keep`, 2 for `start` and 3 for `fill`. `std/gpu`'s host passes the table to
 the C function `vyrn_gpu_work`. It answers true where a device ran the lanes. On false the
 intrinsic answers an empty array. `Gpu.open()` and
 `Gpu.open<Float32>()` run a kernel of one lane and answer `None` on it, so a program
@@ -1154,10 +1193,28 @@ element. The results reach the program's memory after the last part, or not at a
 if a lane failed.
 
 A lane that fails a check leaves every function it is in, writes no result and
-sets the last slot. The intrinsic then answers an empty array too, and `fill` runs
-the lanes in order on the CPU, so the first that fails prints its message there.
-Where none fails, no device ran the kernel. `fill` then asks the host why (`Asked::Why`) and
-panics with the text it writes into the table. The emitter asks the same for a `parallel` loop.
+sets the last slots: that it failed, the text of the check and the number the text shows. The
+text stands in the module (`Fail` of `std/fncode`, `OpString`). To name the first lane that
+failed, `gpu.c` runs halves of the lanes again over the arrays the kernel read (`name_check`). `fill` then
+asks the host why there is no result (`Asked::Why`) and ends with the text it writes into the
+table: what the check prints, or why no device ran the kernel. The CPU runs no lane again,
+because module state may have changed since. Before it runs halves of a loop's turns again it
+gives their arrays what the program's own still hold (`restore`).
+
+With `how` 1 to 3 the intrinsic answers at once, and `came` of `std/kernels` waits. Its
+`arrayAsk(xs, work)` passes the host a table with the block of `xs` in it, and the host goes
+one step towards the elements (`VYRN_ASKED_NEXT`). It answers with a function of C to wait for, and
+`hostForeign` calls that on a thread of the host. `gpu.c` has one timeline semaphore per device,
+whose value counts the jobs that ended, and the function waits for a value of it. Before that
+`gpu.c` waits up to 100 microseconds itself (`is_slow`), since a thread costs more than a short kernel.
+
+A device may read and write an array where it is (`lend` in `gpu.c`) only if nothing else
+writes it until the kernel ends. Whether an array is module state is known at run time alone,
+as a function gets it as an argument: `Fn_::is_state` compares its address with those of the arrays
+in the program's `let mut` state (`World::device_state`). `malloc` starts the elements of an array of 64 KiB or
+more at a multiple of 64. Vulkan allows a driver to ask for up to 256 (`minStorageBufferOffsetAlignment`),
+and an array that starts elsewhere is copied. The test of the size runs on every new block, which adds
+up to 0.33% to the fuel of a benchmark program.
 
 `std/c/gpu.c` runs them, the C library `gpu` of std's `vyrn.json`. A native build
 compiles it as it does any library. `vyrn` holds it (`clib::BUILT_IN`, `build.rs`), so
@@ -1172,16 +1229,18 @@ allows, and the floor counts the host itself for no artifact (`sends::hosts_alon
 A `DeviceArray` is a record of one `Array`, whose block in the program's memory
 stays where it is. `gpu.c` holds a buffer of the device under the block's address and
 the number of its memory (`held`), which it writes into the memory the first time
-(`MEMORY_NUMBER`). Each device has buffers of its own, and a run on a device that lacks one
+(`Heap.memory` of `std/runtime`). Each device has buffers of its own, and a run on a device that lacks one
 first copies it from a device that has it, through the program's memory. A run binds that buffer where a span has the
 address of one, with no copy. `keep` runs the lanes with `how` 1, and the
 elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
 else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. With `how` 2 the array is away too, and the host
+kernel still copies nothing. With `how` 2 and 3 the array is away too, and the host
 waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
-number asks nothing. An address names a
+number asks nothing. `get` asks for one element (`VYRN_ASKED_NEXT` with the count of them), which
+the host writes into its place in the block, and `arrayElement` reads it there although the
+header says the array is away. An address names a
 buffer whoever chose it, so an allocator other than the runtime's can place these
 blocks. In a kernel every array is on the device, so the checks of `at` are
 constants there. A worker has none of the buffers: a job that reads such an
@@ -1190,8 +1249,12 @@ array fails, and the program runs it itself, as any job that fails.
 A `parallel` loop whose device may be a `std/gpu` one is a kernel too
 (`fncode::turns`): its body as the threads' function has it (`lanes::outline`),
 with each capture a leaf of a parameter. It has no result binding. An array the
-turns write is bound for writing, the host copies it in, and copies it back if no
-lane failed. The proof that no two turns
+turns write is bound for writing, the host copies it in, and copies it back once the loop has
+ended, if no lane failed. `await parallel` is the loop and, after it, a call of `landed` in
+`std/turns`, which the parser writes. That one asks the host about the loop started last
+(`VYRN_ASKED_LAND`) and waits as `came` does. A scalar total goes to its place after that call
+(`landing` of the lowering's frame). If the task is cancelled, the release of `Running` ends the
+loop (`VYRN_ASKED_LEAVE`), and it writes nothing. The proof that no two turns
 write one element is the threads' (`Raises::Lane`), so the kernel needs no
 barrier. `lanes::Devices` finds the loops: those whose `lanes` call may reach, through the instances of
 generic functions too (`World::runners`), the intrinsic `laneTurns<F>(device, with, host)`, which `Turns.jobs` carries as -1 less the index of `with` and `F`
@@ -1286,7 +1349,7 @@ calls it through `dlopen`, one call at a time.
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
 `Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/httpclient.page`),
-`hostSocket` (`std/net`), `hostTls` (`std/tls`) and `hostProcess` (`std/process`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`hostSocket` (`std/net`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/kernels`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
 is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is
@@ -1507,7 +1570,9 @@ block is the root, which holds the closure or the result. `blockFor`,
 block of any type. `blockMoved` runs the copy walk of the type in
 `Dup::Moved`: it adds the distance the image moved to each owned address and
 allocates nothing, so a type that copies also crosses. The import names are
-`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`; the hosts are
+`direct::PAR_HOST` and the exports `direct::PAR_EXPORTS`: `parRoom` makes the place for
+a job's image, `parRun` runs it and says where the image of the result starts, and `parEnd`
+says where that ends. The hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
 
 A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the
@@ -1554,7 +1619,7 @@ span, so such a loop runs in place or in order, never on worker images.
 |---|---|
 | `VYRN_NO_KERNEL=1` | stands the kernel aside, to attribute a refusal |
 | `VYRN_KERNEL_TRACE=1` | prints each release the placer adds or cannot place |
-| `VYRN_THREADS=<n>` | types, walks, builds, places and emits bodies on `n` threads; `1` keeps a trace in body order |
+| `VYRN_THREADS=<n>` | types, walks, builds, places and emits bodies on `n` threads; `1` keeps a trace in body order. Without it, a process starts its threads once it has enough work (`par.rs`, `START_AT`) |
 | `VYRN_SHUFFLE=<seed>` | permutes the order the checker's, the lowering's, the placer's and the emitter's threads take bodies in |
 | `VYRN_LEAK_CHECK=1` | builds with the free audit |
 | `VYRN_FUEL=<file>` | meters `vyrn run` and appends the fuel `_start` spent, tab-separated from the program's name |

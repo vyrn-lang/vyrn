@@ -3,15 +3,15 @@ import { Gpu } from "std/gpu"
 import { Cpu, DeviceGroup, Kernels } from "std/kernels"
 
 fn squares<D: Kernels>(device: D) -> Array<Int64> {
-    return device.fill(1000, i -> i * i)
+    return await device.fill(1000, i -> i * i)
 }
 
 fn main() -> Int64 {
     let gpus = Gpu.all()
     let results = if gpus.length > 1 {
-        squares(DeviceGroup.of(gpus))
+        await squares(DeviceGroup.of(gpus))
     } else {
-        squares(Gpu.open() ?? Cpu.threads())
+        await squares(Gpu.open() ?? Cpu.threads())
     }
     print("\{results.length} squares, the last is \{results[999]}")
     return 0

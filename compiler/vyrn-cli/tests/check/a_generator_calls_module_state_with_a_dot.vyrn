@@ -1,0 +1,10 @@
+// A dot call of state that holds a function reads the state.
+let mut next: fn(Int64) -> Int64 = x -> x + 1
+
+gen fn text(n: Int64) -> String {
+    return "\{n.next()}"
+}
+
+fn main() -> Int64 {
+    return 0
+}

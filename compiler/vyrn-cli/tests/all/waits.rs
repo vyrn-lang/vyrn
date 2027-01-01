@@ -374,6 +374,46 @@ after 3
     );
 }
 
+/// A page's JavaScript calls an export back while it answers a call of a task. The task goes on
+/// after its next wait, and a task it made ready runs in a step of its own.
+#[test]
+fn an_export_called_back_leaves_the_task_it_interrupts_as_it_was() {
+    let Some(node) = node() else {
+        eprintln!("NOTE: no node, so a call back into the program is unverified on this machine");
+        return;
+    };
+    let dir = scratch("called-back");
+    let wasm = dir.join("module.wasm");
+    // With no free audit, which releases module state once `main` ends.
+    let built = vyrn()
+        .args(["build", "--target", "wasm", "called_back.vyrn", "-o"])
+        .arg(&wasm)
+        .current_dir(waits_dir())
+        .output()
+        .expect("run vyrn build");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let web = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/wasi-min.js");
+    std::fs::copy(web, dir.join("wasi-min.mjs")).expect("copy the shim");
+    let run = r#"import { readFileSync } from "node:fs";
+import { runVyrn } from "./wasi-min.mjs";
+let calls;
+const steps = [];
+const extern = { ask: () => { steps.push(calls.step()); }, say: (s) => console.log(s) };
+const ran = await runVyrn(readFileSync(process.argv[2]), { extern });
+calls = ran.exports;
+await calls.go();
+await Promise.all(steps);
+"#;
+    std::fs::write(dir.join("run.mjs"), run).expect("write the runner");
+    let out = std::process::Command::new(node)
+        .arg(dir.join("run.mjs"))
+        .arg(&wasm)
+        .output()
+        .expect("node");
+    let want = "exit Some(0)\nada\nrenamed\nstep ends\ngo ends with grace\n";
+    assert_eq!(say(&out), want);
+}
+
 /// A released handle leaves its task running, and `main`'s exit waits for it: a dropped
 /// handle, a cleared array and a store over a handle, a `main` that ends while a task runs,
 /// and a trap in a task no handle owns, which ends the program. `cancel` of a held handle
@@ -675,4 +715,41 @@ fn printed_lines_show_while_the_program_waits() {
         child.kill().expect("stop it");
         child.wait().expect("its end");
     }
+}
+
+/// A task starts a generic function, whose instance says which arguments its root releases.
+#[test]
+fn a_fork_of_a_generic_call_runs_on_every_host() {
+    let want = "exit Some(0)\nhi\n5\n1\n";
+    assert_eq!(on_every_host(&waits_dir(), "forkgeneric.vyrn"), want);
+}
+
+/// A part of a literal that is made before a wait has a slot of its own until the literal takes
+/// it, so a cancelled wait releases each such part once.
+#[test]
+fn a_call_that_waits_stands_in_a_literal_on_every_host() {
+    let want = "exit Some(0)\nrecord f1 e2\nrecord e3 f4\narray 4 f6 e8\nnested f10 f12 e13\nmap 2\ntuple h18 f19 4 h16\ngone f25\nparts h23 f25 h24\nf22\ngone f22\ngone h24\ngone h23\ngone h18\ngone f19\ngone h16\ngone f17\ngone f14\ngone e15\ngone f10\ngone e11\ngone f12\ngone e13\ngone f9\ngone e5\ngone f6\ngone f7\ngone e8\ngone e3\ngone f4\ngone f1\ngone e2\ncancelled\ngone e20\ngone f1\ngone e30\nend\n";
+    assert_eq!(on_every_host(&waits_dir(), "literals.vyrn"), want);
+}
+
+/// The turns of a `parallel` loop run at once also in a function that waits.
+#[test]
+fn a_parallel_loop_stands_in_a_function_that_waits_on_every_host() {
+    let want = "exit Some(0)\n44999850000 44999850000\n";
+    assert_eq!(on_every_host(&waits_dir(), "turns.vyrn"), want);
+}
+
+/// Module state lent to a call that reads it only before its first wait, whole or to a
+/// function it is given, is read as the call found it.
+#[test]
+fn module_state_is_lent_until_the_first_wait_on_every_host() {
+    let want = "exit Some(0)\n6 1\n12 1\nada 0\n60 1\n11 0\n";
+    assert_eq!(on_every_host(&waits_dir(), "state.vyrn"), want);
+}
+
+/// A task that is ready runs though the host has no timer and no reply to wake the program for.
+#[test]
+fn a_bell_rung_before_the_first_host_wait_wakes_its_task() {
+    let want = "exit Some(0)\nmain\nrung\n1\n2\n";
+    assert_eq!(on_every_host(&waits_dir(), "rung_first.vyrn"), want);
 }

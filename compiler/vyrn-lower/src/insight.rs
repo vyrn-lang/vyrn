@@ -289,10 +289,7 @@ fn unstated(
     let mut at = None;
     let (line, callee, why) = match s {
         St::Let(n, rhs @ Rhs::Call { callee, .. }) => {
-            let (ty, b) = world
-                .body_at(world.summaries().runs(rhs)?)?
-                .unmet
-                .as_ref()?;
+            let (ty, b) = world.body_at(world.called(rhs)?)?.unmet.as_ref()?;
             let line = body.names[n.index()].line;
             (line, body.spelled(callee).to_string(), missing(ty, b))
         }
@@ -301,10 +298,7 @@ fn unstated(
             line,
             ..
         } => {
-            let (ty, b) = world
-                .body_at(world.summaries().runs(rhs)?)?
-                .unmet
-                .as_ref()?;
+            let (ty, b) = world.body_at(world.called(rhs)?)?.unmet.as_ref()?;
             (*line, body.spelled(callee).to_string(), missing(ty, b))
         }
         St::Store {
@@ -620,7 +614,7 @@ fn spoken_use(program: &Program, world: &World, u: &crate::join::Use) -> String 
 
 /// The source function whose code `body` is, and the instance of it that `body` is or was lifted
 /// out of: `f@lambda:L:C` is a lambda of `f`.
-fn held_by(program: &Program, world: &World, body: &Body) -> Option<(FnId, FnId)> {
+pub(crate) fn held_by(program: &Program, world: &World, body: &Body) -> Option<(FnId, FnId)> {
     let holder = world.fn_id(body.name.split("@lambda").next().unwrap_or_default())?;
     let generic = world.fn_rows()[holder.index()].generic.as_ref();
     let source = generic.map_or(holder, |g| g.0);

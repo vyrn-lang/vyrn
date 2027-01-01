@@ -6,7 +6,7 @@
 
 /// Values of type `V`, each found by its key of type `K`. A loop goes over
 /// the keys in the order they were added.
-export intrinsic type Map<K, V> { keys: Int32, vals: Int32, len: Int64, cap: Int32, idx: Int32, used: Int32 }
+export intrinsic type Map<K, V> { keys: Addr, vals: Addr, len: Int64, cap: Int32, idx: Addr, used: Int32 }
 
 import { Key } from "std/keys"
 import { panic } from "std/assert"

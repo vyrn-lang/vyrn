@@ -80,6 +80,8 @@ pub struct World {
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
     summaries: OnceLock<crate::elide::Summaries>,
+    /// Lazy like `summaries`, and read by a build that solves none.
+    instances: OnceLock<Arc<crate::elide::Instances>>,
     /// The contracts every body shows ([`World::contracts`]).
     contracts: OnceLock<Contracts>,
     /// The declared result clause of each body that has one, which a body of
@@ -675,6 +677,7 @@ impl World {
     /// What reads the program's constants.
     pub(crate) fn decider(&self) -> crate::decide::Decide<'_> {
         crate::decide::Decide {
+            ask: None,
             world: self,
             state: &self.constants,
         }
@@ -819,12 +822,11 @@ impl World {
                 };
                 // A lambda's rows count as its function's, which shows them
                 // beside its own.
-                let frames = s.body.frames();
                 let of = uses.entry(id).or_default();
-                for n in frames.iter().flat_map(|b| &b.names) {
+                for n in s.body.frames().flat_map(|b| &b.names) {
                     mentions(&n.ty, types, &mut of.decls);
                 }
-                for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
+                for (st, _) in s.body.frames().flat_map(|b| rows(&b.stmts)) {
                     let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
                         continue;
                     };
@@ -1383,13 +1385,12 @@ impl World {
     /// instance its solved type arguments spell, and the function's own row
     /// and every instance where they spell none.
     fn ran(&self, body: &Body) -> Vec<FnId> {
-        let sums = self.summaries();
         let mut out = Vec::new();
         for (st, _) in body.frames().into_iter().flat_map(|b| rows(&b.stmts)) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
                 continue;
             };
-            match (sums.runs(rhs), rhs) {
+            match (self.called(rhs), rhs) {
                 (Some(f), _) => out.push(f),
                 (
                     None,
@@ -1397,7 +1398,7 @@ impl World {
                         kind: Callee::Fn(g),
                         ..
                     },
-                ) => out.extend(sums.instances_of(*g).chain([*g])),
+                ) => out.extend(self.instances_of(*g).chain([*g])),
                 _ => {}
             }
         }
@@ -1545,23 +1546,43 @@ impl World {
                 .filter(|(f, _)| !generic.contains(f) && runs(f))
                 .filter_map(|(f, s)| Some((*f, &s.as_ref()?.body)));
             let records = known.then_some(&self.records);
-            let mut instances: HashMap<
-                FnId,
-                Vec<(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)>,
-            > = HashMap::new();
-            for (i, r) in self.fns.rows.iter().enumerate() {
-                if let Some((g, args)) = &r.generic {
-                    instances
-                        .entry(*g)
-                        .or_default()
-                        .push((args.clone(), FnId::nth(i)));
-                }
-            }
             let types = self.ownership.proto.types();
             let state = Arc::clone(&self.state_uses);
-            let (instances, stated) = (Arc::new(instances), Arc::clone(&self.stated_effects));
+            let (instances, stated) = (
+                Arc::clone(self.by_generic()),
+                Arc::clone(&self.stated_effects),
+            );
             crate::elide::summaries(bodies, types, &closed, records, instances, state, stated)
         })
+    }
+
+    /// Each generic function's instances, by the function's row.
+    fn by_generic(&self) -> &Arc<crate::elide::Instances> {
+        self.instances.get_or_init(|| {
+            let mut out = crate::elide::Instances::new();
+            for (i, r) in self.fns.rows.iter().enumerate() {
+                if let Some((g, args)) = &r.generic {
+                    let of = out.entry(*g).or_default();
+                    of.push((args.clone(), FnId::nth(i)));
+                }
+            }
+            Arc::new(out)
+        })
+    }
+
+    /// The row whose body the call row `rhs` runs ([`crate::elide::runs`]).
+    pub(crate) fn called(&self, rhs: &Rhs) -> Option<FnId> {
+        crate::elide::runs(self.by_generic(), rhs)
+    }
+
+    /// The instances of the generic function `g`, each by its type arguments.
+    pub(crate) fn instances(&self, g: FnId) -> &[crate::elide::Instance] {
+        self.by_generic().get(&g).map_or(&[], Vec::as_slice)
+    }
+
+    /// The rows of the instances of the generic function `g`.
+    pub(crate) fn instances_of(&self, g: FnId) -> impl Iterator<Item = FnId> + '_ {
+        self.instances(g).iter().map(|(_, f)| *f)
     }
 
     /// Each frame the World serves, as stated before its checks are decided,
@@ -1599,6 +1620,16 @@ impl World {
         self.state_uses.get(&f)
     }
 
+    /// The module state a kernel may read while the program waits for it. An array of the state
+    /// reaches a kernel down a chain of calls, and the first names the state. No chain goes
+    /// through a body nobody knows: such a call borrows no state while it waits.
+    pub fn device_state(&self) -> std::collections::BTreeSet<vyrn_frontend::ast::Name> {
+        (self.state_uses.values())
+            .filter(|u| u.effects.has(vyrn_frontend::effects::Effect::Device))
+            .flat_map(|u| u.names.iter().cloned())
+            .collect()
+    }
+
     /// What the call `rhs` may do. `None` where the world cannot name the body
     /// it runs, or a caller supplies one: then it may do anything.
     pub(crate) fn call_effects(&self, rhs: &Rhs) -> Option<Effects> {
@@ -1628,7 +1659,7 @@ impl World {
                 .map(|u| u.effects)
         };
         match kind {
-            Callee::Fn(_) => self.summaries().runs(rhs).and_then(of),
+            Callee::Fn(_) => self.called(rhs).and_then(of),
             // A lambda that holds a known function calls it as a value.
             Callee::Bound if !holds(targets) => self.fn_id(callee).and_then(of),
             Callee::Builtin | Callee::Ctor => Some(Effects::PURE),

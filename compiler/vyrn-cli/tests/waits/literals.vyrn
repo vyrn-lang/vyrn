@@ -1,0 +1,50 @@
+import { Duration } from "std/duration"
+import { sleep, cancel } from "std/task"
+import { print } from "std/io"
+type H = { name: String }
+impl Owned for H { fn release(consume self) { print("gone \{self.name}") } }
+type P = { a: H, b: H, n: Int64 }
+type Q = { p: P, more: Array<H> }
+fn f(n: Int64) -> H { await sleep(Duration.millis(n)) return H { name: "f\{n}" } }
+fn e(n: Int64) -> H { return H { name: "e\{n}" } }
+fn whole() -> Int64 {
+    let p = P { a: await f(1), b: e(2), n: 2 }
+    print("record \{p.a.name} \{p.b.name}")
+    let q = P { a: e(3), b: await f(4), n: 2 }
+    print("record \{q.a.name} \{q.b.name}")
+    let l = [e(5), await f(6), await f(7), e(8)]
+    print("array \{l.length} \{l[1].name} \{l[3].name}")
+    let o = Some(await f(9))
+    let r = Q { p: P { a: await f(10), b: e(11), n: 1 }, more: [await f(12), e(13)] }
+    print("nested \{r.p.a.name} \{r.more[0].name} \{r.more[1].name}")
+    let m = ["x": await f(14), "y": e(15)]
+    print("map \{m.length}")
+    let u = P { a: H { name: "h16" }, b: await f(17), n: 3 }
+    let t = (H { name: "h18" }, await f(19), 4)
+    let (x, y, z) = t
+    print("tuple \{x.name} \{y.name} \{z} \{u.a.name}")
+    let (v, w) = (H { name: "h23" }, H { name: "h24" })
+    print("parts \{v.name} \{(await f(25)).name} \{w.name}")
+    let k: Result<H, String> = Ok(await f(22))
+    print(match k { Ok(h) => h.name, Err(e) => e })
+    return 1
+}
+fn stopped() -> Int64 {
+    let l = [e(20), await f(1), await f(5000), e(21)]
+    return l.length
+}
+fn stoppedRecord() -> Int64 {
+    let l = P { a: e(30), b: await f(5000), n: 1 }
+    return l.n
+}
+fn main() -> Int64 {
+    await whole()
+    print("cancelled")
+    let a = fork stopped()
+    let b = fork stoppedRecord()
+    await sleep(Duration.millis(20))
+    cancel(a)
+    cancel(b)
+    print("end")
+    return 0
+}

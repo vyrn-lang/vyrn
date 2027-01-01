@@ -28,6 +28,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use vyrn_frontend::ast::Program;
+use vyrn_frontend::bodies::{self, Doors};
 use vyrn_frontend::classify::{code_runs, Class};
 use vyrn_frontend::diagnostics::{Diagnostic, Severity};
 use vyrn_frontend::glyphs;
@@ -43,8 +44,9 @@ use vyrn_frontend::manifest::{
 use vyrn_frontend::rules::{IntoHole, Rule};
 use vyrn_frontend::runs::Act;
 use vyrn_frontend::schema::Json;
-use vyrn_frontend::symbols::{After, ShownGoal};
-use vyrn_frontend::{analyze_judged, bodies, fmt, parser, prelude, prelude_document, rename};
+use vyrn_frontend::symbolmap::same_file;
+use vyrn_frontend::symbols::{After, RunNote, ShownGoal};
+use vyrn_frontend::{analyze_judged, fmt, parser, prelude, prelude_document, rename};
 use vyrn_frontend::{
     analyze_linked, inlay_hints, member_completions, member_context, resolve, scope_completions,
     semantic_tokens, string_context, string_literal_completions, type_hint_label, Analysis,
@@ -856,25 +858,20 @@ fn options(expansions: std::sync::Arc<vyrn_frontend::project::Expansions>) -> Lo
 fn load(
     src: &str,
     project: &Project,
-    expansions: std::sync::Arc<vyrn_frontend::project::Expansions>,
+    opts: &LoadOptions,
 ) -> (
     Result<(Program, std::sync::Arc<vyrn_lower::World>), Vec<Diagnostic>>,
     Vec<Diagnostic>,
 ) {
     let files = std::sync::Arc::new(project.resolver());
     let engine = engine(files.clone());
-    vyrn_lower::load_warned(
-        src,
-        project.root(),
-        &project.options(expansions),
-        &*files,
-        Some(&*engine),
-    )
+    vyrn_lower::load_warned(src, project.root(), opts, &*files, Some(&*engine))
 }
 
 fn check_json(src: &str, project: &Project) -> String {
-    let (result, warnings) = load(src, project, Default::default());
+    let (result, warnings) = load(src, project, &project.options(Default::default()));
     let mut all = match result {
+        Ok((program, _)) if vyrn_codegen::fncode::claims(&program) => unsettled(src, project),
         Ok(_) => Vec::new(),
         Err(diags) => diags,
     };
@@ -1041,7 +1038,12 @@ fn main_tab<'a>(src: &str, project: &'a Project) -> Option<&'a str> {
 }
 
 fn compile_result(src: &str, project: &Project) -> Vec<u8> {
-    module_or_diags(src, project, |program, world| {
+    module_or_diags(src, project, None, |program, world| {
+        if vyrn_codegen::fncode::claims(program) {
+            if let Some(d) = unsettled(src, project).first() {
+                return Err(d.message.clone());
+            }
+        }
         compiled(program, world, project)
     })
 }
@@ -1061,24 +1063,64 @@ fn compiled(
     })
 }
 
-/// The module `compile` makes of the checked program, or the diagnostics of one
-/// that did not check or compile.
+/// Where the functions of the tab `src` run. A tab that hands no function to a translator does not
+/// say it: another tab that imports it does.
+fn places(src: &str, project: &Project) -> Vec<RunNote> {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let of = |text: &str, root: &str| {
+        let opts = project.options(vyrn_frontend::project::Expansions::shared());
+        vyrn_codegen::fncode::places(text, root, &opts, &*files, &*engine)
+    };
+    let root = project.root();
+    let mut own = of(src, root);
+    own.retain(|n| n.file.is_none());
+    if !own.is_empty() {
+        return own;
+    }
+    (project.files.iter())
+        .filter(|(path, _)| path != root && path.ends_with(".vyrn"))
+        .map(|(path, text)| {
+            let mut found = of(text, path);
+            found.retain(|n| n.file.as_ref().is_some_and(|f| same_file(f, root)));
+            found
+        })
+        .find(|found| !found.is_empty())
+        .unwrap_or_default()
+}
+
+/// The `where` clauses about a function of the tab `src` that do not hold.
+fn unsettled(src: &str, project: &Project) -> Vec<Diagnostic> {
+    let files = std::sync::Arc::new(project.resolver());
+    let engine = engine(files.clone());
+    let opts = project.options(vyrn_frontend::project::Expansions::shared());
+    vyrn_codegen::fncode::unsettled(src, project.root(), &opts, &*files, &*engine)
+}
+
+/// The module `compile` makes of the checked program, whose blocks `doors` opens, or the
+/// diagnostics of one that did not check or compile.
 fn module_or_diags(
     src: &str,
     project: &Project,
+    doors: Option<Doors>,
     compile: impl FnOnce(&Program, std::sync::Arc<vyrn_lower::World>) -> Result<Vec<u8>, String>,
 ) -> Vec<u8> {
     // The load and the backend must walk one expansion of each desugared site
     // (`schemaOf<T>()`, a user container's `a[i]`), or the core's rows, keyed
     // by the load's nodes, miss the backend's.
-    let (mut program, world) =
-        match load(src, project, vyrn_frontend::project::Expansions::shared()).0 {
-            Ok(p) => p,
-            Err(diags) => {
-                return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes()
-            }
-        };
+    let opts = LoadOptions {
+        doors,
+        ..project.options(vyrn_frontend::project::Expansions::shared())
+    };
+    let (mut program, world) = match load(src, project, &opts).0 {
+        Ok(p) => p,
+        Err(diags) => return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes(),
+    };
     program.host.no_c = true;
+    let world = match opts.doors {
+        Some(_) => vyrn_lower::without_main(&mut program, world).1,
+        None => world,
+    };
     match compile(&program, world) {
         Ok(bytes) => bytes,
         // A backend refusal is a diagnostic with no position.
@@ -1088,6 +1130,12 @@ fn module_or_diags(
         }
     }
 }
+
+/// Every `test` block.
+const TESTS: Doors = Doors {
+    bench: false,
+    named: None,
+};
 
 /// The `test` blocks of a text in declaration order, `{"tests":[{"name","line"}]}`.
 /// Call `k` of the module [`play_test`] answers runs the one at index `k`.
@@ -1107,22 +1155,20 @@ pub extern "C" fn play_tests(src_len: usize) -> usize {
 #[no_mangle]
 pub extern "C" fn play_test(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
-        module_or_diags(src, project, |program, _| {
+        module_or_diags(src, project, Some(TESTS), |program, world| {
             if let Some(t) = program.tests.iter().find(|t| t.marked) {
                 return Err(format!(
                     "the test {:?} carries a mark, which only `vyrn test` reads",
                     t.name
                 ));
             }
-            let lifted = bodies::lift(program, &program.tests);
-            let world = vyrn_lower::analyze(&lifted);
-            let reach = vyrn_codegen::direct::gen_reach(&lifted, &world);
+            let reach = vyrn_codegen::direct::gen_reach(program, &world);
             match (0..program.tests.len()).find(|k| reach.contains(&bodies::door(*k))) {
                 Some(k) => Err(format!(
                     "the test {:?} calls a generator, which runs only under `vyrn test`",
                     program.tests[k].name
                 )),
-                None => compiled(&lifted, world, project),
+                None => compiled(program, world, project),
             }
         })
     })
@@ -1343,18 +1389,19 @@ fn references_in(src: &str, project: &Project, line: usize, col: usize) -> Optio
 }
 
 /// What stands above the lines of a text, in the order it is shown:
-/// `{"lenses":[[line, title, act, name, [line, col]]]}`. `act` is what a press does: `run`, `tests`,
+/// `{"lenses":[[line, title, act, name, [line, col], why]]}`. `act` is what a press does: `run`, `tests`,
 /// `test` of that name, `theorem`, or `references` of the name declared there. The place at
-/// the end is what it acts on: a theorem's first step, a declared name. Empty for a text
+/// the end is what it acts on: a theorem's first step, a declared name. `why` is what a pointer
+/// over it shows, if anything. Empty for a text
 /// that does not lex.
 #[no_mangle]
 pub extern "C" fn play_lenses(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
         let lenses: Vec<String> = (lenses_of(src, project).iter())
             .map(|l| {
-                let [title, name] = [&l.title, &l.name].map(|s| json_str(s));
+                let [title, name, why] = [&l.title, &l.name, &l.why].map(|s| json_str(s));
                 let (line, act, (to, col)) = (l.line, l.act, l.to);
-                format!("[{line},{title},\"{act}\",{name},[{to},{col}]]")
+                format!("[{line},{title},\"{act}\",{name},[{to},{col}],{why}]")
             })
             .collect();
         format!("{{\"lenses\":[{}]}}", lenses.join(",")).into_bytes()
@@ -1367,6 +1414,8 @@ struct Lens {
     act: &'static str,
     name: String,
     to: (usize, usize),
+    /// What a pointer over it shows, or nothing.
+    why: String,
 }
 
 fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
@@ -1374,7 +1423,7 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let mut lens = |line, title: String, act, name: &str, to| {
+    let mut lens = |line, title: String, act, name: &str, to, why: &str| {
         let name = name.to_string();
         out.push(Lens {
             line,
@@ -1382,19 +1431,20 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
             act,
             name,
             to,
+            why: why.to_string(),
         });
     };
     let mut all = true;
     for r in vyrn_frontend::runs::runs(src) {
         match r.act {
-            Act::Run => lens(r.line, "\u{25b6} Run".into(), "run", "", (r.line, 1)),
+            Act::Run => lens(r.line, "\u{25b6} Run".into(), "run", "", (r.line, 1), ""),
             Act::Test => {
                 if std::mem::take(&mut all) {
                     let title = "\u{25b6} Run all tests".into();
-                    lens(r.line, title, "tests", "", (r.line, 1));
+                    lens(r.line, title, "tests", "", (r.line, 1), "");
                 }
                 let title = "\u{25b6} Run test".into();
-                lens(r.line, title, "test", &r.name, (r.line, 1));
+                lens(r.line, title, "test", &r.name, (r.line, 1), "");
             }
             // A page has no clock fine enough to time one.
             Act::Bench => {}
@@ -1406,7 +1456,22 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
         let steps = own.map(|g| (g.from.line, g.from.col));
         let step = steps.filter(|at| at.0 >= t.line).min();
         let to = step.unwrap_or((t.line, 1));
-        lens(t.line, t.title(src), "theorem", &t.name, to);
+        lens(t.line, t.title(src), "theorem", &t.name, to, "");
+    }
+    let places = match found
+        .diagnostics
+        .iter()
+        .any(|d| d.severity == Severity::Error)
+    {
+        true => Vec::new(),
+        false => places(src, project),
+    };
+    for n in &places {
+        // A press lists where the program names the function, so where it hands it over.
+        let at = (found.symbols.iter())
+            .find(|s| s.file.is_none() && s.line == n.line)
+            .map_or((n.line, 1), |s| (s.line, s.col));
+        lens(n.line, n.on.clone(), "references", &n.name, at, &n.why);
     }
     let own = |s: &&Symbol| {
         let kind = matches!(s.kind, SymbolKind::Function | SymbolKind::Type);
@@ -1439,7 +1504,7 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
             1 => "1 reference".to_string(),
             n => format!("{n} references"),
         };
-        lens(s.line, title, "references", &s.name, (s.line, s.col));
+        lens(s.line, title, "references", &s.name, (s.line, s.col), "");
     }
     out.sort_by_key(|l| l.line);
     out
@@ -1639,12 +1704,12 @@ pub extern "C" fn play_complete(
 }
 
 /// The hover at the cursor, as `play_complete` places it:
-/// `{"signature":...,"doc":...}`, or `{}` where nothing resolves.
+/// `{"signature":...,"doc":...}`, or `{}` where nothing resolves. A function of the text has
+/// `"at":[line,col]` too, its declaration, which a lens may say more of.
 #[no_mangle]
 pub extern "C" fn play_hover(src_len: usize, project_len: usize, line: usize, col: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
-        let found = resolve(&analysis(src, project), line, col);
-        hover_json(found, None).into_bytes()
+        hover_json(resolve(&analysis(src, project), line, col), None).into_bytes()
     })
 }
 
@@ -1844,8 +1909,12 @@ fn hover_json(r: Option<Resolution>, arg: Option<usize>) -> String {
         return "{}".to_string();
     };
     let arg = arg.map_or(String::new(), |a| format!(",\"arg\":{a}"));
+    let at = match r.kind == SymbolKind::Function && r.target_file.is_none() && r.target_col > 0 {
+        true => format!(",\"at\":[{},{}]", r.target_line, r.target_col),
+        false => String::new(),
+    };
     format!(
-        "{{\"signature\":{},\"doc\":{}{arg}}}",
+        "{{\"signature\":{},\"doc\":{}{arg}{at}}}",
         r.signature.as_deref().map_or("null".to_string(), json_str),
         json_str(&r.doc)
     )
@@ -2321,6 +2390,41 @@ mod tests {
         );
     }
 
+    /// The kernel stands in one tab and the call that hands it to a GPU in another.
+    #[test]
+    fn a_lens_says_where_a_function_runs() {
+        let kernels = "fn twice(i: Int64) -> Int64 {\n    return i * 2\n}\n\nexport fn next(i: Int64) -> Int64 {\n    return twice(i) + 1\n}\n\nexport fn plain(i: Int64) -> Int64 {\n    return i\n}\n";
+        let main = "import { print } from \"std/io\"\nimport { Gpu } from \"std/gpu\"\nimport { Kernels } from \"std/kernels\"\nimport { next, plain } from \"./kernels\"\n\nfn main() -> Int64 {\n    let Some(gpu) = Gpu.open() else { return 1 }\n    let all = await gpu.fill(4, next)\n    print(\"\\{all[plain(0)]}\")\n    return 0\n}\n";
+        let project = Project {
+            path: "kernels.vyrn".into(),
+            files: vec![
+                ("kernels.vyrn".into(), kernels.into()),
+                ("main.vyrn".into(), main.into()),
+            ],
+            ..Project::default()
+        };
+        let said: Vec<String> = (lenses_of(kernels, &project).into_iter())
+            .filter(|l| !l.why.is_empty())
+            .map(|l| {
+                format!(
+                    "{} {} [{} {}] {:?} {}",
+                    l.line, l.title, l.act, l.name, l.to, l.why
+                )
+            })
+            .collect();
+        // The hover of a use names the place the lens is of.
+        let read = analysis(kernels, &project);
+        let over = hover_json(resolve(&read, 6, 12), None);
+        assert!(over.ends_with(",\"at\":[1,4]}"), "{over}");
+        assert_eq!(
+            said,
+            [
+                "1 GPU [references twice] (1, 4) Runs on the GPU: called by `next`.",
+                "5 GPU [references next] (5, 11) Runs on the GPU: as `f` of `Gpu.fill`.",
+            ]
+        );
+    }
+
     /// The nearest manifest's last matching entry decides, as the compiler
     /// reads it, and an unreadable manifest decides nothing.
     #[test]
@@ -2435,14 +2539,9 @@ mod tests {
     #[test]
     fn tests_compile_to_one_export_each() {
         let src = "import { assertEq } from \"std/assert\"\n\nfn two() -> Int64 {\n    return 2\n}\n\ntest \"holds\" {\n    assertEq(two(), 2)\n}\n\ntest \"fails\" {\n    assertEq(two(), 3)\n}\n";
-        let bytes = module_or_diags(src, &Project::default(), |p, _| {
+        let bytes = module_or_diags(src, &Project::default(), Some(TESTS), |p, world| {
             assert_eq!(p.tests.len(), 2);
-            let lifted = bodies::lift(p, &p.tests);
-            vyrn_codegen::direct::compile(
-                &lifted,
-                vyrn_lower::analyze(&lifted),
-                &vyrn_codegen::direct::no_translator,
-            )
+            vyrn_codegen::direct::compile(p, world, &vyrn_codegen::direct::no_translator)
         });
         assert!(
             bytes.starts_with(b"\0asm"),

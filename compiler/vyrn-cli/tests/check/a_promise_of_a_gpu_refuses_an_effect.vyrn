@@ -1,0 +1,15 @@
+import { Gpu } from "std/gpu"
+import { print } from "std/io"
+
+fn loud(a: Int64) -> Int64 where Gpu.runs(loud) {
+    print(a)
+    return a
+}
+
+fn halve(a: Int64) -> Int64 where Gpu.runs(halve) {
+    let mut n = a
+    while n != 1 {
+        n = n / 2
+    }
+    return n
+}

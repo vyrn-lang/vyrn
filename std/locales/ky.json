@@ -1,0 +1,12 @@
+{
+  "ky": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0} жана {1}", "2": "{0} жана {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"KGS": "сом", "THB": "฿", "AUD": null, "BRL": null, "CAD": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "XCD": null},
+    "narrow": {"BMD": "BD$", "BRL": "R$", "BSD": "B$", "BYN": "р.", "BZD": "BZ$", "CAD": "C$", "DOP": "RD$", "EGP": "LE", "GBP": "£", "HKD": "HK$", "HRK": "Kn", "ILS": "₪", "INR": "₹", "JMD": "J$", "KRW": "₩", "PHP": "₱", "TTD": "TT$", "TWD": "NT$", "THB": null},
+    "date": {"day-weekday short": "d, E", "month-day long": "d-MMMM", "month-day medium": "d-MMM", "month-day short": "dd-MM", "month-day-weekday medium": "d-MMM, E", "month-day-weekday short": "dd-MM, E", "year-month-day long": "y-ж., d-MMMM", "year-month-day medium": "y-ж., d-MMM", "year-month-day short": "dd.MM.yy", "year-month-day-weekday long": "y-ж., d-MMMM, EEEE", "year-month-day-weekday medium": "y-ж. d-MMM, E", "year-month-day-weekday short": "E, dd.MM.yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "names": {"E": ["жек.", "дүй.", "шейш.", "шарш.", "бейш.", "жума", "ишм."], "EEEE": ["жекшемби", "дүйшөмбү", "шейшемби", "шаршемби", "бейшемби", "жума", "ишемби"], "MMM": ["янв.", "фев.", "мар.", "апр.", "май", "июн.", "июл.", "авг.", "сен.", "окт.", "ноя.", "дек."], "MMMM": ["январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"], "a": ["тң", "тк"], "ccc": ["жек.", "дүй.", "шейш.", "шарш.", "бейш.", "жума", "ишм."], "cccc": ["жекшемби", "дүйшөмбү", "шейшемби", "шаршемби", "бейшемби", "жума", "ишемби"], "ccccc": ["Ж", "Д", "Ш", "Ш", "Б", "Ж", "И"]}
+  }
+}

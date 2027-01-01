@@ -29,13 +29,18 @@ $dl   = if ($env:VYRN_DOWNLOAD) { $env:VYRN_DOWNLOAD } else { 'https://github.co
 
 # --- what to download -------------------------------------------------------
 
+# An x86-64 PowerShell on an ARM machine says AMD64 and gets that build, which
+# Windows runs in its emulation.
 $arch = $env:PROCESSOR_ARCHITECTURE
-if ($arch -ne 'AMD64') {
-  Die "no published build for Windows $arch.
-  The alpha ships Windows x86_64. Build from source instead:
+$asset = switch ($arch) {
+  'AMD64' { 'vyrn-x86_64-windows.zip' }
+  'ARM64' { 'vyrn-aarch64-windows.zip' }
+  default {
+    Die "no published build for Windows $arch.
+  The alpha ships Windows x86_64 and arm64. Build from source instead:
   https://github.com/$repo#build-from-source"
+  }
 }
-$asset = 'vyrn-x86_64-windows.zip'
 
 # --- which release ----------------------------------------------------------
 

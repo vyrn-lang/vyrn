@@ -2096,6 +2096,139 @@ fn a_child_that_fills_no_slot_is_refused_in_its_file() {
     }
 }
 
+/// An app that renders `<main>` with `call` in it, in two languages.
+fn messages_project(tag: &str, call: &str) -> PathBuf {
+    let dir = scratch(tag);
+    write(
+        &dir.join("locales/en.json"),
+        r#"{"accept":"I accept {#terms}the <terms>{/terms} and {#privacy}the policy{/privacy}. {#icon/}","hello":"Hello {$who}, {$n :number} new"}"#,
+    );
+    write(
+        &dir.join("locales/uk.json"),
+        r#"{"accept":"{#icon/} {#privacy}Policy{/privacy}, {#terms}umovy{/terms}","hello":"Vitaju {$who}, {$n :number}"}"#,
+    );
+    write(&dir.join("c/Icon.vyx"), "<template><i>*</i></template>");
+    write(
+        &dir.join("c/Link.vyx"),
+        "<script>\nprops { to: String, onPick: fn(String) }\n</script>\n<template><a :href=\"to\" @click=\"onPick(to)\"><Icon/> <slot/></a></template>",
+    );
+    write(
+        &dir.join("c/Page.vyx"),
+        &format!("<script>\nimport {{ i18n }} from \"std/i18n\"\nimport * as msg from i18n(\"../locales\")\nprops {{ n: Int64 }}\nfn seen(s: String) {{}}\n</script>\n<template>\n{call}\n</template>"),
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { components } from "std/vyx"
+import { page } from components("./c")
+import { i18n } from "std/i18n"
+import { setLocale, Uk } from i18n("./locales")
+
+fn main() -> Int64 {
+    print(toHtmlString(page(1234)))
+    setLocale(Uk)
+    print(toHtmlString(page(5)))
+    return 0
+}
+"#,
+    );
+    dir
+}
+
+/// A tag of a message is a child of its call, wherever a language puts it. The child's
+/// own content, attributes and events stay, and the text goes after them or in the
+/// component's slot.
+#[test]
+fn a_child_of_a_message_is_the_tag_it_names() {
+    let call = r#"<main><msg.accept>
+  <a slot="terms" href="/terms"><b>!</b></a>
+  <Link slot="privacy" to="/p" @pick="seen(event)"></Link>
+  <Icon slot="icon"/>
+</msg.accept><msg.hello v-for="k in [1, 2]" :key="k" :n="n" who="Ada"/></main>"#;
+    let (ok, out) = run_app(&messages_project("msgtags", call));
+    assert!(ok, "{out}");
+    let link = |text: &str| format!("<a href=\"/p\"><i>*</i> {text}</a>");
+    let en = format!(
+        "<main>I accept <a href=\"/terms\"><b>!</b>the &lt;terms&gt;</a> and {}. <i>*</i>{}</main>",
+        link("the policy"),
+        "Hello Ada, 1,234 new".repeat(2)
+    );
+    let uk = format!(
+        "<main><i>*</i> {}, <a href=\"/terms\"><b>!</b>umovy</a>{}</main>",
+        link("Policy"),
+        "Vitaju Ada, 5".repeat(2)
+    );
+    assert_eq!(out.trim(), format!("{en}\n{uk}"));
+}
+
+/// The messages lie outside the folder of components, which the checks may not read.
+#[test]
+fn the_checks_of_templates_read_no_folder_of_messages() {
+    let call = r#"<p><msg.hello :n="n" who="Ada"/></p>"#;
+    let dir = messages_project("msghints", call);
+    write(
+        &dir.join("app.vyrn"),
+        "import { vyxHints } from \"std/vyx-hints\"\nimport * as _hints from vyxHints(\"./c\")\nfn main() -> Int64 { return 0 }\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+}
+
+#[test]
+fn a_call_of_a_message_is_refused_in_its_file() {
+    let both = r#"<a slot="privacy"></a><i slot="icon"/>"#;
+    for (tag, call, says) in [
+        (
+            "msgmissing",
+            format!("<p><msg.accept>{both}</msg.accept></p>"),
+            "the call of `accept` gives no `terms`",
+        ),
+        (
+            "msgunknown",
+            format!(r#"<p><msg.accept><a slot="trms"></a>{both}</msg.accept></p>"#),
+            "`accept` has no parameter `trms`",
+        ),
+        (
+            "msgclosed",
+            format!(r#"<p><msg.accept><a slot="terms"/>{both}</msg.accept></p>"#),
+            "this lambda takes 0 parameter(s)",
+        ),
+        (
+            "msgbranch",
+            format!(r#"<p><msg.accept><a v-if="n > 1" slot="terms"></a>{both}</msg.accept></p>"#),
+            "for `terms` has a `v-if` or a `v-for`",
+        ),
+        (
+            "msgtext",
+            format!("<p><msg.accept>{both} and</msg.accept></p>"),
+            "each of its children names the argument it is",
+        ),
+        (
+            "msgevent",
+            r#"<p><msg.hello :n="n" who="x" @click="seen(event)"/></p>"#.to_string(),
+            "`click` names none of its arguments",
+        ),
+        (
+            "msgspace",
+            r#"<p><mgs.hello :n="n" who="x"/></p>"#.to_string(),
+            "unknown variable `mgs`",
+        ),
+        (
+            "msgroot",
+            r#"<msg.hello :n="n" who="x"/>"#.to_string(),
+            "a component's view is exactly one element",
+        ),
+    ] {
+        let (ok, out) = run_app(&messages_project(tag, &call));
+        assert!(!ok, "{call} compiled:\n{out}");
+        assert!(
+            out.contains(says) && out.contains("Page.vyx:8:"),
+            "{call}: {out}"
+        );
+    }
+}
+
 /// An app whose component calls `call`, with the shared folder `kit` beside it: `Tone`
 /// calls its sibling `Mark`, and both folders declare `Local`.
 fn kit_project(tag: &str, call: &str) -> PathBuf {
@@ -2201,7 +2334,7 @@ fn a_tag_with_a_namespace_is_checked_in_the_file_that_writes_it() {
         (
             "nslower",
             "<base.tone/>",
-            "`<base.tone>` names no component",
+            "`tone` expects 2 argument(s), got 0",
         ),
         ("nsclose", "<base.Tone>a</base.Mark>", "base.Mark"),
     ] {

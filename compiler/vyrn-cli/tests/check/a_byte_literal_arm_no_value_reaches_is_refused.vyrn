@@ -1,0 +1,4 @@
+fn a(c: UInt8) -> Int64 { return match c { 'a' => 1, 97 => 2, _ => 3 } }
+fn b(c: UInt8) -> Int64 { return match c { 'a' => 1 } }
+fn c(s: String) -> Int64 { return match s { 'a' => 1, _ => 2 } }
+fn main() -> Int64 { return 0 }
