@@ -32,6 +32,8 @@ import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { report, reportHere, Severity, Error } from "std/diag"
 import { arm, ifChainOr, join } from "std/code"
+import { categories, categoryFn, currencyFn, dateFn, exactFn, Language, language, languageOf, listFn, numberFn, Opt, option, optionsOf, optionTakes, optionValues } from "std/i18n-locale"
+import { isNone, isSome } from "std/option"
 import { syntax } from "std/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as mf from syntax("./i18n.syntax")
@@ -200,43 +202,56 @@ gen fn hasKey(d: LocaleData, key: String) -> Bool {
 // The message reader: `std/i18n.syntax` parses a message, and this walk checks what
 // the grammar cannot and compiles it.
 
-/// One argument of a message: its name, what it holds (`string`, `number`, `select`
-/// or `list`), and the keys a `select` picks among, in source order.
+/// One argument of a message: its name, what it holds and the keys a `select` picks
+/// among, in source order. `kind` is `string`, `select`, `list`, `number`, `price`,
+/// `date` or `time`, or for a tag `tag`, and `mark` for one with no end.
 type Arg = { name: String, kind: String, keys: Array<String> }
 
-/// A name a declaration binds: the argument it reads and the function on it, or "".
-type Decl = { name: String, arg: String, func: String }
+/// A name a declaration binds: the argument it reads, and the function on it with its
+/// options, or "".
+type Decl = { name: String, arg: String, func: String, opts: Array<Opt> }
 
 /// The sentence of `row`, the one place a refusal of a message is said.
 gen fn mfSay(row: mf.Row) -> String {
     return match row {
-        mf.ArgName(name) => "`$\{name}` is no parameter name: an argument is letters, digits and `_`, and does not start with `__`",
-        mf.Attribute => "an attribute (`@name`) is not supported",
+        mf.ArgName(name) => "`\{name}` is no parameter name: an argument is letters, digits and `_`, and does not start with `__`",
         mf.BadNumberKey(key) => "`\{key}` is no key of a `:number` selector: a key is an integer, `zero`, `one`, `two`, `few`, `many`, `other` or `*`",
+        mf.BadOption(func, name, value, wants) => "`:\{func}` takes `\{name}` as \{wants}, not `\{value}`",
         mf.DuplicateDeclaration(name) => "`$\{name}` is declared twice, or declared after a declaration reads it",
         mf.DuplicateVariant => "two variants have the same keys",
         mf.Escape => "a backslash escapes only `\\`, `{`, `|` or `}`",
         mf.ExpressionForm => "a placeholder holds a variable, `{$name}` or `{$name :function}`",
         mf.ExpressionUnclosed => "a placeholder is not closed: `{` needs a matching `}`",
         mf.FunctionAlone => "a function needs a variable before it: `{$name :function}`",
-        mf.FunctionOption => "a function option is not supported",
         mf.KeyCount => "a variant needs one key per selector",
-        mf.KindClash(name) => "`$\{name}` is read by two different functions",
+        mf.KindClash(name) => "`\{name}` is read as two different things",
         mf.LiteralAlone => "a literal placeholder is not supported; a literal brace is written `\\{`",
         mf.ManySelectors => "`.match` takes one selector",
-        mf.MarkupPlaceholder => "markup (`{#name}`, `{/name}`) is not supported",
         mf.MessageBody => "a complex message ends in a quoted pattern `{{...}}` or a `.match`",
         mf.MessageBrace => "a `}` closes nothing; a literal brace is written `\\}`",
         mf.MessageExpected(token) => "the message is expected to hold \{token} here",
         mf.MessageTrailing => "text follows the end of a complex message",
         mf.MissingAnnotation(name) => "the selector `$\{name}` needs a declaration with a function, as `.input {$\{name} :number}`",
         mf.MissingFallback => "`.match` needs a variant whose keys are all `*`",
+        mf.OptionValue => "an option has a value: `name=value`, or `name=|any text|`",
+        mf.OptionVariable => "an option's value is written out; it cannot come from a variable",
         mf.QuotedLiteral => "a quoted literal is not closed: `|` needs a matching `|`",
         mf.QuotedOpen => "a quoted pattern `{{...}}` is expected here",
         mf.QuotedUnclosed => "a quoted pattern is not closed: `{{` needs a matching `}}`",
         mf.Selector => "`.match` needs a selector, as `.match $count`",
-        mf.SelectorFunction(name) => "`:\{name}` does not select; a selector uses `:number` or `:string`",
-        mf.UnknownFunction(name) => "`:\{name}` is not a function std/i18n knows: it knows `:number`, `:string` and `:list`",
+        mf.SelectorFunction(name) => "`:\{name}` does not select; a selector uses `:number`, `:integer`, `:percent` or `:string`",
+        mf.TagCloses(name) => "`{/\{name}}` closes no tag: `{#\{name}}` opens one",
+        mf.TagCrosses(name, open) => "`{/\{name}}` stands before the end of `{#\{open}}`: tags nest, so `{/\{open}}` comes first",
+        mf.TagName => "a tag needs a name: `{#link}`, `{/link}`",
+        mf.TagOpen(name) => "`{#\{name}}` is not closed: it needs `{/\{name}}`, or is written `{#\{name}/}` if it holds no text",
+        mf.TagOption => "a tag takes no options: the program says what it is",
+        mf.TagUnclosed => "a tag ends in `}`, and only `{#name/}` has a `/` before it",
+        mf.UnknownFunction(name) => "`:\{name}` is not a function std/i18n knows: it knows `:number`, `:integer`, `:percent`, `:currency`, `:date`, `:time`, `:datetime`, `:string` and `:list`",
+        mf.UnknownOption(func, name, has) => if has == "" {
+            "`:\{func}` takes no options, and `\{name}` is one"
+        } else {
+            "`:\{func}` has no option `\{name}` here: it has \{has}"
+        },
     }
 }
 
@@ -282,8 +297,18 @@ gen fn mfKey(k: mf.I18nKey) -> String {
 }
 
 /// The kind of argument a function makes, or "" when std/i18n knows no such function.
-gen fn mfKind(func: String) -> String {
-    if func == "number" || func == "string" || func == "list" {
+/// A `:currency` that names its currency reads a number.
+gen fn mfKind(func: String, opts: Array<Opt>) -> String {
+    if func == "number" || func == "integer" || func == "percent" {
+        return "number"
+    }
+    if func == "currency" {
+        return if option(opts, "currency", "") == "" { "price" } else { "number" }
+    }
+    if func == "time" || func == "datetime" {
+        return "time"
+    }
+    if func == "date" || func == "string" || func == "list" {
         return func.copy()
     }
     return ""
@@ -313,14 +338,24 @@ gen fn argIndex(args: Array<Arg>, name: String) -> Int64 {
     return -1
 }
 
-/// The argument and the function a variable reads, through the declarations.
-gen fn mfResolve(decls: Array<Decl>, name: String, func: String) -> Decl {
+/// The argument and the function a variable reads, through the declarations. An option
+/// written here wins over one of the declaration.
+gen fn mfResolve(decls: Array<Decl>, name: String, func: String, opts: Array<Opt>) -> Decl {
     let d = declIndex(decls, name)
     if d < 0 {
-        return Decl { name: name.copy(), arg: name.copy(), func: func.copy() }
+        return Decl { name: name.copy(), arg: name.copy(), func: func.copy(), opts: opts.copy() }
+    }
+    if func != "" && decls[d].func != "" && func != decls[d].func {
+        return Decl { name: name.copy(), arg: decls[d].arg.copy(), func: func.copy(), opts: opts.copy() }
     }
     let f = if func == "" { decls[d].func.copy() } else { func.copy() }
-    return Decl { name: name.copy(), arg: decls[d].arg.copy(), func: f }
+    let mut all = opts.copy()
+    for o in decls[d].opts {
+        if option(opts, o.name, "-") == "-" {
+            all.push(o.copy())
+        }
+    }
+    return Decl { name: name.copy(), arg: decls[d].arg.copy(), func: f, opts: all }
 }
 
 /// Whether `name` is an argument std/i18n can make a parameter of.
@@ -337,29 +372,64 @@ gen fn argNameOk(name: String) -> Bool {
     return true
 }
 
-/// Records that `use` reads its argument under its function, or why it cannot. An
-/// argument's kind is "" until a function claims it; a `select` is a `string`.
+/// The refusal of an option of `use`, if it has one.
+gen fn mfOptions(use: Decl) -> Option<mf.Row> {
+    for o in use.opts {
+        let values = optionValues(use.func, o.name)
+        if values == "" {
+            let mut names: Array<String> = []
+            for known in optionsOf(use.func) {
+                names.push("`\{known.name}`")
+            }
+            return Some(mf.UnknownOption(use.func.copy(), o.name.copy(), String.join(names, ", ")))
+        }
+        if !optionTakes(values, o.value) {
+            let wants = if values == "digits" {
+                "a number from 0 to 99"
+            } else if values == "letters" {
+                "the three letters of a currency"
+            } else {
+                "one of `\{values.replace(" ", "`, `")}`"
+            }
+            return Some(mf.BadOption(use.func.copy(), o.name.copy(), o.value.copy(), wants))
+        }
+    }
+    return None
+}
+
+/// Records that `use` reads its argument under its function, or why it cannot.
 gen fn mfUse(args: modify Array<Arg>, use: Decl) -> Option<mf.Row> {
-    let kind = mfKind(use.func)
+    let kind = mfKind(use.func, use.opts)
     if use.func != "" && kind == "" {
         return Some(mf.UnknownFunction(use.func.copy()))
     }
-    if !argNameOk(use.arg) {
-        return Some(mf.ArgName(use.arg.copy()))
+    if let Some(row) = mfOptions(use) {
+        return Some(row)
     }
-    let i = argIndex(args, use.arg)
+    return mfHold(args, use.arg, kind)
+}
+
+/// Records that the argument `name` holds `kind`, or why it cannot. An argument's kind
+/// is "" until a function claims it. A `select` is a `string`, and a `time` is a `date`
+/// with its time of day.
+gen fn mfHold(args: modify Array<Arg>, name: String, kind: String) -> Option<mf.Row> {
+    if !argNameOk(name) {
+        return Some(mf.ArgName(name.copy()))
+    }
+    let i = argIndex(args, name)
     if i < 0 {
-        args.push(Arg { name: use.arg.copy(), kind: kind, keys: [] })
+        args.push(Arg { name: name.copy(), kind: kind.copy(), keys: [] })
         return None
     }
     let held = args[i].kind.copy()
-    if kind == "" || kind == held || (kind == "string" && held == "select") {
+    let tag = held == "tag" || held == "mark"
+    if kind == held || kind == "" && !tag || kind == "string" && held == "select" || kind == "date" && held == "time" {
         return None
     }
-    if held != "" {
-        return Some(mf.KindClash(use.arg.copy()))
+    if held != "" && !(kind == "time" && held == "date") {
+        return Some(mf.KindClash(name.copy()))
     }
-    args[i].kind = kind
+    args[i].kind = kind.copy()
     return None
 }
 
@@ -374,18 +444,73 @@ gen fn mfFunc(e: mf.I18nExpression) -> String {
     }
 }
 
-/// Records the arguments the placeholders of `p` read.
+/// The options an expression writes.
+gen fn mfOpts(e: mf.I18nExpression) -> Array<Opt> {
+    let mut out: Array<Opt> = []
+    if let Some(f) = e.func {
+        for o in f.options {
+            let Some(v) = o.value else { continue }
+            let value = match v {
+                mf.I18nOptionValueI18nLiteral(l) => mfUnescape(l.text.substring(1, l.text.byteLength - 1)),
+                mf.I18nOptionValueI18nUnquoted(u) => u.text.copy(),
+            }
+            out.push(Opt { name: o.name.text.copy(), value: value })
+        }
+    }
+    return out
+}
+
+/// What the placeholder `e` reads.
+gen fn mfReads(decls: Array<Decl>, e: mf.I18nExpression) -> Decl {
+    return mfResolve(decls, e.var.name.text, mfFunc(e), mfOpts(e))
+}
+
+/// Records the arguments the placeholders and the tags of `p` read. Each tag closes
+/// the last one open.
 gen fn mfPatternUses(p: mf.I18nPattern, decls: Array<Decl>, args: modify Array<Arg>) -> Option<Miss> {
+    let mut open: Array<String> = []
     for part in p.parts {
         match part {
             mf.I18nPartI18nExpression(e) => {
-                if let Some(row) = mfUse(args, mfResolve(decls, e.var.name.text, mfFunc(e))) {
+                if let Some(row) = mfUse(args, mfReads(decls, e)) {
                     return Some(Miss { row: row, at: e.start })
+                }
+            }
+            mf.I18nPartI18nTag(t) => {
+                if let Some(row) = mfTag(t, open, args) {
+                    return Some(Miss { row: row, at: t.start })
                 }
             }
             mf.I18nPartI18nText(t) => {}
         }
     }
+    if open.length > 0 {
+        return Some(Miss { row: mf.TagOpen(open[open.length - 1].copy()), at: p.start })
+    }
+    return None
+}
+
+/// Records the tag `t`. `open` holds the tags that stand open at it, the last one in.
+gen fn mfTag(t: mf.I18nTag, open: modify Array<String>, args: modify Array<Arg>) -> Option<mf.Row> {
+    let Some(n) = t.name else { return None }
+    let tag = n.text
+    if isSome(t.opens) {
+        if isNone(t.alone) {
+            open.push(tag.copy())
+        }
+        return mfHold(args, tag, if isSome(t.alone) { "mark" } else { "tag" })
+    }
+    if isSome(t.alone) {
+        return Some(mf.TagUnclosed)
+    }
+    if !open.includes(tag) {
+        return Some(mf.TagCloses(tag.copy()))
+    }
+    let last = open[open.length - 1].copy()
+    if last != tag {
+        return Some(mf.TagCrosses(tag.copy(), last))
+    }
+    let _ = open.pop()
     return None
 }
 
@@ -404,12 +529,12 @@ gen fn mfDeclare(
     if declIndex(decls, name) >= 0 || read.includes(name) || (name == src && !input) {
         return Some(Miss { row: mf.DuplicateDeclaration(name.copy()), at: at })
     }
-    let use = mfResolve(decls, src, mfFunc(e))
+    let use = mfReads(decls, e)
     if let Some(row) = mfUse(args, use) {
         return Some(Miss { row: row, at: e.start })
     }
     read.push(src.copy())
-    decls.push(Decl { name: name.copy(), arg: use.arg.copy(), func: use.func.copy() })
+    decls.push(Decl { name: name.copy(), arg: use.arg.copy(), func: use.func.copy(), opts: use.opts.copy() })
     return None
 }
 
@@ -438,7 +563,8 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
         return Some(Miss { row: mf.MissingAnnotation(s.copy()), at: m.sels[0].start })
     }
     let func = decls[d].func.copy()
-    if func == "list" {
+    let counts = func == "number" || func == "integer" || func == "percent"
+    if !counts && func != "string" {
         return Some(Miss { row: mf.SelectorFunction(func), at: m.sels[0].start })
     }
     let mut keys: Array<String> = []
@@ -447,7 +573,7 @@ gen fn mfMatcher(m: mf.I18nMatcher, decls: Array<Decl>, args: modify Array<Arg>)
             return Some(Miss { row: mf.KeyCount, at: v.start })
         }
         let k = mfKey(v.keys[0])
-        if func == "number" && !mfNumberKey(k) {
+        if counts && !mfNumberKey(k) {
             return Some(Miss { row: mf.BadNumberKey(k), at: v.start })
         }
         if keys.includes(k) {
@@ -517,8 +643,8 @@ gen fn mfArgs(tree: mf.I18nMessage, decls: modify Array<Decl>) -> Result<Array<A
 }
 
 /// A message read and checked: its arguments, the names its declarations bind, its
-/// tree, its text when it reads no argument, and whether it selects on a `:number`.
-type Message = { args: Array<Arg>, decls: Array<Decl>, tree: mf.I18nMessage, text: String, plural: Bool }
+/// tree, and its text when it reads no argument but tags.
+type Message = { args: Array<Arg>, decls: Array<Decl>, tree: mf.I18nMessage, text: String }
 
 /// Reads the message `msg`, or says where and why std/i18n cannot.
 gen fn readMessage(msg: String) -> Result<Message, String> {
@@ -538,7 +664,6 @@ gen fn checkMessage(msg: String, tree: consume mf.I18nMessage) -> Result<Message
 
 gen fn checked(tree: consume mf.I18nMessage, decls: consume Array<Decl>, args: consume Array<Arg>) -> Message {
     let mut text = ""
-    let mut plural = false
     if let Some(p) = tree.simple {
         text = mfText(p)
     }
@@ -546,31 +671,29 @@ gen fn checked(tree: consume mf.I18nMessage, decls: consume Array<Decl>, args: c
         if let Some(q) = c.body {
             text = mfText(q.pattern)
         }
-        if let Some(m) = c.matcher {
-            plural = decls[declIndex(decls, m.sels[0].name.text)].func == "number"
-        }
     }
-    return Message { args: args, decls: decls, tree: tree, text: text, plural: plural }
+    return Message { args: args, decls: decls, tree: tree, text: text }
 }
 
-/// The statements appending message `m` to `__acc` in locale `tag`.
-gen fn mfBody(m: Message, tag: String) -> Code {
-    let mut n = 0
+/// The statements appending message `m` to `__acc` in the language `l`: a String, or with
+/// `content` an `Array<Content>` in which the tags stand. `shared` receives the functions
+/// that write its values, each once, under its key in `keys`.
+gen fn mfBody(m: Message, l: Language, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
     if let Some(p) = m.tree.simple {
-        return mfPattern(p, m.decls, m.args, tag, n)
+        return mfPattern(p, m, l, content, keys, shared)
     }
     if let Some(c) = m.tree.complex {
         if let Some(q) = c.body {
-            return mfPattern(q.pattern, m.decls, m.args, tag, n)
+            return mfPattern(q.pattern, m, l, content, keys, shared)
         }
         if let Some(x) = c.matcher {
-            return mfMatch(x, m.decls, m.args, tag, n)
+            return mfMatch(x, m, l, content, keys, shared)
         }
     }
     return vyrn""
 }
 
-/// The text of a pattern with no placeholder.
+/// The text of a pattern without its placeholders and its tags.
 gen fn mfText(p: mf.I18nPattern) -> String {
     let mut out = ""
     for part in p.parts {
@@ -579,125 +702,132 @@ gen fn mfText(p: mf.I18nPattern) -> String {
                 out = out + mfUnescape(t.text)
             }
             mf.I18nPartI18nExpression(e) => {}
+            mf.I18nPartI18nTag(t) => {}
         }
     }
     return out
 }
 
-/// The statements appending `p` to `__acc`. `n` numbers the loops a `:list` writes.
-gen fn mfPattern(p: mf.I18nPattern, decls: Array<Decl>, args: Array<Arg>, tag: String, n: modify Int64) -> Code {
+/// The expression that writes the value of the placeholder `e` in `l`. A value with no
+/// function of its own is written as the function that claimed its argument writes it.
+gen fn mfValue(e: mf.I18nExpression, m: Message, l: Language, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+    let use = mfReads(m.decls, e)
+    let kind = m.args[argIndex(m.args, use.arg)].kind.copy()
+    let v = name(use.arg)
+    if kind == "number" {
+        if use.func == "currency" {
+            return vyrn"\{currencyFn(keys, shared, l, use.opts)}(\{v})"
+        }
+        return vyrn"\{numberFn(keys, shared, l, if use.func == "" { "number" } else { use.func.copy() }, use.opts)}(\{v})"
+    }
+    if kind == "price" {
+        return vyrn"\{currencyFn(keys, shared, l, use.opts)}(\{v}, \{currencyOf(use.arg)})"
+    }
+    if kind == "date" {
+        return vyrn"\{dateFn(keys, shared, l, "date", use.opts)}(\{v})"
+    }
+    if kind == "time" {
+        if use.func == "date" {
+            return vyrn"\{dateFn(keys, shared, l, "date", use.opts)}(\{v}.date)"
+        }
+        return vyrn"\{dateFn(keys, shared, l, if use.func == "" { "datetime" } else { use.func.copy() }, use.opts)}(\{v})"
+    }
+    if kind == "list" {
+        return vyrn"\{listFn(keys, shared, l)}(\{v})"
+    }
+    return vyrn"\{v}"
+}
+
+gen fn tagName(t: mf.I18nTag) -> String {
+    return match t.name {
+        Some(n) => n.text.copy(),
+        None => "",
+    }
+}
+
+/// The parameter that holds the currency of the price `arg`.
+gen fn currencyOf(arg: String) -> Name {
+    return name("__" + arg + "Currency")
+}
+
+/// The statements appending `p` to `__acc`.
+gen fn mfPattern(p: mf.I18nPattern, m: Message, l: Language, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
     let mut stmts: Array<Code> = []
+    // The text since the last tag, which becomes one piece of content.
+    let mut run: Array<Code> = []
+    // The arrays that the tags around a place fill, the message's own first.
+    let mut open: Array<Name> = [name("__acc")]
+    let mut tags = 0
     for part in p.parts {
         match part {
-            mf.I18nPartI18nText(t) => {
-                stmts.push(vyrn"__acc = __acc + \{mfUnescape(t.text)}")
-            }
-            mf.I18nPartI18nExpression(e) => {
-                let a = args[argIndex(args, mfResolve(decls, e.var.name.text, "").arg)]
-                let v = name(a.name)
-                if a.kind == "number" {
-                    stmts.push(vyrn"__acc = __acc + \{v}.toString()")
-                } else if a.kind == "list" {
-                    n = n + 1
-                    stmts.push(mfList(v, tag, n))
-                } else {
-                    stmts.push(vyrn"__acc = __acc + \{v}")
+            mf.I18nPartI18nText(t) => run.push(vyrn"\{mfUnescape(t.text)}"),
+            mf.I18nPartI18nExpression(e) => run.push(mfValue(e, m, l, keys, shared)),
+            mf.I18nPartI18nTag(t) => {
+                if content {
+                    let mut into = open[open.length - 1].copy()
+                    if run.length > 0 {
+                        stmts.push(vyrn"\{into}.push(Content.fromString(\{join(run, vyrn" + ")}))")
+                        run = []
+                    }
+                    let tag = name(tagName(t))
+                    if isNone(t.opens) {
+                        let kids = into.copy()
+                        let _ = open.pop()
+                        into = open[open.length - 1].copy()
+                        stmts.push(vyrn"\{into}.push(\{tag}(\{kids}))")
+                    } else if isSome(t.alone) {
+                        stmts.push(vyrn"\{into}.push(\{tag}())")
+                    } else {
+                        tags = tags + 1
+                        let kids = name("__kids\{tags}")
+                        stmts.push(vyrn"let mut \{kids}: Array<Content> = []")
+                        open.push(kids)
+                    }
                 }
             }
         }
+    }
+    if run.length > 0 {
+        let text = join(run, vyrn" + ")
+        stmts.push(if content { vyrn"__acc.push(Content.fromString(\{text}))" } else { vyrn"__acc = \{text}" })
     }
     return join(stmts, vyrn"\n")
 }
 
-/// The CLDR conjunction of a list in locale `tag`: between two items, between the
-/// earlier items of a longer list, and before its last item. Empty when the table has
-/// no such locale.
-gen fn listSeparators(tag: String) -> Array<String> {
-    if tag == "en" {
-        return [" and ", ", ", ", and "]
-    }
-    if tag == "uk" {
-        return [" \u{456} ", ", ", " \u{456} "]
-    }
-    return []
-}
-
-/// The statements appending the items of list `v` to `__acc`, joined as locale `tag`
-/// joins a list.
-gen fn mfList(v: Name, tag: String, n: Int64) -> Code {
-    let seps = listSeparators(tag)
-    let i = name("__i\{n}")
-    return vyrn"""
-        let mut \{i} = 0
-        while \{i} < \{v}.length {
-            if \{i} > 0 {
-                if \{i} < \{v}.length - 1 {
-                    __acc = __acc + \{seps[1]}
-                } else if \{v}.length == 2 {
-                    __acc = __acc + \{seps[0]}
-                } else {
-                    __acc = __acc + \{seps[2]}
-                }
-            }
-            __acc = __acc + \{v}[\{i}]
-            \{i} = \{i} + 1
-        }
-        """
-}
-
-/// The index of `k` in `keys`, or -1.
-gen fn keyIndex(keys: Array<String>, k: String) -> Int64 {
-    let mut i = 0
-    while i < keys.length {
-        if keys[i] == k {
-            return i
-        }
-        i = i + 1
-    }
-    return -1
-}
-
-/// A `.match` as an `if` chain. A `:number` selector tries its integer keys first,
-/// comparing the count as written, then the locale's plural categories over its
-/// absolute value, then `*`: a category with no variant falls to `*`, not `other`.
-/// A `:string` selector compares its keys.
-gen fn mfMatch(m: mf.I18nMatcher, decls: Array<Decl>, args: Array<Arg>, tag: String, n: modify Int64) -> Code {
-    let d = decls[declIndex(decls, m.sels[0].name.text)]
+/// A `.match` as an `if` chain. A number tries its integer keys first, then the
+/// language's plural category, then `*`: a category with no variant falls to `*`, not
+/// `other`. A `:string` selector compares its keys.
+gen fn mfMatch(t: mf.I18nMatcher, m: Message, l: Language, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+    let d = m.decls[declIndex(m.decls, t.sels[0].name.text)]
     let v = name(d.arg)
-    let mut keys: Array<String> = []
-    let mut bodies: Array<Code> = []
-    for variant in m.variants {
-        keys.push(mfKey(variant.keys[0]))
-        bodies.push(mfPattern(variant.pattern.pattern, decls, args, tag, n))
+    let mut exact: Array<Code> = []
+    let mut named: Array<Code> = []
+    let mut star = vyrn""
+    for variant in t.variants {
+        let k = mfKey(variant.keys[0])
+        let body = mfPattern(variant.pattern.pattern, m, l, content, keys, shared)
+        if k == "*" {
+            star = body
+        } else if d.func == "string" {
+            named.push(arm(vyrn"\{v} == \{k}", body))
+        } else if let Some(n) = Int64.parse(k) {
+            exact.push(arm(vyrn"__exact == \{n.toString()}", body))
+        } else {
+            named.push(arm(vyrn"__category == \{k}", body))
+        }
     }
-    let star = keyIndex(keys, "*")
-    let other = keyIndex(keys, "other")
-    let mut arms: Array<Code> = []
-    let mut i = 0
     if d.func == "string" {
-        while i < keys.length {
-            if keys[i] != "*" {
-                arms.push(arm(vyrn"\{v} == \{keys[i]}", bodies[i]))
-            }
-            i = i + 1
-        }
-        return ifChainOr(arms, bodies[star])
+        return ifChainOr(named, star)
     }
-    while i < keys.length {
-        if let Some(exact) = Int64.parse(keys[i]) {
-            arms.push(arm(vyrn"\{v} == \{exact}", bodies[i]))
-        }
-        i = i + 1
+    let mut lets = vyrn""
+    if exact.length > 0 {
+        lets = vyrn"let __exact = \{exactFn(keys, shared, d.func)}(\{v})\n"
     }
-    for cat in pluralCategories(tag) {
-        let k = keyIndex(keys, cat)
-        if k >= 0 {
-            arms.push(arm(pluralCondition(tag, cat, v), bodies[k]))
-        } else if other >= 0 {
-            arms.push(arm(pluralCondition(tag, cat, v), bodies[star]))
-        }
+    if named.length > 0 {
+        lets = lets + vyrn"let __category = \{categoryFn(keys, shared, l, d.func, d.opts)}(\{v})\n"
     }
-    return ifChainOr(arms, if other >= 0 { bodies[other] } else { bodies[star] })
+    exact.append(named)
+    return lets + ifChainOr(exact, star)
 }
 
 /// `items` in ascending order.
@@ -727,70 +857,6 @@ gen fn argSignature(args: Array<Arg>) -> String {
         items.push(a.name + ":" + a.kind + ":" + String.join(sorted(a.keys), ","))
     }
     return String.join(sorted(items), ";")
-}
-
-// CLDR cardinal plural rules for the covered locales, compiled into the
-// emitted `if` chain. Any other locale is a generation error.
-
-/// The ordered non-`other` categories of a locale (empty: only `other`).
-gen fn pluralCategories(tag: String) -> Array<String> {
-    if tag == "en" || tag == "de" || tag == "es" || tag == "it" || tag == "fr" || tag == "pt" {
-        return ["one"]
-    }
-    if tag == "uk" || tag == "ru" || tag == "pl" {
-        return ["one", "few", "many"]
-    }
-    if tag == "ja" || tag == "zh" || tag == "ko" {
-        return []
-    }
-    return ["__unsupported__"]
-}
-
-gen fn pluralSupported(tag: String) -> Bool {
-    let cats = pluralCategories(tag)
-    if cats.length == 1 {
-        if cats[0] == "__unsupported__" {
-            return false
-        }
-    }
-    return true
-}
-
-/// `|v|` as an inline expression. CLDR plural operands are absolute and Vyrn's
-/// `%` truncates toward zero (`-5 % 10 == -5`); an expression, not a local, so
-/// two plurals in one message cannot collide.
-gen fn pluralAbs(v: Name) -> Code {
-    return vyrn"(if \{v} < 0 { 0 - \{v} } else { \{v} })"
-}
-
-/// The Vyrn condition selecting category `cat` for `tag` over `pluralAbs(v)`.
-/// Without the absolute value -3 misses `few` and -5 misses `many` in the
-/// Slavic locales. `#` still prints the raw count.
-gen fn pluralCondition(tag: String, cat: String, v: Name) -> Code {
-    let a = pluralAbs(v)
-    if tag == "en" || tag == "de" || tag == "es" || tag == "it" {
-        return vyrn"\{a} == 1"
-    }
-    if tag == "fr" || tag == "pt" {
-        return vyrn"\{a} == 0 || \{a} == 1"
-    }
-    if tag == "uk" || tag == "ru" {
-        if cat == "one" {
-            return vyrn"\{a} % 10 == 1 && \{a} % 100 != 11"
-        }
-        if cat == "few" {
-            return vyrn"\{a} % 10 >= 2 && \{a} % 10 <= 4 && (\{a} % 100 < 12 || \{a} % 100 > 14)"
-        }
-        return vyrn"\{a} % 10 == 0 || (\{a} % 10 >= 5 && \{a} % 10 <= 9) || (\{a} % 100 >= 11 && \{a} % 100 <= 14)"
-    }
-    // pl
-    if cat == "one" {
-        return vyrn"\{a} == 1"
-    }
-    if cat == "few" {
-        return vyrn"\{a} % 10 >= 2 && \{a} % 10 <= 4 && (\{a} % 100 < 12 || \{a} % 100 > 14)"
-    }
-    return vyrn"\{a} != 1 && ((\{a} % 10 >= 0 && \{a} % 10 <= 1) || (\{a} % 10 >= 5 && \{a} % 10 <= 9) || (\{a} % 100 >= 12 && \{a} % 100 <= 14))"
 }
 
 // Drift errors: one `std/diag` report per issue, anchored in the locale file.
@@ -874,6 +940,30 @@ gen fn keyCollisionErrors(base: LocaleData) -> Array<String> {
     return out
 }
 
+/// The refusals of keys that take the name of another key's text function: a message
+/// with tags at `home.terms` also writes `tHomeTermsText`.
+gen fn textCollisionErrors(base: LocaleData, read: Array<Message>) -> Array<String> {
+    let mut names: Map<String, String> = [:]
+    for e in base.entries {
+        names[keyFnName(e.key)] = e.key.copy()
+        names[keyPlainName(e.key)] = e.key.copy()
+    }
+    let mut out: Array<String> = []
+    let mut i = 0
+    while i < read.length {
+        let key = base.entries[i].key
+        if tagged(read[i].args) {
+            for f in [keyFnName(key) + "Text", keyPlainName(key) + "Text"] {
+                if let Some(other) = names[f] {
+                    out.push("key `\{key}` has tags, so its plain text is the function `\{f}`, and that is the name of key `\{other}`: rename one key")
+                }
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
 /// Read every `<locale>.json` under `dir`, check the locales, and return the
 /// translation module.
 export gen fn i18n(dir: String) -> Code {
@@ -927,29 +1017,28 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
         return join(errs, vyrn"")
     }
 
-    // Each message of each locale is read once. A list or a `:number` selector needs
-    // the locale in its table.
+    // Each message of each locale is read once.
+    let Some(plain) = language("und") else {
+        return reportHere(Error, "std/locales/und.json is not readable")
+    }
+    let mut langs: Array<Language> = []
     let mut msgs: Array<Array<Message>> = []
     let mut li = 0
     while li < tags.length {
         let tag = tags[li]
         let mut read: Array<Message> = []
+        let found = language(tag)
         for e in datas[li].entries {
             match readMessage(e.value) {
                 Ok(m) => {
-                    if m.plural && pluralSupported(tag) == false {
-                        errs.push(localeErr(
-                            dir,
-                            tag,
-                            "key `\{e.key}` selects on a `:number`, and locale `\{tag}` has no plural rule in this generator's table: select without `:number`, or drop the locale",
-                        ))
-                    }
-                    if listed(m.args) && listSeparators(tag).length == 0 {
-                        errs.push(localeErr(
-                            dir,
-                            tag,
-                            "key `\{e.key}` formats a `:list`, and locale `\{tag}` has no list pattern in this generator's table: write the items out, or drop the locale",
-                        ))
+                    if let Some(a) = formatted(m.args) {
+                        if isNone(found) {
+                            errs.push(localeErr(
+                                dir,
+                                tag,
+                                "key `\{e.key}` formats `{$\{a}}`, and Unicode CLDR has no formats for the locale `\{tag}`: name the file after a language CLDR has, such as `en.json` or `pt-BR.json`, or pass the finished text",
+                            ))
+                        }
                     }
                     read.push(m)
                 }
@@ -959,6 +1048,7 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
             }
         }
         msgs.push(read)
+        langs.push(found ?? plain.copy())
         li = li + 1
     }
     if errs.length > 0 {
@@ -1022,66 +1112,154 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
     if errs.length > 0 {
         return join(errs, vyrn"")
     }
-    return if functionsOnly { buildCatalogue(tags, datas, msgs) } else { buildModule(tags, datas, msgs) }
+    for m in textCollisionErrors(base, msgs[0]) {
+        errs.push(localeErr(dir, baseTag, m))
+    }
+    if errs.length > 0 {
+        return join(errs, vyrn"")
+    }
+    let set = Locales { tags: tags, langs: langs, datas: datas, msgs: msgs }
+    return if functionsOnly { buildCatalogue(set) } else { buildModule(set) }
 }
 
-/// Whether a message formats a `:list`.
-gen fn listed(args: Array<Arg>) -> Bool {
+/// The locales a module is written from, each at one index: its tag, its language, its
+/// file and its messages, in the order of the file.
+type Locales = { tags: Array<String>, langs: Array<Language>, datas: Array<LocaleData>, msgs: Array<Array<Message>> }
+
+/// The name of a locale's type: `en` makes `En`, and `pt-BR` makes `PtBR`.
+gen fn localeName(tag: String) -> String {
+    let mut out = ""
+    for part in tag.replace("_", "-").split("-") {
+        out = out + part.toAsciiUpperFirst()
+    }
+    return out
+}
+
+/// The first argument whose text depends on the language, if there is one.
+gen fn formatted(args: Array<Arg>) -> Option<String> {
     for a in args {
-        if a.kind == "list" {
+        if !["string", "select", "tag", "mark"].includes(a.kind) {
+            return Some(a.name.copy())
+        }
+    }
+    return None
+}
+
+/// Whether an argument says what a tag is.
+gen fn isTag(a: Arg) -> Bool {
+    return a.kind == "tag" || a.kind == "mark"
+}
+
+/// Whether a message has tags.
+gen fn tagged(args: Array<Arg>) -> Bool {
+    for a in args {
+        if isTag(a) {
             return true
         }
     }
     return false
 }
 
+/// The arguments that are no tags: those of a message's plain text.
+gen fn untagged(args: Array<Arg>) -> Array<Arg> {
+    let mut out: Array<Arg> = []
+    for a in args {
+        if !isTag(a) {
+            out.push(a.copy())
+        }
+    }
+    return out
+}
+
+/// The imports the written functions need, and no more: a program without a date loads no
+/// calendar. Their names start with `__`, as no key's function does.
+gen fn buildImports(read: Array<Message>) -> Code {
+    let mut numbers = false
+    let mut dates = false
+    for m in read {
+        for a in m.args {
+            numbers = numbers || a.kind == "number" || a.kind == "price"
+            dates = dates || a.kind == "date" || a.kind == "time"
+        }
+    }
+    let mut out: Array<Code> = []
+    if numbers {
+        out.push(vyrn"import { Figures, Priced } from \"std/figures\"")
+    }
+    if dates {
+        out.push(vyrn"""
+            import { Dated, Timed } from "std/i18n-date"
+            import * as __day from "std/i18n-date"
+            import { Civil, DateTime } from "std/time"
+            """)
+    }
+    if numbers || dates {
+        out.push(vyrn"import * as __num from \"std/i18n-number\"")
+    }
+    return join(out, vyrn"\n")
+}
+
 /// What a `catalogue` writes.
-gen fn buildCatalogue(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Array<Message>>) -> Code {
-    let mut decls: Array<Code> = [buildSelectTypes(datas[0], msgs[0])]
+gen fn buildCatalogue(set: Locales) -> Code {
+    let base = set.datas[0]
+    let mut decls: Array<Code> = [buildImports(set.msgs[0]), buildSelectTypes(base, set.msgs[0])]
+    let mut keys: Array<String> = []
+    let mut shared: Array<Code> = []
     let mut ki = 0
-    while ki < datas[0].entries.length {
-        let key = datas[0].entries[ki].key
+    while ki < base.entries.length {
+        let key = base.entries[ki].key
+        let args = set.msgs[0][ki].args
         let mut li = 0
-        while li < tags.length {
-            let m = msgs[li][entryIndex(datas[li], key)]
-            decls.push(vyrn"export " + buildLocaleFn(key, tags[li], m, msgs[0][ki].args))
+        while li < set.tags.length {
+            let m = set.msgs[li][entryIndex(set.datas[li], key)]
+            let f = keyFnName(key) + "__" + localeName(set.tags[li])
+            if tagged(args) {
+                decls.push(buildLocaleFn(f + "__", key, set.langs[li], m, args, true, keys, shared))
+                decls.push(buildOuterFn(f, "", key, args, vyrn"\{name(f + "__")}(\{innerArgs(args)})"))
+            }
+            let plain = untagged(args)
+            let text = if tagged(args) { f + "Text" } else { f.copy() }
+            decls.push(buildLocaleFn(text + "__", key, set.langs[li], m, plain, false, keys, shared))
+            decls.push(buildOuterFn(text, "", key, plain, vyrn"\{name(text + "__")}(\{innerArgs(plain)})"))
             li = li + 1
         }
         ki = ki + 1
     }
-    return join(decls, vyrn"\n") + vyrn"\n"
+    return join(decls, vyrn"\n") + vyrn"\n" + join(shared, vyrn"\n") + vyrn"\n"
 }
 
 /// The whole generated module.
-gen fn buildModule(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Array<Message>>) -> Code {
-    let base = datas[0]
+gen fn buildModule(set: Locales) -> Code {
+    let base = set.datas[0]
     let mut locales: Array<Code> = []
-    let mut decls: Array<Code> = []
-    for tag in tags {
-        let locale = name(tag.toAsciiUpperFirst())
+    let mut decls: Array<Code> = [buildImports(set.msgs[0])]
+    for tag in set.tags {
+        let locale = name(localeName(tag))
         locales.push(vyrn"\{locale}")
         decls.push(vyrn"export type \{locale} = {}")
     }
-    let first = name(tags[0].toAsciiUpperFirst())
-    let mut keys: Array<String> = []
+    let first = name(localeName(set.tags[0]))
+    let mut keySet: Array<String> = []
     for e in base.entries {
-        keys.push(regexEscapeKey(e.key))
+        keySet.push(regexEscapeKey(e.key))
     }
-    let keySet = "(" + String.join(keys, "|") + ")"
     decls.push(vyrn"""
         export type Locale = \{join(locales, vyrn" | ")}
         let mut currentLocale: Locale = \{first}
         export fn setLocale(l: Locale) { currentLocale = l }
         export fn locale() -> Locale { return currentLocale }
-        export type TransKey = String where value =~ \{keySet}
+        export type TransKey = String where value =~ \{"(" + String.join(keySet, "|") + ")"}
         """)
-    decls.push(buildSelectTypes(base, msgs[0]))
+    decls.push(buildSelectTypes(base, set.msgs[0]))
+    let mut keys: Array<String> = []
+    let mut shared: Array<Code> = []
     let mut ki = 0
     while ki < base.entries.length {
-        decls.push(buildKeyFns(ki, tags, datas, msgs))
+        decls.push(buildKeyFns(ki, set, keys, shared))
         ki = ki + 1
     }
-    decls.push(buildT(tags, datas, msgs))
+    decls.append(shared)
+    decls.push(buildT(set))
     decls.push(buildTransKey(base))
     return join(decls, vyrn"\n") + vyrn"\n"
 }
@@ -1131,13 +1309,109 @@ gen fn selectType(key: String, arg: String) -> Name {
     return name("T" + keyTypeBase(key) + arg.toAsciiUpperFirst())
 }
 
-/// The parameters `count: Int64, name: String` of a key's arguments.
-gen fn paramList(key: String, args: Array<Arg>) -> Code {
-    let mut params: Array<Code> = []
-    for a in args {
-        params.push(vyrn"\{name(a.name)}: \{argType(key, a)}")
+/// The protocol a program's value implements to be an argument of `kind`, or "" if the
+/// argument has one type.
+gen fn boundOf(kind: String) -> Code {
+    return match kind {
+        "number" => vyrn"Figures",
+        "price" => vyrn"Priced",
+        "date" => vyrn"Dated",
+        "time" => vyrn"Timed",
+        _ => vyrn"",
     }
-    return join(params, vyrn", ")
+}
+
+/// The type of an argument that has one: what a tag makes is the program's `Content`.
+gen fn plainType(key: String, a: Arg) -> Code {
+    return match a.kind {
+        "select" => vyrn"\{selectType(key, a.name)}",
+        "list" => vyrn"Array<String>",
+        "tag" => vyrn"fn(Array<Content>) -> Content",
+        "mark" => vyrn"fn() -> Content",
+        _ => vyrn"String",
+    }
+}
+
+/// A function `f` that gives `body`, with the type parameters `Content: FromString` of a
+/// message with tags and, for the function a program calls, `T1: Figures` of each value.
+gen fn functionOf(f: String, args: Array<Arg>, outer: Bool, params: Code, body: Code) -> Code {
+    let mut types: Array<Code> = []
+    if tagged(args) {
+        types.push(vyrn"Content: FromString")
+    }
+    let mut i = 0
+    while outer && i < args.length {
+        if render(boundOf(args[i].kind)) != "" {
+            types.push(vyrn"\{name("T\{i + 1}")}: \{boundOf(args[i].kind)}")
+        }
+        i = i + 1
+    }
+    // A message with tags gives content, and any other one text.
+    let result = if tagged(args) { vyrn"Array<Content>" } else { vyrn"String" }
+    if types.length == 0 {
+        return vyrn"""
+            fn \{name(f)}(\{params}) -> \{result} {
+                \{body}
+            }
+            """
+    }
+    return vyrn"""
+        fn \{name(f)}<\{join(types, vyrn", ")}>(\{params}) -> \{result} {
+            \{body}
+        }
+        """
+}
+
+/// The parameters of the function a program calls: `count: T1, name: String`.
+gen fn outerParams(key: String, args: Array<Arg>) -> Code {
+    let mut out: Array<Code> = []
+    let mut i = 0
+    while i < args.length {
+        let a = args[i]
+        if render(boundOf(a.kind)) != "" {
+            out.push(vyrn"\{name(a.name)}: \{name("T\{i + 1}")}")
+        } else {
+            out.push(vyrn"\{name(a.name)}: \{plainType(key, a)}")
+        }
+        i = i + 1
+    }
+    return join(out, vyrn", ")
+}
+
+/// The parameters of a locale's function, which has no type parameter for a value: a
+/// number in digits, a price as its digits and its currency, a date, a date with a time.
+gen fn innerParams(key: String, args: Array<Arg>) -> Code {
+    let mut out: Array<Code> = []
+    for a in args {
+        let v = name(a.name)
+        if a.kind == "date" {
+            out.push(vyrn"\{v}: Civil")
+        } else if a.kind == "time" {
+            out.push(vyrn"\{v}: DateTime")
+        } else {
+            out.push(vyrn"\{v}: \{plainType(key, a)}")
+        }
+        if a.kind == "price" {
+            out.push(vyrn"\{currencyOf(a.name)}: String")
+        }
+    }
+    return join(out, vyrn", ")
+}
+
+/// The arguments that hand the values of a program to a locale's function.
+gen fn innerArgs(args: Array<Arg>) -> Code {
+    let mut out: Array<Code> = []
+    for a in args {
+        let v = name(a.name)
+        out.push(match a.kind {
+            "number" => vyrn"\{v}.figures()",
+            "price" => join([vyrn"\{v}.amount()", vyrn"\{v}.currency()"], vyrn", "),
+            "date" => vyrn"\{v}.civilDate()",
+            "time" => vyrn"\{v}.wallClock()",
+            _ => vyrn"\{v}",
+        })
+    }
+    return join(out, vyrn", ")
 }
 
 /// The arguments `count, name` that forward a key's parameters.
@@ -1149,66 +1423,54 @@ gen fn argList(args: Array<Arg>) -> Code {
     return join(out, vyrn", ")
 }
 
-gen fn argType(key: String, a: Arg) -> Code {
-    if a.kind == "number" {
-        return vyrn"Int64"
+/// The functions of the key at `ki` of the base locale: a private one per locale and the
+/// exported one over `currentLocale`, documented with the base message. A message with
+/// tags has both again for its plain text.
+gen fn buildKeyFns(ki: Int64, set: Locales, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+    let args = set.msgs[0][ki].args
+    if !tagged(args) {
+        return buildDispatch(ki, set, args, "", keys, shared)
     }
-    if a.kind == "select" {
-        return vyrn"\{selectType(key, a.name)}"
-    }
-    if a.kind == "list" {
-        return vyrn"Array<String>"
-    }
-    return vyrn"String"
+    return buildDispatch(ki, set, args, "", keys, shared) + vyrn"\n" + buildDispatch(ki, set, untagged(args), "Text", keys, shared)
 }
 
-/// The functions of the key at `ki` of the base locale: a private helper per locale
-/// and the exported dispatcher over `currentLocale`, documented with the base message.
-gen fn buildKeyFns(ki: Int64, tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Array<Message>>) -> Code {
-    let key = datas[0].entries[ki].key
-    let args = msgs[0][ki].args
-    let f = name(keyFnName(key))
-    let plain = name(keyPlainName(key))
-    let params = paramList(key, args)
-    let forward = argList(args)
-    let doc = docComment(datas[0].entries[ki].value)
-    let mut helpers: Array<Code> = []
+/// The functions of one key that take `args`, named after the key and `suffix`.
+gen fn buildDispatch(ki: Int64, set: Locales, args: Array<Arg>, suffix: String, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+    let entry = set.datas[0].entries[ki]
+    let f = keyFnName(entry.key) + suffix
+    let forward = innerArgs(args)
+    let mut fns: Array<Code> = []
     let mut arms: Array<Code> = []
     let mut li = 0
-    while li < tags.length {
-        let helper = name(keyFnName(key) + "__" + tags[li].toAsciiUpperFirst())
-        helpers.push(buildLocaleFn(key, tags[li], msgs[li][entryIndex(datas[li], key)], args))
-        arms.push(vyrn"\{name(tags[li].toAsciiUpperFirst())} => \{helper}(\{forward})")
+    while li < set.tags.length {
+        let locale = localeName(set.tags[li])
+        let helper = f + "__" + locale
+        fns.push(buildLocaleFn(helper, entry.key, set.langs[li], set.msgs[li][entryIndex(set.datas[li], entry.key)], args, tagged(args), keys, shared))
+        arms.push(vyrn"\{name(locale)} => \{name(helper)}(\{forward})")
         li = li + 1
     }
-    let fns = join(helpers, vyrn"\n")
-    let dispatch = join(arms, vyrn", ")
-    // The unprefixed alias delegates to the dispatcher, so both share one body.
-    return vyrn"""
-        \{fns}
-        /// \{doc}
-        export fn \{f}(\{params}) -> String {
-            return match currentLocale { \{dispatch} }
-        }
-        /// \{doc}
-        export fn \{plain}(\{params}) -> String {
-            return \{f}(\{forward})
-        }
-        """
+    fns.push(buildOuterFn(f, entry.value, entry.key, args, vyrn"match currentLocale { \{join(arms, vyrn", ")} }"))
+    // The unprefixed alias calls the prefixed name, so both share one body.
+    fns.push(buildOuterFn(keyPlainName(entry.key) + suffix, entry.value, entry.key, args, vyrn"\{name(f)}(\{argList(args)})"))
+    return join(fns, vyrn"\n")
 }
 
-/// The function of `key` in the locale `tag`: the message `m`, under the base
+/// The exported function `f` of `key`, which gives `value` and is documented with `doc`.
+gen fn buildOuterFn(f: String, doc: String, key: String, args: Array<Arg>, value: Code) -> Code {
+    let about = if doc == "" { vyrn"" } else { vyrn"/// \{docComment(doc)}\n" }
+    return about + vyrn"export " + functionOf(f, args, true, outerParams(key, args), vyrn"return \{value}")
+}
+
+/// The function `f` of `key` in the language `l`: the message `m`, under the base
 /// locale's arguments `args`.
-gen fn buildLocaleFn(key: String, tag: String, m: Message, args: Array<Arg>) -> Code {
-    let helper = name(keyFnName(key) + "__" + tag.toAsciiUpperFirst())
-    let params = paramList(key, args)
-    return vyrn"""
-        fn \{helper}(\{params}) -> String {
-            let mut __acc = ""
-            \{mfBody(m, tag)}
-            return __acc
-        }
+gen fn buildLocaleFn(f: String, key: String, l: Language, m: Message, args: Array<Arg>, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+    let start = if content { vyrn"let mut __acc: Array<Content> = []" } else { vyrn"let mut __acc = \"\"" }
+    let body = vyrn"""
+        \{start}
+        \{mfBody(m, l, content, keys, shared)}
+        return __acc
         """
+    return functionOf(f, args, false, innerParams(key, args), body)
 }
 
 /// A one-line doc rendering of a message (newlines collapsed to spaces).
@@ -1225,20 +1487,20 @@ gen fn docComment(msg: String) -> String {
     return String.fromBytesOr(out, msg)
 }
 
-/// Emits `t(key)`: the current locale's text of an argument-less key, and the
-/// raw pattern of a key that takes arguments.
-gen fn buildT(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Array<Message>>) -> Code {
-    let base = datas[0]
+/// Emits `t(key)`: the current locale's text of a key that takes no argument but tags,
+/// and the raw pattern of a key that takes one.
+gen fn buildT(set: Locales) -> Code {
+    let base = set.datas[0]
     let mut tests: Array<Code> = []
     let mut ki = 0
     while ki < base.entries.length {
         let e = base.entries[ki]
-        if msgs[0][ki].args.length == 0 {
+        if untagged(set.msgs[0][ki].args).length == 0 {
             let mut arms: Array<Code> = []
             let mut li = 0
-            while li < tags.length {
-                let text = msgs[li][entryIndex(datas[li], e.key)].text
-                arms.push(vyrn"\{name(tags[li].toAsciiUpperFirst())} => \{text}")
+            while li < set.tags.length {
+                let text = set.msgs[li][entryIndex(set.datas[li], e.key)].text
+                arms.push(vyrn"\{name(localeName(set.tags[li]))} => \{text}")
                 li = li + 1
             }
             let texts = join(arms, vyrn", ")
@@ -1267,10 +1529,14 @@ gen fn buildT(tags: Array<String>, datas: Array<LocaleData>, msgs: Array<Array<M
 
 // The tests feed the pure helpers source strings; no file I/O.
 
-/// The statements `readMessage` writes for `msg`, or its refusal, which a test can read.
-gen fn bodyText(msg: String, tag: String) -> String {
+/// The statements written for `msg` in a language with two plural categories, or the
+/// refusal, which a test can read.
+gen fn bodyText(msg: String, content: Bool) -> String {
+    let l = languageOf("xx", "{\"plural\": {\"one\": \"i = 1\", \"few\": \"i = 2..4\"}}")
+    let mut keys: Array<String> = []
+    let mut shared: Array<Code> = []
     return match readMessage(msg) {
-        Ok(m) => render(mfBody(m, tag)),
+        Ok(m) => render(mfBody(m, l, content, keys, shared)),
         Err(why) => why,
     }
 }
@@ -1301,20 +1567,17 @@ test "argSignature is order-independent for drift" {
     assertEq(a, b)
 }
 
-test "a number selector compiles to an if-chain over the absolute value" {
-    let code = bodyText(".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}", "en")
-    assert(code.contains("(if count < 0 { 0 - count } else { count }) == 1"))
-    assert(code.contains("count.toString()"))
+test "a number tries its integer keys, then the plural category" {
+    let code = bodyText(".input {$n :number}\n.match $n\nfew {{few}}\n1 {{one file}}\n* {{{$n} files}}", false)
+    assert(code.contains("if __exact == \"1\""))
+    assert(code.contains("else if __category == \"few\""))
 }
 
-test "an integer key matches the count itself, not its absolute value" {
-    let code = bodyText(".input {$n :number}\n.match $n\n1 {{one file}}\n* {{{$n} files}}", "en")
-    assert(code.contains("if n == 1"))
-}
-
-test "a category with no variant falls to the catch-all, not to other" {
-    let code = bodyText(".input {$n :number}\n.match $n\none {{one}}\nother {{other}}\n* {{star}}", "uk")
-    assert(code.contains("star"))
+test "tags nest, and each fills its own array" {
+    let code = bodyText("{#a}x{#b}y{/b}{/a}{#br/}", true)
+    assert(code.contains("__kids1.push(b(__kids2))"))
+    assert(code.contains("__acc.push(a(__kids1))"))
+    assert(code.contains("__acc.push(br())"))
 }
 
 test "a quoted key may hold any text" {
@@ -1337,9 +1600,12 @@ test "readMessage refuses an unmatched or stray brace" {
 }
 
 test "readMessage refuses what MessageFormat 2 has and std/i18n does not" {
-    assert(argsText("{#b}bold{/b}").contains("markup"))
-    assert(argsText("{$n :number minimumFractionDigits=2}").contains("option"))
-    assert(argsText("{$n :datetime}").contains("not a function std/i18n knows"))
+    assert(argsText("{$n :unit}").contains("not a function std/i18n knows"))
+    assert(argsText("{$n :string trim=yes}").contains("takes no options"))
+    assert(argsText("{$n :number digits=2}").contains("has no option `digits` here: it has `select`"))
+    assert(argsText("{$n :number minimumFractionDigits=two}").contains("a number from 0 to 99, not `two`"))
+    assert(argsText("{$n :currency currencyDisplay=name}").contains("one of `narrowSymbol`, `symbol`"))
+    assert(argsText("{$n :number minimumFractionDigits=$d}").contains("cannot come from a variable"))
     assert(argsText(".match $n\n* {{x}}").contains("needs a declaration with a function"))
     assert(argsText(".input {$a :number}\n.input {$b :number}\n.match $a $b\n* * {{x}}").contains("one selector"))
     assert(argsText(".input {$n :number}\n.match $n\none {{x}}").contains("all `*`"))
@@ -1347,18 +1613,27 @@ test "readMessage refuses what MessageFormat 2 has and std/i18n does not" {
     assert(argsText("{$a-b}").contains("no parameter name"))
 }
 
+test "a tag closes the last one open" {
+    assertEq(argsText("{#b}bold{/b}{#br/}"), "b:tag:;br:mark:")
+    assertEq(argsText("{#b @can-copy}bold{/b}"), "b:tag:")
+    assert(argsText("{#b}bold").contains("`{#b}` is not closed"))
+    assert(argsText("bold{/b}").contains("closes no tag"))
+    assert(argsText("{#a}x{#b}y{/a}{/b}").contains("`{/b}` comes first"))
+    assert(argsText("{#link to=|/x|}x{/link}").contains("takes no options"))
+    assert(argsText("{#b}{$b}{/b}").contains("two different things"))
+}
+
+test "a price, a date and a time each have their kind" {
+    assertEq(argsText("{$a :currency} {$b :currency currency=UAH} {$c :date} {$d :time} {$e :percent}"), "a:price:;b:number:;c:date:;d:time:;e:number:")
+    assertEq(argsText("{$at :date}, {$at :time}"), "at:time:")
+}
+
 test "a local reads its argument under its function" {
     assertEq(argsText(".local $c = {$count :number}\n.match $c\none {{one}}\n* {{{$c}}}"), "count:number:")
 }
 
-test "a list joins its items as the locale does" {
+test "a list takes an array of text" {
     assertEq(argsText("{$xs :list}"), "xs:list:")
-    assert(bodyText("{$xs :list}", "en").contains(", and "))
-}
-
-/// The condition `pluralCondition` writes over `count`, which a test can read.
-gen fn conditionText(tag: String, cat: String) -> String {
-    return render(pluralCondition(tag, cat, name("count")))
 }
 
 test "parseLocaleJson flattens nested keys with dots" {
@@ -1382,22 +1657,10 @@ test "parseLocaleJson decodes escapes" {
     assertEq(d.entries[0].value.byteLength, 3)
 }
 
-test "plural categories cover the Slavic locales" {
-    assertEq(pluralCategories("uk").length, 3)
-    assertEq(pluralCategories("en").length, 1)
-    assertEq(pluralCategories("ja").length, 0)
-    assertEq(pluralSupported("xx"), false)
-}
-
-test "plural conditions take the absolute value, so negatives pick the CLDR branch" {
-    // `%` truncates toward zero, so without |n| -3 and -5 would fall to
-    // `other` in uk.
-    let few = conditionText("uk", "few")
-    assert(few.contains("(if count < 0 { 0 - count } else { count }) % 10 >= 2"))
-    assert(few.contains("(if count < 0 { 0 - count } else { count }) % 100 < 12"))
-    let many = conditionText("uk", "many")
-    assert(many.contains("(if count < 0 { 0 - count } else { count }) % 10 >= 5"))
-    assert(many.contains("(if count < 0 { 0 - count } else { count }) % 100 >= 11"))
+test "a locale's type name has no dash" {
+    assertEq(localeName("en"), "En")
+    assertEq(localeName("pt-BR"), "PtBR")
+    assertEq(localeName("zh_Hant"), "ZhHant")
 }
 
 test "keyFnName pascalizes dotted keys" {
