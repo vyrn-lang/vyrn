@@ -1147,6 +1147,20 @@ impl Module {
         self.program.heads.contains(name) || (self.cut.iter()).any(|c| c.mentions.contains(name))
     }
 
+    /// Whether a value may need the implied `hash` of its type: a map's key
+    /// ([`crate::ast::Program::keyed`]), or an argument of what asks for
+    /// `Hashable`. A cut module is std's, whose maps take their caller's keys, and
+    /// a cut function asks once it is reached.
+    fn hashes(&self) -> bool {
+        let p = &self.program;
+        let hashable = crate::prelude::Role::Hashable.name();
+        let bounds = (p.type_decls.iter().map(|d| &d.type_bounds))
+            .chain(p.functions.iter().map(|f| &f.type_bounds));
+        p.keyed && self.cut.is_none()
+            || (p.protocols.iter()).any(|p| p.requires.iter().any(|r| r == hashable))
+            || (bounds.flatten()).any(|(_, bs)| bs.iter().any(|b| b.protocol == hashable))
+    }
+
     /// Whether it exports a `gen fn` and spells a builtin that reflects a
     /// module.
     fn reflects(&self) -> bool {
@@ -8902,7 +8916,7 @@ fn link(
     let visible_span = crate::prof::phase("link: visibility");
 
     // Per-module import and visibility checks.
-    let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
+    let keyed = (modules.iter()).any(Module::hashes);
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
     let real_paths = std::cell::RefCell::new(HashMap::new());
@@ -10166,8 +10180,7 @@ fn parse_reached(
         for d in m.program.derivations() {
             d.spelled(&mut names);
         }
-        // A cut module is std's, whose maps take their caller's keys.
-        if m.program.keyed && m.cut.is_none() {
+        if m.hashes() {
             names.push(crate::prelude::Role::Hashable.member(0));
         }
         // A proof names an import's function by itself, which the imports
@@ -10266,6 +10279,16 @@ fn parse_reached(
                 continue;
             }
             clause_names.extend(b.clause_words(r));
+            if r.generic
+                && b.declared(r)
+                    .contains(crate::prelude::Role::Hashable.name())
+            {
+                reach(
+                    crate::prelude::Role::Hashable.member(0),
+                    &mut waiting,
+                    &mut work,
+                );
+            }
             if gives && r.gen && !giving {
                 deferred.push((mi, ri));
                 continue;
