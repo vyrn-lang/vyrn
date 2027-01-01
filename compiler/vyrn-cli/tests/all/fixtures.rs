@@ -10,7 +10,7 @@
 //! files beside the change so the diff is reviewed.
 //!
 //! Then the same of each example as `vyrn build --quick` writes it, on a machine that
-//! `vyrn-x64` writes programs for: with the addresses of `std/mem`, and with ones of 64
+//! `vyrn-x64` writes programs for: with the addresses of `std/runtime/memory`, and with ones of 64
 //! bits, which no program has by default yet.
 //!
 //! Examples run under the corpus conventions (tests/common) and are named by their
@@ -33,14 +33,17 @@ const SHOWS_ITS_WIDTH: &str = "mallocround.vyrn";
 fn wide_std(dir: &std::path::Path) -> PathBuf {
     let std = dir.join("std");
     copy_dir(&examples_dir().join("../std"), &std);
-    let mem = std.join("mem.vyrn");
-    let mut text = std::fs::read_to_string(&mem).expect("read std/mem");
+    let mem = std.join("runtime/memory.vyrn");
+    let mut text = std::fs::read_to_string(&mem).expect("read std/runtime/memory");
     for (name, narrow, wide) in [("Addr", "Int32", "Int64"), ("UAddr", "UInt32", "UInt64")] {
         let line = |of| format!("export type {name} = {of}\n");
-        assert!(text.contains(&line(narrow)), "std/mem says what {name} is");
+        assert!(
+            text.contains(&line(narrow)),
+            "std/runtime/memory says what {name} is"
+        );
         text = text.replace(&line(narrow), &line(wide));
     }
-    std::fs::write(&mem, text).expect("write std/mem");
+    std::fs::write(&mem, text).expect("write std/runtime/memory");
     std
 }
 
