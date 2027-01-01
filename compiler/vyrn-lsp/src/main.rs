@@ -48,6 +48,7 @@ use lsp_types::{
 };
 
 use vyrn_frontend::audience::ClaimKind;
+use vyrn_frontend::chains;
 use vyrn_frontend::imports;
 use vyrn_frontend::symbolmap::{same_file, MappedSymbol};
 use vyrn_frontend::symbols::RunNote;
@@ -3226,7 +3227,61 @@ fn handle_code_action(
             }));
         }
     }
+    out.extend(chain_actions(server, uri, &text, &analysis, &p.range));
     Some(out)
+}
+
+/// The rewrite of the `if` chain with a branch on the lines of `at` as a `match`, unless the
+/// rewritten document is refused where this one is not: a `match` takes no constants of some
+/// types, and a [`chains::Chain`] knows none.
+fn chain_actions(
+    server: &Server,
+    uri: &Url,
+    text: &str,
+    analysis: &Analysis,
+    at: &Range,
+) -> Option<CodeActionOrCommand> {
+    let lines = at.start.line as usize + 1..=at.end.line as usize + 1;
+    let chain =
+        (chains::find(text).into_iter()).find(|c| c.lines.iter().any(|l| lines.contains(l)))?;
+    let after = [
+        &text[..chain.span.start],
+        &chain.text,
+        &text[chain.span.end..],
+    ]
+    .concat();
+    let then = analyze_doc_with(&server.session, uri, &after, &overlays_of(server), judge());
+    let known = |message: &str| analysis.diagnostics.iter().any(|d| d.message == message);
+    let refused = |d: &vyrn_frontend::diagnostics::Diagnostic| {
+        d.severity == vyrn_frontend::diagnostics::Severity::Error && !known(&d.message)
+    };
+    if then.diagnostics.iter().any(refused) {
+        return None;
+    }
+    let edit = TextEdit {
+        range: Range {
+            start: position_at(text, chain.span.start),
+            end: position_at(text, chain.span.end),
+        },
+        new_text: chain.text,
+    };
+    Some(CodeActionOrCommand::CodeAction(CodeAction {
+        title: format!("Turn into `match {}`", chain.subject),
+        kind: Some(CodeActionKind::REFACTOR_REWRITE),
+        edit: Some(WorkspaceEdit {
+            changes: Some(HashMap::from([(uri.clone(), vec![edit])])),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }))
+}
+
+/// The position of byte `at` of `text`.
+fn position_at(text: &str, at: usize) -> Position {
+    let before = &text[..at];
+    let line = before.rfind('\n').map_or(0, |n| n + 1);
+    let character = before[line..].encode_utf16().count() as u32;
+    Position::new(before.matches('\n').count() as u32, character)
 }
 
 /// The did-you-mean rename of an export a closed contract does not name.
