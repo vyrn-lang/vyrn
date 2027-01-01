@@ -920,6 +920,12 @@ a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed p
 
 [Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
 
+## GenericNeedsFnType
+
+`{name}` is generic, and nothing here says which types it takes: pass it to a `fn`-typed parameter, or annotate the binding (e.g. `let f: fn(Int64) -> Int64 = {name}`)
+
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_needs_a_function_type_to_be_a_value.vyrn)
+
 ## LambdaParamType
 
 the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}
@@ -1791,9 +1797,9 @@ this lambda takes {got} parameter(s), but the expected function type `{exp}` tak
 
 ## GenericFnValue
 
-`{name}` is generic and cannot be used as a function value in v1
+`{name}` is generic and has a parameter that is a function, is not `read` or has a `where` clause, so it cannot be used as a function value
 
-[Example](../compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_that_keeps_its_argument_is_no_function_value.vyrn)
 
 ## ExternFnValue
 
@@ -4385,7 +4391,7 @@ this lambda returns {t}, but `{callee}` expects it to return {r}
 
 ## GenericFnArg
 
-`{vn}` is generic and cannot be passed as a function value in v1
+`{vn}` is generic and has a parameter that is a function, is not `read` or has a `where` clause, so it cannot be passed as a function value
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 

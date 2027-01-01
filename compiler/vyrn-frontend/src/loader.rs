@@ -8158,6 +8158,104 @@ crate::body_scope_descent!(
     mut
 );
 
+/// Writes each generic function used as a value as a lambda that calls it, `xs.map(sin)` as
+/// `xs.map(x -> sin(x))`: a value has one signature, and a lambda takes its own from the context.
+/// A function that reads not all its parameters stays, and the checker refuses it as a value.
+fn call_generic_values(p: &mut Program) {
+    let fits = |f: &&Function| {
+        !(f.type_params.is_empty() || f.is_gen || f.is_extern || f.caller_line)
+            && (f.params.iter()).all(|q| {
+                q.capability == Capability::Read
+                    && q.clause.is_none()
+                    && !matches!(q.ty, Type::Fn(..))
+            })
+    };
+    let generic: HashMap<&str, &Function> = (p.functions.iter().filter(fits))
+        .map(|f| (f.name.as_str(), f))
+        .collect();
+    if generic.is_empty() {
+        return;
+    }
+    // Most programs name none, and then no body is walked with its scopes.
+    let mut named: HashMap<String, (usize, bool)> = HashMap::new();
+    let mut look = |e: &Expr| {
+        if let Expr::Var { name, .. } = e {
+            if let Some(f) = generic.get(name.as_str()) {
+                named.insert(name.to_string(), (f.params.len(), f.writes_await()));
+            }
+        }
+        true
+    };
+    // The clause of a function about itself runs nothing and names it ([`crate::ast::claim_name`]).
+    let runs = |f: &Function| crate::ast::claimed(&f.name).is_none();
+    let written = (p.functions.iter().filter(|f| runs(f))).filter_map(|f| f.body.written());
+    let tests = (p.tests.iter().map(|t| &t.body)).chain(p.benches.iter().map(|b| &b.body));
+    written.chain(tests).for_each(|b| each_expr(b, &mut look));
+    (p.globals.iter()).for_each(|g| each_expr_in(&g.init, &mut look));
+    if named.is_empty() {
+        return;
+    }
+    let mut v = GenericValues(named);
+    for f in p.functions.iter_mut().filter(|f| runs(f)) {
+        let params = f.params.iter().filter(|q| v.shadows(&q.name));
+        let mut locals = params.map(|q| q.name.to_string()).collect();
+        if let Some(b) = f.body.written_mut() {
+            body_block_mut(b, &mut locals, &mut v);
+        }
+    }
+    let tests =
+        (p.tests.iter_mut().map(|t| &mut t.body)).chain(p.benches.iter_mut().map(|b| &mut b.body));
+    tests.for_each(|b| body_block_mut(b, &mut HashSet::new(), &mut v));
+    (p.globals.iter_mut()).for_each(|g| body_expr_mut(&mut g.init, &HashSet::new(), &mut v));
+}
+
+/// The generic functions some body uses as a value, each with its number of parameters and whether
+/// it waits.
+struct GenericValues(HashMap<String, (usize, bool)>);
+
+impl BodyVisitMut for GenericValues {
+    fn shadows(&self, name: &str) -> bool {
+        self.0.contains_key(name)
+    }
+
+    fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        let (line, col) = (e.line(), e.col());
+        let Expr::Var { name, .. } = e else {
+            return true;
+        };
+        let Some((n, waits)) = self
+            .0
+            .get(name.as_str())
+            .filter(|_| !locals.contains(&**name))
+        else {
+            return true;
+        };
+        let names = (0..*n).map(|i| format!("{GENERIC_VALUE}{i}"));
+        let args = names.clone().map(|x| Expr::var(x, line)).collect();
+        let mut call = Expr::call(name.as_str(), args, line);
+        if let (Expr::Call { mark, .. }, true) = (&mut call, *waits) {
+            *mark = Mark::Await;
+        }
+        let params = names.map(|name| LambdaParam {
+            binder: Binder {
+                name,
+                line,
+                col: 0,
+                id: Id::NEW,
+            },
+            ty: None,
+        });
+        *e = Expr::Lambda {
+            params: params.collect(),
+            body: LambdaBody::Expr(Box::new(call)),
+            line,
+            col,
+            id: Id::NEW,
+        };
+        false
+    }
+}
+
 /// Resolves namespace-qualified references (`ns.member`) in one
 /// importing module to program-wide decl symbols. A namespace is a compile-time
 /// name, not a value: a bare use of it is an error.
@@ -9432,6 +9530,8 @@ fn link(
     program.module_hashes = module_hashes;
     program.unclosed = unclosed;
     crate::mock::weave(&mut program, &mut spellings)?;
+    // After the mocks, which name a function and take no value.
+    call_generic_values(&mut program);
     program.spellings = std::sync::Arc::new(spellings);
     program.homes = (homes.into_iter())
         .map(|(t, k)| (t.to_string(), k))
