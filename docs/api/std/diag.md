@@ -7,7 +7,7 @@ the loader shows it like any other diagnostic. Only a report is read as one,
 so text a generator copies cannot forge a diagnostic.
 
 ```vyrn
-import { report, Severity } from "std/diag"
+import { report, Warning } from "std/diag"
 
 export gen fn table(path: String) -> Code {
     let warn = report(Warning, path, 9, 3, "column `email` has no length limit")

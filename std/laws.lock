@@ -406,6 +406,7 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	checkSizes
 kernels	turnsOf	-> value.count == n
 kernels	arrayHome
 kernels	arrayCount
@@ -754,8 +755,8 @@ simd	SimdMask.anyTrue
 simd	SimdMask.allTrue
 simd	SimdMask.select
 snapshot	assertSnapshot
+spirv	matrixProduct
 spirv	spirv
-spirv	floatSpirv
 sql	sql
 sql	listed
 sql	sqlName

@@ -1,0 +1,1 @@
+a_default_type_meets_the_bound.vyrn:1:0: `Sorted` requires `T: Ord`, but fn() -> Int64 does not satisfy `Ord`

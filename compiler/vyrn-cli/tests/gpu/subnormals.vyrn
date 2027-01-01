@@ -1,12 +1,12 @@
 //! The shared kernels of `std/kerneltests` that meet a subnormal, on a GPU that keeps them.
 
 import { print } from "std/io"
-import { FloatGpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 import { subnormalKernels } from "std/kerneltests"
 
 fn main() -> Int64 {
-    let dev = FloatGpu.open() ?? Cpu.threads()
+    let dev = Gpu.open<Float32>() ?? Cpu.threads()
     for line in subnormalKernels(dev) { print(line) }
     print("done")
     return 0

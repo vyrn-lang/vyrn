@@ -1,5 +1,5 @@
 /// Integers whose high word counts: a GPU without integers of 64 bits computes each as two words.
-import { FloatGpu, Gpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 import { print } from "std/io"
 import { float32Bits } from "std/num"
@@ -70,7 +70,7 @@ fn bits(xs: Array<Float32>) -> Array<Int64> {
 
 fn main() -> Int64 {
     let gpu = Gpu.open() ?? Cpu.threads()
-    let floats = FloatGpu.open() ?? Cpu.threads()
+    let floats = Gpu.open<Float32>() ?? Cpu.threads()
     let n = 20000
     show("divides", gpu.fill(n, divides))
     show("dividesPlain", gpu.fill(n, dividesPlain).map(x -> Int64(x)))

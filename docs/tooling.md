@@ -318,6 +318,11 @@ it, and prints `ok`. It also runs the instantiation bound, so a `check` that
 passes predicts that `build` terminates. `run` refuses what `check` refuses,
 with the same sentence.
 
+A file in another language is checked by the module that reads it: the one its
+`languages` entry in `vyrn.json` names, or `std/grammar` for a `.syntax` file.
+`vyrn check orders.calc` prints what the editor shows on `orders.calc`. Any other
+command that takes a program refuses such a file.
+
 Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,

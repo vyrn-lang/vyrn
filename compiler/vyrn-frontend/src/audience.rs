@@ -656,60 +656,61 @@ const REPORT_ROOT: &str = ".vyrn-report.vyrn";
 /// `file`, through its `gen fn vyrnCheck*(root, path) -> Code`: each report of
 /// the code it writes, at the place the report names. With no such function, a
 /// module that states a grammar ([`crate::loader::grammar_of`]) refuses through
-/// the `report<Start>(path)` that `syntaxReport` writes from it. Empty when the claim
-/// names no module, neither function exists, or the run fails.
+/// the `report<Start>(path)` that `syntaxReport` writes from it. `None` when the claim
+/// names no module or neither function exists, and an error when the module does not load
+/// or the run fails.
 pub fn input_check(
     claim: &Claim,
     file: &str,
     opts: &crate::loader::LoadOptions,
     resolver: &dyn crate::loader::ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
-) -> Vec<crate::diagnostics::Diagnostic> {
+) -> Option<Result<Vec<crate::diagnostics::Diagnostic>, Vec<crate::diagnostics::Diagnostic>>> {
     use crate::consteval::ConstVal;
-    let call = || {
-        let args = [
-            ConstVal::Str(claim.arg.clone()),
-            ConstVal::Str(claim.spell(file)?),
-        ];
-        let module = claim.module()?;
-        let companion = crate::loader::call_generator(
-            &claim.importer,
-            module,
-            "vyrnCheck",
-            &args,
-            false,
-            opts,
-            resolver,
-            engine,
-        );
-        // The reports `syntaxReport` writes from the module's grammar, run from a
-        // root beside the importer that no file holds, so no program links them.
-        let written = || {
-            let grammar =
-                crate::loader::grammar_of(&claim.importer, module, opts, resolver, engine)?;
-            let name = vyrn_syntax::load(&resolver.read(&grammar).ok()?)
-                .ok()?
-                .report_fn()?;
-            let dir = claim.importer.rsplit_once('/').map_or("", |(d, _)| d);
-            let root = format!("{dir}/{REPORT_ROOT}");
-            let source = format!(
+    let args = [
+        ConstVal::Str(claim.arg.clone()),
+        ConstVal::Str(claim.spell(file)?),
+    ];
+    let module = claim.module()?;
+    let companion = crate::loader::call_generator(
+        &claim.importer,
+        module,
+        "vyrnCheck",
+        &args,
+        false,
+        opts,
+        resolver,
+        engine,
+    );
+    // The reports `syntaxReport` writes from the module's grammar, run from a
+    // root beside the importer that no file holds, so no program links them.
+    let written = || {
+        let grammar =
+            match crate::loader::grammar_of(&claim.importer, module, opts, resolver, engine) {
+                Ok(g) => g?,
+                Err(e) => return Some(Err(e)),
+            };
+        let name = vyrn_syntax::load(&resolver.read(&grammar).ok()?)
+            .ok()?
+            .report_fn()?;
+        let dir = claim.importer.rsplit_once('/').map_or("", |(d, _)| d);
+        let root = format!("{dir}/{REPORT_ROOT}");
+        let source = format!(
                 "import {{ syntaxReport }} from \"std/syntax\"\nimport * as reported from syntaxReport(\"./{}\")\n",
                 relative_to(&grammar, dir)?
             );
-            let with = crate::loader::WithRoot::new(&root, &source, resolver);
-            let path = [args[1].clone()];
-            let run = crate::loader::run_gen_fn;
-            Some(run(&root, &root, &name, &path, true, opts, &with, engine))
-        };
-        companion.or_else(written)?.ok()
-    };
-    let Some(written) = call() else {
-        return Vec::new();
+        let with = crate::loader::WithRoot::new(&root, &source, resolver);
+        let path = [args[1].clone()];
+        let run = crate::loader::run_gen_fn;
+        Some(run(&root, &root, &name, &path, true, opts, &with, engine))
     };
     let ctx = claim.context(opts);
-    (written.reports.iter())
-        .filter_map(|r| crate::origin::report(&claim.importer, 0, &r.line, &ctx, None))
-        .collect()
+    let reports = |w: crate::gen::Written| {
+        (w.reports.iter())
+            .filter_map(|r| crate::origin::report(&claim.importer, 0, &r.line, &ctx, None))
+            .collect()
+    };
+    Some(companion.or_else(written)?.map(reports))
 }
 
 /// Returns the hover the editor companion of `claim`'s module gives at 1-based

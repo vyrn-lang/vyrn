@@ -1,0 +1,19 @@
+import { print } from "std/io"
+import { Area, Canvas, Color } from "std/draw"
+import { Cpu } from "std/kernels"
+
+fn main() -> Int64 {
+    let mut page = Canvas.of()
+    page.begin(16.0, 8.0, 1.0, Color.of(0xffffff))
+    let box = Area { x: 2.0, y: 1.0, wide: 12.0, high: 6.0 }
+    page.fill(box, Color.of(0x000000), 3.0)
+    let pixels = page.paint(Cpu.threads())
+    for y in 0..page.high {
+        let mut line = ""
+        for x in 0..page.wide {
+            line += if pixels[y * page.wide + x] & 255 < 128 { "#" } else { "." }
+        }
+        print(line)
+    }
+    return 0
+}

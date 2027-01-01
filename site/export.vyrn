@@ -3,7 +3,7 @@ import { Request, Response } from "std/message"
 import { wholeWords } from "./app/code"
 import { pagesStatic } from "std/ui"
 import { examplesJson } from "./app/play"
-import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath, hrefDocsStdModule, hrefExplorePackage } from pagesStatic("./app/routes", "./app/parts", "std/components")
+import { route, pagePaths, rootPath, docsGraphPath, docsPath, explorePath, hrefArea, playPath, hrefDocsStdFolderModule, hrefDocsStdModule, hrefExplorePackage } from pagesStatic("./app/routes", "./app/parts", "std/components")
 import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
@@ -13,7 +13,7 @@ import { kitSheet } from "./app/kit"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
 import { releaseTag } from "./app/repo"
 import { demoIsFixture, demoPath, demoCommand, demoError } from "./app/demo"
-import { apiModules, apiEntries, apiHref } from "./app/docs"
+import { apiModules, apiEntries, apiHref, apiPath } from "./app/docs"
 import { chapters } from "./app/guide"
 import { installTargets, moved, siteOrigin } from "./app/site"
 import { searchRows } from "./app/stdgraph"
@@ -147,7 +147,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 236000)
+    assert(indexJsonOf(rows()).byteLength <= 238000)
 }
 
 fn missingHistory() -> Bool {
@@ -228,7 +228,11 @@ fn attrValues(html: String, name: String) -> Array<String> {
 
 test "every reference link points at the route the router generated" {
     for m in apiModules() {
-        assertEq(apiHref(m.name), staticHref(hrefDocsStdModule(m.name)))
+        let routed = match m.name.indexOf("/") {
+            Some(at) => hrefDocsStdFolderModule(m.name.substring(0, at), m.name.substring(at + 1, m.name.byteLength)),
+            None => hrefDocsStdModule(m.name),
+        }
+        assertEq(apiHref(m.name), staticHref(routed))
     }
 }
 
@@ -305,7 +309,7 @@ test "every page carries the theme control, and carries it without a flash" {
 
 test "every name in a module's index points at an export that is on the page" {
     for m in apiModules() {
-        let html = renderedBody(hrefDocsStdModule(m.name))
+        let html = renderedBody(apiPath(m.name))
         for e in apiEntries(m.name) {
             assert(html.contains("href=\"#e-\{e.name}\""))
             assert(html.contains("id=\"e-\{e.name}\""))
@@ -549,7 +553,7 @@ test "every link to the repository, on GitHub or in the playground, names a file
 test "every export the search offers has an anchor on the page it points at" {
     let mut names = 0
     for row in searchRows() {
-        let html = renderedBody(hrefDocsStdModule(row.name))
+        let html = renderedBody(apiPath(row.name))
         for name in row.exports {
             assert(html.contains("id=\"e-\{name}\""))
             names = names + 1

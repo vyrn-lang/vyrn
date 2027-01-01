@@ -824,19 +824,9 @@ impl StdTool {
          fn main() -> Int64 { print(n()) print(tag()) return 0 }\nimport { print } from \"std/io\"\n";
 
     fn new(test: &str) -> Self {
-        fn copy(from: &Path, to: &Path) {
-            std::fs::create_dir_all(to).unwrap();
-            for e in std::fs::read_dir(from).unwrap() {
-                let e = e.unwrap();
-                match e.file_type().unwrap().is_dir() {
-                    true => copy(&e.path(), &to.join(e.file_name())),
-                    false => drop(std::fs::copy(e.path(), to.join(e.file_name())).unwrap()),
-                }
-            }
-        }
         let dir = std::env::temp_dir().join(format!("vyrn_{test}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        copy(&repo_file("std"), &dir.join("std"));
+        common::copy_dir(&repo_file("std"), &dir.join("std"));
         let tool = Self { dir };
         tool.write(
             "std/toolhelp.vyrn",
