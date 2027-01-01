@@ -9,7 +9,9 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use vyrn_frontend::ast::{BinOp, Capability, Expr, FnId, Function, Id, Program, Type, UnOp};
+use vyrn_frontend::ast::{
+    BinOp, Capability, Expr, FnId, Function, Id, Program, Type, TypeDecl, UnOp,
+};
 use vyrn_frontend::core::check::{Atom, Guard, Side};
 use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Target, Val,
@@ -17,6 +19,7 @@ use vyrn_frontend::core::{
 use vyrn_frontend::gen::Untranslated;
 use vyrn_frontend::layout;
 use vyrn_frontend::prelude::{Away, Spec};
+use vyrn_frontend::schema_reflect;
 use vyrn_frontend::validate;
 use vyrn_lower::verdict::{self, Erased};
 use vyrn_lower::{lanes, World};
@@ -115,8 +118,23 @@ pub struct Code {
     pub fns: Vec<Func>,
     /// How an array holds what the entry answers; `None` where it answers nothing.
     answer: Option<Element>,
+    /// The type the program passes to the translator, as `TypeNode`s ([`given`]).
+    given: Expr,
     /// How a sentence names the entry.
     what: String,
+}
+
+/// The `TypeNode`s of the type `ty` a program passes to a translator, none if it passes none.
+///
+/// # Errors
+///
+/// The refusal of a type that has no reflection.
+pub fn given(ty: Option<&Type>, types: &HashMap<String, TypeDecl>) -> Result<Expr, String> {
+    let Some(ty) = ty else {
+        return Ok(list([].into_iter()));
+    };
+    schema_reflect::type_nodes_lit(ty, types)
+        .ok_or_else(|| format!("a translator cannot read the type `{ty}`"))
 }
 
 /// A value the program holds and a kernel of a loop takes.
@@ -154,6 +172,7 @@ pub fn called(
     erased: &Erased,
     target: &Target,
     returns: &Type,
+    given: Expr,
 ) -> Result<Code, String> {
     let Some(body) = target_body(world, target) else {
         return Err("a device cannot run a function the compiler does not know at the call".into());
@@ -173,6 +192,7 @@ pub fn called(
     Ok(Code {
         fns: w.out,
         answer,
+        given,
         what,
     })
 }
@@ -208,6 +228,7 @@ pub fn turns(
     let code = Code {
         fns: w.out,
         answer: None,
+        given: self::given(None, &HashMap::new())?,
         what,
     };
     Ok((code, captures))
@@ -1720,9 +1741,15 @@ impl Step {
 }
 
 impl Func {
-    /// The record a translator reads. Its `file` is the same on every machine for one of std.
+    /// The record a translator reads. Its `file` is the same on every machine for one of std, and
+    /// starts with `std/` for no other: a project may have a folder of that name.
     fn lit(&self, std: Option<&str>) -> Expr {
-        let shown = |file: &String| vyrn_frontend::loader::shown_key(file, std);
+        let shown = |file: &String| match vyrn_frontend::loader::under_std(file, std)
+            || file.starts_with(['/', '.'])
+        {
+            true => vyrn_frontend::loader::shown_key(file, std),
+            false => format!("./{}", vyrn_frontend::loader::shown_key(file, std)),
+        };
         let param = |p: &Param| match p {
             Param::Value(v) => record("ByValue", vec![("value", at(*v))]),
             Param::Place(v) => record("ByPlace", vec![("value", at(*v))]),
@@ -1758,12 +1785,25 @@ impl Func {
 }
 
 impl Code {
+    /// The same code, for a translator the type of `given` is passed to.
+    pub fn under(&self, given: Expr) -> Code {
+        Code {
+            given,
+            ..self.clone()
+        }
+    }
+
     /// The fields of a `CheckedCode` but the build's settings.
     pub fn lit(&self) -> Vec<(String, Expr)> {
         let std = vyrn_frontend::manifest::std_root();
         let fns = list(self.fns.iter().map(|f| f.lit(std.as_deref())));
         let answer = maybe(self.answer.as_ref().map(Element::lit));
-        vec![("fns".into(), fns), ("answer".into(), answer)]
+        let given = self.given.clone();
+        vec![
+            ("fns".into(), fns),
+            ("answer".into(), answer),
+            ("given".into(), given),
+        ]
     }
 
     /// The sentence of a translator that does not answer.

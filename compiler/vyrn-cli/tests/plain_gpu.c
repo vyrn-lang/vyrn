@@ -1,5 +1,5 @@
-/* The Vulkan loader at REAL_VULKAN, but no device has integers of 64 bits, or arrays of 16 or 8,
-   as on many phones. */
+/* The Vulkan loader at REAL_VULKAN, but no device has integers of 64 bits, floats of 16, or arrays
+   of 16 or 8, as on many phones. */
 #define _GNU_SOURCE
 #include "../../../std/c/gpu.h"
 #include "../../../std/c/gpu_vk.h"
@@ -31,13 +31,15 @@ static void VKAPI_PTR fewer_features(VkPhysicalDevice device, VkPhysicalDeviceFe
     features(device, has);
     has->features.shaderInt64 = 0;
     ((VkPhysicalDeviceVulkan11Features*)linked(has, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES))->storageBuffer16BitAccess = 0;
-    ((VkPhysicalDeviceVulkan12Features*)linked(has, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES))->storageBuffer8BitAccess = 0;
+    VkPhysicalDeviceVulkan12Features* v12 = linked(has, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+    v12->storageBuffer8BitAccess = 0;
+    v12->shaderFloat16 = 0;
 }
 
 static VkResult VKAPI_PTR create_with_fewer(VkPhysicalDevice of, const VkDeviceCreateInfo* info, const VkAllocationCallbacks* with, VkDevice* device) {
     const VkPhysicalDeviceVulkan11Features* v11 = linked(info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES);
     const VkPhysicalDeviceVulkan12Features* v12 = linked(info, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
-    if (info->pEnabledFeatures->shaderInt64 || v11->storageBuffer16BitAccess || v12->storageBuffer8BitAccess) return FEATURE_NOT_PRESENT;
+    if (info->pEnabledFeatures->shaderInt64 || v11->storageBuffer16BitAccess || v12->storageBuffer8BitAccess || v12->shaderFloat16) return FEATURE_NOT_PRESENT;
     return create_device(of, info, with, device);
 }
 
@@ -45,7 +47,7 @@ static VkResult VKAPI_PTR create_plain(VkDevice device, const VkShaderModuleCrea
     const uint32_t capability = 2u << 16 | 17;
     for (size_t at = 5; info->pCode[at] == capability; at += 2) {
         const uint32_t needs = info->pCode[at + 1];
-        if (needs == VYRN_INT64 || needs == VYRN_STORAGE_16 || needs == VYRN_STORAGE_8) return INVALID_SHADER;
+        if (needs == VYRN_INT64 || needs == VYRN_FLOAT16 || needs == VYRN_STORAGE_16 || needs == VYRN_STORAGE_8) return INVALID_SHADER;
     }
     return create_module(device, info, with, module);
 }

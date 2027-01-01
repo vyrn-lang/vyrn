@@ -459,7 +459,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - `==` and `!=` between a constant and a value whose rule the constant fails are refused, because the answer never changes: ``a `Method` is never "get" (predicate `where value == "GET" || value == "POST"` is false), so this comparison is always `false` ``. The rule holds for every refinement type: `0 != p` for a `Port` too.
 - A union has no name of its own, so it has no constructor and no `?` form. An alias of one is transparent: `Open` and `Port | Age` assign to each other. A `where` over a union is refused, as over any non-scalar base.
 - A join decays to its base in every pass after the checker. So where a join meets a written union the boundary check runs, and a `let mut` binding of a join holds its base.
-- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. It names a type with its arguments too, and may take its own: `type Row = Array<Float32, 4>`, `type Vec<N: UInt32> = Array<Float32, N>` (`examples/shortnames.vyrn`). It names another alias too, but not itself, and not a type with a `where`. An alias of a record with arguments builds the record: after `type Names = Bag<String>`, `Names { .. }` is a `Bag<String>` and `Names.of(xs)` calls `Bag`'s `of`. An alias has no constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
+- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. It names a type with its arguments too, and may take its own: `type Row = Array<Float32, 4>`, `type Vec<N: UInt32> = Array<Float32, N>` (`examples/shortnames.vyrn`). It names another alias too, but not itself, and not a type with a `where`. An alias of a record with arguments builds the record: after `type Names = Bag<String>`, `Names { .. }` is a `Bag<String>` and `Names.of(xs)` calls `Bag`'s `of`. An alias of a union with arguments is that union, with its methods. An alias has no constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
 - A `String` type whose patterns no string matches, such as `"a^b"`, is refused at its declaration: no value of it exists.
 - A `String` type whose regular expression denotes a finite language is a finite string type. A pattern with an assertion is a regular language like any other, so it takes part in the proofs below. An interpolation whose holes are all finite types has a finite type too, and assigning it to a refinement type over `String` is proven by automaton containment at compile time, or refused with the key that escapes.
 
@@ -811,8 +811,8 @@ fn main() -> Int64 {
 The arrays the loop reads and writes are copied to the GPU, and those it writes
 are copied back. A `DeviceArray` the loop reads is there already. A turn may do
 what a function passed to `dev.fill` may, so it allocates nothing, and the
-elements it reads and writes are integers, `Bool` or, on a `FloatGpu`,
-`Float32`. Any other loop that a GPU may run is refused, also if the machine has
+elements it reads and writes are integers, `Bool` or, on a
+`Gpu<Float32>`, `Float32`. Any other loop that a GPU may run is refused, also if the machine has
 no GPU:
 
 ```
@@ -1100,6 +1100,26 @@ fn pick<T>(cond: Bool, a: T, b: T) -> T {
 ```
 
 A parameter bounded by an integer type is a constant: `fn size<T, N: UInt32>(xs: SmallArray<T, N>) -> Int64`, `type Ring<T, N: UInt32> = { items: SmallArray<T, N>, head: Int64 }`. A call infers it from an argument's type where it stands alone in a slot, then from the expected type, then from its default, or takes it written, `make<8>()`. A default trails: `type Pool<T, N: UInt32 = 64>`, so `Pool<String>` is `Pool<String, 64>`, and a parameter without one after one with one is refused.
+
+A type parameter may have a default too: a type, which may name the parameters before it.
+
+```vyrn
+type Metres = {}
+type Length<U = Metres> = { n: Int64 }
+
+impl<U> Length<U> {
+    fn of(n: Int64) -> Length<U> { .. }
+}
+
+fn show(l: Length) { .. }             // Length<Metres>
+let a = Length.of(3)                  // Length<Metres>
+let b = Length.of<Feet>(3)            // Length<Feet>
+let c: Length<Feet> = Length.of(3)    // Length<Feet>
+```
+
+- A type written without the argument takes the default. A call of a member takes it if no argument, expected type or written argument fixes the parameter.
+- A record written by its fields takes no default. The compiler asks for the type: `let l: Length = Length { n: 3 }`.
+- The default satisfies the parameter's bounds: `type Sorted<T: Ord = fn() -> Int64>` is refused. A default that leaves out its own declaration's argument, `type Node<T = Node>`, is refused.
 
 A constant argument is arithmetic over literals, const parameters and module `let`s that fold to an integer (`let SIZE: UInt32 = 8`, never a `let mut`), a parameter of the same name shadowing the `let`: `+`, `-`, `*`, `/` and `%` as on integers, `min(..)` and `max(..)`, with parentheses: `fn grow<T, N: UInt32>(xs: SmallArray<T, N>) -> SmallArray<T, N + 1>`. Its parameters share one integer type, and a type never reads a fact: two constants are equal when their polynomials are (`2 * (N + 1)` is `2 * N + 2`), and `(2 * N) / 2` is not `N`. Arithmetic solves no parameter, so a parameter that appears only under it is written at the call. A result outside the parameter's range, or a division by zero, refuses the instance at the call that builds it.
 

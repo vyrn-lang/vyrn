@@ -1,0 +1,5 @@
+type Sorted<T: Ord = fn() -> Int64> = { xs: Array<T> }
+
+fn main() -> Int64 {
+    return 0
+}

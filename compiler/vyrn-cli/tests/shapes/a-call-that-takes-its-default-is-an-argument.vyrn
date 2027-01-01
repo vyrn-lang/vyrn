@@ -1,0 +1,6 @@
+// a call that takes its default is an argument
+// `size(made(1))` took the open `N` of `size` as the `N` of `made`, not the
+// default 4, and the core stated no body. A member's receiver is the same. 44.
+type Four<A, N: UInt32 = 4> = { a: A }
+impl<A, N: UInt32> Four<A, N> { fn of(a: consume A) -> Four<A, N> { let f: Four<A, N> = Four { a: a } return f }     fn len(read self) -> Int64 { return N } }
+fn made<A, N: UInt32 = 4>(a: consume A) -> Four<A, N> { let f: Four<A, N> = Four { a: a } return f }     fn size<A, N: UInt32>(f: Four<A, N>) -> Int64 { return N }          fn vyrnTestMain() -> Int64 { return size(made(1)) * 10 + Four.of(1).len() }

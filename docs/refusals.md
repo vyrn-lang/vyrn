@@ -436,7 +436,7 @@ unknown type `{n}`
 
 `{n}` is generic; write `{n}<...>` with type arguments
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_generic_type_without_args.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_type_needs_no_default_of_its_own.vyrn)
 
 ## KindMismatch
 
@@ -1737,7 +1737,7 @@ call to unknown function `{name}`
 
 `{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_bound_violation_at_call.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_default_type_meets_the_bound.vyrn)
 
 ## ArgNotFn
 

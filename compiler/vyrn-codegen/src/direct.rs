@@ -15399,8 +15399,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
         else {
             return Err("`translated` of a function with no known result".into());
         };
+        let given = vyrn_lower::sends::given(solved).map(|t| cx.sub(t).into_owned());
         let returns = cx.sub(returns).into_owned();
-        let code = crate::fncode::called(cx.program, &cx.world, &cx.erased, f, &returns)?;
+        let given = crate::fncode::given(given.as_ref(), &cx.types)?;
+        let code = crate::fncode::called(cx.program, &cx.world, &cx.erased, f, &returns, given)?;
         let of = Arc::new((with.clone(), code));
         let bytes = Type::array(Type::IntN {
             bits: 8,
@@ -15930,7 +15932,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let [Target::Fn(with), Target::Fn(_)] = targets else {
                     return Err("`laneTurns` takes a translator and a host by their names".into());
                 };
-                let Some(jobs) = devices.jobs(with) else {
+                let given = vyrn_lower::sends::given(solved).map(|t| self.cx.sub(t).into_owned());
+                let Some(jobs) = devices.jobs(with, given.as_ref()) else {
                     return internal("a translator no row names", line);
                 };
                 // The device is in the high half of what is below 0 ([`Fn_::on_device`]).

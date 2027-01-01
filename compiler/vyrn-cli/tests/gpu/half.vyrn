@@ -1,0 +1,52 @@
+/// `Float16` on a GPU opened for it, which computes it by instructions of its own.
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { print } from "std/io"
+import { float32Bits, float32FromBits } from "std/num"
+import { Float16, Narrow, toFloat16 } from "std/narrow"
+
+/// Each operator, over two numbers of any sign and exponent.
+fn mixed(hs: Array<Float16>, i: Int64) -> Float16 {
+    let a = hs[i % hs.length]
+    let b = hs[(i * 40503 >> 3) % hs.length]
+    let third = toFloat16(0.3333)
+    if a == b {
+        return -a
+    }
+    return if i % 3 == 0 { a * b } else if i % 3 == 1 { a + b * third } else { a - b }
+}
+
+fn chain(h: Float16) -> Float16 {
+    let mut x = h
+    for k in 0..50 {
+        x = x * toFloat16(0.75) + toFloat16(0.3)
+    }
+    return x
+}
+
+/// `x`, or 1 for a number near or below the least normal one, which a GPU may take as 0
+/// (`halfsubnormals.vyrn`).
+fn normal(x: Float16) -> Float16 {
+    let two = toFloat16(2.0)
+    return if x + two == two { toFloat16(1.0) } else { x }
+}
+
+fn mixes<D: Kernels>(dev: D, hs: Array<Float16>, n: Int64) -> Array<Float16> {
+    return dev.fill(n, i -> normal(mixed(hs, i)))
+}
+
+fn show(name: String, xs: Array<Float16>) {
+    let mut sum = 0
+    for x in xs {
+        sum = sum * 31 + Int64(float32Bits(x.toFloat32()))
+    }
+    print("\{name} \{sum}")
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open<Float16>() ?? Cpu.threads()
+    let hs = Cpu.threads().fill(65536, i -> normal(toFloat16(float32FromBits(UInt32(i * 65537)))))
+    show("mixed", mixes(dev, hs, 200000))
+    show("chain", dev.map(hs, chain))
+    return 0
+}

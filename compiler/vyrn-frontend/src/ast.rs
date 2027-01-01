@@ -2677,16 +2677,20 @@ impl FromIterator<(String, Vec<Bounded>)> for Bounds {
     }
 }
 
-/// A parameter of a generic declaration: `T`, `N: UInt32`,
+/// A parameter of a generic declaration: `T`, `T = Int64`, `N: UInt32`,
 /// `N: UInt32 = 64` or `N: Positive`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TypeParam {
     pub name: String,
     pub kind: Kind,
-    /// A const parameter's constant where no argument or expected type
-    /// fixes it: an integer, which may name the parameters before it, a
-    /// `Bool` or a variant.
+    /// The argument where none is written and no argument or expected type
+    /// fixes it: a type or an integer, which may name the parameters before
+    /// it, a `Bool` or a variant.
     pub default: Option<Arg>,
+    /// Which parameter of the impl's type this parameter of an impl stands
+    /// for: 0 for `F` of `impl<F> Gpu<F>`. A call that fixes it nowhere takes
+    /// that parameter's default.
+    pub of: Option<usize>,
     /// The refined integer type that is a const parameter's kind, as
     /// `Positive` in `N: Positive`: every constant satisfies its predicate.
     /// The parser names it with `Kind::Type`; `ctor::refine_kinds` gives
@@ -2794,10 +2798,28 @@ impl std::fmt::Display for TypeParam {
             _ if self.kind == Kind::Ctor => write!(f, "{}<_>", self.name),
             (_, None, Some(r)) => write!(f, "{}: {r}", self.name),
             (_, Some(d), Some(r)) => write!(f, "{}: {r} = {d}", self.name),
-            (None, ..) => f.write_str(&self.name),
+            (None, None, _) => f.write_str(&self.name),
+            (None, Some(d), _) => write!(f, "{} = {d}", self.name),
             (Some(ty), None, _) => write!(f, "{}: {ty}", self.name),
             (Some(ty), Some(d), _) => write!(f, "{}: {ty} = {d}", self.name),
         }
+    }
+}
+
+impl TypeDecl {
+    /// The types the declaration writes: what it stands for, then the
+    /// defaults of its parameters.
+    pub fn types(&self) -> impl Iterator<Item = &Type> {
+        let defaults = self.type_params.iter().filter_map(|tp| tp.default.as_ref());
+        std::iter::once(&self.base).chain(defaults.filter_map(Arg::ty))
+    }
+
+    pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
+        let defaults = (self.type_params.iter_mut()).filter_map(|tp| match &mut tp.default {
+            Some(Arg::Type(t)) => Some(t),
+            _ => None,
+        });
+        std::iter::once(&mut self.base).chain(defaults)
     }
 }
 
@@ -2814,6 +2836,7 @@ impl TypeParam {
             name: name.into(),
             kind: Kind::Type,
             default: None,
+            of: None,
             refined: None,
         }
     }
@@ -2869,6 +2892,7 @@ impl Intrinsic {
                     name: "N".to_string(),
                     kind: n,
                     default: None,
+                    of: None,
                     refined: None,
                 },
             ]
