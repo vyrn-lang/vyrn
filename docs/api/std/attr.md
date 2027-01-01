@@ -60,3 +60,20 @@ fn adorn(node: consume Html, extra: consume Array<Attr>) -> Html
 `node` with the attributes a component's caller wrote on its tag. Classes join the
 node's own, an event is added, and any other attribute replaces the node's of that
 name. A node that is not an element returns unchanged.
+
+## hole
+
+```vyrn
+fn hole() -> Html
+```
+
+The place in a tree that [`withText`](#withtext) fills: an element without a name, which no
+template writes.
+
+## withText
+
+```vyrn
+fn withText(node: Html, text: Array<Html>) -> Html
+```
+
+`node` with a copy of `text` in the place of each [`hole`](#hole) it holds.

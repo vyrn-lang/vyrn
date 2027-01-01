@@ -64,6 +64,33 @@ The program says what each tag is. It passes a function from the content between
 - The content can be any type with an `impl FromString`, such as `Html`.
 - A translation file holds no HTML: `<b>` in a message is shown as text.
 
+## Translations in a template {#templates}
+
+In a `.vyx` template, a message is a tag. Its attributes are the values, and each child with a `slot` says what the tag of that name is:
+
+```vyx
+<script>
+import { i18n } from "std/i18n"
+import * as msg from i18n("../locales")
+props { name: String }
+</script>
+<template>
+<form>
+  <h1><msg.welcome :name="name"/></h1>
+  <p>
+    <msg.accept>
+      <a slot="terms" href="/terms"></a>
+    </msg.accept>
+  </p>
+</form>
+</template>
+```
+
+- The child can be an element or a component: `<Link slot="terms" to="/terms"></Link>`. A component shows the text at its `<slot/>`.
+- The translated text comes after what the child already holds, such as an icon.
+- A child for a tag without text closes itself: `<Icon slot="icon"/>` for `{#icon/}`.
+- A missing child and a misspelled `slot` are compile errors.
+
 ## Prices, dates and numbers {#formats}
 
 A function in a placeholder writes its value as the language does:

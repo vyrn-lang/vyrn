@@ -208,7 +208,7 @@ pub struct Member {
     /// The member's own type parameters, `map<A, B>`: each name, its kind (a
     /// constructor `G<_>`, a constant `N: UInt32`), and its bounds.
     binder: &'static [(&'static str, crate::ast::Kind, &'static [&'static str])],
-    params: &'static [(Ty, Capability)],
+    params: &'static [(&'static str, Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
     pub result_cap: Option<Capability>,
@@ -339,9 +339,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                         )
                     })
                     .collect(),
-                params: m.params.iter().map(|(t, _)| t.ty()).collect(),
-                names: Vec::new(),
-                param_caps: m.params.iter().map(|&(_, c)| c).collect(),
+                params: m.params.iter().map(|(_, t, _)| t.ty()).collect(),
+                names: m.params.iter().map(|(n, ..)| n.to_string()).collect(),
+                param_caps: m.params.iter().map(|&(.., c)| c).collect(),
                 param_effects: vec![None; m.params.len()],
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
@@ -626,7 +626,7 @@ pub fn at_defaults(
         t => Some(t),
     };
     let operand = match m.params.first() {
-        Some((t, _)) => Some(read(t)?),
+        Some((_, t, _)) => Some(read(t)?),
         None => None,
     };
     Some((operand, read(&m.ret)?))
@@ -3207,7 +3207,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
-                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty_code(t)))
+                    .zip(&m.names)
+                    .map(|((t, c), n)| format!("({n:?}, {}, Capability::{c:?})", ty_code(t)))
                     .collect();
                 let cap = |c: Option<Capability>| {
                     c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
@@ -3274,7 +3275,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
             let mut p = p.clone();
             p.methods.iter_mut().for_each(|m| {
-                (m.clause, m.names) = (None, Vec::new());
+                m.clause = None;
                 m.doc = m.doc.as_deref().map(one_line);
             });
             // Nor a derivation: [`derives`] parses those when a type asks.

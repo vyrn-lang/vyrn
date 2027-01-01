@@ -3257,6 +3257,62 @@ an annotation on a field needs the outermost record of a `type` declaration; an 
 
 [Example](../compiler/vyrn-cli/tests/check/row_lambda_not_here.vyrn)
 
+## ArgNameHere
+
+an argument has a name only in a call of a function
+
+- Fix: leave the name out
+
+[Example](../compiler/vyrn-cli/tests/check/a_fallible_value_takes_no_argument_names.vyrn)
+
+## ArgNamesNothing
+
+`{name}` is not a declared function, so its arguments have no names
+
+- Fix: leave the names out
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgNamesCase
+
+`{name}(..)` takes its values without names
+
+- Fix: {fix}
+
+[Example](../compiler/vyrn-cli/tests/check/a_case_takes_its_values_without_names.vyrn)
+
+## ArgNoParam
+
+`{name}` has no parameter `{arg}`; it has {has}
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgGivenTwice
+
+the call gives `{arg}` of `{name}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgBeforeNamed
+
+an argument without a name comes before those with one
+
+[Example](../compiler/vyrn-cli/tests/check/an_argument_without_a_name_comes_first.vyrn)
+
+## ArgLeftOut
+
+the call of `{name}` gives no `{arg}`
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgSkipsDefault
+
+the call of `{name}` leaves out `{arg}`, whose default is no literal, and gives a later one
+
+- Fix: give `{arg}` too
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
 ## SkeletonDetail
 
 `vyrn".."` skeleton does not parse: {detail}

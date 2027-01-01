@@ -464,6 +464,7 @@ impl Expansions {
             Ok(Expr::Call {
                 id: Id::of(lit.id()),
                 form: crate::ast::CallForm::Plain,
+                given: crate::ast::Given::InOrder,
                 mark: crate::ast::Mark::Plain,
                 name: callee.into(),
                 args: vec![lit.clone()],
