@@ -74,6 +74,23 @@ fn run_oracle(dir: &std::path::Path, file: &std::path::Path, body: &str) -> (Str
     (norm(&out.stderr), rows)
 }
 
+/// A construction that fails says which rule failed, by its name. A rule without one leaves
+/// the sentence of the type alone.
+#[test]
+fn a_failed_construction_names_the_rule_that_failed() {
+    let src = "type Age = Int64 where adult: value >= 18 where value <= 150
+fn twice(n: Int64) -> Int64 { return n * 2 }";
+    for (n, said) in [(5, "`Age`: `adult`"), (100, "`Age`")] {
+        let (_dir, file) = program(
+            src,
+            &format!("    let a: Age = twice({n})\n    print(\"\\{{a}}\")"),
+        );
+        let out = vyrn().arg("run").arg(&file).output().unwrap();
+        let want = format!("error: validation failed for {said}\n");
+        assert_eq!((norm(&out.stderr), out.status.code()), (want, Some(1)));
+    }
+}
+
 /// A union decays to its base, so a `Port | Age` reaching a `Port` keeps the
 /// boundary check any `Int64` gets: out of `Port`'s range from the `Age` branch,
 /// it traps. Decayed to its first member, it would pass unchecked.

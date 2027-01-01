@@ -1,0 +1,15 @@
+// The message of a loop's rule that fails gives the rule its name.
+fn halvings(n: Int64 where value >= 0) -> Int64 {
+    let mut k = n
+    while k > 0
+            where small: k <= 5
+            where k >= 0
+            decreases k {
+        k = k / 2
+    }
+    return k
+}
+
+fn main() -> Int64 {
+    return halvings(9)
+}

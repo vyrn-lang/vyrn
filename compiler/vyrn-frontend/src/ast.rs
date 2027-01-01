@@ -1004,8 +1004,7 @@ pub fn owned_name(ty: &str, f: &str) -> String {
 /// field's rule, belongs to the type's name ([`is_synthetic`]), and the one in
 /// `Show$lib.Meter$show`, an impl's member, to a type a namespace names.
 pub fn owner_of(name: &str) -> Option<(&str, &str)> {
-    let rule = [crate::ctor::PRED_PREFIX, crate::ctor::CTOR_PREFIX];
-    match rule.iter().any(|p| name.starts_with(p)) {
+    match name.starts_with(crate::ctor::PREFIX) {
         true => None,
         false => name.rsplit_once('.').filter(|(_, f)| !f.contains('$')),
     }

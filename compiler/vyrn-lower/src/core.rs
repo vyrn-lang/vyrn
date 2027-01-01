@@ -3878,7 +3878,12 @@ impl<'a> Builder<'a> {
 
     /// The invariant `e` of the `while` on `line` with body `body`, over the
     /// names in scope at the loop's head; `None` where the checker refused it.
-    fn invariant(&mut self, e: &Expr, body: &Block, line: usize) -> Option<Box<Invariant>> {
+    fn invariant(
+        &mut self,
+        e: &vyrn_frontend::ast::Rules,
+        body: &Block,
+        line: usize,
+    ) -> Option<Box<Invariant>> {
         let mut names = self.clause_names(e);
         for p in vyrn_frontend::core::check::olds_in(e) {
             let of = |n: &Name| self.body.names[n.index()].source == p;
@@ -14063,8 +14068,8 @@ fn typed(
         let call = format!("{name}({})", r.args.join(", "));
         let clause = (program.functions.iter())
             .find(|f| f.name == top.name)
-            .and_then(|f| f.ret_clause.as_deref())
-            .map(vyrn_frontend::core::check::spelled)
+            .and_then(|f| f.ret_clause.as_ref())
+            .map(vyrn_frontend::core::check::spelled_rules)
             .unwrap_or_default();
         let rule = rule!(ResultFalse, name, clause, call, value = r.value.to_string());
         Diagnostic::refusal(r.line, 0, "check", rule).in_file(file.clone())

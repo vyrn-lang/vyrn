@@ -474,10 +474,14 @@ rules! {
         "no string matches the patterns of `{name}`, so no value of it exists";
     ConstFailsPredicate { cv, name, pred }
         "{cv} does not satisfy `{name}` (predicate `where {pred}` is false)";
+    ConstFailsRule { cv, rule, name, pred }
+        "{cv} does not satisfy `{rule}` of `{name}` (`{pred}` is false)";
     ConstUndecided { cv, name, pred }
         "consteval cannot decide whether {cv} satisfies `{name}` (predicate `where {pred}`)";
     ValueFailsPredicate { name, pred }
         "this value does not satisfy `{name}` (predicate `where {pred}` is false)";
+    ValueFailsRule { rule, name, pred }
+        "this value does not satisfy `{rule}` of `{name}` (`{pred}` is false)";
     InterpolationFailsPredicate { witness, name, pred }
         "\"{witness}\" (a possible value of this interpolation) \
         does not satisfy `{name}` (predicate `where {pred}` is false)";

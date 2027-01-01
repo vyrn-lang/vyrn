@@ -3282,22 +3282,24 @@ impl<'a> Checker<'a> {
         let Some(decl) = decl.filter(|d| d.predicate.is_some()) else {
             return Ok(());
         };
-        let pred = decl.predicate.as_ref().unwrap();
         match crate::validate::constant_verdict(expr, decl) {
-            Some((false, Some(cv))) => Err(cerr!(
-                line,
-                ConstFailsPredicate,
-                cv,
-                name = decl.name,
-                pred = pred_summary(pred)
-            )),
-            Some((false, None)) => Err(cerr!(
-                line,
-                ValueFailsPredicate,
-                name = decl.name,
-                pred = pred_summary(pred)
-            )),
+            Some((false, _)) => Err(self.broken_rule(expr, decl, line)),
             _ => Ok(()),
+        }
+    }
+
+    /// The refusal of the constant `expr`, which a rule of `decl` refuses, by that rule.
+    fn broken_rule(&self, expr: &Expr, decl: &TypeDecl, line: usize) -> Diagnostic {
+        let value = crate::validate::constant_verdict(expr, decl).and_then(|(_, value)| value);
+        let broken = crate::validate::broken(expr, decl);
+        let whole: &Expr = decl.predicate.as_ref().unwrap();
+        let pred = pred_summary(broken.map_or(whole, |r| r.holds));
+        let name = &decl.name;
+        match (value, broken.and_then(|r| r.name)) {
+            (Some(cv), Some(rule)) => cerr!(line, ConstFailsRule, cv, rule, name, pred),
+            (Some(cv), None) => cerr!(line, ConstFailsPredicate, cv, name, pred),
+            (None, Some(rule)) => cerr!(line, ValueFailsRule, rule, name, pred),
+            (None, None) => cerr!(line, ValueFailsPredicate, name, pred),
         }
     }
 
@@ -6931,12 +6933,13 @@ impl<'a> Checker<'a> {
         // A literal of constants that violates the predicate is refused now.
         if let Some(d) = decl.filter(|d| d.predicate.is_some()) {
             if let Some((false, _)) = crate::validate::constant_verdict(lit, d) {
-                return Err(cerr!(
-                    line,
-                    RecordFailsPredicate,
-                    name,
-                    pred = pred_summary(d.predicate.as_ref().unwrap())
-                ));
+                let broken = crate::validate::broken(lit, d);
+                let whole: &Expr = d.predicate.as_ref().unwrap();
+                let mut pred = pred_summary(broken.map_or(whole, |r| r.holds));
+                if let Some(rule) = broken.and_then(|r| r.name) {
+                    pred = format!("{rule}: {pred}");
+                }
+                return Err(cerr!(line, RecordFailsPredicate, name, pred));
             }
         }
         let Some(decl) = decl.filter(|d| !d.type_params.is_empty()) else {
@@ -11371,14 +11374,8 @@ impl<'a> Checker<'a> {
         if !self.assignable(&aty, &decl.base) {
             return self.judged();
         }
-        if let Some((false, Some(cv))) = crate::validate::constant_verdict(&args[0], decl) {
-            return Err(cerr!(
-                line,
-                ConstFailsPredicate,
-                cv,
-                name = decl.name,
-                pred = pred_summary(decl.predicate.as_ref().unwrap())
-            ));
+        if let Some((false, Some(_))) = crate::validate::constant_verdict(&args[0], decl) {
+            return Err(self.broken_rule(&args[0], decl, line));
         }
         Ok(Type::Named(decl.name.clone().into()))
     }
@@ -11541,6 +11538,17 @@ impl<'a> Checker<'a> {
             },
         }
     }
+}
+
+/// The `where` of each rule with its name, a space before each, as a hover shows them.
+pub fn rules_summary(rules: &Rules) -> String {
+    let mut out = String::new();
+    for rule in rules.each() {
+        out.push_str(" where ");
+        out.extend(rule.name.iter().flat_map(|n| [*n, ": "]));
+        out.push_str(&pred_summary(rule.holds));
+    }
+    out
 }
 
 /// A one-line rendering of a predicate for diagnostics.

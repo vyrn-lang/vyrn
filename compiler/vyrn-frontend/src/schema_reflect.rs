@@ -1106,11 +1106,7 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
         out.push_str(" where ");
         out.push_str(&crate::checker::pred_summary(limit));
     }
-    for rule in t.predicate.iter().flat_map(Rules::each) {
-        out.push_str(" where ");
-        out.extend(rule.name.iter().flat_map(|n| [*n, ": "]));
-        out.push_str(&crate::checker::pred_summary(rule.holds));
-    }
+    out.extend(t.predicate.iter().map(crate::checker::rules_summary));
     out
 }
 
@@ -1144,10 +1140,10 @@ pub(crate) fn field_text<'a>(
             predicate: Some(p),
             ..
         }) => format!(
-            "{}: {} where {}",
+            "{}: {}{}",
             f.name,
             spell(base),
-            crate::checker::pred_summary(p)
+            crate::checker::rules_summary(p)
         ),
         _ => format!("{}: {}", f.name, spell(&f.ty)),
     }

@@ -228,6 +228,11 @@ pub fn validation(name: &str, record_base: bool) -> String {
     }
 }
 
+/// [`validation_of`] where the rule `rule` of the declaration is the one that failed.
+pub fn validation_of_rule(decl: &TypeDecl, rule: &str) -> String {
+    format!("{}: `{rule}`", validation(decl.written(), false))
+}
+
 /// Returns what a failed parameter `where` clause says, naming the parameter
 /// and its function as [`validation`] names a type.
 pub fn clause(func: &str, param: &str) -> String {

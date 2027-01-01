@@ -21,12 +21,12 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::Rules;
 use crate::ast::{
     Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Function, Head, Id,
     ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type,
     TypeDecl, TypeParam, UnOp,
 };
+use crate::ast::{Rules, WhereRule};
 use crate::rules::{rule, Hole, Rule};
 use crate::types::Decls;
 
@@ -48,6 +48,15 @@ pub const CTOR_PREFIX: &str = "where$c";
 /// Returns the name of `decl`'s constructor: `fn(value: Base)`, which traps.
 pub fn ctor_name(name: &str) -> String {
     format!("{CTOR_PREFIX}{name}")
+}
+
+/// The prefix of the function that decides one rule of a `where` type alone. A program has
+/// one for each rule of a type that names a rule.
+pub const RULE_PREFIX: &str = "where$r";
+
+/// The function that decides rule `k` of the type `name`, in the order written.
+pub fn rule_name(name: &str, k: usize) -> String {
+    format!("{RULE_PREFIX}{k}${name}")
 }
 
 /// Returns the arguments of a call to [`pred_name`], given the expression for
@@ -87,10 +96,19 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
         }
         // Each states its declaration's lines, so it belongs to the declaration's module.
         let read = read_params(decl);
-        for (f, params) in [
-            (predicate_fn(decl), read),
+        let rules = named_rules(decl).into_iter().enumerate();
+        let rules = rules.map(|(k, r)| {
+            let holds = r.holds.clone();
+            (
+                holds_fn(decl, rule_name(&decl.name, k), holds),
+                read.clone(),
+            )
+        });
+        let made = rules.chain([
+            (predicate_fn(decl), read.clone()),
             (constructor_fn(decl), decl.type_params.clone()),
-        ] {
+        ]);
+        for (f, params) in made {
             out.push(Function {
                 module: decl.module.clone(),
                 type_params: params,
@@ -116,21 +134,33 @@ fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
 /// `fn where$p<Name>(binds..) -> Bool { return <the where clause> }`, whose
 /// body is the declaration's own predicate node.
 fn predicate_fn(decl: &TypeDecl) -> Function {
+    let holds = decl.predicate.clone().expect("predicate present").whole();
+    holds_fn(decl, pred_name(&decl.name), holds)
+}
+
+/// The rules of `decl` where one of them has a name; none otherwise.
+fn named_rules(decl: &TypeDecl) -> Vec<WhereRule<'_>> {
+    match &decl.predicate {
+        Some(rules) if rules.names().next().is_some() => rules.each(),
+        _ => Vec::new(),
+    }
+}
+
+/// `fn name(binds..) -> Bool { return holds }`, over the names `decl`'s rules read.
+fn holds_fn(decl: &TypeDecl, name: String, holds: Expr) -> Function {
     Function::synth(
-        pred_name(&decl.name),
+        name,
         crate::types::predicate_binds(decl)
             .into_iter()
             .map(|(name, ty, _)| Param::synth(name, ty))
             .collect(),
         Type::Bool,
-        vec![Stmt::ret(
-            decl.predicate.clone().expect("predicate present").whole(),
-            0,
-        )],
+        vec![Stmt::ret(holds, 0)],
     )
 }
 
-/// `fn where$c<Name>(value: Base) { if !where$p<Name>(..) { panic("..") } }`.
+/// `fn where$c<Name>(value: Base) { if !where$p<Name>(..) { panic("..") } }`. Where a rule
+/// has a name, each rule is asked again in turn, so the sentence names the first that fails.
 fn constructor_fn(decl: &TypeDecl) -> Function {
     let value = Expr::var("value", 0);
     let holds = Expr::call(pred_name(&decl.name), pred_args(decl, value), 0);
@@ -141,27 +171,37 @@ fn constructor_fn(decl: &TypeDecl) -> Function {
         true => decl.base.clone(),
         false => Type::App(Head::Decl(decl.name.as_str().into()), args.collect()),
     };
-    let fail = failure(decl, 0);
+    let mut fails = Vec::new();
+    for (k, r) in named_rules(decl).iter().enumerate() {
+        let value = Expr::var("value", 0);
+        let holds = Expr::call(rule_name(&decl.name, k), pred_args(decl, value), 0);
+        let says = r.name.map(|n| crate::trap::validation_of_rule(decl, n));
+        let says = says.unwrap_or_else(|| crate::trap::validation_of(decl));
+        fails.push(unless(holds, vec![panics(says, 0)]));
+    }
+    fails.push(failure(decl, 0));
     Function::synth(
         ctor_name(&decl.name),
         vec![Param::synth("value", over)],
         Type::Unit,
-        vec![Stmt::If {
-            id: Id::NEW,
-            cond: Expr::Unary {
-                id: Id::NEW,
-                op: UnOp::Not,
-                expr: Box::new(holds),
-                line: 0,
-            },
-            then_block: Block {
-                id: Id::NEW,
-                stmts: vec![fail],
-            },
-            else_block: None,
-            line: 0,
-        }],
+        vec![unless(holds, fails)],
     )
+}
+
+/// `if !holds { stmts }`.
+fn unless(holds: Expr, stmts: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        id: Id::NEW,
+        cond: Expr::Unary {
+            id: Id::NEW,
+            op: UnOp::Not,
+            expr: Box::new(holds),
+            line: 0,
+        },
+        then_block: Block { id: Id::NEW, stmts },
+        else_block: None,
+        line: 0,
+    }
 }
 
 /// `panic(..)` with the sentence a failed rule of `decl` prints.
