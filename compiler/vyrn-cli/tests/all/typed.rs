@@ -159,9 +159,12 @@ fn judge(program: &Program, refs: &[&vyrn_frontend::core::Body]) -> judgment::Ju
         .filter_map(|g| g.ty.clone().map(|t| (g.name.clone(), t)))
         .collect();
     let map = types.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    judgment::judge(refs, &mut |to| validated(to, &map), &mut |base, s| {
-        step_ty(base, s, &types, &globals)
-    })
+    judgment::judge(
+        refs,
+        &mut |to| validated(to, &map),
+        &mut |base, s| step_ty(base, s, &types, &globals),
+        &mut |t| vyrn_frontend::types::aliased(t, &map).map(|t| t.into_owned()),
+    )
 }
 
 /// Holds even where the declarations type no step to the place (an
@@ -492,13 +495,14 @@ mod judgment {
     ///
     /// `validated` maps a destination type to the name of the declaration whose
     /// producer must have run for it (a named type with a `where`, or a sized
-    /// integer), or `None` where no rule applies. `step` says what a place holds.
-    /// Both answer from the program's declarations, which the judgment does not
+    /// integer), or `None` where no rule applies. `step` says what a place holds,
+    /// and `aliased` what a second name of a type stands for. They answer from the program's declarations, which the judgment does not
     /// hold.
     pub fn judge(
         bodies: &[&Body],
         validated: &mut dyn FnMut(&Type) -> Option<String>,
         step: &mut dyn FnMut(Option<&Type>, Step) -> Option<Type>,
+        aliased: &mut dyn FnMut(&Type) -> Option<Type>,
     ) -> Judged {
         let mut out = Judged::default();
         for (i, b) in bodies.iter().enumerate() {
@@ -509,6 +513,7 @@ mod judgment {
                 matched: HashSet::new(),
                 validated,
                 step,
+                aliased,
                 out: &mut out,
             };
             rows(&b.stmts).for_each(|(s, _)| w.stmt(s));
@@ -526,6 +531,7 @@ mod judgment {
         matched: HashSet<Name>,
         validated: &'b mut dyn FnMut(&Type) -> Option<String>,
         step: &'b mut dyn FnMut(Option<&Type>, Step) -> Option<Type>,
+        aliased: &'b mut dyn FnMut(&Type) -> Option<Type>,
         out: &'b mut Judged,
     }
 
@@ -605,6 +611,7 @@ mod judgment {
                 Rhs::Read(_) | Rhs::Take(_) => self.rhs_ty(rhs).or(named),
                 _ => self.rhs_ty(rhs),
             };
+            let from = from.map(|t| (self.aliased)(&t).unwrap_or(t));
             let ctor = matches!(rhs, Rhs::Call { callee, .. } if last(callee) == spelling(&to));
             // A narrowing is a producer of another width, so a guess would read
             // every untyped integer store as one.
