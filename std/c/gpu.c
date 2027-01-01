@@ -754,8 +754,9 @@ struct host_buffer { VkStructureType sType; const void* pNext; VkFlags handles; 
 struct host_import { VkStructureType sType; const void* pNext; VkFlags handle; void* at; };
 struct host_asked { VkStructureType sType; void* pNext; uint32_t types; };
 struct host_limits { VkStructureType sType; void* pNext; VkDeviceSize page; };
-/* A smaller array is copied sooner than lent. */
-#define LEAST_LENT (1u << 16)
+/* A smaller array is copied sooner than lent: a driver takes up to 0.7 ms to lend one
+   (docs/design/devices.md). */
+#define LEAST_LENT (1u << 23)
 
 /* Finds out whether `g` takes the program's memory. `VYRN_GPU_SHARE` at 1 lends any device each
    array, and at 0 none. */
