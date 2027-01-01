@@ -616,46 +616,38 @@ export fn strConcat(a: Addr, b: Addr) -> Addr {
     return r
 }
 
-/// `str_append`: appends `v` to the accumulator `p` and returns the possibly
-/// new block, since a wasm local has no address. `own` points at a caller
-/// word saying whether `p`'s block is the caller's. If not, the bytes are
-/// copied into a fresh block of at least 32. A literal returned through a call
-/// has `cap == len`, so it is copied before any byte lands. Otherwise the
-/// block doubles when full, so N appends copy O(N) bytes. The grow is
-/// `strNew`, `copy`, `free`: a doubling always leaves its size class, so an
-/// in-place realloc would never hit.
-export fn strAppend(own: Addr, p: Addr, v: Addr) -> Addr {
+/// `str_append`: `p` with `v` after it, in `p`'s own block where it has room.
+/// The caller owns `p` and stores the answer where `p` was. A full block gives
+/// way to one of twice the size, so N appends copy O(N) bytes. A literal has
+/// `cap == len`, so no byte lands in it, and `free` leaves it alone. `v` may be
+/// `p` itself, so `p` is freed after the copy. The grow is `strNew`, `copy`,
+/// `free`: a doubling always leaves its size class, so an in-place realloc
+/// would never hit.
+export fn strAppend(p: Addr, v: Addr) -> Addr {
     let vlen = Addr(load64At(v, "Array.len"))
+    if vlen == 0 {
+        return p
+    }
     let len = Addr(load64At(p, "Array.len"))
-    let mut q = p
-    let mut cap: Addr = 0
-    if Int32(load32(own)) == 0 {
-        cap = len + vlen
-        if UAddr(cap) < 32 {
-            cap = 32
-        }
-        q = strNew(len, cap)
-        copy(q + 16, p + 16, len)
-        store32(own, 1)
-    } else {
-        cap = Addr(load64At(p, "Array.cap"))
-    }
     let need = len + vlen
-    if UAddr(need) > UAddr(cap) {
-        let mut nc = cap << 1
-        if UAddr(nc) < UAddr(need) {
-            nc = need
-        }
-        let nb = strNew(len, nc)
-        copy(nb + 16, q + 16, len)
-        free(q)
-        q = nb
+    let mut cap = Addr(load64At(p, "Array.cap"))
+    if UAddr(need) <= UAddr(cap) {
+        copy(p + 16 + len, v + 16, vlen)
+        store64At(p, "Array.len", UInt64(need))
+        return p
     }
-    if vlen != 0 {
-        copy(q + 16 + len, v + 16, vlen)
-        store64At(q, "Array.len", UInt64(need))
+    cap = cap << 1
+    if UAddr(cap) < UAddr(need) {
+        cap = need
     }
-    return q
+    if UAddr(cap) < 32 {
+        cap = 32
+    }
+    let grown = strNew(need, cap)
+    copy(grown + 16, p + 16, len)
+    copy(grown + 16 + len, v + 16, vlen)
+    free(p)
+    return grown
 }
 
 /// `str_from_bytes`: the build half of `stringFromBytes`. `fault` is

@@ -258,6 +258,7 @@ pull request.
 - An optional projection `-> read Option<T>` is read only by `if let` or `while let`. A protocol may declare a projection, but dispatch through a `<T: P>` bound is refused.
 - No call-shaped assignment (`x.f(i) = v`). Write `setF(modify self, ...)`.
 - A `String` is one word, the address of an `Array<UInt8>` block: `len`, `cap`, then the UTF-8 bytes, with no terminator. A literal is a data-segment block with `cap == len`, so an append copies it first, behind a class word of 0, the one header word `free` reads, which keeps `free` off it. A host reads a String's length from its header; a NUL stays refused, because a path crosses into the OS as a C string and a code quote joins its parts with NUL (decided 2026-12-12 in track strings3: one layout for both types).
+- `s = s + a + b` on Strings is one `@strAppend` row at every place: a name, a `modify` parameter, a field, an array element, module state. If the store after it releases what the place held, the runtime grows that buffer; otherwise the row joins its parts into a new text. A map's entry is not such a place yet.
 - `m.keys()` copies its keys; `Array<T>` owns its elements.
 - An `Array<T>` is one word, the address of a block with its `len`, `cap` and elements, and address 0 is the empty array; a growth hands the moved block back to the receiver's place as an in-out value (decided 2026-12-11 by the user: no special types, and `String` becomes `Array<UInt8>` with a validity fact).
 - A map store takes its key.

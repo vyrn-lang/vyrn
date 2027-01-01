@@ -351,7 +351,7 @@ fn borrow(body: &mut Body, c: Copied) {
         }
     }
     let info = &mut body.names[c.name.index()];
-    (info.borrow, info.releases, info.grows) = (true, false, false);
+    (info.borrow, info.releases) = (true, false);
     if let Some(ty) = &c.walked {
         for n in whole {
             let info = &mut body.names[n.index()];

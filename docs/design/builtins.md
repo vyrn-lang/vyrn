@@ -207,8 +207,8 @@ UTF-8 validity and the absence of NUL are kept by construction: S2 appends a
 whole String, S3 cuts at character boundaries, and bytes enter a String only
 through `stringFromBytes`, which validates. A literal's `byteCapacity` reads
 as its `byteLength`, so S2 on a literal never has room and the grow path
-copies it. That deletes the ownership word `@strAppend` carries today
-(`Spec::Rebuilds` doc, prelude.rs 1438) [design].
+copies it. `@strAppend` works this way: the store after it releases what the
+place held, so the runtime may grow that buffer, and no ownership word exists.
 
 Over a single value, for streams, tasks and the allocator:
 

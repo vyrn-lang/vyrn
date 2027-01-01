@@ -1462,7 +1462,7 @@ fn table() -> Vec<Builtin> {
             .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
         b("blackBox").takes(&[1], takes_one).spec(Spec::Barrier),
         b("@pull").spec(Spec::Pulls),
-        b("@strAppend").spec(Spec::Rebuilds),
+        b("@strAppend").spec(Spec::Joins),
         // The copy of a value that holds a type with an `impl Copy`, which the core
         // writes for `@copy`. It states no clause, because that `impl` answers what it
         // likes.
@@ -2287,11 +2287,8 @@ pub enum Spec {
     /// call puts the result back into the name.
     ///
     /// An array receiver takes at most one operand at its name's type; the
-    /// result is the receiver's own storage. `@strAppend`'s receiver is a
-    /// String accumulator (`NameInfo::grows`): the runtime grows the buffer
-    /// when the ownership word says this path allocated it, and copies it
-    /// otherwise. `@tally` takes a map, a key at its key type and an `Int64`
-    /// count; it reads the key and never takes it (a miss stores a copy), so
+    /// result is the receiver's own storage. `@tally` takes a map, a key at
+    /// its key type and an `Int64` count; it reads the key and never takes it (a miss stores a copy), so
     /// the caller releases its key on both paths. `@tallyBytes` reads bytes
     /// instead, and a miss stores a String built from them.
     Rebuilds,
@@ -2369,7 +2366,10 @@ pub enum Spec {
     /// has no code.
     Claims,
     /// An interpolation's join: two or more operands at `String`, read and
-    /// copied in order into one fresh `String`, allocated once.
+    /// copied in order into one fresh `String`, allocated once. `@strAppend`
+    /// joins too, and the store after it puts the result where its first
+    /// operand came from: if that store releases what the place held, the
+    /// runtime grows that buffer instead.
     Joins,
 }
 

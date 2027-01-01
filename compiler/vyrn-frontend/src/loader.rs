@@ -1621,8 +1621,8 @@ runtime_calls! {
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
     str_new = "strNew" (Addr, Addr) -> (Addr);
     concat = "strConcat" (Addr, Addr) -> (Addr);
-    /// Grow a `String` accumulator in place; called at every `s = s + ...`.
-    str_append = "strAppend" (Addr; 3) -> (Addr);
+    /// Grow a `String` in place; called where `s + ...` goes back into `s`.
+    str_append = "strAppend" (Addr, Addr) -> (Addr);
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.

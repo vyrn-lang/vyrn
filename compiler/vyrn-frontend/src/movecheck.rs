@@ -180,8 +180,7 @@ pub struct Refusal {
 /// The body's module, that module's content hash, and the instance's spelling.
 ///
 /// A body's verdict reads three things. The module's hash covers the body's
-/// text and the module-state accumulators, which only the module's own bodies
-/// decide because module state is private. [`declaration_fingerprint`] covers
+/// text. [`declaration_fingerprint`] covers
 /// the declarations the body's module can read and the fn-value signatures a
 /// lambda in any body clears. The third is the effect judgment's answer for
 /// each frame of the body: which callee may store into which module state.

@@ -7,7 +7,6 @@
 //! because the checker types every expression against its destination.
 
 pub mod answers;
-pub mod append;
 pub mod bodyproof;
 pub mod canon;
 pub mod check;
