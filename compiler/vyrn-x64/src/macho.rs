@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 /// What a loader maps at once.
-pub const PAGE: u64 = 1 << 14;
+const PAGE: u64 = 1 << 14;
 /// The numbers of the processors.
 const ARM64: u64 = 0x0100_000C;
 const X86_64: u64 = 0x0100_0007;
