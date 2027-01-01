@@ -1979,6 +1979,16 @@ mod tests {
     }
 
     #[test]
+    fn a_page_gives_a_c_library_that_says_so() {
+        let pages =
+            |json: &str| libraries_of(json).map(|ls| ls.iter().map(|l| l.page).collect::<Vec<_>>());
+        let both = r#"{"c":{"a":{"page":true},"b":{"headers":["b.h"]}}}"#;
+        assert_eq!(pages(both), Ok(vec![true, false]));
+        let refused = pages(r#"{"c":{"a":{"page":"yes"}}}"#);
+        assert!(refused.is_err_and(|e| e.contains("`c.a.page` must be true or false")));
+    }
+
+    #[test]
     fn a_c_library_differs_by_host() {
         let read = |c: &str, host: &str| {
             libraries(Some(&crate::schema::parse_json(c).unwrap()), "/p", host)

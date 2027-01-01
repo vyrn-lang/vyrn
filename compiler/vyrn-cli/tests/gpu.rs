@@ -81,16 +81,17 @@ fn program(src: &str) -> PathBuf {
         .join(src)
 }
 
-/// Builds `src` as wasm and returns each SPIR-V module its data holds.
+/// Builds `src` as a command and returns each SPIR-V module its data holds. A module for a page
+/// holds WGSL in their place.
 fn modules(dir: &Path, src: &Path, flags: &[&str]) -> Vec<Vec<u32>> {
-    let wasm = dir.join("kernels.wasm");
-    let out = (vyrn().args(["build", "--target", "wasm"]).args(flags))
+    let built = dir.join("kernels.exe");
+    let out = (vyrn().args(["build", "--quick"]).args(flags))
         .arg("-o")
-        .args([&wasm, src])
+        .args([&built, src])
         .output()
         .expect("vyrn build");
     assert!(out.status.success(), "{}", norm(&out.stderr));
-    held(&wasm, 3)
+    held(&built, 3)
 }
 
 /// Each SPIR-V module of version 1.`minor` that the file `built` holds.
