@@ -9992,6 +9992,8 @@ fn parse_reached(
     let bodies: Vec<Option<&Bodies>> = (cuts.iter())
         .map(|p| p.as_deref().and_then(|p| p.bodies.as_ref()))
         .collect();
+    // The emitter's calls reach only where a module is emitted.
+    let emits = |p: &str| p != RUNTIME_PREFIX || !std_given(opts);
     // A type's own function `T.f` waits under `f`, which its calls spell, and
     // so does an impl member `P$T$f`.
     let mut by_name: Vec<(&str, (usize, usize))> = Vec::new();
@@ -10008,7 +10010,8 @@ fn parse_reached(
                 by_name.push((n, (mi, ri)));
             }
         }
-        for (_, f, of) in called_for().filter(|(p, ..)| modules[mi].injected == Some(p)) {
+        let called = called_for().filter(|(p, ..)| emits(p) && modules[mi].injected == Some(p));
+        for (_, f, of) in called {
             let rows = (b.rows.iter().enumerate()).filter(|(_, r)| b.name(r) == f);
             let spelled = || {
                 (of.iter())
@@ -10121,8 +10124,7 @@ fn parse_reached(
         names.extend(imported.filter(|n| !generators.contains(*n)));
     }
     names.append(&mut tested);
-    // The emitter's calls reach only where a module is emitted.
-    if !std_given(opts) {
+    if emits(RUNTIME_PREFIX) {
         let fixed = |n: &&str| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == n);
         names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n).filter(fixed));
         names.extend(audit_build(opts.nest.gen.is_some()).then_some(AUDITED));
@@ -10130,7 +10132,6 @@ fn parse_reached(
     // What a runtime module writes brings its own functions only once a module imports it: until
     // then they run from the emitter's calls alone.
     let imported = |m: &Module| (modules.iter()).any(|o| o.import_targets.contains(&m.key));
-    let emits = |p: &str| p != RUNTIME_PREFIX || !std_given(opts);
     // A session's state has its type from the session, and no module writes it.
     let mut held: HashSet<&str> = HashSet::new();
     for ty in opts.held.state.values().filter_map(|s| s.ty.as_ref()) {

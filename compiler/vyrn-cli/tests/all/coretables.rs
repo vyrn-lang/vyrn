@@ -83,7 +83,6 @@ fn core_holes(src: &str, binding: &str) -> Vec<String> {
 fn core_releases(src: &str, which: &str, binding: &str) -> bool {
     core_body(src, which)
         .frames()
-        .iter()
         .flat_map(|f| f.names.iter())
         .find(|n| n.source == binding)
         .unwrap_or_else(|| panic!("no `{binding}` in `{which}`"))

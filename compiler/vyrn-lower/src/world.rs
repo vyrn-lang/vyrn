@@ -821,12 +821,11 @@ impl World {
                 };
                 // A lambda's rows count as its function's, which shows them
                 // beside its own.
-                let frames = s.body.frames();
                 let of = uses.entry(id).or_default();
-                for n in frames.iter().flat_map(|b| &b.names) {
+                for n in s.body.frames().flat_map(|b| &b.names) {
                     mentions(&n.ty, types, &mut of.decls);
                 }
-                for (st, _) in frames.iter().flat_map(|b| rows(&b.stmts)) {
+                for (st, _) in s.body.frames().flat_map(|b| rows(&b.stmts)) {
                     let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
                         continue;
                     };

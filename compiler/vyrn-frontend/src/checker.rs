@@ -2347,7 +2347,7 @@ struct Checker<'a> {
     frame: RefCell<Frame>,
     /// Whether each prelude record asked about is generation-only
     /// ([`Checker::gen_only`]).
-    gen_records: RefCell<crate::hash::QuickMap<String, bool>>,
+    gen_records: RefCell<crate::hash::QuickMap<Name, bool>>,
     /// Scope depths at each enclosing `region` entry. A binding below the top
     /// depth is outer: a heap value assigned to it would dangle when the
     /// region frees.
@@ -3369,15 +3369,15 @@ impl<'a> Checker<'a> {
                 || match self.decl(n) {
                     None => crate::ast::is_gen_handle(n),
                     Some(d) if d.line == 0 => {
-                        let seen = self.gen_records.borrow().get(n.as_str()).copied();
+                        let seen = self.gen_records.borrow().get(n).copied();
                         seen.unwrap_or_else(|| {
-                            self.gen_records.borrow_mut().insert(n.to_string(), false);
+                            self.gen_records.borrow_mut().insert(n.clone(), false);
                             let holds = self.gen_only(&d.base);
                             let mut known = self.gen_records.borrow_mut();
                             if holds {
                                 known.retain(|_, held| *held);
                             }
-                            known.insert(n.to_string(), holds);
+                            known.insert(n.clone(), holds);
                             holds
                         })
                     }

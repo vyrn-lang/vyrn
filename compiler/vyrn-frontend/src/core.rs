@@ -1719,13 +1719,25 @@ impl Body {
             .filter(move |(n, p)| !self.params.contains(n) || p.atoms.iter().any(written))
     }
 
-    /// This body and every lambda body under it, outermost first.
-    pub fn frames(&self) -> Vec<&Body> {
-        let mut out = vec![self];
-        for l in &self.lambdas {
-            out.extend(l.frames());
-        }
-        out
+    /// This body and every lambda body under it, outermost first. A body with no lambda
+    /// allocates nothing.
+    pub fn frames(&self) -> impl Iterator<Item = &Body> {
+        let mut open = Vec::new();
+        let mut next = Some(self);
+        std::iter::from_fn(move || {
+            let b = next.take()?;
+            if !b.lambdas.is_empty() {
+                open.push(b.lambdas.iter());
+            }
+            while let Some(top) = open.last_mut() {
+                next = top.next();
+                if next.is_some() {
+                    break;
+                }
+                open.pop();
+            }
+            Some(b)
+        })
     }
 
     /// Calls `f` on every frame in [`Body::frames`] order.

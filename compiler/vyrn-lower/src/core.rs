@@ -844,21 +844,27 @@ pub const COPY_FROM_PARTS: &str = "@copyFromParts";
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
 pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
-    static BY_NAME: std::sync::OnceLock<QuickMap<&'static str, Vec<&'static Spec>>> =
-        std::sync::OnceLock::new();
-    let by_name = BY_NAME.get_or_init(|| {
-        let mut out = QuickMap::default();
-        for (n, s) in builtin_rows() {
-            out.entry(*n).or_insert_with(Vec::new).push(s);
+    // The rows sorted by name, and where each name's are.
+    type ByName = (
+        Vec<&'static (&'static str, Spec)>,
+        QuickMap<&'static str, std::ops::Range<usize>>,
+    );
+    static BY_NAME: std::sync::OnceLock<ByName> = std::sync::OnceLock::new();
+    let (rows, at) = BY_NAME.get_or_init(|| {
+        let mut rows: Vec<_> = builtin_rows().iter().collect();
+        rows.sort_by_key(|(n, _)| *n);
+        let mut at = QuickMap::with_capacity_and_hasher(rows.len(), Default::default());
+        for (i, (n, _)) in rows.iter().enumerate() {
+            at.entry(*n).or_insert(i..i).end = i + 1;
         }
-        out
+        (rows, at)
     });
-    let rows = by_name.get(name)?;
+    let rows = &rows[at.get(name)?.clone()];
     let routed = vyrn_frontend::loader::routed_builtin(name, gen_host);
     let answers = |s: &Spec| {
         routed.is_none_or(|f| matches!(s, Spec::Routes(g) | Spec::Traps(Some(g)) if *g == f))
     };
-    rows.iter().copied().find(|s| answers(s))
+    rows.iter().map(|(_, s)| s).find(|s| answers(s))
 }
 
 /// The shapes among `body`'s rows that no emitter reads from the core, in
@@ -14523,7 +14529,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     let Made::Built(Some(_), _) = &s.made else {
                         return None;
                     };
-                    let n = b.frames().len();
+                    let n = b.frames().count();
                     let frames = judged.frames[*t..*t + n].iter().map(|f| (*f).clone());
                     Some((frames.collect(), rows(*t, n)))
                 })
@@ -14733,7 +14739,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         if let Ok(b) = &mut top {
             w.fns.number(b);
             crate::world::add_callees(b, &by_name, calls.entry(s.job.id()).or_default());
-            for (f, r) in b.frames().iter().zip(&rows) {
+            for (f, r) in b.frames().zip(&rows) {
                 if let (Some(id), false) = (f.id, r.is_empty()) {
                     state.insert(id, r.clone());
                 }
@@ -14753,7 +14759,6 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         };
         let unjudged = top.as_ref().is_ok_and(|b| {
             b.frames()
-                .iter()
                 .any(|f| f.id.is_some_and(|f| own.state_callees.contains_key(&f)) && walks_state(f))
         });
         if unjudged {
@@ -14766,7 +14771,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let placed = vyrn_frontend::par::in_parallel(
         &states,
         |s| match &s.made {
-            Made::Built(_, Ok(b)) => b.frames().iter().map(|f| rows(&f.stmts).count()).sum(),
+            Made::Built(_, Ok(b)) => b.frames().map(|f| rows(&f.stmts).count()).sum(),
             _ => 0,
         },
         || (),
