@@ -729,42 +729,45 @@ gen fn fieldCode(l: Language, letters: String) -> Code {
     let digits = said(l, "number", "digits")
     let width = letters.byteLength
     let c = letters.substring(0, 1)
-    if c == "y" {
-        return if width == 2 {
-            vyrn"__day.shortYear(day.year, \{digits})"
-        } else {
-            vyrn"__num.counted(day.year, 1, \{digits})"
+    match c {
+        "y" => {
+            return if width == 2 {
+                vyrn"__day.shortYear(day.year, \{digits})"
+            } else {
+                vyrn"__num.counted(day.year, 1, \{digits})"
+            }
         }
-    }
-    if c == "d" {
-        return vyrn"__num.counted(day.day, \{width}, \{digits})"
-    }
-    if c == "M" || c == "L" {
-        if width <= 2 {
-            return vyrn"__num.counted(day.month, \{width}, \{digits})"
+        "d" => {
+            return vyrn"__num.counted(day.day, \{width}, \{digits})"
         }
-        return vyrn"__day.named(\{namesCode(l, letters)}, day.month - 1)"
-    }
-    if c == "E" || c == "c" {
-        return vyrn"__day.named(\{namesCode(l, letters)}, __day.dayOf(day))"
-    }
-    if c == "a" {
-        return vyrn"__day.named(\{namesCode(l, letters)}, at.hour / 12)"
-    }
-    if c == "B" {
-        return vyrn"__day.named(\{namesCode(l, letters)}, at.hour)"
-    }
-    if c == "H" {
-        return vyrn"__num.counted(at.hour, \{width}, \{digits})"
-    }
-    if c == "h" {
-        return vyrn"__num.counted(__day.twelve(at.hour), \{width}, \{digits})"
-    }
-    if c == "K" {
-        return vyrn"__num.counted(at.hour % 12, \{width}, \{digits})"
-    }
-    if c == "m" {
-        return vyrn"__num.counted(at.minute, \{width}, \{digits})"
+        "M" | "L" => {
+            if width <= 2 {
+                return vyrn"__num.counted(day.month, \{width}, \{digits})"
+            }
+            return vyrn"__day.named(\{namesCode(l, letters)}, day.month - 1)"
+        }
+        "E" | "c" => {
+            return vyrn"__day.named(\{namesCode(l, letters)}, __day.dayOf(day))"
+        }
+        "a" => {
+            return vyrn"__day.named(\{namesCode(l, letters)}, at.hour / 12)"
+        }
+        "B" => {
+            return vyrn"__day.named(\{namesCode(l, letters)}, at.hour)"
+        }
+        "H" => {
+            return vyrn"__num.counted(at.hour, \{width}, \{digits})"
+        }
+        "h" => {
+            return vyrn"__num.counted(__day.twelve(at.hour), \{width}, \{digits})"
+        }
+        "K" => {
+            return vyrn"__num.counted(at.hour % 12, \{width}, \{digits})"
+        }
+        "m" => {
+            return vyrn"__num.counted(at.minute, \{width}, \{digits})"
+        }
+        _ => {},
     }
     return vyrn"__num.counted(at.second, \{width}, \{digits})"
 }
@@ -953,14 +956,11 @@ gen fn written(func: String, opts: Array<Opt>) -> String {
     )
     let mut keys: Array<String> = []
     let mut decls: Array<Code> = []
-    let _ = if func == "currency" {
-        currencyFn(keys, decls, l, opts)
-    } else if func == "date" {
-        dateFn(keys, decls, l, func, opts)
-    } else if func == "category" {
-        categoryFn(keys, decls, l, "number", opts)
-    } else {
-        numberFn(keys, decls, l, func, opts)
+    let _ = match func {
+        "currency" => currencyFn(keys, decls, l, opts),
+        "date" => dateFn(keys, decls, l, func, opts),
+        "category" => categoryFn(keys, decls, l, "number", opts),
+        _ => numberFn(keys, decls, l, func, opts),
     }
     return render(join(decls, vyrn"\n"))
 }

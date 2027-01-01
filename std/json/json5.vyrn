@@ -200,6 +200,7 @@ fn parseString5(p: modify P5, q: Int64) -> Result<String, String> {
         if b == '\\' {
             step(p)
             let e = cur(p)
+            // vyrn-ignore style/if-chain: the later branches also test what follows
             if e == 'b' {
                 out.push('\x08')
                 step(p)

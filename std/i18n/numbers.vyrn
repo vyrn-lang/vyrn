@@ -142,34 +142,31 @@ fn away(kept: String, gone: String, negative: Bool, mode: String) -> Bool {
     if trimmed(gone, 0) == "" {
         return false
     }
-    if mode == "expand" {
-        return true
-    }
-    if mode == "trunc" {
-        return false
-    }
-    if mode == "ceil" {
-        return !negative
-    }
-    if mode == "floor" {
-        return negative
+    match mode {
+        "expand" => {
+            return true
+        }
+        "trunc" => {
+            return false
+        }
+        "ceil" => {
+            return !negative
+        }
+        "floor" => {
+            return negative
+        }
+        _ => {},
     }
     if gone[0] != '5' || trimmed(gone, 1).byteLength > 1 {
         return gone[0] >= '5'
     }
-    if mode == "halfTrunc" {
-        return false
+    return match mode {
+        "halfTrunc" => false,
+        "halfCeil" => !negative,
+        "halfFloor" => negative,
+        "halfEven" => kept.byteLength > 0 && (kept[kept.byteLength - 1] - '0') % 2 == 1,
+        _ => true,
     }
-    if mode == "halfCeil" {
-        return !negative
-    }
-    if mode == "halfFloor" {
-        return negative
-    }
-    if mode == "halfEven" {
-        return kept.byteLength > 0 && (kept[kept.byteLength - 1] - '0') % 2 == 1
-    }
-    return true
 }
 
 /// `a` with at least `least` and at most `most` digits after the point.
