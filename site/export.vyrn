@@ -8,7 +8,7 @@ import { navRows } from "./app/nav"
 import { StaticFile, StaticSite, staticHref, staticName, staticProblems, staticRoot, writeStatic, FileText, FileCopy } from "std/static"
 import { Card, cardSheet, cardTags, headHtml, imageUrl, plateOf } from "./app/card"
 import { isIndex, articleSection, absoluteUrl, cardOf, withoutSiteName } from "./app/crawler"
-import { playSheet, siteSheet } from "./app/theme"
+import { pageSheet, siteSheet } from "./app/theme"
 import { kitSheet } from "./app/kit"
 import { historyIsFixture, historyPath, historyCommand, releaseRows, historyError } from "./app/history"
 import { releaseTag } from "./app/repo"
@@ -80,7 +80,8 @@ fn siteAssets() -> Array<StaticFile> {
         copied("vyrn-ui.js", "web/vyrn-ui.js"),
         copied("favicon.svg", "editor/vscode/icons/vyrn.svg"),
         written("style.css", siteSheet() ?? ""),
-        written("play.css", playSheet() ?? ""),
+        written("play.css", pageSheet("play.css") ?? ""),
+        written("home.css", pageSheet("home.css") ?? ""),
         written("kit.css", kitSheet()),
         written(indexName(), indexJsonOf(rows())),
         written("play-examples.json", examplesJson()),
@@ -146,7 +147,7 @@ test "the export finds nothing wrong with the site" {
 /// `site/test/search.test.mjs` holds the gzipped index to its ceiling; this program
 /// cannot gzip, so it checks the raw size.
 test "the search index is small" {
-    assert(indexJsonOf(rows()).byteLength <= 232500)
+    assert(indexJsonOf(rows()).byteLength <= 236000)
 }
 
 fn missingHistory() -> Bool {

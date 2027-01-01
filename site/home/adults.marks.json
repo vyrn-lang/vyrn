@@ -1,0 +1,49 @@
+{
+  "lenses": [
+    {
+      "line": 3,
+      "text": "1 reference"
+    },
+    {
+      "line": 13,
+      "text": "▶ Run"
+    }
+  ],
+  "hints": [
+    {
+      "line": 5,
+      "col": 10,
+      "text": ": Int64"
+    }
+  ],
+  "marks": [
+    {
+      "line": 6,
+      "col": 19,
+      "sign": "⇒",
+      "title": "Always safe, no check needed",
+      "text": ""
+    },
+    {
+      "line": 7,
+      "col": 31,
+      "sign": "⇒",
+      "title": "Always safe, no check needed",
+      "text": ""
+    },
+    {
+      "line": 7,
+      "col": 32,
+      "sign": "↗",
+      "title": "Allocates when it runs out of room, in a loop",
+      "text": "`push(..)` Fix: `reserve` the room before the loop"
+    },
+    {
+      "line": 14,
+      "col": 30,
+      "sign": "⊞",
+      "title": "Allocates memory",
+      "text": "`Array<Int64>`"
+    }
+  ]
+}

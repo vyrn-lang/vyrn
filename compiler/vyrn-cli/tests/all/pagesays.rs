@@ -3,7 +3,7 @@
 //! is `...` stands for any number of lines, and one that begins `1> ` is typed into the
 //! command at its prompt.
 //!
-//! A program of `site/guide/` with a `.stdout` beside it is held to that file, which
+//! A program of `site/guide/` or `site/home/` with a `.stdout` beside it is held to that file, which
 //! the page shows as its output. `VYRN_PIN=write` records the files again.
 
 use crate::common;
@@ -88,11 +88,13 @@ fn a_page_prints_what_its_command_prints() {
 }
 
 #[test]
-fn a_guide_program_prints_its_recorded_output() {
+fn a_program_of_the_site_prints_its_recorded_output() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let write = std::env::var("VYRN_PIN").is_ok_and(|v| v == "write");
     let (mut ran, mut wrong) = (0, String::new());
-    for e in std::fs::read_dir(root.join("site/guide")).expect("the guide reads") {
+    let programs = ["site/guide", "site/home"]
+        .map(|dir| std::fs::read_dir(root.join(dir)).expect("the programs read"));
+    for e in programs.into_iter().flatten() {
         let recorded = e.expect("an entry reads").path();
         if recorded.extension().is_none_or(|x| x != "stdout") {
             continue;

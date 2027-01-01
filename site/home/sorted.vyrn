@@ -1,0 +1,8 @@
+import { print } from "std/io"
+import { Asc, sort, lowerBound } from "std/order"
+
+fn main() -> Int64 {
+    let ages = sort<Asc<Int64>>([41, 17, 30])
+    print(lowerBound<Asc<Int64>>(ages, 18))
+    return 0
+}

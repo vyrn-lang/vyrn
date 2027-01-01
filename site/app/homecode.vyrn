@@ -1,0 +1,88 @@
+import { highlightRows } from "./hl"
+import { quotedList, branch, entriesOf, lookup } from "./gensrc"
+import { readFile } from "std/fs"
+import { assertEq } from "std/assert"
+
+/// The files of the main page: those of `home`, with the output recorded in the `.stdout`
+/// beside a program, and those of `checks` whose name starts with `prefix`, with what
+/// `vyrn check` prints in the `.stderr` beside a refused one. The compiler's tests
+/// `pagesays` and `check` compare both records with a run. `prefix` is left out of every
+/// name and text. The `.marks.json` beside a program has what an editor shows in it, and the
+/// pages of `manual` have the blocks of commands.
+export gen fn homeCode(home: String, checks: String, prefix: String, manual: String) -> Code {
+    let mut lines: Array<Code> = []
+    let mut says: Array<Code> = []
+    let mut refused: Array<Code> = []
+    let mut marks: Array<Code> = []
+    let mut typed: Array<Code> = []
+    for file in entriesOf(home) {
+        if !isSource(file) {
+            continue
+        }
+        lines.push(rowsOf(file, readFile(home + "/" + file) ?? ""))
+        says.push(saidOf(file, readFile(home + "/" + file.replace(".vyrn", ".stdout")) ?? ""))
+        if let Ok(text) = readFile(home + "/" + file.replace(".vyrn", ".marks.json")) {
+            marks.push(saidOf(file, text))
+        }
+    }
+    for page in entriesOf(manual) {
+        for block in consolesOf(readFile(manual + "/" + page) ?? "") {
+            typed.push(saidOf(block.split("\n")[0], block))
+        }
+    }
+    for entry in entriesOf(checks) {
+        if !entry.startsWith(prefix) || !isSource(entry) {
+            continue
+        }
+        let file = entry.replace(prefix, "")
+        lines.push(rowsOf(file, (readFile(checks + "/" + entry) ?? "").replace(prefix, "")))
+        if file.endsWith(".vyrn") {
+            says.push(saidOf(file, (readFile(checks + "/" + entry.replace(".vyrn", ".stderr")) ?? "").replace(prefix, "")))
+            refused.push(branch("file", file, vyrn"true"))
+        }
+    }
+    let linesFn = lookup("homeLines", "file", vyrn"Array<String>", lines, vyrn"[]")
+    let saysFn = lookup("homeSays", "file", vyrn"String", says, vyrn"\"\"")
+    let refusedFn = lookup("homeRefused", "file", vyrn"Bool", refused, vyrn"false")
+    let marksFn = lookup("homeMarks", "file", vyrn"String", marks, vyrn"\"\"")
+    let typedFn = lookup("homeTyped", "file", vyrn"String", typed, vyrn"\"\"")
+    return vyrn"""
+        /// A file of the main page, coloured, one string per line.
+        \{linesFn}
+        /// What a run of a program prints, or what the compiler prints for a refused one.
+        \{saysFn}
+        /// Whether the compiler refuses a program.
+        \{refusedFn}
+        /// What an editor shows in a program, as JSON, or empty.
+        \{marksFn}
+        /// The block of the manual that starts with a command, or empty.
+        \{typedFn}
+
+        """
+}
+
+fn isSource(file: String) -> Bool {
+    return file.endsWith(".vyrn") || file.endsWith(".syntax")
+}
+
+gen fn rowsOf(file: String, src: String) -> Code {
+    return branch("file", file, quotedList(highlightRows(src)))
+}
+
+gen fn saidOf(file: String, text: String) -> Code {
+    return branch("file", file, vyrn"\{text.trimEnd()}")
+}
+
+/// The `console` blocks of a page.
+fn consolesOf(page: String) -> Array<String> {
+    let mut out: Array<String> = []
+    let parts = page.split("\n```console\n")
+    for i in 1..parts.length {
+        out.push(parts[i].split("\n```")[0].copy())
+    }
+    return out
+}
+
+test "a page's blocks of commands are found" {
+    assertEq(consolesOf("a\n```console\n$ x\ny\n```\nb\n```sh\nz\n```"), ["$ x\ny"])
+}

@@ -53,6 +53,7 @@ function boot() {
   markEditorChrome();
   copyPageButtons();
   entrance();
+  for (const el of $$(".page.home")) import("./home.js").then((m) => m.homeWidgets(el, onView), missing);
   anchorShell();
   markNav();
   for (const el of $$('[data-widget="demo"]')) demoWidget(el);

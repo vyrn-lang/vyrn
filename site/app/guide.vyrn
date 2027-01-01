@@ -1,5 +1,5 @@
 import { guideCode } from "./guidecode"
-import { guideBlocks, guideSrc, guideLines, guideUses, guidePlayable, guideOutput } from guideCode("../guide")
+import { guideBlocks, guideFile, guideSrc, guideLines, guideUses, guidePlayable, guideOutput } from guideCode("../guide")
 import { content, ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
 import { pages } from content("../content", "./shape", "PageHeader")
 import { areas } from "./site"
@@ -13,11 +13,12 @@ import { compared } from "./compared"
 import { comparison } from compared("../compare")
 import { Snippet } from "./snippets"
 import { base64Encode } from "std/codecs"
-import { escapeHtml, escapeText, terminalHtml, inlineCode } from "./code"
+import { codeMarkup, coloured, escapeHtml, escapeText, terminalHtml, inlineCode } from "./code"
 import { blob } from "./repo"
 import { componentKeys, demoNames, demoOf, demoText, vyxHtml, vyxKey } from "./kit"
 import { blurbFrom, stripTags } from "./meta"
 import { staticHref } from "std/static"
+import { isSome } from "std/option"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
 
@@ -117,6 +118,36 @@ export fn vyxOf(b: ContentBlock) -> Option<String> {
     }
 }
 
+/// The name of the file a block shows that is no program, such as the grammar
+/// `../a/b.syntax`: a file of `site/guide/`, whose ending names its language.
+export fn fileOf(b: ContentBlock) -> Option<String> {
+    if let Embed(label, target) = b {
+        let parts = target.split("/")
+        let name = parts[parts.length - 1].copy()
+        return if guideFile(name).byteLength > 0 { Some(name) } else { None }
+    }
+    return None
+}
+
+/// The ending of the file `name`, which names its language.
+export fn endingOf(name: String) -> String {
+    let parts = name.split(".")
+    return parts[parts.length - 1].copy()
+}
+
+/// The text of the file `name` of `site/guide/`.
+export fn fileText(name: String) -> String {
+    return guideFile(name)
+}
+
+/// `marks` is the layer of [`marksHtml`].
+fn fileHtml(name: String, marks: String) -> String {
+    let code = markupString(codeMarkup(endingOf(name), guideFile(name).trimEnd()))
+    let mut out = "<div class=\"plate block\">"
+    out = out + "<div class=\"plate-head\"><a class=\"eyebrow src\" href=\"" + blob("site/guide/" + name) + "\">site/guide/" + name + "</a></div>"
+    return out + "<pre class=\"code\">" + code + marks + "</pre></div>"
+}
+
 /// Whether a page shows an example, which needs the examples' style sheet.
 export fn showsDemo(p: ContentPage<PageHeader>) -> Bool {
     for s in p.sections {
@@ -174,6 +205,15 @@ export fn sectionBody(s: Section) -> Markup {
                 None => [],
             }
             out = out + blockHtml(blockOf(id), marksHtml(guideSrc(id), notes, added))
+            if notes.length > 0 {
+                out = out + notesHtml(notes)
+                at = at + 1
+            }
+        }
+        if let Some(name) = fileOf(b) {
+            let src = guideFile(name)
+            let notes = notesAt(src, s, at)
+            out = out + fileHtml(name, marksHtml(src, notes, []))
             if notes.length > 0 {
                 out = out + notesHtml(notes)
                 at = at + 1
@@ -368,6 +408,8 @@ test "every program of the book is on one page, and every page's programs exist"
                     shown.push(id.copy())
                 } else if let Some(key) = vyxOf(b) {
                     assert(vyxHtml(key, "").byteLength > 0)
+                } else if let Some(name) = fileOf(b) {
+                    assert(isSome(coloured(endingOf(name), "")))
                 } else if let Embed(label, target) = b {
                     if let Some(id) = pictureId(target) {
                         assert(pictureIds().includes(id))
