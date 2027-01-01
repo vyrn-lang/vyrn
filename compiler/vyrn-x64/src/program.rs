@@ -4,15 +4,15 @@
 //! executable whose `main` starts the program behind it (`host/program.h`). [`finish`]
 //! writes that file again with one more part to load, which holds the program: a head
 //! that says where its entries are, its data and its code. A call from the code to the
-//! host goes straight to the function, whose place the host's symbols give. [`elf`] and
-//! [`pe`] are the two forms of the file.
+//! host goes straight to the function, whose place the host's symbols give. [`elf`],
+//! [`pe`] and [`macho`] are the three forms of the file.
 
 use crate::a64::asm::Asm as A64;
 use crate::func::{Code, Helper};
 use crate::module::Module;
-use crate::target::{helper, Abi, Target};
+use crate::target::{helper, Abi, Arch, Target};
 use crate::x64::asm::Asm as X64;
-use crate::{elf, object, pe};
+use crate::{elf, macho, object, pe};
 use std::collections::HashMap;
 use wasmparser::ExternalKind;
 
@@ -75,10 +75,9 @@ pub fn finish(
     if m.imports.iter().any(lacks) {
         host = Host::read(hosts[1][usize::from(m.wide)])?;
     }
-    match host.cpu {
-        cpu if cpu == X64::ELF.0 => finish_for::<X64>(&host, &m, threads, stack, missing),
-        cpu if cpu == A64::ELF.0 => finish_for::<A64>(&host, &m, threads, stack, missing),
-        _ => Err("this machine".into()),
+    match host.arch {
+        Arch::X64 => finish_for::<X64>(&host, &m, threads, stack, missing),
+        Arch::A64 => finish_for::<A64>(&host, &m, threads, stack, missing),
     }
 }
 
@@ -154,7 +153,11 @@ fn finish_for<T: Target>(
         entries[e].map_or(0, |k| starts[k] as u32)
     });
     own.extend(data);
-    let base = host.end.next_multiple_of(T::PAGE);
+    let page = match host.form {
+        Form::MachO => macho::PAGE,
+        Form::Elf | Form::Pe => T::PAGE,
+    };
+    let base = host.end.next_multiple_of(page);
     for (c, start) in code.iter().zip(&starts) {
         own.resize(*start, T::FILL);
         own.extend(&c.bytes);
@@ -173,7 +176,7 @@ fn finish_for<T: Target>(
     let functions = code.iter().zip(&starts).map(|(c, s)| (*s, c)).collect();
     let program = Program {
         base,
-        page: T::PAGE,
+        page,
         bytes: own,
         functions,
         stack,
@@ -181,6 +184,7 @@ fn finish_for<T: Target>(
     match host.form {
         Form::Elf => elf::with(host, &program),
         Form::Pe => pe::with(host, &program),
+        Form::MachO => macho::with(host, &program),
     }
 }
 
@@ -200,13 +204,13 @@ pub(crate) struct Program<'a> {
 pub(crate) enum Form {
     Elf,
     Pe,
+    MachO,
 }
 
 /// A host executable, read as far as another part to load needs.
 pub(crate) struct Host<'a> {
     pub form: Form,
-    /// Its processor, by the number an ELF file has for it.
-    pub cpu: u16,
+    pub arch: Arch,
     pub file: &'a [u8],
     /// The address behind everything it loads, from the start of the file in memory.
     pub end: u64,
@@ -219,9 +223,11 @@ pub(crate) struct Host<'a> {
 impl<'a> Host<'a> {
     fn read(file: &'a [u8]) -> Result<Host<'a>, String> {
         if file.starts_with(b"\x7fELF\x02\x01") {
-            Ok(elf::read(file))
+            elf::read(file).ok_or("this machine".into())
         } else if file.starts_with(b"MZ") {
             pe::read(file).ok_or("this host, which names no functions".into())
+        } else if file.starts_with(&[0xCF, 0xFA, 0xED, 0xFE]) {
+            macho::read(file).ok_or("this host, which has no room for a program".into())
         } else {
             Err("this machine, which has no ready host".into())
         }
@@ -231,6 +237,7 @@ impl<'a> Host<'a> {
         match self.form {
             Form::Elf => Abi::SysV,
             Form::Pe => Abi::Windows,
+            Form::MachO => Abi::Apple,
         }
     }
 

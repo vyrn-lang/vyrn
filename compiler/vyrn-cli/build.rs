@@ -171,6 +171,12 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
                 &["-fPIE", "-pie", "-pthread", "-Wl,--strip-debug"][..],
             ))
         }
+        // The names of its functions stay, since a program behind it calls them by these.
+        ("macos", "x86_64" | "aarch64") => {
+            let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
+            const LOWEST: &str = concat!("-mmacosx-version-min=", "11.0");
+            Some((cc.to_command(), &["-pthread", LOWEST][..]))
+        }
         // The texts are written for clang, and `cc` finds Microsoft's compiler.
         ("windows", "x86_64") => {
             let clang = clang();

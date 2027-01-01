@@ -4,7 +4,7 @@
 use super::asm::{Asm, LINK, SP};
 use crate::func::Code;
 use crate::homes::is_float;
-use crate::target::{Alu, Cond, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
+use crate::target::{Abi, Alu, Cond, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
 use wasmparser::{FuncType, ValType};
 
 const INSTANCE: Reg = Asm::INSTANCE;
@@ -32,8 +32,8 @@ fn arguments(ty: &FuncType) -> Result<(Vec<ValType>, usize), String> {
 }
 
 /// See [`Target::to_c`].
-pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>) -> Result<Code, String> {
-    let (_, on_stack) = arguments(ty)?;
+pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String> {
+    let (ints, on_stack) = arguments(ty)?;
     let mut a = Asm::new();
     // C keeps only the low half of these, and a function of the module all of each.
     const KEPT: [(u8, u8); 4] = [(8, 9), (10, 11), (12, 13), (14, 15)];
@@ -45,9 +45,19 @@ pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>) -> Result<Code, Stri
     for ((x, y), at) in KEPT.iter().zip((floats..).step_by(32)) {
         a.pair(false, true, *x, *y, SP, at);
     }
-    for k in 0..on_stack as i32 {
-        a.load(Size::B8, FIRST, Mem::at(SP, size + 8 * k));
-        a.store(Size::B8, Mem::at(SP, 8 * k), FIRST);
+    let mut to = 0;
+    for (t, from) in ints[ints.len() - on_stack..]
+        .iter()
+        .zip((size..).step_by(8))
+    {
+        let (room, bytes) = match (abi, t) {
+            (Abi::Apple, ValType::I32) => (Size::B4, 4),
+            _ => (Size::B8, 8),
+        };
+        to = (to + bytes - 1) & -bytes;
+        a.load(room, FIRST, Mem::at(SP, from));
+        a.store(room, Mem::at(SP, to), FIRST);
+        to += bytes;
     }
     match first {
         Some(at) => a.load(Size::B8, FIRST, Mem::at(INSTANCE, at)),

@@ -12,7 +12,7 @@ impl Abi {
     /// The registers of the first whole arguments.
     fn args(self) -> &'static [Reg] {
         match self {
-            Abi::SysV => &[Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::Rcx, Reg::R8, Reg::R9],
+            Abi::SysV | Abi::Apple => &[Reg::Rdi, Reg::Rsi, Reg::Rdx, Reg::Rcx, Reg::R8, Reg::R9],
             Abi::Windows => &[Reg::Rcx, Reg::Rdx, Reg::R8, Reg::R9],
         }
     }
@@ -20,7 +20,7 @@ impl Abi {
     /// The bytes on the stack that a C function may use for its register arguments.
     fn shadow(self) -> i32 {
         match self {
-            Abi::SysV => 0,
+            Abi::SysV | Abi::Apple => 0,
             Abi::Windows => 32,
         }
     }
@@ -28,7 +28,7 @@ impl Abi {
     /// The registers C may change and a function of the module may not.
     fn lost(self) -> (&'static [Reg], std::ops::Range<u8>) {
         match self {
-            Abi::SysV => (&[], 12..16),
+            Abi::SysV | Abi::Apple => (&[], 12..16),
             Abi::Windows => (&[], 0..0),
         }
     }
@@ -47,7 +47,7 @@ impl Abi {
             Reg::Rsi,
         ];
         match self {
-            Abi::SysV => (SYSV, 0..0),
+            Abi::SysV | Abi::Apple => (SYSV, 0..0),
             Abi::Windows => (WINDOWS, 6..16),
         }
     }

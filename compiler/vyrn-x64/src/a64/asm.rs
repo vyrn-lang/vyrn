@@ -994,8 +994,8 @@ impl Target for Asm {
         g.vector_op(op)
     }
 
-    fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, _: Abi) -> Result<Code, String> {
-        runtime::to_c(ty, symbol, first)
+    fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String> {
+        runtime::to_c(ty, symbol, first, abi)
     }
 
     fn from_c(ty: &FuncType, symbol: u32, _: Abi) -> Result<Code, String> {

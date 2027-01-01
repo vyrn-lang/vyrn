@@ -203,11 +203,18 @@ pub enum Arch {
 impl Arch {
     /// The processor of this machine, if the generator writes programs for the machine.
     pub const HERE: Option<Arch> = if cfg!(all(
-        any(target_os = "linux", target_os = "windows"),
+        any(
+            target_os = "linux",
+            target_os = "windows",
+            target_os = "macos"
+        ),
         target_arch = "x86_64"
     )) {
         Some(Arch::X64)
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    } else if cfg!(all(
+        any(target_os = "linux", target_os = "macos"),
+        target_arch = "aarch64"
+    )) {
         Some(Arch::A64)
     } else {
         None
@@ -217,9 +224,11 @@ impl Arch {
 /// How C passes arguments, and what a C function keeps.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Abi {
-    /// Linux and macOS.
+    /// Linux.
     SysV,
     Windows,
+    /// macOS, where an argument on the stack takes no more room than it needs.
+    Apple,
 }
 
 /// The registers of locals. A call may change the first `lost` of each kind, so only a

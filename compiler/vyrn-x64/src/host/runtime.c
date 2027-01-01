@@ -3,6 +3,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <pthread.h>
 #include <signal.h>
 #endif
 #include <stdio.h>
@@ -50,11 +51,24 @@ void wasm_rt_init(void) {
     AddVectoredExceptionHandler(1, fault);
 }
 #else
-/* The room around the memory is mapped and closed. The page below a stack is not mapped. */
+/* Whether the thread ran out of stack at `at`. */
+static int ran_out(const siginfo_t* at) {
+#ifdef __APPLE__
+    /* The pages below a stack are mapped and closed, as the room around the memory is. */
+    const char* top = pthread_get_stackaddr_np(pthread_self());
+    const char* end = top - pthread_get_stacksize_np(pthread_self());
+    const char* p = at->si_addr;
+    return p < top && p >= end - (1 << 20);
+#else
+    /* The room around the memory is mapped and closed. The page below a stack is not mapped. */
+    return at->si_code != SEGV_ACCERR;
+#endif
+}
+
 static void fault(int sig, siginfo_t* at, void* unused) {
     (void)sig;
     (void)unused;
-    wasm_rt_trap(at->si_code == SEGV_ACCERR ? WASM_RT_TRAP_OOB : WASM_RT_TRAP_EXHAUSTION);
+    wasm_rt_trap(ran_out(at) ? WASM_RT_TRAP_EXHAUSTION : WASM_RT_TRAP_OOB);
 }
 
 void wasm_rt_init_thread(void) {

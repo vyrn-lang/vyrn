@@ -1,6 +1,9 @@
 //! The Linux form of a program: the host's ELF file with one more part to load.
 
+use crate::a64::asm::Asm as A64;
 use crate::program::{number, Form, Host, Program};
+use crate::target::{Arch, Target};
+use crate::x64::asm::Asm as X64;
 use std::collections::HashMap;
 
 const LOAD: u32 = 1;
@@ -12,7 +15,12 @@ const PART: usize = 56;
 const SECTION: usize = 64;
 
 /// Reads `file`, whose symbols a linker left in it.
-pub fn read(file: &[u8]) -> Host<'_> {
+pub fn read(file: &[u8]) -> Option<Host<'_>> {
+    let arch = match number(file, 18, 2) as u16 {
+        cpu if cpu == X64::ELF.0 => Arch::X64,
+        cpu if cpu == A64::ELF.0 => Arch::A64,
+        _ => return None,
+    };
     let (mut end, mut loaded) = (0, 0);
     for p in parts(file).filter(|p| number(p, 0, 4) == u64::from(LOAD)) {
         end = end.max(number(p, 16, 8) + number(p, 40, 8));
@@ -49,14 +57,14 @@ pub fn read(file: &[u8]) -> Host<'_> {
             }
         }
     }
-    Host {
+    Some(Host {
         form: Form::Elf,
-        cpu: number(file, 18, 2) as u16,
+        arch,
         file,
         end,
         loaded,
         symbols,
-    }
+    })
 }
 
 /// The program headers of `file`.

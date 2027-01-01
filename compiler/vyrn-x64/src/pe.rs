@@ -7,6 +7,7 @@
 
 use crate::func::{Stack, Step};
 use crate::program::{number, Form, Host, Program};
+use crate::target::Arch;
 use crate::target::Reg;
 use std::collections::HashMap;
 
@@ -74,7 +75,7 @@ pub fn read(file: &[u8]) -> Option<Host<'_>> {
     }
     Some(Host {
         form: Form::Pe,
-        cpu: 62,
+        arch: Arch::X64,
         file,
         end,
         loaded,

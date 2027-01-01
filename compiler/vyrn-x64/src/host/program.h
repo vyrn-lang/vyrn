@@ -39,6 +39,10 @@ struct program {
 
 #ifdef _WIN32
 #define FILE_START __ImageBase
+#elif defined(__APPLE__)
+#define FILE_START _mh_execute_header
+/* The part of the file the program takes. */
+__attribute__((used, section("__VYRN,__program"))) static const char vyrn_x64_room[16384] = {1};
 #else
 #define FILE_START __ehdr_start
 #endif

@@ -1376,6 +1376,7 @@ version = "0.0.0"
 name = "vyrn-x64"
 version = "0.0.0"
 dependencies = [
+ "sha2",
  "vyrn-codegen",
  "wasm-encoder 0.221.3",
  "wasmparser 0.263.0",

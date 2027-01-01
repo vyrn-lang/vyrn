@@ -12,6 +12,7 @@ pub mod func;
 mod homes;
 mod inline;
 mod lives;
+mod macho;
 mod module;
 pub mod object;
 mod once;
