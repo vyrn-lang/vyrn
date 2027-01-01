@@ -208,7 +208,7 @@ impl<K: Hashable> DirectedGraph<K> {
         let mut found: Array<Int64> = []
         for i in 0..waits.length {
             if waits[i] == 0 {
-                found.push(i + 0)
+                found.push(Int64(i))
             }
         }
         for at in 0..self.out.length {
@@ -625,9 +625,9 @@ fn circle(out: Array<Array<Out>>, waits: Array<Int64>) -> Array<Int64> {
     let mut at = 0
     for i in 0..out.length {
         if waits[i] > 0 {
-            at = i + 0
+            at = Int64(i)
             for l in out[i] {
-                before[l.to] = i + 0
+                before[l.to] = Int64(i)
             }
         }
     }

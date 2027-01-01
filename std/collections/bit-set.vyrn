@@ -261,7 +261,7 @@ test "a bit set agrees with an array of answers" {
     let mut want: Array<Int64> = []
     for k in 0..300 {
         if held[k] {
-            want.push(k + 0)
+            want.push(Int64(k))
         }
     }
     assertEq(s.toArray(), want)
