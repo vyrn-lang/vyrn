@@ -16,7 +16,8 @@ Tasks:
 * **release**: each program with optimizations: `clang -O2`, `rustc -C opt-level=3`,
   `vyrn build`, `vyrn build --target wasm`, and `bun compile`, which is left out if this `bun`
   has no such command. `bun build --compile` is `bun-bundle`: it packs the JavaScript with the
-  runtime and makes no machine code.
+  runtime and makes no machine code. Each of Bun's programs has a file of its own, because on
+  Windows a write over an executable made a moment before can fail.
 * **quick**: the build for trying a change: `clang -O0`, `rustc` without flags, and
   `vyrn build --quick`, which is left out if this `vyrn` has no such flag.
 * **check**: errors only: `clang -fsyntax-only`, `rustc --emit=metadata`, `vyrn check`. Rust
@@ -27,8 +28,9 @@ Tasks:
   `clangd` is left out if it is not installed. rust-analyzer is not compared, because the errors
   of the compiler come from a separate `cargo check` after a save.
 * **format**: all programs in one command: `clang-format`, `rustfmt`, `bun fmt`, `vyrn fmt`.
-  They are formatted before the first round, so each tool finds only formatted text. They are in
-  a folder outside the repository, because `bun fmt` skips what git ignores.
+  They are formatted before the first round, so each tool finds only formatted text. `bun fmt`
+  skips what git ignores, so their folder has a `.git` of its own. It is no folder of the
+  system, where a virus scanner can take longer than the formatter.
 * **test**: the same two tests from source to result: `rustc --test` and the program it
   writes, `node --test`, `bun test`, `vyrn test`.
 
@@ -119,9 +121,9 @@ def commands(vyrn: Path) -> dict:
             "vyrn-wasm": lambda: each(w, "vyrn", lambda s: [vyrn, "build", s, "--target", "wasm", "-o", w.at / "vyrn.wasm"]),
         }
         if shutil.which("bun"):
-            all_["bun-bundle"] = lambda: each(w, "js", lambda s: ["bun", "build", "--compile", "--minify", s, "--outfile", w.exe("bundle")])
+            all_["bun-bundle"] = lambda: each(w, "js", lambda s: ["bun", "build", "--compile", "--minify", s, "--outfile", w.exe(f"bundle-{s.stem}")])
         if helps(["bun", "build", "--help"], "--aot"):
-            all_["bun"] = lambda: each(w, "js", lambda s: ["bun", "compile", s, "--outfile", w.exe("bun")])
+            all_["bun"] = lambda: each(w, "js", lambda s: ["bun", "compile", s, "--outfile", w.exe(f"bun-{s.stem}")])
         return all_
 
     def quick(w):
@@ -296,9 +298,10 @@ def main():
     record = {"date": str(date.today()), "rounds": args.rounds, "programs": [p.name for p in PROGRAMS], "lines": lines, "environment": env, "tasks": {}}
     # Inside the repository, where `vyrn` finds the pinned tools of its vyrn.lock.
     run.BUILD.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="tools-", dir=run.BUILD) as tmp, tempfile.TemporaryDirectory(prefix="vyrn-format-") as outside:
+    with tempfile.TemporaryDirectory(prefix="tools-", dir=run.BUILD) as tmp:
         work = Work(Path(tmp).resolve())
-        apart = Work(Path(outside).resolve())
+        apart = Work(work.at / "apart")
+        (apart.at / ".git").mkdir(parents=True)
         tasks = commands(vyrn)
         for task in args.only.split(","):
             if task == "editor":
