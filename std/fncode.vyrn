@@ -89,7 +89,10 @@ export type Trailing = {}
 /// How many of an integer's bits are 1.
 export type Ones = {}
 
-export type UnaryOp = Negate | Not | Leading | Trailing | Ones
+/// The square root of a `Float32`, rounded to nearest even. It is NaN below zero.
+export type Root = {}
+
+export type UnaryOp = Negate | Not | Leading | Trailing | Ones | Root
 
 /// Makes `to` from the low bits `bits`: an integer, a `Bool` as 0 or 1, or a `Float32`'s bits.
 export type Const = { export to: Int64, export bits: Int64 }
@@ -98,7 +101,9 @@ export type Unary = { export op: UnaryOp, export to: Int64, export a: Int64 }
 
 export type Binary = { export op: BinaryOp, export to: Int64, export a: Int64, export b: Int64 }
 
-/// Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`.
+/// Makes `to` from `a`: an integer wraps to the kind of `to`, or is rounded to a `Float32`. A
+/// `Float32` loses its fraction and becomes an integer of 64 bits: the nearest one if it is out of
+/// range, and 0 if it is NaN.
 export type Convert = { export to: Int64, export a: Int64 }
 
 /// Makes `to` of the bits of `a`: a `Float32` of a `UInt32`, or a `UInt32` of a `Float32`. The sign

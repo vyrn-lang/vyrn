@@ -519,10 +519,10 @@ Adds gamepads to `windowEvents` from here on, first a `PadAdded` for each connec
 ## rumble
 
 ```vyrn
-fn rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool
+fn rumble(pad: Int64, heavy: Float64, light: Float64, time: Duration) -> Bool
 ```
 
-Shakes gamepad `pad` for `ms` milliseconds with its heavy and its light motor, each 0 to 1.
+Shakes gamepad `pad` for `time` with its heavy and its light motor, each 0 to 1.
 
 ## setMotion
 
@@ -536,12 +536,12 @@ without motion sensors.
 ## windowEvents
 
 ```vyrn
-fn windowEvents(within: Int64 = -1) -> Array<WindowEvent>
+fn windowEvents(within: Duration = days(..)) -> Array<WindowEvent>
 ```
 
 What happened in the program's windows since the last call. If nothing did, it waits for up
-to `within` milliseconds, or without an end if `within` is below 0. Of moves and sizes that
-follow each other only the last is kept.
+to `within`, and without one until something does. Of moves and sizes that follow each other
+only the last is kept.
 
 ## PointerShape
 

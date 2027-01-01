@@ -1,0 +1,9 @@
+type Packet<T, N: UInt32> = { items: Array<T, N> } where sizeOf<T>() * N <= 1024
+
+fn send(p: Packet<Float64, 200>) -> Int64 {
+    return p.items.length
+}
+
+fn main() -> Int64 {
+    return 0
+}

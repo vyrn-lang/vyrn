@@ -17,7 +17,7 @@ is given:
 
 ```vyrn
 import { vyxHints } from "std/vyx-hints"
-import * as _hints from vyxHints("./app/widgets", "", "./vyrn.json")
+import * as _hints from vyxHints("./app/widgets", "", "./hints.json")
 ```
 
 `vyxHints(dir, kit)` checks components that call those of a shared folder.

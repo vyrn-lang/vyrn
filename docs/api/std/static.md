@@ -15,6 +15,7 @@ and its assets are always of one version, also when a browser keeps some of them
 ```vyrn
 import { StaticSite, writeStatic } from "std/static"
 import { pagesStatic } from "std/ui"
+import { print } from "std/io"
 import { pagePaths, route } from pagesStatic("./routes")
 
 fn main() -> Int64 {

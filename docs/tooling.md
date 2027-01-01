@@ -318,6 +318,11 @@ it, and prints `ok`. It also runs the instantiation bound, so a `check` that
 passes predicts that `build` terminates. `run` refuses what `check` refuses,
 with the same sentence.
 
+A file in another language is checked by the module that reads it: the one its
+`languages` entry in `vyrn.json` names, or `std/grammar` for a `.syntax` file.
+`vyrn check orders.calc` prints what the editor shows on `orders.calc`. Any other
+command that takes a program refuses such a file.
+
 Diagnostics print as `file:line:col: message`; `col` is 0 when a stage knows
 only the line. Once a file parses, every type and ownership error across all
 functions is reported. The parser recovers per declaration and per statement,
@@ -683,8 +688,7 @@ compile, except `--contract`.
   no effect but `trap`; it traps only by a kept check or a `panic`, which ends
   the lane; it is in no cycle of the call graph; every
   parameter, local and result is an integer, `Float32` or `Bool`, or a `read`
-  array or record of them, so `Float64` is a named reason; it runs no `Float32` division
-  and no conversion from `Float32`, which a GPU rounds in its own way; every loop is a counter
+  array or record of them, so `Float64` is a named reason; every loop is a counter
   loop or states a measure; and every callee is a kernel, a call the emitter erases aside. Its `yes` names the form the kernel
   needs on a GPU and the first type that needs it: `native` for 32-bit
   integers and `Bool`, `packed` for 8- and 16-bit integers held in `u32`

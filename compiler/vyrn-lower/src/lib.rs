@@ -1788,11 +1788,12 @@ fn fallible_twins(callee: &str) -> impl Iterator<Item = String> + '_ {
 /// argument where that argument's type has an impl: a row's own role, and
 /// `Show` for the builtins that render their argument.
 pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Role> {
-    use vyrn_frontend::prelude::{row_role, Role};
+    use vyrn_frontend::prelude::{builtin, intrinsic_op, row_role, Role, Spec};
     row_role(internal).or_else(|| {
-        let renders = vyrn_frontend::prelude::intrinsic_op(internal)
-            .is_some_and(|op| matches!(op.spec, vyrn_frontend::prelude::Spec::Renders(_)));
-        (renders || internal == vyrn_frontend::ast::TAG_VALUE).then_some(Role::Show)
+        let op = || intrinsic_op(internal).map(|op| &op.spec);
+        let spec = builtin(internal).and_then(|b| b.spec.as_ref()).or_else(op);
+        let renders = spec.is_some_and(|s| matches!(s, Spec::Renders(_)));
+        renders.then_some(Role::Show)
     })
 }
 

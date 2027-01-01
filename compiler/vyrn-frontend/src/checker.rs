@@ -8335,11 +8335,6 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The `impl Show for T` a value of the written type `t` renders through.
-    fn show_dispatch(&self, t: &Type) -> Option<String> {
-        crate::types::show_dispatch(self.impls, t, &self.base(t))
-    }
-
     /// The type inside `t`, which has no impl of `role`, that lacks one of its
     /// own: an array of `F` renders once `F` does. A declared type's fields are
     /// read where `fields` asks.
@@ -8371,35 +8366,6 @@ impl<'a> Checker<'a> {
             }
         }
         t
-    }
-
-    /// Whether an `impl Show` renders `args[0]`, of written type `t`. A
-    /// concrete type's `toString` call is typed here. A type parameter only needs
-    /// the `Show` bound: the impl is selected per specialization.
-    fn renders_by_declaration(
-        &self,
-        t: &Type,
-        args: &[Expr],
-        line: usize,
-        scope: &Scope,
-        fn_ret: Option<&Type>,
-    ) -> Result<bool, Diagnostic> {
-        if let Type::Param(p) = t {
-            return Ok(self.param_has_bound(p, Role::Show.name()));
-        }
-        let Some(m) = self.show_dispatch(t) else {
-            return Ok(!self.base(t).is_scalar() && self.has_impl(Role::Show.name(), t));
-        };
-        self.call_declared(
-            &m,
-            (args, false),
-            &[],
-            line,
-            scope,
-            Some(&Type::string()),
-            fn_ret,
-        )?;
-        Ok(true)
     }
 
     /// Types the call `at` (its node, and how it is written).
@@ -9721,27 +9687,6 @@ impl<'a> Checker<'a> {
             });
             return Ok(Type::string());
         }
-        if name == crate::ast::TAG_VALUE {
-            let written = self.expr(&args[0], scope, None, fn_ret)?;
-            let t = self.base(&written);
-            if matches!(t, Type::Err) {
-                return Ok(Type::Err);
-            }
-            if !(matches!(t, Type::Int | Type::Bool) || t.is_string()) {
-                // Any type that declares how it renders boxes as its string;
-                // `Value` stays the closed three-variant set.
-                if self.renders_by_declaration(&written, args, line, scope, fn_ret)? {
-                    return Ok(Type::Named("Value".into()));
-                }
-                return Err(
-                    match crate::types::show_key(&self.lacking(Role::Show, &written, false)) {
-                        Some(key) => cerr!(line, ValueTypeNoShow, t, key = DeclName(&key)),
-                        None => cerr!(line, ValueType, t),
-                    },
-                );
-            }
-            return Ok(Type::Named("Value".into()));
-        }
         // Tagged-template desugar: a fixed array as a growable one.
         if name == "@list" {
             if args.len() != 1 {
@@ -10318,8 +10263,13 @@ impl<'a> Checker<'a> {
                                 let lacks = self.lacking(Role::Show, concrete, false);
                                 let here = self.frame.borrow().here.clone();
                                 let hidden = crate::implied::hidden(&lacks, &here, self);
-                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
                                 // No source spells the call of a template's hole.
+                                let shown = if unspelled {
+                                    Role::Show.member(0)
+                                } else {
+                                    shown
+                                };
+                                let d = cerr!(line; crate::types::needs_show(shown, concrete, &lacks, hidden));
                                 return Err(match args {
                                     [hole] if unspelled => on_start(d, hole.start()),
                                     _ => d,

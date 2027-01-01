@@ -1,0 +1,8 @@
+import { print } from "std/io"
+
+extern fn hourNow() -> Int32
+
+fn main() -> Int64 {
+    print(if hourNow() < 12 { "Good morning" } else { "Hello" })
+    return 0
+}

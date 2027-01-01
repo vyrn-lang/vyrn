@@ -35,6 +35,15 @@ fn Paragraph.of(text: String, font: Font) -> Paragraph
 
 Measures `text` in `font`.
 
+## Paragraph.widest
+
+```vyrn
+fn Paragraph.widest(self: Paragraph, size: Float64) -> Float64
+```
+
+How wide the widest piece is that a narrower line would cut inside, in pixels where `size`
+are an em.
+
 ## Paragraph.lines
 
 ```vyrn

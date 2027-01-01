@@ -6,7 +6,7 @@ because a path like `GET /pastes/{id}` is API design that reflection cannot
 derive:
 
 ```vyrn
-// server/api/pastes.http.vyrn -- base path `/pastes`, from the stem.
+// pastes.http.vyrn
 import { http, Route, GET, POST } from "std/http"
 import { recent, byId, create } from http("./pastes")
 

@@ -1,0 +1,10 @@
+export fn sendMail(to: String, text: String) -> Result<Int64, String> {
+    return if to == "" { Err("no address") } else { Ok(text.byteLength) }
+}
+
+export fn signUp(address: String) -> Bool {
+    return match sendMail(address, "Welcome") {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
