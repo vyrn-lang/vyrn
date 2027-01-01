@@ -575,8 +575,8 @@ pub struct Program {
     /// Each protocol this module's own parse wrote in an `any P`, as it spelled
     /// it; a link keeps none.
     pub anys: std::collections::BTreeSet<String>,
-    /// The name of each intrinsic type this module's own parse wrote, a map literal's `Map`
-    /// included; a link keeps none.
+    /// The name of each intrinsic type and float type this module's own parse wrote, a map
+    /// literal's `Map` included; a link keeps none.
     pub heads: std::collections::BTreeSet<&'static str>,
     /// Where the clauses write a word ([`crate::core::check::word`]), by `(line, col)`:
     /// an editor takes none of them for a declared function's name.
@@ -5592,6 +5592,7 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
             }
             Expr::Field { field, .. } => self.0.push(field),
             Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
+            Expr::Float(..) => self.0.push("Float64"),
             _ => {}
         }
         true
@@ -5599,9 +5600,10 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target, and `Map` for a map literal. A local and a field count too, so the names hold every
-/// function and module state `b` reaches, before the link or after it: a
-/// namespace member `ns.f` is a field until the link resolves it.
+/// a store target, and the type of a map or a float literal. A local and a
+/// field count too, so the names hold every function and module state `b`
+/// reaches, before the link or after it: a namespace member `ns.f` is a field
+/// until the link resolves it.
 pub fn spelled<'a>(b: &'a Block, out: &mut Vec<&'a str>) {
     spelled_keyed(b, out, &mut |_, _| false);
 }

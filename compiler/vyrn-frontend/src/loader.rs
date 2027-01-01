@@ -1682,8 +1682,8 @@ pub const RT_MODULES: &[RtModule] = &[
     },
     // The float formatter. Desugared, because `@str` is type-directed and only
     // its float case is a call. `print` formats a float without `@str`, so it
-    // links the module too. Nearly every program links it; the direct backend's
-    // sweep (`Module::sweep`) drops it from a program that formats no float.
+    // links the module too. Nearly every program links it, and only one that
+    // writes a float takes its functions ([`FLOAT_STRS`]).
     RtModule {
         spec: "std/num",
         prefix: "num$",
@@ -1832,6 +1832,10 @@ pub const PLAN_TEXT: &str = "test$planText";
 /// `@str` is a call.
 pub const F64_STR: &str = "num$f64Str";
 pub const F32_STR: &str = "num$f32Str";
+
+/// Each float formatter with the type that brings it: a program that writes the type, or a
+/// literal of it, in no module has no value to format.
+const FLOAT_STRS: &[(&str, &[&str])] = &[(F64_STR, &["Float64"]), (F32_STR, &["Float32"])];
 
 /// The reserved spelling of `std/text`'s byte check, the one statement of what a
 /// `String` may hold, reached from `stringFromBytes`. It answers 0 for bytes that
@@ -9458,10 +9462,15 @@ type Waiting<'a> = (
     Vec<(usize, usize)>,
 );
 
-/// The names that bring the function `name` of `std/runtime` ([`RUNTIME_CALLS_FOR`]).
-fn brought_by(name: &str) -> &'static [&'static str] {
-    let row = RUNTIME_CALLS_FOR.iter().find(|(row, _)| *row == name);
-    row.map_or(&[], |(_, of)| of)
+/// The functions the emitter calls only for what some names spell, each with the prefix of its
+/// runtime module, its name there and those names ([`RUNTIME_CALLS_FOR`], [`FLOAT_STRS`]).
+fn called_for() -> impl Iterator<Item = (&'static str, &'static str, &'static [&'static str])> {
+    let runtime = (RUNTIME_CALLS_FOR.iter()).map(|(n, of)| (RUNTIME_PREFIX, *n, *of));
+    runtime.chain(
+        FLOAT_STRS
+            .iter()
+            .map(|(n, of)| ("num$", unprefixed(n), *of)),
+    )
 }
 
 /// Moves each function `n` names, or that the builtin `n` routes to, from
@@ -9872,10 +9881,9 @@ fn parse_reached(
                 by_name.push((n, (mi, ri)));
             }
         }
-        if modules[mi].injected == Some(RUNTIME_PREFIX) {
-            for (ri, r) in b.rows.iter().enumerate() {
-                by_name.extend(brought_by(b.name(r)).iter().map(|n| (*n, (mi, ri))));
-            }
+        for (_, f, of) in called_for().filter(|(p, ..)| modules[mi].injected == Some(p)) {
+            let rows = (b.rows.iter().enumerate()).filter(|(_, r)| b.name(r) == f);
+            by_name.extend(rows.flat_map(|(ri, _)| of.iter().map(move |n| (*n, (mi, ri)))));
         }
     }
     if by_name.is_empty() {
@@ -9926,7 +9934,10 @@ fn parse_reached(
                     names.extend(b.rows.iter().filter(|r| !r.gen).map(|r| b.name(r)));
                 }
             }
-            Some(Entries::Named(entries)) => names.extend(entries.iter().map(|e| unprefixed(e))),
+            Some(Entries::Named(entries)) => {
+                let fixed = |n: &&str| !called_for().any(|(_, row, _)| row == *n);
+                names.extend(entries.iter().map(|e| unprefixed(e)).filter(fixed));
+            }
             None => {}
         }
         for f in &m.program.functions {
@@ -9983,10 +9994,15 @@ fn parse_reached(
     if !std_given(opts) {
         let fixed = |n: &&str| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == n);
         names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n).filter(fixed));
-        for (_, of) in RUNTIME_CALLS_FOR {
-            let wrote = |n: &str| modules.iter().any(|m| m.writes_type(n));
-            names.extend(of.iter().filter(|n| wrote(n)));
-        }
+    }
+    // What a runtime module writes brings its own functions only once a module imports it: until
+    // then they run from the emitter's calls alone.
+    let imported = |m: &Module| (modules.iter()).any(|o| o.import_targets.contains(&m.key));
+    let emits = |p: &str| p != RUNTIME_PREFIX || !std_given(opts);
+    for (prefix, _, of) in called_for().filter(|(p, ..)| emits(p)) {
+        let wrote =
+            |m: &Module, n: &str| m.writes_type(n) && (m.injected != Some(prefix) || imported(m));
+        names.extend(of.iter().filter(|n| modules.iter().any(|m| wrote(m, n))));
     }
     // A call the engine adds names a runtime function by its reserved
     // spelling, which the link gives it after this walk.
