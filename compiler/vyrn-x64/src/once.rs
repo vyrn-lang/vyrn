@@ -5,7 +5,7 @@
 //! One scan gives each value a number, the same number to the same operation on the same
 //! numbers. A write of memory starts a new state of it, and a load belongs to a state.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 use wasmparser::{Operator, ValType};
 
@@ -322,8 +322,8 @@ struct Scan<'a> {
     holder: Vec<u32>,
     /// For each number the whole constant that it is, and whether that has 64 bits.
     fixed: Vec<Option<(bool, i64)>>,
-    /// The numbers of 32 bits that are never negative.
-    positive: HashSet<u32, BuildHasherDefault<Mix>>,
+    /// The bits that the value of a number may have, where not all.
+    bits: HashMap<u32, u64, BuildHasherDefault<Mix>>,
     stack: Vec<Value>,
     blocks: Vec<Block>,
     /// The place after the last operation that did more than work out a value.
@@ -461,6 +461,25 @@ impl<'a> Scan<'a> {
             self.entries.push(key);
             (n, at)
         });
+    }
+
+    /// The constant that a value is.
+    fn constant_of(&self, v: &Value) -> Option<i64> {
+        Some((*self.fixed.get(v.n as usize)?)?.1)
+    }
+
+    /// The bits that a value may have. One of 32 bits has no more, which this does not say.
+    fn may(&self, v: &Value) -> u64 {
+        match self.constant_of(v) {
+            Some(c) => c as u64,
+            None => self.bits.get(&v.n).copied().unwrap_or(u64::MAX),
+        }
+    }
+
+    fn limit(&mut self, n: u32, bits: u64) {
+        if bits != u64::MAX {
+            self.bits.insert(n, bits);
+        }
     }
 
     /// Whether a condition holds, where that is known.
@@ -631,7 +650,7 @@ pub fn once<'a>(
             .map(|l| if l < memory { l } else { NONE })
             .collect(),
         fixed: vec![None; memory as usize + 1],
-        positive: HashSet::default(),
+        bits: HashMap::default(),
         stack: Vec::new(),
         blocks: Vec::new(),
         clean: 0,
@@ -663,10 +682,21 @@ pub fn once<'a>(
             let scaled = matches!(kind, Kind::I32Mul | Kind::I64Mul)
                 && matches!(s.fixed.get(b.n as usize), Some(Some((_, 2 | 4 | 8))));
             let mut kind = kind;
-            if kind == Kind::I64ExtendI32S && s.positive.contains(&a.n) {
+            if kind == Kind::I64ExtendI32S && s.may(&a) >> 31 == 0 {
                 // The upper half is 0 already.
                 kind = Kind::I64ExtendI32U;
                 s.edit(here, here, Edit::Op(Operator::I64ExtendI32U));
+            }
+            if matches!(kind, Kind::I32And | Kind::I64And) {
+                // A constant with each bit that the value may have changes nothing.
+                let all = s
+                    .constant_of(&b)
+                    .is_some_and(|c| s.may(&a) & !(c as u64) == 0);
+                if let Some(from) = s.pure(&b).filter(|_| all) {
+                    s.edit(from, here, Edit::Cut);
+                    s.stack.push(a);
+                    continue;
+                }
             }
             let work = if scaled { 1 } else { work } + a.work + b.work;
             let (x, y) = if commutes(kind) && a.n > b.n {
@@ -696,17 +726,17 @@ pub fn once<'a>(
             }
             s.make((kind, x, y, 0), ty, v, here);
             let made = s.stack.last().expect("a value").n;
-            let whole = |v: &Value| s.fixed.get(v.n as usize).copied().flatten();
-            let positive = match kind {
-                Kind::I32And => [&a, &b]
-                    .into_iter()
-                    .any(|v| s.positive.contains(&v.n) || whole(v).is_some_and(|c| c.1 >> 31 == 0)),
-                Kind::I32ShrU => whole(&b).is_some_and(|c| c.1 & 31 != 0),
-                _ => false,
+            let (p, q) = (s.may(&a), s.may(&b));
+            let by = s.constant_of(&b);
+            let bits = match (kind, by) {
+                (Kind::I32And | Kind::I64And, _) => p & q,
+                (Kind::I32Or | Kind::I32Xor | Kind::I64Or | Kind::I64Xor, _) => p | q,
+                (Kind::I32ShrU, Some(by)) => (p & 0xFFFF_FFFF) >> (by & 31),
+                (Kind::I64ShrU, Some(by)) => p >> (by & 63),
+                (Kind::I64ExtendI32U | Kind::I32WrapI64, _) => p & 0xFFFF_FFFF,
+                _ => u64::MAX,
             };
-            if positive {
-                s.positive.insert(made);
-            }
+            s.limit(made, bits);
             if kind == Kind::I32Eqz {
                 // It says the opposite of what it is made of.
                 let top = s.stack.last_mut().expect("a value");
@@ -725,10 +755,16 @@ pub fn once<'a>(
                 s.loads.push((a.n, offset, bytes, key));
             }
             s.make(key, ty, a, here);
-            if matches!(kind, Kind::I32Load8U | Kind::I32Load16U) {
-                let made = s.stack.last().expect("a value").n;
-                s.positive.insert(made);
-            }
+            let made = s.stack.last().expect("a value").n;
+            s.limit(
+                made,
+                match kind {
+                    Kind::I32Load8U | Kind::I64Load8U => 0xFF,
+                    Kind::I32Load16U | Kind::I64Load16U => 0xFFFF,
+                    Kind::I64Load32U => 0xFFFF_FFFF,
+                    _ => u64::MAX,
+                },
+            );
             continue;
         }
         if let Some((bytes, offset)) = store(op) {

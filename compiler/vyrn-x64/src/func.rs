@@ -17,6 +17,7 @@ use crate::module::Module;
 use crate::near::near;
 use crate::once::once;
 use crate::reach::{reach, shift, MEMORY};
+use crate::sink::sink;
 use crate::target::{
     Alu, Cond, Float, FloatOp, Frame, Label, Lane, Mem, Narrow, Reg, Reloc, Round, Shift, Size,
     Target, Xmm,
@@ -265,6 +266,7 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ops = once(ops, &mut locals, ty.params().len());
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
+    let ops = sink(ops, locals.len(), ty.params().len());
     let ops = if m.wide {
         near(ops, locals.len(), ty.params().len())
     } else {

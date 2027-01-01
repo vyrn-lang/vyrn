@@ -21,6 +21,7 @@ mod once;
 mod pe;
 pub mod program;
 mod reach;
+mod sink;
 pub mod target;
 mod tidy;
 pub mod x64;

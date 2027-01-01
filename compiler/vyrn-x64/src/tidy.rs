@@ -2,6 +2,7 @@
 //! does not change while the copy is read, a value that is read once right after it is
 //! kept, and one that nothing reads. What is left needs fewer registers.
 
+use crate::choose::start;
 use wasmparser::Operator;
 
 /// What a scan finds of one local.
@@ -162,8 +163,28 @@ pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<
         }
     }
 
+    // The locals that only one store of a part reads.
+    let mut parts = vec![0i64; count];
+    for w in ops.windows(2) {
+        if let (Some(l), Some(bits)) = (read(&w[0]), stored(&w[1])) {
+            if reads[l as usize] == 1 && seen[l as usize].is_fixed() {
+                parts[l as usize] = bits;
+            }
+        }
+    }
+
     let mut out: Vec<Operator<'a>> = Vec::with_capacity(ops.len());
     for op in ops {
+        // A store writes the lowest bits alone, so what clears only others goes.
+        let bits = stored(&op).or(match op {
+            Operator::LocalSet { local_index } => Some(parts[local_index as usize]),
+            _ => None,
+        });
+        if let Some(bits) = bits.filter(|b| *b != 0) {
+            if masked(&out).is_some_and(|m| m & bits == bits) {
+                out.truncate(out.len() - 2);
+            }
+        }
         match op {
             Operator::LocalSet { local_index } if reads[local_index as usize] == 0 => {
                 match out.last() {
@@ -185,7 +206,10 @@ pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<
                     };
                     *tee = Operator::LocalSet { local_index };
                 }
-                _ => out.push(op),
+                _ => match start(&out) {
+                    Some(from) => out.truncate(from),
+                    None => out.push(op),
+                },
             },
             Operator::LocalGet { local_index } => {
                 let l = local_index as usize;
@@ -203,4 +227,23 @@ pub fn tidy<'a>(mut ops: Vec<Operator<'a>>, count: usize, params: usize) -> Vec<
         }
     }
     out
+}
+
+/// The bits of its value that a store of a part writes.
+fn stored(op: &Operator) -> Option<i64> {
+    match op {
+        Operator::I32Store8 { .. } | Operator::I64Store8 { .. } => Some(0xFF),
+        Operator::I32Store16 { .. } | Operator::I64Store16 { .. } => Some(0xFFFF),
+        Operator::I64Store32 { .. } => Some(0xFFFF_FFFF),
+        _ => None,
+    }
+}
+
+/// The bits that the last operation keeps.
+fn masked(ops: &[Operator]) -> Option<i64> {
+    match ops {
+        [.., Operator::I32Const { value }, Operator::I32And] => Some(i64::from(*value)),
+        [.., Operator::I64Const { value }, Operator::I64And] => Some(*value),
+        _ => None,
+    }
 }

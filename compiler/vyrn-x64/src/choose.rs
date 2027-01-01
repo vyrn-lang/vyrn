@@ -52,15 +52,19 @@ fn turns(op: &Operator) -> bool {
     )
 }
 
+/// How many values `op` takes, if it makes one and changes nothing.
+pub fn changeless(op: &Operator) -> Option<usize> {
+    match loaded(&mut op.clone()) {
+        Some(_) => Some(1),
+        None => makes(op).map(usize::from),
+    }
+}
+
 /// Where in `ops` the operations start that make its last value, if they change nothing.
 pub fn start(ops: &[Operator]) -> Option<usize> {
     let mut need = 1;
     for (at, op) in ops.iter().enumerate().rev() {
-        let takes = match loaded(&mut op.clone()) {
-            Some(_) => 1,
-            None => usize::from(makes(op)?),
-        };
-        need = need - 1 + takes;
+        need = need - 1 + changeless(op)?;
         if need == 0 {
             return Some(at);
         }
