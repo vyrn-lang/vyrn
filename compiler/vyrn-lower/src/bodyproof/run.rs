@@ -191,9 +191,9 @@ impl Walk<'_> {
     /// `v`, each state in it evaluated.
     fn settled(&mut self, v: ExprId) -> ExprId {
         let mut states = Vec::new();
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = vyrn_frontend::hash::QuickSet::default();
         self.states(v, &mut seen, &mut states);
-        let mut to = HashMap::new();
+        let mut to = QuickMap::default();
         for s in states {
             if let Some(at) = self.plain_state(s) {
                 to.insert(s, at);
@@ -206,7 +206,7 @@ impl Walk<'_> {
     fn states(
         &mut self,
         v: ExprId,
-        seen: &mut std::collections::HashSet<ExprId>,
+        seen: &mut vyrn_frontend::hash::QuickSet<ExprId>,
         out: &mut Vec<ExprId>,
     ) {
         if !seen.insert(v) {

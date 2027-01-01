@@ -403,7 +403,7 @@ impl Bdd {
 
     /// The nodes reachable from `roots`, leaves excluded.
     fn size(&self, roots: &[Ref]) -> usize {
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = vyrn_frontend::hash::QuickSet::default();
         let mut todo: Vec<Ref> = roots.to_vec();
         while let Some(r) = todo.pop() {
             if Bdd::leaf(r) || !seen.insert(r) {
@@ -676,7 +676,7 @@ impl<'d> Table<'d> {
             root,
             level,
             &mut atoms,
-            &mut std::collections::HashSet::new(),
+            &mut vyrn_frontend::hash::QuickSet::default(),
         );
         let (vals, mut vars) = vars_of(&atoms);
         let n = vals.len();
@@ -794,7 +794,12 @@ impl<'d> Table<'d> {
         let mut sets = Vec::new();
         for &p in &parts {
             let mut mine = QuickMap::default();
-            self.atoms(p, level, &mut mine, &mut std::collections::HashSet::new());
+            self.atoms(
+                p,
+                level,
+                &mut mine,
+                &mut vyrn_frontend::hash::QuickSet::default(),
+            );
             if mine.values().any(|a| !a.defs.is_empty()) || self.has_trap(p) {
                 return None;
             }
@@ -897,7 +902,7 @@ impl<'d> Table<'d> {
         id: Id,
         level: Level,
         out: &mut QuickMap<Id, Atom>,
-        seen: &mut std::collections::HashSet<Id>,
+        seen: &mut vyrn_frontend::hash::QuickSet<Id>,
     ) {
         if !seen.insert(id) {
             return;
@@ -1589,9 +1594,9 @@ impl<'b> Walk<'_, '_, 'b> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use vyrn_frontend::hash::QuickMap;
 
-    type Decl = HashMap<String, vyrn_frontend::ast::TypeDecl>;
+    type Decl = QuickMap<String, vyrn_frontend::ast::TypeDecl>;
 
     fn every(_: &Body, _: &Rhs) -> bool {
         true
@@ -1751,7 +1756,7 @@ mod tests {
     /// signed and unsigned, over every comparison of two sides.
     #[test]
     fn atoms_with_one_key_agree_everywhere() {
-        let decls = Decl::new();
+        let decls = Decl::default();
         let mut seen = 0;
         for bits in 3..=6u8 {
             for signed in [true, false] {
@@ -1761,8 +1766,8 @@ mod tests {
                     ty: Ty::Int { bits, signed },
                 };
                 let sides = b.sides(bits, signed);
-                let mut by_key: HashMap<Id, Vec<V>> = HashMap::new();
-                let mut tables: HashMap<Vec<V>, Vec<Id>> = HashMap::new();
+                let mut by_key: QuickMap<Id, Vec<V>> = QuickMap::default();
+                let mut tables: QuickMap<Vec<V>, Vec<Id>> = QuickMap::default();
                 for &l in &sides {
                     for &r in &sides {
                         for op in CMP {
@@ -1782,7 +1787,7 @@ mod tests {
                     .sum();
                 let mut same = 0;
                 for ks in tables.values() {
-                    let mut c: HashMap<Id, usize> = HashMap::new();
+                    let mut c: QuickMap<Id, usize> = QuickMap::default();
                     for k in ks {
                         *c.entry(*k).or_default() += 1;
                     }
@@ -1932,7 +1937,7 @@ mod tests {
             ("2 * x == 0, x == 0", twice_eq_0, eq_x0, false),
             ("x + 1 > y, x >= y", succ_gt_y, ge_xy, false),
         ];
-        let decls = Decl::new();
+        let decls = Decl::default();
         for (name, l, r, holds) in rules {
             for bits in 3..=6u8 {
                 for signed in [true, false] {
@@ -2000,7 +2005,7 @@ mod tests {
     /// with its rewritten twin `!!((f && true) || false)`.
     #[test]
     fn the_boolean_layer_is_sound_and_keeps_twins_together() {
-        let decls = Decl::new();
+        let decls = Decl::default();
         let mut t = Table::new(&decls, &every);
         let mut b = Ints {
             t: &mut t,
@@ -2019,7 +2024,7 @@ mod tests {
             }
         }
         let mut rng = Lcg(7);
-        let mut keyed: HashMap<Id, Vec<V>> = HashMap::new();
+        let mut keyed: QuickMap<Id, Vec<V>> = QuickMap::default();
         for i in 0..4000 {
             let f = formula(b.t, &pool, 4, &mut rng);
             let k = b.id(f);
@@ -2069,7 +2074,7 @@ mod tests {
     /// its conjuncts reorder and each normalizes on its own.
     #[test]
     fn a_wide_conjunction_splits_into_its_parts() {
-        let decls = Decl::new();
+        let decls = Decl::default();
         let mut t = Table::new(&decls, &every);
         let n = BUDGET.atoms as u32 + 1;
         let mut xs: Vec<Id> = (0..n).map(|i| cmp0(&mut t, i, Pr::Gt, 0)).collect();
@@ -2090,7 +2095,7 @@ mod tests {
     /// with each pair adjacent, which sifting finds.
     #[test]
     fn sifting_finds_an_order_within_the_node_budget() {
-        let decls = Decl::new();
+        let decls = Decl::default();
         let mut t = Table::new(&decls, &every);
         let eqs: Vec<Id> = (0..8)
             .map(|i| {
@@ -2112,7 +2117,7 @@ mod tests {
     /// each part that fits, so a rewritten atom inside still joins.
     #[test]
     fn past_the_budget_each_part_that_fits_is_decided() {
-        let decls = Decl::new();
+        let decls = Decl::default();
         let mut t = Table::new(&decls, &every);
         let n = BUDGET.atoms as u32 + 1;
         let mut xs: Vec<Id> = (0..n - 1).map(|i| cmp0(&mut t, i, Pr::Gt, 0)).collect();

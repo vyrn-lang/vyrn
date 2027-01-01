@@ -15,9 +15,9 @@
 //! A failure is `error`, a word, the reason, and the bytes that tell the other
 //! side.
 
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Arc;
+use vyrn_frontend::hash::QuickMap;
 
 use rustls::pki_types::{pem::PemObject, CertificateDer, ServerName};
 use rustls::{ClientConfig, ClientConnection};
@@ -31,14 +31,14 @@ pub struct Clients {
     /// adds one ([`crate::wasmrun::Run::test_roots`]).
     extra: Vec<Vec<u8>>,
     /// By the PEM roots each trusts, "" for the web's.
-    built: HashMap<String, Arc<ClientConfig>>,
+    built: QuickMap<String, Arc<ClientConfig>>,
 }
 
 impl Clients {
     pub fn new(extra: Vec<Vec<u8>>) -> Clients {
         Clients {
             extra,
-            built: HashMap::new(),
+            built: QuickMap::default(),
         }
     }
 
@@ -130,7 +130,7 @@ impl Session {
 #[derive(Default)]
 pub struct Sessions {
     next: u64,
-    open: HashMap<u64, Session>,
+    open: QuickMap<u64, Session>,
 }
 
 impl Sessions {

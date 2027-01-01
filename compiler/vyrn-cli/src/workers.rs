@@ -2,8 +2,9 @@
 //! module and run the jobs its own instance starts. A job and its result cross as images, the
 //! bytes `std/par` lays out, so no two threads share a memory.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use vyrn_frontend::hash::QuickMap;
 
 /// A span of one instance's memory: the address it had there, and its bytes.
 pub struct Image {
@@ -16,7 +17,7 @@ pub struct Image {
 #[derive(Default)]
 struct Board {
     queue: VecDeque<(i32, Image)>,
-    ends: HashMap<i32, Option<Image>>,
+    ends: QuickMap<i32, Option<Image>>,
     /// Set when the program's instance is gone: a worker stops at its next look.
     closed: bool,
 }

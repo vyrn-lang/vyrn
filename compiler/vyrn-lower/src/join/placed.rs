@@ -2,7 +2,7 @@
 //! names.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::{Capability, NodeId, Type};
 use vyrn_frontend::core::check::{Check, Guard, Raises, Why};
@@ -386,14 +386,14 @@ fn binds(ss: &[St]) -> Vec<Name> {
 
 /// Names for a copy of rows, each new in the body.
 pub(super) struct Fresh<'a> {
-    to: HashMap<Name, Name>,
+    to: QuickMap<Name, Name>,
     names: &'a mut Vec<NameInfo>,
 }
 
 impl<'a> Fresh<'a> {
     fn of(names: &'a mut Vec<NameInfo>) -> Self {
         Fresh {
-            to: HashMap::new(),
+            to: QuickMap::default(),
             names,
         }
     }

@@ -23,7 +23,7 @@
 //! The givens and [`writes`] are the model the certificates trust: what a
 //! row means and which names it writes.
 
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::Capability;
 use vyrn_frontend::ast::Type;
@@ -293,8 +293,8 @@ pub(crate) struct Certifier {
 /// The names the certifier cites, and the constants one `check` built.
 #[derive(Default)]
 struct Cache {
-    names: HashMap<&'static str, vyrn_logic::Name>,
-    consts: HashMap<(&'static str, usize), ExprId>,
+    names: QuickMap<&'static str, vyrn_logic::Name>,
+    consts: QuickMap<(&'static str, usize), ExprId>,
 }
 
 impl Certifier {
@@ -538,9 +538,9 @@ struct Ob<'e, 's> {
     ords: Vec<Order>,
     /// The local each word at each order stands for, a predicate on
     /// sequences: the obligation holds of every predicate its laws hold of.
-    words: HashMap<(usize, usize), ExprId>,
+    words: QuickMap<(usize, usize), ExprId>,
     /// The local each law the obligation assumes is.
-    premises: HashMap<Premise, ExprId>,
+    premises: QuickMap<Premise, ExprId>,
 }
 
 type Res<T> = Result<T, String>;
@@ -572,8 +572,8 @@ impl<'e, 's> Ob<'e, 's> {
             depth: 0,
             laws,
             ords: orders.to_vec(),
-            words: HashMap::new(),
-            premises: HashMap::new(),
+            words: QuickMap::default(),
+            premises: QuickMap::default(),
         };
         let z = ob.env.store().zero();
         let one = ob.env.store().succ(z);
@@ -860,7 +860,7 @@ impl<'e, 's> Ob<'e, 's> {
 
     // Propositions.
 
-    fn elem(&mut self, t: Tm, at: &HashMap<Tm, ExprId>) -> ExprId {
+    fn elem(&mut self, t: Tm, at: &QuickMap<Tm, ExprId>) -> ExprId {
         match t {
             Tm::Val(x) => self.vars[x as usize],
             Tm::Last(x) => self.last(x),
@@ -878,7 +878,7 @@ impl<'e, 's> Ob<'e, 's> {
             ord,
         });
         let (rel, _) = self.order(r.ord)?;
-        let none = HashMap::new();
+        let none = QuickMap::default();
         let (lo, hi) = (self.elem(r.lo, &none), self.elem(r.hi, &none));
         Ok(self.app(rel, &[lo, hi]))
     }
@@ -886,7 +886,7 @@ impl<'e, 's> Ob<'e, 's> {
     /// The relation of `r` between its terms, with no guard, in its canonical
     /// order: a fact and the goal it closes are one term, whichever direction
     /// each was stated in.
-    fn rel_body(&mut self, r: Rel, at: &HashMap<Tm, ExprId>) -> Res<ExprId> {
+    fn rel_body(&mut self, r: Rel, at: &QuickMap<Tm, ExprId>) -> Res<ExprId> {
         let r = self.canon(r);
         let (rel, _) = self.order(r.ord)?;
         let (lo, hi) = (self.elem(r.lo, at), self.elem(r.hi, at));
@@ -996,7 +996,7 @@ impl<'e, 's> Ob<'e, 's> {
     /// `r` under its guards: for each `Taken(t)` term, every `y` that
     /// `opt t = some y`, then for each `Last(m)` term, `arr m` nonempty.
     fn guarded(&mut self, r: Rel) -> Res<ExprId> {
-        let mut at = HashMap::new();
+        let mut at = QuickMap::default();
         let mut bound = Vec::new();
         let guards = Self::guards(r);
         for g in &guards {
@@ -1096,8 +1096,8 @@ impl<'e, 's> Ob<'e, 's> {
                 if pre.dead {
                     return Ok(());
                 }
-                let mut pre_v: HashMap<Name, u32> = HashMap::new();
-                let mut post_v: HashMap<Name, u32> = HashMap::new();
+                let mut pre_v: QuickMap<Name, u32> = QuickMap::default();
+                let mut post_v: QuickMap<Name, u32> = QuickMap::default();
                 let pre_props = self.props(pre, &mut pre_v)?;
                 for (_, h) in &pre_props {
                     let _ = h;
@@ -1162,7 +1162,7 @@ impl<'e, 's> Ob<'e, 's> {
                     let (getters, vars) = (self.getters.clone(), self.vars.len());
                     let built = self.built.clone();
                     let (words, premises) = (self.words.clone(), self.premises.clone());
-                    let mut vs = HashMap::new();
+                    let mut vs = QuickMap::default();
                     let ps = self.props(i, &mut vs)?;
                     for (p, _) in ps {
                         self.hyp(p)?;
@@ -1185,7 +1185,7 @@ impl<'e, 's> Ob<'e, 's> {
                 if st.dead {
                     return Ok(());
                 }
-                let mut vs = HashMap::new();
+                let mut vs = QuickMap::default();
                 let ps = self.props(st, &mut vs)?;
                 for (p, _) in ps {
                     self.hyp(p)?;
@@ -1200,7 +1200,7 @@ impl<'e, 's> Ob<'e, 's> {
         }
     }
 
-    fn name_var(&mut self, vs: &mut HashMap<Name, u32>, n: Name) -> u32 {
+    fn name_var(&mut self, vs: &mut QuickMap<Name, u32>, n: Name) -> u32 {
         if let Some(x) = vs.get(&n) {
             return *x;
         }
@@ -1210,7 +1210,7 @@ impl<'e, 's> Ob<'e, 's> {
     }
 
     /// The propositions `st` states, over `vs`.
-    fn props(&mut self, st: &State, vs: &mut HashMap<Name, u32>) -> Res<Vec<(P, ())>> {
+    fn props(&mut self, st: &State, vs: &mut QuickMap<Name, u32>) -> Res<Vec<(P, ())>> {
         let mut out = Vec::new();
         self.each_prop(st, &mut |n, ob| ob.name_var(vs, n), &mut out);
         Ok(out.into_iter().map(|p| (p, ())).collect())
@@ -1304,11 +1304,11 @@ impl<'e, 's> Ob<'e, 's> {
     fn given(
         &mut self,
         g: &Given,
-        pre: &mut HashMap<Name, u32>,
-        post: &mut HashMap<Name, u32>,
+        pre: &mut QuickMap<Name, u32>,
+        post: &mut QuickMap<Name, u32>,
     ) -> Vec<P> {
         let mut pv = |n: Name, ob: &mut Self| ob.name_var(pre, n);
-        let qv = |n: Name, ob: &mut Self, pre: &mut HashMap<Name, u32>| match post.get(&n) {
+        let qv = |n: Name, ob: &mut Self, pre: &mut QuickMap<Name, u32>| match post.get(&n) {
             Some(x) => *x,
             None => ob.name_var(pre, n),
         };
@@ -1444,7 +1444,7 @@ impl<'e, 's> Ob<'e, 's> {
             P::Nil(x) => self.nil_of(x),
             P::Full(x) => {
                 let mut ctx = Ctx {
-                    at: HashMap::new(),
+                    at: QuickMap::default(),
                     known: Vec::new(),
                 };
                 self.term(Tm::Last(x), &mut ctx)?.1
@@ -1676,7 +1676,7 @@ impl<'e, 's> Ob<'e, 's> {
     /// `r`, with its guards: introduces each, then finds a chain.
     fn rel(&mut self, r: Rel) -> Option<ExprId> {
         let guards = Self::guards(r);
-        let mut at: HashMap<Tm, ExprId> = HashMap::new();
+        let mut at: QuickMap<Tm, ExprId> = QuickMap::default();
         let mut known: Vec<(Tm, ExprId)> = Vec::new();
         let mut bound = Vec::new();
         for g in &guards {
@@ -1712,7 +1712,7 @@ impl<'e, 's> Ob<'e, 's> {
     fn rel_in(
         &mut self,
         r: Rel,
-        at: &HashMap<Tm, ExprId>,
+        at: &QuickMap<Tm, ExprId>,
         known: &[(Tm, ExprId)],
     ) -> Option<ExprId> {
         let goal = self.rel_body(r, at).ok()?;
@@ -1737,7 +1737,7 @@ impl<'e, 's> Ob<'e, 's> {
 /// The element each guarded term stands for where its guard holds, and the
 /// guard's proof.
 struct Ctx {
-    at: HashMap<Tm, ExprId>,
+    at: QuickMap<Tm, ExprId>,
     known: Vec<(Tm, ExprId)>,
 }
 
@@ -2157,7 +2157,7 @@ impl Certifier {
             carries, frames, implications, opaques, Ensures, Flow, Head, Implied, Keyed, Opaque,
             Term as Element, To,
         };
-        let decls: HashMap<String, vyrn_frontend::ast::TypeDecl> = HashMap::new();
+        let decls: QuickMap<String, vyrn_frontend::ast::TypeDecl> = QuickMap::default();
         let orders = vyrn_frontend::order::Names::default();
         let atoms = opaques(f, &decls, &orders).map_err(|(_, r)| r.render())?;
         let atoms: Vec<_> = atoms.into_iter().filter(|(k, _)| k.is_none()).collect();
@@ -2526,7 +2526,7 @@ impl<'e, 's> Ob<'e, 's> {
                     strict,
                     ord,
                 };
-                let rel = self.rel_body(r, &HashMap::new());
+                let rel = self.rel_body(r, &QuickMap::default());
                 let snoc = self.seq("std.seqmodel.snoc", &[self.v, arr, self.vars[y as usize]]);
                 let p = self.word_pred(w, ord);
                 let ps = self.app(p, &[snoc]);

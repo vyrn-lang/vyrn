@@ -7,8 +7,9 @@
 //! `(protocol, type)`, and an impl of `MustUse`, `Owned` or `Copy` outside its type's module.
 
 use crate::ast::NodeMap;
+use crate::hash::{QuickMap, QuickSet};
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::ast::*;
@@ -135,7 +136,7 @@ impl ModuleResolver for WithRoot<'_> {
 }
 
 /// A resolver over an in-memory map, for tests.
-pub struct MapResolver(pub HashMap<String, String>);
+pub struct MapResolver(pub QuickMap<String, String>);
 
 impl ModuleResolver for MapResolver {
     fn read(&self, resolved: &str) -> Result<String, String> {
@@ -253,7 +254,7 @@ impl<'a> RecordingResolver<'a> {
     }
     /// The recorded reads, in first-read order, deduplicated by path.
     pub fn into_reads(self) -> Vec<(String, String)> {
-        let mut seen = HashSet::new();
+        let mut seen = QuickSet::default();
         self.reads
             .into_inner()
             .into_iter()
@@ -404,7 +405,7 @@ fn stamp_sites(program: &mut Program, file: &str, key: &str) {
 }
 
 /// The local names of the module's imports of `std/assert`'s `panic`.
-fn panic_locals(program: &Program) -> HashSet<String> {
+fn panic_locals(program: &Program) -> QuickSet<String> {
     let home = |i: &&ImportDecl| match &i.source {
         ImportSource::Path(p) => p.strip_suffix(".vyrn").unwrap_or(p) == "std/assert",
         ImportSource::Generator { .. } => false,
@@ -428,7 +429,7 @@ fn panic_locals(program: &Program) -> HashSet<String> {
 fn site_stamp<'a>(
     file: &'a str,
     key: &'a str,
-    locals: &'a HashSet<String>,
+    locals: &'a QuickSet<String>,
 ) -> impl FnMut(&mut Expr) + 'a {
     let unsited = file.strip_suffix(".vyrn") == Some(RUNTIME_SPEC);
     let std = file.starts_with("std/");
@@ -719,7 +720,7 @@ pub const PAGE_MODULES: &[&str] = include!(concat!(env!("OUT_DIR"), "/page_modul
 #[derive(Default, Clone)]
 pub struct LoadOptions {
     pub std_root: Option<String>,
-    pub aliases: std::collections::HashMap<String, String>,
+    pub aliases: crate::hash::QuickMap<String, String>,
     /// The manifest's directory, slash-separated, empty for the current one;
     /// `None` without a manifest.
     pub alias_base: Option<String>,
@@ -796,7 +797,7 @@ fn audience_objection(
     imported: &str,
     line: usize,
     opts: &LoadOptions,
-    real_paths: &mut HashMap<String, Option<String>>,
+    real_paths: &mut QuickMap<String, Option<String>>,
 ) -> Option<Diagnostic> {
     use crate::audience;
     let map = opts.audience.as_ref()?;
@@ -833,7 +834,7 @@ fn same_file(
     a: &str,
     b: &str,
     opts: &LoadOptions,
-    real_paths: &mut HashMap<String, Option<String>>,
+    real_paths: &mut QuickMap<String, Option<String>>,
 ) -> bool {
     if a == b {
         return true;
@@ -850,13 +851,13 @@ fn same_file(
 fn real_path(
     p: &str,
     opts: &LoadOptions,
-    real_paths: &mut HashMap<String, Option<String>>,
+    real_paths: &mut QuickMap<String, Option<String>>,
 ) -> Option<String> {
     learn_real_path(p, opts, real_paths);
     real_paths[p].clone()
 }
 
-fn learn_real_path(p: &str, opts: &LoadOptions, real_paths: &mut HashMap<String, Option<String>>) {
+fn learn_real_path(p: &str, opts: &LoadOptions, real_paths: &mut QuickMap<String, Option<String>>) {
     if real_paths.contains_key(p) {
         return;
     }
@@ -1007,7 +1008,7 @@ pub(crate) fn admits(
     exporter: &str,
     importer: Judged<'_>,
     opts: &LoadOptions,
-    real_paths: &mut HashMap<String, Option<String>>,
+    real_paths: &mut QuickMap<String, Option<String>>,
 ) -> bool {
     to.is_empty()
         || to.iter().any(|spec| {
@@ -1057,8 +1058,8 @@ pub(crate) fn spoken(importer: &str, key: &str, opts: &LoadOptions) -> String {
 /// `clashed` name is refused already.
 fn foreign_kernel_impls(
     modules: &[Module],
-    owner: &HashMap<&str, (&str, bool)>,
-    clashed: &HashSet<&str>,
+    owner: &QuickMap<&str, (&str, bool)>,
+    clashed: &QuickSet<&str>,
     spellings: &Spellings,
     opts: &LoadOptions,
 ) -> Vec<Diagnostic> {
@@ -1112,9 +1113,9 @@ struct Module {
     /// module synthesized from JSON Schema.
     hash: Option<String>,
     /// [`program_ref_names`] of `program` as loaded, before `link` renames.
-    refs: Rc<HashSet<String>>,
+    refs: Rc<QuickSet<String>>,
     /// [`Parsed::gen_refs`].
-    gen_refs: Rc<HashSet<String>>,
+    gen_refs: Rc<QuickSet<String>>,
     /// The parse whose cut bodies ([`Parsed::bodies`]) `program`'s empty and
     /// given ones stand for.
     cut: Option<Rc<Parsed>>,
@@ -1127,7 +1128,7 @@ struct Module {
     joins: Option<String>,
     /// The linked names its `T.f(..)` calls resolved to, which it sees as an
     /// importer sees what it imports.
-    type_calls: HashSet<String>,
+    type_calls: QuickSet<String>,
     /// The specifier the load linked this module by without an import: a
     /// type's home on a mention, or a builtin's runtime module.
     linked_by: Option<&'static str>,
@@ -1168,11 +1169,11 @@ impl Module {
 struct Work {
     modules: Vec<Module>,
     /// `false` = loading, `true` = loaded.
-    states: HashMap<String, bool>,
+    states: QuickMap<String, bool>,
     /// A generator import's resolved-inputs key, mapped to the banner of the first
     /// module synthesized for it. Two imports whose path arguments
     /// resolve alike, however spelled, share one module and its state.
-    identities: HashMap<String, String>,
+    identities: QuickMap<String, String>,
     origins: crate::origin::OriginMaps,
     /// Warnings of a load that succeeds. They travel beside the
     /// program and never change an exit code or its output.
@@ -1181,10 +1182,10 @@ struct Work {
     stack: Vec<String>,
     /// `key -> manifest::real_path(key)`. A file's identity does not change
     /// during a load, and [`runtime_fence`] asks for the same keys on every edge.
-    real_paths: HashMap<String, Option<String>>,
+    real_paths: QuickMap<String, Option<String>>,
     /// Each generation input's hash as this load read it ([`current_input_hash`]),
     /// which the linked program carries on ([`Seen`]).
-    inputs: HashMap<String, Option<String>>,
+    inputs: QuickMap<String, Option<String>>,
     /// Each generator program this load checked ([`checked_generator`]).
     checked: CheckedGens,
     /// The exported gen fns of each module [`unlinked_import`] left out, by key,
@@ -1194,7 +1195,7 @@ struct Work {
     /// ([`ahead::run`]), and `None` where it runs each as it meets it.
     ahead: Option<String>,
     /// The modules whose generators the generator cache missed in this load.
-    missed: HashSet<String>,
+    missed: QuickSet<String>,
 }
 
 /// The key the link registers `m`'s declarations under: the module its
@@ -1359,7 +1360,7 @@ fn no_std_module(
     spec: &str,
     imp: &crate::ast::ImportDecl,
     target: &str,
-    refs: &HashSet<String>,
+    refs: &QuickSet<String>,
     diags: &[Diagnostic],
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
@@ -1384,7 +1385,7 @@ fn no_std_module(
     let root = normalize(opts.std_root.as_deref()?);
     let modules = std_modules(&root, resolver);
     // The modules that export each name, and for each such module the names only it does.
-    let mut homes: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut homes: QuickMap<&str, Vec<&str>> = QuickMap::default();
     for (home, key) in modules.iter().filter(|(m, _)| !m.contains('.')) {
         let Ok(source) = resolver.read(key) else {
             continue;
@@ -2200,7 +2201,7 @@ pub fn load_with_origins(
 /// protocol member's. So its body is held to the member's, and a call of either holds a
 /// function to the parameter's.
 fn member_effects(p: &mut Program) {
-    let mut bounds: HashMap<String, &MethodSig> = HashMap::new();
+    let mut bounds: QuickMap<String, &MethodSig> = QuickMap::default();
     for imp in &p.impls {
         let Some(decl) = p.protocols.iter().rev().find(|d| d.name == imp.protocol) else {
             continue;
@@ -2230,7 +2231,7 @@ fn member_effects(p: &mut Program) {
 /// then held to it like any result clause, and a caller reads it. A prelude
 /// protocol's clause stays with the prelude's tables.
 fn member_clauses(p: &mut Program) {
-    let mut clauses: HashMap<String, (&MethodSig, Expr)> = HashMap::new();
+    let mut clauses: QuickMap<String, (&MethodSig, Expr)> = QuickMap::default();
     for imp in &p.impls {
         let Some(decl) = p.protocols.iter().rev().find(|d| d.name == imp.protocol) else {
             continue;
@@ -2265,7 +2266,7 @@ fn member_clauses(p: &mut Program) {
 /// impl member `f`.
 pub(crate) fn member_clause(sig: &MethodSig, mut c: Expr, f: &Function) -> Expr {
     let declared = (sig.recv.iter().map(|_| "self")).chain(sig.names.iter().map(String::as_str));
-    let names: HashMap<&str, String> = std::iter::zip(declared, &f.params)
+    let names: QuickMap<&str, String> = std::iter::zip(declared, &f.params)
         .map(|(d, g)| (d, g.name.to_string()))
         .collect();
     crate::project::walk_bare(&mut c, &mut |e| {
@@ -2424,19 +2425,19 @@ fn load_modules(
     let opts = paged.as_ref().unwrap_or(opts);
     let mut w = Work {
         modules: Vec::new(),
-        states: HashMap::new(),
-        identities: HashMap::new(),
+        states: QuickMap::default(),
+        identities: QuickMap::default(),
         origins: crate::origin::OriginMaps::new(),
         warnings: Vec::new(),
         stack: Vec::new(),
-        real_paths: HashMap::new(),
-        inputs: HashMap::new(),
+        real_paths: QuickMap::default(),
+        inputs: QuickMap::default(),
         checked: Vec::new(),
         unlinked: BTreeMap::new(),
         // A generator's own load is one of those the outermost runs side by side.
         ahead: (opts.nest.depth == 0 && !gen_cache_off() && crate::par::threads() > 1)
             .then(|| root_source.to_string()),
-        missed: HashSet::new(),
+        missed: QuickSet::default(),
     };
 
     fn visit(
@@ -2599,7 +2600,7 @@ fn load_modules(
                 cut: None,
                 unclosed: false,
                 joins: None,
-                type_calls: HashSet::new(),
+                type_calls: QuickSet::default(),
                 linked_by: None,
             };
             module.refs = Rc::new(program_ref_names(&module.program));
@@ -2848,7 +2849,7 @@ fn load_modules(
             cut: cut.then(|| parsed.clone()),
             unclosed: false,
             joins: None,
-            type_calls: HashSet::new(),
+            type_calls: QuickSet::default(),
             linked_by: None,
         });
         Ok(())
@@ -2972,7 +2973,7 @@ fn load_modules(
         let Ok(target) = resolve_spec(spec, &root_key, opts) else {
             continue;
         };
-        let root_file = || same_file(&root_key, &target, opts, &mut HashMap::new());
+        let root_file = || same_file(&root_key, &target, opts, &mut QuickMap::default());
         if !w.states.contains_key(&target) && !root_file() {
             let Ok(text) = resolver.read(&target) else {
                 continue;
@@ -3056,8 +3057,8 @@ const GEN_DEPTH_MAX: u32 = 32;
 thread_local! {
     /// Each generation input's last content and its hash, by path; see
     /// [`current_input_hash`].
-    static HASHES: std::cell::RefCell<HashMap<String, InputHash>> =
-        std::cell::RefCell::new(HashMap::new());
+    static HASHES: std::cell::RefCell<QuickMap<String, InputHash>> =
+        std::cell::RefCell::new(QuickMap::default());
 }
 
 /// One module text's parse, and the facts the loader reads from that text
@@ -3066,11 +3067,11 @@ struct Parsed {
     /// [`program_ref_names`] of the parsed program. No edit `visit` makes to a module
     /// (attribution, panic sites, the dropped `std/result` import) moves a
     /// reference name.
-    refs: Rc<HashSet<String>>,
+    refs: Rc<QuickSet<String>>,
     /// The names of `refs` that only the bodies of an imported std module's
     /// `gen fn`s spell. Such a body runs in its generator's own load, so
     /// elsewhere its mention of a builtin links no runtime module.
-    gen_refs: Rc<HashSet<String>>,
+    gen_refs: Rc<QuickSet<String>>,
     /// The top-level functions an imported std module's parse cut: `program`
     /// holds an empty block for each, and an [`interface_parse`]'s leaves them
     /// out.
@@ -3087,7 +3088,7 @@ struct Parsed {
 struct Mentions(String);
 
 impl Mentions {
-    fn of(names: HashSet<String>) -> Mentions {
+    fn of(names: QuickSet<String>) -> Mentions {
         let mut names: Vec<String> = names.into_iter().collect();
         names.sort();
         Mentions(
@@ -3117,7 +3118,7 @@ struct Bodies {
     source: Rc<str>,
     /// The method-form names the module answers to, which a body's and a
     /// declaration's parse read.
-    answers: HashSet<String>,
+    answers: QuickSet<String>,
     /// A line per row: the numbers [`Row::read`] reads, then its name and its
     /// type parameters, each after a space. The interface entry holds it.
     table: Rc<str>,
@@ -3712,12 +3713,12 @@ fn place(functions: &mut Vec<Function>, read: Vec<Function>) {
 
 thread_local! {
     /// Parsed modules by content hash, for a load in a session; see [`remember`].
-    static PARSE_CACHE: std::cell::RefCell<HashMap<String, (Program, Rc<Parsed>)>> =
-        std::cell::RefCell::new(HashMap::new());
+    static PARSE_CACHE: std::cell::RefCell<QuickMap<String, (Program, Rc<Parsed>)>> =
+        std::cell::RefCell::new(QuickMap::default());
     /// Generator cache entries as `(inputs, output)`, by lookup key; see
     /// `run_generator`.
-    static GEN_ENTRIES: std::cell::RefCell<HashMap<String, Rc<CacheEntry>>> =
-        std::cell::RefCell::new(HashMap::new());
+    static GEN_ENTRIES: std::cell::RefCell<QuickMap<String, Rc<CacheEntry>>> =
+        std::cell::RefCell::new(QuickMap::default());
 }
 
 /// A module text's key in [`PARSE_CACHE`]. Non-cryptographic: this key never
@@ -3785,7 +3786,7 @@ fn std_module(key: &str, opts: &LoadOptions) -> Option<String> {
         module.strip_suffix(".vyrn").map(str::to_string)
     };
     below(key, root).or_else(|| {
-        let mut real_paths = HashMap::new();
+        let mut real_paths = QuickMap::default();
         let real = real_path(key, opts, &mut real_paths)?;
         below(&real, &real_path(root, opts, &mut real_paths)?)
     })
@@ -3966,7 +3967,7 @@ fn module_parse(
     if !errors.is_empty() {
         return Err(in_key(errors));
     }
-    let mut gen_refs = HashSet::new();
+    let mut gen_refs = QuickSet::default();
     let (bodies, mentions, refs) = match skimmed {
         Some(s) => {
             // A body that may mention a runtime builtin is parsed here, so
@@ -4260,8 +4261,8 @@ fn interface_parse(
 /// The member names of every prelude constructor protocol
 /// ([`ProtocolDecl::is_ctor`]). A call alone reaches one, so a field of its
 /// name (`bd.fold`) reaches none.
-fn called() -> &'static HashSet<&'static str> {
-    static CALLED: std::sync::LazyLock<HashSet<&'static str>> = std::sync::LazyLock::new(|| {
+fn called() -> &'static QuickSet<&'static str> {
+    static CALLED: std::sync::LazyLock<QuickSet<&'static str>> = std::sync::LazyLock::new(|| {
         (crate::prelude::PROTOCOLS.iter())
             .filter(|p| p.ctor)
             .flat_map(|p| p.members.iter().map(|m| m.name))
@@ -4283,7 +4284,7 @@ fn spelled_calling<'b>(body: &'b Block, names: &mut Vec<&'b str>) {
 fn calls_only(body: &Block, names: &mut Vec<&str>, from: usize) {
     let members = called();
     if names[from..].iter().any(|n| members.contains(n)) {
-        let mut calls: HashSet<&str> = HashSet::new();
+        let mut calls: QuickSet<&str> = QuickSet::default();
         crate::ast::each_expr(body, &mut |e| {
             if let Expr::Call { name, .. } = e {
                 calls.extend(members.get(name.as_str()));
@@ -4344,15 +4345,15 @@ fn deferred_blocks(program: &Program, b: &Bodies, text: &str) -> Vec<std::ops::R
 /// so every other line stands; a row per cut function; and the names the cut
 /// bodies would add to [`Parsed::refs`] and [`Parsed::mentions`].
 struct Interface {
-    refs: HashSet<String>,
+    refs: QuickSet<String>,
     /// [`Parsed::gen_refs`].
-    gen_refs: HashSet<String>,
+    gen_refs: QuickSet<String>,
     mentions: Mentions,
     /// The method-form names the module answers to ([`Bodies::answers`]),
     /// which its text, cut of its functions, may not declare.
-    answers: HashSet<String>,
+    answers: QuickSet<String>,
     /// The rows whose bodies spell their module's mutable state.
-    stateful: HashSet<String>,
+    stateful: QuickSet<String>,
     /// A `line:col` line per import the module's parse keeps: the text still
     /// holds the ones only its tests use ([`parser::test_only_imports`]).
     imports: String,
@@ -4388,7 +4389,7 @@ impl Interface {
         };
         let deferred = deferred_blocks(&program, b, text);
         let mut spells = String::new();
-        let state: HashSet<&str> = (program.globals.iter())
+        let state: QuickSet<&str> = (program.globals.iter())
             .filter(|g| g.mutable)
             .map(|g| g.name.as_str())
             .collect();
@@ -4400,7 +4401,7 @@ impl Interface {
         // The parse flattens impl members after the top-level functions, and
         // the rows run in source order.
         cut.sort_unstable_by_key(|f| (f.line, f.col));
-        let mut stateful = HashSet::new();
+        let mut stateful = QuickSet::default();
         let homes = Keys::default();
         for f in cut.into_iter().chain(flat) {
             let row = b
@@ -4506,7 +4507,7 @@ impl Interface {
     /// imports, each after its length in bytes, then the cut text.
     fn render(&self, key: &str) -> String {
         let mut body = String::new();
-        let set = |body: &mut String, names: &HashSet<String>| {
+        let set = |body: &mut String, names: &QuickSet<String>| {
             let mut names: Vec<&String> = names.iter().collect();
             names.sort();
             body.push_str(&format!("{}\n", names.len()));
@@ -4556,7 +4557,7 @@ impl Interface {
             *rest = &tail[len..];
             Some(Mentions(text.to_string()))
         };
-        let names = |rest: &mut &str| -> Option<HashSet<String>> {
+        let names = |rest: &mut &str| -> Option<QuickSet<String>> {
             let (n, tail) = rest.split_once('\n')?;
             *rest = tail;
             (0..n.parse::<usize>().ok()?)
@@ -4643,8 +4644,8 @@ fn read_closed<'b>(
     m: &Module,
     b: &'b Bodies,
     modules: &[Module],
-    read: &mut HashMap<String, Option<String>>,
-) -> Option<HashSet<&'b str>> {
+    read: &mut QuickMap<String, Option<String>>,
+) -> Option<QuickSet<&'b str>> {
     if gen_cache_off() {
         return None;
     }
@@ -4807,8 +4808,8 @@ fn unlinked_import(
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
     (real_paths, read): (
-        &mut HashMap<String, Option<String>>,
-        &mut HashMap<String, Option<String>>,
+        &mut QuickMap<String, Option<String>>,
+        &mut QuickMap<String, Option<String>>,
     ),
 ) -> Option<GenFns> {
     if opts.artifacts.is_some()
@@ -4871,7 +4872,7 @@ fn recorded_gens(
     root_key: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
-    read: &mut HashMap<String, Option<String>>,
+    read: &mut QuickMap<String, Option<String>>,
 ) -> Option<GenFns> {
     let line = |n: &crate::ast::ImportName| {
         (program.imports.iter()).find_map(|i| match &i.source {
@@ -4884,7 +4885,7 @@ fn recorded_gens(
         .iter()
         .find_map(line)
         .filter(|_| !gen_cache_off())?;
-    let empty = HashMap::new();
+    let empty = QuickMap::default();
     let consts: Option<Vec<_>> = (args.iter())
         .map(|a| crate::consteval::eval(a, &empty))
         .collect();
@@ -4907,7 +4908,7 @@ struct CacheEntry {
 
 /// A settled stamp per recorded file input, by the input's path. An input with
 /// none is read and hashed.
-type Stamps = HashMap<String, crate::manifest::Stamp>;
+type Stamps = QuickMap<String, crate::manifest::Stamp>;
 
 /// A generation's output and what it depends on.
 pub(crate) struct Generated {
@@ -4956,15 +4957,15 @@ fn run_generator(
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
     home: Option<(&str, GenFn)>,
-    states: &HashMap<String, bool>,
-    identities: &mut HashMap<String, String>,
-    shared: (&mut HashMap<String, Option<String>>, &mut CheckedGens),
+    states: &QuickMap<String, bool>,
+    identities: &mut QuickMap<String, String>,
+    shared: (&mut QuickMap<String, Option<String>>, &mut CheckedGens),
     root_key: &str,
 ) -> Result<(String, Option<Generated>), Vec<Diagnostic>> {
     let err = |rule: Rule| -> Vec<Diagnostic> { vec![load_error(importer, root_key, line, rule)] };
 
     // Arguments must be compile-time constants.
-    let empty = HashMap::new();
+    let empty = QuickMap::default();
     let mut consts = Vec::with_capacity(args.len());
     for a in args {
         match crate::consteval::eval(a, &empty) {
@@ -5118,7 +5119,7 @@ fn annotate(
             if ret != Type::Named("Code".into()) {
                 return Err(at(rule!(GenImportNotCode, name, ret = ret.to_string())));
             }
-            let empty = HashMap::new();
+            let empty = QuickMap::default();
             let consts: Option<Vec<_>> = args
                 .iter()
                 .map(|e| crate::consteval::eval(e, &empty))
@@ -5143,21 +5144,21 @@ fn annotate(
     // loaded module that declares it does. ponytail: a name two loaded
     // modules declare reads the first; a resolver per import scope if one
     // generator ever reads a second.
-    let mut types: HashMap<String, TypeDecl> = HashMap::new();
+    let mut types: QuickMap<String, TypeDecl> = QuickMap::default();
     let loaded = w.modules.iter().map(|m| &m.program);
     for p in std::iter::once(&*program).chain(loaded) {
         for t in &p.type_decls {
             types.entry(t.name.clone()).or_insert_with(|| {
                 let mut t = t.clone();
                 for a in &mut t.annotations {
-                    body_expr_mut(&mut a.expr, &HashSet::new(), &mut Declared(&p.imports));
+                    body_expr_mut(&mut a.expr, &QuickSet::default(), &mut Declared(&p.imports));
                 }
                 t
             });
         }
     }
     let std_root = opts.std_root.as_deref();
-    let mut specifiers: HashMap<Option<Name>, String> = HashMap::new();
+    let mut specifiers: QuickMap<Option<Name>, String> = QuickMap::default();
     for t in types.values() {
         if let Some(m) = t.module.as_ref().filter(|m| *m != key) {
             let spec = || import_specifier(dir_of(key), m, std_root);
@@ -5245,7 +5246,7 @@ fn annotate(
         // The output reads this module's names as its own and the names this
         // module imports, so it holds a copy of each import it does not make. This module
         // is judged by its own, so the copy has no line, as an import no one wrote.
-        let binds: HashSet<String> = (out.program.imports.iter())
+        let binds: QuickSet<String> = (out.program.imports.iter())
             .flat_map(|i| {
                 i.names
                     .iter()
@@ -5293,7 +5294,7 @@ impl Declared<'_> {
 }
 
 impl BodyVisitMut for Declared<'_> {
-    fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &mut Expr, _: &QuickSet<String>) -> bool {
         match e {
             Expr::Field {
                 expr, field, line, ..
@@ -5431,7 +5432,7 @@ pub fn call_generator(
     let (module, name) = match held {
         Some((_, found)) => found?,
         None => {
-            let (mut seen, mut texts) = (HashSet::new(), Vec::new());
+            let (mut seen, mut texts) = (QuickSet::default(), Vec::new());
             let found = gen_export(
                 &key,
                 prefix,
@@ -5479,7 +5480,7 @@ pub fn run_gen_fn(
         opts,
         resolver,
         engine,
-        (&mut HashMap::new(), &mut Vec::new()),
+        (&mut QuickMap::default(), &mut Vec::new()),
     );
     generated.map(|g| g.written)
 }
@@ -5492,8 +5493,8 @@ thread_local! {
     /// [`gen_export`]'s answers by module, prefix and arity, for the editor's
     /// per-keystroke calls; an answer stands while every text it read reads the
     /// same.
-    static GEN_EXPORTS: std::cell::RefCell<HashMap<(String, String, usize), GenExport>> =
-        std::cell::RefCell::new(HashMap::new());
+    static GEN_EXPORTS: std::cell::RefCell<QuickMap<(String, String, usize), GenExport>> =
+        std::cell::RefCell::new(QuickMap::default());
 }
 
 /// The companion and name of the first exported `gen fn` of `arity`
@@ -5506,7 +5507,7 @@ fn gen_export(
     arity: usize,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
-    seen: &mut HashSet<String>,
+    seen: &mut QuickSet<String>,
     texts: &mut Vec<(String, Option<String>)>,
 ) -> Option<(String, String)> {
     if !seen.insert(key.to_string()) {
@@ -5559,7 +5560,7 @@ fn run_resolved(
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
-    shared: (&mut HashMap<String, Option<String>>, &mut CheckedGens),
+    shared: (&mut QuickMap<String, Option<String>>, &mut CheckedGens),
 ) -> Result<Generated, Vec<Diagnostic>> {
     let Site { line, root_key } = site;
     let err = |rule: Rule| -> Vec<Diagnostic> { vec![load_error(importer, root_key, line, rule)] };
@@ -5715,7 +5716,7 @@ pub(crate) fn generation(
     inner: &LoadOptions,
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
-    (read, checked): (&mut HashMap<String, Option<String>>, &mut CheckedGens),
+    (read, checked): (&mut QuickMap<String, Option<String>>, &mut CheckedGens),
 ) -> Result<Generated, GenFault> {
     let keys =
         (cache && !gen_cache_off()).then(|| generator_cache_keys(gen_mod_key, name, &call, inner));
@@ -5834,12 +5835,12 @@ fn cached(
     gen_mod_key: &str,
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
-    read: &mut HashMap<String, Option<String>>,
+    read: &mut QuickMap<String, Option<String>>,
 ) -> Option<Rc<CacheEntry>> {
     // `inputs` comes from the entry and so agrees with itself: an empty or
     // forged list passes `all`. The call site decides first: an entry that
     // does not record `gen_mod_key` is not this generation.
-    let valid = |e: &CacheEntry, read: &mut HashMap<String, Option<String>>| {
+    let valid = |e: &CacheEntry, read: &mut QuickMap<String, Option<String>>| {
         e.inputs.iter().any(|(path, _)| path == gen_mod_key)
             && all_fresh(&e.inputs, &e.stamps, resolver, read)
     };
@@ -5893,7 +5894,7 @@ fn all_fresh(
     inputs: &[(String, String)],
     stamps: &Stamps,
     resolver: &dyn ModuleResolver,
-    read: &mut HashMap<String, Option<String>>,
+    read: &mut QuickMap<String, Option<String>>,
 ) -> bool {
     inputs.iter().all(|(path, hash)| {
         let unchanged = !read.contains_key(path)
@@ -5949,8 +5950,8 @@ pub(crate) struct CheckedGen {
 thread_local! {
     /// Checked generator programs for [`call_generator`], by module and load
     /// context; an entry stands while every source hashes the same.
-    static CHECKED_GENS: std::cell::RefCell<HashMap<String, Rc<CheckedGen>>> =
-        std::cell::RefCell::new(HashMap::new());
+    static CHECKED_GENS: std::cell::RefCell<QuickMap<String, Rc<CheckedGen>>> =
+        std::cell::RefCell::new(QuickMap::default());
 }
 
 /// The options of a generator's load and of every load its run makes, when
@@ -6001,7 +6002,7 @@ fn checked_generator(
     inner: &LoadOptions,
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
-    (read, held): (&mut HashMap<String, Option<String>>, &mut CheckedGens),
+    (read, held): (&mut QuickMap<String, Option<String>>, &mut CheckedGens),
 ) -> Result<Rc<CheckedGen>, Result<Vec<Diagnostic>, String>> {
     // The gen fn the program serves: `name`, or for a std module every gen fn
     // it exports, written as the empty name ([`keep_reached`]).
@@ -6027,7 +6028,7 @@ fn checked_generator(
     });
     if let Some(k) = &memo_key {
         let hit = CHECKED_GENS.with(|m| m.borrow().get(k).cloned());
-        let mut fresh = |c: &CheckedGen| all_fresh(&c.sources, &Stamps::new(), resolver, read);
+        let mut fresh = |c: &CheckedGen| all_fresh(&c.sources, &Stamps::default(), resolver, read);
         if let Some(c) = hit.filter(|c| c.describable && (c.checked || !check) && fresh(c)) {
             return Ok(c);
         }
@@ -6375,7 +6376,7 @@ impl EntryKeys<'_> {
 fn current_input_hash(
     resolver: &dyn ModuleResolver,
     path: &str,
-    inputs: &mut HashMap<String, Option<String>>,
+    inputs: &mut QuickMap<String, Option<String>>,
 ) -> Option<String> {
     if let Some(hit) = inputs.get(path) {
         return hit.clone();
@@ -6681,7 +6682,7 @@ fn read_cache_entry(
     // No `with_capacity(n)`: `n` comes from the file, and a truncated write can
     // make it `usize::MAX`, which aborts on the allocation.
     let mut inputs = Vec::new();
-    let mut stamps = Stamps::new();
+    let mut stamps = Stamps::default();
     for _ in 0..n {
         read_input_line(line()?, &mut inputs, &mut stamps)?;
     }
@@ -6771,18 +6772,18 @@ fn read_input_line(l: &str, inputs: &mut Vec<(String, String)>, stamps: &mut Sta
 /// shares it, and two compare equal and print alike, as
 /// [`crate::session::SessionRef`]s do.
 #[derive(Clone, Default)]
-pub struct Seen(Option<std::sync::Arc<std::sync::Mutex<HashMap<String, Option<String>>>>>);
+pub struct Seen(Option<std::sync::Arc<std::sync::Mutex<QuickMap<String, Option<String>>>>>);
 
 impl Seen {
-    fn of(found: HashMap<String, Option<String>>) -> Seen {
+    fn of(found: QuickMap<String, Option<String>>) -> Seen {
         Seen(Some(std::sync::Arc::new(std::sync::Mutex::new(found))))
     }
 
     /// Runs `f` on the table; on an empty one where no load filled it.
-    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut HashMap<String, Option<String>>) -> R) -> R {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&mut QuickMap<String, Option<String>>) -> R) -> R {
         match &self.0 {
             Some(m) => f(&mut m.lock().unwrap_or_else(|e| e.into_inner())),
-            None => f(&mut HashMap::new()),
+            None => f(&mut QuickMap::default()),
         }
     }
 }
@@ -6841,7 +6842,7 @@ impl Inputs {
     /// Reads what [`Inputs::render`] wrote, a line at a time from `line`.
     pub fn read<'t>(line: &mut impl FnMut() -> Option<&'t str>) -> Option<Inputs> {
         let n: usize = line()?.parse().ok()?;
-        let (mut hashes, mut stamps) = (Vec::new(), Stamps::new());
+        let (mut hashes, mut stamps) = (Vec::new(), Stamps::default());
         for _ in 0..n {
             read_input_line(line()?, &mut hashes, &mut stamps)?;
         }
@@ -7072,7 +7073,7 @@ fn theorem_imports(
         m.program.theorems.iter().chain(&m.program.lemmas)
     }
     let module = |key: &str| (key != root_key).then(|| Name::from(key));
-    let mut real_paths = HashMap::new();
+    let mut real_paths = QuickMap::default();
     let mut out = Vec::new();
     // Each name that is a theorem's, by its module, import and place there.
     // Most imports name none, so nothing is built for them.
@@ -7163,27 +7164,27 @@ fn resolve_aliases(
     theorem_imports: &[crate::ast::TheoremImport],
 ) -> Spellings {
     // By module key, the theorems its imports bind.
-    let mut theorems: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut theorems: QuickMap<String, QuickSet<String>> = QuickMap::default();
     for i in theorem_imports {
         let into = i.into.as_deref().unwrap_or(root_key).to_string();
         theorems.entry(into).or_default().insert(i.local.clone());
     }
-    let no_theorems = HashSet::new();
+    let no_theorems = QuickSet::default();
     let theorems = |key: &str| theorems.get(key).unwrap_or(&no_theorems);
     // Top-level decl names per module.
-    let mut module_decls: HashMap<&str, HashSet<&str>> = HashMap::new();
-    let (no_names, no_exports) = (HashSet::new(), HashSet::new());
+    let mut module_decls: QuickMap<&str, QuickSet<&str>> = QuickMap::default();
+    let (no_names, no_exports) = (QuickSet::default(), QuickSet::default());
     // The declarations and binders that spell a `__from`, which only a minted
     // name may equal: `rename_apart` mints one no other name spells. Most
     // programs never rename, so it fills on first use.
-    let mut minted: Option<HashSet<String>> = None;
+    let mut minted: Option<QuickSet<String>> = None;
     for m in modules.iter() {
         (module_decls.entry(&m.key).or_default()).extend(decls(&m.program).map(|d| d.name));
     }
 
     // Each intrinsic and the module that declares it under its own spelling.
-    let mut intrinsics: HashSet<(&str, &str)> = HashSet::new();
-    let mut intrinsic_names: HashSet<&str> = HashSet::new();
+    let mut intrinsics: QuickSet<(&str, &str)> = QuickSet::default();
+    let mut intrinsic_names: QuickSet<&str> = QuickSet::default();
     for m in modules.iter().filter(|m| m.injected.is_none()) {
         for f in m.program.functions.iter().filter(|f| f.is_intrinsic) {
             intrinsics.insert((&f.name, &m.key));
@@ -7194,11 +7195,11 @@ fn resolve_aliases(
     // Exported decl names per module: what a namespace import reaches.
     // `name_module_count` counts the modules declaring each name, so a
     // namespaced export is renamed only when its name would collide.
-    let mut module_exports: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut module_exports: QuickMap<String, QuickSet<String>> = QuickMap::default();
     // The records with no field, whose bare name is a value: `None.map(f)`.
-    let mut bare_records: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut name_module_count: HashMap<&str, usize> = HashMap::new();
+    let mut bare_records: QuickMap<String, QuickSet<String>> = QuickMap::default();
+    let mut aliases: QuickMap<String, QuickSet<String>> = QuickMap::default();
+    let mut name_module_count: QuickMap<&str, usize> = QuickMap::default();
     for m in modules.iter() {
         for t in &m.program.type_decls {
             if crate::types::names(t) || crate::types::decl_name(&t.base).is_some() {
@@ -7220,11 +7221,11 @@ fn resolve_aliases(
 
     // Namespace bindings: module key -> [(ns name, target module)],
     // checked for collisions before any reference is reinterpreted.
-    let mut ns_bindings: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut ns_bindings: QuickMap<String, Vec<(String, String)>> = QuickMap::default();
     for m in modules.iter() {
         let mine = module_decls.get(m.key.as_str()).unwrap_or(&no_names);
         let import_locals = import_locals(&m.program);
-        let mut seen_ns: HashSet<String> = HashSet::new();
+        let mut seen_ns: QuickSet<String> = QuickSet::default();
         let binds = ns_bindings.entry(m.key.clone()).or_default();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             let Some(ns) = &imp.namespace else { continue };
@@ -7254,7 +7255,7 @@ fn resolve_aliases(
     }
 
     // (target module, original) -> fresh symbol, for every rename apart.
-    let mut foreign_renames: Renames = HashMap::new();
+    let mut foreign_renames: Renames = QuickMap::default();
     // Rename `name`, as `target` declares it, apart from every other name in the
     // program, once, whichever rule asks: co-naming, a namespaced
     // export or name privacy.
@@ -7266,7 +7267,7 @@ fn resolve_aliases(
         }
         let minted = minted.get_or_insert_with(|| {
             let decls = module_decls.values().flatten().copied();
-            let mut out: HashSet<String> = (decls.filter(|n| n.contains(MINTED)))
+            let mut out: QuickSet<String> = (decls.filter(|n| n.contains(MINTED)))
                 .map(str::to_string)
                 .collect();
             for m in modules.iter() {
@@ -7337,7 +7338,7 @@ fn resolve_aliases(
     // Protocol method names across every module. A method call dispatches to an
     // impl before a free function, so an argument-bearing call to one of these
     // names is method sugar, not a direct use of an aliased import's original.
-    let method_surface: HashSet<String> = modules
+    let method_surface: QuickSet<String> = modules
         .iter()
         .flat_map(|m| m.program.protocols.iter())
         .flat_map(|p| p.methods.iter().map(|sig| sig.name.clone()))
@@ -7347,7 +7348,7 @@ fn resolve_aliases(
     for m in modules.iter() {
         let mine = module_decls.get(m.key.as_str()).unwrap_or(&no_names);
         // local name -> (target module, original name) of the import that bound it.
-        let mut locals_seen: HashMap<&str, (&str, &str)> = HashMap::new();
+        let mut locals_seen: QuickMap<&str, (&str, &str)> = QuickMap::default();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             for n in &imp.names {
                 let local = n.local();
@@ -7391,7 +7392,7 @@ fn resolve_aliases(
         // defines or bare-imports it, or a builtin has it: the name means the
         // builtin beside another module's declaration of it. Caught before the reference rewrite fuses
         // alias and original.
-        let bare_imported: HashSet<&str> = m
+        let bare_imported: QuickSet<&str> = m
             .program
             .imports
             .iter()
@@ -7437,12 +7438,12 @@ fn resolve_aliases(
     // flat namespace, so an export whose name another module also declares is
     // renamed to a fresh symbol. `ns.member` and a selective importer both
     // resolve to it; a unique name keeps its spelling.
-    let namespaced_targets: HashSet<String> = ns_bindings
+    let namespaced_targets: QuickSet<String> = ns_bindings
         .values()
         .flatten()
         .map(|(_, t)| t.clone())
         .collect();
-    // Sorted at both levels: `namespaced_targets` is a `HashSet`, and the order
+    // Sorted at both levels: `namespaced_targets` is a `QuickSet`, and the order
     // decides which module gets `__from0`, so the linked program must not
     // depend on it.
     let mut namespaced_targets: Vec<String> = namespaced_targets.into_iter().collect();
@@ -7528,8 +7529,8 @@ fn resolve_aliases(
     // both flat (its own and bare imports). Every home but the first, sorted,
     // is renamed apart; a module that sees two is `link`'s DeclaredByBothLinked.
     // An extern keeps its spelling, because a rename severs the host ABI.
-    let home_of: HashMap<&str, &str> = modules.iter().map(|m| (m.key.as_str(), home(m))).collect();
-    let renamed: HashSet<(&str, &str)> = (foreign_renames.iter())
+    let home_of: QuickMap<&str, &str> = modules.iter().map(|m| (m.key.as_str(), home(m))).collect();
+    let renamed: QuickSet<(&str, &str)> = (foreign_renames.iter())
         .flat_map(|(k, r)| r.keys().map(move |n| (k.as_str(), n.as_str())))
         .collect();
     let mut rows: Vec<(&str, &str, &str)> = Vec::new();
@@ -7560,7 +7561,7 @@ fn resolve_aliases(
         if exporters.is_empty() {
             break;
         }
-        let mut seen: HashMap<&str, BTreeSet<&str>> = HashMap::new();
+        let mut seen: QuickMap<&str, BTreeSet<&str>> = QuickMap::default();
         for d in decls(&m.program).filter(|d| exporters.contains_key(d.name)) {
             seen.entry(d.name).or_default().insert(home(m));
         }
@@ -7596,7 +7597,7 @@ fn resolve_aliases(
     // Its own module does so where a bound or an impl names it.
     // `no_protocols` holds the linked names of those no bound may name: a bound
     // means the protocol in any module.
-    let mut no_protocols: HashSet<String> = HashSet::new();
+    let mut no_protocols: QuickSet<String> = QuickSet::default();
     for m in modules.iter().filter(|m| m.injected.is_none()) {
         for d in decls(&m.program).filter(|d| !d.injected && !d.is_extern) {
             let means_compilers = |o: &&Module| {
@@ -7624,9 +7625,9 @@ fn resolve_aliases(
     }
 
     // Pass 2: per-module reference-rewrite maps (alias or local -> resolved decl).
-    let mut rewrites: HashMap<String, HashMap<String, String>> = HashMap::new();
+    let mut rewrites: QuickMap<String, QuickMap<String, String>> = QuickMap::default();
     for m in modules.iter() {
-        let mut mine: HashMap<String, String> = HashMap::new();
+        let mut mine: QuickMap<String, String> = QuickMap::default();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             for n in &imp.names {
                 let renamed = foreign_renames.get(target).and_then(|r| r.get(&n.original));
@@ -7704,7 +7705,7 @@ fn resolve_aliases(
     let spellings = spellings(modules, &foreign_renames, &name_module_count, root_key);
     // The type heads of each module's `T.f(..)` calls, as written: passes 3 and
     // 4 leave such a call's name to pass 5, as they leave a namespace's.
-    let written_heads: Vec<HashMap<String, String>> = modules
+    let written_heads: Vec<QuickMap<String, String>> = modules
         .iter()
         .map(|m| type_heads_of(m, modules, homes))
         .collect();
@@ -7757,15 +7758,15 @@ fn resolve_aliases(
     // Pass 5: resolve `ns.member` and `T.f(..)` uses in each module to the
     // program-wide symbol. After the alias rewrites, which touch only plain
     // names. The walk is scope-aware: a local shadows a namespace.
-    let type_heads: Vec<HashMap<String, String>> = modules
+    let type_heads: Vec<QuickMap<String, String>> = modules
         .iter()
         .map(|m| type_heads_of(m, modules, homes))
         .collect();
     // The functions of each module's `impl T { .. }` blocks, as `T.f`.
-    let module_owned: HashMap<String, HashSet<String>> = (modules.iter())
+    let module_owned: QuickMap<String, QuickSet<String>> = (modules.iter())
         .filter_map(|m| {
             let owned = m.program.functions.iter().map(|f| &f.name);
-            let owned: HashSet<String> = owned
+            let owned: QuickSet<String> = owned
                 .filter(|n| crate::ast::owner_of(n).is_some())
                 .map(Name::to_string)
                 .collect();
@@ -7773,15 +7774,15 @@ fn resolve_aliases(
         })
         .collect();
     // The names of protocol members with no receiver: `T.wrap(x)` may call one.
-    let statics: HashSet<String> = (modules.iter())
+    let statics: QuickSet<String> = (modules.iter())
         .flat_map(|m| m.program.protocols.iter().flat_map(|p| &p.methods))
         .filter(|s| s.recv.is_none())
         .map(|s| s.name.clone())
         .collect();
     for (m, types) in modules.iter_mut().zip(type_heads) {
-        let binds: HashMap<String, String> = match ns_bindings.get(&m.key) {
+        let binds: QuickMap<String, String> = match ns_bindings.get(&m.key) {
             Some(b) if !b.is_empty() => b.iter().cloned().collect(),
-            _ if !types.is_empty() => HashMap::new(),
+            _ if !types.is_empty() => QuickMap::default(),
             _ => continue,
         };
         let mut nr = NsResolver {
@@ -7794,7 +7795,7 @@ fn resolve_aliases(
             aliases: &aliases,
             statics: &statics,
             types,
-            type_calls: HashSet::new(),
+            type_calls: QuickSet::default(),
             theorems: theorems(&m.key),
             module_key: m.key.clone(),
             root_key: root_key.to_string(),
@@ -7823,7 +7824,7 @@ fn linked_homes(
             crate::ast::ImportSource::Generator { .. } => None,
         });
     let linked = (modules.iter()).filter_map(|m| Some((m.linked_by?, &m.key)));
-    let mut real_paths = HashMap::new();
+    let mut real_paths = QuickMap::default();
     fn name(k: &str) -> Option<&std::ffi::OsStr> {
         std::path::Path::new(k).file_stem()
     }
@@ -7854,7 +7855,7 @@ fn type_heads_of(
     m: &Module,
     modules: &[Module],
     homes: &BTreeMap<&str, String>,
-) -> HashMap<String, String> {
+) -> QuickMap<String, String> {
     let p = &m.program;
     let declares =
         |m: &Module, t: &str| (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == t);
@@ -7871,7 +7872,7 @@ fn type_heads_of(
         }
         homes.get(t).cloned()
     };
-    let mut out = HashMap::new();
+    let mut out = QuickMap::default();
     let bodies = (p.functions.iter())
         .chain(
             p.impls
@@ -7913,7 +7914,7 @@ fn type_heads_of(
 fn spellings(
     modules: &[Module],
     renames: &Renames,
-    name_module_count: &HashMap<&str, usize>,
+    name_module_count: &QuickMap<&str, usize>,
     root_key: &str,
 ) -> Spellings {
     let mut out = Spellings {
@@ -7992,8 +7993,8 @@ const MINTED: &str = "__from";
 /// Adds every name a body of `p` binds that spells [`MINTED`] to `out`:
 /// parameters, `let`s, loop variables, pattern binders and lambda parameters.
 /// A renamed reference must not resolve to one of them.
-fn bound_names(p: &Program, out: &mut HashSet<String>) {
-    struct Binders<'a>(&'a mut HashSet<String>);
+fn bound_names(p: &Program, out: &mut QuickSet<String>) {
+    struct Binders<'a>(&'a mut QuickSet<String>);
 
     impl BodyVisit<'_> for Binders<'_> {
         fn bind(&mut self, name: &str, _: usize, _: usize, _: LocalKind, _: Option<&Type>) {
@@ -8022,10 +8023,10 @@ fn each_body<'a>(p: &'a Program, v: &mut impl BodyVisit<'a>) {
         .chain(p.tests.iter().map(|t| &t.body))
         .chain(p.benches.iter().map(|b| &b.body));
     for b in blocks {
-        body_block(b, &mut HashSet::new(), v);
+        body_block(b, &mut QuickSet::default(), v);
     }
     for g in &p.globals {
-        body_expr(&g.init, &HashSet::new(), v);
+        body_expr(&g.init, &QuickSet::default(), v);
     }
 }
 
@@ -8041,10 +8042,10 @@ fn walk_bodies<'a, V: BodyVisit<'a>>(p: &'a Program, v: &mut V) {
     }
     let tests = p.tests.iter().map(|t| &t.body);
     for b in tests.chain(p.benches.iter().map(|b| &b.body)) {
-        body_block(b, &mut HashSet::new(), v);
+        body_block(b, &mut QuickSet::default(), v);
     }
     for g in &p.globals {
-        body_expr(&g.init, &HashSet::new(), v);
+        body_expr(&g.init, &QuickSet::default(), v);
     }
 }
 
@@ -8100,7 +8101,7 @@ impl<'a> Foreign<'a> {
 fn captured<'a>(
     m: &'a Module,
     ns: &'a [(String, String)],
-    exports: &HashMap<String, HashSet<String>>,
+    exports: &QuickMap<String, QuickSet<String>>,
 ) -> BTreeSet<(&'a str, &'a str)> {
     /// Whether a body binds a name that `exports` hold.
     struct Shares<'a, F: Fn(&str) -> bool>(&'a F, bool);
@@ -8124,7 +8125,7 @@ fn captured<'a>(
                 || self.foreign.aliased.iter().any(|(a, ..)| *a == name)
         }
 
-        fn expr(&mut self, e: &'a Expr, locals: &HashSet<String>) -> bool {
+        fn expr(&mut self, e: &'a Expr, locals: &QuickSet<String>) -> bool {
             if locals.is_empty() {
                 return true;
             }
@@ -8173,30 +8174,30 @@ crate::body_scope_descent!(
 /// name, not a value: a bare use of it is an error.
 struct NsResolver<'a> {
     /// The module's in-scope namespaces: `ns` name -> target module key.
-    ns: HashMap<String, String>,
+    ns: QuickMap<String, String>,
     foreign_renames: &'a Renames,
     /// The written name of each renamed declaration: a `T.f(..)` head reads
     /// as its module wrote it.
     spellings: &'a Spellings,
     /// Exported decl names (originals) per module: the namespace-reachable surface.
-    module_exports: &'a HashMap<String, HashSet<String>>,
+    module_exports: &'a QuickMap<String, QuickSet<String>>,
     /// The functions of each module's `impl T { .. }` blocks, as `T.f`.
-    module_owned: &'a HashMap<String, HashSet<String>>,
-    bare_records: &'a HashMap<String, HashSet<String>>,
+    module_owned: &'a QuickMap<String, QuickSet<String>>,
+    bare_records: &'a QuickMap<String, QuickSet<String>>,
     /// By module, the types that name another type, whose functions the
     /// checker finds (`ctor::name_unions`).
-    aliases: &'a HashMap<String, HashSet<String>>,
+    aliases: &'a QuickMap<String, QuickSet<String>>,
     /// The names of protocol members with no receiver, which `T.name(..)`
     /// calls through `T`'s impls ([`CallForm::Static`]).
-    statics: &'a HashSet<String>,
+    statics: &'a QuickSet<String>,
     /// The types the module sees, by linked name, each with its home module
     /// key: `T.f(..)` calls `f` of that module's `impl T { .. }`.
-    types: HashMap<String, String>,
+    types: QuickMap<String, String>,
     /// The linked names the `T.f(..)` calls resolved to ([`Module::type_calls`]).
-    type_calls: HashSet<String>,
+    type_calls: QuickSet<String>,
     /// The theorems the module's imports bind, `ns.name` among them, which a
     /// tactic cites as written ([`Program::theorem_imports`]).
-    theorems: &'a HashSet<String>,
+    theorems: &'a QuickSet<String>,
     module_key: String,
     root_key: String,
     opts: &'a LoadOptions,
@@ -8240,9 +8241,9 @@ impl NsResolver<'_> {
         self.types = types;
         for f in &mut p.functions {
             for a in &mut f.annotations {
-                body_expr_mut(&mut a.expr, &HashSet::new(), self);
+                body_expr_mut(&mut a.expr, &QuickSet::default(), self);
             }
-            let mut locals: HashSet<String> =
+            let mut locals: QuickSet<String> =
                 f.params.iter().map(|pm| pm.name.to_string()).collect();
             self.walk_type_positions_fn(f, &locals.clone());
             if let Some(b) = f.body.written_mut() {
@@ -8252,7 +8253,7 @@ impl NsResolver<'_> {
         for im in &mut p.impls {
             im.types_mut().for_each(|t| self.rewrite_type(t));
             for m in &mut im.methods {
-                let mut locals: HashSet<String> =
+                let mut locals: QuickSet<String> =
                     m.params.iter().map(|pm| pm.name.to_string()).collect();
                 self.walk_type_positions_fn(m, &locals.clone());
                 if let Some(b) = m.body.written_mut() {
@@ -8262,7 +8263,7 @@ impl NsResolver<'_> {
             // A projection is an ordinary body the loader never flattened, so
             // its `ns.member` uses resolve like any other.
             for pl in &mut im.places {
-                let mut locals: HashSet<String> =
+                let mut locals: QuickSet<String> =
                     pl.params.iter().map(|pm| pm.name.to_string()).collect();
                 self.walk_type_positions_fn(pl, &locals.clone());
                 if let Some(b) = pl.body.written_mut() {
@@ -8279,11 +8280,11 @@ impl NsResolver<'_> {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
             for pred in t.predicate.iter_mut().chain(&mut t.limit) {
-                let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
+                let locals: QuickSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
             for a in &mut t.annotations {
-                body_expr_mut(&mut a.expr, &HashSet::new(), self);
+                body_expr_mut(&mut a.expr, &QuickSet::default(), self);
             }
         }
         for pr in &mut p.protocols {
@@ -8295,22 +8296,22 @@ impl NsResolver<'_> {
             if let Some(ty) = &mut g.ty {
                 self.rewrite_type(ty);
             }
-            let locals = HashSet::new();
+            let locals = QuickSet::default();
             body_expr_mut(&mut g.init, &locals, self);
         }
         for t in &mut p.tests {
-            let mut locals = HashSet::new();
+            let mut locals = QuickSet::default();
             body_block_mut(&mut t.body, &mut locals, self);
         }
         for b in &mut p.benches {
-            let mut locals = HashSet::new();
+            let mut locals = QuickSet::default();
             body_block_mut(&mut b.body, &mut locals, self);
         }
     }
 
     /// Rewrites namespace-qualified types in a function's signature: parameters,
     /// return type and bounds.
-    fn walk_type_positions_fn(&mut self, f: &mut Function, _locals: &HashSet<String>) {
+    fn walk_type_positions_fn(&mut self, f: &mut Function, _locals: &QuickSet<String>) {
         for pm in &mut f.params {
             self.rewrite_type(&mut pm.ty);
         }
@@ -8356,7 +8357,7 @@ impl NsResolver<'_> {
     }
 
     /// Whether `ns` is an in-scope namespace here, not shadowed by a local.
-    fn is_ns(&self, ns: &str, locals: &HashSet<String>) -> bool {
+    fn is_ns(&self, ns: &str, locals: &QuickSet<String>) -> bool {
         self.ns.contains_key(ns) && !locals.contains(ns)
     }
 }
@@ -8364,13 +8365,13 @@ impl NsResolver<'_> {
 /// The namespace pass at each site of [`body_scope_descent`]: it deletes the
 /// namespace receiver.
 impl BodyVisitMut for NsResolver<'_> {
-    fn stmt(&mut self, s: &mut Stmt, _locals: &HashSet<String>) {
+    fn stmt(&mut self, s: &mut Stmt, _locals: &QuickSet<String>) {
         if let Stmt::Let { ty: Some(t), .. } = s {
             self.rewrite_type(t);
         }
     }
 
-    fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &mut Expr, locals: &QuickSet<String>) -> bool {
         let col = e.col();
         // A type argument resolves like any other type spelling:
         // `fromJson<shapes.Point>(s)`.
@@ -8515,7 +8516,7 @@ impl BodyVisitMut for NsResolver<'_> {
         true
     }
 
-    fn arm(&mut self, a: &mut MatchArm, line: usize, _locals: &HashSet<String>) {
+    fn arm(&mut self, a: &mut MatchArm, line: usize, _locals: &QuickSet<String>) {
         // `ns.Ring` names a union's member, by its linked spelling.
         if let Some(v) = a.pattern.case_mut() {
             if let Some((ns, member)) = v.clone().split_once('.') {
@@ -8533,7 +8534,7 @@ impl BodyVisitMut for NsResolver<'_> {
 fn link(
     mut modules: Vec<Module>,
     root_key: &str,
-    lazy: &HashSet<String>,
+    lazy: &QuickSet<String>,
     opts: &LoadOptions,
 ) -> Result<Program, Vec<Diagnostic>> {
     let mut errors: Vec<Diagnostic> = Vec::new();
@@ -8545,8 +8546,8 @@ fn link(
     // An import whose target no edge loaded ([`unlinked_import`]) holds nothing
     // the link reads. The module graph keeps it, because a host zips the graph's
     // targets with the imports of its own parse.
-    let unlinked: HashSet<String> = {
-        let loaded: HashSet<&str> = modules.iter().map(|m| m.key.as_str()).collect();
+    let unlinked: QuickSet<String> = {
+        let loaded: QuickSet<&str> = modules.iter().map(|m| m.key.as_str()).collect();
         (modules.iter().flat_map(|m| &m.import_targets))
             .filter(|t| !loaded.contains(t.as_str()))
             .cloned()
@@ -8569,7 +8570,7 @@ fn link(
                     .map(|f| f.to_os_string())
             };
             let named = file(root_key) == file(&k);
-            match named && same_file(root_key, &k, opts, &mut HashMap::new()) {
+            match named && same_file(root_key, &k, opts, &mut QuickMap::default()) {
                 true => root_key.to_string(),
                 false => k,
             }
@@ -8612,18 +8613,18 @@ fn link(
     let index_span = crate::prof::phase("link: index");
 
     // top-level name -> (module key, exported)
-    let mut owner: HashMap<&str, (&str, bool)> = HashMap::new();
+    let mut owner: QuickMap<&str, (&str, bool)> = QuickMap::default();
     // protocol method name -> every protocol declaring it, as (protocol,
     // module). Lists, because two modules may each declare a `render` method,
     // and a single owner made the answer depend on import order.
-    let mut method_protocol: HashMap<String, Vec<(String, String)>> = HashMap::new();
+    let mut method_protocol: QuickMap<String, Vec<(String, String)>> = QuickMap::default();
 
     // Flat-namespace collisions, as `(name, first owner, second owner)`.
     // `clash_diagnostics` turns them into one diagnostic per module pair, at an
     // import site in a real file.
     let mut clashes: Vec<(String, String, String)> = Vec::new();
     // `(module, name)` -> the `export to` paths of every qualified export.
-    let mut qualified: HashMap<(&str, &str), &[String]> = HashMap::new();
+    let mut qualified: QuickMap<(&str, &str), &[String]> = QuickMap::default();
     // The paths of each module's `module to`, which its exports without their own share.
     let mut narrowed: Vec<(&str, &std::sync::Arc<[String]>)> = Vec::new();
 
@@ -8633,10 +8634,10 @@ fn link(
     // Renaming would sever the ABI, so they neither clash nor take part in the
     // foreign-reference check, and the merge keeps one copy. Two signatures
     // are two contracts, which clash.
-    let mut extern_totals: HashMap<String, (usize, usize)> = HashMap::new();
-    let mut extern_sigs: HashMap<String, (Vec<&Type>, &Type)> = HashMap::new();
-    let mut two_sigs: HashSet<String> = HashSet::new();
-    let extern_names: HashSet<&str> = (modules.iter())
+    let mut extern_totals: QuickMap<String, (usize, usize)> = QuickMap::default();
+    let mut extern_sigs: QuickMap<String, (Vec<&Type>, &Type)> = QuickMap::default();
+    let mut two_sigs: QuickSet<String> = QuickSet::default();
+    let extern_names: QuickSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
         .filter(|f| f.is_host_import() && !f.exported)
         .map(|f| f.name.as_str())
@@ -8660,7 +8661,7 @@ fn link(
             }
         }
     }
-    let shared_externs: HashSet<String> = extern_totals
+    let shared_externs: QuickSet<String> = extern_totals
         .into_iter()
         .filter(|(name, (total, ext))| *ext == *total && *total >= 2 && !two_sigs.contains(name))
         .map(|(name, _)| name)
@@ -8715,7 +8716,7 @@ fn link(
         let known = std || by.clone().next().is_some();
         (known, std && *here == Package::Std || by.any(|p| p == here))
     };
-    let mut intrinsic_names: HashSet<&str> = HashSet::new();
+    let mut intrinsic_names: QuickSet<&str> = QuickSet::default();
     // Each `impl FromNat` outside std: refused below unless its type exists
     // only in proofs, which the merged program says.
     let mut from_nats: Vec<(Option<Name>, Diagnostic)> = Vec::new();
@@ -8830,8 +8831,8 @@ fn link(
         }
     }
     fn register<'a>(
-        owner: &mut HashMap<&'a str, (&'a str, bool)>,
-        intrinsic_names: &HashSet<&str>,
+        owner: &mut QuickMap<&'a str, (&'a str, bool)>,
+        intrinsic_names: &QuickSet<&str>,
         (name, module, exported): (&'a str, &'a str, bool),
         clashes: &mut Vec<(String, String, String)>,
     ) {
@@ -8851,7 +8852,7 @@ fn link(
     // shares no name with another declaration. A flattened impl method
     // (`types::impl_method_name`) stays out: no user identifier spells it, and
     // the checker refuses two impls of one protocol for one type.
-    let impl_methods: HashSet<String> = (modules.iter())
+    let impl_methods: QuickSet<String> = (modules.iter())
         .flat_map(|m| &m.program.impls)
         .flat_map(|im| im.methods.iter().filter_map(|me| im.member(&me.name)))
         .collect();
@@ -8904,7 +8905,7 @@ fn link(
     // `owner` keeps only the first module of each collision. The checks below
     // must not report that half as its own error: `map` is defined in
     // `std/stream` even when it lost the flat namespace to `std/arrays`.
-    let clashed: HashSet<&str> = clashes.iter().map(|(n, _, _)| n.as_str()).collect();
+    let clashed: QuickSet<&str> = clashes.iter().map(|(n, _, _)| n.as_str()).collect();
     errors.extend(foreign_kernel_impls(
         &modules, &owner, &clashed, &spellings, opts,
     ));
@@ -8915,7 +8916,7 @@ fn link(
     let keyed = (modules.iter()).any(|m| m.program.keyed && m.cut.is_none());
     // The `export to` paths of `def_module`'s `name` when they leave out
     // `importer`. Every refusal of a qualified export asks this one function.
-    let real_paths = std::cell::RefCell::new(HashMap::new());
+    let real_paths = std::cell::RefCell::new(QuickMap::default());
     let admitted = |to: &[String], def_module: &str, m: &Module, (line, col)| {
         // `foreign::expand` writes the import of `std/c`, at no line.
         let author = author_of(m, line, col);
@@ -8958,13 +8959,13 @@ fn link(
     };
     // The names `x.f()` spells that a type's own function answers. Two modules' functions of
     // one name are linked as `F.g__from0` and `F.g__from1`, and a call spells `g`.
-    let owned_short: HashSet<&str> = (modules.iter())
+    let owned_short: QuickSet<&str> = (modules.iter())
         .flat_map(|m| &m.program.functions)
         .filter_map(|f| Some(crate::ast::owner_of(spellings.written(&f.name))?.1))
         .collect();
     for m in &modules {
         // Foreign names imported here, and what its `T.f(..)` calls name.
-        let mut visible: HashSet<String> = m.type_calls.clone();
+        let mut visible: QuickSet<String> = m.type_calls.clone();
         for (imp, target) in m.program.imports.iter().zip(&m.import_targets) {
             let at = (imp.line, imp.col);
             let to = narrowed.iter().find(|(key, _)| *key == target);
@@ -9078,7 +9079,7 @@ fn link(
         // Visibility: every foreign name this module references must be imported.
         // A name defined nowhere is the checker's to report. Protocol methods map
         // to their protocol.
-        let own: HashSet<&str> = owner
+        let own: QuickSet<&str> = owner
             .iter()
             .filter(|(_, (module, _))| *module == home(m))
             .map(|(n, _)| *n)
@@ -9103,7 +9104,7 @@ fn link(
         // This module's own `extern fn`s. A shared one never entered
         // the flat namespace, so without this set a stub calling its own
         // `vyrnRpcCall` would read as unimported.
-        let my_externs: HashSet<&str> = m
+        let my_externs: QuickSet<&str> = m
             .program
             .functions
             .iter()
@@ -9111,7 +9112,7 @@ fn link(
             .map(|f| f.name.as_str())
             .collect();
         // A protocol this module sees brings the members of each one it requires.
-        let mut granted: HashSet<&str> = HashSet::new();
+        let mut granted: QuickSet<&str> = QuickSet::default();
         let mut sees: Vec<&str> = (requires.keys())
             .filter(|p| own.contains(**p) || visible.contains(**p))
             .copied()
@@ -9259,7 +9260,7 @@ fn link(
             let clauses = (f.params.iter()).filter_map(|p| p.clause.as_ref());
             for c in clauses.chain(&f.ret_clause) {
                 let mut called = Called(|n| check_name(n, f.line, "function", &mut errors));
-                body_expr(c, &mut HashSet::new(), &mut called);
+                body_expr(c, &mut QuickSet::default(), &mut called);
             }
             for p in &f.params {
                 for n in type_names(&p.ty) {
@@ -9414,7 +9415,7 @@ fn link(
     let once = |f: &Function| {
         (f.is_host_import() && !f.exported) || impl_methods.contains(f.name.as_str())
     };
-    let mut seen: HashSet<String> = (program.functions.iter())
+    let mut seen: QuickSet<String> = (program.functions.iter())
         .filter(|f| once(f))
         .map(|f| f.name.to_string())
         .collect();
@@ -9610,7 +9611,7 @@ fn own_bound(m: &Module, f: &Function, recv: &Expr) -> bool {
 /// desugars to host calls, so it mentions only what its holes mention: a
 /// runtime name, or a template.
 fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
-    static NAMES: std::sync::OnceLock<HashSet<&'static str>> = std::sync::OnceLock::new();
+    static NAMES: std::sync::OnceLock<QuickSet<&'static str>> = std::sync::OnceLock::new();
     let names = NAMES.get_or_init(|| {
         let linking = RT_MODULES.iter().filter(|rt| !rt.always);
         linking.flat_map(|rt| rt.desugared).copied().collect()
@@ -9637,7 +9638,7 @@ fn mentions_runtime(tokens: &[lexer::Token]) -> bool {
 /// Every name of `modules` that only a generator's own load runs, by its
 /// declared name: each `gen fn` an import line calls (`from g(..)`), and each
 /// exported `gen fn`, which an import may name for an annotation (`@cli`).
-fn generators(modules: &[Module]) -> HashSet<String> {
+fn generators(modules: &[Module]) -> QuickSet<String> {
     let calls =
         (modules.iter().flat_map(|m| &m.program.imports)).filter_map(|imp| match &imp.source {
             ImportSource::Generator { name, .. } => Some(name.as_str()),
@@ -9652,7 +9653,7 @@ fn generators(modules: &[Module]) -> HashSet<String> {
 /// The rows no spelling reached yet: each name's range of the rows, a module
 /// and a row each, sorted by name.
 type Waiting<'a> = (
-    HashMap<&'a str, std::ops::Range<usize>>,
+    QuickMap<&'a str, std::ops::Range<usize>>,
     Vec<(usize, usize)>,
 );
 
@@ -9710,14 +9711,14 @@ fn reach_keyed(
 struct Keys<'a> {
     /// The member names that impls of two nominal keys declare. A call of
     /// any other name reaches by the name alone.
-    contested: HashSet<&'a str>,
+    contested: QuickSet<&'a str>,
     /// Each member row of a contested name, by module and row, and its
     /// nominal impl key.
-    rows: HashMap<(usize, usize), &'a str>,
+    rows: QuickMap<(usize, usize), &'a str>,
     /// Each declared type name, and whether it is nominal.
-    nominal: HashMap<&'a str, bool>,
+    nominal: QuickMap<&'a str, bool>,
     /// The cases of each nominal union.
-    unions: HashMap<&'a str, Vec<&'a str>>,
+    unions: QuickMap<&'a str, Vec<&'a str>>,
 }
 
 impl<'a> Keys<'a> {
@@ -9777,8 +9778,8 @@ impl<'a> Keys<'a> {
         };
         // By member name, the first key a row of it has, and whether a row
         // has another.
-        let mut first: HashMap<&str, (&str, bool)> = HashMap::new();
-        let note = |first: &mut HashMap<&'a str, (&'a str, bool)>, k: &'a str, f: &'a str| {
+        let mut first: QuickMap<&str, (&str, bool)> = QuickMap::default();
+        let note = |first: &mut QuickMap<&'a str, (&'a str, bool)>, k: &'a str, f: &'a str| {
             let seen = first.entry(f).or_insert((k, false));
             seen.1 |= seen.0 != k;
         };
@@ -9971,7 +9972,7 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
     if (0..modules.len()).all(|mi| laws(mi).is_none()) {
         return Ok(());
     }
-    let mut cited: HashSet<String> = HashSet::new();
+    let mut cited: QuickSet<String> = QuickSet::default();
     for m in modules.iter() {
         let p = &m.program;
         let stated = p.protocols.iter().flat_map(|p| &p.theorems);
@@ -10006,9 +10007,9 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
             }
         }
     }
-    let mut read: HashSet<(usize, String)> = HashSet::new();
+    let mut read: QuickSet<(usize, String)> = QuickSet::default();
     while !cited.is_empty() {
-        let mut next = HashSet::new();
+        let mut next = QuickSet::default();
         for (mi, m) in modules.iter_mut().enumerate() {
             let Some(b) = laws(mi) else { continue };
             let wants = |n: &str| cited.contains(n) && !read.contains(&(mi, n.to_string()));
@@ -10051,7 +10052,7 @@ fn parse_reached(
     modules: &mut [Module],
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
-    read: &mut HashMap<String, Option<String>>,
+    read: &mut QuickMap<String, Option<String>>,
 ) -> Result<(), Vec<Diagnostic>> {
     let audited = audit_build(opts.nest.gen.is_some());
     let runtime = |m: &&mut Module| !audited && m.injected == Some(RUNTIME_PREFIX);
@@ -10099,7 +10100,10 @@ fn parse_reached(
     }
     by_name.sort_by_key(|&(n, _)| n);
     let keys = Keys::of(modules, &bodies);
-    let mut waiting: Waiting = (HashMap::new(), by_name.iter().map(|&(_, at)| at).collect());
+    let mut waiting: Waiting = (
+        QuickMap::default(),
+        by_name.iter().map(|&(_, at)| at).collect(),
+    );
     for (i, &(n, _)) in by_name.iter().enumerate() {
         waiting.0.entry(n).or_insert(i..i).end = i + 1;
     }
@@ -10114,7 +10118,7 @@ fn parse_reached(
     }
     let gives = gives_unrun(opts) && {
         let fns = modules.iter().flat_map(|m| &m.program.functions);
-        let mut gens: HashSet<&str> = fns.filter(|f| f.is_gen).map(|f| f.name.as_str()).collect();
+        let mut gens: QuickSet<&str> = fns.filter(|f| f.is_gen).map(|f| f.name.as_str()).collect();
         for b in bodies.iter().flatten() {
             gens.extend(b.rows.iter().filter(|r| r.gen).map(|r| b.name(r)));
         }
@@ -10123,7 +10127,7 @@ fn parse_reached(
     // Per module, the stateful rows its owner's closed entry gives
     // ([`read_closed`]), read where a load that may give one first reaches
     // one: `Some(None)` where the module has no fresh entry.
-    let mut closed: Vec<Option<Option<HashSet<&str>>>> = Vec::new();
+    let mut closed: Vec<Option<Option<QuickSet<&str>>>> = Vec::new();
     let mut names: Vec<&str> = opts.host_calls.to_vec();
     // The method calls whose receiver's key reaches them ([`Keys::spell`]).
     let mut pairs: Vec<(String, &str)> = Vec::new();
@@ -10207,7 +10211,7 @@ fn parse_reached(
     // then they run from the emitter's calls alone.
     let imported = |m: &Module| (modules.iter()).any(|o| o.import_targets.contains(&m.key));
     // A session's state has its type from the session, and no module writes it.
-    let mut held: HashSet<String> = HashSet::new();
+    let mut held: QuickSet<String> = QuickSet::default();
     for ty in opts.held.state.values().filter_map(|s| s.ty.as_ref()) {
         crate::types::walk_type(ty, &mut |t| {
             let names = t
@@ -10279,7 +10283,7 @@ fn parse_reached(
     };
     // A row waits under two names where its short name is a method-form
     // builtin's too (`String.replace` under `replace` and `@replace`).
-    let mut taken: HashSet<(usize, usize)> = HashSet::new();
+    let mut taken: QuickSet<(usize, usize)> = QuickSet::default();
     loop {
         while let Some((mi, ri)) = work.pop() {
             let (m, (b, r)) = (&modules[mi], row(mi, ri));
@@ -10357,7 +10361,7 @@ fn parse_reached(
     }
     let mut at = 0;
     while !lent.is_empty() && at < late.len() {
-        let mut named: HashSet<&str> = HashSet::new();
+        let mut named: QuickSet<&str> = QuickSet::default();
         for n in &late[at..] {
             named.insert(n);
             for r in routes_of(n) {
@@ -10384,7 +10388,7 @@ fn parse_reached(
     }
     // A gen fn an import line names stays for the link to resolve the import
     // ([`drop_unreached`] drops it after), and so does a runtime module's.
-    let named: HashSet<&str> = (modules.iter().flat_map(|m| &m.program.imports))
+    let named: QuickSet<&str> = (modules.iter().flat_map(|m| &m.program.imports))
         .flat_map(|imp| &imp.names)
         .map(|n| n.original.as_str())
         .chain(generators.iter().map(String::as_str))
@@ -10450,7 +10454,7 @@ fn parse_reached(
         .filter_map(|(mi, b)| Some((mi, (*b)?)))
         .flat_map(|(mi, b)| (b.deferred.iter()).map(move |(p, at)| (mi, p.as_str(), &at[..])))
         .collect();
-    let required: HashMap<String, Vec<String>> = (modules.iter())
+    let required: QuickMap<String, Vec<String>> = (modules.iter())
         .flat_map(|m| &m.program.protocols)
         .filter(|p| !p.requires.is_empty() && !blocks.is_empty())
         .map(|p| (p.name.clone(), p.requires.clone()))
@@ -10464,7 +10468,7 @@ fn parse_reached(
             .filter(|i| i.methods.is_empty() && i.places.is_empty())
             .map(|i| i.protocol.as_str())
             .filter(|p| crate::prelude::derives(p).is_empty());
-        let mut named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
+        let mut named: QuickSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.clone().map(|i| &i.type_bounds))
             .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
@@ -10554,9 +10558,9 @@ pub fn called_by_name(name: &str) -> bool {
 /// Std checks each of its bodies as the root of its own load
 /// (`tests/all/std_suite.rs`, the corpus), and a body no root reaches adds no
 /// verdict to another program's.
-fn lazy_modules(modules: &[Module], root_key: &str, opts: &LoadOptions) -> HashSet<String> {
+fn lazy_modules(modules: &[Module], root_key: &str, opts: &LoadOptions) -> QuickSet<String> {
     let Some(std_root) = &opts.std_root else {
-        return HashSet::new();
+        return QuickSet::default();
     };
     // The test `import_specifier` spells a `std/` specifier by.
     let std_root = format!("{}/", normalize(std_root));
@@ -10582,9 +10586,9 @@ fn lazy_modules(modules: &[Module], root_key: &str, opts: &LoadOptions) -> HashS
 /// it.
 fn drop_unreached(
     program: &mut Program,
-    lazy: &HashSet<String>,
+    lazy: &QuickSet<String>,
     named: Vec<String>,
-    generators: &HashSet<String>,
+    generators: &QuickSet<String>,
     emitted: bool,
 ) {
     if lazy.is_empty() {
@@ -10649,7 +10653,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     if callees.is_empty() && placed.is_empty() {
         return;
     }
-    let defaults: HashMap<Name, Expr> = (p.functions.iter())
+    let defaults: QuickMap<Name, Expr> = (p.functions.iter())
         .filter_map(|f| Some((f.name.clone(), f.passes()?.clone())))
         .collect();
     // The full function of `callee` and the literals its call passes after
@@ -10707,7 +10711,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     struct Stored<'a, F>(&'a NodeMap<String>, &'a mut F);
     impl<F: FnMut(&mut Expr)> OwnedVisit for Stored<'_, F> {
         const SCOPED: bool = false;
-        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+        fn stmt(&mut self, s: &mut Stmt, _: &QuickSet<String>) {
             if (s.stored_call()).is_some_and(|e| self.0.contains_key(&e.id())) {
                 if let Stmt::Assign { value, id, .. } | Stmt::Store { value, id, .. } = s {
                     let e = std::mem::replace(value, Expr::Bool(false, Id::NEW));
@@ -10715,7 +10719,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
                 }
             }
         }
-        fn after_expr(&mut self, e: &mut Expr, _: &HashSet<String>) {
+        fn after_expr(&mut self, e: &mut Expr, _: &QuickSet<String>) {
             (self.1)(e)
         }
     }
@@ -10724,20 +10728,20 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     let blocks = (p.tests.iter_mut().chain(&mut p.benches)).map(|t| &mut t.body);
     for b in bodies.chain(blocks) {
         let mut visit = Stored(callees, &mut write);
-        owned_block(b, &mut HashSet::new(), &mut visit);
+        owned_block(b, &mut QuickSet::default(), &mut visit);
     }
     let predicates = p.type_decls.iter_mut().filter_map(|t| t.predicate.as_mut());
     for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
         crate::project::walk_bare(e, &mut write);
     }
     // A projection's body was copied to each place that reads through it.
-    let units: HashSet<u32> = (callees.keys().chain(placed.keys()).map(|n| n.unit()))
+    let units: QuickSet<u32> = (callees.keys().chain(placed.keys()).map(|n| n.unit()))
         .filter(|u| *u >= NodeId::EXPANDED)
         .collect();
     if !units.is_empty() {
         p.expansions.rewrite(&units, |b| {
             let mut visit = Stored(callees, &mut write);
-            owned_block(b, &mut HashSet::new(), &mut visit);
+            owned_block(b, &mut QuickSet::default(), &mut visit);
         });
     }
 }
@@ -10815,13 +10819,13 @@ fn own_gen<'a>(program: &'a Program, declared: &str) -> Option<&'a str> {
 /// name too ([`Body::Given`]). Its implicit roots are each function but a gen
 /// fn that is [`called_by_name`], and every name a contract default, an impl
 /// method or a projection spells.
-fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str> {
-    let by_name: HashMap<&str, &Function> = (program.functions.iter())
+fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> QuickSet<&'a str> {
+    let by_name: QuickMap<&str, &Function> = (program.functions.iter())
         .map(|f| (f.name.as_str(), f))
         .collect();
     // A type's own functions by the name `x.f()` spells, which the checker
     // resolves by the receiver's type, and the short functions of each name.
-    let mut owned: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut owned: QuickMap<&str, Vec<&str>> = QuickMap::default();
     for f in &program.functions {
         if let Some((_, short)) = crate::ast::owner_of(program.spellings.written(&f.name)) {
             owned.entry(short).or_default().push(&f.name);
@@ -10830,7 +10834,7 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
             owned.entry(full).or_default().push(&f.name);
         }
     }
-    let state: HashMap<&str, &Expr> = (program.globals.iter())
+    let state: QuickMap<&str, &Expr> = (program.globals.iter())
         .map(|s| (s.name.as_str(), &s.init))
         .collect();
     // By written name, each declaration the link may have renamed
@@ -10861,7 +10865,7 @@ fn reached<'a>(program: &'a Program, mut work: Vec<&'a str>) -> HashSet<&'a str>
             crate::ast::spelled(b, &mut work);
         }
     }
-    let mut keep: HashSet<&str> = HashSet::new();
+    let mut keep: QuickSet<&str> = QuickSet::default();
     while let Some(n) = work.pop() {
         if !keep.insert(n) {
             continue;
@@ -11053,11 +11057,11 @@ fn clash_diagnostics(
 fn fn_body_ref_names(f: &Function) -> Vec<(Cow<'_, str>, usize, &'static str)> {
     let mut v = RefNames {
         out: Vec::new(),
-        ns: &HashSet::new(),
+        ns: &QuickSet::default(),
         amb: None,
     };
     if let Some(b) = f.body.written() {
-        let mut locals: HashSet<String> = f.params.iter().map(|p| p.name.to_string()).collect();
+        let mut locals: QuickSet<String> = f.params.iter().map(|p| p.name.to_string()).collect();
         body_block(b, &mut locals, &mut v);
     }
     v.out
@@ -11069,7 +11073,7 @@ struct Called<F>(F);
 impl<'a, F: FnMut(&'a str)> BodyVisit<'a> for Called<F> {
     const SCOPED: bool = false;
 
-    fn expr(&mut self, e: &'a Expr, _: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &'a Expr, _: &QuickSet<String>) -> bool {
         if let Expr::Call { name, .. } = e {
             (self.0)(name);
         }
@@ -11100,15 +11104,15 @@ struct RefNames<'a, 'b> {
     out: Vec<(Cow<'a, str>, usize, &'static str)>,
     /// The module's namespace bindings, so method sugar `ns.f(x)` is recorded
     /// qualified and a flat call of the same spelling bare.
-    ns: &'b HashSet<String>,
+    ns: &'b QuickSet<String>,
     /// Each argument-bearing call callee with its occurrence count, for
     /// [`program_ref_kinds`]. `f(x)` may be method sugar for `x.f()`, so it
     /// alone cannot prove a flat use of `f`.
-    amb: Option<&'b mut HashMap<String, usize>>,
+    amb: Option<&'b mut QuickMap<String, usize>>,
 }
 
 impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
-    fn stmt(&mut self, s: &'a Stmt, _locals: &HashSet<String>) {
+    fn stmt(&mut self, s: &'a Stmt, _locals: &QuickSet<String>) {
         // A `let x: T` annotation is a reference: a value local never shadows a
         // type.
         if let Stmt::Let {
@@ -11121,7 +11125,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
         }
     }
 
-    fn expr(&mut self, e: &'a Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &'a Expr, locals: &QuickSet<String>) -> bool {
         match e {
             // A parameter's type is a reference, as an annotation is.
             Expr::Lambda { params, .. } => {
@@ -11197,7 +11201,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
         true
     }
 
-    fn arm(&mut self, a: &'a MatchArm, line: usize, locals: &HashSet<String>) {
+    fn arm(&mut self, a: &'a MatchArm, line: usize, locals: &QuickSet<String>) {
         // The variant constructor is a reference; its binds are new locals. The
         // four built-in sum names have no declaration.
         if let Some(v) = a.pattern.case() {
@@ -11248,7 +11252,7 @@ fn resolved_name(renames: &Renames, target: &str, original: &str) -> String {
 }
 
 /// The name `n` has after the first of `renames` that holds it.
-fn linked<'a>(renames: [Option<&'a HashMap<String, String>>; 2], n: &'a str) -> &'a str {
+fn linked<'a>(renames: [Option<&'a QuickMap<String, String>>; 2], n: &'a str) -> &'a str {
     let mut held = renames.into_iter().flatten().filter_map(|r| r.get(n));
     held.next().map_or(n, String::as_str)
 }
@@ -11259,7 +11263,7 @@ struct Links<'a> {
     binds: &'a [(String, String)],
     all: &'a Renames,
     /// The module's own [`linked`] renames.
-    renames: [Option<&'a HashMap<String, String>>; 2],
+    renames: [Option<&'a QuickMap<String, String>>; 2],
 }
 
 impl<'a> Links<'a> {
@@ -11290,11 +11294,11 @@ impl<'a> Links<'a> {
 
 /// The renames of the link, by declaring module: original name -> linked name.
 /// Keyed by module first, so a lookup allocates no key.
-type Renames = HashMap<String, HashMap<String, String>>;
+type Renames = QuickMap<String, QuickMap<String, String>>;
 
 /// Every name a module's imports bring into scope: the alias where one is
 /// written, the declaration's own name otherwise.
-fn import_locals(p: &Program) -> HashSet<&str> {
+fn import_locals(p: &Program) -> QuickSet<&str> {
     p.imports
         .iter()
         .flat_map(|imp| imp.names.iter())
@@ -11304,7 +11308,7 @@ fn import_locals(p: &Program) -> HashSet<&str> {
 
 /// The namespace names module `key` binds; passes 3 and 4 guard their
 /// rewrites with them.
-fn ns_names_of(binds: &HashMap<String, Vec<(String, String)>>, key: &str) -> HashSet<String> {
+fn ns_names_of(binds: &QuickMap<String, Vec<(String, String)>>, key: &str) -> QuickSet<String> {
     binds
         .get(key)
         .into_iter()
@@ -11315,14 +11319,14 @@ fn ns_names_of(binds: &HashMap<String, Vec<(String, String)>>, key: &str) -> Has
 
 /// Renames `n` in place through `map`. A name the map lacks keeps its spelling
 /// and allocates nothing: every reference of every module passes here.
-fn ren(map: &HashMap<String, String>, n: &mut String) {
+fn ren(map: &QuickMap<String, String>, n: &mut String) {
     if let Some(r) = map.get(n.as_str()) {
         n.clone_from(r);
     }
 }
 
 /// Rewrites every referenced type name in `ty` through `map`.
-fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
+fn rewrite_type(ty: &mut Type, map: &QuickMap<String, String>) {
     type_heads_mut(ty, &mut |n| {
         if let Some(r) = map.get(n.as_str()) {
             *n = r.into();
@@ -11334,8 +11338,8 @@ fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
 ///
 /// Generated source spells the injected module's reserved names as `VyrnRt_`
 /// placeholders, because a `$` does not lex, and this pass folds them back.
-pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
-    let none = &HashSet::new();
+pub(crate) fn rewrite_names(p: &mut Program, map: &QuickMap<String, String>) {
+    let none = &QuickSet::default();
     let rn = &mut Renamer {
         map,
         ns: none,
@@ -11352,23 +11356,24 @@ pub(crate) fn rewrite_names(p: &mut Program, map: &HashMap<String, String>) {
 struct Arms {
     /// The linked names of the types the declared unions name, where a map
     /// renames a type named like a case every module sees.
-    members: HashSet<String>,
+    members: QuickSet<String>,
     /// The linked names of the declarations that share a prelude protocol's name
     /// and are neither a protocol nor a constant's kind: a bound of that name
     /// means the prelude's.
-    no_protocols: HashSet<String>,
+    no_protocols: QuickSet<String>,
 }
 
 impl Arms {
     fn of(
         modules: &[Module],
-        rewrites: &HashMap<String, HashMap<String, String>>,
+        rewrites: &QuickMap<String, QuickMap<String, String>>,
         foreign_renames: &Renames,
-        no_protocols: HashSet<String>,
+        no_protocols: QuickSet<String>,
     ) -> Arms {
-        let mut names = (rewrites.values().chain(foreign_renames.values())).flat_map(HashMap::keys);
+        let mut names =
+            (rewrites.values().chain(foreign_renames.values())).flat_map(QuickMap::keys);
         let asked = names.any(|n| is_ambient_arm(n));
-        let mut members = HashSet::new();
+        let mut members = QuickSet::default();
         for m in modules.iter().filter(|_| asked) {
             let renames = [rewrites.get(&m.key), foreign_renames.get(&m.key)];
             let linked_name = |n: &str| match n.split_once('.') {
@@ -11403,23 +11408,23 @@ impl Arms {
 
 /// The reference renamer at each site of [`body_scope_descent`].
 struct Renamer<'a> {
-    map: &'a HashMap<String, String>,
+    map: &'a QuickMap<String, String>,
     /// The module's namespace-binding names. A call whose receiver is
     /// a bare namespace (`ns.member(..)`) is a namespace member reference that
     /// pass 5 owns, so its call name is left alone; renaming it would turn
     /// `ns.member` into `ns.renamed` before pass 5 resolves it.
-    ns: &'a HashSet<String>,
+    ns: &'a QuickSet<String>,
     /// The renames a pattern follows; `None` where it follows each, because the
     /// map holds no type a pattern could spell.
     arms: Option<&'a Arms>,
     /// The theorems the module's imports bind, which a tactic cites as
     /// written.
-    theorems: &'a HashSet<String>,
+    theorems: &'a QuickSet<String>,
 }
 
 /// The name `map` gives the function `name`; a short function's
 /// ([`crate::ast::short_name`]) is made of its full one's.
-fn renamed<'a>(map: &'a HashMap<String, String>, name: &str) -> Option<Cow<'a, str>> {
+fn renamed<'a>(map: &'a QuickMap<String, String>, name: &str) -> Option<Cow<'a, str>> {
     if let Some(m) = map.get(name) {
         return Some(Cow::Borrowed(m));
     }
@@ -11431,10 +11436,10 @@ fn renamed<'a>(map: &'a HashMap<String, String>, name: &str) -> Option<Cow<'a, s
 /// as [`Renamer`] renames a body's: a clause calls a predicate by the name
 /// its module wrote. Its names are parameters, `value` and locals, which no
 /// map renames.
-struct ClauseCalls<'a>(&'a HashMap<String, String>);
+struct ClauseCalls<'a>(&'a QuickMap<String, String>);
 
 impl BodyVisitMut for ClauseCalls<'_> {
-    fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &mut Expr, _: &QuickSet<String>) -> bool {
         let map = self.0;
         let mut swap = |n: &mut Name| {
             if let Some(m) = map.get(n.as_str()) {
@@ -11457,7 +11462,7 @@ impl BodyVisitMut for Renamer<'_> {
         self.map.contains_key(name)
     }
 
-    fn stmt(&mut self, s: &mut Stmt, locals: &HashSet<String>) {
+    fn stmt(&mut self, s: &mut Stmt, locals: &QuickSet<String>) {
         if let Stmt::Let {
             clause: Some(c), ..
         }
@@ -11482,7 +11487,7 @@ impl BodyVisitMut for Renamer<'_> {
         }
     }
 
-    fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &mut Expr, locals: &QuickSet<String>) -> bool {
         // A type argument is renamed too: `fromJson<Pt>(s)` names a type
         // this module may have renamed for privacy.
         for t in e.types_mut() {
@@ -11517,7 +11522,7 @@ impl BodyVisitMut for Renamer<'_> {
         true
     }
 
-    fn arm(&mut self, a: &mut MatchArm, _line: usize, _locals: &HashSet<String>) {
+    fn arm(&mut self, a: &mut MatchArm, _line: usize, _locals: &QuickSet<String>) {
         // A `match` arm always constructs; it is never a declaration reference.
         if let Some(v) = a.pattern.case_mut() {
             self.rename_variant(v);
@@ -11563,12 +11568,12 @@ fn rewrite_function(f: &mut Function, rn: &mut Renamer) {
     }
     let clauses = (f.params.iter_mut()).filter_map(|p| p.clause.as_mut());
     for c in clauses.chain(f.ret_clause.as_mut()) {
-        body_expr_mut(c, &HashSet::new(), &mut ClauseCalls(rn.map));
+        body_expr_mut(c, &QuickSet::default(), &mut ClauseCalls(rn.map));
     }
     for a in &mut f.annotations {
-        body_expr_mut(&mut a.expr, &HashSet::new(), rn);
+        body_expr_mut(&mut a.expr, &QuickSet::default(), rn);
     }
-    let mut locals: HashSet<String> = (f.params.iter())
+    let mut locals: QuickSet<String> = (f.params.iter())
         .filter(|p| rn.shadows(&p.name))
         .map(|p| p.name.to_string())
         .collect();
@@ -11585,7 +11590,7 @@ fn proofs_name(p: &Program, name: &str) -> bool {
         own.flat_map(|t| std::iter::once(&t.name).chain(t.params.iter().map(|p| &p.name)));
     let mut found = false;
     for e in crate::movecheck::proof_exprs(p) {
-        body_expr(e, &HashSet::new(), &mut Named(name, &mut found));
+        body_expr(e, &QuickSet::default(), &mut Named(name, &mut found));
     }
     found && !own.any(|n| n.as_str() == name)
 }
@@ -11594,7 +11599,7 @@ fn proofs_name(p: &Program, name: &str) -> bool {
 struct Named<'a>(&'a str, &'a mut bool);
 
 impl BodyVisit<'_> for Named<'_> {
-    fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, locals: &QuickSet<String>) -> bool {
         if let Expr::Var { name, .. } | Expr::Call { name, .. } = e {
             *self.1 |= name == self.0 && !locals.contains(name);
         }
@@ -11640,14 +11645,14 @@ impl TheoremRefs for NsResolver<'_> {
 /// statements included. A theorem is no declaration of the flat namespace, so a
 /// tactic's name that is a theorem's, the module's own or one of `imported`,
 /// stays as written.
-fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: &mut V) {
+fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &QuickSet<String>, v: &mut V) {
     let every = || p.theorems.iter().chain(&p.lemmas);
     let proofs = p.impls.iter().any(|i| !i.proofs.is_empty());
     let laws = p.protocols.iter().any(|p| !p.theorems.is_empty());
     if every().next().is_none() && !proofs && !laws {
         return;
     }
-    let cited: HashSet<String> = (every().map(|t| t.name.to_string()))
+    let cited: QuickSet<String> = (every().map(|t| t.name.to_string()))
         .chain(imported.iter().cloned())
         .collect();
     let laws = p.protocols.iter_mut().flat_map(|p| &mut p.theorems);
@@ -11661,7 +11666,7 @@ fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: 
                 b.fixes.iter_mut().for_each(|(_, t)| v.ty(t));
             }
         }
-        let params: HashSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();
+        let params: QuickSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();
         body_expr_mut(&mut t.claim, &params, v);
         let mut locals = cited.clone();
         locals.extend(params);
@@ -11676,7 +11681,7 @@ fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: 
 /// local from there on.
 fn tactics_mut<V: TheoremRefs>(
     tactics: &mut [crate::ast::TacticAt],
-    locals: &HashSet<String>,
+    locals: &QuickSet<String>,
     v: &mut V,
 ) {
     use crate::ast::Tactic;
@@ -11705,7 +11710,7 @@ fn tactics_mut<V: TheoremRefs>(
 
 fn arms_mut<V: TheoremRefs>(
     arms: &mut [crate::ast::TacticArm],
-    locals: &HashSet<String>,
+    locals: &QuickSet<String>,
     v: &mut V,
 ) {
     for a in arms {
@@ -11757,7 +11762,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
         for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
-            body_expr_mut(e, &HashSet::new(), rn);
+            body_expr_mut(e, &QuickSet::default(), rn);
         }
     }
     for g in &mut p.globals {
@@ -11765,7 +11770,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
             rewrite_type(t, map);
         }
         // A global initializer runs at module-state init: no locals in scope.
-        body_expr_mut(&mut g.init, &HashSet::new(), rn);
+        body_expr_mut(&mut g.init, &QuickSet::default(), rn);
     }
     for pr in &mut p.protocols {
         pr.bounds_mut().for_each(|b| {
@@ -11780,7 +11785,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
                 crate::ast::ContractMemberKind::Value { ty, default } => {
                     rewrite_type(ty, map);
                     if let Some(d) = default {
-                        body_expr_mut(d, &HashSet::new(), rn);
+                        body_expr_mut(d, &QuickSet::default(), rn);
                     }
                 }
                 crate::ast::ContractMemberKind::Fn {
@@ -11794,17 +11799,17 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
                     }
                     rewrite_type(ret, map);
                     if let Some(d) = default {
-                        body_expr_mut(d, &HashSet::new(), rn);
+                        body_expr_mut(d, &QuickSet::default(), rn);
                     }
                 }
             }
         }
     }
     for t in &mut p.tests {
-        body_block_mut(&mut t.body, &mut HashSet::new(), rn);
+        body_block_mut(&mut t.body, &mut QuickSet::default(), rn);
     }
     for b in &mut p.benches {
-        body_block_mut(&mut b.body, &mut HashSet::new(), rn);
+        body_block_mut(&mut b.body, &mut QuickSet::default(), rn);
     }
 }
 
@@ -11812,28 +11817,28 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
 // declarations, for the check that an aliased import's original is not
 // used directly. Bodies are scanned scope-aware, so a local does not count as a
 // reference; type positions always count.
-fn program_ref_names(p: &Program) -> HashSet<String> {
+fn program_ref_names(p: &Program) -> QuickSet<String> {
     program_ref_kinds(p, false).0
 }
 
 /// [`program_ref_names`], plus the names whose every occurrence is an
 /// argument-bearing call callee (only with `split_ambiguous`): those may be
 /// method dispatch, and nothing else about them proves otherwise.
-fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, HashSet<String>) {
-    let mut out: HashSet<String> = HashSet::new();
-    let mut totals: HashMap<String, usize> = HashMap::new();
-    let ns: HashSet<String> = p
+fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (QuickSet<String>, QuickSet<String>) {
+    let mut out: QuickSet<String> = QuickSet::default();
+    let mut totals: QuickMap<String, usize> = QuickMap::default();
+    let ns: QuickSet<String> = p
         .imports
         .iter()
         .filter_map(|i| i.namespace.clone())
         .collect();
-    let mut amb: HashMap<String, usize> = HashMap::new();
+    let mut amb: QuickMap<String, usize> = QuickMap::default();
     let mut add_scoped_block =
         |b: &Block,
          params: &mut dyn Iterator<Item = String>,
-         out: &mut HashSet<String>,
-         totals: &mut HashMap<String, usize>| {
-            let mut locals: HashSet<String> = params.collect();
+         out: &mut QuickSet<String>,
+         totals: &mut QuickMap<String, usize>| {
+            let mut locals: QuickSet<String> = params.collect();
             let mut v = RefNames {
                 out: Vec::new(),
                 ns: &ns,
@@ -11845,7 +11850,7 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
                 out.insert(n.into_owned());
             }
         };
-    let add_type = |t: &Type, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>| {
+    let add_type = |t: &Type, out: &mut QuickSet<String>, totals: &mut QuickMap<String, usize>| {
         for n in type_names(t) {
             *totals.entry(n.clone()).or_default() += 1;
             out.insert(n);
@@ -11919,7 +11924,7 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
     // Ambiguity-only names stay in `out`: the hidden-original check
     // must still fire for a name that is not a protocol method. The one caller
     // with the method surface applies the narrower skip itself.
-    let mut ambiguous_only = HashSet::new();
+    let mut ambiguous_only = QuickSet::default();
     if split_ambiguous {
         for (n, c) in amb {
             if totals.get(&n).copied() == Some(c) {
@@ -11941,10 +11946,10 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
 /// one a `__fromN`, and no declared name holds either.
 fn rename_decls_in_module(
     p: &mut Program,
-    map: &HashMap<String, String>,
-    ns: &HashSet<String>,
+    map: &QuickMap<String, String>,
+    ns: &QuickSet<String>,
     arms: &Arms,
-    theorems: &HashSet<String>,
+    theorems: &QuickSet<String>,
 ) {
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
         if let Some(r) = map.get(&t.name) {
@@ -12138,7 +12143,7 @@ mod tests {
         let current = render_cache_entry(
             key,
             &inputs,
-            &Stamps::new(),
+            &Stamps::default(),
             None,
             &output,
             &Roots::default(),
@@ -12271,7 +12276,14 @@ mod tests {
         };
         let inputs = |dir: &str| [(format!("{dir}/std/g.vyrn"), "deadbeef".to_string())];
         let render = |w: &Written| {
-            render_cache_entry(key, &inputs(DIRS[0]), &Stamps::new(), None, w, &one.roots)
+            render_cache_entry(
+                key,
+                &inputs(DIRS[0]),
+                &Stamps::default(),
+                None,
+                w,
+                &one.roots,
+            )
         };
         let entry = render(&written(DIRS[0])).unwrap();
         assert!(!entry.contains(DIRS[0]));
@@ -12312,7 +12324,7 @@ mod tests {
         let entry = render_cache_entry(
             "k",
             &inputs,
-            &Stamps::new(),
+            &Stamps::default(),
             None,
             &output,
             &Roots::default(),
@@ -12345,7 +12357,7 @@ mod tests {
         let honest = render_cache_entry(
             key,
             &inputs,
-            &Stamps::new(),
+            &Stamps::default(),
             None,
             &output,
             &Roots::default(),

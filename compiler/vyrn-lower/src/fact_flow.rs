@@ -49,7 +49,8 @@
 //! The sentence names the row that dropped the fact, where one did.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{
     BinOp, Bound, Capability, EnumVariant, FnId, Function, Program, Type, UnOp,
@@ -99,11 +100,11 @@ pub(crate) struct Facts<'a> {
     program: &'a Program,
     /// Per function with a fact clause or an opaque atom, by its index in
     /// `program.functions`.
-    clauses: HashMap<usize, Clauses>,
+    clauses: QuickMap<usize, Clauses>,
     /// Per `intrinsic fn` with a fact clause or an opaque atom, by the name
     /// its calls spell, and per built-in type's `atSet` with one, by its
     /// type's key ([`Facts::store`]).
-    intrinsic: HashMap<String, Clauses>,
+    intrinsic: QuickMap<String, Clauses>,
     before: Option<usize>,
     /// The functions an opaque atom of some clause calls, by linked name: a
     /// branch on a call of one learns the atom.
@@ -115,12 +116,12 @@ pub(crate) struct Facts<'a> {
     /// Per summarized function, by its index in `program.functions`, each
     /// instance's type arguments in parameter order and its index in
     /// `summaries`.
-    at: HashMap<usize, Vec<(Vec<Bound>, usize)>>,
+    at: QuickMap<usize, Vec<(Vec<Bound>, usize)>>,
     /// What each summarized row's result holds.
     summaries: Vec<Vec<Fact>>,
     /// Per function, the type arguments of each instance and what
     /// [`Facts::passed_at`] answers of it.
-    passed: HashMap<usize, Vec<(Vec<Bound>, Vec<Carry>)>>,
+    passed: QuickMap<usize, Vec<(Vec<Bound>, Vec<Carry>)>>,
     /// The atoms a clause carries from an argument, over the argument as name
     /// 0, by the type of the parameter that takes it.
     keyed: Vec<(String, Keyed)>,
@@ -132,7 +133,7 @@ pub(crate) struct Facts<'a> {
     /// answer nothing stored.
     cert: std::sync::Mutex<Option<crate::factcert::Certifier>>,
     /// The program's type declarations, made at the first body with a step.
-    decls: std::sync::OnceLock<HashMap<String, vyrn_frontend::ast::TypeDecl>>,
+    decls: std::sync::OnceLock<QuickMap<String, vyrn_frontend::ast::TypeDecl>>,
     /// The laws the walk reads by shape.
     laws: Laws,
 }
@@ -190,7 +191,7 @@ struct Judge<'a> {
     /// What the body's own result clause states at each key.
     carries: &'a [Carry],
     /// The instance's type arguments, by parameter name.
-    subst: &'a HashMap<String, Bound>,
+    subst: &'a QuickMap<String, Bound>,
     /// The orders the walk met, by index; an atom's are canonical.
     orders: Vec<Order>,
     /// Whether the walk records refusals: the last walk does.
@@ -222,11 +223,11 @@ struct Judge<'a> {
     /// Per fact held and fact wanted, as a word and an index into
     /// `orders`, whether a chain of laws derives the one from the other
     /// ([`Laws::derives`]): a join asks the same pairs at each row.
-    derived: std::cell::RefCell<HashMap<(Held, Held), bool>>,
+    derived: std::cell::RefCell<QuickMap<(Held, Held), bool>>,
     /// Per fact, the laws of its word that hold at its order ([`At`]).
-    laws_at: std::cell::RefCell<HashMap<Held, At>>,
+    laws_at: std::cell::RefCell<QuickMap<Held, At>>,
     /// Per order, by index into `orders`, the index of its reverse.
-    downs: HashMap<usize, usize>,
+    downs: QuickMap<usize, usize>,
 }
 
 /// The laws of a word that hold at one order: small, prefix, and the
@@ -258,7 +259,7 @@ impl<'a> Judge<'a> {
         body: &'a Body,
         own: &'a [Guarantee],
         opaque: &'a [(Option<usize>, Stated)],
-        subst: &'a HashMap<String, Bound>,
+        subst: &'a QuickMap<String, Bound>,
         told: &'a [Vec<Fact>],
     ) -> Self {
         let program = facts.program;
@@ -292,7 +293,7 @@ impl<'a> Judge<'a> {
             given: Vec::new(),
             derived: Default::default(),
             laws_at: Default::default(),
-            downs: HashMap::new(),
+            downs: QuickMap::default(),
         }
     }
 
@@ -380,7 +381,7 @@ impl<'a> Judge<'a> {
     /// `o` with its type arguments under the call's `solved` and the
     /// instance's.
     fn typed(&self, o: &Opaque, solved: &[(String, Bound)]) -> Opaque {
-        let call: HashMap<String, Bound> = solved.iter().cloned().collect();
+        let call: QuickMap<String, Bound> = solved.iter().cloned().collect();
         o.typed(&|t| {
             let t = vyrn_frontend::types::substitute_bound(t, &call);
             vyrn_frontend::types::substitute_bound(&t, self.subst)
@@ -412,7 +413,7 @@ impl<'a> Judge<'a> {
     /// The order `t` names under the instance's and the call's type
     /// arguments; `None` where it names none.
     fn order_of(&mut self, t: &Type, solved: &[(String, Bound)]) -> Option<usize> {
-        let call: HashMap<String, Bound> = solved.iter().cloned().collect();
+        let call: QuickMap<String, Bound> = solved.iter().cloned().collect();
         let t = vyrn_frontend::types::substitute(t, &call);
         match vyrn_frontend::types::substitute(&t, self.subst) {
             Type::Order(o) => Some(self.id(*o)),

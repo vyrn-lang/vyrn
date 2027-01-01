@@ -25,7 +25,7 @@
 //! A law proves its clause from its body (`vcgen`), so a user's predicate
 //! with the same laws gets the same facts as `std/order`'s.
 
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::{BinOp, Program, Type};
 use vyrn_frontend::core::check::{Head, Implied, Opaque, Operand, Side, Term};
@@ -77,8 +77,8 @@ fn whole(s: &Side) -> Option<usize> {
 }
 
 /// A side as a sum: each name's length by its factor, and a constant.
-fn sum(s: &Side) -> Option<(HashMap<(usize, bool), i64>, i64)> {
-    let mut ts = HashMap::new();
+fn sum(s: &Side) -> Option<(QuickMap<(usize, bool), i64>, i64)> {
+    let mut ts = QuickMap::default();
     let mut c = 0i64;
     for (f, o) in s.terms() {
         match (&o.of, o.part.as_deref()) {
@@ -95,7 +95,7 @@ fn sum(s: &Side) -> Option<(HashMap<(usize, bool), i64>, i64)> {
 }
 
 /// A comparison `l op r` as `sum >= 0` over the integers.
-fn at_least(a: &Opaque) -> Option<(HashMap<(usize, bool), i64>, i64)> {
+fn at_least(a: &Opaque) -> Option<(QuickMap<(usize, bool), i64>, i64)> {
     let Head::Compare(op) = a.head else {
         return None;
     };
@@ -123,7 +123,7 @@ fn at_least(a: &Opaque) -> Option<(HashMap<(usize, bool), i64>, i64)> {
 fn last_but(t: &Term, arr: usize, len_of: usize, back: i64) -> bool {
     let Term::At(o, i) = t else { return false };
     let named = matches!(o, Operand { of: Val::Name(n), part: None } if n.index() == arr);
-    let want: HashMap<(usize, bool), i64> = [((len_of, true), 1)].into();
+    let want: QuickMap<(usize, bool), i64> = [((len_of, true), 1)].into_iter().collect();
     named && sum(i).is_some_and(|(ts, c)| ts == want && c == -back)
 }
 
@@ -131,7 +131,7 @@ fn last_but(t: &Term, arr: usize, len_of: usize, back: i64) -> bool {
 fn at_k(t: &Term, arr: usize, k: usize, back: i64) -> bool {
     let Term::At(o, i) = t else { return false };
     let named = matches!(o, Operand { of: Val::Name(n), part: None } if n.index() == arr);
-    let want: HashMap<(usize, bool), i64> = [((k, false), 1)].into();
+    let want: QuickMap<(usize, bool), i64> = [((k, false), 1)].into_iter().collect();
     named && sum(i).is_some_and(|(ts, c)| ts == want && c == -back)
 }
 
@@ -233,7 +233,8 @@ impl Laws {
                     match when.as_slice() {
                         // `xs.length <= 1`: `1 - len >= 0`.
                         [c] if self.word(c).is_none() => {
-                            let want: HashMap<(usize, bool), i64> = [((n, true), -1)].into();
+                            let want: QuickMap<(usize, bool), i64> =
+                                [((n, true), -1)].into_iter().collect();
                             if at_least(c) == Some((want, 1)) {
                                 self.small.push((w, x));
                             }
@@ -272,9 +273,10 @@ impl Laws {
                 else {
                     return;
                 };
-                let lo: HashMap<(usize, bool), i64> = [((k, false), 1)].into();
-                let hi: HashMap<(usize, bool), i64> = [((xs, true), 1), ((k, false), -1)].into();
-                let has = |ts: &HashMap<(usize, bool), i64>, c: i64| {
+                let lo: QuickMap<(usize, bool), i64> = [((k, false), 1)].into_iter().collect();
+                let hi: QuickMap<(usize, bool), i64> =
+                    [((xs, true), 1), ((k, false), -1)].into_iter().collect();
+                let has = |ts: &QuickMap<(usize, bool), i64>, c: i64| {
                     bounds.contains(&Some((ts.clone(), c)))
                 };
                 if !(has(&lo, -1) && has(&hi, -1)) {

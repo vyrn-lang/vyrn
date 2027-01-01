@@ -147,8 +147,8 @@ impl Coverage {
             let of_std = in_std(f) && !in_std(&absolute(root));
             !skipped && !of_std && vyrn_frontend::loader::generated_importer(f).is_none()
         };
-        let mut rows: HashMap<&str, Vec<&[(u32, u64)]>> = HashMap::new();
-        let mut inner: HashMap<&str, Vec<&[(u32, u64)]>> = HashMap::new();
+        let mut rows: QuickMap<&str, Vec<&[(u32, u64)]>> = QuickMap::default();
+        let mut inner: QuickMap<&str, Vec<&[(u32, u64)]>> = QuickMap::default();
         for (name, lines) in &counts {
             let of = name.trim_start_matches(LAMBDA);
             let of = vyrn_frontend::ast::full_name(of).unwrap_or(of);
@@ -272,13 +272,13 @@ impl Coverage {
     pub(super) fn read_lcov(text: &str) -> Coverage {
         let mut out = Coverage::default();
         let mut file = String::new();
-        let mut at: HashMap<&str, u32> = HashMap::new();
+        let mut at: QuickMap<&str, u32> = QuickMap::default();
         for line in text.lines() {
             let Some((key, rest)) = line.split_once(':') else {
                 continue;
             };
             if key == "SF" {
-                (file, at) = (rest.to_string(), HashMap::new());
+                (file, at) = (rest.to_string(), QuickMap::default());
                 continue;
             }
             let Some((n, rest)) = rest.split_once(',') else {

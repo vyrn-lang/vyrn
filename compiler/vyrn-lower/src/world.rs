@@ -2,7 +2,8 @@
 //! the pipeline's judgments and every emitter read it by reference. It holds
 //! no `Rc` and no cell, so it is `Send + Sync`.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use crate::model::Contracts;
 use std::hash::Hash;
@@ -44,7 +45,7 @@ pub struct World {
     pub(crate) reads: Rel<Key>,
     /// The core's bodies, which [`World::body_of`] serves. `None` under a
     /// name two bodies share. Empty when `facts` is `None`.
-    pub(crate) bodies: HashMap<FnId, Option<Stated>>,
+    pub(crate) bodies: QuickMap<FnId, Option<Stated>>,
     /// The kernel's hard refusals in the order the placer met them: a double
     /// free, a use after release, a join whose edges disagree, and a rule the
     /// core states about a construct it does lower.
@@ -57,25 +58,25 @@ pub struct World {
     /// The functions declared outside the root file whose effect set holds `alloc`, as the
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
-    pub(crate) allocating: HashMap<FnId, Arc<str>>,
+    pub(crate) allocating: QuickMap<FnId, Arc<str>>,
     /// The functions that do nothing but allocate and return, as the effect judgment
     /// found them: no trap, no output and no module state. What [`crate::idle`] may
     /// leave out where nothing reads the result.
-    pub(crate) quiet: HashSet<FnId>,
+    pub(crate) quiet: QuickSet<FnId>,
     /// The module state that holds one constant for the whole run ([`crate::decide`]).
-    pub(crate) constants: HashMap<String, crate::decide::Const>,
+    pub(crate) constants: QuickMap<String, crate::decide::Const>,
     /// What a call into each frame the placer built may do, as the effect
     /// judgment found it: what [`World::state_use`] answers.
-    pub(crate) state_uses: Arc<HashMap<FnId, crate::effects::StateUse>>,
+    pub(crate) state_uses: Arc<QuickMap<FnId, crate::effects::StateUse>>,
     /// The effects each declaration without a body states, by its linked name: an
     /// intrinsic's clause, and `extern` for a host import.
-    pub(crate) stated_effects: Arc<HashMap<Name, Effects>>,
+    pub(crate) stated_effects: Arc<QuickMap<Name, Effects>>,
     /// The `fn` types a call waits through, as the effect judgment found them:
     /// what [`World::waits_through`] answers.
     pub(crate) waiting_values: Vec<Type>,
     /// By declared function, what its result has at each key where an argument has it, as
     /// the fact judgment inferred it.
-    pub(crate) passed: HashMap<FnId, Vec<String>>,
+    pub(crate) passed: QuickMap<FnId, Vec<String>>,
     /// What every entry and every return of each directly called body
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
@@ -99,7 +100,7 @@ pub struct World {
     /// The theorems a build may replace code by ([`Program::swaps`]).
     pub(crate) swaps: Vec<vyrn_frontend::ast::Swap>,
     /// Which of `swaps` this build proved, by its place there.
-    pub(crate) shown: OnceLock<HashSet<usize>>,
+    pub(crate) shown: OnceLock<QuickSet<usize>>,
     /// Which side of each stands in the place of which ([`crate::join::rules`]).
     rules: OnceLock<crate::join::Rules>,
     /// The declared functions only a call can enter: none is `export`,
@@ -108,11 +109,11 @@ pub struct World {
     /// emitter calls by name, or has a type parameter or a `fn`-typed
     /// parameter. [`World::summaries`] keeps those whose every caller that may
     /// run it walks.
-    private: HashSet<FnId>,
+    private: QuickSet<FnId>,
     /// The functions no entry of the emitted module reaches over `calls`
     /// ([`unreached`]): what [`World::runs`] answers. Empty but on a host
     /// that folds facts and loaded std lazily.
-    pub(crate) unreached: HashSet<FnId>,
+    pub(crate) unreached: QuickSet<FnId>,
     /// What [`World::summaries`] infers record facts from besides the bodies
     /// ([`crate::elide::Records`]).
     records: crate::elide::Records,
@@ -148,7 +149,7 @@ pub struct Fns {
     rows: Vec<FnRow>,
     /// The first row under each name. A non-generic instance and its frame
     /// are the function's own row.
-    ids: HashMap<vyrn_frontend::ast::Name, FnId>,
+    ids: QuickMap<vyrn_frontend::ast::Name, FnId>,
     /// The projections' rows ([`crate::Lowered::places`]). Two impls may
     /// declare a projection of one name, so a projection's body carries its
     /// row and no reader asks for one by name.
@@ -282,14 +283,14 @@ impl Fns {
 /// construction.
 pub(crate) struct Rel<B> {
     fwd: Vec<Vec<B>>,
-    bwd: HashMap<B, Vec<FnId>>,
+    bwd: QuickMap<B, Vec<FnId>>,
 }
 
 impl<B> Default for Rel<B> {
     fn default() -> Self {
         Rel {
             fwd: Vec::new(),
-            bwd: HashMap::new(),
+            bwd: QuickMap::default(),
         }
     }
 }
@@ -298,13 +299,13 @@ impl<B: Clone + Eq + Hash> Rel<B> {
     /// Replaces the keys of every row in `rows` and the reverse entries with
     /// them, in one batch. A row absent from `rows` keeps its keys. Each list
     /// in `rows` holds a key once.
-    pub(crate) fn replace(&mut self, rows: HashMap<FnId, Vec<B>>) {
+    pub(crate) fn replace(&mut self, rows: QuickMap<FnId, Vec<B>>) {
         let n = (rows.keys().map(|f| f.index() + 1).max().unwrap_or(0)).max(self.fwd.len());
         self.fwd.resize_with(n, Vec::new);
         let mut replaced = vec![false; n];
         // Sized for a first batch, which allocates each table once.
         let pairs = rows.values().map(Vec::len).sum();
-        let mut touched = HashSet::with_capacity(pairs);
+        let mut touched = QuickSet::with_capacity_and_hasher(pairs, Default::default());
         self.bwd.reserve(pairs);
         for f in rows.keys() {
             replaced[f.index()] = true;
@@ -362,7 +363,11 @@ impl<B: Clone + Eq + Hash> Rel<B> {
 /// Appends to `out` each function a frame of `top` calls, in source order,
 /// and each declared release a name of it runs, skipping one `out` holds.
 /// `fns` resolves a release's name ([`crate::by_name`]).
-pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, out: &mut Vec<FnId>) {
+pub(crate) fn add_callees(
+    top: &Body,
+    fns: &QuickMap<&str, (FnId, &Function)>,
+    out: &mut Vec<FnId>,
+) {
     let mut add = |g: FnId| {
         if !out.contains(&g) {
             out.push(g);
@@ -399,7 +404,7 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// module-state initializer, a type's check, an instance, a lambda frame. A gen fn is none: it runs only
 /// in its own load. Nor is a short function ([`vyrn_frontend::ast::short_name`]), which no
 /// source declares. Where `program.lazy` is `None` every other function is an entry.
-pub(crate) fn unreached(program: &Program, w: &World) -> HashSet<FnId> {
+pub(crate) fn unreached(program: &Program, w: &World) -> QuickSet<FnId> {
     unreached_from(program, w, |_| true)
 }
 
@@ -409,9 +414,9 @@ fn unreached_from(
     program: &Program,
     w: &World,
     enters: impl Fn(&Function) -> bool,
-) -> HashSet<FnId> {
+) -> QuickSet<FnId> {
     if program.lazy.is_none() && !program.functions.iter().any(Function::is_short) {
-        return HashSet::new();
+        return QuickSet::default();
     }
     let lazy = |m: &Option<Name>| {
         let of = |k: &Name| (program.lazy.as_ref()).is_some_and(|l| l.contains(k.as_str()));
@@ -501,7 +506,7 @@ impl World {
     /// The World of `program`'s `ownership`, with the read relation of its
     /// checker's record.
     pub(crate) fn new(program: &Program, ownership: Ownership) -> World {
-        let mut rows: HashMap<FnId, Vec<Key>> = HashMap::new();
+        let mut rows: QuickMap<FnId, Vec<Key>> = QuickMap::default();
         for (body, k) in &ownership.record.reads {
             let ks = rows.entry(program.source_id(*body)).or_default();
             if !ks.contains(k) {
@@ -815,7 +820,7 @@ impl World {
             kept.group = self.groups(&ids);
             // The declarations each body mentions and the bodies its calls run,
             // `true` for one of its own recursion group.
-            let mut uses: HashMap<FnId, Uses> = HashMap::new();
+            let mut uses: QuickMap<FnId, Uses> = QuickMap::default();
             for &id in &ids {
                 let Some(Some(s)) = self.bodies.get(&id) else {
                     continue;
@@ -880,7 +885,7 @@ impl World {
             );
             // Whether each body's last proof stands: it does until a
             // contract it assumed drops.
-            let mut stands: HashMap<FnId, bool> = HashMap::new();
+            let mut stands: QuickMap<FnId, bool> = QuickMap::default();
             loop {
                 let mut changed = false;
                 for &id in &ids {
@@ -1422,8 +1427,8 @@ impl World {
     /// The recursion group of each of `ids`: two bodies share one where
     /// each reaches the other by calls, and a body that calls itself
     /// shares its own with itself.
-    fn groups(&self, ids: &[FnId]) -> HashMap<FnId, usize> {
-        let at: HashMap<FnId, usize> = ids.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+    fn groups(&self, ids: &[FnId]) -> QuickMap<FnId, usize> {
+        let at: QuickMap<FnId, usize> = ids.iter().enumerate().map(|(i, f)| (*f, i)).collect();
         let calls: Vec<Vec<usize>> = (ids.iter())
             .map(|f| match self.bodies.get(f) {
                 Some(Some(s)) => (self.ran(&s.body).iter())
@@ -1513,7 +1518,7 @@ impl World {
     pub fn summaries(&self) -> &crate::elide::Summaries {
         self.summaries.get_or_init(|| {
             let _p = vyrn_frontend::prof::phase("elide: summaries");
-            let generic: HashSet<FnId> = (self.fns.rows.iter())
+            let generic: QuickSet<FnId> = (self.fns.rows.iter())
                 .filter_map(|r| Some(r.generic.as_ref()?.0))
                 .collect();
             let source = |f: &FnId| match &self.fns.rows[f.index()].generic {
@@ -1534,7 +1539,7 @@ impl World {
                     && !shared
                     && matches!(self.bodies.get(f), Some(Some(s)) if s.body.file.is_none())
             };
-            let closed: HashSet<FnId> = (self.private.iter())
+            let closed: QuickSet<FnId> = (self.private.iter())
                 .filter(|f| {
                     (known || rooted(f))
                         && walked(f)
@@ -1559,7 +1564,7 @@ impl World {
     /// Each generic function's instances, by the function's row.
     fn by_generic(&self) -> &Arc<crate::elide::Instances> {
         self.instances.get_or_init(|| {
-            let mut out = crate::elide::Instances::new();
+            let mut out = crate::elide::Instances::default();
             for (i, r) in self.fns.rows.iter().enumerate() {
                 if let Some((g, args)) = &r.generic {
                     let of = out.entry(*g).or_default();
@@ -1722,7 +1727,7 @@ impl World {
     /// [`unreached`] names, and those of every other module that no `main`,
     /// export or other [`unreached`] entry reaches. Each is still lowered, so
     /// a build refuses what it cannot lower.
-    pub fn unentered(&self, program: &Program) -> HashSet<FnId> {
+    pub fn unentered(&self, program: &Program) -> QuickSet<FnId> {
         unreached_from(program, self, |f| f.name == "main" || f.exported)
     }
 
@@ -1776,10 +1781,10 @@ impl World {
         if !crate::core::refuses() {
             return Vec::new();
         }
-        let mut seen = HashSet::new();
-        let mut owed = HashSet::new();
+        let mut seen = QuickSet::default();
+        let mut owed = QuickSet::default();
         let mut body = "";
-        let mut nth: HashMap<(Option<String>, usize, String), usize> = HashMap::new();
+        let mut nth: QuickMap<(Option<String>, usize, String), usize> = QuickMap::default();
         (self.refusals.iter())
             .filter(|r| {
                 if r.body != body {
@@ -1887,7 +1892,7 @@ pub(crate) fn analyzed(
 #[cfg(test)]
 mod tests {
     use super::{FnId, Rel};
-    use std::collections::HashMap;
+    use vyrn_frontend::hash::QuickMap;
 
     fn id(i: usize) -> FnId {
         FnId::nth(i)
@@ -1896,13 +1901,13 @@ mod tests {
     #[test]
     fn a_replaced_row_leaves_no_reverse_entry() {
         let mut rel: Rel<FnId> = Rel::default();
-        rel.replace(HashMap::from([
+        rel.replace(QuickMap::from_iter([
             (id(2), vec![id(0), id(1)]),
             (id(0), vec![id(1)]),
         ]));
         assert_eq!(rel.of(id(2)), [id(0), id(1)]);
         assert_eq!(rel.rows_of(&id(1)), [id(0), id(2)]);
-        rel.replace(HashMap::from([(id(0), vec![id(3)]), (id(2), vec![])]));
+        rel.replace(QuickMap::from_iter([(id(0), vec![id(3)]), (id(2), vec![])]));
         assert_eq!(rel.of(id(0)), [id(3)]);
         assert!(rel.of(id(2)).is_empty());
         assert!(rel.rows_of(&id(1)).is_empty());
@@ -1915,7 +1920,7 @@ mod tests {
 /// payloads and arguments reach.
 fn mentions(
     ty: &Type,
-    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     out: &mut BTreeSet<String>,
 ) {
     vyrn_frontend::types::walk_type(ty, &mut |t| {

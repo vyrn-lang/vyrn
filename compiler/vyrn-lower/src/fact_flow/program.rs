@@ -141,12 +141,12 @@ impl<'a> Facts<'a> {
                 || !c.each.is_empty();
             (!c.requires.is_empty() || !c.guarantees.is_empty() || states).then_some(c)
         };
-        let clauses: HashMap<usize, Clauses> = (program.functions.iter().enumerate())
+        let clauses: QuickMap<usize, Clauses> = (program.functions.iter().enumerate())
             .filter_map(|(i, f)| Some((i, stated(f)?)))
             .collect();
         // A program no link bound has the prelude's intrinsics, which state
         // no clause, so it reads none.
-        let mut intrinsic: HashMap<String, Clauses> = (program.intrinsics.iter().flatten())
+        let mut intrinsic: QuickMap<String, Clauses> = (program.intrinsics.iter().flatten())
             .filter_map(|f| stated(f).map(|c| (f.name.to_string(), c)))
             .collect();
         if orders.is_empty()
@@ -176,7 +176,7 @@ impl<'a> Facts<'a> {
         // Only a clause a built body states or calls puts an atom in a
         // walk: a law the program never calls, such as `std/order`'s, is
         // read by [`Laws`] alone.
-        let mut reached: HashSet<usize> = (built.iter())
+        let mut reached: QuickSet<usize> = (built.iter())
             .filter_map(|b| Some(b.decl?.index()))
             .collect();
         for b in built {
@@ -199,7 +199,7 @@ impl<'a> Facts<'a> {
         // none parses no std/builtins, and one that calls no member with a
         // clause parses no home.
         if opaque {
-            let mut called: HashSet<&str> = HashSet::new();
+            let mut called: QuickSet<&str> = QuickSet::default();
             built.iter().for_each(|b| members_in(b.body, &mut called));
             // A row with a flow is judged by it ([`Judge::flows`]).
             let read = |m: &&prelude::Method| {
@@ -267,9 +267,9 @@ impl<'a> Facts<'a> {
             named,
             impure,
             fns,
-            at: HashMap::new(),
+            at: QuickMap::default(),
             summaries: Vec::new(),
-            passed: HashMap::new(),
+            passed: QuickMap::default(),
             keyed,
             opaque,
             cert: Default::default(),
@@ -337,7 +337,7 @@ impl<'a> Facts<'a> {
             !f.exported && !f.is_extern && own.is_none_or(|c| c.carries.is_empty())
         };
         let walked: Vec<&Built> = built.iter().filter(private).collect();
-        let substs: Vec<HashMap<String, Bound>> = (walked.iter())
+        let substs: Vec<QuickMap<String, Bound>> = (walked.iter())
             .map(|b| b.subst.clone().into_iter().collect())
             .collect();
         // The bodies that may pass a key on: they take and answer a value of a
@@ -353,7 +353,7 @@ impl<'a> Facts<'a> {
         };
         let mut todo: Vec<usize> = (0..walked.len()).filter(|i| passes(walked[*i])).collect();
         // Per declaration, those that call it.
-        let mut callers: HashMap<usize, Vec<usize>> = HashMap::new();
+        let mut callers: QuickMap<usize, Vec<usize>> = QuickMap::default();
         for &i in &todo {
             for (s, _) in vyrn_frontend::core::rows(&walked[i].body.stmts) {
                 let St::Let(_, Rhs::Call { kind, .. }) = s else {
@@ -395,7 +395,7 @@ impl<'a> Facts<'a> {
 
     /// What every return of `b` shows its result has at each key where a
     /// parameter had it at the entry, over the names of a result clause.
-    fn passes_of(&self, b: &Built<'_>, subst: &HashMap<String, Bound>) -> Vec<Carry> {
+    fn passes_of(&self, b: &Built<'_>, subst: &QuickMap<String, Bound>) -> Vec<Carry> {
         let mut j = Judge::new(self, b, b.body, &[], &[], subst, &[]);
         j.returned = Some(Vec::new());
         let entry = j.entry();
@@ -448,7 +448,7 @@ impl<'a> Facts<'a> {
         &self,
         g: FnId,
         solved: &[(String, Bound)],
-        subst: &HashMap<String, Bound>,
+        subst: &QuickMap<String, Bound>,
     ) -> Option<usize> {
         let (d, of) = self.fns.declaration(self.program, g)?;
         self.at.get(&d.index())?;
@@ -493,7 +493,7 @@ impl<'a> Facts<'a> {
                 self.at.entry(d.index()).or_default().push((args, i));
             }
         }
-        let substs: Vec<HashMap<String, Bound>> = (walked.iter())
+        let substs: Vec<QuickMap<String, Bound>> = (walked.iter())
             .map(|b| b.subst.clone().into_iter().collect())
             .collect();
         // Per walked body, the walked bodies its top frame calls.
@@ -519,7 +519,7 @@ impl<'a> Facts<'a> {
         let mut wanted = vec![every; first];
         let mut todo: Vec<usize> = Vec::new();
         for b in built.iter().filter(|b| self.needs(b)) {
-            let subst: HashMap<String, Bound> = b.subst.clone().into_iter().collect();
+            let subst: QuickMap<String, Bound> = b.subst.clone().into_iter().collect();
             each_call_in(b.body, &mut |g, solved| {
                 if let Some(j) = self.called(g, solved, &subst).filter(|&j| j < first) {
                     if !std::mem::replace(&mut wanted[j], true) {
@@ -584,7 +584,7 @@ impl<'a> Facts<'a> {
     fn shows(
         &self,
         b: &Built<'_>,
-        subst: &HashMap<String, Bound>,
+        subst: &QuickMap<String, Bound>,
         told: &[Vec<Fact>],
         orders: Option<&[Order]>,
     ) -> (Vec<Order>, Vec<Fact>) {
@@ -631,7 +631,7 @@ impl<'a> Facts<'a> {
         if proved_std {
             return;
         }
-        let subst: HashMap<String, Bound> = b.subst.clone().into_iter().collect();
+        let subst: QuickMap<String, Bound> = b.subst.clone().into_iter().collect();
         let first = out.len();
         for (k, body) in top.frames().into_iter().enumerate() {
             // A lambda's parameters and result are no declaration's.
@@ -964,7 +964,7 @@ pub(super) fn fact(laws: &Laws, w: usize, o: &Order) -> Fact {
 }
 
 /// Adds the callee of each call in `b` of no function of the program.
-fn members_in<'b>(b: &'b Body, out: &mut HashSet<&'b str>) {
+fn members_in<'b>(b: &'b Body, out: &mut QuickSet<&'b str>) {
     for (s, _) in vyrn_frontend::core::rows(&b.stmts) {
         let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
             continue;

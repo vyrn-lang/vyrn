@@ -22,7 +22,7 @@ pub(super) struct Turns {
     out: Arc<Outline>,
     /// The loop's parameters under their concrete types.
     params: Vec<Param>,
-    subst: HashMap<String, Bound>,
+    subst: QuickMap<String, Bound>,
     core_key: String,
     owner: String,
     line: usize,
@@ -151,7 +151,7 @@ impl Turns {
             Key::Turns(k),
             Arc::new(f),
             subst,
-            HashMap::new(),
+            QuickMap::default(),
             self.core_key.clone(),
         )
     }

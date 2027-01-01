@@ -5,7 +5,7 @@
 //!
 //! A use whose arguments still name a parameter is decided in each instance.
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{QuickMap, QuickSet};
 
 use crate::ast::{Arg, BinOp, Expr, Head, Id, Kind, Type, TypeDecl, TypeParam, UnOp};
 use crate::checker::pred_summary;
@@ -135,7 +135,7 @@ pub fn mixed(d: &TypeDecl) -> Option<Rule> {
 }
 
 /// Each of `params` with what `args` gives it.
-fn solved(params: &[TypeParam], args: &[Arg]) -> HashMap<String, types::Bound> {
+fn solved(params: &[TypeParam], args: &[Arg]) -> QuickMap<String, types::Bound> {
     (params.iter().zip(args))
         .map(|(p, a)| (p.name.clone(), a.clone().into()))
         .collect()
@@ -389,13 +389,13 @@ pub fn fault(ty: &Type, decls: &dyn Decls) -> Option<Rule> {
 /// `p: Array<P<Int64, N>>` of `Outer<9>` is held to the limit of `P`. The declaration
 /// of `ty` was decided where its fields name no parameter.
 pub fn within(ty: &Type, decls: &dyn Decls) -> Option<Rule> {
-    let why = held(ty, decls, &mut HashSet::new(), 0)?;
+    let why = held(ty, decls, &mut QuickSet::default(), 0)?;
     Some(rule!(LimitWithin, ty, why))
 }
 
 /// A type that holds itself at new arguments without end is refused where it is declared,
 /// so the walk stops there.
-fn held(ty: &Type, decls: &dyn Decls, seen: &mut HashSet<Type>, depth: u32) -> Option<Rule> {
+fn held(ty: &Type, decls: &dyn Decls, seen: &mut QuickSet<Type>, depth: u32) -> Option<Rule> {
     let Type::App(Head::Decl(name), args) = ty else {
         return None;
     };

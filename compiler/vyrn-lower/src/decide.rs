@@ -5,7 +5,7 @@
 //! impl an operator calls, and each check a crossing makes. A row it does not know decides
 //! nothing. No arithmetic is folded, because a sum wraps at the width of its type.
 
-use std::collections::{HashMap, HashSet};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, NodeId, Program, Type, UnOp};
 use vyrn_frontend::core::{
@@ -32,7 +32,7 @@ pub(crate) enum Const {
 
 /// The names of a frame that hold a constant at the row a walk is at.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Known(HashMap<Name, Const>);
+pub(crate) struct Known(QuickMap<Name, Const>);
 
 /// Whether the constant `c` is a value of `ty` as it stands: a crossing into `ty` checks
 /// nothing and changes nothing.
@@ -128,7 +128,7 @@ enum End {
 pub(crate) struct Decide<'w> {
     pub world: &'w World,
     /// The constants of module state.
-    pub state: &'w HashMap<String, Const>,
+    pub state: &'w QuickMap<String, Const>,
     /// What answers whether a translator takes a function, where a claim asks.
     pub ask: Option<Ask<'w>>,
 }
@@ -137,7 +137,7 @@ pub(crate) struct Decide<'w> {
 pub type Ask<'w> = &'w dyn Fn(&str, Option<&Type>, &str) -> bool;
 
 impl Decide<'_> {
-    fn decls(&self) -> &HashMap<String, vyrn_frontend::ast::TypeDecl> {
+    fn decls(&self) -> &QuickMap<String, vyrn_frontend::ast::TypeDecl> {
         self.world.ownership.proto.types()
     }
 
@@ -363,8 +363,8 @@ pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
         // As the check left them: [`World::body_at`] would prove the checks of each.
         ids.filter_map(|id| Some((id, &world.bodies.get(&id)?.as_ref()?.body)))
     };
-    let mut askers: HashSet<FnId> = HashSet::new();
-    let asks = |askers: &HashSet<FnId>, r: &Rhs| match r {
+    let mut askers: QuickSet<FnId> = QuickSet::default();
+    let asks = |askers: &QuickSet<FnId>, r: &Rhs| match r {
         Rhs::Call { callee, .. } => match intrinsic_op(callee) {
             Some(o) => matches!(o.spec, Spec::Translates),
             None => (world.called(r)).is_some_and(|f| askers.contains(&f)),
@@ -431,8 +431,8 @@ pub(crate) fn module_state(
     program: &Program,
     world: &World,
     init: &Body,
-) -> HashMap<String, Const> {
-    let mut state = HashMap::new();
+) -> QuickMap<String, Const> {
+    let mut state = QuickMap::default();
     fill(
         program,
         world,
@@ -451,7 +451,7 @@ fn fill(
     init: &Body,
     ss: &[St],
     known: &mut Known,
-    state: &mut HashMap<String, Const>,
+    state: &mut QuickMap<String, Const>,
 ) {
     for s in ss {
         let taken = match s {

@@ -1248,7 +1248,7 @@ pub struct Compiled {
         std::sync::OnceLock<Arc<crate::clib::Loaded>>,
     )>,
     /// Each export that waits, by name, with its declared result kind ([`waiting_exports`]).
-    waiting: Arc<std::collections::HashMap<String, String>>,
+    waiting: Arc<vyrn_frontend::hash::QuickMap<String, String>>,
     /// Its code on the engine whose memories [`Aimed`] makes, once a thread asked for it.
     aimed: Arc<std::sync::OnceLock<Option<Module>>>,
 }
@@ -1360,11 +1360,11 @@ pub struct Resident {
     inst: wasmtime::Instance,
     entry: Entry,
     info: Arc<Info>,
-    waiting: Arc<std::collections::HashMap<String, String>>,
+    waiting: Arc<vyrn_frontend::hash::QuickMap<String, String>>,
     /// The id the next call this host begins takes.
     next: i64,
     /// Each task begun and not ended, by its id, with its export's declared result kind.
-    open: std::collections::HashMap<i64, String>,
+    open: vyrn_frontend::hash::QuickMap<i64, String>,
     /// Each end not yet taken, in the order it came ([`Resident::ended`]).
     ends: Vec<(i64, wasmtime::Result<Option<Val>>)>,
 }
@@ -1417,7 +1417,7 @@ pub fn instantiate(
         info: module.info.clone(),
         waiting: module.waiting.clone(),
         next: 1,
-        open: std::collections::HashMap::new(),
+        open: vyrn_frontend::hash::QuickMap::default(),
         ends: Vec::new(),
     })
 }
@@ -1863,8 +1863,8 @@ fn section<'b>(bytes: &'b [u8], name: &str) -> Option<&'b [u8]> {
 
 /// Each export the `vyrn:exports` section (`vyrn_codegen::direct::abi_section`) flags as
 /// waiting, by name, with its declared result kind. Empty for a module without the section.
-fn waiting_exports(bytes: &[u8]) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
+fn waiting_exports(bytes: &[u8]) -> vyrn_frontend::hash::QuickMap<String, String> {
+    let mut out = vyrn_frontend::hash::QuickMap::default();
     let Some(b) = section(bytes, "vyrn:exports") else {
         return out;
     };
@@ -1910,9 +1910,9 @@ struct Info {
     /// The `vyrn:sites` section: the counter table's address, then a row per site.
     sites: Option<String>,
     /// The function names by index, in a module that names its functions.
-    names: std::collections::HashMap<u32, String>,
+    names: vyrn_frontend::hash::QuickMap<u32, String>,
     /// The `vyrn:lines` section: per function, where each line's code begins.
-    lines: std::collections::HashMap<u32, Vec<(usize, u32)>>,
+    lines: vyrn_frontend::hash::QuickMap<u32, Vec<(usize, u32)>>,
 }
 
 impl Info {

@@ -14,7 +14,8 @@
 //! the program's source is definitionally the image's.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -138,7 +139,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
         }
     }
     let mut e = None;
-    let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), HashMap::new());
+    let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), QuickMap::default());
     for f in ruled {
         let e = e.get_or_insert_with(|| Elab::new(program, &decls, PROVE));
         if let Err(why) = e.func(f) {
@@ -238,7 +239,7 @@ pub fn axioms(program: &Program, t: &ast::Theorem) -> Result<Vec<String>, Diagno
     }
     let root = e.theorem_name(t);
     let st = &e.env.store;
-    let (mut named, mut walked) = (HashSet::new(), HashSet::new());
+    let (mut named, mut walked) = (QuickSet::default(), QuickSet::default());
     let mut todo = vec![root];
     let mut out = BTreeSet::new();
     while let Some(n) = todo.pop() {
@@ -409,21 +410,21 @@ struct Elab<'a> {
     decls: &'a [Cow<'a, ast::TypeDecl>],
     env: Env,
     /// Each logic function elaborated, by its linked name.
-    fns: HashMap<String, Sig>,
+    fns: QuickMap<String, Sig>,
     /// Each std/logic type elaborated, by its inductive: its linked name.
-    types: HashMap<Name, String>,
+    types: QuickMap<Name, String>,
     /// Each declaration declared, by its address, and its inductive.
-    declared: HashMap<*const ast::TypeDecl, Name>,
+    declared: QuickMap<*const ast::TypeDecl, Name>,
     /// The declarations being declared, outermost first.
     declaring: Vec<*const ast::TypeDecl>,
     /// Each module's path in kernel names, by its key.
-    paths: std::cell::RefCell<HashMap<Option<ast::Name>, std::rc::Rc<str>>>,
+    paths: std::cell::RefCell<QuickMap<Option<ast::Name>, std::rc::Rc<str>>>,
     /// The types whose laws of `==` [`Elab::lawful`] is proving: a law
     /// states `==` on the type, which has none until then.
     deciding: Vec<Name>,
     /// What a bound gives a type parameter's local: each member and theorem
     /// by its name.
-    granted: HashMap<ExprId, Vec<(String, ExprId)>>,
+    granted: QuickMap<ExprId, Vec<(String, ExprId)>>,
     /// The bounds of the theorem last given to the prover, which its goals
     /// show.
     stated: ast::Bounds,
@@ -433,10 +434,10 @@ struct Elab<'a> {
     /// The propositions by rules a premise check is within.
     ruling: Vec<ExprId>,
     /// The claims [`Elab::over_waiting`] has looked in.
-    waited: std::collections::HashSet<ExprId>,
+    waited: vyrn_frontend::hash::QuickSet<ExprId>,
     /// The terms [`Elab::over_claims`] has met. A claim among them may wait
     /// for an argument, and is then still to look in.
-    met: std::collections::HashSet<ExprId>,
+    met: vyrn_frontend::hash::QuickSet<ExprId>,
     /// What each function and theorem takes by its bounds, and what each
     /// type has to give.
     dicts: vyrn_prove::Dicts,
@@ -456,7 +457,7 @@ struct Elab<'a> {
     within: Option<ast::Name>,
     /// Each program function the logic made opaque, by its linked name, and
     /// why its body has no meaning there.
-    opaque: HashMap<String, String>,
+    opaque: QuickMap<String, String>,
     /// The root's module path: `root`, or the module [`library`] reads it as.
     root: std::rc::Rc<str>,
     /// The std root: a module under it is named by its std path.
@@ -587,12 +588,12 @@ impl<'a> Elab<'a> {
             program,
             decls,
             env: ground(&root, held),
-            fns: HashMap::new(),
-            types: HashMap::new(),
-            declared: HashMap::new(),
+            fns: QuickMap::default(),
+            types: QuickMap::default(),
+            declared: QuickMap::default(),
             paths: Default::default(),
             deciding: Vec::new(),
-            granted: HashMap::new(),
+            granted: QuickMap::default(),
             declaring: Vec::new(),
             stated: Default::default(),
             reading: Vec::new(),
@@ -606,7 +607,7 @@ impl<'a> Elab<'a> {
             counted: 0,
             me: None,
             within: None,
-            opaque: HashMap::new(),
+            opaque: QuickMap::default(),
             root,
             std,
             root_name: None,

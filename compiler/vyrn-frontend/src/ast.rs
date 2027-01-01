@@ -136,7 +136,7 @@ pub fn is_panic(name: &str) -> bool {
 
 /// A map from nodes. Every pass asks one at every node, so it hashes quickly.
 pub type NodeMap<V> = crate::hash::QuickMap<NodeId, V>;
-pub type NodeSet = std::collections::HashSet<NodeId, crate::hash::Quickly>;
+pub type NodeSet = crate::hash::QuickSet<NodeId>;
 
 /// Names one syntax node for the side tables that passes key by node.
 ///
@@ -635,7 +635,7 @@ pub struct Program {
     /// Each function's orders over its `Order` type parameters, as it
     /// writes them: every instance of the function answers that each
     /// compares one type ([`crate::order::Order::instance`]).
-    pub param_orders: std::collections::HashMap<String, Vec<crate::order::Order>>,
+    pub param_orders: crate::hash::QuickMap<String, Vec<crate::order::Order>>,
     /// The modules the manifest's `proved` key names, by module key (`None`
     /// for the root). Every check of a body in one must be proved.
     pub proved: std::collections::BTreeSet<Option<Name>>,
@@ -1768,9 +1768,9 @@ impl ImplBlock {
         f: &Function,
         recv: &Type,
         operand: &Type,
-    ) -> Option<std::collections::HashMap<String, Bound>> {
+    ) -> Option<crate::hash::QuickMap<String, Bound>> {
         let first = f.operands().first()?;
-        let mut solved = std::collections::HashMap::new();
+        let mut solved = crate::hash::QuickMap::default();
         if self.type_params.is_empty() {
             return (self.ty == *recv && first.ty == *operand).then_some(solved);
         }
@@ -4741,8 +4741,8 @@ pub struct LogicTypes<'p> {
     program: Option<&'p Program>,
     /// The declarations by name, none in a program without std/logic, where
     /// the search looks through none.
-    decls: std::collections::HashMap<&'p str, &'p TypeDecl>,
-    held: std::cell::RefCell<std::collections::HashMap<&'p str, Option<String>>>,
+    decls: crate::hash::QuickMap<&'p str, &'p TypeDecl>,
+    held: std::cell::RefCell<crate::hash::QuickMap<&'p str, Option<String>>>,
 }
 
 impl LogicTypes<'_> {
@@ -4852,7 +4852,7 @@ impl Program {
 
     /// [`Program::logic_type`] for a reader that asks for many types.
     pub fn logic_types(&self) -> LogicTypes<'_> {
-        let mut decls = std::collections::HashMap::<&str, &TypeDecl>::new();
+        let mut decls = crate::hash::QuickMap::<&str, &TypeDecl>::default();
         for d in self.type_decls.iter().filter(|_| self.logic.is_some()) {
             decls.entry(d.name.as_str()).or_insert(d);
         }
@@ -5351,7 +5351,7 @@ macro_rules! body_scope_descent {
             fn stmt(
                 &mut self,
                 s: &$($lt)? $($mut_)? $crate::ast::Stmt,
-                locals: &::std::collections::HashSet<String>,
+                locals: &$crate::hash::QuickSet<String>,
             ) {
                 let _ = (s, locals);
             }
@@ -5360,7 +5360,7 @@ macro_rules! body_scope_descent {
             fn after_stmt(
                 &mut self,
                 s: &$($lt)? $($mut_)? $crate::ast::Stmt,
-                locals: &::std::collections::HashSet<String>,
+                locals: &$crate::hash::QuickSet<String>,
             ) {
                 let _ = (s, locals);
             }
@@ -5369,7 +5369,7 @@ macro_rules! body_scope_descent {
             fn expr(
                 &mut self,
                 e: &$($lt)? $($mut_)? $crate::ast::Expr,
-                locals: &::std::collections::HashSet<String>,
+                locals: &$crate::hash::QuickSet<String>,
             ) -> bool {
                 let _ = (e, locals);
                 true
@@ -5380,7 +5380,7 @@ macro_rules! body_scope_descent {
             fn after_expr(
                 &mut self,
                 e: &$($lt)? $($mut_)? $crate::ast::Expr,
-                locals: &::std::collections::HashSet<String>,
+                locals: &$crate::hash::QuickSet<String>,
             ) {
                 let _ = (e, locals);
             }
@@ -5405,7 +5405,7 @@ macro_rules! body_scope_descent {
                 &mut self,
                 arm: &$($lt)? $($mut_)? $crate::ast::MatchArm,
                 line: usize,
-                locals: &::std::collections::HashSet<String>,
+                locals: &$crate::hash::QuickSet<String>,
             ) {
                 let _ = (arm, line, locals);
             }
@@ -5413,7 +5413,7 @@ macro_rules! body_scope_descent {
 
         fn $blk<$($lt,)? V: $visit$(<$lt>)? + ?Sized>(
             b: &$($lt)? $($mut_)? $crate::ast::Block,
-            locals: &mut ::std::collections::HashSet<String>,
+            locals: &mut $crate::hash::QuickSet<String>,
             v: &mut V,
         ) {
             for s in &$($mut_)? b.stmts {
@@ -5423,7 +5423,7 @@ macro_rules! body_scope_descent {
 
         fn $st<$($lt,)? V: $visit$(<$lt>)? + ?Sized>(
             s: &$($lt)? $($mut_)? $crate::ast::Stmt,
-            locals: &mut ::std::collections::HashSet<String>,
+            locals: &mut $crate::hash::QuickSet<String>,
             v: &mut V,
         ) {
             use $crate::ast::Stmt;
@@ -5514,7 +5514,7 @@ macro_rules! body_scope_descent {
 
         fn $ex<$($lt,)? V: $visit$(<$lt>)? + ?Sized>(
             e: &$($lt)? $($mut_)? $crate::ast::Expr,
-            locals: &::std::collections::HashSet<String>,
+            locals: &$crate::hash::QuickSet<String>,
             v: &mut V,
         ) {
             use $crate::ast::{ArmBody, Expr, LambdaBody};
@@ -5656,11 +5656,11 @@ struct Ids<'o>(&'o mut Vec<NodeId>);
 impl AstVisit<'_> for Ids<'_> {
     const SCOPED: bool = false;
 
-    fn stmt(&mut self, s: &Stmt, _: &std::collections::HashSet<String>) {
+    fn stmt(&mut self, s: &Stmt, _: &crate::hash::QuickSet<String>) {
         self.0.push(s.id());
     }
 
-    fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, _: &crate::hash::QuickSet<String>) -> bool {
         self.0.push(e.id());
         true
     }
@@ -5668,7 +5668,7 @@ impl AstVisit<'_> for Ids<'_> {
 
 /// Returns whether `b` calls, reads, stores into or drops one of `names` where
 /// no parameter or earlier binding shadows it.
-pub fn names_any(b: &Block, params: &[Param], names: &std::collections::HashSet<String>) -> bool {
+pub fn names_any(b: &Block, params: &[Param], names: &crate::hash::QuickSet<String>) -> bool {
     let mut v = Names(names, false);
     ast_block(
         b,
@@ -5679,22 +5679,22 @@ pub fn names_any(b: &Block, params: &[Param], names: &std::collections::HashSet<
 }
 
 /// [`names_any`] for a module-state initializer, which binds nothing around it.
-pub fn expr_names_any(e: &Expr, names: &std::collections::HashSet<String>) -> bool {
+pub fn expr_names_any(e: &Expr, names: &crate::hash::QuickSet<String>) -> bool {
     let mut v = Names(names, false);
-    ast_expr(e, &std::collections::HashSet::new(), &mut v);
+    ast_expr(e, &crate::hash::QuickSet::default(), &mut v);
     v.1
 }
 
-struct Names<'n>(&'n std::collections::HashSet<String>, bool);
+struct Names<'n>(&'n crate::hash::QuickSet<String>, bool);
 
 impl AstVisit<'_> for Names<'_> {
-    fn stmt(&mut self, s: &Stmt, locals: &std::collections::HashSet<String>) {
+    fn stmt(&mut self, s: &Stmt, locals: &crate::hash::QuickSet<String>) {
         if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } = s {
             self.1 |= self.0.contains(name) && !locals.contains(name);
         }
     }
 
-    fn expr(&mut self, e: &Expr, locals: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, locals: &crate::hash::QuickSet<String>) -> bool {
         if let Expr::Var { name, .. } | Expr::Call { name, .. } = e {
             self.1 |= self.0.contains(name) && !locals.contains(name);
         }
@@ -5702,10 +5702,10 @@ impl AstVisit<'_> for Names<'_> {
     }
 }
 
-struct Exprs<'o>(&'o mut dyn FnMut(&Expr, &std::collections::HashSet<String>));
+struct Exprs<'o>(&'o mut dyn FnMut(&Expr, &crate::hash::QuickSet<String>));
 
 impl AstVisit<'_> for Exprs<'_> {
-    fn expr(&mut self, e: &Expr, locals: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, locals: &crate::hash::QuickSet<String>) -> bool {
         (self.0)(e, locals);
         true
     }
@@ -5713,8 +5713,8 @@ impl AstVisit<'_> for Exprs<'_> {
 
 /// Calls `f` on every expression in `s`, with the names `s` itself binds
 /// where the expression stands.
-pub fn exprs_one(s: &Stmt, f: &mut dyn FnMut(&Expr, &std::collections::HashSet<String>)) {
-    ast_stmt(s, &mut std::collections::HashSet::new(), &mut Exprs(f));
+pub fn exprs_one(s: &Stmt, f: &mut dyn FnMut(&Expr, &crate::hash::QuickSet<String>)) {
+    ast_stmt(s, &mut crate::hash::QuickSet::default(), &mut Exprs(f));
 }
 
 struct Each<'f>(&'f mut dyn FnMut(&Expr) -> bool);
@@ -5722,7 +5722,7 @@ struct Each<'f>(&'f mut dyn FnMut(&Expr) -> bool);
 impl AstVisit<'_> for Each<'_> {
     const SCOPED: bool = false;
 
-    fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, _: &crate::hash::QuickSet<String>) -> bool {
         (self.0)(e)
     }
 }
@@ -5748,12 +5748,12 @@ impl Block {
 /// Calls `f` on every expression of `b` before its children, in source order.
 /// `f` returns `false` to skip the expression's children.
 pub fn each_expr(b: &Block, f: &mut dyn FnMut(&Expr) -> bool) {
-    ast_block(b, &mut std::collections::HashSet::new(), &mut Each(f));
+    ast_block(b, &mut crate::hash::QuickSet::default(), &mut Each(f));
 }
 
 /// [`each_expr`] for `e` and its children.
 pub fn each_expr_in(e: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
-    ast_expr(e, &std::collections::HashSet::new(), &mut Each(f));
+    ast_expr(e, &crate::hash::QuickSet::default(), &mut Each(f));
 }
 
 struct Binders<'f>(&'f mut dyn FnMut(&str));
@@ -5774,7 +5774,7 @@ struct Spelled<'a, 'o>(
 impl<'a> AstVisit<'a> for Spelled<'a, '_> {
     const SCOPED: bool = false;
 
-    fn stmt(&mut self, s: &'a Stmt, _: &std::collections::HashSet<String>) {
+    fn stmt(&mut self, s: &'a Stmt, _: &crate::hash::QuickSet<String>) {
         if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } = s {
             self.0.push(name);
         }
@@ -5783,7 +5783,7 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
         }
     }
 
-    fn expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &'a Expr, _: &crate::hash::QuickSet<String>) -> bool {
         match e {
             Expr::Call {
                 name,
@@ -5829,7 +5829,7 @@ pub fn spelled_keyed<'a>(
 ) {
     ast_block(
         b,
-        &mut std::collections::HashSet::new(),
+        &mut crate::hash::QuickSet::default(),
         &mut Spelled(out, keyed),
     );
 }
@@ -5838,7 +5838,7 @@ pub fn spelled_keyed<'a>(
 pub fn expr_spelled<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
     ast_expr(
         e,
-        &std::collections::HashSet::new(),
+        &crate::hash::QuickSet::default(),
         &mut Spelled(out, &mut |_, _| false),
     );
 }
@@ -5847,7 +5847,7 @@ pub fn expr_spelled<'a>(e: &'a Expr, out: &mut Vec<&'a str>) {
 /// and the value a `let` gives it.
 pub fn each_binding_of(b: &Block, v: &str, f: &mut dyn FnMut(Option<&Type>, Option<&Expr>)) {
     let mut of = BindingsOf { v, value: None, f };
-    ast_block(b, &mut std::collections::HashSet::new(), &mut of);
+    ast_block(b, &mut crate::hash::QuickSet::default(), &mut of);
 }
 
 struct BindingsOf<'v, 'f, 'a> {
@@ -5860,7 +5860,7 @@ struct BindingsOf<'v, 'f, 'a> {
 impl<'a> AstVisit<'a> for BindingsOf<'_, '_, 'a> {
     const SCOPED: bool = false;
 
-    fn stmt(&mut self, s: &'a Stmt, _: &std::collections::HashSet<String>) {
+    fn stmt(&mut self, s: &'a Stmt, _: &crate::hash::QuickSet<String>) {
         if let Stmt::Let {
             name,
             value,
@@ -5886,12 +5886,12 @@ impl<'a> AstVisit<'a> for BindingsOf<'_, '_, 'a> {
 /// Calls `f` with every name `b` binds: `let`s, loop variables, pattern binders
 /// and lambda parameters.
 pub fn each_binding(b: &Block, f: &mut dyn FnMut(&str)) {
-    ast_block(b, &mut std::collections::HashSet::new(), &mut Binders(f));
+    ast_block(b, &mut crate::hash::QuickSet::default(), &mut Binders(f));
 }
 
 /// Appends the id of every statement and expression in `e`.
 pub fn node_ids(e: &Expr, out: &mut Vec<NodeId>) {
-    ast_expr(e, &std::collections::HashSet::new(), &mut Ids(out));
+    ast_expr(e, &crate::hash::QuickSet::default(), &mut Ids(out));
 }
 
 // Places and mentions: questions about the shape of the AST, not rules.
@@ -5933,7 +5933,7 @@ pub fn mentions_place(e: &Expr, base: &str) -> bool {
     impl AstVisit<'_> for Mentions<'_> {
         const SCOPED: bool = false;
 
-        fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &Expr, _: &crate::hash::QuickSet<String>) -> bool {
             match e {
                 Expr::Var { name, .. } if self.derived(name) => self.found = true,
                 // Unread, for the reason the doc gives.
@@ -5951,7 +5951,7 @@ pub fn mentions_place(e: &Expr, base: &str) -> bool {
     }
 
     let mut v = Mentions { base, found: false };
-    ast_expr(e, &std::collections::HashSet::new(), &mut v);
+    ast_expr(e, &crate::hash::QuickSet::default(), &mut v);
     v.found
 }
 
@@ -5999,7 +5999,7 @@ pub fn calls_with(e: &Expr, by: &dyn Fn(&[Expr]) -> bool) -> bool {
     impl AstVisit<'_> for Calls<'_> {
         const SCOPED: bool = false;
 
-        fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &Expr, _: &crate::hash::QuickSet<String>) -> bool {
             if let Expr::Call { name, args, .. } = e {
                 self.1 |= !name.starts_with('@') && (self.0)(args);
             }
@@ -6008,7 +6008,7 @@ pub fn calls_with(e: &Expr, by: &dyn Fn(&[Expr]) -> bool) -> bool {
     }
 
     let mut v = Calls(by, false);
-    ast_expr(e, &std::collections::HashSet::new(), &mut v);
+    ast_expr(e, &crate::hash::QuickSet::default(), &mut v);
     v.1
 }
 

@@ -708,7 +708,7 @@ impl Ensures {
     }
 
     /// The clause in an instance of its function ([`Atom::instance`]).
-    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+    pub fn instance(&mut self, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
         let guarded =
             (self.guarded.iter_mut()).flat_map(|(when, then)| when.iter_mut().chain(then));
         (self.atoms.iter_mut())

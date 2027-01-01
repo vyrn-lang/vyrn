@@ -24,7 +24,6 @@ mod turns;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 use vyrn_frontend::hash::QuickMap;
 
@@ -170,7 +169,7 @@ struct Gen {
 }
 
 fn gen_imports(m: &mut Imports) -> Gen {
-    let mut at: HashMap<&str, u32> = HashMap::new();
+    let mut at: QuickMap<&str, u32> = QuickMap::default();
     for (name, params, results) in crate::CODE_IMPORTS {
         at.insert(name, m.import("vyrn_gen", name, params, results));
     }
@@ -315,7 +314,7 @@ pub fn wat(
 pub fn gen_reach(
     program: &Program,
     world: &vyrn_lower::World,
-) -> std::collections::HashSet<String> {
+) -> vyrn_frontend::hash::QuickSet<String> {
     let id = |f: &vyrn_frontend::ast::Function| world.fn_id(&f.name);
     let gens = program.functions.iter().filter(|f| f.is_gen);
     let reach = world.callers_closure(gens.filter_map(|f| id(f)));
@@ -390,7 +389,7 @@ fn compile_linked(
     // Every `extern fn` is one import from the `vyrn` namespace, which `web/wasi-min.js` fills
     // from the page's hooks. This is not a pre-scan: an `extern fn` is its import, one for one,
     // and `Module::sweep` drops the ones a program never calls.
-    let mut externs: HashMap<String, Ext> = HashMap::new();
+    let mut externs: QuickMap<String, Ext> = QuickMap::default();
     for f in program.functions.iter().filter(|f| f.is_extern) {
         let (params, results) = extern_abi_sig(f);
         let from = match f.foreign {
@@ -465,7 +464,7 @@ fn compile_linked(
     let mut m = Made {
         module,
         translate,
-        translated: HashMap::new(),
+        translated: QuickMap::default(),
     };
     // The root dispatcher of a program that waits; its body waits for every other.
     let waits = waits.map(|w| w(m.reserve_func(&[ValType::I32, ValType::I32], &[ValType::I32])));
@@ -487,10 +486,10 @@ fn compile_linked(
     // Three kinds of function define nothing and are skipped: lowering an unspecializable shell
     // would fail the build over a function nothing calls. The fourth kind is [`gen_reach`]'s.
     let gen_reach = gen_reach(program, &world);
-    let mut generics: HashMap<vyrn_frontend::ast::Name, &Function> = HashMap::new();
-    let mut higher_order: HashMap<vyrn_frontend::ast::Name, &Function> = HashMap::new();
+    let mut generics: QuickMap<vyrn_frontend::ast::Name, &Function> = QuickMap::default();
+    let mut higher_order: QuickMap<vyrn_frontend::ast::Name, &Function> = QuickMap::default();
     let mut user: Vec<&Function> = Vec::new();
-    let mut skipped = std::collections::HashSet::new();
+    let mut skipped = vyrn_frontend::hash::QuickSet::default();
     // An intrinsic with no row in [`vyrn_frontend::prelude::intrinsic_ops`] is its
     // instructions, never a call: [`mem_ins`] lowers each, by the name its declaration spells.
     let mem = (program.intrinsics().iter())
@@ -535,7 +534,7 @@ fn compile_linked(
         program,
         types: analysis.ownership.proto.types(),
         oracle,
-        sigs: HashMap::new(),
+        sigs: QuickMap::default(),
         turns_run: None,
         devices: Default::default(),
         device_state: Default::default(),
@@ -550,9 +549,9 @@ fn compile_linked(
         fnval_copy: 0,
         fnval_move: 0,
         fnval_free: 0,
-        globals: HashMap::new(),
-        aliasing: std::collections::HashSet::new(),
-        gappend: HashMap::new(),
+        globals: QuickMap::default(),
+        aliasing: vyrn_frontend::hash::QuickSet::default(),
+        gappend: QuickMap::default(),
         externs,
         world,
         erased: Default::default(),
@@ -583,7 +582,7 @@ fn compile_linked(
     // Every function is indexed before any body exists, so a call can name a callee not yet
     // emitted (recursion, forward references). The encoder hands out the index and the body is
     // filled whenever it exists, so emission order does not decide numbering.
-    let mut sigs = HashMap::new();
+    let mut sigs = QuickMap::default();
     for f in user.iter() {
         let s = cx.signature(f, &f.name)?;
         let (wp, wr) = cx.wasm_sig(&s, f.line)?;
@@ -599,7 +598,7 @@ fn compile_linked(
     // Module state: each top-level `let` gets one fixed zeroed address, and every
     // access resolves to it through `Fn_::lookup`'s fallback. Reserved before any body, which may
     // read one, and after the signatures, because an unannotated initializer may be a call.
-    let mut globals = HashMap::new();
+    let mut globals = QuickMap::default();
     for g in &program.globals {
         let ty = match &g.ty {
             Some(t) => t.clone(),
@@ -634,7 +633,7 @@ fn compile_linked(
     // it back and wasm has no pass-by-reference. Reserved zeroed; the initializer sets it.
     //
     // A reservation moves every reservation after it, so the accumulators are an ordered set.
-    let mut gappend = HashMap::new();
+    let mut gappend = QuickMap::default();
     for name in &cx.world.ownership.accumulators {
         if (globals.get(name)).is_some_and(|(_, ty)| cx.resolve(ty).is_string()) {
             gappend.insert(name.clone(), m.reserve(4, 4));
@@ -759,7 +758,7 @@ fn compile_linked(
                 let body = body.as_ref().map(|o| &o.body);
                 lower_body(log, &p.f, (&p.core_key, body), &p.sig, &cx, p.binds.clone())
             });
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             cx.reg.borrow_mut().mono.done += 1;
             fill_named(&mut m, p.sig.index, body?, &p.f.name)?;
             continue;
@@ -772,7 +771,7 @@ fn compile_linked(
             reg.forks.roots.get(k).cloned().map(|r| (k, r))
         };
         if let Some((k, r)) = fr {
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             let body = emit_here(&mut m, &cx, |log| lower_fork_root(log, &cx, &r, k))?;
             fill_named(&mut m, r.index, body, "fork")?;
             cx.reg.borrow_mut().forks.done += 1;
@@ -785,7 +784,7 @@ fn compile_linked(
             reg.turns.loops.get(k).cloned().map(|t| (k, t))
         };
         if let Some((k, t)) = t {
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             let body = emit_here(&mut m, &cx, |log| turns::lower_turns(log, &cx, &t, k))?;
             fill_named(&mut m, t.index, body, "share turns")?;
             let job = m.reserve_func([ValType::I32; 2], [ValType::I64]);
@@ -808,7 +807,7 @@ fn compile_linked(
             reg.shapes.todo.get(reg.shapes.done).cloned()
         };
         if let Some((index, (walk, ty, holes), line)) = sh {
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             let body = emit_here(&mut m, &cx, |log| {
                 lower_shape(log, &cx, walk, &ty, &holes, line)
             })?;
@@ -1667,9 +1666,9 @@ struct Pending {
     sig: Sig,
     /// The monomorphization the body is lowered under; empty for a lifted lambda
     /// outside any generic.
-    subst: HashMap<String, Bound>,
+    subst: QuickMap<String, Bound>,
     /// The target each `fn`-typed parameter is bound to, by name.
-    binds: HashMap<String, FnBinding>,
+    binds: QuickMap<String, FnBinding>,
     /// The name the core built this body under ([`vyrn_lower::World::body_of`]).
     core_key: String,
 }
@@ -1803,7 +1802,7 @@ struct Oracle {
 #[derive(Clone, Default)]
 struct Sites {
     rows: Vec<SiteKey>,
-    ids: HashMap<SiteKey, u32>,
+    ids: QuickMap<SiteKey, u32>,
 }
 
 type SiteKey = (String, u32, String);
@@ -2232,11 +2231,11 @@ fn emit_here<'p>(
 /// addresses fixed before the first body.
 struct Base<'a> {
     program: &'a Program,
-    types: &'a HashMap<String, TypeDecl>,
+    types: &'a QuickMap<String, TypeDecl>,
     /// The check oracle's host imports and its row labels, under
     /// [`vyrn_lower::check::Mode::Count`]; `None` in every other build.
     oracle: Option<Oracle>,
-    sigs: HashMap<String, Sig>,
+    sigs: QuickMap<String, Sig>,
     /// The function `std/par`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
     /// `std/turns`.
     turns_run: Option<u32>,
@@ -2254,10 +2253,10 @@ struct Base<'a> {
     gen: Option<Gen>,
     /// Generic functions by name. They have no index and no body of their own -
     /// only specializations do - so a call to one is a discovery.
-    generics: HashMap<vyrn_frontend::ast::Name, &'a Function>,
+    generics: QuickMap<vyrn_frontend::ast::Name, &'a Function>,
     /// Functions with a `fn`-typed parameter. Like a generic, a call to one is a
     /// discovery.
-    higher_order: HashMap<vyrn_frontend::ast::Name, &'a Function>,
+    higher_order: QuickMap<vyrn_frontend::ast::Name, &'a Function>,
     /// The module's one derived copy over [`Reg::fnvals`]: `(tag, block) -> block`. Filled after
     /// the drain loop, like a dispatcher, because capture layouts are complete only then.
     fnval_copy: u32,
@@ -2265,32 +2264,32 @@ struct Base<'a> {
     fnval_move: u32,
     /// The index of each host import a linked module declares ([`PAR_HOST`]), by the
     /// declaration's name.
-    host: HashMap<&'static str, u32>,
+    host: QuickMap<&'static str, u32>,
     /// The module's one derived RELEASE over that registry: `(tag, block) -> ()`.
     /// The twin of [`Cx::fnval_copy`], reserved and filled beside it.
     fnval_free: u32,
     /// Module state: name -> its fixed address and declared type. Every body sees all
     /// of them; the checker forbids an initializer reading a later global.
-    globals: HashMap<String, (Place, Type)>,
+    globals: QuickMap<String, (Place, Type)>,
     /// The module state that may hold a `read` aggregate argument: each binding that is an
     /// aggregate or owns heap other than a `String`'s bytes. No other storage can: the checker
     /// refuses a `modify` argument that overlaps another, and nothing else names the caller's
     /// storage during the call. [`lower_body`] reads it.
-    aliasing: std::collections::HashSet<String>,
+    aliasing: vyrn_frontend::hash::QuickSet<String>,
     /// Module-state `String` accumulators: name -> the address of its ownership word. Present only
     /// for a global [`vyrn_frontend::own::Ownership::accumulators`] holds, so `g = g + ...`
     /// grows in place. The local twin is [`Fn_::str_append`]; a global has no local, so its word
     /// is static.
-    gappend: HashMap<String, u32>,
+    gappend: QuickMap<String, u32>,
     /// `extern fn` declarations by name: the import's index and the signature the ABI
     /// is read off. A call is the only thing that crosses.
-    externs: HashMap<String, Ext>,
+    externs: QuickMap<String, Ext>,
     /// The functions [`gen_reach`] leaves out of the module. A call to one
     /// refuses at its own site, naming it.
-    skipped: std::collections::HashSet<String>,
+    skipped: vyrn_frontend::hash::QuickSet<String>,
     /// The `std/mem` intrinsics by linked name: the primitive [`mem_ins`] lowers, and the
     /// declaration that states its types.
-    mem: HashMap<&'a str, (&'a str, &'a Function)>,
+    mem: QuickMap<&'a str, (&'a str, &'a Function)>,
     /// The program's analysis: the release steps placed per function, the `Owned` table they
     /// were decided with, the checker's record (a module-state initializer's type),
     /// and the core's bodies and facts, the only source of the releases this emitter emits.
@@ -2531,7 +2530,7 @@ struct Cx<'a> {
     caches: RefCell<Caches>,
     /// The monomorphization whose body is being lowered; empty for an ordinary
     /// function.
-    subst: HashMap<String, Bound>,
+    subst: QuickMap<String, Bound>,
     reg: RefCell<Reg>,
     /// The lookups [`merge`] checks, made since the last [`emit`] began.
     queries: RefCell<Vec<Query>>,
@@ -2551,7 +2550,7 @@ impl<'a> Cx<'a> {
         Cx {
             base,
             caches: RefCell::default(),
-            subst: HashMap::new(),
+            subst: QuickMap::default(),
             reg: RefCell::new(reg),
             queries: RefCell::default(),
         }
@@ -2563,7 +2562,7 @@ struct Made<'t> {
     module: Module,
     translate: Translate<'t>,
     /// Its answers, by the translator's name and the code.
-    translated: HashMap<(String, String), Arc<Vec<u8>>>,
+    translated: QuickMap<(String, String), Arc<Vec<u8>>>,
 }
 
 impl std::ops::Deref for Made<'_> {
@@ -2748,8 +2747,8 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         key: Key,
         f: Arc<Function>,
-        subst: HashMap<String, Bound>,
-        binds: HashMap<String, FnBinding>,
+        subst: QuickMap<String, Bound>,
+        binds: QuickMap<String, FnBinding>,
         core_key: String,
     ) -> Result<Sig, String> {
         if let Some(p) = (self.reg.borrow().mono.insts.iter()).find(|p| p.key == key) {
@@ -2843,7 +2842,7 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         f: &'a Function,
         type_args: Vec<Bound>,
-        subst: HashMap<String, Bound>,
+        subst: QuickMap<String, Bound>,
         targets: Vec<FnTarget>,
     ) -> Result<Sig, String> {
         let (sf, binds) = ho_shell(self, f, &subst, &targets);
@@ -2864,7 +2863,7 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         f: &'a Function,
         type_args: Vec<Bound>,
-        subst: HashMap<String, Bound>,
+        subst: QuickMap<String, Bound>,
     ) -> Result<Sig, String> {
         let core_key = vyrn_lower::spell(&f.name, &type_args);
         self.enqueue(
@@ -2872,7 +2871,7 @@ impl<'a> Cx<'a> {
             Key::Generic(f.name.to_string(), type_args),
             Arc::new(instance_shell(f, &subst)),
             subst,
-            HashMap::new(),
+            QuickMap::default(),
             core_key,
         )
     }
@@ -3469,10 +3468,10 @@ struct Fn_<'a, 'p> {
     /// Reusable scratch, taken on first use. Every use is a set immediately
     /// followed by the reads that consume it, so one pair suffices however
     /// deeply expressions nest.
-    scratch: HashMap<(ValType, u8), u32>,
+    scratch: QuickMap<(ValType, u8), u32>,
     /// The release steps placed at every exit of this body, keyed by the node the exit is at.
     /// Read, never derived.
-    placed: HashMap<(ExitKind, NodeId), Vec<(NodeId, Option<Vec<String>>)>>,
+    placed: QuickMap<(ExitKind, NodeId), Vec<(NodeId, Option<Vec<String>>)>>,
     /// Each `region` open in this body, outermost first, so an exit edge knows the arena
     /// scopes it leaves. The runtime counter is dynamic; this is the part this body's own `br`s
     /// unwind past.
@@ -3484,12 +3483,12 @@ struct Fn_<'a, 'p> {
     dup: Dup,
     /// Inside a specialization, each `fn`-typed parameter's direct-call target. Empty in
     /// an ordinary function, so no function table exists.
-    fn_binds: HashMap<String, FnBinding>,
+    fn_binds: QuickMap<String, FnBinding>,
     /// wasm local holding the accumulator's pointer -> the frame slot holding its
     /// ownership flag. Keyed by local index rather than by name because the
     /// local IS the binding: two `let out`s in one body are two accumulators, and
     /// a global (a `Place::Static`) never gets an entry at all.
-    str_append: HashMap<u32, u32>,
+    str_append: QuickMap<u32, u32>,
     dest_used: bool,
     /// Set right before a call whose [`Ret::Words`] result the caller takes off the operand
     /// stack; [`Fn_::out_ptr`] clears it.
@@ -3592,13 +3591,13 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
         words: None,
         entry: 0,
         blocks: Vec::new(),
-        scratch: HashMap::new(),
-        placed: HashMap::new(),
+        scratch: QuickMap::default(),
+        placed: QuickMap::default(),
         regions: Vec::new(),
         rel_holes: Vec::new(),
         dup: Dup::Fresh,
-        fn_binds: HashMap::new(),
-        str_append: HashMap::new(),
+        fn_binds: QuickMap::default(),
+        str_append: QuickMap::default(),
         dest_used: false,
         words_wanted: false,
         owner: String::new(),
@@ -3700,7 +3699,7 @@ fn lower_globals_teardown(
 /// Lowers the declared function `f`, which [`Cx::sigs`] holds.
 fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
     let sig = &cx.sigs[f.name.as_str()];
-    lower_body(m, f, (&f.name, None), sig, cx, HashMap::new())
+    lower_body(m, f, (&f.name, None), sig, cx, QuickMap::default())
 }
 
 /// Fills function `index` with `body` and, in a named build
@@ -3851,7 +3850,7 @@ fn lower_body(
     (key, body): (&str, Option<&vyrn_frontend::core::Body>),
     sig: &Sig,
     cx: &Cx<'_>,
-    binds: HashMap<String, FnBinding>,
+    binds: QuickMap<String, FnBinding>,
 ) -> Result<Frame, String> {
     let sig = sig.clone();
     let (params, results) = cx.wasm_sig(&sig, f.line)?;
@@ -4128,7 +4127,7 @@ fn core_target_of(cx: &Cx<'_>, b: &FnBinding) -> Option<Target> {
 fn core_body<'c>(
     key: &str,
     f: &Function,
-    binds: &HashMap<String, FnBinding>,
+    binds: &QuickMap<String, FnBinding>,
     cx: &'c Cx<'_>,
 ) -> Option<Cow<'c, vyrn_frontend::core::Body>> {
     let body = cx.world.emitted_of(key)?;
@@ -6358,7 +6357,7 @@ impl<'p> Fn_<'_, 'p> {
 
     /// The signature of `decl`'s generated function `name` at the instance `ty` is.
     fn rule_sig(&self, m: &mut Log, decl: &TypeDecl, ty: &Type, name: &str) -> Option<Sig> {
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         if !decl.type_params.is_empty() {
             let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
             let own = Type::App(Head::Decl(decl.name.as_str().into()), args.collect());
@@ -7340,7 +7339,7 @@ impl<'p> Fn_<'_, 'p> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         under.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut binds = HashMap::new();
+        let mut binds = QuickMap::default();
         for (source, t) in fns {
             let Some(target) = self.core_target(t) else {
                 return internal("a captured function with no target", line);
@@ -12532,8 +12531,8 @@ fn wasm_types(ws: &[RtWord]) -> Vec<ValType> {
 }
 
 struct VyrnRt {
-    index: HashMap<&'static str, u32>,
-    filled: std::collections::HashSet<&'static str>,
+    index: QuickMap<&'static str, u32>,
+    filled: vyrn_frontend::hash::QuickSet<&'static str>,
 }
 
 impl VyrnRt {
@@ -15390,7 +15389,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
             }
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = vyrn_frontend::hash::QuickSet::default();
         while let Some(t) = inside.pop() {
             let t = cx.resolve(&t);
             if t.array_of().is_some_and(|of| cx.resolve(of) == elem) {
@@ -18935,7 +18934,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         callee: &str,
         kind: Callee,
         solved: &[(String, Bound)],
-    ) -> Option<(&'p Function, Vec<Bound>, HashMap<String, Bound>)> {
+    ) -> Option<(&'p Function, Vec<Bound>, QuickMap<String, Bound>)> {
         let f = (self.cx.generics.get(callee).copied()).filter(|_| kind.direct())?;
         let (targs, subst) = solved_instance(f, solved)?;
         Some((f, targs, subst))
@@ -18954,7 +18953,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ) -> Option<(
         &'p Function,
         Vec<Bound>,
-        HashMap<String, Bound>,
+        QuickMap<String, Bound>,
         Vec<FnTarget>,
     )> {
         let f = (self.cx.higher_order.get(callee).copied()).filter(|_| kind.direct())?;
@@ -20488,7 +20487,7 @@ fn core_extent<'r>(ss: &'r [St], n: Name, occurs: &[u32]) -> Option<&'r [St]> {
 
 /// The signature of one instance of the generic `f`: its parameters and its
 /// result under `subst`, with no type parameters and no body.
-fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
+fn instance_shell(f: &Function, subst: &QuickMap<String, Bound>) -> Function {
     let mut sf = shell_of(f);
     for p in &f.params {
         sf.params.push(Param {
@@ -20523,7 +20522,7 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
 }
 
 /// Whether `subst` leaves the const parameter `tp` open, as a shared one is.
-fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, Bound>) -> bool {
+fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &QuickMap<String, Bound>) -> bool {
     subst
         .get(&tp.name)
         .and_then(Bound::norm)
@@ -20538,8 +20537,8 @@ fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, Bound>
 fn solved_instance(
     f: &Function,
     solved: &[(String, Bound)],
-) -> Option<(Vec<Bound>, HashMap<String, Bound>)> {
-    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
+) -> Option<(Vec<Bound>, QuickMap<String, Bound>)> {
+    let subst: QuickMap<String, Bound> = solved.iter().cloned().collect();
     let targs: Vec<Bound> = (f.type_params.iter())
         .map(|p| subst.get(&p.name).cloned())
         .collect::<Option<_>>()?;
@@ -20555,11 +20554,11 @@ fn solved_instance(
 fn ho_shell(
     cx: &Cx<'_>,
     f: &Function,
-    subst: &HashMap<String, Bound>,
+    subst: &QuickMap<String, Bound>,
     targets: &[FnTarget],
-) -> (Function, HashMap<String, FnBinding>) {
+) -> (Function, QuickMap<String, FnBinding>) {
     let mut sf = shell_of(f);
-    let mut binds = HashMap::new();
+    let mut binds = QuickMap::default();
     let mut bound = targets.iter();
     for p in &f.params {
         if !matches!(p.ty, Type::Fn(..)) {
@@ -20832,7 +20831,7 @@ mod tests {
     /// row has no body.
     #[test]
     fn every_runtime_helper_is_declared_once() {
-        let names: std::collections::HashSet<&str> =
+        let names: vyrn_frontend::hash::QuickSet<&str> =
             RUNTIME_CALLS.iter().map(|(n, ..)| *n).collect();
         assert_eq!(
             names.len(),
@@ -20852,24 +20851,24 @@ mod tests {
             oracle: None,
             debug: false,
             entry: 0,
-            sigs: HashMap::new(),
+            sigs: QuickMap::default(),
             turns_run: None,
             devices: Default::default(),
             device_state: Default::default(),
             device_code: true,
             gen: None,
-            generics: HashMap::new(),
-            higher_order: HashMap::new(),
-            skipped: std::collections::HashSet::new(),
-            mem: HashMap::new(),
-            host: HashMap::new(),
+            generics: QuickMap::default(),
+            higher_order: QuickMap::default(),
+            skipped: vyrn_frontend::hash::QuickSet::default(),
+            mem: QuickMap::default(),
+            host: QuickMap::default(),
             fnval_copy: 0,
             fnval_move: 0,
             fnval_free: 0,
-            globals: HashMap::new(),
-            aliasing: std::collections::HashSet::new(),
-            gappend: HashMap::new(),
-            externs: HashMap::new(),
+            globals: QuickMap::default(),
+            aliasing: vyrn_frontend::hash::QuickSet::default(),
+            gappend: QuickMap::default(),
+            externs: QuickMap::default(),
             // `Program`'s defaults: nothing here logs.
             audit: false,
             profile: false,
