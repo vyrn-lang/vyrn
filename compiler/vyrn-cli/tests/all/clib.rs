@@ -90,7 +90,7 @@ fn handle(req: Request) -> Response {
     let args = ["serve", "--port", "0", "--workers", "2"];
     let (ok, err) = said("clib-workers", program, &args);
     assert!(
-        !ok && err.contains("calls the C library `shapes` before it serves"),
+        !ok && err.contains("calls the library `shapes` before it serves"),
         "{err}"
     );
 }
@@ -111,7 +111,7 @@ fn a_library_brings_its_own_c() {
     );
     write(
         &lib.join("vyrn.json"),
-        r#"{"c":{"one":{"headers":["one.h"],"include":["."],"sources":["one.c"]}}}"#,
+        r#"{"libraries":{"one":{"by":"std/foreign/c","headers":["one.h"],"include":["."],"sources":["one.c"]}}}"#,
     );
     write(
         &lib.join("one.vyrn"),
@@ -130,11 +130,11 @@ fn a_library_brings_its_own_c() {
         (norm(&out.stdout), norm(&out.stderr))
     };
     assert_eq!(
-        run(r#"{"c":{"one":{"from":"lib"}}}"#),
+        run(r#"{"libraries":{"one":{"from":"lib"}}}"#),
         ("1\n".to_string(), String::new())
     );
     let (_, refused) = run("{}");
-    assert!(refused.contains("no C library `one`"), "{refused}");
+    assert!(refused.contains("no library `one`"), "{refused}");
 }
 
 #[test]
@@ -221,12 +221,55 @@ fn clang_holds_a_declaration_to_the_header() {
         let (ok, said) = said("clib-header", &program, &["run"]);
         assert!(!ok, "{sig} runs");
         assert!(
-            said.starts_with("error: C library `shapes`: clang refused it\n"),
+            said.starts_with("error: library `shapes`: clang refused it\n"),
             "row {k}, {sig}:\n{said}"
         );
         assert!(said.contains(says), "row {k}, {sig}:\n{said}");
         assert!(said.contains("main.vyrn:"), "row {k}, {sig}:\n{said}");
     }
+}
+
+/// The module `by` names says which keys a library has, and a project may bring its own.
+#[test]
+fn a_module_of_the_project_builds_a_library() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-by");
+    let write = |at: &str, text: &str| std::fs::write(dir.join(at), text).expect("write a file");
+    write(
+        "answers.vyrn",
+        r#"import { built, ForeignLibrary, inputFile, outputFile, refusedLibrary, Step } from "std/foreign"
+import { Translation } from "std/generator/checked-code"
+
+export gen fn library(lib: ForeignLibrary) -> Translation {
+    if lib.settings.length != 1 || lib.settings[0].name != "answer" {
+        return refusedLibrary("it has one key, `answer`")
+    }
+    let text = "const char* \{lib.calls[0].entry}(unsigned char* m, unsigned long long* s) { s[0] = \{lib.settings[0].values[0]}; return 0; }"
+    return built(
+        [Step { tool: "clang", args: ["-fPIC", "-c", "-o", outputFile(), inputFile()], kind: "c", text: text }],
+        [],
+    )
+}
+"#,
+    );
+    write(
+        "main.vyrn",
+        "extern \"deep\" fn thought() -> Int64\nimport { print } from \"std/io\"\nfn main() -> Int64 {\n    print(thought())\n    return 0\n}\n",
+    );
+    let run = |key: &str| {
+        write(
+            "vyrn.json",
+            &format!(r#"{{"libraries":{{"deep":{{"by":"./answers",{key}}}}}}}"#),
+        );
+        let out = (vyrn().args(["run", "main.vyrn"]))
+            .current_dir(&dir)
+            .output()
+            .expect("run vyrn");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    assert_eq!(run(r#""answer":"42""#), ("42\n".to_string(), String::new()));
+    let (_, refused) = run(r#""question":"6x9""#);
+    assert_eq!(refused, "error: library `deep`: it has one key, `answer`\n");
 }
 
 /// A NULL the declaration does not admit, a text that is not UTF-8 and one that
@@ -291,7 +334,7 @@ fn a_wasm_build_that_reaches_c_is_refused() {
     assert!(!ok);
     assert_eq!(
         refused,
-        "error: `half` calls the C library `shapes`, and a wasm module has none: build it \
+        "error: `half` calls the library `shapes`, and a wasm module has none: build it \
          without `--target`, or run it with `vyrn run`\n"
     );
     assert_eq!(

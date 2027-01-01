@@ -810,7 +810,7 @@ fn open(
     gen: Option<vyrn_genwasm::GenState>,
     crew: Option<Crew>,
 ) -> Result<(Store<Host>, wasmtime::Instance), String> {
-    let foreign = module.foreign(run)?;
+    let foreign = module.foreign()?;
     let policy = policy(run, module.gauge)?;
     let extra = Extra {
         checks: module.checks.clone(),
@@ -894,7 +894,7 @@ fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
 fn link_program(
     linker: &mut wasmtime::Linker<Host>,
     module: &Compiled,
-    foreign: Option<&Arc<crate::clib::Loaded>>,
+    foreign: Option<&Arc<crate::foreign::Loaded>>,
 ) -> wasmtime::Result<()> {
     match wasi::wide(&module.module) {
         true => link_host::<i64>(linker, module, foreign),
@@ -906,7 +906,7 @@ fn link_program(
 fn link_host<A: Address>(
     linker: &mut wasmtime::Linker<Host>,
     module: &Compiled,
-    foreign: Option<&Arc<crate::clib::Loaded>>,
+    foreign: Option<&Arc<crate::foreign::Loaded>>,
 ) -> wasmtime::Result<()> {
     // The host's waits ([`Waits`]).
     linker.func_wrap(
@@ -998,11 +998,11 @@ fn link_host<A: Address>(
 fn link_foreign(
     linker: &mut wasmtime::Linker<Host>,
     module: &Compiled,
-    loaded: Option<&Arc<crate::clib::Loaded>>,
+    loaded: Option<&Arc<crate::foreign::Loaded>>,
 ) -> wasmtime::Result<()> {
     let Some(loaded) = loaded else { return Ok(()) };
     for imp in module.module.imports() {
-        if imp.module() != vyrn_codegen::cglue::IMPORTS {
+        if imp.module() != vyrn_codegen::foreign::IMPORTS {
             continue;
         }
         let (Some(k), Some(ty)) = (
@@ -1276,10 +1276,11 @@ pub struct Compiled {
     translate: std::time::Duration,
     checks: Arc<Vec<String>>,
     info: Arc<Info>,
-    /// The C functions it calls, and their libraries once an instance opened them.
+    /// The functions of other languages it calls, how their libraries are built, and those once an instance opened them.
     foreign: Arc<(
-        Vec<vyrn_codegen::cglue::Row>,
-        std::sync::OnceLock<Arc<crate::clib::Loaded>>,
+        Vec<vyrn_codegen::foreign::Row>,
+        Vec<vyrn_codegen::foreign::Built>,
+        std::sync::OnceLock<Arc<crate::foreign::Loaded>>,
     )>,
     /// Each export that waits, by name, with its declared result kind ([`waiting_exports`]).
     waiting: Arc<std::collections::HashMap<String, String>>,
@@ -1320,16 +1321,15 @@ impl Compiled {
     }
 
     /// The C libraries it calls, compiled and loaded by the first instance.
-    fn foreign(&self, run: &Run) -> Result<Option<Arc<crate::clib::Loaded>>, String> {
-        let (rows, loaded) = &*self.foreign;
+    fn foreign(&self) -> Result<Option<Arc<crate::foreign::Loaded>>, String> {
+        let (rows, libraries, loaded) = &*self.foreign;
         if rows.is_empty() {
             return Ok(None);
         }
         if let Some(l) = loaded.get() {
             return Ok(Some(l.clone()));
         }
-        let root = run.argv.first().map_or("", |a| a.as_str());
-        let l = Arc::new(crate::clib::Loaded::open(rows, root)?);
+        let l = Arc::new(crate::foreign::Loaded::open(rows, libraries)?);
         Ok(Some(loaded.get_or_init(|| l).clone()))
     }
 
@@ -1369,7 +1369,11 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
             Err(_) => format!("wasm: {e:?}"),
         }
     })?;
-    let foreign = Arc::new((crate::clib::rows(bytes)?, Default::default()));
+    let foreign = Arc::new((
+        crate::foreign::rows(bytes)?,
+        crate::foreign::built(bytes)?,
+        Default::default(),
+    ));
     let info = Arc::new(Info::read(bytes, sites.clone(), &module));
     Ok(Compiled {
         module,
@@ -1499,7 +1503,7 @@ impl Resident {
         }
         if let Some(k) = host.x.outside {
             let library = &module.foreign.0[k].library;
-            return Err(format!("calls the C library `{library}`"));
+            return Err(format!("calls the library `{library}`"));
         }
         let mem = host.wasi.mem.ok_or("has no memory")?;
         Ok(Left {

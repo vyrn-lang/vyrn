@@ -37,7 +37,7 @@ const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len();
 const PAGE: &str = "vyrn";
 
 /// The namespace of C functions. A host has the function `f` as `vyrn_x64_c_f`.
-const FOREIGN: &str = "vyrn_c";
+const FOREIGN: &str = "vyrn_foreign";
 
 /// The end of a C function's name in the module (`vyrn_frontend::foreign`).
 const RAW: &str = "$c";

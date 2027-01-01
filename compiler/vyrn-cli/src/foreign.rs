@@ -1,182 +1,196 @@
-//! The C libraries a program calls: their C ([`vyrn_codegen::cglue`]) and the
-//! project's own sources, compiled by clang as `vyrn.json`'s `c` key says. A
-//! native build links the objects; `vyrn run` links them into a shared library
-//! and loads it.
+//! The libraries of other languages a program calls. A module of `std/foreign` says how each is
+//! built ([`with_built`]) and this file runs its steps. A native build links the objects;
+//! `vyrn run` links them into a shared library and loads it.
 //!
-//! Every object is compiled once under `~/.vyrn/cache/c/<key>/`. Its `.hash`
-//! hashes each file clang read for it, so a changed header, the system's
-//! included, compiles it again.
+//! Every object is built once under `~/.vyrn/cache/foreign/<key>/`. Its `.hash`
+//! hashes each file the tool read for it, so a changed header, the system's
+//! included, builds it again.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use vyrn_codegen::cglue::{self, Row};
-use vyrn_frontend::foreign;
+use vyrn_codegen::foreign::{self as section, Built, Row, Step};
+use vyrn_frontend::ast::Expr;
+use vyrn_frontend::foreign::spoken;
 use vyrn_frontend::hash::sha256_hex;
 use vyrn_frontend::manifest::{self, Library};
 
-/// The C functions the module `bytes` calls; empty for a module that calls none.
-pub fn rows(bytes: &[u8]) -> Result<Vec<Row>, String> {
-    match crate::wasmrun::custom_section(bytes, cglue::SECTION) {
+/// What `read` makes of the custom section `name` of `bytes`; empty for a module without it.
+fn read<T>(bytes: &[u8], name: &str, read: fn(&str) -> Option<Vec<T>>) -> Result<Vec<T>, String> {
+    match crate::wasmrun::custom_section(bytes, name) {
         None => Ok(Vec::new()),
-        Some(text) => cglue::rows(&text)
-            .ok_or_else(|| format!("the module's `{}` section is malformed", cglue::SECTION)),
+        Some(text) => {
+            read(&text).ok_or_else(|| format!("the module's `{name}` section is malformed"))
+        }
     }
 }
 
-/// What a program's C links as: its objects, then the linker's arguments.
-#[derive(Debug, Default)]
-pub struct Built {
-    pub objects: Vec<PathBuf>,
-    pub link: Vec<String>,
+/// The functions of other languages that the module `bytes` calls.
+pub fn rows(bytes: &[u8]) -> Result<Vec<Row>, String> {
+    read(bytes, section::SECTION, section::rows)
 }
 
-/// Compiles the C of `rows`, which the program with the root file `root` calls.
-pub fn build(rows: &[Row], root: &str) -> Result<Built, String> {
-    let mut built = Built::default();
-    if rows.is_empty() {
-        return Ok(built);
+/// How the libraries of the module `bytes` are built, if [`with_built`] says so in it.
+pub fn built(bytes: &[u8]) -> Result<Vec<Built>, String> {
+    read(bytes, section::BUILT, section::built)
+}
+
+/// The module `bytes` of the program with the root file `root`, with a section that says how each
+/// library it calls is built. `own` are the libraries of its project, and `ask` runs the module
+/// that builds one. Without `all`, a module that calls only what `vyrn` holds stays as it is.
+pub fn with_built(
+    mut bytes: Vec<u8>,
+    (root, own): (&str, &[Library]),
+    all: bool,
+    ask: impl Fn(&Library, &Expr) -> Result<String, String>,
+) -> Result<Vec<u8>, String> {
+    let rows = rows(&bytes)?;
+    if rows.iter().all(|r| !all && is_built_in(r)) || !built(&bytes)?.is_empty() {
+        return Ok(bytes);
     }
-    let dir = match Path::new(root).parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let project = manifest::find(&dir)?.map_or_else(Vec::new, |m| m.libraries);
     let std = manifest::std_libraries()?;
-    let clang = Clang::find()?;
-    // std's library and the project's may have one name, so each is compiled for its own rows.
+    // std's library and the project's may have one name, so each is built for its own rows.
     let of = |r: &'_ Row| (r.library.clone(), of_std(r));
     let mut names: Vec<(String, bool)> = rows.iter().map(of).collect();
     names.sort_unstable();
     names.dedup();
+    let mut payload = String::new();
     for key in names {
         let name = key.0.as_str();
         // A root file that is a module of std has no module in its rows. The loader lets std
         // alone name a library the project does not.
-        let own = if key.1 { &[][..] } else { &project[..] };
-        let lib = match own.iter().chain(&std).find(|l| l.name == name) {
-            Some(l) => l.clone(),
-            None if name == foreign::HOST => Library::default(),
-            None => return Err(format!("vyrn.json names no C library `{name}`")),
-        };
-        let mut text = cglue::PRELUDE.to_string();
-        for h in &lib.headers {
-            text.push_str(&format!("#include {h:?}\n"));
+        let own = if key.1 { &[][..] } else { own };
+        let lib = (own.iter().chain(&std))
+            .find(|l| l.name == name)
+            .ok_or_else(|| format!("vyrn.json names no library `{name}`"))?;
+        let calls: Vec<(usize, &Row)> = (rows.iter().enumerate())
+            .filter(|(_, r)| of(r) == key)
+            .collect();
+        let refused = |why| format!("library `{name}`: {why}");
+        let answer = ask(lib, &section::library_expr(lib, &calls, root)).map_err(refused)?;
+        payload.push_str(&section::built_part(name, &answer).map_err(refused)?);
+    }
+    vyrn_codegen::wasm::add_section(&mut bytes, section::BUILT, payload.as_bytes());
+    Ok(bytes)
+}
+
+/// What a program's libraries link as: their objects, then the linker's arguments.
+#[derive(Debug, Default)]
+pub struct Objects {
+    pub paths: Vec<PathBuf>,
+    pub link: Vec<String>,
+}
+
+/// Builds `libraries`.
+pub fn build(libraries: &[Built]) -> Result<Objects, String> {
+    let mut out = Objects::default();
+    for lib in libraries {
+        for step in &lib.steps {
+            let tool = Tool::find(&step.tool)?;
+            out.paths.push(tool.object(&lib.library, step)?);
         }
-        if name == foreign::HOST {
-            text.push_str(cglue::HOST);
-        }
-        for (k, r) in rows.iter().enumerate().filter(|(_, r)| of(r) == key) {
-            let file = match r.module.is_empty() {
-                true => root,
-                false => &r.module,
-            };
-            text.push_str(&r.text(k, file));
-        }
-        let search = lib.flags();
-        let what = format!("C library `{name}`");
-        let mut args = search.clone();
-        args.extend(cglue::FLAGS.iter().map(|f| f.to_string()));
-        built
-            .objects
-            .push(clang.object(&what, Source::Text(&text), &args)?);
-        for s in &lib.sources {
-            built
-                .objects
-                .push(clang.object(&what, Source::File(s), &search)?);
-        }
-        for arg in lib.link_args() {
-            if !built.link.contains(&arg) {
-                built.link.push(arg);
+        for arg in &lib.link {
+            if !out.link.contains(arg) {
+                out.link.push(arg.clone());
             }
         }
     }
-    Ok(built)
+    Ok(out)
 }
 
-/// What clang compiles.
-enum Source<'a> {
-    Text(&'a str),
-    File(&'a str),
-}
+/// The words of a step that stand for files, as `std/foreign` says.
+const OUTPUT: &str = "$out";
+const INPUT: &str = "$in";
+const USED: &str = "$used";
 
-struct Clang {
+/// The program a step runs, and where what it writes stays.
+struct Tool {
     exe: PathBuf,
     dir: PathBuf,
 }
 
-/// What each object is compiled with. It is position-independent, so one object
-/// serves the binary and the shared library.
-fn flags() -> Vec<&'static str> {
-    let mut f = vec!["-O2", "-ffp-contract=off"];
-    if !cfg!(windows) {
-        f.extend(["-fPIC", "-pthread"]);
-    }
-    if cfg!(target_os = "macos") {
-        f.push(concat!("-mmacosx-version-min=", env!("VYRN_MACOS_MIN")));
-    }
-    f
-}
-
-impl Clang {
-    fn find() -> Result<Clang, String> {
-        let Some((exe, version, _)) = vyrn_codegen::toolchain::clang_from() else {
-            return Err(
-                "could not find `clang`, which a program that calls C needs. Install LLVM and \
-                 put clang on PATH, or set the CLANG environment variable to its full path."
-                    .to_string(),
-            );
+impl Tool {
+    fn find(name: &str) -> Result<Tool, String> {
+        // clang is the one `vyrn build` runs.
+        let (exe, version) = match name {
+            "clang" => match vyrn_codegen::toolchain::clang_from() {
+                Some((exe, version, _)) => (exe, version),
+                None => {
+                    return Err(
+                        "could not find `clang`, which a program that calls C needs. Install \
+                         LLVM and put clang on PATH, or set the CLANG environment variable to its \
+                         full path."
+                            .to_string(),
+                    )
+                }
+            },
+            name => (PathBuf::from(name), name.to_string()),
         };
-        let root = manifest::cache_dir().join("c");
+        let root = manifest::cache_dir().join("foreign");
         let dir = manifest::marked_dir(&root, &sha256_hex(version.as_bytes()));
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-        Ok(Clang { exe, dir })
+        Ok(Tool { exe, dir })
     }
 
-    /// The object of `source`, one of `of`'s.
-    fn object(&self, of: &str, source: Source, args: &[String]) -> Result<PathBuf, String> {
-        let (kind, name) = match source {
-            Source::Text(t) => ("glue", t),
-            Source::File(p) => ("file", p),
-        };
-        let key = [kind, &args.join("\n"), &flags().join("\n"), name].join("\0");
+    /// A run of the tool for the library `of`. Each object fits the macOS that `vyrn` itself
+    /// runs on, and clang, rustc and cargo all read which one from here.
+    fn run(&self, args: &[String], of: &str) -> Result<(), String> {
+        let mut c = Command::new(&self.exe);
+        c.args(args);
+        if cfg!(target_os = "macos") {
+            c.env("MACOSX_DEPLOYMENT_TARGET", env!("VYRN_MACOS_MIN"));
+        }
+        let tool = self.exe.file_stem().unwrap_or_default().to_string_lossy();
+        let out = (c.output()).map_err(|e| format!("{of}: failed to run {tool}: {e}"))?;
+        let said = String::from_utf8_lossy(&out.stderr);
+        match out.status.success() {
+            true => {
+                eprint!("{said}");
+                Ok(())
+            }
+            false => Err(format!("{of}: {tool} refused it\n{}", said.trim_end())),
+        }
+    }
+
+    /// What `step`, one of the library `of`'s, writes.
+    fn object(&self, of: &str, step: &Step) -> Result<PathBuf, String> {
+        let key = [&step.args.join("\n"), step.kind.as_str(), &step.text].join("\0");
         let stem = sha256_hex(key.as_bytes());
         let [object, deps, sum] = ["o", "d", "hash"].map(|x| self.dir.join(format!("{stem}.{x}")));
         if std::fs::read_to_string(&sum).is_ok_and(|s| Some(s) == read_sum(&deps, &object)) {
             return Ok(object);
         }
-        let mut c = Command::new(&self.exe);
-        c.args(flags()).args(args);
         let fresh = manifest::stage_beside(&object);
-        let input = self.dir.join(format!("{stem}.c"));
-        c.arg("-c").arg("-o").arg(&fresh);
-        c.args(["-MD", "-MT", "o", "-MF"]).arg(&deps);
-        match source {
-            Source::Text(t) => {
-                manifest::write_whole(&input, t.as_bytes())
-                    .map_err(|e| format!("cannot write {}: {e}", input.display()))?;
-                c.arg(&input);
-            }
-            Source::File(p) => {
-                c.arg(p);
-            }
+        let input = self.dir.join(format!("{stem}.{}", step.kind));
+        if step.args.iter().any(|a| a == INPUT) {
+            manifest::write_whole(&input, step.text.as_bytes())
+                .map_err(|e| format!("cannot write {}: {e}", input.display()))?;
         }
-        run(c, of)?;
+        let path = |p: &Path| p.to_string_lossy().into_owned();
+        let args: Vec<String> = (step.args.iter())
+            .map(|a| match a.as_str() {
+                OUTPUT => path(&fresh),
+                INPUT => path(&input),
+                USED => path(&deps),
+                _ => a.clone(),
+            })
+            .collect();
+        self.run(&args, &format!("library `{of}`"))?;
         std::fs::rename(&fresh, &object)
             .map_err(|e| format!("cannot write {}: {e}", object.display()))?;
         if let Some(s) = read_sum(&deps, &object) {
-            // A sum that does not land costs the next build its compile.
+            // A sum that does not land costs the next build its step.
             let _ = manifest::write_whole(&sum, s.as_bytes());
         }
         Ok(object)
     }
 
-    /// The shared library of `built`.
-    fn shared(&self, built: &Built) -> Result<PathBuf, String> {
-        let mut key = built.link.join("\n");
-        for o in &built.objects {
+    /// The shared library of `objects`, which this tool, clang, links.
+    fn shared(&self, objects: &Objects) -> Result<PathBuf, String> {
+        let mut key = objects.link.join("\n");
+        for o in &objects.paths {
             let bytes =
                 std::fs::read(o).map_err(|e| format!("cannot read {}: {e}", o.display()))?;
             key.push_str(&sha256_hex(&bytes));
@@ -191,29 +205,21 @@ impl Clang {
             return Ok(path);
         }
         let fresh = manifest::stage_beside(&path);
-        let mut c = Command::new(&self.exe);
-        c.args(flags()).arg("-shared").args(&built.objects);
-        c.args(&built.link).arg("-o").arg(&fresh);
-        run(c, "the program's C libraries")?;
+        let text = |p: &PathBuf| p.to_string_lossy().into_owned();
+        let mut args = vec!["-shared".to_string()];
+        if !cfg!(windows) {
+            args.push("-pthread".into());
+        }
+        args.extend(objects.paths.iter().map(text));
+        args.extend(objects.link.iter().cloned());
+        args.extend(["-o".into(), text(&fresh)]);
+        self.run(&args, "the program's libraries")?;
         match std::fs::rename(&fresh, &path) {
             Ok(()) => Ok(path),
             // A peer placed it and holds it open.
             Err(_) if path.exists() => Ok(path),
             Err(e) => Err(format!("cannot write {}: {e}", path.display())),
         }
-    }
-}
-
-/// Runs clang; what it says is the error.
-fn run(mut c: Command, of: &str) -> Result<(), String> {
-    let out = (c.output()).map_err(|e| format!("failed to run clang: {e}"))?;
-    let said = String::from_utf8_lossy(&out.stderr);
-    match out.status.success() {
-        true => {
-            eprint!("{said}");
-            Ok(())
-        }
-        false => Err(format!("{of}: clang refused it\n{}", said.trim_end())),
     }
 }
 
@@ -232,10 +238,10 @@ fn read_sum(deps: &Path, object: &Path) -> Option<String> {
     Some(sum)
 }
 
-/// A function of [`cglue`]'s shape.
+/// A function of the shape `vyrn_codegen::foreign` says.
 type Call = unsafe extern "C" fn(*mut u8, *mut u64) -> *const std::ffi::c_char;
 
-/// A program's C libraries, loaded for the process's life.
+/// A program's libraries, loaded for the process's life.
 pub struct Loaded {
     calls: Vec<Call>,
 }
@@ -244,11 +250,11 @@ extern "C" {
     fn vyrn_gpu_work(work: *const i64, words: i32) -> i32;
 }
 
-/// The C functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
-/// native build compiles. A program that calls no other runs with no C compiler.
+/// The functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
+/// native build compiles. A program that calls no other runs with no other tool.
 const BUILT_IN: &[(&str, &str, Call)] = &[("gpu", "vyrn_gpu_work", work)];
 
-/// `vyrn_gpu_work` in [`cglue`]'s shape.
+/// `vyrn_gpu_work` in that shape.
 unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
     // SAFETY: the emitter passed the address and the length of an array of `memory`.
     unsafe {
@@ -258,7 +264,7 @@ unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::
     std::ptr::null()
 }
 
-/// Calls the function of a C library that `request` holds the address of, with the two arguments
+/// Calls the function of a library that `request` holds the address of, with the two arguments
 /// after it, and returns once it did, as `wasi_foreign.c` does for a native program.
 pub fn wait(request: &[u8]) {
     let word = |k: usize| {
@@ -280,7 +286,7 @@ pub fn wait(request: &[u8]) {
 
 /// The function of [`BUILT_IN`] that `r` calls, if any.
 fn built_in(r: &Row) -> Option<Call> {
-    let name = foreign::spoken(&r.import);
+    let name = spoken(&r.import);
     (BUILT_IN.iter())
         .find(|(library, f, _)| r.library == *library && name == *f && of_std(r))
         .map(|(.., call)| *call)
@@ -307,13 +313,13 @@ fn one() -> MutexGuard<'static, ()> {
 }
 
 impl Loaded {
-    /// Compiles and loads the C of `rows`, as [`build`] reads them.
-    pub fn open(rows: &[Row], root: &str) -> Result<Loaded, String> {
+    /// Builds and loads `libraries`, which hold the functions of `rows`.
+    pub fn open(rows: &[Row], libraries: &[Built]) -> Result<Loaded, String> {
         let held: Vec<Option<Call>> = rows.iter().map(built_in).collect();
         if let Some(calls) = held.iter().copied().collect() {
             return Ok(Loaded { calls });
         }
-        let path = Clang::find()?.shared(&build(rows, root)?)?;
+        let path = Tool::find("clang")?.shared(&build(libraries)?)?;
         let _one = one();
         let lib = system::open(&path)?;
         let calls = (held.into_iter().enumerate())
@@ -321,10 +327,10 @@ impl Loaded {
                 if let Some(call) = held {
                     return Ok(call);
                 }
-                let name = cglue::symbol(k);
+                let name = section::symbol(k);
                 let at = system::symbol(lib, &name)
                     .ok_or_else(|| format!("{} holds no {name}", path.display()))?;
-                // SAFETY: `cglue::Row::text` wrote the function under this name.
+                // SAFETY: the module that builds the library wrote the function under this name.
                 Ok(unsafe { std::mem::transmute::<*mut std::ffi::c_void, Call>(at) })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -341,7 +347,7 @@ impl Loaded {
         let said = unsafe { self.calls[k](memory.as_mut_ptr(), slots.as_mut_ptr()) };
         match said.is_null() {
             true => Ok(()),
-            // SAFETY: a literal of `cglue.h`.
+            // SAFETY: a text that stays, as `std/foreign` asks.
             false => Err(unsafe { std::ffi::CStr::from_ptr(said) }
                 .to_string_lossy()
                 .into_owned()),

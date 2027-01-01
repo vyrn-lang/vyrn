@@ -1308,7 +1308,18 @@ fn answer(
     engine: Option<&GenEngine>,
     linker: Option<crate::symbols::Linker<'_>>,
 ) -> Result<String, Unanswered> {
-    let (key, name) = declared(program, g);
+    written_by(program, declared(program, g), arg, memo, engine, linker)
+}
+
+/// What the `gen fn` `name` of the module `key` writes for `arg`, as [`answer`] says.
+fn written_by(
+    program: &Program,
+    (key, name): (&str, &str),
+    arg: &Expr,
+    memo: bool,
+    engine: Option<&GenEngine>,
+    linker: Option<crate::symbols::Linker<'_>>,
+) -> Result<String, Unanswered> {
     let Some((_, opts, resolver)) = linker else {
         return Err(Unanswered::Failed(format!(
             "cannot run the generator `{name}`: no load links its module"
@@ -1415,6 +1426,27 @@ pub fn translate(
     let digit = |b: u8| char::from(b).to_digit(16).ok_or_else(bad);
     let byte = |c: &[u8]| Ok((digit(c[0])? << 4 | digit(*c.get(1).ok_or_else(bad)?)?) as u8);
     hex.chunks(2).map(byte).collect()
+}
+
+/// What the `gen fn library` of the module `by`, a specifier written in `importer`, answers for
+/// `lib`, a `ForeignLibrary` of `std/foreign`.
+///
+/// # Errors
+///
+/// Why the module did not run.
+pub fn foreign_library(
+    program: &Program,
+    (by, importer): (&str, &str),
+    lib: &Expr,
+    engine: Option<&GenEngine>,
+    linker: crate::symbols::Linker<'_>,
+) -> Result<String, String> {
+    let key = crate::loader::resolve_spec(by, importer, linker.1)?;
+    let to = (key.as_str(), "library");
+    written_by(program, to, lib, true, engine, Some(linker)).map_err(|f| match f {
+        Unanswered::Refused(d) => d.render(),
+        Unanswered::Failed(why) => format!("its module `{by}`: {why}"),
+    })
 }
 
 /// The module key and the declared name of the generator `program` links as

@@ -381,8 +381,8 @@ With `--quick`, the build takes a fraction of the time and the program runs slow
 Every runtime check stays, so no time goes into proving that one can go, and
 `vyrn-x64` writes the finished program: its machine code, behind a host that `vyrn`
 carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a program
-that speaks TLS or uses `std/gpu`. If a project has C libraries of its own, clang compiles
-and links them. On Linux the program's own code comes from `vyrn-x64` even then. The
+that speaks TLS or uses `std/gpu`. If a project has libraries of its own in another language, clang
+links them. On Linux the program's own code comes from `vyrn-x64` even then. The
 program prints what a build without `--quick` prints. This works on Linux, macOS and
 Windows, each with an x86-64 or an ARM processor (AArch64). On any other machine, and for
 a program that uses something `vyrn-x64` does not know yet, clang compiles the program's
@@ -874,42 +874,48 @@ policy.
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
 | `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
 | `proved` | globs naming the modules where every check must be proved (language.md, Proofs); `vyrn check`, `build`, `run`, `why` and the editor read it, and no flag replaces it |
-| `c` | the C libraries an `extern "name"` declaration may name (below) |
+| `libraries` | the libraries of other languages that an `extern "name"` declaration may name (below) |
 
-A C library is an object of string arrays under its name:
+A library is an object under its name. `by` names the module that builds it, and every other
+key is a string or an array of strings that this module reads:
 
 ```json
-"c": {
-  "sqlite3": { "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
+"libraries": {
+  "sqlite3": { "by": "std/foreign/c", "headers": ["sqlite3.h", "bind.h"], "include": ["c"], "sources": ["c/bind.c"], "link": ["sqlite3"] }
 }
 ```
 
-`headers` are included in order and declare what the program calls. `sources`
+These are the keys of `std/foreign/c`, which builds C. `headers` are included in order and declare what the program calls. `sources`
 are C files compiled into the program. `include` and `search` are directories
 for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
-Only the root project's `c` counts.
+Only the root project's `libraries` counts.
 
-A dependency that has its own C describes it in the `vyrn.json` of its
+`by` may name a module of the project, such as `"./zig"`, so a project can add a language.
+Such a module exports `gen fn library(lib: ForeignLibrary) -> Translation`, and `std/foreign`
+says what it gets and what it answers: the commands that build the library. They run on your
+machine, so name only a module you trust.
+
+A dependency that has such a library describes it in the `vyrn.json` of its
 directory. The root project allows it by name with `from`, the path of that
 directory:
 
 ```json
-"c": { "sqlite3": { "from": "libs/sqlite" } }
+"libraries": { "sqlite3": { "from": "libs/sqlite" } }
 ```
 
-An array beside `from` replaces the dependency's own. `from` cannot name a
+A key beside `from` replaces the dependency's own. `from` cannot name a
 remote import, and the entry it names has no `from` itself.
 
 `page` is `true` if a web page gives the library's functions in JavaScript. A module for
 a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
-takes the functions from its option `c`.
+takes the functions from its option `libraries`.
 
-`on` holds what differs by host: an object of these arrays under `linux`,
-`macos` or `windows`. An array there replaces the library's own on that host.
+`on` holds what differs by host: an object of these keys under `linux`,
+`macos` or `windows`. A key there replaces the library's own on that host.
 
 ```json
-"sqlite3": { "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
+"sqlite3": { "by": "std/foreign/c", "headers": ["bind.h"], "link": ["sqlite3"], "on": { "windows": { "link": ["winsqlite3"] } } }
 ```
 
 An unknown tool name under `toolchain` is refused and the error lists the known
@@ -951,9 +957,9 @@ pin.
   header, and the objects of the client and of its roots. The programs' objects
   keep to 256 MB, least recently used first, and a directory no build uses for
   seven days is removed. Safe to delete; the next `vyrn build` refills it.
-- `~/.vyrn/cache/c/<key>/`: the objects of a program's C libraries and the
-  shared library `vyrn run` loads, for one clang. A changed header or source
-  compiles its object again. A directory no build uses for seven days is
+- `~/.vyrn/cache/foreign/<key>/`: the objects of a program's libraries of other
+  languages and the shared library `vyrn run` loads, for one tool such as clang. A
+  changed header or source builds its object again. A directory no build uses for seven days is
   removed.
 - `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
 

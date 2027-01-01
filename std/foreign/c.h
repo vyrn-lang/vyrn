@@ -1,4 +1,4 @@
-/* The helpers of the C that calls a program's libraries (`cglue.rs`). */
+/* The helpers of the C that calls a library (`std/foreign/c`). */
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -19,7 +19,7 @@ _Static_assert(sizeof(void*) == 8, "a C pointer crosses as 64 bits");
 
 /* A text of the module as C takes one: in `small`, 256 bytes, where it fits,
    else in a block `vyrn_drop_text` frees; NULL where there is no memory for
-   it. The byte before the text says which it is. `std/runtime/c` checked that it holds
+   it. The byte before the text says which it is. The caller checked that it holds
    no NUL. */
 VYRN_UNUSED static const char* vyrn_text(const unsigned char* p, uint64_t n, char* small) {
     char* to = n < 255 ? small : malloc(n + 2);
@@ -46,13 +46,13 @@ VYRN_UNUSED static const char* vyrn_keep(const char* p) {
     return p ? memcpy(kept, p, n) : 0;
 }
 
-VYRN_UNUSED static double vyrn_double(uint64_t s) {
+VYRN_UNUSED static double vyrn_float64(uint64_t s) {
     double d;
     memcpy(&d, &s, 8);
     return d;
 }
 
-VYRN_UNUSED static float vyrn_float(uint64_t s) {
+VYRN_UNUSED static float vyrn_float32(uint64_t s) {
     uint32_t w = (uint32_t)s;
     float f;
     memcpy(&f, &w, 4);

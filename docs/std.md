@@ -242,6 +242,7 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/generator/grammar` | The language of a `.syntax` file, `std/generator/syntax.syntax`, which the editor reads grammar files through; it exports to its companion how a grammar names its rules, and the companion gives a grammar file its refusals, rule definition, hover and completion. |
 | `std/generator/syntax` | `syntax(path)`: the generator import that writes a parser from a `.syntax` grammar, with its `Row` union and a typed tree, and `SyntaxError<R>`, what the parser refuses with. `syntaxReport(path)` writes, from the same grammar, a `gen fn report<Start>(path)` per start rule that reports each refusal of a file in the sentences of `<stem>.errors/en.json` beside the grammar. |
 | `std/generator/syntax-report` | `syntaxSentence(row, catalogue)`: the sentence of a refusal's row in a grammar's catalogue, which the modules `syntaxReport` writes call; `SyntaxRow` and `SyntaxHole`, a row as text. |
+| `std/foreign` | How a library of another language is built: the values a module that `vyrn.json` names with `by` gets and answers. `std/foreign/c` is such a module, for C. |
 | `std/embed` | `embedFile(path)`: a file's text as a constant, `embedded()`, read while the program compiles. |
 | `std/html/specification` | `htmlSpec()`: HTML's elements, attributes and content models, typed from the data file `std/html/specification.json`. |
 | `std/generator/hint-levels` | Per-project rule levels and per-line waivers for checking libraries. |

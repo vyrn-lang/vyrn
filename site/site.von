@@ -259,6 +259,8 @@ Site {
                         "env",
                         "fetch",
                         "files",
+                        "foreign",
+                        "foreign/c",
                         "generator/checked-code",
                         "generator/code",
                         "generator/contract",

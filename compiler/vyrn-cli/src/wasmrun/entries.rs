@@ -88,7 +88,7 @@ impl Entries {
     /// Runs the entry `bytes`, and what it left waiting. `Err` is a failure of this host.
     pub fn run(&mut self, bytes: &[u8]) -> Result<Ended, String> {
         let module = compile(bytes, Gauge::Stop)?;
-        let foreign = module.foreign(&self.run)?;
+        let foreign = module.foreign()?;
         let policy = policy(&self.run, Gauge::Stop)?;
         let store = &mut self.store;
         let asked = (module.module.imports()).find_map(|i| i.ty().memory().cloned());

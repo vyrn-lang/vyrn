@@ -177,7 +177,7 @@ impl Net {
         self.run(
             id,
             Box::new(move |_| {
-                crate::clib::wait(&request);
+                crate::foreign::wait(&request);
                 Vec::new()
             }),
         );

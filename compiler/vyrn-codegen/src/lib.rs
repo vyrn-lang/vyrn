@@ -3,10 +3,10 @@
 //! limits; the generator-host imports and constants; and the [`observe`] hooks
 //! a gate reads. Layout is [`vyrn_frontend::layout`]'s.
 
-pub mod cglue;
 pub mod debug;
 pub mod direct;
 pub mod fncode;
+pub mod foreign;
 pub mod paths;
 pub mod session;
 pub mod toolchain;

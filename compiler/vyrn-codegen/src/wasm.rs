@@ -252,6 +252,16 @@ impl Imports {
     }
 }
 
+/// Adds the custom section `name` to `wasm`, a finished module.
+pub fn add_section(wasm: &mut Vec<u8>, name: &str, payload: &[u8]) {
+    use wasm_encoder::Section;
+    CustomSection {
+        name: name.into(),
+        data: payload.into(),
+    }
+    .append_to(wasm);
+}
+
 /// A module under construction.
 ///
 /// Everything stays plain data until [`Module::finish`], because

@@ -135,9 +135,9 @@ struct desc {
 static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
-/* The module's C libraries, `vyrn_c`: a call per function it imports, between these two. The
+/* The module's libraries, `vyrn_foreign`: a call per function it imports, between these two. The
    first waits until no other thread is in a library and gives the calling instance's memory. */
-#ifdef VYRN_C
+#ifdef VYRN_FOREIGN
 static unsigned char* enter_c(void);
 static void leave_c(void);
 #endif
@@ -972,7 +972,7 @@ static int deliver_reply(void) {
 }
 #endif
 
-#if defined VYRN_C && !defined VYRN_PAR
+#if defined VYRN_FOREIGN && !defined VYRN_PAR
 static unsigned char* enter_c(void) { return g_inst.w2c_memory.data; }
 static void leave_c(void) {}
 #endif
@@ -1124,7 +1124,7 @@ static void forget(struct job** at) {
 static WASM_RT_THREAD_LOCAL w2c_prog t_inst;
 static WASM_RT_THREAD_LOCAL int t_made;
 
-#ifdef VYRN_C
+#ifdef VYRN_FOREIGN
 #ifdef _WIN32
 static SRWLOCK g_library = SRWLOCK_INIT;
 #else

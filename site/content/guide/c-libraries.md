@@ -21,12 +21,12 @@ void meter_close(meter *m);
 `vyrn.json` gives the library a name and lists its files:
 
 ```json
-"c": {
-    "meter": { "headers": ["meter.h"], "include": ["c"], "sources": ["c/meter.c"] }
+"libraries": {
+    "meter": { "by": "std/foreign/c", "headers": ["meter.h"], "include": ["c"], "sources": ["c/meter.c"] }
 }
 ```
 
-`sources` are C files that are compiled into the program. For a library that is installed on the machine, write `"link": ["sqlite3"]` instead.
+`by` names the module that builds the library, here the one for C. `sources` are C files that are compiled into the program. For a library that is installed on the machine, write `"link": ["sqlite3"]` instead.
 
 ## Declare its functions {#declare}
 

@@ -1030,8 +1030,32 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
-        self.translating(root, program, |t| {
+        let bytes = self.translating(root, program, |t| {
             vyrn_codegen::direct::compile(program, world, t)
+        })?;
+        self.with_libraries(root, program, bytes, false)
+    }
+
+    /// The module `bytes` of `program`, which this project loaded from `root`, with how each
+    /// library of another language is built ([`vyrn_cli::foreign::with_built`]).
+    fn with_libraries(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        bytes: Vec<u8>,
+        all: bool,
+    ) -> Result<Vec<u8>, String> {
+        // A page has the functions in JavaScript.
+        if self.opts.page {
+            return Ok(bytes);
+        }
+        let (engine, file) = (engine(), dos_to_slash(root));
+        let own = (self.manifest.as_ref()).map_or(&[][..], |m| &m.libraries);
+        let from = (root, own);
+        vyrn_cli::foreign::with_built(bytes, from, all, |lib, lit| {
+            let linker = (file.as_str(), &self.opts, &self.resolver as _);
+            let by = (lib.by.0.as_str(), &*format!("{}/vyrn.json", lib.by.1));
+            vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
         })
     }
 
@@ -1117,7 +1141,7 @@ impl Project {
         })
     }
 
-    /// The C libraries of the project and of std whose functions a web page gives.
+    /// The libraries of the project and of std whose functions a web page gives.
     fn page_libraries(&self) -> Result<Vec<String>, String> {
         let own = self.manifest.as_ref().map_or(&[][..], |m| &m.libraries);
         let std = vyrn_frontend::manifest::std_libraries()?;
@@ -5485,6 +5509,9 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
         vyrn_codegen::direct::compile_debug(&program, world, t)
     }))
     .map_err(said)?;
+    let bytes = p
+        .with_libraries(&path, &program, bytes, false)
+        .map_err(said)?;
     let file = |f: &vyrn_frontend::ast::Function| f.module.as_ref().map(|m| m.to_string());
     Ok(debugger::Loaded {
         bytes,
@@ -5777,12 +5804,12 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
         let bytes = failed(p.compile(path, &program, world))?;
-        let c = failed(vyrn_cli::clib::rows(&bytes))?;
+        let c = failed(vyrn_cli::foreign::rows(&bytes))?;
         if let Some(r) = (c.iter())
             .find(|r| r.library != vyrn_frontend::foreign::HOST && !given.contains(&r.library))
         {
             return failed(Err(format!(
-                "`{}` calls the C library `{}`, and a wasm module has none: build it without \
+                "`{}` calls the library `{}`, and a wasm module has none: build it without \
                  `--target`, or run it with `vyrn run`",
                 vyrn_frontend::foreign::spoken(&r.import),
                 r.library
@@ -5997,7 +6024,7 @@ fn build_wasm2c(
         bytes = std::fs::read(&wasm_path)
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    let foreign = vyrn_cli::clib::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
+    let foreign = vyrn_cli::foreign::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
     if p.quick {
         match nativec::ready(&bytes, &foreign) {
             Ok(program) => {
@@ -6010,7 +6037,10 @@ fn build_wasm2c(
     let (w2c, simde, clang) = tools.or_else(|t| t.found(&start))?;
     let native = nativec::Native::open(&clang, &w2c, &simde, target)?;
     let said = |e: String| eprintln!("error: {e}");
-    let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
+    let bytes = p.with_libraries(path, program, bytes, true).map_err(said)?;
+    let c = (vyrn_cli::foreign::built(&bytes))
+        .and_then(|libraries| vyrn_cli::foreign::build(&libraries))
+        .map_err(said)?;
     let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, p.quick)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
@@ -6038,7 +6068,7 @@ fn build_wasm2c(
     if uses.op("tls") {
         cmd.args(native.tls(trusted_test_root()?.as_deref())?);
     }
-    cmd.args(&c.objects).args(&c.link);
+    cmd.args(&c.paths).args(&c.link);
     cmd.arg("-o").arg(&stage);
     native_link_flags(&mut cmd, &uses);
     let linked = match cmd.status() {

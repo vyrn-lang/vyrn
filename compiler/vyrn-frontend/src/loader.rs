@@ -8804,8 +8804,7 @@ fn link(
         for f in &m.program.functions {
             let Some(c) = &f.foreign else { continue };
             // std's own are in its manifest, which the build reads.
-            let named = !outside_std()
-                || (c.library != crate::foreign::HOST && opts.libraries.contains(&c.library));
+            let named = !outside_std() || opts.libraries.contains(&c.library);
             if crate::guard!(ForeignLibrary, !named) {
                 let rule = rule!(ForeignLibrary, library = c.library);
                 errors.push(load_error(&m.key, root_key, f.line, rule));

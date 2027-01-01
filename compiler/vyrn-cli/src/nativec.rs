@@ -193,7 +193,7 @@ impl Native {
     pub fn program(
         &self,
         module: &[u8],
-        foreign: &[vyrn_codegen::cglue::Row],
+        foreign: &[vyrn_codegen::foreign::Row],
         quick: bool,
     ) -> Result<Objects, ()> {
         if quick {
@@ -255,7 +255,7 @@ impl Native {
     fn linked_to(
         &self,
         object: vyrn_x64::object::Object,
-        foreign: &[vyrn_codegen::cglue::Row],
+        foreign: &[vyrn_codegen::foreign::Row],
     ) -> Result<Objects, ()> {
         // Writing it costs less than checking a copy an earlier build left.
         let own = self.dir.join(named("x64", &[&object.elf]) + ".o");
@@ -294,7 +294,7 @@ impl Native {
     fn translated(
         &self,
         module: &[u8],
-        foreign: &[vyrn_codegen::cglue::Row],
+        foreign: &[vyrn_codegen::foreign::Row],
     ) -> Result<(Vec<String>, String, Uses), ()> {
         let tmp = std::env::temp_dir().join(format!("vyrn-w2c-{}", tmp_suffix()));
         std::fs::create_dir_all(&tmp)
@@ -612,14 +612,14 @@ const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
 /// The program of `module` as a finished executable, with no C and no linker, or why it
 /// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
 /// calls: a linker has to add those of a project's own libraries.
-pub fn ready(module: &[u8], foreign: &[vyrn_codegen::cglue::Row]) -> Result<Vec<u8>, String> {
+pub fn ready(module: &[u8], foreign: &[vyrn_codegen::foreign::Row]) -> Result<Vec<u8>, String> {
     // None for a module with 64-bit addresses, which no build makes yet.
     const HOSTS: [[&[u8]; 2]; 2] = [
         [include_bytes!(env!("VYRN_READY_HOST")), &[]],
         [include_bytes!(env!("VYRN_READY_FULL")), &[]],
     ];
-    if let Some(row) = foreign.iter().find(|r| !vyrn_cli::clib::is_built_in(r)) {
-        return Err(format!("the C library `{}`", row.library));
+    if let Some(row) = foreign.iter().find(|r| !vyrn_cli::foreign::is_built_in(r)) {
+        return Err(format!("the library `{}`", row.library));
     }
     // The host holds the Mozilla roots alone. A name in the module follows its length.
     let sends = || module.windows(14).any(|w| w == b"\x09vyrn_wait\x03tls");

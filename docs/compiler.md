@@ -1231,7 +1231,7 @@ there. A function that hands work to a device has the effect `device`, which eve
 allows, and the floor counts the host itself for no artifact (`sends::hosts_alone`).
 
 In a page `web/vyrn-gpu.js` is the host: the library `gpu` has the key `page`, so the module
-imports `vyrn_gpu_work` from `vyrn_c`, and its section `vyrn:c` names the library. `wasi-min.js`
+imports `vyrn_gpu_work` from `vyrn_foreign`, and its section `vyrn:foreign` names the library. `wasi-min.js`
 loads `vyrn-<library>.js` and gives the import. It reads the table of `gpu.h` as `gpu.c`
 does, with these differences:
 
@@ -1344,7 +1344,7 @@ roots' object name hashes the PEM, so a `VYRN_TEST_TLS_ROOT` build gets an
 entry of its own. `wasi_tls.c` loads the PEM through rustls-ffi's
 `rustls_root_cert_store_builder_add_pem`.
 
-### C libraries
+### Libraries of other languages
 
 `foreign.rs` holds what an `extern "library"` declaration means. A C type is a
 record of one private field no source can spell. `foreign::expand` runs at the
@@ -1355,14 +1355,22 @@ So the checker, the memory judgment and the emitter see an extern and an
 ordinary function. The program's names stand in that text by number, so none is
 taken for a generated one.
 
-The emitter imports the bodiless one from `vyrn_c`, and `cglue.rs` writes its
-C into the custom section `vyrn:c`, for each import the sweep keeps. Every C
-function has one shape: the module's memory and an array of 64-bit slots in,
-the result in slot 0, and an error text or `NULL` out. `clib.rs` compiles the
-text beside the library's headers with the flags that hold a declaration to
-them (`cglue::FLAGS`). A native build links the objects, and `wasi_host_c`
-writes each import's call; `vyrn run` links them into a shared library and
-calls it through `dlopen`, one call at a time.
+The emitter imports the bodiless one from `vyrn_foreign`, and writes a row into the
+custom section `vyrn:foreign` for each import the sweep keeps
+(`vyrn_codegen::foreign`): the library, the declaration's place and how each value
+crosses. Every function has one shape: the module's memory and an array of 64-bit
+slots in, the result in slot 0, and an error text or `NULL` out.
+
+The compiler knows no other language. `vyrn_cli::foreign::with_built` hands the rows
+of a library and its keys in `vyrn.json` to the module that `by` names, as the value
+`ForeignLibrary` of `std/foreign`. That module runs as a generator does, sandboxed and
+cached. It answers the code between the two languages and the commands that build it,
+which become the section `vyrn:built`. `std/foreign/c` is the one std has: its flags
+make clang hold a declaration to the library's header.
+
+`foreign::build` runs those commands. A native build links the objects, and
+`wasi_host_c` writes each import's call; `vyrn run` links them into a shared library
+and calls it through `dlopen`, one call at a time.
 
 ### Host waits
 

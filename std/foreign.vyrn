@@ -1,0 +1,160 @@
+/// How a program calls the libraries of another language.
+///
+/// A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.json`
+/// says which module writes the code between the two languages. That module, such as
+/// `std/foreign/c`, exports a `gen fn library`, which gets the declarations as a `ForeignLibrary`
+/// while the program compiles and answers the steps that build the library:
+///
+/// ```vyrn
+/// import { built, ForeignLibrary } from "std/foreign"
+/// import { Translation } from "std/generator/checked-code"
+///
+/// export gen fn library(lib: ForeignLibrary) -> Translation {
+///     return built([], [])
+/// }
+/// ```
+///
+/// Each call becomes one function with the name `Call.entry` and the C signature
+/// `const char* entry(unsigned char* memory, uint64_t* slots)`. `slots` holds the arguments, as
+/// many as `slots` of this module says, and takes the result in the first. An address in a slot
+/// counts from `memory`, except that of a `Pointer`. The function answers NULL, or why the call
+/// cannot be made, which ends the program.
+
+import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
+
+/// A floating-point number of 32 or 64 bits.
+export type FloatKind = { export bits: Int64 }
+
+/// A number or a `Bool`, which takes one slot. A float is there as its bits.
+export type ScalarKind = IntKind | FloatKind | BoolKind
+
+/// A function with no result.
+export type Nothing = {}
+
+export type Scalar = { export kind: ScalarKind }
+
+/// A String: its address and its length. It holds no NUL, and none stands after it. As a result
+/// it is the address in the process of a text that ends in a NUL, or 0.
+export type Text = {}
+
+/// An `Option<String>`: an address and a length. The text ends in a NUL, which the length
+/// counts, and `None` has the length 0.
+export type MaybeText = {}
+
+/// An array lent for the call: the address of its elements and how many they are.
+export type Elements = { export kind: ScalarKind, export written: Bool }
+
+/// A scalar the function may change: its address, and 1.
+export type Place = { export kind: ScalarKind }
+
+/// A pointer to the library's type `of`, which takes one slot.
+export type Pointer = { export of: String }
+
+/// A pointer to the library's type `of` that the function may change: the address of 8 bytes that
+/// hold it, and 1.
+export type PointerPlace = { export of: String }
+
+/// How an argument crosses.
+export type Argument = Scalar | Text | MaybeText | Elements | Place | Pointer | PointerPlace
+
+/// How a result crosses.
+export type Answer = Nothing | Scalar | Text | Pointer
+
+/// A function the program calls, declared at `line` of `file`.
+export type Call = {
+    export name: String,
+    export entry: String,
+    export file: String,
+    export line: Int64,
+    export args: Array<Argument>,
+    export result: Answer,
+}
+
+/// A key of the library in `vyrn.json` with its strings. A relative path in it starts at `folder`.
+export type Setting = {
+    export name: String,
+    export values: Array<String>,
+    export folder: String,
+}
+
+/// A library and the functions of it that the program calls. `host` is the system the program is
+/// built for: `linux`, `macos` or `windows`.
+export type ForeignLibrary = {
+    export name: String,
+    export host: String,
+    export settings: Array<Setting>,
+    export calls: Array<Call>,
+}
+
+/// One run of the program `tool` with `args`, which writes an object file or a static library.
+///
+/// In `args`, `outputFile` stands for the path to write. `inputFile` stands for a file that holds
+/// `text`, its name ending in `.` and `kind`. `usedFiles` stands for a file to list what the tool
+/// read, as `make` takes it: with it, the step runs again only if one of those files changed.
+export type Step = {
+    export tool: String,
+    export args: Array<String>,
+    export kind: String,
+    export text: String,
+}
+
+/// The word of `Step.args` for the file the step writes.
+export fn outputFile() -> String {
+    return "$out"
+}
+
+/// The word of `Step.args` for the file that holds `Step.text`.
+export fn inputFile() -> String {
+    return "$in"
+}
+
+/// The word of `Step.args` for the file that lists what the tool read.
+export fn usedFiles() -> String {
+    return "$used"
+}
+
+/// How many slots the argument `a` takes.
+export fn slots(a: Argument) -> Int64 {
+    return match a {
+        Scalar(_) => 1,
+        Pointer(_) => 1,
+        Text => 2,
+        MaybeText => 2,
+        Elements(_, _) => 2,
+        Place(_) => 2,
+        PointerPlace(_) => 2,
+    }
+}
+
+/// The path `path` of a setting whose folder is `folder`.
+export fn under(folder: String, path: String) -> String {
+    let drive = path.byteLength > 2 && bytes(path)[1] == ':'
+    return if path.startsWith("/") || path.startsWith("\\") || drive {
+        path.copy()
+    } else {
+        "\{folder}/\{path}"
+    }
+}
+
+/// Answers the `steps` that build a library, and the arguments that `link` a program with it, as
+/// clang takes them.
+export fn built(steps: Array<Step>, link: Array<String>) -> Translation {
+    let mut out = "+"
+    for s in steps {
+        out = "\{out}\{part(s.tool)}\{part(s.kind)}\{part(s.text)}\{list(s.args)}"
+    }
+    return Translation { text: "\{out}\{part("")}\{list(link)}" }
+}
+
+/// Refuses the library because of `why`, a sentence with no full stop.
+export fn refusedLibrary(why: String) -> Translation {
+    return Translation { text: "-\{why}" }
+}
+
+fn part(s: String) -> String {
+    return "\{s.byteLength}:\{s}"
+}
+
+fn list(items: Array<String>) -> String {
+    return part("\{items.length}") + String.join(items.map(part))
+}

@@ -1652,8 +1652,8 @@ rules! {
         "C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for \
         the call and does not free them";
     ForeignLibrary { library }
-        "no C library `{library}`: name it under `c` in vyrn.json, with the headers that \
-        declare it";
+        "no library `{library}`: name it under `libraries` in vyrn.json, with `by`, the module \
+        that builds it";
     AnnotationTarget {}
         "an annotation sits on a `type` declaration, a field, a variant, a function, \
         a parameter of one or a `test`";

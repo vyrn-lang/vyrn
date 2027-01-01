@@ -321,10 +321,10 @@ const FOREIGN_CALLS_MARKER: &str = "/*@VYRN_FOREIGN_CALLS@*/";
 /// `extern` has no `vyrn` import (`Module::sweep`). `VYRN_WAKE` is defined when
 /// the module exports `__vyrn_wake`, a program that waits.
 ///
-/// `foreign` are the module's C functions ([`crate::cglue`]), in order: each of
+/// `foreign` are the module's C functions ([`crate::foreign`]), in order: each of
 /// their imports calls its function on the instance's memory, and a call that
 /// cannot be made ends the program as a trap does.
-pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
+pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String {
     let mut stubs = String::new();
     let mut instantiate = String::from("(inst)");
     let mut wakes = false;
@@ -347,7 +347,7 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             continue;
         }
         wakes |= sym == "w2c_prog_0x5F_vyrn_wake";
-        if let Some(mangled) = sym.strip_prefix("w2c_vyrn__c_") {
+        if let Some(mangled) = sym.strip_prefix("w2c_vyrn__foreign_") {
             let name = demangle_w2c(mangled);
             if let Some(k) = foreign.iter().position(|r| r.import == name) {
                 calls.push_str(&foreign_call(ret, sym, inner, k));
@@ -420,7 +420,7 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
     }
     if !calls.is_empty() {
         block.push_str(
-            "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
+            "#define VYRN_FOREIGN 1\nstruct w2c_vyrn__foreign {\n    int unused;\n};\nstatic struct w2c_vyrn__foreign g_vyrn__foreign;\n",
         );
     }
     // The stack pointer is an address.
@@ -442,7 +442,7 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
 /// instance that calls it. One thread at a time is in a library.
 fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     use std::fmt::Write;
-    let f = crate::cglue::symbol(k);
+    let f = crate::foreign::symbol(k);
     let mut c = format!("const char* {f}(unsigned char*, uint64_t*);\n{ret} {sym}(");
     let types: Vec<&str> = params.split(',').map(str::trim).collect();
     for (i, t) in types.iter().enumerate() {

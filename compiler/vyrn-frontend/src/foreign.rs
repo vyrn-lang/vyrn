@@ -7,8 +7,8 @@
 //!
 //! [`expand`] rewrites each C function a module declares. The bodiless
 //! function that crosses takes only scalars, byte blocks and arrays, and
-//! [`Foreign`] says what each stands for in C; `vyrn_codegen::cglue` writes
-//! the C that calls the library from it. A Vyrn function stands around that one
+//! [`Foreign`] says what each stands for in C; the module that
+//! builds the library (`std/foreign`) writes the C that calls it from that. A Vyrn function stands around that one
 //! and has the signature as written, such as one with `Option<Statement>`; the
 //! module's calls reach it.
 
@@ -22,8 +22,8 @@ use crate::rules::refuse;
 /// The field of a C type: the pointer, never 0.
 const ADDRESS: &str = "c$address";
 
-/// The library whose functions `vyrn_codegen::cglue` writes itself: how
-/// `std/runtime/c` reads the text a library hands back. Only std names it.
+/// The library of `std/c/vyrn.json` that says how
+/// `std/runtime/c` reads the text a library hands back.
 pub const HOST: &str = "vyrn";
 
 /// The module the functions [`expand`] writes call.
@@ -41,7 +41,7 @@ pub fn spoken(name: &str) -> &str {
 /// The C function a bodiless declaration calls.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Foreign {
-    /// The key under `c` in `vyrn.json`.
+    /// The key under `libraries` in `vyrn.json`.
     pub library: String,
     /// The function's name in C.
     pub symbol: String,

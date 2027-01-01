@@ -137,8 +137,8 @@ pub struct Manifest {
     /// The `languages` key, in order: the last entry whose glob names a file
     /// decides which module reads it.
     pub languages: Vec<Language>,
-    /// The `c` key: the C libraries an `extern "name" fn` may call. Only the
-    /// root project's counts, so no dependency calls C the project did not name.
+    /// The `libraries` key: the libraries of other languages an `extern "name" fn` may call.
+    /// Only the root project's counts, so no dependency calls one the project did not name.
     pub libraries: Vec<Library>,
 }
 
@@ -148,35 +148,36 @@ pub fn std_libraries() -> Result<Vec<Library>, String> {
     Ok(find(&Path::new(&root).join("c"))?.map_or_else(Vec::new, |m| m.libraries))
 }
 
-/// The C libraries of the manifest text `json`, for a host with no files.
+/// The libraries of the manifest text `json`, for a host with no files.
 pub fn libraries_of(json: &str) -> Result<Vec<Library>, String> {
     let doc = crate::schema::parse_json(json)?;
-    libraries(doc.get("c"), "", std::env::consts::OS)
+    libraries(doc.get("libraries"), "", std::env::consts::OS)
 }
 
-/// One entry of the `c` key. Every path is absolute or under the manifest's
-/// directory.
+/// One key of a library with its strings. A relative path in it starts at `folder`, that of the
+/// manifest it stands in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setting {
+    pub name: String,
+    pub values: Vec<String>,
+    pub folder: String,
+}
+
+/// One entry of the `libraries` key.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Library {
     pub name: String,
-    /// The headers that declare what the program calls, as `#include` takes them.
-    pub headers: Vec<String>,
-    /// The project's own C files, compiled into the program.
-    pub sources: Vec<String>,
-    /// The directories searched for headers.
-    pub include: Vec<String>,
-    /// The directories searched for libraries.
-    pub search: Vec<String>,
-    /// The system's libraries, as `-l` takes them.
-    pub link: Vec<String>,
-    /// The macros defined before the headers, `NAME` or `NAME=VALUE`.
-    pub define: Vec<String>,
+    /// The module that builds it, an import specifier, and the folder of the manifest that holds
+    /// it, where the specifier starts.
+    pub by: (String, String),
+    /// What the module that builds the library reads; it says which keys there are.
+    pub settings: Vec<Setting>,
     /// Whether a web page gives the functions in JavaScript.
     pub page: bool,
 }
 
 impl Library {
-    /// Takes the arrays of the entry `v`, whose manifest is in `base`, on `host`.
+    /// Takes the keys of the entry `v`, whose manifest is in `base`, on `host`.
     fn read(&mut self, at: &str, v: &Json, base: &str, host: &str) -> Result<(), String> {
         let (on, keys): (Vec<_>, Vec<_>) = (object(v, at, "")?.iter())
             .filter(|(k, _)| k != "from")
@@ -202,7 +203,7 @@ impl Library {
         Ok(())
     }
 
-    /// Gives the key `k` of `at` the strings of `v`; a relative path starts at `base`.
+    /// Gives the key `k` of `at` the strings of `v`, which the manifest in `base` holds.
     fn set(&mut self, at: &str, k: &str, v: &Json, base: &str) -> Result<(), String> {
         if k == "page" {
             let Json::Bool(page) = v else {
@@ -214,57 +215,41 @@ impl Library {
             self.page = *page;
             return Ok(());
         }
-        let (to, path) = match k {
-            "headers" => (&mut self.headers, false),
-            "sources" => (&mut self.sources, true),
-            "include" => (&mut self.include, true),
-            "search" => (&mut self.search, true),
-            "link" => (&mut self.link, false),
-            "define" => (&mut self.define, false),
-            _ => {
+        if k == "by" {
+            let Json::Str(by) = v else {
                 return Err(format!(
-                    "`{at}.{k}` is no key of a C library (headers, sources, include, search, \
-                     link, define, page, from, on)"
-                ))
-            }
-        };
+                    "`{at}.by` must be a module, found {}",
+                    json_kind(v)
+                ));
+            };
+            self.by = (by.clone(), base.to_string());
+            return Ok(());
+        }
         let wrong = |found: String| {
             Err(format!(
-                "`{at}.{k}` must be an array of strings, found {found}"
+                "`{at}.{k}` must be a string or an array of strings, found {found}"
             ))
         };
-        let Json::Arr(items) = v else {
-            return wrong(json_kind(v).to_string());
-        };
-        to.clear();
-        for item in items {
-            let Json::Str(s) = item else {
-                return wrong(format!("{} in it", json_kind(item)));
-            };
-            to.push(if path { under(base, s) } else { s.clone() });
-        }
-        Ok(())
-    }
-
-    /// What clang takes to compile a file that includes the headers.
-    pub fn flags(&self) -> Vec<String> {
-        let include = self.include.iter().map(|d| format!("-I{d}"));
-        include
-            .chain(self.define.iter().map(|d| format!("-D{d}")))
-            .collect()
-    }
-
-    /// What clang takes to link the library.
-    pub fn link_args(&self) -> Vec<String> {
-        let mut out = Vec::new();
-        for d in &self.search {
-            out.push(format!("-L{d}"));
-            if !cfg!(windows) {
-                out.push(format!("-Wl,-rpath,{d}"));
+        let mut values = Vec::new();
+        for item in match v {
+            Json::Arr(items) => items,
+            one => std::slice::from_ref(one),
+        } {
+            match item {
+                Json::Str(s) => values.push(s.clone()),
+                _ if matches!(v, Json::Arr(_)) => {
+                    return wrong(format!("{} in it", json_kind(item)))
+                }
+                _ => return wrong(json_kind(v).to_string()),
             }
         }
-        out.extend(self.link.iter().map(|l| format!("-l{l}")));
-        out
+        self.settings.retain(|s| s.name != k);
+        self.settings.push(Setting {
+            name: k.to_string(),
+            values,
+            folder: base.to_string(),
+        });
+        Ok(())
     }
 }
 
@@ -650,21 +635,21 @@ fn languages(
         .collect()
 }
 
-/// The hosts an `on` of the `c` key may name, as `std::env::consts::OS` does.
+/// The hosts an `on` of the `libraries` key may name, as `std::env::consts::OS` does.
 const HOSTS: [&str; 3] = ["linux", "macos", "windows"];
 
-/// Reads the `c` key of a manifest whose directory is `base`: an object of
-/// libraries by name, each an object of string arrays. An array under
+/// Reads the `libraries` key of a manifest whose directory is `base`: an object of
+/// libraries by name, each an object of strings and string arrays. A key under
 /// `on.<host>` replaces the library's own on that host. `from` names a directory
-/// whose own manifest describes the library, and an array beside it replaces
+/// whose own manifest describes the library, and a key beside it replaces
 /// that description's.
 fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>, String> {
     let Some(key) = key else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
-    for (name, v) in object(key, "c", " of C libraries by name")? {
-        let at = format!("c.{name}");
+    for (name, v) in object(key, "libraries", " of libraries by name")? {
+        let at = format!("libraries.{name}");
         let mut lib = Library {
             name: name.clone(),
             ..Library::default()
@@ -673,6 +658,12 @@ fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>,
             described(&mut lib, &at, from, base, host)?;
         }
         lib.read(&at, v, base, host)?;
+        if lib.by.0.is_empty() {
+            return Err(format!(
+                "`{at}.by` is missing: name the module that builds the library, as \
+                 `std/foreign/c` builds one of C"
+            ));
+        }
         out.push(lib);
     }
     Ok(out)
@@ -726,8 +717,8 @@ fn described(
         .map_err(|e| format!("`{at}.from`: cannot read {file}: {e}"))?;
     let doc = crate::schema::parse_json(&text)
         .map_err(|e| format!("`{at}.from`: {file} is not valid JSON: {e}"))?;
-    let entry = (doc.get("c").and_then(|c| c.get(&lib.name)))
-        .ok_or_else(|| format!("`{at}.from`: {file} names no C library `{}`", lib.name))?;
+    let entry = (doc.get("libraries").and_then(|l| l.get(&lib.name)))
+        .ok_or_else(|| format!("`{at}.from`: {file} names no library `{}`", lib.name))?;
     if entry.get("from").is_some() {
         return Err(format!(
             "`{at}.from`: {file} takes `{}` from another directory: name that one",
@@ -852,7 +843,7 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
     // rules.
     let artifacts =
         crate::artifacts::from_manifest(&doc, &audience_base)?.map(|m| m.with_realpath(real_path));
-    let libraries = libraries(doc.get("c"), &audience_base, std::env::consts::OS)?;
+    let libraries = libraries(doc.get("libraries"), &audience_base, std::env::consts::OS)?;
     let proved = Proved {
         base: audience_base,
         globs: proved,
@@ -1907,59 +1898,52 @@ mod tests {
         }
     }
 
+    /// A test reads a library's key as its strings, each with the folder it starts at.
+    fn key(l: &Library, name: &str) -> Vec<String> {
+        (l.settings.iter().filter(|s| s.name == name))
+            .flat_map(|s| s.values.iter().map(|v| format!("{} {v}", s.folder)))
+            .collect()
+    }
+
     #[test]
-    fn the_c_key_names_libraries_by_arrays_of_strings() {
-        let read = |c: &str| {
-            let doc = crate::schema::parse_json(&format!("{{\"c\":{c}}}")).unwrap();
+    fn a_library_is_its_module_and_the_strings_of_its_keys() {
+        let read = |l: &str| {
+            let doc = crate::schema::parse_json(&format!("{{\"libraries\":{l}}}")).unwrap();
             from_doc(doc, "/p".to_string()).map(|m| m.libraries)
         };
-        let all = read(
-            r#"{"z":{"headers":["zlib.h"],"sources":["c/z.c"],"include":["c"],
-                "search":["/lib"],"link":["z"],"define":["A=1"]}}"#,
-        )
-        .unwrap();
+        let all = read(r#"{"z":{"by":"./z","one":"a","many":["b","c"]}}"#).unwrap();
         assert_eq!(all[0].name, "z");
-        assert_eq!(all[0].headers, ["zlib.h"]);
-        assert_eq!(all[0].sources, ["/p/c/z.c"]);
-        assert_eq!(all[0].flags(), ["-I/p/c", "-DA=1"]);
-        assert_eq!(all[0].link_args().first().unwrap(), "-L/lib");
-        assert_eq!(all[0].link_args().last().unwrap(), "-lz");
-        #[cfg(windows)]
-        for dir in ["C:/lib", "C:\\lib"] {
-            let all = read(&format!("{{\"z\":{{\"search\":[{dir:?}]}}}}")).unwrap();
-            assert_eq!(all[0].link_args(), [format!("-L{dir}")]);
-        }
-        for (c, says) in [
-            ("[]", "`c` must be an object of C libraries by name"),
-            (r#"{"z":1}"#, "`c.z` must be an object"),
+        assert_eq!(all[0].by, ("./z".to_string(), "/p".to_string()));
+        assert_eq!(key(&all[0], "one"), ["/p a"]);
+        assert_eq!(key(&all[0], "many"), ["/p b", "/p c"]);
+        for (l, says) in [
+            ("[]", "`libraries` must be an object of libraries by name"),
+            (r#"{"z":1}"#, "`libraries.z` must be an object"),
+            (r#"{"z":{"link":["m"]}}"#, "`libraries.z.by` is missing"),
+            (r#"{"z":{"by":["m"]}}"#, "`libraries.z.by` must be a module"),
             (
-                r#"{"z":{"link":"z"}}"#,
-                "`c.z.link` must be an array of strings",
+                r#"{"z":{"link":1}}"#,
+                "`libraries.z.link` must be a string or an array of strings",
             ),
             (
                 r#"{"z":{"link":[1]}}"#,
-                "`c.z.link` must be an array of strings",
-            ),
-            (
-                r#"{"z":{"libs":[]}}"#,
-                "`c.z.libs` is no key of a C library",
+                "`libraries.z.link` must be a string or an array of strings",
             ),
         ] {
-            let e = read(c).err().expect(c);
-            assert!(e.starts_with(says), "{c}: {e}");
+            let e = read(l).err().expect(l);
+            assert!(e.starts_with(says), "{l}: {e}");
         }
     }
 
-    /// The project names the library and where it is; its own manifest says the rest.
     #[test]
-    fn a_c_library_is_described_where_it_lives() {
+    fn a_library_is_described_where_it_lives() {
         let d = tmp("c-from");
         let base = dos_to_slash(&d.to_string_lossy());
         std::fs::create_dir_all(d.join("lib")).unwrap();
         std::fs::write(
             d.join("lib/vyrn.json"),
-            r#"{"c":{"z":{"sources":["z.c"],"link":["z"],"on":{"linux":{"link":["lz"]}}},
-                "y":{"from":"../y"},"x":{"libs":[]}}}"#,
+            r#"{"libraries":{"z":{"by":"./b","sources":["z.c"],"link":["z"],"on":{"linux":{"link":["lz"]}}},
+                "y":{"from":"../y"},"x":{"by":"b","libs":1}}}"#,
         )
         .unwrap();
         let read = |c: &str, host: &str| {
@@ -1967,16 +1951,20 @@ mod tests {
         };
         let on = |c: &str, host: &str| read(c, host).unwrap().remove(0);
         let plain = r#"{"z":{"from":"lib"}}"#;
-        assert_eq!(on(plain, "linux").sources, [format!("{base}/lib/z.c")]);
-        assert_eq!(on(plain, "linux").link, ["lz"]);
-        assert_eq!(on(plain, "macos").link, ["z"]);
+        assert_eq!(
+            key(&on(plain, "linux"), "sources"),
+            [format!("{base}/lib z.c")]
+        );
+        assert_eq!(on(plain, "linux").by.1, format!("{base}/lib"));
+        assert_eq!(key(&on(plain, "linux"), "link"), [format!("{base}/lib lz")]);
+        assert_eq!(key(&on(plain, "macos"), "link"), [format!("{base}/lib z")]);
         let own = on(
             r#"{"z":{"search":["s"],"link":["mine"],"from":"lib"}}"#,
             "linux",
         );
-        assert_eq!(own.link, ["mine"]);
-        assert_eq!(own.search, [format!("{base}/s")]);
-        assert_eq!(own.sources, [format!("{base}/lib/z.c")]);
+        assert_eq!(key(&own, "link"), [format!("{base} mine")]);
+        assert_eq!(key(&own, "search"), [format!("{base} s")]);
+        assert_eq!(key(&own, "sources"), [format!("{base}/lib z.c")]);
         for (c, says) in [
             (r#"{"z":{"from":["lib"]}}"#, "must be a directory, found"),
             (
@@ -1984,11 +1972,11 @@ mod tests {
                 "is a remote import",
             ),
             (r#"{"z":{"from":"none"}}"#, "cannot read"),
-            (r#"{"w":{"from":"lib"}}"#, "names no C library `w`"),
+            (r#"{"w":{"from":"lib"}}"#, "names no library `w`"),
             (r#"{"y":{"from":"lib"}}"#, "from another directory"),
             (
                 r#"{"x":{"from":"lib"}}"#,
-                "`c.x.libs` is no key of a C library",
+                "`libraries.x.libs` must be a string",
             ),
         ] {
             let e = read(c, "linux").expect_err(c);
@@ -1997,38 +1985,44 @@ mod tests {
     }
 
     #[test]
-    fn a_page_gives_a_c_library_that_says_so() {
+    fn a_page_gives_a_library_that_says_so() {
         let pages =
             |json: &str| libraries_of(json).map(|ls| ls.iter().map(|l| l.page).collect::<Vec<_>>());
-        let both = r#"{"c":{"a":{"page":true},"b":{"headers":["b.h"]}}}"#;
+        let both = r#"{"libraries":{"a":{"by":"b","page":true},"b":{"by":"b"}}}"#;
         assert_eq!(pages(both), Ok(vec![true, false]));
-        let refused = pages(r#"{"c":{"a":{"page":"yes"}}}"#);
-        assert!(refused.is_err_and(|e| e.contains("`c.a.page` must be true or false")));
+        let refused = pages(r#"{"libraries":{"a":{"page":"yes"}}}"#);
+        assert!(refused.is_err_and(|e| e.contains("`libraries.a.page` must be true or false")));
     }
 
     #[test]
-    fn a_c_library_differs_by_host() {
+    fn a_library_differs_by_host() {
         let read = |c: &str, host: &str| {
             libraries(Some(&crate::schema::parse_json(c).unwrap()), "/p", host)
         };
-        let c = r#"{"z":{"on":{"windows":{"link":["winz"],"include":["w"]}},
+        let c = r#"{"z":{"by":"b","on":{"windows":{"link":["winz"],"include":["w"]}},
             "headers":["z.h"],"include":["c"],"link":["z","m"]}}"#;
         let on = |host: &str| read(c, host).unwrap().remove(0);
-        assert_eq!(on("windows").link, ["winz"]);
-        assert_eq!(on("windows").include, ["/p/w"]);
-        assert_eq!(on("windows").headers, ["z.h"]);
-        assert_eq!(on("linux").link, ["z", "m"]);
-        assert_eq!(on("linux").include, ["/p/c"]);
+        assert_eq!(key(&on("windows"), "link"), ["/p winz"]);
+        assert_eq!(key(&on("windows"), "include"), ["/p w"]);
+        assert_eq!(key(&on("windows"), "headers"), ["/p z.h"]);
+        assert_eq!(key(&on("linux"), "link"), ["/p z", "/p m"]);
+        assert_eq!(key(&on("linux"), "include"), ["/p c"]);
         for (c, says) in [
-            (r#"{"z":{"on":[]}}"#, "`c.z.on` must be an object of hosts"),
-            (r#"{"z":{"on":{"win":{}}}}"#, "`c.z.on.win` is no host"),
             (
-                r#"{"z":{"on":{"macos":{"libs":[]}}}}"#,
-                "`c.z.on.macos.libs` is no key of a C library",
+                r#"{"z":{"on":[]}}"#,
+                "`libraries.z.on` must be an object of hosts",
             ),
             (
-                r#"{"z":{"on":{"macos":{"link":"z"}}}}"#,
-                "`c.z.on.macos.link` must be an array of strings",
+                r#"{"z":{"on":{"win":{}}}}"#,
+                "`libraries.z.on.win` is no host",
+            ),
+            (
+                r#"{"z":{"on":{"macos":{"libs":1}}}}"#,
+                "`libraries.z.on.macos.libs` must be a string or an array of strings",
+            ),
+            (
+                r#"{"z":{"on":{"macos":{"link":{}}}}}"#,
+                "`libraries.z.on.macos.link` must be a string or an array of strings",
             ),
         ] {
             let e = read(c, "linux").err().expect(c);

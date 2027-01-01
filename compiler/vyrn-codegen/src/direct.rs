@@ -401,12 +401,12 @@ fn compile_linked(
     for f in program.functions.iter().filter(|f| f.is_extern) {
         let (params, results) = extern_abi_sig(f, types);
         let from = match f.foreign {
-            Some(_) => crate::cglue::IMPORTS,
+            Some(_) => crate::foreign::IMPORTS,
             None => "vyrn",
         };
         let index = imports.import(from, &f.name, &params, &results);
         if let Some(c) = &f.foreign {
-            imports.describe(index, crate::cglue::SECTION, crate::cglue::row(f, c));
+            imports.describe(index, crate::foreign::SECTION, crate::foreign::row(f, c));
         }
         externs.insert(
             f.name.to_string(),
