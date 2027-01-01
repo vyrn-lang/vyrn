@@ -1,0 +1,1008 @@
+/// Graphs: places with links between them, the order they depend on each other, and the shortest
+/// path from one to another.
+
+import { assert, assertEq } from "std/assert"
+import { BitSet } from "std/collections/bit-set"
+import { Heap } from "std/collections/heap"
+import { isNone } from "std/option"
+
+/// What a link costs to take: a distance, a time, a price. It is 0 or more, and a cost below 0
+/// stops the program.
+export type Cost = Float64 where value >= 0.0
+
+/// A link to place number `to`, as `out` holds it.
+type Out = { to: Int64, cost: Float64 }
+
+/// Places with links that each lead one way: tasks that wait for others, pages that link to pages.
+/// A place is of any type a `Map` takes as a key.
+///
+/// A place has the number of its turn in `places`, and `out` holds the links of each number.
+export type DirectedGraph<K: Hashable> = { places: Map<K, Int64>, out: Array<Array<Out>> }
+
+/// A `DirectedGraph` with no circle, as its `acyclic` makes it: tasks in an order that works.
+/// Nothing can be added to it, so it stays without one.
+///
+/// `order` holds each number before those it leads to.
+export type AcyclicGraph<K: Hashable> = { graph: DirectedGraph<K>, order: Array<Int64> }
+
+/// Places with links that lead both ways: roads, cables, friends. A place is of any type a `Map`
+/// takes as a key.
+///
+/// ```vyrn
+/// import { Graph, Path } from "std/graph"
+///
+/// fn trip() -> Option<Path<String>> {
+///     let mut roads: Graph<String> = Graph.new()
+///     roads.connect("Kyiv", "Lviv", 540.0)
+///     roads.connect("Kyiv", "Odesa", 475.0)
+///     roads.connect("Lviv", "Krakow", 330.0)
+///     return roads.shortestPath("Odesa", "Krakow")  // Odesa, Kyiv, Lviv, Krakow: 1345.0
+/// }
+/// ```
+///
+/// `both` holds each link twice, once for each way.
+export type Graph<K: Hashable> = { both: DirectedGraph<K> }
+
+/// A link of a graph with its two ends. In a `Graph` either end can be `from`.
+export type Link<K> = { export from: K, export to: K, export cost: Float64 }
+
+/// A path from one place to another: every place on it, both ends with it, and the sum of the
+/// costs.
+export type Path<K> = { export places: Array<K>, export cost: Float64 }
+
+/// Places that lead to each other in a circle, each to the next and the last to the first.
+export type Cycle<K> = { export places: Array<K> }
+
+/// `a -> b -> a`, the first place again at the end.
+impl<K: Show> Show for Cycle<K> {
+    fn toString(self) -> String {
+        let mut text = ""
+        for p in self.places {
+            text += p.toString() + " -> "
+        }
+        return text + self.places[0].toString()
+    }
+}
+
+/// A step from one place to the next, as `findPath` asks for them.
+export type Step<K> = { export to: K, export cost: Cost }
+
+/// `g.has(k)` answers whether `k` is a place of the graph.
+impl<K: Hashable> Contains for DirectedGraph<K> {
+    type Key = K
+
+    fn has(self, k: K) -> Bool {
+        return self.places.has(k)
+    }
+}
+
+/// `g.length` is the number of places.
+impl<K: Hashable> Length for DirectedGraph<K> {
+    fn length(self) -> Int64 {
+        return self.places.length
+    }
+}
+
+/// `for k in g` walks the places in the order they were added.
+impl<K: Hashable> Iterate for DirectedGraph<K> {
+    fn size(self) -> Int64 {
+        return self.places.length
+    }
+
+    fn nth(self, i: Int64) -> read K {
+        return self.places.nth(i)
+    }
+}
+
+/// `g.has(k)` answers whether `k` is a place of the graph.
+impl<K: Hashable> Contains for Graph<K> {
+    type Key = K
+
+    fn has(self, k: K) -> Bool {
+        return self.both.has(k)
+    }
+}
+
+/// `g.length` is the number of places.
+impl<K: Hashable> Length for Graph<K> {
+    fn length(self) -> Int64 {
+        return self.both.length
+    }
+}
+
+/// `for k in g` walks the places in the order they were added.
+impl<K: Hashable> Iterate for Graph<K> {
+    fn size(self) -> Int64 {
+        return self.both.length
+    }
+
+    fn nth(self, i: Int64) -> read K {
+        return self.both.places.nth(i)
+    }
+}
+
+impl<K: Hashable> DirectedGraph<K> {
+    /// A graph with no places.
+    fn new() -> DirectedGraph<K> {
+        return DirectedGraph { places: [:], out: [] }
+    }
+
+    /// Adds the place `k` if the graph has none like it. `connect` adds both its ends, so only a
+    /// place with no links needs this.
+    fn add(modify self, k: K) {
+        let _ = number(self, k)
+    }
+
+    /// Adds a link that leads from `from` to `to`.
+    fn connect(modify self, from: K, to: K, cost: Cost = 1.0) {
+        let a = number(self, from)
+        let b = number(self, to)
+        self.out[a].push(Out { to: b, cost: cost })
+    }
+
+    /// The places that one link leads to from `k`, in the order the links were added.
+    fn neighbors(self, k: K) -> Array<K> {
+        let Some(a) = self.places[k] else { return [] }
+        return named(self, self.out[a].map(l -> l.to))
+    }
+
+    /// Every link, grouped by the place it leads from.
+    fn links(self) -> Array<Link<K>> {
+        let mut found: Array<Link<K>> = []
+        for a in 0..self.out.length {
+            for l in self.out[a] {
+                found.push(linkOf(self, a, l))
+            }
+        }
+        return found
+    }
+
+    /// Every place that can be reached from `from`: itself, then the places one link away, then
+    /// those two links away. It is empty if the graph has no such place.
+    fn breadthFirst(self, from: K) -> Array<K> {
+        let Some(start) = self.places[from] else { return [] }
+        let mut seen: BitSet = []
+        return named(self, walk(self.out, start, seen))
+    }
+
+    /// Every place that can be reached from `from`, where each link is followed to its end before
+    /// the next one is tried. It is empty if the graph has no such place.
+    fn depthFirst(self, from: K) -> Array<K> {
+        let Some(start) = self.places[from] else { return [] }
+        let mut seen: BitSet = []
+        let mut found: Array<Int64> = []
+        let mut open = [start]
+        while let Some(at) = open.pop() {
+            if seen.add(at) {
+                found.push(at)
+                for l in self.out[at].reversed() {
+                    open.push(l.to)
+                }
+            }
+        }
+        return named(self, found)
+    }
+
+    /// The same graph as a type that has an order, or one circle if places lead to each other in
+    /// one.
+    ///
+    /// ```vyrn
+    /// import { Cycle, DirectedGraph } from "std/graph"
+    ///
+    /// fn steps() -> Result<Array<String>, Cycle<String>> {
+    ///     let mut before: DirectedGraph<String> = DirectedGraph.new()
+    ///     before.connect("mix", "bake")
+    ///     before.connect("heat the oven", "bake")
+    ///     before.connect("bake", "eat")
+    ///     return Ok(before.acyclic()?.topologicalOrder())  // mix, heat the oven, bake, eat
+    /// }
+    /// ```
+    fn acyclic(consume self) -> Result<AcyclicGraph<K>, Cycle<K>> {
+        // How many links from places not yet in `found` lead to each place.
+        let mut waits: Array<Int64> = Array.filled(self.out.length, 0)
+        for links in self.out {
+            for l in links {
+                waits[l.to] += 1
+            }
+        }
+        let mut found: Array<Int64> = []
+        for i in 0..waits.length {
+            if waits[i] == 0 {
+                found.push(i + 0)
+            }
+        }
+        for at in 0..self.out.length {
+            if at >= found.length {
+                break
+            }
+            for l in self.out[found[at]] {
+                waits[l.to] -= 1
+                if waits[l.to] == 0 {
+                    found.push(l.to)
+                }
+            }
+        }
+        if found.length == self.out.length {
+            return Ok(AcyclicGraph { graph: self, order: found })
+        }
+        return Err(Cycle { places: named(self, circle(self.out, waits)) })
+    }
+
+    /// The places in groups: two places are in one group if each can be reached from the other. A
+    /// group comes before the groups it leads to. This is Tarjan's algorithm.
+    fn stronglyConnectedGroups(self) -> Array<Array<K>> {
+        return stronglyConnected(self.out).reversed().map(g -> named(self, g))
+    }
+
+    /// The path from `from` to `to` with the lowest sum of costs, or `None` if no links lead there.
+    /// This is Dijkstra's algorithm, and A* with a `guess`.
+    ///
+    /// `guess` says what the rest of the way from a place may cost, as the straight distance does
+    /// on a map. A good guess makes the search look at fewer places. A guess above the true cost
+    /// can give a path that is not the shortest.
+    fn shortestPath(
+        self,
+        from: K,
+        to: K,
+        guess: fn(K) -> Float64 = _ -> 0.0
+    ) -> Option<Path<K>> {
+        let goal = self.places[to]?
+        return search(self, from, at -> at == goal, guess)
+    }
+
+    /// The shortest path from `from` to the closest place where `found` holds, which can be `from`
+    /// itself, or `None` if it holds for no place that links lead to.
+    fn nearest(self, from: K, found: fn(K) -> Bool) -> Option<Path<K>> {
+        return search(self, from, at -> found(self.places.nth(at)), _ -> 0.0)
+    }
+
+    /// The graph with only the links where `keep` holds. Every place stays.
+    fn filterLinks(self, keep: fn(Link<K>) -> Bool) -> DirectedGraph<K> {
+        return kept(self, _ -> true, (a, l) -> keep(linkOf(self, a, l)))
+    }
+
+    /// The graph with only the places where `keep` holds, and the links between them.
+    fn filterPlaces(self, keep: fn(K) -> Bool) -> DirectedGraph<K> {
+        return kept(self, keep, (_, _) -> true)
+    }
+
+    /// What the shortest path from `from` costs to every place it leads to.
+    fn distances(self, from: K) -> Map<K, Float64> {
+        let mut out: Map<K, Float64> = [:]
+        let Some(start) = self.places[from] else { return out }
+        let mut s = Search.from(start, self.out.length)
+        while let Some(at) = s.nearest() {
+            out[self.places.nth(at).copy()] = s.cost[at]
+            for l in self.out[at] {
+                let cost = s.cost[at] + l.cost
+                if cost < s.cost[l.to] {
+                    s.reach(l.to, at, cost, 0.0)
+                }
+            }
+        }
+        return out
+    }
+}
+
+impl<K: Hashable> AcyclicGraph<K> {
+    /// Every place, each before the places it leads to.
+    fn topologicalOrder(self) -> Array<K> {
+        return named(self.graph, self.order)
+    }
+
+    /// The path from `from` to `to` with the highest sum of costs, or `None` if no links lead
+    /// there. If a cost is the time a task takes, this is how long the whole work takes at least.
+    fn longestPath(self, from: K, to: K) -> Option<Path<K>> {
+        let start = self.graph.places[from]?
+        let goal = self.graph.places[to]?
+        // A place that no path has come to has a cost below 0.
+        let mut cost: Array<Float64> = Array.filled(self.order.length, -1.0)
+        let mut before: Array<Int64> = Array.filled(self.order.length, -1)
+        cost[start] = 0.0
+        for at in self.order {
+            if cost[at] < 0.0 {
+                continue
+            }
+            for l in self.graph.out[at] {
+                if cost[at] + l.cost > cost[l.to] {
+                    cost[l.to] = cost[at] + l.cost
+                    before[l.to] = at
+                }
+            }
+        }
+        if cost[goal] < 0.0 {
+            return None
+        }
+        return Some(Path { places: named(self.graph, back(before, goal)), cost: cost[goal] })
+    }
+
+    /// Gives the graph back as one that can be searched in every way and added to.
+    fn directed(consume self) -> DirectedGraph<K> {
+        return consume self.graph
+    }
+}
+
+impl<K: Hashable> Graph<K> {
+    /// A graph with no places.
+    fn new() -> Graph<K> {
+        return Graph { both: DirectedGraph.new() }
+    }
+
+    /// Adds the place `k` if the graph has none like it. `connect` adds both its ends, so only a
+    /// place with no links needs this.
+    fn add(modify self, k: K) {
+        self.both.add(k)
+    }
+
+    /// Adds a link between `a` and `b`.
+    fn connect(modify self, a: K, b: K, cost: Cost = 1.0) {
+        self.both.connect(a, b, cost)
+        if a != b {
+            self.both.connect(b, a, cost)
+        }
+    }
+
+    /// The places that have a link with `k`, in the order the links were added.
+    fn neighbors(self, k: K) -> Array<K> {
+        return self.both.neighbors(k)
+    }
+
+    /// Every link once, from the end that was added to the graph first.
+    fn links(self) -> Array<Link<K>> {
+        let mut found: Array<Link<K>> = []
+        for a in 0..self.both.out.length {
+            for l in self.both.out[a] {
+                if a <= l.to {
+                    found.push(linkOf(self.both, a, l))
+                }
+            }
+        }
+        return found
+    }
+
+    /// Every place that can be reached from `from`: itself, then the places one link away, then
+    /// those two links away. It is empty if the graph has no such place.
+    fn breadthFirst(self, from: K) -> Array<K> {
+        return self.both.breadthFirst(from)
+    }
+
+    /// Every place that can be reached from `from`, where each link is followed to its end before
+    /// the next one is tried. It is empty if the graph has no such place.
+    fn depthFirst(self, from: K) -> Array<K> {
+        return self.both.depthFirst(from)
+    }
+
+    /// The places in groups: two places are in one group if links lead from one to the other.
+    fn connectedGroups(self) -> Array<Array<K>> {
+        let mut seen: BitSet = []
+        let mut groups: Array<Array<K>> = []
+        for start in 0..self.both.out.length {
+            if !seen.has(start) {
+                groups.push(named(self.both, walk(self.both.out, start, seen)))
+            }
+        }
+        return groups
+    }
+
+    /// The links with the lowest sum of costs that still connect all places, as a graph: the
+    /// shortest cable that reaches every house. Each connected group gets a tree of its own. This
+    /// is Prim's algorithm.
+    fn minimumSpanningTree(self) -> Graph<K> {
+        let mut tree: Graph<K> = Graph.new()
+        for k in self {
+            tree.add(k)
+        }
+        let size = self.both.out.length
+        let mut s = Search.new(size)
+        for start in 0..size {
+            if s.cost[start] >= 0.0 {
+                s.reach(start, -1, 0.0, 0.0)
+            }
+            while let Some(at) = s.nearest() {
+                let (before, cost) = (s.before[at], s.cost[at])
+                if before >= 0 {
+                    tree.both.out[before].push(Out { to: at, cost: cost })
+                    tree.both.out[at].push(Out { to: before, cost: cost })
+                }
+                // No link costs less than this, so the place is never taken again.
+                s.cost[at] = -1.0
+                for l in self.both.out[at] {
+                    if l.cost < s.cost[l.to] {
+                        s.reach(l.to, at, l.cost, 0.0)
+                    }
+                }
+            }
+        }
+        return tree
+    }
+
+    /// The path from `from` to `to` with the lowest sum of costs, or `None` if no links lead there.
+    /// This is Dijkstra's algorithm, and A* with a `guess`.
+    ///
+    /// `guess` says what the rest of the way from a place may cost, as the straight distance does
+    /// on a map. A good guess makes the search look at fewer places. A guess above the true cost
+    /// can give a path that is not the shortest.
+    fn shortestPath(
+        self,
+        from: K,
+        to: K,
+        guess: fn(K) -> Float64 = _ -> 0.0
+    ) -> Option<Path<K>> {
+        return self.both.shortestPath(from, to, guess)
+    }
+
+    /// The shortest path from `from` to the closest place where `found` holds, which can be `from`
+    /// itself, or `None` if it holds for no place that links lead to.
+    ///
+    /// ```vyrn
+    /// import { Set } from "std/collections/set"
+    /// import { Graph, Path } from "std/graph"
+    ///
+    /// fn toTheSea(roads: Graph<String>, ports: Set<String>) -> Option<Path<String>> {
+    ///     return roads.filterLinks(l -> l.cost < 600.0).nearest("Kyiv", k -> ports.has(k))
+    /// }
+    /// ```
+    fn nearest(self, from: K, found: fn(K) -> Bool) -> Option<Path<K>> {
+        return self.both.nearest(from, found)
+    }
+
+    /// The graph with only the links where `keep` holds. Every place stays. `keep` gets a link as
+    /// `links` lists it, so which end is `from` has no meaning.
+    fn filterLinks(self, keep: fn(Link<K>) -> Bool) -> Graph<K> {
+        let g = self.both
+        // Both copies of a link get the same answer, because both are shown from the same end.
+        return Graph {
+            both: kept(g, _ -> true, (a, l) -> {
+                if a <= l.to {
+                    return keep(linkOf(g, a, l))
+                }
+                return keep(linkOf(g, l.to, Out { to: a, cost: l.cost }))
+            }),
+        }
+    }
+
+    /// The graph with only the places where `keep` holds, and the links between them.
+    fn filterPlaces(self, keep: fn(K) -> Bool) -> Graph<K> {
+        return Graph { both: self.both.filterPlaces(keep) }
+    }
+
+    /// What the shortest path from `from` costs to every place it leads to.
+    fn distances(self, from: K) -> Map<K, Float64> {
+        return self.both.distances(from)
+    }
+}
+
+/// The number of the place `k`, which is added if it is new.
+fn number<K: Hashable>(g: modify DirectedGraph<K>, k: K) -> Int64 {
+    if let Some(n) = g.places[k] {
+        return n
+    }
+    let n = g.out.length
+    g.places[k.copy()] = n
+    g.out.push([])
+    return n
+}
+
+fn named<K: Hashable>(g: DirectedGraph<K>, numbers: Array<Int64>) -> Array<K> {
+    let mut out: Array<K> = []
+    out.reserve(numbers.length)
+    for n in numbers {
+        out.push(g.places.nth(n).copy())
+    }
+    return out
+}
+
+fn linkOf<K: Hashable>(g: DirectedGraph<K>, a: Int64, l: Out) -> Link<K> {
+    return Link { from: g.places.nth(a).copy(), to: g.places.nth(l.to).copy(), cost: l.cost }
+}
+
+/// The shortest path from `from` to the first place whose number is `done`.
+fn search<K: Hashable>(
+    g: DirectedGraph<K>,
+    from: K,
+    done: fn(Int64) -> Bool,
+    guess: fn(K) -> Float64,
+) -> Option<Path<K>> {
+    let start = g.places[from]?
+    let mut s = Search.from(start, g.out.length)
+    while let Some(at) = s.nearest() {
+        if done(at) {
+            return Some(Path { places: named(g, back(s.before, at)), cost: s.cost[at] })
+        }
+        for l in g.out[at] {
+            let cost = s.cost[at] + l.cost
+            if cost < s.cost[l.to] {
+                s.reach(l.to, at, cost, guess(g.places.nth(l.to)))
+            }
+        }
+    }
+    return None
+}
+
+/// The places of `g` where `place` holds and the links between them where `link` holds, which gets
+/// the number of the place a link leads from.
+fn kept<K: Hashable>(
+    g: DirectedGraph<K>,
+    place: fn(K) -> Bool,
+    link: fn(Int64, Out) -> Bool,
+) -> DirectedGraph<K> {
+    let mut out: DirectedGraph<K> = DirectedGraph.new()
+    // The new number of each place, or -1.
+    let mut numbers: Array<Int64> = []
+    for k in g {
+        numbers.push(if place(k) { number(out, k) } else { -1 })
+    }
+    for a in 0..g.out.length {
+        if numbers[a] < 0 {
+            continue
+        }
+        for l in g.out[a] {
+            if numbers[l.to] >= 0 && link(a, l) {
+                out.out[numbers[a]].push(Out { to: numbers[l.to], cost: l.cost })
+            }
+        }
+    }
+    return out
+}
+
+/// The places that can be reached from `start` and are not in `seen`, by the number of links to
+/// them. They are in `seen` afterwards.
+fn walk(out: Array<Array<Out>>, start: Int64, seen: modify BitSet) -> Array<Int64> {
+    let _ = seen.add(start)
+    let mut found = [start]
+    for at in 0..out.length {
+        if at >= found.length {
+            break
+        }
+        for l in out[found[at]] {
+            if seen.add(l.to) {
+                found.push(l.to)
+            }
+        }
+    }
+    return found
+}
+
+/// The groups of places that can reach each other, each after the groups it leads to.
+///
+/// `turn` is when the walk came to a place, and `low` the earliest turn that the place leads back
+/// to. A place that leads back to none before it closes a group: itself and all above it on
+/// `open`.
+fn stronglyConnected(out: Array<Array<Out>>) -> Array<Array<Int64>> {
+    let mut groups: Array<Array<Int64>> = []
+    let mut turn: Array<Int64> = Array.filled(out.length, -1)
+    let mut low: Array<Int64> = Array.filled(out.length, 0)
+    let mut next: Array<Int64> = Array.filled(out.length, 0)
+    let mut open: Array<Int64> = []
+    let mut closed: BitSet = []
+    let mut turns = 0
+    for start in 0..out.length {
+        if turn[start] >= 0 {
+            continue
+        }
+        let mut path = [start]
+        while let Some(at) = path.pop() {
+            if turn[at] < 0 {
+                turn[at] = turns
+                low[at] = turns
+                turns += 1
+                open.push(at)
+            }
+            let mut deeper = false
+            while next[at] < out[at].length {
+                let to = out[at][next[at]].to
+                if turn[to] < 0 {
+                    path.push(at)
+                    path.push(to)
+                    deeper = true
+                    break
+                }
+                if !closed.has(to) && low[to] < low[at] {
+                    low[at] = low[to]
+                }
+                next[at] += 1
+            }
+            if !deeper && low[at] == turn[at] {
+                let mut group: Array<Int64> = []
+                while let Some(k) = open.pop() {
+                    group.push(k)
+                    let _ = closed.add(k)
+                    if k == at {
+                        break
+                    }
+                }
+                groups.push(group.reversed())
+            }
+        }
+    }
+    return groups
+}
+
+/// A circle among the places that still wait. Each of them has a link from another one, so a walk
+/// backwards never ends, and the first place it meets again is on a circle.
+fn circle(out: Array<Array<Out>>, waits: Array<Int64>) -> Array<Int64> {
+    let mut before: Array<Int64> = Array.filled(out.length, 0)
+    let mut at = 0
+    for i in 0..out.length {
+        if waits[i] > 0 {
+            at = i + 0
+            for l in out[i] {
+                before[l.to] = i + 0
+            }
+        }
+    }
+    let mut seen: BitSet = []
+    while seen.add(at) {
+        at = before[at]
+    }
+    let mut found = [at]
+    let mut k = before[at]
+    while k != at {
+        found.push(k)
+        k = before[k]
+    }
+    return found.reversed()
+}
+
+/// A place to look at next: `rank` is the cost to it and the guess of what is left.
+type Queued = { rank: Float64, cost: Float64, place: Int64 }
+
+/// Of two places with one rank the one farther from the start comes first, because less of its
+/// rank is a guess.
+impl Ord for Queued {
+    fn less(self, other: Queued) -> Bool {
+        return self.rank < other.rank || self.rank == other.rank && self.cost > other.cost
+    }
+}
+
+/// A search for the shortest paths: the least cost found to each place and the place before it.
+type Search = { cost: Array<Float64>, before: Array<Int64>, open: Heap<Queued> }
+
+fn farthest() -> Float64 { return 1.0 / 0.0 }
+
+impl Search {
+    fn new(size: Int64) -> Search {
+        let open: Heap<Queued> = Heap.of([])
+        return Search {
+            cost: Array.filled(size, farthest()),
+            before: Array.filled(size, -1),
+            open: open,
+        }
+    }
+
+    fn from(start: Int64, size: Int64) -> Search {
+        let mut s = Search.new(size)
+        s.reach(start, -1, 0.0, 0.0)
+        return s
+    }
+
+    /// Notes a cheaper way to `place`.
+    fn reach(modify self, place: Int64, before: Int64, cost: Float64, left: Float64) {
+        self.cost[place] = cost
+        self.before[place] = before
+        self.open.push(Queued { rank: cost + left, cost: cost, place: place })
+    }
+
+    /// The open place with the lowest rank. An entry is passed over if a cheaper way to its place
+    /// was found after it.
+    fn nearest(modify self) -> Option<Int64> {
+        while let Some(q) = self.open.pop() {
+            if q.cost == self.cost[q.place] {
+                return Some(q.place)
+            }
+        }
+        return None
+    }
+}
+
+/// The places on the way to `goal`, from the start, where `before` holds the one before each.
+fn back(before: Array<Int64>, goal: Int64) -> Array<Int64> {
+    let mut found = [goal]
+    let mut at = before[goal]
+    while at >= 0 {
+        found.push(at)
+        at = before[at]
+    }
+    return found.reversed()
+}
+
+/// The shortest path from `from` to the nearest place where `done` holds, in a graph that is not
+/// stored: `steps` gives the steps from a place when the search comes to it. `None` if no step
+/// leads on. `guess` says what the rest may cost, as in `Graph.shortestPath`.
+///
+/// ```vyrn
+/// import { Path, Step, findPath } from "std/graph"
+///
+/// fn knightMoves(at: (Int64, Int64)) -> Array<Step<(Int64, Int64)>> {
+///     let mut out: Array<Step<(Int64, Int64)>> = []
+///     for (x, y) in [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)] {
+///         let (nx, ny) = (at.0 + x, at.1 + y)
+///         if nx >= 0 && nx < 8 && ny >= 0 && ny < 8 {
+///             out.push(Step { to: (nx, ny), cost: 1.0 })
+///         }
+///     }
+///     return out
+/// }
+///
+/// fn corner() -> Option<Path<(Int64, Int64)>> {
+///     return findPath((0, 0), knightMoves, at -> at == (7, 7))
+/// }
+/// ```
+///
+/// The search holds every place it came to, so a graph without end needs a `done` it meets.
+export fn findPath<K: Hashable>(
+    from: K,
+    steps: fn(K) -> Array<Step<K>>,
+    done: fn(K) -> Bool,
+    guess: fn(K) -> Float64 = _ -> 0.0,
+) -> Option<Path<K>> {
+    let mut g: DirectedGraph<K> = DirectedGraph.new()
+    let start = number(g, from)
+    let mut s = Search.from(start, 1)
+    while let Some(at) = s.nearest() {
+        let here = g.places.nth(at).copy()
+        if done(here) {
+            return Some(Path { places: named(g, back(s.before, at)), cost: s.cost[at] })
+        }
+        for step in steps(here) {
+            let to = number(g, step.to)
+            if to == s.cost.length {
+                s.cost.push(farthest())
+                s.before.push(-1)
+            }
+            let cost = s.cost[at] + step.cost
+            if cost < s.cost[to] {
+                s.reach(to, at, cost, guess(step.to))
+            }
+        }
+    }
+    return None
+}
+
+test "links of a directed graph lead one way" {
+    let mut g: DirectedGraph<String> = DirectedGraph.new()
+    g.connect("a", "b")
+    g.connect("b", "c")
+    g.connect("c", "b")
+    g.add("d")
+    g.add("a")
+    assertEq(g.length, 4)
+    assert(g.has("d") && !g.has("e"))
+    assertEq(String.join(g.neighbors("b"), ""), "c")
+    assertEq(String.join(g.neighbors("e"), ""), "")
+    assertEq(String.join(g.breadthFirst("a"), ""), "abc")
+    assertEq(String.join(g.breadthFirst("c"), ""), "cb")
+    assertEq(g.breadthFirst("e").length, 0)
+}
+
+test "the shortest path is not the one with the fewest links" {
+    let mut g: DirectedGraph<String> = DirectedGraph.new()
+    g.connect("a", "d", 10.0)
+    g.connect("a", "b", 2.0)
+    g.connect("b", "c", 3.0)
+    g.connect("c", "d", 4.0)
+    g.connect("b", "d", 8.0)
+    let Some(r) = g.shortestPath("a", "d") else {
+        assert(false)
+        return
+    }
+    assertEq(String.join(r.places, ""), "abcd")
+    assertEq(r.cost, 9.0)
+    assert(isNone(g.shortestPath("d", "a")))
+    assert(isNone(g.shortestPath("a", "x")))
+    assertEq((g.shortestPath("c", "c") ?? r).cost, 0.0)
+    assertEq(g.distances("b"), ["b": 0.0, "c": 3.0, "d": 7.0])
+}
+
+test "an order puts each place before those it leads to" {
+    let mut g: DirectedGraph<Int64> = DirectedGraph.new()
+    for (a, b) in [(5, 2), (2, 3), (5, 0), (4, 0), (4, 1), (3, 1)] {
+        g.connect(a, b)
+    }
+    let Ok(dag) = g.acyclic() else {
+        assert(false)
+        return
+    }
+    assertEq(dag.topologicalOrder(), [5, 4, 2, 0, 3, 1])
+}
+
+test "a circle has no order" {
+    let mut g: DirectedGraph<String> = DirectedGraph.new()
+    g.connect("start", "a")
+    g.connect("a", "b")
+    g.connect("b", "c")
+    g.connect("c", "a")
+    g.connect("c", "end")
+    let Err(c) = g.acyclic() else {
+        assert(false)
+        return
+    }
+    assertEq(c.toString(), "a -> b -> c -> a")
+    let mut alone: DirectedGraph<Int64> = DirectedGraph.new()
+    alone.connect(7, 7)
+    let Err(one) = alone.acyclic() else {
+        assert(false)
+        return
+    }
+    assertEq(one.toString(), "7 -> 7")
+}
+
+type Spot = { x: Int64, y: Int64 }
+
+/// The free spots beside `s` on a board of 20 by 20 whose walls are every fourth column, each with
+/// one gap.
+fn beside(s: Spot) -> Array<Step<Spot>> {
+    let mut out: Array<Step<Spot>> = []
+    for (x, y) in [(s.x + 1, s.y), (s.x - 1, s.y), (s.x, s.y + 1), (s.x, s.y - 1)] {
+        let wall = x % 4 == 2 && y != (if x % 8 == 2 { 19 } else { 0 })
+        if x >= 0 && x < 20 && y >= 0 && y < 20 && !wall {
+            out.push(Step { to: Spot { x: x, y: y }, cost: 1.0 })
+        }
+    }
+    return out
+}
+
+test "a path over a board agrees with the same board as a graph" {
+    let goal = Spot { x: 19, y: 19 }
+    let mut g: DirectedGraph<Spot> = DirectedGraph.new()
+    for x in 0..20 {
+        for y in 0..20 {
+            for s in beside(Spot { x: x, y: y }) {
+                g.connect(Spot { x: x, y: y }, s.to, s.cost)
+            }
+        }
+    }
+    let start = Spot { x: 0, y: 0 }
+    let away = (s: Spot) -> Float64(goal.x - s.x + goal.y - s.y)
+    let none: Path<Spot> = Path { places: [], cost: -1.0 }
+    let plain = findPath(start, beside, s -> s == goal) ?? none.copy()
+    let guided = findPath(start, beside, s -> s == goal, away) ?? none.copy()
+    let stored = g.shortestPath(start, goal, away) ?? none.copy()
+    assertEq(plain.cost, 114.0)
+    assertEq(guided.cost, 114.0)
+    assertEq(stored.cost, 114.0)
+    assertEq(stored.places.length, 115)
+    assert(isNone(findPath(start, beside, s -> s.x == 99)))
+}
+
+fn groups(found: Array<Array<String>>) -> String {
+    return String.join(found.map(g -> String.join(g, "")), " ")
+}
+
+test "links of a graph lead both ways" {
+    let mut g: Graph<String> = Graph.new()
+    g.connect("a", "b", 4.0)
+    g.connect("c", "b", 2.0)
+    g.connect("c", "c", 9.0)
+    g.add("d")
+    assertEq(String.join(g.neighbors("b"), ""), "ac")
+    assertEq(String.join(g.neighbors("c"), ""), "bc")
+    assertEq(String.join(g.links().map(l -> "\{l.from}\{l.to}\{l.cost}"), " "), "ab4.0 bc2.0 cc9.0")
+    assertEq(g.distances("a"), ["a": 0.0, "b": 4.0, "c": 6.0])
+    assertEq(groups(g.connectedGroups()), "abc d")
+}
+
+test "the longest path of tasks is the time they take" {
+    let mut g: DirectedGraph<String> = DirectedGraph.new()
+    g.connect("start", "walls", 3.0)
+    g.connect("start", "roof", 4.0)
+    g.connect("walls", "roof", 2.0)
+    g.connect("roof", "done", 1.0)
+    g.connect("walls", "done", 2.0)
+    g.connect("early", "walls", 9.0)
+    let Ok(dag) = g.acyclic() else {
+        assert(false)
+        return
+    }
+    let Some(p) = dag.longestPath("start", "done") else {
+        assert(false)
+        return
+    }
+    assertEq(String.join(p.places, " "), "start walls roof done")
+    assertEq(p.cost, 6.0)
+    assert(isNone(dag.longestPath("done", "start")))
+    assertEq((dag.directed().shortestPath("start", "done") ?? p).cost, 5.0)
+}
+
+test "a walk goes wide or deep" {
+    let mut g: DirectedGraph<String> = DirectedGraph.new()
+    for (a, b) in [("a", "b"), ("a", "c"), ("b", "d"), ("d", "c"), ("c", "e")] {
+        g.connect(a, b)
+    }
+    assertEq(String.join(g.breadthFirst("a"), ""), "abcde")
+    assertEq(String.join(g.depthFirst("a"), ""), "abdce")
+    assertEq(g.depthFirst("x").length, 0)
+}
+
+test "places that lead to each other are one strongly connected group" {
+    let mut g: DirectedGraph<String> = DirectedGraph.new()
+    for (a, b) in [
+        ("a", "b"),
+        ("b", "c"),
+        ("c", "a"),
+        ("c", "d"),
+        ("d", "e"),
+        ("e", "d"),
+        ("f", "e"),
+    ] {
+        g.connect(a, b)
+    }
+    assertEq(groups(g.stronglyConnectedGroups()), "f abc de")
+}
+
+test "groups agree with what each place reaches" {
+    // Links from a fixed sequence, so that groups of several sizes appear.
+    let mut seed = 7
+    for links in 0..40 {
+        let mut g: DirectedGraph<Int64> = DirectedGraph.new()
+        for k in 0..16 {
+            g.add(k)
+        }
+        for _ in 0..links {
+            seed = (seed * 1103 + 12345) % 65536
+            g.connect(seed / 16 % 16, seed / 256 % 16)
+        }
+        let found = g.stronglyConnectedGroups()
+        assertEq(found.fold(0, (n, group) -> n + group.length), 16)
+        for at in 0..found.length {
+            for k in found[at] {
+                let reached = g.breadthFirst(k)
+                for other in reached {
+                    let back = g.breadthFirst(other).any(x -> x == k)
+                    assertEq(back, found[at].any(x -> x == other))
+                    // A group comes before those it leads to.
+                    for before in 0..at {
+                        assert(!found[before].any(x -> x == other))
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "the minimum spanning tree leaves the dearest link of a circle out" {
+    let mut g: Graph<String> = Graph.new()
+    g.connect("a", "b", 7.0)
+    g.connect("a", "d", 5.0)
+    g.connect("b", "c", 8.0)
+    g.connect("b", "d", 9.0)
+    g.connect("b", "e", 7.0)
+    g.connect("c", "e", 5.0)
+    g.connect("d", "e", 15.0)
+    g.connect("d", "f", 6.0)
+    g.connect("e", "f", 8.0)
+    g.connect("e", "g", 9.0)
+    g.connect("f", "g", 11.0)
+    g.connect("x", "y", 3.0)
+    let tree = g.minimumSpanningTree()
+    assertEq(tree.links().fold(0.0, (sum, l) -> sum + l.cost), 42.0)
+    assertEq(tree.links().length, 7)
+    assertEq(tree.connectedGroups().length, 2)
+}
+
+test "a graph keeps the links and the places that meet a condition" {
+    let mut g: Graph<String> = Graph.new()
+    g.connect("b", "a", 1.0)
+    g.connect("a", "c", 9.0)
+    g.connect("c", "b", 2.0)
+    g.connect("c", "d", 2.0)
+    let none: Path<String> = Path { places: [], cost: -1.0 }
+    let cheap = g.filterLinks(l -> l.cost < 5.0)
+    assertEq(cheap.length, 4)
+    assertEq(String.join(cheap.neighbors("a"), ""), "b")
+    assertEq(String.join(cheap.neighbors("b"), ""), "ac")
+    assertEq((g.filterPlaces(k -> k != "b").shortestPath("a", "d") ?? none.copy()).cost, 11.0)
+    assertEq(groups(g.filterPlaces(k -> k != "c").connectedGroups()), "ba d")
+    assertEq(String.join((g.nearest("a", k -> k > "b") ?? none.copy()).places, ""), "abc")
+    assertEq((g.nearest("a", k -> k == "a") ?? none.copy()).cost, 0.0)
+    assert(isNone(g.nearest("a", k -> k == "x")))
+}
+
+test "a link of a directed graph is filtered by where it leads" {
+    let mut g: DirectedGraph<String> = DirectedGraph.new()
+    g.connect("a", "b")
+    g.connect("b", "a")
+    g.connect("b", "c")
+    let found = g.filterLinks(l -> l.to != "a")
+    assertEq(String.join(found.links().map(l -> "\{l.from}\{l.to}"), " "), "ab bc")
+}

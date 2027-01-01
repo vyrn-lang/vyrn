@@ -1,0 +1,14 @@
+import { print } from "std/io"
+import { Graph } from "std/graph"
+
+fn main() -> Int64 {
+    let mut roads: Graph<String> = Graph.new()
+    roads.connect("Kyiv", "Lviv", 540.0)
+    roads.connect("Kyiv", "Odesa", 475.0)
+    roads.connect("Lviv", "Krakow", 330.0)
+    roads.connect("Lviv", "Odesa", 795.0)
+    if let Some(path) = roads.shortestPath("Odesa", "Krakow") {
+        print("\{String.join(path.places, " > ")}, \{path.cost} km")
+    }
+    return 0
+}

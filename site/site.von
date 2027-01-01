@@ -172,6 +172,7 @@ Site {
                         "decimal",
                         "files/safe-writes",
                         "generator/symbol-map",
+                        "graph",
                         "i18n/message-values",
                         "json",
                         "json/decoder",

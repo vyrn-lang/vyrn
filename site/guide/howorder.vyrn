@@ -1,0 +1,21 @@
+import { print } from "std/io"
+import { DirectedGraph } from "std/graph"
+
+fn main() -> Int64 {
+    let mut tasks: DirectedGraph<String> = DirectedGraph.new()
+    tasks.connect("plan", "walls", 2.0)
+    tasks.connect("walls", "roof", 5.0)
+    tasks.connect("plan", "garden", 2.0)
+    tasks.connect("garden", "move in", 1.0)
+    tasks.connect("roof", "move in", 3.0)
+    match tasks.acyclic() {
+        Ok(plan) => {
+            print(String.join(plan.topologicalOrder(), ", "))
+            if let Some(path) = plan.longestPath("plan", "move in") {
+                print("\{path.cost} days: \{String.join(path.places, ", ")}")
+            }
+        },
+        Err(circle) => print("no order: \{circle}"),
+    }
+    return 0
+}

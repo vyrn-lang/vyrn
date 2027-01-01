@@ -48,6 +48,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "std/binary's protocol of what has a form in bytes and std/generator/checked-code's operation with two sides, which only a generator reads",
     ),
     (
+        "Cycle",
+        "std/graph's places that lead to each other and std/generator/checked-code's loop, which only a generator reads",
+    ),
+    (
         "Error",
         "std/log's highest level and std/generator/diagnostics's worst severity; a program that needs both renames one",
     ),
@@ -74,6 +78,10 @@ const REVIEWED: &[(&str, &str)] = &[
     (
         "Skip",
         "std/test's mark of a test and std/logic/body-model's empty statement in proofs",
+    ),
+    (
+        "Step",
+        "std/graph's step to the next place and std/logic/body-model's statement in proofs",
     ),
     (
         "join",

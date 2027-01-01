@@ -55,6 +55,7 @@
 - [std/gpu/matrix-tiles](std/gpu/matrix-tiles.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
 - [std/gpu/spirv](std/gpu/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
+- [std/graph](std/graph.md) — Graphs: places with links between them, the order they depend on each other, and the shortest
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
