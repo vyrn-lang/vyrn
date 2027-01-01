@@ -23,8 +23,9 @@ use super::{Alias, By, Own, Sources, Taker};
 pub(super) type Taken = (usize, By, Taker, Option<Spelled>, Option<Fix>);
 
 /// The write that ended an alias, for the refusal of a later read: the line, the
-/// place written and the place the alias read.
-pub(super) type Dead = (usize, String, String);
+/// place written, the place the alias read and whether another task writes it
+/// while the line waits.
+pub(super) type Dead = (usize, String, String, bool);
 
 /// Where a hole was taken: `(name, path, line, the edits that copy the path
 /// in the take's place)`.

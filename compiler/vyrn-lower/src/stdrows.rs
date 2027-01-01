@@ -1644,14 +1644,11 @@ mod tests {
     #[test]
     fn every_std_module_s_rows_decode_to_the_rows_written() {
         let dir = key("");
-        let mut keys: Vec<String> = std::fs::read_dir(&dir)
-            .expect("read std")
-            .flatten()
-            .map(|e| e.file_name().to_string_lossy().to_string())
-            .filter(|n| n.ends_with(".vyrn") && !n.ends_with(".editor.vyrn"))
-            .map(|n| format!("{dir}{n}"))
+        let modules = vyrn_frontend::laws::std_modules(std::path::Path::new(&dir));
+        let keys: Vec<String> = (modules.expect("read std").into_iter())
+            .filter(|(m, _)| !m.ends_with(".editor"))
+            .map(|(m, _)| format!("{dir}{m}.vyrn"))
             .collect();
-        keys.sort();
         let mut decoded = 0;
         for m in keys {
             // A module whose load runs a generator needs an engine.

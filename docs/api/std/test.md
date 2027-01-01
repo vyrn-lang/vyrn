@@ -6,7 +6,11 @@ A mark is an annotation on a `test` block. A test marked with a hook, such as
 `@BeforeEach`, is no test of its own: it runs around the others.
 
 ```vyrn
-import { AfterEach, BeforeEach, Retry, Skip } from "std/test"
+import { assert, assertEq } from "std/assert"
+import { BeforeEach, Retry, Skip } from "std/test"
+import { refund, statusOf } from "./shop"
+
+let mut cart: Array<String> = []
 
 @BeforeEach
 test "an empty cart" {
@@ -237,8 +241,9 @@ fn mock<F>(f: F, with: F) -> Unit
 Runs `with` in place of `f` until the test ends, whoever calls `f`.
 
 ```vyrn
+import { assertEq } from "std/assert"
 import { calls, mock } from "std/test"
-import { sendMail } from "./mail"
+import { sendMail, signUp } from "./mail"
 
 test "a new user gets one mail" {
     mock(sendMail, (to, text) -> Ok(1))

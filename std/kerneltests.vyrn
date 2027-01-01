@@ -194,6 +194,14 @@ fn unsigned(a: Float32, i: UInt64) -> Float32 {
     return Float32(i) * a
 }
 
+/// `x` without its fraction, in each integer type. A value out of range gives the nearest integer
+/// of 64 bits first, and a NaN gives 0.
+fn cut(x: Float32) -> Cut {
+    return Cut { long: Int64(x), word: UInt32(x), byte: Int8(x), plain: UInt64(x) }
+}
+
+type Cut = { long: Int64, plain: UInt64, word: UInt32, byte: Int8 }
+
 /// Each comparison, a bit each; every one but `!=` is false on a NaN.
 fn ordered(xs: read Array<Float32>, a: Float32, i: Int64) -> UInt8 {
     let mut bits: UInt8 = 0
@@ -419,6 +427,9 @@ export fn floatKernels<D: Kernels>(dev: D) -> Array<String> {
         compareFloats(dev, "largest", wrong, i -> largest(xs, far + Int32(i)))
         compare(dev, "ordered", wrong, i -> ordered(xs, a, first + i))
         compare(dev, "escape", wrong, i -> escape(a, far + Int32(i)))
+        // Each exponent, with the least, the largest and a middle fraction, and both signs.
+        let word = UInt32(turn % 3 * 4194303 + turn % 2 * 2147483648 + turn / 3 * 838860800)
+        compare(dev, "cut", wrong, i -> cut(float32FromBits(word + UInt32(i * 8388608))))
     }
     return wrong
 }

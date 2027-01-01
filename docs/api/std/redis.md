@@ -5,6 +5,7 @@ Redis and Valkey, over TCP, TLS or a Unix socket.
 ```vyrn
 import { env } from "std/env"
 import { Redis, RedisError } from "std/redis"
+import { Duration } from "std/duration"
 
 let cache: Redis = Redis.at(env("REDIS_URL") ?? "redis://localhost")
 
@@ -13,7 +14,7 @@ fn greeting(name: String) -> Result<String, RedisError> {
         return Ok(kept)
     }
     let made = "Hello, \{name}"
-    await cache.set("greeting:\{name}", made, 60)?
+    await cache.set("greeting:\{name}", made, Some(Duration.minutes(1)))?
     return Ok(made)
 }
 ```
@@ -242,7 +243,7 @@ import { print } from "std/io"
 import { Redis, RedisError } from "std/redis"
 
 fn follow(news: Redis) -> Result<Bool, RedisError> {
-    let heard = await news.subscribe(["news"])?
+    let mut heard = await news.subscribe(["news"])?
     while true {
         let m = await heard.next()?
         print("\{m.channel}: \{m.text}")

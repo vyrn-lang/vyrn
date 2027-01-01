@@ -1,0 +1,128 @@
+/// Pictures a program fills and draws into, read by shaders in each way.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Ink, Picture, Pixel, Placed, Renderer, flat, ink } from "std/scene"
+import { Vec3, Vec4, vec3, vec4 } from "std/vector"
+
+/// Tiles of 16 by 16 pixels, four in a row, each with a picture of its own.
+type Wall = { tiles: Array<Picture>, how: Array<Int32>, drawing: Picture }
+
+type Corner = { at: Vec4, x: Float32, y: Float32, tile: Int64, seen: Vec3 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+fn tileCorner(wall: Wall, i: Int64) -> Corner {
+    let tile = i / 6
+    let k = i % 6
+    let x: Float32 = if k == 1 || k == 2 || k == 4 { 1.0 } else { 0.0 }
+    let y: Float32 = if k == 2 || k == 4 || k == 5 { 0.0 } else { 1.0 }
+    let left = Float32(tile % 4) * 0.5 - 1.0
+    let top = 1.0 - Float32(tile / 4) * 0.5
+    let c = wall.tiles[tile].sharp(0.9, 0.9)
+    return Corner { at: flat(left + x * 0.5, top - y * 0.5), x: x, y: y, tile: tile, seen: vec3(c.x, c.y, c.z) }
+}
+
+fn tile(wall: Wall, c: Corner, pixel: Pixel) -> Ink {
+    let p = wall.tiles[c.tile]
+    let smooth = p.at(c.x, c.y, pixel)
+    let twice = p.tiled().at(c.x * 2.0, c.y * 2.0, pixel)
+    let how = wall.how[c.tile]
+    if how == 1 {
+        let v = p.crisp().sharp(c.x, c.y)
+        return ink(vec3(v.x, v.y, v.z))
+    }
+    if how == 2 {
+        return ink(vec3(twice.x, twice.y, twice.z))
+    }
+    if how == 3 {
+        return ink(vec3(smooth.w, smooth.w, smooth.w))
+    }
+    if how == 4 {
+        return ink(c.seen)
+    }
+    return ink(vec3(smooth.x, smooth.y, smooth.z))
+}
+
+/// The upper left quarter, in the color of a picture, which is black if it is the one drawn into.
+fn quarter(wall: Wall, i: Int64) -> Corner {
+    let x: Float32 = if i % 2 == 1 { 0.0 } else { -1.0 }
+    let y: Float32 = if i < 2 || i == 3 { 0.0 } else { 1.0 }
+    let right: Float32 = if i == 1 || i == 3 || i == 4 { 0.0 } else { -1.0 }
+    let up: Float32 = if i == 2 || i == 4 || i == 5 { 1.0 } else { 0.0 }
+    return Corner { at: flat(right, up), x: x, y: y, tile: 0, seen: vec3(1.0, 0.0, 0.0) }
+}
+
+fn plain(wall: Wall, c: Corner, pixel: Pixel) -> Ink {
+    let was = wall.drawing.sharp(0.5, 0.5)
+    return ink(c.seen + vec3(0.0, was.y, was.z))
+}
+
+fn expect(wrong: modify Int64, what: String, pixels: Array<UInt32>, x: Int64, y: Int64, want: Int64) {
+    let got = pixels[y * 64 + x]
+    for shift in [0, 8, 16] {
+        let a = Int64(got >> UInt32(shift) & 255)
+        let b = want >> shift & 255
+        if a - b > 2 || b - a > 2 {
+            print("\{what}: \{got} and not \{want}")
+            wrong += 1
+            return
+        }
+    }
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(renderer) = Renderer.hidden(gpu, 64, 64, 1) else { return 1 }
+    let Ok(tiles) = renderer.pipeline(tileCorner, tile) else {
+        print(renderer.failure())
+        return 1
+    }
+    let Ok(quarters) = renderer.pipeline(quarter, plain) else { return 1 }
+    // Red and green over blue and a half white, half seen through.
+    let four: Array<UInt32> = [0xffff0000, 0xff00ff00, 0xff0000ff, 0x80ffffff]
+    let mut board: Array<UInt32> = []
+    for i in 0..256 * 256 {
+        board.push(if (i + i / 256) % 2 == 0 { 0xffffffff } else { 0xff000000 })
+    }
+    let Ok(small) = renderer.picture(four, 2) else { return 1 }
+    let Ok(squares) = renderer.picture(board, 256) else { return 1 }
+    let Ok(numbers) = renderer.picture([0xff80ff00], 1, "numbers") else { return 1 }
+    let Ok(target) = renderer.target(32, 32) else { return 1 }
+    if let Ok(_) = renderer.picture(four, 3) {
+        print("a picture with a short row")
+    }
+    print(renderer.failure())
+    let mut wrong = 0
+    for turn in 0..3 {
+        let wall = Wall { tiles: [small, small, small, small, small, squares, numbers, target], how: [0, 1, 2, 3, 4, 0, 0, 0], drawing: target }
+        let Some(frame) = renderer.next() else {
+            print(renderer.failure())
+            return 1
+        }
+        if turn > 0 {
+            frame.into(target, vec3(0.0, 1.0, 0.0))
+            frame.draw(quarters, 6, wall)
+        }
+        frame.background(vec3(0.0, 0.0, 0.0))
+        frame.draw(tiles, 48, wall)
+        let _ = move(frame)
+        let px = renderer.pixels() ?? []
+        expect(wrong, "smooth", px, 8, 8, 0xbcc6c6)
+        expect(wrong, "the first pixel alone", px, 1, 1, 0xff0000)
+        expect(wrong, "crisp, left", px, 16 + 7, 7, 0xff0000)
+        expect(wrong, "crisp, right", px, 16 + 8, 7, 0x00ff00)
+        expect(wrong, "tiled", px, 32 + 1 + 8, 9, 0xe46363)
+        expect(wrong, "alpha", px, 48 + 15, 15, 0xbcbcbc)
+        expect(wrong, "read by a corner", px, 8, 16 + 8, 0xffffff)
+        expect(wrong, "a mean from afar", px, 16 + 8, 16 + 8, 0xbcbcbc)
+        expect(wrong, "numbers", px, 32 + 8, 16 + 8, 0xbcff00)
+        expect(wrong, "a target, drawn", px, 48 + 4, 16 + 4, if turn == 0 { 0 } else { 0xff0000 })
+        expect(wrong, "a target, beside", px, 48 + 12, 16 + 12, if turn == 0 { 0 } else { 0x00ff00 })
+    }
+    print(if wrong == 0 { "3 frames as they should be" } else { "\{wrong} pixels are wrong" })
+    return 0
+}
+
+fn move<T>(v: consume T) -> Int64 { return 0 }

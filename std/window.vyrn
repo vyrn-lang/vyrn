@@ -38,12 +38,15 @@
 /// windows, a page and a wasm module do not.
 
 import { assertEq } from "std/assert"
+import { Duration } from "std/duration"
 
 extern "window" fn vyrn_window_start() -> Int32
 extern "window" fn vyrn_window_error() -> Array<UInt8>
 extern "window" fn vyrn_window_open(title: String, w: Int32, h: Int32, resizable: Bool) -> Int64
 extern "window" fn vyrn_window_close(id: Int64)
 extern "window" fn vyrn_window_show(id: Int64, pixels: Array<UInt32>, w: Int32, h: Int32) -> Bool
+extern "window" fn vyrn_window_native(id: Int64, at: modify Array<Int64>) -> Int32
+extern "window" fn vyrn_window_keep(id: Int64, on: Bool)
 extern "window" fn vyrn_window_tell(id: Int64, what: Int32) -> Float64
 extern "window" fn vyrn_window_title(id: Int64, title: String) -> Bool
 extern "window" fn vyrn_window_full(id: Int64, on: Bool) -> Bool
@@ -231,6 +234,33 @@ fn why() -> String {
     return String.fromBytesOr(vyrn_window_error(), "the system's reason is not UTF-8")
 }
 
+/// The system `window` is one of, its display and its number there, for a renderer that shows its own
+/// pictures in it: from here on `show` is false. The system is 0 if none can.
+export to "std/scene" fn native(window: Window) -> (Int32, Int64, Int64) {
+    let mut at = [0, 0]
+    let system = vyrn_window_native(window.at, at)
+    return (system, at[0], at[1])
+}
+
+/// Counts a renderer that draws into the window `id`, or with `on` false one that is over. A window the
+/// program lets go of before is only hidden until then.
+export to "std/scene" fn keepWindow(id: Int64, on: Bool) { vyrn_window_keep(id, on) }
+
+/// How many pixels the inside of the window `id` is wide and high.
+export to "std/scene" fn pixelsOf(id: Int64) -> (Int64, Int64) {
+    let scale = vyrn_window_tell(id, 2)
+    return (Int64(vyrn_window_tell(id, 0) * scale + 0.5), Int64(vyrn_window_tell(id, 1) * scale + 0.5))
+}
+
+/// How bright white is on the screen of the window `id`, and how many times brighter it can be. Both
+/// are 1 without HDR.
+export to "std/scene" fn lightOf(id: Int64) -> (Float64, Float64) {
+    return (vyrn_window_tell(id, 3), vyrn_window_tell(id, 4))
+}
+
+/// Why the last call failed.
+export to "std/scene" fn windowReason() -> String { return why() }
+
 impl Window {
     /// A window titled `title`, whose inside is `wide` by `high` units. The window appears with its first picture.
     fn open(title: String, wide: Int64 where value > 0, high: Int64 where value > 0, resizable: Bool = true) -> Result<Window, WindowError> {
@@ -364,9 +394,9 @@ impl Tray {
 /// Adds gamepads to `windowEvents` from here on, first a `PadAdded` for each connected one.
 export fn useGamepads() -> Bool { return vyrn_window_start() == 1 && vyrn_window_pads() }
 
-/// Shakes gamepad `pad` for `ms` milliseconds with its heavy and its light motor, each 0 to 1.
-export fn rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool {
-    return vyrn_window_start() == 1 && vyrn_window_rumble(pad, heavy, light, ms)
+/// Shakes gamepad `pad` for `time` with its heavy and its light motor, each 0 to 1.
+export fn rumble(pad: Int64, heavy: Float64, light: Float64, time: Duration) -> Bool {
+    return vyrn_window_start() == 1 && vyrn_window_rumble(pad, heavy, light, time.atLeastMillis())
 }
 
 /// Turns the events `PadTurned` and `PadPushed` of gamepad `pad` on or off. It is false for a pad
@@ -374,16 +404,19 @@ export fn rumble(pad: Int64, heavy: Float64, light: Float64, ms: Int64) -> Bool 
 export fn setMotion(pad: Int64, on: Bool) -> Bool { return vyrn_window_start() == 1 && vyrn_window_tilts(pad, on) }
 
 /// What happened in the program's windows since the last call. If nothing did, it waits for up
-/// to `within` milliseconds, or without an end if `within` is below 0. Of moves and sizes that
-/// follow each other only the last is kept.
-export fn windowEvents(within: Int64 = -1) -> Array<WindowEvent> {
+/// to `within`, and without one until something does. Of moves and sizes that follow each other
+/// only the last is kept.
+export fn windowEvents(within: Duration = Duration.days(106751)) -> Array<WindowEvent> {
     let mut out: Array<WindowEvent> = []
     if vyrn_window_start() < 1 {
         return out
     }
     let mut words = [0, 0, 0, 0, 0, 0]
     let mut at = [0.0, 0.0, 0.0, 0.0, 0.0]
-    let mut wait = within
+    let mut wait = within.atLeastMillis()
+    if wait < 0 {
+        wait = 0
+    }
     while true {
         let kind = vyrn_window_next(wait, words, at)
         if kind == 0 {

@@ -6,7 +6,7 @@ bytes, and a misspelled glyph fails the build with the nearest name.
 
 ```vyrn
 import { icons } from "std/icons"
-import * as ic from icons("icons", "github rss circle-check")
+import * as ic from icons("./icons.json", "github rss circle-check")
 import { toHtmlString } from "std/html"
 import { print } from "std/io"
 
@@ -16,7 +16,7 @@ fn main() -> Int64 {
 }
 ```
 
-`"icons"` is a relative `.json` path or a `vyrn.json` dependency alias
+The collection is a relative `.json` path or a `vyrn.json` dependency alias
 (`vyrn add github:iconify/icon-sets@<sha>/json/lucide.json --name icons`).
 Each glyph `circle-check` becomes `fn circleCheck() -> Html`: an inline
 `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. Two names that

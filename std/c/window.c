@@ -28,7 +28,15 @@ struct window {
     struct window* next;
     uint32_t id;
     SDL_Window* on;
+    /* What shows the program's pictures, from the first on, or the view another library shows
+       its own in. */
     SDL_Renderer* renderer;
+    void* view;
+    bool lent;
+    /* The renderers of `scene.c` that draw into it, and whether the program let go of it. It lives
+       until both are over. */
+    int32_t renderers;
+    bool left;
     /* The picture it shows, and its size. */
     SDL_Texture* picture;
     int32_t wide, high;
@@ -126,6 +134,7 @@ static struct window* find(int64_t id) {
 static void destroy(struct window* w) {
     if (w->picture) SDL_DestroyTexture(w->picture);
     if (w->renderer) SDL_DestroyRenderer(w->renderer);
+    if (w->view) SDL_Metal_DestroyView(w->view);
     if (w->on) SDL_DestroyWindow(w->on);
     free(w);
 }
@@ -136,13 +145,10 @@ int64_t vyrn_window_open(const char* title, int32_t w, int32_t h, bool resizable
     struct window* it = calloc(1, sizeof *it);
     if (!it) return 0;
     it->on = SDL_CreateWindow(title, w, h, SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY | (resizable ? SDL_WINDOW_RESIZABLE : 0));
-    it->renderer = it->on ? SDL_CreateRenderer(it->on, NULL) : NULL;
-    if (!ok(it->renderer != NULL)) {
+    if (!ok(it->on != NULL)) {
         destroy(it);
         return 0;
     }
-    /* A picture waits for the screen, so an animation runs at its speed. */
-    SDL_SetRenderVSync(it->renderer, 1);
     SDL_StartTextInput(it->on);
     const double per = units(it);
     if (per != 1) SDL_SetWindowSize(it->on, (int)(w / per + 0.5), (int)(h / per + 0.5));
@@ -157,10 +163,22 @@ void vyrn_window_close(int64_t id) {
     for (struct window** at = &g_windows; *at; at = &(*at)->next)
         if ((*at)->id == id) {
             struct window* w = *at;
+            if (w->renderers) {
+                w->left = true;
+                SDL_HideWindow(w->on);
+                return;
+            }
             *at = w->next;
             destroy(w);
             return;
         }
+}
+
+void vyrn_window_keep(int64_t id, bool on) {
+    struct window* w = find(id);
+    if (!w) return;
+    w->renderers += on ? 1 : -1;
+    if (!w->renderers && w->left) vyrn_window_close(id);
 }
 
 /* How many units a coordinate of SDL is: a system counts places in pixels or in units. */
@@ -170,6 +188,7 @@ static double units(const struct window* w) {
 }
 
 static bool present(struct window* w) {
+    if (!w->renderer) return true;
     return SDL_RenderClear(w->renderer) && (!w->picture || SDL_RenderTexture(w->renderer, w->picture, NULL, NULL)) &&
            SDL_RenderPresent(w->renderer);
 }
@@ -179,6 +198,16 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t wid
     if (!w || wide < 1 || high < 1 || n < (int64_t)wide * high) {
         g_why = "the picture has too few pixels";
         return false;
+    }
+    if (w->lent) {
+        g_why = "a renderer of `std/scene` shows its pictures in this window";
+        return false;
+    }
+    if (!w->renderer) {
+        w->renderer = SDL_CreateRenderer(w->on, NULL);
+        if (!ok(w->renderer != NULL)) return false;
+        /* A picture waits for the screen, so an animation runs at its speed. */
+        SDL_SetRenderVSync(w->renderer, 1);
     }
     if (!w->picture || w->wide != wide || w->high != high) {
         if (w->picture) SDL_DestroyTexture(w->picture);
@@ -190,11 +219,50 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t wid
     return ok(w->picture && SDL_UpdateTexture(w->picture, NULL, pixels, wide * 4) && present(w) && SDL_ShowWindow(w->on));
 }
 
+int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n) {
+    static const struct {
+        int32_t system;
+        const char *display, *window;
+    } of[] = {{VYRN_SYSTEM_WINDOWS, "SDL.window.win32.instance", "SDL.window.win32.hwnd"},
+              {VYRN_SYSTEM_WAYLAND, "SDL.window.wayland.display", "SDL.window.wayland.surface"},
+              {VYRN_SYSTEM_X11, "SDL.window.x11.display", NULL}};
+    struct window* w = find(id);
+    if (!w || n < 2 || w->renderer) {
+        g_why = "the window already shows the program's own pictures";
+        return 0;
+    }
+    /* Wayland has no surface before the window is shown. */
+    if (!ok(SDL_ShowWindow(w->on))) return 0;
+    const uint32_t props = SDL_GetWindowProperties(w->on);
+    w->lent = true;
+    for (size_t i = 0; i < sizeof of / sizeof *of; i++) {
+        void* display = SDL_GetPointerProperty(props, of[i].display, NULL);
+        if (!display) continue;
+        at[0] = (int64_t)(intptr_t)display;
+        /* A window of X11 is a number. */
+        at[1] = of[i].window ? (int64_t)(intptr_t)SDL_GetPointerProperty(props, of[i].window, NULL) : SDL_GetNumberProperty(props, "SDL.window.x11.window", 0);
+        return of[i].system;
+    }
+    if (SDL_GetPointerProperty(props, "SDL.window.cocoa.window", NULL)) {
+        if (!w->view) w->view = SDL_Metal_CreateView(w->on);
+        at[0] = w->view ? (int64_t)(intptr_t)SDL_Metal_GetLayer(w->view) : 0;
+        at[1] = 0;
+        if (at[0]) return VYRN_SYSTEM_MACOS;
+    }
+    w->lent = false;
+    g_why = "this window system shows no picture of a GPU";
+    return 0;
+}
+
 double vyrn_window_tell(int64_t id, int32_t what) {
     struct window* w = find(id);
     int wide = 0, high = 0;
     if (!w) return 0;
     if (what == VYRN_WINDOW_SCALE) return SDL_GetWindowDisplayScale(w->on);
+    if (what == VYRN_WINDOW_WHITE) return SDL_GetFloatProperty(SDL_GetWindowProperties(w->on), "SDL.window.SDR_white_level", 1);
+    if (what == VYRN_WINDOW_HEADROOM) return SDL_GetFloatProperty(SDL_GetWindowProperties(w->on), "SDL.window.HDR_headroom", 1);
+    /* No one sees a window the program let go of. */
+    if (w->left) return 0;
     SDL_GetWindowSizeInPixels(w->on, &wide, &high);
     return (what == VYRN_WINDOW_WIDE ? wide : high) / SDL_GetWindowDisplayScale(w->on);
 }
@@ -470,9 +538,13 @@ int32_t vyrn_window_next(int64_t wait, int64_t* words, int64_t n, double* at, in
         }
         words[0] = 0;
         SDL_Event e;
-        /* An event the program is not told does not end the wait of one that has no end. */
-        const int32_t most = wait < 0 ? -1 : wait > INT32_MAX ? INT32_MAX : (int32_t)wait;
-        if (!(most ? SDL_WaitEventTimeout(&e, most) : SDL_PollEvent(&e))) return 0;
+        /* SDL waits 24 days at most, and the program may ask for more. */
+        const int32_t most = wait > INT32_MAX ? INT32_MAX : (int32_t)wait;
+        if (!(most > 0 ? SDL_WaitEventTimeout(&e, most) : SDL_PollEvent(&e))) {
+            if (wait <= INT32_MAX) return 0;
+            wait -= INT32_MAX;
+            continue;
+        }
         const int32_t kind = told(&e, words, at);
         if (kind) return kind;
     }
