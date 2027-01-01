@@ -17,73 +17,33 @@ env:
   CARGO_INCREMENTAL: 0
 
 jobs:
-  # One test of the x86 suite ran out of memory once. The same suite on main and here, with the C
-  # runtime linked in and as a library, and that test alone six times after it.
-  suite:
-    strategy:
-      fail-fast: false
-      matrix:
-        commit: [69a7f350b, 1f39a8d5b]
-        flags: ["-C strip=symbols", "-C strip=symbols -C target-feature=+crt-static"]
+  steps:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 70
     env:
-      RUSTFLAGS: ${{ matrix.flags }}
+      RUSTFLAGS: -C strip=symbols
     defaults:
       run:
         shell: bash
-        working-directory: compiler
     steps:
       # actions/checkout@v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 0
-      - run: git checkout ${{ matrix.commit }}
-      - name: Suite
+      - name: Three builds as release.yml makes them
         run: |
-          cargo build --quiet --release --locked -p vyrn-cli
-          sh ../scripts/ci/nextest.sh release run --no-fail-fast --status-level fail --final-status-level slow
-      - name: The test alone, six times
-        if: always()
-        run: |
-          powershell -c "Get-CimInstance Win32_OperatingSystem | Format-List TotalVisibleMemorySize,FreePhysicalMemory,TotalVirtualMemorySize,FreeVirtualMemory"
-          powershell -c "while (1) { (Get-Counter '\\Memory\\Committed Bytes').CounterSamples[0].CookedValue / 1MB; Start-Sleep -Milliseconds 500 }" > commit.txt &
-          watch=$!
-          for i in 1 2 3 4 5 6; do
-            sh ../scripts/ci/nextest.sh release run -E 'test(turns_in_place_give)' 2>&1 | grep -E "PASS|FAIL|ABORT|allocation" || true
-            echo "most committed so far, MB: $(tr -d '\r' < commit.txt | sort -n | tail -1)"
+          here=$(git rev-parse HEAD)
+          mkdir bins
+          for step in before:5308ad912 pack:0156726c5 both:162fb0c39; do
+            git checkout -q "${step#*:}" -- compiler
+            (cd compiler && cargo build --quiet --profile dist --locked -p vyrn-cli)
+            cp compiler/target/dist/vyrn.exe "bins/${step%%:*}-1.exe"
+            cp compiler/target/dist/vyrn.exe "bins/${step%%:*}-2.exe"
           done
-          kill $watch
-  times:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 50
-    env:
-      RUSTFLAGS: -C strip=symbols -C target-feature=+crt-static
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Build as release.yml does
-        working-directory: compiler
+          git checkout -q "$here" -- compiler
+      - name: Times
         run: |
-          rustup target add ${{ matrix.target }}
-          cargo build --quiet --profile dist --locked -p vyrn-cli --target ${{ matrix.target }}
-      - name: Times against Bun
-        run: |
-          export VYRN="$PWD/compiler/target/${{ matrix.target }}/dist/vyrn.exe"
           npm install --global --allow-scripts=bun bun@1.5.0
-          export PATH="$(cygpath "$(npm root -g)")/bun/bin:$PATH"
-          ls "$(cygpath "$(npm root -g)")/bun/bin"; bun.exe --version
-          "$VYRN" update --locked > /dev/null
-          git fetch --quiet --depth 1 origin main-page-build-and-tools
-          git checkout FETCH_HEAD -- bench/harness/tools.py bench/harness/tests
-          for i in 1 2; do python bench/harness/tools.py --only check,format,test --rounds 20 --out times-$i.json; done
+          export PATH="$(cygpath "$(npm root -g)")/bun/bin:$PATH" VYRN_STD="$(cygpath -m "$PWD")/std"
+          python try/steps.py 30 bins/*.exe
+          python try/steps.py 30 bins/*.exe

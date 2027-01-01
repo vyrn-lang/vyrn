@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Times what a developer waits for: a build, a check, the editor, the formatter, a test.
 
-    python tools.py                     # every task, 20 rounds, writes results/tools-<date>.json
+    python tools.py                     # every task, 20 rounds, writes ../timings/<date>.json
     python tools.py --rounds 2 --out /tmp/tools.json
     python tools.py --only check,editor
 
@@ -14,17 +14,25 @@ record keeps the median and the slowest round.
 Tasks:
 
 * **release**: each program with optimizations: `clang -O2`, `rustc -C opt-level=3`,
-  `vyrn build`, and `vyrn build --target wasm`.
+  `vyrn build`, `vyrn build --target wasm`, and `bun compile`, which is left out if this `bun`
+  has no such command. `bun build --compile` is `bun-bundle`: it packs the JavaScript with the
+  runtime and makes no machine code. Each of Bun's programs has a file of its own, because on
+  Windows a write over an executable made a moment before can fail.
 * **quick**: the build for trying a change: `clang -O0`, `rustc` without flags, and
   `vyrn build --quick`, which is left out if this `vyrn` has no such flag.
 * **check**: errors only: `clang -fsyntax-only`, `rustc --emit=metadata`, `vyrn check`. Rust
   checks ownership here and C does not. Vyrn also proves the rules of types and functions.
+  `bun check` infers the types of the JavaScript, which has none written, with `node.d.ts` for
+  the names of node.
 * **editor**: from a changed line to the errors that the language server sends back.
   `clangd` is left out if it is not installed. rust-analyzer is not compared, because the errors
   of the compiler come from a separate `cargo check` after a save.
-* **format**: all programs in one command: `clang-format`, `rustfmt`, `vyrn fmt`.
+* **format**: all programs in one command: `clang-format`, `rustfmt`, `bun fmt`, `vyrn fmt`.
+  They are formatted before the first round, so each tool finds only formatted text. `bun fmt`
+  skips what git ignores, so their folder has a `.git` of its own. It is no folder of the
+  system, where a virus scanner can take longer than the formatter.
 * **test**: the same two tests from source to result: `rustc --test` and the program it
-  writes, `node --test`, `vyrn test`.
+  writes, `node --test`, `bun test`, `vyrn test`.
 
 Not run by CI. The record names the machine, and the site shows one machine only.
 """
@@ -68,7 +76,7 @@ def edited(text: str, lang: str, round_: int) -> str:
     if lang == "c":
         return text + f"\nint edited(void) {{ return {round_}; }}\n"
     if lang == "js":
-        return text + f"\nfunction edited() {{ return {round_}; }}\n"
+        return text + f"\nfunction edited() {{\n  return {round_};\n}}\n"
     return text + f"\n#[allow(dead_code)]\nfn edited() -> i64 {{\n    {round_}\n}}\n"
 
 
@@ -78,15 +86,17 @@ class Work:
     def __init__(self, at: Path):
         self.at = at
         self.round = 0
+        # Differs from run to run, or the builds of a second run would come from the cache.
+        self.first = int(time.time()) % 10_000_000 * 100
 
     def source(self, lang: str, prog: run.Program) -> Path:
-        home, end = {"c": (run.HARNESS / "c", ".c"), "rust": (run.HARNESS / "rust", ".rs"), "vyrn": (run.EXAMPLES, ".vyrn")}[lang]
+        home, end = {"c": (run.HARNESS / "c", ".c"), "rust": (run.HARNESS / "rust", ".rs"), "js": (run.HARNESS / "js", ".js"), "vyrn": (run.EXAMPLES, ".vyrn")}[lang]
         return self.write(lang, home / f"{prog.name}{end}")
 
     def write(self, lang: str, original: Path) -> Path:
         out = self.at / lang / original.name
         out.parent.mkdir(exist_ok=True)
-        out.write_text(edited(original.read_text(encoding="utf-8"), lang, self.round), encoding="utf-8", newline="")
+        out.write_text(edited(original.read_text(encoding="utf-8"), lang, self.first + self.round), encoding="utf-8", newline="")
         return out
 
     def exe(self, name: str) -> Path:
@@ -100,48 +110,76 @@ def each(work: Work, lang: str, command) -> float:
 
 def commands(vyrn: Path) -> dict:
     """Each task's contestants: a name, and what one round of it takes."""
+    def helps(cmd: list, what: str) -> bool:
+        return bool(shutil.which(str(cmd[0]))) and what in subprocess.run([str(c) for c in cmd], capture_output=True, text=True).stdout
+
     def release(w):
-        return {
+        all_ = {
             "c": lambda: each(w, "c", lambda s: ["clang", *run.CFLAGS, "-o", w.exe("c"), s, *run.CLIBS]),
             "rust": lambda: each(w, "rust", lambda s: ["rustc", *run.RUSTFLAGS, "-o", w.exe("rust"), s]),
             "vyrn-native": lambda: each(w, "vyrn", lambda s: [vyrn, "build", s, "-o", w.exe("vyrn")]),
             "vyrn-wasm": lambda: each(w, "vyrn", lambda s: [vyrn, "build", s, "--target", "wasm", "-o", w.at / "vyrn.wasm"]),
         }
+        if shutil.which("bun"):
+            all_["bun-bundle"] = lambda: each(w, "js", lambda s: ["bun", "build", "--compile", "--minify", s, "--outfile", w.exe(f"bundle-{s.stem}")])
+        if helps(["bun", "build", "--help"], "--aot"):
+            all_["bun"] = lambda: each(w, "js", lambda s: ["bun", "compile", s, "--outfile", w.exe(f"bun-{s.stem}")])
+        return all_
 
     def quick(w):
         all_ = {
             "c": lambda: each(w, "c", lambda s: ["clang", "-O0", "-std=c11", "-o", w.exe("c"), s, *run.CLIBS]),
             "rust": lambda: each(w, "rust", lambda s: ["rustc", "-o", w.exe("rust"), s]),
         }
-        if "--quick" in subprocess.run([str(vyrn), "build", "--help"], capture_output=True, text=True).stdout:
+        if helps([vyrn, "build", "--help"], "--quick"):
             all_["vyrn-native"] = lambda: each(w, "vyrn", lambda s: [vyrn, "build", "--quick", s, "-o", w.exe("vyrn")])
         return all_
 
     def check(w):
-        return {
+        all_ = {
             "c": lambda: each(w, "c", lambda s: ["clang", "-fsyntax-only", "-std=c11", s]),
             "rust": lambda: each(w, "rust", lambda s: ["rustc", "--emit=metadata", "-o", w.at / "rust.rmeta", s]),
             "vyrn": lambda: each(w, "vyrn", lambda s: [vyrn, "check", s]),
         }
+        if helps(["bun", "--help"], "Type check a TypeScript project"):
+            names = ["bun", "check", "--allowJs", "--checkJs", "--noEmit", "--strict", "false", TESTS / "node.d.ts"]
+            all_["bun"] = lambda: each(w, "js", lambda s: [*names, s])
+        return all_
 
     def format_(w):
-        def all_of(lang, cmd):
-            files = [w.source(lang, p) for p in PROGRAMS]
-            return timed([*cmd, *files], cwd=run.ROOT)
-        out = {"rust": lambda: all_of("rust", ["rustfmt", "--edition", "2021"]), "vyrn": lambda: all_of("vyrn", [vyrn, "fmt"])}
+        tools = {"rust": ("rust", ["rustfmt", "--edition", "2021"]), "vyrn": ("vyrn", [vyrn, "fmt"])}
         if shutil.which("clang-format"):
-            out["c"] = lambda: all_of("c", ["clang-format", "-i"])
-        return out
+            tools["c"] = ("c", ["clang-format", "-i"])
+        if helps(["bun", "--help"], "Format JavaScript and TypeScript"):
+            tools["bun"] = ("js", ["bun", "fmt"])
+        texts = {}
+        for lang, cmd in tools.values():
+            files = [w.source(lang, p) for p in PROGRAMS]
+            before = files[0].read_text(encoding="utf-8")
+            files[0].write_text("\n\n\n\n" + before, encoding="utf-8", newline="")
+            run.sh([*cmd, *files], cwd=w.at)
+            texts[lang] = {f: f.read_text(encoding="utf-8") for f in files}
+            if texts[lang][files[0]].startswith("\n\n\n"):
+                run.die(f"{cmd[0]} left {files[0]} as it was")
+
+        def all_of(lang, cmd):
+            for file, text in texts[lang].items():
+                file.write_text(text.replace(str(w.first), str(w.first + w.round)), encoding="utf-8", newline="")
+            return timed([*cmd, *texts[lang]], cwd=w.at)
+        return {name: lambda tool=tool: all_of(*tool) for name, tool in tools.items()}
 
     def test(w):
         def rust():
             s = w.write("rust", TESTS / "clamp.rs")
             return timed(["rustc", "--test", "-o", w.exe("tests"), s], cwd=run.ROOT) + timed([w.exe("tests")])
-        return {
+        all_ = {
             "rust": rust,
             "js": lambda: timed(["node", "--test", w.write("js", TESTS / "clamp.test.js")], cwd=run.ROOT),
             "vyrn": lambda: timed([vyrn, "test", w.write("vyrn", run.ROOT / "site" / "guide" / "tests.vyrn")], cwd=run.ROOT),
         }
+        if shutil.which("bun"):
+            all_["bun"] = lambda: timed(["bun", "test", w.write("js", TESTS / "clamp.test.js")], cwd=run.ROOT)
+        return all_
 
     return {"release": release, "quick": quick, "check": check, "format": format_, "test": test}
 
@@ -248,29 +286,35 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--rounds", type=int, default=20)
     ap.add_argument("--only", default="release,quick,check,editor,format,test")
-    ap.add_argument("--out", type=Path, default=run.RESULTS / f"tools-{date.today()}.json")
+    ap.add_argument("--out", type=Path, default=run.ROOT / "bench" / "timings" / f"{date.today()}.json")
     args = ap.parse_args()
     run.check_vyrn_fresh()
     vyrn = run.vyrn_exe().resolve()
     lines = {lang: sum(len(Path(home, f"{p.name}{end}").read_text(encoding="utf-8").splitlines()) for p in PROGRAMS)
              for lang, home, end in (("c", run.HARNESS / "c", ".c"), ("rust", run.HARNESS / "rust", ".rs"), ("vyrn", run.EXAMPLES, ".vyrn"))}
-    record = {"date": str(date.today()), "rounds": args.rounds, "programs": [p.name for p in PROGRAMS], "lines": lines, "environment": run.environment(), "tasks": {}}
+    env = run.environment()
+    for tool in ("wasmtime", "wasm_opt"):
+        env[tool].pop("path", None)  # a folder of somebody's home
+    record = {"date": str(date.today()), "rounds": args.rounds, "programs": [p.name for p in PROGRAMS], "lines": lines, "environment": env, "tasks": {}}
     # Inside the repository, where `vyrn` finds the pinned tools of its vyrn.lock.
     run.BUILD.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="tools-", dir=run.BUILD) as tmp:
         work = Work(Path(tmp).resolve())
+        apart = Work(work.at / "apart")
+        (apart.at / ".git").mkdir(parents=True)
         tasks = commands(vyrn)
         for task in args.only.split(","):
             if task == "editor":
                 took = editor(work, vyrn, args.rounds)
             else:
-                contestants = tasks[task](work)
+                at = apart if task == "format" else work
+                contestants = tasks[task](at)
                 took = {name: [] for name in contestants}
                 # Round 0 fills the caches that every later build shares, and is not kept.
-                for work.round in range(args.rounds + 1):
+                for at.round in range(args.rounds + 1):
                     for name, once in contestants.items():
                         t = once()
-                        if work.round:
+                        if at.round:
                             took[name].append(t)
             record["tasks"][task] = {name: summary(t) for name, t in took.items()}
             print(f"{task:8}", "  ".join(f"{n} {v['p50_ms']:.0f} ms" for n, v in record["tasks"][task].items()), flush=True)
