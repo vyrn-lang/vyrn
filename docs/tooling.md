@@ -898,14 +898,25 @@ machine, so name only a module you trust.
 
 A dependency that has such a library describes it in the `vyrn.json` of its
 directory. The root project allows it by name with `from`, the path of that
-directory:
+directory or its place in a GitHub repository:
 
 ```json
-"libraries": { "sqlite3": { "from": "libs/sqlite" } }
+"libraries": {
+    "sqlite3": { "from": "libs/sqlite" },
+    "box3d": { "from": "github:someone/vyrn-box3d@v1.2/lib" }
+}
 ```
 
-A key beside `from` replaces the dependency's own. `from` cannot name a
-remote import, and the entry it names has no `from` itself.
+A key beside `from` replaces the dependency's own. The entry `from` names has no
+`from` itself.
+
+`github:owner/repo@ref/directory` names a directory, and without one the whole repository.
+The first command that reads the manifest fetches its files with `git` and pins their commit and
+hash in `vyrn.lock`, so a tag that moves changes nothing until `vyrn update <library>`. The
+sources, the headers and what they include must all be in that directory. Files of a git
+submodule are not fetched. The pin covers the library's files only: a module of the package is an
+import of its own.
+Building a library runs the commands its module answers, so name only a package you trust.
 
 `page` is `true` if a web page gives the library's functions in JavaScript. A module for
 a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
@@ -938,7 +949,8 @@ the `std/` directory near the executable. A remote import is one of:
 ### `vyrn.lock`, the cache and `vendor`
 
 The first load of a remote fetches it with `curl` and writes a pin to
-`vyrn.lock`: one tab-separated line of specifier, immutable URL and sha256. Every later load verifies the sha256. Only `vyrn update` changes a
+`vyrn.lock`: one tab-separated line of specifier, immutable URL and sha256. A library's `from` is
+pinned the same way, with the hash of the archive that `git archive` writes. Every later load verifies the sha256. Only `vyrn update` changes a
 pin.
 
 - `~/.vyrn/cache/sha256/<hex>`: the per-user module cache, content-addressed.
@@ -961,14 +973,14 @@ pin.
   languages and the shared library `vyrn run` loads, for one tool such as clang. A
   changed header or source builds its object again. A directory no build uses for seven days is
   removed.
-- `~/.vyrn/tools/<sha>/`: downloaded toolchain archives.
+- `~/.vyrn/tools/<sha>/`: unpacked toolchain archives and packages of libraries.
 
 Commands:
 
 - `vyrn add <specifier> [--name alias]`: fetches the module (so a typo fails
   at once), pins it, and adds it to `dependencies`. The alias defaults to the
   file stem.
-- `vyrn update [alias]`: re-resolves one dependency or tool, or all of them.
+- `vyrn update [alias]`: re-resolves one dependency, library or tool, or all of them.
   `--locked` reads through the existing pins and never writes the lock; CI
   acquires its tools this way.
 - `vyrn vendor`: copies every locked blob into `vyrn_vendor/`. `--check`

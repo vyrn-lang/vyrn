@@ -174,6 +174,71 @@ pub struct Library {
     pub settings: Vec<Setting>,
     /// Whether a web page gives the functions in JavaScript.
     pub page: bool,
+    /// The package `from` takes the library from, if it names one.
+    pub package: Option<Package>,
+}
+
+/// A directory of a repository that describes a library.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Package {
+    /// `from` as written, which `vyrn.lock` pins.
+    pub spec: String,
+    /// Whether its files are here. If not, the library has only its name until the driver
+    /// fetches them.
+    pub held: bool,
+}
+
+/// A directory of a GitHub repository at one commit: what `vyrn.lock` pins a [`Package`] to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Folder {
+    /// `https://github.com/owner/repo`.
+    pub repo: String,
+    pub commit: String,
+    /// Empty for the whole repository.
+    pub dir: String,
+}
+
+impl Folder {
+    /// The page that shows it, the URL of the pin.
+    pub fn url(&self) -> String {
+        let slash = if self.dir.is_empty() { "" } else { "/" };
+        format!("{}/tree/{}{slash}{}", self.repo, self.commit, self.dir)
+    }
+
+    /// Reads [`Folder::url`]. A lock is data, so nothing else becomes an argument of git or a
+    /// path outside the directory.
+    pub fn of_url(url: &str) -> Option<Folder> {
+        let (owner, rest) = url.strip_prefix("https://github.com/")?.split_once('/')?;
+        let (name, rest) = rest.split_once("/tree/")?;
+        let (commit, dir) = rest.split_once('/').unwrap_or((rest, ""));
+        let word = |s: &str| {
+            s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+                && !matches!(s, "" | "." | "..")
+        };
+        let hex = commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit());
+        let inside = dir.is_empty()
+            || (dir.split('/')).all(|s| !matches!(s, "" | "." | "..") && !s.contains(['\\', ':']));
+        (word(owner) && word(name) && hex && inside).then(|| Folder {
+            repo: format!("https://github.com/{owner}/{name}"),
+            commit: commit.to_string(),
+            dir: dir.to_string(),
+        })
+    }
+}
+
+/// The directory of the package `spec` on this machine, as the lock of the project `base` pins
+/// it. `None`: it is not pinned or not here.
+fn package_dir(base: &str, spec: &str) -> Result<Option<String>, String> {
+    let lock = Lock::in_project(base)?;
+    let Some((url, sha)) = lock.entries.get(spec) else {
+        return Ok(None);
+    };
+    let folder = Folder::of_url(url).ok_or_else(|| {
+        format!("vyrn.lock pins `{spec}` to {url}, which is no directory of a repository")
+    })?;
+    let at = crate::toolpin::unpacked(Some(base), spec, sha)?;
+    Ok(at.map(|d| dos_to_slash(&d.join(&folder.dir).to_string_lossy())))
 }
 
 impl Library {
@@ -658,7 +723,7 @@ fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>,
             described(&mut lib, &at, from, base, host)?;
         }
         lib.read(&at, v, base, host)?;
-        if lib.by.0.is_empty() {
+        if lib.by.0.is_empty() && lib.package.as_ref().is_none_or(|p| p.held) {
             return Err(format!(
                 "`{at}.by` is missing: name the module that builds the library, as \
                  `std/foreign/c` builds one of C"
@@ -705,13 +770,22 @@ fn described(
             json_kind(from)
         ));
     };
-    if crate::loader::is_remote(from) {
+    let dir = if from.starts_with("github:") {
+        let dir = package_dir(base, from)?;
+        lib.package = Some(Package {
+            spec: from.clone(),
+            held: dir.is_some(),
+        });
+        let Some(dir) = dir else { return Ok(()) };
+        dir
+    } else if crate::loader::is_remote(from) {
         return Err(format!(
-            "`{at}.from` must be a directory on this machine, and `{from}` is a remote import: \
-             copy the library into the project"
+            "`{at}.from` must be a directory on this machine or in a repository, as \
+             `github:owner/repo@v1/directory`, found `{from}`"
         ));
-    }
-    let dir = under(base, from);
+    } else {
+        under(base, from)
+    };
     let file = format!("{dir}/vyrn.json");
     let text = std::fs::read_to_string(&file)
         .map_err(|e| format!("`{at}.from`: cannot read {file}: {e}"))?;
@@ -1968,8 +2042,8 @@ mod tests {
         for (c, says) in [
             (r#"{"z":{"from":["lib"]}}"#, "must be a directory, found"),
             (
-                r#"{"z":{"from":"github:a/b@v1/lib"}}"#,
-                "is a remote import",
+                r#"{"z":{"from":"https://a.b/lib"}}"#,
+                "or in a repository, as `github:owner/repo@v1/directory`",
             ),
             (r#"{"z":{"from":"none"}}"#, "cannot read"),
             (r#"{"w":{"from":"lib"}}"#, "names no library `w`"),
@@ -1981,6 +2055,56 @@ mod tests {
         ] {
             let e = read(c, "linux").expect_err(c);
             assert!(e.contains(says), "{c}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_library_of_a_package_waits_for_its_files() {
+        let d = tmp("package");
+        let base = dos_to_slash(&d.to_string_lossy());
+        let read = || {
+            let json = r#"{"z":{"from":"github:a/b@v1/lib","link":["m"]}}"#;
+            libraries(
+                Some(&crate::schema::parse_json(json).unwrap()),
+                &base,
+                "linux",
+            )
+        };
+        let package = Package {
+            spec: "github:a/b@v1/lib".to_string(),
+            held: false,
+        };
+        assert_eq!(read().unwrap()[0].package, Some(package));
+        let sha = "a".repeat(64);
+        for url in ["https://x.dev/z", "https://github.com/a/b/tree/main/lib"] {
+            let lock = format!("github:a/b@v1/lib\t{url}\t{sha}\n");
+            std::fs::write(d.join("vyrn.lock"), lock).unwrap();
+            assert!(read().unwrap_err().contains("no directory of a repository"));
+        }
+    }
+
+    #[test]
+    fn a_lock_names_no_folder_outside_its_repository() {
+        let c = "0123456789".repeat(4);
+        for dir in ["", "lib", "libs/box 3d"] {
+            let folder = Folder {
+                repo: "https://github.com/a/b.c".to_string(),
+                commit: c.clone(),
+                dir: dir.to_string(),
+            };
+            assert_eq!(Folder::of_url(&folder.url()), Some(folder));
+        }
+        for url in [
+            format!("https://github.com/a/b/tree/{c}/../x"),
+            format!("https://github.com/a/b/tree/{c}//x"),
+            format!("https://github.com/a/b/tree/{c}/x/.."),
+            format!("https://github.com/a/b/tree/{c}/C:\\x"),
+            format!("https://github.com/../b/tree/{c}"),
+            format!("https://github.com/a/b c/tree/{c}"),
+            "https://github.com/a/b/tree/--upload-pack=x".to_string(),
+            format!("http://github.com/a/b/tree/{c}"),
+        ] {
+            assert_eq!(Folder::of_url(&url), None, "{url}");
         }
     }
 

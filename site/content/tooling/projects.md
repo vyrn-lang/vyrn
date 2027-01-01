@@ -104,11 +104,16 @@ A module declares a function with `extern "sqlite3" fn`, and clang compares the 
 
 A library's `on` key replaces these options on one system, such as `windows`.
 
-Only the project itself can allow C code. The `libraries` key of a dependency is ignored unless the project names that library, with `from` as the path to the dependency's directory:
+Only the project itself can allow C code. The `libraries` key of a dependency is ignored unless the project names that library, with `from` as the dependency's directory or its place on GitHub:
 
 ```json
-"libraries": { "sqlite3": { "from": "libs/sqlite" } }
+"libraries": {
+    "sqlite3": { "from": "libs/sqlite" },
+    "box3d": { "from": "github:someone/vyrn-box3d@v1.2/lib" }
+}
 ```
+
+Files from GitHub are fetched once and pinned in `vyrn.lock`. `vyrn update box3d` moves the pin.
 
 ## Server and browser code {#audience}
 

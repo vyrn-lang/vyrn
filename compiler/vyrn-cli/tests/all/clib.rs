@@ -229,6 +229,110 @@ fn clang_holds_a_declaration_to_the_header() {
     }
 }
 
+/// The files of a library in a repository are pinned as a module is: fetched once, held to
+/// their hash, vendored, and moved only by `vyrn update`.
+#[test]
+fn a_package_brings_its_c_from_a_repository() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-package");
+    let (repo, app) = (dir.join("git/someone/triple"), dir.join("app"));
+    std::fs::create_dir_all(repo.join("lib/c")).expect("make the repository");
+    std::fs::create_dir_all(&app).expect("make the project");
+    let write = |at: &Path, text: &str| std::fs::write(at, text).expect("write a file");
+    let git = |args: &[&str]| {
+        let who = [
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@t",
+            "-c",
+            "commit.gpgsign=false",
+        ];
+        let out = (std::process::Command::new("git").args(who).args(args))
+            .current_dir(&repo)
+            .output()
+            .expect("run git");
+        assert!(out.status.success(), "{}", norm(&out.stderr));
+    };
+    let commit = |times: u32| {
+        let c = format!("#include \"t.h\"\nint times(int x) {{ return {times} * x; }}\n");
+        write(&repo.join("lib/c/t.c"), &c);
+        git(&["add", "."]);
+        git(&["commit", "-qm", "times"]);
+        git(&["tag", "-f", "v1"]);
+    };
+    write(&repo.join("lib/c/t.h"), "int times(int x);\n");
+    write(&repo.join("README"), "no part of the library\n");
+    write(
+        &repo.join("lib/vyrn.json"),
+        r#"{"libraries":{"t":{"by":"std/foreign/c","headers":["t.h"],"include":["c"],"sources":["c/t.c"]}}}"#,
+    );
+    git(&["init", "-q"]);
+    commit(3);
+    let spec = "github:someone/triple@v1/lib";
+    write(
+        &app.join("vyrn.json"),
+        &format!(r#"{{"libraries":{{"t":{{"from":"{spec}"}}}}}}"#),
+    );
+    write(
+        &app.join("main.vyrn"),
+        "import { print } from \"std/io\"\nextern \"t\" fn times(x: Int32) -> Int32\n\
+         fn main() -> Int64 {\n    print(times(14))\n    return 0\n}\n",
+    );
+    let base = dir.join("git").to_string_lossy().replace('\\', "/");
+    let base = format!(
+        "url.file://{}{base}/.insteadOf",
+        if base.starts_with('/') { "" } else { "/" }
+    );
+    let at = |home: &str, args: &[&str]| {
+        let home = dir.join(home);
+        std::fs::create_dir_all(&home).expect("make the home");
+        let out = (vyrn().args(args))
+            .current_dir(&app)
+            .env("HOME", &home)
+            .env("USERPROFILE", &home)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", &base)
+            .env("GIT_CONFIG_VALUE_0", "https://github.com/")
+            .output()
+            .expect("run vyrn");
+        (norm(&out.stdout), norm(&out.stderr))
+    };
+    let run = ["run", "main.vyrn"];
+    let offline = ["run", "--offline", "main.vyrn"];
+    let printed = |s: &str| (s.to_string(), String::new());
+    assert!(at("a", &offline).1.contains("is not in vyrn.lock"));
+    assert_eq!(at("a", &run), printed("42\n"));
+    let pin = || std::fs::read_to_string(app.join("vyrn.lock")).expect("read the lock");
+    let first = pin();
+    assert!(
+        first.starts_with(&format!("{spec}\thttps://github.com/someone/triple/tree/"))
+            && first.contains("/lib\t"),
+        "{first}"
+    );
+    // The tag moves, and the program does not.
+    commit(4);
+    assert_eq!(at("a", &offline), printed("42\n"));
+    assert!(at("b", &offline).1.contains("is not cached"));
+    at("a", &["vendor"]);
+    assert_eq!(at("b", &offline), printed("42\n"));
+    at("a", &["update", "t"]);
+    assert_ne!(pin(), first);
+    assert_eq!(at("a", &run), printed("56\n"));
+    // Another hash than the lock's is refused.
+    let sha = pin()
+        .trim()
+        .rsplit('\t')
+        .next()
+        .unwrap_or_default()
+        .to_string();
+    write(
+        &app.join("vyrn.lock"),
+        &pin().replace(&sha, &"0".repeat(64)),
+    );
+    assert!(at("c", &run).1.contains("the upstream changed"));
+}
+
 /// A record has the memory order of C, so it crosses by value, by address and in an array.
 #[test]
 fn a_record_crosses_as_the_library_has_it() {

@@ -195,6 +195,14 @@ impl Tool {
                 std::fs::read(o).map_err(|e| format!("cannot read {}: {e}", o.display()))?;
             key.push_str(&sha256_hex(&bytes));
         }
+        // A function of the library is its own, also if it has the name of one that `vyrn`
+        // links, such as libc's `times`.
+        let flags: &[&str] = match () {
+            _ if cfg!(windows) => &["-shared"],
+            _ if cfg!(target_os = "macos") => &["-shared", "-pthread"],
+            _ => &["-shared", "-pthread", "-Wl,-Bsymbolic"],
+        };
+        key.push_str(&flags.concat());
         let ext = match () {
             _ if cfg!(windows) => "dll",
             _ if cfg!(target_os = "macos") => "dylib",
@@ -206,10 +214,7 @@ impl Tool {
         }
         let fresh = manifest::stage_beside(&path);
         let text = |p: &PathBuf| p.to_string_lossy().into_owned();
-        let mut args = vec!["-shared".to_string()];
-        if !cfg!(windows) {
-            args.push("-pthread".into());
-        }
+        let mut args: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
         args.extend(objects.paths.iter().map(text));
         args.extend(objects.link.iter().cloned());
         args.extend(["-o".into(), text(&fresh)]);

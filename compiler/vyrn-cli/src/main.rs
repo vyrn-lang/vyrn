@@ -1099,7 +1099,10 @@ impl Project {
 
     /// [`Project::at`], with the error unprinted.
     fn read_at(dir: &Path, flags: GlobalFlags) -> Result<Project, String> {
-        let manifest = find_manifest(dir)?;
+        let mut manifest = find_manifest(dir)?;
+        if fetched_packages(manifest.as_ref(), flags.offline)? {
+            manifest = find_manifest(dir)?;
+        }
         let mut opts = loader::LoadOptions {
             std_root: std_root(),
             ..Default::default()
@@ -3899,6 +3902,28 @@ fn update_tool(
     Ok(())
 }
 
+/// Fetches the packages `manifest` takes libraries from and this machine does not hold, and
+/// saves their pins. Whether there was one.
+fn fetched_packages(manifest: Option<&Manifest>, offline: bool) -> Result<bool, String> {
+    let Some(m) = manifest else { return Ok(false) };
+    let missing: std::collections::BTreeSet<&str> = (m.libraries.iter())
+        .filter_map(|l| l.package.as_ref())
+        .filter(|p| !p.held)
+        .map(|p| p.spec.as_str())
+        .collect();
+    if missing.is_empty() {
+        return Ok(false);
+    }
+    let mut lock = remote::Lock::in_project(&m.dir)?;
+    for spec in missing {
+        remote::fetch_package(spec, &mut lock, offline)?;
+    }
+    if lock.dirty {
+        lock.save()?;
+    }
+    Ok(true)
+}
+
 /// `vyrn update --locked` for one tool: makes this machine hold what the lock
 /// pins for its platform, and never rewrites the lock.
 ///
@@ -3990,7 +4015,12 @@ fn update(call: &Call) -> Outcome {
             (n.clone(), s)
         })
         .collect();
-    if targets.is_empty() && tools.is_empty() {
+    // `Project::of` fetched what the lock pins, so a locked run has nothing left to do.
+    let packages: Vec<(&str, &str)> = (manifest.libraries.iter())
+        .filter(|l| alias.is_none_or(|a| a == l.name))
+        .filter_map(|l| Some((l.name.as_str(), l.package.as_ref()?.spec.as_str())))
+        .collect();
+    if targets.is_empty() && tools.is_empty() && packages.is_empty() {
         // A known tool the manifest does not declare: "nothing to update"
         // would read as "up to date".
         if let Some(a) = alias.filter(|a| vyrn_frontend::toolpin::KNOWN_TOOLS.contains(a)) {
@@ -4011,6 +4041,12 @@ fn update(call: &Call) -> Outcome {
         } else {
             update_tool(name, version, &mut lock, flags.offline)
         })?;
+    }
+    for (name, spec) in packages.iter().filter(|_| !locked) {
+        let mut lock = remote::held(&p.resolver.lock);
+        println!("re-resolving `{name}` ({spec})");
+        lock.entries.remove(*spec);
+        failed(remote::fetch_package(spec, &mut lock, flags.offline))?;
     }
     for (name, spec) in &targets {
         let mut lock = remote::held(&p.resolver.lock);
