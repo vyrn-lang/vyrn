@@ -732,19 +732,19 @@ export to "./i18n" gen fn dateFn(keys: modify Array<String>, decls: modify Array
                 }
                 """
         } else if func == "time" {
-            vyrn"""
+                vyrn"""
                 fn \{f}(at: DateTime) -> String {
                     return \{text}
                 }
                 """
-        } else {
-            vyrn"""
+            } else {
+                vyrn"""
                 fn \{f}(at: DateTime) -> String {
                     let day = at.date.copy()
                     return \{text}
                 }
                 """
-        })
+            })
     }
     return f
 }
@@ -837,7 +837,8 @@ export to "./i18n" gen fn optionTakes(values: String, value: String) -> Bool {
         return n >= 0 && n <= 99
     }
     if values == "letters" {
-        return value.toAsciiUpper() =~ "[A-Z]{3}"
+        // Not `=~`: a pattern here makes every build of a template generate the regex grammar.
+        return value.byteLength == 3 && value.bytes().all(b -> (b | 32) >= 97 && (b | 32) <= 122)
     }
     return values.split(" ").includes(value)
 }
