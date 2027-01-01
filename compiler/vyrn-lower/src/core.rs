@@ -9454,14 +9454,53 @@ impl<'a> Builder<'a> {
     /// `ast::mentions_place`: it answers `true` for every name in a block
     /// body, and a capture is a read.
     fn captures(&self, e: &Expr) -> Vec<Val> {
+        self.captures_beside(e, &[])
+    }
+
+    /// [`Builder::captures`], with the module state the call lends the lambda
+    /// ([`Builder::lent_state`]).
+    fn captures_beside(&self, e: &Expr, state: &[Name]) -> Vec<Val> {
         let Expr::Lambda { params, body, .. } = e else {
             return Vec::new();
         };
         let locals = params.iter().map(|p| p.name.clone()).collect();
-        lambda_captures(body, locals, &|n| self.lookup(n).is_some())
+        let bound = |n: &str| {
+            let of = |s: &&Name| self.body.names[s.index()].source == n;
+            self.lookup(n).or_else(|| state.iter().find(of).copied())
+        };
+        lambda_captures(body, locals, &|n| bound(n).is_some())
             .iter()
-            .filter_map(|n| self.lookup(n).map(Val::Name))
+            .filter_map(|n| bound(n).map(Val::Name))
             .collect()
+    }
+
+    /// A name for each module state the lambda `a` reads, where the clause of its
+    /// parameter `p` lets it use none: the call reads the state once and the lambda
+    /// captures it.
+    fn lent_state(&mut self, p: &vyrn_frontend::ast::Param, a: &Expr) -> Result<Vec<Name>, Gap> {
+        use vyrn_frontend::effects::{Effect, Effects};
+        let bars = |m: Effects| !m.has(Effect::ModuleState);
+        let (Expr::Lambda { params, body, .. }, true) = (a, p.most().is_some_and(bars)) else {
+            return Ok(Vec::new());
+        };
+        let program = self.program;
+        let locals = params.iter().map(|p| p.name.clone()).collect();
+        let state = lambda_captures(body, locals, &|n| {
+            self.lookup(n).is_none() && program.globals.iter().any(|g| g.name == n)
+        });
+        let mentions = mentions_in_lambda(body);
+        let mut out = Vec::with_capacity(state.len());
+        for g in state {
+            let of = |v: &&&Expr| matches!(v, Expr::Var { name, .. } if *name == g);
+            // State a call changes in place has no type of its own there, and is not read.
+            let Some((ty, line)) = (mentions.iter().filter(of))
+                .find_map(|v| Some((self.ty_of(v).ok()?.into_owned(), v.line())))
+            else {
+                continue;
+            };
+            out.push(self.name(&g, ty, false, line));
+        }
+        Ok(out)
     }
 
     /// The captures of a closure that is a value: [`Builder::captures`], but where
@@ -11797,9 +11836,15 @@ impl<'a> Builder<'a> {
             (Callee::Fn(id), _) | (Callee::Method, &Some((id, ..))) => Some(id),
             _ => None,
         };
+        let program = self.program;
+        let params = callee_fn.map(|id| &program.functions[id.index()].params);
+        let mut state = Vec::new();
+        for (p, a) in params.into_iter().flatten().zip(args) {
+            state.push(self.lent_state(p, a)?);
+        }
         let bound = match (kind, &method) {
-            (Callee::Fn(_) | Callee::Builtin, _) => self.targets_of(name, args),
-            (Callee::Method, Some((_, f, _))) => self.targets_of(f, args),
+            (Callee::Fn(_) | Callee::Builtin, _) => self.targets_of(name, args, &state),
+            (Callee::Method, Some((_, f, _))) => self.targets_of(f, args, &state),
             _ => Vec::new(),
         };
         let payload: Vec<Type> = match (callee_fn, dest) {
@@ -11819,8 +11864,6 @@ impl<'a> Builder<'a> {
             }
             _ => Vec::new(),
         };
-        let program = self.program;
-        let params = callee_fn.map(|id| &program.functions[id.index()].params);
         for (p, a) in params.into_iter().flatten().zip(args) {
             if let Some(most) = p.most() {
                 let given = self.given_fn(a)?;
@@ -11869,7 +11912,12 @@ impl<'a> Builder<'a> {
                 }
                 Some(Some(t)) => {
                     if let Target::Lambda(..) = t {
-                        let vals = self.captures(a);
+                        let lent = state.get(k).map_or(&[][..], Vec::as_slice);
+                        for g in lent {
+                            let source = self.body.names[g.index()].source.clone();
+                            self.bind(*g, Rhs::Read(Place::Global(source)), out);
+                        }
+                        let vals = self.captures_beside(a, lent);
                         self.lambda_frame(a, &vals)?;
                         for v in vals {
                             if !last {
@@ -12228,7 +12276,7 @@ impl<'a> Builder<'a> {
     /// position is a stored value, so the row names its move. Empty where the
     /// callee takes no function. A parameter is `fn`-typed as written; one of
     /// an alias type takes a stored value.
-    fn targets_of(&self, name: &str, args: &[Expr]) -> Vec<Option<Target>> {
+    fn targets_of(&self, name: &str, args: &[Expr], state: &[Vec<Name>]) -> Vec<Option<Target>> {
         let row = || (self.program.intrinsics().iter()).find(|f| f.name == name);
         let Some(f) = self.declared(name).map(|(_, f)| f).or_else(row) else {
             return Vec::new();
@@ -12237,7 +12285,7 @@ impl<'a> Builder<'a> {
             return Vec::new();
         }
         let mut out = Vec::new();
-        for (p, a) in f.params.iter().zip(args) {
+        for (k, (p, a)) in f.params.iter().zip(args).enumerate() {
             if !matches!(p.ty, Type::Fn(..)) {
                 out.push(None);
                 continue;
@@ -12247,7 +12295,8 @@ impl<'a> Builder<'a> {
                 // At a `consume` position the literal falls to the last arm:
                 // a value the kernel judges ([`NameInfo::closure_reads`]).
                 Expr::Lambda { line, col, .. } if p.capability != Capability::Consume => {
-                    let caps = (self.captures(a).into_iter())
+                    let lent = state.get(k).map_or(&[][..], Vec::as_slice);
+                    let caps = (self.captures_beside(a, lent).into_iter())
                         .filter_map(|c| match c {
                             Val::Name(n) => Some(n),
                             Val::Lit(_) => None,
