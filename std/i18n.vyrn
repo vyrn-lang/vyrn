@@ -19,14 +19,50 @@
 /// generator can call it at generation, naming its locale, and two catalogues link in
 /// one program, where two `En` variants would clash.
 ///
-/// A message is Unicode MessageFormat 2, read by `std/i18n.syntax`: text, in which a
-/// backslash escapes `\`, `{`, `|` and `}`; a placeholder `{$name}` (String);
-/// `.input` and `.local` declarations; and one `.match` selector with a `*`
-/// variant. `:number` makes an Int64, selected by an integer key, then by the
-/// locale's plural category; `:string` selects a finite string type of its keys;
-/// `:list` joins an `Array<String>` as the locale does. Markup, options,
-/// attributes and other functions fail generation, as do numbers, booleans and
-/// null in a locale file. An argument name may not start with `__`.
+/// A message is Unicode MessageFormat 2, read by `std/i18n.syntax`:
+///
+/// | Part | Meaning |
+/// |---|---|
+/// | `{$name}` | An argument: text, or what the message's functions make of it. |
+/// | `{$n :number}` | A value the function writes as the language does. |
+/// | `{#link}text{/link}`, `{#icon/}` | A tag, which the program gives its meaning. |
+/// | `.input`, `.local` | A declaration, which gives an argument its function once. |
+/// | `.match $n` | One selector, by an exact number, the language's plural category, or a text. The `*` variant is required. |
+/// | `\\`, `\{`, `\|`, `\}` | The character itself. |
+///
+/// Each function has one type of argument:
+///
+/// | Function | Argument |
+/// |---|---|
+/// | `:string` | `String`, or with `.match` a finite type of the variants' keys |
+/// | `:number`, `:integer`, `:percent` | Any type with `Figures` (`std/figures`) |
+/// | `:currency` | Any type with `Priced`, such as `Money` (`std/money`), or with `currency=UAH` one with `Figures` |
+/// | `:date` | `Civil` or `DateTime` (`std/time`) |
+/// | `:time`, `:datetime` | `DateTime` |
+/// | `:list` | `Array<String>` |
+///
+/// A message with tags takes a function for each and gives an `Array` of the program's
+/// content, which is any type with `FromString`. A tag around text takes the content
+/// inside it. The same message as text is the function with `Text` after its name:
+///
+/// ```vyrn
+/// import { Html, attr, el } from "std/html"
+/// import { i18n } from "std/i18n"
+/// import { tAccept, tAcceptText } from i18n("./locales")
+///
+/// fn terms(text: Array<Html>) -> Html {
+///     return el("a", [attr("href", "/terms")], text.copy())
+/// }
+///
+/// fn accept() -> Html {
+///     return el("p", [], tAccept(terms))
+/// }
+/// ```
+///
+/// Formats and plural rules come from Unicode CLDR (`std/locales`), and the written
+/// module holds those its messages use. A wrong option or tag fails generation, and so
+/// do a second selector, a currency's name in words and any calendar but the Gregorian.
+/// An argument name may not start with `__`.
 
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
@@ -218,14 +254,14 @@ gen fn argsSaid(args: Array<Arg>) -> String {
         out.push(if a.kind == "tag" {
             "`{#\{a.name}}..{/\{a.name}}`"
         } else if a.kind == "mark" {
-            "`{#\{a.name}/}`"
-        } else if a.kind == "select" {
-            "`{$\{a.name} :string}` with the keys `\{String.join(sorted(a.keys), "`, `")}`"
-        } else if a.kind == "price" {
-            "`{$\{a.name} :currency}`"
-        } else {
-            "`{$\{a.name} :\{a.kind}}`"
-        })
+                "`{#\{a.name}/}`"
+            } else if a.kind == "select" {
+                "`{$\{a.name} :string}` with the keys `\{String.join(sorted(a.keys), "`, `")}`"
+            } else if a.kind == "price" {
+                "`{$\{a.name} :currency}`"
+            } else {
+                "`{$\{a.name} :\{a.kind}}`"
+            })
     }
     return if out.length == 0 { "no arguments" } else { String.join(sorted(out), ", ") }
 }
