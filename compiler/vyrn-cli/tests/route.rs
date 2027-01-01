@@ -326,6 +326,50 @@ fn a_damaged_native_cache_entry_is_rebuilt() {
     }
 }
 
+/// `build --quick` finds no clang, no wabt and no simde, and needs none, for a program that
+/// opens TLS sessions and one that calls the library of `std/gpu` too. Its bytes depend
+/// neither on the folder nor on the number of threads.
+#[test]
+fn a_quick_build_needs_no_tools() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+    quick_build_is_whole(&examples_dir().join("nbody.vyrn"));
+    quick_build_is_whole(&here.join("tests/fetch/tls.vyrn"));
+    quick_build_is_whole(&here.join("../../site/guide/gpumap.vyrn"));
+}
+
+fn quick_build_is_whole(path: &Path) {
+    let dirs = [scratch("quick-one"), scratch("quick-four")];
+    let build = |dir: &Path, threads: &str| {
+        let exe = dir.join("built.exe");
+        let built = vyrn()
+            .args(["build", "--quick"])
+            .arg(path)
+            .arg("-o")
+            .arg(&exe)
+            .env("HOME", dir)
+            .env("PATH", dir)
+            .env("CLANG", dir.join("none"))
+            .env("VYRN_WASM2C", dir.join("none"))
+            .env("VYRN_SIMDE", dir.join("none"))
+            .env("VYRN_THREADS", threads)
+            .output()
+            .expect("build --quick");
+        assert!(built.status.success(), "{}", norm(&built.stderr));
+        assert_eq!(norm(&built.stderr), "");
+        exe
+    };
+    let (one, four) = (build(&dirs[0], "1"), build(&dirs[1], "4"));
+    assert!(std::fs::read(&one).unwrap() == std::fs::read(&four).unwrap());
+    let run = vyrn().arg("run").arg(path).output().expect("vyrn run");
+    let own = Command::new(&one).output().expect("run the program");
+    assert_eq!(norm(&own.stdout), norm(&run.stdout));
+    assert_eq!(own.status.code(), run.status.code());
+}
+
 /// A native program names no folder of the tools it was built with.
 #[test]
 fn a_native_program_holds_no_path_of_its_tools() {

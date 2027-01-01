@@ -243,13 +243,18 @@ const DEFAULT_NATIVE_TARGET: NativeTarget = NativeTarget::V2;
 ///   assembly is identical with and without it.
 /// - `-falign-loops=64`: a short loop that crosses a cache line runs at two
 ///   thirds of its speed on x86-64, and clang's default is 16, so any change of
-///   the code before a loop could move its time.
+///   the code before a loop could move its time. Not on Windows on ARM, where
+///   clang cannot write a function's unwind row with a loop so aligned in it
+///   ("Failed to evaluate function length in SEH unwind info", clang 22).
 /// - `-pthread`: worker threads. Win32 threads need no flag.
 /// - `-mmacosx-version-min`: the oldest macOS a binary runs on, the value the
 ///   rustls-ffi library is built for too (`VYRN_MACOS_MIN`, `build.rs`), so ld
 ///   links no object built for a newer one.
 fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
-    cmd.args(["-O2", "-ffp-contract=off", "-falign-loops=64"]);
+    cmd.args(["-O2", "-ffp-contract=off"]);
+    if !cfg!(all(windows, target_arch = "aarch64")) {
+        cmd.arg("-falign-loops=64");
+    }
     if cfg!(target_os = "macos") {
         cmd.arg(concat!("-mmacosx-version-min=", env!("VYRN_MACOS_MIN")));
     }
@@ -492,6 +497,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("build", Host::Emit, Pos::File, build, "a native executable: the module through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)", &[
         Flag("-o", Some("out"), ""),
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
+        Flag("--quick", None, "builds in a fraction of the time: every check stays, and Vyrn writes the program itself, with no clang"),
     ]),
     cmd("test", Host::Emit, Pos::Many("file|dir"), testrun::test_cmd, "runs the `test` blocks of a file, or of every file of a directory or the project, several files at a time", &[
         Flag("--name", Some("substring"), "runs the tests whose name holds it"),
@@ -964,6 +970,8 @@ struct Project {
     /// The diagnostics of each load as JSON objects, for `check --json`; `None`
     /// prints them to stderr instead.
     json: Option<std::cell::RefCell<Vec<String>>>,
+    /// `--quick` of `build`: Vyrn writes the program's machine code itself.
+    quick: bool,
 }
 
 impl Project {
@@ -1060,6 +1068,7 @@ impl Project {
             resolver,
             flags,
             json: None,
+            quick: false,
         })
     }
 
@@ -5591,11 +5600,16 @@ fn build(call: &Call) -> Outcome {
             return Err(call.refuse(&format!("unknown target `{other}` (expected `wasm`)")))
         }
     };
+    let quick = call.has("--quick");
+    if quick {
+        vyrn_lower::check::keep();
+    }
     let (mut p, path) = call.root()?;
     // A wasm module runs in a page unless its artifact says where else.
     let artifact = (p.opts.artifacts.as_ref()).and_then(|m| m.artifact_for(&dos_to_slash(&path)));
     p.opts.page =
         wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
+    p.quick = quick;
     build_to(&p, &path, call.value("-o"), wasm)
 }
 
@@ -5612,6 +5626,7 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     // build ignores it.
     let tools = match wasm {
         true => None,
+        false if p.quick => Some(Tools::late(p.native_target()?)),
         false => Some(Tools::ask(p.native_target()?, path)),
     };
     let source = with_server_main(read_source(path)?);
@@ -5726,12 +5741,24 @@ fn wasm_opt(start: &Path, wasm: &Path) -> Result<(), ()> {
     }
 }
 
-/// The tools of a native build, asked for while the program is loaded and
-/// checked: each answers `--version`, which costs 10 ms and more. A program
-/// that is refused waits for none of them.
+/// Writes `program` to `path` as a file this machine runs.
+fn write_program(path: &Path, program: &[u8]) -> Result<(), ()> {
+    let mut how = std::fs::OpenOptions::new();
+    how.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o777);
+    how.open(path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, program))
+        .map_err(|e| eprintln!("error: cannot write {}: {e}", path.display()))
+}
+
+/// What the clang build of a program needs. It is asked for while the program is
+/// loaded and checked, since each tool answers `--version`, which costs 10 ms and
+/// more, and a program that is refused waits for none. A quick build asks late,
+/// if at all.
 struct Tools {
     target: NativeTarget,
-    wasm2c: std::thread::JoinHandle<Wasm2cFound>,
+    wasm2c: Option<std::thread::JoinHandle<Wasm2cFound>>,
 }
 
 type Wasm2cFound = Result<Option<vyrn_codegen::toolchain::Wasm2c>, String>;
@@ -5742,13 +5769,69 @@ impl Tools {
         // `find_clang` keeps its answer, so the build that needs it waits there.
         std::thread::spawn(find_clang);
         let wasm2c = std::thread::spawn(move || vyrn_codegen::toolchain::wasm2c_from(&start));
-        Tools { target, wasm2c }
+        Tools {
+            target,
+            wasm2c: Some(wasm2c),
+        }
+    }
+
+    fn late(target: NativeTarget) -> Tools {
+        Tools {
+            target,
+            wasm2c: None,
+        }
+    }
+
+    /// `wasm2c`, the folder of simde, and clang, looked for from `start`. Prints its
+    /// own error.
+    fn found(
+        self,
+        start: &Path,
+    ) -> Result<(vyrn_codegen::toolchain::Wasm2c, PathBuf, PathBuf), ()> {
+        let asked = match self.wasm2c {
+            Some(t) => t.join().unwrap_or_else(|p| std::panic::resume_unwind(p)),
+            None => vyrn_codegen::toolchain::wasm2c_from(start),
+        };
+        let w2c = match asked {
+            Ok(Some(t)) => t,
+            Ok(None) => {
+                eprintln!(
+                    "error: could not find `wasm2c`. Unpack a wabt release under tools/ \
+                     (tools/wabt-<version>/bin/wasm2c) or set VYRN_WASM2C to the executable."
+                );
+                return Err(());
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                return Err(());
+            }
+        };
+        let Some((simde, _)) = vyrn_codegen::toolchain::simde_from(start) else {
+            eprintln!(
+                "error: could not find simde. Unpack a simde release under tools/ \
+                 (tools/simde/simde/wasm/simd128.h) or set VYRN_SIMDE to the directory that \
+                 holds `simde/`."
+            );
+            return Err(());
+        };
+        let clang = match find_clang() {
+            Some(c) => c,
+            None => {
+                eprintln!(
+                    "error: could not find `clang`. Install LLVM and put clang on PATH, \
+                     or set the CLANG environment variable to its full path."
+                );
+                return Err(());
+            }
+        };
+        Ok((w2c, simde, clang))
     }
 }
 
 /// The native route: the program's wasm through wasm2c to C, compiled by clang
 /// with the WASI host and wabt's wasm-rt into an executable. Under `optimize`
-/// the module passes through [`wasm_opt`] first.
+/// the module passes through [`wasm_opt`] first. A quick build writes the
+/// executable itself ([`nativec::ready`]), if it can.
 ///
 /// The module stays beside the output as `<out>.wasm`.
 fn build_wasm2c(
@@ -5761,38 +5844,11 @@ fn build_wasm2c(
 ) -> Result<(), ()> {
     let optimize = p.flags.wasm_opt;
     let start = source_dir(path);
-    let asked = (tools.wasm2c.join()).unwrap_or_else(|p| std::panic::resume_unwind(p));
-    let w2c = match asked {
-        Ok(Some(t)) => t,
-        Ok(None) => {
-            eprintln!(
-                "error: could not find `wasm2c`. Unpack a wabt release under tools/ \
-                 (tools/wabt-<version>/bin/wasm2c) or set VYRN_WASM2C to the executable."
-            );
-            return Err(());
-        }
-        Err(e) => {
-            eprintln!("error: {e}");
-            return Err(());
-        }
-    };
-    let Some((simde, _)) = vyrn_codegen::toolchain::simde_from(&start) else {
-        eprintln!(
-            "error: could not find simde. Unpack a simde release under tools/ \
-             (tools/simde/simde/wasm/simd128.h) or set VYRN_SIMDE to the directory that \
-             holds `simde/`."
-        );
-        return Err(());
-    };
-    let clang = match find_clang() {
-        Some(c) => c,
-        None => {
-            eprintln!(
-                "error: could not find `clang`. Install LLVM and put clang on PATH, \
-                 or set the CLANG environment variable to its full path."
-            );
-            return Err(());
-        }
+    let target = tools.target;
+    // A quick build looks for them only where it needs one.
+    let tools = match p.quick {
+        true => Err(tools),
+        false => Ok(tools.found(&start)?),
     };
 
     let mut bytes = match p.compile(path, program, world) {
@@ -5811,11 +5867,21 @@ fn build_wasm2c(
         bytes = std::fs::read(&wasm_path)
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    let native = nativec::Native::open(&clang, &w2c, &simde, tools.target)?;
+    let foreign = vyrn_cli::clib::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
+    if p.quick {
+        match nativec::ready(&bytes, &foreign) {
+            Ok(program) => {
+                let stage = vyrn_frontend::manifest::stage_beside(&out);
+                return place_built(&stage, &out, write_program(&stage, &program));
+            }
+            Err(why) => eprintln!("note: clang builds this program, because of {why}"),
+        }
+    }
+    let (w2c, simde, clang) = tools.or_else(|t| t.found(&start))?;
+    let native = nativec::Native::open(&clang, &w2c, &simde, target)?;
     let said = |e: String| eprintln!("error: {e}");
-    let foreign = vyrn_cli::clib::rows(&bytes).map_err(said)?;
     let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, p.quick)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();
@@ -5858,45 +5924,7 @@ fn build_wasm2c(
     place_built(&stage, &out, linked)
 }
 
-/// The system libraries rustls-ffi's static library needs, as rustls-ffi's
-/// `tests/static_libs.rs` lists them per platform, and the sockets of `wasi_socket.c`.
-/// Each entry is one argument, so [`native_link_flags`] can drop a repeat.
-/// On Windows the library asks for the DLL C runtime; a native binary links the static
-/// one, so it runs without the Visual C++ redistributable, fetching or not. On macOS
-/// clang links libSystem into every program, so the list leaves out `-lSystem`.
-#[cfg(windows)]
-const TLS_SYSTEM_LIBS: &[&str] = &[
-    "-lws2_32",
-    "-ladvapi32",
-    "-lbcrypt",
-    "-lcrypt32",
-    "-lcryptnet",
-    "-lkernel32",
-    "-lncrypt",
-    "-llegacy_stdio_definitions",
-    "-lntdll",
-    "-luserenv",
-    "-lsynchronization",
-    "-Wl,/NODEFAULTLIB:msvcrt.lib",
-];
-#[cfg(target_os = "macos")]
-const TLS_SYSTEM_LIBS: &[&str] = &[
-    "-Wl,-framework,Security",
-    "-Wl,-framework,CoreFoundation",
-    "-liconv",
-    "-lc",
-    "-lm",
-];
-#[cfg(not(any(windows, target_os = "macos")))]
-const TLS_SYSTEM_LIBS: &[&str] = &[
-    "-lgcc_s",
-    "-lutil",
-    "-lrt",
-    "-lpthread",
-    "-lm",
-    "-ldl",
-    "-lc",
-];
+include!("syslibs.rs");
 
 /// The PEM certificate `VYRN_TEST_TLS_ROOT` names, which a native build that sends requests
 /// trusts beside the Mozilla roots: the test harness's root for its own server. The built

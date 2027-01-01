@@ -3,9 +3,9 @@ test	1322	2
 why	1072	15
 bench	491	11
 dev	458	16
-(dispatch)	427	4
-build	335	18
-doc	299	9
+(dispatch)	428	4
+build	354	21
+doc	296	9
 run	282	5
 serve, dev	280	5
 test, bench	264	0
@@ -13,14 +13,14 @@ routes	228	1
 deps	198	3
 update	194	5
 fmt	187	5
-build, bench	143	0
+build, bench	148	0
 fix	142	1
 (global)	137	3
+check	75	0
 vendor	64	6
 add	62	3
 new	54	5
 emit-wat, emit-lean, emit-lowered	53	3
-check	48	0
 emit-gen	33	3
 laws	33	2
 run, build	32	0
