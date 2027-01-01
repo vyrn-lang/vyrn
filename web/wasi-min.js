@@ -23,6 +23,10 @@
 // promise of its result, which `vyrn_wait.done` delivers when its task ends.
 // A module that sends requests imports `vyrn_wait.fetch` too, which the page's
 // `fetch` answers; `runVyrn` settles every request as it settles every timer.
+// A module that calls a C library imports its functions from `vyrn_c`. A page has no C: `c` gives
+// the functions of each library, by its name, and a library it does not name is the file
+// `vyrn-<name>.js` beside this one. std has one, `vyrn-gpu.js`, for a program that asks for a GPU
+// (`std/gpu`). Without the file the program runs on, and hears that there is no GPU.
 // A module that starts jobs (`std/par`) imports `vyrn_par`: a page may not
 // block for a worker, so each job runs here, with the same result.
 //
@@ -30,6 +34,8 @@
 //   const { exitCode, stdout, stdoutRaw, stderr, exports } = await runVyrn(bytes, {
 //     onStdout: line => ..., onStderr: line => ...,   // optional, per-chunk
 //     stdin: "one line then another",              // optional; EOF without it
+//     c: { mylib: ({ memory, wait }) => functions },   // optional; `cLibraries` below
+//     gpu: "off",                                  // optional; or a part of a GPU's name
 //     extern: {                                        // optional
 //       jsLog: (msg) => console.log(msg),              //   String param decoded
 //       jsNow: () => Date.now() / 1000,                //   Float64 return
@@ -148,6 +154,33 @@ class VyrnExit extends Error {
     super(`the module exited with code ${code}`);
     this.code = code;
   }
+}
+
+// The imports `vyrn_c` of a module. Its section `vyrn:c` holds seven texts for each C function,
+// each after its length in bytes: the library's name and the import's are the first two. A page's
+// library answers its functions by their C names, from `{ memory, wait, named }`. An array comes
+// as the address of its elements and a BigInt, their count.
+async function cLibraries(module, hooks, host) {
+  const [section] = WebAssembly.Module.customSections(module, "vyrn:c");
+  if (!section) return {};
+  const b = new Uint8Array(section), parts = [];
+  for (let at = 0; at < b.length; ) {
+    const end = b.indexOf(58, at); // ":"
+    const n = Number(new TextDecoder().decode(b.subarray(at, end)));
+    parts.push(new TextDecoder().decode(b.subarray(end + 1, end + 1 + n)));
+    at = end + 1 + n;
+  }
+  const libraries = {}, out = {};
+  for (let k = 0; k < parts.length; k += 7) {
+    const [name, field] = [parts[k], parts[k + 1]];
+    if (!libraries[name]) {
+      const own = hooks.c?.[name];
+      const load = own ?? (await import(`./vyrn-${name}.js`).catch(() => null))?.library;
+      libraries[name] = load ? await load({ ...host, named: hooks[name] }) : {};
+    }
+    out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => 0);
+  }
+  return out;
 }
 
 export async function runVyrn(wasmBytes, hooks = {}) {
@@ -465,11 +498,13 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       });
       return id;
     },
-    // The wait for the work of a C library, which a page has none of.
-    foreign: () => {
+    // The wait for the work of a C library: the first eight bytes at `at` are the number that
+    // `wait` gave the promise of it. An unknown one is done.
+    foreign: (at) => {
       const id = nextWait++;
+      const work = waited.get(new DataView(memory.buffer).getBigUint64(at >>> 0, true));
       flying.set(id, { abort: () => {} });
-      queueMicrotask(() => {
+      Promise.resolve(work).then(() => {
         if (flying.delete(id)) deliverReply(id, new Uint8Array());
       });
       return id;
@@ -518,7 +553,20 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   // gave it.
   const tasks = new Map();
   let nextTask = 1n;
+  // The promises a C library's functions told the program to wait for, by the numbers it knows
+  // them by, until they settle.
+  const waited = new Map();
+  let nextPromise = 1n;
+  const wait = (promise) => {
+    const number = nextPromise++;
+    const settled = Promise.resolve(promise).catch(() => {});
+    waited.set(number, settled);
+    settled.then(() => waited.delete(number));
+    return number;
+  };
+  const vyrnC = await cLibraries(module, hooks, { memory: () => memory, wait });
   const instance = await WebAssembly.instantiate(module, {
+    vyrn_c: vyrnC,
     wasi_snapshot_preview1: wasi,
     vyrn,
     vyrn_wait: vyrnWait,

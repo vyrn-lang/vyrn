@@ -1,7 +1,7 @@
 {
     "c": {
         "gpu": {
-            "headers": ["gpu.h"], "include": ["."], "sources": ["gpu.c"],
+            "headers": ["gpu.h"], "include": ["."], "sources": ["gpu.c"], "page": true,
             "on": { "linux": { "link": ["dl"] } }
         },
         "scene": {

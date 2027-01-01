@@ -1,1 +1,1 @@
-error: std/gpu.vyrn: a device cannot run the lambda of line 290: it calls the lambda of line 7 of the program at line 290, which has arithmetic of `Float16`, which only a GPU opened by `Gpu.open<Float16>()` computes, at line 7
+error: std/gpu.vyrn: a device cannot run the lambda of line 293: it calls the lambda of line 7 of the program at line 293, which has arithmetic of `Float16`, which only a GPU opened by `Gpu.open<Float16>()` computes, at line 7

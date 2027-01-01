@@ -5132,6 +5132,10 @@ std/gpu.vyrn	where$p"software"	yes	no, `value` is String, no integer, Float32, B
 std/gpu.vyrn	where$c"software"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/gpu.vyrn	where$p"virtual"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/gpu.vyrn	where$c"virtual"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/gpucode.page.vyrn	kernel	no, it calls `spirv`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/gpucode.page.vyrn	matrixKernel	no, it calls `matrixProduct`, which is not trap-free	no, its effect set is alloc, module-state, trap
+std/gpucode.vyrn	kernel	no, it calls `spirv`, which is not trap-free	no, its effect set is alloc, module-state
+std/gpucode.vyrn	matrixKernel	no, it calls `matrixProduct`, which is not trap-free	no, its effect set is alloc, module-state
 std/grammar.editor.vyrn	grammarLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 std/grammar.editor.vyrn	grammarItem	yes	no, its effect set is alloc
 std/grammar.editor.vyrn	vyrnCheckGrammar	yes	no, its effect set is gen-only
@@ -9001,6 +9005,47 @@ std/websocket.vyrn	where$p"unreachable"	yes	no, `value` is String, no integer, F
 std/websocket.vyrn	where$c"unreachable"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/websocket.vyrn	where$p"untrusted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 std/websocket.vyrn	where$c"untrusted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	GROUP	yes	yes, emulated Int64
+std/wgsl.vyrn	ROW	yes	yes, emulated Int64
+std/wgsl.vyrn	MOST_BUFFERS	yes	yes, emulated Int64
+std/wgsl.vyrn	library	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	bitsOf	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	signed	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	isBool	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	isLong	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	word	yes	no, the value of line 102 is Kind, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	typeOf	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	letter	yes	no, `kind` is Kind, no integer, Float32, Bool, record of them or read array of either
+std/wgsl.vyrn	answers	yes	no, its effect set is alloc
+std/wgsl.vyrn	asWord	yes	no, its effect set is alloc
+std/wgsl.vyrn	ofWord	no, it keeps a shift check	no, its effect set is alloc
+std/wgsl.vyrn	constant	no, it calls `ofWord`, which is not trap-free	no, its effect set is alloc
+std/wgsl.vyrn	converted	no, it calls `ofWord`, which is not trap-free	no, its effect set is alloc
+std/wgsl.vyrn	longBinary	yes	no, its effect set is alloc
+std/wgsl.vyrn	binary	no, it traps	no, its effect set is alloc, trap
+std/wgsl.vyrn	counted	no, it keeps a shift check	no, its effect set is alloc
+std/wgsl.vyrn	unary	no, it calls `ofWord`, which is not trap-free	no, its effect set is alloc, trap
+std/wgsl.vyrn	Buffer.read	yes	no, its effect set is alloc
+std/wgsl.vyrn	Buffer.write	yes	no, its effect set is alloc
+std/wgsl.vyrn	Frame.temp	yes	no, its effect set is alloc
+std/wgsl.vyrn	Frame.read	yes	no, its effect set is alloc
+std/wgsl.vyrn	Frame.make	no, it keeps an index check	no, its effect set is alloc
+std/wgsl.vyrn	Frame.leave	yes	no, its effect set is alloc
+std/wgsl.vyrn	Frame.place	no, it keeps an index check	no, its effect set is alloc
+std/wgsl.vyrn	Frame.load	no, it keeps an index check	no, its effect set is alloc
+std/wgsl.vyrn	Frame.store	no, it keeps an index check	no, its effect set is alloc
+std/wgsl.vyrn	Frame.join	no, it keeps an index check	no, its effect set is alloc
+std/wgsl.vyrn	Frame.call	no, it keeps an index check	no, its effect set is alloc, trap
+std/wgsl.vyrn	Frame.step	no, it keeps an index check	no, its effect set is alloc, trap
+std/wgsl.vyrn	Frame.rows	no, it calls `Frame.step`, which is not trap-free	no, its effect set is alloc, trap
+std/wgsl.vyrn	textNumber	no, it calls `digitOf`, which is not trap-free	no, its effect set is alloc, trap
+std/wgsl.vyrn	digitOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
+std/wgsl.vyrn	structName	yes	no, its effect set is alloc
+std/wgsl.vyrn	written	no, it keeps an index check	no, its effect set is alloc, trap
+std/wgsl.vyrn	findTotals	no, it keeps an index check	no, its effect set is alloc
+std/wgsl.vyrn	bind	yes	no, its effect set is alloc
+std/wgsl.vyrn	slot	no, it calls `ofWord`, which is not trap-free	no, its effect set is alloc
+std/wgsl.vyrn	wgsl	no, it keeps an index check	no, its effect set is alloc, trap
 std/window.vyrn	why	no, it calls `vyrn_window_error`, which is not trap-free	no, its effect set is alloc, foreign, trap
 std/window.vyrn	native	no, it keeps an index check	no, its effect set is alloc, foreign
 std/window.vyrn	keepWindow	no, it calls `vyrn_window_keep`, which is not trap-free	no, its effect set is foreign

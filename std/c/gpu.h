@@ -22,8 +22,10 @@
 #define VYRN_RESULTS 1
 /* How a kernel runs: the program stands still until its results are back; or it goes on, and the
    results stay on the device, or come back once it asks for them (`VYRN_ASKED_NEXT`). The arrays
-   of the last two are lent: nothing writes or frees them until the kernel ends. */
-enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER, VYRN_HOW_LENT };
+   of `LATER` and `LENT` are lent: nothing writes or frees them until the kernel ends. `TRY` asks
+   whether the device runs such a kernel, and nobody reads its results. A page cannot stand still, so
+   it answers that with no run, and a kernel with `BACK` does not run there. */
+enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER, VYRN_HOW_LENT, VYRN_HOW_TRY };
 /* What a kernel does with a span, in the low four bits of its third word: reads it, answers it,
    or changes it in place. A kernel that changes one answers none. Of one whose elements are
    totals the next four bits name the operator that joins two updates, and the next eight the

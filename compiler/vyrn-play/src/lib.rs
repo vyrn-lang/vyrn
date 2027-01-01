@@ -798,6 +798,13 @@ fn page_run(req: &[u8]) -> Result<u32, String> {
     Ok(unsafe { page_run_generator(req.as_ptr(), req.len()) })
 }
 
+/// The C libraries of std whose functions the page gives.
+fn given_by_page() -> Vec<String> {
+    let std = vyrn_frontend::manifest::libraries_of(include_str!("../../../std/c/vyrn.json"));
+    let given = std.unwrap_or_default().into_iter().filter(|l| l.page);
+    given.map(|l| l.name).collect()
+}
+
 /// On the host (`cargo test`) there is no page to run a module.
 #[cfg(not(target_arch = "wasm32"))]
 fn page_run(_: &[u8]) -> Result<u32, String> {
@@ -1115,7 +1122,7 @@ fn module_or_diags(
         Ok(p) => p,
         Err(diags) => return format!("{{\"diagnostics\":{}}}", diags_json(&diags)).into_bytes(),
     };
-    program.host.no_c = true;
+    vyrn_lower::sends::place_in_page(&mut program, &given_by_page());
     let world = match opts.doors {
         Some(_) => vyrn_lower::without_main(&mut program, world).1,
         None => world,
