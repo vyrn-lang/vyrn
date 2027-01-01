@@ -85,11 +85,11 @@ test "createForm renders the heading and save button (a .vyx view snapshot)" {
 }
 
 test "createForm attaches the localized body issue under its field, not the leaked type name" {
-    // A real prevalidation of an empty body, mapped to the one RpcIssue shape.
+    // A real prevalidation of an empty body, as the form takes it.
     let raw = RawCreate { title: "t", body: "", lang: "text" }
-    let iss = match fromJson<api.CreateReq>(toJson(raw)) {
-        Valid(req) => api.rpcIssuesFrom([]),
-        Invalid(is) => api.rpcIssuesFrom(is),
+    let iss: Array<Issue> = match fromJson<api.CreateReq>(toJson(raw)) {
+        Valid(req) => [],
+        Invalid(is) => is.copy(),
     }
     assert(iss.length >= 1)
     let html = toHtmlString(createForm("t", "text", "", iss))
@@ -100,14 +100,14 @@ test "createForm attaches the localized body issue under its field, not the leak
 }
 
 test "a bad lang value attaches its own localized message under the language field" {
-    let iss = api.rpcIssuesFrom([Issue { key: "validate", path: "lang", message: "validation failed for `Lang`" }])
+    let iss = [Issue { path: "lang", rule: "Lang", values: [:], text: None }]
     let html = toHtmlString(createForm("t", "klingon", "b", iss))
     assert(html.contains("Choose a supported language"))
     assert(html.contains("validation failed for `Lang`") == false)
 }
 
 test "an issue at an unknown path falls back to its wire message (form-level, never nothing)" {
-    let iss = api.rpcIssuesFrom([Issue { key: "validate", path: "mystery", message: "unmapped problem" }])
+    let iss = [Issue { path: "mystery", rule: "app", values: [:], text: Some("unmapped problem") }]
     let html = toHtmlString(createForm("t", "text", "b", iss))
     // An unknown path is no field's span; it degrades to today's wire text.
     assert(html.contains("unmapped problem"))

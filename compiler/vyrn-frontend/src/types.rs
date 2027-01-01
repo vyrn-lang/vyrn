@@ -916,6 +916,20 @@ fn base_spelling(ty: &Type) -> &'static str {
     }
 }
 
+/// The numbers `rule` states about a value, under the names [`schema_struct_lit`] gives them.
+pub fn rule_values(rule: &Expr) -> Vec<(&'static str, i64)> {
+    let (min, max) = predicate_bounds(rule);
+    let (min_length, max_length) = predicate_length_bounds(rule);
+    let all = [
+        ("min", min),
+        ("max", max),
+        ("multipleOf", predicate_multiple_of(rule)),
+        ("minLength", min_length),
+        ("maxLength", max_length),
+    ];
+    all.into_iter().filter_map(|(n, v)| Some((n, v?))).collect()
+}
+
 /// Builds the `Schema { .. }` literal `schemaOf<T>()` reflects: the type's
 /// name, base spelling, `///` doc, and what its `where` predicate implies.
 pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
@@ -1110,6 +1124,51 @@ fn holds_itself(name: &str, types: &dyn Decls) -> bool {
         next.retain(|m| !seen.contains(m));
     }
     false
+}
+
+/// `ty` with no rule in it: a `where` type is its base, and a record, an array, an `Option`,
+/// a `Result` and a map hold such parts. `None` where that is `ty` itself. A union of records
+/// and a type that holds itself keep their names, and so their rules.
+pub fn unruled(ty: &Type, types: &dyn Decls) -> Option<Type> {
+    if let Type::Lazy(t) = ty {
+        return unruled(t, types);
+    }
+    let decl = decl_name(ty).and_then(|n| types.decl(n));
+    if decl.is_some_and(|d| holds_itself(&d.name, types)) {
+        return None;
+    }
+    let r = resolve(ty, types);
+    if decl.is_some_and(|d| d.predicate.is_some()) {
+        return Some(unruled(&r, types).unwrap_or(r));
+    }
+    if let Some(t) = option_payload(&r) {
+        return unruled(t, types).map(Type::option);
+    }
+    if let Some((t, e)) = result_payloads(&r) {
+        let (a, b) = (unruled(t, types), unruled(e, types));
+        return (a.is_some() || b.is_some())
+            .then(|| Type::result(a.unwrap_or(t.clone()), b.unwrap_or(e.clone())));
+    }
+    if let Some(t) = r.array_of() {
+        return unruled(t, types).map(Type::array);
+    }
+    if let Some((k, v)) = r.map_of() {
+        let (a, b) = (unruled(k, types), unruled(v, types));
+        return (a.is_some() || b.is_some())
+            .then(|| Type::map(a.unwrap_or(k.clone()), b.unwrap_or(v.clone())));
+    }
+    let Type::Record(fs) = &r else { return None };
+    if written_cases(ty, types).is_some() {
+        return None;
+    }
+    let bare: Vec<_> = fs.iter().map(|f| unruled(&f.ty, types)).collect();
+    bare.iter().any(Option::is_some).then(|| {
+        let fields = fs.iter().zip(bare).map(|(f, t)| Field {
+            name: f.name.clone(),
+            ty: t.unwrap_or_else(|| f.ty.clone()),
+        });
+        Type::Record(fields.collect())
+    })
 }
 
 /// The JSON Schema object for what `ty` writes, spelled out in place, with

@@ -1,0 +1,530 @@
+/// What a failed `where` reports, and the generators of `validate`, `checkRules`
+/// and `rulesOf`. None of the three needs an import.
+///
+/// ```vyrn
+/// import { print } from "std/io"
+///
+/// type SignUp = {
+///     name: String where filled: value.byteLength > 0,
+///     age: Int64 where adult: value >= 18,
+/// }
+///
+/// type Draft = { name: String, age: Int64 }
+///
+/// fn main() -> Int64 {
+///     match validate<SignUp>(Draft { name: "", age: 12 }) {
+///         Valid(form) => print(form.name),
+///         Invalid(issues) => {
+///             for i in issues {
+///                 print("\{i.path}: \{i.rule}")
+///             }
+///         }
+///     }
+///     return 0
+/// }
+/// ```
+///
+/// | Call | Answer |
+/// | --- | --- |
+/// | `validate<T>(v)` | `Valid` with a `T`, or `Invalid` with an `Issue` for each rule that failed. |
+/// | `checkRules<T>(v)` | A `RuleCheck` for each rule of `T`, the kept ones included. |
+/// | `rulesOf<T>()` | The same list with no value: no rule is checked. |
+///
+/// `v` has the fields of `T` without their rules, so a form's draft is an ordinary
+/// record. A union of records and a type that holds itself are checked where a
+/// value is made, so `v` holds them as they are and no list names their rules.
+///
+/// A rule that may trap, as `value[0] == 'a'` may on an empty array, is checked only
+/// if each rule before it holds. A rule of a record is checked if the fields it
+/// reads are valid, whatever the others are.
+
+import { join } from "std/code"
+import { assertEq } from "std/assert"
+
+impl Issue {
+    /// The problem in English, for logs and tools. A page writes its own text
+    /// from `rule` and `values`.
+    fn message(self) -> String {
+        return match self.text {
+            Some(text) => text.copy(),
+            None => "validation failed for `\{self.rule}`",
+        }
+    }
+}
+
+/// An issue a program words itself: `text` is its English sentence.
+export fn issue(path: String, rule: String, text: String) -> Issue {
+    return Issue { path: path.copy(), rule: rule.copy(), values: [:], text: Some(text.copy()) }
+}
+
+// What the generated code calls.
+
+/// Adds the failed `rule` at `path` to `iss`.
+export fn pushRule(iss: modify Array<Issue>, path: String, rule: String, values: consume Map<String, Int64>) -> Unit {
+    iss.push(Issue { path: path.copy(), rule: rule.copy(), values: values, text: None })
+}
+
+/// Adds `rule` to `out`, as `state` says: 0 for not checked, 1 for kept, 2 for failed.
+export fn pushCheck(
+    out: modify Array<RuleCheck>,
+    path: String,
+    rule: String,
+    values: consume Map<String, Int64>,
+    state: Int64,
+) -> Unit {
+    let holds: Option<Bool> = if state == 0 { None } else { Some(state == 1) }
+    out.push(RuleCheck { path: path.copy(), rule: rule.copy(), values: values, holds: holds })
+}
+
+/// The issues of the failed rules in `out`.
+export fn issuesOf(out: Array<RuleCheck>) -> Array<Issue> {
+    let mut iss: Array<Issue> = []
+    for c in out {
+        iss.push(Issue { path: c.path.copy(), rule: c.rule.copy(), values: c.values.copy(), text: None })
+    }
+    return iss
+}
+
+/// `path` and the field `name` below it.
+export fn fieldPath(path: String, name: String) -> String {
+    return if path == "" { name.copy() } else { path + "." + name }
+}
+
+// The generators. A node without `raw` is a type with no rule to check, so its value
+// is copied whole. Each other node gets two functions: `c<node>` checks a value and
+// answers it as its type in an array of one, or an empty one if a rule failed, and
+// `l<node>` lists the rules where there is no value.
+
+/// Writes `validate` for each root.
+export gen fn validators(t: TypeArg) -> Code {
+    let mut out = checkFns(t)
+    for r in t.roots {
+        let n = t.nodes[r]
+        out = out + vyrn"""
+            fn \{name(n.shape.name)}(v: \{rawOf(t, r)}) -> Validation<\{n.code}> {
+                let mut out: Array<RuleCheck> = []
+                let got = \{checkerOf(t, r)}(v, "", false, out)
+                if out.length == 0 {
+                    for x in consume got {
+                        return Valid(x)
+                    }
+                }
+                return Invalid(VyrnVd_issuesOf(out))
+            }
+
+            """
+    }
+    return out
+}
+
+/// Writes `checkRules` for each root.
+export gen fn ruleChecks(t: TypeArg) -> Code {
+    let mut out = checkFns(t)
+    for r in t.roots {
+        out = out + vyrn"""
+            fn \{name(t.nodes[r].shape.name)}(v: \{rawOf(t, r)}) -> Array<RuleCheck> {
+                let mut out: Array<RuleCheck> = []
+                let got = \{checkerOf(t, r)}(v, "", true, out)
+                return out
+            }
+
+            """
+    }
+    return out
+}
+
+/// Writes `rulesOf` for each root.
+export gen fn ruleLists(t: TypeArg) -> Code {
+    let mut out = listFns(t)
+    for r in t.roots {
+        out = out + vyrn"""
+            fn \{name(t.nodes[r].shape.name)}() -> Array<RuleCheck> {
+                let mut out: Array<RuleCheck> = []
+                \{listerOf(t, r)}("", out)
+                return out
+            }
+
+            """
+    }
+    return out
+}
+
+/// The type of node `i` without its rules.
+gen fn rawOf(t: TypeArg, i: Int64) -> Code {
+    return t.nodes[i].raw ?? t.nodes[i].code
+}
+
+gen fn hasRules(t: TypeArg, i: Int64) -> Bool {
+    return match t.nodes[i].raw {
+        Some(c) => true,
+        None => false,
+    }
+}
+
+gen fn checkerOf(t: TypeArg, i: Int64) -> Name {
+    return name("c" + t.nodes[i].shape.name)
+}
+
+gen fn listerOf(t: TypeArg, i: Int64) -> Name {
+    return name("l" + t.nodes[i].shape.name)
+}
+
+/// `v` of node `i`, checked at `path`, as an array of at most one.
+gen fn checked(t: TypeArg, i: Int64, v: Code, path: Code) -> Code {
+    if hasRules(t, i) {
+        return vyrn"\{checkerOf(t, i)}(\{v}, \{path}, all, out)"
+    }
+    return vyrn"[\{v}.copy()]"
+}
+
+/// The statement that lists the rules of node `i` at `path`.
+gen fn listed(t: TypeArg, i: Int64, path: Code) -> Code {
+    return if hasRules(t, i) { vyrn"\{listerOf(t, i)}(\{path}, out)" } else { vyrn"" }
+}
+
+/// Whether `s` is an identifier.
+gen fn isPlain(s: String) -> Bool {
+    for b in bytes(s) {
+        let word = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+        if !word {
+            return false
+        }
+    }
+    return true
+}
+
+gen fn checkFns(t: TypeArg) -> Code {
+    let mut out = listFns(t)
+    let mut i = 0
+    for each in t.nodes {
+        if hasRules(t, i) {
+            out = out + vyrn"""
+                fn \{checkerOf(t, i)}(v: \{rawOf(t, i)}, path: String, all: Bool, out: modify Array<RuleCheck>) -> Array<\{each.code}> {
+                    let mut got: Array<\{each.code}> = []
+                    \{checkBody(t, i)}
+                    return got
+                }
+
+                """
+            // `{ c: 1 }` is not an expression, so a record without a name gets an alias
+            // for its literal.
+            if each.shape.kind == "record" && !isPlain(each.shape.spelling) {
+                let mut fs = vyrn""
+                let mut sep = vyrn""
+                for m in each.shape.members {
+                    fs = fs + sep + vyrn"\{name(m.name)}: \{t.nodes[m.args[0]].code}"
+                    sep = vyrn", "
+                }
+                out = out + vyrn"""
+                    type \{name("r" + each.shape.name)} = { \{fs} }
+
+                    """
+            }
+        }
+        i = i + 1
+    }
+    return out
+}
+
+gen fn checkBody(t: TypeArg, i: Int64) -> Code {
+    let n = t.nodes[i].shape
+    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
+        let base = t.nodes[n.args[0]].shape
+        if base.kind == "record" {
+            return checkRecord(t, base, n.rules)
+        }
+        let value = vyrn"b"
+        let steps = ruleSteps(n.rules, ruleCalls(n, [value]), [], vyrn"path", true)
+        let listing = if n.rules.length == 0 { vyrn"" } else { listRules(n.rules) }
+        return vyrn"""
+            let base = \{checked(t, n.args[0], vyrn"v", vyrn"path")}
+            if all && base.length == 0 {
+                \{listing}
+            }
+            for b in consume base {
+                let mut sure = true
+                \{steps}
+                if sure {
+                    got.push(b)
+                }
+            }
+            """
+    }
+    if n.kind == "record" {
+        return checkRecord(t, n, [])
+    }
+    if n.kind == "array" {
+        return vyrn"""
+            let mut xs: Array<\{t.nodes[n.args[0]].code}> = []
+            let mut i = 0
+            for x in v {
+                let here = path + "[" + i.toString() + "]"
+                for e in \{checked(t, n.args[0], vyrn"x", vyrn"here")} {
+                    xs.push(e)
+                }
+                i = i + 1
+            }
+            if xs.length == v.length {
+                got.push(xs)
+            }
+            """
+    }
+    if n.kind == "map" {
+        let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
+        return vyrn"""
+            let mut m: Map<\{t.nodes[n.args[0]].code}, \{t.nodes[n.args[1]].code}> = [:]
+            for k in v.keys() {
+                if let Some(x) = v[k] {
+                    let here = VyrnVd_fieldPath(path, \{key})
+                    let mut ks = \{checked(t, n.args[0], vyrn"k", vyrn"here")}
+                    for e in \{checked(t, n.args[1], vyrn"x", vyrn"here")} {
+                        if ks.length == 1 {
+                            m[ks[0].copy()] = e
+                        }
+                    }
+                }
+            }
+            if m.length == v.length {
+                got.push(m)
+            }
+            """
+    }
+    if n.kind == "option" {
+        return vyrn"""
+            match v {
+                Some(x) => {
+                    for e in \{checked(t, n.args[0], vyrn"x", vyrn"path")} {
+                        got.push(Some(e))
+                    }
+                }
+                None => {
+                    if all {
+                        \{listed(t, n.args[0], vyrn"path")}
+                    }
+                    got.push(None)
+                }
+            }
+            """
+    }
+    // A `Result`: a union of records has no `raw`.
+    let mut arms = vyrn""
+    let mut k = 0
+    for m in n.members {
+        let tag = t.nodes[i].ctors[k]
+        arms = arms + vyrn"""
+            \{tag}(x) => {
+                let here = VyrnVd_fieldPath(path, \{m.name})
+                for e in \{checked(t, m.args[0], vyrn"x", vyrn"here")} {
+                    got.push(\{tag}(e))
+                }
+            }
+
+            """
+        k = k + 1
+    }
+    return vyrn"""
+        match v {
+            \{arms}
+        }
+        """
+}
+
+/// Checks each field of the record `n`, then `rules`, each where its fields are valid.
+gen fn checkRecord(t: TypeArg, n: TypeNode, rules: Array<TypeRule>) -> Code {
+    let mut fields = vyrn""
+    let mut inits = vyrn""
+    let mut guard = vyrn"sure"
+    let mut sep = vyrn""
+    let mut ready: Array<Code> = []
+    let mut value: Array<Code> = []
+    let mut i = 0
+    for m in n.members {
+        let f = name("f" + i.toString())
+        let at = vyrn"VyrnVd_fieldPath(path, \{m.name})"
+        fields = fields + vyrn"""
+            let mut \{f}: Array<\{t.nodes[m.args[0]].code}> = \{checked(t, m.args[0], vyrn"v.\{name(m.name)}", at)}
+
+            """
+        inits = inits + sep + vyrn"\{name(m.name)}: \{f}.swapRemove(0)"
+        sep = vyrn", "
+        guard = guard + vyrn" && " + vyrn"\{f}.length == 1"
+        ready.push(vyrn"\{f}.length == 1")
+        value.push(vyrn"\{f}[0]")
+        i = i + 1
+    }
+    let record = if isPlain(n.spelling) { name(n.spelling) } else { name("r" + n.name) }
+    return vyrn"""
+        \{fields}
+        let mut sure = true
+        \{ruleSteps(rules, rulesOver(rules, value), ready, vyrn"path", true)}
+        if \{guard} {
+            got.push(\{record} { \{inits} })
+        }
+        """
+}
+
+/// The call that decides each of `rules` over the members `value`.
+export gen fn rulesOver(rules: Array<TypeRule>, value: Array<Code>) -> Array<Code> {
+    let mut calls: Array<Code> = []
+    for r in rules {
+        let mut args: Array<Code> = []
+        for k in r.reads {
+            args.push(value[k])
+        }
+        calls.push(vyrn"\{name(r.call)}(\{join(args, vyrn", ")})")
+    }
+    return calls
+}
+
+/// The call that decides each rule of the node `n` over `value`: the whole value alone,
+/// or one of each member.
+export gen fn ruleCalls(n: TypeNode, value: Array<Code>) -> Array<Code> {
+    if n.kind == "union" {
+        let mut holds = vyrn""
+        let mut or = vyrn""
+        for m in n.members {
+            holds = holds + or + vyrn"VyrnWp_\{name(m.name)}(\{value[0]})"
+            or = vyrn" || "
+        }
+        return [holds]
+    }
+    if n.kind == "literal" {
+        return [vyrn"VyrnWp_\{name(n.name)}(\{value[0]})"]
+    }
+    if n.members.length > 0 {
+        return rulesOver(n.rules, value)
+    }
+    let mut calls: Array<Code> = []
+    for r in n.rules {
+        calls.push(vyrn"\{name(r.call)}(\{value[0]})")
+    }
+    return calls
+}
+
+/// The map of the numbers `r` states.
+gen fn valuesOf(r: TypeRule) -> Code {
+    if r.values.length == 0 {
+        return vyrn"[:]"
+    }
+    let mut out = vyrn""
+    let mut sep = vyrn""
+    for v in r.values {
+        out = out + sep + vyrn"\{v.name}: \{v.value}"
+        sep = vyrn", "
+    }
+    return vyrn"[\{out}]"
+}
+
+/// The statements that ask each of `rules` by its call in `holds` and report at `at`:
+/// each failed one to `iss`, or where `checks`, to `out`, and each one if `all`.
+/// `ready[k]` says whether member `k` has a value. They write `sure`, which is true while
+/// each rule so far was checked and holds.
+export gen fn ruleSteps(
+    rules: Array<TypeRule>,
+    holds: Array<Code>,
+    ready: Array<Code>,
+    at: Code,
+    checks: Bool,
+) -> Code {
+    let mut out = vyrn""
+    let mut i = 0
+    for r in rules {
+        let h = name("h" + i.toString())
+        let mut when = if r.traps { vyrn"sure" } else { vyrn"true" }
+        if ready.length > 0 {
+            for k in r.reads {
+                when = when + vyrn" && " + ready[k]
+            }
+        }
+        let mut push = vyrn"""
+            if \{h} == 2 {
+                VyrnVd_pushRule(iss, \{at}, \{r.rule}, \{valuesOf(r)})
+            }
+            """
+        if checks {
+            push = vyrn"""
+                if all || \{h} == 2 {
+                    VyrnVd_pushCheck(out, \{at}, \{r.rule}, \{valuesOf(r)}, \{h})
+                }
+                """
+        }
+        out = out + vyrn"""
+            let mut \{h} = 0
+            if \{when} {
+                \{h} = if \{holds[i]} { 1 } else { 2 }
+            }
+            if \{h} != 1 {
+                sure = false
+            }
+            \{push}
+
+            """
+        i = i + 1
+    }
+    return out
+}
+
+gen fn listFns(t: TypeArg) -> Code {
+    let mut out = vyrn""
+    let mut i = 0
+    for each in t.nodes {
+        if hasRules(t, i) {
+            out = out + vyrn"""
+                fn \{listerOf(t, i)}(path: String, out: modify Array<RuleCheck>) -> Unit {
+                    \{listBody(t, each.shape)}
+                }
+
+                """
+        }
+        i = i + 1
+    }
+    return out
+}
+
+gen fn listRules(rules: Array<TypeRule>) -> Code {
+    let mut out = vyrn""
+    for r in rules {
+        out = out + vyrn"""
+            VyrnVd_pushCheck(out, path, \{r.rule}, \{valuesOf(r)}, 0)
+
+            """
+    }
+    return out
+}
+
+gen fn listBody(t: TypeArg, n: TypeNode) -> Code {
+    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
+        return vyrn"""
+            \{listed(t, n.args[0], vyrn"path")}
+            \{listRules(n.rules)}
+            """
+    }
+    if n.kind == "option" {
+        return listed(t, n.args[0], vyrn"path")
+    }
+    let mut out = vyrn""
+    if n.kind == "array" || n.kind == "map" {
+        for a in n.args {
+            out = out + vyrn"""
+                \{listed(t, a, vyrn"path + \"[]\"")}
+
+                """
+        }
+        return out
+    }
+    for m in n.members {
+        out = out + vyrn"""
+            \{listed(t, m.args[0], vyrn"VyrnVd_fieldPath(path, \{m.name})")}
+
+            """
+    }
+    return out
+}
+
+test "an issue words itself, or names its rule" {
+    assertEq(issue("id", "user.missing", "no user 3").message(), "no user 3")
+    let mut iss: Array<Issue> = []
+    pushRule(iss, "age", "SignUp.age.adult", ["min": 18])
+    assertEq(iss[0].message(), "validation failed for `SignUp.age.adult`")
+    assertEq(iss[0].values["min"] ?? 0, 18)
+}

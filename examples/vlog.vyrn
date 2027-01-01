@@ -123,7 +123,7 @@ fn decodeLine(raw: String) -> Decoded {
             let mut msg = ""
             for i in consume issues {
                 if msg == "" {
-                    msg = i.message.copy()
+                    msg = i.message()
                 }
             }
             return Decoded { ok: false, line: LogLine { ts: 0, level: "", msg: "" }, err: msg }
@@ -355,7 +355,7 @@ fn main() -> Int64 {
         }
         Invalid(issues) => {
             for i in issues {
-                printError(i.message)
+                printError(i.message())
             }
             return 2
         }

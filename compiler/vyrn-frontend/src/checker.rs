@@ -859,14 +859,19 @@ fn check_accum_inner(
             continue;
         };
         // Two modules may each declare a type written `ty`: the function's own
-        // module's wins, then the first declared, never the hash map's order.
-        let decl = (types.values())
-            .filter(|(_, d)| program.spellings.written(&d.name) == ty)
-            .min_by_key(|(id, d)| (d.module != f.module, id.index));
+        // module's wins, then the first declared, never the hash map's order. A type of
+        // the prelude, on no line of a source, has the home std gives it, and there a
+        // program's own type of that name is not meant.
         let spec = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| *t == ty);
+        let linked = program.homes.get(ty).map(String::as_str);
+        let at_home = linked.is_some() && linked == f.module.as_deref();
+        let decl = (types.values())
+            .filter(|(_, d)| d.line != 0 && program.spellings.written(&d.name) == ty)
+            .filter(|(_, d)| !at_home || d.module == f.module)
+            .min_by_key(|(id, d)| (d.module != f.module, id.index));
         let home = match decl {
             Some((_, d)) => d.module.as_ref().map(Name::to_string),
-            None => (program.homes.get(ty).cloned()).or_else(|| Some(spec?.1.to_string())),
+            None => linked.or_else(|| Some(spec?.1)).map(str::to_string),
         };
         let field =
             |d: &TypeDecl| matches!(&d.base, Type::Record(fs) if fs.iter().any(|x| x.name == name));
@@ -4070,6 +4075,16 @@ impl<'a> Checker<'a> {
         }
         if t.predicate.is_some() && self.contains_fn(&t.base) {
             return Err(cerr!(t.line, FnTypeWhere));
+        }
+        // A failure names a rule by its type and name, or by its type and field.
+        if let Some(rules) = &t.predicate {
+            let mut taken: HashSet<&str> = match &t.base {
+                Type::Record(fields) => fields.iter().map(|f| f.name.as_str()).collect(),
+                _ => HashSet::new(),
+            };
+            if let Some(name) = rules.names().find(|n| !taken.insert(n)) {
+                return Err(cerr!(t.line, RuleNameTaken, name, ty = DeclName(&t.name)));
+            }
         }
         // A value type's rule reads `value` and each value parameter; its
         // uses are clauses of the sites that name it (`ctor::erase_values`).
@@ -8067,6 +8082,39 @@ impl<'a> Checker<'a> {
     /// Types a vector builtin. `load` and `store` check their index once per
     /// vector.
     #[allow(clippy::too_many_arguments)]
+    /// The type of a call of `name`, which `std/validation`'s generator `g` writes for `t`, or
+    /// `None` where `t` is a caller's parameter, or has no wire form: its row refuses those.
+    fn validated(
+        &self,
+        name: &str,
+        g: &str,
+        t: &Type,
+        args: &[Expr],
+        (scope, fn_ret): (&Scope, Option<&Type>),
+        line: usize,
+    ) -> Result<Option<Type>, Diagnostic> {
+        self.ensure_type_exists(t, line)?;
+        if crate::types::mentions_param(t) || crate::codec::decodable(t, self).is_err() {
+            return Ok(None);
+        }
+        let Some(raw) = crate::types::unruled(t, self) else {
+            return Err(cerr!(line, NoRuleToCheck, name, t));
+        };
+        for a in args {
+            let got = self.expr(a, scope, Some(&raw), fn_ret)?;
+            if !matches!(got, Type::Err) && !self.assignable(&got, &raw) {
+                return Err(cerr!(line, UnruledArg, name, got, raw));
+            }
+        }
+        self.acc.borrow_mut().derive.push(crate::gen::Site {
+            g: g.to_string(),
+            ty: t.clone(),
+        });
+        let sig = crate::prelude::signature(name).expect("a row of the table");
+        let subst = HashMap::from([("T".to_string(), Bound::Type(t.clone()))]);
+        Ok(Some(crate::types::substitute(&sig.ret, &subst)))
+    }
+
     fn vector_call(
         &self,
         name: &str,
@@ -8579,8 +8627,8 @@ impl<'a> Checker<'a> {
     fn home_of(&self, ty: &Type) -> Option<(std::borrow::Cow<'static, str>, Option<&str>)> {
         let key = crate::types::home_key(ty)?;
         let module = match self.types.get(&*key) {
-            Some((_, d)) => d.module.as_deref(),
-            None => Some(self.homes.get(&*key)?.as_str()),
+            Some((_, d)) if d.line != 0 => d.module.as_deref(),
+            _ => Some(self.homes.get(&*key)?.as_str()),
         };
         // A function of the root names no module.
         Some((key, module.filter(|m| *m != self.spellings.root)))
@@ -9623,7 +9671,12 @@ impl<'a> Checker<'a> {
         // The reflection builtins are rewritten at the call site, so the
         // emitters need the target type written on the node; an expected type
         // would reach only the checker.
-        if written.is_empty() && matches!(name, "schemaOf" | "jsonSchema" | "fromJson") {
+        if written.is_empty()
+            && matches!(
+                name,
+                "schemaOf" | "jsonSchema" | "fromJson" | "validate" | "checkRules" | "rulesOf"
+            )
+        {
             // Name the spelling; the row's arity refusal would not.
             let was = match args.first() {
                 Some(Expr::Var { name: tn, .. }) if self.decl(tn).is_some() => tn.clone(),
@@ -9636,6 +9689,7 @@ impl<'a> Checker<'a> {
                 was,
                 suffix = match name {
                     "fromJson" => "s",
+                    "validate" | "checkRules" => "v",
                     _ => "",
                 }
             ));
@@ -9693,6 +9747,16 @@ impl<'a> Checker<'a> {
                 ty: at,
             });
             return Ok(Type::string());
+        }
+        // A `T` for `validate` comes with the fields of `T` and none of its rules, so no
+        // boundary traps before the rules are asked.
+        if let (Some((_, g)), [Arg::Type(t)]) = (
+            crate::loader::VALIDATORS.iter().find(|(n, _)| *n == name),
+            written,
+        ) {
+            if let Some(ty) = self.validated(name, g, t, args, (scope, fn_ret), line)? {
+                return Ok(ty);
+            }
         }
         // Tagged-template desugar: a fixed array as a growable one.
         if name == "@list" {

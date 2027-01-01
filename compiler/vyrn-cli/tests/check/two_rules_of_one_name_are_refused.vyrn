@@ -1,0 +1,6 @@
+// A failure says `Seats.count.some`, which has to mean one rule.
+type Seats = { count: Int64 where some: value > 0 where some: value < 9 }
+
+fn main() -> Int64 {
+    return 0
+}

@@ -38,7 +38,7 @@ fn main() -> Int64 {
             Valid(v) => print(v.r),
             Invalid(issues) => {
                 for i in issues {
-                    print("\{i.path}: \{i.message}")
+                    print("\{i.path}: \{i.message()}")
                 }
             }
         }

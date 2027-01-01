@@ -102,7 +102,7 @@ fn rpc_invalid_payload_is_422_with_exact_issue_bytes() {
     assert_eq!(status, "HTTP/1.1 422 Unprocessable Content");
     assert_eq!(
         body,
-        "{\"issues\":[{\"key\":\"validate\",\"path\":\"age\",\"message\":\"validation failed for `Age`\"}]}"
+        "{\"issues\":[{\"path\":\"age\",\"rule\":\"Age\",\"values\":{\"min\":0,\"max\":130}}]}"
     );
 }
 
@@ -135,7 +135,7 @@ fn rpc_result_invalid_request_is_still_422() {
     assert_eq!(status, "HTTP/1.1 422 Unprocessable Content");
     assert_eq!(
         body,
-        "{\"issues\":[{\"key\":\"json.type\",\"path\":\"id\",\"message\":\"expected integer, found string\"}]}"
+        "{\"issues\":[{\"path\":\"id\",\"rule\":\"json.type\",\"values\":{},\"text\":\"expected integer, found string\"}]}"
     );
 }
 
@@ -237,23 +237,15 @@ fn emit_gen_client_shows_stubs_and_dispatchers() {
         src.contains("extern fn vyrnRpcCall(proc: String, path: String, body: String) -> Int64"),
         "{src}"
     );
-    // The structured-reply surface: the wire issue shape and the reply
+    // The structured-reply surface: the reply
     // union (a `Rejected` case, since the prelude `Validation` already owns `Invalid`).
-    assert!(
-        src.contains("export type RpcIssue = { key: String, path: String, message: String }"),
-        "RpcIssue type:\n{src}"
-    );
     assert!(
         src.contains("export type RpcReply<T> = "),
         "RpcReply type:\n{src}"
     );
     assert!(
-        src.contains("export type Rejected = { export value: Array<RpcIssue> }"),
+        src.contains("export type Rejected = { export value: Array<Issue> }"),
         "RpcReply Rejected arm:\n{src}"
-    );
-    assert!(
-        src.contains("export fn rpcIssuesFrom(from: Array<Issue>) -> Array<RpcIssue>"),
-        "issue mapper:\n{src}"
     );
     // Each stub takes (req, cb: fn(RpcReply<Ret>)) and records the callback under the
     // call id; the completion dispatcher routes the reply to it.

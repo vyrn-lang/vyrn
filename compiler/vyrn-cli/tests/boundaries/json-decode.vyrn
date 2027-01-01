@@ -10,7 +10,7 @@ fn report(is: Array<Issue>) -> String {
     let mut out = ""
     let mut n = 0
     while n < is.length {
-        out = out + is[n].key + "@" + is[n].path + ": " + is[n].message + " | "
+        out = out + is[n].rule + "@" + is[n].path + ": " + is[n].message() + " | "
         n = n + 1
     }
     return out

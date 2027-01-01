@@ -55,7 +55,8 @@ The compiler injects these declarations into every program, so a file names them
 | Declaration | Use |
 |---|---|
 | `Option<T>`, `Result<T, E>` | Absence and failure. |
-| `Issue = { key, path, message }`, `Validation<T> = Valid(T) \| Invalid(Array<Issue>)` | Every problem at once, each with a translation key and a field path. |
+| `Issue = { path, rule, values, text }`, `Validation<T> = Valid(T) \| Invalid(Array<Issue>)` | Every problem at once, each with a field path, the id of the rule and its numbers. |
+| `RuleCheck = { path, rule, values, holds }` | One rule of a type, and whether a value keeps it. |
 | `Value`, `Template` | Tagged-template holes and `template"..."`. |
 | `Schema` | What `schemaOf<T>()` answers. |
 | `ModuleInterface`, `FnInfo`, `ParamInfo`, `TypeInfo`, `Origin`, `TypeNode`, `TypeMember` | What `moduleInterface(path)` answers in a generator. `TypeInfo.shape` is the declaration as a tree of nodes, and `TypeMember.doc` the `///` of a field or variant. |
@@ -144,6 +145,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/json` | The `Json` tree, `emit`, `emitPretty`, `jsonEq`, `sortKeys`. `j.tryField(k)` and `j[i]` read in place, and objects keep field order. A number is a `JsonNumber`, exact as written: build one with `JsonNumber.of(42)` or `JsonNumber.parse("1.50")`, read it with `toInt64`, `toFloat64` or `toString`. A program that only writes JSON links no parser. |
 | `std/jsonread` | `parseJson`: strict JSON. Commas are required, trailing commas and duplicate keys are refused, and every error starts `line N, col M:`. The `JsonReader` functions it reads with are exported, so `fromJson` reads the same grammar. |
 | `std/json5` | `parseJson5` into the same tree. There is no JSON5 writer. |
+| `std/validation` | `issue.message()`, `issue(path, rule, text)` for an issue a program words itself, and the generators behind `validate`, `checkRules` and `rulesOf`. |
 | `std/jsondec` | The untyped half of `fromJson`, and the tree accessors (`fieldsOf`, `fieldAt`, `itemsOf`) for a parsed `Json`. The compiler generates the typed half per target type; it reads the document once and builds no `Json` tree. |
 | `std/von` | VON, Vyrn's literal grammar as a file format: `parseVon` (a `gen fn`, so a config error is a build error), `toVon`, `emitVon`, `jsonToVon`. |
 | `std/storage` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. `loadFile(path, decode)` answers `LoadResult<T> = Missing \| Unreadable(FileError) \| Corrupt(Array<Issue>) \| Loaded(T)`, and `loadFileOr(path, decode, other)` the value or `other`. |

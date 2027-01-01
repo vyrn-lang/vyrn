@@ -20,7 +20,8 @@ import { Json, JsonField, JsonReader, JNull, JBool, JNum, JStr, JArr, JObj } fro
 import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
 import { digits, parseFloat32Range, signed } from "std/num"
-import { arm, ifChain, ifChainOr, isIntegerKind } from "std/code"
+import { arm, ifChain, ifChainOr, isIntegerKind, join } from "std/code"
+import { fieldPath, issue, ruleCalls, ruleSteps } from "std/validation"
 import { assertEq } from "std/assert"
 
 /// An object's fields in document order, or `[]` for anything else.
@@ -103,35 +104,12 @@ export fn tagOf(v: Json) -> String {
 
 /// `json.type`: `expected <what>, found <kind>`.
 export fn pushType(iss: modify Array<Issue>, path: String, expected: String, found: String) -> Unit {
-    iss.push(Issue {
-        key: "json.type",
-        path: path.copy(),
-        message: "expected " + expected + ", found " + found,
-    })
+    iss.push(issue(path, "json.type", "expected " + expected + ", found " + found))
 }
 
 /// ``json.missing``: `` missing required field `name` ``.
 export fn pushMissing(iss: modify Array<Issue>, path: String, field: String) -> Unit {
-    iss.push(Issue {
-        key: "json.missing",
-        path: path.copy(),
-        message: "missing required field `" + field + "`",
-    })
-}
-
-/// `validate`: a refined type's `where` clause did not hold. The caller passes
-/// the compiler's validation message, so the trap and this path word it the
-/// same.
-export fn pushValidate(iss: modify Array<Issue>, path: String, message: String) -> Unit {
-    iss.push(Issue { key: "validate", path: path.copy(), message: message.copy() })
-}
-
-/// A dotted path extended by a record field (or a union's tag).
-export fn fieldPath(parent: String, field: String) -> String {
-    if parent == "" {
-        return field.copy()
-    }
-    return parent + "." + field
+    iss.push(issue(path, "json.missing", "missing required field `" + field + "`"))
 }
 
 /// A path extended by an array index.
@@ -166,7 +144,7 @@ export fn closeDoc(p: modify JsonReader) -> Array<Issue> {
     jr.finishJson(p)
     let mut out: Array<Issue> = []
     if jr.jsonRefused(p) {
-        out.push(Issue { key: "json.parse", path: "", message: p.err.copy() })
+        out.push(issue("", "json.parse", p.err))
     }
     return out
 }
@@ -334,7 +312,7 @@ export fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: I
 }
 
 fn copyIssue(x: Issue) -> Issue {
-    return Issue { key: x.key.copy(), path: x.path.copy(), message: x.message.copy() }
+    return Issue { path: x.path.copy(), rule: x.rule.copy(), values: x.values.copy(), text: x.text.copy() }
 }
 
 // The readers of a scalar. An integer of any size is read by its family's, `dInt` or
@@ -484,7 +462,8 @@ export fn keyString(key: String, path: String, iss: modify Array<Issue>) -> Arra
 /// document into `Validation<T>`, and for each node, the function that decodes
 /// the value at a reader's cursor into zero or one value. Generated source
 /// cannot spell reserved names, so it writes `VyrnRt_` for `std/json`'s,
-/// `VyrnRd_` for this module's and `VyrnWp_` for a `where` type's predicate.
+/// `VyrnRd_` for this module's, `VyrnVd_` for `std/validation`'s, `VyrnWp_` for a
+/// `where` type's predicate and `VyrnWr_` for one rule of it.
 export gen fn jsonDecoders(t: TypeArg) -> Code {
     let mut out = vyrn""
     for r in t.roots {
@@ -590,6 +569,15 @@ gen fn jsonHolds(n: TypeNode) -> Code {
     return vyrn"VyrnWp_\{name(n.name)}(\{binds})"
 }
 
+/// The statements that report at `at` each rule of the type `n` that its base value `b`
+/// breaks.
+gen fn jsonRules(n: TypeNode, at: Code) -> Code {
+    return vyrn"""
+        let mut sure = true
+        \{ruleSteps(n.rules, ruleCalls(n, [vyrn"b"]), [], at, false)}
+        """
+}
+
 /// A decoder's body. A composite constructs only when every part produced a
 /// value; each part's issues are already recorded.
 gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
@@ -597,6 +585,16 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
     let ty = t.nodes[i].code
     // Decode the base, then test the rule. The push into `Array<T>` is the
     // construction, and it holds for a record base too.
+    // A record's rules are asked beside its fields, so one of them reports though a field
+    // it does not read failed.
+    if n.kind == "where" && t.nodes[n.args[0]].shape.kind == "record" {
+        let expect = expectLine(vyrn"'{'", "object")
+        return vyrn"""
+            let mut out: Array<\{ty}> = []
+            \{expect}
+            \{jsonRecordBody(t, t.nodes[n.args[0]].shape, Some(i))}
+            """
+    }
     if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
         let holds = jsonHolds(n)
         return vyrn"""
@@ -605,7 +603,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                 if \{holds} {
                     out.push(b)
                 } else {
-                    VyrnRd_pushValidate(iss, VyrnRd_pathAt(path, seg, idx), \{n.predicate})
+                    \{jsonRules(n, vyrn"VyrnRd_pathAt(path, seg, idx)")}
                 }
             }
             return out
@@ -616,7 +614,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
         return vyrn"""
             let mut out: Array<\{ty}> = []
             \{expect}
-            \{jsonRecordBody(t, n)}
+            \{jsonRecordBody(t, n, None)}
             """
     }
     // Each element decodes at `path[i]`; a bad element is an issue, not a
@@ -666,7 +664,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                         if \{jsonHolds(kind)} {
                             kn.push(b)
                         } else {
-                            VyrnRd_pushValidate(iss, VyrnRd_fieldPath(here, key), \{kind.predicate})
+                            \{jsonRules(kind, vyrn"VyrnVd_fieldPath(here, key)")}
                         }
                     }
                     """
@@ -789,8 +787,12 @@ gen fn jsonNarrow(kind: String) -> Code {
 /// `Option<T>` member is inlined: absent or `null` is `None`, and a failed
 /// inner decode leaves `None` with its issue recorded. Member `i`'s Issues are
 /// `iss[base + a_i .. base + b_i]`; if any Issue or a missing member exists,
-/// they are put back in declaration order, each missing member's in its place.
-gen fn jsonRecordBody(t: TypeArg, n: TypeNode) -> Code {
+/// they are put back in declaration order, each missing member's in its place. `ruled` is
+/// the node of the `where` over the record, whose rules are asked last, each where
+/// every member it reads is valid.
+gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
+    let mut ready: Array<Code> = []
+    let mut value: Array<Code> = []
     let mut slots = vyrn"""
         let here = VyrnRd_pathAt(path, seg, idx)
         let base = iss.length
@@ -843,6 +845,8 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode) -> Code {
 
                 """
             inits = inits + vyrn"\{name(m.name)}: \{v}"
+            ready.push(vyrn"\{a} == \{b}")
+            value.push(vyrn"\{v}")
         } else {
             slots = slots + vyrn"""
                 let mut \{v}: Array<\{t.nodes[m.args[0]].code}> = []
@@ -853,7 +857,7 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode) -> Code {
                 if \{s} {
                     VyrnRd_putIssues(iss, late, \{a}, \{b})
                 } else {
-                    VyrnRd_pushMissing(iss, VyrnRd_fieldPath(here, \{m.name}), \{m.name})
+                    VyrnRd_pushMissing(iss, VyrnVd_fieldPath(here, \{m.name}), \{m.name})
                 }
 
                 """
@@ -864,6 +868,8 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode) -> Code {
             // Take the value out of its one-element carrier: an element read
             // borrows its container.
             inits = inits + vyrn"\{name(m.name)}: \{v}.swapRemove(0)"
+            ready.push(vyrn"\{v}.length == 1")
+            value.push(vyrn"\{v}[0]")
         }
         let found = vyrn"ix = \{i}"
         spelled.push(arm(vyrn"VyrnRd_keyIs(p, \{m.name})", found))
@@ -907,6 +913,20 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode) -> Code {
             }
             """
     }
+    if let Some(w) = ruled {
+        let rules = t.nodes[w].shape
+        let all = vyrn"VyrnWp_\{name(rules.name)}(\{join(value, vyrn", ")})"
+        let steps = ruleSteps(rules.rules, ruleCalls(rules, value), ready, vyrn"here", false)
+        let whole = if required { vyrn"\{guards} && \{all}" } else { all }
+        push = vyrn"""
+            if \{whole} {
+                out.push(\{record} { \{inits} })
+            } else {
+                let mut sure = true
+                \{steps}
+            }
+            """
+    }
     return vyrn"""
         \{slots}
         if VyrnRd_enterObject(p) {
@@ -943,7 +963,7 @@ gen fn jsonTaggedBody(t: TypeArg, i: Int64) -> Code {
         arms.push(arm(vyrn"tag == \{value}", read))
     }
     let other = vyrn"""
-        let at = VyrnRd_fieldPath(VyrnRd_pathAt(path, seg, idx), \{n.predicate})
+        let at = VyrnVd_fieldPath(VyrnRd_pathAt(path, seg, idx), \{n.predicate})
         if tag == "" {
             VyrnRd_pushMissing(iss, at, \{n.predicate})
         } else {
@@ -1082,8 +1102,8 @@ test "a decode result is zero or one element" {
     let mut q = openDoc("1.5")
     assertEq(dInt(q, "", "", 0 - 2, iss, 64).length, 0)
     assertEq(iss.length, 1)
-    assertEq(iss[0].key, "json.type")
-    assertEq(iss[0].message, "expected integer, found number")
+    assertEq(iss[0].rule, "json.type")
+    assertEq(iss[0].message(), "expected integer, found number")
 }
 
 test "integers decode exactly, never through a Float64" {
@@ -1110,7 +1130,7 @@ test "a wrong kind is a type issue, and the value is read past" {
     let mut iss: Array<Issue> = []
     let mut p = openDoc("{\"a\":[1]} ")
     assertEq(dString(p, "s", "", 0 - 2, iss).length, 0)
-    assertEq(iss[0].message, "expected string, found object")
+    assertEq(iss[0].message(), "expected string, found object")
     assertEq(closeDoc(p).length, 0)
 }
 
@@ -1125,9 +1145,9 @@ test "a parse error is one issue, keyed json.parse, worded line/col" {
     skipValue(p)
     let bad = closeDoc(p)
     assertEq(bad.length, 1)
-    assertEq(bad[0].key, "json.parse")
+    assertEq(bad[0].rule, "json.parse")
     assertEq(bad[0].path, "")
-    assertEq(bad[0].message, "line 1, col 3: expected a string key")
+    assertEq(bad[0].message(), "line 1, col 3: expected a string key")
 }
 
 test "a string's content is its tag" {

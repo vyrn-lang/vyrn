@@ -1429,6 +1429,9 @@ fn table() -> Vec<Builtin> {
         b("jsonSchema"),
         b("schemaOf"),
         b("fromJson").needs("T", DECODABLE),
+        b("validate").needs("T", DECODABLE),
+        b("checkRules").needs("T", DECODABLE),
+        b("rulesOf").needs("T", DECODABLE),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath").gen_route("runtime$appPathGenV"),
@@ -2668,6 +2671,8 @@ mod tests {
             let exported = (program.intrinsic_types.iter()).filter(|t| t.exported);
             fresh.extend(exported.map(|t| (t.name.clone(), format!("std/{stem}"))));
             fresh.extend(declared);
+            let given = type_decls().iter().filter(|t| inherent(&t.name));
+            fresh.extend(given.map(|t| (t.name.clone(), format!("std/{stem}"))));
         }
         fresh.sort();
         let built: Vec<(String, String)> = (TYPE_HOMES.iter())
@@ -2946,6 +2951,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Value",
                 "Template",
                 "Issue",
+                "RuleCheck",
                 "Valid",
                 "Invalid",
                 "Validation",
@@ -2962,6 +2968,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "MemberInfo",
                 "ContractInfo",
                 "TypeNode",
+                "TypeRule",
+                "RuleValue",
                 "TypeMember",
                 "TypeArg",
                 "TypeArgNode",

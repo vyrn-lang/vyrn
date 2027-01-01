@@ -22,9 +22,9 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Function, Head, Id,
-    ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type,
-    TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Field, Function, Head,
+    Id, ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt,
+    Type, TypeDecl, TypeParam, UnOp,
 };
 use crate::ast::{Rules, WhereRule};
 use crate::rules::{rule, Hole, Rule};
@@ -51,12 +51,47 @@ pub fn ctor_name(name: &str) -> String {
 }
 
 /// The prefix of the function that decides one rule of a `where` type alone. A program has
-/// one for each rule of a type that names a rule.
+/// one for each rule of a type that names a rule, or whose rules a generated function asks.
 pub const RULE_PREFIX: &str = "where$r";
 
 /// The function that decides rule `k` of the type `name`, in the order written.
 pub fn rule_name(name: &str, k: usize) -> String {
     format!("{RULE_PREFIX}{k}${name}")
+}
+
+/// The places in [`crate::types::predicate_binds`] of what `rule` reads of a record base, or
+/// the value's own place: what its function takes.
+pub fn rule_reads(decl: &TypeDecl, rule: &Expr) -> Vec<usize> {
+    let mut named = HashSet::new();
+    crate::ast::each_expr_in(rule, &mut |e| {
+        if let Expr::Var { name, .. } = e {
+            named.insert(name.clone());
+        }
+        true
+    });
+    let binds = crate::types::predicate_binds(decl).into_iter().enumerate();
+    binds
+        .filter(|(_, (n, _, field))| field.is_none() || named.contains(n))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Whether deciding `rule` may trap, as a rule after `value.length > 0` may: it calls or
+/// indexes, or divides by what is no constant.
+pub fn rule_traps(rule: &Expr) -> bool {
+    let mut traps = false;
+    crate::ast::each_expr_in(rule, &mut |e| {
+        traps |= match e {
+            Expr::Call { .. } | Expr::TryConstruct { .. } => true,
+            Expr::Binary { op, rhs, .. } => {
+                matches!(op, BinOp::Div | BinOp::Rem)
+                    && !matches!(&**rhs, Expr::Int(n, _) if *n != 0)
+            }
+            _ => false,
+        };
+        !traps
+    });
+    traps
 }
 
 /// Returns the arguments of a call to [`pred_name`], given the expression for
@@ -76,7 +111,9 @@ fn pred_args(decl: &TypeDecl, value: Expr) -> Vec<Expr> {
 /// to append to a linked program. `check_and_synthesize` calls it before any
 /// backend builds its function table; afterwards they are ordinary functions
 /// to every pass.
-pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
+///
+/// `asked` names the types whose rules a generated function asks one at a time.
+pub fn constructors(types: &[TypeDecl], asked: &HashSet<String>) -> Vec<Function> {
     // Stable, so a name declared twice ends on its last declaration, which
     // stands as it does in a table by name.
     let mut by_name: Vec<&TypeDecl> = types.iter().collect();
@@ -96,13 +133,20 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
         }
         // Each states its declaration's lines, so it belongs to the declaration's module.
         let read = read_params(decl);
-        let rules = named_rules(decl).into_iter().enumerate();
-        let rules = rules.map(|(k, r)| {
-            let holds = r.holds.clone();
-            (
-                holds_fn(decl, rule_name(&decl.name, k), holds),
-                read.clone(),
-            )
+        let rules = match (&decl.predicate, asked.contains(&decl.name)) {
+            (Some(rules), true) => rules.each(),
+            _ => named_rules(decl),
+        };
+        let rules = rules.into_iter().enumerate().map(|(k, r)| {
+            let reads = rule_reads(decl, r.holds);
+            let keep = |i| reads.contains(&i);
+            let f = holds_fn(decl, rule_name(&decl.name, k), r.holds.clone(), keep);
+            let field = |p: &Param| Field {
+                name: p.name.to_string(),
+                ty: p.ty.clone(),
+            };
+            let over = Type::Record(f.params.iter().map(field).collect());
+            (f, solved_params(decl, &over))
         });
         let made = rules.chain([
             (predicate_fn(decl), read.clone()),
@@ -120,11 +164,27 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
     out
 }
 
+/// The types whose rules `fns` ask one at a time, by [`rule_name`].
+pub fn asked(fns: &[Function]) -> HashSet<String> {
+    let mut names = Vec::new();
+    for f in fns {
+        f.body.spelled(&mut names);
+    }
+    (names.into_iter())
+        .filter_map(|n| Some(n.strip_prefix(RULE_PREFIX)?.split_once('$')?.1.to_string()))
+        .collect()
+}
+
 /// The type parameters of `decl` that its fields name, which a call of the
 /// predicate solves from the fields.
 fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
+    solved_params(decl, &decl.base)
+}
+
+/// The type parameters of `decl` that `over` names.
+fn solved_params(decl: &TypeDecl, over: &Type) -> Vec<TypeParam> {
     let mut solved = HashMap::new();
-    crate::types::solve_param(&decl.base, &decl.base, &mut solved);
+    crate::types::solve_param(over, over, &mut solved);
     (decl.type_params.iter())
         .filter(|p| solved.contains_key(&p.name))
         .cloned()
@@ -135,7 +195,7 @@ fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
 /// body is the declaration's own predicate node.
 fn predicate_fn(decl: &TypeDecl) -> Function {
     let holds = decl.predicate.clone().expect("predicate present").whole();
-    holds_fn(decl, pred_name(&decl.name), holds)
+    holds_fn(decl, pred_name(&decl.name), holds, |_| true)
 }
 
 /// The rules of `decl` where one of them has a name; none otherwise.
@@ -146,13 +206,16 @@ fn named_rules(decl: &TypeDecl) -> Vec<WhereRule<'_>> {
     }
 }
 
-/// `fn name(binds..) -> Bool { return holds }`, over the names `decl`'s rules read.
-fn holds_fn(decl: &TypeDecl, name: String, holds: Expr) -> Function {
+/// `fn name(binds..) -> Bool { return holds }`, over the names `decl`'s rules read that
+/// `keep` takes by their place.
+fn holds_fn(decl: &TypeDecl, name: String, holds: Expr, keep: impl Fn(usize) -> bool) -> Function {
     Function::synth(
         name,
         crate::types::predicate_binds(decl)
             .into_iter()
-            .map(|(name, ty, _)| Param::synth(name, ty))
+            .enumerate()
+            .filter(|(i, _)| keep(*i))
+            .map(|(_, (name, ty, _))| Param::synth(name, ty))
             .collect(),
         Type::Bool,
         vec![Stmt::ret(holds, 0)],
@@ -174,7 +237,11 @@ fn constructor_fn(decl: &TypeDecl) -> Function {
     let mut fails = Vec::new();
     for (k, r) in named_rules(decl).iter().enumerate() {
         let value = Expr::var("value", 0);
-        let holds = Expr::call(rule_name(&decl.name, k), pred_args(decl, value), 0);
+        let all = pred_args(decl, value);
+        let args = rule_reads(decl, r.holds)
+            .into_iter()
+            .map(|i| all[i].clone());
+        let holds = Expr::call(rule_name(&decl.name, k), args.collect(), 0);
         let says = r.name.map(|n| crate::trap::validation_of_rule(decl, n));
         let says = says.unwrap_or_else(|| crate::trap::validation_of(decl));
         fails.push(unless(holds, vec![panics(says, 0)]));

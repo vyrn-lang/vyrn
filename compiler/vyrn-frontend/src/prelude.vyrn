@@ -37,11 +37,17 @@ type Value = IntVal | StrVal | BoolVal
 // `template"a\{x}b"` yields one of these; any code can read its fields.
 type Template = { parts: Array<String>, values: Array<Value> }
 
-// The error model: a structured `Issue` (with an i18n `key`) and a
-// generic `Validation<T>` = `Valid(T) | Invalid([Issue])`. A validator
-// accumulates all failing checks into an issue array and returns `Invalid`,
-// so every problem is reported at once and each carries a translation key.
-type Issue = { key: String, path: String, message: String }
+// A problem with a value: where it is (`path`), which rule it breaks (`rule`,
+// as `SignUp.age.adult`) and the numbers that rule states (`values`, as `min`),
+// for a program to write the message in the reader's language. `text` is an
+// English sentence where the maker of the issue has one. A `Validation<T>` is a
+// valid value or every problem at once.
+type Issue = { path: String, rule: String, values: Map<String, Int64>, text: Option<String> }
+
+// One rule of a type, as `checkRules` and `rulesOf` list it: its path, name and
+// numbers as an `Issue` has them, and whether it `holds`. `None` is a rule that
+// was not checked: no value is there, or a rule it reads after failed.
+type RuleCheck = { path: String, rule: String, values: Map<String, Int64>, holds: Option<Bool> }
 
 type Valid<T> = { value: T }
 
@@ -188,14 +194,32 @@ type ContractInfo = {
 // `members` are a record's fields (`args` = its type) or a union's
 // records (`args` = the record, none for one with no field), with its `///` on the declaration node 0 is; a
 // `TypeArg` holds no doc. `predicate` is the `where` written on the node.
+// `rules` are the rules of that `where`, one for each.
 type TypeNode = {
     kind: String,
     name: String,
     spelling: String,
     args: Array<Int64>,
     members: Array<TypeMember>,
-    predicate: String
+    predicate: String,
+    rules: Array<TypeRule>
 }
+
+// One rule of a `where`. `rule` is its full name, as an `Issue` has it, and
+// `named` whether the source names it. `values` are the numbers it states. In a
+// `TypeArg`, `call` is the function that decides it, `reads` the node's members
+// it reads (none: it reads the value), and `traps` whether it may trap on a value
+// that breaks a rule before it.
+type TypeRule = {
+    rule: String,
+    named: Bool,
+    values: Array<RuleValue>,
+    call: String,
+    reads: Array<Int64>,
+    traps: Bool
+}
+
+type RuleValue = { name: String, value: Int64 }
 
 type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 
@@ -206,8 +230,7 @@ type TypeMember = { name: String, args: Array<Int64>, doc: Option<String> }
 // spelling, `record`, `option`, `array`, `map`, `result` or `cases` (a union of
 // records), `where` for a declared type with a `where` clause, or `union` for a union of validated
 // types. A `where` node's `args` hold its base, its `members` the fields its
-// predicate binds (none: it binds the value), and its `predicate` the sentence
-// a failed check reports. A `union` node is a `where` node whose `members`
+// predicate binds (none: it binds the value), and its `predicate` its name. A `union` node is a `where` node whose `members`
 // name the member types: its value holds where one member's predicate does. A recursive type
 // points back at its own node. `spelling` is the type as generated code
 // writes it.
@@ -215,9 +238,10 @@ type TypeArg = { roots: Array<Int64>, nodes: Array<TypeArgNode> }
 
 // One node of a `TypeArg`: its shape, and its type as `Code`, which the
 // generator splices. The `ctors[i]` of a `result` or `cases` node builds and matches
-// `shape.members[i]`, whose `name` is the wire's. Only generation makes or reads
-// one.
-type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code> }
+// `shape.members[i]`, whose `name` is the wire's. `raw` is the type with no rule,
+// as `{ age: Int64 }` of `{ age: Int64 where value >= 18 }`, and `None` where the
+// two are one type. Only generation makes or reads one.
+type TypeArgNode = { shape: TypeNode, code: Code, ctors: Array<Code>, raw: Option<Code> }
 
 // One coloured run of `codeRuns`: a byte range of its source and the stylesheet
 // class that colours it.

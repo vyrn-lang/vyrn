@@ -4284,7 +4284,7 @@ impl<'a> Build<'a> {
         }
         let bound = |k: usize, e: Expr, body: Expr, line: usize| {
             Expr::matching(
-                Expr::call("Some", vec![owned(e)], line),
+                Expr::call(crate::sums::option().success(), vec![owned(e)], line),
                 vec![
                     MatchArm::new(
                         Pattern::Success(Binder::synthetic(link(k))),

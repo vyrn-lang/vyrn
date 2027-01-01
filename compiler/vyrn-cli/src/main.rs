@@ -1597,7 +1597,7 @@ fn main() -> Int64 {
         print("\{x.name}\t\{matchedMember(m, c, x.name)}")
     }
     for i in checkContract(m, c) {
-        print("\{i.key}\t\{i.path}\t\{i.message}")
+        print("\{i.rule}\t\{i.path}\t\{i.message()}")
     }
     return 0
 }

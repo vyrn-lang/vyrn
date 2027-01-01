@@ -523,7 +523,10 @@ fn drain(xs: modify Array<Int64>) -> Int64 {
         (out.status.success(), norm(&out.stderr))
     };
     assert_eq!(check(src), (true, String::new()));
-    let both = src.replace("xs.length > 0 decreases", "n < 9 && xs.length >= 0 decreases");
+    let both = src.replace(
+        "xs.length > 0 decreases",
+        "n < 9 && xs.length >= 0 decreases",
+    );
     let (ok, err) = check(&both);
     assert!(!ok && err.contains("may not fall on a turn"), "{err}");
 }

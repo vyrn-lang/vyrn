@@ -1,0 +1,8 @@
+// The value has the fields of the type, each without its rule.
+type Seats = { count: Int64 where value > 0 }
+type Draft = { number: Int64 }
+
+fn main() -> Int64 {
+    let v = validate<Seats>(Draft { number: 1 })
+    return 0
+}

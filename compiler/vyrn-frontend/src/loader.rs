@@ -1205,6 +1205,17 @@ pub const JSONDEC_PREFIX: &str = "jsondec$";
 /// reserved name. `fromJson<T>(s)` calls what it wrote for `T`.
 pub const JSON_DECODERS: &str = "jsondec$jsonDecoders";
 
+/// The reserved prefix of `std/validation`'s declarations.
+pub const VALIDATION_PREFIX: &str = "validation$";
+
+/// The builtins `std/validation` writes code for, each with its generator under its
+/// reserved name.
+pub const VALIDATORS: &[(&str, &str)] = &[
+    ("validate", "validation$validators"),
+    ("checkRules", "validation$ruleChecks"),
+    ("rulesOf", "validation$ruleLists"),
+];
+
 /// A Vyrn module a builtin's implementation lives in, and the reserved prefix
 /// its declarations are renamed to.
 pub struct RtModule {
@@ -1754,6 +1765,16 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Every,
     },
+    // What a failed rule pushes, for the decoders too, and the generators of `validate`,
+    // `checkRules` and `rulesOf`.
+    RtModule {
+        spec: "std/validation",
+        prefix: VALIDATION_PREFIX,
+        desugared: &["fromJson", "validate", "checkRules", "rulesOf"],
+        always: false,
+        global: true,
+        entries: Entries::Every,
+    },
     // `stringFromBytes` is an `intrinsic fn` here, beside its check
     // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/mem`.
     //
@@ -1992,7 +2013,7 @@ pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
 ///
 /// `contractOf(C)` calls the entry `vyrn-genwasm` appends for `C` and hands on
 /// nothing. `toJson(x)` calls what [`JSON_ENCODERS`] wrote for `x`'s type, and
-/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`. The builder and the
+/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`; so do [`VALIDATORS`]. The builder and the
 /// emitter treat it as a call only where the program declares it.
 pub fn routed_callee<'e>(
     name: &str,
@@ -2007,6 +2028,10 @@ pub fn routed_callee<'e>(
         ("toJson", _, [a]) => Some((crate::gen::derived_name(JSON_ENCODERS, &ty_of(a)?), args)),
         ("fromJson", [Arg::Type(t)], [_]) => {
             Some((crate::gen::derived_name(JSON_DECODERS, t), args))
+        }
+        (_, [Arg::Type(t)], _) => {
+            let (_, g) = VALIDATORS.iter().find(|(n, _)| *n == name)?;
+            Some((crate::gen::derived_name(g, t), args))
         }
         _ => None,
     }

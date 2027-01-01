@@ -2,20 +2,18 @@
 import { setDraftBody, setDraftLang, setDraftTitle, submitCreate } from "../../client/draft"
 import { i18n } from "std/i18n"
 import { tBinCreate, tBinTitleField, tBinLangLabel, tBinBodyField, tBinSave, tIssueTitleLong, tIssueLangUnknown, tIssueBodyEmpty } from i18n("../../strings")
-import { client } from "std/rpc"
-import { RpcIssue } from client("../../server/api")
 props {
     draftTitle: String,
     draftLang: String,
     draftBody: String,
-    issues: Array<RpcIssue>,
+    issues: Array<Issue>,
 }
 
 /// The localized text for one issue, mapped through (key, path) with a FALLBACK to
 /// the wire message — so an unknown future issue still shows something (today's
 /// text), never nothing. The canonical wire wording itself is unchanged.
-fn issueText(iss: RpcIssue) -> String {
-    if iss.key == "validate" {
+fn issueText(iss: Issue) -> String {
+    if let None = iss.text {
         if iss.path == "title" {
             return tIssueTitleLong()
         }
@@ -26,12 +24,12 @@ fn issueText(iss: RpcIssue) -> String {
             return tIssueBodyEmpty()
         }
     }
-    return iss.message.copy()
+    return iss.message()
 }
 
 /// The localized text of the FIRST issue at `path` ("" when clean), for the span
 /// under each field.
-fn issueFor(issues: Array<RpcIssue>, path: String) -> String {
+fn issueFor(issues: Array<Issue>, path: String) -> String {
     for iss in issues {
         if iss.path == path {
             return issueText(iss)
@@ -41,7 +39,7 @@ fn issueFor(issues: Array<RpcIssue>, path: String) -> String {
 }
 
 /// Issues whose path matches NO field, joined for a single form-level line.
-fn formIssues(issues: Array<RpcIssue>) -> String {
+fn formIssues(issues: Array<Issue>) -> String {
     let mut out = ""
     for iss in issues {
         if iss.path != "title" && iss.path != "lang" && iss.path != "body" {

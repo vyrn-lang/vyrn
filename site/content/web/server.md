@@ -67,7 +67,7 @@ A type describes the JSON a request may contain:
 $ curl localhost:8080/notes -d '{"text":"buy milk"}'
 {"id":1,"text":"buy milk"}
 $ curl localhost:8080/notes -d '{"text":""}'
-[{"key":"validate","path":"text","message":"validation failed for `NewNote.text`"}]
+[{"path":"text","rule":"NewNote.text","values":{"minLength":1,"maxLength":80}}]
 ```
 
 ## Forms and uploads {#forms}

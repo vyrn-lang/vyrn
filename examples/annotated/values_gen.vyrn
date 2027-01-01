@@ -46,7 +46,7 @@ export gen fn readBack(path: String) -> Code {
         for a in f.annotations {
             let text = match fromJson<Every>(a.value) {
                 Valid(every) => toJson(every),
-                Invalid(issues) => issues[0].path + ": " + issues[0].message,
+                Invalid(issues) => issues[0].path + ": " + issues[0].message(),
             }
             out.push(vyrn"\{text}")
         }

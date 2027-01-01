@@ -148,7 +148,7 @@ fn main() -> Int64 {
                     d.issues = d.issues + iss.length
                     if r == 0 {
                         for x in iss {
-                            print("line \{(i + 1).toString()}: \{x.key} | \{x.path} | \{x.message}")
+                            print("line \{(i + 1).toString()}: \{x.rule} | \{x.path} | \{x.message()}")
                         }
                     }
                 }

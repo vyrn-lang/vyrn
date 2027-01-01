@@ -3629,7 +3629,7 @@ gen fn vyxFinish(comps: consume Array<VyxComp>, errs: Array<VyxErr>, dir: String
     // An issue against the `Component` contract is a load diagnostic.
     let mut issues: Array<VyxErr> = []
     for iss in checkContract(vyxEmittedInterface(comps), contractOf(Component)) {
-        issues.push(vyxErrHere(iss.message))
+        issues.push(vyxErrHere(iss.message()))
     }
     if issues.length > 0 {
         return vyxReports(issues)

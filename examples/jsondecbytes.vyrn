@@ -23,7 +23,7 @@ type Rect = { width: Int64, height: Int64 }
 type Shape = Dot | Circle | Rect
 
 fn issue(i: Issue) -> String {
-    return i.key + "@" + i.path + ": " + i.message
+    return i.rule + "@" + i.path + ": " + i.message()
 }
 
 fn issues(iss: Array<Issue>) -> String {
@@ -163,9 +163,9 @@ test "a type mismatch says expected X, found Y, at the failing path" {
 test "issues accumulate, in path order, and do not stop at the first" {
     assertEq(
         famOf("{\"sur\":\"a\",\"kids\":[{\"name\":\"k\",\"age\":0},{\"age\":300}]}"),
-        "validate@kids[0].age: validation failed for `Age` "
+        "Age@kids[0].age: validation failed for `Age` "
         + "| json.missing@kids[1].name: missing required field `name` "
-        + "| validate@kids[1].age: validation failed for `Age`",
+        + "| Age@kids[1].age: validation failed for `Age`",
     )
 }
 
@@ -183,7 +183,7 @@ test "every scalar can fail, and each failure is its own issue" {
 
 test "a refined scalar accumulates rather than trapping" {
     assertEq(ageOf("42"), "ok 42")
-    assertEq(ageOf("0"), "validate@: validation failed for `Age`")
+    assertEq(ageOf("0"), "Age@: validation failed for `Age`")
     assertEq(ageOf("\"7\""), "json.type@: expected integer, found string")
 }
 

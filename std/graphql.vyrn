@@ -1026,7 +1026,7 @@ export to "./graphql" fn gqlArgError(field: String, issues: Array<Issue>) -> Str
         if i.path != "" {
             out = out + i.path + ": "
         }
-        out = out + i.message
+        out = out + i.message()
     }
     return out + "."
 }

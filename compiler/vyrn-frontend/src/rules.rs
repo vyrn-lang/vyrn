@@ -556,6 +556,9 @@ rules! {
     FnTypeTakesFn {} "a function type may not take another function value";
     DefaultMismatch { where_, vty, ty } "{where_} defaults to {vty}, but is declared `{ty}`";
     FnTypeWhere {} "a function type cannot carry a `where` predicate";
+    RuleNameTaken { name, ty }
+        "`{ty}` has two rules or a rule and a field named `{name}`, and a failure names one: \
+        give the rule a name of its own";
     DuplicateField { field, record } "duplicate field `{field}` in record `{record}`";
     GenericRefinement { name, param }
         "`{name}` is a refinement type, so it takes no type parameter `{param}`: declare \
@@ -920,6 +923,11 @@ rules! {
         "`contractOf` needs a declared contract name; \
         `{cn}` is not a contract";
     ContractOfName {} "`contractOf` needs a contract name";
+    NoRuleToCheck { name, t }
+        "`{name}` has no rule of `{t}` to check: neither it nor a part of it states a `where`, \
+        or the part is in a union of records or a type that holds itself, whose values are \
+        checked where they are made";
+    UnruledArg { name, got, raw } "`{name}` takes a value of `{raw}`, got {got}";
     ToJsonArity { got } "`toJson` takes 1 argument (a value), got {got}";
     ToJsonUncodable { off } "`toJson` cannot encode `{off}` (not a codable type)";
     ListType { other } "`@list` needs an Array, found {other}";

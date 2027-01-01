@@ -21,7 +21,7 @@ export fn data() -> ParamQuery<Params, Validation<Data>> {
 /// from the id — except id 0, which has no user and yields an `Invalid`.
 fn fetchUser(p: Params) -> Validation<Data> {
     if p.id == 0 {
-        return Invalid([Issue { key: "user.missing", path: "id", message: "no user with id 0" }])
+        return Invalid([Issue { path: "id", rule: "user.missing", values: [:], text: Some("no user with id 0") }])
     }
     return Valid(Data { name: "user\{p.id}", age: 30 })
 }

@@ -271,7 +271,7 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
         }
         Invalid(issues) => {
             for i in issues {
-                printError("error: \{i.message}")
+                printError("error: \{i.message()}")
             }
             return 2
         }

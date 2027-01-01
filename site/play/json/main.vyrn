@@ -23,7 +23,7 @@ fn receive(text: String) {
         // Every problem is reported, each with the path of its value.
         Invalid(issues) => {
             for issue in issues {
-                print("refused \{issue.path}: \{issue.message}")
+                print("refused \{issue.path}: \{issue.message()}")
             }
         },
     }

@@ -18,6 +18,10 @@ use common::run_compiled;
 const RT_FILES: &[(&str, &str)] = &[
     ("std/json.vyrn", include_str!("../../../std/json.vyrn")),
     (
+        "std/validation.vyrn",
+        include_str!("../../../std/validation.vyrn"),
+    ),
+    (
         "std/jsonread.vyrn",
         include_str!("../../../std/jsonread.vyrn"),
     ),
@@ -700,7 +704,7 @@ fn main() -> Int64 {
         let root = "type Valid = { n: Int64 } \n type Issue = { t: Int64 } \n\
                     type Value = Issue | Port \n type Port = { p: Int64 } \n\
                     fn read(s: String) -> Int64 { return match fromJson<Port>(s) { \n\
-                        Valid(v) => v.p, Invalid(is) => is[0].message.byteLength } } \n\
+                        Valid(v) => v.p, Invalid(is) => is[0].message().byteLength } } \n\
                     fn main() -> Int64 { let w: Value = Issue { t: 1 } \n\
                         if toJson(w) != \"{\\\"Issue\\\":{\\\"t\\\":1}}\" { return 1 } \n\
                         if read(\"{}\") == 0 { return 2 } \n\
