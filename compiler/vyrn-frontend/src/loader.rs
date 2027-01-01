@@ -2169,6 +2169,7 @@ pub fn load_with_origins(
 ) {
     let read_parse = crate::prof::phase("load: read+parse+resolve");
     let loaded = load_modules(root_source, root_path, opts, resolver, engine);
+    crate::pack::save();
     drop(read_parse);
     match loaded {
         Err((diags, origins)) => (Err(diags), origins, Vec::new(), Vec::new(), None),
