@@ -1,0 +1,481 @@
+/// Shapes in a plane and in space: the nearest place of one to a point, where a ray meets it, and the box around it.
+///
+/// Most shapes take the type of their places: a `Ball<Vec2>` is a circle and a `Ball<Vec3>` a ball.
+/// [`std/geometry/nearby`] searches many shapes at once.
+
+import { assert, assertEq, panic } from "std/assert"
+import { Vec2, Vec3, Vector, vec2, vec3 } from "std/graphics/vector"
+import { abs, clamp, max, min } from "std/math"
+import { float32FromBits } from "std/numbers"
+import { isNone } from "std/option"
+
+/// A shape that ends on every side, whose places are of the type `Place`. A program's own type may be one.
+export protocol Shape {
+    type Place
+
+    /// The place of the shape nearest to `p`: `p` itself if it lies inside.
+    fn nearest(self, p: Place) -> Place
+
+    /// Where `ray` first meets the surface, or `None` if it never does. A ray that starts inside
+    /// meets the surface where it leaves.
+    fn hit(self, ray: Ray<Place>) -> Option<Hit<Place>>
+
+    /// The smallest box that holds the shape.
+    fn bounds(self) -> Box<Place>
+}
+
+/// A line from one place on and on. Made by `ray(..)` or `Ray.between(..)`.
+export type Ray<V> = { from: V, way: V }
+
+/// Where a ray meets a surface. `normal` has length 1 and points out of the shape.
+export type Hit<V> = { export distance: Float32, export at: V, export normal: V }
+
+/// A circle or a ball.
+export type Ball<V> = { export at: V, export radius: Float32 }
+
+/// A rectangle or a box whose sides follow the axes, from its lowest corner to its highest.
+export type Box<V> = { export low: V, export high: V }
+
+/// Every place within `radius` of the line from `a` to `b`: the line itself if `radius` is 0.
+export type Capsule<V> = { export a: V, export b: V, export radius: Float32 }
+
+/// A flat triangle in space. Its normal points to the viewer if `a`, `b` and `c` go against the clock.
+export type Triangle = { export a: Vec3, export b: Vec3, export c: Vec3 }
+
+/// The half of space at and below a flat surface. Made by `plane(..)`.
+export type Plane = { normal: Vec3, height: Float32 }
+
+/// The ray from `from` in the direction `along`, which may have any length but 0.
+export fn ray<V: Vector>(from: V, along: V) -> Ray<V> {
+    return Ray { from: from.copy(), way: scale(along, 1.0 / length(along)) }
+}
+
+impl<V: Vector> Ray<V> {
+    /// The ray from `from` through `to`.
+    fn between(from: V, to: V) -> Ray<V> { return ray(from, to - from) }
+
+    /// The place `distance` along the ray. That at 0 is its start.
+    fn at(self, distance: Float32) -> V { return self.from + scale(self.way, distance) }
+
+    /// Its direction, of length 1.
+    fn direction(self) -> V { return self.way.copy() }
+}
+
+/// The half of space below the surface through `at` whose upper side `normal` points to.
+export fn plane(at: Vec3, normal: Vec3) -> Plane {
+    let n = normal.unit()
+    return Plane { normal: n, height: n.dot(at) }
+}
+
+impl Plane {
+    /// How far `p` is above the surface, or below it if less than 0.
+    fn above(self, p: Vec3) -> Float32 { return self.normal.dot(p) - self.height }
+
+    /// `p` itself if it is at or below the surface, otherwise the place of the surface nearest to it.
+    fn nearest(self, p: Vec3) -> Vec3 {
+        let up = self.above(p)
+        return if up <= 0.0 { p } else { p - self.normal * up }
+    }
+
+    /// Where `ray` meets the surface, from either side.
+    fn hit(self, ray: Ray<Vec3>) -> Option<Hit<Vec3>> {
+        let far = -self.above(ray.from) / self.normal.dot(ray.way)
+        // A ray along the surface gives an infinity or a NaN.
+        if !(far >= 0.0) || far - far != 0.0 {
+            return None
+        }
+        return Some(Hit { distance: far, at: ray.at(far), normal: self.normal })
+    }
+}
+
+/// How far `p` is from `shape`: 0 inside it.
+export fn distance<S: Shape<Place = V>, V: Vector>(shape: S, p: V) -> Float32 {
+    return length(p - shape.nearest(p))
+}
+
+/// Whether `ball` and `shape` have a place in common.
+export fn touches<S: Shape<Place = V>, V: Vector>(shape: S, ball: Ball<V>) -> Bool {
+    let d = ball.at - shape.nearest(ball.at)
+    return dot(d, d) <= ball.radius * ball.radius
+}
+
+/// The dot product, for a type that only its bound names.
+export to "std/geometry/nearby" fn dot<V: Vector>(a: V, b: V) -> Float32 {
+    let mut sum: Float32 = 0.0
+    for i in 0..V.PARTS {
+        sum += a.part(i) * b.part(i)
+    }
+    return sum
+}
+
+fn scale<V: Vector>(v: V, k: Float32) -> V { return V.of(i -> v.part(i) * k) }
+
+/// The length of `v`, for a type that only its bound names.
+export to "std/geometry/nearby" fn length<V: Vector>(v: V) -> Float32 { return dot(v, v).sqrt() }
+
+// The part of a ray inside a shape without dents, from `in` to `out`. It misses if `out` is less.
+type Span = { enter: Float32, leave: Float32 }
+
+fn none() -> Span { return Span { enter: infinity(), leave: -infinity() } }
+
+fn always() -> Span { return Span { enter: -infinity(), leave: infinity() } }
+
+fn infinity() -> Float32 { return float32FromBits(2139095040) }
+
+impl Span {
+    // From the first place of either to the last.
+    fn join(self, other: Span) -> Span {
+        return Span { enter: min(self.enter, other.enter), leave: max(self.leave, other.leave) }
+    }
+}
+
+// The first end of `s` that is not behind the ray.
+fn first(s: Span) -> Option<Float32> {
+    if !(s.enter <= s.leave) || s.leave < 0.0 {
+        return None
+    }
+    return Some(if s.enter < 0.0 { s.leave } else { s.enter })
+}
+
+fn ballSpan<V: Vector>(at: V, radius: Float32, ray: Ray<V>) -> Span {
+    let to = at - ray.from
+    let middle = dot(to, ray.way)
+    // From the middle of the ball to the nearest place of the ray.
+    let off = to - scale(ray.way, middle)
+    let rest = radius * radius - dot(off, off)
+    if rest < 0.0 {
+        return none()
+    }
+    let half = rest.sqrt()
+    return Span { enter: middle - half, leave: middle + half }
+}
+
+impl<V: Vector> Shape for Ball<V> {
+    type Place = V
+
+    fn nearest(self, p: V) -> V {
+        let d = p - self.at
+        let long = length(d)
+        return if long <= self.radius { p.copy() } else { self.at + scale(d, self.radius / long) }
+    }
+
+    fn hit(self, ray: Ray<V>) -> Option<Hit<V>> {
+        let Some(far) = first(ballSpan(self.at, self.radius, ray)) else { return None }
+        let at = ray.at(far)
+        let out = at - self.at
+        return Some(Hit { distance: far, at: at, normal: scale(out, 1.0 / length(out)) })
+    }
+
+    fn bounds(self) -> Box<V> { return Box.around(self.at).grown(self.radius) }
+}
+
+impl<V: Vector> Box<V> {
+    /// The box of one place.
+    fn around(p: V) -> Box<V> { return Box { low: p.copy(), high: p.copy() } }
+
+    /// The smallest box that holds both.
+    fn with(self, other: Box<V>) -> Box<V> {
+        return Box {
+            low: V.of(i -> min(self.low.part(i), other.low.part(i))),
+            high: V.of(i -> max(self.high.part(i), other.high.part(i))),
+        }
+    }
+
+    /// The box with each side moved out by `by`.
+    fn grown(self, by: Float32) -> Box<V> {
+        return Box {
+            low: V.of(i -> self.low.part(i) - by),
+            high: V.of(i -> self.high.part(i) + by),
+        }
+    }
+
+    fn middle(self) -> V { return V.of(i -> (self.low.part(i) + self.high.part(i)) * 0.5) }
+
+    /// Whether `p` is inside or on the edge.
+    fn holds(self, p: V) -> Bool {
+        let mut inside = true
+        for i in 0..V.PARTS {
+            inside = inside && self.low.part(i) <= p.part(i) && p.part(i) <= self.high.part(i)
+        }
+        return inside
+    }
+
+    /// Whether both have a place in common. An edge counts.
+    fn meets(self, other: Box<V>) -> Bool {
+        let mut near = true
+        for i in 0..V.PARTS {
+            near = near
+                && self.low.part(i) <= other.high.part(i)
+                && other.low.part(i) <= self.high.part(i)
+        }
+        return near
+    }
+}
+
+// The part of `ray` between the two sides of a box at axis `i`.
+fn between<V: Vector>(box: Box<V>, ray: Ray<V>, i: Int64) -> Span {
+    let (from, way) = (ray.from.part(i), ray.way.part(i))
+    let (low, high) = (box.low.part(i) - from, box.high.part(i) - from)
+    if way == 0.0 {
+        return if low <= 0.0 && high >= 0.0 { always() } else { none() }
+    }
+    let (a, b) = (low / way, high / way)
+    return Span { enter: min(a, b), leave: max(a, b) }
+}
+
+/// How far along `ray` the box begins: 0 if the ray starts inside, and infinity if it misses.
+export to "std/geometry/nearby" fn enters<V: Vector>(box: Box<V>, ray: Ray<V>) -> Float32 {
+    let s = boxSpan(box, ray)
+    return if s.enter <= s.leave && s.leave >= 0.0 { max(s.enter, 0.0) } else { infinity() }
+}
+
+fn boxSpan<V: Vector>(box: Box<V>, ray: Ray<V>) -> Span {
+    let mut s = always()
+    for i in 0..V.PARTS {
+        let one = between(box, ray, i)
+        s = Span { enter: max(s.enter, one.enter), leave: min(s.leave, one.leave) }
+    }
+    return s
+}
+
+impl<V: Vector> Shape for Box<V> {
+    type Place = V
+
+    fn nearest(self, p: V) -> V {
+        return V.of(i -> clamp(p.part(i), self.low.part(i), self.high.part(i)))
+    }
+
+    fn hit(self, ray: Ray<V>) -> Option<Hit<V>> {
+        let Some(far) = first(boxSpan(self, ray)) else { return None }
+        // The side is the one whose crossing is at `far`.
+        let mut side = 0
+        for i in 0..V.PARTS {
+            let s = between(self, ray, i)
+            if s.enter == far || s.leave == far {
+                side = i
+            }
+        }
+        let at = ray.at(far)
+        let up: Float32 = if at.part(side) * 2.0 > self.low.part(side) + self.high.part(side) {
+            1.0
+        } else {
+            -1.0
+        }
+        return Some(Hit {
+            distance: far,
+            at: at,
+            normal: V.of(i -> if i == side { up } else { 0.0 }),
+        })
+    }
+
+    fn bounds(self) -> Box<V> { return self.copy() }
+}
+
+// The place of the line from `a` to `b` nearest to `p`.
+fn onLine<V: Vector>(a: V, b: V, p: V) -> V {
+    let way = b - a
+    let long = dot(way, way)
+    let k = if long > 0.0 { clamp(dot(p - a, way) / long, 0.0, 1.0) } else { 0.0 }
+    return a + scale(way, k)
+}
+
+impl<V: Vector> Shape for Capsule<V> {
+    type Place = V
+
+    fn nearest(self, p: V) -> V {
+        let end = Ball { at: onLine(self.a, self.b, p), radius: self.radius }
+        return end.nearest(p)
+    }
+
+    fn hit(self, ray: Ray<V>) -> Option<Hit<V>> {
+        // The two round ends and the tube between them. They overlap, so the ray is inside from the
+        // first place it enters one to the last where it leaves one.
+        let s = tubeSpan(self, ray)
+            .join(ballSpan(self.a, self.radius, ray))
+            .join(ballSpan(self.b, self.radius, ray))
+        let Some(far) = first(s) else { return None }
+        let at = ray.at(far)
+        let out = at - onLine(self.a, self.b, at)
+        return Some(Hit { distance: far, at: at, normal: scale(out, 1.0 / length(out)) })
+    }
+
+    fn bounds(self) -> Box<V> {
+        return Box.around(self.a).with(Box.around(self.b)).grown(self.radius)
+    }
+}
+
+// The part of `ray` within the radius of the line through both ends, and between the two.
+fn tubeSpan<V: Vector>(c: Capsule<V>, ray: Ray<V>) -> Span {
+    let line = c.b - c.a
+    let long = length(line)
+    if long == 0.0 {
+        return none()
+    }
+    let axis = scale(line, 1.0 / long)
+    let from = ray.from - c.a
+    let (way, start) = (dot(ray.way, axis), dot(from, axis))
+    // What is left of the ray with its part along the axis taken out.
+    let (side, off) = (ray.way - scale(axis, way), from - scale(axis, start))
+    let (a, b) = (dot(side, side), dot(side, off))
+    let rest = c.radius * c.radius - dot(off, off)
+    let mut round = if rest >= 0.0 { always() } else { none() }
+    if a > 0.0 {
+        let under = b * b + a * rest
+        if under < 0.0 {
+            return none()
+        }
+        let half = under.sqrt()
+        round = Span { enter: (-b - half) / a, leave: (half - b) / a }
+    }
+    if way == 0.0 {
+        return if start >= 0.0 && start <= long { round } else { none() }
+    }
+    let (x, y) = (-start / way, (long - start) / way)
+    return Span { enter: max(round.enter, min(x, y)), leave: min(round.leave, max(x, y)) }
+}
+
+impl Shape for Triangle {
+    type Place = Vec3
+
+    fn nearest(self, p: Vec3) -> Vec3 {
+        let (ab, ac, ap) = (self.b - self.a, self.c - self.a, p - self.a)
+        let n = ab.cross(ac)
+        // Above the inside of the triangle if it is on the inner side of each edge.
+        let inside = ab.cross(ap).dot(n) >= 0.0
+            && ap.cross(ac).dot(n) >= 0.0
+            && (self.c - self.b).cross(p - self.b).dot(n) >= 0.0
+        if inside && n.dot(n) > 0.0 {
+            return p - n * (n.dot(ap) / n.dot(n))
+        }
+        let mut best = onLine(self.a, self.b, p)
+        for q in [onLine(self.b, self.c, p), onLine(self.c, self.a, p)] {
+            if (q - p).length() < (best - p).length() {
+                best = q
+            }
+        }
+        return best
+    }
+
+    fn hit(self, ray: Ray<Vec3>) -> Option<Hit<Vec3>> {
+        let (ab, ac) = (self.b - self.a, self.c - self.a)
+        let p = ray.way.cross(ac)
+        let size = ab.dot(p)
+        if size == 0.0 {
+            return None
+        }
+        let from = ray.from - self.a
+        let u = from.dot(p) / size
+        let q = from.cross(ab)
+        let v = ray.way.dot(q) / size
+        let far = ac.dot(q) / size
+        if u < 0.0 || v < 0.0 || u + v > 1.0 || far < 0.0 {
+            return None
+        }
+        return Some(Hit { distance: far, at: ray.at(far), normal: ab.cross(ac).unit() })
+    }
+
+    fn bounds(self) -> Box<Vec3> {
+        return Box.around(self.a).with(Box.around(self.b)).with(Box.around(self.c))
+    }
+}
+
+// A place alone is a shape too, which no ray meets.
+impl Shape for Vec2 {
+    type Place = Vec2
+    fn nearest(self, p: Vec2) -> Vec2 { return self }
+    fn hit(self, ray: Ray<Vec2>) -> Option<Hit<Vec2>> { return None }
+
+    fn bounds(self) -> Box<Vec2> { return Box.around(self) }
+}
+
+impl Shape for Vec3 {
+    type Place = Vec3
+    fn nearest(self, p: Vec3) -> Vec3 { return self }
+    fn hit(self, ray: Ray<Vec3>) -> Option<Hit<Vec3>> { return None }
+
+    fn bounds(self) -> Box<Vec3> { return Box.around(self) }
+}
+
+fn near(a: Float32, b: Float32) -> Bool { return abs(a - b) < 0.00001 }
+
+test "a ray meets each shape where it should" {
+    let from = vec3(0.0, 0.25, -5.0)
+    let ahead = ray(from, vec3(0.0, 0.0, 3.0))
+    let ball = Ball { at: vec3(0.0, 0.25, 0.0), radius: 1.0 }
+    let box = Box { low: vec3(-1.0, -1.0, -2.0), high: vec3(1.0, 1.0, 2.0) }
+    let pill = Capsule { a: vec3(-1.0, 0.25, 0.0), b: vec3(1.0, 0.25, 0.0), radius: 0.5 }
+    let flat = Triangle {
+        a: vec3(-1.0, -1.0, 1.0),
+        b: vec3(1.0, -1.0, 1.0),
+        c: vec3(0.0, 2.0, 1.0),
+    }
+    let wall = plane(vec3(7.0, 7.0, 3.0), vec3(0.0, 0.0, -2.0))
+    let out = vec3(0.0, 0.0, -1.0)
+    for (hit, far, normal) in [
+        (ball.hit(ahead), 4.0, out),
+        (box.hit(ahead), 3.0, out),
+        (pill.hit(ahead), 4.5, out),
+        (flat.hit(ahead), 6.0, vec3(0.0, 0.0, 1.0)),
+        (wall.hit(ahead), 8.0, out),
+    ] {
+        let Some(h) = hit else { panic("the ray misses") }
+        assert(near(h.distance, Float32(far)))
+        assertEq(h.at, vec3(0.0, 0.25, h.distance - 5.0))
+        assertEq(h.normal, normal)
+    }
+    // Beside, behind and away from each.
+    for miss in [ray(vec3(0.0, 9.0, -5.0), vec3(0.0, 0.0, 1.0)), ray(from, vec3(0.0, 0.1, -1.0))] {
+        assert(
+            isNone(ball.hit(miss))
+                && isNone(box.hit(miss))
+                && isNone(pill.hit(miss))
+                && isNone(flat.hit(miss)),
+        )
+    }
+    assert(isNone(wall.hit(ray(from, vec3(1.0, 0.0, 0.0)))))
+}
+
+test "a ray from the inside meets the surface where it leaves" {
+    let ahead = ray(vec3(0.5, 0.0, 0.0), vec3(1.0, 0.0, 0.0))
+    let x = vec3(1.0, 0.0, 0.0)
+    for hit in [
+        Ball { at: vec3(0.0, 0.0, 0.0), radius: 2.0 }.hit(ahead),
+        Box { low: vec3(-2.0, -1.0, -1.0), high: vec3(2.0, 1.0, 1.0) }.hit(ahead),
+        Capsule { a: vec3(-1.0, 0.0, 0.0), b: vec3(1.0, 0.0, 0.0), radius: 1.0 }.hit(ahead),
+    ] {
+        let Some(h) = hit else { panic("the ray misses") }
+        assert(near(h.distance, 1.5))
+        assertEq(h.normal, x)
+    }
+}
+
+test "the nearest place of a shape is on its edge, or the point itself inside" {
+    let flat = Triangle { a: vec3(0.0, 0.0, 0.0), b: vec3(4.0, 0.0, 0.0), c: vec3(0.0, 4.0, 0.0) }
+    assertEq(flat.nearest(vec3(1.0, 1.0, 3.0)), vec3(1.0, 1.0, 0.0))
+    assertEq(flat.nearest(vec3(2.0, -3.0, 0.0)), vec3(2.0, 0.0, 0.0))
+    assertEq(flat.nearest(vec3(3.0, 3.0, 1.0)), vec3(2.0, 2.0, 0.0))
+    assertEq(flat.nearest(vec3(-1.0, -1.0, 1.0)), vec3(0.0, 0.0, 0.0))
+    // In a plane the same shapes are a circle, a rectangle and a rounded line.
+    assertEq(distance(Ball { at: vec2(0.0, 0.0), radius: 1.0 }, vec2(3.0, 4.0)), 4.0)
+    assertEq(distance(Box { low: vec2(0.0, 0.0), high: vec2(2.0, 1.0) }, vec2(5.0, 5.0)), 5.0)
+    assertEq(
+        distance(Capsule { a: vec2(0.0, 0.0), b: vec2(4.0, 0.0), radius: 0.5 }, vec2(2.0, 3.0)),
+        2.5,
+    )
+    assertEq(distance(Ball { at: vec2(0.0, 0.0), radius: 1.0 }, vec2(0.5, 0.0)), 0.0)
+    assert(touches(
+        Box { low: vec2(0.0, 0.0), high: vec2(1.0, 1.0) },
+        Ball { at: vec2(2.0, 1.0), radius: 1.0 },
+    ))
+}
+
+test "boxes that share an edge meet" {
+    let a = Box { low: vec2(0.0, 0.0), high: vec2(1.0, 1.0) }
+    assert(a.meets(Box { low: vec2(1.0, 0.5), high: vec2(2.0, 2.0) }))
+    assert(!a.meets(Box { low: vec2(0.5, 1.5), high: vec2(2.0, 2.0) }))
+    assertEq(
+        a.with(Box.around(vec2(3.0, -1.0))),
+        Box { low: vec2(0.0, -1.0), high: vec2(3.0, 1.0) },
+    )
+    assert(a.holds(vec2(1.0, 0.0)) && !a.holds(vec2(1.5, 0.0)))
+}

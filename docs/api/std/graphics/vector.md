@@ -2,6 +2,23 @@
 
 Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
 
+## Vector
+
+```vyrn
+protocol Vector { fn part(self, i: Int64) -> Float32; fn of(f: fn(Int64) -> Float32) -> Self }
+```
+
+What the shapes of `std/geometry` ask of a place: `Vec2` is one in a plane and `Vec3` one in space. A
+program's own type may be one too.
+
+### `fn part(self, i: Int64) -> Float32`
+
+Part `i`, from 0.
+
+### `fn of(f: fn(Int64) -> Float32) -> Self`
+
+The place whose part `i` is `f(i)`.
+
 ## Vec2
 
 ```vyrn

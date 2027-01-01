@@ -2,6 +2,19 @@
 
 import { assertEq } from "std/assert"
 
+/// What the shapes of `std/geometry` ask of a place: `Vec2` is one in a plane and `Vec3` one in space. A
+/// program's own type may be one too.
+export protocol Vector: Add + Sub {
+    /// How many parts it has.
+    let PARTS: Int64
+
+    /// Part `i`, from 0.
+    fn part(self, i: Int64) -> Float32
+
+    /// The place whose part `i` is `f(i)`.
+    fn of(f: fn(Int64) -> Float32) -> Self
+}
+
 /// A pair, such as a place in a picture.
 export type Vec2 = { export x: Float32, export y: Float32 }
 
@@ -83,6 +96,26 @@ impl Mul for Vec4 {
     type Other = Float32
     type Output = Vec4
     fn mul(self, k: Float32) -> Vec4 { return vec4(self.x * k, self.y * k, self.z * k, self.w * k) }
+}
+
+impl Vector for Vec2 {
+    let PARTS: Int64 = 2
+    fn part(self, i: Int64) -> Float32 { return if i == 0 { self.x } else { self.y } }
+    fn of(f: fn(Int64) -> Float32) -> Vec2 { return vec2(f(0), f(1)) }
+}
+
+impl Vector for Vec3 {
+    let PARTS: Int64 = 3
+
+    fn part(self, i: Int64) -> Float32 {
+        return match i {
+            0 => self.x,
+            1 => self.y,
+            _ => self.z,
+        }
+    }
+
+    fn of(f: fn(Int64) -> Float32) -> Vec3 { return vec3(f(0), f(1), f(2)) }
 }
 
 impl Vec2 {
