@@ -3025,6 +3025,18 @@ import cycle: {cycle} -> {key}
 
 cannot load `{key}`: {why}
 
+## NoStdModule
+
+std has no module `{module}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r415_an_import_of_no_std_module.vyrn)
+
+## MovedStdModule
+
+std has no module `{module}`: import {homes}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r416_an_import_of_a_name_from_another_std_module.vyrn)
+
 ## LawLost
 
 `{name}` no longer promises `{clause}`, which `{lock}` records and a caller outside the build may rest on

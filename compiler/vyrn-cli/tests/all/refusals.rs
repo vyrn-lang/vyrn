@@ -1441,6 +1441,18 @@ fn census() -> Vec<Row> {
             "a region with an `else` may not take `text` from outside it, because the `else` finds it as it was before the region",
             Kernel::Its,
         ),
+        row(
+            "r415_an_import_of_no_std_module.vyrn",
+            "an import names a module that std has",
+            "std has no module `std/nowhere`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r416_an_import_of_a_name_from_another_std_module.vyrn",
+            "an import of a std module that does not exist is told where its names are",
+            "std has no module `std/filesystem`: import `readFile` from `std/fs`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 

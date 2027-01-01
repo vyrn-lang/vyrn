@@ -1745,6 +1745,8 @@ compiler/vyrn-cli/tests/refusals/r411_an_allocator_that_prints.vyrn	0	cbf29ce484
 compiler/vyrn-cli/tests/refusals/r412_an_impl_that_states_more_effects.vyrn	0	cbf29ce484222325	20	20	20f61823de286681
 compiler/vyrn-cli/tests/refusals/r413_an_outside_value_renamed_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	19	cd2c20f9e65ac5b0
 compiler/vyrn-cli/tests/refusals/r414_an_outside_payload_taken_in_a_region_with_an_else.vyrn	0	cbf29ce484222325	20	14	225c25df107d9513
+compiler/vyrn-cli/tests/refusals/r415_an_import_of_no_std_module.vyrn	0	cbf29ce484222325	20	14	0d3c3ea8720809d0
+compiler/vyrn-cli/tests/refusals/r416_an_import_of_a_name_from_another_std_module.vyrn	0	cbf29ce484222325	20	14	09ff93cb1e79858f
 compiler/vyrn-cli/tests/refusals/r41_read_parameter_of_a_type_parameter_into_consume_self.vyrn	0	cbf29ce484222325	20	19	0fb039c34b064b5b
 compiler/vyrn-cli/tests/refusals/r42_fn_value_used_after_a_move_into_a_literal.vyrn	0	cbf29ce484222325	20	19	0912fadb248407cb
 compiler/vyrn-cli/tests/refusals/r43_function_value_of_a_consume_parameter.vyrn	0	cbf29ce484222325	20	18	10fbac78ddd32546

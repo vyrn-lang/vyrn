@@ -1318,6 +1318,81 @@ pub fn std_home(name: &str, opts: &LoadOptions, resolver: &dyn ModuleResolver) -
     homes.next().is_none().then_some(home)
 }
 
+/// The refusal of the import `imp` of the std module `spec`, which `diags` says does not
+/// load as `target`: it names the std modules that export what `imp` takes from it, or
+/// else the one module of its last name in another folder. A name several modules export
+/// names none of them. `refs` are what the importer spells. `None` where the load failed
+/// for another module or for another reason.
+fn no_std_module(
+    spec: &str,
+    imp: &crate::ast::ImportDecl,
+    target: &str,
+    refs: &HashSet<String>,
+    diags: &[Diagnostic],
+    opts: &LoadOptions,
+    resolver: &dyn ModuleResolver,
+) -> Option<Rule> {
+    let cannot = |d: &Diagnostic| {
+        let Some(Rule::CannotLoad { key, .. }) = &d.rule else {
+            return false;
+        };
+        matches!(key, crate::rules::Hole::Text(k) | crate::rules::Hole::Decl(k) if k == target)
+    };
+    if !spec.starts_with("std/") || !diags.iter().any(cannot) {
+        return None;
+    }
+    let mut names: Vec<&str> = match &imp.namespace {
+        Some(ns) => (refs.iter())
+            .filter_map(|r| r.strip_prefix(&**ns)?.strip_prefix('.'))
+            .collect(),
+        None => imp.names.iter().map(|n| &*n.original).collect(),
+    };
+    names.sort();
+    names.dedup();
+    let root = normalize(opts.std_root.as_deref()?);
+    let modules = std_modules(&root, resolver);
+    // The modules that export each name, and for each such module the names only it does.
+    let mut homes: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (home, key) in modules.iter().filter(|(m, _)| !m.contains('.')) {
+        let Ok(source) = resolver.read(key) else {
+            continue;
+        };
+        if !names.iter().any(|n| source.contains(n)) {
+            continue;
+        }
+        let exports = crate::imports::exports_of(home, &source);
+        for name in names
+            .iter()
+            .filter(|n| exports.iter().any(|e| e.name == **n))
+        {
+            homes.entry(name).or_default().push(home);
+        }
+    }
+    let mut moved: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for name in names {
+        if let Some([home]) = homes.get(name).map(Vec::as_slice) {
+            moved.entry(home).or_default().push(name);
+        }
+    }
+    let mut homes: Vec<String> = (moved.iter())
+        .map(|(home, names)| {
+            let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
+            format!("{} from `{home}`", names.join(", "))
+        })
+        .collect();
+    if homes.is_empty() {
+        let last = |m: &str| m.rsplit('/').next().unwrap_or_default().to_string();
+        let mut same = modules.iter().filter(|(m, _)| last(m) == last(spec));
+        if let (Some((home, _)), None) = (same.next(), same.next()) {
+            homes.push(format!("`{home}`"));
+        }
+    }
+    Some(match homes.is_empty() {
+        true => rule!(NoStdModule, module = spec),
+        false => rule!(MovedStdModule, module = spec, homes = homes.join(" and ")),
+    })
+}
+
 /// Turns each refusal of an unknown function that one std module exports into
 /// the refusal that names its import ([`std_home`]).
 pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &dyn ModuleResolver) {
@@ -2529,7 +2604,13 @@ fn load_modules(
                     Some(found) => {
                         w.unlinked.insert(target.clone(), found);
                     }
-                    None => visit(&target, None, None, opts, resolver, engine, w, root_key)?,
+                    None => visit(&target, None, None, opts, resolver, engine, w, root_key)
+                        .map_err(|diags| {
+                            no_std_module(path, imp, &target, &parsed.refs, &diags, opts, resolver)
+                                .map_or(diags, |rule| {
+                                    vec![load_error(key, root_key, imp.line, rule)]
+                                })
+                        })?,
                 }
                 import_targets[i] = Some(target);
             }
