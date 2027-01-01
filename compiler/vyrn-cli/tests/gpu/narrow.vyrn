@@ -1,5 +1,5 @@
 /// The narrow numbers of `std/narrow`, and what they count bits by.
-import { FloatGpu, Gpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 import { print } from "std/io"
 import { float32Bits, float32FromBits } from "std/num"
@@ -35,6 +35,13 @@ fn half(h: Float16) -> Float16 {
     return toFloat16(h.toFloat32() * 1.5 + 0.25)
 }
 
+/// The operators of `Float16`, over two numbers of any sign and exponent.
+fn mixed(hs: Array<Float16>, i: Int64) -> Float16 {
+    let a = hs[i % hs.length]
+    let b = hs[(i * 40503 >> 3) % hs.length]
+    return if a == b { -a } else { a * b + a - b }
+}
+
 /// The product of a normal number. A GPU may take a subnormal as 0 where it computes, but not
 /// where it converts.
 fn brain(h: BFloat16) -> BFloat16 {
@@ -44,6 +51,10 @@ fn brain(h: BFloat16) -> BFloat16 {
 
 fn eight(i: Int64) -> Float8E4M3 {
     return toFloat8E4M3(Float32(i) * 0.01)
+}
+
+fn mixes<D: Kernels>(dev: D, hs: Array<Float16>) -> Array<Float16> {
+    return dev.fill(hs.length, i -> mixed(hs, i))
 }
 
 /// What `xs` stand for.
@@ -61,7 +72,7 @@ fn show(name: String, xs: Array<Int64>) {
 
 fn main() -> Int64 {
     let gpu = Gpu.open() ?? Cpu.threads()
-    let floating = FloatGpu.open() ?? Cpu.threads()
+    let floating = Gpu.open<Float32>() ?? Cpu.threads()
     let n = 20000
     show("counts", gpu.fill(n, counts))
     show("countsSmall", gpu.fill(n, countsSmall))
@@ -69,6 +80,7 @@ fn main() -> Int64 {
     // Every sign and exponent, among them the subnormals, the infinities and the NaNs.
     let xs = Cpu.threads().fill(65536, i -> float32FromBits(UInt32(i * 65537)))
     show("Float16", bits(floating.map(xs.map(toFloat16), half)))
+    show("mixed", bits(mixes(floating, xs.map(toFloat16))))
     show("BFloat16", bits(floating.map(xs.map(toBFloat16), brain)))
     show("Float8E4M3", bits(floating.fill(n, eight)))
     return 0

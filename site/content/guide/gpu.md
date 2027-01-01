@@ -49,6 +49,18 @@ The 1,000 squares above are faster on the CPU. To compare the two on your machin
 1. `device.start` Hands the work to the GPU. On the CPU, the work is done when `start` returns.
 2. `running.finish()` Waits for the GPU and returns the array.
 
+## Multiply matrices {#matmul}
+
+`matmul` multiplies two matrices of `Int8`, the numbers of a quantized AI model:
+
+[gpumatmul](../../guide/gpumatmul.vyrn#gpufill)
+
+1. `device.send` Copies an array to the GPU, where it can be used many times.
+2. `3` The size both matrices share: the columns of `weights` and the rows of `input`. Each array holds its rows one after another.
+3. `product.toArray()` Copies the product back, an array of `Int32`.
+
+A GPU with a matrix unit uses it, with the same result.
+
 ## Use several GPUs {#several}
 
 `Gpu.all()` returns every GPU of the machine, the fastest kind first. `DeviceGroup.of` combines them into one device:
@@ -96,9 +108,9 @@ An index out of bounds inside the function stops the program with the usual inde
 
 ## Float32 {#floats}
 
-Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a `FloatGpu`:
+Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a GPU opened for it:
 
-- `FloatGpu.open()` returns `None` if the driver does not guarantee the CPU's rounding.
+- `Gpu.open<Float32>()` returns `None` if the driver does not guarantee the CPU's rounding.
 - `vyrn build --set std/spirv.nativeFloat=true` skips that check. Use it when a different last digit is acceptable.
 
 ## Pick a GPU {#device}

@@ -1,0 +1,22 @@
+// `D: Loud` requires `Named`, so a generic body calls the members of both.
+import { print } from "std/io"
+protocol Named {
+    fn called(self) -> String
+    fn repeated<T: Copy>(self, x: T, n: Int64) -> Array<T>
+}
+protocol Loud: Named { fn shout(self) -> String }
+type Dog = { age: Int64 }
+impl Named for Dog {
+    fn called(self) -> String { return "dog" }
+    fn repeated<T: Copy>(self, x: T, n: Int64) -> Array<T> {
+        let mut out: Array<T> = []
+        for i in 0..n { out.push(x.copy()) }
+        return out
+    }
+}
+impl Loud for Dog { fn shout(self) -> String { return "WOOF" } }
+fn both<D: Loud>(d: D) -> String { return "\{d.called()} says \{d.shout()} \{d.repeated(d.called().byteLength, 2)}" }
+fn main() -> Int64 {
+    print(both(Dog { age: 3 }))
+    return 0
+}

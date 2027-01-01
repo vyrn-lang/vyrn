@@ -500,6 +500,12 @@ fn push_shown_key(out: &mut String, key: &str, std_root: Option<&str>) {
     }
 }
 
+/// Whether `key` is a file under `std_root`, which [`shown_key`] does not say: a project may have
+/// a folder `std` of its own.
+pub fn under_std(key: &str, std_root: Option<&str>) -> bool {
+    std_root.is_some_and(|root| under(&normal(key), &normal(root)).is_some())
+}
+
 /// `path` below the folder `dir`, which ends in no slash.
 fn under<'a>(path: &'a str, dir: &str) -> Option<&'a str> {
     path.strip_prefix(dir)?.strip_prefix('/')
@@ -3174,6 +3180,7 @@ impl Bodies {
                     b => Kind::of_bound(b),
                 },
                 default: None,
+                of: None,
                 refined: None,
             },
             None => TypeParam::ty(w),
@@ -3525,7 +3532,7 @@ fn text_hash(text: &str) -> String {
 
 /// Whether `key` is a module of the std tree.
 pub fn in_std(key: &str, opts: &LoadOptions) -> bool {
-    StdTree::new(opts).holds(&normalize(key))
+    under_std(key, opts.std_root.as_deref())
 }
 
 /// The std tree's key prefix, normalized once, so a link asks [`in_std`] of
@@ -8064,7 +8071,7 @@ impl NsResolver<'_> {
             if t.line == 0 {
                 continue;
             }
-            self.rewrite_type(&mut t.base);
+            t.types_mut().for_each(|t| self.rewrite_type(t));
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
@@ -9066,7 +9073,7 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            for n in type_names(&t.base) {
+            for n in t.types().flat_map(type_names) {
                 check_name(&n, t.line, "type", &mut errors);
             }
             for b in t.type_bounds.values().flatten() {
@@ -10158,7 +10165,8 @@ fn parse_reached(
     }
     // An impl block the interface cut whole joins its module where the root
     // reaches its protocol: the walk reached a member's row, a bound or an
-    // `any P` names the protocol, or one that is reached requires it. A joined
+    // `any P` names the protocol, one that is reached requires it, or an impl
+    // that writes no member calls the impls of a union's cases. A joined
     // block's members may name another bound.
     let mut blocks: Vec<(usize, &str, &[usize])> = (bodies.iter().enumerate())
         .filter_map(|(mi, b)| Some((mi, (*b)?)))
@@ -10174,11 +10182,16 @@ fn parse_reached(
             (p.functions.iter()).chain(p.impls.iter().flat_map(|i| i.methods.iter()))
         });
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
+        let forwarded = (impls.clone())
+            .filter(|i| i.methods.is_empty() && i.places.is_empty())
+            .map(|i| i.protocol.as_str())
+            .filter(|p| crate::prelude::derives(p).is_empty());
         let mut named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
             .chain(impls.clone().map(|i| &i.type_bounds))
             .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
             .chain(modules.iter().flat_map(anys))
+            .chain(forwarded)
             .collect();
         let mut requiring: Vec<&str> = (named.iter().copied())
             .chain(impls.map(|i| i.protocol.as_str()))
@@ -11447,7 +11460,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
     }
     // The prelude's types name each other, whatever the module calls its own.
     for t in p.type_decls.iter_mut().filter(|t| !is_injected(t)) {
-        rewrite_type(&mut t.base, map);
+        t.types_mut().for_each(|t| rewrite_type(t, map));
         for b in t.type_bounds.values_mut().flatten() {
             rn.protocol(&mut b.protocol);
         }

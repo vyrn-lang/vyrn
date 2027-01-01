@@ -25,9 +25,13 @@ pub fn formats(path: &str) -> bool {
 /// Formats `source` into its canonical form. The input must lex but need not
 /// parse, so format-on-save works on a broken file. Returns a lex error verbatim.
 pub fn fmt(source: &str) -> Result<String, Diagnostic> {
-    let before = lexer::lex(source)?;
     let items = lexer::lex_with_trivia(source)?;
     let output = print(source, &items);
+    // A formatted file prints as itself, so its tokens and its parse are its own.
+    if output == source {
+        return Ok(output);
+    }
+    let before = lexer::lex(source)?;
     let after = lexer::lex(&output)?;
     match kept(&before, &after).is_some_and(|kept| same_parse(before, kept)) {
         true => Ok(output),
@@ -69,8 +73,12 @@ fn kept(before: &[Token], after: &[Token]) -> Option<Vec<Token>> {
     rest.next().is_none().then_some(out)
 }
 
-/// Whether `before` and `kept` parse to the same program and diagnostics.
+/// Whether `before` and `kept`, which is `before` less some `;`, parse to the same
+/// program and diagnostics. With none left out they are the same tokens.
 fn same_parse(before: Vec<Token>, kept: Vec<Token>) -> bool {
+    if kept.len() == before.len() {
+        return true;
+    }
     let (p, e) = parser::parse_accum(before);
     let (q, f) = parser::parse_accum(kept);
     let said = |e: &[Diagnostic]| -> Vec<(usize, usize, String)> {
@@ -145,6 +153,24 @@ fn sizes_close<'a>(toks: impl Iterator<Item = &'a Tok>) -> bool {
     matches!(after.peek(), Some(Tok::Gt))
 }
 
+/// Whether `toks` start with a tuple: a `(` with a comma of its own before its `)`.
+/// No expression compares one, so after a `<` it is a type.
+fn tuple_opens<'a>(toks: impl Iterator<Item = &'a Tok>) -> bool {
+    let mut depth = 0;
+    for t in toks {
+        match t {
+            Tok::LParen | Tok::LBracket | Tok::LBrace => depth += 1,
+            Tok::RParen | Tok::RBracket | Tok::RBrace => depth -= 1,
+            Tok::Comma if depth == 1 => return true,
+            _ => {}
+        }
+        if depth == 0 {
+            return false;
+        }
+    }
+    false
+}
+
 /// Whether `t` can end an operand, so an operator after it is binary.
 ///
 /// `}` ends a `match`, `if` or record-literal operand, but also a statement block,
@@ -199,7 +225,7 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
         match kind(idx) {
             Tok::Lt => {
                 // A generic `<` is tight on both sides, and its first argument starts a type:
-                // a name, `fn` or `{`. No expression follows `<` with `fn` or `{`. A const size
+                // a name, `fn`, `{` or a tuple. No expression follows `<` with `fn` or `{`. A const size
                 // is one where the list closes, `Vec<3>`, so `n<10` is a comparison.
                 let tight_before = !items[idx].space_before;
                 let tight_after = next_idx.map(|n| !items[n].space_before).unwrap_or(false);
@@ -208,7 +234,9 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
                 let next_ok = matches!(
                     next,
                     Some(Tok::Ident(_) | Tok::Vself | Tok::Fn | Tok::LBrace)
-                ) || sizes_close(toks[k + 1..].iter().map(|&i| kind(i)));
+                ) || sizes_close(toks[k + 1..].iter().map(|&i| kind(i)))
+                    || matches!(next, Some(Tok::LParen))
+                        && tuple_opens(toks[k + 1..].iter().map(|&i| kind(i)));
                 if tight_before && tight_after && prev_ok && next_ok {
                     roles[idx].generic_angle = true;
                     generic_depth += 1;
@@ -599,6 +627,19 @@ mod tests {
             f("let a: Array<{ x: Int64 }> = v\n"),
             "let a: Array<{ x: Int64 }> = v\n"
         );
+    }
+
+    #[test]
+    fn a_generic_argument_that_is_a_tuple() {
+        for kept in [
+            "let d = Gpu.open<(Float32, Float16)>() ?? c\n",
+            "let a: Array<(Int64, fn(Int64) -> Int64)> = v\n",
+            "let a: Option<Array<((A, B), C)>> = v\n",
+        ] {
+            assert_eq!(f(kept), kept);
+        }
+        assert_eq!(f("let b = n<(a + 1)\n"), "let b = n < (a + 1)\n");
+        assert_eq!(f("let b = n<(g(a, 1))\n"), "let b = n < (g(a, 1))\n");
     }
 
     #[test]
