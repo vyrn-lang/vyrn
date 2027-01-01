@@ -16,7 +16,7 @@ const LOOK = `(async () => {
   document.body.append(ide);
   ed.value = Array.from({ length: 900 }, (_, i) => "line " + i).join("\\n");
   const at = (n) => ed.value.indexOf("line " + n + "\\n");
-  const lens = (n, title) => ({ at: at(n), title, act: "test", name: title, to: at(n) + 2 });
+  const lens = (n, title) => ({ at: at(n), title, why: title === "b" ? "more of b" : "", act: "test", name: title, to: at(n) + 2 });
   ed.show(ed.value, { lenses: [lens(3, "a"), lens(3, "b"), lens(4, "c"), lens(700, "d")] });
   const pressed = [];
   ed.addEventListener("lens", (e) => pressed.push([e.detail.name, e.detail.to - at(e.detail.name === "d" ? 700 : 3)]));
@@ -32,6 +32,8 @@ const LOOK = `(async () => {
     });
   };
   const top = await under();
+  const tips = [...ed.querySelectorAll(".ed-lenses button")].map((b) => b.title);
+  const told = [ed.lensOf(at(3) + 2), ed.lensOf(at(4) + 2) ?? "none"];
   ed.querySelector(".ed-lenses button").click();
   ed.edit([{ from: 0, to: 0, put: "one\\ntwo\\n" }]);
   const typed = await under();
@@ -43,7 +45,7 @@ const LOOK = `(async () => {
   await settle();
   const off = ed.querySelectorAll(".ed-lenses button, .tall").length;
   ide.remove();
-  return { top, typed, far, pressed, off };
+  return { top, tips, told, typed, far, pressed, off };
 })()`;
 
 const skip = mayLackChrome();
@@ -56,6 +58,7 @@ else {
     test("a lens is right above its line, moves with it, and says what a press acts on", () => {
       const near = ["a line 3", "b line 3", "c line 4"];
       assert.deepEqual(seen.top, near);
+      assert.deepEqual([seen.tips, seen.told], [["", "more of b", ""], ["more of b", "none"]]);
       assert.deepEqual(seen.typed, near);
       assert.deepEqual(seen.far, ["d line 700"]);
       assert.deepEqual(seen.pressed, [["a", 2], ["d", 2]]);

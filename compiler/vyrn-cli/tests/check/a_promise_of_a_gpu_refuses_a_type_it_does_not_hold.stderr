@@ -1,0 +1,3 @@
+a_promise_of_a_gpu_refuses_a_type_it_does_not_hold.vyrn:7:0: `weigh` breaks its `where` clause: a device cannot run `weigh`: it calls `wide` at line 8, which has a result of `Float64`, which no kernel holds
+a_promise_of_a_gpu_refuses_a_type_it_does_not_hold.vyrn:11:0: `whole` breaks its `where` clause: a device cannot run `whole`: it has a `Float32`, which only a GPU opened by `Gpu.open<Float32>()` computes
+a_promise_of_a_gpu_refuses_a_type_it_does_not_hold.vyrn:15:0: `never` breaks its `where` clause: it is false
