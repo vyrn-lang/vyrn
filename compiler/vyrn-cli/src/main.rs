@@ -3139,10 +3139,6 @@ fn scan_doc_dir(dir: &str, prefix: &str) -> Result<Vec<DocModule>, ExitCode> {
     let mut out = Vec::new();
     for p in files_under(Path::new(dir), &["vyrn"]) {
         let rel = rel_name(&p, &base);
-        // A fenced module has no reader outside the compiler.
-        if vyrn_frontend::loader::is_fenced(&format!("{prefix}{rel}")) {
-            continue;
-        }
         let source = match std::fs::read_to_string(&p) {
             Ok(s) => s,
             Err(e) => {
@@ -3150,10 +3146,11 @@ fn scan_doc_dir(dir: &str, prefix: &str) -> Result<Vec<DocModule>, ExitCode> {
                 return Err(ExitCode::FAILURE);
             }
         };
-        out.push(DocModule {
-            name: format!("{prefix}{rel}"),
-            source,
-        });
+        let name = format!("{prefix}{rel}");
+        if !prefix.is_empty() && !vyrn_frontend::loader::documented(&name, &source) {
+            continue;
+        }
+        out.push(DocModule { name, source });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)

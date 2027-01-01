@@ -1254,14 +1254,22 @@ pub const LOGIC_SPEC: &str = "std/logic";
 /// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
 /// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
 /// tables `prelude::methods` writes read, and a page twin ([`PAGE_MODULES`]),
-/// which no import names. Listings for readers (`vyrn doc --std`, the site's
-/// reference) leave these modules out; one predicate keeps the fence and the
-/// listings in agreement.
+/// which no import names. [`documented`] leaves these modules out of the listings
+/// for readers.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
         MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/arrayprotocols"
     ) || spec.ends_with(".page")
+}
+
+/// Whether the listings for readers (`vyrn doc --std`, the site's reference) hold the std
+/// module `spec` with the text `source`: a program may import it. A fenced module
+/// ([`is_fenced`]), one that `export module to` closes, and an editor companion, such as
+/// `std/vyx.editor`, are not in them.
+pub fn documented(spec: &str, source: &str) -> bool {
+    let closed = |line: &str| line.starts_with("export module to ");
+    !is_fenced(spec) && !spec.contains('.') && !source.lines().any(closed)
 }
 
 /// Each module under the std root `root` and its folders that no fence closes, as its
