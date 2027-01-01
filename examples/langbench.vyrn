@@ -151,7 +151,7 @@ bench "joinWith over 1000 parts" {
 
 bench "split of a 1000-field line" {
     let line = String.join(keyList(blackBox(1000), blackBox("keykeykeykey")), ",")
-    blackBox(blackBox(line).split(blackBox(",")).length)
+    blackBox(blackBox(line).split(blackBox(","))).length
 }
 
 bench "protocol dispatch, 10000 calls" {
