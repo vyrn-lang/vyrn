@@ -918,7 +918,8 @@ static int settle(struct held* h) {
     struct job* j = h->made_by;
     if (!j) return 1;
     h->made_by = NULL;
-    int made = is_done(j, 1) > 0 && !failed(j);
+    int made = is_done(j, 1) > 0;
+    if (made && failed(j)) made = because("a lane failed a check, and what it read has changed since");
     end(j);
     /* No one takes an array of another length for this one. */
     if (!made) h->len = UINT32_MAX;
@@ -1232,7 +1233,7 @@ static int run(struct part* parts, uint32_t of, const struct run* r) {
             }
         }
         if (!busy) break;
-        if (r->how == VYRN_HOW_LATER && of == 1) {
+        if (r->how != VYRN_HOW_BACK && of == 1) {
             struct job* j = parts[0].job;
             /* The arrays it reads are its own from here on. */
             for (uint32_t b = VYRN_RESULTS; b < r->count; b++) {
@@ -1311,7 +1312,7 @@ static int run_kernel(uint32_t mask, const struct run* r) {
     }
     struct gpu* on[VYRN_MOST_DEVICES];
     for (uint32_t i = 0; i < of; i++) on[i] = parts[i].on;
-    int later = r->how == VYRN_HOW_LATER;
+    int later = r->how != VYRN_HOW_BACK;
     /* Only a device by itself holds what it makes. */
     int ran = of && (of == 1 || !r->how) && run(parts, of, r);
     if (!ran) later = 0;
@@ -1358,6 +1359,13 @@ static int bring_home(const struct vyrn_gpu_span* span) {
     }
     if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->name : "no device", back ? "gave" : "did not give", span->len);
     return back;
+}
+
+/* Whether the kernel that makes `span` still runs. */
+static int is_busy(const struct vyrn_gpu_span* span) {
+    const struct held* h = held(span->key, NULL);
+    const struct job* j = h ? h->made_by : NULL;
+    return j && j->on->vkGetFenceStatus(j->on->device, j->done) == VK_NOT_READY;
 }
 
 static void drop(uint64_t from, uint64_t end) {
@@ -1479,6 +1487,11 @@ int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
         return run_kernel(mask, &r);
     }
     case VYRN_ASKED_SEND: return send(mask, &spans[0]);
+    case VYRN_ASKED_BUSY: return is_busy(&spans[0]);
+    case VYRN_ASKED_KEPT: {
+        struct held* h = held(spans[0].key, NULL);
+        return h && settle(h);
+    }
     case VYRN_ASKED_HOME: return bring_home(&spans[0]);
     /* The second word of this one is where the addresses to forget end. */
     case VYRN_ASKED_DROP: drop(spans[0].key, (uint64_t)number << 32 | spans[0].len); return 1;

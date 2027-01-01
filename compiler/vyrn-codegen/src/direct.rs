@@ -2348,6 +2348,10 @@ enum Asked {
     Drop,
     /// For a text that says why it did not run (`std/turns`, `textOf`).
     Why,
+    /// Whether the array is still being made or brought.
+    Busy = 8,
+    /// Whether the kernel that made the array failed no check.
+    Kept,
 }
 
 /// The words of the table before its spans: where its own first word is, what is asked, the
@@ -2745,7 +2749,9 @@ impl<'a> Cx<'a> {
         if let Some(p) = (self.reg.borrow().mono.insts.iter()).find(|p| p.key == key) {
             return Ok(p.sig.clone());
         }
-        let s = self.signature(&f, &core_key)?;
+        let mut s = self.signature(&f, &core_key)?;
+        // The turns of a loop never wait, also where the function around it does.
+        s.waits &= !matches!(key, Key::Turns(_));
         let (wp, wr) = self.wasm_sig(&s, f.line)?;
         let sig = Sig {
             index: m.func(Owner::Inst(wp, wr)),
@@ -15191,6 +15197,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::I32Const(1));
                     Type::Bool
                 }
+                Away::Busy | Away::Kept => {
+                    b.ins(&Instruction::I32Const(0));
+                    Type::Bool
+                }
                 Away::Send | Away::Ask => {
                     b.ins(&Instruction::LocalGet(xs));
                     ty
@@ -15242,6 +15252,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.ask(b, &[host], Asked::Send, Some(device), (from, bytes));
                 b.ins(&Instruction::Drop).ins(&Instruction::LocalGet(xs));
                 ty
+            }
+            Away::Busy | Away::Kept => {
+                let asked = if op == Away::Busy { Asked::Busy } else { Asked::Kept };
+                self.ask(b, &hosts, asked, None, (from, bytes));
+                Type::Bool
             }
             Away::Home => {
                 let n = b.local(ValType::I64);

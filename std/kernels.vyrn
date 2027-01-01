@@ -3,6 +3,8 @@
 import { panic } from "std/assert"
 import { parMap, parRuns, workers } from "std/par"
 import { runOf } from "std/turns"
+import { Duration } from "std/duration"
+import { sleep } from "std/task"
 
 /// A device that computes arrays by one function of an index or an element. Each
 /// device gives the same results.
@@ -100,6 +102,12 @@ export to "std/gpu" fn turnsOf(n: Int64, jobs: Int64) -> Turns where value.count
 /// Copies the elements of `xs` back if the device alone has them. Whether they are here.
 intrinsic fn arrayHome<T>(xs: Array<T>) -> Bool
 
+/// Whether the device still makes the elements of `xs` or brings them.
+intrinsic fn arrayBusy<T>(xs: Array<T>) -> Bool
+
+/// Whether the device has the elements of `xs`, which it is done making.
+intrinsic fn arrayKept<T>(xs: Array<T>) -> Bool
+
 /// How many elements `xs` has, here or on the device.
 intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
 
@@ -110,6 +118,40 @@ intrinsic fn arrayForget<T>(xs: Array<T>)
 /// or `toArray` elsewhere first copies it back, once. It never changes, so where its
 /// elements are shows in the time alone.
 export type DeviceArray<T> = { xs: Array<T> }
+
+/// Waits until the device is done with making `xs`, or with bringing it.
+fn ready<T>(xs: DeviceArray<T>) {
+    while arrayBusy(xs.xs) {
+        await sleep(Duration.millis(0))
+    }
+}
+
+/// Waits until the device made `xs`; false where a lane failed a check.
+export to "std/gpu" fn kept<T>(xs: DeviceArray<T>) -> Bool {
+    await ready(xs)
+    return arrayKept(xs.xs)
+}
+
+/// Waits until the elements of `xs` are here, and answers whether they came.
+fn here<T>(xs: DeviceArray<T>) -> Bool {
+    await ready(xs)
+    if arrayHome(xs.xs) {
+        return true
+    }
+    // A page's GPU began to bring them.
+    await ready(xs)
+    return arrayHome(xs.xs)
+}
+
+/// The elements a kernel made; `None` if it failed.
+export to "std/gpu" fn made<T>(s: consume Started<T>) -> Option<Array<T>> {
+    let mut rest = s
+    let xs = consume rest.xs
+    if !await here(xs) {
+        return None
+    }
+    return Some(await xs.toArray())
+}
 
 fn lost() {
     panic("the device lost an array")
@@ -149,7 +191,7 @@ impl<T> Owned for DeviceArray<T> {
 impl<T> DeviceArray<T> {
     /// The elements as an array of the program's, and the end of the device's hold.
     fn toArray(consume self) -> Array<T> {
-        if !arrayHome(self.xs) {
+        if !await here(self) {
             lost()
         }
         arrayForget(self.xs)
@@ -167,12 +209,12 @@ impl<T> Started<T> {
     /// The elements, once the kernel is done. If a lane failed a check, the program stops
     /// here.
     fn finish(consume self) -> Array<T> {
-        if !arrayHome(self.xs.xs) {
+        if !await here(self.xs) {
             panic("a kernel that `start` ran failed a check, or its device was lost; `fill` prints which check")
         }
         let mut rest = self
         let xs = consume rest.xs
-        return xs.toArray()
+        return await xs.toArray()
     }
 }
 
@@ -281,14 +323,14 @@ fn someRun<T>(xs: DeviceArray<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T
 /// element of `xs` comes back: a last run of one element is folded there too.
 export to "std/gpu" fn reduceThere<T, D: Kernels>(dev: D, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T {
     let full = xs.length / reduceSize() * reduceSize()
-    let runs = dev.fill(xs.length / reduceSize(), k -> someRun(xs, k * reduceSize(), f))
+    let runs = await dev.fill(xs.length / reduceSize(), k -> someRun(xs, k * reduceSize(), f))
     let out = reduceEnd(runs, zero, f)
     let last: Array<T> = if xs.length - full == 0 {
         []
     } else if xs.length - full == 1 {
-        dev.fill(1, i -> f(out, xs[full]))
+        await dev.fill(1, i -> f(out, xs[full]))
     } else {
-        dev.fill(1, i -> f(out, someRun(xs, full, f)))
+        await dev.fill(1, i -> f(out, someRun(xs, full, f)))
     }
     for x in consume last {
         return x
@@ -335,15 +377,15 @@ impl<D: Shares> Kernels for DeviceGroup<D> {
     }
 
     fn fill<T>(self, n: Int64, f: fn(Int64) -> T) -> Array<T> {
-        return D.fillTogether(self.each, n, f)
+        return await D.fillTogether(self.each, n, f)
     }
 
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
-        return self.send(self.fill(n, f))
+        return self.send(await self.fill(n, f))
     }
 
     fn start<T>(self, n: Int64, f: fn(Int64) -> T) -> Started<T> {
-        return started(deviceArray(self.fill(n, f)))
+        return started(deviceArray(await self.fill(n, f)))
     }
 
     fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T> {
@@ -351,16 +393,16 @@ impl<D: Shares> Kernels for DeviceGroup<D> {
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
-        return reduceThere(self, xs, zero, f)
+        return await reduceThere(self, xs, zero, f)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
-        return self.fill(xs.length, i -> f(xs[i]))
+        return await self.fill(xs.length, i -> f(xs[i]))
     }
 
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
         let full = xs.length / reduceSize()
-        let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
+        let runs = await self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
         return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
     }
 }

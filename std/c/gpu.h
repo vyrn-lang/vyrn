@@ -100,8 +100,8 @@ enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_
    it; to forget each array whose bytes begin at the span or above, and below its second word;
    for the text that says why the last kernel did not run; to tell of a device; for the text
    `VYRN_GPU` holds; for the address of a `vyrn_gpu_shared`, in the two words from
-   `VYRN_TEXT_AT` on, the low one first. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED };
+   `VYRN_TEXT_AT` on, the low one first; for whether the kernel that makes the span still runs; for whether it failed no check. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED, VYRN_ASKED_BUSY, VYRN_ASKED_KEPT };
 
 /* An open device, for another library of the program that uses it (`scene.c`): Vulkan's own
    handles, and `get`, its `vkGetInstanceProcAddr`. `draws` is whether the queue draws with

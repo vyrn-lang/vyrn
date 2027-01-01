@@ -2,7 +2,7 @@
 
 import { panic } from "std/assert"
 import { translated, CheckedCode, Translation } from "std/fncode"
-import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, turnsOf, Turns } from "std/kernels"
+import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, made, kept, turnsOf, Turns } from "std/kernels"
 import { matrixProduct, spirv } from "std/spirv"
 import { wgsl } from "std/wgsl"
 import { textEnd, textOf, unrun } from "std/turns"
@@ -199,6 +199,10 @@ fn listed() -> Array<Int64> {
 
 /// Whether `gpu` runs a kernel written for `F`.
 fn runs<F>(gpu: Gpu<F>) -> Bool {
+    // A page cannot wait here, and its translator answers no bytes for what the GPU lacks.
+    if page {
+        return translated<F>(same, kernel).length > 0
+    }
     return runLanes(1, gpu.id, back, same, translated<F>(same, kernel), vulkan).length == 1
 }
 
@@ -258,6 +262,25 @@ fn rerun<T>(n: Int64, f: fn(Int64) -> T effects trap) {
     unrun(told(askWhy, 0, textName))
 }
 
+/// Ends the program: a kernel of the lanes of `f` failed, and its elements are nowhere.
+fn again<T>(n: Int64, f: fn(Int64) -> T effects trap) -> Array<T> {
+    rerun(n, f)
+    return []
+}
+
+// A group shares the lanes of a kernel while the program waits in C: only one device starts
+// a kernel and goes on.
+fn filledTogether<T, F>(gpu: Gpu<F>, n: Int64, f: fn(Int64) -> T effects trap) -> Array<T> {
+    if !sized(n) {
+        return []
+    }
+    let out = runLanes(n, gpu.id, back, f, translated<F>(f, kernel), vulkan)
+    if out.length < n {
+        rerun(n, f)
+    }
+    return out
+}
+
 impl<F> Kernels for Gpu<F> {
     fn lanes(self, n: Int64) -> Turns where value.count == n {
         return turnsOf(n, laneTurns<F>(self.id, kernel, vulkan))
@@ -267,11 +290,11 @@ impl<F> Kernels for Gpu<F> {
         if !sized(n) {
             return []
         }
-        let out = runLanes(n, self.id, back, f, translated<F>(f, kernel), vulkan)
-        if out.length < n {
-            rerun(n, f)
+        let out = self.start(n, f)
+        return match await made(out) {
+            Some(xs) => xs,
+            None => await again(n, f),
         }
-        return out
     }
 
     fn keep<T>(self, n: Int64, f: fn(Int64) -> T) -> DeviceArray<T> {
@@ -279,7 +302,7 @@ impl<F> Kernels for Gpu<F> {
             return deviceArray([])
         }
         let out = deviceArray(runLanes(n, self.id, stay, f, translated<F>(f, kernel), vulkan))
-        if out.length < n {
+        if out.length < n || !await kept(out) {
             rerun(n, f)
         }
         return out
@@ -301,16 +324,16 @@ impl<F> Kernels for Gpu<F> {
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
-        return reduceThere(self, xs, zero, f)
+        return await reduceThere(self, xs, zero, f)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
-        return self.fill(xs.length, i -> f(xs[i]))
+        return await self.fill(xs.length, i -> f(xs[i]))
     }
 
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
         let full = xs.length / reduceSize()
-        let runs = self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
+        let runs = await self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
         return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
     }
 }
@@ -331,7 +354,7 @@ fn dotted(a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64, columns: Int
 /// without what is past them.
 fn resized<T: Num, F>(gpu: Gpu<F>, xs: DeviceArray<T>, columns: Int64, toRows: Int64, toColumns: Int64, zero: T) -> DeviceArray<T> {
     let rows = xs.length / columns
-    return gpu.keep(toRows * toColumns, i -> if i / toColumns < rows && i % toColumns < columns { xs[i / toColumns * columns + i % toColumns].copy() } else { zero.copy() })
+    return await gpu.keep(toRows * toColumns, i -> if i / toColumns < rows && i % toColumns < columns { xs[i / toColumns * columns + i % toColumns].copy() } else { zero.copy() })
 }
 
 /// The least multiple of `of` that is not below `n`.
@@ -347,7 +370,7 @@ let depthOfTile = 32
 /// The `n` elements `f` computes of the product of matrices whose sizes a matrix unit divides.
 fn product(id: Int64, n: Int64, f: fn(Int64) -> Int32 effects trap) -> DeviceArray<Int32> {
     let out = deviceArray(runLanes(n, id, stay, f, translated<NoFloats>(f, productKernel), vulkan))
-    if out.length < n {
+    if out.length < n || !await kept(out) {
         rerun(n, f)
     }
     return out
@@ -365,12 +388,12 @@ impl<F> Tensors for Gpu<F> {
         let toColumns = upTo(columns, sideOfTile)
         let toInner = upTo(inner, depthOfTile)
         if toRows == rows && toColumns == columns && toInner == inner {
-            return product(self.id, rows * columns, at -> dotted(a, b, inner, columns, at))
+            return await product(self.id, rows * columns, at -> dotted(a, b, inner, columns, at))
         }
-        let wideA = resized(self, a, inner, toRows, toInner, 0)
-        let wideB = resized(self, b, columns, toInner, toColumns, 0)
-        let wide = product(self.id, toRows * toColumns, at -> dotted(wideA, wideB, toInner, toColumns, at))
-        return resized(self, wide, toColumns, rows, columns, 0)
+        let wideA = await resized(self, a, inner, toRows, toInner, 0)
+        let wideB = await resized(self, b, columns, toInner, toColumns, 0)
+        let wide = await product(self.id, toRows * toColumns, at -> dotted(wideA, wideB, toInner, toColumns, at))
+        return await resized(self, wide, toColumns, rows, columns, 0)
     }
 }
 
@@ -385,7 +408,7 @@ fn together<F>(each: Array<Gpu<F>>) -> Gpu<F> {
 
 impl<F> Shares for Gpu<F> {
     fn fillTogether<T>(each: Array<Gpu<F>>, n: Int64, f: fn(Int64) -> T) -> Array<T> {
-        return together(each).fill(n, f)
+        return filledTogether(together(each), n, f)
     }
 
     fn sendTogether<T>(each: Array<Gpu<F>>, xs: consume Array<T>) -> DeviceArray<T> {

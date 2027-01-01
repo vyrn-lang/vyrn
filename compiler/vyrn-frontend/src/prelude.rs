@@ -1959,6 +1959,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("arraySend", Spec::Away(Away::Send)),
             op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayBusy", Spec::Away(Away::Busy)),
+            op("arrayKept", Spec::Away(Away::Kept)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
             routed(
@@ -2155,6 +2157,10 @@ pub enum Away {
     Send,
     /// Copies the elements back if they are away, and answers whether they are here.
     Home,
+    /// Whether the device still makes the elements or brings them.
+    Busy,
+    /// Whether the device has the elements, after it is done making them.
+    Kept,
     /// How many elements there are, here or away.
     Count,
     /// Ends the device's hold.
