@@ -8741,15 +8741,23 @@ fn why_proofs_names_the_source_of_each_premise() {
         .output()
         .unwrap();
     let out = norm(&why.stdout);
+    let (call, test) = (
+        common::line_of(&file, "= half("),
+        common::line_of(&file, "while lo < hi"),
+    );
+    let row = |fact: &str, from: &str| format!("         {fact:<24} {from}\n");
     let lines = [
-        "         d <= n                   parameter clause of `n`\n",
-        "         q < the value of line 12 result clause of `half`, at the call on line 12\n",
-        "         lo < hi                  test on line 19, true\n",
-        "         hi <= xs.length          invariant the loop head inferred\n",
-        "summary: 9 checks removed, 1 resting on an inferred fact\n",
+        row("d <= n", "parameter clause of `n`"),
+        row(
+            &format!("q < the value of line {call}"),
+            &format!("result clause of `half`, at the call on line {call}"),
+        ),
+        row("lo < hi", &format!("test on line {test}, true")),
+        row("hi <= xs.length", "invariant the loop head inferred"),
+        "summary: 9 checks removed, 1 resting on an inferred fact\n".to_string(),
     ];
     for line in lines {
-        assert!(out.contains(line), "{out}");
+        assert!(out.contains(&line), "{out}");
     }
 }
 
@@ -8803,9 +8811,9 @@ fn why_proofs_uses_lists_the_checks_a_clause_pays_for() {
         vyrn().args(args).arg(&file).output().unwrap()
     };
     let half = uses("half");
-    assert!(
-        norm(&half.stdout).contains("  mid  `lo + q < hi`  rests on q < the value of line 12\n")
-    );
+    let call = common::line_of(&file, "= half(");
+    let rests = format!("  mid  `lo + q < hi`  rests on q < the value of line {call}\n");
+    assert!(norm(&half.stdout).contains(&rests));
     let none = uses("nope");
     assert_eq!(none.status.code(), Some(1));
     assert_eq!(

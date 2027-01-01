@@ -367,6 +367,15 @@ pub fn vyrn() -> Command {
     cmd
 }
 
+/// The line of `file`, counted from 1, that alone holds `text`.
+pub fn line_of(file: &std::path::Path, text: &str) -> usize {
+    let src = std::fs::read_to_string(file).expect("the file reads");
+    let mut at = (src.lines().enumerate()).filter(|(_, l)| l.contains(text));
+    let line = at.next().expect("a line holds the text").0 + 1;
+    assert!(at.next().is_none(), "one line holds `{text}`");
+    line
+}
+
 /// Returns a scratch directory unique to this process and call, removed when the test
 /// passes. Concurrent runs must not share artifacts, or one reports a divergence the
 /// other produced.

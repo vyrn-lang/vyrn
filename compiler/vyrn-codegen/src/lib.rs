@@ -614,7 +614,8 @@ mod tests {
         };
         let mut declared: BTreeMap<String, (Vec<ValType>, Vec<ValType>)> = BTreeMap::new();
         let mut doc = None;
-        for line in include_str!("../../../std/mem.vyrn").lines() {
+        let text = include_str!("../../../std/mem.vyrn");
+        for line in text.lines() {
             if let Some(d) = line.strip_prefix("/// `") {
                 let name = d.split_once('(').map(|(n, _)| n);
                 doc = name.filter(|n| {
@@ -625,14 +626,18 @@ mod tests {
             let Some(sig) = line.strip_prefix("export intrinsic fn ") else {
                 continue;
             };
-            let sig = sig.trim_end_matches(" effects trap");
+            // The parameters may take several lines.
+            let sig = &text[sig.as_ptr() as usize - text.as_ptr() as usize..];
             let Some(wasi) = doc.take() else { continue };
             let (name, sig) = sig.split_once('(').expect("a signature");
             let (params, ret) = sig.split_once(')').expect("a signature");
             assert_eq!(wasi_snake(name), wasi, "`{name}` is documented as `{wasi}`");
-            let params = params.split(',').filter(|p| !p.is_empty());
+            let params = params.split(',').filter(|p| !p.trim().is_empty());
             let params = params.map(|p| ty(p.split_once(':').expect("a parameter").1));
-            let ret = ret.strip_prefix(" -> ").map(ty);
+            let ret = ret
+                .strip_prefix(" -> ")
+                .and_then(|r| r.split_whitespace().next());
+            let ret = ret.map(ty);
             declared.insert(
                 wasi.to_string(),
                 (params.collect(), ret.into_iter().collect()),

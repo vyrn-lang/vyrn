@@ -100,7 +100,9 @@ fn main() {
                     .collect();
                 // A protocol member without `self` (`wrap`) is reached as
                 // `Array.wrap` alone, which the head links.
-                let params = rest.split_once('(').map_or("", |(_, p)| p);
+                // Its parameters may take several lines.
+                let at = rest.as_ptr() as usize - text.as_ptr() as usize;
+                let params = text[at..].split_once('(').map_or("", |(_, p)| p);
                 if *protocol && !params.split(')').next().unwrap_or("").contains("self") {
                     continue;
                 }

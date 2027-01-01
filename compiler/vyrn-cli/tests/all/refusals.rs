@@ -4134,14 +4134,17 @@ impl EditedStd {
 fn a_std_result_clause_may_not_weaken() {
     let from = ") -> Int64 where value >= 0 && value <= xs.length {";
     let to = ") -> Int64 where value >= 0 {";
-    let (ok, err) =
-        EditedStd::new("law-weaker", "order", from, to).run(&["check", "std/order.vyrn"]);
+    let std = EditedStd::new("law-weaker", "order", from, to);
+    let line = common::line_of(&std.1.join("order.vyrn"), "fn lowerBound");
+    let (ok, err) = std.run(&["check", "std/order.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:235:0: `lowerBound` no longer promises `value <= xs.length`, which \
-         `laws.lock` records and a caller outside the build may rest on\n  \
-         fix: `vyrn laws accept` records the weaker law\n"
+        format!(
+            "std/order.vyrn:{line}:0: `lowerBound` no longer promises `value <= xs.length`, which \
+             `laws.lock` records and a caller outside the build may rest on\n  \
+             fix: `vyrn laws accept` records the weaker law\n"
+        )
     );
 }
 
@@ -4225,10 +4228,9 @@ fn a_std_module_named_from_inside_std_keeps_its_laws() {
         .expect("vyrn");
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
-    assert!(
-        err.starts_with("order.vyrn:235:0: `lowerBound` no longer promises"),
-        "{err}"
-    );
+    let line = common::line_of(&std.1.join("order.vyrn"), "fn lowerBound");
+    let said = format!("order.vyrn:{line}:0: `lowerBound` no longer promises");
+    assert!(err.starts_with(&said), "{err}");
 }
 
 /// The proved module `core/m.vyrn` of a scratch project whose manifest

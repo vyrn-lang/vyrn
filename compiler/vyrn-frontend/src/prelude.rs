@@ -2841,16 +2841,21 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     fn the_layouts_are_fresh() {
         let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
         for (_, src) in std_files() {
-            for line in src.lines() {
+            for (at, line) in src
+                .lines()
+                .map(|l| (l.as_ptr() as usize - src.as_ptr() as usize, l))
+            {
                 let t = line.strip_prefix("export ").unwrap_or(line);
-                let Some((head, body)) =
+                let Some((head, _)) =
                     (t.strip_prefix("intrinsic type ")).and_then(|r| r.split_once('{'))
                 else {
                     continue;
                 };
+                // The fields may take several lines.
+                let body = src[at..].split_once('{').expect("a `{`").1;
                 let name = head.split(['<', ' ']).next().unwrap_or(head).to_string();
-                let body = body.split_once('}').expect("a one-line field list").0;
-                let fields = (body.split(','))
+                let body = body.split_once('}').expect("a field list").0;
+                let fields = (body.split(',').filter(|f| !f.trim().is_empty()))
                     .map(|f| f.split_once(':').expect("a field `name: Type`"))
                     .map(|(n, ty)| (n.trim().to_string(), ty.trim().to_string()))
                     .collect();
