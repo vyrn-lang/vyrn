@@ -1,0 +1,50 @@
+// The functions of `std/math` that divide nothing give a kernel the bits they give the CPU.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels, Shares } from "std/gpu/kernels"
+import { cos, exp, floor, log, log10, log2, sin } from "std/math"
+import { float32Bits, float32FromBits } from "std/numbers"
+
+/// The least `Float32` that is no subnormal.
+fn least() -> Float32 { return float32FromBits(8388608) }
+
+fn tiny(x: Float32) -> Bool { return x > -least() && x < least() }
+
+/// Each of 4096 places from the least `Float32` to the greatest, infinities and NaNs among them. A
+/// subnormal is 1 instead, because some devices take it as a zero.
+fn place(i: Int64) -> Float32 {
+    let x = float32FromBits(UInt32(i) * 1048583)
+    return if tiny(x) { 1.0 } else { x }
+}
+
+/// The bits of `x`, 1 for every NaN and 0 for a subnormal.
+fn bits(x: Float32) -> UInt32 {
+    if x != x {
+        return 1
+    }
+    return if tiny(x) { 0 } else { float32Bits(x) }
+}
+
+fn mixed(i: Int64) -> UInt32 {
+    let x = place(i)
+    return bits(sin(x)) * 31 + bits(cos(x)) * 37 + bits(floor(x)) * 41
+}
+
+fn grown(i: Int64) -> UInt32 {
+    let x = place(i)
+    return bits(exp(x)) * 31 + bits(log(x)) * 37 + bits(log2(x)) * 41 + bits(log10(x)) * 43
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open<Float32>() ?? Cpu.threads()
+    let mut sum: UInt32 = 0
+    for x in await dev.fill(4096, mixed) {
+        sum = sum * 16777619 + x
+    }
+    print("\{sum}")
+    for x in await dev.fill(4096, grown) {
+        sum = sum * 16777619 + x
+    }
+    print("\{sum}")
+    return 0
+}
