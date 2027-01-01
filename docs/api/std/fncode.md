@@ -381,10 +381,11 @@ Leaves the function with a value for each of its results.
 ## Fail
 
 ```vyrn
-type Fail = {  }
+type Fail = { text: String, number: Option<Int64>, rest: String }
 ```
 
-Ends this run of the entry: a check failed. The program finds out which.
+Ends this run of the entry: a check failed. The program prints `text`, then the value `number`,
+if there is one, in decimal, and then `rest`.
 
 ## Action
 
@@ -446,7 +447,7 @@ a function calls.
 ## translated
 
 ```vyrn
-fn translated<T, A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+fn translated<T, A, R>(f: fn(A) -> R effects trap + lane, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
 ```
 
 The bytes the translator `with` makes of `f`'s checked code while the program compiles.
