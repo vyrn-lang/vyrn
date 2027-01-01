@@ -516,6 +516,31 @@ fn a_field_read_through_a_dead_slots_handle_traps_in_at() {
     );
 }
 
+/// A ring that has turned holds values before its oldest one in memory, and an index below 0
+/// reads none of them.
+#[test]
+fn an_index_below_0_stops_in_a_ring_that_has_turned() {
+    let dir = scratch("turned-ring");
+    let file = dir.join("ring.vyrn");
+    std::fs::write(
+        &file,
+        "import { print } from \"std/io\"\n\
+         import { Ring } from \"std/collections/ring\"\n\
+         fn main() -> Int64 {\n\
+         let mut r: Ring<Int64> = Ring.of(3)\n\
+         for x in [0, 10, 20, 30] { r.push(x) }\n\
+         print(r[0])\n\
+         print(r[r.length - 4])\n\
+         return 0\n\
+         }\n",
+    )
+    .unwrap();
+    let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
+    assert_eq!(norm(&out.stdout), "10\n");
+    let err = runtime_err(&out.stderr);
+    assert!(err.contains("out of bounds"), "{err}");
+}
+
 /// `drop` of a generic container with a declared `release` calls that
 /// release at the binding's type, so the instance is lowered and the free
 /// audit sees each buffer released once.

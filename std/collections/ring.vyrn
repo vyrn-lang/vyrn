@@ -50,7 +50,7 @@ impl<T> Iterate for Ring<T> {
 /// program.
 impl<T> Index for Ring<T> {
     fn at(read self, i: Int64) -> read T {
-        return self.items[if i < self.items.length { position(self, i) } else { i }]
+        return self.items[if 0 <= i < self.items.length { position(self, i) } else { i }]
     }
 }
 
