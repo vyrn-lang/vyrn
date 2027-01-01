@@ -1,5 +1,7 @@
 {
     "title": "Ваш кошик",
     "greeting": "Привіт, {$name}!",
-    "items": ".input {$count :number}\n.match $count\none {{{$count} товар}}\nfew {{{$count} товари}}\n* {{{$count} товарів}}"
+    "items": ".input {$count :number}\n.match $count\none {{{$count} товар}}\nfew {{{$count} товари}}\n* {{{$count} товарів}}",
+    "accept": "Приймаю {#terms}умови{/terms}.",
+    "order": "Замовлення від {$day :date length=long}: {$total :currency}, знижка {$off :percent}"
 }
