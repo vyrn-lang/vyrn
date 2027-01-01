@@ -975,24 +975,38 @@ fn main() -> Int64 {
     }
     let lenses = |name: &str, text: &str| {
         let (mut client, uri) = open_for_cost(&dir.join(format!("{name}.vyrn")), text);
-        let mut said = cost_lenses(&mut client, &uri);
-        said.retain(|l| l.contains(" runs on "));
-        said
+        let at = serde_json::json!({ "textDocument": { "uri": uri } });
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 92, "method": "vyrn/costLenses", "params": at
+        }));
+        let found = client.read_response(&serde_json::json!(92));
+        let said = (found["result"].as_array().expect("lenses").iter()).filter_map(|l| {
+            let (line, col) = (l["line"].as_u64()? as u32, l["col"].as_u64()? as u32);
+            let why = l["tooltip"].as_str()?;
+            // The hover of the name the lens points at says the same.
+            let hover = hover_value(&mut client, &uri, line, col).unwrap_or_default();
+            assert!(hover.ends_with(why), "{hover}");
+            Some(format!("{} {} | {why}", line + 1, l["title"].as_str()?))
+        });
+        said.collect::<Vec<_>>()
     };
     assert_eq!(
         lenses("kernels", kernels),
         [
-            "1 runs on the GPU: called by `weigh` \u{b7} needs `Float32`",
-            "2 runs on the GPU: as `f` of `Gpu.fill` \u{b7} needs `Float32`",
-            "3 runs on the GPU and the CPU: as `f` of `Gpu.fill`, called by `main`",
-            "4 runs on the GPU: called by a loop of `main`",
+            "1 GPU | Runs on the GPU: called by `weigh`. Needs `Float32`.",
+            "2 GPU | Runs on the GPU: as `f` of `Gpu.fill`. Needs `Float32`.",
+            "3 GPU, CPU | Runs on the GPU and the CPU: as `f` of `Gpu.fill`, called by `main`.",
+            "4 GPU | Runs on the GPU: called by a loop of `main`.",
         ]
     );
     assert_eq!(
         lenses("main", main),
-        ["5 runs on the GPU: called by a lambda of `main`"]
+        ["5 GPU | Runs on the GPU: called by a lambda of `main`."]
     );
-    assert_eq!(lenses("own", own), ["3 runs on the target of `machine`"]);
+    assert_eq!(
+        lenses("own", own),
+        ["3 machine | Runs on the target of `machine`."]
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

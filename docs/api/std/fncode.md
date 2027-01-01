@@ -439,7 +439,7 @@ What a translator answers.
 type Machine = { name: String }
 ```
 
-What a translator writes for: `@Machine { name: "the GPU" }` above its `gen fn`. The editor
+What a translator writes for: `@Machine { name: "GPU" }` above its `gen fn`. The editor
 says the name above each function that a program hands to the translator, and above what such
 a function calls.
 

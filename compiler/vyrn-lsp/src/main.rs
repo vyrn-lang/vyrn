@@ -1319,7 +1319,18 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
                 lines.join("\n")
             ))
         });
-    let parts: Vec<String> = [ordinary, note, cost.as_ref().map(|c| c.0.clone()), goal]
+    // Where the function under the cursor runs, which its lens says in a word.
+    let place = (is_vyrn_uri(uri).then(|| lookup(server, uri)).flatten()).and_then(|(a, _)| {
+        let r = resolve(&a, line, col)?;
+        if r.kind != vyrn_frontend::SymbolKind::Function || r.target_file.is_some() {
+            return None;
+        }
+        let notes = run_places(server, uri, &text, &a);
+        let note = notes.iter().find(|n| n.is_of(&r))?;
+        Some(note.why.clone())
+    });
+    let cost_said = cost.as_ref().map(|c| c.0.clone());
+    let parts: Vec<String> = [ordinary, place, note, cost_said, goal]
         .into_iter()
         .flatten()
         .collect();

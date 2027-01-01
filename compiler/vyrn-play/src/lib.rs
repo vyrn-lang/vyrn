@@ -1373,18 +1373,19 @@ fn references_in(src: &str, project: &Project, line: usize, col: usize) -> Optio
 }
 
 /// What stands above the lines of a text, in the order it is shown:
-/// `{"lenses":[[line, title, act, name, [line, col]]]}`. `act` is what a press does: `run`, `tests`,
+/// `{"lenses":[[line, title, act, name, [line, col], why]]}`. `act` is what a press does: `run`, `tests`,
 /// `test` of that name, `theorem`, or `references` of the name declared there. The place at
-/// the end is what it acts on: a theorem's first step, a declared name. Empty for a text
+/// the end is what it acts on: a theorem's first step, a declared name. `why` is what a pointer
+/// over it shows, if anything. Empty for a text
 /// that does not lex.
 #[no_mangle]
 pub extern "C" fn play_lenses(src_len: usize, project_len: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
         let lenses: Vec<String> = (lenses_of(src, project).iter())
             .map(|l| {
-                let [title, name] = [&l.title, &l.name].map(|s| json_str(s));
+                let [title, name, why] = [&l.title, &l.name, &l.why].map(|s| json_str(s));
                 let (line, act, (to, col)) = (l.line, l.act, l.to);
-                format!("[{line},{title},\"{act}\",{name},[{to},{col}]]")
+                format!("[{line},{title},\"{act}\",{name},[{to},{col}],{why}]")
             })
             .collect();
         format!("{{\"lenses\":[{}]}}", lenses.join(",")).into_bytes()
@@ -1397,6 +1398,8 @@ struct Lens {
     act: &'static str,
     name: String,
     to: (usize, usize),
+    /// What a pointer over it shows, or nothing.
+    why: String,
 }
 
 fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
@@ -1404,7 +1407,7 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
         return Vec::new();
     }
     let mut out = Vec::new();
-    let mut lens = |line, title: String, act, name: &str, to| {
+    let mut lens = |line, title: String, act, name: &str, to, why: &str| {
         let name = name.to_string();
         out.push(Lens {
             line,
@@ -1412,19 +1415,20 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
             act,
             name,
             to,
+            why: why.to_string(),
         });
     };
     let mut all = true;
     for r in vyrn_frontend::runs::runs(src) {
         match r.act {
-            Act::Run => lens(r.line, "\u{25b6} Run".into(), "run", "", (r.line, 1)),
+            Act::Run => lens(r.line, "\u{25b6} Run".into(), "run", "", (r.line, 1), ""),
             Act::Test => {
                 if std::mem::take(&mut all) {
                     let title = "\u{25b6} Run all tests".into();
-                    lens(r.line, title, "tests", "", (r.line, 1));
+                    lens(r.line, title, "tests", "", (r.line, 1), "");
                 }
                 let title = "\u{25b6} Run test".into();
-                lens(r.line, title, "test", &r.name, (r.line, 1));
+                lens(r.line, title, "test", &r.name, (r.line, 1), "");
             }
             // A page has no clock fine enough to time one.
             Act::Bench => {}
@@ -1436,7 +1440,7 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
         let steps = own.map(|g| (g.from.line, g.from.col));
         let step = steps.filter(|at| at.0 >= t.line).min();
         let to = step.unwrap_or((t.line, 1));
-        lens(t.line, t.title(src), "theorem", &t.name, to);
+        lens(t.line, t.title(src), "theorem", &t.name, to, "");
     }
     let places = match found
         .diagnostics
@@ -1451,7 +1455,7 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
         let at = (found.symbols.iter())
             .find(|s| s.file.is_none() && s.line == n.line)
             .map_or((n.line, 1), |s| (s.line, s.col));
-        lens(n.line, n.text.clone(), "references", &n.name, at);
+        lens(n.line, n.on.clone(), "references", &n.name, at, &n.why);
     }
     let own = |s: &&Symbol| {
         let kind = matches!(s.kind, SymbolKind::Function | SymbolKind::Type);
@@ -1484,7 +1488,7 @@ fn lenses_of(src: &str, project: &Project) -> Vec<Lens> {
             1 => "1 reference".to_string(),
             n => format!("{n} references"),
         };
-        lens(s.line, title, "references", &s.name, (s.line, s.col));
+        lens(s.line, title, "references", &s.name, (s.line, s.col), "");
     }
     out.sort_by_key(|l| l.line);
     out
@@ -1684,12 +1688,12 @@ pub extern "C" fn play_complete(
 }
 
 /// The hover at the cursor, as `play_complete` places it:
-/// `{"signature":...,"doc":...}`, or `{}` where nothing resolves.
+/// `{"signature":...,"doc":...}`, or `{}` where nothing resolves. A function of the text has
+/// `"at":[line,col]` too, its declaration, which a lens may say more of.
 #[no_mangle]
 pub extern "C" fn play_hover(src_len: usize, project_len: usize, line: usize, col: usize) -> usize {
     with_project(src_len, project_len, |src, project| {
-        let found = resolve(&analysis(src, project), line, col);
-        hover_json(found, None).into_bytes()
+        hover_json(resolve(&analysis(src, project), line, col), None).into_bytes()
     })
 }
 
@@ -1889,8 +1893,12 @@ fn hover_json(r: Option<Resolution>, arg: Option<usize>) -> String {
         return "{}".to_string();
     };
     let arg = arg.map_or(String::new(), |a| format!(",\"arg\":{a}"));
+    let at = match r.kind == SymbolKind::Function && r.target_file.is_none() && r.target_col > 0 {
+        true => format!(",\"at\":[{},{}]", r.target_line, r.target_col),
+        false => String::new(),
+    };
     format!(
-        "{{\"signature\":{},\"doc\":{}{arg}}}",
+        "{{\"signature\":{},\"doc\":{}{arg}{at}}}",
         r.signature.as_deref().map_or("null".to_string(), json_str),
         json_str(&r.doc)
     )
@@ -2380,14 +2388,23 @@ mod tests {
             ..Project::default()
         };
         let said: Vec<String> = (lenses_of(kernels, &project).into_iter())
-            .filter(|l| l.title.starts_with("runs on"))
-            .map(|l| format!("{} {} [{} {}] {:?}", l.line, l.title, l.act, l.name, l.to))
+            .filter(|l| !l.why.is_empty())
+            .map(|l| {
+                format!(
+                    "{} {} [{} {}] {:?} {}",
+                    l.line, l.title, l.act, l.name, l.to, l.why
+                )
+            })
             .collect();
+        // The hover of a use names the place the lens is of.
+        let read = analysis(kernels, &project);
+        let over = hover_json(resolve(&read, 6, 12), None);
+        assert!(over.ends_with(",\"at\":[1,4]}"), "{over}");
         assert_eq!(
             said,
             [
-                "1 runs on the GPU: called by `next` [references twice] (1, 4)",
-                "5 runs on the GPU: as `f` of `Gpu.fill` [references next] (5, 11)",
+                "1 GPU [references twice] (1, 4) Runs on the GPU: called by `next`.",
+                "5 GPU [references next] (5, 11) Runs on the GPU: as `f` of `Gpu.fill`.",
             ]
         );
     }

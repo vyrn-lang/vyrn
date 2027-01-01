@@ -346,7 +346,23 @@ pub struct RunNote {
     pub file: Option<String>,
     /// 1-based line of the declaration.
     pub line: usize,
-    pub text: String,
+    /// The machines, as short as a lens: `GPU, CPU`.
+    pub on: String,
+    /// The same as a sentence, with who hands the function over or calls it, for a hover.
+    pub why: String,
+}
+
+impl RunNote {
+    /// Whether `r` names the function of the note, both of the same document. The note may be of
+    /// an earlier text of it, so only a member, whose name may stand twice, is found by its line.
+    pub fn is_of(&self, r: &Resolution) -> bool {
+        r.kind == SymbolKind::Function
+            && r.target_file.is_none()
+            && match self.name.rsplit_once('.') {
+                Some((_, member)) => self.line == r.target_line && r.name.ends_with(member),
+                None => self.name == r.name,
+            }
+    }
 }
 
 /// What one verb does on one line of a function, in the words `vyrn why --cost` prints.

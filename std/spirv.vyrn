@@ -2310,7 +2310,7 @@ fn writeProduct(out: modify Array<Int64>) {
 
 /// The forms of `code`, element `at` of a matrix product of `std/gpu`, with one before them that a
 /// device with a matrix unit runs. `code` takes both matrices, `inner`, the columns and `at`.
-@Machine { name: "the GPU" }
+@Machine { name: "GPU" }
 export gen fn matrixProduct(code: CheckedCode) -> Translation {
     let mut arrays = 0
     for p in code.fns[0].params {
@@ -2339,7 +2339,7 @@ export gen fn matrixProduct(code: CheckedCode) -> Translation {
 /// are refused, unless `translated<T>` names it: `T` is the type or a tuple with it. A device runs such a kernel if
 /// it keeps subnormals and signed zeros and rounds to nearest even. Under
 /// `--set std/spirv.nativeFloat=true` any device may.
-@Machine { name: "the GPU" }
+@Machine { name: "GPU" }
 export gen fn spirv(code: CheckedCode) -> Translation {
     let mut floats = false
     let mut halves = false
@@ -2839,7 +2839,7 @@ fn draws(out: modify Array<Int64>, code: CheckedCode, plain: Bool) -> Option<Tra
 
 /// The forms of a pipeline of `std/scene`, for `scene.c`, as [`spirv`] has those of a kernel. A GPU
 /// rounds a `Float32` in a shader in its own way, so two GPUs may draw a pixel a little differently.
-@Machine { name: "the GPU" }
+@Machine { name: "GPU" }
 export gen fn shaders(code: CheckedCode) -> Translation {
     let mut words: Array<Int64> = []
     for plain in [false, true] {

@@ -280,7 +280,8 @@ pub fn lenses(analysis: &Analysis, path: Option<&str>, src: &str) -> Vec<serde_j
     out
 }
 
-/// One lens above each function of the document that `notes` names. The notes may be of an
+/// One lens above each function of the document that `notes` names: the machines, the rest as its
+/// `tooltip`, and the `col` of the name, whose references a click lists. The notes may be of an
 /// earlier text of it, so the line is the one the function has now.
 pub fn run_places(analysis: &Analysis, notes: &[RunNote]) -> Vec<serde_json::Value> {
     (notes.iter())
@@ -297,7 +298,11 @@ pub fn run_places(analysis: &Analysis, notes: &[RunNote]) -> Vec<serde_json::Val
                     })
                     .map(|s| s.line)?,
             };
-            Some(serde_json::json!({ "line": line.saturating_sub(1), "title": n.text }))
+            let col = (analysis.symbols.iter())
+                .find(|s| s.file.is_none() && s.line == line)
+                .map_or(0, |s| s.col.saturating_sub(1));
+            let line = line.saturating_sub(1);
+            Some(serde_json::json!({ "line": line, "title": n.on, "tooltip": n.why, "col": col }))
         })
         .collect()
 }

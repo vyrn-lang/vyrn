@@ -356,7 +356,8 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
     /// What is known of one declaration, its instances together.
     #[derive(Default)]
     struct Said {
-        machines: BTreeSet<String>,
+        /// Each machine, as the lens and as a sentence names it.
+        machines: BTreeSet<(String, String)>,
         here: bool,
         roles: Vec<String>,
         callers: Vec<String>,
@@ -376,9 +377,13 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
         to.here |= here.contains(id);
         for (with, given) in via {
             let words = machine(program, with);
-            to.machines.insert(words.unwrap_or_else(|| {
-                format!("the target of `{}`", speech(b.file.as_ref())(b, with))
-            }));
+            to.machines.insert(match words {
+                Some(name) => (name.clone(), format!("the {name}")),
+                None => {
+                    let with = speech(b.file.as_ref())(b, with);
+                    (with.to_string(), format!("the target of `{with}`"))
+                }
+            });
             for part in given.iter().flat_map(parts) {
                 let text = b.spellings.speech(b.file.as_deref()).ty(part).to_string();
                 if !to.needs.contains(&text) && holds(&bodies, &uses, *id, part) {
@@ -427,10 +432,11 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
     (said.into_iter())
         .map(|(s, n)| {
             let f = &program.functions[s];
-            let mut on: Vec<String> = n.machines.into_iter().collect();
+            let mut on: Vec<(String, String)> = n.machines.into_iter().collect();
             if n.here {
-                on.push("the CPU".to_string());
+                on.push(("CPU".to_string(), "the CPU".to_string()));
             }
+            let (short, long): (Vec<String>, Vec<String>) = on.into_iter().unzip();
             let mut why = Vec::new();
             if !n.roles.is_empty() {
                 why.push(format!("as {}", list(&n.roles)));
@@ -438,19 +444,21 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
             if !n.callers.is_empty() {
                 why.push(format!("called by {}", list(&n.callers)));
             }
-            let mut text = format!("runs on {}", on.join(" and "));
+            let mut text = format!("Runs on {}", long.join(" and "));
             if !why.is_empty() {
                 text += &format!(": {}", why.join(", "));
             }
+            text.push('.');
             if !n.needs.is_empty() {
                 let needs: Vec<String> = n.needs.iter().map(|t| format!("`{t}`")).collect();
-                text += &format!(" \u{b7} needs {}", needs.join(", "));
+                text += &format!(" Needs {}.", needs.join(", "));
             }
             RunNote {
                 name: program.spellings.speech(f.module.as_deref()).name(&f.name),
                 file: f.module.as_ref().map(|m| m.to_string()),
                 line: f.line,
-                text,
+                on: short.join(", "),
+                why: text,
             }
         })
         .collect()
