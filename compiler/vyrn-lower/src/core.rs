@@ -11867,6 +11867,7 @@ impl<'a> Builder<'a> {
         // arguments run as they are written, and a name may put one elsewhere.
         let (mut of_vs, mut of_forwarded, mut of_targets) = (Vec::new(), Vec::new(), Vec::new());
         let runs = dest.map_or(Vec::new(), |d| d.runs(args.len()));
+        let placed = !runs.is_empty();
         let (from, start) = (self.frame.operands.len(), out.len());
         for at in 0..args.len() {
             let k = runs.get(at).copied().unwrap_or(at);
@@ -11876,7 +11877,7 @@ impl<'a> Builder<'a> {
             let forwards = match bound.get(k) {
                 Some(Some(t @ Target::Value(_))) => {
                     targets.push(t.clone());
-                    of_targets.push(k);
+                    of_targets.extend(placed.then_some(k));
                     true
                 }
                 Some(Some(t)) => {
@@ -11888,11 +11889,11 @@ impl<'a> Builder<'a> {
                                 self.operand((1, forwarded.len()), a, &v, false, out.len());
                             }
                             forwarded.push((Arg::Val(v), Capability::Read));
-                            of_forwarded.push(k);
+                            of_forwarded.extend(placed.then_some(k));
                         }
                     }
                     targets.push(t.clone());
-                    of_targets.push(k);
+                    of_targets.extend(placed.then_some(k));
                     continue;
                 }
                 _ => false,
@@ -11914,7 +11915,7 @@ impl<'a> Builder<'a> {
                 let at = self.modify_place(a, line, out)?;
                 let (slot, at, takes) = ((0, vs.len()), at.0, false);
                 vs.push((Arg::Place(at), *cap));
-                of_vs.push(k);
+                of_vs.extend(placed.then_some(k));
                 let at = out.len();
                 let e = a;
                 self.frame.operands.push(Operand { slot, at, e, takes });
@@ -12004,12 +12005,12 @@ impl<'a> Builder<'a> {
             }
             to.push((Arg::Val(v), cap));
             match forwards {
-                true => of_forwarded.push(k),
-                false => of_vs.push(k),
+                true => of_forwarded.extend(placed.then_some(k)),
+                false => of_vs.extend(placed.then_some(k)),
             }
         }
         self.in_order(from, [&mut vs, &mut forwarded], out);
-        if !runs.is_empty() {
+        if placed {
             by_parameter(&mut vs, &of_vs);
             by_parameter(&mut forwarded, &of_forwarded);
             by_parameter(&mut targets, &of_targets);
