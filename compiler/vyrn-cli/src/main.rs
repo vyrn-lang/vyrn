@@ -987,6 +987,8 @@ struct Project {
     json: Option<std::cell::RefCell<Vec<String>>>,
     /// `--quick` of `build`: Vyrn writes the program's machine code itself.
     quick: bool,
+    /// The modules go into files, not into the engine in this process.
+    builds: bool,
 }
 
 impl Project {
@@ -1030,9 +1032,11 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
-        self.translating(root, program, |t| {
-            vyrn_codegen::direct::compile(program, world, t)
-        })
+        let compile = match self.builds {
+            true => vyrn_codegen::direct::compile,
+            false => vyrn_codegen::direct::compile_to_run,
+        };
+        self.translating(root, program, |t| compile(program, world, t))
     }
 
     /// Refuses each `where` clause of `program` about its own function that does not hold.
@@ -1114,6 +1118,7 @@ impl Project {
             flags,
             json: None,
             quick: false,
+            builds: false,
         })
     }
 
@@ -5678,6 +5683,7 @@ fn build(call: &Call) -> Outcome {
     p.opts.page =
         wasm && artifact.is_none_or(|a| a.target == vyrn_frontend::artifacts::Target::Browser);
     p.quick = quick;
+    p.builds = true;
     build_to(&p, &path, call.value("-o"), wasm)
 }
 
