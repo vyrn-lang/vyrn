@@ -1,0 +1,82 @@
+import { print } from "std/io"
+import { Duration } from "std/duration"
+import { join, sleep } from "std/task"
+
+let mut heights: Array<Int64> = []
+let mut names: Array<String> = []
+
+/// Changes both while another task waits.
+fn change() {
+    await sleep(Duration.millis(1))
+    heights = [-1]
+    names = []
+}
+
+/// Reads `xs` before its first wait alone.
+fn total(xs: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    for x in xs {
+        sum += x
+    }
+    await sleep(Duration.millis(5))
+    return sum
+}
+
+/// Hands `xs` on before it waits.
+fn twice(xs: Array<Int64>) -> Int64 {
+    return 2 * await total(xs)
+}
+
+/// Waits before it reads `xs` only where it reads it no more.
+fn first(xs: Array<String>) -> String {
+    if xs.length == 0 {
+        await sleep(Duration.millis(1))
+        return "none"
+    }
+    let name = xs[0].copy()
+    await sleep(Duration.millis(5))
+    return name
+}
+
+/// Calls `f` before its first wait alone.
+fn summed(n: Int64, f: fn(Int64) -> Int64 effects trap) -> Int64 {
+    let mut sum = 0
+    for i in 0..n {
+        sum += f(i)
+    }
+    await sleep(Duration.millis(5))
+    return sum
+}
+
+fn handed(f: fn(Int64) -> Int64 effects trap, n: Int64) -> Int64 {
+    return await summed(n, f)
+}
+
+fn fill() {
+    heights = [1, 2, 3]
+    names = ["ada", "grace"]
+}
+
+fn main() -> Int64 {
+    fill()
+    let a = fork change()
+    print("\{await total(heights)} \{heights.length}")
+    await join(a)
+    fill()
+    let b = fork change()
+    print("\{await twice(heights)} \{heights.length}")
+    await join(b)
+    fill()
+    let c = fork change()
+    print("\{await first(names)} \{names.length}")
+    await join(c)
+    fill()
+    let d = fork change()
+    print("\{await summed(3, i -> heights[i] * 10)} \{heights.length}")
+    await join(d)
+    fill()
+    let e = fork change()
+    print("\{await handed(i -> names[i].byteLength + heights[i], 2)} \{names.length}")
+    await join(e)
+    return 0
+}

@@ -383,6 +383,33 @@ pub struct Walked {
     pub bounds: Vec<Bound>,
     /// Its rows with rules of their own.
     pub bounded: Vec<Bounded>,
+    /// What it still reads of each parameter once it may have waited. Empty for a
+    /// frame that marks no `await`.
+    pub held: Vec<Held>,
+}
+
+/// What a frame still reads of one parameter once it may have waited.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Held {
+    /// Whether the parameter takes a function, which a call row lists apart from its
+    /// other arguments ([`Slot`]).
+    pub function: bool,
+    /// Whether the frame's own rows read it then.
+    pub late: bool,
+    /// The calls that get it before the first wait and may wait, as places in
+    /// [`Walked::calls`], each with where it stands among the call's arguments.
+    pub into: Vec<(usize, Slot)>,
+}
+
+/// Where an argument stands among the parameters of its callee.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Slot {
+    /// At the parameter of this index.
+    At(usize),
+    /// At the parameter of this index among those that take no function.
+    Value(usize),
+    /// At the parameter of this index among those that take one.
+    Function(usize),
 }
 
 /// Which rows a [`Bounded`] is about.

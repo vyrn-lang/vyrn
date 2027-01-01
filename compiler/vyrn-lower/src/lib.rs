@@ -23,6 +23,7 @@ pub mod attempts;
 mod decide;
 pub mod facts;
 mod fixpoint;
+mod held;
 mod idle;
 pub mod insight;
 mod join;

@@ -175,9 +175,23 @@ pub struct Ownership {
 /// borrow of one of them at the call.
 pub type StateCallees = HashMap<FnId, StateRow>;
 
-/// One frame's callees that may store into module state, each with the
-/// globals it may store into.
-pub type StateRow = Vec<(crate::ast::Name, Vec<crate::ast::Name>)>;
+/// One frame's callees that may store into module state.
+pub type StateRow = Vec<StateCall>;
+
+/// What a call of one callee may store into module state.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StateCall {
+    pub callee: crate::ast::Name,
+    /// The globals the call may store into, by the callee or by a task that runs while
+    /// it waits.
+    pub stores: Vec<crate::ast::Name>,
+    /// The globals the callee may store into itself.
+    pub own: Vec<crate::ast::Name>,
+    /// Per parameter of a callee that waits: whether it takes a function
+    /// ([`crate::effects::Slot`]), and whether the callee may still read it once it
+    /// waited. `None` where nobody knows, so it may read every one.
+    pub held: Option<Vec<(bool, bool)>>,
+}
 
 /// One edge release.
 #[derive(Clone, Debug, PartialEq)]

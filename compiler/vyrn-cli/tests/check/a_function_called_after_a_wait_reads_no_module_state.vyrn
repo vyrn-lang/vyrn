@@ -1,0 +1,17 @@
+import { Duration } from "std/duration"
+import { sleep } from "std/task"
+
+let mut heights: Array<Int64> = [1, 2, 3]
+
+export fn clear() {
+    heights = []
+}
+
+fn later(n: Int64, f: fn(Int64) -> Int64 effects trap) -> Int64 {
+    await sleep(Duration.millis(1))
+    return f(n)
+}
+
+export fn height() -> Int64 {
+    return await later(2, i -> heights[i])
+}

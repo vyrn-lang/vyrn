@@ -48,7 +48,7 @@ use std::sync::Arc;
 use vyrn_frontend::ast::{Capability, FnId, NodeId};
 use vyrn_frontend::core::{
     Arg, Arm, Body, BorrowKind, Name, NameInfo, Old, Op, Payload, Place, ReadFrom, Rhs, Site,
-    Spelled, St, Test, Use, Val, Walk,
+    Spelled, St, Target, Test, Use, Val, Walk,
 };
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::diagnostics::Fix;
@@ -1302,6 +1302,15 @@ impl<'b> Kernel<'b> {
         self.end_by(st, w, false);
     }
 
+    /// Ends every borrow of the globals `gs`, which another task may write during a wait
+    /// where `waits` holds.
+    fn end_state(&self, st: &mut State, gs: &[vyrn_frontend::ast::Name], waits: bool) {
+        for g in gs {
+            let whole = Arg::Place(Place::Global(g.to_string()));
+            self.end_by(st, Write::Modify(&whole), waits);
+        }
+    }
+
     /// [`Kernel::end`] for a write that another task makes during a wait, where
     /// `waits` holds.
     fn end_by(&self, st: &mut State, w: Write, waits: bool) {
@@ -1309,12 +1318,7 @@ impl<'b> Kernel<'b> {
         // `modify` argument naming it would: the judgment names no place
         // under a global.
         if let Write::State(gs) = w {
-            let waits = self.waits;
-            for g in gs {
-                let whole = Arg::Place(Place::Global(g.to_string()));
-                self.end_by(st, Write::Modify(&whole), waits);
-            }
-            return;
+            return self.end_state(st, &gs, self.waits);
         }
         let name;
         let p = match w {
@@ -1494,19 +1498,38 @@ impl<'b> Kernel<'b> {
         }
     }
 
-    /// Refuses an argument that reads a global `gs` names. The callee reads
-    /// its arguments until it returns, so its store into the global ends the
-    /// borrow while it is still read, as it does for a `for` over the global.
+    /// Refuses an argument that reads a global the call `call` may store into. The
+    /// callee reads its arguments until it returns, so its store into the global ends
+    /// the borrow while it is still read, as it does for a `for` over the global. An
+    /// argument the callee reads only before its first wait
+    /// ([`StateCall::held`](vyrn_frontend::own::StateCall::held)) is read before another
+    /// task runs, so only the callee's own stores end its borrow.
     fn state_args(
         &self,
         st: &State,
         args: &[(Arg, Capability)],
-        gs: &[vyrn_frontend::ast::Name],
+        targets: &[Target],
+        call: &vyrn_frontend::own::StateCall,
     ) -> Result<(), Refusal> {
-        let mut after = st.clone();
-        self.end(&mut after, Write::State(gs.to_vec()));
+        let ended = |gs: &[vyrn_frontend::ast::Name], waits: bool| {
+            let mut after = st.clone();
+            self.end_state(&mut after, gs, waits);
+            after
+        };
+        let after = ended(&call.stores, self.waits);
+        let held = call.held.as_deref().filter(|_| self.waits);
+        let early = held.map(|held| (held, ended(&call.own, false)));
         let what = format!("read by {}", self.by);
-        for (a, _) in args.iter().filter(|(_, c)| *c != Capability::Consume) {
+        for (i, (a, _)) in (args.iter().enumerate()).filter(|(_, (_, c))| *c != Capability::Consume)
+        {
+            let lent = early.as_ref().filter(|(held, _)| {
+                let slot = crate::held::slot(targets, args.len(), i);
+                crate::held::taken(held.iter().map(|h| h.0), slot).is_some_and(|p| !held[p].1)
+            });
+            let (after, gs, waits) = match lent {
+                Some((_, after)) => (after, &call.own, false),
+                None => (&after, &call.stores, self.waits),
+            };
             let n = match a {
                 Arg::Val(Val::Name(n)) => *n,
                 Arg::Place(p) => match root(p) {
@@ -1515,7 +1538,7 @@ impl<'b> Kernel<'b> {
                         let s = self.place_text(p);
                         let place = self.body.spelled(&g);
                         let here = self.here;
-                        let written = written(self.waits);
+                        let written = written(waits);
                         let r = rule!(StateRead, place, written, s, here, what = &what);
                         return Err(self.refuse(self.here, r));
                     }
@@ -1523,7 +1546,7 @@ impl<'b> Kernel<'b> {
                 },
                 Arg::Val(_) => continue,
             };
-            self.alias_read(&after, n, &what)?;
+            self.alias_read(after, n, &what)?;
         }
         Ok(())
     }
@@ -1552,6 +1575,13 @@ impl<'b> Kernel<'b> {
             return Err(Self::fixed(r, self.copy_at_binding(n)));
         }
         let written = written(*waits);
+        // Only a lambda's capture of module state has the state's own name
+        // ([`crate::core`]'s `lent_state`), and a copy written there would run per call.
+        let own = self.body.spelled(&info.source) == place.as_str();
+        if info.read_from == ReadFrom::Module && !info.bound_by_let && own {
+            let by = &self.by;
+            return Err(self.refuse(*l, rule!(StateCaptured, place, written, here, by)));
+        }
         let r = self.refuse(*l, rule!(AliasRead, place, written, s, here, what, src, at));
         Err(Self::fixed(r, self.copy_at_binding(n)))
     }
@@ -2505,6 +2535,7 @@ impl<'b> Kernel<'b> {
                 args,
                 write_back,
                 kind,
+                targets,
                 ..
             } => {
                 // Reads first, takes after, so one call may read and take the
@@ -2537,9 +2568,10 @@ impl<'b> Kernel<'b> {
                         }
                     }
                 }
-                let gs = writes_state_of(self.state, self.body.id, r);
-                if !gs.is_empty() {
-                    self.state_args(st, args, &gs)?;
+                let stores = (r.callees())
+                    .find_map(|c| crate::effects::state_call(self.state, self.body.id, c));
+                if let Some(c) = stores {
+                    self.state_args(st, args, targets, c)?;
                 }
                 for (i, (a, cap)) in args.iter().enumerate() {
                     if let (Arg::Val(v), Capability::Consume) = (a, cap) {

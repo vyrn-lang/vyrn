@@ -698,3 +698,11 @@ fn a_parallel_loop_stands_in_a_function_that_waits_on_every_host() {
     let want = "exit Some(0)\n44999850000 44999850000\n";
     assert_eq!(on_every_host(&waits_dir(), "turns.vyrn"), want);
 }
+
+/// Module state lent to a call that reads it only before its first wait, whole or to a
+/// function it is given, is read as the call found it.
+#[test]
+fn module_state_is_lent_until_the_first_wait_on_every_host() {
+    let want = "exit Some(0)\n6 1\n12 1\nada 0\n60 1\n11 0\n";
+    assert_eq!(on_every_host(&waits_dir(), "state.vyrn"), want);
+}

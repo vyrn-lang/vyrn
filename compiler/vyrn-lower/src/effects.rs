@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use vyrn_frontend::ast::{self, Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::declared::{Owned, Walk as Kind};
 use vyrn_frontend::floor;
-use vyrn_frontend::own::StateCallees;
+use vyrn_frontend::own::{StateCall, StateCallees};
 
 use vyrn_frontend::core::{
     rows, Arg, Body, BorrowKind, Made, NameInfo, Place, Rhs, St, Target, Val,
@@ -113,6 +113,10 @@ pub struct Judged<'a> {
     /// Per body, its solved [`Fact`]: the globals it or a callee stores into
     /// and whether it opens, joined in the fixpoint `effects` comes from.
     solved: Vec<Fact>,
+    /// Per body, the globals it may store into itself, waits left out.
+    own_stores: Vec<BTreeSet<vyrn_frontend::ast::Name>>,
+    /// Per body, whether it may still read each parameter once it waited.
+    late: Vec<Vec<bool>>,
     /// Every global declared `mut`, which a wait may store into.
     globals: &'a [&'a str],
     /// The frames a host import may call back.
@@ -191,17 +195,50 @@ impl Judged<'_> {
             if !self.stores[*k] {
                 continue;
             }
-            let gs: BTreeSet<vyrn_frontend::ast::Name> = match &self.callees[*k] {
-                Callee::Bodies(idx) | Callee::Dispatched(idx) => (idx.iter())
-                    .flat_map(|j| self.solved[*j].1.iter().cloned())
-                    .collect(),
-                _ => self.globals.iter().map(|g| (*g).into()).collect(),
-            };
-            if !gs.is_empty() && !out.iter().any(|(m, _)| *m == c.callee) {
-                out.push((c.callee.clone(), gs.into_iter().collect()));
+            let all = || self.globals.iter().map(|g| (*g).into()).collect();
+            let (gs, own): (BTreeSet<vyrn_frontend::ast::Name>, BTreeSet<_>) =
+                match &self.callees[*k] {
+                    Callee::Bodies(idx) | Callee::Dispatched(idx) => (
+                        (idx.iter())
+                            .flat_map(|j| self.solved[*j].1.iter().cloned())
+                            .collect(),
+                        (idx.iter())
+                            .flat_map(|j| self.own_stores[*j].iter().cloned())
+                            .collect(),
+                    ),
+                    _ => (all(), all()),
+                };
+            if gs.is_empty() {
+                continue;
+            }
+            let held = self.held(*k);
+            match out.iter_mut().find(|m| m.callee == c.callee) {
+                // Two instances of one callee are two bodies, and the row answers for both.
+                Some(m) => m.held = both_held(m.held.take(), held),
+                None => out.push(StateCall {
+                    callee: c.callee.clone(),
+                    stores: gs.into_iter().collect(),
+                    own: own.into_iter().collect(),
+                    held,
+                }),
             }
         }
         out
+    }
+
+    /// [`StateCall::held`] of the callee `k`.
+    fn held(&self, k: usize) -> Option<Vec<(bool, bool)>> {
+        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
+            return None;
+        };
+        // A body that marks no `await` ends before another task runs.
+        (idx.iter().filter(|j| !self.late[**j].is_empty()))
+            .map(|j| {
+                let fns = self.frames[*j].held.iter().map(|h| h.function);
+                Some(fns.zip(self.late[*j].iter().copied()).collect())
+            })
+            .reduce(both_held)
+            .flatten()
     }
 
     /// Whether a call to the callee `k` may wait.
@@ -711,18 +748,70 @@ pub struct StateUse {
     pub opens: bool,
 }
 
-/// The globals a call to `callee` in the frame `frame` may store into, by
+/// What a call to `callee` in the frame `frame` may store into module state, by
 /// `state`, the effect judgment of the program being placed. A frame without
-/// a row has none. The kernel ends every borrow of one of them at the call.
+/// a row stores into none.
+pub fn state_call<'s>(
+    state: &'s StateCallees,
+    frame: Option<FnId>,
+    callee: &str,
+) -> Option<&'s StateCall> {
+    (frame.and_then(|f| state.get(&f)))?
+        .iter()
+        .find(|c| c.callee == callee)
+}
+
+/// The globals a call to `callee` in the frame `frame` may store into
+/// ([`state_call`]). The kernel ends every borrow of one of them at the call.
 pub fn writes_state(
     state: &StateCallees,
     frame: Option<FnId>,
     callee: &str,
 ) -> Vec<vyrn_frontend::ast::Name> {
-    (frame.and_then(|f| state.get(&f)))
-        .and_then(|cs| cs.iter().find(|(c, _)| c == callee))
-        .map(|(_, gs)| gs.clone())
-        .unwrap_or_default()
+    (state_call(state, frame, callee)).map_or_else(Vec::new, |c| c.stores.clone())
+}
+
+/// What two bodies a call may run still read of the parameters once they waited.
+/// `None` where they take different ones.
+fn both_held(
+    a: Option<Vec<(bool, bool)>>,
+    b: Option<Vec<(bool, bool)>>,
+) -> Option<Vec<(bool, bool)>> {
+    let (mut a, b) = (a?, b?);
+    let same = a.len() == b.len() && a.iter().zip(&b).all(|(a, b)| a.0 == b.0);
+    (a.iter_mut().zip(&b)).for_each(|(a, b)| a.1 |= b.1);
+    same.then_some(a)
+}
+
+/// Per frame, whether it may still read each parameter once it waited: its own rows do,
+/// or a call it hands the parameter to.
+fn late(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<Vec<bool>> {
+    let mut late: Vec<Vec<bool>> = (frames.iter())
+        .map(|f| f.held.iter().map(|h| h.late).collect())
+        .collect();
+    let reads = |late: &[Vec<bool>], k: usize, slot| match &callees[k] {
+        Callee::Bodies(idx) | Callee::Dispatched(idx) => idx.iter().any(|j| {
+            let fns = frames[*j].held.iter().map(|h| h.function);
+            // A frame that marks no `await` ends before another task runs.
+            !late[*j].is_empty() && crate::held::taken(fns, slot).is_none_or(|p| late[*j][p])
+        }),
+        Callee::Pure | Callee::Empty => false,
+        Callee::Atom(_) | Callee::Unknown => true,
+    };
+    // Each round but the last sets a flag, and no round clears one.
+    let mut grew = true;
+    while std::mem::take(&mut grew) {
+        for (i, f) in frames.iter().enumerate() {
+            for (p, h) in f.held.iter().enumerate() {
+                if !late[i][p]
+                    && (h.into.iter()).any(|(c, slot)| reads(&late, resolved[i][*c], *slot))
+                {
+                    (late[i][p], grew) = (true, true);
+                }
+            }
+        }
+    }
+    late
 }
 
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
@@ -961,6 +1050,8 @@ pub fn judge<'a>(
         },
     };
     let mut solved = solved;
+    let own_stores = solved.iter().map(|f| f.1.clone()).collect();
+    let late = late(frames, &resolved, &callees);
     let reentered: BTreeSet<_> = (doors.iter())
         .flat_map(|d| solved[*d].3.iter().cloned())
         .collect();
@@ -997,6 +1088,8 @@ pub fn judge<'a>(
         callees,
         stores,
         solved,
+        own_stores,
+        late,
         globals,
         doors,
     }
@@ -1071,6 +1164,11 @@ fn walk<'a>(b: &'a Body, own: &'a Owned, waits: Option<&'a HashSet<&'a str>>) ->
         let calls = from..w.out.calls.len();
         w.out.bounded[at].calls.extend(calls);
     }
+    let marked = w.out.calls.iter().enumerate();
+    let marked: Vec<usize> = (marked.filter(|(_, c)| c.mark.awaits()))
+        .map(|(i, _)| i)
+        .collect();
+    w.out.held = crate::held::held(b, &marked);
     w
 }
 
@@ -1105,6 +1203,7 @@ impl<'a> Walk<'a> {
                 lambdas: Vec::new(),
                 bounds: Vec::new(),
                 bounded: Vec::new(),
+                held: Vec::new(),
             },
         }
     }
