@@ -1213,6 +1213,16 @@ fn walk<'a>(b: &'a Body, own: &'a Owned, waits: Option<&'a HashSet<&'a str>>) ->
     let mut w = Walk::new(b, own.types());
     w.waits = waits;
     w.out.bounds = b.bounds.clone();
+    for ((line, _), at) in &b.indexed {
+        w.call(
+            (at, None),
+            (None, None),
+            *line,
+            (false, false),
+            Mark::None,
+            Vec::new(),
+        );
+    }
     for (s, _) in rows(&b.stmts) {
         w.stmt(s);
         let own = w.out.own;
@@ -1860,8 +1870,15 @@ pub(crate) fn judge_built<R>(
     // so it is judged too.
     let projected =
         (places.iter()).filter_map(|(p, b)| Some((p.func.name.as_str(), b.as_ref().ok()?)));
+    let ids: Vec<String> = (places.iter())
+        .map(|(p, _)| crate::core::projection_id(p.func))
+        .collect();
+    let mut own_ids = (places.iter().zip(&ids)).filter(|((_, b), _)| b.is_ok());
     for (name, b) in projected.chain(generic.iter().map(|(n, b)| (*n, b))) {
         place_tops.entry(name).or_default().push(refs.len());
+        if let Some((_, id)) = own_ids.next() {
+            place_tops.entry(id).or_default().push(refs.len());
+        }
         for f in b.frames() {
             refs.push(f);
         }

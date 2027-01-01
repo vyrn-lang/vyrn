@@ -1014,6 +1014,12 @@ pub(crate) fn build_in(
     build_from(program, own, proto, fns, names, &Source::Instance(inst))
 }
 
+/// The name of the one projection `f`, where its own is that of every type's.
+pub(crate) fn projection_id(f: &Function) -> String {
+    let module = f.module.as_deref().unwrap_or_default();
+    format!("{}@{module}:{}:{}", f.name, f.line, f.col)
+}
+
 /// A projection of [`Lowered::places`] with its body, built.
 pub(crate) type Projection<'l, 'a> = (&'l crate::PlaceBody<'a>, Result<Body, Gap>);
 
@@ -2449,6 +2455,7 @@ impl<'a> Builder<'a> {
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
                 bounds: Vec::new(),
+                indexed: Vec::new(),
                 cands: Vec::new(),
                 loop_buffers: Vec::new(),
                 unbound_drops: Vec::new(),
@@ -3037,6 +3044,17 @@ impl<'a> Builder<'a> {
             return gap_d("a projection whose yield is not a place", method, line);
         }
         self.place(&p.place, out).map(Some)
+    }
+
+    /// Notes `a[i]` of a type `of` with its own `at`, where [`Builder::inlined`] expands none.
+    fn indexes(&mut self, of: &Type, recv: &Expr, line: usize) {
+        if self.program.expansions.is_shared() {
+            return;
+        }
+        if let Some((_, f)) = self.program.impls.place(of, "at") {
+            let col = recv.col();
+            self.body.indexed.push(((line, col), projection_id(f)));
+        }
     }
 
     /// `if let Some(x) = s.tryAt(h)` over an optional projection,
@@ -9429,6 +9447,7 @@ impl<'a> Builder<'a> {
                 stmts: Vec::new(),
                 lambdas: Vec::new(),
                 bounds: Vec::new(),
+                indexed: Vec::new(),
                 cands: Vec::new(),
                 loop_buffers: Vec::new(),
                 unbound_drops: Vec::new(),
@@ -11442,6 +11461,7 @@ impl<'a> Builder<'a> {
                     return Ok(p);
                 }
                 let bty = self.ty_of(&args[0])?;
+                self.indexes(&bty, &args[0], *line);
                 let mut base = self.place(&args[0], out)?;
                 // The receiver is this read's; a field read in the index would
                 // release it as its own.
@@ -11585,6 +11605,9 @@ impl<'a> Builder<'a> {
         if let (vyrn_frontend::project::AT, [recv, rest @ ..]) = (name, args) {
             if let Some(p) = self.inlined("at", recv, rest, line, out)? {
                 return Ok(Rhs::Read(p));
+            }
+            if let Ok(of) = self.ty_of(recv).map(Cow::into_owned) {
+                self.indexes(&of, recv, line);
             }
         }
         if name == vyrn_frontend::order::BEFORE_BUILTIN {
@@ -14746,42 +14769,43 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             // judgment.
             let file =
                 |f: &Option<vyrn_frontend::ast::Name>, body: &str| (f.clone(), body.to_string());
-            let say = |out: &mut Vec<Refusal>, (file, body), line: usize, rule: Rule| {
-                let mut d = Diagnostic::refusal(line, 0, "check", rule).in_file(file);
-                // A callee of `std/task` is linked as `task$sleep`.
-                d.speak(&program.spellings);
-                // The instances of a generic function share their lines.
-                let same = |r: &Refusal| {
-                    let o = &r.diagnostic;
-                    (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
+            let say =
+                |out: &mut Vec<Refusal>, (file, body), (line, col): (usize, usize), rule: Rule| {
+                    let mut d = Diagnostic::refusal(line, col, "check", rule).in_file(file);
+                    // A callee of `std/task` is linked as `task$sleep`.
+                    d.speak(&program.spellings);
+                    // The instances of a generic function share their lines.
+                    let same = |r: &Refusal| {
+                        let o = &r.diagnostic;
+                        (&o.file, o.line, &o.message) == (&d.file, d.line, &d.message)
+                    };
+                    if !out.iter().any(same) {
+                        out.push(Refusal {
+                            diagnostic: d,
+                            body,
+                        });
+                    }
                 };
-                if !out.iter().any(same) {
-                    out.push(Refusal {
-                        diagnostic: d,
-                        body,
-                    });
-                }
-            };
             let mut rules =
                 |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
                         inside |= !foreign[i] && matches!(rule, Rule::AwaitInside { .. });
-                        say(&mut waiting, file(f, body), line, rule);
+                        say(&mut waiting, file(f, body), (line, 0), rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
-                        say(&mut waiting, file(f, body), line, rule);
+                        say(&mut waiting, file(f, body), (line, 0), rule);
                     }
                     for (line, rule) in judged.bound_rules(i, &sources) {
-                        say(&mut bounds, file(f, body), line, rule);
+                        say(&mut bounds, file(f, body), (line, 0), rule);
                     }
                     for (line, rule) in judged.row_rules(i, &sources) {
-                        say(&mut bounds, file(f, body), line, rule);
+                        say(&mut bounds, file(f, body), (line, 0), rule);
                     }
                     if let Waiting::Initializer = at {
                         let outside = judged.outside_rule(i, body, &sources);
-                        outside
-                            .into_iter()
-                            .for_each(|(line, rule)| say(&mut bounds, file(f, body), line, rule));
+                        outside.into_iter().for_each(|(line, rule)| {
+                            say(&mut bounds, file(f, body), (line, 0), rule)
+                        });
                     }
                 };
             for (i, b) in refs.iter().enumerate() {
@@ -14819,7 +14843,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 };
                 let entry = run.then(|| judged.outside_rule(*at, s.job.owner(), &sources));
                 if let Some((line, rule)) = entry.flatten() {
-                    say(&mut bounds, file(s.job.module(), s.job.owner()), line, rule);
+                    let of = refs.get(*at).into_iter().flat_map(|b| &b.indexed);
+                    let site = of.map(|i| i.0).find(|i| i.0 == line);
+                    let site = site.unwrap_or((line, 0));
+                    say(&mut bounds, file(s.job.module(), s.job.owner()), site, rule);
                 }
                 let Job::Inst(inst) = &s.job else { continue };
                 let f = &inst.func;
@@ -14829,7 +14856,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 let most = vyrn_frontend::effects::clause(&f.effects);
                 if let Some(rule) = judged.clause_rule(*at, &f.name, most, member(f), &sources) {
                     told.insert(&f.name);
-                    say(&mut bounds, file(&f.module, &f.name), f.line, rule);
+                    say(&mut bounds, file(&f.module, &f.name), (f.line, 0), rule);
                 }
             }
             waiting_values = judged.waiting_values(own.proto.types());
