@@ -617,7 +617,7 @@ compiler/vyrn-cli/tests/check/a_record_in_a_record_read_past_its_text_is_refused
 compiler/vyrn-cli/tests/check/a_record_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	19	65d7d221f3985e90
 compiler/vyrn-cli/tests/check/a_record_key_proves_its_eq_lawful.vyrn	0	cbf29ce484222325	20	16	ce220bb5b55bb815
 compiler/vyrn-cli/tests/check/a_record_of_another_name_is_no_member_of_a_union.vyrn	0	cbf29ce484222325	20	20	f56634d25be62063
-compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn	0	cbf29ce484222325	20	17	a505818828dd5f02
+compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn	0	cbf29ce484222325	20	17	ce22b558959becfe
 compiler/vyrn-cli/tests/check/a_record_of_the_same_shape_is_no_field_value_type.vyrn	0	cbf29ce484222325	20	18	a221471f9e32b7a0
 compiler/vyrn-cli/tests/check/a_record_parameter_holds_its_field_value_type.vyrn	0	cbf29ce484222325	20	18	9aefd06cf0b65991
 compiler/vyrn-cli/tests/check/a_record_pattern_reads_a_place.vyrn	0	cbf29ce484222325	20	19	8954c2a693a8e68d
@@ -2934,8 +2934,8 @@ std/env.vyrn	0	cbf29ce484222325	20	14	2ac68ccbbccbd4b3
 std/fetch.vyrn	0	cbf29ce484222325	20	15	33fb78f549d16645
 std/files/safe-writes.vyrn	0	cbf29ce484222325	20	20	545d0cac065289cb
 std/files.vyrn	0	cbf29ce484222325	20	19	33c80115ea56d11f
-std/foreign/c.vyrn	0	cbf29ce484222325	20	17	b39a1524b1006d8d
-std/foreign.vyrn	0	cbf29ce484222325	20	19	0508cc3111ef0b1a
+std/foreign/c.vyrn	0	cbf29ce484222325	20	17	b832f43ca74e59fc
+std/foreign.vyrn	0	cbf29ce484222325	20	19	f8b1bca4692f0e82
 std/generator/checked-code.vyrn	0	cbf29ce484222325	20	17	8465a1bd2235c6b3
 std/generator/code.vyrn	0	cbf29ce484222325	20	18	c563187cf0d56084
 std/generator/contract.vyrn	0	cbf29ce484222325	20	17	4f4b208fead4f509

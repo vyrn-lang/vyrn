@@ -26,7 +26,9 @@ void meter_close(meter *m);
 }
 ```
 
-`by` names the module that builds the library, here the one for C. `sources` are C files that are compiled into the program. For a library that is installed on the machine, write `"link": ["sqlite3"]` instead.
+`by` names the module that builds the library, here the one for C. `sources` are C files that are compiled into the program.
+
+For a library that is installed on the machine, write `"link": ["sqlite3"]` instead.
 
 ## Declare its functions {#declare}
 
@@ -59,7 +61,9 @@ extern "meter" fn meter_add_all(m: meter, readings: Array<reading>)
 extern "meter" fn meter_last(m: meter) -> reading
 ```
 
-C reads the array in place, without a copy. In Vyrn a `reading` is an ordinary record: `reading { at: 0, value: 20.5 }` builds one. clang checks the fields against the header.
+C reads the array in place, without a copy. In Vyrn it is an ordinary record: `reading { at: 0, value: 20.5 }` builds one.
+
+clang checks the fields against the header.
 
 ## Wrap it in a type {#wrap}
 
