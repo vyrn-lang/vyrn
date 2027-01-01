@@ -107,13 +107,20 @@ fn field_needs<'a>(protocols: &'a [ProtocolDecl], protocol: &'a str, d: &Derive)
                     need(o.protocol);
                 }
             }
-            Expr::Call { name, args, .. } if args.first().is_some_and(is_field) => {
+            Expr::Call {
+                name, args, form, ..
+            } if args.first().is_some_and(is_field) => {
+                let form = &*form;
+                let named = |p: &str| match form {
+                    CallForm::Protocol(q) => q == p,
+                    _ => true,
+                };
                 let member = crate::prelude::method_surface(name);
-                let own = declares(protocol, member).then_some(protocol);
+                let own = (named(protocol) && declares(protocol, member)).then_some(protocol);
                 let any = || {
                     let mut all = (protocols.iter().map(|p| p.name.as_str()))
                         .chain(crate::prelude::PROTOCOLS.iter().map(|p| p.name));
-                    all.find(|p| declares(p, member))
+                    all.find(|p| named(p) && declares(p, member))
                 };
                 if let Some(p) = own.or_else(any) {
                     need(p);

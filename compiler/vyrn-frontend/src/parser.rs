@@ -4332,7 +4332,7 @@ impl<'a> Build<'a> {
                 self.exprs_to_paren(&mut args);
                 Expr::Call {
                     id,
-                    form: CallForm::Protocol(protocol),
+                    form: CallForm::Protocol(protocol.into()),
                     mark: Mark::Plain,
                     name,
                     args,

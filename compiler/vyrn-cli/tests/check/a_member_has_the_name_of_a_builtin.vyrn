@@ -40,7 +40,7 @@ impl Named for Dog {
         return "\{self.called} \{times}"
     }
     fn bytes(self) -> Int64 {
-        return self.called.bytes().length
+        return self.called.byteLength()
     }
 }
 
@@ -62,6 +62,52 @@ impl Ends for Dog {
 fn all<T: Named + Keyed>(x: T) -> String {
     let y: Array<String> = [x.name(), x.at(1), x.toJson(), x.schemaOf(), x.print(2), T.keys()]
     return "\{y} \{x.bytes()}"
+}
+
+// `String` has these from the language. A bound names the protocol, and so does the call
+// with `::`.
+protocol Counted {
+    fn bytes(self) -> Int64
+    fn toString(self) -> Int64
+    fn hash(self) -> Int64
+}
+
+impl Counted for String {
+    fn bytes(self) -> Int64 {
+        return 7
+    }
+    fn toString(self) -> Int64 {
+        return 8
+    }
+    fn hash(self) -> Int64 {
+        return 9
+    }
+}
+
+type Listed = { names: Array<String>, at: Option<Code> }
+
+type Word = String where value =~ "[a-z]+"
+
+type Code = String where value =~ "[a-z]+"
+
+impl Counted for Code {
+    fn bytes(self) -> Int64 {
+        return 1
+    }
+    fn toString(self) -> Int64 {
+        return 2
+    }
+    fn hash(self) -> Int64 {
+        return 3
+    }
+}
+
+fn counted<T: Counted>(x: T) -> Int64 {
+    return x.bytes() * 100 + x.toString() * 10 + x.hash()
+}
+
+fn shown<T: Show>(x: T) -> String {
+    return x.toString() + x::Show.toString()
 }
 
 fn end<T: Ends>(x: consume T) -> String {
@@ -86,5 +132,16 @@ fn main() -> Int64 {
     print("\{k.name()} \{k.toJson()}")
     print(end(d.copy()))
     print(d.close())
+    print(counted("abc"))
+    print("\{"abc"::Counted.bytes()} \{"abc"::Bytes.bytes().length}")
+    // std calls its own, whatever this program declares.
+    let seen: Map<String, Int64> = ["abc": 1]
+    print("\{seen} \{"a b".split(" ")} \{Some("x")}")
+    print("\{shown("s")} \{shown([1])} \{seen::Contains.has("abc")}")
+    print(Listed { names: ["x", "y"], at: None })
+    // A narrowed type's own member comes before its base's.
+    let w: Word = "w"
+    let c: Code = "c"
+    print("\{counted(w)} \{w::Bytes.bytes().length} \{counted(c)} \{c.bytes()} \{c.toString()} \{c.hash()}")
     return 0
 }

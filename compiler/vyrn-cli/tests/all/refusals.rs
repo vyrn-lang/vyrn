@@ -567,7 +567,8 @@ fn census() -> Vec<Row> {
         row(
             "r81_a_protocol_call_through_copy.vyrn",
             "a call through a prelude protocol needs the receiver's impl of it",
-            "Square does not implement protocol `Copy` (needed for `.copy(..)`)",
+            "this copies a value of `Square`, which has a release and no `impl Copy`, so both \
+             copies would release it",
             Kernel::Elsewhere,
         ),
         row(

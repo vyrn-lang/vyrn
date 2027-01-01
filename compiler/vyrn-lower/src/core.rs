@@ -9783,6 +9783,16 @@ impl<'a> Builder<'a> {
         )))
     }
 
+    /// The row `x.toString()` is, where `x::Show.toString()` names the call: the checker
+    /// types both by it.
+    fn row_named(&self, form: &CallForm, name: &str) -> Option<String> {
+        let CallForm::Protocol(p) = form else {
+            return None;
+        };
+        prelude::protocol_named(&self.program.protocols, p)?;
+        prelude::named_row(p, name).map(str::to_string)
+    }
+
     /// The `impl Show` function a `print`, `@str` or `value` of one argument
     /// calls, where the program declares it.
     fn render_callee(&self, name: &str, args: &[Expr]) -> Option<String> {
@@ -10406,7 +10416,7 @@ impl<'a> Builder<'a> {
             // `xs[i]` of a heapless element, a String's byte and a map entry
             // are reads, not calls.
             Expr::Call {
-                form: _,
+                form,
                 mark: _,
                 name,
                 args,
@@ -10414,6 +10424,8 @@ impl<'a> Builder<'a> {
                 type_args,
                 id: _,
             } => {
+                let row = self.row_named(form, name);
+                let name = row.as_ref().unwrap_or(name);
                 // A refused call types no call over it: its own rows hold the
                 // refusal, and no finished program holds this value. A refused
                 // name ends its statement instead ([`Builder::stmt_list`]).
@@ -11681,9 +11693,6 @@ impl<'a> Builder<'a> {
             // `x.toString()` where the language renders `x` and no impl does
             // is `@str`.
             return self.call("@str", args, line, ret, dest, out);
-        } else if name == Role::Copy.member(0) {
-            // `x::Copy.copy()` of a type with no impl is the language's copy.
-            return self.call(COPY, args, line, ret, dest, out);
         } else {
             return gap_d("a call this slice cannot attribute", name, line);
         };
@@ -12118,6 +12127,9 @@ impl<'a> Builder<'a> {
             .or(via);
         let (impls, types) = (&self.program.impls, self.proto.types());
         let on = impls.read_as(&rty, types, name, bound)?;
+        // The checker refused a program's own member beside one the language gives the type,
+        // so a call that names no protocol is the language's.
+        let bound = bound.or_else(|| prelude::given_by(&self.program.protocols, &on, name));
         let operand = || Some(self.ty_of(args.get(1)?).ok()?.into_owned());
         let f = (impls.answering(&on, name, bound, operand, types)?).member(name)?;
         let rest = args[1..].iter().map(|a| self.ty_of(a).ok());

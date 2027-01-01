@@ -7,3 +7,9 @@ Dog { called: Rex?! }
 Rex?! dog
 Rex?! ends
 Rex?! ends
+789
+7 3
+[abc: 1] [a, b] Some { value: x }
+ss [1][1] true
+Listed { names: [x, y], at: None }
+789 1 123 1 2 3
