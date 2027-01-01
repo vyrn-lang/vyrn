@@ -21,11 +21,11 @@ type Slug = String where value =~ "[a-z]+(-[a-z]+)*"
 
 [patterns](../../guide/patterns.vyrn)
 
-1. `compile("(?<year>` Takes a pattern at run time. The result can be used for many searches.
-2. `captures(date, text, 0)` The first match with its groups.
-3. `named(date, found, "year")` One group, by its name.
+1. `Regex.compile("(?<year>` Takes a pattern at run time. The result can be used for many searches.
+2. `date.captures(text)` The first match with its groups.
+3. `found.named("year")` One group, by its name.
 4. `year.at, year.end` Byte positions in the text.
-5. `replaceAll(gaps` Replaces each match.
+5. `gaps.replaceAll(` Replaces each match.
 
 ```console
 $ vyrn run site/guide/patterns.vyrn

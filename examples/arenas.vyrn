@@ -2,15 +2,16 @@
 // wait inside regions at once never bump or free one arena. Worker `x` leaves
 // its region first and writes a long line in a new one; with one arena, that
 // line would land on the bytes of `y`'s strings, which `y` prints later.
+import { Duration } from "std/duration"
 import { both, sleep } from "std/task"
 import { print } from "std/io"
 
 fn worker(name: String, ms: Int64) -> Int64 {
     region {
         let first = name + " began"
-        await sleep(ms)
+        await sleep(Duration.millis(ms))
         let second = name + " slept " + "\{ms}"
-        await sleep(ms)
+        await sleep(Duration.millis(ms))
         print(first)
         print(second)
     }
@@ -26,7 +27,7 @@ fn worker(name: String, ms: Int64) -> Int64 {
 fn label(n: Int64) -> String {
     region {
         let s = "label " + "\{n}"
-        await sleep(n)
+        await sleep(Duration.millis(n))
         return s
     }
     return "none"
@@ -38,7 +39,7 @@ fn polls(n: Int64) -> Int64 {
     while true {
         region {
             let s = "poll " + "\{i}"
-            await sleep(1)
+            await sleep(Duration.millis(1))
             print(s)
             i = i + 1
             if i == n {

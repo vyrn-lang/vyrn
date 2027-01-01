@@ -18,13 +18,21 @@ type Corrupt = { value: Array<Issue> }
 type Loaded<T> = { value: T }
 ```
 
+## Unreadable
+
+```vyrn
+type Unreadable = { why: FileError }
+```
+
+A file is there, or may be, and cannot be read. A save would replace it.
+
 ## LoadResult
 
 ```vyrn
-type LoadResult<T> = Missing | Corrupt | Loaded<T>
+type LoadResult<T> = Missing | Unreadable | Corrupt | Loaded<T>
 ```
 
-What `loadFile` found. A missing file is not a corrupt one.
+What `loadFile` found.
 
 ## loadFile
 
@@ -32,8 +40,8 @@ What `loadFile` found. A missing file is not a corrupt one.
 fn loadFile<T>(path: String, decode: fn(String) -> Validation<T>) -> LoadResult<T>
 ```
 
-Reads the file at `path` and decodes its text. A file that cannot be read
-is `Missing`; `Corrupt` holds every issue `decode` reports.
+Reads the file at `path` and decodes its text. `Corrupt` holds every issue
+`decode` reports.
 
 ## loadFileOr
 
@@ -41,12 +49,14 @@ is `Missing`; `Corrupt` holds every issue `decode` reports.
 fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other: consume T) -> T
 ```
 
-The value `loadFile` finds, or `other` if the file is missing or corrupt.
+The value `loadFile` finds, and otherwise `other`: a file that cannot be read
+and a corrupt one give `other` too, so a program that saves over the file
+matches on `loadFile` instead.
 
 ## writeAtomic
 
 ```vyrn
-fn writeAtomic(path: String, content: String) -> Result<Bool, String>
+fn writeAtomic(path: String, content: String) -> Result<Bool, FileError>
 ```
 
 Writes `content` to `path` atomically, through a temp in the same directory.

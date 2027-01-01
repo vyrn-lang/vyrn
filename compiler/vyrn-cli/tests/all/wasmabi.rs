@@ -391,29 +391,30 @@ fn the_shim_ends_each_program_as_vyrn_run_does() {
 
 /// Exports that wait, flagged in the section; a String argument lives as long as
 /// its task, and each task's result reaches the shim when the task ends.
-const WAITING_EXPORT: &str = r#"import { sleep } from "std/task"
+const WAITING_EXPORT: &str = r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 
 let mut total: Int64 = 0
 
 export extern fn later(name: String) -> Int64 {
-    await sleep(5)
+    await sleep(Duration.millis(5))
     total = total + Int64(name.byteLength)
     return total * 10
 }
 
 export extern fn label(n: Int64) -> String {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return "n=\{n}"
 }
 
 export extern fn ratio(n: Int64) -> Float32 {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return Float32(n) / Float32(4)
 }
 
 export extern fn quick(n: UInt32) -> UInt32 {
     if n < 1 {
-        await sleep(1)
+        await sleep(Duration.millis(1))
     }
     return n
 }
@@ -464,12 +465,13 @@ fn the_shim_settles_the_task_an_export_starts() {
 
 /// Two waiting exports, each a task: the one that sleeps less ends first, though it
 /// started second.
-const TWO_TASKS: &str = r#"import { sleep } from "std/task"
+const TWO_TASKS: &str = r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 
 let mut seen: Int64 = 0
 
 export extern fn later(tag: Int64, ms: Int64) {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     seen = seen * 10 + tag
 }
 

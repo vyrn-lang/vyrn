@@ -207,7 +207,7 @@ fn kept(xs: Array<Int64>, tail: String) -> Array<String> {
     return xs.filter(x -> x > 1).map(x -> "\{x}\{tail}")
 }
 
-// 1 left: the function that reads may stop early.
+// 0 left: the function that reads may stop early.
 fn stops(xs: Array<Int64>) -> Int64 {
     return firstBig(xs.map(x -> x * 2))
 }

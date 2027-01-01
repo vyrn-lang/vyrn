@@ -384,16 +384,11 @@ pub(crate) fn refinements(program: &Program) -> impl Iterator<Item = (usize, &Ty
         .filter_map(|t| Some((t.line, t.refined()?)))
 }
 
-/// Whether no function may take `name`: a type word of the grammar, which converts
+/// Whether no function may take `name`: a built-in type's, which converts
 /// where it is called, or a variant `std/option` or `std/result` declares. A builtin's
 /// name is free: the link renames a declaration of one apart from it.
 pub fn reserved(name: &str) -> bool {
-    type_word(name) || crate::sums::of_variant(name).is_some()
-}
-
-/// Whether the parser reads `name` as a built-in type wherever a type stands.
-pub(crate) fn type_word(name: &str) -> bool {
-    name.starts_with(|c: char| c.is_ascii_uppercase()) && crate::lexer::CONTEXTUAL.contains(&name)
+    crate::spelled::is_built_in(name) || crate::sums::of_variant(name).is_some()
 }
 
 /// The parameters a call to `f` writes: all but the caller's line
@@ -771,11 +766,11 @@ fn check_accum_inner(
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
-        // the grammar's type words are the keys of built-in types: the parser
-        // reads one as the built-in type wherever a type stands. The link drops
+        // a built-in type's name is its key: the parser reads one as the
+        // built-in type wherever a type stands. The link drops
         // what the home of an ambient type (`prelude::ambient_type`) or sum
         // declares of it.
-        if type_word(&t.name) || crate::sums::homing(&t.name).is_some() {
+        if crate::spelled::is_built_in(&t.name) || crate::sums::homing(&t.name).is_some() {
             out.push(cerr!(t.line, RedefinesBuiltinType, name).in_file(t.module.clone()));
             continue;
         }
@@ -3426,7 +3421,7 @@ impl<'a> Checker<'a> {
             }
             Type::Named(n) => match self.decl(n) {
                 None if crate::prelude::ambient_type(n).is_some() => {}
-                None => return Err(cerr!(line; crate::sums::unknown_type(n))),
+                None => return Err(cerr!(line; crate::spelled::refused(n, &[]))),
                 Some(d) if !d.type_params.is_empty() => {
                     return Err(cerr!(line, GenericNeedsArgs, n))
                 }
@@ -3441,7 +3436,7 @@ impl<'a> Checker<'a> {
             }
             Type::App(Head::Decl(name), args) => {
                 let d = (self.decl(name))
-                    .ok_or_else(|| cerr!(line; crate::sums::unknown_type(name)))?;
+                    .ok_or_else(|| cerr!(line; crate::spelled::refused(name, args)))?;
                 if d.type_params.len() != args.len() {
                     return Err(cerr!(
                         line,
@@ -8699,6 +8694,25 @@ impl<'a> Checker<'a> {
         Ok(answers.then_some(member))
     }
 
+    /// Whether `args[0].name()` is a protocol's member rather than the builtin
+    /// function `name`: a bound answers it, or an impl that writes a body for
+    /// it. An intrinsic member is the builtin's row.
+    fn written_member(
+        &self,
+        name: &str,
+        args: &[Expr],
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+    ) -> Result<bool, Diagnostic> {
+        let (Some(recv), true) = (args.first(), self.protocol_methods.contains(name)) else {
+            return Ok(false);
+        };
+        let ty = self.receiver(recv, scope, fn_ret)?;
+        let written = |i: &ImplBlock| (i.methods.iter()).any(|m| m.name == name && !m.is_intrinsic);
+        Ok(param_head(&ty).is_some()
+            || crate::types::type_key(&ty).is_some_and(|k| self.impls.of_key(&k).any(written)))
+    }
+
     /// Refuses a dot call of `callee`, `ty.name`, where it takes no `self`.
     fn owned_method(
         &self,
@@ -9297,6 +9311,10 @@ impl<'a> Checker<'a> {
                 return Ok(code());
             }
         }
+        let row = match row {
+            Some(_) if dot && self.written_member(name, args, scope, fn_ret)? => None,
+            row => row,
+        };
         if let Some(row) = row {
             if let Some(a) = &row.arity {
                 if !a.counts.contains(&args.len()) {
@@ -10077,7 +10095,7 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
             }
-            // A parameter no argument mentions (`fn newSlots<T>() -> Slots<T>`)
+            // A parameter no argument mentions (`fn Slots.new<T>() -> Slots<T>`)
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {

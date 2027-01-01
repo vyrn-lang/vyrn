@@ -137,7 +137,7 @@ the playground serves an embedded `std/`. The loader:
   cache. Under `vyrn
   check` (`loader::std_given`) each non-generic function's body is
   `ast::Body::Given`, unparsed and untyped, and its module's stored row stands
-  for it (below). A body that names its module's mutable state is given only
+  for it (below). So is a generic function's that only given bodies reach. A body that names its module's mutable state is given only
   where its module's closed entry lists it (`loader::read_closed`): the own
   load's effect judgment found that none of its calls opens, so no callback a
   program supplies can decide where a call ends a borrow of that state. Else
@@ -438,12 +438,21 @@ The pass joins two loops if
 
 - only the pushes, the reader and the array's release name the array,
 - neither loop reads a name that the other writes,
-- the reader has no `break` and no `return`,
+- no push stands in a `region`, whose memory the reader's values would outlive,
 - at most one of them prints, writes or calls what the compiler does not know, and
   then the other always ends and cannot fail.
 
 A function that a loop calls counts with everything its body does, checks that can
 fail included.
+
+A reader that stops early joins too. A `break` sets a flag, and no turn of the reader
+runs once it is set. If the loop that makes the items shows nothing, cannot fail and
+always ends, it stops with the reader. Otherwise it runs to its end, because a line it
+prints or a failure must stay. A `return` leaves both loops in the first case. In the
+second its answer waits in locals until the maker has ended. So the answer must be made
+of numbers and `Bool`s there: a path that keeps no answer would have no value to release.
+The two loops stay if the answer is a text, for example. They also stay if the `return`
+stands in a loop inside the turn, or if the reader takes its items with `consume`.
 
 If both loops may fail, the program still fails, but the message may be the
 other loop's.
@@ -459,8 +468,8 @@ pass reads, so two builds of one source are the same.
 
 The pass runs after the checks are decided and the releases are placed. `emit-lowered`
 prints its result, `vyrn why` and the proofs read the body before it, and
-`vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`
-and `examples/joinedmaps.vyrn` say of each function what stays.
+`vyrn debug` runs without it. `examples/joinedloops.vyrn`, `examples/joinedcalls.vyrn`,
+`examples/joinedmaps.vyrn` and `examples/joinedexits.vyrn` say of each function what stays.
 
 ### Copies read in place
 
@@ -597,7 +606,10 @@ as an importer's does (`loader::rows_writer`), so a row judges the body an
 importer runs. A row holds the judgment the memo keeps of a body, the calls the
 worklist follows out of it, and what the generation fence reads of it
 (`checker::Fenced`); each module adds the function values its bodies store and
-pass. `stdrows::Given::read` reads them before the check: it indexes each
+pass. It also adds a row for each instance of a generic function that its rows
+reach by their calls, from any std module, so `listDir` brings its `sortBy`. A
+body of the program that reaches the generic takes it written, for every
+instance. `stdrows::Given::read` reads them before the check: it indexes each
 entry's rows and decodes only the row of a function the program links, once.
 It names each declaration by its written name and module, so a program that
 renames one apart reads it under the program's name. The fence reads `Program::fenced`,

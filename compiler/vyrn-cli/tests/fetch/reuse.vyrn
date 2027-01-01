@@ -1,6 +1,7 @@
 // The requests `tests/all/fetch.rs` counts the connections of. Its server names
 // the connection and the request on it in each answer; the port here is a
 // placeholder the test replaces.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { fetch, FetchRequest } from "std/fetch"
 import { sleep } from "std/task"
@@ -21,12 +22,12 @@ fn main() -> Int64 {
     print(await ask("HEAD", "/head"))
     print(await ask("GET", "/chunks"))
     // A connection that waited a while is still open.
-    await sleep(20)
+    await sleep(Duration.millis(20))
     print(await ask("GET", "/lines"))
     print(await ask("GET", "/early"))
     // The server closes after this one, and the next request finds that out.
     print(await ask("GET", "/shut"))
-    await sleep(50)
+    await sleep(Duration.millis(50))
     print(await ask("GET", "/after"))
     // The server takes this one on a used connection and leaves without an answer: a GET
     // goes again, and a POST does not.

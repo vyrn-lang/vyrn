@@ -1,6 +1,6 @@
 // Generational handles from `std/slots`.
 
-import { Slots, Handle, newSlots, insert, remove, get, alive } from "std/slots"
+import { Slots, Handle } from "std/slots"
 import { print } from "std/io"
 
 fn bump(nums: modify Slots<Int64>, h: Handle<Int64>) -> Int64 {
@@ -11,23 +11,23 @@ fn bump(nums: modify Slots<Int64>, h: Handle<Int64>) -> Int64 {
 fn measure(strs: Slots<String>, h: Handle<String>, nums: modify Slots<Int64>) -> Handle<Int64> {
     let n = strs[h].byteLength
     let v = Int64(n)
-    return insert(nums, v)
+    return nums.insert(v)
 }
 
 fn main() -> Int64 {
-    let mut nums: Slots<Int64> = newSlots()
+    let mut nums: Slots<Int64> = Slots.new()
     let zero = 0
-    let counter = insert(nums, zero)
+    let counter = nums.insert(zero)
     let alias = counter // a second handle to the same element — a plain copy
     nums[alias] = 40 // write through one alias…
     let a = bump(nums, counter) // …read/modify through another: 41
     print(bump(nums, alias)) // 42
-    remove(nums, counter) // remove once; every copy of the handle is now stale
-    print(alive(nums, alias)) // false — the generation moved on
+    nums.remove(counter) // remove once; every copy of the handle is now stale
+    print(nums.alive(alias)) // false — the generation moved on
 
-    let mut strs: Slots<String> = newSlots()
+    let mut strs: Slots<String> = Slots.new()
     let hello = "hello"
-    let s = insert(strs, hello)
+    let s = strs.insert(hello)
     strs[s] = strs[s] + " world"
     print(strs[s]) // hello world
 
@@ -37,21 +37,21 @@ fn main() -> Int64 {
     }
     print(strs[s]) // !!
 
-    let mut refs: Slots<Handle<Int64>> = newSlots()
+    let mut refs: Slots<Handle<Int64>> = Slots.new()
     let fortyOne = 41
-    let inner = insert(nums, fortyOne)
+    let inner = nums.insert(fortyOne)
     let stored = inner
-    let rr = insert(refs, stored)
+    let rr = refs.insert(stored)
     let got = refs[rr]
     nums[got] = nums[got] + 1
     print(nums[got]) // 42
 
     let n = measure(strs, s, nums) // a handle to 2
-    print(get(nums, n) ?? 0 - 1) // 2
+    print(nums.get(n) ?? 0 - 1) // 2
 
-    remove(strs, s)
-    remove(nums, inner)
-    remove(refs, rr)
-    remove(nums, n)
+    strs.remove(s)
+    nums.remove(inner)
+    refs.remove(rr)
+    nums.remove(n)
     return 0
 }

@@ -1,0 +1,2 @@
+a_type_parameter_cannot_take_the_name_of_string.vyrn:2:11: cannot redefine built-in type `String`
+a_type_parameter_cannot_take_the_name_of_string.vyrn:5:10: cannot redefine built-in type `Bool`

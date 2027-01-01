@@ -92,7 +92,7 @@ The clock is logical. `sleep(ms)` is due `ms` after the deadline of the wake
 the program runs in: 0 at the start, and in `serve`, `dev` and a page's call
 of an export the time the host began the call. A host waits out real time
 before it delivers a timer, but the time the program computes never moves a
-later deadline: a loop of work and `sleep(10)` keeps its rate, and wakes at
+later deadline: a loop of work and `sleep(Duration.millis(10))` keeps its rate, and wakes at
 once when it falls behind. So the order of wakes is `vyrn test`'s on every
 host and machine. A reply is delivered when it arrives, and now becomes its
 arrival. `vyrn test` delivers every pending reply, in start order, before the
@@ -513,8 +513,8 @@ sockets. So these answer alike:
   it, and `vyrn build app.vyrn -o app` makes a native server, run as
   `./app --port 8080 --host 0.0.0.0`.
 - A `main` that ends with `return await serve(handle, Listen { host, port })`
-  or `return await serveArgs(handle)`, which reads `--port` and `--host`
-  (`std/serve`).
+  or `return await serveArgs(handle)`, which reads `--port`, `--host` and
+  `--max-body` and refuses any other argument (`std/serve`).
 
 On a loopback address the server refuses a request whose `Host` or `Origin`
 names another site (403), so no page elsewhere reaches a server on this

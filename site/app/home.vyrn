@@ -13,7 +13,6 @@ import { staticHref } from "std/static"
 import { Tab } from "std/components"
 import { Markup, TrustedMarkup } from "std/html"
 import { max } from "std/math"
-import { parseInt64 } from "std/num"
 import { isSome } from "std/option"
 import { assert, assertEq, panic } from "std/assert"
 
@@ -204,9 +203,9 @@ fn plain(line: String) -> String {
 /// line counts from 1. Column 0 is the whole line.
 fn errorMark(lines: Array<String>, says: String) -> String {
     let place = says.split(":")
-    let at = (parseInt64(place[1]) ?? 1) - 1
+    let at = (Int64.parse(place[1]) ?? 1) - 1
     let text = plain(lines[at])
-    let col = parseInt64(place[2]) ?? 0
+    let col = Int64.parse(place[2]) ?? 0
     let from = if col > 0 { col - 1 } else { text.byteLength - text.trimStart().byteLength }
     let mut to = from
     while to < text.byteLength && (col == 0 || isWord(text[to])) {

@@ -13,13 +13,13 @@ change the table, not the page.
 
 cannot redefine built-in type `{name}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_parameter_cannot_take_the_name_of_array.vyrn)
 
 ## TypeDefinedTwice
 
 type `{name}` defined twice
 
-[Example](../compiler/vyrn-cli/tests/check/a_body_is_checked_under_each_declaration_of_its_name.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_annotated_second_declaration_of_a_name_is_refused.vyrn)
 
 ## ReservedName
 
@@ -496,7 +496,7 @@ cannot infer `{tp}` of `{name}`: it appears only under arithmetic; write it at t
 
 `{name}` takes {want} type argument(s), got {got}
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_wrong_type_arg_count.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_needs_field.vyrn)
 
 ## ValueArgNotName
 
@@ -2445,7 +2445,7 @@ argument expects {pty}, found {aty}
 
 `gen fn {name}` is not comptime-pure: it reaches `{cur}` (via {chain}), which {reason} ({HINT})
 
-[Example](../compiler/vyrn-cli/tests/check/a_gen_fn_cannot_wait.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/rename_and_fsync_are_rejected_in_a_generator_2.vyrn)
 
 ## GlobalReadsItself
 
@@ -2854,24 +2854,6 @@ an `extern fn` has no body
 `{word}` in the `effects` of `{name}` names no effect
 
 [Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
-
-## SimdNeedsCount
-
-`Simd` needs its number of lanes: `Simd<Float32, 4>`
-
-[Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
-
-## BoundedArrayNeedsCapacity
-
-`BoundedArray<T, N>` needs an inline capacity, e.g. `BoundedArray<Int64, 16>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_bounded_array_needs_capacity.vyrn)
-
-## NeedsField
-
-`{name}` needs at least one field, e.g. `{name}<T, field>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_needs_field.vyrn)
 
 ## NestingTooDeep
 
@@ -3421,11 +3403,11 @@ namespace `{name}` is not a value
 
 [Example](../compiler/vyrn-cli/tests/check/an_unimported_print_beside_a_loaded_std_module_is_refused.vyrn)
 
-## NotImportedList
+## MemberNotImported
 
-{what} `{name}` is defined in `{list}` but not imported here: add it to an `import {{ .. }} from` list
+`{name}` is a member of the protocol `{protocol}`, which is not imported here: add `import {{ {protocol} }} from "{module}"`{others}
 
-[Example](../compiler/vyrn-cli/tests/check/a_dot_call_reaches_no_protocol_the_module_does_not_see.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_member_of_no_imported_protocol_names_the_import.vyrn)
 
 ## MockOutsideTest
 

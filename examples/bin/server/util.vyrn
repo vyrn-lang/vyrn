@@ -3,7 +3,7 @@
 /// content hashes, not persisted keys, so switching the algorithm just changes
 /// what a given paste hashes to; nothing needs migrating.
 
-import { fnv1aStr } from "std/hash"
+import { fnv1a } from "std/hash"
 
 /// A base36 digit (0..35) as its ASCII byte: 0-9 then a-z, via a lookup table.
 fn digit36(n: Int64) -> UInt8 {
@@ -47,7 +47,7 @@ fn base36(n: UInt64, width: Int64) -> String {
 /// collision.
 export fn fullDigest(body: String, title: String) -> String {
     let material = body + "\n\t" + title
-    let h = fnv1aStr(material)
+    let h = fnv1a(material)
     let modulus: UInt64 = 78364164096 // 36^7 — one base36 half's range
     let lo = h % modulus
     let hi = (h / modulus) % modulus

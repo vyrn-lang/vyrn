@@ -1,9 +1,10 @@
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut names: Array<String> = ["ada", "grace"]
 
 fn later() {
-    await sleep(1)
+    await sleep(Duration.millis(1))
 }
 
 /// Runs the task to its first wait, and no other one.

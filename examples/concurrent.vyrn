@@ -2,6 +2,7 @@
 // Each fork runs its task to its first `await`; the host's timers decide what
 // ends first. A race cancels its loser where it waits, and the loser's frame
 // releases what it holds.
+import { Duration } from "std/duration"
 import { both, race, join, sleep, Race, First, Second } from "std/task"
 import { print } from "std/io"
 
@@ -10,13 +11,13 @@ type Tally = { evens: Array<Int64>, odds: Array<Int64> }
 fn pause(label: String, ms: Int64) -> Int64 {
     let held = "held by \{label}"
     print("start \{label}")
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     print("end \{label}, \{held}")
     return ms
 }
 
 fn word(label: String, ms: Int64) -> String {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return "\{label} after \{ms}"
 }
 
@@ -24,7 +25,7 @@ fn count(from: Int64, ms: Int64) -> Array<Int64> {
     let mut xs: Array<Int64> = []
     let mut i = from
     while i < 6 {
-        await sleep(ms)
+        await sleep(Duration.millis(ms))
         xs.push(i)
         i = i + 2
     }
@@ -47,7 +48,7 @@ fn main() -> Int64 {
         First(s) => print("race: first \{s}"),
         Second(s) => print("race: second \{s}"),
     }
-    match await race(fork pause("work", 50), fork sleep(15)) {
+    match await race(fork pause("work", 50), fork sleep(Duration.millis(15))) {
         First(ms) => print("done in \{ms}"),
         Second(_) => print("timed out"),
     }

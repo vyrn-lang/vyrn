@@ -985,7 +985,7 @@ export gen fn languagesIn(dir: String) -> Code {
             return reportHere(Error, "languagesIn: cannot read `\{dir}`: \{why}")
         },
         Ok(all) => {
-            names = all
+            names = all.map(e -> e.name.copy())
         },
     }
     let mut read: Array<LanguageRead> = []

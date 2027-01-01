@@ -14,7 +14,7 @@ import {
     fromMillis,
     Instant,
 } from "std/time"
-import { seededRng, nextInt, nextInRange, randomSeed, Rng, Draw } from "std/random"
+import { randomSeed, Rng } from "std/random"
 import { print } from "std/io"
 
 fn showFields(label: String, i: Instant) {
@@ -35,18 +35,13 @@ fn main() -> Int64 {
     let b = monotonic()
     print("monotonic delta: \{b - a}")
 
-    let mut rng: Rng = seededRng(42)
+    let mut rng = Rng.seeded(42)
     print("d6 rolls (seed 42):")
-    let mut i = 0
-    while i < 6 {
-        let d = nextInRange(rng, 1, 6)
-        print(d.value)
-        rng = d.rng
-        i = i + 1
+    for _ in 0..6 {
+        print(rng.between(1, 6))
     }
 
-    let seeded = seededRng(randomSeed())
-    let first = nextInt(seeded)
-    print("randomSeed-seeded first draw: \{first.value}")
+    let mut seeded = Rng.seeded(randomSeed())
+    print("randomSeed-seeded first draw: \{seeded.next()}")
     return 0
 }

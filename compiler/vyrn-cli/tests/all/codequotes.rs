@@ -249,7 +249,7 @@ fn authors_app(tag: &str, app: &str) -> std::process::Output {
                export gen fn copy(path: String) -> Code {\n\
                let text = match readFile(path) {\n\
                Ok(t) => t,\n\
-               Err(e) => panic(e),\n\
+               Err(e) => panic(\"\\{e}\"),\n\
                }\n\
                return codeAt(path, 1, 1, text)\n\
                }\nimport { panic } from \"std/assert\"\nimport { readFile } from \"std/fs\"\n";
@@ -656,7 +656,7 @@ fn code_at_copies_read_input_and_shows_its_errors_there() {
     let gen = r#"export gen fn copy(path: String) -> Code {
     let text = match readFile(path) {
         Ok(t) => t,
-        Err(e) => panic(e),
+        Err(e) => panic("\{e}"),
     }
     let line = "export fn made() -> Int64 { return \"x\" }"
     if text.byteLength == 0 {
@@ -765,7 +765,7 @@ fn a_copied_specifier_resolves_beside_its_input() {
     let gen = r#"export gen fn copy(path: String) -> Code {
     let line = match readFile(path) {
         Ok(_) => "import { seven } from \"./seven\"",
-        Err(e) => panic(e),
+        Err(e) => panic("\{e}"),
     }
     return codeAt(path, 1, 1, line) + vyrn"""
 

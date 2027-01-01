@@ -120,12 +120,12 @@ test "parse takes a minus and digits, and nothing else" {
     assertEq(p("--1"), "None")
 }
 
-test "parse wraps on overflow rather than declining" {
+test "parse refuses a number that does not fit" {
     assertEq(p("9223372036854775807"), "9223372036854775807")
     assertEq(p("-9223372036854775808"), "-9223372036854775808")
-    assertEq(p("9223372036854775808"), "-9223372036854775808")
-    assertEq(p("18446744073709551615"), "-1")
-    assertEq(p("99999999999999999999999999"), "-2537764290115403777")
+    assertEq(p("9223372036854775808"), "None")
+    assertEq(p("18446744073709551615"), "None")
+    assertEq(p("99999999999999999999999999"), "None")
 }
 
 test "a float is the shortest text that reads back" {

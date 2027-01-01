@@ -5,7 +5,7 @@
 import { assertEq } from "std/assert"
 import { NoReply, lengthOf, part } from "std/http1"
 import { Header, headerOf } from "std/message"
-import { Connection, NetError, NotTrusted } from "std/net"
+import { Connection, NetError, NotTrusted, Socket } from "std/net"
 import { stringFromBytes } from "std/text"
 import { TlsConnection } from "std/tls"
 
@@ -15,20 +15,13 @@ type Port = Int64 where value >= 0 && value <= 65535
 /// spells it, and the port if it is not the scheme's own.
 export to "./httpclient", "./wsclient" type Address = { export tls: Bool, export host: String, export port: Port, export authority: String, export path: String }
 
-export to "./httpclient", "./wsclient" type Plain = { export socket: Connection }
-
-export to "./httpclient", "./wsclient" type Secure = { export tls: TlsConnection }
-
-/// The connection a request is sent over.
-export to "./httpclient", "./wsclient" type Wire = Plain | Secure
-
 /// The most bytes the head of a response may take.
 export to "./httpclient" fn answerHeadLimit() -> Int64 {
     return 262144
 }
 
 /// What a connection said: the bytes of `held` from `at` on are not read yet.
-export to "./httpclient", "./wsclient" type Reader = { export wire: Wire, export held: Array<UInt8>, export at: Int64, export heard: Bool }
+export to "./httpclient", "./wsclient" type Reader = { export wire: any Socket, export held: Array<UInt8>, export at: Int64, export heard: Bool }
 
 /// The address `url` names, or `None` if it is not `http://` or `https://`
 /// with a host. The fragment is dropped, and a byte that no URL holds, such as a
@@ -125,37 +118,29 @@ export to "./httpclient", "./wsclient" fn whyOf(e: NetError) -> NoReply {
     return "unreachable"
 }
 
-export to "./httpclient", "./wsclient" fn openWire(to: Address) -> Result<Wire, NoReply> {
+export to "./httpclient", "./wsclient" fn openWire(to: Address) -> Result<any Socket, NoReply> {
     if to.tls {
         return match await TlsConnection.open(to.host, to.port) {
-            Ok(c) => Ok(Secure { tls: c }),
+            Ok(c) => Ok(c),
             Err(e) => Err(whyOf(e)),
         }
     }
     return match await Connection.open(to.host, to.port) {
-        Ok(c) => Ok(Plain { socket: c }),
+        Ok(c) => Ok(c),
         Err(e) => Err(whyOf(e)),
     }
 }
 
 /// The next bytes of `w`, none at its end.
-export to "./httpclient", "./wsclient" fn hear(w: Wire) -> Result<Array<UInt8>, NoReply> {
-    let got = match w {
-        Plain(c) => await c.read(65536),
-        Secure(c) => await c.read(65536),
-    }
-    return match got {
+export to "./httpclient", "./wsclient" fn hear(w: any Socket) -> Result<Array<UInt8>, NoReply> {
+    return match await w.read(65536) {
         Ok(b) => Ok(b),
         Err(e) => Err(whyOf(e)),
     }
 }
 
-export to "./httpclient", "./wsclient" fn say(w: Wire, b: Array<UInt8>) -> Result<Bool, NoReply> {
-    let got = match w {
-        Plain(c) => await c.write(b),
-        Secure(c) => await c.write(b),
-    }
-    return match got {
+export to "./httpclient", "./wsclient" fn say(w: any Socket, b: Array<UInt8>) -> Result<Bool, NoReply> {
+    return match await w.write(b) {
         Ok(_) => Ok(true),
         Err(e) => Err(whyOf(e)),
     }

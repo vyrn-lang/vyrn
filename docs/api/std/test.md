@@ -89,7 +89,7 @@ When a `test` block runs.
 ## TestPlan
 
 ```vyrn
-type TestPlan = { phase: TestPhase, skip: Option<String>, todo: Bool, fails: Bool, only: Bool, attempts: Int64, runs: Int64, timeout: Int64 }
+type TestPlan = { phase: TestPhase, skip: Option<String>, todo: Bool, fails: Bool, only: Bool, attempts: Int64, runs: Int64, timeout: Option<Duration> }
 ```
 
 How `vyrn test` runs one `test` block. Each mark on the block changes it.
@@ -118,9 +118,9 @@ How many times to run it at most, until it passes.
 
 How many times it must pass in a row.
 
-### `timeout: Int64`
+### `timeout: Option<Duration>`
 
-The most milliseconds of real time a run may take; 0 sets no limit.
+The most real time a run may take; `None` sets no limit.
 
 ## TestMark
 
@@ -190,10 +190,10 @@ Runs the test `times` times and fails if any run fails.
 ## Timeout
 
 ```vyrn
-type Timeout = { ms: Int64 }
+type Timeout = { limit: Duration }
 ```
 
-Fails a run that takes longer than `ms` milliseconds of real time.
+Fails a run that takes longer than `limit` of real time.
 
 ## planning
 

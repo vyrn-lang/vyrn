@@ -118,6 +118,7 @@ fn check(
         match crate::stdrows::Given::read(program, opts, resolver, engine) {
             Ok(mut given) => {
                 sources = std::mem::take(&mut given.sources);
+                program.entered = [&program.entered[..], &given.entered[..]].concat().into();
                 if vyrn_frontend::movecheck::emitting() {
                     given.sources.clone_from(&sources);
                 }
