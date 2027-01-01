@@ -998,6 +998,30 @@ examples/joinedcalls.vyrn	ruled	no, it keeps a where clause check	no, its effect
 examples/joinedcalls.vyrn	ruledCall	no, it keeps a where clause check	no, its effect set is alloc
 examples/joinedcalls.vyrn	storesVectors	no, it keeps an index check	no, its effect set is alloc
 examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/joinedexits.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	halves	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	firstOver	yes	no, the value of line 21 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
+examples/joinedexits.vyrn	has	no, it calls a function value	no, it calls a function value
+examples/joinedexits.vyrn	half	yes	no, the value of line 31 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
+examples/joinedexits.vyrn	stops	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	returns	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	returnsText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	toldAll	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	toldThenReturns	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	waitsWithText	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	halved	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	finds	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	hasWord	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedexits.vyrn	pairs	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	nested	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	counts	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	countsFor	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	shares	no, it keeps a division check	no, its effect set is alloc
+examples/joinedexits.vyrn	halfOfAll	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	inside	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	insideQuiet	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	inRegion	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	main	no, it calls `shares`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/joinedloops.vyrn	note	yes	no, its effect set is module-state
 examples/joinedloops.vyrn	double	yes	yes, emulated Int64
 examples/joinedloops.vyrn	odd	yes	yes, emulated Int64
