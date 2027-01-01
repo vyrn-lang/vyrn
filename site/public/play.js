@@ -147,7 +147,7 @@ export function mountPlay(root, opts = {}) {
     host.show(src, { names: spans, hints: inOrder([...types, ...host.hints.filter((h) => h.cls !== "type" && h.cls !== "note")]) });
     if (ide) {
       const { lenses = [] } = await play.lenses(src, project()).catch(() => ({}));
-      host.show(src, { lenses: lenses.map(([line, title, act, name, to]) => ({ at: indexOf(src, line, 1), title, act, name, to: indexOf(src, ...to) })) });
+      host.show(src, { lenses: lenses.map(([line, title, act, name, to, why]) => ({ at: indexOf(src, line, 1), title, why, act, name, to: indexOf(src, ...to) })) });
     }
     const said = host.value === src ? await whyOf(src) : null;
     if (!said) return;

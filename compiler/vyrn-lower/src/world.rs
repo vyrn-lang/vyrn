@@ -677,6 +677,7 @@ impl World {
     /// What reads the program's constants.
     pub(crate) fn decider(&self) -> crate::decide::Decide<'_> {
         crate::decide::Decide {
+            ask: None,
             world: self,
             state: &self.constants,
         }

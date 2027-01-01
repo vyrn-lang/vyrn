@@ -5,10 +5,14 @@
 //! impl an operator calls, and each check a crossing makes. A row it does not know decides
 //! nothing. No arithmetic is folded, because a sum wraps at the width of its type.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use vyrn_frontend::ast::{BinOp, Capability, FnId, NodeId, Program, Type, UnOp};
-use vyrn_frontend::core::{rows, Arg, Arm, Body, Callee, Lit, Name, Op, Place, Rhs, St, Test, Val};
+use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, NodeId, Program, Type, UnOp};
+use vyrn_frontend::core::{
+    rows, Arg, Arm, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Target, Test, Val,
+};
+use vyrn_frontend::diagnostics::Diagnostic;
+use vyrn_frontend::prelude::{intrinsic_op, Spec};
 use vyrn_frontend::types::{resolved, Decls};
 
 use crate::World;
@@ -22,6 +26,8 @@ pub(crate) enum Const {
     Bool(bool),
     /// A member with no fields of a union, by its name.
     Member(String),
+    /// A function the program declares.
+    Fn(String),
 }
 
 /// The names of a frame that hold a constant at the row a walk is at.
@@ -40,6 +46,7 @@ fn fits(c: &Const, ty: &Type, decls: &dyn Decls) -> bool {
             _ => false,
         },
         Const::Member(m) => tag(ty, m, decls).is_some(),
+        Const::Fn(_) => matches!(ty, Type::Fn(..)),
     }
 }
 
@@ -122,7 +129,12 @@ pub(crate) struct Decide<'w> {
     pub world: &'w World,
     /// The constants of module state.
     pub state: &'w HashMap<String, Const>,
+    /// What answers whether a translator takes a function, where a claim asks.
+    pub ask: Option<Ask<'w>>,
 }
+
+/// Whether the translator named last, given the type in the middle, takes the function named first.
+pub type Ask<'w> = &'w dyn Fn(&str, Option<&Type>, &str) -> bool;
 
 impl Decide<'_> {
     fn decls(&self) -> &HashMap<String, vyrn_frontend::ast::TypeDecl> {
@@ -176,6 +188,25 @@ impl Decide<'_> {
                 kind: Callee::Ctor,
                 ..
             } if args.is_empty() => Some(Const::Member(callee.clone())),
+            Rhs::Make(Ctor::Closure(Target::Fn(f)), held) if held.is_empty() => {
+                self.ask.map(|_| Const::Fn(f.clone()))
+            }
+            Rhs::Call {
+                callee,
+                args,
+                solved,
+                targets,
+                ..
+            } if (intrinsic_op(callee)).is_some_and(|o| matches!(o.spec, Spec::Translates)) => {
+                let ([(Arg::Val(f), _)], [Target::Fn(with)]) = (&args[..], &targets[..]) else {
+                    return None;
+                };
+                let Const::Fn(f) = known.val(f)? else {
+                    return None;
+                };
+                let given = crate::sends::given(solved);
+                self.ask.map(|ask| Const::Bool(ask(&f, given, with)))
+            }
             Rhs::Call {
                 args,
                 write_back: false,
@@ -192,7 +223,11 @@ impl Decide<'_> {
                         Arg::Place(p) => self.rhs(body, &Rhs::Read(p.clone()), known, depth),
                     })
                     .collect();
-                let c = self.call(*id, args?, depth)?;
+                let id = match self.ask {
+                    Some(_) => self.world.called(rhs).unwrap_or(*id),
+                    None => *id,
+                };
+                let c = self.call(id, args?, depth)?;
                 fits(&c, ret, self.decls()).then_some(c)
             }
             _ => None,
@@ -239,6 +274,8 @@ impl Decide<'_> {
                     false => els,
                 },
                 St::Block { body, .. } => body,
+                // A function of the program holds nothing to release.
+                St::Drop(n, ..) if matches!(known.0.get(n), Some(Const::Fn(_))) => continue,
                 St::Switch { on, arms, .. } => &self.arm(body, on, arms, known)?.body,
                 _ => return None,
             };
@@ -283,6 +320,111 @@ fn compared(
     ordered.then(|| Const::Bool(holds.holds(Some(a.cmp(&b)))))
 }
 
+/// What each `where` clause of `program` that is about its own function answers
+/// ([`vyrn_frontend::ast::claim_name`]), with `ask` to answer for a translator: `None` where no
+/// constant decides it. Each is decided when the iterator reaches it.
+pub fn claims<'p>(
+    program: &'p Program,
+    world: &'p World,
+    ask: Ask<'p>,
+) -> impl Iterator<Item = (&'p Function, Option<bool>)> {
+    let decide = Decide {
+        world,
+        state: &world.constants,
+        ask: Some(ask),
+    };
+    (program.functions.iter())
+        .filter(|f| vyrn_frontend::ast::claimed(&f.name).is_some())
+        .map(move |f| {
+            let id = world.fn_id(&f.name);
+            let holds = match id.and_then(|id| decide.call(id, Vec::new(), 0)) {
+                Some(Const::Bool(b)) => Some(b),
+                _ => None,
+            };
+            (f, holds)
+        })
+}
+
+/// Each call outside the `where` clause of a function that asks whether a translator takes a
+/// function, refused at its line. A function that asks about its own parameter only hands the
+/// question on, so its caller is judged.
+pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
+    let asks = |o: &Function| {
+        matches!(
+            intrinsic_op(&o.name).map(|o| &o.spec),
+            Some(Spec::Translates)
+        )
+    };
+    if !program.intrinsics().iter().any(asks) {
+        return Vec::new();
+    }
+    let bodies = || {
+        let ids = (0..world.fn_rows().len()).map(FnId::nth);
+        // As the check left them: [`World::body_at`] would prove the checks of each.
+        ids.filter_map(|id| Some((id, &world.bodies.get(&id)?.as_ref()?.body)))
+    };
+    let mut askers: HashSet<FnId> = HashSet::new();
+    let asks = |askers: &HashSet<FnId>, r: &Rhs| match r {
+        Rhs::Call { callee, .. } => match intrinsic_op(callee) {
+            Some(o) => matches!(o.spec, Spec::Translates),
+            None => (world.called(r)).is_some_and(|f| askers.contains(&f)),
+        },
+        _ => false,
+    };
+    fn row<'b>(s: &'b St, b: &Body) -> Option<(&'b Rhs, usize)> {
+        match s {
+            St::Let(n, rhs) => Some((rhs, b.names[n.index()].line)),
+            St::Do { rhs, line, .. } => Some((rhs, *line)),
+            _ => None,
+        }
+    }
+    let passes = |r: &Rhs, of: &dyn Fn(Name) -> bool| match r {
+        Rhs::Call { args, .. } => (args.iter()).any(
+            |(a, _)| matches!(a, Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if of(*n)),
+        ),
+        _ => false,
+    };
+    // A program of which no function asks is walked once.
+    let mut asked = false;
+    loop {
+        let before = askers.len();
+        for (id, b) in bodies() {
+            let own = |n: Name| b.params.contains(&n);
+            if (rows(&b.stmts).filter_map(|(s, _)| row(s, b))).any(|(r, _)| {
+                let here = asks(&askers, r);
+                asked |= here;
+                here && passes(r, &own)
+            }) {
+                askers.insert(id);
+            }
+        }
+        if !asked {
+            return Vec::new();
+        }
+        if askers.len() == before {
+            break;
+        }
+    }
+    let mut out = Vec::new();
+    for (id, b) in bodies().filter(|(_, b)| vyrn_frontend::ast::claimed(&b.name).is_none()) {
+        let made = |n: Name| {
+            (rows(&b.stmts))
+                .any(|(s, _)| matches!(s, St::Let(m, Rhs::Make(Ctor::Closure(_), _)) if *m == n))
+        };
+        for (r, line) in rows(&b.stmts).filter_map(|(s, _)| row(s, b)) {
+            let Rhs::Call { callee, .. } = r else {
+                continue;
+            };
+            if asks(&askers, r) && (!askers.contains(&id) || passes(r, &made)) {
+                let callee = b.speech().name(callee);
+                let rule = vyrn_frontend::rule!(ClaimOutside, callee);
+                out.push(Diagnostic::refusal(line, 0, "check", rule).in_file(b.file.as_deref()));
+            }
+        }
+    }
+    out
+}
+
 /// The constants `init`, the body that fills module state, stores into a `let` nothing
 /// changes later.
 pub(crate) fn module_state(
@@ -323,7 +465,8 @@ fn fill(
             fill(program, world, init, ss, known, state);
             continue;
         }
-        Decide { world, state }.row(init, s, known);
+        let ask = None;
+        Decide { world, state, ask }.row(init, s, known);
         let St::Store {
             place: Place::Global(g),
             value,

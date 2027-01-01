@@ -4,10 +4,10 @@
 /// triangle, and the second colors a pixel inside it. Each draw hands them one record.
 
 import { assert, assertEq, panic } from "std/assert"
-import { translated } from "std/fncode"
+import { translated, translates } from "std/fncode"
 import { Gpu, sharedDevice } from "std/gpu"
 import { abs, tan } from "std/math"
-import { shaders } from "std/spirv"
+import { shader, shaders } from "std/spirv"
 import { Vec3, Vec4, vec3, vec4 } from "std/vector"
 import { Window, keepWindow, lightOf, native, pixelsOf, windowReason } from "std/window"
 
@@ -181,6 +181,15 @@ fn unpatched<S, C>(s: S, i: Int64, size: fn(S, Int64) -> Size, joins: fn(S, Int6
 type Drawn<S> = { s: S, i: Int64 }
 
 fn compiled<S>(f: fn(Drawn<S>) -> Ink) -> Array<UInt8> { return translated(f, shaders) }
+
+/// The code that a GPU runs to draw. It rounds a `Float32` in its own way.
+export type Shader = {}
+
+impl Shader {
+    /// Whether a shader may be `f` or call it: `where Shader.runs(f)` after the result type of `f` says so
+    /// to its readers, and the compiler refuses a change that breaks it.
+    fn runs<A>(f: A effects trap) -> Bool { return translates(f, shader) }
+}
 
 /// How a pipeline draws. See [`solid`].
 export type DrawStyle = { bits: Int32 }

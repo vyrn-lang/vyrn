@@ -1,0 +1,6 @@
+a_question_about_a_function_stands_in_its_clause.vyrn:11:0: `Gpu.runs` asks about a function while the program compiles, and only the `where` clause of that function can ask
+  fix: write it after the result type of the function, as in `where Gpu.runs(..)`
+a_question_about_a_function_stands_in_its_clause.vyrn:12:0: `translates` asks about a function while the program compiles, and only the `where` clause of that function can ask
+  fix: write it after the result type of the function, as in `where translates(..)`
+a_question_about_a_function_stands_in_its_clause.vyrn:14:0: `Gpu.runs` asks about a function while the program compiles, and only the `where` clause of that function can ask
+  fix: write it after the result type of the function, as in `where Gpu.runs(..)`
