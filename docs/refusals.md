@@ -3271,6 +3271,8 @@ an argument has a name only in a call of a function
 
 - Fix: leave the name out
 
+[Example](../compiler/vyrn-cli/tests/check/a_fallible_value_takes_no_argument_names.vyrn)
+
 ## ArgNamesNothing
 
 `{name}` is not a declared function, so its arguments have no names
