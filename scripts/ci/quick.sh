@@ -35,7 +35,8 @@ one() {
   if [ -f "$root/examples/$n.args" ]; then while IFS= read -r l; do a+=("$l"); done < "$root/examples/$n.args"; fi
   cd "$out/run" && [ "$n" = processes ] && cd "$root/examples"
   # A program that hangs ends after 30 seconds, with 142.
-  perl -e 'alarm 30; exec @ARGV' "$o" ${a[@]+"${a[@]}"} < "$i" > "$o.out" 2> "$o.err"
+  # Windows' bash would write an argument such as `/srv` as a Windows path.
+  MSYS2_ARG_CONV_EXCL='*' perl -e 'alarm 30; exec @ARGV' "$o" ${a[@]+"${a[@]}"} < "$i" > "$o.out" 2> "$o.err"
   code=$? e=$root/examples/expected/$n
   if [ "$code" = "$(cat "$e.exit" 2> /dev/null || echo 0)" ] && cmp -s "$o.out" "$e.stdout" && cmp -s "$o.err" "$e.stderr"; then
     echo ok
