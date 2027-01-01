@@ -19,7 +19,7 @@
 import { Json, JsonField, JsonReader, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { JsonKeySet } from "std/jsonread"
 import * as jr from "std/jsonread"
-import { parseFloat32Range, parseInt64, parseInt64Range, parseUInt64, parseUInt64Range } from "std/num"
+import { digits, parseFloat32Range, signed } from "std/num"
 import { arm, ifChain, ifChainOr, isIntegerKind } from "std/code"
 import { assertEq } from "std/assert"
 
@@ -367,9 +367,9 @@ fn holdsInt(n: Int64, bits: Int64) -> Bool {
     return n >> (bits - 1) == n >> 63
 }
 
-/// Whether an unsigned integer of `bits` bits holds `n`.
-fn holdsUInt(n: UInt64, bits: Int64) -> Bool {
-    return bits == 64 || n >> UInt64(bits) == 0
+/// The largest number an unsigned integer of `bits` bits holds.
+fn topUInt(bits: Int64) -> UInt64 {
+    return 0xffff_ffff_ffff_ffff >> UInt64(64 - bits)
 }
 
 /// A JSON integer-syntax number, exact, that fits `bits` bits. A fraction, an
@@ -397,8 +397,7 @@ export fn dInt(
     return out
 }
 
-/// [`dInt`] of an integer of at least 0: `parseInt64` has no room above
-/// `Int64.max`.
+/// [`dInt`] of an integer of at least 0, which may pass `Int64.max`.
 export fn dUInt(
     p: modify JsonReader,
     path: String,
@@ -413,11 +412,9 @@ export fn dUInt(
     }
     let start = p.pos
     if jr.skipJsonNumber(p) {
-        if let Some(n) = parseUInt64Range(p.src, start, p.pos) {
-            if holdsUInt(n, bits) {
-                out.push(n)
-                return out
-            }
+        if let Some(n) = digits(p.src, start, p.pos, topUInt(bits)) {
+            out.push(n)
+            return out
         }
     }
     pushType(iss, pathAt(path, seg, idx), "integer", "number")
@@ -455,8 +452,8 @@ export fn dFloat32(p: modify JsonReader, path: String, seg: String, idx: Int64, 
 // collapse into the key `7` with no Issue.
 
 export fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<Int64> {
-    if let Some(n) = parseInt64(key) {
-        if holdsInt(n, bits) && n.toString() == key {
+    if let Some(n) = signed(key, 0, key.byteLength, bits) {
+        if n.toString() == key {
             return [n]
         }
     }
@@ -465,8 +462,8 @@ export fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int6
 }
 
 export fn keyUInt(key: String, path: String, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64> {
-    if let Some(n) = parseUInt64(key) {
-        if holdsUInt(n, bits) && n.toString() == key {
+    if let Some(n) = digits(key, 0, key.byteLength, topUInt(bits)) {
+        if n.toString() == key {
             return [n]
         }
     }
@@ -611,7 +608,7 @@ gen fn jsonHolds(n: TypeNode) -> Code {
 gen fn jsonFixed(n: TypeNode) -> Option<Int64> {
     if n.kind == "array" {
         for m in n.members {
-            return parseInt64(m.name)
+            return Int64.parse(m.name)
         }
     }
     return None
@@ -832,7 +829,7 @@ fn family(kind: String) -> String {
 
 /// The size in bits that ends the integer `kind`.
 fn sizeOfKind(kind: String) -> Int64 {
-    return parseInt64Range(kind, family(kind).byteLength, kind.byteLength) ?? 64
+    return signed(kind, family(kind).byteLength, kind.byteLength, 64) ?? 64
 }
 
 /// Whether `kind` is an integer of fewer bits than its reader gives.

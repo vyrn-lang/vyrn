@@ -1,13 +1,15 @@
 compiler/vyrn-cli/tests/check/a_function_that_reaches_a_wait_waits.vyrn
+fn pause(ms: Int64) -> Int64
+    7           where clause check: it needs `ms >= -9223372036854`, and `ms` is a parameter, so the function cannot know what its callers pass; add `where value >= -9223372036854` to `ms`, and each call checks it where the caller cannot show it
 fn fetched(ms: Int64) -> Result<Int64, String>
-   16           allocates `Result<Int64, String>`
-   18           allocates `Result<Int64, String>`
+   17           allocates `Result<Int64, String>`
+   19           allocates `Result<Int64, String>`
 fn total(p: Point) -> Result<Int64, String>
-   26           allocates `Result<Int64, String>`
-   28           allocates `Result<Int64, String>`
-summary: allocating rows 4 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 0 (0 in loops), checks proved 0 (0 in loops)
-  pause: trap-free: yes; kernel: no, its effect set is waits
-  ready: trap-free: yes; kernel: no, its effect set is waits
-  fetched: trap-free: yes; kernel: no, its effect set is alloc, waits
-  moved: trap-free: yes; kernel: no, its effect set is waits
-  total: trap-free: yes; kernel: no, its effect set is alloc, waits
+   27           allocates `Result<Int64, String>`
+   29           allocates `Result<Int64, String>`
+summary: allocating rows 4 (0 in loops), growing rows 0 (0 in loops), copies 0 (0 in loops), checks kept 1 (0 in loops), checks proved 0 (0 in loops)
+  pause: trap-free: no, it keeps a where clause check at line 7; kernel: no, its effect set is waits
+  ready: trap-free: no, it calls `pause` at line 12, which is not trap-free; kernel: no, its effect set is waits
+  fetched: trap-free: no, it calls `pause` at line 17, which is not trap-free; kernel: no, its effect set is alloc, waits
+  moved: trap-free: no, it calls `pause` at line 23, which is not trap-free; kernel: no, its effect set is waits
+  total: trap-free: no, it calls `pause` at line 28, which is not trap-free; kernel: no, its effect set is alloc, waits

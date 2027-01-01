@@ -1,4 +1,5 @@
 // Regions with an `else` in tasks that wait, inside each other, and full many calls deep.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { sleep, join } from "std/task"
 import { Bump, FreeLists, units } from "std/places"
@@ -14,14 +15,14 @@ fn row(n: Int64) -> String {
 fn waits(room: Int64) -> String {
     let mut a = Bump.of(units(room))
     let mut out = "before"
-    await sleep(1)
+    await sleep(Duration.millis(1))
     region in a {
         out = out + row(20)
     } else {
-        await sleep(1)
+        await sleep(Duration.millis(1))
         out = out + " full"
     }
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return out
 }
 

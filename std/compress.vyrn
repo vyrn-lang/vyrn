@@ -13,7 +13,6 @@
 import { assertEq } from "std/assert"
 import { gzip } from "std/deflate"
 import { Request, Response } from "std/message"
-import { parseFloat64 } from "std/num"
 import { zstd } from "std/zstd"
 
 /// `r` with its body compressed if that helps: the client of `req` takes
@@ -71,7 +70,7 @@ fn weight(accept: String, coding: String) -> Float64 {
         for p in parts {
             let v = p.trimAscii()
             if v.startsWith("q=") {
-                q = parseFloat64(v.substring(2, v.byteLength)) ?? 0.0
+                q = Float64.parse(v.substring(2, v.byteLength)) ?? 0.0
             }
         }
         if name == coding {

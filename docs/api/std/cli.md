@@ -26,7 +26,7 @@ the declaration:
   order and skipped on collision. `-h` is reserved for `--help`.
   `@Opt { short: "H" }` on a field names its short letter instead, before
   any first byte is taken, and `@Opt { short: "" }` turns the short form off.
-- An unknown option is an `Issue`: unlike `std/args`, a spec exists.
+- An unknown option is an `Issue`.
 - `T` is any type with an `impl Parse` (`std/parse`), or a refinement type
   over one. Its `parse` reads the text, and a refusal says what its `expects`
   does.

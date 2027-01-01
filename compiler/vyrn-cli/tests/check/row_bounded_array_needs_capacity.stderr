@@ -1,1 +1,1 @@
-row_bounded_array_needs_capacity.vyrn:1:27: `BoundedArray<T, N>` needs an inline capacity, e.g. `BoundedArray<Int64, 16>`
+row_bounded_array_needs_capacity.vyrn:1:0: `BoundedArray` takes 2 type argument(s), got 1

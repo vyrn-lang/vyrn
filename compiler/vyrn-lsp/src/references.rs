@@ -196,9 +196,9 @@ fn supplied_imports(a: &Analysis, code: &str) -> String {
                 def_module: Hole::Text(module),
                 ..
             }
-            | Rule::NotImportedList {
-                name: Hole::Text(name),
-                list: Hole::Text(module),
+            | Rule::MemberNotImported {
+                protocol: Hole::Text(name),
+                module: Hole::Text(module),
                 ..
             } => Some(format!("\nimport {{ {name} }} from \"{module}\"")),
             _ => None,

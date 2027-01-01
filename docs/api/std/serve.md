@@ -42,11 +42,11 @@ one, which the line on standard error names.
 ## Limits
 
 ```vyrn
-type Limits = { body: Int64 where value >= 0, request: Int64 where value > 0, idle: Int64 where value > 0, stop: Int64 where value >= 0 }
+type Limits = { body: Int64 where value >= 0, request: Duration, idle: Duration, stop: Duration }
 ```
 
-What a server takes at most: the bytes of a request's body, and in
-milliseconds how long a client may take to send a request, how long a connection
+What a server takes at most: the bytes of a request's body, and
+how long a client may take to send a request, how long a connection
 without a request stays open, and how long a server that was asked
 to stop waits for its handlers.
 
@@ -66,12 +66,12 @@ stop.
 ## ServerStats
 
 ```vyrn
-type ServerStats = { connections: Int64, active: Int64, answered: Map<Int64, Int64>, handled: Int64, nanos: Int64 }
+type ServerStats = { connections: Int64, active: Int64, answered: Map<Int64, Int64>, handled: Int64, time: Duration }
 ```
 
 What the server did so far: the connections open now, the requests whose
 handler runs now, how many requests each status answered, and how many
-handlers ended and the nanoseconds they took together. The time a handler
+handlers ended and the time they took together. The time a handler
 waits counts, and the time a stream runs does not.
 
 ## serverStats
@@ -98,7 +98,9 @@ standard error and returns 1. Both are exit codes.
 fn serveWithin(handler: consume fn(Request) -> Response, at: Listen, limits: Limits) -> Int64
 ```
 
-`serve` with limits of the program's own, such as a larger body for uploads.
+`serve` with limits of the program's own, such as a larger body for uploads. A
+limit of no time for a request or an idle connection is refused as an address
+it cannot listen at is.
 
 ## serveArgs
 
@@ -107,8 +109,9 @@ fn serveArgs(handler: consume fn(Request) -> Response) -> Int64
 ```
 
 `serve` with the settings of the command line: `--port N`, 8080 without it, `--host
-ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. A program with a `handle` and no
-`main` starts here.
+ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. Any other
+argument is refused with exit code 2, and `--help` lists the three. A program with a
+`handle` and no `main` starts here.
 
 ## clientAddress
 

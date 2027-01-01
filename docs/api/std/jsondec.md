@@ -322,8 +322,7 @@ wrapped value.
 fn dUInt(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: modify Array<Issue>, bits: Int64) -> Array<UInt64>
 ```
 
-[`dInt`](#dint) of an integer of at least 0: `parseInt64` has no room above
-`Int64.max`.
+[`dInt`](#dint) of an integer of at least 0, which may pass `Int64.max`.
 
 ## dFloat64
 

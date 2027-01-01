@@ -10,15 +10,15 @@ order: 1
 A kit is a folder of components. The standard library contains a styled one, `std/uikit`. This import compiles your folder together with it:
 
 ```vyrn
-import { componentsWith } from "std/vyx"
-import { signUp, vyxCss } from componentsWith("./components", "std/uikit")
+import { components } from "std/vyx"
+import { signUp, vyxCss } from components("./components", "std/uikit")
 ```
 
-For a router, use `pagesWith`. Its second argument is a folder with your own components, or `""`:
+For a router, use `pages`. Its second argument is a folder with your own components, or `""`:
 
 ```vyrn
-import { pagesWith } from "std/ui"
-import { route } from pagesWith("./routes", "./parts", "std/uikit")
+import { pages } from "std/ui"
+import { route } from pages("./routes", "./parts", "std/uikit")
 ```
 
 Templates in these folders can then contain `<Button>Save</Button>`. If your folder has a `Button.vyx`, it is used in place of the one from the kit.

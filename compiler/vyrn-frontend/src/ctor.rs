@@ -1402,16 +1402,16 @@ impl Shape {
 /// that waits marks each call it waits for.
 fn awaits(program: &Program, protocol: &str, ty: &Type, name: &str) -> bool {
     let key = crate::types::type_key(ty);
-    let body = (program.impls.iter())
-        .filter(|i| i.protocol == protocol && crate::types::type_key(&i.ty) == key)
-        .find_map(|i| i.methods.iter().find(|m| m.name == name));
-    body.and_then(|f| f.body.written()).is_some_and(|b| {
-        let mut found = false;
-        crate::ast::each_expr(b, &mut |e| {
-            found |= matches!(e, Expr::Call { mark, .. } if *mark == crate::ast::Mark::Await);
-            !found
-        });
-        found
+    let imp = (program.impls.iter())
+        .find(|i| i.protocol == protocol && crate::types::type_key(&i.ty) == key);
+    imp.is_some_and(|i| {
+        // A std module's impl holds each member with an empty body, and its
+        // flattened copy has the member's own.
+        let full = i.member(name);
+        i.methods.iter().any(|m| m.name == name && m.writes_await())
+            || (program.functions.iter())
+                .find(|f| Some(&*f.name) == full.as_deref())
+                .is_some_and(Function::writes_await)
     })
 }
 

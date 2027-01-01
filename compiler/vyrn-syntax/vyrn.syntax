@@ -99,6 +99,7 @@ row UnicodeEscapeScalar
 row ContractOpenRuleTwice
 row ContractMemberFormChange
 row ContractMemberTwice
+row RedefinesBuiltinType
 row ImplAssocTypeClash
 row ProjectionReceiver
 row InlineWhereBase
@@ -227,15 +228,14 @@ TestBody = Block
 GenFn = &('gen' 'fn') 'gen' FnDecl
 MutFn = &('mut' 'fn') 'mut' FnDecl
 TypeBinder = '<' list TParam sep ',' until '>' Close
-// A parameter bounded by an integer type alone is a const parameter, and
-// may have a default.
-TParam = TName CtorHole? (':' (IntType ('=' Const)? / TBound ('+' TBound)*))?
+// A parameter bounded by an integer type alone is a const parameter, which the
+// host knows by the bound's name, and may have a default.
+TParam = TName CtorHole? (':' TBound (('+' TBound)+ / '=' Const)?)?
 // A bound may fix the protocol's associated types: `Mul<Other = K, Output = V>`.
 TBound = Ident ('<' list AssocFix sep ',' until '>' Close)?
 AssocFix = Ident '=' Type
 // The host marks the name before it a constructor parameter.
 CtorHole = '<' '_' Close
-IntType = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
 // A type declaration's parameter: a type, a constant of an integer type or
 // of a refined integer type, or a value of a type, which a lowerCamelCase
 // name declares; a constant may have a default.
@@ -382,26 +382,7 @@ CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
 DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
-NamedType = Primitive
-          / &('Stream' / 'Task' / 'Array' / 'BoundedArray' / 'Simd' / 'SimdMask' / 'Map' / 'Option' / 'Result' / 'Omit' / 'Pick' / 'Merge' / 'Partial' / 'Readonly') Constructor
-          / TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
-Primitive = 'Int64' / 'Int8' / 'Int16' / 'Int32' / 'UInt8' / 'UInt16' / 'UInt32' / 'UInt64'
-          / 'Float64' / 'Float32'
-          / 'Prop'
-          / 'Bool' / 'String' / 'Unit'
-Constructor = 'Stream' '<' Type Close
-            / 'Task' '<' Type Close
-            / 'Array' '<' Type (',' TypeArg)? Close
-            / 'BoundedArray' '<' Type (',' / ^BoundedArrayNeedsCapacity) TypeArg Close
-            / 'Simd' '<' Type (',' / ^SimdNeedsCount) TypeArg Close
-            / 'SimdMask' '<' TypeArg Close
-            / 'Map' '<' Type ',' Type Close
-            / 'Option' '<' Type Close
-            / 'Result' '<' Type ',' Type Close
-            / n:('Omit' / 'Pick') '<' Type ((',' Ident)+ Close / Close ^NeedsField(name=n))
-            / 'Merge' '<' Type ',' Type Close
-            / 'Partial' '<' Type Close
-            / 'Readonly' '<' Type Close
+NamedType = TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 // The host marks a name in scope as bound, and sets `scoped` as this closes: a
 // type parameter or an associated type takes no type arguments, and only a
 // constructor parameter takes its one: `F<A>`.

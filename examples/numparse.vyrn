@@ -1,17 +1,17 @@
 // `std/num`: text into numbers.
 
-import { float64Bits, parseFloat32, parseFloat64, parseInt64, parseUInt64 } from "std/num"
+import { float64Bits } from "std/num"
 import { print } from "std/io"
 
 fn bitsOf(s: String) -> String {
-    return match parseFloat64(s) {
+    return match Float64.parse(s) {
         Some(v) => float64Bits(v).toString(),
         None => "None",
     }
 }
 
 fn shown(s: String) -> String {
-    return match parseFloat64(s) {
+    return match Float64.parse(s) {
         Some(v) => v.toString(),
         None => "None",
     }
@@ -39,13 +39,13 @@ fn main() -> Int64 {
     print(bitsOf("1e")) // None
     print(bitsOf("1.2.3")) // None
 
-    print(match parseFloat32("0.1") { Some(v) => v.toString(), None => "None" }) // 0.1
-    print(match parseFloat32("1e40") { Some(v) => v.toString(), None => "None" }) // inf
-    print(match parseFloat32("1e-50") { Some(v) => v.toString(), None => "None" }) // 0.0
+    print(match Float32.parse("0.1") { Some(v) => v.toString(), None => "None" }) // 0.1
+    print(match Float32.parse("1e40") { Some(v) => v.toString(), None => "None" }) // inf
+    print(match Float32.parse("1e-50") { Some(v) => v.toString(), None => "None" }) // 0.0
 
-    print(match parseInt64("-9223372036854775808") { Some(v) => v.toString(), None => "None" })
-    print(match parseInt64("9223372036854775808") { Some(v) => v.toString(), None => "None" })
-    print(match parseUInt64("18446744073709551615") { Some(v) => v.toString(), None => "None" })
-    print(match parseUInt64("18446744073709551616") { Some(v) => v.toString(), None => "None" })
+    print(match Int64.parse("-9223372036854775808") { Some(v) => v.toString(), None => "None" })
+    print(match Int64.parse("9223372036854775808") { Some(v) => v.toString(), None => "None" })
+    print(match UInt64.parse("18446744073709551615") { Some(v) => v.toString(), None => "None" })
+    print(match UInt64.parse("18446744073709551616") { Some(v) => v.toString(), None => "None" })
     return 0
 }

@@ -1,3 +1,4 @@
+import { Duration } from "std/duration"
 import { fetch, fetchText, FetchRequest } from "std/fetch"
 import { timeout } from "std/task"
 import { print } from "std/io"
@@ -30,7 +31,7 @@ fn add(server: String, text: String) -> Int64 {
 fn main() -> Int64 {
     let server = "http://localhost:8080"
     print("added: \{await add(server, "buy milk")}")
-    let list = await timeout(2000, fork notes(server.copy())) ?? []
+    let list = await timeout(Duration.seconds(2), fork notes(server.copy())) ?? []
     for n in list {
         print("\{n.id} \{n.text}")
     }

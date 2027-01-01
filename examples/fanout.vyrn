@@ -2,25 +2,26 @@
 // in index order; `timeout` races a task against a timer. Both are `std/task`
 // code over tasks, so the calls start in order and a timed-out task is
 // cancelled where it waits, releasing what it holds.
+import { Duration } from "std/duration"
 import { joinAll, timeout, sleep } from "std/task"
 import { print } from "std/io"
 
 fn fetch(ms: Int64) -> String {
     let url = "/item/\{ms}"
     print("start \{url}")
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     print("end \{url}")
     return "\{url}: \{ms * 2}"
 }
 
 fn slow() -> String {
     let held = "a slow answer"
-    await sleep(60)
+    await sleep(Duration.millis(60))
     return held
 }
 
 fn quick() -> String {
-    await sleep(3)
+    await sleep(Duration.millis(3))
     return "a quick answer"
 }
 
@@ -41,7 +42,7 @@ fn main() -> Int64 {
     }
     let empty = await joinAll(idle)
     print("\{empty.length} pages from none")
-    print(await timeout(20, fork slow()) ?? "timed out")
-    print(await timeout(20, fork quick()) ?? "timed out")
+    print(await timeout(Duration.millis(20), fork slow()) ?? "timed out")
+    print(await timeout(Duration.millis(20), fork quick()) ?? "timed out")
     return 0
 }

@@ -19,7 +19,6 @@
 /// artifact lacks.
 
 import { assertEq } from "std/assert"
-import { parseInt64 } from "std/num"
 import { Fields, field, fieldBytes, fieldCount, fieldText, noFields, packed, unpacked } from "std/packed"
 
 /// Starts one packed operation of the host's `process.c` and waits for its
@@ -138,7 +137,7 @@ export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
     let f = replied(await hostProcess(packed(head, input)))
     let outcome = fieldText(f, 0)
     if outcome == "ok" && fieldCount(f) == 4 {
-        return Ok(CommandOutput { code: parseInt64(fieldText(f, 1)) ?? 0, stdout: fieldBytes(f, 2), stderr: fieldBytes(f, 3) })
+        return Ok(CommandOutput { code: Int64.parse(fieldText(f, 1)) ?? 0, stdout: fieldBytes(f, 2), stderr: fieldBytes(f, 3) })
     }
     if outcome == "notFound" {
         return Err(CommandMissing)

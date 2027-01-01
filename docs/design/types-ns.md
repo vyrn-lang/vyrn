@@ -30,12 +30,12 @@ Pointers are under `compiler/vyrn-frontend/src/` unless they say otherwise.
 - `home(T)`: for a declared type, its `TypeDecl::module` (`ast.rs`, set by
   the loader) [verified field]. For a primitive or built-in constructor, a row
   of one table, `prelude::HOMES` (section 2). One home per type; a module
-  may home several types (`std/random` homes `Rng` and `Draw`) [verified
-  `std/random.vyrn`].
+  may home several types (`std/task` homes `Task` and `Both`) [verified
+  `std/task.vyrn`].
 - `T.f(args)` reaches every export of `home(T)`, as `ns.f(args)` reaches every
   export of `ns`. That includes a function with no parameter of type `T`,
   such as `parse(s: String) -> Option<Int64>` in Int64's home, and the marker
-  type `File` (section 2). It is a namespace, so `Draw.nextInt(rng)` is
+  type `File` (section 2). It is a namespace, so `Both.sleep(time)` is
   accepted too. Q1 weighs a stricter rule.
 - `x.f(args)` reaches an export `f` of `home(type(x))` whose first
   parameter's type key equals `x`'s. A function whose first parameter is
@@ -373,7 +373,7 @@ so its body says why; slice 2 about +20 -60.
 - Q1. Does `T.f` reach every export of `home(T)`, or only functions that
   name `T` in a parameter or the result? Recommend every export. It is one
   rule, the namespace rule, and `File.read(path)` names `File` nowhere. The
-  cost is that `Draw.nextInt(rng)` is accepted beside `Rng.nextInt(rng)`.
+  cost is that `Both.sleep(time)` is accepted beside `Task.sleep(time)`.
 - Q2. Are `Array`, `Map`, `Option`, `Result`, `Stream` and `Task` in scope
   by default like the scalars? Recommend yes: they are language types with
   literal syntax and seeded rows, and an import would touch 247 files for
