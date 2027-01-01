@@ -872,6 +872,7 @@ fn link_host(
             "hostSocket" => |w, request| w.start(Net::socket, request),
             "hostProcess" => |w, request| w.start(Net::process, request),
             "hostTls" => |w, request| w.start(Net::tls, request),
+            "hostForeign" => |w, request| w.start(Net::foreign, request),
             _ => unreachable!("this host has no operation `{name}`"),
         };
         linker.func_wrap(

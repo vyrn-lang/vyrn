@@ -5817,6 +5817,7 @@ fn build_wasm2c(
             "fetch" | "tls" => continue,
             "socket" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_SOCKET_C)?),
             "process" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_PROCESS_C)?),
+            "foreign" => cmd.arg(native.host_part(x, vyrn_codegen::toolchain::WASI_FOREIGN_C)?),
             _ => unreachable!("the host operation `{x}` has no native source"),
         };
     }

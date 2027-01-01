@@ -286,6 +286,11 @@ pub const WASI_PROCESS_C: &str = concat!(
     include_str!("wasi_process.c")
 );
 
+/// The waits for the work of a C library, which a module that imports `vyrn_wait.foreign` links
+/// beside the host.
+pub const WASI_FOREIGN_C: &str =
+    concat!(include_str!("wasi_ops.h"), include_str!("wasi_foreign.c"));
+
 /// The operations of [`HOST_OPS`] the module whose wasm2c header is `w2c_header` imports, by
 /// the field of `vyrn_wait`. Its host defines `VYRN_OPS`, which lists them, and links
 /// [`WASI_OPS_C`] and each one's own source.

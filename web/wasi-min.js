@@ -465,6 +465,15 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       });
       return id;
     },
+    // The wait for the work of a C library, which a page has none of.
+    foreign: () => {
+      const id = nextWait++;
+      flying.set(id, { abort: () => {} });
+      queueMicrotask(() => {
+        if (flying.delete(id)) deliverReply(id, new Uint8Array());
+      });
+      return id;
+    },
     // An operation on a server's sockets, which a page has none of: `listen`
     // answers so, and `std/serve` says it and ends.
     serve: () => {
