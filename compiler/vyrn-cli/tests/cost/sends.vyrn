@@ -8,14 +8,15 @@ type Table = { rows: Array<Int64>, width: Int64 }
 
 /// The device is a type parameter, and only one of its instances copies.
 fn scaled<D: Kernels>(dev: D, xs: Array<Int64>, by: Int64) -> Array<Int64> {
-    return dev.fill(xs.length, i -> xs[i] * by)
+    return await dev.fill(xs.length, i -> xs[i] * by)
 }
 
 /// A record's arrays are copied, a number is not.
 fn looked(dev: Gpu, t: Table, turns: Int64) -> Int64 {
     let mut total = 0
     for turn in 0..turns {
-        total = total + dev.fill(8, i -> t.rows[i % t.width] + turn)[0]
+        let row = await dev.fill(8, i -> t.rows[i % t.width] + turn)
+        total = total + row[0]
     }
     return total
 }
@@ -24,8 +25,8 @@ fn looked(dev: Gpu, t: Table, turns: Int64) -> Int64 {
 fn chained(dev: Gpu, xs: consume Array<Int64>) -> Int64 {
     let n = xs.length
     let a = dev.send(xs)
-    let b = dev.keep(n, i -> a[i] * 2)
-    return dev.reduceKept(b, 0, (x, y) -> x + y)
+    let b = await dev.keep(n, i -> a[i] * 2)
+    return await dev.reduceKept(b, 0, (x, y) -> x + y)
 }
 
 /// No kernel of a GPU runs here.
@@ -35,10 +36,13 @@ fn threaded(xs: Array<Int64>) -> Int64 {
 
 fn main() -> Int64 {
     let xs = [1, 2, 3]
-    print("\{threaded(xs)} \{scaled(Cpu.threads(), xs, 2).length}")
+    let two = await scaled(Cpu.threads(), xs, 2)
+    print("\{threaded(xs)} \{two.length}")
     if let Some(dev) = Gpu.open() {
-        print("\{scaled(dev, xs, 2).length} \{dev.reduce(scaled(dev, xs, 3), 0, (x, y) -> x + y)}")
-        print("\{looked(dev, Table { rows: [4, 5], width: 2 }, 3)} \{chained(dev, xs)}")
+        let twice = await scaled(dev, xs, 2)
+        let thrice = await scaled(dev, xs, 3)
+        print("\{twice.length} \{await dev.reduce(thrice, 0, (x, y) -> x + y)}")
+        print("\{await looked(dev, Table { rows: [4, 5], width: 2 }, 3)} \{await chained(dev, xs)}")
     }
     return 0
 }
