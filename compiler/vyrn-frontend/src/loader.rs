@@ -1424,6 +1424,10 @@ macro_rules! runtime_calls {
 // Each row states a function once: the field call sites read, the name
 // `std/runtime` declares, and the signature. A misspelt field fails the build;
 // a misspelt name fails the emitter's check on every program.
+/// What brings the leak instrument's rows: no source spells it, and a load of an audited build
+/// ([`audit_build`]) names it.
+const AUDITED: &str = "@audited";
+
 runtime_calls! {
     // The request is an `i64` so `cap * stride` cannot wrap at an `i32` call site; it is the
     // signature `__vyrn_malloc` exports.
@@ -1471,14 +1475,14 @@ runtime_calls! {
     arr_grow = "arrGrow" (I32; 2) -> (I32);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
     bounded_push = "boundedPush" (I32, I64) -> (I64) for ["BoundedArray"];
-    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32);
-    arr_append = "arrAppend" (I32; 3) -> (I32);
-    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32);
-    arr_clear = "arrClear" (I32; 1) -> ();
+    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32) for ["@reserve", "reserve", "BoundedArray"];
+    arr_append = "arrAppend" (I32; 3) -> (I32) for ["@append", "append"];
+    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32) for ["@copyFrom", "copyFrom"];
+    arr_clear = "arrClear" (I32; 1) -> () for ["@clear", "clear"];
     // `bytes(s, from, to)`: the triple's slot leads.
-    bytes_of = "bytesOf" (I32, I64, I64) -> (I32);
+    bytes_of = "bytesOf" (I32, I64, I64) -> (I32) for ["bytes"];
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
-    str_of = "strOf" (I32, I64, I64) -> (I64, I64);
+    str_of = "strOf" (I32, I64, I64) -> (I64, I64) for ["stringOf"];
     // The I/O family this emitter calls; the builtins route to their own functions
     // (`loader::RT_MODULES`). The fixed-clock keys trail.
     /// The ONE place bytes leave a program, with the stdout buffer behind it.
@@ -1505,10 +1509,10 @@ runtime_calls! {
     region_enter = "regionEnter" () -> (I32);
     region_exit = "regionExit" (I32) -> ();
     // The leak instrument's two ends, which only an audited build calls.
-    audit_init = "auditInit" (I32; 5) -> ();
-    audit_exit = "auditExit" () -> ();
+    audit_init = "auditInit" (I32; 5) -> () for [AUDITED];
+    audit_exit = "auditExit" () -> () for [AUDITED];
     // The instrument's count of a block another instance made.
-    audit_arrive = "auditArrive" (I32) -> ();
+    audit_arrive = "auditArrive" (I32) -> () for [AUDITED];
 }
 
 /// The module of the host's waits and the run queue.
@@ -9994,6 +9998,7 @@ fn parse_reached(
     if !std_given(opts) {
         let fixed = |n: &&str| !RUNTIME_CALLS_FOR.iter().any(|(row, _)| row == n);
         names.extend(RUNTIME_CALLS.iter().map(|(n, ..)| *n).filter(fixed));
+        names.extend(audit_build(opts.nest.gen.is_some()).then_some(AUDITED));
     }
     // What a runtime module writes brings its own functions only once a module imports it: until
     // then they run from the emitter's calls alone.
