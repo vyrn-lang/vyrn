@@ -133,12 +133,17 @@ fn refusal(b: Array<UInt8>, m: Message) -> SqlError {
         let kind = b[i]
         let s = textAt(b, i + 1)
         i = i + 2 + s.byteLength
-        if kind == 'C' {
-            code = s
-        } else if kind == 'M' {
-            why = s
-        } else if kind == 'D' {
-            detail = s
+        match kind {
+            'C' => {
+                code = s
+            }
+            'M' => {
+                why = s
+            }
+            'D' => {
+                detail = s
+            }
+            _ => {}
         }
     }
     if detail != "" {
@@ -336,45 +341,54 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
             break
         }
         let m = came?
-        if m.kind == 'D' {
-            let mut i = m.from + 2
-            for kind in kinds {
-                let size = int32At(line.came.bytes, i)
-                i = i + 4
-                if size < 0 {
-                    cells.push(SqlNull)
-                } else if i + size > m.to {
-                    return Err(SqlOffline("the server sent a row that ends early"))
-                } else {
-                    cells.push(valueAt(line.came.bytes, i, i + size, kind))
-                    i = i + size
+        match m.kind {
+            'D' => {
+                let mut i = m.from + 2
+                for kind in kinds {
+                    let size = int32At(line.came.bytes, i)
+                    i = i + 4
+                    if size < 0 {
+                        cells.push(SqlNull)
+                    } else if i + size > m.to {
+                        return Err(SqlOffline("the server sent a row that ends early"))
+                    } else {
+                        cells.push(valueAt(line.came.bytes, i, i + size, kind))
+                        i = i + size
+                    }
                 }
             }
-        } else if m.kind == 'T' {
-            let mut i = m.from + 2
-            for _ in 0..int16At(line.came.bytes, m.from) {
-                let name = textAt(line.came.bytes, i)
-                i = i + name.byteLength + 1
-                columns.push(name)
-                kinds.push(int32At(line.came.bytes, i + 6))
-                i = i + 18
+            'T' => {
+                let mut i = m.from + 2
+                for _ in 0..int16At(line.came.bytes, m.from) {
+                    let name = textAt(line.came.bytes, i)
+                    i = i + name.byteLength + 1
+                    columns.push(name)
+                    kinds.push(int32At(line.came.bytes, i + 6))
+                    i = i + 18
+                }
             }
-        } else if m.kind == 'C' {
-            changed = changedBy(textAt(line.came.bytes, m.from))
-        } else if m.kind == 'E' {
-            fault = Some(refusal(line.came.bytes, m))
-        } else if m.kind == 'G' {
-            // `COPY .. FROM STDIN` waits for rows that nothing sends. The
-            // server skipped the `Sync` it had, so it gets another.
-            let mut no: Array<UInt8> = []
-            let at = started(no, 'f')
-            putText(no, "a query sends no COPY data")
-            ended(no, at)
-            ended(no, started(no, 'S'))
-            online(await line.wire.write(no))?
-        } else if m.kind == 'Z' && m.to > m.from {
-            line.state = line.came.bytes[m.from]
-            break
+            'C' => {
+                changed = changedBy(textAt(line.came.bytes, m.from))
+            }
+            'E' => {
+                fault = Some(refusal(line.came.bytes, m))
+            }
+            'G' => {
+                // `COPY .. FROM STDIN` waits for rows that nothing sends. The
+                // server skipped the `Sync` it had, so it gets another.
+                let mut no: Array<UInt8> = []
+                let at = started(no, 'f')
+                putText(no, "a query sends no COPY data")
+                ended(no, at)
+                ended(no, started(no, 'S'))
+                online(await line.wire.write(no))?
+            }
+            _ => {
+                if m.kind == 'Z' && m.to > m.from {
+                    line.state = line.came.bytes[m.from]
+                    break
+                }
+            }
         }
     }
     if let Some(e) = fault {
@@ -516,47 +530,54 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
         let kind = int32At(line.came.bytes, m.from)
         let mut out: Array<UInt8> = []
         let at = started(out, 'p')
-        if kind == 0 {
-            // A server that knows the password proves it before it lets in.
-            if server.length > 0 && !proved {
-                return Err(SqlOffline("the server did not prove that it knows the password"))
+        match kind {
+            0 => {
+                // A server that knows the password proves it before it lets in.
+                if server.length > 0 && !proved {
+                    return Err(SqlOffline("the server did not prove that it knows the password"))
+                }
+                continue
             }
-            continue
-        } else if kind == 3 {
-            let open = !isLocal(p.host) && !line.wire.isEncrypted()
-            if open {
-                return Err(SqlOffline("the server asks for the password itself, and the connection is not encrypted"))
+            3 => {
+                let open = !isLocal(p.host) && !line.wire.isEncrypted()
+                if open {
+                    return Err(SqlOffline("the server asks for the password itself, and the connection is not encrypted"))
+                }
+                putText(out, p.password)
             }
-            putText(out, p.password)
-        } else if kind == 10 {
-            let mut i = m.from + 4
-            let mut offered = false
-            while i < m.to && line.came.bytes[i] != 0 {
-                let name = textAt(line.came.bytes, i)
-                i = i + name.byteLength + 1
-                offered = offered || name == "SCRAM-SHA-256"
+            10 => {
+                let mut i = m.from + 4
+                let mut offered = false
+                while i < m.to && line.came.bytes[i] != 0 {
+                    let name = textAt(line.came.bytes, i)
+                    i = i + name.byteLength + 1
+                    offered = offered || name == "SCRAM-SHA-256"
+                }
+                if !offered {
+                    return Err(SqlOffline("the server offers no login with SCRAM-SHA-256"))
+                }
+                putText(out, "SCRAM-SHA-256")
+                // The server takes the name from the first message of the connection.
+                putValue(out, bytes("n,,n=,r=" + nonce))
             }
-            if !offered {
-                return Err(SqlOffline("the server offers no login with SCRAM-SHA-256"))
+            11 => {
+                let made = proof("", p.password, nonce, textOf(line.came.bytes, m.from + 4, m.to))?
+                server = made.server.copy()
+                out.append(bytes(made.says))
             }
-            putText(out, "SCRAM-SHA-256")
-            // The server takes the name from the first message of the connection.
-            putValue(out, bytes("n,,n=,r=" + nonce))
-        } else if kind == 11 {
-            let made = proof("", p.password, nonce, textOf(line.came.bytes, m.from + 4, m.to))?
-            server = made.server.copy()
-            out.append(bytes(made.says))
-        } else if kind == 12 {
-            let said = textOf(line.came.bytes, m.from + 4, m.to)
-            let shown = if said.startsWith("v=") { base64DecodeBytes(said.substring(2)) ?? [] } else { [] }
-            if server.length == 0 || !timingSafeEqual(shown, server) {
-                return Err(SqlOffline("the server did not prove that it knows the password"))
+            12 => {
+                let said = textOf(line.came.bytes, m.from + 4, m.to)
+                let shown = if said.startsWith("v=") { base64DecodeBytes(said.substring(2)) ?? [] } else { [] }
+                if server.length == 0 || !timingSafeEqual(shown, server) {
+                    return Err(SqlOffline("the server did not prove that it knows the password"))
+                }
+                proved = true
+                continue
             }
-            proved = true
-            continue
-        } else {
-            let way = if kind == 5 { "MD5" } else { "way number \{kind}" }
-            return Err(SqlOffline("the server asks for a login by \{way}, and this driver knows SCRAM-SHA-256 and a password"))
+            _ => {
+                let way = if kind == 5 { "MD5" } else { "way number \{kind}" }
+                return Err(SqlOffline("the server asks for a login by \{way}, and this driver knows SCRAM-SHA-256 and a password"))
+            }
         }
         ended(out, at)
         online(await line.wire.write(out))?

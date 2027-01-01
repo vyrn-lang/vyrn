@@ -119,39 +119,25 @@ export fn finishJson(p: modify JsonReader) -> Unit {
 /// if no value can start, which a read then refuses.
 export fn jsonKindAt(p: JsonReader) -> Int64 {
     let b = peek(p)
-    if b == 'f' {
-        return 't'
+    return match b {
+        'f' => 't',
+        '-' | '1'..='9' => '0',
+        '{' | '[' | '"' | 't' | 'n' | '0' => b,
+        _ => -1,
     }
-    if b == '-' || (b >= '1' && b <= '9') {
-        return '0'
-    }
-    if b == '{' || b == '[' || b == '"' || b == 't' || b == 'n' || b == '0' {
-        return b
-    }
-    return -1
 }
 
 /// A `jsonKindAt` kind as `expected <X>, found <kind>` words it; `""` for `-1`.
 export fn jsonKindName(k: Int64) -> String {
-    if k == '{' {
-        return "object"
+    return match k {
+        '{' => "object",
+        '[' => "array",
+        '"' => "string",
+        't' => "boolean",
+        'n' => "null",
+        '0' => "number",
+        _ => "",
     }
-    if k == '[' {
-        return "array"
-    }
-    if k == '"' {
-        return "string"
-    }
-    if k == 't' {
-        return "boolean"
-    }
-    if k == 'n' {
-        return "null"
-    }
-    if k == '0' {
-        return "number"
-    }
-    return ""
 }
 
 fn isHex(b: Int64) -> Bool {
@@ -252,61 +238,74 @@ export fn readJsonString(p: modify JsonReader) -> String {
         }
         step(p) // backslash
         let e = peek(p)
-        if e == '"' {
-            out.push('"')
-            step(p)
-        } else if e == '\\' {
-            out.push('\\')
-            step(p)
-        } else if e == '/' {
-            out.push('/')
-            step(p)
-        } else if e == 'b' {
-            out.push('\x08')
-            step(p)
-        } else if e == 'f' {
-            out.push('\x0c')
-            step(p)
-        } else if e == 'n' {
-            out.push('\n')
-            step(p)
-        } else if e == 'r' {
-            out.push('\r')
-            step(p)
-        } else if e == 't' {
-            out.push('\t')
-            step(p)
-        } else if e == 'u' {
-            step(p) // u
-            let hi = readHex4(p)
-            if hi < 0 {
-                return ""
+        match e {
+            '"' => {
+                out.push('"')
+                step(p)
             }
-            if hi >= 55296 && hi <= 56319 {
-                // A low surrogate `\uDC00..DFFF` must follow.
-                if peek(p) != '\\' || ahead(p, 1) != 'u' {
-                    return refusedString(p, "unpaired high surrogate in \\u escape")
-                }
-                step(p) // backslash
+            '\\' => {
+                out.push('\\')
+                step(p)
+            }
+            '/' => {
+                out.push('/')
+                step(p)
+            }
+            'b' => {
+                out.push('\x08')
+                step(p)
+            }
+            'f' => {
+                out.push('\x0c')
+                step(p)
+            }
+            'n' => {
+                out.push('\n')
+                step(p)
+            }
+            'r' => {
+                out.push('\r')
+                step(p)
+            }
+            't' => {
+                out.push('\t')
+                step(p)
+            }
+            'u' => {
                 step(p) // u
-                let lo = readHex4(p)
-                if lo < 0 {
+                let hi = readHex4(p)
+                if hi < 0 {
                     return ""
                 }
-                if lo < 56320 || lo > 57343 {
-                    return refusedString(p, "unpaired high surrogate in \\u escape")
+                if hi >= 55296 && hi <= 56319 {
+                    // A low surrogate `\uDC00..DFFF` must follow.
+                    if peek(p) != '\\' || ahead(p, 1) != 'u' {
+                        return refusedString(p, "unpaired high surrogate in \\u escape")
+                    }
+                    step(p) // backslash
+                    step(p) // u
+                    let lo = readHex4(p)
+                    if lo < 0 {
+                        return ""
+                    }
+                    if lo < 56320 || lo > 57343 {
+                        return refusedString(p, "unpaired high surrogate in \\u escape")
+                    }
+                    let cp = 65536 + (hi - 55296) * 1024 + (lo - 56320)
+                    pushUtf8(out, cp)
+                } else if hi >= 56320 && hi <= 57343 {
+                    return refusedString(p, "unexpected low surrogate in \\u escape")
+                } else {
+                    pushUtf8(out, hi)
                 }
-                let cp = 65536 + (hi - 55296) * 1024 + (lo - 56320)
-                pushUtf8(out, cp)
-            } else if hi >= 56320 && hi <= 57343 {
-                return refusedString(p, "unexpected low surrogate in \\u escape")
-            } else {
-                pushUtf8(out, hi)
             }
-        } else if e < 0 {
-            return refusedString(p, "unterminated string")
-        } else {
-            return refusedString(p, "invalid escape in string")
+            _ => {
+                if e < 0 {
+                    return refusedString(p, "unterminated string")
+                } else {
+                    return refusedString(p, "invalid escape in string")
+                }
+            }
         }
     }
     return refusedString(p, "unterminated string")
@@ -554,28 +553,32 @@ export fn refuseJsonDuplicate(p: modify JsonReader, key: String) -> Unit {
 /// Reads one value into a tree. `depth` is checked in `enter`, the one place.
 fn parseValue(p: modify JsonReader) -> Json {
     let k = jsonKindAt(p)
-    if k == '{' {
-        return parseObject(p)
+    match k {
+        '{' => {
+            return parseObject(p)
+        }
+        '[' => {
+            return parseArray(p)
+        }
+        '"' => {
+            return JStr(readJsonString(p))
+        }
+        't' => {
+            return JBool(readJsonKeyword(p))
+        }
+        'n' => {
+            readJsonKeyword(p)
+            return JNull
+        }
+        '0' => {
+            return JNum(readJsonNumber(p))
+        }
+        _ => {
+            let end = peek(p) < 0
+            refuse(p, 0, if end { "unexpected end of input" } else { "unexpected character" })
+            return JNull
+        }
     }
-    if k == '[' {
-        return parseArray(p)
-    }
-    if k == '"' {
-        return JStr(readJsonString(p))
-    }
-    if k == 't' {
-        return JBool(readJsonKeyword(p))
-    }
-    if k == 'n' {
-        readJsonKeyword(p)
-        return JNull
-    }
-    if k == '0' {
-        return JNum(readJsonNumber(p))
-    }
-    let end = peek(p) < 0
-    refuse(p, 0, if end { "unexpected end of input" } else { "unexpected character" })
-    return JNull
 }
 
 /// Reads and drops one value, refusing what `parseJson` refuses.

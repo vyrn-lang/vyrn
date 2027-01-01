@@ -1227,25 +1227,31 @@ gen fn vyxFnOf(ba: Array<UInt8>, base: Int64, nodes: Array<VyrnNode>, i: Int64, 
     let mut bodyTo = start
     for k in nodes[i].kids {
         let kid = nodes[k]
-        if kid.rule == "DeclName" {
-            name = vyxSlice(ba, base + kid.start, base + kid.stop)
-        } else if kid.rule == "Params" {
-            paramsAt = base + kid.start + 1
-            paramsTo = base + kid.stop - 1
-            for pk in kid.kids {
-                for ty in nodes[pk].kids {
-                    if nodes[ty].rule == "Type" {
-                        types.push(vyxSlice(ba, base + nodes[ty].start, base + nodes[ty].stop))
+        match kid.rule {
+            "DeclName" => {
+                name = vyxSlice(ba, base + kid.start, base + kid.stop)
+            }
+            "Params" => {
+                paramsAt = base + kid.start + 1
+                paramsTo = base + kid.stop - 1
+                for pk in kid.kids {
+                    for ty in nodes[pk].kids {
+                        if nodes[ty].rule == "Type" {
+                            types.push(vyxSlice(ba, base + nodes[ty].start, base + nodes[ty].stop))
+                        }
                     }
                 }
             }
-        } else if kid.rule == "Ret" {
-            let ty = nodes[kid.kids[kid.kids.length - 1]]
-            ret = vyxSlice(ba, base + ty.start, base + ty.stop)
-            retAt = base + ty.start
-        } else if kid.rule == "SkimBody" {
-            bodyAt = base + kid.start + 1
-            bodyTo = base + kid.stop - 1
+            "Ret" => {
+                let ty = nodes[kid.kids[kid.kids.length - 1]]
+                ret = vyxSlice(ba, base + ty.start, base + ty.stop)
+                retAt = base + ty.start
+            }
+            "SkimBody" => {
+                bodyAt = base + kid.start + 1
+                bodyTo = base + kid.stop - 1
+            }
+            _ => {}
         }
     }
     return VyxFn { name: name, exported: i != whole, start: start, stop: stop, line: vyxLineAt(ba, start), col: vyxColAt(ba, start), lastLine: vyxLineAt(ba, stop - 1), paramsAt: paramsAt, paramsTo: paramsTo, paramTypes: types, ret: ret, retAt: retAt, bodyAt: bodyAt, bodyTo: bodyTo }
@@ -3916,16 +3922,12 @@ export to "./ui" fn vyxDataFormHasParams(form: Int64) -> Bool {
 
 /// The `std/ui` runner that turns a `data` form into the loaded value.
 export to "./ui" fn vyxDataRunner(form: Int64) -> String {
-    if form == 1 {
-        return "runLazy"
+    return match form {
+        1 => "runLazy",
+        2 => "runParamQuery",
+        3 => "runParamLazy",
+        _ => "runQuery",
     }
-    if form == 2 {
-        return "runParamQuery"
-    }
-    if form == 3 {
-        return "runParamLazy"
-    }
-    return "runQuery"
 }
 
 /// The kid types of the root of `spelling`, as text.
@@ -4120,19 +4122,12 @@ gen fn vyxHeadCallArgs(ptypes: Array<String>, hasParams: Bool, hasLoad: Bool) ->
 /// `d` without a loader, no `p` without params, at most two arguments. A
 /// failure is a page error, not generated text that fails to typecheck.
 fn vyxHeadArgsOk(ptypes: Array<String>, hasParams: Bool, hasLoad: Bool) -> Bool {
-    if ptypes.length == 0 {
-        return true
+    return match ptypes.length {
+        0 => true,
+        1 => if ptypes[0] == "Params" { hasParams } else { hasLoad },
+        2 => hasParams && hasLoad,
+        _ => false,
     }
-    if ptypes.length == 1 {
-        if ptypes[0] == "Params" {
-            return hasParams
-        }
-        return hasLoad
-    }
-    if ptypes.length == 2 {
-        return hasParams && hasLoad
-    }
-    return false
 }
 
 /// The imports of [`vyxHeadFn`] and [`vyxHeadTitleFn`], under names no script spells.

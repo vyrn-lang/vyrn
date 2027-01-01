@@ -165,7 +165,7 @@ fn next(line: modify Line) -> Result<Message, SqlError> {
 /// Reads the length at `m.at` and moves past it. -1 stands for `NULL`.
 fn length(b: Array<UInt8>, m: modify Message) -> Int64 {
     let first = intAt(b, m.at, 1)
-    let size = if first == 252 { 2 } else if first == 253 { 3 } else if first == 254 { 8 } else { 0 }
+    let size = match first { 252 => 2, 253 => 3, 254 => 8, _ => 0 }
     let n = if first < 251 { first } else if first == 251 { -1 } else { intAt(b, m.at + 1, size) }
     m.at = m.at + 1 + size
     return n

@@ -358,23 +358,31 @@ export fn writeString(out: modify Array<UInt8>, s: String) -> Unit {
 /// Appends the escape of `b`, which is `"`, `\` or a C0 control.
 fn writeEscape(out: modify Array<UInt8>, b: UInt8) -> Unit {
     out.push('\\')
-    if b == '"' || b == '\\' {
-        out.push(b)
-    } else if b == '\x08' {
-        out.push('b')
-    } else if b == '\t' {
-        out.push('t')
-    } else if b == '\n' {
-        out.push('n')
-    } else if b == '\x0c' {
-        out.push('f')
-    } else if b == '\r' {
-        out.push('r')
-    } else {
-        let digits = "0123456789abcdef"
-        writeRaw(out, "u00")
-        out.push(digits[Int64(b >> 4)])
-        out.push(digits[Int64(b & 15)])
+    match b {
+        '"' | '\\' => {
+            out.push(b)
+        }
+        '\x08' => {
+            out.push('b')
+        }
+        '\t' => {
+            out.push('t')
+        }
+        '\n' => {
+            out.push('n')
+        }
+        '\x0c' => {
+            out.push('f')
+        }
+        '\r' => {
+            out.push('r')
+        }
+        _ => {
+            let digits = "0123456789abcdef"
+            writeRaw(out, "u00")
+            out.push(digits[Int64(b >> 4)])
+            out.push(digits[Int64(b & 15)])
+        }
     }
 }
 
@@ -628,22 +636,23 @@ fn keyHead(name: String) -> String {
 gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
     // A `where` type or a union encodes as its base.
-    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
-        return jsonEncoderBody(t, n.args[0])
-    }
-    if n.kind == "record" {
-        return jsonFields(t, n, false)
-    }
-    if n.kind == "option" {
-        return vyrn"""
+    match n.kind {
+        "where" | "union" | "literal" => {
+            return jsonEncoderBody(t, n.args[0])
+        }
+        "record" => {
+            return jsonFields(t, n, false)
+        }
+        "option" => {
+            return vyrn"""
             match v {
                 Some(x) => \{jsonEncoder(t, n.args[0])}(out, x),
                 None => VyrnRt_writeRaw(out, "null"),
             }
             """
-    }
-    if n.kind == "array" {
-        return vyrn"""
+        }
+        "array" => {
+            return vyrn"""
             VyrnRt_writeMark(out, '[')
             for it in v {
                 VyrnRt_writeComma(out)
@@ -651,11 +660,11 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             }
             VyrnRt_writeMark(out, ']')
             """
-    }
-    if n.kind == "map" {
-        // A key is a `String` or the text `toString` writes.
-        let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
-        return vyrn"""
+        }
+        "map" => {
+            // A key is a `String` or the text `toString` writes.
+            let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
+            return vyrn"""
             VyrnRt_writeMark(out, '{')
             for k in v.keys() {
                 if let Some(x) = v[k] {
@@ -665,36 +674,38 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             }
             VyrnRt_writeMark(out, '}')
             """
-    }
-    if n.kind == "result" {
-        let mut arms = vyrn""
-        let mut k = 0
-        for m in n.members {
-            arms = arms + jsonVariant(t, m, t.nodes[i].ctors[k]) + vyrn", "
-            k = k + 1
         }
-        return vyrn"match v { \{arms} }"
-    }
-    if n.kind == "cases" {
-        let mut arms = vyrn""
-        let mut k = 0
-        for m in n.members {
-            arms = arms + jsonCase(t, m, t.nodes[i].ctors[k], n.predicate != "") + vyrn", "
-            k = k + 1
+        "result" => {
+            let mut arms = vyrn""
+            let mut k = 0
+            for m in n.members {
+                arms = arms + jsonVariant(t, m, t.nodes[i].ctors[k]) + vyrn", "
+                k = k + 1
+            }
+            return vyrn"match v { \{arms} }"
         }
-        return vyrn"match v { \{arms} }"
-    }
-    if n.kind == "Bool" {
-        return vyrn"""VyrnRt_writeRaw(out, if v { "true" } else { "false" })"""
-    }
-    if n.kind == "String" {
-        return vyrn"VyrnRt_writeString(out, v)"
-    }
-    if n.kind == "Float64" {
-        return vyrn"VyrnRt_writeFloat64(out, v)"
-    }
-    if n.kind == "Float32" {
-        return vyrn"VyrnRt_writeFloat32(out, v)"
+        "cases" => {
+            let mut arms = vyrn""
+            let mut k = 0
+            for m in n.members {
+                arms = arms + jsonCase(t, m, t.nodes[i].ctors[k], n.predicate != "") + vyrn", "
+                k = k + 1
+            }
+            return vyrn"match v { \{arms} }"
+        }
+        "Bool" => {
+            return vyrn"""VyrnRt_writeRaw(out, if v { "true" } else { "false" })"""
+        }
+        "String" => {
+            return vyrn"VyrnRt_writeString(out, v)"
+        }
+        "Float64" => {
+            return vyrn"VyrnRt_writeFloat64(out, v)"
+        }
+        "Float32" => {
+            return vyrn"VyrnRt_writeFloat32(out, v)"
+        }
+        _ => {}
     }
     // Every other number is an integer that one of these two holds.
     if n.kind.startsWith("U") {

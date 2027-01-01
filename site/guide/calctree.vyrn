@@ -15,7 +15,7 @@ fn apply(sign: String, a: Int64, b: Int64) -> Result<Int64, String> {
     if sign == "/" && b == 0 {
         return Err("division by zero")
     }
-    return Ok(if sign == "+" { a + b } else if sign == "-" { a - b } else if sign == "*" { a * b } else { a / b })
+    return Ok(match sign { "+" => a + b, "-" => a - b, "*" => a * b, _ => a / b })
 }
 
 test "a tree is worked out from its leaves" {

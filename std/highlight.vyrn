@@ -867,18 +867,25 @@ fn putEscaped(out: modify Array<UInt8>, src: String, from: Int64, stop: Int64) {
     let mut i = from
     while i < stop {
         let b = src[i]
-        if b == '&' {
-            out.append(bytes("&amp;"))
-        } else if b == '<' {
-            out.append(bytes("&lt;"))
-        } else if b == '>' {
-            out.append(bytes("&gt;"))
-        } else if b == '"' {
-            out.append(bytes("&quot;"))
-        } else if b == '\'' {
-            out.append(bytes("&#39;"))
-        } else {
-            out.push(b)
+        match b {
+            '&' => {
+                out.append(bytes("&amp;"))
+            }
+            '<' => {
+                out.append(bytes("&lt;"))
+            }
+            '>' => {
+                out.append(bytes("&gt;"))
+            }
+            '"' => {
+                out.append(bytes("&quot;"))
+            }
+            '\'' => {
+                out.append(bytes("&#39;"))
+            }
+            _ => {
+                out.push(b)
+            }
         }
         i = i + 1
     }

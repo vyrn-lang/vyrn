@@ -570,16 +570,12 @@ export fn atan2(y: Float64, x: Float64) -> Float64 {
     }
     // |y / x| < 2^-64 with x < 0 rounds to pi without the quotient.
     let z = if (m & 2) != 0 && iy + 67108864 < ix { 0.0 } else { atan(absF(y / x)) }
-    if m == 0 {
-        return z
+    return match m {
+        0 => z,
+        1 => -z,
+        2 => pi - (z - piLo),
+        _ => (z - piLo) - pi,
     }
-    if m == 1 {
-        return -z
-    }
-    if m == 2 {
-        return pi - (z - piLo)
-    }
-    return (z - piLo) - pi
 }
 
 /// The angle whose tangent is `x`, within [-pi/2, pi/2]. Within 1 ulp.

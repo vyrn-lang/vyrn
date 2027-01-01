@@ -589,16 +589,24 @@ fn iconRequest(attrs: String) -> IconAsk {
     }
     let mut ask = IconAsk { name: "", size: "", label: "", class: "", error: "" }
     for f in fieldsOf(doc) {
-        if f.key == "name" {
-            ask.name = tagOf(f.value)
-        } else if f.key == "size" {
-            ask.size = tagOf(f.value)
-        } else if f.key == "label" {
-            ask.label = tagOf(f.value)
-        } else if f.key == "class" {
-            ask.class = tagOf(f.value)
-        } else if ask.error == "" {
-            ask.error = "`<Icon>` has no `\{f.key}` attribute \u{2014} it takes `name`, and optionally `size` (a CSS length), `label` (the accessible name) and `class`"
+        match f.key {
+            "name" => {
+                ask.name = tagOf(f.value)
+            }
+            "size" => {
+                ask.size = tagOf(f.value)
+            }
+            "label" => {
+                ask.label = tagOf(f.value)
+            }
+            "class" => {
+                ask.class = tagOf(f.value)
+            }
+            _ => {
+                if ask.error == "" {
+                    ask.error = "`<Icon>` has no `\{f.key}` attribute \u{2014} it takes `name`, and optionally `size` (a CSS length), `label` (the accessible name) and `class`"
+                }
+            }
         }
     }
     return ask

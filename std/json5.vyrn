@@ -495,30 +495,33 @@ fn parseValue5(p: modify P5, depth: Int64) -> Result<Json, String> {
             }
         }
     }
-    if b == '"' || b == '\x27' {
-        let s = parseString5(p, b)?
-        return Ok(JStr(s))
-    }
-    if b == 't' {
-        if eatWord(p, "true") {
-            return Ok(JBool(true))
+    match b {
+        '"' | '\x27' => {
+            let s = parseString5(p, b)?
+            return Ok(JStr(s))
         }
-        return Err(errAt(p, "invalid value"))
-    }
-    if b == 'f' {
-        if eatWord(p, "false") {
-            return Ok(JBool(false))
+        't' => {
+            if eatWord(p, "true") {
+                return Ok(JBool(true))
+            }
+            return Err(errAt(p, "invalid value"))
         }
-        return Err(errAt(p, "invalid value"))
-    }
-    if b == 'n' {
-        if eatWord(p, "null") {
-            return Ok(JNull)
+        'f' => {
+            if eatWord(p, "false") {
+                return Ok(JBool(false))
+            }
+            return Err(errAt(p, "invalid value"))
         }
-        return Err(errAt(p, "invalid value"))
-    }
-    if b == '+' || b == '-' || b == '.' || (b >= '0' && b <= '9') || b == 'I' || b == 'N' {
-        return parseNumber5(p)
+        'n' => {
+            if eatWord(p, "null") {
+                return Ok(JNull)
+            }
+            return Err(errAt(p, "invalid value"))
+        }
+        '+' | '-' | '.' | '0'..='9' | 'I' | 'N' => {
+            return parseNumber5(p)
+        }
+        _ => {}
     }
     return Err(errAt(p, "invalid value"))
 }

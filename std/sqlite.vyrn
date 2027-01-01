@@ -139,14 +139,17 @@ fn bound(st: Running, k: Int32, v: SqlValue) -> Result<Bool, SqlError> {
 /// The value of column `k` of the row `st` stands at.
 fn column(st: sqlite3_stmt, k: Int32) -> SqlValue {
     let kind = sqlite3_column_type(st, k)
-    if kind == 1 {
-        return SqlInt(sqlite3_column_int64(st, k))
-    }
-    if kind == 2 {
-        return SqlFloat(sqlite3_column_double(st, k))
-    }
-    if kind == 5 {
-        return SqlNull
+    match kind {
+        1 => {
+            return SqlInt(sqlite3_column_int64(st, k))
+        }
+        2 => {
+            return SqlFloat(sqlite3_column_double(st, k))
+        }
+        5 => {
+            return SqlNull
+        }
+        _ => {}
     }
     let mut b = Array.filled(Int64(sqlite3_column_bytes(st, k)), UInt8(0))
     vyrn_sqlite_column(st, k, b)

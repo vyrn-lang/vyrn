@@ -144,40 +144,25 @@ gen fn vyxGlobalAttrs() -> Array<String> {
 
 /// The attributes element `tag` adds to the global ones.
 gen fn vyxElementAttrs(tag: String) -> Array<String> {
-    if tag == "a" {
-        return ["href", "target", "rel", "download"]
-    } else if tag == "input" {
-        return ["type", "value", "name", "placeholder", "checked", "disabled", "readonly", "required", "min", "max", "step", "pattern", "autocomplete"]
-    } else if tag == "textarea" {
-        return ["value", "placeholder", "rows", "cols", "disabled", "readonly", "required"]
-    } else if tag == "select" {
-        return ["value", "name", "disabled", "required", "multiple"]
-    } else if tag == "option" {
-        return ["value", "selected", "disabled"]
-    } else if tag == "button" {
-        return ["type", "disabled", "name", "value"]
-    } else if tag == "form" {
-        return ["action", "method", "novalidate"]
-    } else if tag == "label" {
-        return ["for"]
-    } else if tag == "img" {
-        return ["src", "alt", "width", "height", "loading"]
-    } else if tag == "video" || tag == "audio" {
-        return ["src", "controls", "autoplay", "loop", "muted", "preload"]
-    } else if tag == "source" {
-        return ["src", "type", "srcset", "media"]
-    } else if tag == "table" {
-        return ["summary"]
-    } else if tag == "td" || tag == "th" {
-        return ["colspan", "rowspan", "headers", "scope"]
-    } else if tag == "meta" {
-        return ["name", "content", "charset", "property"]
-    } else if tag == "link" {
-        return ["href", "rel", "type", "media"]
-    } else if tag == "script" {
-        return ["src", "type", "async", "defer"]
+    return match tag {
+        "a" => ["href", "target", "rel", "download"],
+        "input" => ["type", "value", "name", "placeholder", "checked", "disabled", "readonly", "required", "min", "max", "step", "pattern", "autocomplete"],
+        "textarea" => ["value", "placeholder", "rows", "cols", "disabled", "readonly", "required"],
+        "select" => ["value", "name", "disabled", "required", "multiple"],
+        "option" => ["value", "selected", "disabled"],
+        "button" => ["type", "disabled", "name", "value"],
+        "form" => ["action", "method", "novalidate"],
+        "label" => ["for"],
+        "img" => ["src", "alt", "width", "height", "loading"],
+        "video" | "audio" => ["src", "controls", "autoplay", "loop", "muted", "preload"],
+        "source" => ["src", "type", "srcset", "media"],
+        "table" => ["summary"],
+        "td" | "th" => ["colspan", "rowspan", "headers", "scope"],
+        "meta" => ["name", "content", "charset", "property"],
+        "link" => ["href", "rel", "type", "media"],
+        "script" => ["src", "type", "async", "defer"],
+        _ => [],
     }
-    return []
 }
 
 /// One completion item as `vyrnCompleteVyx` writes it.

@@ -96,22 +96,15 @@ export fn netReply(f: consume Fields) -> Result<Fields, NetError> {
         return Ok(f)
     }
     let word = fieldText(f, 1)
-    let e: NetError = if word == "noHost" {
-        HostNotFound
-    } else if word == "refused" {
-        ConnectionRefused
-    } else if word == "closed" {
-        ConnectionClosed
-    } else if word == "inUse" {
-        AddressInUse
-    } else if word == "denied" {
-        AddressDenied
-    } else if word == "unreachable" {
-        NoRoute
-    } else if word == "untrusted" {
-        NotTrusted { why: fieldText(f, 2) }
-    } else {
-        NetworkFault { why: fieldText(f, 2) }
+    let e: NetError = match word {
+        "noHost" => HostNotFound,
+        "refused" => ConnectionRefused,
+        "closed" => ConnectionClosed,
+        "inUse" => AddressInUse,
+        "denied" => AddressDenied,
+        "unreachable" => NoRoute,
+        "untrusted" => NotTrusted { why: fieldText(f, 2) },
+        _ => NetworkFault { why: fieldText(f, 2) },
     }
     return Err(e)
 }

@@ -655,7 +655,7 @@ fn scalarAt(s: String, i: Int64) -> Int64 {
     let n = s.byteLength
     let b = if i >= 0 && i < n { Int64(s[i]) } else { 0 }
     let w = if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
-    let mut c = b & (if w == 1 { 127 } else if w == 2 { 31 } else if w == 3 { 15 } else { 7 })
+    let mut c = b & (match w { 1 => 127, 2 => 31, 3 => 15, _ => 7 })
     let mut k = i + 1
     while k < i + w {
         c = c * 64 + ((if k >= 0 && k < n { Int64(s[k]) } else { 0 }) & 63)

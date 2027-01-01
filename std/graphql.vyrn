@@ -541,16 +541,12 @@ fn gqlValue(v: gq.GqlValue) -> Result<Json, gq.Row> {
 /// A name in a value: a Boolean, `null`, or an enum value, which is its own name
 /// on the wire.
 fn gqlWord(w: String) -> Json {
-    if w == "true" {
-        return JBool(true)
+    return match w {
+        "true" => JBool(true),
+        "false" => JBool(false),
+        "null" => JNull,
+        _ => JStr(w.copy()),
     }
-    if w == "false" {
-        return JBool(false)
-    }
-    if w == "null" {
-        return JNull
-    }
-    return JStr(w.copy())
 }
 
 fn gqlList(l: gq.GqlList) -> Result<Json, gq.Row> {
@@ -1417,22 +1413,14 @@ fn gqlTestSchema(t: String, field: String) -> String {
         return ""
     }
     if t == "Book" {
-        if field == "" {
-            return t.copy()
+        return match field {
+            "" => t.copy(),
+            "id" => "BookId!",
+            "title" => "Title!",
+            "url" => "Url!",
+            "rating" => "Stars",
+            _ => "",
         }
-        if field == "id" {
-            return "BookId!"
-        }
-        if field == "title" {
-            return "Title!"
-        }
-        if field == "url" {
-            return "Url!"
-        }
-        if field == "rating" {
-            return "Stars"
-        }
-        return ""
     }
     return ""
 }
