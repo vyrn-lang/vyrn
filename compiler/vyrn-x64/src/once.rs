@@ -918,27 +918,47 @@ fn constant<'a>((wide, c): (bool, i64)) -> Operator<'a> {
 fn folded(k: Kind, a: i64, b: i64) -> Option<i64> {
     use Kind::*;
     let half = |c: i64| i64::from(c as u32);
+    // Wholes of 32 bits are kept without their sign.
+    let (x, y) = (a as i32, b as i32);
+    let (ua, ub) = (a as u64, b as u64);
     Some(match k {
         I32WrapI64 => half(a),
         I64ExtendI32U => a,
-        I64ExtendI32S => i64::from(a as i32),
+        I64ExtendI32S => i64::from(x),
+        I32Clz => i64::from(x.leading_zeros()),
+        I64Clz => i64::from(a.leading_zeros()),
+        I32Ctz => i64::from(x.trailing_zeros()),
+        I64Ctz => i64::from(a.trailing_zeros()),
         I32And | I64And => a & b,
         I32Or | I64Or => a | b,
+        I32Xor | I64Xor => a ^ b,
         I32Add => half(a.wrapping_add(b)),
         I32Sub => half(a.wrapping_sub(b)),
         I32Mul => half(a.wrapping_mul(b)),
         I32Shl => half(a << (b & 31)),
+        I32ShrS => half(i64::from(x >> (b & 31))),
+        I32ShrU => half(a) >> (b & 31),
         I64Add => a.wrapping_add(b),
         I64Sub => a.wrapping_sub(b),
         I64Mul => a.wrapping_mul(b),
         I64Shl => a << (b & 63),
+        I64ShrS => a >> (b & 63),
+        I64ShrU => (ua >> (b & 63)) as i64,
         I32Eqz | I64Eqz => i64::from(a == 0),
         I32Eq | I64Eq => i64::from(a == b),
         I32Ne | I64Ne => i64::from(a != b),
+        I32LtS => i64::from(x < y),
+        I32GtS => i64::from(x > y),
+        I32LeS => i64::from(x <= y),
+        I32GeS => i64::from(x >= y),
         I64LtS => i64::from(a < b),
         I64GtS => i64::from(a > b),
         I64LeS => i64::from(a <= b),
         I64GeS => i64::from(a >= b),
+        I32LtU | I64LtU => i64::from(ua < ub),
+        I32GtU | I64GtU => i64::from(ua > ub),
+        I32LeU | I64LeU => i64::from(ua <= ub),
+        I32GeU | I64GeU => i64::from(ua >= ub),
         _ => return None,
     })
 }
