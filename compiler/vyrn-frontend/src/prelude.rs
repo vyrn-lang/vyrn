@@ -994,7 +994,7 @@ type RefuseType = fn(&str, usize, &Type, &Type) -> Rule;
 
 /// The operand counts a row admits and the refusal of any other.
 pub struct Arity {
-    pub counts: Vec<usize>,
+    pub counts: &'static [usize],
     /// The refusal of another count, from the row's name, the first admitted
     /// count and the count found.
     pub refuse: fn(&str, usize, usize) -> Rule,
@@ -1109,8 +1109,7 @@ impl Builtin {
             ..self
         }
     }
-    fn takes(self, counts: &[usize], refuse: fn(&str, usize, usize) -> Rule) -> Self {
-        let counts = counts.to_vec();
+    fn takes(self, counts: &'static [usize], refuse: fn(&str, usize, usize) -> Rule) -> Self {
         Builtin {
             arity: Some(Arity { counts, refuse }),
             ..self
@@ -3452,7 +3451,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     fn every_typed_row_counts_within_its_parameters() {
         for b in builtins() {
             let Some(t) = &b.typed else { continue };
-            let counts = b.arity.as_ref().map(|a| a.counts.as_slice());
+            let counts = b.arity.as_ref().map(|a| a.counts);
             let fits = counts.is_some_and(|c| c.iter().all(|&k| k <= t.params.len()));
             assert!(
                 fits && t.stops <= t.params.len(),
