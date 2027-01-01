@@ -1,0 +1,48 @@
+# What each library costs a program at its start. This branch never lands.
+name: the cost of a library at the start
+on:
+  push:
+    branches: [try-library-cost]
+permissions:
+  contents: read
+jobs:
+  cost:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Build and time
+        run: |
+          cat > a.rs <<'R'
+          #[cfg(u)] #[link(name="user32")] extern "system" { fn CloseClipboard() -> i32; }
+          #[cfg(w)] #[link(name="ws2_32")] extern "system" { fn WSACleanup() -> i32; }
+          #[cfg(a)] #[link(name="advapi32")] extern "system" { fn RevertToSelf() -> i32; }
+          #[cfg(b)] #[link(name="bcrypt")] extern "system" { fn BCryptCloseAlgorithmProvider(a: usize, b: u32) -> i32; }
+          fn main() { if std::env::args().count() > 5 { unsafe {
+            #[cfg(u)] CloseClipboard();
+            #[cfg(w)] WSACleanup();
+            #[cfg(a)] RevertToSelf();
+            #[cfg(b)] BCryptCloseAlgorithmProvider(0, 0);
+          } } }
+          R
+          for v in none a b w u "a b" "a w" "a b w" "a b w u"; do
+            f=""; for c in $v; do [ $c = none ] || f="$f --cfg $c"; done
+            rustc -O -C target-feature=+crt-static $f a.rs -o "p_${v// /}.exe" -A warnings
+          done
+          cat > t.py <<'P'
+          import glob, random, statistics, subprocess, time
+          ps = sorted(glob.glob("p_*.exe")); T = {p: [] for p in ps}
+          for r in range(210):
+              random.shuffle(ps)
+              for p in ps:
+                  t = time.perf_counter(); subprocess.run(["./" + p]); t = time.perf_counter() - t
+                  if r >= 10: T[p].append(t * 1000)
+          for p in sorted(T): print(f"{p:14} median {statistics.median(T[p]):.2f} fastest {min(T[p]):.2f}")
+          P
+          python t.py
