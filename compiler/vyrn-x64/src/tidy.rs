@@ -247,3 +247,36 @@ fn masked(ops: &[Operator]) -> Option<i64> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasmparser::MemArg;
+
+    /// A frame that does not fit on the stack ends the program at this load.
+    #[test]
+    fn the_test_of_a_frame_stays_though_nothing_reads_it() {
+        let memarg = MemArg {
+            align: 0,
+            max_align: 0,
+            target: wasmparser::MemArgTarget::Memory(0),
+            ordering: Default::default(),
+            offset: 65_536,
+        };
+        let get = Operator::LocalGet { local_index: 0 };
+        let set = Operator::LocalSet { local_index: 1 };
+        let tee = Operator::LocalTee { local_index: 1 };
+        let left = |load: &Operator<'static>, rest: &[Operator<'static>]| {
+            let ops = [&[get.clone(), load.clone()], rest, &[Operator::End]].concat();
+            tidy(tidy(ops, 2, 1), 2, 1).len()
+        };
+        let test = Operator::I64Load8U { memarg };
+        assert_eq!(left(&test, std::slice::from_ref(&set)), 4);
+        assert_eq!(left(&test, &[tee, Operator::Drop]), 4);
+        let ops = vec![get.clone(), test, Operator::Drop, Operator::End];
+        let mut locals = vec![wasmparser::ValType::I64; 2];
+        assert_eq!(crate::once::once(ops, &mut locals, 1).len(), 4);
+        // Any other load whose value nothing reads goes.
+        assert_eq!(left(&Operator::I64Load { memarg }, &[set]), 1);
+    }
+}

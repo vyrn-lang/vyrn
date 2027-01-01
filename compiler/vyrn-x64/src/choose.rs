@@ -52,9 +52,12 @@ fn turns(op: &Operator) -> bool {
     )
 }
 
-/// How many values `op` takes, if it makes one and changes nothing.
+/// How many values `op` takes, if it makes one and changes nothing. That leaves out the
+/// load that tests whether a frame fits on the stack (`Frame::probe` in vyrn-codegen), the
+/// only one of its kind: it ends the program if not, so it stays where it is.
 pub fn changeless(op: &Operator) -> Option<usize> {
     match loaded(&mut op.clone()) {
+        _ if matches!(op, Operator::I64Load8U { .. }) => None,
         Some(_) => Some(1),
         None => makes(op).map(usize::from),
     }

@@ -747,6 +747,15 @@ pub fn once<'a>(
             }
             continue;
         }
+        // The test of a frame ends the program if the stack is full, so it stays though
+        // nothing reads it ([`crate::choose::changeless`]).
+        if matches!(op, Operator::I64Load8U { .. }) {
+            s.pop();
+            let n = s.fresh();
+            s.stack.push(Value { n, ..NOTHING });
+            s.clean = here + 1;
+            continue;
+        }
         if let Some((kind, ty, bytes, offset)) = load(op) {
             let mut a = s.pop();
             a.work += 3;
