@@ -118,6 +118,7 @@ fn check(
         match crate::stdrows::Given::read(program, opts, resolver, engine) {
             Ok(mut given) => {
                 sources = std::mem::take(&mut given.sources);
+                program.entered = [&program.entered[..], &given.entered[..]].concat().into();
                 if vyrn_frontend::movecheck::emitting() {
                     given.sources.clone_from(&sources);
                 }
@@ -142,8 +143,11 @@ fn check(
     } else {
         sources.clone_from(&crate::stdrows::Given::of(program).sources);
     }
-    let (mut diags, refused, binders, record) =
+    let (mut diags, refused, binders, mut record) =
         vyrn_frontend::check_and_synthesize(program, engine, linker);
+    if let (true, true, Some(record)) = (diags.is_empty(), movecheck::emitting(), &mut record) {
+        crate::swaps::state(program, record, &[]);
+    }
     let islands = (record.iter().flat_map(|r| &r.islands))
         .filter(|s| s.module.is_none())
         .cloned()
@@ -162,7 +166,18 @@ fn check(
     let mut judged = None;
     if diags.is_empty() {
         let _p = prof::phase("movecheck");
-        let (found, world) = refusals(program, record(program));
+        let mut record = record(program);
+        let (mut found, mut world) = refusals(program, Arc::clone(&record));
+        // A side of a theorem the kernel refuses is no error: the theorem is not used.
+        if !found.is_empty() && !program.swaps.is_empty() {
+            drop(world);
+            let of = Arc::make_mut(&mut record);
+            let mut not = Vec::new();
+            while crate::swaps::restate(program, of, &found, &mut not) {
+                found = refusals(program, Arc::new(of.clone())).0;
+            }
+            (found, world) = refusals(program, record);
+        }
         diags.extend(found);
         memory = world.ownership.memory.clone();
         judged = Some(world);
@@ -196,6 +211,9 @@ fn check(
         }
         diags.extend(found);
         seen = traced;
+    }
+    if let (true, Some(world)) = (diags.is_empty(), &judged) {
+        crate::swaps::prove(program, world);
     }
     for d in &mut diags {
         d.speak(&program.spellings);

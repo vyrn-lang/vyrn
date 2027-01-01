@@ -1,0 +1,29 @@
+import { print } from "std/io"
+import { Database, row, sql, SqlError } from "std/sql"
+import { Sqlite } from "std/sqlite"
+
+@row
+type Novel = { title: String, pages: Int64 }
+
+fn longNovels(db: Sqlite, least: Int64) -> Result<Array<Novel>, SqlError> {
+    let long = sql"SELECT title, pages FROM novels WHERE pages >= \{least}"
+    return db.query(long)?.records<Novel>()
+}
+
+fn run() -> Result<Unit, SqlError> {
+    let db = Sqlite.open(":memory:")?
+    db.query(sql"CREATE TABLE novels (title TEXT, pages INTEGER)")?
+    db.query(sql"INSERT INTO novels VALUES (\{"Dune"}, \{612}), (\{"Emma"}, \{474})")?
+    for novel in longNovels(db, 500)? {
+        print("\{novel.title}: \{novel.pages} pages")
+    }
+    return Ok(print("done"))
+}
+
+fn main() -> Int64 {
+    if let Err(e) = run() {
+        print("the database failed: \{e}")
+        return 1
+    }
+    return 0
+}

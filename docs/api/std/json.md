@@ -122,7 +122,7 @@ The number as text, as it was written.
 fn JsonNumber.toFloat64(self: JsonNumber) -> Float64
 ```
 
-The nearest `Float64`. Too large is `inf`, as `parseFloat64` reads it.
+The nearest `Float64`. Too large is `inf`, as `Float64.parse` reads it.
 
 ## JsonNumber.toInt64
 

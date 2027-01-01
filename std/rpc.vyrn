@@ -509,7 +509,7 @@ gen fn rpcInProcessModule(m: ModuleCode, contract: String) -> Code {
 import { Json, JsonField, JNull } from "std/json"
 import { parseJson } from "std/jsonread"
 import { fieldAt, fieldsOf, tagOf } from "std/jsondec"
-import { readFile, listDirKinds } from "std/fs"
+import { readFile, listDir } from "std/fs"
 
 /// One procedure module: the path a generator reflects
 /// (`./server/api/orders/refund`) and the api-relative `{module}` (`orders/refund`).
@@ -537,17 +537,12 @@ fn rpcStem(name: String) -> String {
 /// `pastes.http.vyrn` is a protocol projection over its neighbours;
 /// neither is mounted.
 gen fn rpcScan(dir: String, prefix: String) -> Array<RpcModule> {
-    // `listDirKinds` marks a subdirectory with a trailing `/`.
-    let entries = match listDirKinds(dir) {
-        Ok(ns) => ns,
-        Err(err) => [],
-    }
     let mut out: Array<RpcModule> = []
-    for name in entries {
-        if name.endsWith("/") {
-            let bare = name.slice(0, name.byteLength - 1) ?? panic("rpcScan: the cut is at the listing's own ASCII `/`")
-            let deeper = if prefix == "" { bare.copy() } else { prefix + "/" + bare }
-            for m in rpcScan(dir + "/" + bare, deeper) {
+    for entry in listDir(dir) ?? [] {
+        let name = entry.name
+        if entry.isDir {
+            let deeper = if prefix == "" { name.copy() } else { prefix + "/" + name }
+            for m in rpcScan(dir + "/" + name, deeper) {
                 out.push(m)
             }
         } else if name.endsWith(".vyrn") {

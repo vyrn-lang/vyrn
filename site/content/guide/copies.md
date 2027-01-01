@@ -17,7 +17,7 @@ The type decides what `let b = a` does. If a value owns heap memory, it moves. O
 | a type that contains itself, such as a tree | moves |
 | a record, union, `Option` or `Array<T, N>` | moves if a part of it moves, otherwise copies |
 
-A variable never holds a reference to another variable's value. A function can [borrow a value](/guide/ownership.html#capabilities) for the length of a call.
+A variable never holds a reference to another variable's value. A name for a part of a value, such as `users[0]`, [reads it in place](#parts). A function can [borrow a value](/guide/ownership.html#capabilities) for the length of a call.
 
 ## Values that copy {#copied}
 
@@ -63,10 +63,11 @@ Reading an element or a field does not take it out of its owner:
 3. `guests[0].copy()` A guest with an owner of its own. It stays valid after the element is replaced.
 4. `consume last.name` Takes the field out. `last` needs a new `name` before it is used as a whole.
 
-Two uses of a second name such as `first` are compile errors, and `.copy()` fixes both:
+Three uses of a second name such as `first` are compile errors, and `.copy()` fixes each:
 
 - storing it in another array
 - using it after the element has been replaced
+- changing it, as in `first.seat = 14`. To change the element itself, write `guests[0].seat = 14`
 
 ## What a copy contains {#copy}
 

@@ -1,18 +1,27 @@
 /// Deterministic pseudo-randomness with a host-seeded escape.
 ///
-/// The generator is a value (`Rng`): each draw returns the value and the
-/// advanced `Rng`, so a seeded run reproduces on every engine. There is no
-/// ambient `random()`; `randomSeed` is the one host effect. The algorithm is
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { Rng } from "std/random"
+///
+/// fn main() -> Int64 {
+///     let mut rng = Rng.seeded(42)
+///     let mut cards = ["ace", "king", "queen"]
+///     rng.shuffle(cards)
+///     print("\{rng.between(1, 6)} \{cards}")
+///     return 0
+/// }
+/// ```
+///
+/// A generator is a value, so a seeded run reproduces on every engine. There is
+/// no ambient `random()`; `randomSeed` is the one host effect. The algorithm is
 /// SplitMix64. It is not cryptographic: use it for shuffles, sampling and
 /// tests, not for secrets.
 
 import { assert, assertEq } from "std/assert"
 
-/// PRNG state. Copy it to fork a reproducible stream.
+/// A generator of numbers. A copy of it gives the same numbers again.
 export type Rng = { state: UInt64 }
-
-/// One draw: the value and the advanced generator.
-export type Draw = { export value: Int64, export rng: Rng }
 
 /// The host CSPRNG; honours `VYRN_FIXED_SEED` under the parity harness.
 intrinsic fn hostRandomSeed() -> Int64 effects random
@@ -23,44 +32,51 @@ export fn randomSeed() -> Int64 {
     return hostRandomSeed()
 }
 
-/// A generator seeded by any `Int64`. SplitMix64 has no bad states, so the
-/// seed's bit pattern is the initial state.
-export fn seededRng(seed: Int64) -> Rng {
-    return Rng { state: UInt64(seed) }
-}
-
-/// Advances the generator once: `value` covers the full `Int64` range. Pure, so
-/// generators and comptime code can call it.
-export fn nextInt(rng: Rng) -> Draw {
-    // Each constant exceeds `Int64`'s maximum, so it needs an explicit `UInt64`
-    // binding.
-    let gamma: UInt64 = 0x9e37_79b9_7f4a_7c15
-    let c1: UInt64 = 0xbf58_476d_1ce4_e5b9
-    let c2: UInt64 = 0x94d0_49bb_1331_11eb
-    let s = rng.state + gamma
-    let mut z: UInt64 = s
-    z = (z ^ (z >> 30)) * c1
-    z = (z ^ (z >> 27)) * c2
-    z = z ^ (z >> 31)
-    return Draw { value: Int64(z), rng: Rng { state: s } }
-}
-
-/// A draw in the inclusive range `[lo, hi]`, or `lo` if the range is empty.
-/// Modulo reduction, so a very wide range has a slight low bias.
-///
-/// The span is `UInt64` because `hi - lo + 1` reaches 2^64. That wraps to 0,
-/// which means the full range: every draw lands inside it and the reduction is
-/// skipped.
-export fn nextInRange(rng: Rng, lo: Int64, hi: Int64) -> Draw {
-    if hi <= lo {
-        return Draw { value: lo, rng: rng }
+impl Rng {
+    /// A generator that gives the same numbers for the same `seed`. SplitMix64 has
+    /// no bad states, so the seed's bit pattern is the initial state.
+    fn seeded(seed: Int64) -> Rng {
+        return Rng { state: UInt64(seed) }
     }
-    let span: UInt64 = (UInt64(hi) - UInt64(lo)) + 1
-    let d = nextInt(rng)
-    // The offset add may wrap: for the full range `lo + u` crosses the sign
-    // boundary as the value it names does.
-    let u: UInt64 = if span == 0 { UInt64(d.value) } else { UInt64(d.value) % span }
-    return Draw { value: lo + Int64(u), rng: d.rng }
+
+    /// The next number, any `Int64`.
+    fn next(modify self) -> Int64 {
+        // Each constant exceeds `Int64`'s maximum, so it needs an explicit `UInt64`
+        // binding.
+        let gamma: UInt64 = 0x9e37_79b9_7f4a_7c15
+        let c1: UInt64 = 0xbf58_476d_1ce4_e5b9
+        let c2: UInt64 = 0x94d0_49bb_1331_11eb
+        self.state = self.state + gamma
+        let mut z = self.state
+        z = (z ^ (z >> 30)) * c1
+        z = (z ^ (z >> 27)) * c2
+        return Int64(z ^ (z >> 31))
+    }
+
+    /// A number from `lo` to `hi`, both included, or `lo` if `hi` is below it.
+    /// Modulo reduction, so a very wide range has a slight low bias.
+    fn between(modify self, lo: Int64, hi: Int64) -> Int64 {
+        if hi <= lo {
+            return lo
+        }
+        // `hi - lo + 1` reaches 2^64. That wraps to 0, which means the full range:
+        // every draw lands inside it and the reduction is skipped.
+        let span: UInt64 = (UInt64(hi) - UInt64(lo)) + 1
+        let u = UInt64(self.next())
+        // The offset add may wrap: for the full range `lo + u` crosses the sign
+        // boundary as the value it names does.
+        return lo + Int64(if span == 0 { u } else { u % span })
+    }
+
+    /// Puts the elements of `xs` in a random order.
+    fn shuffle<T>(modify self, xs: modify Array<T>) {
+        let mut out: Array<T> = []
+        out.reserve(xs.length)
+        while xs.length > 0 {
+            out.push(xs.swapRemove(self.between(0, xs.length - 1)))
+        }
+        xs = out
+    }
 }
 
 /// `Int64`'s minimum, through its `UInt64` bit pattern.
@@ -70,26 +86,44 @@ fn int64Min() -> Int64 {
     return Int64(bits)
 }
 
-test "nextInRange covers the full Int64 range without trapping" {
+test "between covers the full Int64 range without trapping" {
     // span = 2^64, which neither Int64 nor UInt64 can hold.
-    let d = nextInRange(seededRng(42), int64Min(), 9223372036854775807)
-    assertEq(d.value, 4456085495900499605)
-    assertEq(d.rng.state, 11400714819323198527)
+    let mut rng = Rng.seeded(42)
+    assertEq(rng.between(int64Min(), 9223372036854775807), 4456085495900499605)
+    assertEq(rng.state, 11400714819323198527)
 }
 
-test "nextInRange stays deterministic and in range on wide spans" {
+test "between stays deterministic and in range on wide spans" {
     // A span past Int64's positive range but not the full one, pinned.
-    assertEq(
-        nextInRange(seededRng(7), int64Min(), 9223372036854775806).value,
-        0 - 2032282435962401321,
-    )
+    let mut wide = Rng.seeded(7)
+    assertEq(wide.between(int64Min(), 9223372036854775806), 0 - 2032282435962401321)
     // A small range: the modulo path the wide spans share.
-    assertEq(nextInRange(seededRng(42), 1, 6).value, 2)
-    let mut d = nextInRange(seededRng(1), 0 - 1000000, 1000000)
-    let mut i = 0
-    while i < 32 {
-        assert(d.value >= 0 - 1000000 && d.value <= 1000000)
-        d = nextInRange(d.rng, 0 - 1000000, 1000000)
-        i = i + 1
+    let mut small = Rng.seeded(42)
+    assertEq(small.between(1, 6), 2)
+    let mut rng = Rng.seeded(1)
+    for _ in 0..32 {
+        let n = rng.between(0 - 1000000, 1000000)
+        assert(n >= 0 - 1000000 && n <= 1000000)
     }
+}
+
+test "a shuffle keeps every element, and a seed its order" {
+    let mut a: Array<String> = []
+    for i in 0..20 {
+        a.push("\{i}")
+    }
+    let sorted = a.copy()
+    let mut b = a.copy()
+    let mut one = Rng.seeded(5)
+    let mut two = Rng.seeded(5)
+    one.shuffle(a)
+    two.shuffle(b)
+    assertEq(a, b)
+    assert(a != sorted)
+    for x in sorted {
+        assertEq(a.filter(y -> y == x).length, 1)
+    }
+    let mut none: Array<Int64> = []
+    one.shuffle(none)
+    assertEq(none.length, 0)
 }

@@ -113,7 +113,7 @@ pub struct Judged<'a> {
     /// Per body, its solved [`Fact`]: the globals it or a callee stores into
     /// and whether it opens, joined in the fixpoint `effects` comes from.
     solved: Vec<Fact>,
-    /// Every global, which a wait may store into.
+    /// Every global declared `mut`, which a wait may store into.
     globals: &'a [&'a str],
     /// The frames a host import may call back.
     doors: &'a [usize],
@@ -263,7 +263,7 @@ impl Judged<'_> {
                 let f = self.frames[*j];
                 c.passes && self.solved[*j].2
                     || vyrn_frontend::any::is_member(&f.name)
-                    || f.calls.iter().any(|c| c.mark == Mark::Await)
+                    || f.calls.iter().any(|c| c.mark.awaits())
             })
     }
 
@@ -272,7 +272,8 @@ impl Judged<'_> {
     /// call without one or where nothing may wait. A fork waits when one of
     /// its branches does, and a branch has no mark of its own to break. A mark
     /// on a call that waits by a function value is kept where the value does
-    /// not wait, because the call finishes at its start.
+    /// not wait, because the call finishes at its start. So is one on a member
+    /// of a bound, where the type does not wait.
     ///
     /// A frame outside the root's modules (`foreign`, per frame) that waits
     /// only by calls through a parameter with no `await` is refused at each
@@ -285,7 +286,7 @@ impl Judged<'_> {
         foreign: &'s [bool],
     ) -> impl Iterator<Item = (usize, Rule)> + 's {
         let (calls, ks) = (&self.frames[i].calls, &self.resolved[i]);
-        let inside = move |f: usize| self.waits_inside(f).filter(|_| foreign[f]);
+        let inside = move |f: usize| foreign[f].then(|| self.waits_inside(f)).flatten();
         let copies_a_wait = move |line: usize| {
             let copies = |c: &Call| c.part.as_ref().is_some_and(|p| p.walk == Kind::Copy);
             let mut all = calls.iter().zip(ks);
@@ -300,7 +301,7 @@ impl Judged<'_> {
                 return None;
             }
             let into = match (&self.callees[ks[j]], c.mark) {
-                (Callee::Bodies(idx), Mark::None | Mark::Await) => {
+                (Callee::Bodies(idx), Mark::None | Mark::Await | Mark::AwaitBound) => {
                     idx.iter().find_map(|f| inside(*f))
                 }
                 _ => None,
@@ -321,12 +322,12 @@ impl Judged<'_> {
                     None => rule!(AwaitMissing, callee),
                 },
                 // The part that waits is refused, and no mark on the copy helps it.
+                (false, _, Mark::AwaitBound) => return None,
                 (false, _, Mark::Await) if copies_a_wait(c.line) => return None,
                 (false, _, Mark::Await) if by_value => return None,
                 (false, _, Mark::Await) => rule!(AwaitNoWait, callee),
-                (true, Waiting::Body, Mark::Await | Mark::Fork) | (false, _, Mark::None) => {
-                    return None
-                }
+                (true, Waiting::Body, Mark::Await | Mark::AwaitBound | Mark::Fork)
+                | (false, _, Mark::None) => return None,
             };
             Some((c.line, r))
         })
@@ -724,14 +725,15 @@ pub fn writes_state(
 
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
-/// frame that builds it, as [`Body::frames`] lists them.
-pub fn walk_frames(bodies: &[&Body], own: &Owned) -> Vec<Walked> {
+/// frame that builds it, as [`Body::frames`] lists them. A call of a function in
+/// `waits` names its instance ([`Call::instance`]).
+fn walk_frames(bodies: &[&Body], own: &Owned, waits: &HashSet<&str>) -> Vec<Walked> {
     let mut out = vyrn_frontend::par::in_parallel(
         bodies,
         // A frame's walk takes about 3 us on `site/export.vyrn`; each weighs one.
         |_| 1,
         || (),
-        |_, b| walk(b, own).out,
+        |_, b| walk(b, own, Some(waits)).out,
     );
     let index: HashMap<*const Body, usize> = bodies
         .iter()
@@ -844,10 +846,19 @@ pub fn judge<'a>(
                     callees.push(Callee::Atom(most));
                     callees.len() - 1
                 }
-                (None, None) => *named.entry(c.callee.as_str()).or_insert_with(|| {
-                    callees.push(resolve(&c.callee));
-                    callees.len() - 1
-                }),
+                (None, None) => {
+                    let mut at = |name| {
+                        *named.entry(name).or_insert_with(|| {
+                            callees.push(resolve(name));
+                            callees.len() - 1
+                        })
+                    };
+                    // An instance with no body here answers as its function does.
+                    let one = c.instance.as_deref().map(&mut at);
+                    let all = at(&c.callee);
+                    one.filter(|k| matches!(callees[*k], Callee::Bodies(_)))
+                        .unwrap_or(all)
+                }
                 (Some(ty), None) => {
                     let k = *typed.entry(ty).or_insert_with(|| {
                         callees.push(through(ty));
@@ -1006,13 +1017,14 @@ fn global_root(p: &Place) -> Option<&String> {
 /// Returns the first global `b`'s own statements store into, as the effect
 /// judgment reads them; `None` when they store into no module state.
 pub fn first_stored(b: &Body, own: &Owned) -> Option<String> {
-    let state = walk(b, own).out.state;
+    let state = walk(b, own, None).out.state;
     (state.into_iter().find(|(_, stored)| *stored)).map(|(g, _)| g.to_string())
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
-fn walk<'a>(b: &'a Body, own: &'a Owned) -> Walk<'a> {
+fn walk<'a>(b: &'a Body, own: &'a Owned, waits: Option<&'a HashSet<&'a str>>) -> Walk<'a> {
     let mut w = Walk::new(b, own.types());
+    w.waits = waits;
     w.out.bounds = b.bounds.clone();
     for (s, _) in rows(&b.stmts) {
         w.stmt(s);
@@ -1069,6 +1081,9 @@ struct Walk<'a> {
     bounded: Vec<&'a [St]>,
     /// The line of the region with an `else` the row before opened.
     opened: Option<usize>,
+    /// The generic functions that write `await`, whose calls name the instance
+    /// they run.
+    waits: Option<&'a HashSet<&'a str>>,
     out: Walked,
 }
 
@@ -1079,6 +1094,7 @@ impl<'a> Walk<'a> {
             decls,
             bounded: Vec::new(),
             opened: None,
+            waits: None,
             out: Walked {
                 name: body.name.as_str().into(),
                 own: Effects::PURE,
@@ -1189,6 +1205,7 @@ impl<'a> Walk<'a> {
     fn rhs(&mut self, r: &'a Rhs, line: usize, born: bool) {
         let Rhs::Call {
             callee,
+            solved,
             kind,
             args,
             awaits,
@@ -1209,6 +1226,7 @@ impl<'a> Walk<'a> {
             }
         }
         let mark = match (awaits, kind) {
+            (Some(c), _) if c.bound => Mark::AwaitBound,
             (Some(_), _) => Mark::Await,
             (None, vyrn_frontend::core::Callee::Fork(_)) => Mark::Fork,
             (None, _) => Mark::None,
@@ -1217,6 +1235,12 @@ impl<'a> Walk<'a> {
         let passes = mark != Mark::None && self.passes(args, targets);
         let value = kind.value().map(|n| &self.body.names[n.index()]);
         let (through, most) = (value.map(|i| i.ty.clone()), value.and_then(|i| i.most));
+        let waits = self.waits.is_some_and(|w| w.contains(callee.as_str()));
+        let instance = (waits && !solved.is_empty()).then(|| {
+            let given: Vec<_> = solved.iter().map(|(_, t)| t.clone()).collect();
+            crate::spell(callee, &given).into()
+        });
+        let callee = (callee.as_str(), instance);
         self.call(callee, (through, most), line, (born, passes), mark, lends);
     }
 
@@ -1236,12 +1260,12 @@ impl<'a> Walk<'a> {
             })
     }
 
-    /// Records a call to `callee`, with the type of the function value it runs
+    /// Records a call to `callee` and the instance it runs, with the type of the function value it runs
     /// through, the most an `effects` clause lets it do, whether it binds an owned
     /// result, whether it passes a value and the globals it lends.
     fn call(
         &mut self,
-        callee: &str,
+        (callee, instance): (&str, Option<vyrn_frontend::ast::Name>),
         (through, most): (Option<Type>, Option<Effects>),
         line: usize,
         (born, passes): (bool, bool),
@@ -1250,6 +1274,7 @@ impl<'a> Walk<'a> {
     ) {
         self.out.calls.push(Call {
             callee: callee.into(),
+            instance,
             through,
             most,
             line,
@@ -1270,6 +1295,7 @@ impl<'a> Walk<'a> {
         let mut call = |callee: &str, value: Option<Type>| {
             self.out.calls.push(Call {
                 callee: callee.into(),
+                instance: None,
                 through: None,
                 // A clause covers what a function given for it captures.
                 most: info.most,
@@ -1645,7 +1671,11 @@ pub(crate) fn judge_built<R>(
     let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
         .map(|((name, _), at)| (*name, *at))
         .collect();
-    let mut built = walk_frames(&refs, &own.proto);
+    let waits: HashSet<&str> = (program.functions.iter())
+        .filter(|f| !f.type_params.is_empty() && f.writes_await())
+        .map(|f| f.name.as_str())
+        .collect();
+    let mut built = walk_frames(&refs, &own.proto, &waits);
     // A global that is no `mut` binding is never lent, so no answer reads its uses.
     let constant: HashSet<&str> = (program.globals.iter())
         .filter(|g| !g.mutable)
@@ -1667,7 +1697,7 @@ pub(crate) fn judge_built<R>(
         }
         frames.extend(walked.iter());
     }
-    let alone = walk_frames(outside, &own.proto);
+    let alone = walk_frames(outside, &own.proto, &waits);
     frames.extend(alone.iter());
     named.sort_by_key(|n| n.0);
     let at: Vec<usize> = named.iter().map(|n| n.1).collect();
@@ -1676,6 +1706,11 @@ pub(crate) fn judge_built<R>(
     for run in named.chunk_by(|a, b| a.0 == b.0) {
         by_name.insert(run[0].0, &at[from..from + run.len()]);
         from += run.len();
+    }
+    // Each instance by its own name too, for a call that says which it runs.
+    for (k, (_, i)) in named.iter().enumerate() {
+        let own = frames[*i].name.as_str();
+        by_name.entry(own).or_insert(&at[k..=k]);
     }
     let mut impl_methods: HashMap<&str, Vec<usize>> = HashMap::new();
     for im in &program.impls {
@@ -1729,6 +1764,19 @@ pub(crate) fn judge_built<R>(
     let stored = &own.record.stored;
     let outside: HashSet<&str> = lowered.bodies.iter().map(|b| b.name.as_str()).collect();
     let (skip, hit) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    // Whether the lambda frame `i` takes what the `fn` type `ty` does. A generic
+    // function's lambda has one signature and a frame for each instance, whose own
+    // parameters stand after its captures. A served frame has no body to ask.
+    let takes = |i: usize, ty: &Type| {
+        let (Some(b), Type::Fn(want, _)) = (refs.get(i), ty) else {
+            return true;
+        };
+        let own = b.params.len().saturating_sub(want.len());
+        b.params[own..].iter().zip(want).all(|(p, w)| {
+            let plain = |t: &Type| vyrn_frontend::types::normalize_fn_sig(t, decls);
+            vyrn_frontend::checker::fn_sigs_match(&plain(&b.names[p.index()].ty), &plain(w))
+        })
+    };
     let mut through = |ty: &Type| -> Callee<'_> {
         let ty = &vyrn_frontend::types::resolve(ty, decls);
         if !matches!(ty, Type::Fn(..)) {
@@ -1751,7 +1799,7 @@ pub(crate) fn judge_built<R>(
                     continue;
                 }
                 if let Some(i) = lambda_frames.get(&(l.defined_in.as_str(), (l.line, l.col))) {
-                    idx.extend(i.iter().copied());
+                    idx.extend(i.iter().copied().filter(|i| takes(*i, ty)));
                 }
             }
         }
@@ -1763,7 +1811,11 @@ pub(crate) fn judge_built<R>(
             Callee::Bodies(Cow::Owned(idx))
         }
     };
-    let globals: Vec<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
+    // No task stores into module state declared without `mut`, so no wait does.
+    let globals: Vec<&str> = (program.globals.iter())
+        .filter(|g| g.mutable)
+        .map(|g| g.name.as_str())
+        .collect();
     let doors: Vec<usize> = (program.functions.iter())
         .filter(|f| f.is_export_extern)
         .filter_map(|f| by_name.get(f.name.as_str()))

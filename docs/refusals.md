@@ -13,13 +13,13 @@ change the table, not the page.
 
 cannot redefine built-in type `{name}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_type_cannot_take_the_name_of_a_built_in_type.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_type_parameter_cannot_take_the_name_of_array.vyrn)
 
 ## TypeDefinedTwice
 
 type `{name}` defined twice
 
-[Example](../compiler/vyrn-cli/tests/check/a_body_is_checked_under_each_declaration_of_its_name.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/an_annotated_second_declaration_of_a_name_is_refused.vyrn)
 
 ## ReservedName
 
@@ -496,7 +496,7 @@ cannot infer `{tp}` of `{name}`: it appears only under arithmetic; write it at t
 
 `{name}` takes {want} type argument(s), got {got}
 
-[Example](../compiler/vyrn-cli/tests/check/rejects_wrong_type_arg_count.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_needs_field.vyrn)
 
 ## ValueArgNotName
 
@@ -1615,18 +1615,6 @@ this copies a value of `{owned}`, which has a release and no `impl Copy`, so bot
 
 [Example](../compiler/vyrn-cli/tests/check/validation_stays_non_codable.vyrn)
 
-## ValueType
-
-`value` boxes an Int64, Bool, or String, found {t}
-
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
-
-## ValueTypeNoShow
-
-`value` boxes an Int64, Bool, or String, found {t}: say how it renders with `impl Show for {key}`
-
-[Example](../compiler/vyrn-cli/tests/check/a_renamed_function_and_type_read_as_written_in_the_checker.vyrn)
-
 ## ListType
 
 `@list` needs an Array, found {other}
@@ -2371,7 +2359,7 @@ a `region` with an `else` may only do what the `else` can undo, and this one has
 
 - Fix: move that work out of `{name}`, or add the missing effects to its clause
 
-[Example](../compiler/vyrn-cli/tests/check/a_gpu_fill_has_the_effect_device.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/main_page_noisy.vyrn)
 
 ## EffectsOverMember
 
@@ -2475,7 +2463,7 @@ argument expects {pty}, found {aty}
 
 `gen fn {name}` is not comptime-pure: it reaches `{cur}` (via {chain}), which {reason} ({HINT})
 
-[Example](../compiler/vyrn-cli/tests/check/a_gen_fn_cannot_wait.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/rename_and_fsync_are_rejected_in_a_generator_2.vyrn)
 
 ## GlobalReadsItself
 
@@ -2885,24 +2873,6 @@ an `extern fn` has no body
 
 [Example](../compiler/vyrn-cli/tests/check/an_unknown_effect_word_on_a_parameter_is_refused.vyrn)
 
-## SimdNeedsCount
-
-`Simd` needs its number of lanes: `Simd<Float32, 4>`
-
-[Example](../compiler/vyrn-cli/tests/check/a_vector_states_its_number_of_lanes.vyrn)
-
-## BoundedArrayNeedsCapacity
-
-`BoundedArray<T, N>` needs an inline capacity, e.g. `BoundedArray<Int64, 16>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_bounded_array_needs_capacity.vyrn)
-
-## NeedsField
-
-`{name}` needs at least one field, e.g. `{name}<T, field>`
-
-[Example](../compiler/vyrn-cli/tests/check/row_needs_field.vyrn)
-
 ## NestingTooDeep
 
 nesting exceeds {max} levels
@@ -3072,6 +3042,18 @@ import cycle: {cycle} -> {key}
 ## CannotLoad
 
 cannot load `{key}`: {why}
+
+## NoStdModule
+
+std has no module `{module}`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r415_an_import_of_no_std_module.vyrn)
+
+## MovedStdModule
+
+std has no module `{module}`: import {homes}
+
+[Example](../compiler/vyrn-cli/tests/refusals/r416_an_import_of_a_name_from_another_std_module.vyrn)
 
 ## LawLost
 
@@ -3451,11 +3433,11 @@ namespace `{name}` is not a value
 
 [Example](../compiler/vyrn-cli/tests/check/an_unimported_print_beside_a_loaded_std_module_is_refused.vyrn)
 
-## NotImportedList
+## MemberNotImported
 
-{what} `{name}` is defined in `{list}` but not imported here: add it to an `import {{ .. }} from` list
+`{name}` is a member of the protocol `{protocol}`, which is not imported here: add `import {{ {protocol} }} from "{module}"`{others}
 
-[Example](../compiler/vyrn-cli/tests/check/a_dot_call_reaches_no_protocol_the_module_does_not_see.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_member_of_no_imported_protocol_names_the_import.vyrn)
 
 ## MockOutsideTest
 
@@ -3519,7 +3501,7 @@ line {here}: ... and `{s}` is {what} again here
 
 ## AliasRead
 
-`{place}` is written here while `{s}` still reads out of it
+`{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
@@ -3545,7 +3527,7 @@ line {here}: ... and `{s}` is {what} again here
 
 ## StateRead
 
-`{place}` is written here while `{s}` still reads out of it
+`{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
 [Example](../compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn)

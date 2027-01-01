@@ -130,6 +130,9 @@ pub struct Analysis {
     /// receiver and its jump. A refined field renders as written
     /// (`age: Int64 where value >= 18`).
     pub record_fields: Vec<RecordField>,
+    /// The base of each declared type that is no record or union of its own: its values
+    /// have the base's members too.
+    pub bases: HashMap<String, Type>,
     /// Every finite validated string type with its enumerated language, up to a
     /// cap, for string-literal completion: `t("` offers every
     /// `TransKey`. A type past the cap, infinite or not a regex is absent.
@@ -952,6 +955,10 @@ fn analyze_inner(
             })
         })
         .collect();
+    let based = |t: &&ast::TypeDecl| !matches!(t.base, Type::Record(_) | Type::Union(_));
+    let bases = (member_src.type_decls.iter().filter(based))
+        .map(|t| (t.name.clone(), t.base.clone()))
+        .collect();
     let mut record_fields = Vec::new();
     for t in &member_src.type_decls {
         // Skip synthetic inline-refinement decls (`User.age`); the parent record
@@ -1101,6 +1108,7 @@ fn analyze_inner(
         protocols_read,
         type_param_bounds,
         record_fields,
+        bases,
         finite_string_types,
         fn_param_types,
         sequence_string_types,
@@ -1237,6 +1245,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         protocols_read: Vec::new(),
         type_param_bounds: Vec::new(),
         record_fields: Vec::new(),
+        bases: HashMap::new(),
         finite_string_types: Vec::new(),
         fn_param_types: Vec::new(),
         sequence_string_types: Vec::new(),
@@ -1455,13 +1464,20 @@ fn declared_member<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Nam
         return members.find(of).map(Named::Method);
     }
     let ty = resolve_receiver_type(analysis, tok.line, tok.col)?;
-    let field = declared_name(&ty).and_then(|n| {
+    member_of(analysis, &ty, tok)
+        .or_else(|| member_of(analysis, analysis.bases.get(declared_name(&ty)?)?, tok))
+}
+
+/// The member `tok` names on a receiver of `ty` itself, no base of it.
+fn member_of<'a, M>(analysis: &'a Analysis, ty: &Type, tok: &TokenInfo) -> Option<Named<'a, M>> {
+    let named = |m: &&MethodDecl| m.completion.label == tok.text;
+    let field = declared_name(ty).and_then(|n| {
         (analysis.record_fields.iter()).find(|f| f.of == n && f.completion.label == tok.text)
     });
     if let Some(f) = field {
         return Some(Named::Field(f));
     }
-    let key = crate::types::home_key(&ty);
+    let key = crate::types::home_key(ty);
     let home = analysis
         .homes
         .iter()
@@ -1471,7 +1487,7 @@ fn declared_member<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Nam
     {
         return Some(Named::NsMember(h, m));
     }
-    let mut methods = bound_members(analysis, &ty, tok.line).chain(impl_members_of(analysis, &ty));
+    let mut methods = bound_members(analysis, ty, tok.line).chain(impl_members_of(analysis, ty));
     methods.find(named).map(Named::Method)
 }
 
@@ -2052,8 +2068,19 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
         Some(t) => t,
         None => return Vec::new(),
     };
+    let mut out = members_of(analysis, &ty, line);
+    // A type without a member of its own answers with its base's.
+    if let Some(base) = declared_name(&ty).and_then(|n| analysis.bases.get(n)) {
+        let own: std::collections::HashSet<String> = out.iter().map(|c| c.label.clone()).collect();
+        let of_base = members_of(analysis, base, line).into_iter();
+        out.extend(of_base.filter(|c| !own.contains(&c.label)));
+    }
+    out
+}
 
-    let mut out: Vec<Completion> = builtin_methods_for(&ty)
+/// The members of a value of `ty` itself, no base of it.
+fn members_of(analysis: &Analysis, ty: &Type, line: usize) -> Vec<Completion> {
+    let mut out: Vec<Completion> = builtin_methods_for(ty)
         .iter()
         .map(|b| Completion {
             label: b.name.to_string(),
@@ -2085,7 +2112,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
     }
     // A named record receiver offers its declaration's fields; an inline
     // structural receiver offers its own.
-    match &ty {
+    match ty {
         Type::Record(fields) => {
             for f in fields {
                 out.push(Completion {
@@ -2097,7 +2124,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
             }
         }
         _ => {
-            let n = declared_name(&ty);
+            let n = declared_name(ty);
             let fields = analysis
                 .record_fields
                 .iter()
@@ -2106,14 +2133,14 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
         }
     }
     // The functions of the home of the receiver's type, which `x.f()` reaches.
-    if let Some(key) = crate::types::home_key(&ty) {
+    if let Some(key) = crate::types::home_key(ty) {
         let home = analysis.homes.iter().find(|h| h.name == key);
         out.extend(
             home.into_iter()
                 .flat_map(|h| h.members.iter().map(home_completion)),
         );
     }
-    let methods = impl_members_of(analysis, &ty).chain(bound_members(analysis, &ty, line));
+    let methods = impl_members_of(analysis, ty).chain(bound_members(analysis, ty, line));
     // An `any P` has `P`'s members, and an impl of `P` that repeats them.
     let mut seen = std::collections::HashSet::new();
     out.extend(
@@ -4901,6 +4928,34 @@ mod tests {
                 (Some("api.vyrn"), 3)
             );
         }
+    }
+
+    #[test]
+    fn a_narrowed_type_has_its_own_members_and_its_bases() {
+        use crate::loader::LoadOptions;
+        let root = "protocol Label { fn label(self) -> String }\n\
+                    impl Label for String { fn label(self) -> String { return \"\" } }\n\
+                    type Tone = String where value =~ \"soft|solid\"\n\
+                    impl Tone { fn trim(self) -> String { return \"\" } }\n\
+                    fn main() -> Int64 {\n\
+                    \x20   let c: Tone = \"soft\"\n\
+                    \x20   return if c.startsWith(\"s\") { c.byteLength } else { 0 }\n\
+                    }";
+        let opts = LoadOptions {
+            std_root: Some(concat!(env!("CARGO_MANIFEST_DIR"), "/../../std").into()),
+            ..Default::default()
+        };
+        let resolver = crate::loader::DiskResolver;
+        let a = analyze_linked(root, "main.vyrn", &opts, &resolver, None);
+        assert!(a.diagnostics.is_empty(), "diags: {:?}", a.diagnostics);
+        let labels: Vec<String> = (member_completions(&a, 7, 19).into_iter())
+            .map(|c| c.label)
+            .collect();
+        for want in ["startsWith", "replace", "byteLength", "label", "trim"] {
+            let n = labels.iter().filter(|l| *l == want).count();
+            assert_eq!(n, 1, "{want}: {labels:?}");
+        }
+        assert!(resolve(&a, 7, 19).is_some(), "`startsWith` has a hover");
     }
 
     #[test]

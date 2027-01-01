@@ -1,7 +1,7 @@
 import { monotonic } from "std/time"
 
 gen fn g() -> Int64 {
-    return monotonic()
+    return monotonic().toNanos()
 }
 
 fn main() -> Int64 {

@@ -47,6 +47,18 @@ impl Hasher for Fx {
 pub type FxMap<K, V> = HashMap<K, V, BuildHasherDefault<Fx>>;
 pub type FxSet<K> = HashSet<K, BuildHasherDefault<Fx>>;
 
+/// The most entries a list of `len` keeps room for once a proof is over. One large proof on each
+/// thread would otherwise hold its memory until the process ends.
+fn room(len: usize) -> usize {
+    8 * len.max(1 << 16)
+}
+
+fn give_back<T>(items: &mut Vec<T>) {
+    if items.capacity() > room(items.len()) {
+        items.shrink_to(2 * items.len());
+    }
+}
+
 /// Values in insertion order, each stored once; the map only answers "seen?".
 pub(crate) struct Interner<T> {
     pub(crate) items: Vec<T>,
@@ -73,6 +85,10 @@ impl<T: Hash + Eq + Clone> Interner<T> {
     fn truncate(&mut self, len: usize) {
         for t in self.items.drain(len..) {
             self.map.remove(&t);
+        }
+        give_back(&mut self.items);
+        if self.map.capacity() > room(len) {
+            self.map.shrink_to(2 * len);
         }
     }
 }
@@ -417,6 +433,7 @@ impl Store {
         self.lists.truncate(ls);
         self.exprs.truncate(e);
         self.meta.truncate(e);
+        give_back(&mut self.meta);
         self.nats.truncate(n);
         self.strs.truncate(s);
     }

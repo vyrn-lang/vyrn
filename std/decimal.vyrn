@@ -7,7 +7,6 @@
 
 import { panic, assert, assertEq } from "std/assert"
 import { BigInt } from "std/bigint"
-import { parseFloat64 } from "std/num"
 import { Parse } from "std/parse"
 
 /// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the
@@ -133,7 +132,7 @@ impl Decimal {
 
     /// The nearest `Float64`.
     fn toFloat64(self) -> Float64 {
-        return parseFloat64(self.toString()) ?? 0.0
+        return Float64.parse(self.toString()) ?? 0.0
     }
 
     /// The number without its sign.

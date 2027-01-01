@@ -49,6 +49,18 @@ The 1,000 squares above are faster on the CPU. To compare the two on your machin
 1. `device.start` Hands the work to the GPU. On the CPU, the work is done when `start` returns.
 2. `running.finish()` Waits for the GPU and returns the array.
 
+## Multiply matrices {#matmul}
+
+`matmul` multiplies two matrices of `Int8`, the numbers of a quantized AI model:
+
+[gpumatmul](../../guide/gpumatmul.vyrn#gpufill)
+
+1. `device.send` Copies an array to the GPU, where it can be used many times.
+2. `3` The size both matrices share: the columns of `weights` and the rows of `input`. Each array holds its rows one after another.
+3. `product.toArray()` Copies the product back, an array of `Int32`.
+
+A GPU with a matrix unit uses it, with the same result.
+
 ## Use several GPUs {#several}
 
 `Gpu.all()` returns every GPU of the machine, the fastest kind first. `DeviceGroup.of` combines them into one device:

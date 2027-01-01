@@ -1,6 +1,6 @@
 ---
 title: "Work on every CPU"
-description: "Run a function for each element of an array on all CPU threads."
+description: "Run a function for each element on all CPU threads, or change an array in place with `parallel`."
 group: "Speed"
 order: 2
 ---
@@ -28,6 +28,49 @@ primes below 100000: 9592
 | `parFilter` | keep some of the elements |
 | `parRuns` | pass a whole slice to each call |
 | `par(a, b)` | two different calls |
+
+## Change an array in place {#parallel}
+
+`parallel` is a `for` loop whose turns run on several threads. The array is not copied:
+
+[lanes](../../guide/lanes.vyrn)
+
+1. `Cpu.threads()` All threads of the CPU.
+2. `parallel i in` One turn for each place of the array.
+3. `place[i] +=` Each turn changes its own element only.
+
+The result is the same as with `for`. A loop that is too short to gain from threads stays on one.
+
+If a turn allocates memory, for example for a `String`, its elements are copied to the thread and back.
+
+## Count and add up {#totals}
+
+Turns can add to the same number:
+
+[tally](../../guide/tally.vyrn)
+
+1. `counts[rolls[i]] += 1` Each thread counts for itself, and the counts are added up after the loop.
+
+This works for integers. The sum of `Float64` values depends on their order, and is refused.
+
+## What a loop may not do {#conflict}
+
+Here each turn reads the element that the next turn writes:
+
+```console
+$ vyrn check site/refused/overlap.vyrn
+site/refused/overlap.vyrn:5:0: two turns of this loop may meet at one element: a turn has `xs[i]` to itself, and this index may be outside it: it needs the value of line 5 <= i, and the compiler cannot show that here
+  fix: index by the loop's variable, read from an array the loop does not write, or only add to its elements
+```
+
+`break` and `return` out of the loop are also refused.
+
+| | Use |
+| --- | --- |
+| `parMap` | make a new array, with any element type |
+| `parallel` | change large arrays of numbers in place |
+
+The same loop can run on a [GPU](/guide/gpu.html).
 
 ## What a job may do {#pure}
 

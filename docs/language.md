@@ -211,7 +211,7 @@ print("\{w} by \{h} is \{w * h}")
 
 A value renders if it is a number, a `Bool`, a `String`, or its type has an `impl Show`, written or [implied](#implied-impls): `print(p)` writes `Point { x: 1, y: 2 }`, and an array writes `[1, 2]`. Anything else is refused, with a hint to add the impl.
 
-A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [x])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
+A name before a string literal is a tagged template. `tag"a \{x} b"` calls `tag(["a ", " b"], [x])`: the literal parts arrive as `Array<String>` and the holes as `Array<Value>`, where `Value = IntVal | StrVal | BoolVal`, each a record of one `value`. A hole takes what `print` takes: an integer that fits an `Int64` is an `IntVal`, and a value that is no integer, `String` or `Bool` is the `StrVal` of its text, so `\{1.5}` arrives as `"1.5"` and a `UInt64` as its digits. A literal with no hole gives one part and no value. A hole is always data and never structure, which is how a `sql` tag builds a parameterized query that no input can inject into.
 
 A tag may take its holes as a type of its own. Where its second parameter is an `Array<T>` and the module of `T` declares `hole` in `impl T`, each hole is `T.hole(x)`, so its signature says what a hole holds. `std/sql` takes every type that implements `ToSql`:
 
@@ -448,7 +448,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - Between a group's first store and its check, nothing reads the record whole. When the record is a `modify` parameter, the group also calls no function the program declares and no function value, and has no `?`, because the caller would see the record with the rule unchecked. A `?` or a trap inside the group leaves a record the function owns unobserved, so both are allowed there. A `return` statement ends the group, so the check runs before it.
 - An element of an array field the rule reads only as `.length` is assigned in place with no check: `c.xs[i] = v` keeps every length. A store into a field of module state, or into a field of a nested record with its own rule, is refused; rebuild the record.
 - A refinement type takes no type parameter: `type Small<T> = Array<T> where value.length <= 3` is refused. A record with a `where` over its fields may take one. Its rule is checked as a plain record's is, at each instance: where a value is made, where a store changes a field, and where another record is passed as one.
-- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. `let mut n: Int64 = port` holds an `Int64`, and with no type written `n` is a `Port`, whose rule each store checks. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too.
+- A value of a refinement type decays to its base type, so a `Port` is usable as an `Int64`. `let mut n: Int64 = port` holds an `Int64`, and with no type written `n` is a `Port`, whose rule each store checks. A refinement type over any base is a type of its own: `type Small = Array<Int64> where value.length <= 3` too. It has the functions and the protocols of its base: with `type Tone = String where value =~ "soft|solid"`, a `Tone` has `startsWith` and `replace`. A function or an `impl` of its own is nearer than its base's.
 - A value of a refinement type is read through its base, never written through it. Handing it to a `modify` parameter of its base is refused unless the callee's result clause states each conjunct of the rule over that parameter, so each return proves it again: `` `grow` argument 1 takes Array<Int64> to write, and a write could break the rule of `Small` ``. A store into its elements and a removal such as `pop` are refused; an assignment of a whole value, which `s.push(v)` is, proves the rule. A `consume` parameter of the base takes it: the caller holds no value of the refinement type after the call.
 - In a generic body `v + v` over `v: T` is a `T`. An instance whose `T` is a refinement type checks the rule at the operator and traps where it fails: with `type Port = Int64 where value < 10`, `twice(Port(8))` traps in `fn twice<T: Num>(v: T) -> T { return v + v }`.
 - Branches of an `if` or arms of a `match` of different scalar refinement types over one base join to their union. `if fast { Port(8080) } else { Age(30) }` is a `Port | Age`: an `Int64` where `Port`'s rule or `Age`'s holds. Each branch proved its own side, so the join adds no check.
@@ -484,7 +484,7 @@ fn mid(xs: Array<Int64>, lo: Int64 where value >= 0 && value < xs.length, hi: In
 - `half` bounds half a width by the array's length, and `lo` states that it is in range, so `lo + q` is a sum the compiler shows stays within `-2^62..=2^62`. In `mid`, every clause check and the result clause are proved, and a binary search that calls `mid` runs no index check (`examples/bsearch.vyrn`).
 - A sum or difference states a fact only where the compiler shows it exact. Elsewhere it may wrap, and `vyrn why --cost` says ``the sum `a + b` may wrap``.
 
-A `theorem` states a proposition over its parameters and proves it with tactics, in the logic, which is Lean 4's type theory. It emits no code. [tactics.md](tactics.md) says what each tactic does.
+A `theorem` states a proposition over its parameters and proves it with tactics, in the logic, which is Lean 4's type theory. It emits no code of its own, and a build may use it to run cheaper code (below). [tactics.md](tactics.md) says what each tactic does.
 
 ```vyrn
 theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
@@ -505,7 +505,8 @@ theorem oddSumSquare(n: Nat) where oddSum(n) == n * n {
 - An `Array<T>` is the list of its elements in the logic, a `List<T>` of std/logic, so `xs.map(f) == mapped(xs, f)` may compare an array with what a logic function over lists answers. A theorem reads the real body of a function that loops over an array with `for`, with `break`, `continue` and `return` inside it, std's own included. The tactic `turns` proves a claim about such a loop: it opens the claim as it stands before the first element, and then that one turn keeps it. The turn's goal is introduced as `intro(before, x, rest, more, out, sofar, next)`: the elements read, this one, those left, what follows the turn, a name for each value the loop writes, the claim so far, and that the claim after this turn is enough (`examples/mappedloop.vyrn`). A `while` loop has no meaning in the logic yet. The program must also call the member of an array, `map` here, outside its theorems.
 - A claim is a proposition: `==`, `!=`, `<`, `<=`, `>` and `>=` of two values, `&&`, `||`, `!` and `==>`. `a.m(b)` calls the member `m` an impl gives `a`'s type, so `a.eq(b)` is std/logic's `Eq` member on `Nat`. Where a body wants a `Bool`, as `return a == b` does, `==` is the type's own `eq`, and `simp` reads `(a == b) == true` as the claim `a == b` where the type's `==` is proved lawful. A premise that equates two different constructors, as `Zero == Succ(n) ==> p`, refutes itself: `simp` closes it (`compiler/vyrn-cli/tests/check/a_body_returns_a_decision_and_a_claim_calls_a_method.vyrn`). An order on a type of the logic reads its `Ord` impl: `a < b` is `a.less(b) == true`, and `a <= b` is `b.less(a) == false`, so `simp(Nat.less)` unfolds either. `omega` proves an equation or an order of linear arithmetic from the equations and orders among the hypotheses, and `decide` has the kernel evaluate a proposition with no free name (`examples/linear.vyrn`). Each refuses a false claim: ``theorem `wrong` is not proved: `omega` finds no linear proof, at the goal `...` ``.
 - A logic function or a theorem may take type parameters, as `theorem appendNil<T>(xs: List<T>)` does. A call's type arguments are inferred from its arguments' types and the type its context expects.
-- A tactic names an earlier theorem as it names a hypothesis: `simp(reverse, appendNil)` rewrites with it, and `rw`, `exact` and `apply` use it, its parameters inferred by matching or given, as `trans(a, b)`. A name a tactic binds shadows a theorem's or a function's (`a_tactics_own_name_shadows_a_theorem.vyrn`). A theorem is private to its module unless it is marked `export`, as a function is, and another module cites it by the name an import binds: `import { lengthSnoc as grows } from "std/seqmodel"`, or `laws.swap` under `import * as laws` (`compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn`, `a_theorem_no_import_names_is_refused.vyrn`). A claim and a tactic name a function and a type by what the imports bind too, as `len(xs)` under `import { lengthOf as len }` or `seq.lengthOf(xs)` (`a_theorem_names_a_function_as_its_module_imports_it.vyrn`). A theorem an impl proves needs no import of its own: it is cited by its type and name, as `apply Nat.sound` for std/lawful's `impl LawfulEq for Nat`, and a proof the protocol gives cites what the protocol's module may. An imported theorem is proved where a proof first cites it, so a check proves none that nothing cites (`a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn`). `examples/reverse.vyrn` proves that reversing a list twice gives it back. `examples/isort.vyrn` proves that insertion sort over a `List<Nat>` returns a sorted permutation of its input, and a twin that drops a value or swaps the comparison is refused at the goal it leaves open.
+- A tactic names an earlier theorem as it names a hypothesis: `simp(reverse, appendNil)` rewrites with it, and `rw`, `exact` and `apply` use it, its parameters inferred by matching or given, as `trans(a, b)`. A name a tactic binds shadows a theorem's or a function's (`a_tactics_own_name_shadows_a_theorem.vyrn`). A theorem is private to its module unless it is marked `export`, as a function is, and another module cites it by the name an import binds: `import { lengthSnoc as grows } from "std/seqmodel"`, or `laws.swap` under `import * as laws` (`compiler/vyrn-cli/tests/check/a_theorem_is_cited_by_the_name_its_import_binds.vyrn`, `a_theorem_no_import_names_is_refused.vyrn`). A claim and a tactic name a function and a type by what the imports bind too, as `len(xs)` under `import { lengthOf as len }` or `seq.lengthOf(xs)` (`a_theorem_names_a_function_as_its_module_imports_it.vyrn`). A theorem an impl proves needs no import of its own: it is cited by its type and name, as `apply Nat.sound` for std/lawful's `impl LawfulEq for Nat`, and a proof the protocol gives cites what the protocol's module may. An imported theorem is proved where a proof first cites it, or in a build that may replace code by it, so a check proves none that nothing cites (`a_theorem_cites_a_theorem_an_imported_impl_proves.vyrn`). `examples/reverse.vyrn` proves that reversing a list twice gives it back. `examples/isort.vyrn` proves that insertion sort over a `List<Nat>` returns a sorted permutation of its input, and a twin that drops a value or swaps the comparison is refused at the goal it leaves open.
+- A theorem that two values are equal lets a build run the cheaper one where the program has the other: with `theorem anyMapped<A, B>(xs: Array<A>, f: fn(A) -> B, p: fn(B) -> Bool) where anyOf(mapped(xs, f), p) == anyOf(xs, x -> p(f(x)))`, a program that writes the left side builds no array. It needs no mark, and a library's theorem works in each program that loads the library. The cheaper side has fewer loops or fewer arrays and no more of anything else that is counted. The code stays as written if it prints, writes, may fail or may not end, or if the program uses the array again. `vyrn why --cost` says at each place what a theorem saved or why it is not used (`examples/provedswaps.vyrn`).
 - `vyrn check` refuses a theorem its tactics do not prove, naming the first goal left open in Vyrn, each hypothesis by the name the theorem gave it: ``theorem `t` is not proved: no tactic closes the goal, at the goal `k: Nat, ih: oddSum(k) == k * k |- oddSum(k) + 2 * k + 1 == Succ(k) * Succ(k)` ``. Only the logic kernel's acceptance of the proof term counts.
 
 A project demands a proof of every check in a module by naming it in the `proved` key of `vyrn.json`: `{ "main": "main.vyrn", "proved": ["core/**", "scan.vyrn"] }`. Each entry is a glob relative to the manifest's directory: `*` and `?` match within one name, and `**` matches any number of directories.
@@ -524,10 +525,11 @@ The emitter erases a call whose result is `Unit` or unused when its callee, afte
 A function waits when it reaches a host wait: `sleep` from `std/task`, `fetch` from `std/fetch`, or a call of a function that waits. Nothing declares it: the compiler infers it as it infers every effect, and `await` marks each call that waits.
 
 ```vyrn
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms
 }
 
@@ -537,19 +539,19 @@ fn twice(ms: Int64) -> Result<Int64, String> {
 }
 ```
 
-- `sleep(ms)` is due `ms` milliseconds after the deadline of the wake its task runs in, or after the start of the program or of the request: the time the task computes before it counts against the sleep. So a loop of work and `sleep` keeps its rate, and the order of wakes is the same on every host and machine.
+- `sleep(time)` is due `time` after the deadline of the wake its task runs in, or after the start of the program or of the request: the time the task computes before it counts against the sleep. So a loop of work and `sleep` keeps its rate, and the order of wakes is the same on every host and machine.
 - `await` marks the call after it, as `consume` marks a place. `await f(x)?` is `(await f(x))?`. It takes no name from programs: `let await = 1` is a binding, and `await(x)` is a call of it.
 - A waiting call without `await` or `fork` is refused, and its fix says to write `await` to wait for it there or `fork` to run it in a task of its own. `await` before a call that does not wait is refused too, so the mark stands exactly where other code may run.
-- A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike.
+- A call through a function value, one that passes a function value into a body that calls through one, a call of a member on an `any P` and a call of a function that awaits any of these wait or not by the value. Its `await` is never refused: where the value does not wait, the call finishes at its start. So `twice(x, f)` with `await f(x)` takes a waiting function and a lambda alike. The same holds for a member of a bound: `await db.query(q)` with `db: D` and `D: Database` is accepted for every `D`, and finishes at its start for a type that never waits.
 - A `gen fn`, a module-state initializer and a `where` predicate cannot wait: a build is deterministic, state is set before `main` runs, and a predicate calls only comptime-pure functions.
-- Other tasks may run while one waits, so an `await` may write every global. It ends every borrow of module state and every fact about it, as a call that writes the global does: a borrow of a module-state field held across an `await` and read after it is refused.
+- Other tasks may run while one waits, so an `await` may write every `let mut` of a module. It ends every borrow of such state and every fact about it, as a call that writes it does: a borrow of a field of it held across an `await` and read after it is refused, and so is lending it to the call that waits. A module-level `let` without `mut` never changes, so a borrow of it lasts across an `await`.
 - `vyrn why --cost` shows `waits` in a function's effect set, and the editor's hover of a function that waits says so.
 
 Waiting code runs the same on every engine. A `main` that waits is the first task, and each call of an `export extern fn` that waits starts one more, whose result the host reads once the task ends; a call from Vyrn code is an ordinary awaited call. The host delivers each completion through the module's `__vyrn_wake`, and the module resumes the task that waited on it, in the order the completions arrive. So the same deliveries print the same bytes everywhere.
 
 - A cancelled wait ends its task where it waited. Each function on the task's path releases what a `return` there would release, its callers do the same, and a cancelled `main` exits 1 once every task that still runs has ended.
 - `fetch(req)` from `std/fetch` sends an HTTP request and waits for the whole response: `Ok` of a `std/message` `Response`, or `Err` of a `FetchError` (`BadUrl`, `Unreachable`, `Untrusted`, `BadResponse`, `TooManyRedirects`). It follows up to twenty redirects, and `fetchOnce(req)` follows none. A connection stays open for the next request to its origin, for a minute at most. A fetch that a `race` or `timeout` cancels is aborted on the host and, as any cancelled wait, yields no value. `fetchText(url)` is the body of a `GET`.
-- `std/net` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(ms, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. The release of a connection, a listener or a `Datagrams` closes it.
+- `std/net` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(limit, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. `any Socket` holds a `Connection` or a `TlsConnection` of `std/tls`, and an import of `Socket` brings the methods of both. The release of a connection, a listener or a `Datagrams` closes it.
 - `connectWebSocket(url, headers)` from `std/wsclient` opens a WebSocket and waits for its handshake: `Ok` of the `WebSocket` a server's `ws` function gets, or `Err` of a `FetchError`. An open socket is a task that runs, so the program does not end before `close`.
 - `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
 - `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
@@ -560,10 +562,11 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 `fork f(x)` starts the call in a task of its own and yields a `Task<T>`, where `T` is the call's result. The fork runs the task to its first wait, then the caller goes on. `join(t)` from `std/task` waits for the task and returns its result; `cancel(t)` ends it where it waits, releasing what it holds, and does not wait. The handle is the right to the result: releasing it gives up the result, and the task runs on.
 
 ```vyrn
+import { Duration } from "std/duration"
 import { sleep, join, cancel } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms
 }
 
@@ -593,11 +596,12 @@ fn main() -> Int64 {
 `std/task` waits for several tasks at once, in plain Vyrn over `Task<T>`. `both` returns `Both { first, second }` once both tasks returned; `race` returns `First(a)` or `Second(b)` for the first to return and cancels the other where it waits.
 
 ```vyrn
+import { Duration } from "std/duration"
 import { both, race, sleep, Race } from "std/task"
 
 fn page(id: Int64) -> String {
     let r = await both(fork getPosts(id), fork getLikes(id))
-    return match await race(fork render(r.first, r.second), fork sleep(2000)) {
+    return match await race(fork render(r.first, r.second), fork sleep(Duration.seconds(2))) {
         First(html) => html,
         Second(_) => "timed out",
     }
@@ -607,9 +611,9 @@ fn page(id: Int64) -> String {
 - The forks start in the order they are written, each to its first wait. The host's deliveries decide which task moves next, so the same deliveries print the same bytes.
 - `race` takes the first task, in argument order, that has returned once both started; after that, the first to return. A loser that returned is released.
 - If one task is cancelled, `both` cancels the other and is cancelled itself. `both`, `race`, `timeout`, `joinAll` and `room` wait as `joinOr` does: a cancellation of the caller while it waits there cancels their tasks, then the caller.
-- `timeout(ms, t)` is `race(t, fork sleep(ms))`: `Some` of the result, or `None`, and `t` is cancelled where it waits.
+- `timeout(limit, t)` is `race(t, fork sleep(limit))`: `Some` of the result, or `None`, and `t` is cancelled where it waits.
 - `joinAll(ts)` waits for an array of tasks and returns the results in index order; a `for` that forks one task per element and `joinAll` run a call per element at once.
-- A `Group<T>` holds tasks of one result type, at most `limit` running at once: `await room(g)` before each fork waits until fewer than the limit run, `add(g, fork f(x))` adds the task, and `joinGroup(g)` or `cancelGroup(g)` ends them. Releasing the group releases its handles, and the tasks run on.
+- A `Group<T>` holds tasks of one result type, at most `n` running at once after `let mut g: Group<T> = Group.atMost(n)`: `await g.room()` before each fork waits until fewer than `n` run, `g.add(fork f(x))` adds the task, and `await g.join()` or `g.cancel()` ends them. Releasing the group releases its handles, and the tasks run on.
 - A lambda waits as a function does, and a call that passes one to a `fn` parameter calls it directly.
 - An `await` inside a `region` builds: the region has an arena of its own, so tasks that wait inside regions at once never share one ([memory.md](memory.md)).
 - A call through a function value waits when its type waits (Function types), and is marked `await` as any waiting call is: `await handler(req)`.
@@ -1160,7 +1164,7 @@ fn label<T: Pretty>(x: T) -> String {
 - An impl must provide every method with the protocol's signature. It may demand less of an argument than the protocol does, never more: `read self` where the protocol says `consume self` is accepted, because a generic body is judged per instance. A projection and `Owned.release` match their capabilities exactly. A missing method, an extra method or a stronger demand is refused. A helper that is not a protocol member goes in an `impl T` block.
 - Dispatch keys on the type constructor, so a protocol has at most one impl per constructor: `impl Show for Option<Int64>` beside `impl<T> Show for Option<T>` is refused.
 - A record dispatches by its static type, so a value assigned into a slot of another record type with the same shape uses that type's impl.
-- A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function, at a built-in type too: `xs.size()` is `Iterate`'s where the program declares a `size`. The members the language gives a type follow the same rule: `xs.push(v)` and `ages.remove(k)` stay theirs in a file that declares a `push` or imports a `remove`. In a generic the bound answers `x.m()` in every instance. A dot call reaches a protocol member only where the module declares or imports the protocol, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
+- A protocol method and a function of one name do not clash. `x.m()` is the method and `m(x)` the function, at a built-in type too: `xs.size()` is `Iterate`'s where the program declares a `size`. The members the language gives a type follow the same rule: `xs.push(v)` and `ages.remove(k)` stay theirs in a file that declares a `push` or imports a `remove`. In a generic the bound answers `x.m()` in every instance. A dot call reaches a protocol member only where the module declares or imports the protocol, or one that requires it, or the protocol is in the prelude, such as `Show`, or bounds the receiver.
 - Where two protocols the receiver implements, or two of its bounds, declare one method name, `x.m()` is refused as ambiguous. `x::P.m(args)` calls `m` as protocol `P` declares it, on receiver `x`: `P` is named as an impl head names it, declared or imported flat, and `x`'s type implements `P` by an impl or a bound. The form is allowed where `x.m()` is not ambiguous, and means the same call. `x::P` alone is no value.
 - `impl<T> P for Box<T>` is a generic impl, specialized per instantiation.
 - An associated type of a protocol may have a default, `type Output = Self`, which holds in an impl that neither writes the type nor has a member that fixes another, and for a type parameter bounded by the protocol: `x * x` of a `T: Mul` is a `T`.
@@ -1354,10 +1358,10 @@ import { squares } from "./gentable"
 import { squareOf } from squares()
 ```
 
-- The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. `vyrn emit-gen file.vyrn` prints what each generator wrote.
+- The loader runs the call with constant arguments, caches the result by content, and links the returned code as an ordinary module. An imported generator that does not return `Code` is refused. A call may leave out its last arguments where the generator has defaults for them: `pages("./pages")` calls `gen fn pages(dir: String, own: String = "", kit: String = "")`. The default runs in the generator and is no input path: a generator reads only what its caller writes. `vyrn emit-gen file.vyrn` prints what each generator wrote.
 - Only a `gen fn`, a test, a bench or the `from` of an import calls a `gen fn`, because no run reaches one. A lambda inside one of them counts as inside it.
 - A generator is comptime-pure, and so is everything it calls: no `extern`, module state, `print`, `writeFile`, `readLine`, `args`, clock, entropy or wait. A call to one is refused, naming it. So a generator gives the same answer on every machine.
-- A generator may read with `std/fs`'s `readFile`, `readFileBytes`, `listDir` and `listDirKinds`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.
+- A generator may read with `std/fs`'s `readFile`, `readFileBytes` and `listDir`, limited to the paths its caller passed. `fileInfo` and `exists` are refused: a modification time changes where the bytes a cached result depends on do not.
 - `appPath(p)` answers an input path, limited like a read, as the project root spells it: the directory of `vyrn.json`, or without one the entry file's directory. Two importers that spell one input differently get one answer. A path outside the project answers as spelled under `std/` or a dependency's name, and any other stops the generation.
 - `moduleInterface(path)` reflects a module's exported functions and types as a `ModuleInterface` record. `moduleCode(path)` answers the same record inside a `ModuleCode`, with each type a generator writes paired with itself as `Code`. `contractOf(Name)` reflects a contract. All three work only during generation.
 - A `TypeInfo`'s `shape` is its declaration as an array of `TypeNode`s, node 0 the root: record fields, a union's records, arrays, `Option`, `Result`, `Map`, and each `where` as source. A declared name is a `named` leaf, found in `ModuleInterface.types`.
@@ -1526,18 +1530,18 @@ The declaration is what the program trusts, so it is never exported: one module 
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
 | `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
 | `readLine()`, from `std/io` | `Option<String>`: the next line of standard input, `None` at the end. |
-| `readFile(p)`, `readFileBytes(p)` | `Result<String, String>`, `Result<Array<UInt8>, String>`. |
-| `writeFile(p, s)`, `writeFileBytes(p, b)` | `Result<Bool, String>`. `writeFile` truncates first. |
-| `appendFile(p, s)`, `appendFileBytes(p, b)` | `Result<Bool, String>`. Writes at the end; a missing file is created. |
-| `copyFile(a, b)`, `renameFile(a, b)`, `fsyncFile(p)` | `Result<Bool, String>`. |
-| `removeFile(p)`, `removeDir(p)` | `Result<Bool, String>`; `Ok(false)` where nothing was there. `removeDir` removes only an empty directory. |
-| `createDir(p)` | `Result<Bool, String>`; creates the missing directories above `p` too, and answers `Ok(false)` where `p` was there. |
-| `fileInfo(p)`, `exists(p)` | `Result<FileInfo, String>`, a record of `isDir`, `size` and `modifiedMs`; and `Bool`. |
-| `listDir(p)`, `listDirKinds(p)` | `Result<Array<String>, String>`; the second marks a directory with a trailing `/`. |
+| `readFile(p)`, `readFileBytes(p)` | `Result<String, FileError>`, `Result<Array<UInt8>, FileError>`. |
+| `writeFile(p, b)` | `Result<Bool, FileError>`. `b` is text or bytes. A file that is there is truncated first. |
+| `appendFile(p, b)` | `Result<Bool, FileError>`. `b` is text or bytes. Writes at the end; a missing file is created. |
+| `copyFile(a, b)`, `renameFile(a, b)`, `fsyncFile(p)` | `Result<Bool, FileError>`. |
+| `removeFile(p)`, `removeDir(p)` | `Result<Bool, FileError>`; `Ok(false)` where nothing was there. `removeDir` removes only an empty directory. |
+| `createDir(p)` | `Result<Bool, FileError>`; creates the missing directories above `p` too, and answers `Ok(false)` where `p` was there. |
+| `fileInfo(p)`, `exists(p)` | `Result<FileInfo, FileError>`, a record of `isDir`, `size` and `modifiedMs`; and `Bool`. |
+| `listDir(p)` | `Result<Array<DirEntry>, FileError>`: each entry's `name` and whether it is a directory, by name. |
 | `toJson(x)` | The canonical JSON `String`: fields in declaration order, no whitespace, a `None` field omitted. A union of records writes `{"Circle":{..}}`, and `"Nil"` for a member with no field; where one field holds a literal of its own in each member, as `kind` does, a value is that record alone. |
 | `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. A union decodes its base and holds where one member's rule does; its issue names the union. |
 
-`std/storage` persists a typed value: `writeAtomic(path, toJson(value))` replaces the file whole, and `loadFile<T>(path, s -> fromJson<T>(s))` answers `Missing`, `Corrupt(issues)` or `Loaded(value)`.
+`std/storage` persists a typed value: `writeAtomic(path, toJson(value))` replaces the file whole, and `loadFile<T>(path, s -> fromJson<T>(s))` answers `Missing`, `Unreadable(why)`, `Corrupt(issues)` or `Loaded(value)`.
 
 `vyrn serve` runs a program that declares `fn handle(req: Request) -> Response`, and `vyrn build` makes a native server of one that declares no `main`. A `main` starts a server itself with `await serve(handle, at)` from `std/serve`. `Request` and `Response` are records of `std/message`; a body is an `Array<UInt8>`, request header names are lowercase, and a response's headers are a list, so a name may repeat.
 

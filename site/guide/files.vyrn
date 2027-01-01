@@ -1,15 +1,15 @@
-import { readFile, appendFile, removeFile } from "std/fs"
+import { FileError, readFile, appendFile, removeFile } from "std/fs"
 import { writeAtomic } from "std/storage"
 import { print } from "std/io"
 
 /// `?` hands a failed read to the caller.
-fn lineCount(path: String) -> Result<Int64, String> {
+fn lineCount(path: String) -> Result<Int64, FileError> {
     let text = readFile(path)?
     return Ok(text.trimEnd().split("\n").length)
 }
 
 /// Writes a list, adds to it, counts it, and removes it.
-fn round(path: String) -> Result<Int64, String> {
+fn round(path: String) -> Result<Int64, FileError> {
     writeAtomic(path, "milk\nbread\n")?
     appendFile(path, "eggs\n")?
     let lines = lineCount(path)?
@@ -17,7 +17,7 @@ fn round(path: String) -> Result<Int64, String> {
     return Ok(lines)
 }
 
-fn shown(r: Result<Int64, String>) -> String {
+fn shown(r: Result<Int64, FileError>) -> String {
     return match r {
         Ok(n) => "\{n} lines",
         Err(why) => "error: \{why}",

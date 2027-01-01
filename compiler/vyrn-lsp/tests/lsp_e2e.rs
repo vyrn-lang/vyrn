@@ -1585,7 +1585,7 @@ fn a_left_out_generator_module_answers_hover_and_definition() {
     assert!(
         hover
             .to_string()
-            .contains("fn components(dir: String) -> Code"),
+            .contains("fn components(dir: String, kit: String = "),
         "{hover}"
     );
     let definition = ask(&mut client, 3, "textDocument/definition");
@@ -2120,8 +2120,8 @@ const THEMED_THEME: &str =
   \"breakpoints\": { \"md\": \"768px\" },\n\
   \"safelist\": [\"book-card\"] }";
 
-const THEMED_APP: &str = "import { componentsThemed } from \"std/vyx\"\n\
-    import { widget } from componentsThemed(\"./comp\", \"./theme.json\")\n\
+const THEMED_APP: &str = "import { components } from \"std/vyx\"\n\
+    import { widget } from components(\"./comp\", \"\", \"./theme.json\")\n\
     fn main() -> Int64 { return 0 }\n";
 
 const THEMED_VYX: &str = "<script>\n\
@@ -2924,9 +2924,9 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `pagesWith` app with one themed route, `routes/index.vyx`.
-const PAGES_PAGE_APP: &str = "import { pagesWith } from \"std/ui\"\n\
-    import { route } from pagesWith(\"./routes\", \"\", \".\")\n\
+/// A `pages` app with one themed route, `routes/index.vyx`.
+const PAGES_PAGE_APP: &str = "import { pages } from \"std/ui\"\n\
+    import { route } from pages(\"./routes\", \"\", \".\")\n\
     fn handle(req: Request) -> Response { return route(req) }\n\
         import { Request, Response } from \"std/message\"\n";
 const PAGES_INDEX: &str = "<script>\n\
@@ -2997,7 +2997,7 @@ fn live_transcript_pagesthemed() {
     let _ = read_diags_for(&mut client, "index.vyx");
     did_open(&mut client, &index_uri, "vyx", PAGES_INDEX);
 
-    println!("\n===== LIVE TRANSCRIPT (pagesWith route: routes/index.vyx) =====");
+    println!("\n===== LIVE TRANSCRIPT (pages route: routes/index.vyx) =====");
 
     for (label, line, name) in [
         ("format", 2u32, "format"),
@@ -3135,8 +3135,8 @@ fn open_only_page_vyx_is_fully_analyzed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const OPEN_ONLY_COMP_APP: &str = "import { componentsThemed } from \"std/vyx\"\n\
-    import { widget } from componentsThemed(\"./widgets\", \"./theme.json\")\n\
+const OPEN_ONLY_COMP_APP: &str = "import { components } from \"std/vyx\"\n\
+    import { widget } from components(\"./widgets\", \"\", \"./theme.json\")\n\
     fn main() -> Int64 { return 0 }\n";
 const OPEN_ONLY_WIDGET: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
@@ -3914,8 +3914,8 @@ const STYLED_THEME: &str = "{ \"colors\": { \"brand\": { \"500\": \"#4f46e5\" } 
   \"spacing\": { \"2\": \"0.5rem\" },\n\
   \"safelist\": [\"book-card\", \"no-style\"] }";
 
-const STYLED_APP: &str = "import { componentsThemed } from \"std/vyx\"\n\
-    import { widget } from componentsThemed(\"./comp\", \"./theme.json\")\n\
+const STYLED_APP: &str = "import { components } from \"std/vyx\"\n\
+    import { widget } from components(\"./comp\", \"\", \"./theme.json\")\n\
     fn main() -> Int64 { return 0 }\n";
 
 const STYLED_VYX: &str = "<script>\n\
@@ -7245,8 +7245,8 @@ fn a_class_completes_from_a_stylesheets_glob() {
 
 #[test]
 fn a_class_completes_from_the_theme_after_the_sheets() {
-    let app = "import { componentsThemed } from \"std/vyx\"\n\
-        import { widget } from componentsThemed(\"./comp\", \"./theme.json\")\n\
+    let app = "import { components } from \"std/vyx\"\n\
+        import { widget } from components(\"./comp\", \"\", \"./theme.json\")\n\
         fn main() -> Int64 { return 0 }\n";
     let vyx = "<template>\n<div class=\"own  p-2\">x</div>\n</template>\n<style>\n.own { color: red; }\n</style>\n";
     let theme = "{ \"spacing\": { \"2\": \"0.5rem\" }, \"safelist\": [\"own\"] }";

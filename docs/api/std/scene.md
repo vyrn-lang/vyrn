@@ -54,6 +54,12 @@ A picture on the GPU, for a shader to read: a field of the record a draw hands o
 long as its renderer. A place in it goes from 0 to 1, `x` from the left and `y` from the top. What is
 outside has the color of the nearest edge. On the CPU every picture is black.
 
+A picture belongs to the renderer that made it. `frame.into` stops the program at one of another,
+but a shader cannot know: it reads the picture its own renderer made as the same one in order.
+
+`n` is from its low bits up the way to read it (2 bits), its place in the renderer's list (6) and
+the renderer.
+
 ## Picture.at
 
 ```vyrn
@@ -146,27 +152,10 @@ type Triangle = { a: Int64, b: Int64, c: Int64 }
 
 The numbers of the three corners of a triangle in its patch, against the clock.
 
-## Shader
+## DrawStyle
 
 ```vyrn
-type Shader = {  }
-```
-
-The code that a GPU runs to draw. It rounds a `Float32` in its own way.
-
-## Shader.runs
-
-```vyrn
-fn Shader.runs<A>(f: A effects trap) -> Bool
-```
-
-Whether a shader may be `f` or call it: `where Shader.runs(f)` after the result type of `f` says so
-to its readers, and the compiler refuses a change that breaks it.
-
-## Style
-
-```vyrn
-type Style = { bits: Int32 }
+type DrawStyle = { bits: Int32 }
 ```
 
 How a pipeline draws. See [`solid`](#solid).
@@ -174,55 +163,55 @@ How a pipeline draws. See [`solid`](#solid).
 ## solid
 
 ```vyrn
-fn solid() -> Style
+fn solid() -> DrawStyle
 ```
 
 Triangles that hide what is behind them, drawn if their corners run against the clock.
 
-## Style.seeThrough
+## DrawStyle.seeThrough
 
 ```vyrn
-fn Style.seeThrough(self: Style) -> Style
+fn DrawStyle.seeThrough(self: DrawStyle) -> DrawStyle
 ```
 
 Mixed with what is behind, by its alpha. Draw such things last, the farthest first.
 
-## Style.glowing
+## DrawStyle.glowing
 
 ```vyrn
-fn Style.glowing(self: Style) -> Style
+fn DrawStyle.glowing(self: DrawStyle) -> DrawStyle
 ```
 
 Added to what is behind, as light is.
 
-## Style.bothSides
+## DrawStyle.bothSides
 
 ```vyrn
-fn Style.bothSides(self: Style) -> Style
+fn DrawStyle.bothSides(self: DrawStyle) -> DrawStyle
 ```
 
 Drawn from both sides.
 
-## Style.onTop
+## DrawStyle.onTop
 
 ```vyrn
-fn Style.onTop(self: Style) -> Style
+fn DrawStyle.onTop(self: DrawStyle) -> DrawStyle
 ```
 
 Drawn over everything before it, near or far.
 
-## Style.layers
+## DrawStyle.layers
 
 ```vyrn
-fn Style.layers(self: Style, count: Int32 where value >= 1 && value <= 4) -> Style
+fn DrawStyle.layers(self: DrawStyle, count: Int32 where value >= 1 && value <= 4) -> DrawStyle
 ```
 
 Drawn into `count` pictures at once, which `frame.intoAll` names. See `ink.beside`.
 
-## Style.sparse
+## DrawStyle.sparse
 
 ```vyrn
-fn Style.sparse(self: Style) -> Style
+fn DrawStyle.sparse(self: DrawStyle) -> DrawStyle
 ```
 
 For `patches` of which fewer than one in ten has a triangle, such as those in sight of a large
@@ -278,7 +267,8 @@ Draws on a GPU, into a window or into a picture of its own.
 fn Renderer.of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused>
 ```
 
-A renderer that draws into `window`, which must live as long. `window.show` is false from here on.
+A renderer that draws into `window`. `window.show` is false from here on. If the program lets go of
+the window first, it closes for the user, and the renderer's frames are shown to no one.
 With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
 has HDR. Otherwise it is as bright as 1.
 
@@ -288,12 +278,13 @@ has HDR. Otherwise it is as bright as 1.
 fn Renderer.hidden<F>(gpu: Gpu<F>, wide: Int64 where value > 0, high: Int64 where value > 0, samples: Samples = 4) -> Result<Renderer, SceneRefused>
 ```
 
-A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them.
+A renderer that draws `wide` by `high` pixels no window shows. `pixels` reads them. It is refused if
+a side is longer than the GPU's pictures may be, which is 4096 pixels or more.
 
 ## Renderer.pipeline
 
 ```vyrn
-fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
@@ -301,7 +292,7 @@ Makes a pipeline, which takes the driver some milliseconds, up to about 100, so 
 ## Renderer.patches
 
 ```vyrn
-fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: Style = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size, joins: fn(S, Int64, Int64) -> Triangle, corner: fn(S, Int64, Int64) -> C, color: fn(S, C, Pixel) -> Ink, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline that draws patches, small meshes whose triangles share corners. `size` says how
@@ -448,7 +439,9 @@ fn Frame.draw<S, C>(self: Frame, pipeline: Pipeline<S, C>, count: Int64 where va
 ```
 
 Draws the triangles of the corners 0 to `count - 1`, three each, or the patches 0 to `count - 1`,
-and hands `s` to the shaders.
+and hands `s` to the shaders. A draw has at most 4294967295 corners, and a patch counts as 192 on
+a GPU without mesh shaders. The program stops if the GPU cannot take the draw, such as for
+want of memory.
 
 ## Frame.ratio
 

@@ -1,3 +1,4 @@
+import { FileError } from "std/fs"
 import { loadFileOr, writeAtomic } from "std/storage"
 
 export type Author = String where value.byteLength > 0 && value.byteLength <= 40
@@ -12,7 +13,7 @@ export fn entries() -> Array<Entry> {
     return loadFileOr<Array<Entry>>(file, s -> fromJson<Array<Entry>>(s), [])
 }
 
-export fn keep(e: consume Entry) -> Result<Bool, String> {
+export fn keep(e: consume Entry) -> Result<Bool, FileError> {
     let mut all = entries()
     all.push(e)
     return writeAtomic(file, toJson(all))

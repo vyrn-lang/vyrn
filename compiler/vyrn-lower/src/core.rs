@@ -2930,7 +2930,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The member `name` of a bound of the type or constructor parameter
-    /// `t`, only of `via` where the call names it.
+    /// `t`, or of a protocol a bound requires, only of `via` where the call names it.
     fn bounded_member(
         &self,
         name: &str,
@@ -2938,15 +2938,20 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        let named = |p: &str| bound.iter().any(|b| b.protocol == p) && via.is_none_or(|v| v == p);
-        self.program.every_protocol(named).find_map(|(i, p)| {
-            let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
-            let id = MethodId {
-                protocol: i,
-                member: j as u32,
-            };
-            Some((id, &p.methods[j]))
-        })
+        let of = |held: &dyn Fn(&str, &str) -> bool| {
+            let named =
+                |p: &str| via.is_none_or(|v| v == p) && bound.iter().any(|b| held(&b.protocol, p));
+            self.program.every_protocol(named).find_map(|(i, p)| {
+                let j =
+                    (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
+                let id = MethodId {
+                    protocol: i,
+                    member: j as u32,
+                };
+                Some((id, &p.methods[j]))
+            })
+        };
+        of(&|b, p| b == p).or_else(|| of(&|b, p| prelude::grants(&self.program.protocols, b, p)))
     }
 
     /// The projection `name` that `recv`'s type declares. Another type's
@@ -7009,7 +7014,7 @@ impl<'a> Builder<'a> {
         if g.type_params.is_empty() {
             return Some(Vec::new());
         }
-        let mut subst = crate::member_args(g, args, ret, checked);
+        let mut subst = crate::member_args(g, args, ret, checked, self.proto.types());
         subst.extend(
             on.into_iter()
                 .flatten()
@@ -9795,6 +9800,78 @@ impl<'a> Builder<'a> {
             .filter(|f| self.declared(f).is_some())
     }
 
+    /// The box of a tag's hole `e`: the case of the union `to` whose one field
+    /// has `e`'s type, else the case whose integer holds each value of it, else
+    /// the `String` case with `e`'s text. A case owns what it holds, so a
+    /// `String` read out of a place is copied first (#512). `None` in a generic
+    /// body, where each instance picks.
+    fn hole(
+        &mut self,
+        e: &'a Expr,
+        args: &'a [Expr],
+        line: usize,
+        to: Option<Type>,
+        out: &mut Vec<St>,
+    ) -> Result<Option<Rhs>, Gap> {
+        let decls = self.proto.types();
+        let written = self.ty_of(e)?;
+        let of = vyrn_frontend::types::resolve(&written, decls);
+        let (Some(to), false) = (to, matches!(of, Type::Param(_))) else {
+            return Ok(None);
+        };
+        let Type::Enum(cases) = vyrn_frontend::types::resolve(&to, decls) else {
+            return gap("a hole boxed into no union", line);
+        };
+        let case = |fits: &dyn Fn(&Type) -> bool| {
+            cases.iter().find_map(|c| match c.payload.as_slice() {
+                [held] if fits(&vyrn_frontend::types::resolved(held, decls)) => {
+                    Some((c.name.clone(), held.clone()))
+                }
+                _ => None,
+            })
+        };
+        let text = self.render_callee(vyrn_frontend::ast::TAG_VALUE, args);
+        if let (None, Some((name, _))) = (&text, case(&|held| *held == of)) {
+            let v = if of.is_string() && (vyrn_frontend::project::is_place_read(e) || self.lends(e))
+            {
+                let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
+                let c = self.temp(Type::string(), line);
+                self.bind(c, copy, out);
+                Val::Name(c)
+            } else {
+                self.val(e, out)?
+            };
+            return Ok(Some(case_value(&name, vec![held(v)], &to)));
+        }
+        let inside = |held: &Type| match (crate::model::bounds(held), crate::model::bounds(&of)) {
+            (Some(h), Some(o)) => h.0 <= o.0 && o.1 <= h.1,
+            _ => false,
+        };
+        if let (None, Some((name, int))) = (&text, case(&inside)) {
+            let v = self.val(e, out)?;
+            let t = self.temp(int.clone(), line);
+            out.push(St::Let(
+                t,
+                Rhs::Prim(Op::Conv(int.clone()), vec![v], Some(int)),
+            ));
+            return Ok(Some(case_value(&name, vec![held(Val::Name(t))], &to)));
+        }
+        let Some((name, _)) = case(&|held| held.is_string()) else {
+            return gap("a hole's union with no case for text", line);
+        };
+        let shown = self.call(
+            text.as_deref().unwrap_or("@str"),
+            args,
+            line,
+            Some(Type::string()),
+            None,
+            out,
+        )?;
+        let t = self.temp(Type::string(), line);
+        self.bind(t, shown, out);
+        Ok(Some(case_value(&name, vec![held(Val::Name(t))], &to)))
+    }
+
     /// `@copy` of the read `e`. The copy drains its operand as a call does: a
     /// temporary the read left (`pieces()` of `pieces()[0]`) is dropped once
     /// the copy is bound.
@@ -9899,7 +9976,7 @@ impl<'a> Builder<'a> {
                     }
                 ) =>
             {
-                match self.leave_cancel(e.id(), e.line(), held) {
+                match self.leave_cancel(e, held) {
                     Ok(c) => *awaits = Some(Box::new(c)),
                     Err(g) => r = Err(g),
                 }
@@ -10104,7 +10181,8 @@ impl<'a> Builder<'a> {
     /// over the temporaries held before the call (the first `held`), then the
     /// call's own read temporaries, which its binding would release, then the
     /// plan's releases.
-    fn leave_cancel(&mut self, site: NodeId, line: usize, held: usize) -> Result<Await, Gap> {
+    fn leave_cancel(&mut self, call: &Expr, held: usize) -> Result<Await, Gap> {
+        let site = call.id();
         let mut rows = Vec::new();
         self.leave_loops(&mut rows);
         for &t in &self.frame.held[..held] {
@@ -10116,7 +10194,24 @@ impl<'a> Builder<'a> {
             rows.push(St::Drop(t, Site::None, 0, None));
         }
         self.drops_at(Exit::Cancel, site, &mut rows)?;
-        Ok(Await { rows, site, line })
+        Ok(Await {
+            rows,
+            site,
+            line: call.line(),
+            bound: self.of_a_bound(call),
+        })
+    }
+
+    /// Whether `call` is of a member of a type parameter's bound: `x.f()` with
+    /// `x: T`, or `T.f()`.
+    fn of_a_bound(&self, call: &Expr) -> bool {
+        let Expr::Call { name, args, .. } = call else {
+            return false;
+        };
+        let member = |x: &Expr| self.protocol_member(name, x, None).is_some();
+        args.first().is_some_and(member)
+            || (name.split_once('.'))
+                .is_some_and(|(t, _)| self.bounds.is_some_and(|b| b.contains_key(t)))
     }
 
     /// Refuses the `await` on `e` where the core states the call as no call
@@ -10130,6 +10225,9 @@ impl<'a> Builder<'a> {
             ..
         } = e
         {
+            if self.of_a_bound(e) {
+                return;
+            }
             let callee = prelude::method_surface(name);
             (self.body.refused).push(Said::of(*line, e, rule!(AwaitNoWait, callee)));
         }
@@ -10439,9 +10537,13 @@ impl<'a> Builder<'a> {
                 {
                     return self.call(&f, fwd, *line, self.produced(e), None, out);
                 }
+                if let (vyrn_frontend::ast::TAG_VALUE, [hole]) = (name.as_str(), args.as_slice()) {
+                    if let Some(boxed) = self.hole(hole, args, *line, self.produced(e), out)? {
+                        return Ok(boxed);
+                    }
+                }
                 // A render of a type the language does not render calls its
-                // `impl Show`. `print` releases the String after; `@value`
-                // takes it.
+                // `impl Show`. `print` releases the String after.
                 if let Some(f) = self.render_callee(name, args) {
                     let r = self.call(&f, args, *line, Some(Type::string()), None, out)?;
                     if name == "@str" {
@@ -10449,15 +10551,10 @@ impl<'a> Builder<'a> {
                     }
                     let t = self.temp(Type::string(), *line);
                     out.push(St::Let(t, r));
-                    let cap = if name == vyrn_frontend::ast::TAG_VALUE {
-                        Capability::Consume
-                    } else {
-                        self.frame.after.push(t);
-                        Capability::Read
-                    };
+                    self.frame.after.push(t);
                     return Ok(Rhs::Call {
                         callee: name.clone(),
-                        args: vec![(Arg::Val(Val::Name(t)), cap)],
+                        args: vec![(Arg::Val(Val::Name(t)), Capability::Read)],
                         write_back: false,
                         kind: Callee::Reserved,
                         ret: self.produced(e),
@@ -11114,7 +11211,13 @@ impl<'a> Builder<'a> {
             return gap("a `?` on a type with no `Fallible` impl", line);
         };
         let failure_ty = self.declared(&failure_name).map(|(_, g)| {
-            let solved = crate::member_args(g, [Some(Cow::Borrowed(&ity))], None, &[]);
+            let solved = crate::member_args(
+                g,
+                [Some(Cow::Borrowed(&ity))],
+                None,
+                &[],
+                self.proto.types(),
+            );
             vyrn_frontend::types::substitute(&g.ret, &solved)
         });
         let failure_ty = failure_ty.unwrap_or(Type::Unit);
@@ -11386,33 +11489,6 @@ impl<'a> Builder<'a> {
                 return self.before(&order, args, line, out);
             }
         }
-        // `@value(s)` of a String: the box owns its payload (#512), so a String
-        // read out of a place is copied first.
-        if let (vyrn_frontend::ast::TAG_VALUE, [arg]) = (name, args) {
-            let string = self
-                .ty_of(arg)
-                .is_ok_and(|t| vyrn_frontend::types::resolved(&t, self.proto.types()).is_string());
-            if string {
-                let v = if prelude::boxes_a_copy(arg, string) || self.lends(arg) {
-                    let copy = self.call(COPY, args, line, Some(Type::string()), None, out)?;
-                    let c = self.temp(Type::string(), line);
-                    self.bind(c, copy, out);
-                    Val::Name(c)
-                } else {
-                    self.val(arg, out)?
-                };
-                return Ok(Rhs::Call {
-                    callee: name.to_string(),
-                    args: vec![(Arg::Val(v), Capability::Consume)],
-                    write_back: false,
-                    kind: Callee::Reserved,
-                    ret,
-                    solved: Vec::new(),
-                    targets: Vec::new(),
-                    awaits: None,
-                });
-            }
-        }
         // `T.unit()` calls the impl member in an instance, and the bound's
         // member in the generic body.
         let stat = match dest {
@@ -11481,7 +11557,9 @@ impl<'a> Builder<'a> {
             // The receiver's type declares it, so it comes before a built-in of the name.
             kind = Callee::Projection;
             p.params.iter().map(|p| p.capability).collect()
-        } else if prelude::signature(name).is_some() {
+        } else if prelude::signature(name).is_some()
+            && !(method.is_some() && dest.is_some_and(|d| self.by_receiver(name, args, d)))
+        {
             kind = Callee::Builtin;
             // The emitter turns a routed builtin into a call to its target, so
             // no `Callee::Fn` row stands for `check::clause_guards` to write a
@@ -12583,7 +12661,7 @@ fn held_in(key: &str, to: &Target, fns: &[(String, Target)]) -> bool {
 }
 
 /// How many arguments a call row lists for a `fn` argument bound to `t`.
-fn forwards(t: &Target) -> usize {
+pub(crate) fn forwards(t: &Target) -> usize {
     match t {
         Target::Lambda(_, captures, ..) => captures.len(),
         Target::Value(_) => 1,
@@ -14327,7 +14405,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let served = (serve(memo.as_ref(), key.as_ref()))
                 .map(|(key, j)| (Some(key), Cow::Owned(j)))
                 .or_else(|| match job {
-                    Job::Inst(inst) => given.serve(program, inst.func, memo.is_some()),
+                    Job::Inst(inst) => given.serve(program, inst, memo.is_some()),
                     Job::Outside(_) => None,
                 });
             Pending { job, key, served }
@@ -14405,6 +14483,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let mut waiting: Vec<Refusal> = Vec::new();
     let mut bounds: Vec<Refusal> = Vec::new();
     let mut waiting_values = Vec::new();
+    // Whether the program gives a std function a function that may not wait and does.
+    let mut inside = false;
     let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
     use crate::effects::judge_built;
     let ((mut state, read, answers, reached, allocating, quiet, impure), uses, ran) = judge_built(
@@ -14534,6 +14614,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let mut rules =
                 |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        inside |= !foreign[i] && matches!(rule, Rule::AwaitInside { .. });
                         say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
@@ -14603,6 +14684,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let own_call = |r: &Refusal| (r.diagnostic.file.as_deref()).is_none_or(|f| !std.contains(f));
     if bounds.iter().any(own_call) {
         bounds.retain(own_call);
+    }
+    // Such a function shares its type with std's own, whose calls would be refused too.
+    if inside {
+        waiting.retain(own_call);
     }
     r.kernel.extend(waiting);
     r.kernel.extend(bounds);

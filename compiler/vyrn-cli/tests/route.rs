@@ -102,13 +102,17 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
         let r = run_io(route_cmd, &dir, &stdin_fixture);
 
         let module = exe.with_extension("wasm");
-        // The `wasmtime` CLI supplies neither the host's waits nor an event loop, so
-        // `vyrn run` is the reference for a module that imports them.
-        let waits = std::fs::read(&module).is_ok_and(|bytes| {
-            let import = vyrn_codegen::direct::WAIT_IMPORTS.as_bytes();
-            bytes.windows(import.len()).any(|w| w == import)
+        // The `wasmtime` CLI supplies neither the host's waits nor its workers, so
+        // `vyrn run` is the reference for a module that imports either.
+        let hosted = std::fs::read(&module).is_ok_and(|bytes| {
+            [
+                vyrn_codegen::direct::WAIT_IMPORTS,
+                vyrn_codegen::direct::PAR_IMPORTS,
+            ]
+            .iter()
+            .any(|import| bytes.windows(import.len()).any(|w| w == import.as_bytes()))
         });
-        let mut wasm_cmd = if waits {
+        let mut wasm_cmd = if hosted {
             let mut run = vyrn();
             run.arg("run").arg(path);
             run

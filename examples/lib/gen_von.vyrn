@@ -15,7 +15,7 @@ import { readFile } from "std/fs"
 export gen fn vonModule(path: String) -> Code {
     let src = match readFile(path) {
         Ok(text) => text,
-        Err(e) => panic("cannot read " + path + ": " + e),
+        Err(e) => panic("cannot read " + path + ": \{e}"),
     }
     return match parseVon(src) {
         Ok(doc) => emitModule(doc),

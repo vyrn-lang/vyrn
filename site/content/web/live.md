@@ -14,7 +14,7 @@ For updates in one direction, from the server to the browser, use server-sent ev
 1. `return None` Ends the stream after three events.
 2. `event("\{n + 1}", "tick"` An event has an id, a name and data.
 3. `since: Int64` The id of the last event this browser received.
-4. `.resumable().retryAfter(2000)` The browser connects again after two seconds and continues after that id.
+4. `.resumable().retryAfter(Duration.seconds(2))` The browser connects again after two seconds and continues after that id.
 
 Start it with `vyrn serve site/guide/ticker.vyrn`. The first event in the output is:
 

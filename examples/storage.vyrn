@@ -1,6 +1,6 @@
 // Crash-safe persistence over the JSON codec.
 
-import { LoadResult, loadFile, loadFileOr, writeAtomic, Missing, Corrupt, Loaded } from "std/storage"
+import { LoadResult, loadFile, loadFileOr, writeAtomic, Missing, Unreadable, Corrupt, Loaded } from "std/storage"
 import { print } from "std/io"
 import { readFile, fsyncFile } from "std/fs"
 
@@ -13,6 +13,7 @@ fn config(text: String) -> Validation<Config> {
 fn describe(r: LoadResult<Config>) -> String {
     return match r {
         Missing => "Missing",
+        Unreadable(why) => "Unreadable(\{why})",
         Corrupt(issues) => "Corrupt(\{issues.length} issue)",
         Loaded(c) => "Loaded(v\{c.version} \{c.name})",
     }
@@ -28,6 +29,8 @@ fn main() -> Int64 {
 
     print("present: \{describe(loadFile("data/config.store.json", config))}")
     print("absent:  \{describe(loadFile("data/missing.store.json", config))}")
+
+    print("a folder: \{describe(loadFile("data", config))}")
 
     let wrote = match writeAtomic("data/broken.store.json", "{ not json ]") {
         Ok(done) => "wrote broken: \{done}",

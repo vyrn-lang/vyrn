@@ -1873,18 +1873,18 @@ fn shortened() -> Int64 {
 /// start traps at the call, not at the first read of the haystack.
 #[test]
 fn a_negative_match_start_traps_at_the_call() {
-    let src = "import { compile, find } from \"std/regex\"
+    let src = "import { Regex } from \"std/regex\"
 fn pick(from: Int64) -> Int64 {
-    let re = match compile(\"ab\") {
+    let re = match Regex.compile(\"ab\") {
         Ok(r) => r,
         Err(w) => panic(\"compile: \\{w}\"),
     }
-    return match find(re, \"xxab\", from) { Some(m) => m.at, None => 0 - 1 }
+    return match re.find(\"xxab\", from) { Some(m) => m.at, None => 0 - 1 }
 }
 ";
     let (err, _) = oracle(src, "    print(pick(0).toString())", "pick");
     assert_eq!(err, "");
-    let (err, rows) = oracle(src, "    print(pick(0 - 1).toString())", "find");
+    let (err, rows) = oracle(src, "    print(pick(0 - 1).toString())", "Regex.find");
     assert_eq!(
         err,
         "error: validation failed for parameter `from` of `nextMatch`\n"
@@ -2150,8 +2150,9 @@ fn clearT<T>(x: T) {
     );
 }
 
-/// An `await` may write every global, so it ends a borrow of one and the facts
-/// the borrow proves, as a call that writes the global does.
+/// An `await` may write every global declared `mut`, so it ends a borrow of one
+/// and the facts the borrow proves, as a call that writes the global does. One
+/// declared without `mut` never changes, so the facts last.
 #[test]
 fn an_await_ends_the_facts_of_a_borrow_of_a_global() {
     let w = |between: &str| {
@@ -2174,7 +2175,16 @@ fn w(i: Int64) -> Int64 {{
         )
     };
     assert_eq!(verdicts(&w("s = 1"), "w"), ["unproven array-index"]);
-    assert_eq!(verdicts(&w("await sleep(1)"), "w"), ["check array-index"]);
+    let waits = w("await sleep(Duration.millis(1))");
+    assert_eq!(
+        verdicts(&waits, "w"),
+        ["proved where-arg", "check array-index"]
+    );
+    let constant = waits.replace("let mut g", "let g");
+    assert_eq!(
+        verdicts(&constant, "w"),
+        ["proved where-arg", "unproven array-index"]
+    );
 }
 
 /// A loop header on a global is not hoisted when a call in the loop writes the
@@ -2329,14 +2339,8 @@ fn a_runtime_modules_private_function_takes_its_callers_facts() {
     let run = |high: &str, i: i64| {
         let dir = scratch("elide-rt-entry");
         let std_dir = dir.join("std");
-        std::fs::create_dir_all(&std_dir).unwrap();
         let repo_std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-        for e in std::fs::read_dir(repo_std).unwrap() {
-            let e = e.unwrap().path();
-            if e.is_file() {
-                std::fs::copy(&e, std_dir.join(e.file_name().unwrap())).unwrap();
-            }
-        }
+        common::copy_dir(&repo_std, &std_dir);
         let text = std_dir.join("text.vyrn");
         let mut src = std::fs::read_to_string(&text).unwrap();
         src.push_str(&format!(

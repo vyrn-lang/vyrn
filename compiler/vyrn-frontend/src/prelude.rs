@@ -1496,6 +1496,21 @@ fn table() -> Vec<Builtin> {
         b(crate::checker::GEN_NEXT_STR).spec(Spec::Host),
         b(crate::checker::GEN_CODE).spec(Spec::Host),
         b(crate::checker::GEN_RESULT).spec(Spec::Host),
+        // A tag's hole: the core writes the case of `Value` that holds it, and
+        // its text where none does (`core::Builder::hole`).
+        b(crate::ast::TAG_VALUE)
+            .sig(bounded(
+                row(
+                    crate::ast::TAG_VALUE,
+                    &["T"],
+                    &[("x", Read, t())],
+                    Type::Named("Value".into()),
+                    &[],
+                ),
+                "T",
+                Role::Show.name(),
+            ))
+            .spec(Spec::Renders(Type::Named("Value".into()))),
     ]);
     rows = rows.into_iter().map(Builtin::declared).collect();
     // A row's spec has one home: its builder or its first declaration in METHODS.
@@ -1948,12 +1963,12 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
             routed(
-                "fs$readFile",
+                "fs$textAt",
                 "runtime$readFileV",
                 Some("runtime$readFileGenV"),
             ),
             routed(
-                "fs$readFileBytes",
+                "fs$bytesAt",
                 "runtime$readFileBytesV",
                 Some("runtime$readFileBytesGenV"),
             ),
@@ -1969,25 +1984,18 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("readLine", "runtime$readLineV", None),
             routed("writeStdout", "runtime$writeStdoutV", None),
             routed("printError", "runtime$printErrorV", None),
-            routed("fs$writeFile", "runtime$writeFileV", None),
-            routed("fs$writeFileBytes", "runtime$writeFileBytesV", None),
-            routed("fs$appendFile", "runtime$appendFileV", None),
-            routed("fs$appendFileBytes", "runtime$appendFileBytesV", None),
+            routed("fs$writeBytes", "runtime$writeFileBytesV", None),
+            routed("fs$appendBytes", "runtime$appendFileBytesV", None),
             routed("fs$makeDir", "runtime$makeDirV", None),
-            routed("fs$removeDir", "runtime$removeDirV", None),
-            routed("fs$removeFile", "runtime$removeFileV", None),
+            routed("fs$removeDirAt", "runtime$removeDirV", None),
+            routed("fs$removeFileAt", "runtime$removeFileV", None),
             routed("fs$statFile", "runtime$statFileV", None),
-            routed("fs$renameFile", "runtime$renameFileV", None),
-            routed("fs$fsyncFile", "runtime$fsyncFileV", None),
+            routed("fs$renameAt", "runtime$renameFileV", None),
+            routed("fs$fsyncAt", "runtime$fsyncFileV", None),
             routed(
-                "fs$listDir",
+                "fs$namesAt",
                 "runtime$listDirV",
                 Some("runtime$listDirGenV"),
-            ),
-            routed(
-                "fs$listDirKinds",
-                "runtime$listDirKindsV",
-                Some("runtime$listDirKindsGenV"),
             ),
         ];
         rows.extend(waits);
@@ -2314,15 +2322,6 @@ pub fn rebuilds(name: &str) -> bool {
         )
 }
 
-/// Whether `value(arg)` boxes a copy of `arg` rather than `arg` itself: a
-/// String read out of a place some other name owns (#512). A temporary is
-/// the box's to take. `string` is whether the box is `StrVal` of `arg`
-/// itself; a type that renders by `toString` boxes the fresh String its render
-/// returns.
-pub fn boxes_a_copy(arg: &Expr, string: bool) -> bool {
-    string && crate::project::is_place_read(arg)
-}
-
 /// Whether the result of `name` points into one of its arguments: the row's
 /// body yields [`ELEM`] of a parameter. Only `at` and `atSet` do.
 pub fn lends(name: &str) -> bool {
@@ -2625,22 +2624,29 @@ mod tests {
         }
     }
 
-    /// Each top-level std module, parsed, with its stem.
-    fn std_modules() -> Vec<(String, crate::ast::Program)> {
+    /// The text of each std module, with the path an import names after `std/`.
+    fn std_files() -> Vec<(String, String)> {
         let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-        let mut out = Vec::new();
-        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
-            let path = entry.expect("a std entry").path();
-            let Some(stem) = (path.file_name()).and_then(|n| n.to_str()?.strip_suffix(".vyrn"))
-            else {
-                continue;
-            };
-            let src = std::fs::read_to_string(&path).expect("a std module reads");
-            let tokens = crate::lexer::lex(&src).expect("a std module lexes");
-            out.push((stem.to_string(), crate::parser::parse_accum(tokens).0));
-        }
-        out.sort_by(|a, b| a.0.cmp(&b.0));
-        out
+        (crate::laws::std_modules(&std_dir)
+            .expect("the std tree")
+            .into_iter())
+        .map(|(name, path)| {
+            (
+                name,
+                std::fs::read_to_string(path).expect("a std module reads"),
+            )
+        })
+        .collect()
+    }
+
+    /// Each std module, parsed.
+    fn std_modules() -> Vec<(String, crate::ast::Program)> {
+        (std_files().into_iter())
+            .map(|(name, src)| {
+                let tokens = crate::lexer::lex(&src).expect("a std module lexes");
+                (name, crate::parser::parse_accum(tokens).0)
+            })
+            .collect()
     }
 
     /// `build.rs` read each `export intrinsic type` of std as the parser reads it.
@@ -2801,11 +2807,8 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     /// read from source because the parser keeps none.
     #[test]
     fn the_limits_are_fresh() {
-        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
         let mut rows = Vec::new();
-        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
-            let src =
-                std::fs::read_to_string(entry.expect("a std entry").path()).unwrap_or_default();
+        for (_, src) in std_files() {
             let Ok(tokens) = crate::lexer::lex(&src) else {
                 continue;
             };
@@ -2840,11 +2843,8 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     /// read from source because the parser skips them.
     #[test]
     fn the_layouts_are_fresh() {
-        let std_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
         let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
-        for entry in std::fs::read_dir(&std_dir).expect("the std tree") {
-            let src =
-                std::fs::read_to_string(entry.expect("a std entry").path()).unwrap_or_default();
+        for (_, src) in std_files() {
             for line in src.lines() {
                 let t = line.strip_prefix("export ").unwrap_or(line);
                 let Some((head, body)) =

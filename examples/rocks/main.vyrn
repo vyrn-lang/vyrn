@@ -1,5 +1,6 @@
 /// Rocks, a small game in three dimensions: fly between the rocks with the arrow keys. It needs a
 /// GPU and SDL 3.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Renderer, View, solid } from "std/scene"
@@ -66,7 +67,7 @@ fn main() -> Int64 {
     let mut flown: Float32 = 0.0
     while let Some(frame) = renderer.next() {
         let mut closed = false
-        for event in windowEvents(0) {
+        for event in windowEvents(Duration.millis(0)) {
             if let Closed = event.what {
                 closed = true
             }

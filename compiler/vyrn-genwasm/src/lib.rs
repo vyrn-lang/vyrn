@@ -134,7 +134,7 @@ fn run(
 
 /// Serves one capability request from the guest as `Interp::gen_read_file` /
 /// `gen_list_dir` do: scope the path, read through the resolver, record the
-/// bytes, and answer a status (0 ok, 1 io).
+/// bytes, and answer a status, 0 or an errno.
 ///
 /// `Err` is a scoping violation or an unreadable remote pin; it aborts
 /// generation and the guest never sees it.
@@ -197,31 +197,23 @@ fn serve(
         )?;
         return Ok(Served::Bytes(0, rel.into_bytes()));
     }
-    if mode == MODE_LIST || mode == MODE_LIST_KINDS {
+    if mode == MODE_LIST {
         return match inputs.resolver.list_kinds(&resolved) {
             Ok(mut names) => {
-                // Both modes record the kinds listing under the directory key,
-                // the listing the cache re-hashes, so a changed listing or kind
-                // misses.
+                // Recorded under the directory key as the cache re-hashes it, so
+                // a changed listing or kind misses.
                 names.sort();
                 let joined = names.join("\n").into_bytes();
                 reads.push((format!("{resolved}/"), Some(joined.clone())));
-                if mode == MODE_LIST {
-                    for n in &mut names {
-                        if n.ends_with('/') {
-                            n.pop();
-                        }
-                    }
-                    names.sort();
-                    names.dedup();
-                    return Ok(Served::Bytes(0, names.join("\n").into_bytes()));
-                }
                 Ok(Served::Bytes(0, joined))
             }
             Err(_) => {
                 // Recorded as absent, so the entry misses when it appears.
                 reads.push((format!("{resolved}/"), None));
-                Ok(Served::Bytes(1, Vec::new()))
+                Ok(Served::Bytes(
+                    why_unread(inputs, &resolved, mode),
+                    Vec::new(),
+                ))
             }
         };
     }
@@ -240,18 +232,47 @@ fn serve(
         }
         Err(why) => {
             let remote = vyrn_frontend::loader::is_remote(&resolved);
+            let status = if remote {
+                0
+            } else {
+                why_unread(inputs, &resolved, mode)
+            };
             reads.push((resolved, None));
             if remote {
                 // A pinned dependency that cannot be produced aborts with the
-                // resolver's refusal, as `Interp::gen_read_file` does; status 1
-                // would lose the remedy.
+                // resolver's refusal, as `Interp::gen_read_file` does; an
+                // errno would lose the remedy.
                 return Err(why);
             }
             if let Some(key) = grammar {
                 return syntax_parser(inputs, reads, (path, mode), key, None);
             }
-            Ok(Served::Bytes(1, Vec::new()))
+            Ok(Served::Bytes(status, Vec::new()))
         }
+    }
+}
+
+/// The WASI errno for a read or a listing of `resolved` that failed, which
+/// `std/fs` makes a `FileError` of. A resolver answers with text alone, so the
+/// errno comes from what it serves beside it.
+fn why_unread(inputs: &GenInputs<'_>, resolved: &str, mode: i32) -> i32 {
+    const ILSEQ: i32 = 25;
+    const IO: i32 = 29;
+    const ISDIR: i32 = 31;
+    const NOENT: i32 = 44;
+    const NOTDIR: i32 = 54;
+    if mode != MODE_BYTES && inputs.resolver.read_bytes(resolved).is_ok() {
+        return if mode == MODE_LIST { NOTDIR } else { ILSEQ };
+    }
+    let (dir, name) = resolved.rsplit_once('/').unwrap_or((".", resolved));
+    let beside = inputs.resolver.list_kinds(dir).unwrap_or_default();
+    if beside.iter().any(|n| n.strip_suffix('/') == Some(name)) {
+        return if mode == MODE_LIST { IO } else { ISDIR };
+    }
+    if beside.iter().any(|n| n == name) {
+        IO
+    } else {
+        NOENT
     }
 }
 
@@ -401,14 +422,14 @@ pub fn run_pure(
     Some(run())
 }
 
-/// Whether the engine can serve this function: an exported `gen fn` returning
-/// `Code`, a module, or `String`, an editor companion's answer, and taking
-/// its reflected parameters ([`reflected`]) and then `String` or `Int64`
-/// parameters (written to argv and read back, `Int64` by `parse`). A translator
-/// answers a `Translation`. The loader links only a `Code` result.
+/// Whether the engine can serve this function: an exported `gen fn`, or what
+/// passes the defaults of one. It returns `Code`, a module, or `String`, an
+/// editor companion's answer, and takes its reflected parameters
+/// ([`reflected`]) and then `String` or `Int64` parameters (written to argv and
+/// read back, `Int64` by `parse`). A translator answers a `Translation`. The
+/// loader links only a `Code` result.
 fn dispatchable(f: &Function, p: &Program) -> bool {
-    f.is_gen
-        && f.exported
+    f.generates()
         && (returns_code(f) || f.ret.is_string() || translates(f, p))
         && f.params[reflected(f, p)..]
             .iter()
@@ -1080,8 +1101,6 @@ fn reflect_of(mode: i32) -> Option<vyrn_frontend::schema_reflect::Reflect> {
         _ => None,
     }
 }
-/// `listDirKinds`: `MODE_LIST`'s encoding with `/` appended to each directory.
-const MODE_LIST_KINDS: i32 = 4;
 /// Not a read: `codeAt` asks for the bytes a read already served.
 const MODE_CODE_AT: i32 = 5;
 /// `syntaxParser`: a read, whose bytes the host thread writes a parser from.

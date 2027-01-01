@@ -10,8 +10,7 @@ use vyrn_frontend::core::{
     rows, Arg, Body, Callee, Ctor, Memory, Name, NameInfo, Place, Rhs, Site, St, Target, Val,
 };
 
-use super::Rows;
-use crate::World;
+use super::{either, set, Pass, Rows};
 
 /// A called body, ready to stand in its call's place.
 pub(super) struct Placed {
@@ -30,17 +29,66 @@ pub(super) fn placed(
     to: Name,
     gone: Option<Name>,
     body: &mut Body,
-    world: &World,
+    pass: Pass,
 ) -> Option<Placed> {
-    let Called { of, args, out, .. } = &called(rhs, body, world)?;
-    let mut stmts = falls(whole(of), *out)?;
+    put(&called(rhs, body, pass)?, to, gone, body)
+}
+
+/// The rows of `of`, whose parameters are bound to `args`, with its answer in `to`.
+/// `targets` names the function each `fn` parameter is.
+pub(super) fn side(
+    of: &Body,
+    targets: &[(Name, Target)],
+    args: Vec<(Arg, Capability)>,
+    to: Name,
+    body: &mut Body,
+) -> Option<Placed> {
+    let of = crate::core::specialize(of, targets)?;
+    let (out, made) = answers(&of, false)?;
+    if args.len() != of.params.len() {
+        return None;
+    }
+    let called = Called {
+        of: Cow::Owned(of),
+        args: Cow::Owned(args),
+        made,
+        out,
+        leaves: false,
+    };
+    put(&called, to, None, body)
+}
+
+fn put(called: &Called, to: Name, gone: Option<Name>, body: &mut Body) -> Option<Placed> {
+    let Called { of, args, out, .. } = called;
+    let mut of = Cow::Borrowed(&**of);
+    let early = returns_in_loop(whole(&of));
+    let mut stmts = match early {
+        false => falls(whole(&of), *out, None)?,
+        true => {
+            let new = of.to_mut();
+            let list = whole(new).to_vec();
+            // The answer's own name, which the caller's replaces.
+            super::another(test(&list)?, new);
+            falls(&list, *out, Some(new))?
+        }
+    };
+    let mut ends = Vec::new();
     let heap = |a: &Arg| match a {
         Arg::Val(Val::Name(n)) => Some(body.names[n.index()].heap),
         _ => None,
     };
     let lent: Vec<Option<bool>> = args.iter().map(|(a, _)| heap(a)).collect();
+    let answer = body.names[to.index()].clone();
     let mut fresh = Fresh::of(&mut body.names);
-    fresh.to.insert(*out, to);
+    match early {
+        // The branches that store the answer join in a name of their own, as those of an
+        // `if` in the source do.
+        true => {
+            let joins = fresh.bind(*out, &answer);
+            ends.push(St::Let(to, Rhs::Val(Val::Name(joins))));
+        }
+        false => _ = fresh.to.insert(*out, to),
+    }
     let params = stmts.len();
     for ((p, (arg, _)), lent) in of.params.iter().zip(args.iter()).zip(lent).rev() {
         match (arg, gone) {
@@ -71,14 +119,15 @@ pub(super) fn placed(
         fresh.bind(Name(i as u32), info);
     }
     fresh.rows(&mut stmts[n..])?;
+    stmts.extend(ends);
     let made =
         |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if *n == to && vs.is_empty());
     let at = stmts.iter().position(made);
-    let answer = &of.names[out.index()];
+    let answer = of.names.get(out.index());
     Some(Placed {
         rows: stmts,
         made: at,
-        grows: answer.binding.filter(|_| answer.grows),
+        grows: answer.filter(|a| a.grows).and_then(|a| a.binding),
     })
 }
 
@@ -90,8 +139,10 @@ pub(super) struct Called<'a> {
     args: Cow<'a, [(Arg, Capability)]>,
     /// The row of [`whole`] that makes the answer an empty array.
     made: Option<usize>,
-    /// The name it answers.
+    /// The name it answers, or one past its names if its returns answer several values.
     out: Name,
+    /// Whether the loop that reads an argument may end early ([`Pass::leaves`]).
+    leaves: bool,
 }
 
 impl Called<'_> {
@@ -109,13 +160,16 @@ impl Called<'_> {
         let (Some(i), None) = (at.next(), at.next()) else {
             return None;
         };
-        let r = super::read_once(whole(&self.of), 0, self.of.params[i])?;
-        Some(Rows(r.turn, &self.of))
+        let r = super::read_once(whole(&self.of), 0, self.of.params[i], self.leaves)?;
+        match r.turn {
+            Cow::Borrowed(turn) => Some(Rows(turn, &self.of)),
+            Cow::Owned(_) => None,
+        }
     }
 }
 
 /// The function the call `rhs` in `body` runs, `None` where its body cannot be placed.
-pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<Called<'a>> {
+pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, pass: Pass<'a>) -> Option<Called<'a>> {
     let Rhs::Call {
         args,
         kind: Callee::Fn(_),
@@ -126,14 +180,15 @@ pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<
     else {
         return None;
     };
+    let world = pass.world;
     let of = world.body_at(world.summaries().runs(rhs)?)?;
     let read = args.iter().all(|(_, c)| *c == Capability::Read);
     if !read || of.id == body.id || !of.lambdas.is_empty() {
         return None;
     }
     // A function argument copies the body, so its shape is asked first.
-    let (_, made) = answers(of)?;
-    let loops = |p: &Name| super::read_once(whole(of), 0, *p).is_some();
+    let (_, made) = answers(of, pass.leaves)?;
+    let loops = |p: &Name| super::read_once(whole(of), 0, *p, pass.leaves).is_some();
     if made.is_none() && !of.params.iter().any(loops) {
         return None;
     }
@@ -159,7 +214,7 @@ pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<
     if args.len() != of.params.len() || !of.params.iter().all(plain) {
         return None;
     }
-    let (out, made) = answers(&of)?;
+    let (out, made) = answers(&of, pass.leaves)?;
     // A check that fails names its line, which is one of its own body's file.
     let checks = |(s, _): (&St, _)| matches!(s, St::Check(c) if c.runs());
     if of.file != body.file && rows(whole(&of)).any(checks) {
@@ -170,12 +225,17 @@ pub(super) fn called<'a>(rhs: &'a Rhs, body: &Body, world: &'a World) -> Option<
         args,
         made,
         out,
+        leaves: pass.leaves,
     })
 }
 
 /// The name `of` answers at its end, and the row of [`whole`] that makes it an empty array.
-fn answers(of: &Body) -> Option<(Name, Option<usize>)> {
+/// `early`: a body that returns inside a loop answers too.
+fn answers(of: &Body, early: bool) -> Option<(Name, Option<usize>)> {
     let list = whole(of);
+    if returns_in_loop(list) {
+        return early.then_some((Name(of.names.len() as u32), None));
+    }
     let Some(St::Return {
         value: Some(Val::Name(out)),
         ..
@@ -188,8 +248,24 @@ fn answers(of: &Body) -> Option<(Name, Option<usize>)> {
     Some((*out, list.iter().position(makes)))
 }
 
+/// Whether a loop of `ss` holds a return.
+fn returns_in_loop(ss: &[St]) -> bool {
+    let returns = |b: &[St]| rows(b).any(|(s, _)| matches!(s, St::Return { .. }));
+    rows(ss).any(|(s, _)| matches!(s, St::Loop { body, .. } if returns(body)))
+}
+
+/// The name of a test in `ss`.
+fn test(ss: &[St]) -> Option<Name> {
+    rows(ss).find_map(|(s, _)| match s {
+        St::If {
+            cond: Val::Name(n), ..
+        } => Some(*n),
+        _ => None,
+    })
+}
+
 /// The rows of `of`, without the blocks around all of them.
-fn whole(of: &Body) -> &[St] {
+pub(super) fn whole(of: &Body) -> &[St] {
     let mut whole = &of.stmts[..];
     while let [St::Block {
         body,
@@ -204,8 +280,9 @@ fn whole(of: &Body) -> &[St] {
 
 /// `list`, a list that ends with a return of `out`, with each return a fall
 /// through its end: what follows an `if` that returns is its other branch.
-/// `None` for a return this cannot turn, such as one in a loop.
-fn falls(list: &[St], out: Name) -> Option<Vec<St>> {
+/// `None` for a return this cannot turn. `early` holds the names of the rows if one is in a
+/// loop: what follows the loop runs only where it did not return.
+fn falls(list: &[St], out: Name, mut early: Option<&mut Body>) -> Option<Vec<St>> {
     let returns = |ss: &[St]| rows(ss).any(|(s, _)| matches!(s, St::Return { .. }));
     let mut new = Vec::with_capacity(list.len());
     for (i, s) in list.iter().enumerate() {
@@ -214,6 +291,36 @@ fn falls(list: &[St], out: Name) -> Option<Vec<St>> {
                 value: Some(Val::Name(n)),
                 ..
             } if *n == out && i + 1 == list.len() => return Some(new),
+            St::Return { value, .. } if early.is_some() && i + 1 == list.len() => {
+                new.push(set(out, value.clone()?));
+                return Some(new);
+            }
+            St::Loop {
+                body,
+                site,
+                invariant,
+                lanes,
+            } if returns(body) => {
+                let names = early.as_deref_mut()?;
+                let mut turn = body.clone();
+                let own = binds(body).into_iter().collect();
+                let mut after = Vec::new();
+                super::waits(&mut turn, &own, &mut after, test(body)?, names)?;
+                // The rows of a reader's head stand together before its loop.
+                new.splice(0..0, after.iter().map(|(flag, _)| super::off(*flag)));
+                new.push(St::Loop {
+                    body: turn,
+                    site: *site,
+                    invariant: invariant.clone(),
+                    lanes: lanes.clone(),
+                });
+                let mut rest = falls(&list[i + 1..], out, early.as_deref_mut())?;
+                for (flag, then) in after.into_iter().rev() {
+                    rest = vec![either(flag, falls(&then, out, early.as_deref_mut())?, rest)];
+                }
+                new.extend(rest);
+                return Some(new);
+            }
             // A placed release of an exit the body has not any more.
             St::Row { name, holes, .. } => {
                 new.push(St::Drop(*name, Site::None, 0, Some(holes.clone())))
@@ -225,10 +332,15 @@ fn falls(list: &[St], out: Name) -> Option<Vec<St>> {
                 site,
             } if returns(then) != returns(els) => {
                 let rest = &list[i + 1..];
-                let go_on = |b: &[St]| falls(&[b, rest].concat(), out);
                 let (then, els) = match returns(then) {
-                    true => (falls(then, out)?, go_on(els)?),
-                    false => (go_on(then)?, falls(els, out)?),
+                    true => (
+                        falls(then, out, early.as_deref_mut())?,
+                        falls(&[els, rest].concat(), out, early.as_deref_mut())?,
+                    ),
+                    false => (
+                        falls(&[then, rest].concat(), out, early.as_deref_mut())?,
+                        falls(els, out, early.as_deref_mut())?,
+                    ),
                 };
                 new.push(St::If {
                     cond: cond.clone(),
@@ -243,7 +355,11 @@ fn falls(list: &[St], out: Name) -> Option<Vec<St>> {
                 memory: Memory::Around,
                 ..
             } if returns(body) => {
-                new.extend(falls(&[body, &list[i + 1..]].concat(), out)?);
+                new.extend(falls(
+                    &[body, &list[i + 1..]].concat(),
+                    out,
+                    early.as_deref_mut(),
+                )?);
                 return Some(new);
             }
             s if returns(std::slice::from_ref(s)) => return None,
@@ -280,6 +396,13 @@ impl<'a> Fresh<'a> {
             to: HashMap::new(),
             names,
         }
+    }
+
+    /// The name `to` for `n` alone.
+    pub(super) fn one(names: &'a mut Vec<NameInfo>, n: Name, to: Name) -> Self {
+        let mut f = Fresh::of(names);
+        f.to.insert(n, to);
+        f
     }
 
     /// A copy of the rows `ss` that binds names of its own.
@@ -338,7 +461,7 @@ impl<'a> Fresh<'a> {
 
     /// Renames in each row of `ss`. `None` for a row whose names it cannot
     /// reach: a clause's check that runs, a call through a function value, a wait.
-    fn rows(&self, ss: &mut [St]) -> Option<()> {
+    pub(super) fn rows(&self, ss: &mut [St]) -> Option<()> {
         for s in ss {
             match s {
                 St::Let(n, rhs) => {

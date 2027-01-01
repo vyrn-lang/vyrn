@@ -1,0 +1,12 @@
+import { print } from "std/io"
+import { syntax } from "std/syntax"
+import { LedgerText, parsedLedger } from syntax("../guide/ledger.syntax")
+
+fn payments(text: LedgerText) -> Int64 {
+    return parsedLedger(text).payments.length
+}
+
+fn main() -> Int64 {
+    print(payments("pay rent 1200 pay 85 power"))
+    return 0
+}

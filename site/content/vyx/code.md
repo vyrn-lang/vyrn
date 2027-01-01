@@ -14,7 +14,7 @@ order: 1
 The tag starts with `code.` because the file imports the folder under that name. If all of your components use the folder, make it their kit instead, and write `<Code>`:
 
 ```vyrn
-import { shop } from componentsWith("./components", "std/codekit")
+import { shop } from components("./components", "std/codekit")
 ```
 
 ## Languages {#languages}

@@ -1,0 +1,24 @@
+// std/net's own bodies, which a check does not read again, put a value into an
+// `any Output`, and the call that waits on it is a call that waits.
+import { print } from "std/io"
+import { Connection, NetError, Output, Socket } from "std/net"
+import { join } from "std/task"
+
+fn pour(o: consume any Output) -> Result<Bool, NetError> {
+    return await o.write(bytes("hello"))
+}
+
+fn send() -> Result<Bool, NetError> {
+    let c = await Connection.openPath("no-such-socket")?
+    let d = c.directions()
+    let t = fork pour(consume d.output)
+    return await join(t)
+}
+
+fn main() -> Int64 {
+    match await send() {
+        Ok(_) => print("sent"),
+        Err(_) => print("no connection"),
+    }
+    return 0
+}

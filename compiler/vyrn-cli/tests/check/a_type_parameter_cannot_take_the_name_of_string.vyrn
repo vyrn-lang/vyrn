@@ -1,0 +1,8 @@
+// The parameter of a type and an associated type take no built-in type's name either.
+type Pair<String> = { a: String }
+
+protocol Holds {
+    type Bool
+}
+
+fn main() -> Int64 { return 0 }

@@ -1441,6 +1441,18 @@ fn census() -> Vec<Row> {
             "a region with an `else` may not take `text` from outside it, because the `else` finds it as it was before the region",
             Kernel::Its,
         ),
+        row(
+            "r415_an_import_of_no_std_module.vyrn",
+            "an import names a module that std has",
+            "std has no module `std/nowhere`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r416_an_import_of_a_name_from_another_std_module.vyrn",
+            "an import of a std module that does not exist is told where its names are",
+            "std has no module `std/filesystem`: import `readFile` from `std/fs`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -1463,7 +1475,7 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         ("r113_an_interpolated_value_with_no_to_string.vyrn", "4:16"),
         (
             "r100_a_variant_of_an_enum_the_module_does_not_import.vyrn",
-            "12:9",
+            "13:9",
         ),
         (
             "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",
@@ -3810,8 +3822,8 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
         "out.validator = true",
         "out.validator = 5",
     );
-    let import = "import { Route, Policy } from \"std/http\"\n\n";
-    let call = "fn tagged(r: Route) -> Route {\n    return r.etag()\n}\n\n";
+    let import = "import { Route } from \"std/http\"\n\n";
+    let call = "fn tagged(r: consume Route) -> Route {\n    return r.etag()\n}\n\n";
     let main = "fn main() -> Int64 {\n    return 0\n}\n";
     let quiet = format!("{import}{main}");
     let calls = format!("{import}{call}{main}");
@@ -4018,6 +4030,27 @@ fn a_static_member_reads_its_impls_constant() {
     );
 }
 
+/// A tag's hole takes what `print` takes: a number `Value` has no case for was
+/// refused, with the advice to write an `impl Show` that it has.
+#[test]
+fn a_template_hole_takes_what_print_takes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_template_hole_takes_what_print_takes.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said,
+        "int 1;text kk;text kkz;bool true;text qq;text xx;\n\
+         text own;text Point { x: 1, name: qq };text [xx, y];text LOUD;int 4;\
+         text Some { value: 2 };\n\
+         int 200;int -5;text 7;text 1.5;text 2.5;\n\
+         int 4;int 4;int 3;int 3;text 1.25;text 1.25;text kk;text kk;\
+         text Point { x: 1, name: qq };text Point { x: 1, name: qq };\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// `Name?(v)` takes a type over any number, not over `Int64` alone.
 #[test]
 fn a_try_construction_takes_every_scalar_base() {
@@ -4054,15 +4087,8 @@ fn std_module_run(tag: &str, module: &str, lib: &str, root: &str) -> (i32, Strin
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {
     let std_dir = dir.join("std");
-    std::fs::create_dir_all(&std_dir).expect("create the std copy");
     let repo_std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    for e in std::fs::read_dir(repo_std).expect("read std") {
-        let e = e.expect("a std entry").path();
-        if e.is_file() {
-            let name = e.file_name().expect("a std file name");
-            std::fs::copy(&e, std_dir.join(name)).expect("copy a std file");
-        }
-    }
+    common::copy_dir(&repo_std, &std_dir);
     std_dir
 }
 
@@ -4137,14 +4163,15 @@ fn a_std_function_with_a_result_clause_may_not_go() {
 /// outside the build proved only the recorded one.
 #[test]
 fn a_std_parameter_clause_may_not_strengthen() {
-    let from = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0,";
-    let to = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0 && value < 9,";
+    let from = "fn parseFloat64Range(\n    s: String,\n    start: Int64 where value >= 0,";
+    let to =
+        "fn parseFloat64Range(\n    s: String,\n    start: Int64 where value >= 0 && value < 9,";
     let std = EditedStd::new("law-requires", "num", from, to);
     let (ok, err) = std.run(&["check", "std/num.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/num.vyrn:579:0: `parseInt64Range` requires `value < 9` of `start`, which `laws.lock` \
+        "std/num.vyrn:534:0: `parseFloat64Range` requires `value < 9` of `start`, which `laws.lock` \
          does not record and a caller outside the build may not prove\n  \
          fix: `vyrn laws accept` records the stronger requirement\n"
     );

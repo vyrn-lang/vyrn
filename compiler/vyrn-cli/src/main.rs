@@ -783,8 +783,35 @@ fn check_cmd(call: &Call) -> Outcome {
     Ok(code)
 }
 
+/// What `vyrn check` asks of a file in a language of the project, each refusal said through
+/// `p`: what the editor shows on it ([`vyrn_frontend::audience::input_check`]).
+fn checks_input(p: &Project, path: &str) -> Result<(), ExitCode> {
+    let file = dos_to_slash(path);
+    let claim = vyrn_frontend::audience::language_claim(p.manifest.as_ref(), &file);
+    let found = claim.as_ref().and_then(|c| {
+        let engine = Some(&*engine());
+        vyrn_frontend::audience::input_check(c, &file, &p.opts, &p.resolver, engine)
+    });
+    let mut refused = match found {
+        Some(Ok(reports)) if reports.is_empty() => return Ok(()),
+        Some(Ok(reports) | Err(reports)) => reports,
+        None => vec![Diagnostic::error(0, 0, "check", p.unchecked(&file))],
+    };
+    // The module names the file by its whole or its shortest path, and a refusal by the
+    // written one.
+    let names = [absolute(&file), loader::normalize(&file)];
+    for d in &mut refused {
+        d.file.take_if(|f| names.contains(f));
+    }
+    p.say(&refused, &file, "");
+    Err(ExitCode::FAILURE)
+}
+
 /// What `vyrn check` asks of the program at `path`, each refusal said through `p`.
 fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
+    if p.language(path).is_some() {
+        return checks_input(p, path);
+    }
     // A pass after the load refuses in text, with no line of its own.
     let passed = |r: Result<(), String>| match (r, &p.json) {
         (Err(e), Some(_)) => {
@@ -1111,6 +1138,41 @@ impl Project {
         self.reported(root, loaded).map_err(|_| ExitCode::FAILURE)
     }
 
+    /// What reads the file at `path` where it is no Vyrn program: the module a `languages`
+    /// entry names, or `None` in it for plain text ([`vyrn_frontend::manifest::language_of`]).
+    fn language(&self, path: &str) -> Option<Option<String>> {
+        let of = vyrn_frontend::manifest::language_of;
+        of(self.manifest.as_ref(), &dos_to_slash(path)).map(|(_, module)| module)
+    }
+
+    /// Why `vyrn check` says nothing of `file`, whose language states no check.
+    fn unchecked(&self, file: &str) -> String {
+        match self.language(file).flatten() {
+            Some(m) => format!("`{m}` reads this file, and it states no grammar and no check"),
+            None => "`languages` in vyrn.json leaves this file as plain text".to_string(),
+        }
+    }
+
+    /// Refuses a file in another language where a command takes a Vyrn program.
+    fn is_program(&self, path: &str) -> Result<(), String> {
+        let Some(module) = self.language(path) else {
+            return Ok(());
+        };
+        let why = match module {
+            Some(m) => {
+                format!(
+                    "this file is not a Vyrn program: `{m}` reads it, and `vyrn check` checks it"
+                )
+            }
+            None => self.unchecked(path),
+        };
+        Err(self.say(
+            &[Diagnostic::error(0, 0, "load", why)],
+            &dos_to_slash(path),
+            "",
+        ))
+    }
+
     /// Hands a load's diagnostics to the reader: as [`print_diagnostics`] does, or
     /// as the objects `check --json` prints, each once.
     fn say(&self, diags: &[Diagnostic], root_key: &str, marker: &str) -> String {
@@ -1207,6 +1269,7 @@ impl Project {
         host_calls: &'static [&'static str],
         admitted: &dyn Fn(&Diagnostic) -> bool,
     ) -> Result<Loaded, String> {
+        self.is_program(root)?;
         let opts = loader::LoadOptions {
             expansions: Expansions::shared(),
             host_calls,
@@ -1222,6 +1285,7 @@ impl Project {
 
     /// Every module `root` reaches, loaded and not checked.
     fn graph(&self, root: &str, source: &str) -> Result<loader::ModuleGraph, ExitCode> {
+        self.is_program(root).map_err(|_| ExitCode::FAILURE)?;
         let key = dos_to_slash(root);
         let graph =
             loader::module_graph(source, &key, &self.opts, &self.resolver, Some(&*engine()));
@@ -1998,6 +2062,13 @@ fn why_cost(flags: GlobalFlags, file: &str) -> Outcome {
         println!("  {name}: trap-free: {trap}; kernel: {kernel}");
         for note in world.contract_notes(v.id) {
             println!("    {}", note.text());
+        }
+    }
+    for (id, notes) in insight::theorems(&program, &world) {
+        let name = program.functions[id.index()].name.clone();
+        let name = program.spellings.speech(None).name(&name);
+        for (line, note) in notes {
+            println!("  {name}: line {line}: {note}");
         }
     }
     for d in program.type_decls.iter().filter(|d| d.module.is_none()) {
@@ -3171,10 +3242,6 @@ fn scan_doc_dir(dir: &str, prefix: &str) -> Result<Vec<DocModule>, ExitCode> {
     let mut out = Vec::new();
     for p in files_under(Path::new(dir), &["vyrn"]) {
         let rel = rel_name(&p, &base);
-        // A fenced module has no reader outside the compiler.
-        if vyrn_frontend::loader::is_fenced(&format!("{prefix}{rel}")) {
-            continue;
-        }
         let source = match std::fs::read_to_string(&p) {
             Ok(s) => s,
             Err(e) => {
@@ -3182,10 +3249,11 @@ fn scan_doc_dir(dir: &str, prefix: &str) -> Result<Vec<DocModule>, ExitCode> {
                 return Err(ExitCode::FAILURE);
             }
         };
-        out.push(DocModule {
-            name: format!("{prefix}{rel}"),
-            source,
-        });
+        let name = format!("{prefix}{rel}");
+        if !prefix.is_empty() && !vyrn_frontend::loader::documented(&name, &source) {
+            continue;
+        }
+        out.push(DocModule { name, source });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)

@@ -27,6 +27,9 @@ double vyrn_window_tell(int64_t id, int32_t what);
    layer, and then the window, which is seen from here on. From here on `vyrn_window_show` fails. 0 where it cannot. */
 enum { VYRN_SYSTEM_WINDOWS = 1, VYRN_SYSTEM_X11, VYRN_SYSTEM_WAYLAND, VYRN_SYSTEM_MACOS };
 int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n);
+/* One renderer more, or one less, draws into the window. While there is one, `vyrn_window_close` only
+   hides it. */
+void vyrn_window_keep(int64_t id, bool on);
 bool vyrn_window_title(int64_t id, const char* title);
 bool vyrn_window_full(int64_t id, bool on);
 bool vyrn_window_typing(int64_t id, bool on);
@@ -35,7 +38,7 @@ bool vyrn_window_caret(int64_t id, double x, double y, double w, double h);
 /* Pixels of `0xAARRGGBB`. */
 bool vyrn_window_icon(int64_t id, const uint32_t* pixels, int64_t n, int32_t w, int32_t h);
 
-/* The next event within `wait` milliseconds, or whenever one comes if `wait` is below 0: its
+/* The next event within `wait` milliseconds: its
    kind, or 0. Its window and its numbers go to `words` and `at`, as the kinds below say. */
 enum { VYRN_WINDOW_WORDS = 6, VYRN_WINDOW_PLACES = 5 };
 enum {

@@ -5,6 +5,9 @@ The command line is a record type, and `@cli` writes its parser and help.
 ```vyrn
 import { cli } from "std/cli"
 
+/// The port to listen on.
+export type Port = Int64 where value > 0 && value <= 65535
+
 @cli
 export type Serve = { port: Port, verbose: Bool }
 ```
@@ -26,7 +29,7 @@ the declaration:
   order and skipped on collision. `-h` is reserved for `--help`.
   `@Opt { short: "H" }` on a field names its short letter instead, before
   any first byte is taken, and `@Opt { short: "" }` turns the short form off.
-- An unknown option is an `Issue`: unlike `std/args`, a spec exists.
+- An unknown option is an `Issue`.
 - `T` is any type with an `impl Parse` (`std/parse`), or a refinement type
   over one. Its `parse` reads the text, and a refusal says what its `expects`
   does.

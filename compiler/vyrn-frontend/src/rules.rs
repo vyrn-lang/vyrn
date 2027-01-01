@@ -915,10 +915,6 @@ rules! {
     ContractOfName {} "`contractOf` needs a contract name";
     ToJsonArity { got } "`toJson` takes 1 argument (a value), got {got}";
     ToJsonUncodable { off } "`toJson` cannot encode `{off}` (not a codable type)";
-    ValueType { t } "`value` boxes an Int64, Bool, or String, found {t}";
-    ValueTypeNoShow { t, key }
-        "`value` boxes an Int64, Bool, or String, found {t}: say how it renders \
-        with `impl Show for {key}`";
     ListType { other } "`@list` needs an Array, found {other}";
     SomePayload { aty, want } "`Some` payload is {aty} but Option<{want}> was expected";
     InferVariant { name }
@@ -1494,11 +1490,6 @@ rules! {
         may state a theorem the logic takes with no proof"
         fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
-    SimdNeedsCount {} "`Simd` needs its number of lanes: `Simd<Float32, 4>`";
-    BoundedArrayNeedsCapacity {}
-        "`BoundedArray<T, N>` needs an inline capacity, e.g. \
-        `BoundedArray<Int64, 16>`";
-    NeedsField { name } "`{name}` needs at least one field, e.g. `{name}<T, field>`";
     NestingTooDeep { max } "nesting exceeds {max} levels";
     AwaitNotCall {} "`await` marks a call: write `await f(..)`";
     ForkNotCall { operand }
@@ -1571,6 +1562,8 @@ rules! {
         likely imports itself with a growing argument";
     ImportCycle { cycle, key } "import cycle: {cycle} -> {key}";
     CannotLoad { key, why } "cannot load `{key}`: {why}";
+    NoStdModule { module } "std has no module `{module}`";
+    MovedStdModule { module, homes } "std has no module `{module}`: import {homes}";
     LawLost { name, clause, lock }
         "`{name}` no longer promises `{clause}`, which `{lock}` records and a caller \
         outside the build may rest on"
@@ -1717,9 +1710,9 @@ rules! {
     NotImported { what, name, def_module }
         "{what} `{name}` is defined in `{def_module}` but not \
         imported here: add it to an `import {{ .. }} from` list";
-    NotImportedList { what, name, list }
-        "{what} `{name}` is defined in `{list}` but not imported here: add \
-        it to an `import {{ .. }} from` list";
+    MemberNotImported { name, protocol, module, others }
+        "`{name}` is a member of the protocol `{protocol}`, which is not imported here: add \
+        `import {{ {protocol} }} from \"{module}\"`{others}";
     MockOutsideTest { verb, name }
         "`{verb}` is only available inside a `test` block, and `{name}` calls it";
     MockNoFunction { verb }
@@ -1757,9 +1750,10 @@ rules! {
         fix "`{s}.copy()` if both sides need a value";
     // A use after a placed release.
     Released { s, what } "`{s}` is {what} here after it was released";
-    // A read of an alias whose place was written, at the write.
-    AliasRead { place, s, here, what, src, at }
-        "`{place}` is written here while `{s}` still reads out of it\nline {here}: ... and \
+    // A read of an alias whose place was written, at the write. `written` says who
+    // writes: this line, or another task during its `await`.
+    AliasRead { place, written, s, here, what, src, at }
+        "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here"
         fix "`{src}.copy()` on line {at}, so `{s}` is a value of its own";
     // An operand that a later operand of its expression writes, at the operand.
@@ -1773,8 +1767,8 @@ rules! {
         read what it frees"
         fix "`{s}.copy()` for the `consume` parameter";
     // An argument that reads a global the callee stores into.
-    StateRead { place, s, here, what }
-        "`{place}` is written here while `{s}` still reads out of it\nline {here}: ... and \
+    StateRead { place, written, s, here, what }
+        "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here";
     WholeWithHole { s, path, here, l }
         "`{s}{path}` was taken out of `{s}` here\nline {here}: ... and `{s}` is used as a \

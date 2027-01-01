@@ -1,0 +1,28 @@
+// A type that waits still needs the `await` in the generic function, and an
+// `await` on a call of a known type that never waits is still refused.
+import { Duration } from "std/duration"
+import { sleep } from "std/task"
+
+protocol Source {
+    fn next(self) -> Int64
+}
+
+type Here = { n: Int64 }
+type Far = { n: Int64 }
+
+impl Source for Here {
+    fn next(self) -> Int64 { return self.n }
+}
+
+impl Source for Far {
+    fn next(self) -> Int64 {
+        await sleep(Duration.millis(1))
+        return self.n
+    }
+}
+
+fn forgets<S: Source>(s: S) -> Int64 { return s.next() }
+
+fn main() -> Int64 {
+    return forgets(Here { n: 1 }) + await forgets(Far { n: 2 }) + await Here { n: 1 }.next()
+}

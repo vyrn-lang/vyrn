@@ -1,11 +1,12 @@
 // A copy of a value that holds one is no call that `await` can mark.
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 type Tag = { n: Int64 }
 
 impl Copy for Tag {
     fn copy(self) -> Tag {
-        await sleep(1)
+        await sleep(Duration.millis(1))
         return Tag { n: self.n }
     }
 }

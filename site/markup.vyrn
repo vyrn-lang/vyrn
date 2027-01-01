@@ -1,6 +1,6 @@
-import { vyxHints, vyxHintsWith } from "std/vyx-hints"
+import { vyxHints } from "std/vyx-hints"
 import * as siteMarkup from vyxHints("./app")
-import * as demoMarkup from vyxHintsWith("./demos", "std/uikit")
+import * as demoMarkup from vyxHints("./demos", "std/uikit")
 import { print } from "std/io"
 
 fn main() -> Int64 {

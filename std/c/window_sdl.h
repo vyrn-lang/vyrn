@@ -143,6 +143,7 @@ typedef union SDL_Event {
     X(SDL_Window*, SDL_CreateWindow, (const char*, int, int, uint64_t)) \
     X(void, SDL_DestroyWindow, (SDL_Window*)) \
     X(bool, SDL_ShowWindow, (SDL_Window*)) \
+    X(bool, SDL_HideWindow, (SDL_Window*)) \
     X(uint32_t, SDL_GetWindowID, (SDL_Window*)) \
     X(float, SDL_GetWindowPixelDensity, (SDL_Window*)) \
     X(float, SDL_GetWindowDisplayScale, (SDL_Window*)) \

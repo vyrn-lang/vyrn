@@ -1,29 +1,30 @@
-import { sleep, newBell, awaitBell, ringBell, timeout, join } from "std/task"
+import { Duration } from "std/duration"
+import { Bell, sleep, timeout, join } from "std/task"
 import { print } from "std/io"
 
 let mut got: Array<Int64> = []
 
-let news = newBell()
+let news = Bell.new()
 
 fn waiter(n: Int64) -> Int64 {
     while got.length == 0 {
-        await awaitBell(news)
+        await news.wait()
     }
     print("\{n} woke")
     return n
 }
 
 fn quiet() {
-    await awaitBell(newBell())
+    await Bell.new().wait()
 }
 
 fn main() -> Int64 {
     let a = fork waiter(1)
     let b = fork waiter(2)
-    match await timeout(5, fork quiet()) { Some(_) => print("rang"), None => print("gave up") }
-    ringBell(news)
-    await sleep(5)
+    match await timeout(Duration.millis(5), fork quiet()) { Some(_) => print("rang"), None => print("gave up") }
+    news.ring()
+    await sleep(Duration.millis(5))
     got.push(1)
-    ringBell(news)
+    news.ring()
     return await join(a) + await join(b)
 }

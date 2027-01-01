@@ -51,6 +51,7 @@ const wasi = {
     view().setUint32(outFd, 7, true);
     return 0;
   },
+  path_filestat_get: () => 44, // ENOENT: asked only about a path that did not open
   fd_write: (fd, iovs, n, nw) => {
     const v = view();
     let written = 0;

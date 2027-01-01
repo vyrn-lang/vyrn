@@ -1,0 +1,22 @@
+{
+  "names": ["syntax"],
+  "files": ["syntax"],
+  "start": "code",
+  "contexts": {
+    "code": {
+      "numbers": true,
+      "capital": "type",
+      "label": "property",
+      "words": {
+        "keyword": "syntax keyword token nest expect row climb left right many until list sep recover fail embed split"
+      },
+      "rules": [
+        { "text": "//", "to": "text/line" },
+        { "text": "'", "to": "text/quoted" },
+        { "text": "[", "to": "class" },
+        { "text": "^", "when": "letter", "paint": "function", "name": "function" }
+      ]
+    },
+    "class": { "paint": "string", "escape": "\\", "line": true, "rules": [{ "text": "]", "back": true }] }
+  }
+}

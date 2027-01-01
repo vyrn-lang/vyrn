@@ -178,14 +178,49 @@ pub struct Carried {
 /// host import `extern`, and an intrinsic the first capability its `effects`
 /// clause names (`hostFetch`, `net`). An `export extern fn` has a body and is an ordinary
 /// function a page may also call.
+///
+/// A private intrinsic is a detail of its module, so each function of the module
+/// that calls it carries what it does, and [`carried`] names that function at its
+/// caller: `readFile`, not the intrinsic under it.
 pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String, Capability> {
-    (program.functions.iter().chain(program.intrinsics()))
-        .filter_map(|f| {
-            let cap = crate::effects::declared(f)?
-                .iter()
-                .find_map(Capability::of)?;
-            Some((f.name.to_string(), cap))
-        })
+    let mut out: std::collections::HashMap<String, Capability> =
+        (program.functions.iter().chain(program.intrinsics()))
+            .filter_map(|f| {
+                let cap = crate::effects::declared(f)?
+                    .iter()
+                    .find_map(Capability::of)?;
+                Some((f.name.to_string(), cap))
+            })
+            .collect();
+    let hidden = hidden(program);
+    let users = (program.functions.iter())
+        .filter(|f| f.exported && !f.is_gen && hidden.iter().any(|h| h.module == f.module));
+    let mut found: Vec<(String, Capability)> = Vec::new();
+    for f in users {
+        let Some(mut body) = f.body.written().cloned() else {
+            continue;
+        };
+        crate::project::walk_block(&mut body, &mut |e| {
+            if let crate::ast::Expr::Call { name, .. } = e {
+                if hidden.iter().any(|h| h.name == *name) {
+                    found.push((f.name.to_string(), out[name.as_str()]));
+                }
+            }
+        });
+    }
+    out.extend(found);
+    out
+}
+
+/// The private intrinsics of `program` that carry a capability.
+fn hidden(program: &Program) -> Vec<&crate::ast::Function> {
+    let carries = |f: &crate::ast::Function| {
+        crate::effects::declared(f).is_some_and(|e| e.iter().any(|a| Capability::of(a).is_some()))
+    };
+    // Before the link a module's own intrinsics stand among its functions.
+    (program.functions.iter().filter(|f| f.is_intrinsic))
+        .chain(program.intrinsics())
+        .filter(|f| !f.exported && carries(f))
         .collect()
 }
 
@@ -229,12 +264,19 @@ pub fn carried(
 
     let mut out: Vec<Carried> = Vec::new();
 
+    let hidden: Vec<_> = hidden(program).iter().map(|f| f.name.clone()).collect();
     for f in &mut program.functions {
         if f.is_gen {
             continue;
         }
+        let exported = f.exported;
         if let Some(b) = f.body.written_mut() {
-            crate::project::walk_block(b, &mut |e| visit(e, &mut out));
+            crate::project::walk_block(b, &mut |e| match e {
+                // Named at the callers of `f` ([`declared_carriers`]).
+                crate::ast::Expr::Call { name, .. }
+                    if exported && hidden.iter().any(|h| h.as_str() == name.as_str()) => {}
+                _ => visit(e, &mut out),
+            });
         }
     }
     for im in &mut program.impls {

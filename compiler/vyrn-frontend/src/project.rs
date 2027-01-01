@@ -385,6 +385,55 @@ impl Expansions {
         Some(e)
     }
 
+    /// Writes each kept tree of the expansion units `units` again through `f`. A
+    /// pass that rewrites the program's calls after the check meets those of the
+    /// trees here. The nodes keep their ids.
+    pub(crate) fn rewrite(
+        &self,
+        units: &std::collections::HashSet<u32>,
+        mut f: impl FnMut(&mut Block),
+    ) {
+        fn put<T: Clone>(at: &mut &'static T, write: impl FnOnce(&mut T)) {
+            let mut tree = (*at).clone();
+            write(&mut tree);
+            *at = Box::leak(Box::new(tree));
+        }
+        let stmts = |ss: &mut Vec<Stmt>, f: &mut dyn FnMut(&mut Block)| {
+            let mut b = Block {
+                id: Id::NEW,
+                stmts: std::mem::take(ss),
+            };
+            f(&mut b);
+            *ss = b.stmts;
+        };
+        let expr = |e: &mut Expr, f: &mut dyn FnMut(&mut Block)| {
+            let mut one = vec![Stmt::expr(std::mem::replace(e, Expr::int(0)))];
+            stmts(&mut one, f);
+            if let Some(Stmt::Expr(back, _)) = one.pop() {
+                *e = back;
+            }
+        };
+        let mut t = self.write();
+        let held = |anchor: &NodeId| units.contains(&anchor.expansion_unit());
+        for (_, p) in t.sites.iter_mut().filter(|(k, _)| held(&k.0)) {
+            put(p, |p| {
+                stmts(&mut p.prologue, &mut f);
+                expr(&mut p.place, &mut f);
+            });
+        }
+        for (_, p) in t.optional.iter_mut().filter(|(k, _)| held(&k.0)) {
+            put(p, |p| {
+                stmts(&mut p.prologue, &mut f);
+                expr(&mut p.miss, &mut f);
+                stmts(&mut p.hit, &mut f);
+                expr(&mut p.place, &mut f);
+            });
+        }
+        for (_, b) in t.stores.iter_mut().filter(|(k, _)| held(k)) {
+            put(b, &mut f);
+        }
+    }
+
     /// Returns the literal [`Expansions::schema`] expanded for `call`.
     pub fn schema_at(&self, call: &Expr) -> Option<&'static Expr> {
         self.read().schemas.get(&call.id()).copied()

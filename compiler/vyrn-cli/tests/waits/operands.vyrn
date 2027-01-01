@@ -1,3 +1,4 @@
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { sleep, join, cancel } from "std/task"
 
@@ -10,7 +11,7 @@ impl Index for Row {
 }
 
 fn row(n: Int64) -> Row {
-    await sleep(20)
+    await sleep(Duration.millis(20))
     return Row { xs: ["a\{n}", "b\{n}"] }
 }
 
@@ -26,7 +27,7 @@ fn job(n: Int64) -> String {
 fn main() -> Int64 {
     print(await join(fork job(1)))
     let cut = fork job(3)
-    await sleep(30)
+    await sleep(Duration.millis(30))
     cancel(cut)
     print("main ends")
     return 0

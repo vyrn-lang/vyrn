@@ -1,0 +1,27 @@
+<script>
+import { Tab } from "std/components"
+import { Pane } from "../home"
+import { say } from "../say"
+import { markupString } from "std/html"
+
+props { label: String, tabs: Array<Tab>, panes: Array<Pane> }
+</script>
+
+<template>
+<Tabs class="switch tries" :label="label" :tabs="tabs">
+    <TabPane v-for="p in panes" :key="p.id" :id="p.id">
+        <div class="side">
+            <p v-if="p.note.byteLength > 0" class="note" v-html="say(p.note)"></p>
+            <div v-if="markupString(p.drawing).byteLength > 0" class="scene" v-html="p.drawing"></div>
+            <div v-if="p.steps.length > 0" class="player">
+                <ol>
+                    <li v-for="s in p.steps" :key="s.note" :data-at="s.at" :data-by="s.by" :data-col="s.col" :data-tag="s.tag" :data-printed="s.printed" v-html="say(s.note)"></li>
+                </ol>
+                <div><button type="button" class="go">Run</button><button type="button" class="step">Step</button></div>
+            </div>
+        </div>
+        <CodePanel :panel="p.panel"/>
+        <PanelSays :panel="p.panel"/>
+    </TabPane>
+</Tabs>
+</template>

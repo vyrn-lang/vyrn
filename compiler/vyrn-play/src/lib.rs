@@ -1767,6 +1767,9 @@ fn complete_json(src: &str, project: &Project, line: usize, col: usize) -> Strin
         for k in lexer::KEYWORDS.iter().chain(lexer::CONTEXTUAL) {
             out.push(item_json(k, "keyword", "keyword", None));
         }
+        for t in vyrn_frontend::spelled::names() {
+            out.push(item_json(t, "type", "built-in type", None));
+        }
     }
     format!("{{\"items\":[{}]}}", out.join(","))
 }

@@ -1,0 +1,6 @@
+import { print } from "std/io"
+
+fn double(n: Int64) -> Int64 effects pure {
+    print("doubling")
+    return n + n
+}
