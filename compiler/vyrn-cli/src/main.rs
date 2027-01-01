@@ -7,9 +7,9 @@
 //! The file argument is optional when a `vyrn.json` found by walking up from
 //! the current directory declares a `"main"`.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::movecheck::Host;
 use vyrn_frontend::project::Expansions;
 use vyrn_genwasm::engine;
@@ -3042,7 +3042,7 @@ enum Formatting {
 }
 
 /// The `format` rules of a directory's manifest, and that manifest's directory.
-type Styles = HashMap<PathBuf, Result<(vyrn_frontend::fmt::Style, PathBuf), String>>;
+type Styles = QuickMap<PathBuf, Result<(vyrn_frontend::fmt::Style, PathBuf), String>>;
 
 /// Formats the file at `path` by the rules of its project, which `styles` keeps for the next
 /// file of the directory. Writes nothing.
@@ -3124,13 +3124,13 @@ fn fmt_cmd(call: &Call) -> Outcome {
     }
 
     // A file named twice is one file.
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     targets.retain(|t| seen.insert(t.clone()));
     // Each file is read and formatted on its own, and reported in order.
     let done = vyrn_frontend::par::in_parallel(
         &targets,
         |path| std::fs::metadata(path).map_or(0, |m| (m.len() / FMT_BYTES) as usize),
-        HashMap::new,
+        QuickMap::default,
         |styles, path| fmt_file(path, styles),
     );
     let mut would_change: Vec<&String> = Vec::new();
@@ -3376,7 +3376,7 @@ fn closure_doc_modules(
     };
     let graph = p.graph(&root_key, &source)?;
 
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     let mut out = Vec::new();
     for (key, _imports, gen_source) in graph {
         if gen_source.is_some() || vyrn_frontend::loader::is_remote(&key) {
@@ -3488,7 +3488,8 @@ fn render_doc_page(name: &str, doc: &vyrn_frontend::ModuleDoc) -> String {
 /// Writes `files` under `out_dir`, then deletes every other `.md` there, so a
 /// regenerate converges with `--verify`.
 fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
-    let wanted: std::collections::HashSet<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    let wanted: vyrn_frontend::hash::QuickSet<String> =
+        files.iter().map(|(p, _)| p.clone()).collect();
     for (rel, content) in files {
         let path = Path::new(out_dir).join(rel);
         if let Some(dir) = path.parent() {
@@ -3518,8 +3519,9 @@ fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
 /// `--verify`: exit 1 if `out_dir`'s `.md` files differ from `files` (missing,
 /// extra, or content).
 fn verify_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
-    let wanted: std::collections::HashSet<String> = files.iter().map(|(p, _)| p.clone()).collect();
-    let existing: std::collections::HashSet<String> =
+    let wanted: vyrn_frontend::hash::QuickSet<String> =
+        files.iter().map(|(p, _)| p.clone()).collect();
+    let existing: vyrn_frontend::hash::QuickSet<String> =
         existing_md_files(out_dir).into_iter().collect();
     let mut extra: Vec<String> = existing.difference(&wanted).cloned().collect();
     extra.sort();
@@ -5627,7 +5629,7 @@ fn place_profile(
     let path = measured.root.clone();
     // A command may run a root with more after it, which is in no file.
     let end = std::fs::read_to_string(&path).map_or(usize::MAX, |s| s.lines().count());
-    let declared: HashMap<&str, &vyrn_frontend::ast::Function> =
+    let declared: QuickMap<&str, &vyrn_frontend::ast::Function> =
         (program.functions.iter()).map(|f| (&*f.name, f)).collect();
     for f in &mut measured.funcs {
         let Some(d) = declared
@@ -5643,8 +5645,8 @@ fn place_profile(
         );
         f.line = d.line as u32;
     }
-    let mut sources: HashMap<String, Vec<String>> = HashMap::new();
-    let rows: HashMap<&str, _> = (table.iter())
+    let mut sources: QuickMap<String, Vec<String>> = QuickMap::default();
+    let rows: QuickMap<&str, _> = (table.iter())
         .map(|(id, rows)| (&*program.functions[id.index()].name, rows))
         .collect();
     for l in &mut measured.lines {

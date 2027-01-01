@@ -713,7 +713,7 @@ struct Needs {
     edges: Vec<(usize, Option<usize>)>,
     /// The two places of a unit: that it is needed, and that what it is set from, over
     /// every row that sets it, reads a needed unit.
-    units: std::collections::HashMap<Unit, [usize; 2]>,
+    units: vyrn_frontend::hash::QuickMap<Unit, [usize; 2]>,
     start: Vec<usize>,
     /// Room for the units of a row, kept from one row to the next.
     room: Vec<Unit>,

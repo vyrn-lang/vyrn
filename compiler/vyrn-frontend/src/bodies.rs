@@ -5,8 +5,8 @@
 
 use crate::ast::{Block, Body, Expr, Function, Id, NamedBlock, Program, SourceBody, Stmt, Type};
 use crate::checker::Recorded;
+use crate::hash::QuickMap;
 use crate::loader::{PLAN_BEGIN, PLAN_TEXT, RUNTIME_PREFIX};
-use std::collections::HashMap;
 
 /// The export that runs body `k` of a lifted program.
 pub fn door(k: usize) -> String {
@@ -85,7 +85,7 @@ pub fn lift(program: &mut Program, record: &mut Recorded, doors: &Doors) -> Opti
         true => &mut program.benches,
         false => &mut program.tests,
     };
-    let mut moved = HashMap::new();
+    let mut moved = QuickMap::default();
     let mut plans = Vec::new();
     for (i, b) in (0..).zip(blocks.iter_mut()).filter(|(_, b)| doors.opens(b)) {
         let k = moved.len();

@@ -18,7 +18,7 @@
 //! kernel's rules with the parameters' capabilities in place of the types:
 //! the emitter removes a call into one that passes ([`Erased`]).
 
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::{FnId, Program, Type, TypeDecl};
 use vyrn_frontend::core::check::Invariant;
@@ -255,7 +255,7 @@ pub fn table(program: &Program, world: &World) -> Vec<Verdicts> {
 /// The frames the root file's functions reach by direct calls and declared
 /// releases, numbered in the order a walk from the root frames meets them.
 struct Graph<'w> {
-    at: HashMap<FnId, usize>,
+    at: QuickMap<FnId, usize>,
     /// Per frame, its row and body.
     frames: Vec<(FnId, &'w Body)>,
     /// Per frame, its first own cause.
@@ -280,7 +280,7 @@ impl<'w> Graph<'w> {
         erased: Option<&Erased>,
     ) -> Graph<'w> {
         let mut g = Graph {
-            at: HashMap::new(),
+            at: QuickMap::default(),
             frames: Vec::new(),
             own: Vec::new(),
             hard: Vec::new(),
@@ -319,7 +319,7 @@ impl<'w> Graph<'w> {
         &mut self,
         program: &Program,
         world: &'w World,
-        types: &HashMap<String, TypeDecl>,
+        types: &QuickMap<String, TypeDecl>,
         b: &'w Body,
         erased: Option<&Erased>,
     ) -> (Option<Cause>, Option<Cause>, Vec<Call>) {
@@ -453,7 +453,7 @@ pub fn backtracks(rhs: &Rhs) -> bool {
 /// constructor takes.
 pub(crate) fn unstated(
     world: &World,
-    types: &HashMap<String, TypeDecl>,
+    types: &QuickMap<String, TypeDecl>,
     b: &Body,
     rhs: &Rhs,
 ) -> bool {
@@ -586,7 +586,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
 pub struct TrapFree<'w> {
     program: &'w Program,
     world: &'w World,
-    free: HashMap<FnId, bool>,
+    free: QuickMap<FnId, bool>,
 }
 
 impl<'w> TrapFree<'w> {
@@ -719,7 +719,7 @@ fn done(e: Effects) -> Effects {
 pub struct Erased {
     /// Per row a call for its effect runs: `None` where its calls are
     /// erased, else the first rule it fails.
-    at: HashMap<FnId, Option<Unfit>>,
+    at: QuickMap<FnId, Option<Unfit>>,
 }
 
 impl Erased {
@@ -762,7 +762,9 @@ fn effect_call(world: &World, s: &St) -> Option<FnId> {
 /// once, removes no row.
 pub fn erased(program: &Program, world: &World) -> Erased {
     if program.host.gen {
-        return Erased { at: HashMap::new() };
+        return Erased {
+            at: QuickMap::default(),
+        };
     }
     let mut called: Vec<FnId> = Vec::new();
     for b in world.stated() {
@@ -773,7 +775,7 @@ pub fn erased(program: &Program, world: &World) -> Erased {
         }
     }
     called.sort_by_key(|f| f.index());
-    let mut at = HashMap::new();
+    let mut at = QuickMap::default();
     let mut tops = Vec::new();
     for f in called {
         let local = match world.state_use(f).map(|u| done(u.effects)) {
@@ -905,7 +907,7 @@ pub fn result(program: &Program, world: &World, id: FnId) -> Option<Type> {
     let row = world.fn_rows().get(id.index());
     let (f, args) = match row.and_then(|r| r.generic.as_ref()) {
         Some((g, args)) => (*g, args.iter().cloned().collect()),
-        None => (id, HashMap::new()),
+        None => (id, QuickMap::default()),
     };
     (program.functions.get(f.index())).map(|f| vyrn_frontend::types::substitute(&f.ret, &args))
 }

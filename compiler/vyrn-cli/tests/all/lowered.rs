@@ -9,8 +9,9 @@
 
 use vyrn_frontend::loader::DiskResolver;
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_codegen::observe;
 use vyrn_frontend::ast::{Arg, Bound, Head, Program, Type, TypeDecl};
@@ -63,7 +64,7 @@ fn corpus() -> Vec<PathBuf> {
 /// Spells an instance as its callee and type arguments resolved through every alias
 /// ([`deep`]), because the backend and the lowering reach one instance by different
 /// routes (`Age` and `Int64`). Not `mangle_name`: two records mangle alike (#165).
-fn inst_key(name: &str, args: &[Bound], decls: &HashMap<String, TypeDecl>) -> String {
+fn inst_key(name: &str, args: &[Bound], decls: &QuickMap<String, TypeDecl>) -> String {
     if args.is_empty() {
         return name.to_string();
     }
@@ -227,7 +228,7 @@ fn read_in_place(f: &vyrn_frontend::ast::Function) -> bool {
 
 /// Which rule, if any, explains `a` against `b`. `None` means the gate fails.
 /// Resolve first, so an alias never looks like a default.
-fn rule(a: &Type, b: &Type, decls: &HashMap<String, TypeDecl>) -> Option<Rule> {
+fn rule(a: &Type, b: &Type, decls: &QuickMap<String, TypeDecl>) -> Option<Rule> {
     if a == b {
         return None;
     }
@@ -256,7 +257,7 @@ fn rule(a: &Type, b: &Type, decls: &HashMap<String, TypeDecl>) -> Option<Rule> {
 /// [`resolve`] at every level, not only the outermost: `Option<Response>` is not
 /// a name, so `resolve` leaves the record inside it. Bounded because a type may
 /// name itself.
-fn deep(t: &Type, decls: &HashMap<String, TypeDecl>, depth: usize) -> Type {
+fn deep(t: &Type, decls: &QuickMap<String, TypeDecl>, depth: usize) -> Type {
     if depth > 6 {
         return t.clone();
     }
@@ -492,7 +493,7 @@ fn walk(path: &std::path::Path) -> Seen {
         }
         backend.insert(k);
     }
-    let by_name: HashMap<&str, &vyrn_frontend::ast::Function> = program
+    let by_name: QuickMap<&str, &vyrn_frontend::ast::Function> = program
         .functions
         .iter()
         .map(|f| (f.name.as_str(), f))
@@ -500,7 +501,7 @@ fn walk(path: &std::path::Path) -> Seen {
     // Each instance's callers. An instance only unreached bodies call is
     // unreached, though another instance of its function runs. The body of a
     // `gen fn` is unreached too, since the compiler alone runs it.
-    let mut callers: HashMap<String, Vec<String>> = HashMap::new();
+    let mut callers: QuickMap<String, Vec<String>> = QuickMap::default();
     for inst in &lowered.instances {
         let from = inst_key(&inst.func.name, &inst.type_args, &decls);
         for (callee, solved) in &inst.calls {
@@ -747,7 +748,7 @@ fn a_program_past_the_instantiation_limit_emits_no_body() {
 #[test]
 fn the_plan_places_the_rungs_the_two_ladders_were_read_at() {
     use vyrn_frontend::layout::Rung as R;
-    let decls: HashMap<String, TypeDecl> = HashMap::new();
+    let decls: QuickMap<String, TypeDecl> = QuickMap::default();
     let plan = |a: &Type, b: &Type| vyrn_frontend::layout::coerce_plan(a, b, &decls);
     let i8t = Type::IntN {
         bits: 8,
@@ -802,7 +803,7 @@ fn coercion_census() -> Vec<CoercionSite> {
         code,
     };
     vec![
-        site("vyrn-frontend/src/layout.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &HashMap<String, TypeDecl>) -> Rung {", "shared", true, true, 70),
+        site("vyrn-frontend/src/layout.rs", "pub fn coerce_plan(from: &Type, to: &Type, types: &QuickMap<String, TypeDecl>) -> Rung {", "shared", true, true, 70),
         site("vyrn-codegen/src/direct.rs", "fn coerce(", "wasm", true, false, 186),
         site("vyrn-frontend/src/checker.rs", "fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {", "checker", false, false, 11),
     ]
