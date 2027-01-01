@@ -131,10 +131,13 @@ fn ofNodes(nodes: Array<vx.VyxNode>, faults: modify Array<Fault>) {
                 if a.name.text == "v-html" {
                     faults.push(Fault { what: "markup by `v-html`", at: a.start })
                 }
-                if let Some(v) = a.value {
-                    if written {
-                        attrs.push((a.name.text.copy(), v.text.slice(1, v.text.byteLength - 1) ?? ""))
+                if written {
+                    // `multiple` alone says what `multiple=""` does.
+                    let said = match a.value {
+                        Some(v) => v.text.slice(1, v.text.byteLength - 1) ?? "",
+                        None => "",
                     }
+                    attrs.push((a.name.text.copy(), said))
                 }
             }
             if let Some(what) = unshown(e.tag.text, attrs) {

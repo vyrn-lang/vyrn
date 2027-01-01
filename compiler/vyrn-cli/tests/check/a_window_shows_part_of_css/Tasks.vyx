@@ -7,6 +7,7 @@ props { title: String }
   <img src="a.jpg"/>
   <input type="range"/>
   <input :type="title"/>
+  <select multiple><option>a</option></select>
 </main>
 </template>
 <style>
