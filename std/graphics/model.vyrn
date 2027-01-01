@@ -1,0 +1,425 @@
+/// A 3D model as plain data: its corners, its looks, the limbs that move them and its motions. A reader of
+/// a file format makes one, and shaders draw it.
+
+import { assert } from "std/assert"
+import { Pose, Turn, pose, turnOf } from "std/graphics/pose"
+import { Png } from "std/graphics/png"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+
+/// A change of places that may turn, stretch and move: three rows of a matrix. A shader can read it.
+export type Change = { export x: Vec4, export y: Vec4, export z: Vec4 }
+
+/// A limb against the one that carries it. `size` stretches along its own three axes.
+export type Limb = { export pose: Pose, export size: Vec3 }
+
+/// A corner of a triangle. Up to four bones pull at it, each with its part of 1.
+export type Corner = {
+    export at: Vec3,
+    export normal: Vec3,
+    export u: Float32,
+    export v: Float32,
+    export look: Int32,
+    export bones: Bones,
+    export pull: Vec4,
+}
+
+export type Bones = { export a: Int32, export b: Int32, export c: Int32, export d: Int32 }
+
+/// How a surface looks. A picture is a number in `pictures`, or -1.
+export type Look = {
+    export color: Vec3,
+    export alpha: Float32,
+    export metal: Float32,
+    export rough: Float32,
+    export glow: Vec3,
+    export colors: Int64,
+    export surface: Int64,
+    export bumps: Int64,
+    export glows: Int64,
+    export shade: Int64,
+    export cut: Float32,
+    export seeThrough: Bool,
+    export bothSides: Bool,
+}
+
+/// A surface of one color and no pictures.
+export fn look(color: Vec3, metal: Float32 = 0.0, rough: Float32 = 0.6) -> Look {
+    return Look {
+        color: color,
+        alpha: 1.0,
+        metal: metal,
+        rough: rough,
+        glow: vec3(0.0, 0.0, 0.0),
+        colors: -1,
+        surface: -1,
+        bumps: -1,
+        glows: -1,
+        shade: -1,
+        cut: 0.0,
+        seeThrough: false,
+        bothSides: false,
+    }
+}
+
+/// A model of one piece that no bone moves, as a file with no more than triangles gives it.
+export fn solidModel(
+    corners: consume Array<Corner>,
+    order: consume Array<Int32>,
+    looks: consume Array<Look>,
+) -> Result<Model, ModelRefused> {
+    let rest = limb(pose(vec3(0.0, 0.0, 0.0)), vec3(1.0, 1.0, 1.0))
+    return model(ModelParts {
+        corners: corners,
+        order: order,
+        looks: looks,
+        joints: [Joint { name: "model", up: -1, rest: rest }],
+        bones: [Bone { limb: 0, back: Change.none() }],
+        motions: [],
+        pictures: [],
+    })
+}
+
+/// A corner that follows the first bone alone.
+export fn corner(
+    at: Vec3,
+    normal: Vec3,
+    u: Float32 = 0.0,
+    v: Float32 = 0.0,
+    look: Int32 = 0,
+) -> Corner {
+    return Corner {
+        at: at,
+        normal: normal,
+        u: u,
+        v: v,
+        look: look,
+        bones: Bones { a: 0, b: 0, c: 0, d: 0 },
+        pull: vec4(1.0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// A bone: the limb it follows, and the way from the corners to it.
+export type Bone = { export limb: Int64, export back: Change }
+
+/// How a track goes from one of its values to the next.
+export type Steps = "line" | "step" | "curve"
+
+/// One limb's way through a motion: places, turns or sizes at times that grow.
+export type Track = {
+    export limb: Int64,
+    export part: String,
+    export steps: String,
+    export times: Array<Float32>,
+    export values: Array<Vec4>,
+}
+
+export type Motion = { export name: String, export seconds: Float32, export tracks: Array<Track> }
+
+/// A name of a limb, and the limb that carries it: an earlier one, or -1.
+export type Joint = { export name: String, export up: Int64, export rest: Limb }
+
+/// A model as a reader of a format fills it in. `model` checks it once.
+export type ModelParts = {
+    export corners: Array<Corner>,
+    export order: Array<Int32>,
+    export looks: Array<Look>,
+    export joints: Array<Joint>,
+    export bones: Array<Bone>,
+    export motions: Array<Motion>,
+    export pictures: Array<Png>,
+}
+
+/// A model whose every number names something it has: a corner, a bone, a limb, a look or a picture.
+export type Model = { inner: ModelParts }
+
+/// Why a file is no model, and where in it the reason is.
+export type ModelRefused = { export place: String, export why: String }
+
+impl Show for ModelRefused {
+    fn toString(self) -> String { return "\{self.place}: \{self.why}" }
+}
+
+fn refused<T>(place: consume String, why: consume String) -> Result<T, ModelRefused> {
+    return Err(ModelRefused { place: place, why: why })
+}
+
+export fn among(i: Int64, n: Int64) -> Bool { return i >= 0 && i < n }
+
+/// The model of `parts`, or the first of its numbers that names nothing.
+export fn model(parts: consume ModelParts) -> Result<Model, ModelRefused> {
+    let (corners, bones) = (parts.corners.length, parts.bones.length)
+    for i in 0..parts.order.length {
+        if !among(Int64(parts.order[i]), corners) {
+            return refused("order[\{i}]", "there is no corner \{parts.order[i]}")
+        }
+    }
+    for i in 0..corners {
+        let b = parts.corners[i].bones
+        if !among(Int64(b.a), bones)
+                || !among(Int64(b.b), bones)
+                || !among(Int64(b.c), bones)
+                || !among(Int64(b.d), bones) {
+            return refused("corners[\{i}]", "it hangs on a bone that is not there")
+        }
+        if !among(Int64(parts.corners[i].look), parts.looks.length) {
+            return refused("corners[\{i}]", "there is no look \{parts.corners[i].look}")
+        }
+    }
+    for i in 0..parts.joints.length {
+        if parts.joints[i].up >= i {
+            return refused("joints[\{i}]", "a limb comes after the one that carries it")
+        }
+    }
+    for i in 0..bones {
+        if !among(parts.bones[i].limb, parts.joints.length) {
+            return refused("bones[\{i}]", "there is no limb \{parts.bones[i].limb}")
+        }
+    }
+    for i in 0..parts.looks.length {
+        let l = parts.looks[i]
+        for p in [l.colors, l.surface, l.bumps, l.glows, l.shade] {
+            if p >= parts.pictures.length {
+                return refused("looks[\{i}]", "there is no picture \{p}")
+            }
+        }
+    }
+    for m in parts.motions {
+        for t in m.tracks {
+            let each = if t.steps == "curve" { 3 } else { 1 }
+            if !among(t.limb, parts.joints.length)
+                    || t.times.length == 0
+                    || t.values.length != t.times.length * each {
+                return refused(
+                    "motion \{m.name}",
+                    "a track has no limb, or not a value for each time",
+                )
+            }
+        }
+    }
+    return Ok(Model { inner: parts })
+}
+
+/// Where each limb is at one moment, against the limb that carries it.
+export type Stance = { export limbs: Array<Limb> }
+
+impl Change {
+    fn none() -> Change {
+        return Change {
+            x: vec4(1.0, 0.0, 0.0, 0.0),
+            y: vec4(0.0, 1.0, 0.0, 0.0),
+            z: vec4(0.0, 0.0, 1.0, 0.0),
+        }
+    }
+
+    fn point(self, p: Vec3) -> Vec3 {
+        let q = vec4(p.x, p.y, p.z, 1.0)
+        return vec3(self.x.dot(q), self.y.dot(q), self.z.dot(q))
+    }
+
+    /// The direction that stands on a surface after the change, for one that stood on it before.
+    fn normal(self, n: Vec3) -> Vec3 {
+        let (a, b, c) = (first(self.x), first(self.y), first(self.z))
+        return vec3(b.cross(c).dot(n), c.cross(a).dot(n), a.cross(b).dot(n))
+    }
+
+    /// `inner` and then this.
+    fn after(self, inner: Change) -> Change {
+        return Change {
+            x: under(self.x, inner),
+            y: under(self.y, inner),
+            z: under(self.z, inner),
+        }
+    }
+
+    /// The change `k` times as large, to add up to a mean with others.
+    fn times(self, k: Float32) -> Change {
+        return Change { x: self.x * k, y: self.y * k, z: self.z * k }
+    }
+
+    fn plus(self, other: Change) -> Change {
+        return Change { x: self.x + other.x, y: self.y + other.y, z: self.z + other.z }
+    }
+}
+
+fn first(v: Vec4) -> Vec3 { return vec3(v.x, v.y, v.z) }
+
+fn under(r: Vec4, m: Change) -> Vec4 {
+    return m.x * r.x + m.y * r.y + m.z * r.z + vec4(0.0, 0.0, 0.0, r.w)
+}
+
+export fn limb(pose: Pose, size: Vec3) -> Limb { return Limb { pose: pose, size: size } }
+
+impl Limb {
+    fn change(self) -> Change {
+        let t = self.pose.turn
+        let x = t.apply(vec3(self.size.x, 0.0, 0.0))
+        let y = t.apply(vec3(0.0, self.size.y, 0.0))
+        let z = t.apply(vec3(0.0, 0.0, self.size.z))
+        let at = self.pose.at
+        return Change {
+            x: vec4(x.x, y.x, z.x, at.x),
+            y: vec4(x.y, y.y, z.y, at.y),
+            z: vec4(x.z, y.z, z.z, at.z),
+        }
+    }
+
+    fn mix(self, other: Limb, k: Float32) -> Limb {
+        return limb(self.pose.mix(other.pose, k), self.size.mix(other.size, k))
+    }
+}
+
+/// The last of `times` that is not after `t`, or 0.
+fn before(times: Array<Float32>, t: Float32) -> Int64 {
+    let mut low = 0
+    let mut high = times.length
+    while high - low > 1 {
+        let middle = low + (high - low) / 2
+        if times[middle] <= t {
+            low = middle
+        } else {
+            high = middle
+        }
+    }
+    return low
+}
+
+impl Track {
+    /// The value at `t`. Before the first time it is the first value, and after the last the last.
+    fn at(self, t: Float32) -> Vec4 {
+        let i = before(self.times, t)
+        let curve = self.steps == "curve"
+        let each = if curve { 3 } else { 1 }
+        let here = if curve { i * 3 + 1 } else { i }
+        if self.steps == "step" || i + 1 >= self.times.length || t <= self.times[i] {
+            return self.values[here]
+        }
+        let wide = self.times[i + 1] - self.times[i]
+        let k = (t - self.times[i]) / wide
+        let (a, b) = (self.values[here], self.values[here + each])
+        if curve {
+            // The slopes at both ends bend the way between them.
+            let (k2, k3) = (k * k, k * k * k)
+            return a * (k3 * 2.0 - k2 * 3.0 + 1.0)
+                + self.values[here + 1] * ((k3 - k2 * 2.0 + k) * wide)
+                + b * (k2 * 3.0 - k3 * 2.0)
+                + self.values[here + 2] * ((k3 - k2) * wide)
+        }
+        if self.part == "turn" {
+            return Turn.of(a.x, a.y, a.z, a.w).mix(Turn.of(b.x, b.y, b.z, b.w), k).numbers()
+        }
+        return a.mix(b, k)
+    }
+}
+
+/// What has the parts of a model, to read in place.
+export protocol Parted {
+    fn parts(read self) -> read ModelParts
+}
+
+impl Parted for Model {
+    fn parts(read self) -> read ModelParts { return self.inner }
+}
+
+impl Model {
+    /// The model as its file has it, in no motion.
+    fn rest(self) -> Stance {
+        let mut limbs: Array<Limb> = []
+        for j in self.inner.joints {
+            limbs.push(j.rest)
+        }
+        return Stance { limbs: limbs }
+    }
+
+    fn motion(self, name: String) -> Option<Int64> {
+        for i in 0..self.inner.motions.length {
+            if self.inner.motions[i].name == name {
+                return Some(i)
+            }
+        }
+        return None
+    }
+
+    fn joint(self, name: String) -> Option<Int64> {
+        for i in 0..self.inner.joints.length {
+            if self.inner.joints[i].name == name {
+                return Some(i)
+            }
+        }
+        return None
+    }
+
+    /// The stance `seconds` into a motion, which starts again at its end.
+    fn moving(self, motion: Int64, seconds: Float32) -> Stance {
+        let mut stance = self.rest()
+        let m = self.inner.motions[motion]
+        let turns = if m.seconds > 0.0 { Float32(Int64(seconds / m.seconds)) } else { 0.0 }
+        let t = seconds - turns * m.seconds
+        for track in m.tracks {
+            let v = track.at(t)
+            match track.part {
+                "move" => { stance.limbs[track.limb].pose.at = vec3(v.x, v.y, v.z) }
+                "turn" => { stance.limbs[track.limb].pose.turn = Turn.of(v.x, v.y, v.z, v.w) }
+                _ => { stance.limbs[track.limb].size = vec3(v.x, v.y, v.z) }
+            }
+        }
+        return stance
+    }
+
+    /// Where each limb takes its own axes, if `base` carries the model.
+    fn spread(self, stance: Stance, base: Limb) -> Array<Change> {
+        let root = base.change()
+        let mut out: Array<Change> = []
+        for i in 0..self.inner.joints.length {
+            let up = self.inner.joints[i].up
+            let own = stance.limbs[i].change()
+            out.push((if up >= 0 && up < i { out[up] } else { root }).after(own))
+        }
+        return out
+    }
+
+    /// Where a limb is in the world, for a thing that it carries.
+    fn limbAt(self, stance: Stance, base: Limb, limb: Int64) -> Pose {
+        let c = self.spread(stance, base)[limb]
+        let x = vec3(c.x.x, c.y.x, c.z.x).unit()
+        let y = vec3(c.x.y, c.y.y, c.z.y)
+        let z = x.cross(y).unit()
+        return pose(vec3(c.x.w, c.y.w, c.z.w), turnOf(x, z.cross(x), z))
+    }
+
+    /// Adds what the shader of one model in the world reads: a change for each bone.
+    fn put(self, out: modify Array<Change>, stance: Stance, base: Limb) {
+        let all = self.spread(stance, base)
+        for b in self.inner.bones {
+            out.push(all[b.limb].after(b.back))
+        }
+    }
+}
+
+impl Stance {
+    /// The part `k` of the way to another stance, as from a walk to a run.
+    fn mix(self, other: Stance, k: Float32) -> Stance {
+        let mut limbs: Array<Limb> = []
+        for i in 0..self.limbs.length {
+            limbs.push(self.limbs[i].mix(other.limbs[i], k))
+        }
+        return Stance { limbs: limbs }
+    }
+}
+
+test "a limb takes places as its pose does" {
+    let p = pose(vec3(1.0, 2.0, 3.0), Turn.around(vec3(1.0, 1.0, 0.0), 70.0))
+    let v = vec3(0.5, -2.0, 4.0)
+    assert((limb(p, vec3(1.0, 1.0, 1.0)).change().point(v) - p.point(v)).length() < 0.00001)
+}
+
+test "a normal stays at a right angle to a stretched surface" {
+    let c = limb(
+        pose(vec3(0.0, 0.0, 0.0), Turn.around(vec3(0.0, 0.0, 1.0), 30.0)),
+        vec3(3.0, 1.0, 1.0),
+    ).change()
+    let along = c.point(vec3(1.0, -1.0, 0.0))
+    assert(
+        along.dot(c.normal(vec3(1.0, 1.0, 0.0))) * along.dot(c.normal(vec3(1.0, 1.0, 0.0)))
+            < 0.00001,
+    )
+}

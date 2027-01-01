@@ -1,0 +1,684 @@
+/// Reads a 3D model from a glTF 2.0 file, the `.glb` form in which pictures and numbers lie in one file.
+
+import { readUInt } from "std/bytes"
+import { float32FromBits } from "std/numbers"
+import { readJpeg } from "std/graphics/jpeg"
+import { Png, readPng } from "std/graphics/png"
+import { Pose, Turn, turnOf } from "std/graphics/pose"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import {
+    Bone, Bones, Change, Corner, Joint, Limb, Look, Model, ModelParts, ModelRefused, Motion, Track,
+    limb, model,
+} from "std/graphics/model"
+
+// The parts of the format that are read. What a file has beyond them is left.
+
+type View = { byteOffset: Option<Int64>, byteLength: Int64, byteStride: Option<Int64> }
+
+type Accessor = {
+    bufferView: Option<Int64>,
+    byteOffset: Option<Int64>,
+    componentType: Int64,
+    normalized: Option<Bool>,
+    count: Int64,
+    kind: String,
+}
+
+type Primitive = {
+    attributes: Map<String, Int64>,
+    indices: Option<Int64>,
+    material: Option<Int64>,
+    mode: Option<Int64>,
+}
+
+type Mesh = { primitives: Array<Primitive> }
+
+type Node = {
+    name: Option<String>,
+    children: Option<Array<Int64>>,
+    mesh: Option<Int64>,
+    skin: Option<Int64>,
+    matrix: Option<Array<Float32>>,
+    translation: Option<Array<Float32>>,
+    rotation: Option<Array<Float32>>,
+    scale: Option<Array<Float32>>,
+}
+
+type Skin = { inverseBindMatrices: Option<Int64>, joints: Array<Int64> }
+
+type Used = { index: Int64 }
+
+type Metal = {
+    baseColorFactor: Option<Array<Float32>>,
+    baseColorTexture: Option<Used>,
+    metallicFactor: Option<Float32>,
+    roughnessFactor: Option<Float32>,
+    metallicRoughnessTexture: Option<Used>,
+}
+
+type Material = {
+    pbrMetallicRoughness: Option<Metal>,
+    normalTexture: Option<Used>,
+    occlusionTexture: Option<Used>,
+    emissiveTexture: Option<Used>,
+    emissiveFactor: Option<Array<Float32>>,
+    alphaMode: Option<String>,
+    alphaCutoff: Option<Float32>,
+    doubleSided: Option<Bool>,
+}
+
+type Texture = { source: Option<Int64> }
+
+type Image = { bufferView: Option<Int64> }
+
+type Target = { node: Option<Int64>, path: String }
+
+type Channel = { sampler: Int64, target: Target }
+
+type Sampler = { input: Int64, output: Int64, interpolation: Option<String> }
+
+type Animation = { name: Option<String>, channels: Array<Channel>, samplers: Array<Sampler> }
+
+type Gltf = {
+    bufferViews: Option<Array<View>>,
+    accessors: Option<Array<Accessor>>,
+    meshes: Option<Array<Mesh>>,
+    nodes: Option<Array<Node>>,
+    skins: Option<Array<Skin>>,
+    materials: Option<Array<Material>>,
+    textures: Option<Array<Texture>>,
+    images: Option<Array<Image>>,
+    animations: Option<Array<Animation>>,
+    extensionsRequired: Option<Array<String>>,
+}
+
+type File = { json: Gltf, bytes: Array<UInt8>, from: Int64 }
+
+/// Numbers in the file: `wide` in each of `count` items, `stride` bytes apart. All lie inside the file.
+type Row = { at: Int64, count: Int64, wide: Int64, stride: Int64, form: Int64, part: Bool }
+
+fn refused<T>(place: consume String, why: consume String) -> Result<T, ModelRefused> {
+    return Err(ModelRefused { place: place, why: why })
+}
+
+fn sizeOf(form: Int64) -> Int64 {
+    return match form {
+        5120 | 5121 => 1,
+        5122 | 5123 => 2,
+        5125 | 5126 => 4,
+        _ => 0,
+    }
+}
+
+fn wideOf(kind: String) -> Int64 {
+    return match kind {
+        "SCALAR" => 1,
+        "VEC2" => 2,
+        "VEC3" => 3,
+        "VEC4" => 4,
+        "MAT4" => 16,
+        _ => 0,
+    }
+}
+
+/// The item `i` of a list of the file.
+fn item<T>(list: Option<Array<T>>, i: Int64, place: String) -> Result<T, ModelRefused> {
+    if let Some(xs) = list {
+        if i >= 0 && i < xs.length {
+            return Ok(xs[i].copy())
+        }
+    }
+    return refused("\{place}[\{i}]", "the file has no such item")
+}
+
+/// The first byte and the length of a view, which lies inside the file.
+fn viewed(file: File, i: Int64) -> Result<(Int64, Int64, Int64), ModelRefused> {
+    let view = item(file.json.bufferViews, i, "bufferViews")?
+    let from = view.byteOffset ?? 0
+    let room = file.bytes.length - file.from
+    if from < 0 || view.byteLength < 0 || from > room || view.byteLength > room - from {
+        return refused("bufferViews[\{i}]", "it ends past the file")
+    }
+    return Ok((file.from + from, view.byteLength, view.byteStride ?? 0))
+}
+
+fn row(file: File, i: Int64, wide: Int64, place: String) -> Result<Row, ModelRefused> {
+    let a = item(file.json.accessors, i, "accessors")?
+    let size = sizeOf(a.componentType)
+    if size == 0 || wideOf(a.kind) != wide {
+        return refused(
+            "accessors[\{i}]",
+            "\{place} needs \{wide} numbers in an item, and it has \{a.kind}",
+        )
+    }
+    let Some(n) = a.bufferView else { return refused("accessors[\{i}]", "it has no bytes") }
+    let (at, length, apart) = viewed(file, n)?
+    let skip = a.byteOffset ?? 0
+    let stride = if apart > 0 { apart } else { size * wide }
+    let most = 4294967296
+    if skip < 0
+            || skip > length
+            || a.count < 0
+            || a.count > most
+            || stride > most
+            || stride < size * wide
+            || a.count > 0 && (a.count - 1) * stride + size * wide > length - skip {
+        return refused("accessors[\{i}]", "it ends past its bytes")
+    }
+    return Ok(Row {
+        at: at + skip,
+        count: a.count,
+        wide: wide,
+        stride: stride,
+        form: a.componentType,
+        part: a.normalized ?? false,
+    })
+}
+
+/// The number `k` of the item `i`.
+fn numberAt(b: Array<UInt8>, r: Row, i: Int64, k: Int64) -> Float32 {
+    let at = r.at + i * r.stride
+    return match r.form {
+        5126 => float32FromBits(readUInt<32>(b, at + k * 4)),
+        5125 => Float32(readUInt<32>(b, at + k * 4)),
+        5123 => part(Float32(readUInt<16>(b, at + k * 2)), 65535.0, r.part),
+        5121 => part(Float32(b[at + k]), 255.0, r.part),
+        5122 => part(Float32(signed(Int64(readUInt<16>(b, at + k * 2)), 65536)), 32767.0, r.part),
+        _ => part(Float32(signed(Int64(b[at + k]), 256)), 127.0, r.part),
+    }
+}
+
+fn signed(n: Int64, all: Int64) -> Int64 { return if n * 2 >= all { n - all } else { n } }
+
+fn part(x: Float32, most: Float32, is: Bool) -> Float32 {
+    if !is {
+        return x
+    }
+    return if x < 0.0 - most { -1.0 } else { x / most }
+}
+
+fn wholeAt(b: Array<UInt8>, r: Row, i: Int64, k: Int64) -> Int64 {
+    let at = r.at + i * r.stride
+    return match r.form {
+        5125 => Int64(readUInt<32>(b, at + k * 4)),
+        5123 => Int64(readUInt<16>(b, at + k * 2)),
+        5121 => Int64(b[at + k]),
+        _ => -1,
+    }
+}
+
+fn vec3At(b: Array<UInt8>, r: Row, i: Int64) -> Vec3 {
+    return vec3(numberAt(b, r, i, 0), numberAt(b, r, i, 1), numberAt(b, r, i, 2))
+}
+
+fn vec4At(b: Array<UInt8>, r: Row, i: Int64) -> Vec4 {
+    return vec4(
+        numberAt(b, r, i, 0),
+        numberAt(b, r, i, 1),
+        numberAt(b, r, i, 2),
+        numberAt(b, r, i, 3),
+    )
+}
+
+/// Takes the file apart: a head, a piece of JSON and a piece of bytes.
+fn opened(bytes: consume Array<UInt8>) -> Result<File, ModelRefused> {
+    if bytes.length < 20 || readUInt<32>(bytes, 0) != 0x4654_6c67 {
+        return refused("file", "it is no .glb file")
+    }
+    if readUInt<32>(bytes, 4) != 2 {
+        return refused("file", "its version is \{readUInt<32>(bytes, 4)}, and 2 is read")
+    }
+    let size = Int64(readUInt<32>(bytes, 12))
+    if size > bytes.length - 20 || readUInt<32>(bytes, 16) != 0x4e4f_534a {
+        return refused("file", "it ends inside its JSON")
+    }
+    // `type` is a word of Vyrn, so no field can have that name.
+    let text = String.fromBytesOr(bytes.slice(20, 20 + size), "").replace("\"type\"", "\"kind\"")
+    let read = fromJson<Gltf>(text)
+    if let Invalid(issues) = read {
+        return refused("json \{issues[0].path}", issues[0].message())
+    }
+    let Valid(json) = read else { return refused("json", "it is not read") }
+    if let Some(needs) = json.extensionsRequired {
+        if needs.length > 0 {
+            return refused("extensionsRequired", "\{needs[0]} is not read")
+        }
+    }
+    let from = 28 + size
+    return Ok(File {
+        json: json,
+        from: if from > bytes.length { bytes.length } else { from },
+        bytes: bytes,
+    })
+}
+
+fn vecOf(xs: Option<Array<Float32>>, other: Vec4) -> Vec4 {
+    let Some(v) = xs else { return other }
+    return match v.length {
+        3 => vec4(v[0], v[1], v[2], other.w),
+        4 => vec4(v[0], v[1], v[2], v[3]),
+        _ => other,
+    }
+}
+
+fn restOf(node: Node) -> Limb {
+    if let Some(m) = node.matrix {
+        if m.length == 16 {
+            let (x, y, z) = (
+                vec3(m[0], m[1], m[2]),
+                vec3(m[4], m[5], m[6]),
+                vec3(m[8], m[9], m[10])
+            )
+            let side: Float32 = if x.cross(y).dot(z) < 0.0 { -1.0 } else { 1.0 }
+            let turn = turnOf(x.unit() * side, y.unit(), z.unit())
+            return limb(
+                Pose { at: vec3(m[12], m[13], m[14]), turn: turn },
+                vec3(x.length() * side, y.length(), z.length()),
+            )
+        }
+    }
+    let at = vecOf(node.translation, vec4(0.0, 0.0, 0.0, 0.0))
+    let turn = vecOf(node.rotation, vec4(0.0, 0.0, 0.0, 1.0))
+    let size = vecOf(node.scale, vec4(1.0, 1.0, 1.0, 0.0))
+    return limb(
+        Pose { at: vec3(at.x, at.y, at.z), turn: Turn.of(turn.x, turn.y, turn.z, turn.w) },
+        vec3(size.x, size.y, size.z),
+    )
+}
+
+/// The nodes with each after the one that carries it, and where each node went.
+fn jointsOf(nodes: Array<Node>) -> Result<(Array<Joint>, Array<Int64>), ModelRefused> {
+    let mut ups: Array<Int64> = Array.filled(nodes.length, -1)
+    for i in 0..nodes.length {
+        for c in nodes[i].children ?? [] {
+            if c < 0 || c >= nodes.length || ups[c] != -1 || c == i {
+                return refused("nodes[\{i}]", "its child \{c} is missing or has another parent")
+            }
+            ups[c] = i
+        }
+    }
+    let mut went: Array<Int64> = Array.filled(nodes.length, -1)
+    let mut joints: Array<Joint> = []
+    let mut line: Array<Int64> = []
+    for i in 0..nodes.length {
+        if ups[i] == -1 {
+            line.push(i)
+        }
+    }
+    let mut next = 0
+    while next < line.length {
+        let i = line[next]
+        went[i] = next
+        joints.push(Joint {
+            name: nodes[i].name.copy() ?? "node \{i}",
+            up: if ups[i] >= 0 { went[ups[i]] } else { -1 },
+            rest: restOf(nodes[i]),
+        })
+        for c in nodes[i].children ?? [] {
+            line.push(c)
+        }
+        next += 1
+    }
+    if joints.length < nodes.length {
+        return refused("nodes", "some carry each other in a ring")
+    }
+    return Ok((joints, went))
+}
+
+fn lookOf(file: File, m: Material) -> Result<Look, ModelRefused> {
+    let metal = m.pbrMetallicRoughness.copy() ?? Metal {
+        baseColorFactor: None,
+        baseColorTexture: None,
+        metallicFactor: None,
+        roughnessFactor: None,
+        metallicRoughnessTexture: None,
+    }
+    let color = vecOf(metal.baseColorFactor, vec4(1.0, 1.0, 1.0, 1.0))
+    let glow = vecOf(m.emissiveFactor, vec4(0.0, 0.0, 0.0, 0.0))
+    return Ok(Look {
+        color: vec3(color.x, color.y, color.z),
+        alpha: color.w,
+        metal: metal.metallicFactor ?? 1.0,
+        rough: metal.roughnessFactor ?? 1.0,
+        glow: vec3(glow.x, glow.y, glow.z),
+        colors: pictureOf(file, metal.baseColorTexture)?,
+        surface: pictureOf(file, metal.metallicRoughnessTexture)?,
+        bumps: pictureOf(file, m.normalTexture)?,
+        glows: pictureOf(file, m.emissiveTexture)?,
+        shade: pictureOf(file, m.occlusionTexture)?,
+        cut: if (m.alphaMode.copy() ?? "OPAQUE") == "MASK" { m.alphaCutoff ?? 0.5 } else { 0.0 },
+        seeThrough: (m.alphaMode.copy() ?? "OPAQUE") == "BLEND",
+        bothSides: m.doubleSided ?? false,
+    })
+}
+
+fn pictureOf(file: File, used: Option<Used>) -> Result<Int64, ModelRefused> {
+    let Some(u) = used else { return Ok(-1) }
+    let t = item(file.json.textures, u.index, "textures")?
+    return Ok(t.source ?? -1)
+}
+
+/// What the loop over a mesh's corners adds to.
+type Parts = { corners: Array<Corner>, order: Array<Int32>, bones: Array<Bone> }
+
+fn bonesOf(
+    file: File,
+    i: Int64,
+    went: Array<Int64>,
+    bones: modify Array<Bone>,
+) -> Result<Int64, ModelRefused> {
+    let skin = item(file.json.skins, i, "skins")?
+    let mut back: Array<Change> = Array.filled(skin.joints.length, Change.none())
+    if let Some(a) = skin.inverseBindMatrices {
+        let r = row(file, a, 16, "a skin")?
+        if r.count < skin.joints.length {
+            return refused("skins[\{i}]", "it has more joints than matrices")
+        }
+        for j in 0..skin.joints.length {
+            let (a, b) = (vec4At(file.bytes, r, j), vec4At(file.bytes, shifted(r, 4), j))
+            let (c, d) = (
+                vec4At(file.bytes, shifted(r, 8), j),
+                vec4At(file.bytes, shifted(r, 12), j)
+            )
+            back[j] = Change {
+                x: vec4(a.x, b.x, c.x, d.x),
+                y: vec4(a.y, b.y, c.y, d.y),
+                z: vec4(a.z, b.z, c.z, d.z),
+            }
+        }
+    }
+    for j in 0..skin.joints.length {
+        let n = skin.joints[j]
+        if n < 0 || n >= went.length {
+            return refused("skins[\{i}]", "its joint \{n} is no node")
+        }
+        bones.push(Bone { limb: went[n], back: back[j] })
+    }
+    return Ok(skin.joints.length)
+}
+
+/// The row that starts `k` numbers later in each item, for a part of a matrix of `Float32`.
+fn shifted(r: Row, k: Int64) -> Row {
+    return Row {
+        at: r.at + k * 4,
+        count: r.count,
+        wide: 4,
+        stride: r.stride,
+        form: r.form,
+        part: r.part,
+    }
+}
+
+fn optional(
+    file: File,
+    p: Primitive,
+    name: String,
+    wide: Int64,
+    count: Int64,
+) -> Result<Option<Row>, ModelRefused> {
+    let Some(i) = p.attributes[name] else { return Ok(None) }
+    let r = row(file, i, wide, name)?
+    if r.count != count {
+        return refused("accessors[\{i}]", "it has \{r.count} items, and the mesh \{count} corners")
+    }
+    return Ok(Some(r))
+}
+
+/// Adds the triangles of one primitive. `bone` is the first of its bones, of which it has `many`.
+fn addPart(
+    parts: modify Parts,
+    file: File,
+    p: Primitive,
+    bone: Int64,
+    many: Int64,
+    plain: Int64,
+    place: String,
+) -> Result<Bool, ModelRefused> {
+    let b = file.bytes
+    if (p.mode ?? 4) != 4 {
+        return refused(place.copy(), "it is no list of triangles")
+    }
+    let Some(at) = p.attributes["POSITION"] else {
+        return refused(place.copy(), "its corners have no place")
+    }
+    let places = row(file, at, 3, "POSITION")?
+    let n = places.count
+    let normals = optional(file, p, "NORMAL", 3, n)?
+    let spots = optional(file, p, "TEXCOORD_0", 2, n)?
+    let pulls = optional(file, p, "WEIGHTS_0", 4, n)?
+    let pulled = optional(file, p, "JOINTS_0", 4, n)?
+    let first = parts.corners.length
+    let look = Int32(p.material ?? plain)
+    for i in 0..n {
+        let mut bones = Bones { a: Int32(bone), b: Int32(bone), c: Int32(bone), d: Int32(bone) }
+        let mut pull = vec4(1.0, 0.0, 0.0, 0.0)
+        if let Some(j) = pulled {
+            if let Some(w) = pulls {
+                let (ja, jb) = (wholeAt(b, j, i, 0), wholeAt(b, j, i, 1))
+                let (jc, jd) = (wholeAt(b, j, i, 2), wholeAt(b, j, i, 3))
+                if ja < 0
+                        || jb < 0
+                        || jc < 0
+                        || jd < 0
+                        || ja >= many
+                        || jb >= many
+                        || jc >= many
+                        || jd >= many {
+                    return refused(place.copy(), "a corner hangs on a joint the skin has not")
+                }
+                bones = Bones {
+                    a: Int32(bone + ja),
+                    b: Int32(bone + jb),
+                    c: Int32(bone + jc),
+                    d: Int32(bone + jd),
+                }
+                pull = vec4At(b, w, i)
+            }
+        }
+        parts.corners.push(Corner {
+            at: vec3At(b, places, i),
+            normal: match normals {
+                Some(r) => vec3At(b, r, i),
+                None => vec3(0.0, 0.0, 0.0),
+            },
+            u: match spots {
+                Some(r) => numberAt(b, r, i, 0),
+                None => 0.0,
+            },
+            v: match spots {
+                Some(r) => numberAt(b, r, i, 1),
+                None => 0.0,
+            },
+            look: look,
+            bones: bones,
+            pull: pull,
+        })
+    }
+    if let Some(at) = p.indices {
+        let r = row(file, at, 1, "indices")?
+        for i in 0..r.count - r.count % 3 {
+            let k = wholeAt(b, r, i, 0)
+            if k < 0 || k >= n {
+                return refused("accessors[\{at}]", "it names the corner \{k} of \{n}")
+            }
+            parts.order.push(Int32(first + k))
+        }
+    } else {
+        for i in 0..n - n % 3 {
+            parts.order.push(Int32(first + i))
+        }
+    }
+    if normals == None {
+        // The specification asks for flat triangles, which share no corner.
+        let mut i = parts.order.length - n / 3 * 3
+        if p.indices == None {
+            while i + 2 < parts.order.length {
+                let (x, y, z) = (
+                    Int64(parts.order[i]),
+                    Int64(parts.order[i + 1]),
+                    Int64(parts.order[i + 2])
+                )
+                let a = parts.corners[x].at
+                let flat = (parts.corners[y].at - a).cross(parts.corners[z].at - a)
+                for k in [x, y, z] {
+                    parts.corners[k].normal = flat
+                }
+                i += 3
+            }
+        }
+    }
+    return Ok(true)
+}
+
+fn motionOf(
+    file: File,
+    a: Animation,
+    i: Int64,
+    went: Array<Int64>,
+) -> Result<Motion, ModelRefused> {
+    let mut tracks: Array<Track> = []
+    let mut end: Float32 = 0.0
+    for c in a.channels {
+        let place = "animations[\{i}]"
+        let part = match c.target.path {
+            "translation" => "move",
+            "rotation" => "turn",
+            "scale" => "size",
+            _ => "",
+        }
+        if part != "" && c.sampler >= 0 && c.sampler < a.samplers.length {
+            if let Some(node) = c.target.node {
+                if node < 0 || node >= went.length {
+                    return refused(
+                        place.copy(),
+                        "it moves the node \{node}, which the file has not",
+                    )
+                }
+                let s = a.samplers[c.sampler].copy()
+                let steps = match s.interpolation.copy() ?? "LINEAR" {
+                    "STEP" => "step",
+                    "CUBICSPLINE" => "curve",
+                    _ => "line",
+                }
+                let wide = if part == "turn" { 4 } else { 3 }
+                let times = row(file, s.input, 1, "input")?
+                let values = row(file, s.output, wide, "output")?
+                if times.count == 0
+                    || values.count < times.count * if steps == "curve" { 3 } else { 1 } {
+                        return refused(place.copy(), "a track has more times than values")
+                    }
+                let mut track = Track {
+                    limb: went[node],
+                    part: part,
+                    steps: steps,
+                    times: [],
+                    values: [],
+                }
+                for k in 0..times.count {
+                    track.times.push(numberAt(file.bytes, times, k, 0))
+                }
+                for k in 0..values.count {
+                    let v = vec3At(file.bytes, values, k)
+                    let w: Float32 = if wide == 4 {
+                        numberAt(file.bytes, values, k, 3)
+                    } else {
+                        0.0
+                    }
+                    track.values.push(vec4(v.x, v.y, v.z, w))
+                }
+                let last = track.times[track.times.length - 1]
+                end = if last > end { last } else { end }
+                tracks.push(track)
+            }
+        }
+    }
+    return Ok(Motion { name: a.name.copy() ?? "motion \{i}", seconds: end, tracks: tracks })
+}
+
+/// The names of the motions and of the limbs, in the order a `Model` has them, without its pictures.
+export fn glbNames(
+    bytes: consume Array<UInt8>,
+) -> Result<(Array<String>, Array<String>), ModelRefused> {
+    let file = opened(bytes)?
+    let (joints, _) = jointsOf(file.json.nodes.copy() ?? [])?
+    let mut limbs: Array<String> = []
+    for j in joints {
+        limbs.push(j.name.copy())
+    }
+    let mut motions: Array<String> = []
+    for a in file.json.animations ?? [] {
+        motions.push(a.name.copy() ?? "motion \{motions.length}")
+    }
+    return Ok((motions, limbs))
+}
+
+/// Reads the model in the bytes of a `.glb` file.
+export fn readGlb(bytes: consume Array<UInt8>) -> Result<Model, ModelRefused> {
+    let file = opened(bytes)?
+    let nodes = file.json.nodes.copy() ?? []
+    let (joints, went) = jointsOf(nodes)?
+    let mut looks: Array<Look> = []
+    for m in file.json.materials ?? [] {
+        looks.push(lookOf(file, m)?)
+    }
+    // The last look is the one of a part that names none.
+    let plain = Material {
+        pbrMetallicRoughness: None,
+        normalTexture: None,
+        occlusionTexture: None,
+        emissiveTexture: None,
+        emissiveFactor: None,
+        alphaMode: None,
+        alphaCutoff: None,
+        doubleSided: None,
+    }
+    looks.push(lookOf(file, plain)?)
+    let mut parts = Parts { corners: [], order: [], bones: [] }
+    for i in 0..nodes.length {
+        if let Some(m) = nodes[i].mesh {
+            let mesh = item(file.json.meshes, m, "meshes")?
+            let bone = parts.bones.length
+            let mut many = 1
+            if let Some(s) = nodes[i].skin {
+                many = bonesOf(file, s, went, parts.bones)?
+            } else {
+                parts.bones.push(Bone { limb: went[i], back: Change.none() })
+            }
+            for p in mesh.primitives {
+                addPart(parts, file, p, bone, many, looks.length - 1, "meshes[\{m}]")?
+            }
+        }
+    }
+    let mut pictures: Array<Png> = []
+    for i in 0..(file.json.images ?? []).length {
+        let image = item(file.json.images, i, "images")?
+        let Some(v) = image.bufferView else {
+            return refused("images[\{i}]", "it is in another file")
+        }
+        let (at, length, _) = viewed(file, v)?
+        let data = file.bytes.slice(at, at + length)
+        if length > 2 && data[0] == 255 {
+            match readJpeg(data) {
+                Ok(p) => { pictures.push(p) }
+                Err(e) => { return refused("images[\{i}]", e.why.copy()) }
+            }
+        } else if let Ok(p) = readPng(data) {
+            pictures.push(p)
+        } else {
+            return refused("images[\{i}]", "it is no PNG or JPEG")
+        }
+    }
+    let mut motions: Array<Motion> = []
+    for a in file.json.animations ?? [] {
+        motions.push(motionOf(file, a, motions.length, went)?)
+    }
+    return model(ModelParts {
+        corners: consume parts.corners,
+        order: consume parts.order,
+        looks: looks,
+        joints: joints,
+        bones: consume parts.bones,
+        motions: motions,
+        pictures: pictures,
+    })
+}

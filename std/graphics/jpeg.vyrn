@@ -1,0 +1,525 @@
+/// Reads JPEG pictures, in which photographs and the surfaces of most 3D models are stored.
+
+import { Png } from "std/graphics/png"
+
+/// Why the bytes are no JPEG that can be read.
+export type JpegRefused = { export why: String }
+
+/// A code of Huffman's: short codes by a table of 9 bits, long ones by the largest code of each length.
+type Code = { short: Array<Int32>, most: Array<Int64>, first: Array<Int64>, signs: Array<UInt8> }
+
+/// A part of the picture's colors: brightness, or one of two differences.
+type Plane = {
+    id: Int64,
+    across: Int64,
+    down: Int64,
+    scale: Int64,
+    wide: Int64,
+    high: Int64,
+    parts: Array<Int16>,
+    last: Int64,
+}
+
+type Head = { wide: Int64, high: Int64, gradual: Bool, across: Int64, down: Int64 }
+
+/// The bits after `at`, of which `have` are in `bits`.
+type Bits = { at: Int64, bits: Int64, have: Int64, run: Int64 }
+
+fn refused<T>(why: consume String) -> Result<T, JpegRefused> {
+    return Err(JpegRefused { why: why })
+}
+
+fn order() -> Array<Int64> {
+    return [
+        0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27,
+        20, 13,
+        6, 7, 14, 21, 28, 35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59,
+        52, 45, 38,
+        31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63,
+    ]
+}
+
+fn codeOf(b: Array<UInt8>, at: Int64, signs: consume Array<UInt8>) -> Code {
+    let mut short: Array<Int32> = Array.filled(512, Int32(0))
+    let mut most: Array<Int64> = [-1]
+    let mut first: Array<Int64> = [0]
+    let mut code = 0
+    let mut k = 0
+    for len in 1..17 {
+        first.push(k - code)
+        let n = Int64(b[at + len - 1])
+        for _ in 0..n {
+            if len <= 9 && k < signs.length {
+                let from = code << 9 - len
+                for i in from..from + (1 << 9 - len) {
+                    if i < 512 {
+                        short[i] = Int32(len * 256 + Int64(signs[k]))
+                    }
+                }
+            }
+            code += 1
+            k += 1
+        }
+        most.push(if n > 0 { code - 1 } else { -1 })
+        code = code * 2
+    }
+    return Code { short: short, most: most, first: first, signs: signs }
+}
+
+/// Fills the bits up to 32 at least, with zeros past a marker or the end.
+fn fill(b: Array<UInt8>, s: modify Bits) {
+    while s.have <= 40 {
+        let mut next = 0
+        if s.at < b.length {
+            next = Int64(b[s.at])
+            if next == 255 {
+                if s.at + 1 < b.length && b[s.at + 1] == 0 {
+                    s.at += 2
+                } else {
+                    next = 0
+                }
+            } else {
+                s.at += 1
+            }
+        }
+        s.bits = (s.bits << 8 | next) & 0xff_ffff_ffff_ffff
+        s.have += 8
+    }
+}
+
+fn take(b: Array<UInt8>, s: modify Bits, n: Int64) -> Int64 {
+    if n == 0 {
+        return 0
+    }
+    if s.have < n {
+        fill(b, s)
+    }
+    s.have -= n
+    return s.bits >> s.have & (1 << n) - 1
+}
+
+/// The next sign of a code. A code that does not exist is 0.
+fn sign(b: Array<UInt8>, s: modify Bits, c: Code) -> Int64 {
+    if s.have < 16 {
+        fill(b, s)
+    }
+    let seen = Int64(c.short[s.bits >> s.have - 9 & 511])
+    if seen != 0 {
+        s.have -= seen >> 8
+        return seen & 255
+    }
+    for len in 1..17 {
+        let code = s.bits >> s.have - len & (1 << len) - 1
+        if c.most[len] >= code && c.most[len] >= 0 {
+            s.have -= len
+            let k = c.first[len] + code
+            return if k >= 0 && k < c.signs.length { Int64(c.signs[k]) } else { 0 }
+        }
+    }
+    s.have -= 16
+    return 0
+}
+
+/// A number of `n` bits, whose first bit says whether it is above 0.
+fn number(b: Array<UInt8>, s: modify Bits, n: Int64) -> Int64 {
+    let v = take(b, s, n)
+    return if n > 0 && v < 1 << n - 1 { v - (1 << n) + 1 } else { v }
+}
+
+/// What a pass over the picture reads: the numbers `from` to `to` of a block, from the bit `high` to `low`.
+type Pass = { from: Int64, to: Int64, high: Int64, low: Int64, gradual: Bool }
+
+fn narrow(x: Int64) -> Int16 {
+    return Int16(if x < -32768 { -32768 } else if x > 32767 { 32767 } else { x })
+}
+
+fn block(
+    b: Array<UInt8>,
+    s: modify Bits,
+    p: modify Plane,
+    at: Int64,
+    pass: Pass,
+    bright: Code,
+    rest: Code,
+    zig: Array<Int64>,
+) {
+    let mut k = pass.from
+    if k == 0 {
+        if pass.high == 0 {
+            p.last += number(b, s, sign(b, s, bright) & 15)
+            p.parts[at] = narrow(p.last << pass.low)
+        } else if take(b, s, 1) == 1 {
+            p.parts[at] = Int16(Int64(p.parts[at]) | 1 << pass.low)
+        }
+        k = 1
+    }
+    if pass.high != 0 && pass.to > 0 {
+        refine(b, s, p, at, pass, rest, zig)
+        return
+    }
+    if s.run > 0 {
+        s.run -= 1
+        return
+    }
+    while k <= pass.to {
+        let rs = sign(b, s, rest)
+        let (skip, size) = (rs >> 4, rs & 15)
+        if size == 0 {
+            if skip < 15 {
+                s.run = (1 << skip) + take(b, s, skip) - 1
+                return
+            }
+            k += 16
+        } else {
+            k += skip
+            if k <= 63 {
+                p.parts[at + zig[k]] = narrow(number(b, s, size) << pass.low)
+            }
+            k += 1
+        }
+    }
+}
+
+/// One more bit for the numbers of a block that are not 0, and new ones between them.
+fn refine(
+    b: Array<UInt8>,
+    s: modify Bits,
+    p: modify Plane,
+    at: Int64,
+    pass: Pass,
+    rest: Code,
+    zig: Array<Int64>,
+) {
+    let bit = 1 << pass.low
+    let mut k = if pass.from > 0 { pass.from } else { 1 }
+    while k <= pass.to {
+        let mut skip = 64
+        let mut new = 0
+        if s.run == 0 {
+            let rs = sign(b, s, rest)
+            skip = rs >> 4
+            if rs & 15 == 0 {
+                if skip < 15 {
+                    s.run = (1 << skip) + take(b, s, skip)
+                    skip = 64
+                }
+            } else {
+                new = if take(b, s, 1) == 1 { bit } else { 0 - bit }
+            }
+        }
+        let mut open = true
+        while open && k <= pass.to {
+            let i = at + zig[k]
+            let v = Int64(p.parts[i])
+            if v != 0 {
+                if take(b, s, 1) == 1 && (if v < 0 { 0 - v } else { v }) & bit == 0 {
+                    p.parts[i] = narrow(if v > 0 { v + bit } else { v - bit })
+                }
+            } else if skip == 0 {
+                if new != 0 {
+                    p.parts[i] = narrow(new)
+                }
+                open = false
+            } else {
+                skip -= 1
+            }
+            k += 1
+        }
+    }
+    if s.run > 0 {
+        s.run -= 1
+    }
+}
+
+/// Eight numbers of a block as the sum of eight waves.
+fn waves(s: Array<Int64, 8>) -> Array<Int64, 8> {
+    let p = (s[2] + s[6]) * 2217
+    let (c, d) = (p - s[6] * 7567, p + s[2] * 3135)
+    let (a, b) = ((s[0] + s[4]) * 4096, (s[0] - s[4]) * 4096)
+    let (x0, x3, x1, x2) = (a + d, a - d, b + c, b - c)
+    let (p3, p4) = (s[7] + s[3], s[5] + s[1])
+    let p5 = (p3 + p4) * 4816
+    let p1 = p5 - (s[7] + s[1]) * 3685
+    let p2 = p5 - (s[5] + s[3]) * 10497
+    let (q3, q4) = (p3 * 8034, p4 * 1597)
+    let t3 = s[1] * 6149 + p1 - q4
+    let t2 = s[3] * 12586 + p2 - q3
+    let t1 = s[5] * 8410 + p2 - q4
+    let t0 = s[7] * 1223 + p1 - q3
+    return [x0 + t3, x1 + t2, x2 + t1, x3 + t0, x3 - t0, x2 - t1, x1 - t2, x0 - t3]
+}
+
+/// The brightness of each pixel of a plane.
+fn shown(p: Plane, scale: Array<Int64>) -> Array<UInt8> {
+    let across = p.wide * 8
+    let mut out: Array<UInt8> = Array.filled(across * p.high * 8, UInt8(0))
+    let mut half: Array<Int64> = Array.filled(64, 0)
+    for n in 0..p.wide * p.high {
+        let at = n * 64
+        let to = n / p.wide * 8 * across + n % p.wide * 8
+        for x in 0..8 {
+            let mut c: Array<Int64, 8> = [0, 0, 0, 0, 0, 0, 0, 0]
+            for y in 0..8 {
+                c[y] = Int64(p.parts[at + y * 8 + x]) * scale[y * 8 + x]
+            }
+            let w = waves(c)
+            for y in 0..8 {
+                half[y * 8 + x] = w[y] + 512 >> 10
+            }
+        }
+        for y in 0..8 {
+            let r = y * 8
+            let w = waves([
+                half[r],
+                half[r + 1],
+                half[r + 2],
+                half[r + 3],
+                half[r + 4],
+                half[r + 5],
+                half[r + 6],
+                half[r + 7],
+            ])
+            for x in 0..8 {
+                out[to + y * across + x] = byte(w[x] + 16842752 >> 17)
+            }
+        }
+    }
+    return out
+}
+
+fn byte(x: Int64) -> UInt8 { return UInt8(if x < 0 { 0 } else if x > 255 { 255 } else { x }) }
+
+fn word(b: Array<UInt8>, at: Int64) -> Int64 {
+    return if at + 1 < b.length { Int64(b[at]) << 8 | Int64(b[at + 1]) } else { 0 }
+}
+
+/// Reads the blocks of one pass.
+fn scan(
+    b: Array<UInt8>,
+    from: Int64,
+    head: Head,
+    planes: modify Array<Plane>,
+    which: Array<Int64>,
+    brights: Array<Int64>,
+    rests: Array<Int64>,
+    codes: Array<Code>,
+    pass: Pass,
+    restart: Int64,
+) -> Int64 {
+    let zig = order()
+    let mut s = Bits { at: from, bits: 0, have: 0, run: 0 }
+    let alone = which.length == 1
+    let p = which[0]
+    let mcus = if alone { (planes[p].across, planes[p].down) } else { (1, 1) }
+    let wide = (head.wide * mcus.0 + head.across * 8 - 1) / (head.across * 8)
+    let high = (head.high * mcus.1 + head.down * 8 - 1) / (head.down * 8)
+    for n in 0..wide * high {
+        if restart > 0 && n > 0 && n % restart == 0 {
+            // A restart marker: every count starts again.
+            while s.at + 1 < b.length
+                    && !(b[s.at] == 255 && b[s.at + 1] >= 208 && b[s.at + 1] <= 215) {
+                s.at += 1
+            }
+            s = Bits { at: s.at + 2, bits: 0, have: 0, run: 0 }
+            for i in which {
+                planes[i].last = 0
+            }
+        }
+        for c in 0..which.length {
+            let i = which[c]
+            let (bright, rest) = (brights[c], rests[c])
+            if alone {
+                let at = (n / wide * planes[i].wide + n % wide) * 64
+                block(b, s, planes[i], at, pass, codes[bright], codes[rest], zig)
+            } else {
+                for k in 0..planes[i].across * planes[i].down {
+                    let x = n % wide * planes[i].across + k % planes[i].across
+                    let y = n / wide * planes[i].down + k / planes[i].across
+                    let at = (y * planes[i].wide + x) * 64
+                    block(b, s, planes[i], at, pass, codes[bright], codes[rest], zig)
+                }
+            }
+        }
+    }
+    return s.at
+}
+
+/// Reads a JPEG of at most `most` pixels.
+export fn readJpeg(b: Array<UInt8>, most: Int64 = 67108864) -> Result<Png, JpegRefused> {
+    if b.length < 4 || b[0] != 255 || b[1] != 216 {
+        return refused("it is no JPEG")
+    }
+    let zig = order()
+    let mut codes: Array<Code> = []
+    for _ in 0..8 {
+        codes.push(codeOf(Array.filled(16, UInt8(0)), 0, []))
+    }
+    let mut scales: Array<Array<Int64>> = []
+    for _ in 0..4 {
+        scales.push(Array.filled(64, 1))
+    }
+    let mut planes: Array<Plane> = []
+    let mut head = Head { wide: 0, high: 0, gradual: false, across: 1, down: 1 }
+    let mut restart = 0
+    let mut at = 2
+    let mut open = true
+    while open && at + 4 <= b.length {
+        if b[at] != 255 {
+            at += 1
+        } else if b[at + 1] == 255 || b[at + 1] == 0 || b[at + 1] >= 208 && b[at + 1] <= 216 {
+            at += if b[at + 1] == 255 { 1 } else { 2 }
+        } else if b[at + 1] == 217 {
+            open = false
+        } else {
+            let mark = b[at + 1]
+            let long = word(b, at + 2)
+            let end = at + 2 + long
+            if long < 2 || end > b.length {
+                return refused("it ends too soon")
+            }
+            let mut i = at + 4
+            at = end
+            match mark {
+                192 | 193 | 194 => {
+                    if long < 8 || b[i] != 8 || planes.length > 0 {
+                        return refused("its pixels are not 8 bits deep")
+                    }
+                    let count = Int64(b[i + 5])
+                    head.high = word(b, i + 1)
+                    head.wide = word(b, i + 3)
+                    head.gradual = mark == 194
+                    if count != 1 && count != 3 || long < 8 + count * 3 {
+                        return refused("it has \{count} colors")
+                    }
+                    if head.wide == 0 || head.high == 0 || head.wide > most / head.high {
+                        return refused("its size is \{head.wide} by \{head.high}")
+                    }
+                    for c in 0..count {
+                        let k = i + 6 + c * 3
+                        let (across, down) = (Int64(b[k + 1] >> 4), Int64(b[k + 1] & 15))
+                        if across < 1 || across > 4 || down < 1 || down > 4 || b[k + 2] > 3 {
+                            return refused("its colors are damaged")
+                        }
+                        head.across = if across > head.across { across } else { head.across }
+                        head.down = if down > head.down { down } else { head.down }
+                        planes.push(Plane {
+                            id: Int64(b[k]), across: across, down: down, scale: Int64(b[k + 2]),
+                            wide: 0, high: 0, parts: [], last: 0,
+                        })
+                    }
+                    for c in 0..count {
+                        planes[c].wide = (head.wide + head.across * 8 - 1) / (head.across * 8)
+                            * planes[c].across
+                        planes[c].high = (head.high + head.down * 8 - 1) / (head.down * 8)
+                            * planes[c].down
+                        planes[c].parts = Array.filled(
+                            planes[c].wide * planes[c].high * 64,
+                            Int16(0),
+                        )
+                    }
+                }
+                196 => {
+                    while i + 17 <= end {
+                        let which = Int64(b[i] >> 4 & 1) * 4 + Int64(b[i] & 3)
+                        let mut n = 0
+                        for k in 1..17 {
+                            n += Int64(b[i + k])
+                        }
+                        if i + 17 + n > end {
+                            return refused("a code is damaged")
+                        }
+                        codes[which] = codeOf(b, i + 1, b.slice(i + 17, i + 17 + n))
+                        i += 17 + n
+                    }
+                }
+                219 => {
+                    while i + 65 <= end {
+                        let (wide, which) = (b[i] >> 4 != 0, Int64(b[i] & 3))
+                        if wide && i + 129 > end {
+                            return refused("a scale is damaged")
+                        }
+                        for k in 0..64 {
+                            scales[which][zig[k]] =
+                                if wide { word(b, i + 1 + k * 2) } else { Int64(b[i + 1 + k]) }
+                        }
+                        i += if wide { 129 } else { 65 }
+                    }
+                }
+                221 => { restart = word(b, i) }
+                218 => {
+                    let count = Int64(b[i])
+                    if count < 1 || count > planes.length || long != 6 + count * 2 {
+                        return refused("a pass is damaged")
+                    }
+                    let mut which: Array<Int64> = []
+                    let mut brights: Array<Int64> = []
+                    let mut rests: Array<Int64> = []
+                    for c in 0..count {
+                        for p in 0..planes.length {
+                            if planes[p].id == Int64(b[i + 1 + c * 2]) {
+                                which.push(p)
+                                brights.push(Int64(b[i + 2 + c * 2] >> 4 & 3))
+                                rests.push(4 + Int64(b[i + 2 + c * 2] & 3))
+                                planes[p].last = 0
+                            }
+                        }
+                    }
+                    if which.length != count {
+                        return refused("a pass is damaged")
+                    }
+                    let k = i + 1 + count * 2
+                    let pass = if head.gradual {
+                        Pass {
+                            from: Int64(b[k]), to: Int64(b[k + 1]), high: Int64(b[k + 2] >> 4),
+                            low: Int64(b[k + 2] & 15), gradual: true,
+                        }
+                    } else {
+                        Pass { from: 0, to: 63, high: 0, low: 0, gradual: false }
+                    }
+                    if pass.to > 63 || pass.low > 13 || pass.from > pass.to {
+                        return refused("a pass is damaged")
+                    }
+                    at = scan(b, end, head, planes, which, brights, rests, codes, pass, restart)
+                }
+                195 | 197..=199 | 201..=207 => { return refused("its kind is rare and not read") }
+                _ => {},
+            }
+        }
+    }
+    if planes.length == 0 {
+        return refused("it holds no picture")
+    }
+    return Ok(joined(head, planes, scales))
+}
+
+fn joined(head: Head, planes: Array<Plane>, scales: Array<Array<Int64>>) -> Png {
+    let bright = shown(planes[0], scales[planes[0].scale])
+    let blue = if planes.length == 3 { shown(planes[1], scales[planes[1].scale]) } else { [] }
+    let red = if planes.length == 3 { shown(planes[2], scales[planes[2].scale]) } else { [] }
+    let mut pixels: Array<UInt32> = Array.filled(head.wide * head.high, UInt32(0))
+    for y in 0..head.high {
+        let across = planes[0].wide * 8
+        for x in 0..head.wide {
+            let l = Int64(bright[
+                y * planes[0].down / head.down * across + x * planes[0].across / head.across
+            ])
+            if planes.length == 3 {
+                let i = y * planes[1].down / head.down * planes[1].wide * 8
+                    + x * planes[1].across / head.across
+                let j = y * planes[2].down / head.down * planes[2].wide * 8
+                    + x * planes[2].across / head.across
+                let (u, v) = (Int64(blue[i]) - 128, Int64(red[j]) - 128)
+                pixels[y * head.wide + x] = 0xff00_0000
+                    | UInt32(byte(l + (v * 91881 + 32768 >> 16))) << 16
+                    | UInt32(byte(l - (u * 22554 + v * 46802 + 32768 >> 16))) << 8
+                    | UInt32(byte(l + (u * 116130 + 32768 >> 16)))
+            } else {
+                pixels[y * head.wide + x] = 0xff00_0000
+                    | UInt32(l) << 16
+                    | UInt32(l) << 8
+                    | UInt32(l)
+            }
+        }
+    }
+    return Png { wide: head.wide, high: head.high, pixels: pixels }
+}
