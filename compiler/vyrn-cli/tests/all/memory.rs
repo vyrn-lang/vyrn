@@ -4090,6 +4090,70 @@ fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
     );
 }
 
+/// Arguments with names run as they are written and reach their parameters: owned ones,
+/// `modify` ones, a lambda with a capture, a default between them, through a function, a
+/// type's own function, a protocol's member and a bound.
+#[test]
+fn arguments_with_names_run_as_written_and_reach_their_parameters() {
+    let src = r#"
+protocol Grows {
+    fn grown(self, by: Int64, most: Int64) -> Int64
+}
+
+type Box = { w: Int64 }
+
+impl Grows for Box {
+    fn grown(self, by: Int64, most: Int64) -> Int64 {
+        return if self.w + by > most { most } else { self.w + by }
+    }
+}
+
+impl Box {
+    fn of(w: Int64, h: Int64) -> Box {
+        return Box { w: w * 10 + h }
+    }
+
+    fn put(modify self, at: Int64, to: Int64 = -9, twice: Bool = false) {
+        self.w = at * 100 + to * (if twice { 2 } else { 1 })
+    }
+}
+
+fn say(text: String) -> String {
+    print("runs \{text}")
+    return text + "."
+}
+
+fn join(left: consume String, mid: fn(String) -> String, right: String) -> String {
+    return left + mid("-") + right
+}
+
+fn note(into: modify Array<String>, what: consume String) {
+    into.push(what)
+}
+
+fn bound<T: Grows>(s: T) -> Int64 {
+    return s.grown(most: 5, by: 3)
+}
+
+fn main() -> Int64 {
+    let name = say("name")
+    print(join(right: say("right"), mid: s -> s + name, left: say("left")))
+    let mut log = [name.copy()]
+    note(what: say("what"), into: log)
+    note(log, what: name)
+    print("\{log}")
+    let mut b = Box.of(h: 4, w: 3)
+    print("\{b.grown(most: 50, by: 1)} \{bound(b)} \{b::Grows.grown(most: 1, by: 1)}")
+    b.put(2, twice: true)
+    print("\{b.w}")
+    print("\{[1, 2].fold(f: (a, x) -> a + x, init: 4)}")
+    return 0
+}
+"#;
+    let prints = "runs name\nruns right\nruns left\nleft.-name.right.\nruns what\n[name., what., name.]\n35 5 1\n182\n7";
+    clean_on_both_routes(&common::scratch("argument-names"), "names", src, prints);
+}
+
 /// An array of a generic type with a declared release, `Array<Slots<String>>`, releases each
 /// element through that release at the element's type, which the lowering instantiates from
 /// the array's deep release.

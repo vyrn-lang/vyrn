@@ -44,6 +44,17 @@ A parameter can have a default value, and a call can leave out its last argument
 
 The default is computed at each call that uses it.
 
+## Argument names {#names}
+
+An argument can be written with the name of its parameter:
+
+[argument-names](../../guide/argument-names.vyrn)
+
+1. `path: "/docs"` The port keeps its default.
+2. `port: 8080, host: "localhost"` Arguments with names can be in any order. They run in the order they are written.
+
+Arguments without names come first. A name that the function does not have is a compile error.
+
 ## Limit what a function may do {#effects}
 
 A function type can list the effects it accepts:

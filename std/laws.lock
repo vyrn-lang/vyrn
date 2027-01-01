@@ -23,6 +23,8 @@ assert	assertEq
 attr	bindAttr
 attr	bindFlag
 attr	adorn
+attr	hole
+attr	withText
 bench	minOf
 bench	mean
 bench	median
@@ -1028,6 +1030,7 @@ vyx	vyxAttrText
 vyx	vyxAttrValue
 vyx	vyxOutlineOf
 vyx	vyxIsComponent
+vyx	vyxIsCall
 vyx	vyxParseScriptAt
 vyx	vyxParseTemplate
 vyx	vyxFolders

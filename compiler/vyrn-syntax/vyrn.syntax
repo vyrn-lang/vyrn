@@ -185,7 +185,7 @@ Item = doc* (&'@' Annotated / &eof / Export / ?quote splice / Decl)
 // An annotation sits on a type declaration, a field of its outermost record, a
 // variant, a function, a parameter of one or a test.
 Annotated = Annotation+ (&(('export' ExportTo?)? ('type' / 'fn' / ('mut' / 'gen') 'fn') / 'test' plainStr) (Export / Decl) / ^AnnotationTarget)
-Annotation = '@' Ident ('.' Ident)? (Args / StructBody)?
+Annotation = '@' Ident ('.' Ident)? (Values / StructBody)?
 
 Export = 'export' ( &(ExportTo 'extern' 'fn') ExportTo ^ExportToExtern / ExportTo? +exported(ExportTarget) )
 ExportTo = &('to' plainStr) 'to' plainStr (&(',' plainStr) ',' plainStr)*
@@ -204,7 +204,7 @@ Import = i:'import' ( '*' ('as' / ^ImportStarAs(found=found)@(i,here)!) ns:Ident
                       ('from' / ^ImportFrom(found=found)@(i,here)!) Source ) ';'?
 ImportName = Ident ('as' Ident)?
 DeclName = Ident
-Source = plainStr / &(ident '(') ident Args / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
+Source = plainStr / &(ident '(') ident Values / ?quote splice / ^ImportPathExpected(found=found)@(i,here)
 
 TypeDecl = 'type' DeclName DeclBinder? '=' +collect(Type) ('where' Expr)? ';'?
 // A proposition by its rules: each states a claim it proves, as a theorem does.
@@ -460,7 +460,13 @@ Postfix = r:(Primary many Link until !('?' / '.' / '[' / &('::' ident '.' ident 
           (c:'::' p:Ident ^ProtocolCallNoValue(receiver=r, protocol=p)@c)?
 // `t.0` is the first part of a tuple.
 Link = '?' / '.' (int / Ident (&'<' @(TypeArgs &'('))? Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
-Args = '(' -nostruct(list Expr sep ',' until ')') ')'
+Args = '(' -nostruct(list Arg sep ',' until ')') ')'
+// `f(to: x)` gives `x` to the parameter `to`. The checker, which finds the callee,
+// says what is no name of it. Those with a name come last.
+Arg = &(ident ':') Ident ':' Expr (&(',' !(ident ':' / ')')) ',' ^ArgBeforeNamed)? / Expr
+// Arguments that go to no function of the program, so none has a name.
+Values = '(' -nostruct(list Value sep ',' until ')') ')'
+Value = &(ident ':') ^ArgNameHere / Expr
 
 Primary = &(ident '->') Lambda
         / !?nostruct &(ident '.' ident '{') NsStruct
@@ -489,7 +495,7 @@ Tagged = ident tagged
 // `Box<Int64, 4>.of(..)` calls a function of the applied type.
 IdentExpr = ident (&('.' ident '?' '(') Folded)* (&('?' '(') Fallible)? (&'<' @(TypeArgs (&('.' ident '(') Folded / &('?' '(') Fallible)? &'('))? (Args / !?nostruct StructBody / )
 Folded = '.' ident
-Fallible = '?'
+Fallible = '?' (&('(' ident ':') '(' ^ArgNameHere)?
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
 SField = Ident ':' Expr

@@ -87,6 +87,39 @@ export fn adorn(node: consume Html, extra: consume Array<Attr>) -> Html {
     }
 }
 
+/// The place in a tree that [`withText`] fills: an element without a name, which no
+/// template writes.
+export fn hole() -> Html {
+    return El("", [], [])
+}
+
+/// `node` with a copy of `text` in the place of each [`hole`] it holds.
+export fn withText(node: Html, text: Array<Html>) -> Html {
+    if let El(tag, attrs, kids) = node {
+        return El(tag.copy(), attrs.copy(), withTexts(kids, text))
+    }
+    return node.copy()
+}
+
+fn withTexts(kids: Array<Html>, text: Array<Html>) -> Array<Html> {
+    let mut out: Array<Html> = []
+    for k in kids {
+        if isHole(k) {
+            out.append(text.copy())
+        } else {
+            out.push(withText(k, text))
+        }
+    }
+    return out
+}
+
+fn isHole(node: Html) -> Bool {
+    if let El(tag, _, _) = node {
+        return tag == ""
+    }
+    return false
+}
+
 fn adorned(attrs: consume Array<Attr>, extra: consume Array<Attr>) -> Array<Attr> {
     let mut out = attrs
     for a in consume extra {
@@ -180,4 +213,10 @@ test "a caller's class joins, its attribute replaces, and its event adds" {
     let out = adorn(own, [Cls("wide"), A("title", "y"), A("data-k", "1"), On("click", onPlain(() -> {}))])
     assertEq(toHtmlString(out), toHtmlString(El("a", [Cls("btn wide"), A("title", "y"), On("click", onPlain(() -> {})), A("data-k", "1"), On("click", onPlain(() -> {}))], [])))
     assertEq(toHtmlString(adorn(Text("t"), [Cls("x")])), "t")
+}
+
+test "the text of a tag goes to each hole, at any depth" {
+    let node: Html = El("a", [A("href", "/")], [El("b", [], [hole()]), Text("!"), hole()])
+    let out = withText(node, [Text("<x>"), El("i", [], [])])
+    assertEq(toHtmlString(out), "<a href=\"/\"><b>&lt;x&gt;<i></i></b>!&lt;x&gt;<i></i></a>")
 }
