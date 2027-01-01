@@ -235,7 +235,7 @@ jobs:
           want="HELLO FROM THE RELEASE ARCHIVE"
           test "$("$vyrn" run hello.vyrn)" = "$want"
           "$vyrn" fmt --check hello.vyrn
-          "$vyrn" build --quick hello.vyrn -o hello.exe
+          "$vyrn" build hello.vyrn -o hello.exe
           test "$(./hello.exe)" = "$want"
           "$vyrn" build hello.vyrn --target wasm -o hello.wasm
           test -s hello.wasm
