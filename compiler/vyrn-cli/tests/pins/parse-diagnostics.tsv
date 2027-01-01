@@ -424,6 +424,7 @@ compiler/vyrn-cli/tests/check/a_name_a_logic_body_writes_again_stands_for_its_ne
 compiler/vyrn-cli/tests/check/a_name_of_an_inner_block_does_not_leak_into_a_theorem.vyrn	0	cbf29ce484222325	20	16	ccf9f410b0742c79
 compiler/vyrn-cli/tests/check/a_name_of_an_inner_block_ends_with_it_in_a_theorem.vyrn	0	cbf29ce484222325	20	20	de4056cb09cfbf7b
 compiler/vyrn-cli/tests/check/a_name_two_forks_take_is_refused.vyrn	0	cbf29ce484222325	20	16	fbb64224a2dafb3b
+compiler/vyrn-cli/tests/check/a_name_without_mut_is_lent_across_an_await.vyrn	0	cbf29ce484222325	20	15	70c441e7c5fceba7
 compiler/vyrn-cli/tests/check/a_namespace_is_one_level_deep.vyrn	0	cbf29ce484222325	20	16	3065057d7eb5afcc
 compiler/vyrn-cli/tests/check/a_namespace_passed_as_an_argument_is_not_a_value.vyrn	0	cbf29ce484222325	20	16	0388b4cef3a40c1b
 compiler/vyrn-cli/tests/check/a_narrowed_type_has_its_bases_functions.vyrn	0	cbf29ce484222325	20	16	d668a3ca829db073
@@ -1190,6 +1191,7 @@ compiler/vyrn-cli/tests/check/mixed_predicate_target_falls_back_to_runtime.vyrn	
 compiler/vyrn-cli/tests/check/modify_projection_of_a_read_parameter.vyrn	0	cbf29ce484222325	20	19	9f86fe2741cbcc03
 compiler/vyrn-cli/tests/check/module_state_cannot_bind_a_unit_value.vyrn	0	cbf29ce484222325	20	17	943642ccf920aad0
 compiler/vyrn-cli/tests/check/module_state_initializer_has_the_declared_type.vyrn	0	cbf29ce484222325	20	18	38b84a6e97d22528
+compiler/vyrn-cli/tests/check/module_state_lent_to_a_call_that_waits.vyrn	0	cbf29ce484222325	20	20	3e185e9753ea3b48
 compiler/vyrn-cli/tests/check/module_state_may_not_be_a_stream.vyrn	0	cbf29ce484222325	20	18	480f93e68ec6ee0e
 compiler/vyrn-cli/tests/check/module_state_names_the_growable_type_a_use_needs.vyrn	0	cbf29ce484222325	20	19	9bddad0eab1d658a
 compiler/vyrn-cli/tests/check/module_to_stands_first.vyrn	1	e38ab63ee8c6199f	20	20	abea2d9f7051f3d9

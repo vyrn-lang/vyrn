@@ -3471,7 +3471,7 @@ line {here}: ... and `{s}` is {what} again here
 
 ## AliasRead
 
-`{place}` is written here while `{s}` still reads out of it
+`{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
 - Fix: `{src}.copy()` on line {at}, so `{s}` is a value of its own
@@ -3497,7 +3497,7 @@ line {here}: ... and `{s}` is {what} again here
 
 ## StateRead
 
-`{place}` is written here while `{s}` still reads out of it
+`{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
 [Example](../compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn)

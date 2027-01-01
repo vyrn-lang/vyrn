@@ -515,8 +515,8 @@ The kernel knows no surface syntax. It judges core bodies.
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
   those globals, its own arguments' too. A frame whose own atoms wait may
-  write every global, so each waiting call ends every borrow of module state
-  and every fact about it. The judgment states the waiting rules
+  write every global declared `mut`, so each waiting call ends every borrow of
+  one and every fact about it. The judgment states the waiting rules
   (`effects::Judged::wait_rules`) over every frame, served ones and each
   module-state initializer, which no call enters, included: a waiting call
   is marked `await`, a marked call waits, and an initializer waits nowhere.
