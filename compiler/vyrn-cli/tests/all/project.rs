@@ -590,3 +590,84 @@ fn update_locked_verifies_against_the_lock_and_never_rewrites_it() {
         lock
     );
 }
+
+/// A file the `languages` of its manifest give a module is checked by that module, as the editor
+/// checks it, and no command takes it for a program.
+#[test]
+fn a_file_of_a_projects_language_is_read_by_its_module() {
+    let dir = scratch("languages");
+    let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dsl");
+    std::fs::create_dir_all(dir.join("calc.errors")).unwrap();
+    for f in [
+        "vyrn.json",
+        "calc.vyrn",
+        "calc.syntax",
+        "calc.editor.vyrn",
+        "calc.svg",
+        "main.vyrn",
+        "orders.calc",
+        "calc.errors/en.json",
+    ] {
+        std::fs::copy(example.join(f), dir.join(f)).unwrap();
+    }
+    std::fs::write(dir.join("unknown.calc"), "pay rent 1\npay yacht 2\n").unwrap();
+    std::fs::write(dir.join("broken.calc"), "pay rent\n").unwrap();
+    std::fs::write(dir.join("bad.syntax"), "Start = Nothing\n").unwrap();
+    std::fs::write(dir.join("notes.txt"), "fn\n").unwrap();
+    let here = std::fs::canonicalize(&dir).unwrap();
+    let here = here.to_string_lossy().replace('\\', "/");
+    let here = here.trim_start_matches("//?/").to_string();
+    let said = |args: &[&str]| {
+        let out = vyrn().current_dir(&dir).args(args).output().unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).replace("\r\n", "\n");
+        (out.status.code(), text(&out.stdout) + &text(&out.stderr))
+    };
+    assert_eq!(said(&["check", "orders.calc"]), (Some(0), "ok\n".into()));
+    assert_eq!(said(&["check", "calc.syntax"]), (Some(0), "ok\n".into()));
+    let whole = dir.join("orders.calc");
+    let whole = whole.to_str().unwrap();
+    assert_eq!(said(&["check", whole]), (Some(0), "ok\n".into()));
+    let mut all = String::new();
+    for args in [
+        &["check", "unknown.calc"][..],
+        &["check", "unknown.calc", "--json"],
+        &["check", "broken.calc"],
+        &["check", "bad.syntax"],
+        &["run", "orders.calc"],
+    ] {
+        let (code, text) = said(args);
+        assert_eq!(code, Some(1), "{text}");
+        all += &format!("$ vyrn {}\n{text}", args.join(" "));
+    }
+    let plain = r#"{ "languages": [{ "files": "*.txt", "module": null }, { "files": "*.calc", "module": "./plain" }] }"#;
+    std::fs::write(dir.join("vyrn.json"), plain).unwrap();
+    std::fs::write(dir.join("plain.vyrn"), "export fn f() {}\n").unwrap();
+    for file in ["notes.txt", "orders.calc"] {
+        let (code, text) = said(&["check", file]);
+        assert_eq!(code, Some(1), "{text}");
+        all += &format!("$ vyrn check {file}\n{text}");
+    }
+    std::fs::write(dir.join("plain.vyrn"), "export fn f( -> Int64\n").unwrap();
+    all += &said(&["check", "orders.calc"]).1.replace(&here, "..");
+    assert_eq!(
+        all,
+        r#"$ vyrn check unknown.calc
+unknown.calc:2:5: the ledger knows no account `yacht`
+$ vyrn check unknown.calc --json
+[
+  {"file": "unknown.calc", "line": 2, "col": 5, "endCol": 0, "severity": "error", "rule": null, "message": "the ledger knows no account `yacht`", "fixes": [], "note": null, "edits": []}
+]
+$ vyrn check broken.calc
+broken.calc:2:1: a ledger line cannot hold `` here
+$ vyrn check bad.syntax
+bad.syntax:1:16: rule Start: undefined rule `Nothing`
+$ vyrn run orders.calc
+orders.calc:0:0: this file is not a Vyrn program: `./calc` reads it, and `vyrn check` checks it
+$ vyrn check notes.txt
+notes.txt:0:0: `languages` in vyrn.json leaves this file as plain text
+$ vyrn check orders.calc
+orders.calc:0:0: `./plain` reads this file, and it states no grammar and no check
+../plain.vyrn:1:14: expected identifier, found `->`
+"#
+    );
+}

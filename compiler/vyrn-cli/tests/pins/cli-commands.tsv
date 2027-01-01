@@ -16,11 +16,11 @@ fmt	187	5
 build, bench	143	0
 fix	142	1
 (global)	137	3
+check	74	0
 vendor	64	6
 add	62	3
 new	54	5
 emit-wat, emit-lean, emit-lowered	53	3
-check	48	0
 emit-gen	33	3
 laws	33	2
 run, build	32	0
