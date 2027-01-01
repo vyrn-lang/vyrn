@@ -996,6 +996,20 @@ examples/joinedcalls.vyrn	ruled	no, it keeps a where clause check	no, its effect
 examples/joinedcalls.vyrn	ruledCall	no, it keeps a where clause check	no, its effect set is alloc
 examples/joinedcalls.vyrn	storesVectors	no, it keeps an index check	no, its effect set is alloc
 examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/joinedcounts.vyrn	passing	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	longWords	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	named	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	chained	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	sameLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedcounts.vyrn	halvings	yes	no, its effect set is alloc
+examples/joinedcounts.vyrn	askedOften	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/joinedcounts.vyrn	shares	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	firstAndCount	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	atMostTwo	yes	no, its effect set is alloc
+examples/joinedcounts.vyrn	askedThenGrown	yes	no, its effect set is alloc
+examples/joinedcounts.vyrn	askedByALoop	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc
+examples/joinedcounts.vyrn	main	no, it calls `passing`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/joinedexits.vyrn	told	yes	no, its effect set is alloc, write-output
 examples/joinedexits.vyrn	halves	yes	no, its effect set is alloc
 examples/joinedexits.vyrn	firstOver	yes	no, the value of line 21 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
