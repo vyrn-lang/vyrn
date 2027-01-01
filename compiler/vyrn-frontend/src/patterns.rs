@@ -363,15 +363,16 @@ enum Head {
     Variant(String, usize),
     /// A record's name, whose rows each name the fields they read.
     Fields(String),
-    /// Constants whose rows are the same.
-    Literals(Vec<Values>),
+    Literal(Values),
+    /// Runs of integers whose rows are the same, where a row names a range.
+    Runs(Vec<Values>),
 }
 
 impl Head {
     /// Whether a row that tests for `row` goes on under `self`.
     fn takes(&self, row: &Head) -> bool {
         match (self, row) {
-            (Head::Literals(cell), Head::Literals(r)) => r[0].covers(&cell[0]),
+            (Head::Runs(runs), Head::Literal(r)) => r.covers(&runs[0]),
             _ => self == row,
         }
     }
@@ -400,7 +401,7 @@ fn cells(tests: &[Values]) -> Vec<Head> {
     cells.sort_by(|a, b| a.0.cmp(&b.0));
     cells
         .into_iter()
-        .map(|(_, runs)| Head::Literals(runs))
+        .map(|(_, runs)| Head::Runs(runs))
         .collect()
 }
 
@@ -413,7 +414,7 @@ impl PartialEq for Head {
         match (self, other) {
             (Head::Variant(a, n), Head::Variant(b, m)) => n == m && same(a, b),
             (Head::Fields(a), Head::Fields(b)) => same(a, b),
-            (Head::Literals(a), Head::Literals(b)) => a == b,
+            (Head::Literal(a), Head::Literal(b)) => a == b,
             _ => false,
         }
     }
@@ -530,7 +531,7 @@ impl Tree<'_> {
         let key = |r: &Row| match r.tests.iter().find(|(p, _)| p == part)? {
             (_, Pat::Variant(n, k, _)) => Some(Head::Variant(n.to_string(), k.len())),
             (_, Pat::Fields(n, ..)) => Some(Head::Fields(n.to_string())),
-            (_, Pat::Literal(l, _)) => Some(Head::Literals(vec![l.clone()])),
+            (_, Pat::Literal(l, _)) => Some(Head::Literal(l.clone())),
             _ => None,
         };
         let mut heads = Vec::new();
@@ -539,17 +540,18 @@ impl Tree<'_> {
                 heads.push(k);
             }
         }
-        let one = |h: &Head| match h {
-            Head::Literals(l) => Some(l[0].clone()),
-            _ => None,
-        };
-        let tests: Vec<Values> = heads.iter().filter_map(one).collect();
-        if tests.iter().any(|t| matches!(t, Values::Range(..))) {
-            heads = cells(&tests);
+        if (heads.iter()).any(|h| matches!(h, Head::Literal(Values::Range(..)))) {
+            let one = |h: Head| match h {
+                Head::Literal(l) => Some(l),
+                _ => None,
+            };
+            heads = cells(&heads.into_iter().filter_map(one).collect::<Vec<_>>());
         }
         // The values a literal leaves over are the rows' that name none. An
         // enum's variants can be listed, so there a row stands under each.
-        let open = heads.iter().any(|h| matches!(h, Head::Literals(_)));
+        let open = heads
+            .iter()
+            .any(|h| matches!(h, Head::Literal(_) | Head::Runs(_)));
         let mut out = Vec::new();
         for head in heads {
             let taken: Vec<&Row> = (rows.iter())
@@ -608,8 +610,10 @@ impl Tree<'_> {
                     (made, fields(&name, read.into_iter(), binds, at))
                 }
                 Pat::Literal(_, at) => {
-                    let Head::Literals(ls) = head else {
-                        unreachable!("a literal's head is one");
+                    let ls = match head {
+                        Head::Literal(l) => vec![l],
+                        Head::Runs(runs) => runs,
+                        _ => unreachable!("a literal's head is one"),
                     };
                     (spelled(&ls), Pattern::Literals(ls, at))
                 }
@@ -727,8 +731,10 @@ fn within(seen: &str, part: &str) -> String {
 
 /// The constants of one arm as source spells them.
 pub fn spelled(ls: &[Values]) -> String {
-    let ls: Vec<String> = ls.iter().map(Values::to_string).collect();
-    ls.join(" | ")
+    match ls {
+        [l] => l.to_string(),
+        _ => (ls.iter().map(Values::to_string).collect::<Vec<_>>()).join(" | "),
+    }
 }
 
 /// The variant a dotted name ends in.
