@@ -11,6 +11,10 @@
 
 /* The entry point of a kernel's module. */
 #define VYRN_ENTRY "main"
+/* Those of the module of a pipeline (`scene.c`): for a corner or a patch, and for a pixel. */
+#define VYRN_ENTRY_CORNER "corner"
+#define VYRN_ENTRY_PIXEL "pixel"
+#define VYRN_ENTRY_SIEVE "sieve"
 /* What a module built with `--set std/spirv.nativeFloat=true` names in its OpModuleProcessed. */
 #define VYRN_NATIVE "native-float"
 /* The bindings of the slots, which hold whether a lane failed, and of the results. */
@@ -95,8 +99,28 @@ enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_
 /* To run a kernel; to hold a copy of the span; to copy what the device holds of the span into
    it; to forget each array whose bytes begin at the span or above, and below its second word;
    for the text that says why the last kernel did not run; to tell of a device; for the text
-   `VYRN_GPU` holds. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED };
+   `VYRN_GPU` holds; for the address of a `vyrn_gpu_shared`, in the two words from
+   `VYRN_TEXT_AT` on, the low one first. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED };
+
+/* An open device, for another library of the program that uses it (`scene.c`): Vulkan's own
+   handles, and `get`, its `vkGetInstanceProcAddr`. `draws` is whether the queue draws with
+   VK_KHR_dynamic_rendering, `shows` whether it shows in a window, and `meshes` whether it has
+   mesh shaders. `pick`, called with `gpu`, finds the form of a module that runs there, and `kept`
+   the buffer of an array that a kernel left on the device. The library counts its
+   `renderers`, and the frames that are `open`, which have no place on the queue yet. It calls
+   `drawn` once the last of these has. */
+struct vyrn_gpu_shared {
+    void *get, *instance, *physical, *device, *queue;
+    void* gpu;
+    int (*pick)(const void* gpu, const uint8_t** code, size_t* len);
+    uint32_t family;
+    int32_t draws, shows, meshes;
+    uint64_t (*kept)(void* gpu, uint64_t key, uint32_t len);
+    void (*drawn)(void* gpu);
+    int32_t open, renderers;
+};
+#define VYRN_KEPT_LOST UINT64_MAX
 
 /* Does what the table of `words` words at `work` asks; 0 where no device could. One that tells
    writes its answer into the table. One thread at a time, here and below. */

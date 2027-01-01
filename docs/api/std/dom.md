@@ -7,6 +7,7 @@ A client exports three functions, and a fourth when it has subscriptions:
 
 ```vyrn
 import { fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
+import { subs, view } from "./app"
 
 export extern fn vyrnPatch() -> String { return patchView(view()) }
 export extern fn vyrnView() -> String { return mountedView() }
@@ -49,6 +50,15 @@ fn patchView(next: consume Html) -> String
 
 Makes `next` the view and returns the ops that take the page to it, as JSON. A
 component that `next` leaves out loses its state.
+
+## holdView
+
+```vyrn
+fn holdView(next: consume Html) -> Unit
+```
+
+Makes `next` the view whose handlers [`fireEvent`](#fireevent) runs, for a program that shows it by
+itself. A component that `next` leaves out loses its state.
 
 ## mountedView
 

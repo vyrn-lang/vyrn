@@ -3,7 +3,9 @@
 Compares a test's text with the one a file keeps, and shows what changed.
 
 ```vyrn
+import { toHtmlString } from "std/html"
 import { assertSnapshot } from "std/snapshot"
+import { cartPage } from "./shop"
 
 test "the cart page" {
     assertSnapshot("cart.html", toHtmlString(cartPage([])))

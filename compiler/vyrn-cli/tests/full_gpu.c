@@ -1,7 +1,8 @@
 /* The Vulkan loader at REAL_VULKAN, but each device after the first that runs a kernel has room
    for the first FULL_AFTER kernels only, as a GPU whose memory other programs take. What the
    first device runs beside another ends after a device was refused room, so which device gets
-   how many lanes does not depend on their speed. */
+   how many lanes does not depend on their speed. With ALL_FULL set, the first device has no more
+   room than the others. */
 #define _GNU_SOURCE
 #include "../../../std/c/gpu_vk.h"
 #include <dlfcn.h>
@@ -21,7 +22,7 @@ static int refused;
 static VkResult VKAPI_PTR allocate_until_full(VkDevice device, const VkDescriptorSetAllocateInfo* info, VkDescriptorSet* sets) {
     static int ran;
     if (!first) first = device;
-    if (device != first && ran++ >= atoi(getenv("FULL_AFTER"))) {
+    if ((device != first || getenv("ALL_FULL")) && ran++ >= atoi(getenv("FULL_AFTER"))) {
         refused = 1;
         return OUT_OF_DEVICE_MEMORY;
     }

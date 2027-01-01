@@ -1,0 +1,10 @@
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let mut byLetter: Map<String, Array<String>> = [:]
+    for name in ["Ada", "Alan", "Grace"] {
+        (byLetter[name.substring(0, 1)] ?? []).push(name.copy())
+    }
+    print("A: \{byLetter["A"] ?? []}")
+    return 0
+}

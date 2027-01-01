@@ -14,6 +14,8 @@ A kernel for a GPU that computes `Float16` has two more forms before them, which
 device's own instructions for it. The others compute a `Float16` as `std/narrow` does.
 A matrix product has one form before them, for a device with a matrix unit.
 
+[`shaders`](#shaders) writes the two shaders of a pipeline of `std/scene` instead.
+
 ## matrixProduct
 
 ```vyrn
@@ -34,3 +36,12 @@ it has, and every device has those of the last. A `Float32` and the arithmetic o
 are refused, unless `translated<T>` names it: `T` is the type or a tuple with it. A device runs such a kernel if
 it keeps subnormals and signed zeros and rounds to nearest even. Under
 `--set std/spirv.nativeFloat=true` any device may.
+
+## shaders
+
+```vyrn
+fn shaders(code: CheckedCode) -> Translation
+```
+
+The forms of a pipeline of `std/scene`, for `scene.c`, as [`spirv`](#spirv) has those of a kernel. A GPU
+rounds a `Float32` in a shader in its own way, so two GPUs may draw a pixel a little differently.

@@ -1,0 +1,63 @@
+/// Points that a kernel moves on the GPU, which a draw reads there, and arrays that end while a frame
+/// is open.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { DeviceArray, Kernels } from "std/kernels"
+import { Ink, Pixel, Placed, Renderer, flat, ink } from "std/scene"
+import { Vec4, vec3 } from "std/vector"
+
+type Page = { columns: DeviceArray<Int32>, wide: Int64 }
+
+type Corner = { at: Vec4 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+/// Column `i / 6` of 64, as high as the array says.
+fn corner(page: Page, i: Int64) -> Corner {
+    let n = i / 6
+    let right = i % 6 == 1 || i % 6 == 2 || i % 6 == 4
+    let up = i % 6 == 2 || i % 6 == 4 || i % 6 == 5
+    let x = Float32(n + if right { 1 } else { 0 }) / 32.0 - 1.0
+    let high = Float32(page.columns[n]) / 32.0 - 1.0
+    return Corner { at: flat(x, if up { high } else { -1.0 }) }
+}
+
+fn white(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(vec3(1.0, 1.0, 1.0)) }
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(renderer) = Renderer.hidden(gpu, 64, 64, 1) else { return 1 }
+    let Ok(all) = renderer.pipeline(corner, white) else { return 1 }
+    let mut wrong = 0
+    let mut columns = gpu.keep(64, i -> Int32(i))
+    for turn in 0..40 {
+        let was = columns
+        columns = gpu.keep(64, i -> (was[i] * 5 + Int32(i)) % 64)
+        if let Some(frame) = renderer.next() {
+            frame.draw(all, 384, Page { columns: columns.copy(), wide: 64 })
+            // The copy ends here, and these take the buffers of arrays that ended.
+            for k in 0..3 {
+                let other = gpu.keep(64, i -> Int32(63 - i))
+                if other[k] != 63 - Int32(k) {
+                    wrong += 1
+                }
+            }
+        }
+        let pixels = renderer.pixels() ?? []
+        for x in 0..64 {
+            let mut high = 0
+            for y in 0..64 {
+                if pixels[y * 64 + x] != 0 {
+                    high += 1
+                }
+            }
+            if high != Int64(columns[x]) {
+                wrong += 1
+            }
+        }
+    }
+    print(if wrong == 0 { "40 frames as they should be" } else { "\{wrong} columns are wrong" })
+    return 0
+}

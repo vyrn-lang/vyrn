@@ -5,7 +5,7 @@
 use crate::ast::{self, Spellings};
 use crate::diagnostics::{Diagnostic, Fix};
 use crate::lexer::{self, Tok};
-use crate::loader::{import_specifier, is_fenced, normalize, LoadOptions, ModuleResolver};
+use crate::loader::{normalize, std_modules, LoadOptions, ModuleResolver};
 use crate::parser;
 use crate::rules::{Hole, Rule};
 use crate::symbols::{function_detail, protocol_detail, type_decl_detail, SymbolKind};
@@ -69,14 +69,10 @@ pub fn std_exports(opts: &LoadOptions, resolver: &dyn ModuleResolver) -> Vec<Exp
     let Some(root) = opts.std_root.as_deref().map(normalize) else {
         return Vec::new();
     };
-    let mut files = resolver.list_kinds(&root).unwrap_or_default();
-    files.sort();
     let mut out = Vec::new();
-    for file in files {
-        let key = format!("{root}/{file}");
-        let spec = import_specifier("", &key, Some(&root));
+    for (spec, key) in std_modules(&root, resolver) {
         // An editor companion serves the editor, and no program imports it.
-        if !file.ends_with(".vyrn") || is_fenced(&spec) || spec.contains('.') {
+        if spec.contains('.') {
             continue;
         }
         if let Ok(source) = resolver.read(&key) {

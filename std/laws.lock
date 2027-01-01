@@ -118,11 +118,14 @@ deflate	inflate
 deflate	crc32
 deflate	gzip
 deflate	gunzip
+desktop	readFonts
+desktop	app
 diag	report
 diag	reportHere
 dom	every
 dom	keydown
 dom	patchView
+dom	holdView
 dom	mountedView
 dom	subscribeTo
 dom	stopEvent
@@ -184,6 +187,7 @@ gpu	runLanes
 gpu	laneTurns
 gpu	arraySend
 gpu	askDevice
+gpu	sharedDevice
 grammar.editor	vyrnCheckGrammar
 grammar.editor	vyrnDefinitionGrammar
 grammar.editor	vyrnHoverGrammar
@@ -422,6 +426,11 @@ kernels	fullRun
 kerneltests	integerKernels
 kerneltests	floatKernels
 kerneltests	subnormalKernels
+layout	pathName
+layout	leadsTo
+layout	attrsOf
+layout	attrOf
+layout	lineReach
 live	sse
 live	ws
 log	setLogging
@@ -615,6 +624,8 @@ places	abandon
 places	close
 places	allocate
 places	release
+png	readPng	most: value >= 0
+png	png	across: value > 0
 process	hostProcess
 process	runCommand
 process	exit
@@ -700,6 +711,11 @@ runtime	printI64
 runtime	boolStr
 runtime	trapV
 runtime	trapAt
+scene	runLanes
+scene	ink
+scene	nothing
+scene	solid
+scene	flat
 screen	showView
 screen	renderAgain
 screen	screenHtml
@@ -757,6 +773,7 @@ simd	SimdMask.select
 snapshot	assertSnapshot
 spirv	matrixProduct
 spirv	spirv
+spirv	shaders
 sql	sql
 sql	listed
 sql	sqlName
@@ -791,6 +808,7 @@ stream	keptEnd
 stream	Stream.close
 strings	stringOf
 strings	validUtf8
+style	elementOf
 sum	sum
 symbolmap	symbol
 symbolmap	strField
@@ -944,6 +962,9 @@ uikit	initials
 uint64	UIntN.clz
 uint64	UIntN.ctz
 uint64	UIntN.popcount
+vector	vec2
+vector	vec3
+vector	vec4
 viewstate	stateOf
 viewstate	shownState
 viewstate	keepState
@@ -1004,6 +1025,11 @@ websocket	socketSays
 websocket	socketHears
 websocket	socketsBeat
 websocket	closeSockets
+window	native
+window	keepWindow
+window	pixelsOf
+window	lightOf
+window	windowReason
 window	useGamepads
 window	rumble
 window	setMotion

@@ -113,7 +113,7 @@ pub struct Judged<'a> {
     /// Per body, its solved [`Fact`]: the globals it or a callee stores into
     /// and whether it opens, joined in the fixpoint `effects` comes from.
     solved: Vec<Fact>,
-    /// Every global, which a wait may store into.
+    /// Every global declared `mut`, which a wait may store into.
     globals: &'a [&'a str],
     /// The frames a host import may call back.
     doors: &'a [usize],
@@ -1813,7 +1813,11 @@ pub(crate) fn judge_built<R>(
             Callee::Bodies(Cow::Owned(idx))
         }
     };
-    let globals: Vec<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
+    // No task stores into module state declared without `mut`, so no wait does.
+    let globals: Vec<&str> = (program.globals.iter())
+        .filter(|g| g.mutable)
+        .map(|g| g.name.as_str())
+        .collect();
     let doors: Vec<usize> = (program.functions.iter())
         .filter(|f| f.is_export_extern)
         .filter_map(|f| by_name.get(f.name.as_str()))

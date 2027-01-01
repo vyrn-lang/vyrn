@@ -11,10 +11,8 @@ code has no `event`.
 ```vyrn
 import { KeyEvent } from "std/event"
 
-fn search(e: KeyEvent, query: String) {
-    if e.key == "Enter" {
-        run(query)
-    }
+fn sends(e: KeyEvent) -> Bool {
+    return e.key == "Enter" && !e.shiftKey
 }
 ```
 
