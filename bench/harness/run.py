@@ -105,11 +105,13 @@ EXAMPLES = ROOT / "examples"
 BUILD = HARNESS / "build"                      # gitignored
 RESULTS = BENCHDIR / "results"
 
-# `vyrn-native` is the native route: the same wasm the `vyrn-wasm` leg runs,
-# through wasm2c and clang. It needs wabt and simde, which `vyrn build` finds
-# through the pin or under `tools/`. `vyrn-wasm-opt` is the `vyrn-wasm` module
-# rewritten by `vyrn --wasm-opt`, which finds wasm-opt the same way.
-CONTESTANTS = ["c", "rust", "go", "js", "bun", "vyrn-native", "vyrn-wasm", "vyrn-wasm-opt"]
+# `vyrn-native` is `vyrn build`, whose machine code Vyrn writes itself.
+# `vyrn-clang` is the same program through wasm2c and clang, `vyrn build
+# --clang`. It needs wabt and simde, which `vyrn build` finds through the pin or
+# under `tools/`. `vyrn-wasm-opt` is the `vyrn-wasm` module rewritten by `vyrn
+# --wasm-opt`, which finds wasm-opt the same way.
+CONTESTANTS = ["c", "rust", "go", "js", "bun", "vyrn-native", "vyrn-clang", "vyrn-wasm", "vyrn-wasm-opt"]
+NATIVE = {"vyrn-native": [], "vyrn-clang": ["--clang"]}   # the flags of each native build
 
 # The two JavaScript contestants run the same `js/<name>.js`; the key names the
 # runtime. `js` stays node's key, because the committed records use it.
@@ -118,9 +120,9 @@ WASM = ("vyrn-wasm", "vyrn-wasm-opt")
 
 # The flags, stated rather than implied.
 #
-# `vyrn build`'s native route passes clang `-O2 -ffp-contract=off` and no
-# `-march` on the default x86-64 target
-# (`native_compile_flags` in compiler/vyrn-cli/src/main.rs). The C leg is
+# `vyrn build --clang` passes clang `-O2 -ffp-contract=off` and no `-march` on
+# the default x86-64 target (`native_compile_flags` in
+# compiler/vyrn-cli/src/main.rs), and `vyrn build` fuses no `a*b+c` either. The C leg is
 # given the same two that affect code: same optimization level, same refusal to
 # fuse `a*b+c`, same baseline ISA. Without `-ffp-contract=off` the C numbers
 # would differ from every other contestant's in the last printed digit, and the
@@ -592,7 +594,8 @@ def environment() -> dict:
             "go": "go build",
             "js": "node (no build step)",
             "bun": "bun (no build step)",
-            "vyrn-native": "vyrn build (the module through wasm2c, clang -O2 -ffp-contract=off with wasm-rt)",
+            "vyrn-native": "vyrn build (Vyrn writes the machine code itself)",
+            "vyrn-clang": "vyrn build --clang (the module through wasm2c, clang -O2 -ffp-contract=off with wasm-rt)",
             "vyrn-wasm": "vyrn build --target wasm (the emitter's module, no optimizer) + wasmtime run",
             "vyrn-wasm-opt": "vyrn --wasm-opt build --target wasm (the emitter's module through wasm-opt -O3) + wasmtime run",
         },
@@ -691,8 +694,9 @@ def artifact_bytes(contestant: str, prog: Program) -> int:
         return sum(path.stat().st_size for path in source_of(contestant, prog))
     if contestant in WASM:
         return wasm_file(contestant, prog, "timing").stat().st_size
-    tag = f"vyrn-{prog.name}-timing" if contestant == "vyrn-native" else f"{contestant}-{prog.name}"
-    return exe(tag).stat().st_size
+    if contestant in NATIVE:
+        return native_exe(contestant, prog, "timing").stat().st_size
+    return exe(f"{contestant}-{prog.name}").stat().st_size
 
 
 def gz_bytes(paths: list[Path]) -> int:
@@ -777,8 +781,9 @@ def build_all(progs: list[Program], wanted: list[str]):
         for tag, src in sources.items():
             # Only the `timing` build is the one that gets timed, so only that
             # one is what `make secs` is of.
-            if "vyrn-native" in want:
-                build_vyrn(p, "vyrn-native", tag, src, ["build"], ["-o", exe(f"vyrn-{p.name}-{tag}")])
+            for c, flags in NATIVE.items():
+                if c in want:
+                    build_vyrn(p, c, tag, src, ["build"], [*flags, "-o", native_exe(c, p, tag)])
             # The `make secs` of `vyrn-wasm-opt` is one command: the emitter
             # and wasm-opt.
             for c, flags in (("vyrn-wasm", []), ("vyrn-wasm-opt", ["--wasm-opt"])):
@@ -801,6 +806,10 @@ def build_vyrn(p: Program, contestant: str, tag: str, src: Path, before: list, a
     sh([vyrn_exe(), *before, src, *after])
 
 
+def native_exe(contestant: str, prog: Program, tag: str) -> Path:
+    return exe(f"{contestant}-{prog.name}-{tag}")
+
+
 def wasm_file(contestant: str, prog: Program, tag: str) -> Path:
     return BUILD / f"{contestant}-{prog.name}-{tag}.wasm"
 
@@ -816,8 +825,8 @@ def command(contestant: str, prog: Program, n: int, tag: str) -> list:
         return [exe(f"{contestant}-{prog.name}"), *argv]
     if contestant in JS_RUNTIMES:
         return [JS_RUNTIMES[contestant], source_of(contestant, prog)[0], *argv]
-    if contestant == "vyrn-native":
-        return [exe(f"vyrn-{prog.name}-{tag}")]
+    if contestant in NATIVE:
+        return [native_exe(contestant, prog, tag)]
     if contestant in WASM:
         return [wasmtime_exe(), "run", wasm_file(contestant, prog, tag)]
     die(f"unknown contestant {contestant}")
@@ -1117,9 +1126,10 @@ def startup(want: list[str], runs: int) -> dict:
         for c, runtime in JS_RUNTIMES.items():
             if c in want:
                 cmds[c] = [runtime, tmp / "e.js"]
-        if "vyrn-native" in want:
-            sh([vyrn_exe(), "build", tmp / "e.vyrn", "-o", tmp / "e-v.exe"])
-            cmds["vyrn-native"] = [tmp / "e-v.exe"]
+        for c, flags in NATIVE.items():
+            if c in want:
+                sh([vyrn_exe(), "build", *flags, tmp / "e.vyrn", "-o", tmp / f"{c}.exe"])
+                cmds[c] = [tmp / f"{c}.exe"]
         for c, flags in (("vyrn-wasm", []), ("vyrn-wasm-opt", ["--wasm-opt"])):
             if c in want:
                 sh([vyrn_exe(), *flags, "build", tmp / "e.vyrn", "--target", "wasm", "-o", tmp / f"{c}.wasm"])
