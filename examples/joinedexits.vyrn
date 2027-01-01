@@ -1,0 +1,198 @@
+// A loop that stops early still runs as one loop with the code that makes its array. The
+// line above each function says how many calls and arrays the built program still makes in
+// it, which `tests/all/joins.rs` compares with the lowered dump.
+
+import { print } from "std/io"
+
+fn told(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n { print("making \{i}") out.push(i) }
+    return out
+}
+
+fn halves(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut k = n
+    while k > 0 { out.push(k) k = k / 2 }
+    return out
+}
+
+fn firstOver(xs: Array<Int64>, k: Int64) -> Option<Int64> {
+    for x in xs { if x > k { return Some(x) } }
+    return None
+}
+
+fn has(ws: Array<String>, f: fn(String) -> Bool) -> Bool {
+    for w in ws { if f(w) { return true } }
+    return false
+}
+
+fn half(x: Int64) -> Option<Int64> {
+    if x % 2 == 0 { return Some(x / 2) }
+    return None
+}
+
+// 0 left: the loop that makes the items ends with the loop that reads them.
+fn stops(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut at = -1
+    for y in xs.map(x -> x * 3) { if y > k { at = y break } }
+    return at
+}
+
+// 0 left: a `return` leaves both.
+fn returns(xs: Array<Int64>, k: Int64) -> Int64 {
+    for y in xs.map(x -> x * 3) { if y > k { return y } }
+    return -1
+}
+
+// 0 left: the answer is a text made in the turn.
+fn returnsText(ws: Array<String>, k: Int64) -> String {
+    for w in ws.map(w -> w + "!") { if w.byteLength > k { return w + "?" } }
+    return "none"
+}
+
+// 0 left: the maker prints, so it runs to its end, and no turn runs after the `break`.
+fn toldAll(n: Int64) -> Int64 {
+    let mut sum = 0
+    for x in told(n) { if x == 2 { break } sum = sum + x }
+    return sum
+}
+
+// 0 left: the maker prints, and the answer waits for it.
+fn toldThenReturns(n: Int64) -> Int64 {
+    for x in told(n) { if x == 1 { return x + 40 } }
+    return 0
+}
+
+// 1 left: the answer that would wait owns heap.
+fn waitsWithText(n: Int64) -> String {
+    for x in told(n) { if x == 1 { return "got \{x}" } }
+    return "none"
+}
+
+// 1 left: the reader prints, and the `while` might not end.
+fn halved(n: Int64) -> Int64 {
+    for x in halves(n) { if x < 4 { print("small \{x}") return x } }
+    return 0
+}
+
+// 0 left: the reader is a function that returns in its loop.
+fn finds(xs: Array<Int64>, k: Int64) -> Int64 {
+    return firstOver(xs.map(x -> x * x), k) ?? -1
+}
+
+// 0 left: the reader calls the function it was handed.
+fn hasWord(s: String, w: String) -> Bool {
+    return has(s.lines(), l -> l == w)
+}
+
+// 0 left: one turn for each push, and none after the first `break`.
+fn pairs(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut both: Array<Int64> = []
+    for x in xs { both.push(x) both.push(x * 10) }
+    both.push(7)
+    let mut sum = 0
+    for y in both { if y > k { break } sum = sum * 2 + y }
+    return sum
+}
+
+// 0 left: what follows the loop that ended does not run.
+fn nested(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut all: Array<Int64> = []
+    for x in xs {
+        for i in 0..x { all.push(x * i) }
+        all.push(-1)
+    }
+    let mut seen = 0
+    for y in all { seen = seen + 1 if y == k { break } }
+    return seen
+}
+
+// 0 left: the maker counts for the code after both loops, so it runs to its end.
+fn counts(xs: Array<Int64>, k: Int64) -> Int64 {
+    let mut n = 0
+    let mut out: Array<Int64> = []
+    for x in xs { n = n + 1 out.push(x) }
+    let mut at = 0
+    for y in out { if y > k { at = y break } }
+    return at * 100 + n
+}
+
+// 0 left: the maker counts for the caller, so it runs to its end before the `return`.
+fn countsFor(xs: Array<Int64>, k: Int64, n: modify Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for x in xs { n = n + 1 out.push(x) }
+    for y in out { if y > k { return y } }
+    return 0
+}
+
+// 0 left: the maker may fail after the reader's last turn, and still does.
+fn shares(n: Int64, d: Int64) -> Int64 {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(100 / (d - i)) }
+    for y in out { if y > 20 { return y } }
+    return 0
+}
+
+// 0 left: a `?` returns too.
+fn halfOfAll(xs: Array<Int64>) -> Option<Int64> {
+    let mut sum = 0
+    for y in xs.map(x -> x + 1) { sum = sum + half(y)? }
+    return Some(sum)
+}
+
+// 1 left: a loop inside the turn returns, and the maker prints.
+fn inside(n: Int64) -> Int64 {
+    for x in told(n) { for i in 0..x { if i * x == 2 { return i } } }
+    return 9
+}
+
+// 0 left: a loop inside the turn returns, and the maker may stop there.
+fn insideQuiet(xs: Array<Int64>, k: Int64) -> Int64 {
+    for y in xs.map(x -> x + 1) { for i in 0..y { if i * y > k { return i } } }
+    return 9
+}
+
+// 1 left: the maker pushes in a `region`, whose memory the reader's text would outlive.
+fn inRegion(xs: Array<Int64>) -> String {
+    let mut out: Array<Int64> = []
+    for x in xs { region { let s = "item \{x}" out.push(s.byteLength + x) } }
+    for y in out { if y > 8 { return "got \{y}" } }
+    return "none"
+}
+
+fn main() -> Int64 {
+    let xs = [1, 5, 3, 8]
+    let ws = ["a", "bb\{xs.length}", "", "cde"]
+    print(stops(xs, 10))
+    print(stops(xs, 100))
+    print(returns(xs, 10))
+    print(returns(xs, 100))
+    print(returnsText(ws, 3))
+    print(returnsText(ws, 9))
+    print(toldAll(4))
+    print(toldThenReturns(3))
+    print(waitsWithText(3))
+    print(halved(20))
+    print(finds(xs, 20))
+    print(finds(xs, 200))
+    print(hasWord("one\ntwo\nthree", "two"))
+    print(hasWord("one\ntwo\nthree", "four"))
+    print(pairs(xs, 30))
+    print(pairs(xs, 90))
+    print(nested(xs, 10))
+    print(nested(xs, 11))
+    print(counts(xs, 2))
+    let mut n = 0
+    print(countsFor(xs, 2, n))
+    print(n)
+    print(shares(4, 9))
+    print(shares(8, 9))
+    print(halfOfAll([1, 3, 5]) ?? -1)
+    print(halfOfAll(xs) ?? -1)
+    print(halfOfAll([1, 2]) ?? -1)
+    print(inside(4))
+    print(insideQuiet(xs, 11))
+    print(inRegion(xs))
+    return 0
+}

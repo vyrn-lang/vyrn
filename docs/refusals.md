@@ -2341,7 +2341,7 @@ a `region` with an `else` may only do what the `else` can undo, and this one has
 
 - Fix: move that work out of `{name}`, or add the missing effects to its clause
 
-[Example](../compiler/vyrn-cli/tests/check/a_gpu_fill_has_the_effect_device.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/main_page_noisy.vyrn)
 
 ## EffectsOverMember
 

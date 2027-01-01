@@ -996,6 +996,30 @@ examples/joinedcalls.vyrn	ruled	no, it keeps a where clause check	no, its effect
 examples/joinedcalls.vyrn	ruledCall	no, it keeps a where clause check	no, its effect set is alloc
 examples/joinedcalls.vyrn	storesVectors	no, it keeps an index check	no, its effect set is alloc
 examples/joinedcalls.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, trap
+examples/joinedexits.vyrn	told	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	halves	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	firstOver	yes	no, the value of line 21 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
+examples/joinedexits.vyrn	has	no, it calls a function value	no, it calls a function value
+examples/joinedexits.vyrn	half	yes	no, the value of line 31 is Option<Int64>, no integer, Float32, Bool, record of them or read array of either
+examples/joinedexits.vyrn	stops	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	returns	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	returnsText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	toldAll	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	toldThenReturns	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	waitsWithText	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	halved	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	finds	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	hasWord	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
+examples/joinedexits.vyrn	pairs	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	nested	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	counts	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	countsFor	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	shares	no, it keeps a division check	no, its effect set is alloc
+examples/joinedexits.vyrn	halfOfAll	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	inside	yes	no, its effect set is alloc, write-output
+examples/joinedexits.vyrn	insideQuiet	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc
+examples/joinedexits.vyrn	inRegion	yes	no, its effect set is alloc
+examples/joinedexits.vyrn	main	no, it calls `shares`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/joinedloops.vyrn	note	yes	no, its effect set is module-state
 examples/joinedloops.vyrn	double	yes	yes, emulated Int64
 examples/joinedloops.vyrn	odd	yes	yes, emulated Int64
@@ -2719,7 +2743,8 @@ site/app/bench.vyrn	lanesFor	no, it calls `lanesOf`, which is not trap-free	no, 
 site/app/bench.vyrn	front	yes	no, its effect set is alloc
 site/app/bench.vyrn	summed	no, it calls `cellOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	frontLanes	no, it calls `lanesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
-site/app/bench.vyrn	runBars	no, it calls `panic`	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	charts	no, it calls `seriesOf`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/bench.vyrn	recorded	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/bench.vyrn	rustSpread	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	seriesOf	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/bench.vyrn	lanesOf	no, it keeps an index check	no, its effect set is alloc, fs-read, module-state, trap
@@ -2742,6 +2767,22 @@ site/app/bench.vyrn	benchRuns	no, it calls `scalarAt`, which is not trap-free	no
 site/app/bench.vyrn	envRows	no, it calls `textAt`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/bench.vyrn	numOf	no, it keeps an index check	no, its effect set is alloc
 site/app/bench.vyrn	rowCount	yes	no, `l` is Lane, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/bench.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	cardWidth	yes	yes, emulated Int64
 site/app/card.vyrn	cardHeight	yes	yes, emulated Int64
 site/app/card.vyrn	cardImage	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -2766,14 +2807,30 @@ site/app/card.vyrn	cardSheet	no, it calls `cardHtml`, which is not trap-free	no,
 site/app/card.vyrn	cardHtml	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/card.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/card.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/card.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/code.vyrn	coloured	no, it calls `inksOf`, which is not trap-free	no, its effect set is alloc, module-state
 site/app/code.vyrn	codeMarkup	no, it calls `panic`	no, its effect set is alloc, module-state, trap
 site/app/code.vyrn	shellHtml	no, it calls `codeMarkup`, which is not trap-free	no, its effect set is alloc, module-state, trap
@@ -2803,14 +2860,30 @@ site/app/crawler.vyrn	absoluteUrl	no, it calls `staticName`, which is not trap-f
 site/app/crawler.vyrn	withoutSiteName	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/crawler.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/crawler.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/crawler.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/demo.vyrn	demoPath	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
 site/app/demo.vyrn	demoCommand	yes	no, its effect set is alloc
 site/app/demo.vyrn	demoIsFixture	no, it calls `loadDemo`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
@@ -2828,14 +2901,30 @@ site/app/density.vyrn	dense	no, it calls `String.trim`, which is not trap-free	n
 site/app/density.vyrn	paragraphs	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/density.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/density.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/density.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/deps.vyrn	usesOf	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 site/app/deps.vyrn	walk	no, it calls `listDir`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap, gen-only
 site/app/deps.vyrn	depthOf	yes	no, its effect set is alloc
@@ -2855,6 +2944,22 @@ site/app/docs.vyrn	apiPath	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiHref	no, it calls `staticHref`, which is not trap-free	no, its effect set is alloc, trap
 site/app/docs.vyrn	apiSource	yes	no, its effect set is alloc
 site/app/docs.vyrn	apiSourceLine	yes	no, its effect set is alloc
+site/app/docs.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/docs.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/docshell.vyrn		does not check	does not check
 site/app/drawings.vyrn	drawings	no, it calls `vonFault`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
 site/app/drawings.vyrn	drawingModule	no, it calls `iconsModule`, which is not trap-free	no, its effect set is alloc, fs-read, trap, gen-only
@@ -2878,6 +2983,22 @@ site/app/feed.vyrn	monthName	yes	no, its effect set is alloc
 site/app/feed.vyrn	feedFault	no, it calls `feedOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/feed.vyrn	linkFault	no, it calls `timesIn`, which is not trap-free	no, its effect set is alloc, trap
 site/app/feed.vyrn	timesIn	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+site/app/feed.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/feed.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/gensrc.vyrn	quotedList	yes	no, its effect set is alloc, gen-only
 site/app/gensrc.vyrn	branch	yes	no, its effect set is gen-only
 site/app/gensrc.vyrn	lookup	yes	no, its effect set is gen-only
@@ -2902,11 +3023,15 @@ site/app/guide.vyrn	programOf	no, it keeps an index check	no, its effect set is 
 site/app/guide.vyrn	buildsOn	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	comparedIn	no, it calls `stemOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	vyxOf	no, it calls `vyxKey`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	fileOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/guide.vyrn	endingOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/guide.vyrn	fileText	yes	no, `name` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	fileHtml	no, it calls `endingOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	showsDemo	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	stemOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/guide.vyrn	programsOf	no, it calls `programOf`, which is not trap-free	no, its effect set is alloc, trap
 site/app/guide.vyrn	sectionBody	no, it keeps an index check	no, its effect set is alloc, module-state, trap
-site/app/guide.vyrn	notesAt	no, it calls `notesOn`, which is not trap-free	no, its effect set is alloc, trap
+site/app/guide.vyrn	notesAt	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/guide.vyrn	sectionSpecs	no, it calls `comparedIn`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	sectionLead	no, it calls `pageHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	chapters	no, it calls `areaChapters`, which is not trap-free	no, its effect set is alloc, module-state, trap
@@ -2920,20 +3045,37 @@ site/app/guide.vyrn	demosFor	no, it calls `shows`, which is not trap-free	no, it
 site/app/guide.vyrn	shows	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/guide.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guide.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/guide.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/guidecode.vyrn	fromAfter	no, it keeps an index check	no, `toks` is Array<Token>, no integer, Float32, Bool, record of them or read array of either
 site/app/guidecode.vyrn	namesBetween	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	importsOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/guidecode.vyrn	isUpper	yes	yes, packed UInt8
 site/app/guidecode.vyrn	callsOf	no, it keeps an index check	no, its effect set is alloc
 site/app/guidecode.vyrn	callsIn	no, it calls `callsOf`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+site/app/guidecode.vyrn	filesIn	no, it calls `listDir`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap, gen-only
 site/app/guidecode.vyrn	guideCode	no, it calls `importsOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap, gen-only
 site/app/history.vyrn	readData	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/history.vyrn	textOf	yes	no, its effect set is alloc, fs-read
@@ -2958,20 +3100,58 @@ site/app/hl.vyrn	highlightSrc	no, it calls `String.substring`, which is not trap
 site/app/hl.vyrn	highlightRows	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/hl.vyrn	vyrnCode	no, it calls `highlightRows`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/home.vyrn	home	yes	no, its effect set is alloc
-site/app/home.vyrn	panelOf	no, it calls `terminalHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	panelOf	no, it keeps an index check	no, its effect set is alloc, module-state, trap
+site/app/home.vyrn	stepsOf	no, it calls `standsIn`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	standsIn	no, it calls `lineAt`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	stepMark	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	marksOf	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/home.vyrn	markedPanel	no, it calls `marksOf`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	inserted	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/home.vyrn	said	no, it calls `terminalHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	lineAt	no, it calls `panic`	no, its effect set is alloc, trap
+site/app/home.vyrn	plain	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	errorMark	no, it keeps an index check	no, its effect set is alloc, trap
+site/app/home.vyrn	isWord	yes	yes, packed UInt8
+site/app/home.vyrn	panesOf	no, it calls `panelOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/home.vyrn	tabsOf	yes	no, its effect set is alloc
+site/app/home.vyrn	paneId	yes	no, its effect set is alloc
+site/app/home.vyrn	triesOf	yes	no, its effect set is alloc
+site/app/home.vyrn	speedCharts	no, it calls `charts`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/home.vyrn	chartTabs	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/home.vyrn	opening	no, it calls `panelOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/home.vyrn	doorHref	no, it keeps an index check	no, its effect set is alloc, trap
-site/app/home.vyrn	speedBars	no, it calls `runBars`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
-site/app/home.vyrn	speedSpread	no, it calls `rustSpread`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/home.vyrn	allTries	yes	no, its effect set is alloc
 site/app/home.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/home.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/home.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/homecode.vyrn	homeCode	no, it keeps an index check	no, its effect set is alloc, fs-read, fs-list, module-state, trap, gen-only
+site/app/homecode.vyrn	isSource	yes	no, `file` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/homecode.vyrn	rowsOf	no, it calls `highlightRows`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+site/app/homecode.vyrn	saidOf	no, it calls `String.trimEnd`, which is not trap-free	no, its effect set is alloc, trap, gen-only
+site/app/homecode.vyrn	consolesOf	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/icons.vyrn	Icon	no, it calls `iconProvider`, which is not trap-free	no, its effect set is alloc, trap, gen-only
 site/app/kit.vyrn	componentKeys	yes	no, its effect set is alloc
 site/app/kit.vyrn	demoNames	yes	no, its effect set is alloc
@@ -2990,14 +3170,30 @@ site/app/kit.vyrn	kitModules	no, it keeps an index check	no, its effect set is a
 site/app/kit.vyrn	wordsIn	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/kit.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kit.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/kit.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/kitcode.vyrn	vyxStems	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-list, trap
 site/app/kitcode.vyrn	componentParts	no, it calls `componentApi`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap, gen-only
 site/app/kitcode.vyrn	partCode	yes	no, its effect set is alloc, gen-only
@@ -3018,14 +3214,30 @@ site/app/marks.vyrn	marksHtml	no, it keeps an index check	no, its effect set is 
 site/app/marks.vyrn	notesHtml	no, it calls `lineHtml`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/marks.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/marks.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/marks.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/meta.vyrn	metaOf	yes	no, its effect set is alloc
 site/app/meta.vyrn	blurbLimit	yes	yes, emulated Int64
 site/app/meta.vyrn	blurbFloor	yes	yes, emulated Int64
@@ -3036,6 +3248,22 @@ site/app/meta.vyrn	decodeEntities	no, it calls `String.replace`, which is not tr
 site/app/meta.vyrn	collapse	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/meta.vyrn	lastSentenceEnd	yes	no, `text` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/meta.vyrn	wordEnd	yes	no, `text` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/meta.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/nav.vyrn	pageHead	yes	no, its effect set is alloc
 site/app/nav.vyrn	pageHeadWith	yes	no, its effect set is alloc
 site/app/nav.vyrn	pageHeadOf	no, it calls `panic`	no, its effect set is alloc, trap
@@ -3043,6 +3271,22 @@ site/app/nav.vyrn	navRows	no, it calls `rowPaths`, which is not trap-free	no, it
 site/app/nav.vyrn	rowPaths	no, it keeps an index check	no, its effect set is alloc
 site/app/nav.vyrn	navOwns	yes	no, its effect set is alloc
 site/app/nav.vyrn	navHere	no, it calls `Array.any`, which is not trap-free	no, its effect set is alloc
+site/app/nav.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/nav.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/packages.vyrn	examplesDir	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
 site/app/packages.vyrn	projectSlugs	no, it calls `entriesOf`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/packages.vyrn	fileText	yes	no, its effect set is alloc, fs-read, module-state
@@ -3071,6 +3315,22 @@ site/app/packages.vyrn	addCommand	no, it calls `offerOf`, which is not trap-free
 site/app/packages.vyrn	artifactsOf	no, it calls `manifestFields`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/packages.vyrn	withArtifact	yes	no, its effect set is alloc
 site/app/packages.vyrn	manifestFields	no, it calls `parseJson`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/packages.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/packages.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	mdUrl	no, it calls `swapExtension`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	mdName	no, it calls `staticName`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	swapExtension	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
@@ -3091,24 +3351,40 @@ site/app/pagemd.vyrn	collapse	no, it calls `String.replace`, which is not trap-f
 site/app/pagemd.vyrn	askClaudeUrl	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pagemd.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pagemd.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pagemd.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/pictures.vyrn	pictureId	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pictures.vyrn	pictureIds	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	shapeOf	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/pictures.vyrn	pictureHtml	no, it calls `shapeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	pictureMarkdown	no, it calls `shapeOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	millis	no, it calls `toFixed`, which is not trap-free	no, its effect set is alloc, trap
-site/app/pictures.vyrn	longest	yes	no, `bars` is Array<Bar>, no integer, Float32, Bool, record of them or read array of either
 site/app/pictures.vyrn	barsHtml	no, it calls `barList`, which is not trap-free	no, its effect set is alloc, module-state, trap
-site/app/pictures.vyrn	barsOf	no, it calls `barList`, which is not trap-free	no, its effect set is alloc, trap
-site/app/pictures.vyrn	barList	no, it calls `toFixed`, which is not trap-free	no, its effect set is alloc, trap
+site/app/pictures.vyrn	barsOf	no, it calls `amountList`, which is not trap-free	no, its effect set is alloc, trap
+site/app/pictures.vyrn	barList	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/pictures.vyrn	amountList	no, it calls `toFixed`, which is not trap-free	no, its effect set is alloc, trap
 site/app/pictures.vyrn	barsText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	livesHtml	no, it calls `livesText`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	livesText	no, it keeps an index check	no, its effect set is alloc
@@ -3118,6 +3394,22 @@ site/app/pictures.vyrn	cellsHtml	no, it calls `lineHtml`, which is not trap-free
 site/app/pictures.vyrn	storesHtml	no, it calls `storesText`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	cellsText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, module-state, trap
 site/app/pictures.vyrn	storesText	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/pictures.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/pictures.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/play.vyrn	playCommands	no, it calls `derive$jsondec$jsonDecoders$te67a10cab9953627`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/play.vyrn	commandSets	no, it calls `playCommands`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/play.vyrn	keyLabel	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
@@ -3127,7 +3419,6 @@ site/app/play.vyrn	exampleOf	no, it calls `namesIn`, which is not trap-free	no, 
 site/app/play.vyrn	rows	no, it calls `derive$jsondec$jsonDecoders$t235f7421ef232ecb`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/play.vyrn	namesIn	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, fs-list, trap
 site/app/play.vyrn	textOf	yes	no, its effect set is alloc, fs-read
-site/app/refusedcode.vyrn	refusedCode	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap, gen-only
 site/app/repo.vyrn	exampleCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdCount	yes	yes, emulated Int64
 site/app/repo.vyrn	stdModules	yes	no, its effect set is alloc
@@ -3145,6 +3436,48 @@ site/app/say.vyrn	say	no, it calls `filled`, which is not trap-free	no, its effe
 site/app/say.vyrn	sayMarkdown	no, it calls `String.replace`, which is not trap-free	no, its effect set is alloc, trap
 site/app/say.vyrn	filled	no, it calls `installTargets`, which is not trap-free	no, its effect set is alloc, trap
 site/app/say.vyrn	siteLink	no, it calls `openHref`, which is not trap-free	no, its effect set is alloc, trap
+site/app/say.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/say.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	drawingHtml	no, it calls `gateHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/scenes.vyrn	gateHtml	no, it keeps a division check	no, its effect set is alloc
+site/app/scenes.vyrn	columnsHtml	no, it keeps a division check	no, its effect set is alloc
+site/app/scenes.vyrn	oddsHtml	yes	no, its effect set is alloc
+site/app/scenes.vyrn	figuresHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/scenes.vyrn	boardHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/scenes.vyrn	lanesHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/scenes.vyrn	parsedHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/scenes.vyrn	browserHtml	no, it calls `escapeHtml`, which is not trap-free	no, its effect set is alloc, trap
+site/app/scenes.vyrn	gridHtml	no, it keeps a division check	no, its effect set is alloc
+site/app/scenes.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/scenes.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	rows	no, it calls `oneLine`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/search.vyrn	namedSections	no, it calls `Array.filter`, which is not trap-free	no, its effect set is alloc, trap
 site/app/search.vyrn	showsVyx	no, it calls `vyxOf`, which is not trap-free	no, its effect set is alloc, trap
@@ -3156,22 +3489,64 @@ site/app/search.vyrn	sectionCount	no, it calls `namedSections`, which is not tra
 site/app/search.vyrn	exportCount	yes	no, its effect set is alloc
 site/app/search.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$c"added"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$p"deleted"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$c"deleted"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$p"modified"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$c"modified"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$p"renamed"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/search.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/search.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$pCount	yes	yes, emulated Int64
+site/app/shape.vyrn	where$cCount	no, it calls `panic`	no, the result is Unit, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$pFigureKind	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$cFigureKind	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$pHue	yes	yes, emulated Int64
+site/app/shape.vyrn	where$cHue	no, it calls `panic`	no, the result is Unit, no integer, Float32, Bool, record of them or read array of either
 site/app/shape.vyrn	where$pLine	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/shape.vyrn	where$cLine	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$pMoving	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$cMoving	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/shape.vyrn	where$pOrder	yes	yes, emulated Int64
 site/app/shape.vyrn	where$cOrder	no, it calls `panic`	no, the result is Unit, no integer, Float32, Bool, record of them or read array of either
 site/app/shape.vyrn	where$pPath	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/shape.vyrn	where$cPath	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/shape.vyrn	where$pSiteAddress	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/shape.vyrn	where$cSiteAddress	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$pTone	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/shape.vyrn	where$cTone	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/site.vyrn	siteDescription	yes	no, its effect set is alloc
 site/app/site.vyrn	siteOrigin	yes	no, its effect set is alloc
 site/app/site.vyrn	installScript	yes	no, its effect set is alloc
@@ -3182,6 +3557,22 @@ site/app/site.vyrn	pageRows	yes	no, its effect set is alloc
 site/app/site.vyrn	moved	yes	no, its effect set is alloc
 site/app/site.vyrn	covers	yes	no, its effect set is alloc
 site/app/site.vyrn	areaOf	yes	no, its effect set is alloc
+site/app/site.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/site.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/snippets.vyrn	vyrnHtml	yes	no, its effect set is alloc
 site/app/snippets.vyrn	vyrnSource	yes	no, `id` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/stdgraph.vyrn	searchRows	no, it calls `stripTags`, which is not trap-free	no, its effect set is alloc, trap
@@ -3218,12 +3609,28 @@ site/app/stdgraph.vyrn	usedByModule	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	graphLede	yes	no, its effect set is alloc
 site/app/stdgraph.vyrn	graphIntro	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
 site/app/stdgraph.vyrn	graphCaption	yes	no, its effect set is alloc
+site/app/stdgraph.vyrn	where$p"bad"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"bad"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$p"circle"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"circle"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$p"good"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"good"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$p"line"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"line"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$p"owned"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"owned"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$p"plain"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"plain"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$p"square"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"square"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$p"watched"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/app/stdgraph.vyrn	where$c"watched"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/app/theme.vyrn	themeNodes	no, it keeps an index check	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/theme.vyrn	paperMeta	yes	no, its effect set is alloc
 site/app/theme.vyrn	bootScript	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/theme.vyrn	paperColours	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, module-state, trap
 site/app/theme.vyrn	siteSheet	no, it calls `listDir`, which is not trap-free	no, its effect set is alloc, fs-read, fs-list, trap
-site/app/theme.vyrn	playSheet	no, it calls `stripCssComments`, which is not trap-free	no, its effect set is alloc, fs-read, trap
+site/app/theme.vyrn	pageSheet	no, it calls `stripCssComments`, which is not trap-free	no, its effect set is alloc, fs-read, trap
 site/app/theme.vyrn	stripCssComments	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/app/theme.vyrn	withoutBlankLines	no, it calls `String.lines`, which is not trap-free	no, its effect set is alloc, trap
 site/export.vyrn		does not check	does not check
@@ -3485,6 +3892,10 @@ site/guide/lambdas.vyrn	main	no, it calls `Array.map`, which is not trap-free	no
 site/guide/laws.vyrn	Seat.eq	yes	yes, emulated Int64
 site/guide/lazyfield.vyrn	load	yes	no, its effect set is alloc, write-output
 site/guide/lazyfield.vyrn	main	no, it calls a function value	no, its effect set is alloc, write-output
+site/guide/ledger.vyrn	main	no, it calls `parseLedger`, which is not trap-free	no, its effect set is alloc, write-output
+site/guide/ledgerbad.vyrn	main	no, it calls `panic`	no, its effect set is alloc, write-output, trap
+site/guide/ledgertext.vyrn	payments	no, it calls `parsedLedger`, which is not trap-free	no, its effect set is alloc, trap
+site/guide/ledgertext.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output, trap
 site/guide/letelse.vyrn	portOf	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, trap
 site/guide/letelse.vyrn	main	no, it calls `portOf`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/guide/logfields.vyrn	main	no, it calls `setLogging`, which is not trap-free	no, its effect set is alloc, write-output, module-state
@@ -3579,6 +3990,9 @@ site/guide/streams.vyrn	naturals	no, it calls `cursorGet`, which is not trap-fre
 site/guide/streams.vyrn	main	no, it calls `unfold`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 site/guide/styled.vyrn	card	yes	no, its effect set is alloc
 site/guide/styled.vyrn	main	no, it calls `toHtmlString`, which is not trap-free	no, its effect set is alloc, write-output, trap
+site/guide/sums.vyrn	answer	no, it calls `single`, which is not trap-free	no, it is recursive
+site/guide/sums.vyrn	single	no, it calls `Int64.parse`, which is not trap-free	no, it is recursive
+site/guide/sums.vyrn	main	no, it calls `parseInput`, which is not trap-free	no, its effect set is alloc, write-output
 site/guide/tasks.vyrn	fetchPart	no, it keeps a where clause check	no, its effect set is alloc, write-output, waits
 site/guide/tasks.vyrn	main	no, it calls `fetchPart`, which has no body to judge	no, its effect set is alloc, write-output, module-state, trap, waits
 site/guide/temperature.vyrn	fahrenheit	yes	yes, emulated Int64
@@ -3638,6 +4052,26 @@ site/guide/websession.vyrn	handle	no, it keeps a where rule check	no, its effect
 site/guide/webupload.vyrn	upload	no, it keeps a where rule check	no, its effect set is alloc
 site/guide/webupload.vyrn	handle	no, it keeps a where rule check	no, its effect set is alloc, trap
 site/guide/zones.vyrn	main	no, it calls `Zone.instantOf`, which is not trap-free	no, its effect set is alloc, write-output, trap
+site/home/admit.vyrn	main	yes	no, its effect set is alloc, write-output
+site/home/admit.vyrn	where$pAge	yes	yes, emulated Int64
+site/home/admit.vyrn	where$cAge	no, it calls `panic`	no, the result is Unit, no integer, Float32, Bool, record of them or read array of either
+site/home/adults.vyrn	adults	yes	no, its effect set is alloc
+site/home/adults.vyrn	main	yes	no, its effect set is alloc, write-output
+site/home/double.vyrn	double	yes	yes, emulated Int64
+site/home/double.vyrn	main	yes	no, its effect set is write-output
+site/home/largest.vyrn	largest	yes	yes, emulated Int64
+site/home/largest.vyrn	main	yes	no, its effect set is alloc, write-output
+site/home/query.vyrn	seatOf	no, it calls `sql`, which is not trap-free	no, its effect set is alloc
+site/home/query.vyrn	main	no, it calls `seatOf`, which is not trap-free	no, its effect set is alloc, write-output
+site/home/seat.vyrn	show	yes	no, its effect set is alloc, write-output
+site/home/seat.vyrn	redeem	yes	no, its effect set is alloc, write-output
+site/home/seat.vyrn	main	yes	no, its effect set is alloc, write-output
+site/home/seat.vyrn	Ticket.release	yes	no, its effect set is alloc, write-output
+site/home/shapes.vyrn	name	yes	no, its effect set is alloc
+site/home/shapes.vyrn	main	yes	no, its effect set is alloc, write-output
+site/home/sorted.vyrn	main	no, it calls `lowerBound`, which is not trap-free	no, its effect set is alloc, write-output
+site/home/squares.vyrn	square	yes	yes, emulated Int64
+site/home/squares.vyrn	main	no, it calls `parMap`, which is not trap-free	no, its effect set is alloc, write-output, trap
 site/markup.vyrn	main	yes	no, its effect set is write-output
 site/play/calc/main.vyrn	main	no, it calls `evaluate`, which is not trap-free	no, its effect set is alloc, read-input, write-output
 site/play/calc/parser.vyrn	evaluate	no, it calls `sum`, which is not trap-free	no, its effect set is alloc
@@ -3711,6 +4145,7 @@ site/playparts.vyrn	where$c"renamed"	no, it calls `panic`	no, `value` is String,
 site/playparts.vyrn	where$p"same"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/playparts.vyrn	where$c"same"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
 site/refused/gputext.vyrn		does not check	does not check
+site/refused/ledgerline.vyrn		does not check	does not check
 site/refused/mismatch.vyrn		does not check	does not check
 site/refused/missingarm.vyrn		does not check	does not check
 site/refused/newfield.vyrn		does not check	does not check

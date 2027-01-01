@@ -1,0 +1,6 @@
+type Slug = String where value =~ "[a-z]+(-[a-z+)*"
+
+fn main() -> Int64 {
+    let post = Slug("first-post")
+    return 0
+}
