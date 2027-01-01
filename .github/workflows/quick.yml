@@ -23,7 +23,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm, macos-latest, macos-15-intel]
+        # macos-15-intel passes too, except five tests that need wabt, which `vyrn.lock` does
+        # not pin for it. It takes 20 minutes, so it runs only after a change of `macho.rs`.
+        os: [ubuntu-24.04-arm, macos-latest]
     defaults:
       run:
         shell: bash
@@ -36,5 +38,6 @@ jobs:
         with:
           workspaces: compiler
           shared-key: quick
+          cache-on-failure: true
       - name: Examples and native suites
         run: bash scripts/ci/quick.sh
