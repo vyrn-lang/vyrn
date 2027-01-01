@@ -412,3 +412,14 @@ mod terminal {
         t.sees("\r\n42\r\n");
     }
 }
+
+/// An entry that only reads a value writes no type, so what the value's type calls links by
+/// the session's own.
+#[test]
+fn a_value_of_an_earlier_entry_brings_what_its_type_calls() {
+    says(
+        "let x = 1.5\nx\nlet mut m: Map<String, Int64> = [:]\nm[\"a\"] = 7\nm[\"a\"]\n\
+         let y: Float32 = 2.5\ny\n",
+        "1.5\nSome(7)\n2.5\nexit 0\n",
+    );
+}

@@ -3,6 +3,7 @@
 //! [`Owned`] answers what owns; the core's placer decides what is released
 //! where. Nodes are keyed by [`NodeId`], which a clone keeps.
 
+use crate::ast::{NodeMap, NodeSet};
 use std::collections::HashMap;
 
 use crate::ast::*;
@@ -222,16 +223,16 @@ pub struct Placed {
     pub arms: HashMap<(NodeId, u32), Vec<(String, Vec<String>)>>,
     /// Per join node, the releases one edge owes because another edge took
     /// the name. A sub-place row is spelled `d.line`.
-    pub edges: HashMap<NodeId, Vec<EdgeRow>>,
+    pub edges: NodeMap<Vec<EdgeRow>>,
     /// The store nodes the kernel found a held place at: the stores that
     /// release what they displace, with the holes each release walks around.
-    pub stores: HashMap<NodeId, Vec<String>>,
+    pub stores: NodeMap<Vec<String>>,
     /// The written `drop` nodes whose path holds other holes than the
     /// binding's set, with the holes the release walks around there.
-    pub drops: HashMap<NodeId, Vec<String>>,
+    pub drops: NodeMap<Vec<String>>,
     /// The nodes that produced a borrowed receiver still held, whose free
     /// rides as an argument-temporary drop.
-    pub producers: std::collections::HashSet<NodeId>,
+    pub producers: NodeSet,
 }
 
 /// Analyses ownership across a whole program: the plan before the core's

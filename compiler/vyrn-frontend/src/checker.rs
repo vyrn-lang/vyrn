@@ -3,6 +3,7 @@
 //! each predicate, refuses a constant construction that fails it, and refuses a
 //! raw base value where the validated type is expected.
 
+use crate::ast::{NodeMap, NodeSet};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
@@ -2130,11 +2131,11 @@ pub struct Recorded {
     pub asks: Vec<crate::implied::Ask>,
     /// The static type of every expression the checker typed, and of the
     /// binding each `drop` names, keyed by the statement.
-    pub node_types: HashMap<NodeId, Type>,
+    pub node_types: NodeMap<Type>,
     /// The static type of every join (a `match` or `if` expression), before
     /// instantiation. A subset of [`Recorded::node_types`], kept apart for the
     /// emitters, which cannot tell a join from its address.
-    pub joins: HashMap<NodeId, Type>,
+    pub joins: NodeMap<Type>,
     /// Every solved type parameter of a generic call or record literal, keyed
     /// by the [`Expr::Call`] or [`Expr::StructLit`] node: the callee or record
     /// name, and the solved arguments in its type-parameter order. The checker
@@ -2142,10 +2143,10 @@ pub struct Recorded {
     /// parameter goes by its renamed-apart name (`T'n`,
     /// [`crate::ast::written_param`]), as the subtree's types name it, so a
     /// caller's `T` stays apart from the callee's.
-    pub node_substs: HashMap<NodeId, (String, Vec<(String, Bound)>)>,
+    pub node_substs: NodeMap<(String, Vec<(String, Bound)>)>,
     /// A declared call whose arity, type-argument count or argument the typed
     /// judgment refuses, keyed by the [`Expr::Call`] node.
-    pub calls: HashMap<NodeId, CallDecl>,
+    pub calls: NodeMap<CallDecl>,
     /// The function values the program stores and passes, which the effect
     /// judgment reads for a call through a value.
     pub stored: StoredFnEffects,
@@ -2164,13 +2165,13 @@ pub struct Recorded {
     /// Each statement whose refusal the checker states, the innermost that
     /// states it. The core builds it as a trap and binds its name `Err`, so
     /// the typed judgment judges the rest of the body.
-    pub trapped: HashSet<NodeId>,
+    pub trapped: NodeSet,
     /// The linked callee of each dot call a type's own function answers,
     /// keyed by the call node, which the driver writes into the call.
-    pub owned: HashMap<NodeId, String>,
+    pub owned: NodeMap<String>,
     /// Where the arguments of each call that names some go, keyed by the call
     /// node, which the driver writes into the call.
-    pub placed: HashMap<NodeId, Placed>,
+    pub placed: NodeMap<Placed>,
     /// Per record node ([`crate::types::record_node`]), each node whose place
     /// a value of it took ([`Decls::coerced`]). A value changes its record
     /// type nowhere else, so check elision closes a record's facts over these
@@ -2398,6 +2399,9 @@ struct Checker<'a> {
     cx: &'a Cx<'a>,
     /// The function being checked ([`Checker::enter`]).
     frame: RefCell<Frame>,
+    /// Whether each prelude record asked about is generation-only
+    /// ([`Checker::gen_only`]).
+    gen_records: RefCell<crate::hash::QuickMap<Name, bool>>,
     /// Scope depths at each enclosing `region` entry. A binding below the top
     /// depth is outer: a heap value assigned to it would dangle when the
     /// region frees.
@@ -2777,6 +2781,7 @@ impl<'a> Checker<'a> {
         Checker {
             cx,
             frame: Default::default(),
+            gen_records: Default::default(),
             region_floor: Default::default(),
             acc: RefCell::new(Typed::empty(recording)),
             errors: Default::default(),
@@ -3418,15 +3423,29 @@ impl<'a> Checker<'a> {
     }
 
     /// Whether `ty` names `Code`, `Name` or a prelude record that holds one,
-    /// directly or through another prelude record. `fuel` is the prelude's
-    /// type count: a longer descent repeats a record.
-    fn gen_only(&self, ty: &Type, fuel: usize) -> bool {
+    /// directly or through another prelude record. Each record is visited
+    /// once. One met again on its own visit counts as none, so a visit that
+    /// finds one drops the answers it found without it.
+    fn gen_only(&self, ty: &Type) -> bool {
         let mut hit = false;
         crate::loader::type_heads(ty, &mut |n| {
             hit = hit
                 || match self.decl(n) {
                     None => crate::ast::is_gen_handle(n),
-                    Some(d) => d.line == 0 && fuel > 0 && self.gen_only(&d.base, fuel - 1),
+                    Some(d) if d.line == 0 => {
+                        let seen = self.gen_records.borrow().get(n).copied();
+                        seen.unwrap_or_else(|| {
+                            self.gen_records.borrow_mut().insert(n.clone(), false);
+                            let holds = self.gen_only(&d.base);
+                            let mut known = self.gen_records.borrow_mut();
+                            if holds {
+                                known.retain(|_, held| *held);
+                            }
+                            known.insert(n.clone(), holds);
+                            holds
+                        })
+                    }
+                    Some(_) => false,
                 }
         });
         hit
@@ -3445,7 +3464,7 @@ impl<'a> Checker<'a> {
             Type::Named(n)
                 if self.decl(n).is_some_and(|d| d.line == 0)
                     && !self.frame.borrow().in_gen
-                    && self.gen_only(ty, crate::prelude::type_decls().len()) =>
+                    && self.gen_only(ty) =>
             {
                 return Err(cerr!(line, GenOnlyType, name = n));
             }
@@ -4170,12 +4189,14 @@ impl<'a> Checker<'a> {
                 // A prelude record (line 0) may hold a generation-only type,
                 // `TypeArgNode.code` or `TypeInfo.annotations`: only generation
                 // makes or reads one.
-                let mut gen_record = false;
-                crate::loader::type_heads(&f.ty, &mut |n| {
-                    gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
-                });
-                let gen = gen_record || self.gen_only(&f.ty, crate::prelude::type_decls().len());
-                if !(t.line == 0 && gen) {
+                let gen = || {
+                    let mut gen_record = false;
+                    crate::loader::type_heads(&f.ty, &mut |n| {
+                        gen_record |= crate::prelude::is_gen_record(n) && self.decl(n).is_none()
+                    });
+                    gen_record || self.gen_only(&f.ty)
+                };
+                if t.line != 0 || !gen() {
                     self.ensure_type_exists(&f.ty, t.line)?;
                 }
             }
@@ -12093,9 +12114,9 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
 /// may be an import target.
 fn check_comptime_purity<'a>(
     program: &'a Program,
-    through: &'a HashSet<NodeId>,
+    through: &'a NodeSet,
     dispatched: impl Iterator<Item = &'a (String, String)>,
-    owned: Vec<&'a HashMap<NodeId, String>>,
+    owned: Vec<&'a NodeMap<String>>,
     out: &mut Vec<Diagnostic>,
 ) {
     let fn_map = by_name(program);
@@ -12218,12 +12239,12 @@ struct FenceCx<'p, 'm> {
     /// function spelled like a host-boundary extern is an ordinary one.
     extern_refusals: HashMap<&'p str, String>,
     globals: HashSet<String>,
-    through: &'p HashSet<NodeId>,
+    through: &'p NodeSet,
     impls_called: HashMap<&'p str, Vec<Name>>,
     /// The function each dot call of a type's own function reaches
     /// ([`Recorded::owned`]). A check that keeps no record has them in
     /// `impls_called`.
-    owned: Vec<&'p HashMap<NodeId, String>>,
+    owned: Vec<&'p NodeMap<String>>,
     fns: &'m HashMap<&'p str, &'p Function>,
 }
 
@@ -12231,9 +12252,9 @@ impl<'p, 'm> FenceCx<'p, 'm> {
     fn new(
         program: &'p Program,
         fns: &'m HashMap<&'p str, &'p Function>,
-        through: &'p HashSet<NodeId>,
+        through: &'p NodeSet,
         dispatched: impl Iterator<Item = &'p (String, String)>,
-        owned: Vec<&'p HashMap<NodeId, String>>,
+        owned: Vec<&'p NodeMap<String>>,
     ) -> Self {
         let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
         for (from, to) in dispatched {
@@ -12324,7 +12345,7 @@ pub struct StoredFnEffects {
     pub arg_sources: Vec<StoredSource>,
     /// Every call node resolved through a binding of `fn` type, parameter
     /// calls included ([`Checker::call`]); [`fn_calls`] leaves them out.
-    pub through: HashSet<NodeId>,
+    pub through: NodeSet,
     /// `(function, impl method)` for each protocol method call the check
     /// dispatched: the impl a concrete receiver selects, or every impl of the
     /// protocol for a bounded type parameter. A call names the method, which
@@ -12563,9 +12584,9 @@ struct Calls<'a> {
     named: HashSet<Name>,
     /// What `owners` says the dot calls reach, each once.
     owned: Vec<Name>,
-    through: &'a HashSet<NodeId>,
+    through: &'a NodeSet,
     fns: &'a HashMap<&'a str, &'a Function>,
-    owners: &'a [&'a HashMap<NodeId, String>],
+    owners: &'a [&'a NodeMap<String>],
 }
 
 impl Calls<'_> {
@@ -12605,9 +12626,9 @@ impl BodyVisit<'_> for Calls<'_> {
 /// The names `b` calls, and what `owners` says its dot calls reach ([`Calls`]).
 fn calls(
     b: &Block,
-    through: &HashSet<NodeId>,
+    through: &NodeSet,
     fns: &HashMap<&str, &Function>,
-    owners: &[&HashMap<NodeId, String>],
+    owners: &[&NodeMap<String>],
 ) -> (HashSet<Name>, Vec<Name>) {
     let mut out = Calls {
         named: HashSet::new(),
@@ -12622,7 +12643,7 @@ fn calls(
 
 /// Every function name called anywhere in `b`, by its name.
 pub fn fn_calls(b: &Block) -> HashSet<Name> {
-    calls(b, &HashSet::new(), &HashMap::new(), &[]).0
+    calls(b, &NodeSet::default(), &HashMap::new(), &[]).0
 }
 
 /// Collects what a body calls and every name it reads or assigns that is not a

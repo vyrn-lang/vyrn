@@ -1081,6 +1081,7 @@ fn build(
         // The loader fills this once every module is linked.
         keyed: false,
         anys: Default::default(),
+        heads: Default::default(),
         words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
@@ -1116,6 +1117,7 @@ fn build(
     }
     program.keyed = b.keyed;
     program.anys = b.anys;
+    program.heads = b.heads;
     program.words = b.words;
     (program, bodies)
 }
@@ -1191,6 +1193,8 @@ struct Build<'a> {
     args: Vec<Arg>,
     /// [`Program::anys`].
     anys: std::collections::BTreeSet<String>,
+    /// [`Program::heads`].
+    heads: std::collections::BTreeSet<&'static str>,
     /// [`Program::words`].
     words: Vec<(usize, usize)>,
 }
@@ -1330,6 +1334,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1354,6 +1359,7 @@ impl<'a> Build<'a> {
             keyed: false,
             args: Vec::new(),
             anys: Default::default(),
+            heads: Default::default(),
             words: Vec::new(),
         }
     }
@@ -3672,6 +3678,7 @@ impl<'a> Build<'a> {
         let args = self.args.drain(from..);
         if let Some(t) = t {
             drop(args);
+            self.heads.extend(t.called_head());
             if let Some((key, _)) = t.map_of() {
                 self.keyed |= !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), key);
             }
@@ -4680,6 +4687,14 @@ impl<'a> Build<'a> {
     /// An array literal `[a, b, c]`, or a map literal `[:]` / `["k": v]`, the
     /// bracket consumed. A `:` after the first element marks a map.
     fn array_literal(&mut self, line: usize) -> Expr {
+        let e = self.bracketed(line);
+        if let Expr::MapLit { .. } = e {
+            self.heads.insert(Intrinsic::Map.name());
+        }
+        e
+    }
+
+    fn bracketed(&mut self, line: usize) -> Expr {
         // `[:]`: the empty map; its value type comes from the expected `Map` type.
         if self.eat(&Tok::Colon) {
             self.at += 1;
@@ -4862,11 +4877,13 @@ impl<'a> Build<'a> {
             keyed: self.keyed,
             args: Vec::new(),
             anys: std::mem::take(&mut self.anys),
+            heads: std::mem::take(&mut self.heads),
             words: Vec::new(),
         };
         let e = sub.expr();
         self.keyed = sub.keyed;
         self.anys = std::mem::take(&mut sub.anys);
+        self.heads = std::mem::take(&mut sub.heads);
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e
