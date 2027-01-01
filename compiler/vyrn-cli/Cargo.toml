@@ -68,6 +68,10 @@ rustls-ffi = { version = "=0.15.7", default-features = false, features = ["ring"
 # each system.
 rustyline = { version = "19", default-features = false, features = ["with-file-history"] }
 
+# What `vyrn debug` runs a program with on Windows on ARM (`src/wasmrun.rs`, `config`).
+[target.'cfg(all(windows, target_arch = "aarch64"))'.dependencies]
+wasmtime = { version = "51", default-features = false, features = ["pulley"] }
+
 [build-dependencies]
 webpki-root-certs = "1"
 # `std/c/gpu.c`, which `vyrn` holds, and the process operations.

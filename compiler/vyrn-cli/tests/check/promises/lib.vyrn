@@ -1,0 +1,5 @@
+import { Gpu } from "std/gpu"
+
+export fn half(a: Int64) -> Int64 where Gpu.runs(half) {
+    return Int64(Float64(a) / 2.0)
+}

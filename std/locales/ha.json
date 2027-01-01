@@ -1,0 +1,17 @@
+{
+  "ha": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0}, da {1}", "2": "{0} da {1}"},
+    "symbol": {"JPY": "¥", "NGN": "₦", "USD": "$"},
+    "narrow": {"JPY": null, "NGN": null, "USD": null},
+    "date": {"day-weekday long": "EEEE, d", "day-weekday medium": "E, d", "day-weekday short": "E, d", "month-day short": "M/d", "month-day-weekday long": "EEEE, MMMM d", "month-day-weekday medium": "E, MMM d", "month-day-weekday short": "E, M/d", "year-month-day long": "d MMMM, y", "year-month-day medium": "d MMM, y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE d MMMM, y", "year-month-day-weekday short": "E, M/d/yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'da' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Lah", "Lit", "Tal", "Lar", "Alh", "Jum", "Asa"], "EEEE": ["Lahadi", "Litinin", "Talata", "Laraba", "Alhamis", "Jummaʼa", "Asabar"], "MMM": ["Jan", "Fab", "Mar", "Afi", "May", "Yun", "Yul", "Agu", "Sat", "Okt", "Nuw", "Dis"], "MMMM": ["Janairu", "Faburairu", "Maris", "Afirilu", "Mayu", "Yuni", "Yuli", "Agusta", "Satumba", "Oktoba", "Nuwamba", "Disamba"], "a": ["SF", "YM"], "ccc": ["Lah", "Lit", "Tal", "Lar", "Alh", "Jum", "Asa"], "cccc": ["Lahadi", "Litinin", "Talata", "Laraba", "Alhamis", "Jummaʼa", "Asabar"], "ccccc": ["L", "L", "T", "L", "A", "J", "A"]}
+  },
+  "ha-GH": {
+    "symbol": {"GHS": "GH₵"},
+    "narrow": {"GHS": null},
+    "clock": {"hours": "12"}
+  }
+}

@@ -8,6 +8,7 @@
 - [std/bench](std/bench.md) — The runtime the `vyrn bench` transform links against.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
 - [std/bodymodel](std/bodymodel.md) — The model of a function body: what a run of its statements does, what must
+- [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/code](std/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/codecs](std/codecs.md) — Hex, base64 and percent encoding over UTF-8 bytes. These are the
@@ -34,6 +35,7 @@
 - [std/env](std/env.md) — What a program is started with: its arguments, and the environment variables, the
 - [std/event](std/event.md) — What a DOM event hands its handler, and the handler as a view holds it.
 - [std/fetch](std/fetch.md) — Outbound HTTP: `fetch` sends a request and waits for its response while the
+- [std/figures](std/figures.md) — What a number or a price is to the message that shows it: the protocols behind a
 - [std/float32](std/float32.md) — The home of `Float32`: its builtin methods, which the machine supplies.
 - [std/float64](std/float64.md) — The home of `Float64`: its builtin methods, which the machine supplies.
 - [std/fncode](std/fncode.md) — A checked function as data, for a library that turns it into code of another machine.
@@ -56,6 +58,9 @@
 - [std/httpclient](std/httpclient.md) — HTTP/1.1 requests over the sockets of `std/net` and `std/tls`: how
 - [std/httpwire](std/httpwire.md) — The connection an HTTP/1.1 client sends its request over: what
 - [std/i18n](std/i18n.md) — Typed translations as a generator library.
+- [std/i18n-date](std/i18n-date.md) — Dates and times as a language writes them: what a module of `std/i18n` calls for a
+- [std/i18n-locale](std/i18n-locale.md) — What `std/i18n` writes for the numbers, prices, dates and plurals of one language:
+- [std/i18n-number](std/i18n-number.md) — Numbers as a language writes them: what a module of `std/i18n` calls for a
 - [std/icons](std/icons.md) — Inline SVG icons generated from a pinned Iconify collection, one function
 - [std/imports](std/imports.md) — The import block of a generated module.
 - [std/inline](std/inline.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
@@ -80,6 +85,7 @@
 - [std/math](std/math.md) — Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
 - [std/message](std/message.md) — An HTTP request and response: what `vyrn serve` hands `handle`, what
 - [std/metrics](std/metrics.md) — Numbers a running program keeps about itself, in the text form Prometheus
+- [std/money](std/money.md) — `Money`, an amount in a currency, as a message of `std/i18n` shows it with
 - [std/mysql](std/mysql.md) — MySQL and MariaDB databases, over TCP, TLS or a Unix socket.
 - [std/narrow](std/narrow.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/net](std/net.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name

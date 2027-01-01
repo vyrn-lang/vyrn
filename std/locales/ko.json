@@ -1,0 +1,15 @@
+{
+  "ko": {
+    "list": {"end": "{0} 및 {1}", "2": "{0} 및 {1}"},
+    "number": {"currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "RON": "L", "TWD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d일 EEEE", "day-weekday medium": "d일 (E)", "day-weekday short": "d일 (E)", "month-day long": "MMMM d일", "month-day medium": "M. d.", "month-day short": "M. d.", "month-day-weekday long": "MMMM d일 EEEE", "month-day-weekday medium": "M. d. (E)", "month-day-weekday short": "M. d. (E)", "year-month-day long": "y년 MMMM d일", "year-month-day medium": "y. M. d.", "year-month-day short": "yy. M. d.", "year-month-day-weekday long": "y년 MMMM d일 EEEE", "year-month-day-weekday medium": "y/M/d E", "year-month-day-weekday short": "yy/M/d E"},
+    "time": {"hour": "H시", "hour 12": "a h시", "minute 12": "a h:mm", "second 12": "a h:mm:ss"},
+    "names": {"E": ["일", "월", "화", "수", "목", "금", "토"], "EEEE": ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"], "MMMM": ["1월", "2월", "3월", "4월", "5월", "6월", "7월", "8월", "9월", "10월", "11월", "12월"], "a": ["오전", "오후"], "ccc": ["일", "월", "화", "수", "목", "금", "토"], "cccc": ["일요일", "월요일", "화요일", "수요일", "목요일", "금요일", "토요일"], "ccccc": ["일", "월", "화", "수", "목", "금", "토"], "MMM": null}
+  },
+  "ko-CN": {
+    "clock": {"hours": ""}
+  }
+}

@@ -1,0 +1,20 @@
+import { Decimal } from "std/decimal"
+import { print } from "std/io"
+import { i18n } from "std/i18n"
+import { Money } from "std/money"
+import { Civil } from "std/time"
+import { setLocale, tOrder, En, Uk } from i18n("../locales")
+
+fn show() {
+    let day = Civil { year: 2027, month: 1, day: 5 }
+    let total = Money { amount: Decimal.of(1250), currency: "UAH" }
+    print(tOrder(day, total, 0.15))
+}
+
+fn main() -> Int64 {
+    setLocale(En)
+    show()
+    setLocale(Uk)
+    show()
+    return 0
+}

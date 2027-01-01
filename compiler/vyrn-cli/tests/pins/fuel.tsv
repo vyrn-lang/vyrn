@@ -1,6 +1,6 @@
 program	fuel
 nbody	4106998
-spectralnorm	23365169
+spectralnorm	23358529
 fannkuch	5256551
 binarytrees	27621439
 fasta	1399345
@@ -18,4 +18,4 @@ lrucache	87352071
 calculator	288455720
 huffman	421846552
 graphsearch	252850711
-jsoncoords	452434314
+jsoncoords	452434293

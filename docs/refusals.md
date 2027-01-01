@@ -2239,6 +2239,36 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 [Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
 
+## ClaimEffects
+
+`{name}` breaks its `where` clause: `{callee}` takes a function whose effects are at most {most}, and `{name}` also has {over}{why}
+
+- Fix: move that work out of `{name}`, or remove that part of its clause
+
+[Example](../compiler/vyrn-cli/tests/check/a_promise_of_a_gpu_refuses_an_effect.vyrn)
+
+## ClaimOfValue
+
+`{value}` stands in a part of the `where` clause of `{name}` that is about `{name}` itself: the compiler settles that part, and no call gives it a value
+
+- Fix: join the two parts with `&&`
+
+[Example](../compiler/vyrn-cli/tests/check/a_promise_about_a_function_names_no_value.vyrn)
+
+## ClaimGeneric
+
+`{name}` is generic, so its `where` clause cannot be about `{name}` itself: the compiler settles such a part once, and each type of a call makes another function
+
+- Fix: promise it of a function that calls `{name}` with its types
+
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_promises_nothing_of_itself.vyrn)
+
+## ClaimOutside
+
+`{callee}` asks about a function while the program compiles, and only the `where` clause of that function can ask
+
+- Fix: write it after the result type of the function, as in `where {callee}(..)`
+
 ## LaneApart
 
 two turns of this loop may meet at one element: a turn has {window} to itself, and this index may be outside it: {why}
@@ -3226,6 +3256,60 @@ an annotation on a field needs the outermost record of a `type` declaration; an 
 - Fix: {fix}
 
 [Example](../compiler/vyrn-cli/tests/check/row_lambda_not_here.vyrn)
+
+## ArgNameHere
+
+an argument has a name only in a call of a function
+
+- Fix: leave the name out
+
+## ArgNamesNothing
+
+`{name}` is not a declared function, so its arguments have no names
+
+- Fix: leave the names out
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgNamesCase
+
+`{name}(..)` takes its values without names
+
+- Fix: {fix}
+
+[Example](../compiler/vyrn-cli/tests/check/a_case_takes_its_values_without_names.vyrn)
+
+## ArgNoParam
+
+`{name}` has no parameter `{arg}`; it has {has}
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgGivenTwice
+
+the call gives `{arg}` of `{name}` twice
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgBeforeNamed
+
+an argument without a name comes before those with one
+
+[Example](../compiler/vyrn-cli/tests/check/an_argument_without_a_name_comes_first.vyrn)
+
+## ArgLeftOut
+
+the call of `{name}` gives no `{arg}`
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
+
+## ArgSkipsDefault
+
+the call of `{name}` leaves out `{arg}`, whose default is no literal, and gives a later one
+
+- Fix: give `{arg}` too
+
+[Example](../compiler/vyrn-cli/tests/check/argument_names_a_call_cannot_have.vyrn)
 
 ## SkeletonDetail
 
@@ -4411,7 +4495,7 @@ unknown variable `{name}`
 
 duplicate `{v}` arm
 
-[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_byte_literal_arm_no_value_reaches_is_refused.vyrn)
 
 ## MissingVariant
 
@@ -4435,4 +4519,4 @@ duplicate `{v}` arm
 
 the values of {sty} cannot be listed, so this `match` needs an arm `{v}`
 
-[Example](../compiler/vyrn-cli/tests/check/a_record_has_one_arm.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_byte_literal_arm_no_value_reaches_is_refused.vyrn)

@@ -172,6 +172,14 @@ fn Array.slice<T>(self: Array<T>, start: Int64 where value >= 0 && value <= self
 Copies of the elements from `start` up to `end`, which is not included.
 Without `end`, the rest of `self`.
 
+## Array.filled
+
+```vyrn
+fn Array.filled<T>(n: Int64 where value >= 0, v: T) -> Array<T> where value.length == n
+```
+
+`n` copies of `v`. Past the first 256 it copies them a block at a time.
+
 ## Array.insertAt
 
 ```vyrn

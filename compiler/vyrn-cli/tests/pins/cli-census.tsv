@@ -1,8 +1,8 @@
 kind	lines	sentences
-a command's own path	6911	130
+a command's own path	6920	130
 a rule another pass also states	0	0
 a path only a deleted route reached	0	0
 machinery with a copy elsewhere	0	0
-the WASI host and the wasmtime embedding	2126	0
-shared machinery	936	4
+the WASI host and the wasmtime embedding	2132	0
+shared machinery	966	4
 tests	706	1

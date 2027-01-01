@@ -54,21 +54,12 @@ fn fixedLengths() -> Array<Int64> {
     return out
 }
 
-/// `n` times `v`.
-export fn filled(n: Int64, v: Int64) -> Array<Int64> {
-    let mut out: Array<Int64> = []
-    for i in 0..n {
-        out.push(v)
-    }
-    return out
-}
-
 // ---- codes ----
 
 /// The code of each symbol, its first bit lowest, for symbols of these code
 /// lengths: codes of one length count up in symbol order (section 3.2.2).
 fn codesOf(lengths: Array<Int64>) -> Array<Int64> {
-    let mut next = filled(16, 0)
+    let mut next = Array.filled(16, 0)
     for l in lengths {
         next[l] = next[l] + 1
     }
@@ -118,7 +109,7 @@ export fn lengthsOf(counts: Array<Int64>, most: Int64) -> Array<Int64> {
 }
 
 fn huffman(counts: Array<Int64>) -> Array<Int64> {
-    let mut lengths = filled(counts.length, 0)
+    let mut lengths = Array.filled(counts.length, 0)
     // The symbols that occur, rarest first.
     let mut order: Array<Int64> = []
     for s in 0..counts.length {
@@ -145,7 +136,7 @@ fn huffman(counts: Array<Int64>) -> Array<Int64> {
     for s in order {
         weight.push(counts[s])
     }
-    let mut parent = filled(2 * leaves - 1, 0)
+    let mut parent = Array.filled(2 * leaves - 1, 0)
     let mut leaf = 0
     let mut pair = leaves
     while weight.length < 2 * leaves - 1 {
@@ -164,7 +155,7 @@ fn huffman(counts: Array<Int64>) -> Array<Int64> {
         weight.push(sum)
     }
     // The depth of each node, from the root down.
-    let mut depth = filled(2 * leaves - 1, 0)
+    let mut depth = Array.filled(2 * leaves - 1, 0)
     let mut i = 2 * leaves - 3
     while i >= 0 {
         depth[i] = depth[parent[i]] + 1
@@ -221,7 +212,7 @@ impl Matches {
     /// bytes back, a power of two. A search looks at `tries` places.
     fn within(window: Int64, least: Int64, most: Int64, tries: Int64) -> Matches {
         // As many heads as places, up to where the table costs more than it finds.
-        return Matches { heads: filled(if window < 131072 { window } else { 131072 }, 0 - 1), before: filled(window, 0 - 1), least: least, most: most, tries: tries }
+        return Matches { heads: Array.filled(if window < 131072 { window } else { 131072 }, 0 - 1), before: Array.filled(window, 0 - 1), least: least, most: most, tries: tries }
     }
 
     fn hashAt(self, data: Array<UInt8>, i: Int64) -> Int64 {
@@ -278,7 +269,7 @@ impl Matches {
 type Symbols = { length: Array<Int64>, near: Array<Int64>, far: Array<Int64> }
 
 fn symbols() -> Symbols {
-    let mut length = filled(259, 0)
+    let mut length = Array.filled(259, 0)
     for s in 0..29 {
         for k in 0..1 << lengthMore[s] {
             if lengthBase[s] + k < 259 {
@@ -286,8 +277,8 @@ fn symbols() -> Symbols {
             }
         }
     }
-    let mut near = filled(256, 0)
-    let mut far = filled(256, 0)
+    let mut near = Array.filled(256, 0)
+    let mut far = Array.filled(256, 0)
     for s in 0..30 {
         let from = distanceBase[s] - 1
         for k in 0..1 << distanceMore[s] {
@@ -359,8 +350,8 @@ fn compress(b: modify BitWriter, data: Array<UInt8>) {
 /// Writes the bytes `start` to `end` of `data`, whose tokens are `tokens`, as
 /// the shortest of the three kinds of block.
 fn block(b: modify BitWriter, data: Array<UInt8>, start: Int64, end: Int64, tokens: Array<Int64>, y: Symbols, last: Bool) {
-    let mut literals = filled(286, 0)
-    let mut distances = filled(30, 0)
+    let mut literals = Array.filled(286, 0)
+    let mut distances = Array.filled(30, 0)
     let mut more = 0
     for t in tokens {
         if t < 256 {
@@ -379,7 +370,7 @@ fn block(b: modify BitWriter, data: Array<UInt8>, start: Int64, end: Int64, toke
     let nl = used(own, 257)
     let nd = used(far, 1)
     let head = lengthTokens(own, nl, far, nd)
-    let mut counts = filled(19, 0)
+    let mut counts = Array.filled(19, 0)
     for t in head {
         counts[t & 31] = counts[t & 31] + 1
     }
@@ -389,7 +380,7 @@ fn block(b: modify BitWriter, data: Array<UInt8>, start: Int64, end: Int64, toke
         nc = nc - 1
     }
     let fixed = fixedLengths()
-    let same = filled(30, 5)
+    let same = Array.filled(30, 5)
     let ownSize = 14 + 3 * nc + size(counts, codeLengths) + 2 * counts[16] + 3 * counts[17] + 7 * counts[18] + size(literals, own) + size(distances, far)
     let fixedSize = size(literals, fixed) + size(distances, same)
     let raw = end - start
@@ -584,7 +575,7 @@ fn codeOf(lengths: Array<Int64>) -> Option<HuffmanCode> {
         return None
     }
     let codes = codesOf(lengths)
-    let mut entries = filled(1 << longest, 0)
+    let mut entries = Array.filled(1 << longest, 0)
     for s in 0..lengths.length {
         if lengths[s] > 0 {
             let mut k = codes[s]
@@ -638,7 +629,7 @@ fn expand(s: modify BitReader, data: Array<UInt8>, out: modify Array<UInt8>, mos
         let failed = if head >> 1 == 0 {
             copied(s, data, out, most)
         } else if head >> 1 == 1 {
-            spelled(s, data, out, most, floor, fixedLengths(), filled(32, 5))
+            spelled(s, data, out, most, floor, fixedLengths(), Array.filled(32, 5))
         } else {
             described(s, data, out, most, floor)
         }
@@ -683,7 +674,7 @@ fn described(s: modify BitReader, data: Array<UInt8>, out: modify Array<UInt8>, 
     if nl > 286 || nd > 30 {
         return Some(Damaged)
     }
-    let mut lengths = filled(19, 0)
+    let mut lengths = Array.filled(19, 0)
     for k in 0..nc {
         let l = s.take(data, 3)
         if l < 0 {

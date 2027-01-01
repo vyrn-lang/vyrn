@@ -1,0 +1,31 @@
+import { Gpu } from "std/gpu"
+
+type Vec = { x: Float32 }
+
+impl Vec {
+    fn twice(self) -> Float32 where Gpu<Float32>.runs(Vec.twice) {
+        return self.x * 2.0
+    }
+}
+
+fn weigh(x: Float32, w: Float32) -> Float32 where Gpu<Float32>.runs(weigh) {
+    return x * w + 1.0
+}
+
+fn larger(a: Int64, b: Int64) -> Int64 where Gpu.runs(larger) && value >= 0 {
+    return if a > b && a > 0 { a } else { 0 }
+}
+
+fn at(xs: Array<Int64>, i: Int64 where value >= 0 && value < xs.length) -> Int64 where Gpu.runs(at) {
+    return xs[i]
+}
+
+fn clear(xs: modify Array<Int64>) where Gpu.runs(clear) {
+    for i in 0..xs.length {
+        xs[i] = 0
+    }
+}
+
+fn either(a: Float32) -> Float32 where Gpu.runs(either) || Gpu<Float32>.runs(either) {
+    return a
+}

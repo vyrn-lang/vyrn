@@ -1,0 +1,13 @@
+{
+  "da": {
+    "plural": {"one": "n = 1 or t != 0 and i = 0,1"},
+    "list": {"end": "{0} og {1}", "2": "{0} og {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"AUD": "AU$", "DKK": "kr.", "THB": "฿", "CAD": null, "PHP": null, "USD": null},
+    "narrow": {"BYN": "Br.", "ISK": "kr.", "NOK": "kr.", "PHP": "₱", "RON": "L", "SEK": "kr.", "DKK": null, "THB": null, "TWD": null},
+    "date": {"day-weekday long": "EEEE' den 'd.", "day-weekday medium": "E' den 'd.", "day-weekday short": "E' den 'dd.", "month-day long": "d. MMMM", "month-day medium": "d. MMM", "month-day short": "dd.MM", "month-day-weekday long": "EEEE d. MMMM", "month-day-weekday medium": "E d. MMM", "month-day-weekday short": "E dd.MM", "year-month-day long": "d. MMMM y", "year-month-day medium": "d. MMM y", "year-month-day short": "dd.MM.y", "year-month-day-weekday long": "EEEE' den 'd. MMMM y", "year-month-day-weekday medium": "E d. MMM y", "year-month-day-weekday short": "E dd.MM.y"},
+    "time": {"minute": "HH.mm", "minute 12": "h.mm a", "second": "HH.mm.ss", "second 12": "h.mm.ss a"},
+    "joined": {"long": "{1} 'kl'. {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["søn.", "man.", "tirs.", "ons.", "tors.", "fre.", "lør."], "EEEE": ["søndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag"], "MMM": ["jan.", "feb.", "mar.", "apr.", "maj", "jun.", "jul.", "aug.", "sep.", "okt.", "nov.", "dec."], "MMMM": ["januar", "februar", "marts", "april", "maj", "juni", "juli", "august", "september", "oktober", "november", "december"], "ccc": ["søn.", "man.", "tirs.", "ons.", "tors.", "fre.", "lør."], "cccc": ["søndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag"], "ccccc": ["S", "M", "T", "O", "T", "F", "L"]}
+  }
+}

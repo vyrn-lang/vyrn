@@ -1,0 +1,19 @@
+{
+  "af": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"few": "i % 100 = 2..19"},
+    "list": {"end": "{0} en {1}", "2": "{0} en {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"THB": "฿", "ZAR": "R", "CAD": null, "MXN": null, "PHP": null, "USD": null},
+    "narrow": {"BYN": "р.", "CHF": "fr", "PHP": "₱", "RON": "leu", "THB": null, "TWD": null, "ZAR": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd-MM", "month-day-weekday long": "EEEE d MMMM", "month-day-weekday medium": "E d MMM", "month-day-weekday short": "E dd/MM", "year-month-day long": "dd MMMM y", "year-month-day medium": "dd MMM y", "year-month-day-weekday long": "EEEE dd MMMM y", "year-month-day-weekday medium": "E d MMM y", "year-month-day-weekday short": "E y-MM-dd"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'om' {0}"},
+    "names": {"E": ["So.", "Ma.", "Di.", "Wo.", "Do.", "Vr.", "Sa."], "EEEE": ["Sondag", "Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrydag", "Saterdag"], "MMM": ["Jan.", "Feb.", "Mrt.", "Apr.", "Mei", "Jun.", "Jul.", "Aug.", "Sep.", "Okt.", "Nov.", "Des."], "MMMM": ["Januarie", "Februarie", "Maart", "April", "Mei", "Junie", "Julie", "Augustus", "September", "Oktober", "November", "Desember"], "a": ["vm.", "nm."], "ccc": ["So.", "Ma.", "Di.", "Wo.", "Do.", "Vr.", "Sa."], "cccc": ["Sondag", "Maandag", "Dinsdag", "Woensdag", "Donderdag", "Vrydag", "Saterdag"], "ccccc": ["S", "M", "D", "W", "D", "V", "S"]}
+  },
+  "af-NA": {
+    "symbol": {"NAD": "$"},
+    "narrow": {"NAD": null},
+    "clock": {"hours": "12"}
+  }
+}

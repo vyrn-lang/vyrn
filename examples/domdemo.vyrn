@@ -13,19 +13,13 @@ let mut timerOn: Bool = true
 let mut order: Array<Int64> = [1, 2, 3, 4]
 
 fn labelFor(id: Int64) -> String {
-    if id == 1 {
-        return "Widget"
+    return match id {
+        1 => "Widget",
+        2 => "Gadget",
+        3 => "Sprocket",
+        4 => "Cog",
+        _ => "Item",
     }
-    if id == 2 {
-        return "Gadget"
-    }
-    if id == 3 {
-        return "Sprocket"
-    }
-    if id == 4 {
-        return "Cog"
-    }
-    return "Item"
 }
 
 fn counterView() -> Html {

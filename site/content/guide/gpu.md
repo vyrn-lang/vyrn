@@ -106,6 +106,23 @@ site/refused/gputext.vyrn:10:0: `fill` takes a `f` whose effects are at most `tr
 
 An index out of bounds inside the function stops the program with the usual index error.
 
+## Keep a function ready for the GPU {#promise}
+
+A `where` clause after the result type states that a GPU can run the function:
+
+[gpupromise](../../guide/gpupromise.vyrn#gpufill)
+
+1. `where Gpu.runs(square)` Is checked at compile time, without a GPU. The function still runs on the CPU too.
+
+A later change that a GPU cannot run is an error at the function:
+
+```console
+$ vyrn check site/refused/gpupromise.vyrn
+site/refused/gpupromise.vyrn:3:0: `square` breaks its `where` clause: a device cannot run `square`: it has a `Float64`, which no kernel holds, at line 4
+```
+
+`Gpu<Float32>.runs` is the check for a function that computes with `Float32`.
+
 ## Float32 {#floats}
 
 Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a GPU opened for it:

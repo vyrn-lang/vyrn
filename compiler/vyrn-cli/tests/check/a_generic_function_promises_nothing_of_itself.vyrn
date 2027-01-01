@@ -1,0 +1,5 @@
+import { Gpu } from "std/gpu"
+
+fn same<T>(a: T) -> T where Gpu.runs(same) {
+    return a
+}

@@ -442,6 +442,7 @@ fn site_stamp<'a>(
     move |e: &mut Expr| {
         if let Expr::Call {
             form: _,
+            given,
             mark: _,
             name,
             args,
@@ -451,6 +452,11 @@ fn site_stamp<'a>(
         } = e
         {
             let panic = locals.contains(name.as_str()) || name == PANIC_AT;
+            // Its one parameter needs no name.
+            if panic && given.names().iter().any(|n| n.name == "msg") {
+                *given = Given::InOrder;
+            }
+            let panic = panic && given.names().is_empty();
             if panic && args.len() == 1 && !unsited && !names_caller(&args[0]) {
                 *name = PANIC_AT.to_string();
                 args.push(Expr::str(file));
@@ -8323,6 +8329,7 @@ impl BodyVisitMut for NsResolver<'_> {
             // sugar with the namespace as the first argument, which goes.
             Expr::Call {
                 form,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -8374,6 +8381,9 @@ impl BodyVisitMut for NsResolver<'_> {
                             || alias.is_some_and(|a| a.contains(written))
                         {
                             *form = CallForm::Static(head.clone());
+                            if member != name {
+                                *name = member.to_string();
+                            }
                             args.remove(0);
                             return true;
                         }
@@ -10573,19 +10583,12 @@ fn drop_unreached(
 /// `f` itself, so it is the call that writes them. A statement the parser made
 /// a store of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
-    let callees = &record.owned;
-    if callees.is_empty() {
+    let (callees, placed) = (&record.owned, &record.placed);
+    if callees.is_empty() && placed.is_empty() {
         return;
     }
-    let short = p.functions.iter().filter(|f| f.is_short());
-    let defaults: HashMap<Name, Expr> = short
-        .filter_map(|f| match f.body.written()?.stmts.first()? {
-            Stmt::Return {
-                value: Some(Expr::Call { args, .. }),
-                ..
-            } => Some((f.name.clone(), args.last()?.clone())),
-            _ => None,
-        })
+    let defaults: HashMap<Name, Expr> = (p.functions.iter())
+        .filter_map(|f| Some((f.name.clone(), f.passes()?.clone())))
         .collect();
     // The full function of `callee` and the literals its call passes after
     // the first `n` arguments. A literal keeps its node, whose type the check
@@ -10594,12 +10597,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         let full = crate::ast::full_name(callee)?;
         let mut out: Vec<Expr> = Vec::new();
         while let Some(d) = defaults.get(crate::ast::short_name(full, n).as_str()) {
-            let literal = |e: &Expr| matches!(e, Expr::Int(..) | Expr::Float(..) | Expr::Bool(..));
-            let scalar = match d {
-                Expr::Unary { expr, .. } => literal(expr),
-                d => literal(d),
-            };
-            out.push(scalar.then(|| d.clone())?);
+            out.push(d.scalar_literal(NodeId::NONE).map(|_| d.clone())?);
             n += 1;
         }
         Some((full.to_string(), out))
@@ -10607,12 +10605,27 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     let mut write = |e: &mut Expr| {
         if let Expr::Call {
             form,
+            given,
             name,
             id,
             args,
             ..
         } = e
         {
+            if let Some(to) = placed.get(&id.0).filter(|_| !given.names().is_empty()) {
+                let callee = callees.get(&id.0).unwrap_or(name);
+                let full = crate::ast::full_name(callee).unwrap_or(callee);
+                let mut written: Vec<Option<Expr>> = args.drain(..).map(Some).collect();
+                args.extend(to.slots.iter().enumerate().map(|(k, slot)| {
+                    match slot {
+                        Some(i) => written[*i]
+                            .take()
+                            .expect("an argument goes to one parameter"),
+                        None => defaults[crate::ast::short_name(full, k).as_str()].clone(),
+                    }
+                }));
+                *given = Given::Runs(to.runs.clone().into());
+            }
             if let Some(callee) = callees.get(&id.0) {
                 name.clone_from(callee);
                 // A refused call keeps the declaration it was checked against.
@@ -10656,7 +10669,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         crate::project::walk_bare(e, &mut write);
     }
     // A projection's body was copied to each place that reads through it.
-    let units: HashSet<u32> = (callees.keys().map(|n| n.unit()))
+    let units: HashSet<u32> = (callees.keys().chain(placed.keys()).map(|n| n.unit()))
         .filter(|u| *u >= NodeId::EXPANDED)
         .collect();
     if !units.is_empty() {
@@ -11061,6 +11074,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             // namespaces, record the dotted spelling, not a bare `f`.
             Expr::Call {
                 form,
+                given: _,
                 mark: _,
                 name,
                 args,
@@ -11069,7 +11083,7 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
                 id: _,
             } => {
                 if let CallForm::Protocol(p) = form {
-                    self.out.push((p.into(), *line, "protocol"));
+                    self.out.push((p.as_str().into(), *line, "protocol"));
                 }
                 let mut sugar = false;
                 if let Some(Expr::Var { name: recv, .. }) = args.first() {
@@ -11451,11 +11465,11 @@ impl BodyVisitMut for Renamer<'_> {
 
 impl Renamer<'_> {
     /// Renames a name that stands where only a protocol may.
-    fn protocol(&self, p: &mut String) {
-        let linked = self.map.get(p.as_str());
+    fn protocol<N: AsRef<str> + From<String>>(&self, p: &mut N) {
+        let linked = self.map.get(p.as_ref());
         let hidden = |r: &&String| self.arms.is_some_and(|a| a.no_protocols.contains(*r));
         if let Some(r) = linked.filter(|r| !hidden(r)) {
-            p.clone_from(r);
+            *p = r.clone().into();
         }
     }
 

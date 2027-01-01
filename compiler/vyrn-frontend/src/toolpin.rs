@@ -13,11 +13,12 @@ use std::path::{Path, PathBuf};
 
 /// The platforms a native tool artifact is published for, in `install.sh`'s
 /// vocabulary.
-const PLATFORMS: [&str; 4] = [
+const PLATFORMS: [&str; 5] = [
     "x86_64-linux",
     "aarch64-linux",
     "aarch64-macos",
     "x86_64-windows",
+    "aarch64-windows",
 ];
 
 /// The tools the table knows. Any other name is refused, never looked up on
@@ -37,7 +38,7 @@ pub const KNOWN_TOOLS: [&str; 6] = [
 ];
 
 /// Returns this machine in [`PLATFORMS`]' vocabulary, which Rust's `ARCH` and
-/// `OS` constants already spell. A host outside it (`aarch64-windows`) still
+/// `OS` constants already spell. A host outside it (`x86_64-macos`) still
 /// gets a name, so the refusal can say which platform has no entry.
 pub fn host_platform() -> String {
     format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS)
@@ -115,6 +116,7 @@ pub fn tool_url(name: &str, version: &str, platform: &str) -> Result<String, Str
                 "aarch64-linux" => "aarch64-unknown-linux-gnu",
                 "aarch64-macos" => "universal-apple-darwin",
                 "x86_64-windows" => "x86_64-pc-windows-msvc",
+                "aarch64-windows" => "aarch64-pc-windows-msvc",
                 _ => {
                     return Err(format!(
                         "cargo-nextest publishes no artifact for {platform}"
@@ -127,23 +129,25 @@ pub fn tool_url(name: &str, version: &str, platform: &str) -> Result<String, Str
             ))
         }
         // wabt names its assets `<os>-<arch>`, so the mapping is a table and an
-        // unknown platform is refused.
+        // unknown platform is refused. It publishes none for Windows on ARM, which
+        // runs the x86-64 one in its emulation.
         "wabt" => {
             let asset = match platform {
                 "x86_64-linux" => "linux-x64",
                 "aarch64-linux" => "linux-arm64",
                 "aarch64-macos" => "macos-arm64",
-                "x86_64-windows" => "windows-x64",
+                "x86_64-windows" | "aarch64-windows" => "windows-x64",
                 other => return Err(format!("this table records no wabt asset for {other}")),
             };
             Ok(format!(
                 "https://github.com/WebAssembly/wabt/releases/download/{version}/wabt-{version}-{asset}.tar.gz"
             ))
         }
-        // Binaryen tags `version_<n>` and spells Apple silicon `arm64`.
+        // Binaryen tags `version_<n>` and spells ARM `arm64`, but on Linux.
         "binaryen" => {
             let asset = match platform {
                 "aarch64-macos" => "arm64-macos",
+                "aarch64-windows" => "arm64-windows",
                 p if PLATFORMS.contains(&p) => p,
                 other => return Err(format!("this table records no binaryen asset for {other}")),
             };
@@ -151,13 +155,14 @@ pub fn tool_url(name: &str, version: &str, platform: &str) -> Result<String, Str
                 "https://github.com/WebAssembly/binaryen/releases/download/version_{version}/binaryen-version_{version}-{asset}.tar.gz"
             ))
         }
-        // Lean names its assets by OS, then arch where it is not x86_64.
+        // Lean names its assets by OS, then arch where it is not x86_64. Windows on ARM
+        // runs the x86-64 one, as with wabt.
         "lean" => {
             let asset = match platform {
                 "x86_64-linux" => "linux",
                 "aarch64-linux" => "linux_aarch64",
                 "aarch64-macos" => "darwin_aarch64",
-                "x86_64-windows" => "windows",
+                "x86_64-windows" | "aarch64-windows" => "windows",
                 other => return Err(format!("this table records no lean asset for {other}")),
             };
             Ok(format!(
@@ -415,6 +420,7 @@ mod tests {
             ("aarch64-linux", "aarch64-unknown-linux-gnu"),
             ("aarch64-macos", "universal-apple-darwin"),
             ("x86_64-windows", "x86_64-pc-windows-msvc"),
+            ("aarch64-windows", "aarch64-pc-windows-msvc"),
         ] {
             assert_eq!(
                 tool_url("cargo-nextest", "0.9.143", platform).unwrap(),
@@ -424,8 +430,8 @@ mod tests {
         // Every host in the vocabulary is covered, and a host outside it is refused.
         assert_eq!(tool_platforms("cargo-nextest"), &PLATFORMS);
         assert_eq!(
-            tool_url("cargo-nextest", "0.9.143", "aarch64-windows").unwrap_err(),
-            "cargo-nextest publishes no artifact for aarch64-windows"
+            tool_url("cargo-nextest", "0.9.143", "x86_64-macos").unwrap_err(),
+            "cargo-nextest publishes no artifact for x86_64-macos"
         );
         // No Rust code resolves it, so the refusal names no variable.
         assert_eq!(tool_env_var("cargo-nextest"), "");
@@ -467,6 +473,11 @@ mod tests {
             tool_url("wabt", "1.0.41", "x86_64-linux").unwrap(),
             "https://github.com/WebAssembly/wabt/releases/download/1.0.41/wabt-1.0.41-linux-x64.tar.gz"
         );
+        // Neither wabt nor Lean publishes a build for Windows on ARM.
+        for (tool, version) in [("wabt", "1.0.41"), ("lean", "4.36.0")] {
+            let on = |platform| tool_url(tool, version, platform).unwrap();
+            assert_eq!(on("aarch64-windows"), on("x86_64-windows"));
+        }
         assert!(tool_url("wabt", "1.0.41", "riscv64-linux").is_err());
         assert_eq!(tool_platforms("wabt"), PLATFORMS);
         assert_eq!(
@@ -486,6 +497,10 @@ mod tests {
         assert_eq!(
             tool_url("binaryen", "133", "x86_64-windows").unwrap(),
             "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-windows.tar.gz"
+        );
+        assert_eq!(
+            tool_url("binaryen", "133", "aarch64-windows").unwrap(),
+            "https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-arm64-windows.tar.gz"
         );
         assert!(tool_url("binaryen", "133", "riscv64-linux").is_err());
     }

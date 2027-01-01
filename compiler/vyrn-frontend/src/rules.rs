@@ -1207,6 +1207,22 @@ rules! {
         given here also has {over}{why}"
         fix "do that work before or after the call, or give a parameter passed on here an \
         `effects` clause of its own";
+    ClaimEffects { name, callee, most, over, why }
+        "`{name}` breaks its `where` clause: `{callee}` takes a function whose effects are at \
+        most {most}, and `{name}` also has {over}{why}"
+        fix "move that work out of `{name}`, or remove that part of its clause";
+    ClaimOfValue { name, value }
+        "`{value}` stands in a part of the `where` clause of `{name}` that is about `{name}` \
+        itself: the compiler settles that part, and no call gives it a value"
+        fix "join the two parts with `&&`";
+    ClaimGeneric { name }
+        "`{name}` is generic, so its `where` clause cannot be about `{name}` itself: the compiler \
+        settles such a part once, and each type of a call makes another function"
+        fix "promise it of a function that calls `{name}` with its types";
+    ClaimOutside { callee }
+        "`{callee}` asks about a function while the program compiles, and only the `where` clause \
+        of that function can ask"
+        fix "write it after the result type of the function, as in `where {callee}(..)`";
     LaneApart { window, why }
         "two turns of this loop may meet at one element: a turn has {window} to itself, and \
         this index may be outside it: {why}"
@@ -1628,6 +1644,19 @@ rules! {
     LambdaNotHere { form, fix }
         "`{form} ...` is not a lambda here; a lambda takes its parameters before an arrow"
         fix "{fix}";
+    ArgNameHere {} "an argument has a name only in a call of a function"
+        fix "leave the name out";
+    ArgNamesNothing { name }
+        "`{name}` is not a declared function, so its arguments have no names"
+        fix "leave the names out";
+    ArgNamesCase { name, fix } "`{name}(..)` takes its values without names" fix "{fix}";
+    ArgNoParam { name, arg, has } "`{name}` has no parameter `{arg}`; it has {has}";
+    ArgGivenTwice { name, arg } "the call gives `{arg}` of `{name}` twice";
+    ArgBeforeNamed {} "an argument without a name comes before those with one";
+    ArgLeftOut { name, arg } "the call of `{name}` gives no `{arg}`";
+    ArgSkipsDefault { name, arg }
+        "the call of `{name}` leaves out `{arg}`, whose default is no literal, and gives a later one"
+        fix "give `{arg}` too";
     SkeletonDetail { detail } "`vyrn\"..\"` skeleton does not parse: {detail}";
     SkeletonUnparsable {} "`vyrn\"..\"` skeleton does not parse as Vyrn code";
     ImportNamespaceBuiltin { spec }

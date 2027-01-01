@@ -1,0 +1,1 @@
+a_library_asks_its_own_translator_of_a_function.vyrn:22:0: `four` breaks its `where` clause: a device cannot run `four`: it has a call of another function, and a calculator has no key for it

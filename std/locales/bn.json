@@ -1,0 +1,20 @@
+{
+  "bn": {
+    "plural": {"one": "i = 0 or n = 1"},
+    "ordinal": {"one": "n = 1,5,7,8,9,10", "two": "n = 2,3", "few": "n = 4", "many": "n = 6"},
+    "list": {"end": "{0} এবং {1}", "2": "{0} এবং {1}"},
+    "number": {"digits": "০১২৩৪৫৬৭৮৯", "plain": "#,##,##0.###", "currency": "#,##,##0.00¤", "currency by letters": "#,##,##0.00 ¤", "accounting": "#,##,##0.00¤;(#,##,##0.00¤)", "accounting by letters": "#,##,##0.00 ¤;(#,##,##0.00 ¤)"},
+    "symbol": {"BDT": "৳", "THB": "฿", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "BDT": null, "THB": null, "TWD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "d/M", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E d MMM", "month-day-weekday short": "E, d/M", "year-month-day long": "d MMMM, y", "year-month-day medium": "d MMM, y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE, d MMMM, y", "year-month-day-weekday medium": "E, d MMM, y", "year-month-day-weekday short": "E, d/M/yy"},
+    "joined": {"long": "{1} এ {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["রবি", "সোম", "মঙ্গল", "বুধ", "বৃহস্পতি", "শুক্র", "শনি"], "EEEE": ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার", "শুক্রবার", "শনিবার"], "MMM": ["জানু", "ফেব", "মার্চ", "এপ্রি", "মে", "জুন", "জুল", "আগ", "সেপ", "অক্টো", "নভে", "ডিসে"], "MMMM": ["জানুয়ারি", "ফেব্রুয়ারি", "মার্চ", "এপ্রিল", "মে", "জুন", "জুলাই", "আগস্ট", "সেপ্টেম্বর", "অক্টোবর", "নভেম্বর", "ডিসেম্বর"], "ccc": ["রবি", "সোম", "মঙ্গল", "বুধ", "বৃহস্পতি", "শুক্র", "শনি"], "cccc": ["রবিবার", "সোমবার", "মঙ্গলবার", "বুধবার", "বৃহস্পতিবার", "শুক্রবার", "শনিবার"], "ccccc": ["র", "সো", "ম", "বু", "বৃ", "শু", "শ"]}
+  },
+  "bn-IN": {
+    "number": {"digits": "", "percent": "#,##,##0%", "currency": "¤#,##,##0.00", "currency by letters": "¤ #,##,##0.00", "accounting": "¤#,##,##0.00;(¤#,##,##0.00)", "accounting by letters": "¤ #,##,##0.00;(¤ #,##,##0.00)"},
+    "symbol": {"USD": "$"},
+    "narrow": {"USD": null},
+    "names": {"MMM": ["জানু", "ফেব", "মার্চ", "এপ্রি", "মে", "জুন", "জুল", "আগ", "সেপ্টেঃ", "অক্টোঃ", "নভেঃ", "ডিসেঃ"]}
+  }
+}

@@ -1,0 +1,20 @@
+// A clause may do arithmetic over its function's constant parameters: each instance reads it
+// as its number, and an open one keeps a lone parameter as a name.
+fn last<T, N: UInt32>(xs: Array<T, N>, b: Array<UInt8>, at: Int64 where value >= 0 && value + N / 2 <= b.length) -> UInt8 {
+    return b[at]
+}
+
+fn twice<T, N: UInt32>(xs: Array<T, N>, b: Array<UInt8> where value.length >= N * 2) -> Int64 where value >= N {
+    return b.length
+}
+
+fn outer<T, N: UInt32>(xs: Array<T, N>, b: Array<UInt8>) -> Int64 {
+    if b.length >= N * 2 { return twice(xs, b) }
+    return 0
+}
+
+fn main() -> Int64 {
+    let b: Array<UInt8> = [1, 2, 3, 4]
+    let xs: Array<Int64, 2> = [1, 2]
+    return twice(xs, b) + outer(xs, b) + Int64(last(xs, b, 3))
+}

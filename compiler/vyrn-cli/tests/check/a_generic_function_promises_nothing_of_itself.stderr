@@ -1,0 +1,2 @@
+a_generic_function_promises_nothing_of_itself.vyrn:3:29: `same` is generic, so its `where` clause cannot be about `same` itself: the compiler settles such a part once, and each type of a call makes another function
+  fix: promise it of a function that calls `same` with its types

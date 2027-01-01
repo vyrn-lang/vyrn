@@ -1,0 +1,61 @@
+{
+  "pt": {
+    "plural": {"one": "i = 0..1", "many": "e = 0 and i != 0 and i % 1000000 = 0 and v = 0 or e != 0..5"},
+    "list": {"end": "{0} e {1}", "2": "{0} e {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "symbol": {"AUD": "AU$", "PTE": "Esc.", "THB": "฿", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "RON": "L", "SYP": "S£", "THB": null, "TWD": null},
+    "date": {"day-weekday long": "EEEE, d", "day-weekday medium": "E, d", "day-weekday short": "E, dd", "month-day long": "d' de 'MMMM", "month-day medium": "d' de 'MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE, d' de 'MMMM", "month-day-weekday medium": "E, d' de 'MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d' de 'MMMM' de 'y", "year-month-day medium": "d' de 'MMM' de 'y", "year-month-day short": "dd/MM/y", "year-month-day-weekday long": "EEEE, d' de 'MMMM' de 'y", "year-month-day-weekday medium": "E, d' de 'MMM' de 'y", "year-month-day-weekday short": "E, dd/MM/y"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'às' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."], "EEEE": ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"], "MMM": ["jan.", "fev.", "mar.", "abr.", "mai.", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez."], "MMMM": ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"], "ccc": ["dom.", "seg.", "ter.", "qua.", "qui.", "sex.", "sáb."], "cccc": ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"], "ccccc": ["D", "S", "T", "Q", "Q", "S", "S"]}
+  },
+  "pt-AO": {
+    "plural": {"one": "i = 0..1"},
+    "number": {"grouped from": "1"},
+    "symbol": {"AOA": "Kz"},
+    "narrow": {"AOA": null}
+  },
+  "pt-CH": {
+    "plural": {"one": "i = 0..1"}
+  },
+  "pt-CV": {
+    "plural": {"one": "i = 0..1"},
+    "symbol": {"CVE": "​", "PTE": null}
+  },
+  "pt-GQ": {
+    "plural": {"one": "i = 0..1"}
+  },
+  "pt-GW": {
+    "plural": {"one": "i = 0..1"}
+  },
+  "pt-LU": {
+    "plural": {"one": "i = 0..1"},
+    "symbol": {"LUF": "F"}
+  },
+  "pt-MO": {
+    "plural": {"one": "i = 0..1"},
+    "symbol": {"MOP": "MOP$"},
+    "clock": {"hours": "12"}
+  },
+  "pt-MZ": {
+    "plural": {"one": "i = 0..1"},
+    "symbol": {"MZN": "MTn"}
+  },
+  "pt-PT": {
+    "plural": {"one": "i = 1 and v = 0"},
+    "number": {"group": " ", "currency group": " ", "grouped from": "2", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"PTE": "​"},
+    "narrow": {"SYP": "£"},
+    "date": {"day-weekday medium": "E, dd", "month-day medium": "dd/MM", "month-day-weekday medium": "E, dd/MM", "year-month-day medium": "dd/MM/y", "year-month-day short": "dd/MM/yy", "year-month-day-weekday medium": "E, dd/MM/y", "year-month-day-weekday short": "E, dd/MM/yy"},
+    "names": {"E": ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"], "a": ["a.m.", "p.m."], "ccc": ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"], "MMM": null}
+  },
+  "pt-ST": {
+    "plural": {"one": "i = 0..1"},
+    "symbol": {"STN": "Db"},
+    "narrow": {"STN": null}
+  },
+  "pt-TL": {
+    "plural": {"one": "i = 0..1"}
+  }
+}

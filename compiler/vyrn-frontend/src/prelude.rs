@@ -259,7 +259,7 @@ pub struct Member {
     /// The member's own type parameters, `map<A, B>`: each name, its kind (a
     /// constructor `G<_>`, a constant `N: UInt32`), and its bounds.
     binder: &'static [(&'static str, crate::ast::Kind, &'static [&'static str])],
-    params: &'static [(Ty, Capability)],
+    params: &'static [(&'static str, Ty, Capability)],
     ret: Ty,
     /// `Some` for a projection.
     pub result_cap: Option<Capability>,
@@ -390,9 +390,9 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
                         )
                     })
                     .collect(),
-                params: m.params.iter().map(|(t, _)| t.ty()).collect(),
-                names: Vec::new(),
-                param_caps: m.params.iter().map(|&(_, c)| c).collect(),
+                params: m.params.iter().map(|(_, t, _)| t.ty()).collect(),
+                names: m.params.iter().map(|(n, ..)| n.to_string()).collect(),
+                param_caps: m.params.iter().map(|&(.., c)| c).collect(),
                 param_effects: vec![None; m.params.len()],
                 ret: m.ret.ty(),
                 result_cap: m.result_cap,
@@ -461,8 +461,17 @@ pub enum LayoutPart {
 /// Whether the language gives `ty` a method `name`: a protocol that declares
 /// one has a built-in impl for it.
 pub fn gives(ty: &Type, name: &str) -> bool {
+    given_by(&[], ty, name).is_some()
+}
+
+/// The protocol by which the language gives `ty` a method `name` ([`gives`]), of those
+/// `declared`, a program's protocols, does not replace by name.
+pub fn given_by(declared: &[ProtocolDecl], ty: &Type, name: &str) -> Option<&'static str> {
     let method = |m: &Member| m.name == name && m.result_cap.is_none();
-    (PROTOCOLS.iter()).any(|p| p.members.iter().any(method) && built_in(p.name, ty))
+    (PROTOCOLS.iter())
+        .find(|p| p.members.iter().any(method) && built_in(p.name, ty))
+        .filter(|p| !declared.iter().any(|d| d.name == p.name))
+        .map(|p| p.name)
 }
 
 /// Whether std/builtins implements `protocol` for the built-in type `ty`, as
@@ -668,7 +677,7 @@ pub fn at_defaults(
         t => Some(t),
     };
     let operand = match m.params.first() {
-        Some((t, _)) => Some(read(t)?),
+        Some((_, t, _)) => Some(read(t)?),
         None => None,
     };
     Some((operand, read(&m.ret)?))
@@ -1962,6 +1971,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         let waits = HOST_OPS.map(|name| op(name, Spec::HostWait(bytes.clone())));
         let mut rows = vec![
             op("print", Spec::Renders(Unit)),
+            op("numberAt", Spec::Loads),
             op("num$float32Bits", Spec::Bits(Float32, uint(32))),
             op("num$float32FromBits", Spec::Bits(uint(32), Float32)),
             op("num$float64Bits", Spec::Bits(Float, uint(64))),
@@ -2004,6 +2014,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("runTurns", Spec::Blocks),
             op("places$moveInto", Spec::Blocks),
             op("translated", Spec::Translated),
+            op("translates", Spec::Translates),
             op("runLanes", Spec::Kernels),
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
@@ -2075,6 +2086,12 @@ pub fn intrinsic_op(name: &str) -> Option<&'static IntrinsicOp> {
 pub fn builtins() -> &'static [Builtin] {
     static ROWS: OnceLock<Vec<Builtin>> = OnceLock::new();
     ROWS.get_or_init(table)
+}
+
+/// Whether `name` is a built-in or one of the program's `intrinsics`, called by that name,
+/// `name(x)`: a method's row has an internal spelling (`@push`), which no member shares.
+pub fn plain_row(name: &str, intrinsics: &[Function]) -> bool {
+    !name.starts_with('@') && (builtin(name).is_some() || intrinsics.iter().any(|f| f.name == name))
 }
 
 /// The row a call site's name keys, in constant time: every call expression
@@ -2166,6 +2183,12 @@ pub fn surface_of(internal: &str) -> Option<&'static str> {
         .find(|m| m.internal() == internal)
         .map(|m| m.name);
     declared.or_else(|| row_role(internal).map(|role| role.member(0)))
+}
+
+/// The row that answers `x::protocol.name(..)` for a type with no impl of its own.
+pub fn named_row(protocol: &str, name: &str) -> Option<&'static str> {
+    let is = |role: Role| role.name() == protocol && role.member(0) == name;
+    (ROLE_ROWS.iter().find(|&&(role, _)| is(role))).map(|&(_, row)| row)
 }
 
 /// The row the role member whose linked name is `f` answers: the impl
@@ -2300,9 +2323,16 @@ pub enum Spec {
     /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
+    /// `std/bytes`'s `numberAt(b, at)`: the little-endian number at byte `at` of `b`, in one
+    /// load of the result type's size. It checks nothing: the clause of `readUInt`, its one
+    /// caller, holds the bytes inside `b`.
+    Loads,
     /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
+    /// `std/fncode`'s `translates(f, with)`: whether the translator `with` takes `f`, which only
+    /// a claim of a `where` clause asks.
+    Translates,
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
     /// which `code` computes, or an empty array with room for them where none ran it. `host` is
     /// the library's function that passes the work to the device.
@@ -3248,7 +3278,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     })
                     .collect();
                 let params: Vec<String> = std::iter::zip(&m.params, &m.param_caps)
-                    .map(|(t, c)| format!("({}, Capability::{c:?})", ty_code(t)))
+                    .zip(&m.names)
+                    .map(|((t, c), n)| format!("({n:?}, {}, Capability::{c:?})", ty_code(t)))
                     .collect();
                 let cap = |c: Option<Capability>| {
                     c.map_or("None".into(), |c| format!("Some(Capability::{c:?})"))
@@ -3315,7 +3346,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         for (i, p) in parsed.iter().enumerate().take(PROTOCOLS.len()) {
             let mut p = p.clone();
             p.methods.iter_mut().for_each(|m| {
-                (m.clause, m.names) = (None, Vec::new());
+                m.clause = None;
                 m.doc = m.doc.as_deref().map(one_line);
             });
             // Nor a derivation: [`derives`] parses those when a type asks.

@@ -22,7 +22,8 @@ $tag = 'v0.0.0-test'
 $rel = Join-Path $tmp "dl\vyrn-lang\vyrn\releases\download\$tag"
 New-Item -ItemType Directory -Path $rel -Force | Out-Null
 
-$asset = 'vyrn-x86_64-windows.zip'
+$name = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'vyrn-aarch64-windows' } else { 'vyrn-x86_64-windows' }
+$asset = "$name.zip"
 $server = $null
 # The same registry round-trip `install.ps1` uses: the .NET env-var API would
 # flatten a REG_EXPAND_SZ Path to REG_SZ on the way back out, so save the raw
@@ -55,7 +56,7 @@ function Cleanup {
 try {
   # --- a release, staged the way release.yml stages one ----------------------
 
-  $stage = Join-Path $tmp 'vyrn-x86_64-windows'
+  $stage = Join-Path $tmp $name
   New-Item -ItemType Directory -Path (Join-Path $stage 'std') -Force | Out-Null
   New-Item -ItemType Directory -Path (Join-Path $stage 'web') -Force | Out-Null
   # A placeholder rather than a real binary: `install.ps1` only tests that the

@@ -292,6 +292,77 @@ fn parse_with(
     (program, errors, skimmed)
 }
 
+/// Takes what the result clause of `f` says of `f` itself, each part of its `&&` that hands `f`
+/// to a call, out of the clause, as the function that answers it ([`crate::ast::claim_name`]).
+/// What is left is about the values of a call.
+fn claim_of(f: &mut Function) -> Option<Function> {
+    let mut parts = Vec::new();
+    crate::core::check::split(f.ret_clause.as_ref()?, &mut parts);
+    let own = crate::ast::owner_of(&f.name);
+    let names_it = |e: &Expr| match (e, own) {
+        (Expr::Var { name, .. }, None) => *name == *f.name,
+        (Expr::Field { expr, field, .. }, Some((ty, member))) => {
+            field == member && matches!(&**expr, Expr::Var { name, .. } if name == ty)
+        }
+        _ => false,
+    };
+    let about_it = |e: &&Expr| {
+        let mut about = false;
+        crate::ast::each_expr_in(e, &mut |e| {
+            about |= matches!(e, Expr::Call { args, .. } if args.iter().any(names_it));
+            !about
+        });
+        about
+    };
+    let (own, rest): (Vec<&Expr>, Vec<&Expr>) = parts.into_iter().partition(about_it);
+    let line = own.first()?.line();
+    let joined = |parts: Vec<Expr>| {
+        (parts.into_iter()).fold(None, |a, b| crate::limits::clause_of(a, Some(b)))
+    };
+    // A member is a value by the name it links under.
+    fn link(e: &mut Expr, names_it: &dyn Fn(&Expr) -> bool, to: &str) {
+        match e {
+            Expr::Call { args, .. } => {
+                for a in args.iter_mut().filter(|a| names_it(a)) {
+                    *a = Expr::var(to, a.line());
+                }
+            }
+            Expr::Binary { lhs, rhs, .. } => {
+                link(lhs, names_it, to);
+                link(rhs, names_it, to);
+            }
+            Expr::Unary { expr, .. } => link(expr, names_it, to),
+            _ => {}
+        }
+    }
+    let linked = |e: &Expr| {
+        let mut e = e.clone();
+        link(&mut e, &names_it, &f.name);
+        e
+    };
+    let said = joined(own.iter().copied().cloned().collect())?;
+    let said = crate::unparse::claim(&said, &Default::default()).into_boxed_str();
+    let claim = Stmt::Return {
+        value: joined(own.into_iter().map(linked).collect()),
+        line,
+        id: Id::NEW,
+    };
+    let rest = joined(rest.into_iter().cloned().collect());
+    f.ret_clause = rest;
+    f.claim = Some(said);
+    Some(Function {
+        type_params: f.type_params.clone(),
+        type_bounds: f.type_bounds.clone(),
+        line: f.line,
+        ..Function::synth(
+            crate::ast::claim_name(&f.name),
+            Vec::new(),
+            Type::Bool,
+            vec![claim],
+        )
+    })
+}
+
 /// What a test at `line` marked with `marks` does before its body:
 /// `if planning() { planWith(mark) .. return }`, of `std/test`. A mark is an
 /// expression, so what it may be is the checker's rule for the argument.
@@ -1538,6 +1609,24 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// The arguments of a call up to its `)`, and the names the last ones have.
+    fn args_to_paren(&mut self, out: &mut Vec<Expr>) -> Given {
+        let mut names = Vec::new();
+        self.list_to(&Tok::RParen, |b| {
+            if matches!(b.peek(), Tok::Ident(_)) && b.peek_next() == &Tok::Colon {
+                let (line, id) = (b.line(), b.spelled());
+                let name = b.ident();
+                b.at += 1;
+                names.push(ArgName { name, line, id });
+            }
+            out.push(b.expr());
+        });
+        match names.is_empty() {
+            true => Given::InOrder,
+            false => Given::Named(names.into()),
+        }
+    }
+
     fn exprs_to_paren(&mut self, out: &mut Vec<Expr>) {
         self.list_to(&Tok::RParen, |b| out.push(b.expr()));
     }
@@ -1609,9 +1698,11 @@ impl<'a> Build<'a> {
                 f.is_mut = is_mut;
                 annotations.append(&mut f.annotations);
                 f.annotations = annotations;
+                let claim = claim_of(&mut f);
                 let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
                 program.functions.extend(shorter);
+                program.functions.extend(claim);
             }
             Tok::Import => program.imports.push(self.import_decl()),
             Tok::Type if self.at_prop() => {
@@ -1792,6 +1883,7 @@ impl<'a> Build<'a> {
                         name,
                         args,
                         form,
+                        given: Given::InOrder,
                         mark: Mark::Plain,
                         type_args: Vec::new(),
                         line,
@@ -2219,9 +2311,11 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
+                let claim = claim_of(&mut f);
                 let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
                 program.functions.extend(shorter);
+                program.functions.extend(claim);
             }
             return;
         }
@@ -2451,6 +2545,7 @@ impl<'a> Build<'a> {
                 is_mut: false,
                 caller_line: false,
                 is_intrinsic: intrinsic,
+                claim: None,
                 effects,
                 proof: Vec::new(),
                 annotations: Vec::new(),
@@ -3176,6 +3271,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
+            claim: None,
             effects,
             proof,
             annotations,
@@ -3222,6 +3318,7 @@ impl<'a> Build<'a> {
                 id: Id::NEW,
                 name: crate::ast::short_name(&f.name, n + 1),
                 args: read.chain([value]).collect(),
+                given: Given::InOrder,
                 mark: Mark::Plain,
                 type_args: Vec::new(),
                 form: CallForm::Plain,
@@ -3335,6 +3432,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
+            claim: None,
             effects: Vec::new(),
             proof: Vec::new(),
             rules: Some(rules),
@@ -3407,6 +3505,7 @@ impl<'a> Build<'a> {
             line,
             col,
             is_intrinsic: true,
+            claim: None,
             effects,
             ret_clause,
             clause_bounds,
@@ -3463,6 +3562,7 @@ impl<'a> Build<'a> {
             is_mut: false,
             caller_line: false,
             is_intrinsic: false,
+            claim: None,
             effects,
             proof: Vec::new(),
             annotations: Vec::new(),
@@ -3594,12 +3694,13 @@ impl<'a> Build<'a> {
         crate::types::is_sized(name) && !self.answers.contains(name)
     }
 
-    /// The grammar's `Literal`, where one is next.
+    /// The grammar's `Literal`, or a pattern's byte, where one is next.
     fn literal(&mut self) -> Option<Literal> {
         let negative = self.eat(&Tok::Minus);
         let l = match self.peek() {
             Tok::Int(n) if negative => Literal::Int(-i128::from(*n as u64)),
             Tok::Int(n) => Literal::Int(i128::from(*n as u64)),
+            Tok::Byte(b) => Literal::Int(i128::from(*b)),
             Tok::True => Literal::Bool(true),
             Tok::False => Literal::Bool(false),
             Tok::Str(s) => Literal::Str(s.clone()),
@@ -4264,10 +4365,11 @@ impl<'a> Build<'a> {
                 let name = self.ident();
                 self.at += 1;
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 Expr::Call {
                     id,
-                    form: CallForm::Protocol(protocol),
+                    form: CallForm::Protocol(protocol.into()),
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4302,7 +4404,7 @@ impl<'a> Build<'a> {
                 }
                 // `recv.name(args)` is sugar for `name(recv, args)`.
                 let mut args = vec![e];
-                self.exprs_to_paren(&mut args);
+                let given = self.args_to_paren(&mut args);
                 // A method-form builtin ([`crate::prelude::Builtin::method`]) maps to its
                 // internal name unless the module answers to the spelling. Only a call
                 // written `recv.m(..)` asks: a node the sugar makes (`a[i]` is `@at`, a hole
@@ -4322,20 +4424,21 @@ impl<'a> Build<'a> {
                 let n = args.len() - 1;
                 let name = vector_fn(&mut args, &wrote).unwrap_or(name);
                 // `T.unit()` calls the static member of a type or constructor parameter's
-                // bound.
-                let form = match args.first() {
+                // bound, so it keeps the written name.
+                let (form, name) = match args.first() {
                     Some(Expr::Var { name: f, .. }) if self.consts.has(f, true) => {
                         let Expr::Var { name: f, .. } = args.remove(0) else {
                             unreachable!("matched as a variable above")
                         };
-                        CallForm::Static(f)
+                        (CallForm::Static(f), wrote)
                     }
-                    _ if args.len() > n => CallForm::Method,
-                    _ => CallForm::Plain,
+                    _ if args.len() > n => (CallForm::Method, name),
+                    _ => (CallForm::Plain, name),
                 };
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,
@@ -4356,6 +4459,7 @@ impl<'a> Build<'a> {
                     name: "@at".to_string(),
                     args: vec![e, idx],
                     form: CallForm::Plain,
+                    given: Given::InOrder,
                     mark: Mark::Plain,
                     type_args: Vec::new(),
                     line,
@@ -4671,7 +4775,7 @@ impl<'a> Build<'a> {
                 Some((id, ty)) => (id, CallForm::Method, vec![ty]),
                 None => (spelled, CallForm::Plain, Vec::new()),
             };
-            self.exprs_to_paren(&mut args);
+            let given = self.args_to_paren(&mut args);
             let (form, name) = match vector_fn(&mut args, &name) {
                 Some(name) => (CallForm::Plain, name),
                 None => (form, name),
@@ -4695,6 +4799,7 @@ impl<'a> Build<'a> {
                 Expr::Call {
                     id,
                     form,
+                    given,
                     mark: Mark::Plain,
                     name,
                     args,

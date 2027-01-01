@@ -1,0 +1,8 @@
+a_case_takes_its_values_without_names.vyrn:6:17: `Some(..)` takes its values without names
+  fix: leave the names out
+a_case_takes_its_values_without_names.vyrn:10:16: `Err(..)` takes its values without names
+  fix: leave the names out
+a_case_takes_its_values_without_names.vyrn:14:17: `Pair(..)` takes its values without names
+  fix: leave the names out, or write them in braces, as in `{ a: .., b: .. }`
+a_case_takes_its_values_without_names.vyrn:18:20: `Pair(..)` takes its values without names
+  fix: leave the names out, or write them in braces, as in `{ a: .., b: .. }`

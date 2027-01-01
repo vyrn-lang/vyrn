@@ -1,0 +1,16 @@
+{
+  "tr": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0} ve {1}", "2": "{0} ve {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "%#,##0", "currency": "¤#,##0.00", "accounting": "¤#,##0.00;(¤#,##0.00)", "accounting by letters": "¤ #,##0.00;(¤ #,##0.00)"},
+    "symbol": {"AUD": "AU$", "JPY": "¥", "THB": "฿", "TRY": "₺", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "RON": "L", "RUR": "р.", "JPY": null, "THB": null, "TRY": null, "TWD": null, "USD": null},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "d E", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "d/MM", "month-day-weekday long": "d MMMM EEEE", "month-day-weekday medium": "d MMM E", "month-day-weekday short": "d/MM E", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "d.MM.y", "year-month-day-weekday long": "d MMMM y EEEE", "year-month-day-weekday medium": "d MMM y E", "year-month-day-weekday short": "d.MM.y E"},
+    "time": {"hour 12": "a h", "minute 12": "a h:mm", "second 12": "a h:mm:ss"},
+    "names": {"E": ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"], "EEEE": ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"], "MMM": ["Oca", "Şub", "Mar", "Nis", "May", "Haz", "Tem", "Ağu", "Eyl", "Eki", "Kas", "Ara"], "MMMM": ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"], "a": ["ÖÖ", "ÖS"], "ccc": ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"], "cccc": ["Pazar", "Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi"], "ccccc": ["P", "P", "S", "Ç", "P", "C", "C"]}
+  },
+  "tr-CY": {
+    "clock": {"hours": "12"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"}
+  }
+}

@@ -287,7 +287,8 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   // ----- What the compiler says of the text.
 
   // Shows `found`, some of `spans`, `names`, `hints` and `lenses`, unless the text is another by now. A hint is
-  // `{at, label, cls}`. A lens is `{at, title, ...}`, a button above the line of `at` whose press is a `lens` event.
+  // `{at, label, cls}`. A lens is `{at, title, why, ...}`, a button above the line of `at`
+  // whose press is a `lens` event and whose tooltip is `why`.
   show(text, found) {
     if (text !== this.#doc.text) return;
     this.#doc.found = { ...this.#doc.found, ...found };
@@ -341,6 +342,11 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
     this.#tall = this.#without.has("lens") ? [] : [...new Set(this.#doc.found.lenses.map((l) => this.lineOf(l.at)))].sort((a, b) => a - b);
     this.style.setProperty("--ed-rows", starts.length + this.#tall.length);
     this.style.setProperty("--ed-long", longest);
+  }
+
+  // What the lenses say of the name that stands at `at`.
+  lensOf(at) {
+    return this.#doc.found.lenses.find((l) => l.why && l.to === at)?.why;
   }
 
   // The row of the text of the 0-based `line`: a line with lenses has them in the row above.
@@ -421,7 +427,7 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
   #drawLenses(first, end) {
     const rows = this.#tall.filter((line) => line >= first && line < end).map((line) => {
       const [start, stop] = lineAt(this.#doc.text, this.#starts[line]);
-      const own = this.#doc.found.lenses.flatMap((l, i) => (this.lineOf(l.at) === line ? [[i, l.title]] : []));
+      const own = this.#doc.found.lenses.flatMap((l, i) => (this.lineOf(l.at) === line ? [[i, l.title, l.why]] : []));
       return [this.#rowOf(line) - 1, this.#doc.text.slice(start, stop).search(/\S|$/), own];
     });
     const key = JSON.stringify(rows);
@@ -432,7 +438,7 @@ class CodeEditor extends (globalThis.HTMLElement ?? Object) {
         const el = document.createElement("div");
         el.style.cssText = `top:${row}lh;left:${lead}ch`;
         // A command does each of these too, so none is a stop of Tab between the editor and what follows it.
-        for (const [i, title] of own) el.append(Object.assign(document.createElement("button"), { type: "button", tabIndex: -1, textContent: title }));
+        for (const [, text, why] of own) el.append(Object.assign(document.createElement("button"), { type: "button", tabIndex: -1, textContent: text, title: why ?? "" }));
         own.forEach(([i], n) => (el.children[n].dataset.lens = i));
         return el;
       }),
