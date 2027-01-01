@@ -12017,6 +12017,33 @@ mod tests {
         );
     }
 
+    /// The walk of [`drop_audit`] lists the statements that hold a block, so a call of a hook in
+    /// another place would stay and be emitted in every program.
+    #[test]
+    fn no_body_of_the_runtime_keeps_an_audit_call() {
+        let source = include_str!("../../../std/runtime.vyrn");
+        let mut program = crate::parser::parse(lexer::lex(source).unwrap()).unwrap();
+        let hooks = |b: &Block| {
+            let mut n = 0;
+            crate::ast::each_expr(b, &mut |e| {
+                n += usize::from(
+                    matches!(e, Expr::Call { name, .. } if name.starts_with(AUDIT_HOOKS)),
+                );
+                true
+            });
+            n
+        };
+        let bodies = program.functions.iter_mut();
+        let (mut before, mut after) = (0, 0);
+        for b in bodies.filter_map(|f| f.body.written_mut()) {
+            before += hooks(b);
+            drop_audit(b);
+            after += hooks(b);
+        }
+        assert!(before > 0, "std/runtime calls no audit hook");
+        assert_eq!(after, 0);
+    }
+
     /// A torn key would tag entries no other process trusts, for this process's life.
     #[test]
     fn a_key_file_caught_mid_write_is_not_a_key() {
