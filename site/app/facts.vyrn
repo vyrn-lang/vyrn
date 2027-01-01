@@ -1,4 +1,4 @@
-import { quotedList, vyrnStems } from "./gensrc"
+import { moduleStems, quotedList, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
 import { readFile } from "std/fs"
 
@@ -36,7 +36,7 @@ fn releaseField(file: String, i: Int64) -> String {
 /// One argument per path: a generator may read only the paths its call site names.
 export gen fn repoFacts(examplesDir: String, stdDir: String, releaseFile: String) -> Code {
     let examples = vyrnStems(examplesDir).length
-    let mods = vyrnStems(stdDir)
+    let mods = moduleStems(stdDir)
     let count = mods.length
     let names = quotedList(mods)
     let tag = releaseTagOf(releaseFile)
