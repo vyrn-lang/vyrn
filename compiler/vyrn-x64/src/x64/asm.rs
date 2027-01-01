@@ -520,6 +520,7 @@ impl Target for Asm {
     const FILL: u8 = 0xCC;
     /// The call is relative to its end.
     const ELF: (u16, u64, i64) = (62, 4, -4);
+    const BOTH: bool = true;
     const PAGE: u64 = 4096;
 
     /// Where no call takes an argument in them, the last two hold locals.

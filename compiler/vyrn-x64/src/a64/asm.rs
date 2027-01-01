@@ -464,6 +464,7 @@ impl Target for Asm {
     const FILL: u8 = 0;
     const ELF: (u16, u64, i64) = (183, 283, 0);
     /// The largest page a kernel for this processor uses.
+    const BOTH: bool = false;
     const PAGE: u64 = 1 << 16;
 
     fn temps(_: bool) -> (&'static [Reg], usize) {

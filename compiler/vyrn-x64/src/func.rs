@@ -15,6 +15,7 @@ use crate::inline;
 use crate::lives::{join, split};
 use crate::module::Module;
 use crate::once::once;
+use crate::reach::{reach, shift, MEMORY};
 use crate::target::{
     Alu, Cond, Float, FloatOp, Frame, Label, Lane, Mem, Narrow, Reg, Reloc, Round, Shift, Size,
     Target, Xmm,
@@ -231,7 +232,10 @@ pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ops = once(ops, &mut locals, ty.params().len());
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
-    let ops = chosen(ops, &mut locals);
+    let mut ops = chosen(ops, &mut locals);
+    if m.wide && !T::BOTH {
+        ops = reach(ops, &mut locals);
+    }
     let ops = join(ops, &locals, ty.params().len());
     let mut ends: Vec<u32> = Vec::new();
     let mut open = Vec::new();
@@ -1368,8 +1372,44 @@ impl<T: Target> Gen<'_, '_, T> {
     // Operations.
 
     /// `[value + offset]` in the module's memory, and the register to give back.
-    fn address(&mut self, v: Value, arg: &MemArg) -> (Mem, Option<Reg>) {
-        self.address_at(v, arg.offset)
+    /// Takes the address of an access from the stack: a place in the memory, or a sum and an
+    /// index as [`reach`] leaves them.
+    fn pop_address(&mut self, arg: &MemArg) -> (Value, Option<Value>) {
+        let v = self.pop();
+        if shift(arg).is_none() {
+            (v, None)
+        } else {
+            (self.pop(), Some(v))
+        }
+    }
+
+    /// Takes the value and the address of a store from the stack. A store that [`reach`]
+    /// changed has the value first.
+    fn pop_store(&mut self, arg: &MemArg) -> (Value, (Value, Option<Value>)) {
+        if shift(arg).is_none() {
+            let v = self.pop();
+            (v, self.pop_address(arg))
+        } else {
+            let at = self.pop_address(arg);
+            (self.pop(), at)
+        }
+    }
+
+    /// The address, and its registers.
+    fn address(&mut self, at: (Value, Option<Value>), arg: &MemArg) -> (Mem, [Option<Reg>; 2]) {
+        let (v, Some(index)) = at else {
+            let (m, r) = self.address_at(at.0, arg.offset);
+            return (m, [r, None]);
+        };
+        let (sum, index) = (self.int(v), self.int(index));
+        let m = Mem::at(sum, 0).plus(index, shift(arg).unwrap_or(0));
+        (m, [Some(sum), Some(index)])
+    }
+
+    fn free_all(&mut self, regs: [Option<Reg>; 2]) {
+        for r in regs.into_iter().flatten() {
+            self.free(r);
+        }
     }
 
     fn address_at(&mut self, v: Value, offset: u64) -> (Mem, Option<Reg>) {
@@ -1390,37 +1430,34 @@ impl<T: Target> Gen<'_, '_, T> {
     }
 
     fn load(&mut self, arg: &MemArg, ty: ValType, narrow: Option<(Narrow, bool)>) {
-        let v = self.pop();
-        let (from, r) = self.address(v, arg);
-        let to = self.result(r);
+        let v = self.pop_address(arg);
+        let (from, regs) = self.address(v, arg);
+        let to = self.result(regs[0]);
         match narrow {
             None => self.a.load(size(ty), to, from),
             Some((n, signed)) => self.a.load_narrow(signed.then(|| size(ty)), n, to, from),
         }
-        if let Some(r) = r {
+        for r in regs.into_iter().flatten() {
             self.done(r, to);
         }
         self.push(to, ty);
     }
 
     fn load_float(&mut self, arg: &MemArg, ty: ValType) {
-        let v = self.pop();
-        let (from, r) = self.address(v, arg);
+        let v = self.pop_address(arg);
+        let (from, regs) = self.address(v, arg);
         let to = self.float_result(None);
         if ty == ValType::V128 {
             self.a.vload(to, from);
         } else {
             self.a.fload(float(ty), to, from);
         }
-        if let Some(r) = r {
-            self.free(r);
-        }
+        self.free_all(regs);
         self.push_float(to, ty);
     }
 
     fn store(&mut self, arg: &MemArg, ty: ValType, narrow: Option<Narrow>) {
-        let v = self.pop();
-        let at = self.pop();
+        let (v, at) = self.pop_store(arg);
         if let (At::Const(c), None) = (v.at, narrow) {
             let small = if ty == ValType::I32 {
                 Some(c as i32)
@@ -1428,36 +1465,29 @@ impl<T: Target> Gen<'_, '_, T> {
                 i32::try_from(c).ok()
             };
             if let Some(c) = small {
-                let (to, r) = self.address(at, arg);
+                let (to, regs) = self.address(at, arg);
                 self.a.store_imm(size(ty), to, c);
-                if let Some(r) = r {
-                    self.free(r);
-                }
+                self.free_all(regs);
                 return;
             }
         }
         let from = self.int(v);
-        let (to, r) = self.address(at, arg);
+        let (to, regs) = self.address(at, arg);
         match narrow {
             None => self.a.store(size(ty), to, from),
             Some(n) => self.a.store_narrow(n, to, from),
         }
         self.free(from);
-        if let Some(r) = r {
-            self.free(r);
-        }
+        self.free_all(regs);
     }
 
     fn save_float(&mut self, arg: &MemArg, ty: ValType) {
-        let v = self.pop();
-        let at = self.pop();
+        let (v, at) = self.pop_store(arg);
         let from = self.xmm(v);
-        let (to, r) = self.address(at, arg);
+        let (to, regs) = self.address(at, arg);
         self.store_float(ty, to, from);
         self.free_float(from);
-        if let Some(r) = r {
-            self.free(r);
-        }
+        self.free_all(regs);
     }
 
     /// The place of a whole number that is in the frame.
@@ -1912,6 +1942,13 @@ impl<T: Target> Gen<'_, '_, T> {
                     at: At::Local(*local_index),
                     ty: self.locals[*local_index as usize],
                 });
+            }
+            O::GlobalGet {
+                global_index: MEMORY,
+            } => {
+                let to = self.result(None);
+                self.a.mov(Size::B8, to, T::MEMORY);
+                self.push(to, ValType::I64);
             }
             O::GlobalGet { global_index } => {
                 let ty = self.m.globals[*global_index as usize].ty;

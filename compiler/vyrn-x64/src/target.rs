@@ -277,6 +277,8 @@ pub trait Target: Default + Sized {
     /// The number of the processor in an ELF file, and the kind of a call to a symbol there
     /// with what it adds.
     const ELF: (u16, u64, i64);
+    /// Whether one access takes an index and a distance.
+    const BOTH: bool;
     /// What a loader maps at once.
     const PAGE: u64;
 

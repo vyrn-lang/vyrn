@@ -53,7 +53,7 @@ fn turns(op: &Operator) -> bool {
 }
 
 /// Where in `ops` the operations start that make its last value, if they change nothing.
-fn start(ops: &[Operator]) -> Option<usize> {
+pub fn start(ops: &[Operator]) -> Option<usize> {
     let mut need = 1;
     for (at, op) in ops.iter().enumerate().rev() {
         let takes = match loaded(&mut op.clone()) {
