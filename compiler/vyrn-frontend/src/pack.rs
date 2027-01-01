@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 /// The pack's name in a build's directory, and the word its first line opens with.
-const NAME: &str = "interfaces";
+const NAME: &str = "pack-interfaces";
 
 /// The pack's size from which a write starts it again with its own entries
 /// alone, so that edits of std do not grow it for ever.
@@ -233,13 +233,13 @@ mod tests {
         p.save();
         assert_eq!(Packed::new(&d).get("interface-a").as_deref(), Some("new"));
         let whole = std::fs::read(d.join(NAME)).unwrap();
-        for cut in [0, 5, 14, 20, whole.len() - 1] {
+        for cut in [0, 5, 18, 24, whole.len() - 1] {
             std::fs::write(d.join(NAME), &whole[..cut]).unwrap();
             assert_eq!(Packed::new(&d).get("interface-a"), None, "{cut}");
         }
         for bad in [
-            "interfaces 99999999999999999999\n",
-            "interfaces 14\ninterface-a 99",
+            "pack-interfaces 99999999999999999999\n",
+            "pack-interfaces 14\ninterface-a 99",
         ] {
             std::fs::write(d.join(NAME), bad).unwrap();
             assert_eq!(Packed::new(&d).get("interface-a"), None, "{bad}");

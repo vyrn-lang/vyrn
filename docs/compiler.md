@@ -199,7 +199,9 @@ the playground serves an embedded `std/`. The loader:
 A thread's later loads reuse what one text alone decides: a module's parse and
 the names it references, keyed by its text, and each generator cache entry the
 load read, validated against its inputs again. So an editor keystroke parses
-only the edited text. A host that is told of every file change keeps, in its
+only the edited text. The interface entries of std's modules also lie together
+in one file (`pack.rs`), because a small program spends more time on opening
+the files than on reading them. A host that is told of every file change keeps, in its
 `session::Session`, each file's text, each directory's listing and each
 canonical path under the directories it watches (`Session::watch`), until
 `Session::changed` names the path. Any other host reads every module on every
