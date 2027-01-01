@@ -1,2 +1,5 @@
 # Everything run.py compiles or generates. The record is `../results/*.json`.
 build/
+# What `js/page/build.mjs` compiles, and Vue.
+js/page/node_modules/
+js/page/Item*.mjs

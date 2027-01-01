@@ -1,0 +1,70 @@
+// The product of two matrices, as in matmul.vyrn, with four numbers computed
+// at a time. `order` is a multiple of 8.
+
+import { print } from "std/io"
+import { toFixed } from "std/numbers"
+
+type Four = Simd<Float64, 4>
+
+type Matrix = Array<Array<Float64>>
+
+let order = 104
+
+fn generate(n: Int64) -> Matrix {
+    let scale = 1.0 / Float64(n * n)
+    let mut m: Matrix = []
+    for i in 0..n {
+        let mut row: Array<Float64> = []
+        for j in 0..n {
+            row.push(scale * Float64(i - j) * Float64(i + j))
+        }
+        m.push(row)
+    }
+    return m
+}
+
+fn transpose(m: Matrix) -> Matrix {
+    let mut t: Matrix = []
+    for j in 0..m.length {
+        let mut row: Array<Float64> = []
+        for i in 0..m.length {
+            row.push(m[i][j])
+        }
+        t.push(row)
+    }
+    return t
+}
+
+// Two sums of four numbers each, so that an addition need not wait for the one
+// before it.
+fn dot(a: Array<Float64>, b: Array<Float64>) -> Float64 {
+    let mut even = Four.splat(0.0)
+    let mut odd = Four.splat(0.0)
+    let mut i = 0
+    while i + 8 <= a.length && i + 8 <= b.length {
+        even += Four.load(a, i) * Four.load(b, i)
+        odd += Four.load(a, i + 4) * Four.load(b, i + 4)
+        i += 8
+    }
+    let sum = even + odd
+    return sum.lane(0) + sum.lane(1) + (sum.lane(2) + sum.lane(3))
+}
+
+fn multiply(a: Matrix, b: Matrix) -> Matrix {
+    let columns = transpose(b)
+    let mut c: Matrix = []
+    for i in 0..a.length {
+        let mut row: Array<Float64> = []
+        for j in 0..columns.length {
+            row.push(dot(a[i], columns[j]))
+        }
+        c.push(row)
+    }
+    return c
+}
+
+fn main() -> Int64 {
+    let c = multiply(generate(order), generate(order))
+    print("center \{toFixed(c[order / 2][order / 2], 7)}")
+    return 0
+}

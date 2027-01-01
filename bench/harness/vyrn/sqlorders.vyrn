@@ -1,0 +1,56 @@
+// Orders in a SQLite database in memory: `order` thousand are added in one
+// transaction, each tenth is looked up by its number, and the sums of a few
+// buyers are asked for.
+
+import { print, printError } from "std/io"
+import { Database, FromRow, SqlError, row, sql } from "std/database/sql"
+import { Sqlite } from "std/database/sqlite"
+
+let order = 1
+
+@row
+type Order = { buyer: String, cents: Int64 }
+
+@row
+type Buyer = { buyer: String, orders: Int64, cents: Int64 }
+
+fn work(size: Int64) -> Result<Int64, SqlError> {
+    let db = Sqlite.open(":memory:")?
+    db.query(
+        sql"CREATE TABLE orders (id INTEGER PRIMARY KEY, buyer TEXT NOT NULL, cents INTEGER NOT NULL)",
+    )?
+    db.transaction(tx -> {
+        for id in 0..size {
+            let buyer = "buyer \{id * 7919 % 997}"
+            tx.query(
+                sql"INSERT INTO orders (id, buyer, cents) VALUES (\{id}, \{buyer}, \{id * 31 % 10007})",
+            )?
+        }
+        return Ok(0)
+    })?
+    let mut sum = 0
+    for i in 0..size / 10 {
+        let id = i * 7907 % size
+        for o in db.query(
+            sql"SELECT buyer, cents FROM orders WHERE id = \{id}",
+        )?.records<Order>()? {
+            sum += o.buyer.byteLength + o.cents
+        }
+    }
+    print("looked up \{sum}")
+    let best = db.query(
+        sql"SELECT buyer, COUNT(*) AS orders, SUM(cents) AS cents FROM orders GROUP BY buyer ORDER BY cents DESC, buyer LIMIT 5",
+    )?
+    for b in best.records<Buyer>()? {
+        print("\{b.buyer} \{b.orders} \{b.cents}")
+    }
+    return Ok(0)
+}
+
+fn main() -> Int64 {
+    if let Err(e) = work(order * 1000) {
+        printError("no answer: \{e}")
+        return 1
+    }
+    return 0
+}
