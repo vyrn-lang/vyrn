@@ -1,0 +1,2 @@
+Ok { value: Sound { rate: 44100, samples: [0, 900, -900] } }
+Err { value: bytes wanted at byte 10: 2, left: 1 }

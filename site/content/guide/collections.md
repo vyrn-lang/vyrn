@@ -1,6 +1,6 @@
 ---
 title: "Arrays and maps"
-description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, sets and queues."
+description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, sets, queues and ring buffers."
 group: "The memory model"
 order: 3
 ---
@@ -83,6 +83,15 @@ A `Set` holds each value once:
 
 The values keep the order in which they were added. A set takes the same types as the keys of a map.
 
+A `BitSet` holds whole numbers from 0 up, and takes one bit for each:
+
+[bitsets](../../guide/bitsets.vyrn)
+
+1. `BitSet = [3, 64, 7]` The set keeps its numbers in order of size.
+2. `taken.next(8)` The smallest number that is 8 or more.
+
+It is faster than a `Set<Int64>`. Its memory grows with the largest number: a set that holds 8,000,000 takes a megabyte.
+
 ## Queues {#queues}
 
 A `Deque` adds and removes values at both ends:
@@ -94,6 +103,16 @@ A `Deque` adds and removes values at both ends:
 3. `line[0]` An index counts from the front.
 
 An array can be a queue too, but `removeAt(0)` moves every other element. A deque removes its first value in a constant number of steps on average.
+
+## The last values {#rings}
+
+A `Ring` keeps a fixed number of values. Each new value replaces the oldest:
+
+[rings](../../guide/rings.vyrn)
+
+1. `Ring.of(3)` The number of values to keep.
+2. `recent.push(degrees)` Returns the value it replaced, or `None` while there is room.
+3. `recent[recent.length - 1]` Index 0 is the oldest value.
 
 ## Priority queues {#heaps}
 
