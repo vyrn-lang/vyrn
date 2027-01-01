@@ -82,7 +82,15 @@ fn main() {
                 let protocol = head.contains(" for ");
                 let head = match (head.split_once(" for "), head.strip_prefix('<')) {
                     (Some((_, t)), _) => t,
-                    (None, Some(rest)) => rest.split_once('>').map_or("", |(_, t)| t.trim_start()),
+                    (None, Some(rest)) => {
+                        // A bound holds angle brackets too: `<S: Shape<Place = V>>`.
+                        let mut open = 1;
+                        let after = rest.split_once(|c| {
+                            open += i32::from(c == '<') - i32::from(c == '>');
+                            open == 0
+                        });
+                        after.map_or("", |(_, t)| t.trim_start())
+                    }
                     (None, None) => head,
                 };
                 let ty: String = head
