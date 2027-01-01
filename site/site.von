@@ -163,6 +163,7 @@ Site {
                         "bigint",
                         "collections/deque",
                         "collections/heap",
+                        "collections/ring",
                         "collections/set",
                         "collections/slots",
                         "collections/small-array",

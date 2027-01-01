@@ -11,6 +11,7 @@
 - [std/collections/columns](std/collections/columns.md) — A record type laid out as one array per field.
 - [std/collections/deque](std/collections/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/collections/heap](std/collections/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
+- [std/collections/ring](std/collections/ring.md) — `Ring<T>`, the last values of a stream: at a fixed size, each new value replaces the oldest.
 - [std/collections/set](std/collections/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/collections/slots](std/collections/slots.md) — A generational slab over `Array`, in Vyrn.
 - [std/collections/small-array](std/collections/small-array.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
