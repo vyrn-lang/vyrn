@@ -297,8 +297,14 @@ impl AppPage {
         holdView(view)
         if let Some(menu) = self.menu.copy() {
             let b = self.boxAt(menu.path)
-            if b < 0 || self.layout.boxes[b].choices.length <= menu.at {
+            let many = if b < 0 { 0 } else { self.layout.boxes[b].choices.length }
+            if many <= menu.at {
                 self.menu = None
+            } else {
+                // The wheel moves the list without `at`, so fewer options may end above `first`.
+                let (_, rows) = self.menuArea(menu)
+                let most = many - rows
+                self.menu = Some(Menu { path: menu.path.copy(), at: menu.at, first: if menu.first > most { most } else { menu.first } })
             }
         }
         if let Some(path) = self.focus.copy() {
