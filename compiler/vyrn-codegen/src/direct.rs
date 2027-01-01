@@ -14771,9 +14771,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Claims) => Ok(Type::Unit),
                 Some(Spec::Translates) => Ok(Type::Bool),
                 Some(Spec::Joins) => Ok(Type::string()),
-                Some(Spec::Tasks | Spec::Blocks | Spec::Loads | Spec::Kernels | Spec::Away(_)) => at
-                    .clone()
-                    .ok_or_else(|| defect("a block the checker did not type", line)),
+                Some(Spec::Tasks | Spec::Blocks | Spec::Loads | Spec::Kernels | Spec::Away(_)) => {
+                    at.clone()
+                        .ok_or_else(|| defect("a block the checker did not type", line))
+                }
                 // [`Fn_::lanes`] types a lane builtin as it emits; the row carries the
                 // checker's type for the site.
                 Some(Spec::Lanes) => at
