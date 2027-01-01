@@ -523,7 +523,7 @@ fn drain(xs: modify Array<Int64>) -> Int64 {
         (out.status.success(), norm(&out.stderr))
     };
     assert_eq!(check(src), (true, String::new()));
-    let both = src.replace("xs.length > 0 where", "n < 9 && xs.length >= 0 where");
+    let both = src.replace("xs.length > 0 decreases", "n < 9 && xs.length >= 0 decreases");
     let (ok, err) = check(&both);
     assert!(!ok && err.contains("may not fall on a turn"), "{err}");
 }
@@ -8760,8 +8760,8 @@ fn why_proofs_names_the_source_of_each_premise() {
     let out = norm(&why.stdout);
     let lines = [
         "         d <= n                   parameter clause of `n`\n",
-        "         q < the value of line 12 result clause of `half`, at the call on line 12\n",
-        "         lo < hi                  test on line 19, true\n",
+        "         q < the value of line 16 result clause of `half`, at the call on line 16\n",
+        "         lo < hi                  test on line 23, true\n",
         "         hi <= xs.length          invariant the loop head inferred\n",
         "summary: 9 checks removed, 1 resting on an inferred fact\n",
     ];
@@ -8821,7 +8821,7 @@ fn why_proofs_uses_lists_the_checks_a_clause_pays_for() {
     };
     let half = uses("half");
     assert!(
-        norm(&half.stdout).contains("  mid  `lo + q < hi`  rests on q < the value of line 12\n")
+        norm(&half.stdout).contains("  mid  `lo + q < hi`  rests on q < the value of line 16\n")
     );
     let none = uses("nope");
     assert_eq!(none.status.code(), Some(1));
