@@ -1,0 +1,24 @@
+{
+  "sw": {
+    "plural": {"one": "i = 1 and v = 0"},
+    "list": {"end": "{0} na {1}", "2": "{0} na {1}"},
+    "symbol": {"KES": "Ksh", "THB": "฿", "TZS": "TSh", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "THB": null, "TWD": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd/MM/y", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, dd/MM/y"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1}, {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Jumapili", "Jumatatu", "Jumanne", "Jumatano", "Alhamisi", "Ijumaa", "Jumamosi"], "EEEE": ["Jumapili", "Jumatatu", "Jumanne", "Jumatano", "Alhamisi", "Ijumaa", "Jumamosi"], "MMM": ["Jan", "Feb", "Mac", "Apr", "Mei", "Jun", "Jul", "Ago", "Sep", "Okt", "Nov", "Des"], "MMMM": ["Januari", "Februari", "Machi", "Aprili", "Mei", "Juni", "Julai", "Agosti", "Septemba", "Oktoba", "Novemba", "Desemba"], "ccc": ["Jumapili", "Jumatatu", "Jumanne", "Jumatano", "Alhamisi", "Ijumaa", "Jumamosi"], "cccc": ["Jumapili", "Jumatatu", "Jumanne", "Jumatano", "Alhamisi", "Ijumaa", "Jumamosi"]}
+  },
+  "sw-CD": {
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": "."},
+    "symbol": {"CDF": "FC"}
+  },
+  "sw-KE": {
+    "symbol": {"USD": "$"},
+    "narrow": {"USD": null},
+    "joined": {"long": "{1} 'saa' {0}"}
+  },
+  "sw-UG": {
+    "symbol": {"UGX": "USh"}
+  }
+}

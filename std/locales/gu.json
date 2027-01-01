@@ -1,0 +1,14 @@
+{
+  "gu": {
+    "plural": {"one": "i = 0 or n = 1"},
+    "ordinal": {"one": "n = 1", "two": "n = 2,3", "few": "n = 4", "many": "n = 6"},
+    "list": {"end": "{0} અને {1}", "2": "{0} અને {1}"},
+    "number": {"plain": "#,##,##0.###", "percent": "#,##,##0%", "currency": "¤#,##,##0.00", "currency by letters": "¤ #,##,##0.00", "accounting": "¤#,##,##0.00;(¤#,##,##0.00)", "accounting by letters": "¤ #,##,##0.00;(¤ #,##,##0.00)"},
+    "symbol": {"THB": "฿", "PHP": null},
+    "narrow": {"BYN": "р.", "MUR": "રૂ.", "PHP": "₱", "THB": null, "TWD": null},
+    "clock": {"hours": "12"},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E d", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "d/M", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, d/M", "year-month-day long": "d MMMM, y", "year-month-day medium": "d MMM, y", "year-month-day short": "d/M/yy", "year-month-day-weekday long": "EEEE, d MMMM, y", "year-month-day-weekday medium": "E, d MMM, y", "year-month-day-weekday short": "E, d/M/yy"},
+    "time": {"minute 12": "hh:mm a", "second 12": "hh:mm:ss a"},
+    "names": {"E": ["રવિ", "સોમ", "મંગળ", "બુધ", "ગુરુ", "શુક્ર", "શનિ"], "EEEE": ["રવિવાર", "સોમવાર", "મંગળવાર", "બુધવાર", "ગુરુવાર", "શુક્રવાર", "શનિવાર"], "MMM": ["જાન્યુ", "ફેબ્રુ", "માર્ચ", "એપ્રિલ", "મે", "જૂન", "જુલાઈ", "ઑગસ્ટ", "સપ્ટે", "ઑક્ટો", "નવે", "ડિસે"], "MMMM": ["જાન્યુઆરી", "ફેબ્રુઆરી", "માર્ચ", "એપ્રિલ", "મે", "જૂન", "જુલાઈ", "ઑગસ્ટ", "સપ્ટેમ્બર", "ઑક્ટોબર", "નવેમ્બર", "ડિસેમ્બર"], "ccc": ["રવિ", "સોમ", "મંગળ", "બુધ", "ગુરુ", "શુક્ર", "શનિ"], "cccc": ["રવિવાર", "સોમવાર", "મંગળવાર", "બુધવાર", "ગુરુવાર", "શુક્રવાર", "શનિવાર"], "ccccc": ["ર", "સો", "મં", "બુ", "ગુ", "શુ", "શ"]}
+  }
+}

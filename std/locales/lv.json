@@ -1,0 +1,12 @@
+{
+  "lv": {
+    "plural": {"zero": "n % 10 = 0 or n % 100 = 11..19 or v = 2 and f % 100 = 11..19", "one": "n % 10 = 1 and n % 100 != 11 or v = 2 and f % 10 = 1 and f % 100 != 11 or v != 2 and f % 10 = 1"},
+    "list": {"end": "{0} un {1}", "2": "{0} un {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "grouped from": "2", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"AUD": "AU$", "JPY": "¥", "LVL": "Ls", "THB": "฿", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "GHS": null, "JPY": null, "LVL": null, "THB": null, "TWD": null, "USD": null},
+    "date": {"day-weekday long": "EEEE, d.", "day-weekday medium": "E, d.", "day-weekday short": "E, dd.", "month-day long": "d. MMMM", "month-day medium": "d. MMM", "month-day short": "dd.MM.", "month-day-weekday long": "EEEE, d. MMMM", "month-day-weekday medium": "E, d. MMM", "month-day-weekday short": "E, dd.MM.", "year-month-day long": "y'. gada 'd. MMMM", "year-month-day medium": "y'. gada 'd. MMM", "year-month-day short": "dd.MM.yy", "year-month-day-weekday long": "EEEE, y'. gada 'd. MMMM", "year-month-day-weekday medium": "E, y'. g. 'd. MMM", "year-month-day-weekday short": "E, dd.MM.yy."},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "names": {"E": ["svētd.", "pirmd.", "otrd.", "trešd.", "ceturtd.", "piektd.", "sestd."], "EEEE": ["svētdiena", "pirmdiena", "otrdiena", "trešdiena", "ceturtdiena", "piektdiena", "sestdiena"], "MMM": ["janv.", "febr.", "marts", "apr.", "maijs", "jūn.", "jūl.", "aug.", "sept.", "okt.", "nov.", "dec."], "MMMM": ["janvāris", "februāris", "marts", "aprīlis", "maijs", "jūnijs", "jūlijs", "augusts", "septembris", "oktobris", "novembris", "decembris"], "a": ["priekšp.", "pēcp."], "ccc": ["Svētd.", "Pirmd.", "Otrd.", "Trešd.", "Ceturtd.", "Piektd.", "Sestd."], "cccc": ["Svētdiena", "Pirmdiena", "Otrdiena", "Trešdiena", "Ceturtdiena", "Piektdiena", "Sestdiena"], "ccccc": ["S", "P", "O", "T", "C", "P", "S"]}
+  }
+}

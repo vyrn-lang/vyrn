@@ -1,0 +1,13 @@
+{
+  "uz": {
+    "plural": {"one": "n = 1"},
+    "list": {"end": "{0} va {1}", "2": "{0} va {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00¤;(#,##0.00¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"UZS": "soʻm", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱"},
+    "date": {"month-day long": "d-MMMM", "month-day medium": "d-MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE, d-MMMM", "month-day-weekday medium": "E, d-MMM", "month-day-weekday short": "E, dd/MM", "year-month-day long": "d-MMMM, y", "year-month-day medium": "d-MMM, y", "year-month-day short": "dd/MM/yy", "year-month-day-weekday long": "EEEE, d-MMMM, y", "year-month-day-weekday medium": "E, d-MMM, y", "year-month-day-weekday short": "E, dd/MM/yy"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1}, {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["Yak", "Dush", "Sesh", "Chor", "Pay", "Jum", "Shan"], "EEEE": ["yakshanba", "dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba"], "MMM": ["yan", "fev", "mar", "apr", "may", "iyn", "iyl", "avg", "sen", "okt", "noy", "dek"], "MMMM": ["yanvar", "fevral", "mart", "aprel", "may", "iyun", "iyul", "avgust", "sentabr", "oktabr", "noyabr", "dekabr"], "a": ["TO", "TK"], "ccc": ["Yak", "Dush", "Sesh", "Chor", "Pay", "Jum", "Shan"], "cccc": ["yakshanba", "dushanba", "seshanba", "chorshanba", "payshanba", "juma", "shanba"], "ccccc": ["Y", "D", "S", "C", "P", "J", "S"]}
+  }
+}

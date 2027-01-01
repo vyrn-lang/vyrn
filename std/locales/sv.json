@@ -1,0 +1,22 @@
+{
+  "sv": {
+    "plural": {"one": "i = 1 and v = 0"},
+    "ordinal": {"one": "n % 10 = 1,2 and n % 100 != 11,12"},
+    "list": {"end": "{0} och {1}", "2": "{0} och {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "minus": "−", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"BBD": "Bds$", "BMD": "BM$", "BRL": "BR$", "BSD": "BS$", "BZD": "BZ$", "DKK": "Dkr", "DOP": "RD$", "EEK": "Ekr", "EGP": "EG£", "IEP": "IE£", "ISK": "Ikr", "JMD": "JM$", "NOK": "Nkr", "SEK": "kr", "AUD": null, "CNY": null, "GBP": null, "HKD": null, "INR": null, "JPY": null, "KRW": null, "NZD": null, "PHP": null, "TWD": null, "VND": null, "XCG": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "GBP": "£", "INR": "₹", "KRW": "₩", "PHP": "₱", "RON": "L", "TWD": "NT$", "VND": "₫", "ESP": null, "SEK": null},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd/MM", "month-day-weekday long": "EEEE d MMMM", "month-day-weekday medium": "E d MMM", "month-day-weekday short": "E dd/MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day-weekday long": "EEEE d MMMM y", "year-month-day-weekday medium": "E d MMM y", "year-month-day-weekday short": "E, y-MM-dd"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'kl'. {0}"},
+    "names": {"E": ["sön", "mån", "tis", "ons", "tors", "fre", "lör"], "EEEE": ["söndag", "måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag"], "MMM": ["jan.", "feb.", "mars", "apr.", "maj", "juni", "juli", "aug.", "sep.", "okt.", "nov.", "dec."], "MMMM": ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"], "a": ["fm", "em"], "ccc": ["sön", "mån", "tis", "ons", "tors", "fre", "lör"], "cccc": ["söndag", "måndag", "tisdag", "onsdag", "torsdag", "fredag", "lördag"], "ccccc": ["S", "M", "T", "O", "T", "F", "L"]}
+  },
+  "sv-AX": {
+    "date": {"year-month-day medium": "d.M.y", "year-month-day short": "d.M.y"}
+  },
+  "sv-FI": {
+    "date": {"month-day short": "dd.MM", "month-day-weekday short": "E dd.MM", "year-month-day short": "d.M.y", "year-month-day-weekday short": "E dd.MM.y"},
+    "time": {"hour": "H", "minute": "H.mm", "minute 12": "h.mm a", "second": "H.mm.ss", "second 12": "h.mm.ss a"},
+    "names": {"a": ["fm.", "em."]}
+  }
+}

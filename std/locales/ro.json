@@ -1,0 +1,18 @@
+{
+  "ro": {
+    "plural": {"one": "i = 1 and v = 0", "few": "v != 0 or n = 0 or n != 1 and n % 100 = 1..19"},
+    "ordinal": {"one": "n = 1"},
+    "list": {"end": "{0} și {1}", "2": "{0} și {1}"},
+    "number": {"decimal": ",", "group": ".", "currency decimal": ",", "currency group": ".", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤;(#,##0.00 ¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"AUD": null, "BRL": null, "CAD": null, "CNY": null, "EUR": null, "GBP": null, "HKD": null, "ILS": null, "INR": null, "JPY": null, "KRW": null, "MXN": null, "NZD": null, "PHP": null, "TWD": null, "USD": null, "VND": null, "XCD": null},
+    "narrow": {"BRL": "R$", "BYN": "р.", "EUR": "€", "GBP": "£", "ILS": "₪", "INR": "₹", "KRW": "₩", "PHP": "₱", "TWD": "NT$", "VND": "₫"},
+    "date": {"day-weekday long": "EEEE d", "day-weekday medium": "E d", "day-weekday short": "E dd", "month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd.MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d MMM", "month-day-weekday short": "E, dd.MM", "year-month-day long": "d MMMM y", "year-month-day medium": "d MMM y", "year-month-day short": "dd.MM.y", "year-month-day-weekday long": "EEEE, d MMMM y", "year-month-day-weekday medium": "E, d MMM y", "year-month-day-weekday short": "E, dd.MM.y"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'la' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["dum.", "lun.", "mar.", "mie.", "joi", "vin.", "sâm."], "EEEE": ["duminică", "luni", "marți", "miercuri", "joi", "vineri", "sâmbătă"], "MMM": ["ian.", "feb.", "mar.", "apr.", "mai", "iun.", "iul.", "aug.", "sept.", "oct.", "nov.", "dec."], "MMMM": ["ianuarie", "februarie", "martie", "aprilie", "mai", "iunie", "iulie", "august", "septembrie", "octombrie", "noiembrie", "decembrie"], "a": ["a.m.", "p.m."], "ccc": ["dum.", "lun.", "mar.", "mie.", "joi", "vin.", "sâm."], "cccc": ["duminică", "luni", "marți", "miercuri", "joi", "vineri", "sâmbătă"], "ccccc": ["D", "L", "M", "M", "J", "V", "S"]}
+  },
+  "ro-MD": {
+    "symbol": {"MDL": "L"},
+    "names": {"E": ["Dum", "Lun", "Mar", "Mie", "Joi", "Vin", "Sâm"], "ccc": ["Dum", "Lun", "Mar", "Mie", "Joi", "Vin", "Sâm"], "ccccc": ["D", "L", "Ma", "Mi", "J", "V", "S"]}
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "kk": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"many": "n % 10 = 6 or n % 10 = 9 or n % 10 = 0 and n != 0"},
+    "list": {"2": "{0} және {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"KZT": "₸", "LSL": "ЛСЛ", "RUB": "₽", "THB": "฿", "USD": "$", "PHP": null},
+    "narrow": {"BYN": "р.", "PHP": "₱", "KZT": null, "RUB": null, "THB": null, "TWD": null, "USD": null},
+    "date": {"month-day long": "d MMMM", "month-day medium": "d MMM", "month-day short": "dd.MM", "month-day-weekday long": "d MMMM, EEEE", "month-day-weekday medium": "d MMM, E", "month-day-weekday short": "dd.MM, E", "year-month-day long": "y ж. d MMMM", "year-month-day medium": "y ж. dd MMM", "year-month-day short": "dd.MM.yy", "year-month-day-weekday long": "y ж. d MMMM, EEEE", "year-month-day-weekday medium": "y ж. d MMM, E", "year-month-day-weekday short": "dd.MM.yy, E"},
+    "time": {"minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1}, {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["жс", "дс", "сс", "ср", "бс", "жм", "сб"], "EEEE": ["жексенбі", "дүйсенбі", "сейсенбі", "сәрсенбі", "бейсенбі", "жұма", "сенбі"], "MMM": ["қаң.", "ақп.", "нау.", "сәу.", "мам.", "мау.", "шіл.", "там.", "қыр.", "қаз.", "қар.", "жел."], "MMMM": ["қаңтар", "ақпан", "наурыз", "сәуір", "мамыр", "маусым", "шілде", "тамыз", "қыркүйек", "қазан", "қараша", "желтоқсан"], "ccc": ["жс", "дс", "сс", "ср", "бс", "жм", "сб"], "cccc": ["жексенбі", "дүйсенбі", "сейсенбі", "сәрсенбі", "бейсенбі", "жұма", "сенбі"], "ccccc": ["Ж", "Д", "С", "С", "Б", "Ж", "С"]}
+  },
+  "kk-Arab": {
+    "plural": {"one": "n = 1"},
+    "ordinal": {"many": "n % 10 = 6 or n % 10 = 9 or n % 10 = 0 and n != 0"},
+    "list": {"start": "{0}، {1}", "middle": "{0}، {1}", "end": "{0} جانە {1}", "2": "{0} جانە {1}"},
+    "number": {"group": " ", "currency group": " ", "currency": "#,##0.00¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00¤;(#,##0.00¤)", "accounting by letters": "#,##0.00 ¤;(#,##0.00 ¤)"},
+    "symbol": {"KZT": "₸"},
+    "narrow": {"KZT": null},
+    "date": {"day-weekday long": "d EEEE", "day-weekday medium": "d E", "day-weekday short": "dd E", "month-day long": "d-MMMM", "month-day medium": "d-MMM", "month-day short": "dd-MM", "month-day-weekday medium": "d-MMM، E", "month-day-weekday short": "dd-MM، E", "year-month-day long": "y، d-MMMM", "year-month-day medium": "y، d-MMM", "year-month-day short": "dd-MM-y", "year-month-day-weekday long": "y، d-MMMM، EEEE", "year-month-day-weekday medium": "y d- MMM، E", "year-month-day-weekday short": "y-dd-MM، E"},
+    "joined": {"long": "{1}, {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["جەك", "دۇي", "سەي", "سار", "بەي", "جۇم", "سەن"], "EEEE": ["جەكسەنبى", "دۇيسەنبى", "سەيسەنبى", "سارسەنبى", "بەيسەنبى", "جۇما", "سەنبى"], "MMM": ["قاڭتار", "اقپان", "ناۋرىز", "ءساۋىر", "مامىر", "ماۋسىم", "شىلدە", "تامىز", "قىركۇيەك", "قازان", "قاراشا", "جەلتوقسان"], "MMMM": ["قاڭتار", "اقپان", "ناۋرىز", "ءساۋىر", "مامىر", "ماۋسىم", "شىلدە", "تامىز", "قىركۇيەك", "قازان", "قاراشا", "جەلتوقسان"], "a": ["ت د", "ت ك"], "ccc": ["جەك", "دۇي", "سەي", "سار", "بەي", "جۇم", "سەن"], "cccc": ["جەكسەنبى", "دۇيسەنبى", "سەيسەنبى", "سارسەنبى", "بەيسەنبى", "جۇما", "سەنبى"], "ccccc": ["ج", "د", "س", "س", "ب", "ج", "س"]}
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "be": {
+    "plural": {"one": "n % 10 = 1 and n % 100 != 11", "few": "n % 10 = 2..4 and n % 100 != 12..14", "many": "n % 10 = 0 or n % 10 = 5..9 or n % 100 = 11..14"},
+    "ordinal": {"few": "n % 10 = 2,3 and n % 100 != 12,13"},
+    "list": {"end": "{0} і {1}", "2": "{0} і {1}"},
+    "number": {"decimal": ",", "group": " ", "currency decimal": ",", "currency group": " ", "grouped from": "2", "percent": "#,##0 %", "currency": "#,##0.00 ¤", "currency by letters": "#,##0.00 ¤", "accounting": "#,##0.00 ¤", "accounting by letters": "#,##0.00 ¤"},
+    "symbol": {"BYN": "Br", "JPY": "¥", "RUB": "₽", "USD": "$", "BRL": null, "CAD": null, "NZD": null, "PHP": null},
+    "narrow": {"BBD": "Bds$", "BMD": "BD$", "BRL": "R$", "BSD": "B$", "BZD": "BZ$", "CAD": "CA$", "CUC": "CUC$", "CUP": "$MN", "DOP": "RD$", "FJD": "FJ$", "FKP": "FK£", "GYD": "G$", "ISK": "Íkr", "JMD": "J$", "KYD": "CI$", "LRD": "L$", "NAD": "N$", "NZD": "NZ$", "PHP": "₱", "RUB": "руб.", "SBD": "SI$", "SGD": "S$", "TTD": "TT$", "UYU": "$U", "AUD": null, "JPY": null, "MXN": null, "USD": null, "XCD": null},
+    "date": {"day-weekday short": "d, E", "month-day long": "d MMMM", "month-day medium": "d.MM", "month-day short": "d.MM", "month-day-weekday long": "EEEE, d MMMM", "month-day-weekday medium": "E, d.MM", "month-day-weekday short": "E, d.MM", "year-month-day long": "d MMMM y г.", "year-month-day medium": "d MMM y г.", "year-month-day short": "d.MM.yy", "year-month-day-weekday long": "EEEE, d MMMM y г.", "year-month-day-weekday medium": "E, d.MM.y", "year-month-day-weekday short": "E, d.MM.yy"},
+    "time": {"hour": "H", "hour 12": "hh a", "minute 12": "h:mm a", "second 12": "h:mm:ss a"},
+    "joined": {"long": "{1} 'у' {0}", "medium": "{1}, {0}", "short": "{1}, {0}"},
+    "names": {"E": ["нд", "пн", "аў", "ср", "чц", "пт", "сб"], "EEEE": ["нядзеля", "панядзелак", "аўторак", "серада", "чацвер", "пятніца", "субота"], "MMM": ["сту", "лют", "сак", "кра", "мая", "чэр", "ліп", "жні", "вер", "кас", "ліс", "сне"], "MMMM": ["студзеня", "лютага", "сакавіка", "красавіка", "мая", "чэрвеня", "ліпеня", "жніўня", "верасня", "кастрычніка", "лістапада", "снежня"], "ccc": ["нд", "пн", "аў", "ср", "чц", "пт", "сб"], "cccc": ["нядзеля", "панядзелак", "аўторак", "серада", "чацвер", "пятніца", "субота"], "ccccc": ["н", "п", "а", "с", "ч", "п", "с"]}
+  }
+}
