@@ -717,6 +717,39 @@ mod tests {
     }
 
     #[test]
+    fn each_rule_and_the_measure_of_a_loop_has_its_line() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 50}"#,
+                "fn m() {\n    while lo < hi where inside: 0 <= lo <= hi where hi <= n decreases hi - lo {\n        f()\n    }\n}\n"
+            ),
+            "fn m() {\n    while lo < hi\n            where inside: 0 <= lo <= hi\n            where hi <= n\n            decreases hi - lo {\n        f()\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_stays_at_the_brace_of_its_record() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 40}"#,
+                "type Span = { from: Int64, until: Int64 } where inOrder: from < until\n"
+            ),
+            "type Span = {\n    from: Int64,\n    until: Int64,\n} where inOrder: from < until\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_behind_a_bound_breaks_under_its_where() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 50}"#,
+                "fn get<K>(k: K) -> Bool where K: LawfulHash => found: value == first(k) || second(k) {\n    f()\n}\n"
+            ),
+            "fn get<K>(k: K) -> Bool\n        where K: LawfulHash =>\n            found: value == first(k)\n            || second(k) {\n    f()\n}\n"
+        );
+    }
+
+    #[test]
     fn a_blank_line_goes_around_tall_declarations_only() {
         let src = "impl Iterate for Ring {\n    fn size(self) -> Int64 { return 1 }\n    fn last(self) -> Int64 { return 2 }\n}\n\nfn m() {\n    f()\n}\n";
         assert_eq!(by("{}", src), src);

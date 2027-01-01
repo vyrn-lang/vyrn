@@ -837,8 +837,20 @@ impl Lay<'_> {
                 .and_then(|p| self.tok(p))
                 .is_some_and(|t| matches!(t, Tok::Eq | Tok::FatArrow | Tok::Arrow))
         };
-        if self.clause[i] || value(i) {
+        // The clause whose `=>` stands at `a`, after what it asks of a type parameter.
+        let guarded = |a: usize| {
+            (self.is(a, &Tok::FatArrow))
+                .then(|| (0..a).rev().take_while(|&j| !self.starts[j]))
+                .and_then(|mut back| {
+                    back.find(|&j| self.within[j] == self.within[i] && self.clause[j])
+                })
+        };
+        if self.clause[i] {
             return 0;
+        }
+        if value(i) {
+            let clause = self.prev(i).and_then(guarded);
+            return u16::from(clause.is_some_and(|w| self.out.nl[w] > 0));
         }
         let own = self.level(i).unwrap_or(usize::MAX);
         let mut looser: Vec<usize> = (self.groups(i, own).into_iter())
@@ -849,7 +861,8 @@ impl Lay<'_> {
         looser.dedup();
         // What the expression follows: its first item, and the token before that.
         let first = self.around(i, false).last().copied().unwrap_or(i);
-        let lead = self.prev(first);
+        let mut lead = self.prev(first);
+        lead = lead.and_then(guarded).or(lead);
         let under = match lead {
             Some(p) if self.clause[p] => self.out.nl[p] > 0,
             _ => value(first) && self.out.nl[first] > 0,
@@ -976,7 +989,9 @@ impl Lay<'_> {
         }
         let mut here: Vec<usize> = (s..e).filter(|&i| at(self, i)).collect();
         // An arm breaks in its value, and in its pattern only where that is too long alone.
-        if let Some(f) = here.iter().position(|&i| self.is(i, &Tok::FatArrow)) {
+        // The `=>` of a clause follows what the clause asks of a type parameter.
+        let arrow = (here.iter()).position(|&i| self.is(i, &Tok::FatArrow) || self.clause[i]);
+        if let Some(f) = arrow.filter(|&f| self.is(here[f], &Tok::FatArrow)) {
             if here[f] + 1 < e && self.measure(s, here[f] + 1, depth) <= self.style.width {
                 here.drain(..=f);
             }
@@ -994,6 +1009,15 @@ impl Lay<'_> {
         let clauses: Vec<usize> = (here.iter().copied())
             .filter(|&i| i > s && self.clause[i])
             .collect();
+        // A record before the first one breaks instead, and the clause stays at its `}`.
+        let record = clauses.first().and_then(|&w| self.prev(w));
+        let record = (record.filter(|&b| self.is(b, &Tok::RBrace)))
+            .map(|b| self.pair[b] as usize)
+            .filter(|&o| (s..e).contains(&o) && !self.broken(o) && self.pair[o] as usize > o + 1);
+        if let Some(o) = record {
+            self.break_group(o);
+            return true;
+        }
         if !clauses.is_empty() {
             clauses.iter().for_each(|&i| self.brk(i));
             return true;
