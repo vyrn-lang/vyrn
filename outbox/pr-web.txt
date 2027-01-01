@@ -1,0 +1,32 @@
+kind: pr
+head: gpu-runs-in-web-pages
+base: main
+title: feat(gpu): kernels run on the GPU of a web page
+
+`Gpu.open()` finds the page's GPU through WebGPU. The same program runs natively and in a page.
+
+## What changed
+
+- **std/wgsl** translates a kernel to WGSL, the language of WebGPU. It is a library like std/spirv, and the compiler knows nothing about it. std/gpucode picks the translator, and its twin `gpucode.page.vyrn` is the one a page gets.
+- **C libraries in a page.** `"page": true` on a C library in `vyrn.json` says that the page gives its functions in JavaScript, from `web/vyrn-<name>.js`. Any library may use it. `web/vyrn-gpu.js` is std's.
+- **Devices in a page** are on if the host of each device calls only such libraries, otherwise they are off as before.
+- **64-bit integers** are computed as two 32-bit halves, since WGSL has none.
+
+## Limits
+
+- Kernels with more than 8 arrays run on the CPU. So does every kernel of `Gpu.open<Float32>()`, one over integers included, because WGSL promises no exact `Float32`.
+- `kept.copy()`, and a CPU kernel over an array that only the GPU holds, stop the program in a page. `await kept.toArray()` works.
+
+## Numbers
+
+- 26 of 28 GPU test programs print in Chrome what they print on the CPU. The other two, `kept` and `loops`, use such a copy. Chrome ran on SwiftShader, a software GPU. No real GPU, Firefox or Safari was tried.
+- **Allocations** against main 79f4484b: building the site takes 0.019% more. The largest growth, 33.5% for `examples/drawing.vyrn`, comes from `gpu-loops-wait`, below this branch.
+
+## Gates
+
+On the join with `gpu-loops-wait` (2c6764e0):
+
+- The workspace suite passes (2,536 tests), and so do the 61 slow comparisons over the corpus, 16 GPU tests on two lavapipe devices, `compiler_scaling`, the wasm2c route, the ownership shapes, and the tests of the editor server, the generator, the playground, the site and the web scripts.
+- The last commit changes `place_in_page` alone. After it, 174 tests near it, the allocation check and the Chrome comparison ran again, not the whole suite.
+- Against `gpu-loops-wait`, four messages of the corpus moved, by a line number of std/gpu.
+- Chrome was run by hand. CI has no test of a kernel in a browser, only one of `vyrn-gpu.js` with a stand-in for WebGPU. Debug assertions, Windows and ARM were not run on this branch.
