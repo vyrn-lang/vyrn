@@ -15082,11 +15082,13 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     }
     let mut copied: Vec<Type> = Vec::new();
     let mut ruled: Vec<Type> = Vec::new();
+    let mut owned: Vec<Type> = Vec::new();
     // Each `impl` projection's body, built before the judgment.
     for (p, top) in &places {
         match top {
             Ok(top) => {
                 copied.extend(copied_types(top));
+                owned_types(top, own, &mut owned);
                 ruled_types(top, own, &mut ruled);
                 crate::world::add_callees(top, &by_name, calls.entry(p.id).or_default());
                 typed(program, own, &mut r, top, &p.func.module, true, None);
@@ -15099,6 +15101,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match top {
             Ok(top) => {
                 copied.extend(copied_types(&top));
+                owned_types(&top, own, &mut owned);
                 ruled_types(&top, own, &mut ruled);
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
                 typed(program, own, &mut r, &top, file, true, None);
@@ -15120,6 +15123,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         match build_from(program, own, &own.proto, &w.fns, &mut names, &source) {
             Ok(top) => {
                 copied.extend(copied_types(&top));
+                owned_types(&top, own, &mut owned);
                 ruled_types(&top, own, &mut ruled);
                 let at = program.source_id(SourceBody::TypeDecl(i));
                 crate::world::add_callees(&top, &by_name, calls.entry(at).or_default());
@@ -15156,8 +15160,11 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
     copied.extend((built.iter().chain(&outside).flatten()).flat_map(copied_types));
-    (built.iter().chain(&outside).flatten()).for_each(|b| ruled_types(b, own, &mut ruled));
-    (own.copied, own.ruled) = (copied, ruled);
+    for b in built.iter().chain(&outside).flatten() {
+        ruled_types(b, own, &mut ruled);
+        owned_types(b, own, &mut owned);
+    }
+    (own.copied, own.ruled, own.owned) = (copied, ruled, owned);
     let mut dispatches = crate::dispatches_new(&placed, own, &by_name, &had);
     w.late = dispatches;
     for (f, rows) in added {
@@ -15262,6 +15269,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 let mut ruled = std::mem::take(&mut own.ruled);
                 ruled_types(&top, own, &mut ruled);
                 own.ruled = ruled;
+                let mut owned = std::mem::take(&mut own.owned);
+                owned_types(&top, own, &mut owned);
+                own.owned = owned;
                 crate::world::add_callees(&top, &by_name, calls.entry(inst.func_id).or_default());
                 let mut rows = Added::new();
                 let frames = placements(&top, &own.state_callees);
@@ -15355,6 +15365,19 @@ fn ruled_types(top: &Body, own: &Ownership, out: &mut Vec<Type>) {
     for i in &top.names {
         let generic = matches!(i.ty, Type::App(..));
         if generic && vyrn_frontend::types::ruled(&i.ty, decls) && !out.contains(&i.ty) {
+            out.push(i.ty.clone());
+        }
+    }
+}
+
+/// Adds to `out` the type of each name of `top` that owns a value whose release may run a generic
+/// one: a temporary, a result nobody takes and what a store replaces have no row in
+/// [`Ownership::releases`].
+fn owned_types(top: &Body, own: &Ownership, out: &mut Vec<Type>) {
+    top.lambdas.iter().for_each(|l| owned_types(l, own, out));
+    for i in &top.names {
+        let runs = i.releases && !i.runs.is_empty();
+        if runs && own.proto.may_hold_generic_release(&i.ty) && !out.contains(&i.ty) {
             out.push(i.ty.clone());
         }
     }

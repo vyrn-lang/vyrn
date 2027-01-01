@@ -5582,6 +5582,49 @@ fn module_state_without_mut_is_read_across_waits() {
     );
 }
 
+/// A type whose `impl Owned` is generic.
+const HELD: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { sleep } from "std/task"
+type Held<T> = { xs: Array<T> }
+impl<T> Owned for Held<T> {
+    fn release(consume self) { print("\{self.xs.length} gone") }
+}
+fn held<T>(xs: consume Array<T>) -> Held<T> { return Held { xs: xs } }
+fn size<T>(h: Held<T>) -> Int64 { return h.xs.length }
+fn nap() {
+    await sleep(Duration.millis(1))
+    print("nap")
+}
+let mut state: Array<Held<String>> = []
+"#;
+
+/// The generic release of a value that no `let` of its type names runs: a temporary's, a
+/// result's nobody takes, and that of what a store replaces.
+#[test]
+fn a_generic_release_runs_for_a_value_no_binding_names() {
+    let dir = common::scratch("unnamed-releases");
+    for (at, (main, want)) in [
+        (
+            r#"let n = size(held(["a", "b"])) print("\{n}")"#,
+            "2 gone\n2\n",
+        ),
+        (
+            r#"let n = held(["a", "b"]).xs.length print("\{n}")"#,
+            "2 gone\n2\n",
+        ),
+        (r#"for i in 0..2 { held(["a"]) }"#, "1 gone\n1 gone\n"),
+        (r#"state = [held(["a"])] state = []"#, "1 gone\n"),
+        ("fork nap()", "nap\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let source = format!("{HELD}fn main() -> Int64 {{ {main} return 0 }}\n");
+        prints(&dir.join(format!("r{at}.vyrn")), &source, main, want);
+    }
+}
+
 /// Values made of parts, where a later part returns or waits.
 const LEFT_BEFORE_A_PART: &str = r#"import { print } from "std/io"
 import { Duration } from "std/duration"
