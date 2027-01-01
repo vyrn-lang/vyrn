@@ -81,13 +81,23 @@ fn corpus_is_canonical() {
     );
 }
 
+/// Under rules far from the default too, where most lines break.
 #[test]
 fn corpus_fmt_is_idempotent() {
-    for f in corpus() {
-        let src = read_lf(&f);
-        let once = vyrn_frontend::fmt(&src, &Style::default()).expect("fmt");
-        let twice = vyrn_frontend::fmt(&once, &Style::default()).expect("fmt again");
-        assert_eq!(once, twice, "fmt is not idempotent on {}", f.display());
+    let styles = [
+        r#"{}"#,
+        r#"{"lineWidth": 60}"#,
+        r#"{"lineBreaks": "fit", "lineWidth": 40, "indent": "tab"}"#,
+        r#"{"braceOnOwnLine": true, "lineWidth": 50, "mostPerLine": {"parameters": 1, "elements": 3, "arguments": 2}}"#,
+    ];
+    for rules in styles {
+        let style = Style::of_manifest(&format!("{{\"format\": {rules}}}")).expect("the rules");
+        for f in corpus() {
+            let src = read_lf(&f);
+            let once = vyrn_frontend::fmt(&src, &style).expect("fmt");
+            let twice = vyrn_frontend::fmt(&once, &style).expect("fmt again");
+            assert_eq!(once, twice, "{}, by {rules}", f.display());
+        }
     }
 }
 

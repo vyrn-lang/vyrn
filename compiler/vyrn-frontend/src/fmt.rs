@@ -26,17 +26,35 @@ pub fn formats(path: &str) -> bool {
     path.ends_with(".vyrn") || path.ends_with(".von")
 }
 
+/// How often a layout is laid out again. Two rounds settle every file seen so far.
+const ROUNDS: usize = 8;
+
 /// Formats `source` by the rules of `style`. The input must lex but need not parse, so
 /// format-on-save works on a broken file. Returns a lex error verbatim.
 pub fn fmt(source: &str, style: &Style) -> Result<String, Diagnostic> {
     let text = Text::of(source, lexer::scan(source)?);
-    let output = print(&text, style);
+    let mut output = print(&text, style);
     // A formatted file prints as itself, so its tokens and its parse are its own.
     if output == source {
         return Ok(output);
     }
+    // A break may call for one in a bracket that was settled before it, so the output is
+    // laid out again until it prints as itself: a second run then changes nothing.
+    let mut after = Vec::new();
+    for _ in 0..ROUNDS {
+        let again = Text::of(&output, lexer::scan(&output)?);
+        let next = print(&again, style);
+        after = again.tokens;
+        if next == output {
+            break;
+        }
+        output = next;
+        after.clear();
+    }
+    if after.is_empty() {
+        after = lexer::lex(&output)?;
+    }
     let (before, value) = (text.tokens, text.value.map(|v| v as usize));
-    let after = lexer::lex(&output)?;
     match kept(&before, &after).is_some_and(|kept| same_parse(before, kept, value)) {
         true => Ok(output),
         false => Err(refuse!("fmt", 0, 0, FormatterInvariant)),
