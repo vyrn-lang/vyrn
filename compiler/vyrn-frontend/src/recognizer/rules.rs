@@ -4249,7 +4249,10 @@ impl Recognizer<'_> {
                         me.eat(&Tok::DotDotEq)
                         || me.eat(&Tok::DotDot)
                     )
-                        && (me._end()? || (me.committed(p0) && me.expected("\"'\"")?)))
+                        && ((
+                        me._end()?
+                        || me.refuse((me.here().0, me.here().1), |me| rule!(PatRangeEnd, found = me.found()))?
+                    ) || (me.committed(p0) && me.refuse((me.here().0, me.here().1), |me| rule!(PatRangeEnd, found = me.found()))?)))
                     || { me.back(p0); false }
                 }); true }))
                 || { me.back(p0); false }

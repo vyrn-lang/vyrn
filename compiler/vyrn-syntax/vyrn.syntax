@@ -511,7 +511,7 @@ ArrayLit = '[' -nostruct( ':' ']' / ']'
 Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
 Pattern = PatAtom ('|' PatAtom)*
-nest PatAtom = '(' Pattern (',' Pattern)* ')' / End (('..=' / '..') End)? / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
+nest PatAtom = '(' Pattern (',' Pattern)* ')' / End (('..=' / '..') (End / ^PatRangeEnd(found=found)))? / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
 PatField = Ident (':' Pattern)?
 // An integer a pattern compares with, alone or as the end of a range.
 End = '-'? whole / byte
