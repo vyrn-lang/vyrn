@@ -1,0 +1,5 @@
+import { Html, el, text } from "std/html"
+
+export fn taskList() -> Html {
+    return el("ul", [], [el("li", [], [text("Milk")])])
+}

@@ -195,6 +195,7 @@ attributes, a comment is no node, and `<slot/>` is an element. `err` is set when
 A generator that writes the outline of a template, saved as `outline.vyrn`:
 
 ```vyrn
+// outline.vyrn
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { vyxParseTemplate } from "std/vyx"

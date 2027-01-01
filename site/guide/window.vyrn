@@ -1,0 +1,27 @@
+import { Area, Canvas, Color } from "std/draw"
+import { Cpu } from "std/kernels"
+import { Closed, PointerDown, Window, windowEvents } from "std/window"
+
+fn main() -> Int64 {
+    let Ok(window) = Window.open("Lamp", 240, 160) else { return 1 }
+    let mut page = Canvas.of()
+    let mut on = false
+    let mut open = true
+    while open {
+        for event in windowEvents() {
+            if let Closed = event.what {
+                open = false
+            }
+            if let PointerDown(_, _, _) = event.what {
+                on = !on
+            }
+        }
+        let (wide, high) = window.size()
+        page.begin(wide, high, window.scale(), Color.of(0x1a1b26))
+        let light = if on { 0xffd166 } else { 0x3b3d4f }
+        let bulb = Area { x: 80.0, y: 40.0, wide: 80.0, high: 80.0 }
+        page.fill(bulb, Color.of(light), 40.0)
+        window.show(page.paint(Cpu.threads()), page.wide)
+    }
+    return 0
+}

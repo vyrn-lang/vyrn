@@ -289,6 +289,23 @@ pub fn roots_in(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+/// Copies the directory `from` and all it holds to `to`.
+pub fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("create");
+    for e in std::fs::read_dir(from)
+        .expect("the directory reads")
+        .flatten()
+    {
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        match e.file_type().expect("type").is_dir() {
+            true => copy_dir(&src, &dst),
+            false => {
+                std::fs::copy(&src, &dst).expect("copy");
+            }
+        }
+    }
+}
+
 /// The options and resolver `vyrn` loads `root` with: the std root and the
 /// nearest manifest's keys.
 pub fn cli_load(root: &str) -> vyrn_frontend::loader::LoadOptions {
@@ -821,16 +838,4 @@ pub fn deadline(test: &'static str, secs: u64) -> Deadline {
 pub fn std_files(std: &Path) -> Vec<PathBuf> {
     let modules = vyrn_frontend::laws::std_modules(std).expect("read std");
     modules.into_iter().map(|(_, path)| path).collect()
-}
-
-/// Copies the directory `from` and what is under it to `to`.
-pub fn copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).expect("create a directory");
-    for e in std::fs::read_dir(from).expect("read a directory").flatten() {
-        let to = to.join(e.file_name());
-        match e.file_type().expect("the type of an entry").is_dir() {
-            true => copy_dir(&e.path(), &to),
-            false => drop(std::fs::copy(e.path(), to).expect("copy a file")),
-        }
-    }
 }

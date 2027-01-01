@@ -7,9 +7,10 @@ std/compress answers a request with it.
 ```vyrn
 import { unzstd, zstd } from "std/zstd"
 
-fn main() {
+fn main() -> Int64 {
     let small = zstd(bytes("hello ".repeat(1000)))
     let back = unzstd(small, 10000)
+    return 0
 }
 ```
 
