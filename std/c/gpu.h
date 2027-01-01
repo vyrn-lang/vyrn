@@ -105,7 +105,9 @@ enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_
    for the text that says why the last kernel did not run; to tell of a device; for the text
    `VYRN_GPU` holds; for the address of a `vyrn_gpu_shared`, in the two words from
    `VYRN_TEXT_AT` on, the low one first; to go one step towards having the span, on the device
-   where the table's `VYRN_WORK_HOW` is `VYRN_HOW_KEEP` and else in the program's memory; to go
+   where the table's `VYRN_WORK_HOW` is `VYRN_HOW_KEEP` and else in the program's memory, or, if
+   `VYRN_WORK_LANES` says how many elements it has, element `VYRN_WORK_CODE` of it there, where
+   `VYRN_WORK_HOW` is whether the program waited for it before; to go
    one step towards having what the turns of a loop wrote in the program's memory, where
    `VYRN_WORK_HOW` is the loop's number, or 0 for the one started last; to end that loop, which
    then writes nothing. */

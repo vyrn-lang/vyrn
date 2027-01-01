@@ -171,7 +171,7 @@ export type Translation = { export text: String }
 /// `with` is an exported `gen fn`, given by its name. If it refuses `f`, or `f` is a function no
 /// `CheckedCode` holds, the program does not compile. `T` is a type `with` reads in
 /// `CheckedCode.given`, such as what a device was opened for.
-export intrinsic fn translated<T, A, R>(f: fn(A) -> R effects trap, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
+export intrinsic fn translated<T, A, R>(f: fn(A) -> R effects trap + lane, with: fn(CheckedCode) -> Translation) -> Array<UInt8> effects alloc
 
 fn digit(n: UInt8) -> UInt8 {
     return if n > 9 { n + 87 } else { n + '0' }

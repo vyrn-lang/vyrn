@@ -118,8 +118,14 @@ result there:
 let a = await dev.keep(n, i -> i * i)
 let b = await dev.keep(n, i -> a[i] + a[(i + 1) % n])  // reads `a` where it is
 let sum = await dev.reduceKept(b, 0, (x, y) -> x + y)
-print("\{sum} \{b[0]}")                          // `b` comes back here, once
+let first = await b.get(0)                       // one element comes back
+let all = await b.toArray()                      // every element comes back
 ```
+
+`a[i]` is for kernels. Elsewhere the element may be on the device alone, so the program would
+stand still until it is back, and a web page cannot do that. The compiler refuses it there:
+reading has the effect `lane`, which only what a device runs may have. `get` copies the one
+element, after the kernels the device was given before.
 
 `dev.send(xs)` puts an array of the program's there, for more than one kernel to
 read. A `DeviceArray` never changes, so where it is shows in the time alone, and
@@ -151,13 +157,13 @@ Each kernel is a call of its own and waits for its end, so twelve cost about 9 m
 however short they are. The 1,000,000 row was slower than the 4,000,000 row with
 `keep`, and the cause was not looked for.
 
-A loop of the program that adds up 1,048,576 elements takes 512 microseconds over
+A loop in a kernel of the CPU that adds up 1,048,576 elements takes 512 microseconds over
 a `DeviceArray` and 422 over an array, because each index also asks whether the
 elements are here.
 
 It holds memory twice: the program keeps a block of the array's size for it to
-come back to. `Cpu.threads()` reads an array another device alone holds slowly,
-because its workers do not have it; `toArray` first is the way.
+come back to. A kernel on `Cpu.threads()` that reads an array a GPU alone holds first
+brings all of it back, and the program stands still meanwhile. Call `toArray` first.
 
 ## What it costs
 

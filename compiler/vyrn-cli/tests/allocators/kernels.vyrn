@@ -11,7 +11,7 @@ fn chain<D: Kernels>(dev: D) -> Int64 {
             for step in 0..5 { b = dev.keep(20000, i -> b[(i + 1) % 20000] + 1) }
             total = total + dev.reduceKept(b, 0, (x, y) -> x + y)
             let ys = dev.map([1, 2, 3], x -> x * turn)
-            total = total + ys[2] + b[5]
+            total = total + ys[2] + dev.fill(1, i -> b[5])[0]
         }
     }
     return total

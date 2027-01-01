@@ -1,5 +1,5 @@
-// Loops on the CPU over arrays a device keeps. The first read brings the elements back, and the
-// loop sees them: twice, through a field or a list, and beside new arrays and writes.
+// Loops in a kernel of the CPU over arrays a device keeps. The first read brings the elements back,
+// and the loop sees them: twice, through a field or a list, and beside new arrays and writes.
 
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
@@ -11,6 +11,11 @@ fn summed(a: DeviceArray<Int64>) -> Int64 {
         sum += a[k] ^ k
     }
     return sum
+}
+
+/// `f`, which may read a kept array, on the CPU.
+fn here(f: fn(Int64) -> Int64 effects trap + unbounded + lane) -> Int64 {
+    return Cpu.threads().fill(1, f)[0]
 }
 
 type Pair = { a: DeviceArray<Int64>, n: Int64 }
@@ -41,11 +46,27 @@ fn replaced<D: Kernels>(dev: D, n: Int64) -> Int64 {
     let mut a = await dev.keep(n, i -> i)
     let mut sum = 0
     for round in 0..4 {
-        for k in 0..a.length {
-            sum += a[k]
-        }
+        sum += here(i -> summed(a))
         a = await dev.keep(n + round, i -> i * (round + 2))
-        sum = sum * 3 + a[n - 1]
+        sum = sum * 3 + await a.get(n - 1)
+    }
+    return sum
+}
+
+fn mixed(before: DeviceArray<Int64>, after: DeviceArray<Int64>) -> Int64 {
+    let mut sum = 0
+    for k in 0..before.length {
+        sum = sum * 7 + before[k] + after[k]
+    }
+    return sum
+}
+
+fn both(a: DeviceArray<Int64>, b: DeviceArray<Int64>) -> Int64 {
+    let mut sum = 0
+    let mut k = 0
+    while k < b.length {
+        sum += b[k] + a[k]
+        k += 1
     }
     return sum
 }
@@ -58,31 +79,24 @@ fn written<D: Kernels>(dev: D, n: Int64) -> Int64 {
         xs[k] = xs[k] * 100
     }
     let after = await dev.keep(n, i -> xs[i % 4] + before[i])
-    let mut sum = 0
-    for k in 0..n {
-        sum = sum * 7 + before[k] + after[k]
-    }
+    let sum = here(i -> mixed(before, after))
     let mut own = await after.copy().toArray()
     for k in 0..own.length {
-        own[k] = own[k] + after[k] + before[k]
+        own[k] = own[k] + await after.get(k) + await before.get(k)
     }
     return sum + own[n - 1]
 }
 
 fn shown<D: Kernels>(dev: D) {
     let a = await dev.keep(300, i -> i * 3)
-    print("\{summed(a)} \{summed(a)}")
-    print("\{ofField(Pair { a: await dev.keep(300, i -> i * 5), n: 7 })}")
-    print("\{ofList([await dev.keep(10, i -> i), await dev.keep(300, i -> i + 1)])}")
+    print("\{here(i -> summed(a))} \{here(i -> summed(a))}")
+    let pair = Pair { a: await dev.keep(300, i -> i * 5), n: 7 }
+    print("\{here(i -> ofField(pair))}")
+    let list = [await dev.keep(10, i -> i), await dev.keep(300, i -> i + 1)]
+    print("\{here(i -> ofList(list))}")
     print("\{await replaced(dev, 300)} \{await written(dev, 20)}")
     let b = await dev.keep(300, i -> i * 7)
-    let mut sum = 0
-    let mut k = 0
-    while k < b.length {
-        sum += b[k] + a[k]
-        k += 1
-    }
-    print("\{sum}")
+    print("\{here(i -> both(a, b))}")
 }
 
 fn main() -> Int64 {

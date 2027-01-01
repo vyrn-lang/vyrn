@@ -1959,6 +1959,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("arraySend", Spec::Away(Away::Send)),
             op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
+            op("arrayHeld", Spec::Away(Away::Home)),
+            op("arrayElement", Spec::Away(Away::Element)),
             op("arrayCount", Spec::Away(Away::Count)),
             op("arrayForget", Spec::Away(Away::Forget)),
             op("arrayAsk", Spec::Away(Away::About)),
@@ -2164,6 +2166,8 @@ pub enum Away {
     Home,
     /// How many elements there are, here or away.
     Count,
+    /// One element of an array whose elements are away, which the host has brought into its place.
+    Element,
     /// Ends the device's hold.
     Forget,
     /// A table of words about the array, which each device's host reads and may change until one

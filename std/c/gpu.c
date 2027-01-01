@@ -1747,6 +1747,49 @@ static void wait_shared(void* gpu, uint64_t number) { wait_for(gpu, number, UINT
 /* Whether `j` still runs after a wait as short as what a thread of the host costs. */
 static int is_slow(const struct job* j) { return wait_for(j->on, j->number, 100000) == VK_TIMEOUT; }
 
+/* Copies the `len` bytes from `from` on of the kept buffer of `h` to `at`. */
+static int fetch_part(const struct held* h, uint8_t* at, uint32_t from, uint32_t len) {
+    if (h->room.use == LENT) return 1;
+    if (h->room.at) {
+        memcpy(at, h->room.at + from, len);
+        return 1;
+    }
+    struct job* j = begin(h->on);
+    if (!j) return 0;
+    const uint32_t skip = from & 3, size = (skip + len + 3) & ~3u;
+    const VkBufferCopy part = {from - skip, 0, size};
+    int done = make_room(h->on, &j->rooms[0], size, BACK);
+    if (done) {
+        h->on->vkCmdCopyBuffer(j->run, h->room.buffer, j->rooms[0].buffer, 1, &part);
+        done = submit(j) && is_done(j, 1) > 0;
+    }
+    if (done) memcpy(at, j->rooms[0].at + skip, len);
+    end(j);
+    return done;
+}
+
+/* Goes one step towards having one element of `span` in the program's memory. The copy waits for
+   what the device was given before, so the program first waits for that, once. */
+static int next_element(int32_t* work, int32_t words, const struct vyrn_gpu_span* span) {
+    struct held* h = held(span->key, NULL);
+    const uint32_t count = (uint32_t)work[VYRN_WORK_LANES], i = (uint32_t)work[VYRN_WORK_CODE];
+    if (!h || words < VYRN_NEXT_WORDS || i >= count) return 0;
+    struct gpu* g = h->on;
+    const int ahead = !h->room.at && (h->made_by || g->running) && !work[VYRN_WORK_HOW];
+    const uint64_t number = h->made_by ? h->made_by->number : g->submitted;
+    if ((h->made_by || ahead) && wait_for(g, ahead ? g->submitted : number, 100000) == VK_TIMEOUT) {
+        const uint64_t says[3] = {(uintptr_t)wait_shared, (uintptr_t)g, ahead ? g->submitted : number};
+        work[VYRN_NEXT_GOOD] = 1;
+        memcpy(&work[VYRN_NEXT_WAIT], says, sizeof says);
+        return 1;
+    }
+    const uint32_t size = span->len / count;
+    if (!settle(h) || h->len != span->len || !fetch_part(h, span->at + i * size, i * size, size)) return 0;
+    if (logs()) fprintf(stderr, "gpu: %s gave %u bytes back\n", g->name, size);
+    work[VYRN_NEXT_GOOD] = 1;
+    return 1;
+}
+
 /* Goes one step towards having `span` on its device, or with `back` in the program's memory, and
    answers what the next step waits for. */
 static int next_step(int32_t* work, int32_t words, const struct vyrn_gpu_span* span, int back) {
@@ -1852,7 +1895,9 @@ int32_t vyrn_gpu_work(const int32_t* table, int32_t words) {
     case VYRN_ASKED_HOME: return bring_home(&spans[0]);
     case VYRN_ASKED_LAND:
     case VYRN_ASKED_LEAVE: return land(work, words, memory, number);
-    case VYRN_ASKED_NEXT: return next_step(work, words, &spans[0], work[VYRN_WORK_HOW] != VYRN_HOW_KEEP);
+    case VYRN_ASKED_NEXT:
+        if (work[VYRN_WORK_LANES]) return next_element(work, words, &spans[0]);
+        return next_step(work, words, &spans[0], work[VYRN_WORK_HOW] != VYRN_HOW_KEEP);
     /* The second word of this one is where the addresses to forget end. */
     case VYRN_ASKED_DROP: drop(spans[0].key, (uint64_t)number << 32 | spans[0].len); return 1;
     default: return 0;

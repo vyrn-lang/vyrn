@@ -31,7 +31,7 @@ let lent: Int32 = 3
 /// run `code`, the module of `f`, or an empty array if none ran it or a lane failed a check. `n`
 /// is above 0, and `how` is one of the three above. A module that may call no C, such as a
 /// page's, has no device.
-intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap, code: Array<UInt8>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects alloc + device
+intrinsic fn runLanes<T>(n: Int64, device: Int64, how: Int32, f: fn(Int64) -> T effects trap + lane, code: Array<UInt8>, host: fn(Array<Int32>) -> Bool effects foreign) -> Array<T> effects alloc + device
 
 /// What `turnsOf` takes for a loop whose turns are lanes of the devices of `host` in `device`, which run the
 /// module the translator `with` writes of the loop, given the type `F`. If `with` refuses it, the program does not compile. The
@@ -293,7 +293,7 @@ impl<F> Kernels for Gpu<F> {
 
 /// Element `at` of the product of `a`, whose rows have `inner` elements, and `b`, whose have
 /// `columns`.
-fn dotted(a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64, columns: Int64, at: Int64) -> Int32 effects trap {
+fn dotted(a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64, columns: Int64, at: Int64) -> Int32 effects trap + lane {
     let row = at / columns * inner
     let column = at % columns
     let mut sum: Int32 = 0
@@ -321,7 +321,7 @@ let sideOfTile = 16
 let depthOfTile = 32
 
 /// The `n` elements `f` computes of the product of matrices whose sizes a matrix unit divides.
-fn product(id: Int64, n: Int64, f: fn(Int64) -> Int32 effects trap) -> DeviceArray<Int32> {
+fn product(id: Int64, n: Int64, f: fn(Int64) -> Int32 effects trap + lane) -> DeviceArray<Int32> {
     return await stayed(deviceArray(runLanes(n, id, stay, f, translated<NoFloats>(f, matrixProduct), vulkan)), n)
 }
 

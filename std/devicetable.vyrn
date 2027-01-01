@@ -29,8 +29,11 @@ export to "std/turns" fn saysCheck(table: Array<Int32>) -> Bool {
 
 /// The words of a table about an array or a loop: what it asks for, how or about which
 /// loop, and what the next step waits for.
+let askNext: Int32 = 8
 let askedAt = 1
+let countAt = 3
 let howAt = 4
+let elementAt = 5
 let waitAt = 12
 
 /// `work`, a table of words (`gpu.h`), once the hosts of the program's devices read it. The
@@ -40,6 +43,15 @@ intrinsic fn arrayAsk<T>(xs: Array<T>, work: consume Array<Int32>) -> Array<Int3
 /// `arrayAsk` with the table that asks `what` of `xs`.
 export to "std/kernels", "std/turns" fn askHost<T>(xs: Array<T>, what: Int32, how: Int32) -> Array<Int32> {
     return arrayAsk(xs, asked(what, how))
+}
+
+/// `arrayAsk` with the table that asks for element `i` of `xs`, which has `n`, in the program's
+/// memory. `again` is whether the program waited for it before.
+export to "std/kernels" fn askElement<T>(xs: Array<T>, i: Int64, n: Int64, again: Bool) -> Array<Int32> {
+    let mut work = asked(askNext, if again { 1 } else { 0 })
+    work[countAt] = Int32(n)
+    work[elementAt] = Int32(i)
+    return arrayAsk(xs, work)
 }
 
 /// Calls a function of a C library on a thread of the host and waits for it while the program runs

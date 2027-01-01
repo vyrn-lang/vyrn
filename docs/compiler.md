@@ -527,11 +527,13 @@ The kernel knows no surface syntax. It judges core bodies.
   rules.
 - Effect (`vyrn_lower::effects`). A body's effect set is the join of its own
   atoms and its callees' sets, taken to a fixpoint by `fixpoint::solve`,
-  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-two
+  callees first. The lattice is `vyrn_frontend::effects::Effect`, twenty-three
   effects: `alloc`, the I/O effects, `extern`, `foreign`, `socket`, `process`, module state, `trap`,
-  generation-only, `waits`, `net`, `device` and `unbounded`, which no atom has: a loop
+  generation-only, `waits`, `net`, `device`, `lane` and `unbounded`, which no atom has: a loop
   that may not end (`verdict::unbounded_loop`) or a cycle of calls gives it. An atom of `net`, `socket` or `process` also waits
-  (`Effect::set`). The floor asks it what an artifact reaches
+  (`Effect::set`). A parameter whose clause names `lane` answers for it, so neither
+  its function nor the one that builds the lambda has it (`effects::lanes`), and an
+  entry with it is refused (`Judged::outside_rule`). The floor asks it what an artifact reaches
   (`effects::reaches`), and the kernel asks it which globals a call may
   write (`effects::writes_state`), because such a call ends every borrow of
   those globals, its own arguments' too. A frame whose own atoms wait may
@@ -1208,7 +1210,9 @@ else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
 kernel still copies nothing. With `how` 2 and 3 the array is away too, and the host
 waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
-number asks nothing. An address names a
+number asks nothing. `get` asks for one element (`VYRN_ASKED_NEXT` with the count of them), which
+the host writes into its place in the block, and `arrayElement` reads it there although the
+header says the array is away. An address names a
 buffer whoever chose it, so an allocator other than the runtime's can place these
 blocks. In a kernel every array is on the device, so the checks of `at` are
 constants there. A worker has none of the buffers: a job that reads such an

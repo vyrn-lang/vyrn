@@ -497,12 +497,42 @@ impl Judged<'_> {
                 });
                 let (most, over) = (most.quoted(), over.quoted());
                 let rule = match l.rows {
-                    Rows::Turn => rule!(LaneEffects, most, over, why),
+                    Rows::Turn | Rows::Lane => rule!(LaneEffects, most, over, why),
                     Rows::Else => rule!(ElseEffects, over, why),
                 };
                 (l.line, rule)
             })
         })
+    }
+
+    /// The refusal of frame `i`, the body of `name` that no kernel runs, if it does what only a
+    /// kernel may, with the line where it does.
+    pub fn outside_rule(&self, i: usize, name: &str, src: &Sources) -> Option<(usize, Rule)> {
+        if !self.effects[i].has(Effect::Lane) {
+            return None;
+        }
+        let f = self.frames[i];
+        let built = || {
+            let mut all = f.lambdas.iter().map(|d| i + d);
+            let l = all.find(|l| {
+                let name = &self.frames[*l].name;
+                self.effects[*l].has(Effect::Lane) && !gives(f, name)
+            })?;
+            Some((lambda_line(&self.frames[l].name)?, true))
+        };
+        let called = (f.calls.iter().zip(&self.resolved[i]).enumerate())
+            .find(|(at, (_, k))| self.effects_of(**k).has(Effect::Lane) && !in_lane(f, *at))
+            .map(|(_, (c, k))| (c.line, !self.own_bodies(*k, Effect::Lane, src).is_empty()));
+        let (line, far) = called.or_else(built)?;
+        let name = match name.split_once('@') {
+            Some((kind, _)) => Hole::Text(format!("this {kind}")),
+            None => Hole::Parts(named(name).into()),
+        };
+        let why = match far {
+            true => self.whys(Effects::of(Effect::Lane), i, src, |_| vec![i]),
+            false => Hole::Text(String::new()),
+        };
+        Some((line, rule!(LaneOutside, name, why)))
     }
 
     /// What frame `i`, the body of `name`, does beyond `most`, the bound of the
@@ -580,7 +610,11 @@ impl Judged<'_> {
             if e == Effect::Unbounded && self.cyclic[j] {
                 break ("is recursive", None, None);
             }
-            let calls = || f.calls.iter().zip(&self.resolved[j]);
+            let calls = || {
+                let all = f.calls.iter().zip(&self.resolved[j]).enumerate();
+                all.filter(|(at, _)| e != Effect::Lane || !in_lane(f, *at))
+                    .map(|(_, c)| c)
+            };
             let ends = calls().find(|(c, k)| {
                 let bodies = matches!(self.callees[**k], Callee::Bodies(_) | Callee::Dispatched(_));
                 let here = self.effects_of(**k).has(e) || (e == Effect::Alloc && c.born && !bodies);
@@ -593,6 +627,7 @@ impl Judged<'_> {
                 calls().flat_map(|(c, k)| own(*k).into_iter().map(move |j| (j, c.line, Some(c))));
             let built = (f.lambdas.iter().map(|d| j + d))
                 .filter(|l| self.effects[*l].has(e))
+                .filter(|l| e != Effect::Lane || !gives(f, &self.frames[*l].name))
                 .map(|l| (l, lambda_line(&self.frames[l].name).unwrap_or(0), None));
             for (to, line, call) in called.chain(built) {
                 if met.iter().all(|m| m.0 != to) {
@@ -641,7 +676,8 @@ impl Judged<'_> {
         }
         out.push(text(&format!(" {does}")));
         out.extend(line.map(|l| place(met[at].0, l)));
-        if let Some(callee) = via {
+        // A library reads what a device holds by an intrinsic of its own, which says nothing here.
+        if let Some(callee) = via.filter(|_| !e.given()) {
             out.push(text(" via "));
             out.extend(named(callee));
         }
@@ -896,6 +932,7 @@ pub fn judge<'a>(
     // since the task runs to its first wait there and no other task does.
     let mut forks: Vec<(usize, usize)> = Vec::new();
     let waits = Effects::of(Effect::Waits);
+    let lane = Effects::of(Effect::Lane);
     let mut bounds = Vec::with_capacity(frames.len());
     for (i, f) in frames.iter().enumerate() {
         let given = (f.bounds.iter()).map(|b| {
@@ -937,7 +974,7 @@ pub fn judge<'a>(
             let k = match (&c.through, most) {
                 // The clause on the value's parameter answers for it.
                 (_, Some(most)) => {
-                    callees.push(Callee::Atom(most));
+                    callees.push(Callee::Atom(most.minus(lane)));
                     callees.len() - 1
                 }
                 (None, None) => {
@@ -968,8 +1005,8 @@ pub fn judge<'a>(
             opens |=
                 c.through.is_some() || matches!(callee, Callee::Dispatched(_) | Callee::Unknown);
             match callee {
-                Callee::Atom(a) if c.mark == Mark::Fork => e = e.join(a.minus(waits)),
-                Callee::Atom(a) => e = e.join(*a),
+                Callee::Atom(a) if c.mark == Mark::Fork => e = e.join(a.minus(waits.join(lane))),
+                Callee::Atom(a) => e = e.join(a.minus(lane)),
                 Callee::Bodies(_) | Callee::Dispatched(_) if c.mark == Mark::Fork => {
                     forks.push((i, k))
                 }
@@ -1053,6 +1090,9 @@ pub fn judge<'a>(
         },
     };
     let mut solved = solved;
+    for i in lanes(frames, &resolved, &callees) {
+        solved[i].0 = solved[i].0.join(lane);
+    }
     let own_stores = solved.iter().map(|f| f.1.clone()).collect();
     let late = late(frames, &resolved, &callees);
     let reentered: BTreeSet<_> = (doors.iter())
@@ -1096,6 +1136,56 @@ pub fn judge<'a>(
         globals,
         doors,
     }
+}
+
+/// Whether frame `f` gives the lambda `name` to a parameter that answers for what only a lane
+/// may do ([`Effect::given`]).
+fn gives(f: &Walked, name: &str) -> bool {
+    (f.bounds.iter())
+        .any(|b| b.most.has(Effect::Lane) && matches!(&b.given, Given::Lambda(n) if **n == *name))
+}
+
+/// Whether the call at `at` of frame `f` is one of a loop a device may run.
+fn in_lane(f: &Walked, at: usize) -> bool {
+    (f.bounded.iter()).any(|l| l.rows == Rows::Lane && l.calls.contains(&at))
+}
+
+/// The frames that do what only a lane of a device may, outside what they give a device.
+fn lanes(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<usize> {
+    let atom = |k: usize| matches!(&callees[k], Callee::Atom(a) if a.has(Effect::Lane));
+    if !(0..callees.len()).any(atom) {
+        return Vec::new();
+    }
+    let calls = |i: usize| {
+        let ks = resolved[i].iter().copied().enumerate();
+        ks.filter(move |(at, _)| !in_lane(frames[i], *at))
+            .map(|(_, k)| k)
+    };
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); frames.len()];
+    for (i, f) in frames.iter().enumerate() {
+        for k in calls(i) {
+            if let Callee::Bodies(idx) | Callee::Dispatched(idx) = &callees[k] {
+                idx.iter().for_each(|j| callers[*j].push(i));
+            }
+        }
+        let built = f.lambdas.iter().map(|d| i + d);
+        for l in built.filter(|l| !gives(f, &frames[*l].name)) {
+            callers[l].push(i);
+        }
+    }
+    let mut met: Vec<usize> = (0..frames.len()).filter(|i| calls(*i).any(atom)).collect();
+    let mut seen = vec![false; frames.len()];
+    met.iter().for_each(|i| seen[*i] = true);
+    let mut at = 0;
+    while let Some(&i) = met.get(at) {
+        for &c in &callers[i] {
+            if !std::mem::replace(&mut seen[c], true) {
+                met.push(c);
+            }
+        }
+        at += 1;
+    }
+    met
 }
 
 /// Whether a call no body answers for, of the effects `set`, may store into any global
@@ -1233,7 +1323,13 @@ impl<'a> Walk<'a> {
                 body,
                 lanes: Some(l),
                 ..
-            } => self.bounds(Rows::Turn, self.body.names[l.turn.index()].line, body),
+            } => {
+                let rows = match l.awaited {
+                    true => Rows::Lane,
+                    false => Rows::Turn,
+                };
+                self.bounds(rows, self.body.names[l.turn.index()].line, body)
+            }
             St::Block {
                 body,
                 memory: vyrn_frontend::core::Memory::Placed,

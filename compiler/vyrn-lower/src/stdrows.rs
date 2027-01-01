@@ -1243,7 +1243,11 @@ impl<'a> Enc<'a> {
                 }
             });
             e.list(f.bounded.iter(), |e, l| {
-                e.u(usize::from(l.rows == effects::Rows::Else));
+                e.u(match l.rows {
+                    effects::Rows::Turn => 0,
+                    effects::Rows::Else => 1,
+                    effects::Rows::Lane => 2,
+                });
                 e.u(l.line);
                 e.u(mask_of(l.own));
                 e.list(l.calls.iter(), |e, c| e.u(*c));
@@ -1519,7 +1523,9 @@ impl<'t> Dec<'t> {
                 Some(effects::Bounded {
                     rows: match d.u()? {
                         0 => effects::Rows::Turn,
-                        _ => effects::Rows::Else,
+                        1 => effects::Rows::Else,
+                        2 => effects::Rows::Lane,
+                        _ => return None,
                     },
                     line: d.u()?,
                     own: set_of(d.u()?),

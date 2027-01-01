@@ -8,17 +8,17 @@ fn chained<D: Kernels>(dev: D, n: Int64) {
     let b = await dev.keep(n, i -> a[i] + a[(i + 1) % n])
     let c = await dev.keep(n, i -> b[i] - a[i])
     print("\{c.length} \{await dev.reduceKept(c, 5, (x, y) -> x * 31 + y)}")
-    print("\{c[0]} \{c[n - 1]}")
+    print("\{await c.get(0)} \{await c.get(n - 1)}")
     // A copy and an array of the program's hold what the device did.
     let copied = b.copy()
-    print("\{copied.length} \{copied[n / 2]}")
+    print("\{copied.length} \{await copied.get(n / 2)}")
     let xs = await c.toArray()
     print("\{xs.length} \{xs[n / 2]}")
     let sent = dev.send(xs)
-    print("\{sent[n - 1]} \{(await dev.fill(4, i -> sent[i % n] * 2))[3]}")
+    print("\{await sent.get(n - 1)} \{(await dev.fill(4, i -> sent[i % n] * 2))[3]}")
 }
 
-/// The first read of a loop brings the elements back, and the next ones see them.
+/// The first read of a loop of the CPU's brings the elements back, and the next ones see them.
 fn summed(a: DeviceArray<Int64>) -> Int64 {
     let mut sum = 0
     for k in 0..a.length {
@@ -34,7 +34,7 @@ fn handed<D: Kernels>(dev: D, n: Int64) -> Int64 {
         let a = await dev.keep(n, i -> i * round)
         let b = Cpu.threads().fill(n, i -> a[i] + 1)
         let pair = [await dev.keep(n, i -> i), await dev.keep(n, i -> i + round)]
-        total = total + b[n - 1] + pair[1][n - 1]
+        total = total + b[n - 1] + await pair[1].get(n - 1)
     }
     return total
 }
@@ -50,7 +50,7 @@ fn held<D: Kernels>(dev: D, n: Int64) {
     map[7] = await dev.keep(n, i -> i + 4)
     let (p, l, s, m) = (pair.copy(), list.copy(), some.copy(), map.copy())
     let last = n - 1
-    print("\{p.a[last]} \{l[1][last]} \{match s { Some(x) => x[last], None => 0 }} \{match m[7] { Some(x) => x[last], None => 0 }}")
+    print("\{await p.a.get(last)} \{await l[1].get(last)} \{match s { Some(x) => await x.get(last), None => 0 }} \{match m[7] { Some(x) => await x.get(last), None => 0 }}")
     print("\{Cpu.threads().fill(n, i -> pair.a[i] + list[0][i])[last]}")
 }
 
@@ -64,11 +64,12 @@ fn main() -> Int64 {
     print("\{none.length} \{await dev.reduceKept(none, 7, (x, y) -> x + y)} \{none.copy().length}")
     let empty: Array<Int64> = []
     print("\{(await dev.send(empty).toArray()).length}")
-    print("\{await handed(dev, 5000)} \{summed(await dev.keep(300, i -> i * 3))}")
+    let threes = await dev.keep(300, i -> i * 3)
+    print("\{await handed(dev, 5000)} \{Cpu.threads().fill(1, i -> summed(threes))[0]}")
     await held(dev, 300)
     // The last lane divides by zero.
     let xs = [5, 2, 0]
     let last = await dev.keep(3, i -> 10 / xs[i])
-    print("\{last[0]}")
+    print("\{await last.get(0)}")
     return 0
 }

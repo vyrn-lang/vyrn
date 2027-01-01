@@ -14726,6 +14726,12 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.row_rules(i, &sources) {
                         say(&mut bounds, file(f, body), line, rule);
                     }
+                    if let Waiting::Initializer = at {
+                        let outside = judged.outside_rule(i, body, &sources);
+                        outside
+                            .into_iter()
+                            .for_each(|(line, rule)| say(&mut bounds, file(f, body), line, rule));
+                    }
                 };
             for (i, b) in refs.iter().enumerate() {
                 rules(i, Waiting::Body, &b.file, &b.name);
@@ -14756,6 +14762,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let built = (states.iter().filter(|s| s.built().is_some())).zip(top);
             let served = (states.iter().filter(|s| s.answered().is_some())).zip(served_at);
             for (s, at) in built.chain(served) {
+                let run = match &s.job {
+                    Job::Inst(i) => i.func.name == "main" || i.func.is_export_extern,
+                    Job::Outside(_) => true,
+                };
+                let entry = run.then(|| judged.outside_rule(*at, s.job.owner(), &sources));
+                if let Some((line, rule)) = entry.flatten() {
+                    say(&mut bounds, file(s.job.module(), s.job.owner()), line, rule);
+                }
                 let Job::Inst(inst) = &s.job else { continue };
                 let f = &inst.func;
                 if f.effects.is_empty() || told.contains(f.name.as_str()) {

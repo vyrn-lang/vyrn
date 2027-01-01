@@ -15031,7 +15031,38 @@ impl<'a, 'p> Fn_<'a, 'p> {
         hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<(), String> {
-        let ret = match self.cx.repr(t, line)? {
+        let ret = self.block_read(b, blk, at, t, hint, line)?;
+        b.ins(&Instruction::LocalGet(blk))
+            .ins(&Instruction::Call(self.cx.rt.free));
+        self.block_push(b, ret);
+        Ok(())
+    }
+
+    /// Pushes what [`Fn_::block_read`] read.
+    fn block_push(&self, b: &mut Frame, ret: Option<Place>) {
+        match ret {
+            Some(Place::Local(x)) => {
+                b.ins(&Instruction::LocalGet(x));
+            }
+            Some(p) => {
+                p.addr(b, 0);
+            }
+            None => {}
+        }
+    }
+
+    /// Reads the `t` at `blk + at`, which then owns what it holds, into `hint`'s storage where
+    /// that holds the type, and answers where it is; `None` for a type of no size.
+    fn block_read(
+        &mut self,
+        b: &mut Frame,
+        blk: u32,
+        at: u32,
+        t: &Type,
+        hint: Option<(Dest, Type)>,
+        line: usize,
+    ) -> Result<Option<Place>, String> {
+        Ok(match self.cx.repr(t, line)? {
             Repr::Unit => None,
             Repr::Scalar(v) => {
                 let x = b.local(v);
@@ -15061,19 +15092,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     }
                 })
             }
-        };
-        b.ins(&Instruction::LocalGet(blk))
-            .ins(&Instruction::Call(self.cx.rt.free));
-        match ret {
-            Some(Place::Local(x)) => {
-                b.ins(&Instruction::LocalGet(x));
-            }
-            Some(p) => {
-                p.addr(b, 0);
-            }
-            None => {}
-        }
-        Ok(())
+        })
     }
 
     /// `std/par`'s blocks: `blockFor(like)` is a fresh block with room for the
@@ -15188,6 +15207,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         op: Away,
         targets: &[Target],
         args: &[(Val, Capability)],
+        hint: Option<(Dest, Type)>,
         line: usize,
     ) -> Result<Type, String> {
         let ty = self.core_arg(m, b, "a device's hold", args, 0, None, line)?;
@@ -15196,6 +15216,20 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let xs = b.local(ValType::I32);
         b.ins(&Instruction::LocalSet(xs));
+        if op == Away::Element {
+            let size = self.stride(&of, line)?;
+            let from = b.local(ValType::I32);
+            arr_data(b, xs);
+            self.core_arg(m, b, "a device's hold", args, 1, Some(&Type::Int), line)?;
+            b.ins(&Instruction::I32WrapI64)
+                .ins(&Instruction::I32Const(size as i32))
+                .ins(&Instruction::I32Mul)
+                .ins(&Instruction::I32Add)
+                .ins(&Instruction::LocalSet(from));
+            let read = self.block_read(b, from, 0, &of, hint, line)?;
+            self.block_push(b, read);
+            return Ok(of);
+        }
         let hosts = self.device_hosts()?;
         if hosts.is_empty() {
             return Ok(match op {
@@ -15213,6 +15247,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 Away::About => self.core_arg(m, b, "a device's hold", args, 1, None, line)?,
                 Away::Forget => Type::Unit,
+                Away::Element => unreachable!(),
             });
         }
         if op == Away::Ask {
@@ -15312,7 +15347,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::End).ins(&Instruction::LocalGet(work));
                 table
             }
-            Away::Ask => unreachable!(),
+            Away::Ask | Away::Element => unreachable!(),
         })
     }
 
@@ -16061,7 +16096,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     .ins(&Instruction::I64Sub);
                 return Ok(Type::Int);
             }
-            Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, line),
+            Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, hint, line),
             Some(Spec::Claims) => return Ok(Type::Unit),
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.

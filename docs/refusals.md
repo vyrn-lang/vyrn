@@ -2291,6 +2291,14 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 
 [Example](../compiler/vyrn-cli/tests/refusals/r399_a_turn_that_prints.vyrn)
 
+## LaneOutside
+
+{name} reads what a device holds, and only a kernel may{why}
+
+- Fix: read it in a function or loop the device runs, or with a call that waits, such as `await a.get(i)`
+
+[Example](../compiler/vyrn-cli/tests/refusals/r417_a_kept_array_read_outside_a_kernel.vyrn)
+
 ## ElseLeaves
 
 `{what}` may not leave a region with an `else`: what the region changed is kept only where it ends
@@ -3508,7 +3516,7 @@ line {here}: ... and `{s}` is {what} again here
 `{place}` {written} while `{s}` still reads out of it
 line {here}: ... and `{s}` is {what} again here
 
-[Example](../compiler/vyrn-cli/tests/refusals/r116_module_state_passed_to_a_call_that_stores_into_it.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_loop_that_waits_writes_no_lent_module_state.vyrn)
 
 ## WholeWithHole
 

@@ -41,11 +41,8 @@ fn kept<D: Kernels>(dev: D, room: Int64) -> Int64 {
         region in a {
             let b = dev.send(upTo(1000, turn))
             let d = dev.send(upTo(1000 + turn % 2 * 20000, 0))
-            let mut c = upTo(1000, 0)
-            parallel i in Cpu.threads().lanes(1000) {
-                c[i] = b[i] * 2 + d[i]
-            }
-            total += c[999] + d[10]
+            let c = Cpu.threads().fill(1000, i -> b[i] * 2)
+            total += c[999] + Cpu.threads().fill(1, i -> d[10])[0]
         } else { total += 1000000 }
     }
     return total

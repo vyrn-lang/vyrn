@@ -78,7 +78,7 @@ fn main() -> Int64 {
 
     let kept = await dev.keep(70, vertex)
     let more = await dev.keep(70, i -> moved(kept[i], kept[69 - i].at.x))
-    print(show(more[2]))
+    print(show(await more.get(2)))
     let none = Vertex { at: Point { x: 0, y: 0 }, mark: Mark { on: false, size: 0, tone: 0 }, id: 0 }
     print(show(await dev.reduceKept(more, none, (a, b) -> moved(a, b.at.x))))
 

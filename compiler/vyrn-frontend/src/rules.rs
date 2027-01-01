@@ -1233,6 +1233,10 @@ rules! {
         "the turns of this `parallel` loop run at once, so their effects are at most {most}, and a turn \
         also has {over}{why}"
         fix "do that work before or after the loop";
+    LaneOutside { name, why }
+        "{name} reads what a device holds, and only a kernel may{why}"
+        fix "read it in a function or loop the device runs, or with a call that waits, such as \
+        `await a.get(i)`";
     ElseLeaves { what }
         "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
         it ends"

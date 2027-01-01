@@ -76,7 +76,7 @@ fn main() -> Int64 {
     let started = await begin(dev, n)
     for k in 0..3 {
         let over = await dev.keep(n, i -> i + 5)
-        if over[0] != 5 {
+        if await over.get(0) != 5 {
             print("wrong")
         }
     }
