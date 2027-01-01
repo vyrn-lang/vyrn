@@ -21,8 +21,9 @@
 #define VYRN_SLOTS 0
 #define VYRN_RESULTS 1
 /* How a kernel runs: its results come back when it ends, or stay on the device, or the program
-   goes on while it runs and asks for them later. */
-enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER };
+   goes on while it runs and asks for them later. Of one that is lent its arrays, nothing writes
+   or frees them until it ends. */
+enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER, VYRN_HOW_LENT };
 /* What a kernel does with a span, in the low four bits of its third word: reads it, answers it,
    or changes it in place. A kernel that changes one answers none. Of one whose elements are
    totals the next four bits name the operator that joins two updates, and the next eight the

@@ -39,6 +39,8 @@ fn vulkan(work: Array<Int32>) -> Bool {
 let back: Int32 = 0
 let stay: Int32 = 1
 let later: Int32 = 2
+// As `later`, and nothing writes or frees what it reads until it ends: the caller waits for it.
+let lent: Int32 = 3
 
 /// `f(0)` to `f(n - 1)`, computed by the devices of `host` that `device` has a bit for, which
 /// run `code`, the module of `f`, or an empty array if none ran it or a lane failed a check. `n`
@@ -290,8 +292,11 @@ impl<F> Kernels for Gpu<F> {
         if !sized(n) {
             return []
         }
-        let out = self.start(n, f)
-        return match await made(out) {
+        let out = deviceArray(runLanes(n, self.id, lent, f, translated<F>(f, kernel), vulkan))
+        if out.length < n {
+            rerun(n, f)
+        }
+        return match await made(started(out)) {
             Some(xs) => xs,
             None => await again(n, f),
         }

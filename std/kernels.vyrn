@@ -121,8 +121,11 @@ export type DeviceArray<T> = { xs: Array<T> }
 
 /// Waits until the device is done with making `xs`, or with bringing it.
 fn ready<T>(xs: DeviceArray<T>) {
+    // The clock of `sleep` is logical, so a wait of 0 alone would hold back each other timer.
+    let mut asked = 0
     while arrayBusy(xs.xs) {
-        await sleep(Duration.millis(0))
+        await sleep(Duration.millis(if asked < 20 { 0 } else { 1 }))
+        asked += 1
     }
 }
 

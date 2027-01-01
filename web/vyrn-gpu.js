@@ -100,7 +100,7 @@ export async function gpuHost(memory, named) {
     const groups = Math.ceil(lanes / GROUP);
     pass.dispatchWorkgroups(Math.min(groups, ROW), Math.ceil(groups / ROW));
     pass.end();
-    const back = how === 2;
+    const back = how >= 2;
     const seen = device.createBuffer({ size: even(slots) + (back ? even(h.n) : 0), usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
     commands.copyBufferToBuffer(buffers[0], 0, seen, 0, even(slots));
     if (back) commands.copyBufferToBuffer(h.buffer, 0, seen, even(slots), even(h.n));

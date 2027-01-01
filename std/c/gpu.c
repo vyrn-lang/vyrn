@@ -57,6 +57,7 @@ struct kernel {
     VkPipeline pipeline;
 };
 
+struct host_asked;
 struct gpu {
     VkPhysicalDevice physical;
     VkPhysicalDeviceProperties of;
@@ -64,6 +65,8 @@ struct gpu {
     VkDeviceSize largest;
     char driver[VYRN_TEXT_BYTES], id[2 * VK_UUID_SIZE + 1];
     VkPhysicalDeviceMemoryProperties memory;
+    /* vkGetMemoryHostPointerPropertiesEXT; NULL where the device takes no memory of the program. */
+    VkResult(VKAPI_PTR* lends)(VkDevice, VkFlags, const void*, struct host_asked*);
     struct vyrn_gpu_floats floats[2];
     /* Whether it has integers of 64 bits, floats of 16, and arrays of 16 and 8. */
     VkBool32 int64, float16, small16, small8;
@@ -347,9 +350,10 @@ static VkResult make_device(struct gpu* g, int draws) {
     base.robustBufferAccess = VK_TRUE;
     /* A device on another API than Vulkan must be asked for the first of these. The next two are for
        its matrix unit, and the others for `scene.c`. */
-    const char* with[6];
+    const char* with[7];
     uint32_t extensions = 0;
     if (offers(g->physical, "VK_KHR_portability_subset")) with[extensions++] = "VK_KHR_portability_subset";
+    if (offers(g->physical, "VK_EXT_external_memory_host")) with[extensions++] = "VK_EXT_external_memory_host";
     if (g->tile[0]) {
         with[extensions++] = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
         with[extensions++] = VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME;
@@ -412,6 +416,7 @@ static int open_device(struct gpu* g) {
     DEVICE_FUNCTIONS
 #undef X
     g->vkGetDeviceQueue(g->device, g->family, 0, &g->queue);
+    *(PFN_vkVoidFunction*)&g->lends = offers(g->physical, "VK_EXT_external_memory_host") ? vkGetDeviceProcAddr(g->device, "vkGetMemoryHostPointerPropertiesEXT") : NULL;
     struct vyrn_gpu_shared* shared = &g->shared;
     shared->get = (void*)g_get;
     shared->instance = g_instance;
@@ -606,7 +611,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
 }
 
 /* What a buffer is for: the host writes it, the host reads it, or only the device uses it. */
-enum use { SENT, BACK, KEPT };
+enum use { SENT, BACK, KEPT, LENT };
 
 struct room {
     VkBuffer buffer;
@@ -615,6 +620,8 @@ struct room {
     /* The bytes of a buffer that is ready, else 0. */
     VkDeviceSize size;
     enum use use;
+    /* Where the array begins in a buffer over the program's own memory. */
+    VkDeviceSize from;
 };
 
 /* Released buffers, the oldest first. A driver takes longer to make a buffer and to destroy
@@ -654,6 +661,13 @@ static void destroy_oldest(void) {
 
 /* Releases what `r` holds, for a later run to take over. */
 static void free_room(struct gpu* g, struct room* r) {
+    if (r->use == LENT && g->state > 0) {
+        /* Its one job is done. */
+        g->vkDestroyBuffer(g->device, r->buffer, NULL);
+        g->vkFreeMemory(g->device, r->memory, NULL);
+        memset(r, 0, sizeof *r);
+        return;
+    }
     if (g->state <= 0 || !r->size || r->size > MOST_IDLE_BYTES) {
         destroy_room(g, r);
         return;
@@ -709,6 +723,57 @@ static int new_room(struct gpu* g, struct room* r, VkDeviceSize size, enum use u
             return 1;
         }
     }
+    return 0;
+}
+
+/* The structures of VK_EXT_external_memory_host. */
+enum { HOST_BUFFER = 1000072000, HOST_IMPORT = 1000178000, HOST_ASK = 1000178001, HOST_POINTER = 0x80, HOST_PAGE = 4096 };
+struct host_buffer { VkStructureType sType; const void* pNext; VkFlags handles; };
+struct host_import { VkStructureType sType; const void* pNext; VkFlags handle; void* at; };
+struct host_asked { VkStructureType sType; void* pNext; uint32_t types; };
+typedef VkResult(VKAPI_PTR* ask_host)(VkDevice, VkFlags, const void*, struct host_asked*);
+
+/* Gives `r` a buffer over the program's own memory at `at`: nothing is copied. 0 where the
+   device shares none, or where a copy costs less. */
+static int lend(struct gpu* g, struct room* r, uint8_t* at, uint32_t len) {
+    const char* asks = getenv("VYRN_GPU_SHARE");
+    const int shares = asks ? !strcmp(asks, "1") : g->of.deviceType != 2 /* discrete */;
+    if (!shares || !g->lends || !len || (!asks && len < 1u << 16)) return 0;
+    const uintptr_t first = (uintptr_t)at & ~(uintptr_t)(HOST_PAGE - 1), end = ((uintptr_t)at + len + HOST_PAGE - 1) & ~(uintptr_t)(HOST_PAGE - 1);
+    const VkDeviceSize from = (uintptr_t)at - first, size = end - first;
+    if (from % g->of.limits.minStorageBufferOffsetAlignment || size > g->largest) return 0;
+    struct host_asked asked = {(VkStructureType)HOST_ASK, NULL, 0};
+    if (g->lends(g->device, HOST_POINTER, (void*)first, &asked) != VK_SUCCESS) return 0;
+    const struct host_buffer outside = {(VkStructureType)HOST_BUFFER, NULL, HOST_POINTER};
+    VkBufferCreateInfo info = {0};
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    info.pNext = &outside;
+    info.size = size;
+    info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    struct room made = {0};
+    if (g->vkCreateBuffer(g->device, &info, NULL, &made.buffer) != VK_SUCCESS) return 0;
+    VkMemoryRequirements needs;
+    g->vkGetBufferMemoryRequirements(g->device, made.buffer, &needs);
+    const struct host_import host = {(VkStructureType)HOST_IMPORT, NULL, HOST_POINTER, (void*)first};
+    VkMemoryAllocateInfo take = {0};
+    take.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    take.pNext = &host;
+    take.allocationSize = size;
+    const VkMemoryPropertyFlags seen = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    for (uint32_t k = 0; needs.size <= size && k < g->memory.memoryTypeCount; k++) {
+        if (!(needs.memoryTypeBits & asked.types & 1u << k) || (g->memory.memoryTypes[k].propertyFlags & seen) != seen) continue;
+        take.memoryTypeIndex = k;
+        if (g->vkAllocateMemory(g->device, &take, NULL, &made.memory) != VK_SUCCESS) break;
+        if (g->vkBindBufferMemory(g->device, made.buffer, made.memory, 0) != VK_SUCCESS) break;
+        made.at = at;
+        made.size = size;
+        made.use = LENT;
+        made.from = from;
+        *r = made;
+        return 1;
+    }
+    g->vkDestroyBuffer(g->device, made.buffer, NULL);
+    g->vkFreeMemory(g->device, made.memory, NULL);
     return 0;
 }
 
@@ -980,6 +1045,7 @@ struct part {
     /* The buffers all its jobs share, by binding, and those the kernel gets. */
     struct room rooms[VYRN_MOST_SPANS];
     VkBuffer bound[VYRN_MOST_SPANS];
+    VkDeviceSize from_at[VYRN_MOST_SPANS];
     /* Where the device keeps an array of totals, or one of elements it stores in parts, while
        it runs: each store to memory the host sees crosses to the host by itself. */
     struct room inner[VYRN_MOST_SPANS];
@@ -1039,6 +1105,11 @@ static int bind(struct part* p, const struct run* r) {
                 continue;
             }
         }
+        if (does(span) == VYRN_SPAN_READ && r->how != VYRN_HOW_LATER && lend(g, &p->rooms[b], span->at, span->len)) {
+            p->bound[b] = p->rooms[b].buffer;
+            p->from_at[b] = p->rooms[b].from;
+            continue;
+        }
         if (!make_room(g, &p->rooms[b], span->len, does(span) == VYRN_SPAN_READ ? SENT : BACK)) return 0;
         memcpy(p->rooms[b].at, span->at, span->len);
         p->in += span->len;
@@ -1076,7 +1147,10 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
     }
     if (ready && r->count > VYRN_RESULTS && does(&r->spans[VYRN_RESULTS]) == VYRN_SPAN_RESULTS) {
         struct room* results = &j->rooms[VYRN_RESULTS];
-        ready = make_room(g, results, made, r->how == VYRN_HOW_KEEP ? KEPT : BACK);
+        const struct vyrn_gpu_span* to = &r->spans[VYRN_RESULTS];
+        const int lent = r->how != VYRN_HOW_KEEP && r->how != VYRN_HOW_LATER && lanes == r->lanes && !(to->role & VYRN_SPAN_PARTS) && lend(g, results, to->at, made);
+        p->from_at[VYRN_RESULTS] = results->from;
+        ready = lent || make_room(g, results, made, r->how == VYRN_HOW_KEEP ? KEPT : BACK);
         if (ready && r->how != VYRN_HOW_KEEP && r->spans[VYRN_RESULTS].role & VYRN_SPAN_PARTS) {
             ready = make_room(g, &j->made, made, KEPT);
             results = &j->made;
@@ -1102,7 +1176,7 @@ static int start(struct part* p, const struct run* r, uint32_t from, uint32_t la
     memset(writes, 0, sizeof writes);
     for (uint32_t b = 0; b < r->count; b++) {
         whole[b].buffer = p->bound[b];
-        whole[b].offset = 0;
+        whole[b].offset = p->from_at[b];
         whole[b].range = VK_WHOLE_SIZE;
         writes[b].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         writes[b].dstSet = set;
@@ -1205,7 +1279,7 @@ static int take_in(struct part* p, struct job* j, const struct run* r, uint32_t 
         if (r->how == VYRN_HOW_KEEP) {
             good = hold(p->on, results, &j->rooms[VYRN_RESULTS], NULL);
         } else {
-            memcpy(results->at + (size_t)from * size, j->rooms[VYRN_RESULTS].at, (size_t)lanes * size);
+            if (j->rooms[VYRN_RESULTS].use != LENT) memcpy(results->at + (size_t)from * size, j->rooms[VYRN_RESULTS].at, (size_t)lanes * size);
             p->out += (uint64_t)lanes * size;
         }
     }
@@ -1354,6 +1428,7 @@ static int bring_home(const struct vyrn_gpu_span* span) {
     int back = h && settle(h) && h->len == span->len;
     if (back) {
         /* One a program asked for later is in memory it sees. */
+        if (h->room.at == span->at) return 1;
         if (h->room.at) memcpy(span->at, h->room.at, span->len);
         else back = carry(h->on, &h->room, span->at, span->len, 1);
     }
