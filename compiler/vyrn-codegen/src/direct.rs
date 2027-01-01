@@ -538,7 +538,7 @@ fn compile_linked(
         turns_run: None,
         devices: Default::default(),
         device_state: Default::default(),
-        device_code: !program.host.gen && !program.host.no_c,
+        device_code: !program.host.gen && !program.host.no_device,
         rt,
         gen,
         generics,
@@ -2243,7 +2243,7 @@ struct Base<'a> {
     devices: std::sync::OnceLock<vyrn_lower::lanes::Devices>,
     /// [`vyrn_lower::World::device_state`].
     device_state: std::sync::OnceLock<std::collections::BTreeSet<vyrn_frontend::ast::Name>>,
-    /// Whether the module may call the C of a device's host. Where it may not, no device runs a
+    /// Whether the module may call the C of its devices' hosts. Where it may not, no device runs a
     /// lane ([`vyrn_frontend::ast::Host`]).
     device_code: bool,
     rt: Rt,

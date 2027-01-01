@@ -148,6 +148,12 @@ pub fn std_libraries() -> Result<Vec<Library>, String> {
     Ok(find(&Path::new(&root).join("c"))?.map_or_else(Vec::new, |m| m.libraries))
 }
 
+/// The C libraries of the manifest text `json`, for a host with no files.
+pub fn libraries_of(json: &str) -> Result<Vec<Library>, String> {
+    let doc = crate::schema::parse_json(json)?;
+    libraries(doc.get("c"), "", std::env::consts::OS)
+}
+
 /// One entry of the `c` key. Every path is absolute or under the manifest's
 /// directory.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -165,6 +171,8 @@ pub struct Library {
     pub link: Vec<String>,
     /// The macros defined before the headers, `NAME` or `NAME=VALUE`.
     pub define: Vec<String>,
+    /// Whether a web page gives the functions in JavaScript.
+    pub page: bool,
 }
 
 impl Library {
@@ -196,6 +204,16 @@ impl Library {
 
     /// Gives the key `k` of `at` the strings of `v`; a relative path starts at `base`.
     fn set(&mut self, at: &str, k: &str, v: &Json, base: &str) -> Result<(), String> {
+        if k == "page" {
+            let Json::Bool(page) = v else {
+                return Err(format!(
+                    "`{at}.page` must be true or false, found {}",
+                    json_kind(v)
+                ));
+            };
+            self.page = *page;
+            return Ok(());
+        }
         let (to, path) = match k {
             "headers" => (&mut self.headers, false),
             "sources" => (&mut self.sources, true),
@@ -206,7 +224,7 @@ impl Library {
             _ => {
                 return Err(format!(
                     "`{at}.{k}` is no key of a C library (headers, sources, include, search, \
-                     link, define, from, on)"
+                     link, define, page, from, on)"
                 ))
             }
         };

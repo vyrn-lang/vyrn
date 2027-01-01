@@ -151,6 +151,16 @@ pub(crate) fn hosts_alone(program: &Program) -> HashSet<String> {
     }
 }
 
+/// Makes `program` one for a web page, which gives the functions of the C libraries `given` and of
+/// no other ([`vyrn_frontend::ast::Host::no_device`]).
+pub fn place_in_page(program: &mut Program, given: &[String]) {
+    let hosts = hosts_alone(program);
+    program.host.no_device = (program.functions.iter())
+        .filter(|f| hosts.contains(f.name.as_str()))
+        .filter_map(|f| f.foreign.as_ref())
+        .any(|c| !given.contains(&c.library));
+}
+
 /// The name an argument reads, or reads a part of.
 fn named(a: &Arg) -> Option<Name> {
     match a {

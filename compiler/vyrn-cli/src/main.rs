@@ -1110,6 +1110,14 @@ impl Project {
         })
     }
 
+    /// The C libraries of the project and of std whose functions a web page gives.
+    fn page_libraries(&self) -> Result<Vec<String>, String> {
+        let own = self.manifest.as_ref().map_or(&[][..], |m| &m.libraries);
+        let std = vyrn_frontend::manifest::std_libraries()?;
+        let given = own.iter().chain(&std).filter(|l| l.page);
+        Ok(given.map(|l| l.name.clone()).collect())
+    }
+
     /// The manifest's `main`, resolved relative to the manifest's directory.
     fn main(&self) -> Option<String> {
         let m = self.manifest.as_ref()?;
@@ -5046,7 +5054,10 @@ impl Watch {
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
                     let (mut program, world) = p.checked_said(&self.client, &client, &[])?;
-                    program.host.no_c = true;
+                    vyrn_lower::sends::place_in_page(
+                        &mut program,
+                        &p.page_libraries().map_err(said)?,
+                    );
                     p.compile(&self.client, &program, world).map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
@@ -5685,10 +5696,16 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
     if let Some(tools) = tools {
         build_wasm2c(p, path, &program, world, &out_path, tools).map_err(|()| ExitCode::FAILURE)?;
     } else {
-        program.host.no_c = true;
+        let given = match p.opts.page {
+            true => failed(p.page_libraries())?,
+            false => Vec::new(),
+        };
+        vyrn_lower::sends::place_in_page(&mut program, &given);
         let bytes = failed(p.compile(path, &program, world))?;
         let c = failed(vyrn_cli::clib::rows(&bytes))?;
-        if let Some(r) = (c.iter()).find(|r| r.library != vyrn_frontend::foreign::HOST) {
+        if let Some(r) = (c.iter())
+            .find(|r| r.library != vyrn_frontend::foreign::HOST && !given.contains(&r.library))
+        {
             return failed(Err(format!(
                 "`{}` calls the C library `{}`, and a wasm module has none: build it without \
                  `--target`, or run it with `vyrn run`",
