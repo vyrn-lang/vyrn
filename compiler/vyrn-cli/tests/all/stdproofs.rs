@@ -64,7 +64,6 @@ fn std_s_proofs_are_what_the_record_holds() {
     let files = common::std_files(&std);
     let opts = vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&std)),
-        expansions: vyrn_frontend::project::Expansions::shared(),
         ..Default::default()
     };
     let engine = vyrn_genwasm::engine();
@@ -74,6 +73,11 @@ fn std_s_proofs_are_what_the_record_holds() {
         let src = std::fs::read_to_string(path).expect("read a module");
         let at = slash(path);
         let disk = &vyrn_frontend::loader::DiskResolver;
+        // The table is keyed by node, and two modules number their nodes alike.
+        let opts = vyrn_frontend::loader::LoadOptions {
+            expansions: vyrn_frontend::project::Expansions::shared(),
+            ..opts.clone()
+        };
         let loaded = vyrn_lower::load_warned(&src, &at, &opts, disk, Some(&*engine));
         loaded.0.ok().map(|(_, world)| world)
     };
