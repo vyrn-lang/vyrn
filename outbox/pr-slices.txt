@@ -1,0 +1,19 @@
+kind: pr
+head: slices-found-once
+base: main
+title: perf(proofs): a slice finds what its goals read in one visit of each row
+
+## What changed
+
+`examples/regexredux` took 2.5 s and more to build, several times as long as the other Benchmarks Game programs. Before a build leaves out a check, it cuts the body to the rows that check depends on. That cut went over the whole body in rounds, and for each branch of each round it followed again everything the branch's test is set from. `Needs` in `vyrn-lower/src/model/stmts.rs` states the same rules as a graph and visits each place once.
+
+It touches no std, no pins and no lock. It changes how the prover finds a slice, not which slice.
+
+## Numbers
+
+`examples/regexredux.vyrn` to wasm after an edit of `main`, 4 cores, seven interleaved rounds, median: 3.69 s before, 1.37 s after. With every check kept it is 0.77 s.
+
+## Gates
+
+- 397 example programs build to the same bytes as on main 67a977b8e, and 27 are refused as before.
+- The 49 tests of `vyrn-lower` pass.
