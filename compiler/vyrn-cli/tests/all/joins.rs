@@ -107,6 +107,11 @@ fn a_release_that_can_be_told_keeps_its_place() {
 }
 
 #[test]
+fn an_array_that_is_only_counted_is_not_made() {
+    check("examples/joinedcounts.vyrn", 13);
+}
+
+#[test]
 fn a_copy_that_is_only_read_is_not_made() {
     let (source, dump) = lowered("examples/readinplace.vyrn");
     counts(&source, &dump, &COPIES.map(String::from), 23);
