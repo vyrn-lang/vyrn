@@ -8079,9 +8079,6 @@ impl<'a> Checker<'a> {
         Err(cerr!(line, UnaryOperand, what, admits, t))
     }
 
-    /// Types a vector builtin. `load` and `store` check their index once per
-    /// vector.
-    #[allow(clippy::too_many_arguments)]
     /// The type of a call of `name`, which `std/validation`'s generator `g` writes for `t`, or
     /// `None` where `t` is a caller's parameter, or has no wire form: its row refuses those.
     fn validated(
@@ -8115,6 +8112,9 @@ impl<'a> Checker<'a> {
         Ok(Some(crate::types::substitute(&sig.ret, &subst)))
     }
 
+    /// Types a vector builtin. `load` and `store` check their index once per
+    /// vector.
+    #[allow(clippy::too_many_arguments)]
     fn vector_call(
         &self,
         name: &str,
@@ -9671,28 +9671,18 @@ impl<'a> Checker<'a> {
         // The reflection builtins are rewritten at the call site, so the
         // emitters need the target type written on the node; an expected type
         // would reach only the checker.
+        let validates = crate::loader::VALIDATORS.iter().any(|(n, _)| *n == name);
         if written.is_empty()
-            && matches!(
-                name,
-                "schemaOf" | "jsonSchema" | "fromJson" | "validate" | "checkRules" | "rulesOf"
-            )
+            && (validates || matches!(name, "schemaOf" | "jsonSchema" | "fromJson"))
         {
             // Name the spelling; the row's arity refusal would not.
             let was = match args.first() {
                 Some(Expr::Var { name: tn, .. }) if self.decl(tn).is_some() => tn.clone(),
                 _ => "Type".to_string(),
             };
-            return Err(cerr!(
-                line,
-                TargetAsTypeArg,
-                name,
-                was,
-                suffix = match name {
-                    "fromJson" => "s",
-                    "validate" | "checkRules" => "v",
-                    _ => "",
-                }
-            ));
+            let takes = crate::prelude::builtin(name).and_then(|b| b.sig.as_ref()?.params.first());
+            let suffix = takes.map_or("", |p| &p.name);
+            return Err(cerr!(line, TargetAsTypeArg, name, was, suffix));
         }
         // The answer is computed from the declaration where the check reads
         // the call, and a type parameter names none there.

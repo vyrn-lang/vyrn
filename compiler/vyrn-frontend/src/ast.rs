@@ -3679,8 +3679,6 @@ pub enum Turns {
     AtOnce,
 }
 
-/// A statement. `if` also has an expression form, [`Expr::IfExpr`]; `match` is
-/// an [`Expr::Match`] whose position the checker reads.
 /// The rules of a declaration's `where` clauses, which all hold: `where a where b`. They
 /// read as one expression, `a && b`, so a pass that asks only what holds sees no names.
 #[derive(Clone, PartialEq)]
@@ -3829,6 +3827,8 @@ impl std::ops::DerefMut for Rules {
     }
 }
 
+/// A statement. `if` also has an expression form, [`Expr::IfExpr`]; `match` is
+/// an [`Expr::Match`] whose position the checker reads.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt {
     /// `let [mut] name [: Type [where clause]] = value`. The clause is a

@@ -1216,6 +1216,18 @@ pub const VALIDATORS: &[(&str, &str)] = &[
     ("rulesOf", "validation$ruleLists"),
 ];
 
+/// The calls that need `std/validation`: each of [`VALIDATORS`], and `fromJson`, whose
+/// decoders report failed rules with it.
+const VALIDATING: [&str; VALIDATORS.len() + 1] = {
+    let mut calls = ["fromJson"; VALIDATORS.len() + 1];
+    let mut i = 0;
+    while i < VALIDATORS.len() {
+        calls[i] = VALIDATORS[i].0;
+        i += 1;
+    }
+    calls
+};
+
 /// A Vyrn module a builtin's implementation lives in, and the reserved prefix
 /// its declarations are renamed to.
 pub struct RtModule {
@@ -1765,12 +1777,12 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Every,
     },
-    // What a failed rule pushes, for the decoders too, and the generators of `validate`,
-    // `checkRules` and `rulesOf`.
+    // What a failed rule pushes, for the decoders too, and the generators of
+    // [`VALIDATORS`].
     RtModule {
         spec: "std/validation",
         prefix: VALIDATION_PREFIX,
-        desugared: &["fromJson", "validate", "checkRules", "rulesOf"],
+        desugared: &VALIDATING,
         always: false,
         global: true,
         entries: Entries::Every,
