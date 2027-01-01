@@ -10082,7 +10082,27 @@ impl<'a> Checker<'a> {
             // Pass 2: each `fn`-typed argument, against its parameter type with
             // pass 1's solution substituted; its return type binds `U`.
             for (i, (arg, pty)) in args.iter().zip(params).enumerate() {
-                if let Type::Fn(..) = pty {
+                if let Type::Fn(ptys, _) = pty {
+                    // A lambda that writes no type for a parameter reads it from
+                    // what the call is for, if no argument before it says it:
+                    // `let hs: Array<Html> = made(kids -> p(kids))`.
+                    if let (Expr::Lambda { params: ps, .. }, Some(want)) = (arg, expected) {
+                        let open = |n: &str| {
+                            !subst.contains_key(n)
+                                && (ps.iter().zip(ptys))
+                                    .any(|(p, t)| p.ty.is_none() && mentions_param(t, |m| m == n))
+                        };
+                        let of: Vec<&String> =
+                            (pairs.iter().map(|(_, f)| f)).filter(|f| open(f)).collect();
+                        let mut from: HashMap<String, Bound> = HashMap::new();
+                        if !of.is_empty() && self.unify(ret, want, &mut from, line).is_ok() {
+                            for f in of {
+                                if let Some(t) = from.remove(f).filter(|t| !still_open(t)) {
+                                    subst.insert(f.clone(), t);
+                                }
+                            }
+                        }
+                    }
                     let expected_fn = crate::types::substitute(pty, &subst);
                     if !self.check_fn_arg(
                         shown,
