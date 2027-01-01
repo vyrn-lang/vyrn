@@ -2150,8 +2150,9 @@ fn clearT<T>(x: T) {
     );
 }
 
-/// An `await` may write every global, so it ends a borrow of one and the facts
-/// the borrow proves, as a call that writes the global does.
+/// An `await` may write every global declared `mut`, so it ends a borrow of one
+/// and the facts the borrow proves, as a call that writes the global does. One
+/// declared without `mut` never changes, so the facts last.
 #[test]
 fn an_await_ends_the_facts_of_a_borrow_of_a_global() {
     let w = |between: &str| {
@@ -2174,9 +2175,15 @@ fn w(i: Int64) -> Int64 {{
         )
     };
     assert_eq!(verdicts(&w("s = 1"), "w"), ["unproven array-index"]);
+    let waits = w("await sleep(Duration.millis(1))");
     assert_eq!(
-        verdicts(&w("await sleep(Duration.millis(1))"), "w"),
+        verdicts(&waits, "w"),
         ["proved where-arg", "check array-index"]
+    );
+    let constant = waits.replace("let mut g", "let g");
+    assert_eq!(
+        verdicts(&constant, "w"),
+        ["proved where-arg", "unproven array-index"]
     );
 }
 

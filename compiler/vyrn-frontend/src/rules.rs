@@ -1736,9 +1736,10 @@ rules! {
         fix "`{s}.copy()` if both sides need a value";
     // A use after a placed release.
     Released { s, what } "`{s}` is {what} here after it was released";
-    // A read of an alias whose place was written, at the write.
-    AliasRead { place, s, here, what, src, at }
-        "`{place}` is written here while `{s}` still reads out of it\nline {here}: ... and \
+    // A read of an alias whose place was written, at the write. `written` says who
+    // writes: this line, or another task during its `await`.
+    AliasRead { place, written, s, here, what, src, at }
+        "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here"
         fix "`{src}.copy()` on line {at}, so `{s}` is a value of its own";
     // An operand that a later operand of its expression writes, at the operand.
@@ -1752,8 +1753,8 @@ rules! {
         read what it frees"
         fix "`{s}.copy()` for the `consume` parameter";
     // An argument that reads a global the callee stores into.
-    StateRead { place, s, here, what }
-        "`{place}` is written here while `{s}` still reads out of it\nline {here}: ... and \
+    StateRead { place, written, s, here, what }
+        "`{place}` {written} while `{s}` still reads out of it\nline {here}: ... and \
         `{s}` is {what} again here";
     WholeWithHole { s, path, here, l }
         "`{s}{path}` was taken out of `{s}` here\nline {here}: ... and `{s}` is used as a \
