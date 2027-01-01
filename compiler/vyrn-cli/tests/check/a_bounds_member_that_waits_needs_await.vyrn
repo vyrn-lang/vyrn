@@ -1,6 +1,6 @@
 // A type that waits still needs the `await` in the generic function, and an
 // `await` on a call of a known type that never waits is still refused.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 protocol Source {

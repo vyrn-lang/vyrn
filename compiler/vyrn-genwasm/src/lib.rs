@@ -253,7 +253,7 @@ fn serve(
 }
 
 /// The WASI errno for a read or a listing of `resolved` that failed, which
-/// `std/fs` makes a `FileError` of. A resolver answers with text alone, so the
+/// `std/files` makes a `FileError` of. A resolver answers with text alone, so the
 /// errno comes from what it serves beside it.
 fn why_unread(inputs: &GenInputs<'_>, resolved: &str, mode: i32) -> i32 {
     const ILSEQ: i32 = 25;
@@ -440,7 +440,7 @@ fn returns_code(f: &Function) -> bool {
     f.ret == Type::Named("Code".into())
 }
 
-/// Whether `f` is a translator of `std/fncode`.
+/// Whether `f` is a translator of `std/generator/checked-code`.
 fn translates(f: &Function, p: &Program) -> bool {
     named(&f.ret, p) == Some("Translation")
 }
@@ -1668,7 +1668,9 @@ fn denied<V>(r: Result<V, String>) -> wasmtime::Result<V> {
 /// functions (`vyrn_frontend::gen`). [`wasi::instantiate`] links them for every
 /// module.
 #[cfg(feature = "host")]
-fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::Result<()> {
+fn link<X: 'static, A: wasi::Address>(
+    linker: &mut wasmtime::Linker<wasi::Guest<X>>,
+) -> wasmtime::Result<()> {
     use wasmtime::{Caller, Error, Result};
     type T<X> = wasi::Guest<X>;
     // `read` resolves and stashes; `fetch` copies the stash into a buffer the
@@ -1676,7 +1678,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "read",
-        |mut caller: Caller<'_, T<X>>, path: i32, mode: i32| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, path: A, mode: i32| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             let streams = &mut host.gen;
             let path = guest_string(data, path)?;
@@ -1697,12 +1699,12 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "fetch",
-        |mut caller: Caller<'_, T<X>>, dest: i32| -> Result<()> {
+        |mut caller: Caller<'_, T<X>>, dest: A| -> Result<()> {
             let (data, host) = guest_mem(&mut caller)?;
             let streams = &mut host.gen;
             let stash = std::mem::take(&mut streams.stash);
             let slot = data
-                .get_mut(dest as usize..dest as usize + stash.len())
+                .get_mut(dest.at()..dest.at() + stash.len())
                 .ok_or_else(|| Error::msg("bad fetch destination"))?;
             slot.copy_from_slice(&stash);
             Ok(())
@@ -1714,7 +1716,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "text",
-        |mut caller: Caller<'_, T<X>>, s: i32, key: i32, line: i64, col: i64| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, s: A, key: A, line: i64, col: i64| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             Ok((host.gen.code).text(guest_string(data, s)?, guest_string(data, key)?, line, col))
         },
@@ -1722,7 +1724,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "data",
-        |mut caller: Caller<'_, T<X>>, s: i32| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, s: A| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             Ok(host.gen.code.data(guest_string(data, s)?))
         },
@@ -1730,7 +1732,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "name",
-        |mut caller: Caller<'_, T<X>>, s: i32| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, s: A| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             denied(host.gen.code.name(&guest_string(data, s)?))
         },
@@ -1738,7 +1740,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "diag",
-        |mut caller: Caller<'_, T<X>>, sev: i32, anchor: i32, msg: i32| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, sev: A, anchor: A, msg: A| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             let (sev, anchor, msg) = (
                 guest_string(data, sev)?,
@@ -1752,7 +1754,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "codeAt",
-        |mut caller: Caller<'_, T<X>>, path: i32, line: i64, col: i64, s: i32| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, path: A, line: i64, col: i64, s: A| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             let streams = &mut host.gen;
             let (path, text) = (guest_string(data, path)?, guest_string(data, s)?);
@@ -1777,7 +1779,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
         linker.func_wrap(
             "vyrn_gen",
             import,
-            move |mut caller: Caller<'_, T<X>>, path: i32| -> Result<i64> {
+            move |mut caller: Caller<'_, T<X>>, path: A| -> Result<i64> {
                 let (data, host) = guest_mem(&mut caller)?;
                 let streams = &mut host.gen;
                 let path = guest_string(data, path)?;
@@ -1796,7 +1798,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "at",
-        |mut caller: Caller<'_, T<X>>, h: i64, path: i32, line: i64, col: i64| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, h: i64, path: A, line: i64, col: i64| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
             denied(host.gen.code.at(h, &guest_string(data, path)?, line, col))
         },
@@ -1805,9 +1807,9 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "splice",
-        |mut caller: Caller<'_, T<X>>, tag: i32, bits: i64, p: i32, indent: i32| -> Result<i64> {
+        |mut caller: Caller<'_, T<X>>, tag: i32, bits: i64, p: A, indent: A| -> Result<i64> {
             let (data, host) = guest_mem(&mut caller)?;
-            let text = (p != 0).then(|| guest_string(data, p)).transpose()?;
+            let text = (p.at() != 0).then(|| guest_string(data, p)).transpose()?;
             let indent = guest_string(data, indent)?;
             denied(host.gen.code.splice(tag, bits, text, &indent))
         },
@@ -1842,7 +1844,7 @@ fn link<X: 'static>(linker: &mut wasmtime::Linker<wasi::Guest<X>>) -> wasmtime::
     linker.func_wrap(
         "vyrn_gen",
         "reflect",
-        |mut caller: Caller<'_, T<X>>, kind: i64, arg: i32| -> Result<()> {
+        |mut caller: Caller<'_, T<X>>, kind: i64, arg: A| -> Result<()> {
             let (data, host) = guest_mem(&mut caller)?;
             let streams = &mut host.gen;
             let arg = guest_string(data, arg)?;
@@ -1956,8 +1958,8 @@ fn guest_mem<'a, X>(
 /// A guest String: the block of an `Array<UInt8>`, its `len` then the bytes 16
 /// bytes in. Vyrn strings are UTF-8, so this is a copy, not a parse.
 #[cfg(feature = "host")]
-fn guest_string(data: &[u8], at: i32) -> wasmtime::Result<String> {
-    let at = at as usize;
+fn guest_string(data: &[u8], at: impl wasi::Address) -> wasmtime::Result<String> {
+    let at = at.at();
     let bytes = (data.get(at..at + 8))
         .and_then(|n| usize::try_from(u64::from_le_bytes(n.try_into().ok()?)).ok())
         .and_then(|n| data.get(at + 16..at + 16 + n))
@@ -2050,7 +2052,7 @@ fn store_artifact(dir: &std::path::Path, key: &str, module: &wasmtime::Module) {
 /// A step is one statement, and wasmtime spends one fuel per wasm
 /// instruction, so the mapping is biased loose: whatever runs within the step
 /// budget runs within this one. Measured fuel per step over
-/// every generator in the repo ranges from 74 (`std/i18n`) to 411 (`std/rpc`);
+/// every generator in the repo ranges from 74 (`std/i18n`) to 411 (`std/web/rpc`);
 /// 1,000 per step plus a flat 1M leaves ~2.4x margin. One statement can copy
 /// unbounded bytes, so this is a margin, not a proof. The default budget burns
 /// out in about 0.7 s.
@@ -2154,7 +2156,7 @@ struct Prepared {
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
-/// Links the host of `std/par` for a generator, which has one worker: the module then runs every
+/// Links the host of `std/parallel` for a generator, which has one worker: the module then runs every
 /// job itself.
 #[cfg(feature = "host")]
 fn no_workers(linker: &mut wasmtime::Linker<wasi::Guest<()>>) -> wasmtime::Result<()> {

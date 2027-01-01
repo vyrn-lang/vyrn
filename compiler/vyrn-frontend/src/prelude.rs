@@ -16,6 +16,7 @@ use crate::ast::{
 };
 use crate::core::check::Flow;
 use crate::effects::Effect;
+use crate::layout::Leaf;
 use crate::project::ELEM;
 use crate::rules::{rule, Rule};
 use std::sync::OnceLock;
@@ -449,12 +450,14 @@ pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
 pub use built_in::BUILT_IN;
 
 /// One part of a built-in type's run-time layout, as its `intrinsic type`
-/// declaration states the field ([`layouts`]). An `Int32` field is an address,
-/// as `std/mem` reads one; the type's elements stored in place are `Inline`.
+/// declaration states the field ([`layouts`]): one scalar, so many of one, or the
+/// type's elements stored in place. An address is `std/runtime/memory`'s `Addr`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayoutPart {
-    Ptr,
-    I64,
+    Addr,
+    Addrs(usize),
+    One(Leaf),
+    Many(Leaf, usize),
     Inline,
 }
 
@@ -474,7 +477,7 @@ pub fn given_by(declared: &[ProtocolDecl], ty: &Type, name: &str) -> Option<&'st
         .map(|p| p.name)
 }
 
-/// Whether std/builtins implements `protocol` for the built-in type `ty`, as
+/// Whether std/types/builtins implements `protocol` for the built-in type `ty`, as
 /// [`BUILT_IN`] states. It allocates nothing past its first call, so a checker
 /// arm may ask it.
 pub fn built_in(protocol: &str, ty: &Type) -> bool {
@@ -484,7 +487,7 @@ pub fn built_in(protocol: &str, ty: &Type) -> bool {
 }
 
 /// A key or an item of a built-in container's `at` or `atSet`, as its impl
-/// in std/builtins spells it: a type with no name, the receiver's `i`th type
+/// in std/types/builtins spells it: a type with no name, the receiver's `i`th type
 /// argument, or an `Option` of it.
 pub enum Part {
     Of(Type),
@@ -522,12 +525,12 @@ impl Part {
     }
 }
 
-/// The `at` of std/builtins' `Index` impls and the `atSet` of its
+/// The `at` of std/types/builtins' `Index` impls and the `atSet` of its
 /// `IndexStore` impls, as `(protocol, home key, key, item)`; the test that
 /// writes [`BUILT_IN`] writes it.
 pub use built_in::KEYED;
 
-/// The key and the item of `x[k]` on the built-in type `ty`, as std/builtins'
+/// The key and the item of `x[k]` on the built-in type `ty`, as std/types/builtins'
 /// `at` (`Index`) or `atSet` (`IndexStore`) states them; `None` where it does
 /// not implement `role` for `ty`. It allocates nothing.
 pub fn keyed(role: Role, ty: &Type) -> Option<(&'static Part, &'static Part)> {
@@ -1489,6 +1492,9 @@ fn table() -> Vec<Builtin> {
         b("jsonSchema"),
         b("schemaOf"),
         b("fromJson").needs("T", DECODABLE),
+        b("validate").needs("T", DECODABLE),
+        b("checkRules").needs("T", DECODABLE),
+        b("rulesOf").needs("T", DECODABLE),
         // An input path as the project root spells it, so an output keyed by
         // a path does not depend on the importer's spelling.
         b("appPath").gen_route("runtime$appPathGenV"),
@@ -1595,7 +1601,7 @@ pub fn intrinsics() -> &'static [Function] {
             include_str!("../../../std/assert.vyrn"),
             include_str!("../../../std/stream.vyrn"),
             include_str!("../../../std/strings.vyrn"),
-            include_str!("../../../std/order.vyrn"),
+            include_str!("../../../std/sorting.vyrn"),
         ];
         (sources.iter())
             .flat_map(|src| {
@@ -1619,7 +1625,7 @@ pub fn declares_method(f: &Function) -> bool {
 static METHOD_SOURCES: &[&str] = include!(concat!(env!("OUT_DIR"), "/method_sources.rs"));
 
 /// The declarations of builtins' methods ([`declares_method`]), in their
-/// homes' order, then the members std/arrayprotocols gives them. Parsed on
+/// homes' order, then the members std/types/array-protocols gives them. Parsed on
 /// the first call: `vyrn why --postulates`, the tests, and a checker or
 /// judgment that reads a clause calling a method ([`method_decl`]) ask.
 pub fn methods() -> impl Iterator<Item = &'static Function> {
@@ -1666,7 +1672,7 @@ pub fn home_built_in_methods(
     })
 }
 
-/// The members of std/arrayprotocols' impls (`Resizable` and `Store`), each as
+/// The members of std/types/array-protocols' impls (`Resizable` and `Store`), each as
 /// its owner's method (`BoundedArray.push`) with its protocol member's clause
 /// and, where it writes none, its doc.
 fn built_in_methods() -> impl Iterator<Item = Function> {
@@ -1696,7 +1702,7 @@ fn built_in_methods() -> impl Iterator<Item = Function> {
 
 /// The declaration in its home of the builtin method whose calls are the row
 /// `internal` (`@remove` is `Map.remove`), or of a role's row the member of
-/// the one impl of the role std/builtins declares (`@has` is `Contains.has`
+/// the one impl of the role std/types/builtins declares (`@has` is `Contains.has`
 /// on `Map`): the callee a checker and a judgment read, as they read a
 /// declared function. `None` for a row no home declares, or that two homes
 /// or two impls declare.
@@ -1722,12 +1728,12 @@ pub fn method_decl(internal: &str) -> Option<&'static Function> {
 }
 
 /// The module that declares the built-in types' impls.
-pub const BUILT_IN_HOME: &str = "std/builtins";
+pub const BUILT_IN_HOME: &str = "std/types/builtins";
 
-/// The copy of std/builtins the compiler embeds.
-const BUILT_IN_SRC: &str = include_str!("../../../std/builtins.vyrn");
+/// The copy of std/types/builtins the compiler embeds.
+const BUILT_IN_SRC: &str = include_str!("../../../std/types/builtins.vyrn");
 
-/// The impls of std/builtins, parsed once from [`BUILT_IN_SRC`]. Only
+/// The impls of std/types/builtins, parsed once from [`BUILT_IN_SRC`]. Only
 /// `vyrn why --postulates` and a judgment's census ask; a reader of one
 /// protocol's impls parses those alone ([`built_in_impls_of`]).
 pub fn built_in_impls() -> &'static [crate::ast::ImplBlock] {
@@ -1740,10 +1746,10 @@ fn parse_impls(src: &str) -> crate::types::Impls {
     crate::parser::parse_accum(tokens).0.impls
 }
 
-/// The impls of `protocol` in std/builtins, parsed on the first ask for that
+/// The impls of `protocol` in std/types/builtins, parsed on the first ask for that
 /// protocol from their blocks' text alone: `Key<m: Contains>` in a module
 /// every program loads reads `Contains`'s one impl (its predicate's `m.has`
-/// and the kind's associated `Key`), and parsing all of std/builtins for it
+/// and the kind's associated `Key`), and parsing all of std/types/builtins for it
 /// cost each check about 2,200 allocations. A block runs
 /// from a line that starts `impl` to its `}`: the line's own end, or a line
 /// that is `}` alone.
@@ -1777,19 +1783,19 @@ pub fn built_in_impls_of(protocol: &str) -> &'static [crate::ast::ImplBlock] {
     impls
 }
 
-/// std/arrayprotocols: the protocols the arrays' clause-carrying methods
+/// std/types/array-protocols: the protocols the arrays' clause-carrying methods
 /// implement and their built-in impls, which no module imports. Apart from
-/// std/builtins, so a compile that reads a role's member parses none of it.
+/// std/types/builtins, so a compile that reads a role's member parses none of it.
 struct ArrayProtocols {
     impls: Vec<crate::ast::ImplBlock>,
     protocols: Vec<crate::ast::ProtocolDecl>,
 }
 
-/// std/arrayprotocols, parsed once from the copy the compiler embeds.
+/// std/types/array-protocols, parsed once from the copy the compiler embeds.
 fn array_protocols() -> &'static ArrayProtocols {
     static PARSED: OnceLock<ArrayProtocols> = OnceLock::new();
     PARSED.get_or_init(|| {
-        let src = include_str!("../../../std/arrayprotocols.vyrn");
+        let src = include_str!("../../../std/types/array-protocols.vyrn");
         let tokens = crate::lexer::lex(src).expect("the array protocols lex");
         let program = crate::parser::parse_accum(tokens).0;
         ArrayProtocols {
@@ -1799,7 +1805,7 @@ fn array_protocols() -> &'static ArrayProtocols {
     })
 }
 
-/// The member `member` of the impl of `protocol` that std/builtins declares
+/// The member `member` of the impl of `protocol` that std/types/builtins declares
 /// for the built-in type whose key is `key`.
 pub fn built_in_member(protocol: &str, key: &str, member: &str) -> Option<&'static Function> {
     built_in_member_of(protocol, key, member).map(|(_, f)| f)
@@ -1910,7 +1916,7 @@ pub fn item_bounds() -> impl Iterator<Item = &'static str> {
 /// The machine operation of one `intrinsic fn`: the row of the emitter's one
 /// table of them ([`intrinsic_ops`]).
 pub struct IntrinsicOp {
-    /// The declaration's linked name: `std/task` and `std/fs` link theirs as
+    /// The declaration's linked name: `std/task` and `std/files` link theirs as
     /// `task$name` and `fs$name`.
     pub name: &'static str,
     /// What the call emits; [`Spec::Routes`] names the `std/runtime` function
@@ -1990,7 +1996,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("boxStream", Spec::Effect(Type::Int)),
             op("unboxStream", Spec::Builds),
             op("pullAt", Spec::Builds),
-            // `std/inline`'s `concat`: the elements of both operands, moved
+            // `std/arrays/fixed`'s `concat`: the elements of both operands, moved
             // bitwise into the result's slot. Neither operand is released.
             op("concat", Spec::Builds),
             // Its `bounded`: the elements of an inline array, moved the same way.
@@ -2037,7 +2043,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
                 "runtime$readFileBytesV",
                 Some("runtime$readFileBytesGenV"),
             ),
-            // The built-in `Hashable` impls (`std/builtins`): a call of
+            // The built-in `Hashable` impls (`std/types/builtins`): a call of
             // `hash` by name runs the body a map's lane mixes the key with.
             routed("Hashable$IntN$hash", "runtime$hashInt64V", None),
             routed("Hashable$UIntN$hash", "runtime$hashInt64V", None),
@@ -2068,7 +2074,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
     })
 }
 
-/// The host's operations: each intrinsic passes packed fields (`std/packed`), waits, and
+/// The host's operations: each intrinsic passes packed fields (`std/runtime/host-fields`), waits, and
 /// answers packed fields. `hostX` is the import `vyrn_wait.x` ([`host_op_import`]), and each
 /// host has code for `x`.
 pub const HOST_OPS: [&str; 5] = [
@@ -2231,7 +2237,7 @@ pub fn all<'a>() -> impl Iterator<Item = &'a Function> {
     builtins().iter().filter_map(|b| b.sig.as_ref())
 }
 
-/// What `std/kernels` asks of an array a device holds, whose elements may be there alone. In a
+/// What `std/gpu/kernels` asks of an array a device holds, whose elements may be there alone. In a
 /// kernel each array is on the device, so [`Away::Home`] holds and [`Away::Count`] is the length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Away {
@@ -2335,17 +2341,17 @@ pub enum Spec {
     /// `taskId`, `taskTake`, `taskFree` and `taskLeave`: the block of a task
     /// `fork` started.
     Tasks,
-    /// `std/par`'s blocks: `blockFor` and `blockPut` move a value of any type into
+    /// `std/parallel`'s blocks: `blockFor` and `blockPut` move a value of any type into
     /// one, and `blockMoved` reads one another instance made.
     Blocks,
     /// `std/bytes`'s `numberAt(b, at)`: the little-endian number at byte `at` of `b`, in one
     /// load of the result type's size. It checks nothing: the clause of `readUInt`, its one
     /// caller, holds the bytes inside `b`.
     Loads,
-    /// `std/fncode`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
+    /// `std/generator/checked-code`'s `translated(f, with)`: the bytes the translator `with` makes of `f`'s
     /// checked code while the program compiles.
     Translated,
-    /// `std/fncode`'s `translates(f, with)`: whether the translator `with` takes `f`, which only
+    /// `std/generator/checked-code`'s `translates(f, with)`: whether the translator `with` takes `f`, which only
     /// a claim of a `where` clause asks.
     Translates,
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
@@ -2356,9 +2362,9 @@ pub enum Spec {
     /// device's lanes, a number below 0 that says which device's and which translator writes
     /// them.
     DeviceTurns,
-    /// An operation of `std/kernels` on an array a device holds.
+    /// An operation of `std/gpu/kernels` on an array a device holds.
     Away(Away),
-    /// `std/kernels`'s `claim(xs, i)`: a turn of a `parallel` loop may store element `i` of `xs`
+    /// `std/gpu/kernels`'s `claim(xs, i)`: a turn of a `parallel` loop may store element `i` of `xs`
     /// with no proof that no other turn does, because the caller finds out after the loop. It
     /// has no code.
     Claims,
@@ -2784,6 +2790,8 @@ mod tests {
             let exported = (program.intrinsic_types.iter()).filter(|t| t.exported);
             fresh.extend(exported.map(|t| (t.name.clone(), format!("std/{stem}"))));
             fresh.extend(declared);
+            let given = type_decls().iter().filter(|t| inherent(&t.name));
+            fresh.extend(given.map(|t| (t.name.clone(), format!("std/{stem}"))));
         }
         fresh.sort();
         let built: Vec<(String, String)> = (TYPE_HOMES.iter())
@@ -2957,16 +2965,27 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     fn the_layouts_are_fresh() {
         let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
         for (_, src) in std_files() {
-            for line in src.lines() {
-                let t = line.strip_prefix("export ").unwrap_or(line);
-                let Some((head, body)) =
-                    (t.strip_prefix("intrinsic type ")).and_then(|r| r.split_once('{'))
-                else {
-                    continue;
+            // Without the comment lines, so a field may have a note of its own.
+            let code: Vec<&str> = (src.lines())
+                .filter(|l| !l.trim_start().starts_with("//"))
+                .collect();
+            let code = code.join("\n");
+            for (at, _) in code.match_indices("intrinsic type ") {
+                let (head, body) = match code[at..].split_once(['{', '\n']) {
+                    Some((head, body)) if code[at + head.len()..].starts_with('{') => (head, body),
+                    _ => continue,
                 };
+                let head = &head["intrinsic type ".len()..];
                 let name = head.split(['<', ' ']).next().unwrap_or(head).to_string();
-                let body = body.split_once('}').expect("a one-line field list").0;
-                let fields = (body.split(','))
+                let body = body.split_once('}').expect("a field list ends").0;
+                // A field ends at a comma outside `<..>`.
+                let mut depth = 0;
+                let ends = |c: char| {
+                    depth += i32::from(c == '<') - i32::from(c == '>');
+                    c == ',' && depth == 0
+                };
+                let fields = (body.split(ends))
+                    .filter(|f| !f.trim().is_empty())
                     .map(|f| f.split_once(':').expect("a field `name: Type`"))
                     .map(|(n, ty)| (n.trim().to_string(), ty.trim().to_string()))
                     .collect();
@@ -2986,22 +3005,43 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                 .collect();
             let last = fields.len() - 1;
             let parts: Vec<String> = (fields.iter().enumerate())
-                .map(|(i, (f, ty))| match ty.as_str() {
-                    "Int32" => "Ptr",
-                    "Int64" => "I64",
-                    _ if i == last => "Inline",
-                    _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
+                .map(|(i, (f, ty))| {
+                    let leaf = |ty: &str| match ty {
+                        "UInt8" => Some("Leaf::I8"),
+                        "Int32" => Some("Leaf::I32"),
+                        "Int64" => Some("Leaf::I64"),
+                        _ => None,
+                    };
+                    let run = (ty.strip_prefix("Array<"))
+                        .and_then(|r| r.strip_suffix('>')?.split_once(", "))
+                        .map(|(of, n)| (of, leaf(of), n));
+                    match (leaf(ty), run) {
+                        _ if ty == "Addr" => "LayoutPart::Addr".to_string(),
+                        (_, Some(("Addr", _, n))) => format!("LayoutPart::Addrs({n})"),
+                        (Some(l), _) => format!("LayoutPart::One({l})"),
+                        (_, Some((_, Some(l), n))) => format!("LayoutPart::Many({l}, {n})"),
+                        _ if i == last => "LayoutPart::Inline".to_string(),
+                        _ => panic!("{name}.{f} is {ty}: only the last field is inline"),
+                    }
                 })
-                .map(|p| format!("LayoutPart::{p}"))
                 .collect();
             out.push_str(&format!("\n/// `{name}`.\npub mod {snake} {{\n"));
-            out.push_str("    use super::LayoutPart;\n");
             let parts = parts.join(", ");
+            let uses = match parts.contains("Leaf::") {
+                true => "{LayoutPart, Leaf}",
+                false => "LayoutPart",
+            };
+            out.push_str(&format!("    use super::{uses};\n"));
             out.push_str(&format!(
                 "    pub const PARTS: &[LayoutPart] = &[{parts}];\n"
             ));
             for (i, (f, _)) in fields.iter().enumerate() {
-                let f = f.to_ascii_uppercase();
+                let f = f
+                    .chars()
+                    .fold(String::new(), |s, c| match c.is_ascii_uppercase() {
+                        true => s + "_" + &c.to_string(),
+                        false => s + &c.to_ascii_uppercase().to_string(),
+                    });
                 out.push_str(&format!("    pub const {f}: usize = {i};\n"));
             }
             out.push_str("}\n");
@@ -3026,6 +3066,7 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
 //! VYRN_PIN=write rewrites it.
 
 pub use super::LayoutPart;
+pub use crate::layout::Leaf;
 ";
 
     const BUILT_IN_HEADER: &str =
@@ -3062,6 +3103,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Value",
                 "Template",
                 "Issue",
+                "RuleCheck",
                 "Valid",
                 "Invalid",
                 "Validation",
@@ -3071,16 +3113,12 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "FnInfo",
                 "TypeInfo",
                 "ModuleInterface",
-                "ParamCode",
-                "FnCode",
-                "TypeCode",
-                "ModuleCode",
                 "MemberInfo",
                 "ContractInfo",
                 "TypeNode",
+                "TypeRule",
+                "RuleValue",
                 "TypeMember",
-                "TypeArg",
-                "TypeArgNode",
                 "CodeRun",
             ]
         );

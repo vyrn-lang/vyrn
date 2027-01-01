@@ -141,7 +141,7 @@ pub struct Analysis {
     /// finds the expected type at a call argument.
     pub fn_param_types: Vec<(String, Vec<Type>)>,
     /// Every sequence validated string type: an infinite
-    /// space-separated sequence over a finite alphabet, such as `Tw`. Maps it to
+    /// space-separated sequence over a finite alphabet, such as `UtilityClasses`. Maps it to
     /// its single-token alphabet, taken from the DFA the compiler checks against,
     /// for token completion inside `class="..."` and a class call's argument.
     pub sequence_string_types: Vec<(String, Vec<String>)>,
@@ -2237,7 +2237,7 @@ pub fn string_literal_completions(
 }
 
 /// Completions for a string argument of [`Analysis::class_call`] whose
-/// expected type is a sequence string type such as `Tw`: the theme's whole
+/// expected type is a sequence string type such as `UtilityClasses`: the theme's whole
 /// token alphabet. The caller filters by the token under the cursor. `None`
 /// when the string is not such an argument; the caller then tries
 /// [`string_literal_completions`].
@@ -2248,7 +2248,7 @@ pub fn class_completions(
     col: usize,
 ) -> Option<Vec<Completion>> {
     // Gate on the class call, not on the parameter's declared type: a linked
-    // module lowers the `Tw` alias to its `String` base.
+    // module lowers the `UtilityClasses` alias to its `String` base.
     if !class_call_arg(analysis, source, line, col) {
         return None;
     }
@@ -2317,7 +2317,7 @@ fn class_call_arg(analysis: &Analysis, source: &str, line: usize, col: usize) ->
 
 /// The sequence string type at the cursor's class call argument: the one named
 /// by the call's declared parameter type when that resolves, so two themes do
-/// not blur, else the first enumerated theme. A linked module lowers `Tw` to
+/// not blur, else the first enumerated theme. A linked module lowers `UtilityClasses` to
 /// `String`, so the fallback is often the only answer.
 fn sequence_type_at(
     analysis: &Analysis,
@@ -3586,7 +3586,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
             let ty = say.ty(&p.ty).to_string();
             // A clause is part of the contract: the call checks it.
             let rule = (p.clause.as_ref())
-                .map(|e| format!(" where {}", crate::checker::pred_summary(e)))
+                .map(crate::checker::rules_summary)
                 .unwrap_or_default();
             let most = effects_clause(p.effects.as_deref().unwrap_or_default());
             if i == 0 && p.name == "self" {
@@ -3628,10 +3628,11 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         }
         _ => say.name(&f.name).to_string(),
     };
-    let value = (f.ret_clause.as_ref()).map(crate::checker::pred_summary);
-    let ensures = match (f.claim.as_deref(), value) {
-        (Some(own), Some(value)) => Some(format!(" where {own} && {value}")),
-        (own, value) => (own.map(String::from).or(value)).map(|c| format!(" where {c}")),
+    let own = f.claim.as_ref().map(|own| format!(" where {own}"));
+    let rules = (f.ret_clause.as_ref()).map(crate::checker::rules_summary);
+    let ensures = match (own, rules) {
+        (Some(own), Some(rules)) => Some(own + &rules),
+        (own, rules) => own.or(rules),
     };
     let ensures = ensures
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
@@ -3818,10 +3819,7 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
         _ => {
             let s = say.ty(&t.base).to_string();
             match &t.predicate {
-                Some(p) => format!(
-                    "type {name} = {s} where {}",
-                    crate::checker::pred_summary(p)
-                ),
+                Some(p) => format!("type {name} = {s}{}", crate::checker::rules_summary(p)),
                 None => format!("type {name} = {s}"),
             }
         }
@@ -3985,7 +3983,7 @@ pub fn module_doc(source: &str) -> ModuleDoc {
             });
         }
     }
-    // The home of a built-in type documents the members std/builtins' impls
+    // The home of a built-in type documents the members std/types/builtins' impls
     // give it (`Array.push`), after its own.
     for f in crate::prelude::home_built_in_methods(&program.intrinsic_types) {
         exports.push(DocExport {
@@ -4697,16 +4695,16 @@ mod tests {
         }
     }
 
-    /// A sequence (`Tw`) string type's alphabet is enumerated;
+    /// A sequence (`UtilityClasses`) string type's alphabet is enumerated;
     /// `class_completions` offers it at the class call's argument, and
     /// `class_token_hover` shows the utility's CSS or "safelisted". A linked
     /// analysis takes the call and the stylesheet from a companion; this one
     /// is given them.
     #[test]
     fn tw_alphabet_completion_and_hover() {
-        let src = "type TwClass = String where value =~ \"(a-1|a-2|flex)\"\n\
-                   type Tw = String where value =~ \"(a-1|a-2|flex)( (a-1|a-2|flex))*\"\n\
-                   fn cls(c: Tw) -> Int64 { return 0 }\n\
+        let src = "type UtilityClass = String where value =~ \"(a-1|a-2|flex)\"\n\
+                   type UtilityClasses = String where value =~ \"(a-1|a-2|flex)( (a-1|a-2|flex))*\"\n\
+                   fn cls(c: UtilityClasses) -> Int64 { return 0 }\n\
                    fn css() -> String { return \".a-1 {color:red}\\n.flex {display:flex}\" }\n\
                    fn main() -> Int64 { return cls(\"flex a-1\") }\n";
         let mut a = analyze(src);
@@ -4717,13 +4715,16 @@ mod tests {
         let (_, alpha) = a
             .sequence_string_types
             .iter()
-            .find(|(n, _)| n == "Tw")
-            .expect("Tw seq");
+            .find(|(n, _)| n == "UtilityClasses")
+            .expect("UtilityClasses seq");
         for m in ["a-1", "a-2", "flex"] {
             assert!(alpha.iter().any(|s| s == m), "alphabet has {m}: {alpha:?}");
         }
         // A finite type is not a sequence type; the whole-domain path owns it.
-        assert!(!a.sequence_string_types.iter().any(|(n, _)| n == "TwClass"));
+        assert!(!a
+            .sequence_string_types
+            .iter()
+            .any(|(n, _)| n == "UtilityClass"));
 
         // `return cls("flex a-1")` is on line 5.
         let line = 5;

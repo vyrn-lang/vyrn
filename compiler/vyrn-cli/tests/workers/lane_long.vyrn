@@ -1,7 +1,7 @@
 // Loops long enough to wake threads, which write the program's own memory.
 
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Body = { at: Int64, step: Int64 }
 

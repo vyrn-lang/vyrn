@@ -12,7 +12,7 @@ use common::{scratch, vyrn};
 
 /// A program whose acceptance reads a std row: `sleep` waits only by its
 /// frames, and an `await` before a call that does not wait is refused.
-const ROOT: &str = "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\n\
+const ROOT: &str = "import { Duration } from \"std/time/duration\"\nimport { sleep } from \"std/task\"\n\
                     fn nap() {\n    await sleep(Duration.millis(5))\n}\n\
                     fn main() -> Int64 {\n    await nap()\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
 
@@ -552,7 +552,7 @@ fn a_std_body_whose_calls_close_is_given() {
 fn a_generic_only_std_bodies_call_is_given_and_one_the_program_calls_is_built() {
     let program = |own: &str| {
         format!(
-            "import {{ listDir }} from \"std/fs\"\n\n\
+            "import {{ listDir }} from \"std/files\"\n\n\
              fn main() -> Int64 {{\n    let n = match listDir(\".\") {{\n        \
              Ok(es) => es.length,\n        Err(e) => 0,\n    }}\n    return {own}\n}}\n"
         )

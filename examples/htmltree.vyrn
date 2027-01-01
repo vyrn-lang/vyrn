@@ -1,6 +1,9 @@
 // The std/html view tree and the SSR renderer.
-import { el, text, cls, attr, on, keyed, empty, toHtmlString, toMarkup, document, Html, Attr, Id, TrustedMarkup, Raw } from "std/html"
-import { onInput, onMouse } from "std/event"
+import {
+    el, text, cls, attr, on, keyed, empty, toHtmlString, toMarkup, document, Html, Attr, Id,
+    TrustedMarkup, Raw,
+} from "std/html"
+import { onInput, onMouse } from "std/html/events"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 
@@ -103,7 +106,10 @@ test "keyed on a non-element is a no-op" {
 }
 
 test "class and id shorthands" {
-    assertEq(toHtmlString(el("div", [cls("card"), Id("main")], [])), "<div class=\"card\" id=\"main\"></div>")
+    assertEq(
+        toHtmlString(el("div", [cls("card"), Id("main")], [])),
+        "<div class=\"card\" id=\"main\"></div>",
+    )
 }
 
 test "nested elements render depth-first in order" {

@@ -2,8 +2,8 @@
 // entries for the later ones, and the turns do that at once.
 
 import { print } from "std/io"
-import { Cpu, Kernels } from "std/kernels"
-import { Set } from "std/set"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { Set } from "std/collections/set"
 
 fn numbers(cpu: Cpu, m: Map<Int64, Int64>, out: modify Array<Int64>) {
     parallel i in cpu.lanes(out.length) {

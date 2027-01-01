@@ -38,7 +38,7 @@ fn main() -> Int64 {
 
     match maybe(4) {
         Some(n) => print("even \{n}"),
-        None => {}
+        None => {},
     }
 
     let mut i = 0
@@ -51,7 +51,7 @@ fn main() -> Int64 {
                 }
                 sum = sum + n
             }
-            None => {}
+            None => {},
         }
         i = i + 1
     }

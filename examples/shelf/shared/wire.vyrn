@@ -8,22 +8,28 @@ export type BookId = Int64 where value >= 0
 
 /// A star rating a user may SET: 1..5 (0 is not a settable value — a fresh book
 /// is unrated, `Stars` 0, but you cannot `books/rate` to 0). Out of range => 422.
-export type Rating = Int64 where value >= 1 && value <= 5
+export type Rating = Int64 where 1 <= value <= 5
 
 /// The rating STORED on a book: 0 means unrated, 1..5 rated.
-export type Stars = Int64 where value >= 0 && value <= 5
+export type Stars = Int64 where 0 <= value <= 5
 
 /// A non-empty, bounded title.
-export type Title = String where value.byteLength >= 1 && value.byteLength <= 80
+export type Title = String where 1 <= value.byteLength <= 80
 
 /// A URL: must look like http(s)://…  A bad URL fails validation => a 422.
 export type Url = String where value =~ "https?://.+"
 
 /// A short tag label.
-export type Tag = String where value.byteLength >= 1 && value.byteLength <= 20
+export type Tag = String where 1 <= value.byteLength <= 20
 
 /// A stored book. Every field is validated on every decode boundary.
-export type Book = { export id: BookId, export title: Title, export url: Url, export tags: Array<Tag>, export rating: Stars }
+export type Book = {
+    export id: BookId,
+    export title: Title,
+    export url: Url,
+    export tags: Array<Tag>,
+    export rating: Stars,
+}
 
 // ---- request / response shapes --------------------------------------------
 

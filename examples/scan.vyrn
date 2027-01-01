@@ -1,6 +1,6 @@
-// The std/scan cursor.
+// The std/generator/text-scanner cursor.
 
-import { Scanner } from "std/scan"
+import { Scanner } from "std/generator/text-scanner"
 import { print } from "std/io"
 
 fn main() -> Int64 {

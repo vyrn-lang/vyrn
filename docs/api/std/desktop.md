@@ -15,10 +15,10 @@ fn main() -> Int64 {
 The view of a `.vyx` file goes in the same place: `components` of `std/vyx` makes a function of
 each file in a directory, and `vyxCss` of their styles.
 
-State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/style`
-reads. Pictures, `select`, `textarea`, tables and `v-html` are not there yet. `app` names
-whatever it cannot show on the standard error, and if that is in the first view, it opens no
-window. An [`AppPage`](#apppage) is the same app without a window, so a test clicks and types in it and
+State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/desktop/style`
+reads. Pictures are PNG files, and `src` is a path from the folder the app runs in. Tables and
+`v-html` are not there yet. `app` names whatever it cannot show on the standard error, and if
+that is in the first view, it opens no window. An [`AppPage`](#apppage) is the same app without a window, so a test clicks and types in it and
 compares its pixels.
 
 ## AppFont
@@ -41,7 +41,7 @@ left out and named on the standard error.
 ## AppPage
 
 ```vyrn
-type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String>, clipboard: String }
+type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String>, pictures: Map<String, Png>, sized: Map<String, Png>, menu: Option<Menu>, clipboard: String }
 ```
 
 An app without a window: a view, where its elements stand, and what the user did to them.
@@ -64,7 +64,7 @@ A page with the rules of `css` and the fonts to write with, of which there is on
 fn AppPage.refused(self: AppPage) -> Array<String>
 ```
 
-What a window cannot show, a line for each: the CSS that `std/style` does not read, and
+What a window cannot show, a line for each: the CSS that `std/desktop/style` does not read, and
 after `show` the elements of the view too.
 
 ## AppPage.name
@@ -75,6 +75,23 @@ fn AppPage.name(self: AppPage, title: String, from: Int64) -> Int64
 
 Prints what the app `title` cannot show, from line `from` of it on, and answers how many
 lines there are.
+
+## AppPage.picture
+
+```vyrn
+fn AppPage.picture(modify self: AppPage, name: String, picture: consume Png) -> Unit
+```
+
+Gives the page the picture that `src="\{name}"` of an `img` shows. [`app`](#app) reads it from the
+file of that name.
+
+## AppPage.missing
+
+```vyrn
+fn AppPage.missing(self: AppPage) -> Array<String>
+```
+
+The pictures that the view names and the page does not have.
 
 ## AppPage.resize
 
@@ -133,6 +150,23 @@ fn AppPage.writes(self: AppPage, b: Int64) -> Bool
 ```
 
 Whether box `b` is a field to write in.
+
+## AppPage.tall
+
+```vyrn
+fn AppPage.tall(self: AppPage, b: Int64) -> Bool
+```
+
+Whether box `b` is a field with several lines.
+
+## AppPage.chosen
+
+```vyrn
+fn AppPage.chosen(self: AppPage, b: Int64) -> Int64
+```
+
+The option of the `select` in box `b` that is chosen: the view's, or the user's if the view
+says nothing of it. It is -1 if there is none to choose.
 
 ## AppPage.valueOf
 
@@ -294,27 +328,178 @@ fn AppPage.inside(self: AppPage, b: Int64) -> Area
 
 The inside of field `b`.
 
-## AppPage.spanTo
+## AppPage.rows
 
 ```vyrn
-fn AppPage.spanTo(self: AppPage, b: Int64, at: Int64) -> Float64
+fn AppPage.rows(self: AppPage, b: Int64, text: String) -> Array<Line>
 ```
+
+The lines of `text` in field `b`. A field of one line has one, as long as it is.
+
+## AppPage.lineEnds
+
+```vyrn
+fn AppPage.lineEnds(self: AppPage, b: Int64, text: String, at: Int64) -> (Int64, Int64)
+```
+
+The first and the last place of the caret in the line of `text` that `at` is in.
+
+## AppPage.spanned
+
+```vyrn
+fn AppPage.spanned(self: AppPage, b: Int64, text: String, from: Int64, to: Int64) -> Float64
+```
+
+How wide the text from `from` to `to` is in field `b`.
+
+## AppPage.caretPlace
+
+```vyrn
+fn AppPage.caretPlace(self: AppPage, b: Int64) -> (Float64, Float64)
+```
+
+Where the caret stands from the start of the text of field `b`, and how far down its line is.
+
+## AppPage.hidden
+
+```vyrn
+fn AppPage.hidden(self: AppPage, b: Int64) -> Float64
+```
+
+How much of what box `b` holds is above or below it, for the wheel.
+
+## AppPage.follow
+
+```vyrn
+fn AppPage.follow(modify self: AppPage, b: Int64) -> Unit
+```
+
+Scrolls a field with several lines so that the caret is seen.
 
 ## AppPage.slid
 
 ```vyrn
-fn AppPage.slid(self: AppPage, b: Int64) -> Float64
+fn AppPage.slid(self: AppPage, b: Int64) -> (Float64, Float64)
 ```
 
-How far the text of field `b` is moved to the left, so that the caret is seen.
+How far the text of field `b` is moved to the left and up.
 
 ## AppPage.caretAt
 
 ```vyrn
-fn AppPage.caretAt(self: AppPage, b: Int64, x: Float64) -> Int64
+fn AppPage.caretAt(self: AppPage, b: Int64, x: Float64, y: Float64) -> Int64
 ```
 
-The place in the text of field `b` that is nearest to `x`.
+The place in the text of field `b` that is nearest to a place in the window.
+
+## AppPage.nearest
+
+```vyrn
+fn AppPage.nearest(self: AppPage, b: Int64, x: Float64, y: Float64) -> Int64
+```
+
+The place nearest to `x` in the line that is `y` below the top of the text of field `b`.
+
+## AppPage.unfold
+
+```vyrn
+fn AppPage.unfold(modify self: AppPage, b: Int64) -> Unit
+```
+
+Opens the list of the `select` in box `b`.
+
+## AppPage.choicesOf
+
+```vyrn
+fn AppPage.choicesOf(self: AppPage, menu: Menu) -> Int64
+```
+
+## AppPage.choiceHigh
+
+```vyrn
+fn AppPage.choiceHigh(self: AppPage, b: Int64) -> Float64
+```
+
+How high an option in the list of box `b` is.
+
+## AppPage.menuArea
+
+```vyrn
+fn AppPage.menuArea(self: AppPage, menu: Menu) -> (Area, Int64)
+```
+
+Where an open list stands, and how many options it shows: below its field, or above it if
+there is more room.
+
+## AppPage.inMenu
+
+```vyrn
+fn AppPage.inMenu(self: AppPage, x: Float64, y: Float64) -> Bool
+```
+
+## AppPage.choiceAt
+
+```vyrn
+fn AppPage.choiceAt(self: AppPage, x: Float64, y: Float64) -> Int64
+```
+
+The option of the open list at a place, or -1. One that is off is no answer.
+
+## AppPage.beside
+
+```vyrn
+fn AppPage.beside(self: AppPage, b: Int64, at: Int64, by: Int64) -> Int64
+```
+
+The next option from `at` on that can be chosen, or `at` if there is none.
+
+## AppPage.choose
+
+```vyrn
+fn AppPage.choose(modify self: AppPage, i: Int64) -> Unit
+```
+
+Chooses option `i` of the open list and closes it.
+
+## AppPage.pick
+
+```vyrn
+fn AppPage.pick(modify self: AppPage, b: Int64, i: Int64) -> Unit
+```
+
+Gives the `select` in box `b` the value of option `i`.
+
+## AppPage.seek
+
+```vyrn
+fn AppPage.seek(modify self: AppPage, b: Int64, said: String) -> Unit
+```
+
+Goes to the next option of box `b` whose label starts with `said`.
+
+## AppPage.point
+
+```vyrn
+fn AppPage.point(modify self: AppPage, i: Int64) -> Unit
+```
+
+Marks option `i` of the open list and scrolls to it.
+
+## AppPage.menuKey
+
+```vyrn
+fn AppPage.menuKey(modify self: AppPage, key: String) -> Bool
+```
+
+What `key` does to the open list. It is false if the key goes on to the page.
+
+## AppPage.choices
+
+```vyrn
+fn AppPage.choices(self: AppPage) -> Array<(String, Area)>
+```
+
+The options that an open list shows, and where each stands.
 
 ## AppPage.paint
 
@@ -338,11 +523,35 @@ How many pixels a row of `paint` has.
 fn AppPage.draw(modify self: AppPage, b: Int64, clip: Area, opacity: Float64) -> Unit
 ```
 
+## AppPage.drawPicture
+
+```vyrn
+fn AppPage.drawPicture(modify self: AppPage, b: Int64, corner: Float64, opacity: Float64) -> Unit
+```
+
+Draws the picture of box `b` inside its border and its padding, as `object-fit` says.
+
 ## AppPage.drawField
 
 ```vyrn
-fn AppPage.drawField(modify self: AppPage, b: Int64, clip: Area, opacity: Float64) -> Unit
+fn AppPage.drawField(modify self: AppPage, b: Int64, opacity: Float64) -> Unit
 ```
+
+## AppPage.drawChosen
+
+```vyrn
+fn AppPage.drawChosen(modify self: AppPage, b: Int64, opacity: Float64) -> Unit
+```
+
+Draws the chosen option of a `select` and the mark beside it.
+
+## AppPage.drawMenu
+
+```vyrn
+fn AppPage.drawMenu(modify self: AppPage) -> Unit
+```
+
+Draws the open list over the page.
 
 ## AppPage.caret
 

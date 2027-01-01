@@ -1,7 +1,7 @@
 // A binary search over any order: every element ahead of the split is before
 // the key and every element past it is after, by what `sorted` states of
 // neighbours and by what is not after chaining.
-import { Asc, Desc, Order, Elem, before, sorted } from "std/order"
+import { Asc, Desc, Order, Elem, before, sorted } from "std/sorting"
 
 type At = { i: Int64 }
 type Missing = { at: Int64 }
@@ -14,7 +14,7 @@ where (value == Missing(p) ==> all(k in 0..p, before<O>(xs[k], key))) && (value 
     }
     let mut lo = 0
     let mut hi = xs.length
-    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, before<O>(xs[k], key)) && all(k in hi..xs.length, before<O>(key, xs[k])) && decreases(hi - lo) {
+    while lo < hi where 0 <= lo && lo <= hi && hi <= xs.length && all(k in 0..lo, before<O>(xs[k], key)) && all(k in hi..xs.length, before<O>(key, xs[k])) decreases hi - lo {
         let mid = lo + (hi - lo) / 2
         if before<O>(xs[mid], key) {
             lo = mid + 1

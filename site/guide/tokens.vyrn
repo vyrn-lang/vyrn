@@ -1,4 +1,4 @@
-import { base64UrlEncode } from "std/codecs"
+import { base64UrlEncode } from "std/encoding"
 import { randomBytes } from "std/crypto"
 import { print } from "std/io"
 import { Uuid } from "std/uuid"

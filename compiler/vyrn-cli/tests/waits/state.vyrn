@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { join, sleep } from "std/task"
 
 let mut heights: Array<Int64> = []

@@ -218,7 +218,7 @@ fn a_wrong_event_is_refused_at_its_attribute() {
 #[test]
 fn wrong_template_code_is_one_error_at_its_place() {
     // `stopEvent` is not imported here, and the program links its module.
-    const LINKED: &str = "import { mountedView } from \"std/dom\"\n";
+    const LINKED: &str = "import { mountedView } from \"std/web/dom\"\n";
     for (tag, node, says) in [
         (
             "oneclose",
@@ -248,7 +248,7 @@ fn wrong_template_code_is_one_error_at_its_place() {
         (
             "oneimport",
             "<b @click=\"stopEvent()\">x</b>",
-            "Widget.vyx:5:12: function `stopEvent` is defined in `std/dom`",
+            "Widget.vyx:5:12: function `stopEvent` is defined in `std/web/dom`",
         ),
     ] {
         let dir = scratch(tag);
@@ -425,10 +425,10 @@ fn a_page_finds_state_in_its_own_folder_and_past_it() {
     );
     write(
         &dir.join("app.vyrn"),
-        r#"import { pages } from "std/ui"
+        r#"import { pages } from "std/web/pages"
 import { route } from pages("./pages", "./parts", "./kit")
 import { print } from "std/io"
-import { Request } from "std/message"
+import { Request } from "std/http"
 
 fn main() -> Int64 {
     print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
@@ -522,7 +522,7 @@ fn a_page_and_its_layout_have_state() {
     write(
         &dir.join("pages/index.vyx"),
         r#"<script>
-import { Query, query } from "std/ui"
+import { Query, query } from "std/web/pages"
 type Data = { n: Int64 }
 state { at: Int64 = next(data.n) }
 fn next(n: Int64) -> Int64 { return n + 1 }
@@ -538,11 +538,11 @@ export fn data() -> Query<Validation<Data>> { return query(fetch) }
     );
     write(
         &dir.join("app.vyrn"),
-        r#"import { pages, pagesClient } from "std/ui"
+        r#"import { pages, pagesClient } from "std/web/pages"
 import { route } from pages("./pages")
 import * as client from pagesClient("./pages")
 import { print } from "std/io"
-import { Request } from "std/message"
+import { Request } from "std/http"
 
 fn main() -> Int64 {
     print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
@@ -865,7 +865,7 @@ const THEME_JSON: &str = "{ \"colors\": { \"brand\": \"#123456\" },\n\
      \"spacing\": { \"2\": \"0.5rem\" },\n\
      \"safelist\": [\"card\", \"book-row\"] }\n";
 
-/// A static `class` literal is checked against `Tw` and gets its own column-exact
+/// A static `class` literal is checked against `UtilityClasses` and gets its own column-exact
 /// origin.
 #[test]
 fn themed_typo_class_remaps_to_the_vyx_column() {
@@ -934,7 +934,7 @@ fn themed_emit_gen_routes_class_through_vyx_theme() {
     );
     let src = String::from_utf8_lossy(&out.stdout);
     assert!(
-        src.contains("import * as vyxTheme from tw(\"./theme.json\")"),
+        src.contains("import * as vyxTheme from utilityCss(\"./theme.json\")"),
         "themed import:\n{src}"
     );
     assert!(
@@ -1196,10 +1196,10 @@ fn audit_hostile_sections_agree_with_the_generator() {
 /// -> Code` whose module exports `provide() -> Html`. A tag resolves against what a
 /// `<script>` imports and becomes a nested generation. The provider reports an unknown
 /// glyph at the anchor it is given.
-const PROVIDER: &str = r##"import { parseJson } from "std/jsonread"
+const PROVIDER: &str = r##"import { parseJson } from "std/json/reader"
 import { Json, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { fieldsOf, fieldAt } from "std/jsondec"
-import { report, Severity, Error } from "std/diag"
+import { fieldsOf, fieldAt } from "std/json/decoder"
+import { report, Severity, Error } from "std/generator/diagnostics"
 
 fn attrOf(attrs: String, key: String) -> String {
     let j = match parseJson(attrs) {
@@ -1504,7 +1504,7 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
     assert_eq!(
         after_first.len(),
         9,
-        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/htmlspec's file, its decoder and its names: {after_first:?}"
+        "one entry for the template, one per tag, std/vyx's grammar and catalogue, the message grammar the catalogue reads, and std/html/specification's file, its decoder and its names: {after_first:?}"
     );
     let second = build();
     assert_eq!(first, second, "the cached rebuild rendered differently");
@@ -1533,7 +1533,7 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
 /// libraries.
 ///
 /// `Params`, `PageError` and `UiClientData` are type spellings in generated code.
-/// The other `Ui*` names are the stems `std/ui` gives the component it compiles a
+/// The other `Ui*` names are the stems `std/web/pages` gives the component it compiles a
 /// route file into.
 const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     // Rules of `vyrn.syntax` that `vyrnModule` names.
@@ -1559,7 +1559,7 @@ const ALLOWED_CAPITALIZED_LITERALS: &[&str] = &[
     "UiErrorBody",
     "UiLayoutBody",
     "UiPageBody",
-    // The kind of an event that carries nothing, from `std/htmlspec.json`.
+    // The kind of an event that carries nothing, from `std/html/specification.json`.
     "Plain",
     // The type of a layout's `path`.
     "String",
@@ -1714,20 +1714,22 @@ fn the_vyx_parse_template_doc_example_runs() {
 }
 
 /// A `<script>` import is copied with its `import` keyword, so it is judged as
-/// the `.vyx` that wrote it: `runQuery`, exported to `std/ui` and `std/vyx`
+/// the `.vyx` that wrote it: `runQuery`, exported to `std/web/pages` and `std/vyx`
 /// only, is refused there, naming the file and line.
 #[test]
 fn a_script_import_is_judged_as_its_vyx() {
     let dir = scratch("judged");
     write(
         &dir.join("comp/Widget.vyx"),
-        "<script>\nimport { runQuery, Query } from \"std/ui\"\nprops { label: String }\n\nfn peek(q: Query<String>) -> String {\n    return runQuery(q)\n}\n</script>\n<template>\n<p>{{ label }}</p>\n</template>\n",
+        "<script>\nimport { runQuery, Query } from \"std/web/pages\"\nprops { label: String }\n\nfn peek(q: Query<String>) -> String {\n    return runQuery(q)\n}\n</script>\n<template>\n<p>{{ label }}</p>\n</template>\n",
     );
     write(&dir.join("app.vyrn"), APP);
     let (ok, err) = run_app(&dir);
     assert!(!ok, "the copied import must be refused:\n{err}");
     assert!(
-        err.contains("`runQuery` is exported from `std/ui` only to `std/ui`, `std/vyx`"),
+        err.contains(
+            "`runQuery` is exported from `std/web/pages` only to `std/web/pages`, `std/vyx`"
+        ),
         "{err}"
     );
     assert!(
@@ -1869,7 +1871,7 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
     write(&dir.join("public/app.css"), ".linked { a: b; }\n");
     write(
         &dir.join("routes/layout.vyx"),
-        "<script>\nimport { Head, stylesheet } from \"std/ui\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/app.css\")] }\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
+        "<script>\nimport { Head, stylesheet } from \"std/web/pages\"\nexport fn head() -> Head {\n    return Head { title: None, root: [], nodes: [stylesheet(\"/app.css\")] }\n}\n</script>\n<template>\n<div><slot/></div>\n</template>\n",
     );
     write(
         &dir.join("comp/Widget.vyx"),
@@ -1904,7 +1906,7 @@ fn button_project(tag: &str, call: &str) -> PathBuf {
     let dir = scratch(tag);
     write(
         &dir.join("size.vyrn"),
-        r#"import { AttrText } from "std/attr"
+        r#"import { AttrText } from "std/html/attributes"
 
 export type Small = {} export type Medium = {} export type Size = Small | Medium
 
@@ -2023,7 +2025,7 @@ fn a_page_parameter_takes_no_default() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { pages } from \"std/ui\"\nimport { route } from pages(\"./routes\")\n\nfn main() -> Int64 {\n    return 0\n}\n",
+        "import { pages } from \"std/web/pages\"\nimport { route } from pages(\"./routes\")\n\nfn main() -> Int64 {\n    return 0\n}\n",
     );
     let (ok, out) = run_app(&dir);
     assert!(!ok, "a default in `params` compiled:\n{out}");
@@ -2170,7 +2172,7 @@ fn the_checks_of_templates_read_no_folder_of_messages() {
     let dir = messages_project("msghints", call);
     write(
         &dir.join("app.vyrn"),
-        "import { vyxHints } from \"std/vyx-hints\"\nimport * as _hints from vyxHints(\"./c\")\nfn main() -> Int64 { return 0 }\n",
+        "import { vyxHints } from \"std/vyx/hints\"\nimport * as _hints from vyxHints(\"./c\")\nfn main() -> Int64 { return 0 }\n",
     );
     let (ok, out) = run_app(&dir);
     assert!(ok, "{out}");
@@ -2414,7 +2416,7 @@ fn the_theme_in_a_kit_checks_the_classes_of_both_folders() {
     let (ok, out) = run_app(&dir);
     assert!(!ok, "an unknown class compiled:\n{out}");
     assert!(
-        out.contains("c/Page.vyx:2:") && out.contains("does not satisfy `Tw`"),
+        out.contains("c/Page.vyx:2:") && out.contains("does not satisfy `UtilityClasses`"),
         "{out}"
     );
     write(

@@ -1,10 +1,10 @@
 /// A page of boxes, a shadow, a clipped picture and text, drawn as pixels and shown as marks.
 /// The same page in other units has twice the pixels.
 import { print } from "std/io"
-import { readFileBytes } from "std/fs"
-import { Font } from "std/font"
-import { Cpu } from "std/kernels"
-import { Area, Canvas, Color } from "std/draw"
+import { readFileBytes } from "std/files"
+import { Font } from "std/graphics/font"
+import { Cpu } from "std/gpu/kernels"
+import { Area, Canvas, Color } from "std/graphics/draw"
 
 fn main() -> Int64 {
     let Some(font) = Font.read(readFileBytes("data/shapes.ttf") ?? []) else {
@@ -20,7 +20,11 @@ fn main() -> Int64 {
         page.fill(Area { x: 2.0, y: 1.0, wide: 14.0, high: 10.0 }, Color.of(0xffffff), 4.0)
         page.outline(Area { x: 2.0, y: 1.0, wide: 14.0, high: 10.0 }, ink, 1.0, 4.0)
         page.clip(Area { x: 5.0, y: 4.0, wide: 5.0, high: 4.0 })
-        page.picture(Area { x: 5.0, y: 4.0, wide: 8.0, high: 4.0 }, [0xff000000, 0xffffffff, 0xffffffff, 0xff000000], 2)
+        page.picture(
+            Area { x: 5.0, y: 4.0, wide: 8.0, high: 4.0 },
+            [0xff000000, 0xffffffff, 0xffffffff, 0xff000000],
+            2,
+        )
         page.unclip()
         let end = page.text(face, "AVO", 20.0, 13.0, 12.0, ink)
         print("\{scale} pixels a unit, the text ends at \{end}")

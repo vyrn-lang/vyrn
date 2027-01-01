@@ -32,10 +32,11 @@ export type Side = String where value =~ "start|end|top|bottom"
 
 /// What a `<Button>` tells the element its `target` names, "" for nothing: a command the
 /// browser runs, or `--name` for a script's own.
-export type ButtonCommand = String where value =~ "|show-modal|close|request-close|show-popover|hide-popover|toggle-popover|--[a-z0-9-]+"
+export type ButtonCommand = String
+    where value =~ "|show-modal|close|request-close|show-popover|hide-popover|toggle-popover|--[a-z0-9-]+"
 
 /// How many characters a `<PinInput>` takes.
-export type PinLength = Int64 where value >= 4 && value <= 8
+export type PinLength = Int64 where 4 <= value <= 8
 
 /// The `pattern` of a code of `length` digits, or of digits and Latin letters.
 export fn pinPattern(length: PinLength, letters: Bool) -> String {
@@ -175,7 +176,13 @@ export fn stepsOf(labels: Array<String>, current: Int64) -> Array<StepRow> {
     let mut out: Array<StepRow> = []
     let mut at = 0
     for label in labels {
-        let state: StepState = if at < current { "done" } else if at == current { "current" } else { "ahead" }
+        let state: StepState = if at < current {
+            "done"
+        } else if at == current {
+            "current"
+        } else {
+            "ahead"
+        }
         out.push(StepRow { at: at, label: label.copy(), state: state })
         at = at + 1
     }

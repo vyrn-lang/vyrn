@@ -10,7 +10,7 @@ protocol Owned {
 
 type Txn = {
     label: String,
-    ops: Array<String>
+    ops: Array<String>,
 }
 
 impl MustUse for Txn {}

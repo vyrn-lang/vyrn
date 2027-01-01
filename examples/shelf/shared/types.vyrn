@@ -17,7 +17,12 @@ export type BookView = {
 /// One tag histogram entry (the client turns the wire `Map<String,Int64>` into a
 /// list of these so a `v-for` can render it). `cls` is a precomputed class
 /// string ("tag" / "tag active") because a `.vyx` `:class` needs a String.
-export type TagCount = { export name: String, export label: String, export count: Int64, export cls: String }
+export type TagCount = {
+    export name: String,
+    export label: String,
+    export count: Int64,
+    export cls: String,
+}
 
 /// Every localized label the widgets need, resolved once in the client root and
 /// passed down as one record prop.

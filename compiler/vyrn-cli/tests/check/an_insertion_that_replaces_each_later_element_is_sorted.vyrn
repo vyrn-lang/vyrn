@@ -1,5 +1,5 @@
 // `replace` hands back the element it takes out, which the next place takes.
-import { Order, Desc, Asc, Elem, before, sorted } from "std/order"
+import { Order, Desc, Asc, Elem, before, sorted } from "std/sorting"
 
 fn sortDown<O: Order>(xs: modify Array<Elem<O>>, n: Int64) -> Array<Elem<O>> where sorted<Desc<O>>(value) {
     let mut down: Array<Elem<O>> = []

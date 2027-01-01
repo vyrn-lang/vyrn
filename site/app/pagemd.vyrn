@@ -1,13 +1,15 @@
 import { ContentBlock, ContentPage, Embed, Prose } from "std/content"
 import { PageHeader } from "./shape"
 import { pictureId, pictureMarkdown } from "./pictures"
-import { chapters, chapterAt, programOf, blockOf, blockSource, vyxOf, fileOf, fileText, endingOf } from "./guide"
+import {
+    chapters, chapterAt, programOf, blockOf, blockSource, vyxOf, fileOf, fileText, endingOf,
+} from "./guide"
 import { vyxMarkdown } from "./kit"
 import { apiModules, apiEntries, apiIntro, apiHref, apiPath } from "./docs"
-import { staticHref, staticName } from "std/static"
+import { staticHref, staticName } from "std/web/static-site"
 import { siteOrigin } from "./site"
 import { decodeEntities } from "./meta"
-import { urlEncode } from "std/codecs"
+import { urlEncode } from "std/encoding"
 import { markupString } from "std/html"
 import { sayMarkdown } from "./say"
 import { edgeCount, searchRows, graphLede, graphIntro, graphCaption } from "./stdgraph"
@@ -57,7 +59,8 @@ fn graphMd() -> String {
     let mut out = "# \{edgeCount().toString()} imports between \{searchRows().length} modules\n\n"
     out = out + asMarkdown(markupString(graphLede())) + "\n"
     out = out + "\n## Import graph\n\n" + asMarkdown(graphIntro()) + "\n\n"
-    out = out + "The drawing is on the page: one node per module, one wire per `import`. Pointing at a module lights its wires.\n"
+    out = out
+        + "The drawing is on the page: one node per module, one wire per `import`. Pointing at a module lights its wires.\n"
     out = out + "\n" + asMarkdown(markupString(graphCaption())) + "\n"
     return collapse(out + "\n") + trailer(absolute("/docs/graph.html"))
 }
@@ -172,7 +175,7 @@ export fn asMarkdown(html: String) -> String {
             "em" | "/em" | "i" | "/i" => {
                 out = out + "*"
             }
-            _ => {}
+            _ => {},
         }
         i = close + 1
         text = i
@@ -224,9 +227,15 @@ fn collapse(s: String) -> String {
 
 test "the tags this site writes become the markdown they mean" {
     assertEq(asMarkdown("<p>A <code>let</code> binds.</p>"), "A `let` binds.")
-    assertEq(asMarkdown("A <a href=\"/install.html\">page</a>."), "A [page](\{siteOrigin()}install.html).")
+    assertEq(
+        asMarkdown("A <a href=\"/install.html\">page</a>."),
+        "A [page](\{siteOrigin()}install.html).",
+    )
     assertEq(asMarkdown("<a href=\"https://example.org/x\">x</a>"), "[x](https://example.org/x)")
-    assertEq(asMarkdown("fn f(xs: Array&lt;String&gt;) -&gt; Bool"), "fn f(xs: Array<String>) -> Bool")
+    assertEq(
+        asMarkdown("fn f(xs: Array&lt;String&gt;) -&gt; Bool"),
+        "fn f(xs: Array<String>) -> Bool",
+    )
     assertEq(asMarkdown("&amp;amp; is an escaped ampersand"), "&amp; is an escaped ampersand")
     assertEq(asMarkdown("<span class=\"k\">import</span> x"), "import x")
     assertEq(asMarkdown("<b>b</b> and <em>e</em>"), "**b** and *e*")
@@ -284,7 +293,10 @@ test "a module's markdown carries every export it documents" {
 
 export fn askClaudeUrl(pageHref: String, title: String) -> String {
     let md = siteOrigin() + mdUrl(pageHref).substring(1, mdUrl(pageHref).byteLength)
-    return "https://claude.ai/new?q=" + urlEncode("Read " + md + " (the Vyrn documentation page \"" + title + "\") so I can ask questions about it.")
+    return "https://claude.ai/new?q=" + urlEncode(
+        "Read " + md + " (the Vyrn documentation page \"" + title
+            + "\") so I can ask questions about it.",
+    )
 }
 
 test "the hand-off link carries the twin's absolute URL, encoded" {

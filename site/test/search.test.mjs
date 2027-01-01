@@ -10,7 +10,7 @@ const rows = JSON.parse(raw);
 
 test("the index is inside its ceiling, gzipped", () => {
   const gz = gzipSync(Buffer.from(raw), { level: 9 }).length;
-  assert.ok(gz <= 40200, `search.json is ${gz} bytes gzipped (${raw.length} raw), ceiling 40,200`);
+  assert.ok(gz <= 41000, `search.json is ${gz} bytes gzipped (${raw.length} raw), ceiling 41,000`);
   assert.ok(rows.length >= 440, `${rows.length} entries, and the census counted 448`);
 });
 

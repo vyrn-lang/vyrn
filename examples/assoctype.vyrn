@@ -19,12 +19,14 @@ type Line = Blank | Words
 
 impl<T> Unwrap for Option<T> {
     type Output = T
+
     fn present(self) -> Bool {
         return match self {
             Some(v) => true,
             None => false,
         }
     }
+
     fn valueOr(self, fallback: Output) -> Output {
         return match self {
             Some(v) => v.copy(),
@@ -35,12 +37,14 @@ impl<T> Unwrap for Option<T> {
 
 impl Unwrap for Reading {
     type Output = Int64
+
     fn present(self) -> Bool {
         return match self {
             Unread => false,
             Celsius(c) => true,
         }
     }
+
     fn valueOr(self, fallback: Output) -> Output {
         return match self {
             Unread => fallback,
@@ -51,12 +55,14 @@ impl Unwrap for Reading {
 
 impl Unwrap for Line {
     type Output = String
+
     fn present(self) -> Bool {
         return match self {
             Blank => false,
             Words(w) => true,
         }
     }
+
     fn valueOr(self, fallback: Output) -> Output {
         return match self {
             Blank => fallback.copy(),

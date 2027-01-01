@@ -1,13 +1,13 @@
-//! The worker instances of `std/par`: threads that each hold an instance of the program's
+//! The worker instances of `std/parallel`: threads that each hold an instance of the program's
 //! module and run the jobs its own instance starts. A job and its result cross as images, the
-//! bytes `std/par` lays out, so no two threads share a memory.
+//! bytes `std/parallel` lays out, so no two threads share a memory.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 /// A span of one instance's memory: the address it had there, and its bytes.
 pub struct Image {
-    pub at: i32,
+    pub at: usize,
     pub bytes: Vec<u8>,
 }
 

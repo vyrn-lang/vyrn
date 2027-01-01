@@ -1,4 +1,4 @@
-export type Title = String where value.byteLength > 0 && value.byteLength <= 80
+export type Title = String where 0 < value.byteLength <= 80
 
 export type Item = { export title: Title, export done: Bool }
 

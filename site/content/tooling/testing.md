@@ -68,7 +68,7 @@ The function can be yours or one of std, or a method. `calls(sendMail)` lists th
 
 ## Test a page {#screen}
 
-[`std/screen`](/docs/std/screen.html) shows a view with no browser:
+[`std/test/views`](/docs/std/test/views.html) shows a view with no browser:
 
 ```vyrn
 showView(() -> taskList())

@@ -1,6 +1,6 @@
 // A served module with state.
 
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 import { print } from "std/io"
 import { assertEq } from "std/assert"
 

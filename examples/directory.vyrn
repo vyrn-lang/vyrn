@@ -1,7 +1,7 @@
 import { print } from "std/io"
 
 /// A valid position of `xs`.
-type Index<xs: Array<T>> = Int64 where value >= 0 && value < xs.length
+type Index<xs: Array<T>> = Int64 where 0 <= value < xs.length
 
 type User = { id: Int64, age: Int64, password: Int64 }
 type Public = { id: Int64, age: Int64 }

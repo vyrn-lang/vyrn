@@ -2,7 +2,11 @@ import { Html, attr, cls, document, el, text, toHtmlString } from "std/html"
 import { Entry } from "./guestentries"
 
 fn field(name: String, label: String) -> Html {
-    return el("label", [], [text(label.copy()), el("input", [attr("name", name.copy()), attr("required", "")], [])])
+    return el(
+        "label",
+        [],
+        [text(label.copy()), el("input", [attr("name", name.copy()), attr("required", "")], [])],
+    )
 }
 
 fn shown(e: Entry) -> Html {

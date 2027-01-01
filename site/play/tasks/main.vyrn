@@ -1,5 +1,5 @@
 // `fork` starts a call and gives back its task. A task that waits lets the others run.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { print } from "std/io"
 import { joinAll, sleep, timeout } from "std/task"
 

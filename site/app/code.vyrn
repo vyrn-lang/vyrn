@@ -9,7 +9,11 @@ let LANGUAGES = languages()
 
 /// `src` in the colours of the language `lang`, and None for a language that has no file.
 export fn coloured(lang: String, src: String) -> Option<String> {
-    return if hasLanguage(LANGUAGES, lang) { Some(inkHtml(src, inksOf(LANGUAGES, lang, src))) } else { None }
+    return if hasLanguage(LANGUAGES, lang) {
+        Some(inkHtml(src, inksOf(LANGUAGES, lang, src)))
+    } else {
+        None
+    }
 }
 
 /// `src` in the colours of the language `lang`, which has a file.
@@ -68,7 +72,11 @@ export fn wholeWords(html: String) -> String {
     let mut out: Array<String> = [parts[0].copy()]
     let mut inPre = endsInPre(parts[0])
     for part in parts.slice(1, parts.length) {
-        let close = if !inPre && (part.startsWith(">") || part.startsWith(" ")) { part.indexOf("</code>") ?? 0 } else { 0 }
+        let close = if !inPre && (part.startsWith(">") || part.startsWith(" ")) {
+            part.indexOf("</code>") ?? 0
+        } else {
+            0
+        }
         let end = if part.substring(0, close).contains("\n") { 0 } else { close }
         inPre = endsInPre(part)
         // Each piece ends a tag, but the first, which is what the tag `<code` holds.
@@ -101,7 +109,11 @@ fn wholeWord(word: String) -> String {
         entity = entity && b != ';' || b == '&'
         length = if entity { length } else { length + 1 }
     }
-    return if marks && length > 1 && length <= WHOLE_WORD { "<span class=\"w\">" + word + "</span>" } else { word.copy() }
+    return if marks && length > 1 && length <= WHOLE_WORD {
+        "<span class=\"w\">" + word + "</span>"
+    } else {
+        word.copy()
+    }
 }
 
 export fn terminalHtml(text: String) -> String {
@@ -123,7 +135,8 @@ export fn inlineCode(text: String) -> Markup {
             if open < 0 {
                 open = i
             } else {
-                out = out + escapeHtml(text.substring(plain, open)) + "<code>" + escapeHtml(text.substring(open + 1, i)) + "</code>"
+                out = out + escapeHtml(text.substring(plain, open)) + "<code>"
+                    + escapeHtml(text.substring(open + 1, i)) + "</code>"
                 plain = i + 1
                 open = 0 - 1
             }
@@ -149,22 +162,46 @@ test "markup in a snippet cannot escape the pre" {
 }
 
 test "a word of inline code is whole, and a tag, a block and a long word stay as they are" {
-    assertEq(wholeWords("a -&gt; b <code>f() -&gt; T</code>"), "a -&gt; b <code><span class=\"w\">f()</span> <span class=\"w\">-&gt;</span> T</code>")
-    assertEq(wholeWords("<code class=\"a-b\"><a href=\"x-y\">T</a>&lt;U&gt;</code>-"), "<code class=\"a-b\"><a href=\"x-y\">T</a><span class=\"w\">&lt;U&gt;</span></code>-")
+    assertEq(
+        wholeWords("a -&gt; b <code>f() -&gt; T</code>"),
+        "a -&gt; b <code><span class=\"w\">f()</span> <span class=\"w\">-&gt;</span> T</code>",
+    )
+    assertEq(
+        wholeWords("<code class=\"a-b\"><a href=\"x-y\">T</a>&lt;U&gt;</code>-"),
+        "<code class=\"a-b\"><a href=\"x-y\">T</a><span class=\"w\">&lt;U&gt;</span></code>-",
+    )
     assertEq(wholeWords("<code-editor>a-b</code-editor>"), "<code-editor>a-b</code-editor>")
     let long = "<code>" + "-".repeat(31) + "</code>"
     assertEq(wholeWords(long), long)
     assertEq(wholeWords("<code></code>"), "<code></code>")
-    assertEq(wholeWords("<pre class=\"a\"><code>a-b</code></pre>"), "<pre class=\"a\"><code>a-b</code></pre>")
+    assertEq(
+        wholeWords("<pre class=\"a\"><code>a-b</code></pre>"),
+        "<pre class=\"a\"><code>a-b</code></pre>",
+    )
     assertEq(wholeWords("<div><code>a-b\nc-d</code></div>"), "<div><code>a-b\nc-d</code></div>")
 }
 
 test "a word that is a keyword only in its place is coloured there and nowhere else" {
-    assertEq(markupString(codeMarkup("vyrn", "contract A")), "<span class=\"k\">contract </span><span class=\"t\">A</span>")
-    assertEq(markupString(codeMarkup("vyrn", "contract = 1")), "contract = <span class=\"n\">1</span>")
-    assertEq(markupString(codeMarkup("vyrn", "x: read T")), "<span class=\"vd\">x</span>: <span class=\"k\">read </span><span class=\"t\">T</span>")
-    assertEq(markupString(codeMarkup("vyrn", "test \"a\"")), "<span class=\"k\">test </span><span class=\"s\">&quot;a&quot;</span>")
-    assertEq(markupString(codeMarkup("vyx", "<script>\nstate { }")).split("\n")[1], "<span class=\"k\">state </span>{ }")
+    assertEq(
+        markupString(codeMarkup("vyrn", "contract A")),
+        "<span class=\"k\">contract </span><span class=\"t\">A</span>",
+    )
+    assertEq(
+        markupString(codeMarkup("vyrn", "contract = 1")),
+        "contract = <span class=\"n\">1</span>",
+    )
+    assertEq(
+        markupString(codeMarkup("vyrn", "x: read T")),
+        "<span class=\"vd\">x</span>: <span class=\"k\">read </span><span class=\"t\">T</span>",
+    )
+    assertEq(
+        markupString(codeMarkup("vyrn", "test \"a\"")),
+        "<span class=\"k\">test </span><span class=\"s\">&quot;a&quot;</span>",
+    )
+    assertEq(
+        markupString(codeMarkup("vyx", "<script>\nstate { }")).split("\n")[1],
+        "<span class=\"k\">state </span>{ }",
+    )
 }
 
 test "a signature cannot break out of an attribute" {
@@ -182,7 +219,11 @@ export fn shellOutHtml(cmd: String, out: String) -> Markup {
     for line in out.split("\n") {
         lines.push(demoLineHtml(line))
     }
-    let prompt = if cmd.byteLength > 0 { "<span class=\"pr\">$</span> <span class=\"cx\">" + escapeHtml(cmd) + "</span>\n" } else { "" }
+    let prompt = if cmd.byteLength > 0 {
+        "<span class=\"pr\">$</span> <span class=\"cx\">" + escapeHtml(cmd) + "</span>\n"
+    } else {
+        ""
+    }
     return TrustedMarkup(prompt + String.join(lines, "\n"))
 }
 

@@ -2,7 +2,7 @@
 
 Decided by Max on 2026-12-25. Built so far: one Vulkan host, and `Kernels` with
 `fill`, `map`, `reduce` and arrays that stay on the device, and `Tensors` with `matmul` of
-`Int8`, on `Gpu` and `Cpu.threads()` (`std/kernels`, `std/gpu`). Everything under "Not built" waits
+`Int8`, on `Gpu` and `Cpu.threads()` (`std/gpu/kernels`, `std/gpu`). Everything under "Not built" waits
 for a program that needs it and a measurement.
 
 ## A device is a value, and a protocol is what it can do
@@ -25,7 +25,7 @@ let weights = await dev.fill(1000000, i -> weigh(xs, k, i))
 - A device's impl lives in std or in a library, over its host API: Vulkan,
   Metal, WebGPU, WebNN, CUDA, DirectML. It is an external boundary. The library's
   translator writes the kernel's code and its host function runs it
-  (`docs/compiler.md`), as `std/spirv` and `std/c/gpu.c` do for Vulkan.
+  (`docs/compiler.md`), as `std/gpu/spirv` and `std/c/gpu.c` do for Vulkan.
 - `VYRN_GPU_LOG=1` says which device ran each call.
 
 ## Several GPUs
@@ -69,7 +69,7 @@ let second = await join(b)
   state while the kernel runs. An array of `let mut` state is therefore copied for the device.
 - Any other array is lent: nothing writes or frees it until the kernel ends, so a device may
   read it where it is. A GPU with memory of its own gets a copy. One that uses the program's memory
-  reads an array of 64 KiB or more in place, and writes its results there
+  reads an array of 8 MiB or more in place, and writes its results there
   (`VK_EXT_external_memory_host`). `VYRN_GPU_SHARE=0` copies every array, and `1` shares
   each that the device can read, on any GPU.
 - `start` does not wait, so all its arrays are copied.
@@ -80,7 +80,22 @@ let second = await join(b)
 - While a group shares the lanes of a kernel, the program stands still, in C.
 
 128 MB read and 128 MB written by one kernel on Mesa's lavapipe with 4 cores, a GPU in
-software, took 53 ms shared and 73 to 81 ms copied on 2027-01-01. No integrated GPU was measured.
+software, took 53 ms shared and 73 to 81 ms copied on 2027-01-01.
+
+The integrated GPU of a Ryzen 5 9600X (Windows 11, AMD driver 25.10.30.02) was measured the
+same day. One kernel read an array of each size and wrote another, 9 times a run, in five runs
+with each setting. These are medians in ms:
+
+| Array | First call, shared | First call, copied | Later calls, shared | Later calls, copied |
+| --- | --- | --- | --- | --- |
+| 160 KB | 2.9 | 2.3 | 0.95 | 0.24 |
+| 1.6 MB | 3.2 | 2.6 | 1.06 | 0.54 |
+| 16 MB | 6.9 | 9.6 | 3.1 | 4.3 |
+| 128 MB | 35.6 | 54.8 | 26.8 | 27.3 |
+
+At 160 KB a call with lent arrays took 0.7 ms longer, and with each MB a call with copies lost
+0.12 ms more. So both take as long near 6 MB, and `gpu.c` copies an array of less than 8 MiB. No size
+between 1.6 and 16 MB was measured.
 
 ## What a kernel may run
 
@@ -96,13 +111,13 @@ time holds a function to the rules of every device it may be.
 A type gives one result on every device. `Int64` and narrower integers do so on
 Vulkan. `Float32` does where the driver promises to keep subnormals and signed
 zeros and to round to nearest even, and only such a GPU runs a kernel of it.
-`--set std/spirv.nativeFloat=true` gives that up for a build. A GPU may run integers exactly and
+`--set std/gpu/spirv.nativeFloat=true` gives that up for a build. A GPU may run integers exactly and
 not `Float32`, so a program names the float types it needs: `Gpu.open<Float32>()` is `None` where the
 driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `vyrn check`. `Float16` is a promise of its own: a Tesla T4 makes it and not the one of
 `Float32`, so `Gpu.open<Float16>()` finds it. There the operators of `Float16` are
 instructions of the GPU. On that T4 they made a kernel of 1,000 operations on each of
-4,000,000 numbers take 7 ms, against 112 ms as `std/narrow` computes them, and a sum of
+4,000,000 numbers take 7 ms, against 112 ms as `std/narrow-numbers` computes them, and a sum of
 256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each run of 256
 elements from its first, then `zero` and the runs' answers in order. So a sum of
 `Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
@@ -184,9 +199,9 @@ threads of a 2.0 GHz Xeon, best of 11 interleaved runs, in microseconds:
 | collatz | 4,000 | 1,035 | 545 | 681 |
 | collatz | 16,000 | 1,163 | 1,683 | 2,940 |
 | collatz | 4,000,000 | 44,367 | 407,634 | 902,386 |
-| mandelbrot, `--set std/spirv.nativeFloat=true` | 16,000 | 1,995 | 1,357 | 1,861 |
-| mandelbrot, `--set std/spirv.nativeFloat=true` | 64,000 | 2,424 | 5,014 | 7,385 |
-| mandelbrot, `--set std/spirv.nativeFloat=true` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
+| mandelbrot, `--set std/gpu/spirv.nativeFloat=true` | 16,000 | 1,995 | 1,357 | 1,861 |
+| mandelbrot, `--set std/gpu/spirv.nativeFloat=true` | 64,000 | 2,424 | 5,014 | 7,385 |
+| mandelbrot, `--set std/gpu/spirv.nativeFloat=true` | 4,000,000 | 17,168 | 363,089 | 1,000,376 |
 | `i * k + 1` | 256,000 | 1,918 | 2,615 | 1,176 |
 | `i * k + 1` | 4,000,000 | 29,587 | 42,756 | 20,062 |
 
@@ -200,9 +215,9 @@ those of the RTX runs:
 | collatz | 16,000 | 553 | 1,677 | 392 | 1,221 |
 | collatz | 64,000 | 566 | 4,989 | 828 | 5,136 |
 | collatz | 4,000,000 | 4,028 | 293,844 | 49,435 | 371,431 |
-| mandelbrot, `--set std/spirv.nativeFloat=true` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
-| mandelbrot, `--set std/spirv.nativeFloat=true` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
-| mandelbrot, `--set std/spirv.nativeFloat=true` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
+| mandelbrot, `--set std/gpu/spirv.nativeFloat=true` | 256,000 | 2,193 | 2,661 | 1,963 | 8,066 |
+| mandelbrot, `--set std/gpu/spirv.nativeFloat=true` | 1,000,000 | 4,874 | 8,450 | 9,350 | 51,938 |
+| mandelbrot, `--set std/gpu/spirv.nativeFloat=true` | 4,000,000 | 16,117 | 31,926 | 48,615 | 361,199 |
 | `i * k + 1` | 1,000,000 | 1,495 | 1,904 | 2,359 | 1,245 |
 | `i * k + 1` | 4,000,000 | 4,302 | 5,109 | 10,706 | 5,085 |
 | `reduce` of `a + b` | 64,000 | 1,099 | 1,042 | 374 | 5 |
@@ -322,7 +337,7 @@ a lambda:
   module state and no unbounded loop, and its refusal names the chain of calls.
   By its rule a failed check, such as an index out of bounds, is no effect: a
   lane that fails one says so, and the CPU runs the lanes in order to report the
-  first, as `std/par` does. A protocol's member may state a bound:
+  first, as `std/parallel` does. A protocol's member may state a bound:
   `fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap)`. An impl has it too, and may admit more for its own callers, so
   `Cpu.threads()` alone may take a function that allocates, and a `Device` takes
   what every device can run.

@@ -1,6 +1,6 @@
 // Arithmetic on a run-time integer wraps, so a theorem knows nothing of its
 // answer: each claim here holds of integers and is false of a wrapping one.
-import { Ordered, Ring, Semiring } from "std/arith"
+import { Ordered, Ring, Semiring } from "std/logic/arithmetic"
 
 // False at 0 and 128.
 theorem sum(a: UInt8, b: UInt8) where a + a == b + b ==> a == b {

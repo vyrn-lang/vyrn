@@ -1,5 +1,5 @@
-import { staticHref } from "std/static"
-import { Head, meta } from "std/ui"
+import { staticHref } from "std/web/static-site"
+import { Head, meta } from "std/web/pages"
 import { metaOf } from "./meta"
 import { areas, covers, menu, siteDescription } from "./site"
 import { Markup, A } from "std/html"
@@ -10,7 +10,14 @@ export fn pageHead(title: String) -> Head {
 }
 
 export fn pageHeadWith(title: String, description: String) -> Head {
-    return Head { title: Some(title.copy()), root: [], nodes: [meta("viewport", "width=device-width, initial-scale=1"), meta("description", description)] }
+    return Head {
+        title: Some(title.copy()),
+        root: [],
+        nodes: [
+            meta("viewport", "width=device-width, initial-scale=1"),
+            meta("description", description),
+        ],
+    }
 }
 
 /// The head of the page at `path`, a component whose row is in the site's data.
@@ -59,7 +66,18 @@ export fn navHere(r: NavRow, path: String) -> String {
 }
 
 test "a documentation page marks Docs or the row of its area, and the home page nothing" {
-    for at in [["/docs", "Docs"], ["/docs/std/json", "Docs"], ["/guide", "Docs"], ["/web/views", "Docs"], ["/tooling/editors", "Docs"], ["/vyx", "Vyx"], ["/vyx/button", "Vyx"], ["/explore/shelf", "Explore"], ["/install", ""], ["/", ""]] {
+    for at in [
+        ["/docs", "Docs"],
+        ["/docs/std/json", "Docs"],
+        ["/guide", "Docs"],
+        ["/web/views", "Docs"],
+        ["/tooling/editors", "Docs"],
+        ["/vyx", "Vyx"],
+        ["/vyx/button", "Vyx"],
+        ["/explore/shelf", "Explore"],
+        ["/install", ""],
+        ["/", ""],
+    ] {
         let mut marked = ""
         for r in navRows() {
             marked = marked + (if navHere(r, at[0]) == "" { "" } else { r.label.copy() })

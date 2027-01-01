@@ -76,7 +76,7 @@ pub fn arms(e: &Expr) -> Vec<&Expr> {
 }
 
 /// Whether `ty` indexes through the seeded row rather than a user `impl`:
-/// std/builtins implements `Index` for it. It allocates nothing, because
+/// std/types/builtins implements `Index` for it. It allocates nothing, because
 /// every `a[i]` asks it.
 pub fn is_builtin_container(ty: &Type) -> bool {
     *ty == Type::Err || crate::prelude::keyed(crate::prelude::Role::Index, ty).is_some()

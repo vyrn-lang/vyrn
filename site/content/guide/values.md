@@ -55,7 +55,7 @@ Division of an integer by zero stops the program.
 
 | For | Use |
 | --- | --- |
-| a float with two decimals | `toFixed(x, 2)` from [std/num](/docs/std/num.html) |
+| a float with two decimals | `toFixed(x, 2)` from [std/numbers](/docs/std/numbers.html) |
 | whole numbers of any size | [std/bigint](/docs/std/bigint.html) |
 | `min`, `max`, `pow`, logarithms, trigonometry | [std/math](/docs/std/math.html) |
 

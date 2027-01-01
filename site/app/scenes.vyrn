@@ -1,6 +1,9 @@
 /// The drawings of the main page, in the colour of their group. The note of a tab says the
 /// same in words, so a drawing is hidden from a screen reader.
-import { Bare, Bit, Board, Browser, Columns, Count, Drawing, Figure, Figures, Gate, Grid, Lane, Lanes, Line, Odds, Parsed } from "./shape"
+import {
+    Bare, Bit, Board, Browser, Columns, Count, Drawing, Figure, Figures, Gate, Grid, Lane, Lanes,
+    Line, Odds, Parsed,
+} from "./shape"
 import { escapeHtml } from "./code"
 import { max } from "std/math"
 import { Markup, TrustedMarkup } from "std/html"
@@ -25,7 +28,8 @@ fn gateHtml(values: Array<Count>, least: Int64, most: Int64) -> String {
     let mut out = "<div class=\"gate\" aria-hidden=\"true\" style=\"--least:\{least * 100 / most}%\"><u><b>\{least}</b></u>"
     for i in 0..values.length {
         let tone = if values[i] < least { "bad" } else { "good" }
-        out = out + "<i class=\"\{tone}\" style=\"--v:\{values[i] * 100 / most}%;--i:\{i}\">\{values[i]}</i>"
+        out = out
+            + "<i class=\"\{tone}\" style=\"--v:\{values[i] * 100 / most}%;--i:\{i}\">\{values[i]}</i>"
     }
     return out + "</div>"
 }
@@ -35,10 +39,12 @@ fn columnsHtml(values: Array<Count>, find: Int64, broken: Int64) -> String {
     for v in values {
         most = max(most, v)
     }
-    let mut out = "<div class=\"columns\" aria-hidden=\"true\" style=\"--find:\{find * 100 / most}%\">"
+    let mut out =
+        "<div class=\"columns\" aria-hidden=\"true\" style=\"--find:\{find * 100 / most}%\">"
     for i in 0..values.length {
         let bad = if i >= broken { " class=\"bad\"" } else { "" }
-        out = out + "<i\{bad} style=\"--h:\{values[i] * 100 / most}%;--i:\{i}\"><b>\{values[i]}</b></i>"
+        out = out
+            + "<i\{bad} style=\"--h:\{values[i] * 100 / most}%;--i:\{i}\"><b>\{values[i]}</b></i>"
     }
     return out + "<u><b>\{find}</b></u></div>"
 }
@@ -58,7 +64,8 @@ fn figuresHtml(figures: Array<Figure>) -> String {
     for i in 0..figures.length {
         let says = figures[i].says.copy()
         let bad = if says == "" { " class=\"bad\"" } else { "" }
-        out = out + "<div\{bad} style=\"--i:\{i}\"><i class=\"\{figures[i].kind}\"></i><b>\{if says == "" { "?" } else { escapeHtml(says) }}</b></div>"
+        out = out
+            + "<div\{bad} style=\"--i:\{i}\"><i class=\"\{figures[i].kind}\"></i><b>\{if says == "" { "?" } else { escapeHtml(says) }}</b></div>"
     }
     return out + "</div>"
 }
@@ -75,7 +82,8 @@ fn boardHtml(effects: Array<Line>, lit: Array<Line>) -> String {
 fn lanesHtml(lanes: Array<Lane>) -> String {
     let mut out = "<div class=\"threads\" aria-hidden=\"true\">"
     for lane in lanes {
-        out = out + "<div><span>\{escapeHtml(lane.name)}</span><b>\{escapeHtml(lane.gets)}</b><i></i><b class=\"done\">\{escapeHtml(lane.gives)}</b></div>"
+        out = out
+            + "<div><span>\{escapeHtml(lane.name)}</span><b>\{escapeHtml(lane.gets)}</b><i></i><b class=\"done\">\{escapeHtml(lane.gives)}</b></div>"
     }
     return out + "</div>"
 }
@@ -83,7 +91,8 @@ fn lanesHtml(lanes: Array<Lane>) -> String {
 fn parsedHtml(bits: Array<Bit>) -> String {
     let mut out = "<div class=\"parsed\" aria-hidden=\"true\">"
     for i in 0..bits.length {
-        out = out + "<span class=\"\{bits[i].tone}\" style=\"--i:\{i}\"><b>\{escapeHtml(bits[i].text)}</b><small>\{escapeHtml(bits[i].name)}</small></span>"
+        out = out
+            + "<span class=\"\{bits[i].tone}\" style=\"--i:\{i}\"><b>\{escapeHtml(bits[i].text)}</b><small>\{escapeHtml(bits[i].name)}</small></span>"
     }
     return out + "</div>"
 }

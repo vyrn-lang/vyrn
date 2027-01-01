@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { parMap } from "std/par"
+import { parallelMap } from "std/parallel"
 
 // The copy of a function value runs the copies of what it captures, and only of that. Each
 // case has a function type of its own, and only the last one captures a tag.
@@ -18,13 +18,13 @@ fn main() -> Int64 {
     let xs: Array<Int64> = [1, 2]
     let tag = Tag { name: "a\{1}" }
     let k = 2
-    print(parMap(xs, n -> n + k).length)
+    print(parallelMap(xs, n -> n + k).length)
 
     let plain: Array<fn(String) -> Int64> = [s -> s.byteLength + k]
-    print(parMap(xs, n -> plain.copy().length + n).length)
+    print(parallelMap(xs, n -> plain.copy().length + n).length)
 
     let tagged: Array<fn(Bool) -> Int64> = [b -> size(tag)]
     print(tagged.copy().length)
-    print(parMap(xs, n -> tagged.copy().length + n).length)
+    print(parallelMap(xs, n -> tagged.copy().length + n).length)
     return 0
 }

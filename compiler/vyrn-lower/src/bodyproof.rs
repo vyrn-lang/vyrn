@@ -1,8 +1,8 @@
-//! The proof that a body ends as it must, over std/bodymodel's model of one.
+//! The proof that a body ends as it must, over std/logic/body-model's model of one.
 //!
 //! [`prove`] writes the body's statements as a `Step` of the model, walks them
 //! forward from a state whose every word and array is a local of the logic,
-//! and builds the proof of `wp`, the condition std/bodymodel's `runs` shows
+//! and builds the proof of `wp`, the condition std/logic/body-model's `runs` shows
 //! enough. Each value the walk holds is kept three ways: the logic's term, its
 //! shape over atoms, and its polynomial, by which the search finds each
 //! certificate. Nothing the search does is trusted: the kernel checks the
@@ -62,7 +62,7 @@ pub(crate) fn with_logic<T>(f: impl FnOnce(&mut Logic) -> T) -> T {
     out
 }
 
-/// What a value is built of, as `std.arith.Signed` reads it.
+/// What a value is built of, as `std.logic.arithmetic.Signed` reads it.
 #[derive(Debug)]
 enum Shape {
     Num(u128),
@@ -370,7 +370,7 @@ const ANY: &str = "any value";
 const WITNESS: usize = 6;
 const TRIED: usize = 20_000;
 
-const MODEL: &str = "std.bodymodel";
+const MODEL: &str = "std.logic.body-model";
 
 /// `Int`'s operation of the protocol of `role`, which `module` gives it.
 fn on_int(lg: &mut Logic, module: &str, role: Role) -> ExprId {

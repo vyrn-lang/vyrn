@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Redis, RedisError } from "std/redis"
+import { Redis, RedisError } from "std/database/redis"
 
 export fn follow(server: Redis) -> Result<Unit, RedisError> {
     let mut news = await server.subscribe(["news"])?

@@ -1,4 +1,4 @@
-//! Tests JSON's two writers. The inline suites of `std/json` and `std/jsonread`
+//! Tests JSON's two writers. The inline suites of `std/json` and `std/json/reader`
 //! run in `std_suite.rs`.
 
 use std::path::{Path, PathBuf};
@@ -197,7 +197,7 @@ fn the_json_writer_does_not_copy_once_per_element() {
 
 /// `examples/jsondecbytes.vyrn` pins `fromJson`'s `Issue`s, their order and the
 /// parse-error wording, where two readers differ. One block pins three rows where
-/// `std/jsonread` reads the same input differently.
+/// `std/json/reader` reads the same input differently.
 #[test]
 fn fromjson_byte_pins_hold() {
     let example = repo_file("examples/jsondecbytes.vyrn");

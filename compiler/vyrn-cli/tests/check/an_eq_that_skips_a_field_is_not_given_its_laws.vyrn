@@ -1,6 +1,6 @@
 // An `==` that ignores a field is no equality: the proof `LawfulEq` gives
 // an impl that writes none does not hold for it, so the impl is refused.
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 type Tagged = { x: Int64, note: Int64 }
 

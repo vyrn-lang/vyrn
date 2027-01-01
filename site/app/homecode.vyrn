@@ -1,6 +1,6 @@
 import { highlightRows } from "./hl"
 import { quotedList, branch, entriesOf, lookup } from "./gensrc"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 import { assertEq } from "std/assert"
 
 /// The files of the main page: those of `home`, with the output recorded in the `.stdout`
@@ -37,7 +37,11 @@ export gen fn homeCode(home: String, checks: String, prefix: String, manual: Str
         let file = entry.replace(prefix, "")
         lines.push(rowsOf(file, (readFile(checks + "/" + entry) ?? "").replace(prefix, "")))
         if file.endsWith(".vyrn") {
-            says.push(saidOf(file, (readFile(checks + "/" + entry.replace(".vyrn", ".stderr")) ?? "").replace(prefix, "")))
+            says.push(saidOf(
+                file,
+                (readFile(checks + "/" + entry.replace(".vyrn", ".stderr"))
+                    ?? "").replace(prefix, ""),
+            ))
             refused.push(branch("file", file, vyrn"true"))
         }
     }

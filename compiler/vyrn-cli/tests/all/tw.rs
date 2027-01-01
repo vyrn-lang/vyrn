@@ -1,4 +1,4 @@
-//! The `std/tw` theme utility-class generator, through the `vyrn`
+//! The `std/web/utility-css` theme utility-class generator, through the `vyrn`
 //! binary. The generator cache is disabled so a stale entry never masks a
 //! regression.
 
@@ -64,19 +64,19 @@ fn emit_gen_shows_the_synthesized_theme_module() {
         &src[..src.len().min(400)]
     );
 
-    // TwClass factors the bounded prefixes over the base-class alternation.
+    // UtilityClass factors the bounded prefixes over the base-class alternation.
     assert!(
-        src.contains("export type TwClass = String where value =~ \"((md:)?(hover:|focus:)?("),
-        "TwClass finite type header not found"
+        src.contains("export type UtilityClass = String where value =~ \"((md:)?(hover:|focus:)?("),
+        "UtilityClass finite type header not found"
     );
-    // Tw: a space-separated sequence of single classes (`class( class)*`).
+    // UtilityClasses: a space-separated sequence of single classes (`class( class)*`).
     assert!(
-        src.contains("export type Tw = String where value =~ \"("),
-        "Tw type"
+        src.contains("export type UtilityClasses = String where value =~ \"("),
+        "UtilityClasses type"
     );
     assert!(
         src.contains(")( ("),
-        "Tw sequence loop (space-separated repetition)"
+        "UtilityClasses sequence loop (space-separated repetition)"
     );
 
     // In family order.
@@ -87,7 +87,7 @@ fn emit_gen_shows_the_synthesized_theme_module() {
 
     // `.copy()`, because the `Attr` this builds holds `c` and outlives the call.
     assert!(
-        src.contains("export fn cls(c: Tw) -> Attr {\n    return Cls(c.copy())"),
+        src.contains("export fn cls(c: UtilityClasses) -> Attr {\n    return Cls(c.copy())"),
         "cls bridge"
     );
     assert!(src.contains("export fn css() -> String"), "css()");
@@ -108,8 +108,8 @@ fn a_typoed_class_literal_fails_check() {
     write(&dir.join("theme.json"), GOOD_THEME);
     write(
         &dir.join("app.vyrn"),
-        "import { tw } from \"std/tw\"\n\
-         import * as theme from tw(\"./theme.json\")\n\
+        "import { utilityCss } from \"std/web/utility-css\"\n\
+         import * as theme from utilityCss(\"./theme.json\")\n\
          import { Attr, Cls } from \"std/html\"\n\
          fn main() -> Int64 {\n\
          let c: Attr = theme.cls(\"px-2 bg-brnd-500\")\n\
@@ -128,8 +128,8 @@ fn a_typoed_class_literal_fails_check() {
     let err =
         String::from_utf8_lossy(&out.stderr).to_string() + &String::from_utf8_lossy(&out.stdout);
     assert!(
-        err.contains("does not satisfy `Tw`"),
-        "expected the Tw validation diagnostic, got:\n{err}"
+        err.contains("does not satisfy `UtilityClasses`"),
+        "expected the UtilityClasses validation diagnostic, got:\n{err}"
     );
     assert!(
         err.contains("bg-brnd-500"),
@@ -143,8 +143,8 @@ fn a_valid_class_literal_checks_clean() {
     write(&dir.join("theme.json"), GOOD_THEME);
     write(
         &dir.join("app.vyrn"),
-        "import { tw } from \"std/tw\"\n\
-         import * as theme from tw(\"./theme.json\")\n\
+        "import { utilityCss } from \"std/web/utility-css\"\n\
+         import * as theme from utilityCss(\"./theme.json\")\n\
          import { Attr, Cls } from \"std/html\"\n\
          fn main() -> Int64 {\n\
          let c: Attr = theme.cls(\"px-2 rounded bg-brand-500 md:hover:bg-brand-600\")\n\
@@ -172,8 +172,8 @@ fn an_unknown_theme_key_fails_generation() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { tw } from \"std/tw\"\n\
-         import * as theme from tw(\"./theme.json\")\n\
+        "import { utilityCss } from \"std/web/utility-css\"\n\
+         import * as theme from utilityCss(\"./theme.json\")\n\
          fn main() -> Int64 { return 0 }\n",
     );
     let out = vyrn()
@@ -199,8 +199,8 @@ fn a_non_string_leaf_fails_generation() {
     write(&dir.join("theme.json"), "{ \"spacing\": { \"2\": 8 } }");
     write(
         &dir.join("app.vyrn"),
-        "import { tw } from \"std/tw\"\n\
-         import * as theme from tw(\"./theme.json\")\n\
+        "import { utilityCss } from \"std/web/utility-css\"\n\
+         import * as theme from utilityCss(\"./theme.json\")\n\
          fn main() -> Int64 { return 0 }\n",
     );
     let out = vyrn()
@@ -227,8 +227,8 @@ fn an_unsafe_class_name_fails_generation() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { tw } from \"std/tw\"\n\
-         import * as theme from tw(\"./theme.json\")\n\
+        "import { utilityCss } from \"std/web/utility-css\"\n\
+         import * as theme from utilityCss(\"./theme.json\")\n\
          fn main() -> Int64 { return 0 }\n",
     );
     let out = vyrn()
@@ -272,8 +272,8 @@ fn a_forging_breakpoint_key_fails_generation() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { tw } from \"std/tw\"\n\
-         import * as theme from tw(\"./theme.json\")\n\
+        "import { utilityCss } from \"std/web/utility-css\"\n\
+         import * as theme from utilityCss(\"./theme.json\")\n\
          import { Attr, Cls } from \"std/html\"\n\
          fn main() -> Int64 {\n\
          let c: Attr = theme.cls(\"evbg-white\")\n\
@@ -307,8 +307,8 @@ fn a_css_injecting_value_fails_generation() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { tw } from \"std/tw\"\n\
-         import * as theme from tw(\"./theme.json\")\n\
+        "import { utilityCss } from \"std/web/utility-css\"\n\
+         import * as theme from utilityCss(\"./theme.json\")\n\
          fn main() -> Int64 { return 0 }\n",
     );
     let out = vyrn()

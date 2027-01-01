@@ -13,7 +13,8 @@ fn mapped<A, B>(xs: List<A>, f: fn(A) -> B) -> List<B> {
     }
 }
 
-theorem mappedNext<A, B>(xs: List<A>, v: A, f: fn(A) -> B) where mapped(append(xs, Cons(v, Nil)), f) == append(mapped(xs, f), Cons(f(v), Nil)) {
+theorem mappedNext<A, B>(xs: List<A>, v: A, f: fn(A) -> B)
+        where mapped(append(xs, Cons(v, Nil)), f) == append(mapped(xs, f), Cons(f(v), Nil)) {
     induction xs {
         Nil => simp(append, mapped),
         Cons(h, t), ih => simp(append, mapped, ih),

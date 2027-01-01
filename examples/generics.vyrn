@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 fn id<T>(x: T) -> T {
     return x.copy()
@@ -74,8 +74,14 @@ fn main() -> Int64 {
     print(e.back[0]) // z
     let bag = Bag { one: Some(5), many: ["k": 6] }
     // The `- 1` after a match block is on purpose: it keeps the binary-minus shape in the corpus.
-    print(match bag.many["k"] { Some(v) => v, None => 0 } - 1) // 5
-    print(match bag.one { Some(v) => v, None => 0 }) // 5
+    print(match bag.many["k"] {
+        Some(v) => v,
+        None => 0,
+    } - 1) // 5
+    print(match bag.one {
+        Some(v) => v,
+        None => 0,
+    }) // 5
     let nested = Boxed { inner: Box { value: 40 } }
     print(nested.inner.value + 2) // 42
     let fixed = Fixed { xs: [3, 4] }
@@ -83,7 +89,10 @@ fn main() -> Int64 {
     let small = Small { xs: [8] }
     print(small.xs[0]) // 8
     let outcome = Outcome { r: Ok(9) }
-    print(match outcome.r { Ok(v) => v, Err(m) => 0 }) // 9
+    print(match outcome.r {
+        Ok(v) => v,
+        Err(m) => 0,
+    }) // 9
     let t1 = Tagged { tag: "ab", width: widthOf }
     let t2 = Tagged { width: widthOf, tag: "cde" }
     let w1 = t1.width

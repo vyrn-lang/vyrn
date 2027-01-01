@@ -286,7 +286,7 @@ fn native_bench_reports_the_expected_shape() {
 #[test]
 #[ignore = "needs clang; run explicitly: cargo test -p vyrn-cli --test benching -- --ignored"]
 fn a_root_function_does_not_replace_a_std_module_private_of_the_same_name() {
-    // The harness formats its timings with `std/bench`'s private `twoDecimals`.
+    // The harness formats its timings with `std/test/benchmark`'s private `twoDecimals`.
     // The loader's name-privacy rename keeps a root function of the
     // same name from replacing it.
     let dir = scratch("private-collision");
@@ -335,7 +335,7 @@ import { print } from \"std/io\"\n",
 #[test]
 #[ignore = "needs clang; run explicitly: cargo test -p vyrn-cli --test benching -- --ignored"]
 fn a_root_private_may_share_a_name_with_an_injected_module_private() {
-    // `peek` and `step` are private to `std/jsonread`, which the harness pulls in.
+    // `peek` and `step` are private to `std/json/reader`, which the harness pulls in.
     // A root `peek` over a different record shape must not be coerced to theirs.
     let dir = scratch("loud-collision");
     let file = dir.join("b.vyrn");
@@ -381,7 +381,7 @@ fn a_root_private_may_share_a_name_with_an_injected_module_private() {
 #[ignore = "needs clang; run explicitly: cargo test -p vyrn-cli --test benching -- --ignored"]
 fn no_private_name_of_an_injected_module_is_reserved() {
     let mut names: Vec<String> = Vec::new();
-    for module in ["bench", "time", "json", "jsonread"] {
+    for module in ["test/benchmark", "time", "json", "json/reader"] {
         let src = std::fs::read_to_string(repo_root().join(format!("std/{module}.vyrn")))
             .unwrap_or_else(|e| panic!("cannot read std/{module}.vyrn: {e}"));
         for line in src.lines() {

@@ -44,7 +44,7 @@ fn main() -> Int64 {
     calls = 0
     match Some("arm") {
         Some(word) => ys[next(calls)].push(word.copy()),
-        None => {}
+        None => {},
     }
     print("push in an arm: \{calls} call, \{ys[0].length} and \{ys[1].length} rows")
 

@@ -113,7 +113,7 @@ rows from `VYRN_WASM_MANIFEST=write`.
 | release walk of a container | rel_body 153, rel_word 29, rel_for 25 | free | (all) | (all) |
 
 Index, length and for (walk 68, length_of 37, elem_addr 10, load_elem 17) are
-the intrinsic members std/builtins declares. They are one or two loads; they
+the intrinsic members std/types/builtins declares. They are one or two loads; they
 stay intrinsic and only change to read named header fields.
 
 Which ones the licence lets move. The brief's licence is "fuel and manifest
@@ -157,7 +157,7 @@ Invariants:
   every array offset. An intrinsic type is not a record, so the record
   interchangeability rule does not reach it.
 - Only std/runtime and the type's home module name the fields; the loader's
-  existing std/mem fence is the audience. A program sees no field.
+  existing std/runtime/memory fence is the audience. A program sees no field.
 - A String value is the address of its bytes; its header is the declared
   fields, ending at that address; the bytes end in a NUL. One Rust rule
   (the Ptr leaf plus a header of the declared size) states this.
@@ -166,7 +166,7 @@ Invariants:
 
 A test writes `vyrn-frontend/src/prelude/layouts.rs` from the four
 declarations, as the_built_in_impls_are_fresh writes built_in.rs from
-std/builtins: no compile parses std, and the table costs no allocation. The
+std/types/builtins: no compile parses std, and the table costs no allocation. The
 file holds, per type, the leaves in order and one named index per field:
 
 ```
@@ -195,7 +195,7 @@ An operation becomes a generic Vyrn body in std/runtime, reached through the
 existing route: the std/methods declaration stays `intrinsic fn` with its
 result clause, so the clause stays a counted postulate (the decision of
 2026-11-29: the prover has no memory model), and its intrinsic_ops row is
-Spec::Routes to the body. The body needs five typed intrinsics in std/mem,
+Spec::Routes to the body. The body needs five typed intrinsics in std/runtime/memory,
 which are the bottom the emitter keeps:
 - `sizeOf<T>() -> Int32`, the stride;
 - `loadAt<T>(addr: Int32) -> T` and `storeAt<T>(addr: Int32, v: consume T)`,
@@ -293,8 +293,8 @@ existing routed rows (fs$readFile style), std-names grows by one per
 operation, about 20; I recommend against.
 
 D7. The typed memory intrinsics. Recommendation: sizeOf<T>, loadAt<T>,
-storeAt<T>, releaseAt<T> and copyAt<T> in std/mem, fenced to std/runtime like
-the rest of std/mem. Nothing below them moves.
+storeAt<T>, releaseAt<T> and copyAt<T> in std/runtime/memory, fenced to std/runtime like
+the rest of std/runtime/memory. Nothing below them moves.
 
 D8. Inline or call. Recommendation: no inliner before the S3 measurement. If
 push holds, the array and string families move as calls. The Map paths wait
@@ -309,7 +309,8 @@ layouts no std module declares. Stream can get a declaration later.
 
 D10. The two runtime heap numbers (476, 8768) duplicated in direct.rs and
 wasm.rs. Recommendation: std/runtime declares them as module constants and
-the same written table carries them, in S1.
+the same written table carries them, in S1. Done as fields: `std/runtime` states
+its words as the `intrinsic type Heap`, so no number is written twice.
 
 D11. The map key column (kind 0, 1, 2 and the stride 4, 8, klen), stated in
 MapKey and in mapKeyStride. Recommendation: std/runtime is its home and the

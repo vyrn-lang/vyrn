@@ -1,7 +1,7 @@
 import { print } from "std/io"
 import { el, text, toHtmlString, Html } from "std/html"
-import { tw } from "std/tw"
-import { cls } from tw("./theme.json")
+import { utilityCss } from "std/web/utility-css"
+import { cls } from utilityCss("./theme.json")
 
 fn card(title: String) -> Html {
     return el("div", [cls("p-4 bg-paper text-ink rounded md:p-2")], [text(title.copy())])

@@ -26,7 +26,7 @@ fn cells(m: Mark) -> Int64 where value >= 0 {
 /// tag and payload.
 fn indexOf(xs: Array<Int64>, key: Int64) -> Option<Int64> {
     let mut i = 0
-    while i < xs.length where 0 <= i && i <= xs.length {
+    while i < xs.length where 0 <= i <= xs.length {
         if xs[i] < key {
             i = i + 1
         } else if key < xs[i] {

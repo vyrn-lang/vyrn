@@ -1,4 +1,4 @@
-//! `std/syntax`: the parser a grammar writes, run as a program and held to the
+//! `std/generator/syntax`: the parser a grammar writes, run as a program and held to the
 //! formatter. `examples/syntaxjson.vyrn` is the fixture every other gate runs.
 
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ fn grammar_dir() -> PathBuf {
 }
 
 fn format_grammar() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/syntax.syntax")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/generator/syntax.syntax")
 }
 
 fn written(grammar: &Path) -> String {
@@ -44,7 +44,7 @@ fn run_beside_the_grammars(stem: &str, main: &str) -> (Option<i32>, String) {
     (out.status.code(), text)
 }
 
-const SELF: &str = r#"import { syntax, SyntaxError } from "std/syntax"
+const SELF: &str = r#"import { syntax, SyntaxError } from "std/generator/syntax"
 import { parseFile, Row } from syntax("./syntax.syntax")
 
 fn say(text: String) -> String {
@@ -63,7 +63,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from "std/io"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 "#;
 
 #[test]
@@ -73,8 +73,13 @@ fn the_format_grammar_reads_itself_and_vyrn_and_refuses_two_errors() {
     assert_eq!(got, (Some(0), want.to_string()));
 }
 
+/// Its lines are as long as the rules make them.
 #[test]
 fn a_written_parser_is_what_the_formatter_writes() {
+    let style = vyrn_frontend::fmt::Style {
+        width: u32::MAX,
+        ..Default::default()
+    };
     let grammars = [
         format_grammar(),
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/syntaxjson.syntax"),
@@ -82,7 +87,7 @@ fn a_written_parser_is_what_the_formatter_writes() {
     ];
     for grammar in grammars {
         let text = written(&grammar);
-        let formatted = vyrn_frontend::fmt::fmt(&text).expect("the written parser parses");
+        let formatted = vyrn_frontend::fmt::fmt(&text, &style).expect("the written parser parses");
         assert!(text == formatted, "{}", grammar.display());
     }
 }
@@ -103,7 +108,7 @@ fn a_written_parser_reports_a_broken_line_in_its_sentence() {
         ("toy.errors/en.json", "{ \"expected\": \"{$found} cannot stand here\" }"),
         (
             "toy.vyrn",
-            "import { syntaxReport } from \"std/syntax\"\nimport * as toy from syntaxReport(\"./toy.syntax\")\n",
+            "import { syntaxReport } from \"std/generator/syntax\"\nimport * as toy from syntaxReport(\"./toy.syntax\")\n",
         ),
         ("broken.toy", "pay 1\npay x\n"),
         ("comma.toy", "pay 1,2\n"),
@@ -155,7 +160,7 @@ fn a_catalogue_member_that_is_no_sentence_is_refused_at_the_catalogue() {
         ("toy.errors/en.json", "{ \"expected\": 3 }"),
         (
             "main.vyrn",
-            "import { syntaxReport } from \"std/syntax\"\nimport * as toy from syntaxReport(\"./toy.syntax\")\n\nfn main() -> Int64 {\n    return 0\n}\n",
+            "import { syntaxReport } from \"std/generator/syntax\"\nimport * as toy from syntaxReport(\"./toy.syntax\")\n\nfn main() -> Int64 {\n    return 0\n}\n",
         ),
     ];
     for (name, text) in files {

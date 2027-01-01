@@ -13,7 +13,7 @@ fn length<T>(xs: List<T>) -> Nat {
 }
 
 theorem lengthAppend<T>(xs: List<T>, ys: List<T>)
-where length(append(xs, ys)) == length(xs) + length(ys) {
+        where length(append(xs, ys)) == length(xs) + length(ys) {
     induction xs {
         Nil => simp(append, length) omega,
         Cons(h, t), ih => simp(append, length, ih) omega,

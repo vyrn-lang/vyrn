@@ -25,7 +25,7 @@
 /// value.
 
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// The variables `text` sets, or a message with the number of the first line that is
 /// wrong.
@@ -40,7 +40,9 @@ export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
         let end = lineEnd(text, at)
         if at < end && text[at] != '#' {
             let mut from = at
-            if from + 6 < end && (text.slice(from, from + 6) ?? "") == "export" && blank(text[from + 6]) {
+            if from + 6 < end
+                    && (text.slice(from, from + 6) ?? "") == "export"
+                    && blank(text[from + 6]) {
                 from = blanks(text, from + 6)
             }
             let mut to = from
@@ -56,7 +58,10 @@ export fn parseEnvFile(text: String) -> Result<Map<String, String>, String> {
                 return Err("line \{start}: the quote is not closed")
             }
             let rest = blanks(text, v.next)
-            if rest < text.byteLength && text[rest] != '\n' && text[rest] != '\r' && text[rest] != '#' {
+            if rest < text.byteLength
+                    && text[rest] != '\n'
+                    && text[rest] != '\r'
+                    && text[rest] != '#' {
                 return Err("line \{start}: text after the closing quote")
             }
             while at < v.next {
@@ -114,17 +119,23 @@ fn quoted(text: String, at: Int64) -> Value {
         if c == '\\' && quote == '"' && i < text.byteLength {
             let e = text[i]
             i = i + 1
-            if e == 'n' {
-                out.push('\n')
-            } else if e == 'r' {
-                out.push('\r')
-            } else if e == 't' {
-                out.push('\t')
-            } else if e == '"' || e == '\\' {
-                out.push(e)
-            } else {
-                out.push(c)
-                out.push(e)
+            match e {
+                'n' => {
+                    out.push('\n')
+                }
+                'r' => {
+                    out.push('\r')
+                }
+                't' => {
+                    out.push('\t')
+                }
+                '"' | '\\' => {
+                    out.push(e)
+                }
+                _ => {
+                    out.push(c)
+                    out.push(e)
+                }
             }
         } else {
             out.push(c)
@@ -180,7 +191,10 @@ fn told(text: String) -> String {
 }
 
 test "names, values, comments and quotes" {
-    assertEq(told("# c\n\nA=1\r\n  B = two words # note\nexport C=\nD=a#b"), "A=[1] B=[two words] C=[] D=[a#b]")
+    assertEq(
+        told("# c\n\nA=1\r\n  B = two words # note\nexport C=\nD=a#b"),
+        "A=[1] B=[two words] C=[] D=[a#b]",
+    )
     assertEq(told("A='x \\n # y' # c\nB=\"q\\\"\\n\\$z\"\nA=2"), "A=[2] B=[q\"\n\\$z]")
     assertEq(told("K=\"one\ntwo\"\nL=3"), "K=[one\ntwo] L=[3]")
     assertEq(told(""), "")
@@ -192,5 +206,8 @@ test "a line that sets nothing is refused by its number" {
     assertEq(told("1A=1"), "line 1: expected `NAME=value`")
     assertEq(told("A=\"x\ny\"\nB='open\n"), "line 3: the quote is not closed")
     assertEq(told("A='x' y"), "line 1: text after the closing quote")
-    assert(match readEnvFile("no/such.env") { Ok(_) => false, Err(_) => true })
+    assert(match readEnvFile("no/such.env") {
+        Ok(_) => false,
+        Err(_) => true,
+    })
 }

@@ -112,10 +112,10 @@ site/guide/induction.vyrn	exported	4	10	15
 site/guide/laws.vyrn	exported	5	119	148
 site/play/proof/main.vyrn	exported	1	6	11
 site/refused/unproved.vyrn	refused	-	-	-
-std/arith.vyrn	exported	197	272	316
-std/bodymodel.vyrn	exported	228	577	676
-std/lawful.vyrn	exported	34	83	101
+std/logic/arithmetic.vyrn	exported	197	272	316
+std/logic/array-model.vyrn	exported	91	296	335
+std/logic/body-model.vyrn	exported	228	577	676
+std/logic/lawful-equality.vyrn	exported	34	83	101
+std/logic/map-model.vyrn	exported	13	43	62
+std/logic/permutations.vyrn	exported	10	188	218
 std/logic.vyrn	exported	29	45	61
-std/mapmodel.vyrn	exported	13	43	62
-std/perm.vyrn	exported	10	188	218
-std/seqmodel.vyrn	exported	91	296	335

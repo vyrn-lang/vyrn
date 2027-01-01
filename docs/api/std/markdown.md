@@ -24,7 +24,7 @@ or differ by one newline.
 ## MarkdownLook
 
 ```vyrn
-type MarkdownLook = { address: fn(String, Bool) -> String, code: fn(String, String) -> String, under: Int64 where value >= 0 && value <= 5 }
+type MarkdownLook = { address: fn(String, Bool) -> String, code: fn(String, String) -> String, under: Int64 where 0 <= value && value <= 5 }
 ```
 
 How a page shows what Markdown leaves open.
@@ -37,7 +37,7 @@ The address of a link's target, or of an image's if the second argument is true.
 
 The HTML of a block of code, by its language, which may be "", and its text.
 
-### `under: Int64 where value >= 0 && value <= 5`
+### `under: Int64 where 0 <= value && value <= 5`
 
 How many levels a heading goes down: 1 makes `#` an `h2`, for a page that has an `h1`.
 

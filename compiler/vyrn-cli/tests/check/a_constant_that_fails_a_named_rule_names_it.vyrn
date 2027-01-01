@@ -1,0 +1,12 @@
+// A constant that fails one of several rules is refused by that rule, named where it has a name.
+type Age = Int64 where adult: value >= 18 where value <= 150
+
+type Booking = { start: Int64, end: Int64 } where inOrder: start < end where start >= 0
+
+fn main() -> Int64 {
+    let young: Age = 12
+    let old: Age = 200
+    let b = Booking { start: 5, end: 1 }
+    let c = Booking { start: -1, end: 1 }
+    return young + old + b.end + c.end
+}

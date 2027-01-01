@@ -2,7 +2,7 @@
 // Sort::Self. `order` is how many times it sorts a copy.
 
 import { print } from "std/io"
-import { Asc, sort } from "std/order"
+import { Asc, sort } from "std/sorting"
 
 let order = 1
 

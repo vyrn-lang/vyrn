@@ -1,0 +1,71 @@
+/// The protocols the arrays' clause-carrying methods implement, and their
+/// built-in impls: `push`, `pop` and `swapRemove` of `Resizable`, and
+/// `replace` of `Store`, each clause stated once for every array that has the
+/// member. The compiler reads them from tables written from this module
+/// (`prelude::methods`, `prelude::resizes`), and no module imports it.
+
+/// An array that grows and shrinks at its end. A member's clause is the
+/// postulate of each impl's member, which the prover reads from
+/// `prelude::resizes`; a clause states the call the compiler writes:
+/// `xs.push(v)` is `xs = push(xs, v)`.
+protocol Resizable {
+    /// Adds `v` at the end.
+    fn push<A>(self: Self<A>, v: consume A) -> Self<A>
+        where value.length == self.length + 1
+        where all(k in 0..self.length, value[k] == self[k])
+        where value[self.length] == v
+
+    /// Removes the last element and returns it. The result is `None` if the array
+    /// is empty.
+    fn pop<A>(modify self: Self<A>) -> Option<A>
+        where self.length == old(self.length) - 1
+            || old(self.length) == 0 && self.length == old(self.length)
+        where value == Some(y)
+            ==> self.length == old(self.length) - 1
+                && all(k in 0..self.length, self[k] == old(self)[k])
+                && y == old(self)[self.length]
+        where value == None ==> self.length == 0
+
+    /// Removes the element at `i` and returns it. The last element takes its place,
+    /// so the order changes. An index out of range stops the program.
+    fn swapRemove<A>(modify self: Self<A>, i: Int64) -> A
+        where self.length == old(self.length) - 1
+        where all(k in 0..self.length, k != i ==> self[k] == old(self)[k])
+        where i < self.length ==> self[i] == old(self)[self.length]
+        where value == old(self)[i]
+}
+
+/// An array whose slots a call may overwrite in place.
+protocol Store {
+    /// Stores `v` at `i` and returns the element that was there. An index out of
+    /// range stops the program.
+    fn replace<A>(modify self: Self<A>, i: Int64, v: consume A) -> A
+        where self.length == old(self.length)
+        where self[i] == v
+        where all(k in 0..self.length, k != i ==> self[k] == old(self)[k])
+        where value == old(self)[i]
+}
+
+impl Resizable for Array<_> {
+    intrinsic fn push<T>(self: Array<T>, v: consume T) -> Array<T>
+    intrinsic fn pop<T>(modify self: Array<T>) -> Option<T>
+    intrinsic fn swapRemove<T>(modify self: Array<T>, i: Int64) -> T
+}
+
+impl<N: UInt32> Resizable for BoundedArray<_, N> {
+    intrinsic fn push<T>(self: BoundedArray<T, N>, v: consume T) -> BoundedArray<T, N>
+    intrinsic fn pop<T>(modify self: BoundedArray<T, N>) -> Option<T>
+    intrinsic fn swapRemove<T>(modify self: BoundedArray<T, N>, i: Int64) -> T
+}
+
+impl Store for Array<_> {
+    intrinsic fn replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T
+}
+
+impl<N: UInt32> Store for BoundedArray<_, N> {
+    intrinsic fn replace<T>(modify self: BoundedArray<T, N>, i: Int64, v: consume T) -> T
+}
+
+impl<N: UInt32> Store for Array<_, N> {
+    intrinsic fn replace<T>(modify self: Array<T, N>, i: Int64, v: consume T) -> T
+}

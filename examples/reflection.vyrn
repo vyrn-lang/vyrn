@@ -4,17 +4,28 @@ import { print } from "std/io"
 
 /// Age of an adult account holder.
 type Age = Int64 where value >= 18
-type Port = Int64 where value >= 1 && value <= 65535
-type Username = String where value.byteLength >= 3 && value.byteLength <= 16 && value =~ "[a-z]+"
+type Port = Int64 where 1 <= value <= 65535
+type Username = String where 3 <= value.byteLength <= 16 && value =~ "[a-z]+"
 
 fn has(o: Option<Int64>) -> Bool {
-    return match o { Some(n) => true, None => false }
+    return match o {
+        Some(n) => true,
+        None => false,
+    }
 }
+
 fn optOr(o: Option<Int64>, d: Int64) -> Int64 {
-    return match o { Some(n) => n, None => d }
+    return match o {
+        Some(n) => n,
+        None => d,
+    }
 }
+
 fn optStrOr(o: Option<String>, d: String) -> String {
-    return match o { Some(s) => s.copy(), None => d.copy() }
+    return match o {
+        Some(s) => s.copy(),
+        None => d.copy(),
+    }
 }
 
 fn openApi(s: Schema) -> String {

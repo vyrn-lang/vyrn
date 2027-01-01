@@ -1,10 +1,10 @@
 // A program's own order combinator: `Lex<A, B>` orders by `A`, then by `B`
 // among the values `A` ties. The law that an array ascending by `Lex<A, B>`
 // ascends by `A` is the program's own theorem, which the prover checks from
-// the bodies; the walk reads it by its shape, as it reads std/order's of
-// `Then`. `ascending` is the program's own, so no law of std/order gives
+// the bodies; the walk reads it by its shape, as it reads std/sorting's of
+// `Then`. `ascending` is the program's own, so no law of std/sorting gives
 // the fact.
-import { before, Asc, Then, Order, Elem } from "std/order"
+import { before, Asc, Then, Order, Elem } from "std/sorting"
 
 type Lex<A, B> = Then<A, B>
 

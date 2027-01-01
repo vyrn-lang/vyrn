@@ -1,6 +1,6 @@
 // Blocks whose bodies are islands: the outer rule finds a body by its braces, and
 // the inner rule reads a tree at offsets of the whole text, which
-// examples/syntaxisland.vyrn prints with std/syntax.
+// examples/syntaxisland.vyrn prints with std/generator/syntax.
 syntax Island
 
 expect ^Expected(token=token)

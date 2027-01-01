@@ -3,9 +3,10 @@
 /// A function that reaches a wait waits itself, and each call of it is
 /// marked `await` (language.md, Waiting).
 
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { assertEq } from "std/assert"
-import { arenaSwap, exited, regionExit, free } from "std/runtime"
+import { Addr, UAddr } from "std/runtime/memory"
+import { arenaFree, arenaSwap, exited, regionExit } from "std/runtime"
 
 /// Waits `ms` milliseconds while the host runs other tasks; `sleep` is the
 /// one to call.
@@ -40,11 +41,11 @@ intrinsic fn taskWait(op: Int64) effects waits
 /// when it ended, 1 when it was cancelled, else its frame. It runs the task's
 /// code, which may trap. It may change any module state too, so it is called
 /// only where no function reads some: from the host, or after a wait.
-intrinsic fn hostResume(root: Int32, frame: Int32) -> Int32 effects trap
+intrinsic fn hostResume(root: Int32, frame: Addr) -> Addr effects trap
 
 /// `hostResume` inside a call that may not have waited: a caller may be reading
 /// module state then.
-intrinsic fn hostStop(root: Int32, frame: Int32) -> Int32 effects trap + moduleState
+intrinsic fn hostStop(root: Int32, frame: Addr) -> Addr effects trap + moduleState
 
 /// Waits while the host runs other tasks, until `time` after the
 /// deadline of the wake this task runs in, or after the start of the program
@@ -110,7 +111,7 @@ export fn joinOr<T>(t: consume Task<T>) -> Joined<T> {
 
 /// Waits for `t` to end: its result, or `None` when it was cancelled or a trap
 /// ended it. A trap ends one task alone only if the program serves
-/// (`std/serve`) or a page calls it; elsewhere it ends the program.
+/// (`std/web/server`) or a page calls it; elsewhere it ends the program.
 export fn settled<T>(t: consume Task<T>) -> Option<T> {
     let id = taskId(t)
     if stateOf(id) == 2 {
@@ -452,7 +453,7 @@ fn anyCancelled(ids: Array<Int64>) -> Bool {
 type Run = {
     id: Int64,
     root: Int32,
-    frame: Int32,
+    frame: Addr,
     host: Int64,
     result: Int64,
     owned: Bool,
@@ -650,7 +651,7 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
 /// A task `fork` starts with its root `root` over its block `block`, which
 /// runs from here to its first wait: the root calls this before the call's
 /// first step, and `taskForked` after it. Returns the task that ran before.
-fn taskFork(root: Int32, block: Int32) -> Int64 {
+fn taskFork(root: Int32, block: Addr) -> Int64 {
     let was = running
     started = started + 1
     enter(Run {
@@ -680,11 +681,11 @@ fn taskHold(id: Int64) {
 
 /// The first step of the running forked task answered `st`, and `was` runs
 /// again. Returns the forked task's id.
-fn taskForked(was: Int64, st: Int32) -> Int64 {
+fn taskForked(was: Int64, st: Addr) -> Int64 {
     let id = running
     running = was
-    if UInt32(st) < 2 {
-        taskEnd(id, st)
+    if UAddr(st) < 2 {
+        taskEnd(id, Int32(st))
     }
     return id
 }
@@ -798,11 +799,11 @@ fn taskResult(result: Int64) {
 /// when it ended, else the frame it waits in. `was` runs again. The host may have
 /// nothing to wake the ready tasks for, and a call of the program may be in the
 /// middle of reading what they write, so a timer wakes them.
-fn taskSettle(was: Int64, st: Int32) {
+fn taskSettle(was: Int64, st: Addr) {
     let id = running
     running = was
-    if UInt32(st) < 2 {
-        taskEnd(id, st)
+    if UAddr(st) < 2 {
+        taskEnd(id, Int32(st))
     } else {
         let i = taskAt(id)
         if i < runs.length {
@@ -884,10 +885,10 @@ fn cancelBegin(id: Int64) -> Int64 {
 }
 
 /// Task `id` ended with status `st`, and `was` runs again.
-fn cancelEnd(id: Int64, was: Int64, st: Int32) {
+fn cancelEnd(id: Int64, was: Int64, st: Addr) {
     cancelling = cancelling - 1
     running = was
-    taskEnd(id, st)
+    taskEnd(id, Int32(st))
 }
 
 /// `__vyrn_wake`: the host's operation `id` ended with `code`, 0 completed
@@ -963,8 +964,8 @@ fn drain() {
         if k < runs.length {
             running = t
             let st = hostResume(runs[k].root, runs[k].frame)
-            if UInt32(st) < 2 {
-                taskEnd(t, st)
+            if UAddr(st) < 2 {
+                taskEnd(t, Int32(st))
             }
             running = 0
         }
@@ -1075,10 +1076,10 @@ fn regionSwap(other: Int64) -> Int64 {
 }
 
 /// Frees the region's arena and makes `outer` the arena again: `regionExit(0)`
-/// frees every chunk but the oldest, which the swap hands back to `free`.
+/// frees every chunk but the oldest, which goes back to the allocator.
 fn regionClose(outer: Int64) {
     regionExit(0)
-    free(Int32(arenaSwap(outer, false)))
+    arenaFree(arenaSwap(outer, false))
 }
 
 /// Hands the region's chunks to `outer`, whose region frees them: a `return`

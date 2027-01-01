@@ -1,6 +1,6 @@
 // Every turn writes `last`, so its value would tell which turn ran last.
 
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     let mut last = 0

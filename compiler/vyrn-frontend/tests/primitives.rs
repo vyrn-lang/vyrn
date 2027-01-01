@@ -100,7 +100,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     // not lex, so no source can write it and `panic` stays one-argument.
     ("@panicAt", Control, "census U5: `panic` carrying the site it is written at"),
     ("toJson", Compiler, "the walk needs the argument's static type; the writer is std/json"),
-    ("fromJson", Compiler, "as `toJson`; the reader is std/jsonread + std/jsondec"),
+    ("fromJson", Compiler, "as `toJson`; the reader is std/json/reader + std/json/decoder"),
     ("moduleInterface", Compiler, "reads the module graph"),
     ("moduleCode", Compiler, "reads the module graph"),
     ("schemaOf", Compiler, "reflects a type DECLARATION into a Schema literal"),
@@ -137,7 +137,7 @@ const CENSUS: &[(&str, Why, &str)] = &[
     ("@clz", Measured, "1.9x native (2.04 ms against 1.05 ms per 4 M counts) / 51x wasm (801 ms against 16 ms per 67 M), against a five-step binary search"),
     ("@ctz", Measured, "1.0x native (0.93 ms against 0.94 ms) / 14x wasm (196 ms against 14 ms), against `popcount((x & -x) - 1)`"),
     ("@popcount", Measured, "1.0x native (0.76 ms against 0.76 ms) / 6.2x wasm (101 ms against 16 ms), against the SWAR sum"),
-    // Floats render through `std/num`'s `f64Str` and `f32Str`. The scalar rendering
+    // Floats render through `std/numbers`'s `f64Str` and `f32Str`. The scalar rendering
     // is the seed a `Show` declaration overrides, one lowering per engine.
     ("@str", Measured, "integer rendering: a Vyrn digit loop is 150 ns against 60 ns (2.5x), on every print"),
     ("@concat", Measured, "9.7x native / 11x wasm (580 ns against 60 ns): a Vyrn join must revalidate UTF-8"),
@@ -325,7 +325,7 @@ fn nothing_is_both_censused_and_routed() {
 /// The refusals re-checked, pinned with their reasons.
 ///
 /// `stringFromBytes` is the only construction of a `String` from bytes. `parse`
-/// wraps where `std/num` refuses.
+/// wraps where `std/numbers` refuses.
 #[test]
 fn the_refusals_keep_their_reasons() {
     let by_name: BTreeMap<&str, Why> = CENSUS.iter().map(|(n, w, _)| (*n, *w)).collect();

@@ -29,7 +29,7 @@ fn total(m: Map<String, Int64>) -> Int64 {
 
 fn report(issues: Array<Issue>) -> Int64 {
     for issue in issues {
-        print("\{issue.key} | \{issue.path} | \{issue.message}")
+        print("\{issue.rule} | \{issue.path} | \{issue.message()}")
     }
     return issues.length
 }

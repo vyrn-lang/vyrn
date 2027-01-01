@@ -35,7 +35,7 @@ impl Owned for Node {
             }
             Next(n) => {}
             Many(ns) => {}
-            Nothing => {}
+            Nothing => {},
         }
     }
 }
@@ -62,7 +62,8 @@ fn main() -> Int64 {
         Text(Named { s: "a" + "b", n: 1, m: 2 }),
         Next(Next(Word(Small { x: 2 }))),
         Many([Nothing]),
-        Nothing])
+        Nothing,
+    ])
     let l: Leaf = Kept(Wide { x: 1, y: 2, z: 3 })
     let m: Leaf = Gone
     print("built")

@@ -54,6 +54,8 @@
 #include "wasm-rt.h"
 #include "wasm-rt-impl.h"
 /* @VYRN_W2C_HEADER@ */
+/* `guest`, which `toolchain::wasi_host_c` declares there, is an address of the module: a u32,
+   or a u64 where its memory has 64-bit addresses. What WASI calls a `size_t` is one too. */
 
 /* WASI preview1 errno values and flag bits, by name, from the witx. */
 #define E_SUCCESS 0
@@ -93,7 +95,7 @@ struct w2c_vyrn__wait {
 };
 static struct w2c_vyrn__wait g_vyrn__wait;
 
-/* The worker instances of `std/par`, `vyrn_par`. */
+/* The worker instances of `std/parallel`, `vyrn_par`. */
 struct w2c_vyrn__par {
     int unused;
 };
@@ -206,11 +208,11 @@ void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(stru
 int vyrn_op_cancel(int64_t id);
 int vyrn_op_wait(int64_t ms, int64_t* id, uint8_t** reply, size_t* len);
 static uint32_t g_ops;
-static void* mem_at(uint32_t off, uint32_t len);
+static void* mem_at(guest off, uint64_t len);
 
 /* An operation: the packed fields at `at` are copied and started. */
-static u64 start_op(u32 at, u64 len, int (*now)(struct op*), void (*run)(struct op*)) {
-    const uint8_t* p = len >> 32 ? NULL : mem_at(at, (uint32_t)len);
+static u64 start_op(guest at, u64 len, int (*now)(struct op*), void (*run)(struct op*)) {
+    const uint8_t* p = mem_at(at, len);
     if (!p) {
         fputs("host: a request outside memory\n", stderr);
         exit(1);
@@ -226,7 +228,7 @@ static u64 start_op(u32 at, u64 len, int (*now)(struct op*), void (*run)(struct 
 #define OP(x)                                                             \
     int vyrn_##x##_now(struct op*);                                       \
     void vyrn_##x##_run(struct op*);                                      \
-    u64 w2c_vyrn__wait_##x(struct w2c_vyrn__wait* w, u32 at, u64 len) {   \
+    u64 w2c_vyrn__wait_##x(struct w2c_vyrn__wait* w, guest at, u64 len) { \
         (void)w;                                                          \
         return start_op(at, len, vyrn_##x##_now, vyrn_##x##_run);         \
     }
@@ -300,18 +302,32 @@ static int64_t fire(void) {
 /* A guest pointer checked against the memory's size, or NULL when it is out of
    bounds; every import answers EBADF to NULL, the way the wasm engine's host
    answers a slice it cannot take. */
-static void* mem_at(uint32_t off, uint32_t len) {
+static void* mem_at(guest off, uint64_t len) {
     wasm_rt_memory_t* m = &g_inst.w2c_memory;
-    if ((uint64_t)off + len > m->size) return NULL;
+    if (off > m->size || len > m->size - off) return NULL;
     return m->data + off;
 }
 
-static int wr32(uint32_t at, uint32_t v) {
+static int wr32(guest at, uint32_t v) {
     void* p = mem_at(at, 4);
     if (!p) return 0;
     memcpy(p, &v, 4);
     return 1;
 }
+
+/* Writes the address or the size `v`. */
+static int wr(guest at, uint64_t v) {
+    const guest word = (guest)v;
+    void* p = mem_at(at, sizeof word);
+    if (!p) return 0;
+    memcpy(p, &word, sizeof word);
+    return 1;
+}
+
+/* A buffer of a transfer. */
+struct iov {
+    guest at, len;
+};
 
 static int wasi_errno(int e) {
     switch (e) {
@@ -367,7 +383,7 @@ static int under_root(const char* p, uint32_t len) {
 
 /* The path bytes at `at`, NUL-terminated in a fresh buffer, or NULL when they
    are out of bounds or hold a NUL, which would cut the path short. */
-static char* path_at(uint32_t at, uint32_t len) {
+static char* path_at(guest at, uint32_t len) {
     const char* raw = mem_at(at, len);
     if (!raw || memchr(raw, 0, len)) return NULL;
     char* s = malloc(len + 1);
@@ -439,29 +455,28 @@ static int write_all(int fd, const uint8_t* p, size_t len) {
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__preview1* w,
-                                               uint32_t fd, uint32_t iovs, uint32_t n,
-                                               uint32_t nwritten) {
+                                               uint32_t fd, guest iovs, uint32_t n,
+                                               guest nwritten) {
     (void)w;
     if (t_worker && !t_said) return E_BADF;
     /* The chunks are gathered before anything is written, so an out-of-bounds
        chunk refuses the whole call and writes nothing, as the engine's host. */
     size_t total = 0;
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t* iov = mem_at(iovs + i * 8, 8);
-        if (!iov || !mem_at(iov[0], iov[1])) return E_BADF;
-        total += iov[1];
+        const struct iov* iov = mem_at(iovs + i * sizeof *iov, sizeof *iov);
+        if (!iov || !mem_at(iov->at, iov->len)) return E_BADF;
+        total += iov->len;
     }
     if (t_said) {
         /* A trap of a turn: the program says it once it knows which is first. */
         char* more = realloc(t_said->text, t_said->len + total + 1);
         for (uint32_t i = 0; more && i < n; i++) {
-            const uint32_t* iov = mem_at(iovs + i * 8, 8);
-            memcpy(more + t_said->len, mem_at(iov[0], iov[1]), iov[1]);
-            t_said->len += iov[1];
+            const struct iov* iov = mem_at(iovs + i * sizeof *iov, sizeof *iov);
+            memcpy(more + t_said->len, mem_at(iov->at, iov->len), iov->len);
+            t_said->len += iov->len;
         }
         if (more) t_said->text = more;
-        uint32_t* wrote = mem_at(nwritten, 4);
-        if (wrote) *wrote = (uint32_t)total;
+        wr(nwritten, total);
         return E_SUCCESS;
     }
     int os = fd == 1 ? 1 : fd == 2 ? 2 : -1;
@@ -471,29 +486,29 @@ uint32_t w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__previe
         os = d->fd;
     }
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t* iov = mem_at(iovs + i * 8, 8);
-        if (iov[1] && !write_all(os, mem_at(iov[0], iov[1]), iov[1])) return E_IO;
+        const struct iov* iov = mem_at(iovs + i * sizeof *iov, sizeof *iov);
+        if (iov->len && !write_all(os, mem_at(iov->at, iov->len), iov->len)) return E_IO;
     }
-    return wr32(nwritten, (uint32_t)total) ? E_SUCCESS : E_BADF;
+    return wr(nwritten, total) ? E_SUCCESS : E_BADF;
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_read(struct w2c_wasi__snapshot__preview1* w,
-                                              uint32_t fd, uint32_t iovs, uint32_t n,
-                                              uint32_t nread) {
+                                              uint32_t fd, guest iovs, uint32_t n,
+                                              guest nread) {
     (void)w;
     /* One read into the first buffer with room, as a read syscall does; the
        guest loops until it has what it wants. */
-    uint32_t at = 0, len = 0;
+    guest at = 0, len = 0;
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t* iov = mem_at(iovs + i * 8, 8);
+        const struct iov* iov = mem_at(iovs + i * sizeof *iov, sizeof *iov);
         if (!iov) return E_BADF;
-        if (iov[1]) {
-            at = iov[0];
-            len = iov[1];
+        if (iov->len) {
+            at = iov->at;
+            len = iov->len;
             break;
         }
     }
-    if (!len) return wr32(nread, 0) ? E_SUCCESS : E_BADF;
+    if (!len) return wr(nread, 0) ? E_SUCCESS : E_BADF;
     uint8_t* buf = mem_at(at, len);
     if (!buf) return E_BADF;
     int os = 0;
@@ -502,9 +517,9 @@ uint32_t w2c_wasi__snapshot__preview1_fd_read(struct w2c_wasi__snapshot__preview
         if (!d || d->kind != 1) return E_BADF;
         os = d->fd;
     }
-    int got = vh_read(os, buf, len > 1 << 30 ? 1 << 30 : len);
+    int got = vh_read(os, buf, len > 1 << 30 ? 1 << 30 : (unsigned)len);
     if (got < 0) return wasi_errno(errno);
-    return wr32(nread, (uint32_t)got) ? E_SUCCESS : E_BADF;
+    return wr(nread, (uint64_t)got) ? E_SUCCESS : E_BADF;
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__preview1* w,
@@ -519,8 +534,8 @@ uint32_t w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__previe
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_readdir(struct w2c_wasi__snapshot__preview1* w,
-                                                 uint32_t fd, uint32_t buf, uint32_t buf_len,
-                                                 uint64_t cookie, uint32_t bufused) {
+                                                 uint32_t fd, guest buf, uint32_t buf_len,
+                                                 uint64_t cookie, guest bufused) {
     (void)w;
     struct desc* d = desc_of(fd);
     if (!d || d->kind != 2) return E_BADF;
@@ -556,7 +571,7 @@ uint32_t w2c_wasi__snapshot__preview1_fd_readdir(struct w2c_wasi__snapshot__prev
     }
     memcpy(slot, out, used);
     free(out);
-    return wr32(bufused, used) ? E_SUCCESS : E_BADF;
+    return wr(bufused, used) ? E_SUCCESS : E_BADF;
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_sync(struct w2c_wasi__snapshot__preview1* w,
@@ -592,10 +607,10 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
 
 uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__preview1* w,
                                                 uint32_t dirfd, uint32_t dirflags,
-                                                uint32_t path, uint32_t path_len,
+                                                guest path, uint32_t path_len,
                                                 uint32_t oflags, uint64_t rights,
                                                 uint64_t rights_inheriting, uint32_t fdflags,
-                                                uint32_t out) {
+                                                guest out) {
     (void)w;
     (void)dirflags;
     (void)rights_inheriting;
@@ -640,9 +655,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
 }
 
 uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__preview1* w,
-                                                  uint32_t old_fd, uint32_t old,
+                                                  uint32_t old_fd, guest old,
                                                   uint32_t old_len, uint32_t new_fd,
-                                                  uint32_t new_, uint32_t new_len) {
+                                                  guest new_, uint32_t new_len) {
     (void)w;
     if (old_fd != PREOPEN_FD || new_fd != PREOPEN_FD) return E_BADF;
     char* from = path_at(old, old_len);
@@ -674,7 +689,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
 
 /* The path at `at` under the preopen `fd`, in a buffer the caller frees, or
    NULL with the errno that refuses it in `rc`. */
-static char* named(uint32_t fd, uint32_t at, uint32_t len, uint32_t* rc) {
+static char* named(uint32_t fd, guest at, uint32_t len, uint32_t* rc) {
     *rc = E_BADF;
     if (fd != PREOPEN_FD) return NULL;
     char* name = path_at(at, len);
@@ -685,7 +700,7 @@ static char* named(uint32_t fd, uint32_t at, uint32_t len, uint32_t* rc) {
 }
 
 uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
-    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, uint32_t path, uint32_t len) {
+    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, guest path, uint32_t len) {
     (void)w;
     uint32_t rc;
     char* name = named(fd, path, len, &rc);
@@ -696,7 +711,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
 }
 
 uint32_t w2c_wasi__snapshot__preview1_path_remove_directory(
-    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, uint32_t path, uint32_t len) {
+    struct w2c_wasi__snapshot__preview1* w, uint32_t fd, guest path, uint32_t len) {
     (void)w;
     uint32_t rc;
     char* name = named(fd, path, len, &rc);
@@ -707,7 +722,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_remove_directory(
 }
 
 uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot__preview1* w,
-                                                       uint32_t fd, uint32_t path,
+                                                       uint32_t fd, guest path,
                                                        uint32_t len) {
     (void)w;
     uint32_t rc;
@@ -720,8 +735,8 @@ uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot
 
 uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapshot__preview1* w,
                                                         uint32_t fd, uint32_t flags,
-                                                        uint32_t path, uint32_t len,
-                                                        uint32_t out) {
+                                                        guest path, uint32_t len,
+                                                        guest out) {
     (void)w;
     uint32_t rc;
     char* name = named(fd, path, len, &rc);
@@ -759,30 +774,30 @@ uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapsho
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_prestat_get(struct w2c_wasi__snapshot__preview1* w,
-                                                     uint32_t fd, uint32_t buf) {
+                                                     uint32_t fd, guest buf) {
     (void)w;
     if (fd != PREOPEN_FD) return E_BADF;
-    /* prestat { tag: u8 = dir, pr_name_len: u32 }: the name is `.`. */
-    return wr32(buf, 0) && wr32(buf + 4, 1) ? E_SUCCESS : E_BADF;
+    /* prestat { tag: u8 = dir, pr_name_len: size_t }: the name is `.`. */
+    return wr(buf, 0) && wr(buf + sizeof(guest), 1) ? E_SUCCESS : E_BADF;
 }
 
 /* `args_sizes_get` and `environ_sizes_get`, and `args_get` and `environ_get`:
    how many strings and the bytes they take with their terminators; then the
    strings laid end to end at `buf` with a pointer to each at `ptrs`. */
-static uint32_t sizes(char** strings, uint32_t count, uint32_t size) {
-    uint32_t n = 0, bytes = 0;
-    for (; strings[n]; n++) bytes += (uint32_t)strlen(strings[n]) + 1;
-    return wr32(count, n) && wr32(size, bytes) ? E_SUCCESS : E_BADF;
+static uint32_t sizes(char** strings, guest count, guest size) {
+    size_t n = 0, bytes = 0;
+    for (; strings[n]; n++) bytes += strlen(strings[n]) + 1;
+    return wr(count, n) && wr(size, bytes) ? E_SUCCESS : E_BADF;
 }
 
-static uint32_t fill(char** strings, uint32_t ptrs, uint32_t buf) {
-    uint32_t at = buf;
+static uint32_t fill(char** strings, guest ptrs, guest buf) {
+    guest at = buf;
     for (uint32_t i = 0; strings[i]; i++) {
         uint32_t len = (uint32_t)strlen(strings[i]) + 1;
         void* slot = mem_at(at, len);
         if (!slot) return E_BADF;
         memcpy(slot, strings[i], len);
-        if (!wr32(ptrs + i * 4, at)) return E_BADF;
+        if (!wr(ptrs + i * sizeof(guest), at)) return E_BADF;
         at += len;
     }
     return E_SUCCESS;
@@ -797,29 +812,29 @@ extern char** environ;
 #endif
 
 uint32_t w2c_wasi__snapshot__preview1_args_sizes_get(struct w2c_wasi__snapshot__preview1* w,
-                                                     uint32_t count, uint32_t size) {
+                                                     guest count, guest size) {
     (void)w;
     return sizes(g_argv, count, size);
 }
 uint32_t w2c_wasi__snapshot__preview1_args_get(struct w2c_wasi__snapshot__preview1* w,
-                                               uint32_t ptrs, uint32_t buf) {
+                                               guest ptrs, guest buf) {
     (void)w;
     return fill(g_argv, ptrs, buf);
 }
 uint32_t w2c_wasi__snapshot__preview1_environ_sizes_get(struct w2c_wasi__snapshot__preview1* w,
-                                                        uint32_t count, uint32_t size) {
+                                                        guest count, guest size) {
     (void)w;
     return sizes(g_environ, count, size);
 }
 uint32_t w2c_wasi__snapshot__preview1_environ_get(struct w2c_wasi__snapshot__preview1* w,
-                                                  uint32_t ptrs, uint32_t buf) {
+                                                  guest ptrs, guest buf) {
     (void)w;
     return fill(g_environ, ptrs, buf);
 }
 
 uint32_t w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__preview1* w,
                                                      uint32_t id, uint64_t precision,
-                                                     uint32_t out) {
+                                                     guest out) {
     (void)w;
     (void)precision;
     uint64_t nanos;
@@ -838,7 +853,7 @@ uint32_t w2c_wasi__snapshot__preview1_clock_time_get(struct w2c_wasi__snapshot__
 }
 
 uint32_t w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__preview1* w,
-                                                 uint32_t buf, uint32_t len) {
+                                                 guest buf, uint32_t len) {
     (void)w;
     uint8_t* p = mem_at(buf, len);
     if (!p) return E_BADF;
@@ -875,9 +890,10 @@ static int overflowed(int trap) {
    run on, as `settle_waits` and `guarded` in `wasmrun.rs` do. One in `main`'s
    task, or in the last, ends the process. */
 static void guarded_wake(int64_t id, u64 payload) {
-    u32* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
+    guest* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
     u32* nesting = mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4);
-    const u32 top = *sp, depth = *nesting;
+    const guest top = *sp;
+    const u32 depth = *nesting;
     /* A wake of no operation runs the tasks a trap left ready. */
     for (volatile int first = 1;; first = 0) {
         g_guarded = 1;
@@ -940,8 +956,8 @@ static int deliver_reply(void) {
     g_ops--;
     g_now = real_ms();
     /* A String is an `Array<UInt8>` block: `len` and `cap`, then the bytes. */
-    u32 base = w2c_prog_0x5F_vyrn_malloc(&g_inst, (u64)len + 16);
-    uint8_t* p = mem_at(base, (uint32_t)len + 16);
+    guest base = w2c_prog_0x5F_vyrn_malloc(&g_inst, (u64)len + 16);
+    uint8_t* p = mem_at(base, (uint64_t)len + 16);
     if (!p) {
         fputs("host: the module's memory is too small for a reply\n", stderr);
         exit(1);
@@ -962,9 +978,9 @@ static void leave_c(void) {}
 #endif
 
 #ifdef VYRN_PAR
-/* The worker instances of `std/par`, as `vyrn-cli/src/workers.rs` runs them:
+/* The worker instances of `std/parallel`, as `vyrn-cli/src/workers.rs` runs them:
    threads that each hold an instance of the module. A job and its result cross
-   as images, the bytes `std/par` lays out. Only the turns of a loop that reach no
+   as images, the bytes `std/parallel` lays out. Only the turns of a loop that reach no
    allocator run in one memory (`hostTurns`). */
 #ifdef _WIN32
 static SRWLOCK g_board = SRWLOCK_INIT;
@@ -993,8 +1009,7 @@ struct job {
     struct job* next;
     uint32_t id;
     enum { QUEUED, RUNNING, DONE, FAILED } state;
-    uint32_t at;
-    uint32_t len;
+    guest at, len;
     uint8_t* bytes;
 };
 /* Every job the program has not taken back, oldest first. */
@@ -1009,7 +1024,8 @@ static uint32_t g_hired;
    earliest run that trapped, are atomic. */
 static struct {
     uint32_t want, in, joined;
-    uint32_t block, room;
+    guest block;
+    uint32_t room;
     int64_t n, size;
     int64_t next, failed;
     struct said said;
@@ -1041,8 +1057,8 @@ static void run_turns(w2c_prog* inst, int64_t lo, int64_t hi) {
     struct said said = {0};
     wasm_rt_jmp_buf outer;
     memcpy(&outer, &g_wasm_rt_jmp_buf, sizeof outer);
-    u32* sp = w2c_prog_0x5F_stack_pointer(inst);
-    const u32 top = *sp;
+    guest* sp = w2c_prog_0x5F_stack_pointer(inst);
+    const guest top = *sp;
     t_said = &said;
     int trap = WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
     if (!trap) w2c_prog_0x5F_vyrn_turns(inst, g_turns.block, (u64)lo, (u64)hi);
@@ -1082,7 +1098,7 @@ static void join_turns(void) {
     const uint32_t k = ++g_turns.joined;
     UNLOCK();
     w2c_prog here = g_inst;
-    *w2c_prog_0x5F_stack_pointer(&here) -= k * g_turns.room;
+    *w2c_prog_0x5F_stack_pointer(&here) -= (guest)k * g_turns.room;
     WASM_RT_SAVE_STACK_DEPTH();
     take_turns(&here);
     LOCK();
@@ -1141,16 +1157,16 @@ static int run_job(struct job* j) {
         VYRN_INSTANTIATE(&t_inst);
         t_made = 1;
     }
-    uint32_t at = w2c_prog_parRoom(&t_inst, j->len);
+    guest at = w2c_prog_parRoom(&t_inst, j->len);
     memcpy(t_inst.w2c_memory.data + at, j->bytes, j->len);
-    uint64_t span = w2c_prog_parRun(&t_inst, at, at - j->at);
-    uint32_t len = (uint32_t)(span >> 32) - (uint32_t)span;
+    const guest from = w2c_prog_parRun(&t_inst, at, at - j->at);
+    const guest len = w2c_prog_parEnd(&t_inst) - from;
     uint8_t* bytes = malloc(len);
     if (!bytes) return 0;
-    memcpy(bytes, t_inst.w2c_memory.data + (uint32_t)span, len);
+    memcpy(bytes, t_inst.w2c_memory.data + from, len);
     free(j->bytes);
     j->bytes = bytes;
-    j->at = (uint32_t)span;
+    j->at = from;
     j->len = len;
     return 1;
 }
@@ -1238,7 +1254,7 @@ uint32_t w2c_vyrn__par_hostWorkers(struct w2c_vyrn__par* w) {
 /* The least time of some turns that says what others take. */
 #define PROBE_NS 2000
 
-uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, uint32_t block, uint64_t turns, uint64_t jobs, uint32_t room, uint32_t own) {
+uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, guest block, uint64_t turns, uint64_t jobs, uint32_t room, uint32_t own) {
     if (t_worker || t_said || (int64_t)turns < 2) return 0;
 #ifdef VYRN_SOCKET
     /* A trap ends one task of a program that serves, and what the later turns
@@ -1250,7 +1266,7 @@ uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, uint32_t block, uint64
     uint64_t most = w2c_vyrn__par_hostWorkers(w);
     if (jobs < most) most = jobs;
     /* Half of what is left of the stack may go to the threads. */
-    const u32 sp = *w2c_prog_0x5F_stack_pointer(&g_inst);
+    const guest sp = *w2c_prog_0x5F_stack_pointer(&g_inst);
     if (sp > g_inst.w2c_memory.size) return 2;
     if (most < 2) return 0;
     if (most > sp / 2 / room) most = sp / 2 / room;
@@ -1312,7 +1328,7 @@ uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, uint32_t block, uint64
 }
 #endif
 
-uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, uint32_t at, uint32_t end) {
+uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
     if (t_worker) return 0;
     struct job* j = calloc(1, sizeof *j);
     uint8_t* bytes = malloc(end - at);
@@ -1337,14 +1353,14 @@ uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, uint32_t at, uint32_t 
     return j->id;
 }
 
-uint32_t w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
+guest w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
     (void)w;
-    if (t_worker) return (uint32_t)-1;
+    if (t_worker) return (guest)-1;
     LOCK();
     struct job** at = job_at(id);
     struct job* j = *at;
     while (j && j->state == RUNNING) WAIT(g_ended);
-    uint32_t len = (uint32_t)-1;
+    guest len = (guest)-1;
     if (j && j->state == DONE) {
         len = j->len;
     } else if (j) {
@@ -1354,11 +1370,11 @@ uint32_t w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
     return len;
 }
 
-uint32_t w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, uint32_t to) {
+guest w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, guest to) {
     (void)w;
     LOCK();
     struct job** at = job_at(id);
-    uint32_t from = 0;
+    guest from = 0;
     if (*at) {
         from = (*at)->at;
         void* room = mem_at(to, (*at)->len);
@@ -1429,8 +1445,8 @@ int main(int argc, char** argv) {
     VYRN_INSTANTIATE(&g_inst);
     /* `wasm_rt_impl_try` spelled out, without the exceptions runtime it pulls
        in: the same save and setjmp. */
-    u32* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
-    u32 top = *sp;
+    guest* sp = w2c_prog_0x5F_stack_pointer(&g_inst);
+    guest top = *sp;
     WASM_RT_SAVE_STACK_DEPTH();
     wasm_rt_trap_t trap = (wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
     if (trap == WASM_RT_TRAP_NONE) {

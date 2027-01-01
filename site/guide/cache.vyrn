@@ -1,6 +1,6 @@
 import { print } from "std/io"
-import { Redis, RedisError } from "std/redis"
-import { Duration } from "std/duration"
+import { Redis, RedisError } from "std/database/redis"
+import { Duration } from "std/time/duration"
 
 let cache: Redis = Redis.at("redis://localhost")
 

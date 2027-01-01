@@ -10,6 +10,7 @@ mod common;
 mod serving;
 
 mod action_pins;
+mod addresses;
 mod allocators;
 mod audience;
 mod benchgame;
@@ -122,5 +123,6 @@ mod warnings;
 mod wasmabi;
 mod wasmhash;
 mod wasmio;
+mod wheres;
 mod whyproofs;
 mod workers;

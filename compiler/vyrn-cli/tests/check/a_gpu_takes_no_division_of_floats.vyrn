@@ -1,5 +1,5 @@
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn half(x: Float32) -> Float32 {
     return x / 2.0

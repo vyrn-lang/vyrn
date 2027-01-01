@@ -1,0 +1,5 @@
+export type Booking = {
+    age: Int64 where adult: value >= 18,
+    from: Int64,
+    until: Int64,
+} where inOrder: from < until

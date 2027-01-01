@@ -1,2 +1,2 @@
-import { textFromC } from "std/c"
+import { textFromC } from "std/runtime/c"
 fn main() -> Int64 { return 0 }

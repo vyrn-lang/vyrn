@@ -1,6 +1,7 @@
 //! A function's clauses as the rows check them: requirements, guarantees, promises and invariants.
 
 use super::*;
+use crate::ast::Rules;
 
 /// A function's result `where` clause: a guarantee every return checks and
 /// every direct caller assumes. A parameter's clause is a requirement, the
@@ -311,7 +312,7 @@ pub struct Invariant {
     pub bounded: Vec<Bounded>,
     /// The invariant in source form.
     pub says: Arc<str>,
-    /// `decreases(m)`: the measure `m`, an `Int64` sum that is at least zero
+    /// `decreases m`: the measure `m`, an `Int64` sum that is at least zero
     /// after the guard holds and falls on every turn, so the loop ends; and
     /// `m` in source form.
     pub measure: Option<(Side, Arc<str>)>,
@@ -325,11 +326,11 @@ pub struct Invariant {
 impl Invariant {
     /// The clause `e` of the `while` on `line`, whose body's last statement
     /// is on `end`, over `Val::Name(Name(j))` for `names[j]`, the names in
-    /// scope it reads and their types ([`Atom::with`]). A `decreases(m)`
-    /// conjunct is the measure, at most one. The error is the rule the
-    /// checker refuses the clause with.
+    /// scope it reads and their types ([`Atom::with`]). The conjunct
+    /// [`DECREASES`] is the measure. The error is the rule the checker
+    /// refuses the clause with.
     pub fn of(
-        e: &Expr,
+        e: &Rules,
         line: usize,
         end: usize,
         names: &[(String, Type)],
@@ -339,15 +340,21 @@ impl Invariant {
     ) -> Result<Invariant, crate::rules::Rule> {
         let of = Of::Loop { line, names, proof };
         let mut parts = Vec::new();
-        split(e, &mut parts);
+        for rule in e.each() {
+            let at = parts.len();
+            let mut split_up = Vec::new();
+            split(rule.holds, &mut split_up);
+            parts.extend(split_up.into_iter().map(|p| (None, p)));
+            parts[at].0 = rule.name;
+        }
         let (mut atoms, mut rest, mut measure) = (Vec::new(), Rest::of(orders), None);
         let mut says = Vec::new();
-        for p in parts {
+        for (name, p) in parts {
             let m = match p {
                 Expr::Call { name, args, .. } if name == DECREASES => args,
                 _ => {
                     conjuncts(of, p, decls, &mut atoms, &mut rest)?;
-                    says.push(spelled(p));
+                    says.push(named(name, spelled(p)));
                     continue;
                 }
             };
@@ -355,13 +362,10 @@ impl Invariant {
                 return Err(rule!(MeasureForm, line));
             };
             let (mut terms, mut ty) = (None, None);
-            side(of, m, 1, decls, &mut terms, &mut ty)?;
+            side(of, m, 1, decls, &mut terms, &mut ty).map_err(|_| rule!(MeasureForm, line))?;
             let (Some(terms), None | Some(Type::Int)) = (terms, ty) else {
                 return Err(rule!(MeasureForm, line));
             };
-            if measure.is_some() {
-                return Err(rule!(MeasureForm, line));
-            }
             measure = Some((terms, spelled(m).into()));
         }
         if !rest.facts.is_empty() {
@@ -437,6 +441,26 @@ pub(crate) fn split<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
             split(rhs, out);
         }
         _ => out.push(e),
+    }
+}
+
+/// The rules as [`spelled`] writes each, with their names, joined by `&&`.
+pub fn spelled_rules(rules: &Rules) -> String {
+    let each = rules.each().into_iter();
+    match rules.names().next() {
+        None => spelled(rules),
+        Some(_) => {
+            let said: Vec<_> = each.map(|r| named(r.name, spelled(r.holds))).collect();
+            said.join(" && ")
+        }
+    }
+}
+
+/// The rule `says` after the name it has, if it has one: `adult: value >= 18`.
+fn named(name: Option<&str>, says: String) -> String {
+    match name {
+        Some(name) => format!("{name}: {says}"),
+        None => says,
     }
 }
 

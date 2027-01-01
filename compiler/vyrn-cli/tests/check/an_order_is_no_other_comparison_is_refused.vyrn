@@ -1,6 +1,6 @@
 // `!before(b, a)` lets them be equal, a descending order turns the comparison,
 // and an order of strings or of a field says nothing of other integers.
-import { Asc, Desc, before } from "std/order"
+import { Asc, Desc, before } from "std/sorting"
 
 fn equal(a: Int64, b: Int64) -> Bool where value ==> all(k in 0..1, a < b) {
     return !before<Asc<Int64>>(b, a)

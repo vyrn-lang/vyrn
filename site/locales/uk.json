@@ -3,5 +3,12 @@
     "greeting": "Привіт, {$name}!",
     "items": ".input {$count :number}\n.match $count\none {{{$count} товар}}\nfew {{{$count} товари}}\n* {{{$count} товарів}}",
     "accept": "Приймаю {#terms}умови{/terms}.",
-    "order": "Замовлення від {$day :date length=long}: {$total :currency}, знижка {$off :percent}"
+    "order": "Замовлення від {$day :date length=long}: {$total :currency}, знижка {$off :percent}",
+    "rules": {
+        "Booking": {
+            "age": { "adult": ".input {$min :number}\n.match $min\none {{Потрібен щонайменше {$min} рік.}}\nfew {{Потрібно щонайменше {$min} роки.}}\nmany {{Потрібно щонайменше {$min} років.}}\n* {{Потрібно щонайменше {$min} року.}}" },
+            "inOrder": "Початок має бути раніше за кінець."
+        },
+        "invalid": "Це значення неправильне."
+    }
 }

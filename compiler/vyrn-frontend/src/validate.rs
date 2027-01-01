@@ -11,7 +11,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{Expr, Type, TypeDecl};
+use crate::ast::{Expr, Type, TypeDecl, WhereRule};
 use crate::consteval::{self, ConstVal};
 
 /// Returns the declaration whose predicate a value entering a named type must
@@ -45,21 +45,43 @@ pub fn required<'t>(
 /// record literal over a record base binds each field. The scalar's constant
 /// is handed back for the refusal's wording.
 pub fn constant_verdict(expr: &Expr, decl: &TypeDecl) -> Option<(bool, Option<ConstVal>)> {
-    let pred = decl.predicate.as_ref()?;
-    let (env, cv) = match (consteval::eval(expr, &HashMap::new()), expr, &decl.base) {
-        (Some(cv), ..) => (HashMap::from([("value".to_string(), cv.clone())]), Some(cv)),
-        (None, Expr::StructLit { fields, .. }, Type::Record(_)) => {
-            let env = fields
-                .iter()
-                .map(|(f, e)| Some((f.clone(), consteval::eval(e, &HashMap::new())?)))
-                .collect::<Option<HashMap<_, _>>>()?;
-            (env, None)
-        }
-        _ => return None,
-    };
+    let pred = decl.predicate.as_deref()?;
+    let (env, cv) = constant_binds(expr, decl)?;
     consteval::eval(pred, &env)
         .and_then(ConstVal::as_bool)
         .map(|holds| (holds, cv))
+}
+
+/// The first rule of `decl` that the constant `expr`, which its predicate refuses, breaks.
+pub fn broken<'d>(expr: &Expr, decl: &'d TypeDecl) -> Option<WhereRule<'d>> {
+    let (env, _) = constant_binds(expr, decl)?;
+    let rules = decl.predicate.as_ref()?.each();
+    let breaks = |r: &WhereRule| {
+        let holds = consteval::eval(r.holds, &env).and_then(ConstVal::as_bool);
+        holds == Some(false)
+    };
+    rules.into_iter().find(breaks)
+}
+
+/// The constants the names of `decl`'s rules stand for where `expr` is its value, and that
+/// value if it is one constant.
+fn constant_binds(
+    expr: &Expr,
+    decl: &TypeDecl,
+) -> Option<(HashMap<String, ConstVal>, Option<ConstVal>)> {
+    Some(
+        match (consteval::eval(expr, &HashMap::new()), expr, &decl.base) {
+            (Some(cv), ..) => (HashMap::from([("value".to_string(), cv.clone())]), Some(cv)),
+            (None, Expr::StructLit { fields, .. }, Type::Record(_)) => {
+                let env = fields
+                    .iter()
+                    .map(|(f, e)| Some((f.clone(), consteval::eval(e, &HashMap::new())?)))
+                    .collect::<Option<HashMap<_, _>>>()?;
+                (env, None)
+            }
+            _ => return None,
+        },
+    )
 }
 
 /// Returns whether the checker proved `e` a value of the validated type `to`,

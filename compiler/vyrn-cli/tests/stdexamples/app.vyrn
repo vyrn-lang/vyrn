@@ -1,4 +1,4 @@
-import { Sub } from "std/dom"
+import { Sub } from "std/web/dom"
 import { Html, el, text } from "std/html"
 
 export fn view() -> Html {

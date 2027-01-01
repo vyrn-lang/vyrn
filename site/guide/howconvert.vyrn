@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { base64Encode, hexEncode, urlDecode, urlEncode } from "std/codecs"
+import { base64Encode, hexEncode, urlDecode, urlEncode } from "std/encoding"
 import { sha1Hex } from "std/hash"
 import { stringFromBytes } from "std/text"
 

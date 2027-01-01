@@ -1,5 +1,5 @@
 //! The model of a core body as the proofs read it: statements over slots,
-//! which `crate::bodyproof` writes as a `Step` of std/bodymodel, and the logic
+//! which `crate::bodyproof` writes as a `Step` of std/logic/body-model, and the logic
 //! kernel that checks what is said of it.
 //!
 //! The model reads a body whose names are integers of any width, `Bool`s,
@@ -43,6 +43,7 @@ use vyrn_frontend::types::{substitute_bound, Bound};
 pub use vyrn_logic::ExprId;
 use vyrn_logic::{image, BigUint, Env, Expr};
 
+mod alone;
 mod contracts;
 mod keeps;
 mod logic;
@@ -53,6 +54,7 @@ mod slots;
 mod stmts;
 mod values;
 
+pub(crate) use alone::{alone, pieces};
 pub use contracts::*;
 pub use poly::*;
 pub use reading::*;
@@ -286,7 +288,7 @@ pub fn removed(
         ss.splice(0..0, fixed);
         ss = ended(ss, true);
     }
-    Ok(sliced(ss, slots.test, true))
+    Ok(sliced(ss, slots.test, Goals::Every))
 }
 
 /// `sum(k * part) >= 0` over the fields of one record value.
@@ -402,7 +404,7 @@ mod tests {
             Raises::Where,
             Vec::new(),
         ));
-        assert_eq!(sliced(ss.clone(), test, false), ss);
+        assert_eq!(sliced(ss.clone(), test, Goals::Clauses), ss);
     }
 
     #[test]
@@ -418,7 +420,7 @@ mod tests {
             ),
             Stmt::Check(vec![len], Raises::Where, Vec::new()),
         ];
-        let [Stmt::Block(b), Stmt::Check(..)] = &sliced(ss, test, false)[..] else {
+        let [Stmt::Block(b), Stmt::Check(..)] = &sliced(ss, test, Goals::Clauses)[..] else {
             panic!("the test's own row stays");
         };
         assert!(

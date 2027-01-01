@@ -40,9 +40,9 @@
 /// An editor keeps a `Reading` for each line and colours a line on its own with `readOn`:
 /// an edit is done once a line ends in the `Reading` it ended in before.
 
-import { join } from "std/code"
-import { listDir, readFile } from "std/fs"
-import { report, reportHere, Error } from "std/diag"
+import { join } from "std/generator/code"
+import { listDir, readFile } from "std/files"
+import { report, reportHere, Error } from "std/generator/diagnostics"
 import { isNone, isSome } from "std/option"
 import { assert, assertEq, panic } from "std/assert"
 
@@ -50,7 +50,8 @@ import { assert, assertEq, panic } from "std/assert"
 export type Ink = { export start: Int64, export stop: Int64, export role: Int64 }
 
 /// What a part of a text is, as a language file writes it.
-type RoleName = String where value =~ "keyword|string|comment|type|number|function|property|parameter|mark|escape|tag|attribute|heading|link|strong|emphasis|inserted|deleted"
+type RoleName = String
+    where value =~ "keyword|string|comment|type|number|function|property|parameter|mark|escape|tag|attribute|heading|link|strong|emphasis|inserted|deleted"
 
 /// A role and the class its text gets.
 type InkRole = { name: String, class: String }
@@ -366,7 +367,15 @@ fn charEnd(src: String, at: Int64, stop: Int64) -> Int64 {
 }
 
 /// Whether the conditions `when` hold for the text `at..end`.
-fn holdsAt(when: InkWhen, r: Reading, names: ByteSet, src: String, at: Int64, end: Int64, stop: Int64) -> Bool {
+fn holdsAt(
+    when: InkWhen,
+    r: Reading,
+    names: ByteSet,
+    src: String,
+    at: Int64,
+    end: Int64,
+    stop: Int64,
+) -> Bool {
     if when.first && !r.fresh {
         return false
     }
@@ -379,7 +388,8 @@ fn holdsAt(when: InkWhen, r: Reading, names: ByteSet, src: String, at: Int64, en
     if when.space && !(end >= stop || isInkBlank(src[end])) {
         return false
     }
-    if when.word && (end < stop && goesOn(names, src[end]) || at > 0 && goesOn(names, src[at - 1])) {
+    if when.word
+            && (end < stop && goesOn(names, src[end]) || at > 0 && goesOn(names, src[at - 1])) {
         return false
     }
     return !when.char || charEnd(src, at, stop) > 0
@@ -404,7 +414,12 @@ fn numberStop(src: String, from: Int64, stop: Int64) -> Int64 {
     while i < stop {
         let b = src[i]
         let point = b == '.' && i + 1 < stop && isInkDigit(src[i + 1])
-        let sign = (b == '-' || b == '+') && (src[i - 1] == 'e' || src[i - 1] == 'E') && i + 1 < stop && isInkDigit(src[i + 1]) && isInkDigit(src[from]) && !(from + 1 < stop && src[from + 1] == 'x')
+        let sign = (b == '-' || b == '+')
+            && (src[i - 1] == 'e' || src[i - 1] == 'E')
+            && i + 1 < stop
+            && isInkDigit(src[i + 1])
+            && isInkDigit(src[from])
+            && !(from + 1 < stop && src[from + 1] == 'x')
         if !isInkLetter(b) && !isInkDigit(b) && !point && !sign {
             break
         }
@@ -423,7 +438,9 @@ fn wordRole(l: Languages, set: Int64, src: String, from: Int64, stop: Int64) -> 
     let mut left = l.slots.length
     while left > 0 && l.slots[at] != 0 {
         let w = l.words[l.slots[at] - 1]
-        if w.set == set && w.length == stop - from && standsAt(l, w.text, w.length, src, from, stop) {
+        if w.set == set
+                && w.length == stop - from
+                && standsAt(l, w.text, w.length, src, from, stop) {
             return w.role
         }
         at = at + 1 & mask
@@ -469,7 +486,8 @@ fn guardAt(l: Languages, r: Reading, src: String, at: Int64, stop: Int64) -> Int
         if g < r.frames.length - 1 {
             let c = l.contexts[r.frames[g].context]
             let rule = l.rules[c.through]
-            if standsAt(l, rule.text, rule.length, src, at, stop) && holdsAt(rule.when, r, c.names, src, at, at + rule.length, stop) {
+            if standsAt(l, rule.text, rule.length, src, at, stop)
+                    && holdsAt(rule.when, r, c.names, src, at, at + rule.length, stop) {
                 return g + 1
             }
         }
@@ -479,7 +497,14 @@ fn guardAt(l: Languages, r: Reading, src: String, at: Int64, stop: Int64) -> Int
 
 /// Reads `src[from..stop]` on from `r`, adds its coloured parts to `out`, and leaves `r` as it
 /// stands there. `from` is the start of a line, or where the last reading stopped.
-export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop: Int64, out: modify Array<Ink>) {
+export fn readOn(
+    l: Languages,
+    r: modify Reading,
+    src: String,
+    from: Int64,
+    stop: Int64,
+    out: modify Array<Ink>,
+) {
     let mut at = from
     while at < stop && r.frames.length > 0 {
         let b = src[at]
@@ -530,7 +555,11 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             // Plain text up to the next byte that can mean something.
             let start = at
             at = at + 1
-            while at < stop && src[at] != 10 && !inSet(c.marks, src[at]) && Int64(src[at]) != c.escape && r.guards.length == 0 {
+            while at < stop
+                    && src[at] != 10
+                    && !inSet(c.marks, src[at])
+                    && Int64(src[at]) != c.escape
+                    && r.guards.length == 0 {
                 at = at + 1
             }
             putInk(out, c.paint, start, at)
@@ -542,7 +571,11 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             let start = at
             at = nameStop(c.names, src, start, stop)
             let dotted = start > 0 && src[start - 1] == '.'
-            let known = if dotted && c.member != 0 { 0 - 1 } else { wordRole(l, c.words, src, start, at) }
+            let known = if dotted && c.member != 0 {
+                0 - 1
+            } else {
+                wordRole(l, c.words, src, start, at)
+            }
             let after = if at < stop { src[at] } else { 10 }
             let next = if at + 1 < stop { src[at + 1] } else { 10 }
             let calls = after == '(' || c.generics && known < 0 && typesThenCall(src, at, stop)
@@ -621,12 +654,21 @@ fn typesThenCall(src: String, at: Int64, stop: Int64) -> Bool {
 
 /// Applies the first rule of `c` that matches at `at`, and answers where the text goes on, or
 /// `at` for none.
-fn ruleAt(l: Languages, r: modify Reading, c: InkContext, src: String, at: Int64, stop: Int64, out: modify Array<Ink>) -> Int64 {
+fn ruleAt(
+    l: Languages,
+    r: modify Reading,
+    c: InkContext,
+    src: String,
+    at: Int64,
+    stop: Int64,
+    out: modify Array<Ink>,
+) -> Int64 {
     let mut i = c.from
     while i < c.to {
         let rule = l.rules[i]
         let end = at + rule.length
-        if !standsAt(l, rule.text, rule.length, src, at, stop) || !holdsAt(rule.when, r, c.names, src, at, end, stop) {
+        if !standsAt(l, rule.text, rule.length, src, at, stop)
+                || !holdsAt(rule.when, r, c.names, src, at, end, stop) {
             i = i + 1
             continue
         }
@@ -650,7 +692,9 @@ fn ruleAt(l: Languages, r: modify Reading, c: InkContext, src: String, at: Int64
         if rule.name != 0 {
             let start = next
             next = nameStop(inside.names, src, start, stop)
-            let capital = inside.capital != 0 && start < next && (isInkCapital(src[start]) || hasDot(src, start, next))
+            let capital = inside.capital != 0
+                && start < next
+                && (isInkCapital(src[start]) || hasDot(src, start, next))
             putInk(out, if capital { inside.capital } else { rule.name }, start, next)
             r.value = true
         }
@@ -705,7 +749,10 @@ fn numbersOf(text: String) -> Array<Int64> {
 }
 
 fn setFrom(n: Array<Int64>, at: Int64) -> ByteSet {
-    return ByteSet { low: UInt64(n[at]) | UInt64(n[at + 1]) << 32, high: UInt64(n[at + 2]) | UInt64(n[at + 3]) << 32 }
+    return ByteSet {
+        low: UInt64(n[at]) | UInt64(n[at + 1]) << 32,
+        high: UInt64(n[at + 2]) | UInt64(n[at + 3]) << 32,
+    }
 }
 
 /// The numbers `setFrom` reads.
@@ -725,7 +772,23 @@ fn ruleSize() -> Int64 {
 
 fn contextText(c: InkContext) -> String {
     let mut out = ""
-    for n in [c.paint, flags([c.plain, c.line, c.once, c.numbers, c.generics]), c.escape, c.words, c.key, c.named, c.called, c.built, c.capital, c.member, c.label, c.lead, c.from, c.to, c.through] {
+    for n in [
+        c.paint,
+        flags([c.plain, c.line, c.once, c.numbers, c.generics]),
+        c.escape,
+        c.words,
+        c.key,
+        c.named,
+        c.called,
+        c.built,
+        c.capital,
+        c.member,
+        c.label,
+        c.lead,
+        c.from,
+        c.to,
+        c.through,
+    ] {
         out = out + "\{n} "
     }
     return out + setText(c.marks) + setText(c.names)
@@ -761,7 +824,14 @@ fn contextFrom(n: Array<Int64>, at: Int64) -> InkContext {
 fn ruleText(r: InkRule) -> String {
     let w = r.when
     let mut out = ""
-    for n in [r.text, r.length, r.paint, r.name, r.opens, flags([r.back, w.first, w.operand, w.letter, w.word, w.char, w.space])] {
+    for n in [
+        r.text,
+        r.length,
+        r.paint,
+        r.name,
+        r.opens,
+        flags([r.back, w.first, w.operand, w.letter, w.word, w.char, w.space]),
+    ] {
         out = out + "\{n} "
     }
     return out
@@ -807,7 +877,12 @@ fn wordsFrom(pool: String, end: Int64, heads: Array<Int64>) -> Array<InkWord> {
     while at < end {
         let b = pool[at]
         if b == ' ' || b == 10 {
-            out.push(InkWord { text: start, length: at - start, set: heads[line], role: heads[line + 1] })
+            out.push(InkWord {
+                text: start,
+                length: at - start,
+                set: heads[line],
+                role: heads[line + 1],
+            })
             start = at + 1
         }
         line = line + if b == 10 { 2 } else { 0 }
@@ -840,7 +915,14 @@ fn slotted(pool: String, words: Array<InkWord>) -> Array<Int64> {
 }
 
 /// The table `languagesIn` writes. Only the module it writes calls this.
-export fn languagesFrom(pool: String, wordsEnd: Int64, heads: String, names: consume Array<LanguageName>, contexts: String, rules: String) -> Languages {
+export fn languagesFrom(
+    pool: String,
+    wordsEnd: Int64,
+    heads: String,
+    names: consume Array<LanguageName>,
+    contexts: String,
+    rules: String,
+) -> Languages {
     let words = wordsFrom(pool, wordsEnd, numbersOf(heads))
     let mut cs: Array<InkContext> = []
     let c = numbersOf(contexts)
@@ -857,7 +939,14 @@ export fn languagesFrom(pool: String, wordsEnd: Int64, heads: String, names: con
         at = at + ruleSize()
     }
     let slots = slotted(pool, words)
-    return Languages { pool: pool.copy(), names: names, contexts: cs, rules: rs, words: words, slots: slots }
+    return Languages {
+        pool: pool.copy(),
+        names: names,
+        contexts: cs,
+        rules: rs,
+        words: words,
+        slots: slots,
+    }
 }
 
 // ---- writing it ----
@@ -867,18 +956,25 @@ fn putEscaped(out: modify Array<UInt8>, src: String, from: Int64, stop: Int64) {
     let mut i = from
     while i < stop {
         let b = src[i]
-        if b == '&' {
-            out.append(bytes("&amp;"))
-        } else if b == '<' {
-            out.append(bytes("&lt;"))
-        } else if b == '>' {
-            out.append(bytes("&gt;"))
-        } else if b == '"' {
-            out.append(bytes("&quot;"))
-        } else if b == '\'' {
-            out.append(bytes("&#39;"))
-        } else {
-            out.push(b)
+        match b {
+            '&' => {
+                out.append(bytes("&amp;"))
+            }
+            '<' => {
+                out.append(bytes("&lt;"))
+            }
+            '>' => {
+                out.append(bytes("&gt;"))
+            }
+            '"' => {
+                out.append(bytes("&quot;"))
+            }
+            '\'' => {
+                out.append(bytes("&#39;"))
+            }
+            _ => {
+                out.push(b)
+            }
         }
         i = i + 1
     }
@@ -969,7 +1065,12 @@ type ContextFile = {
     rules: Option<Array<RuleFile>>,
 }
 
-type LanguageFile = { names: Array<String>, files: Array<String>, start: String, contexts: Map<String, ContextFile> }
+type LanguageFile = {
+    names: Array<String>,
+    files: Array<String>,
+    start: String,
+    contexts: Map<String, ContextFile>,
+}
 
 /// A language and the file it was read from.
 type LanguageRead = { id: String, path: String, file: LanguageFile }
@@ -998,10 +1099,20 @@ export gen fn languagesIn(dir: String) -> Code {
         if let Ok(text) = readFile(path) {
             match fromJson<LanguageFile>(text) {
                 Valid(file) => {
-                    read.push(LanguageRead { id: n.substring(0, n.byteLength - 5), path: path, file: file })
+                    read.push(LanguageRead {
+                        id: n.substring(0, n.byteLength - 5),
+                        path: path,
+                        file: file,
+                    })
                 },
                 Invalid(issues) => {
-                    faults.push(report(Error, path, 1, 1, "\{issues[0].path}: \{issues[0].message}"))
+                    faults.push(report(
+                        Error,
+                        path,
+                        1,
+                        1,
+                        "\{issues[0].path}: \{issues[0].message()}",
+                    ))
                 },
             }
         } else {
@@ -1056,7 +1167,11 @@ fn withByte(s: ByteSet, b: UInt8) -> ByteSet {
     if b < 64 {
         return ByteSet { low: s.low | UInt64(1) << UInt64(b), high: s.high }
     }
-    return if b < 128 { ByteSet { low: s.low, high: s.high | UInt64(1) << UInt64(b - 64) } } else { s }
+    return if b < 128 {
+        ByteSet { low: s.low, high: s.high | UInt64(1) << UInt64(b - 64) }
+    } else {
+        s
+    }
 }
 
 /// Where `text` stands in the pool, which gets it if it does not have it.
@@ -1135,7 +1250,13 @@ fn overlaid(own: ContextFile, under: ContextFile) -> ContextFile {
 
 /// The context `name` with what it takes over by `like`, and its rules. `None` with a fault for a
 /// name no file has, or one that takes itself over.
-fn resolved(read: Array<LanguageRead>, name: String, left: Int64, rules: modify Array<RuleOf>, faults: modify Array<String>) -> Option<ContextFile> {
+fn resolved(
+    read: Array<LanguageRead>,
+    name: String,
+    left: Int64,
+    rules: modify Array<RuleOf>,
+    faults: modify Array<String>,
+) -> Option<ContextFile> {
     let slash = name.indexOf("/") ?? 0
     let id = name.substring(0, slash)
     for lang in read {
@@ -1151,7 +1272,13 @@ fn resolved(read: Array<LanguageRead>, name: String, left: Int64, rules: modify 
                         faults.push("`\{name}` takes itself over")
                         return None
                     }
-                    if let Some(under) = resolved(read, fullName(id, like), left - 1, rules, faults) {
+                    if let Some(under) = resolved(
+                        read,
+                        fullName(id, like),
+                        left - 1,
+                        rules,
+                        faults,
+                    ) {
                         return Some(overlaid(own, under))
                     }
                     return None
@@ -1177,7 +1304,8 @@ fn ordered(rules: Array<RuleOf>) -> Array<RuleOf> {
         for r in rules {
             let mut taken = r.rule.text.byteLength != length
             for o in out {
-                taken = taken || o.rule.text == r.rule.text && (o.rule.when ?? "") == (r.rule.when ?? "")
+                taken = taken
+                    || o.rule.text == r.rule.text && (o.rule.when ?? "") == (r.rule.when ?? "")
             }
             if !taken {
                 out.push(r.copy())
@@ -1190,7 +1318,12 @@ fn ordered(rules: Array<RuleOf>) -> Array<RuleOf> {
 
 /// The lines of the pool for the words `words` lists by role: `heads` gets the set and the
 /// role of each. A word two roles list has the first.
-fn wordLines(words: Map<String, String>, set: Int64, heads: modify String, faults: modify Array<String>) -> String {
+fn wordLines(
+    words: Map<String, String>,
+    set: Int64,
+    heads: modify String,
+    faults: modify Array<String>,
+) -> String {
     let mut out = ""
     let mut known: Array<String> = []
     for role in words {
@@ -1287,13 +1420,18 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
             marks = marks + rule.text.substring(0, 1)
             let conditions = whenOf(rule.when ?? "")
             if conditions.unknown != "" {
-                faults.push("rule `\{rule.text}`: `\{conditions.unknown}` is none of first, operand, letter, word, char and space")
+                faults.push(
+                    "rule `\{rule.text}`: `\{conditions.unknown}` is none of first, operand, letter, word, char and space",
+                )
             }
             let mut opens = 0 - 1
             let mut paint = roleOf(rule.paint)
             if let Some(to) = rule.to {
                 // A context that takes over a rule opens its own language's context of that name.
-                opens = indexOfText(contexts, fullName(c.name.substring(0, c.name.indexOf("/") ?? 0), to))
+                opens = indexOfText(
+                    contexts,
+                    fullName(c.name.substring(0, c.name.indexOf("/") ?? 0), to),
+                )
                 if opens < 0 {
                     opens = indexOfText(contexts, fullName(r.id, to))
                 }
@@ -1301,7 +1439,11 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
                     faults.push("rule `\{rule.text}`: no context `\{to}`")
                 } else if paint == 0 && !(rule.back ?? false) {
                     for other in all {
-                        paint = if other.name == contexts[opens] { roleOf(other.file.paint) } else { paint }
+                        paint = if other.name == contexts[opens] {
+                            roleOf(other.file.paint)
+                        } else {
+                            paint
+                        }
                     }
                 }
             }
@@ -1311,7 +1453,15 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
             if rule.through ?? false {
                 through = count
             }
-            ruleRows = ruleRows + ruleText(InkRule { text: pooled(t, rule.text), length: rule.text.byteLength, when: conditions.when, paint: paint, name: roleOf(rule.name), back: rule.back ?? false, opens: opens })
+            ruleRows = ruleRows + ruleText(InkRule {
+                text: pooled(t, rule.text),
+                length: rule.text.byteLength,
+                when: conditions.when,
+                paint: paint,
+                name: roleOf(rule.name),
+                back: rule.back ?? false,
+                opens: opens,
+            })
             count = count + 1
         }
         let f = c.file.copy()
@@ -1381,7 +1531,12 @@ fn addFaults(t: modify Tables, place: String, faults: Array<String>) {
 }
 
 test "a context that takes itself over is a fault, and so is one no file has" {
-    let file = LanguageFile { names: ["a"], files: [], start: "x", contexts: ["x": contextLike("x"), "y": contextLike("b/z")] }
+    let file = LanguageFile {
+        names: ["a"],
+        files: [],
+        start: "x",
+        contexts: ["x": contextLike("x"), "y": contextLike("b/z")],
+    }
     let read = [LanguageRead { id: "a", path: "a.json", file: file }]
     let mut rules: Array<RuleOf> = []
     let mut faults: Array<String> = []
@@ -1393,7 +1548,7 @@ test "a context that takes itself over is a fault, and so is one no file has" {
 fn contextLike(name: String) -> ContextFile {
     return match fromJson<ContextFile>("{\"like\": \"" + name + "\"}") {
         Valid(c) => c,
-        Invalid(issues) => panic(issues[0].message),
+        Invalid(issues) => panic(issues[0].message()),
     }
 }
 
@@ -1409,7 +1564,10 @@ test "a set keeps the bytes 63 and 127" {
 
 test "the roles that the reader gives have their names" {
     let roles = inkRoles()
-    assertEq("\{roles[KEYWORD - 1].name} \{roles[NUMBER - 1].name} \{roles[ESCAPE - 1].name}", "keyword number escape")
+    assertEq(
+        "\{roles[KEYWORD - 1].name} \{roles[NUMBER - 1].name} \{roles[ESCAPE - 1].name}",
+        "keyword number escape",
+    )
 }
 
 test "a text no rule can start with is a fault" {
@@ -1418,6 +1576,9 @@ test "a text no rule can start with is a fault" {
 }
 
 test "an ink that ends inside a character takes all of it" {
-    assertEq(inkHtml("\u{e9}a", [Ink { start: 0, stop: 1, role: ESCAPE }]), "<span class=\"n\">\u{e9}</span>a")
+    assertEq(
+        inkHtml("\u{e9}a", [Ink { start: 0, stop: 1, role: ESCAPE }]),
+        "<span class=\"n\">\u{e9}</span>a",
+    )
     assertEq(inkHtmlBetween("\u{e9}a", [], 1, 3), "a")
 }

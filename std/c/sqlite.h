@@ -1,4 +1,4 @@
-/* What std/sqlite calls: SQLite's own functions, and the few whose C signature
+/* What std/database/sqlite calls: SQLite's own functions, and the few whose C signature
  * a Vyrn declaration cannot say. */
 #ifndef VYRN_SQLITE_H
 #define VYRN_SQLITE_H

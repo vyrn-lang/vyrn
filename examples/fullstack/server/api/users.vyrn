@@ -1,7 +1,7 @@
 /// The user procedures — an ORDINARY Vyrn module with zero RPC annotations, and
 /// under `server/api` by the reading of its own path: this is server code
 /// (never in the client bundle) of the procedure kind (every export is checked
-/// against `std/rpc:Api`).
+/// against `std/web/rpc:Api`).
 ///
 /// Nothing here declares a route. `rpc("./server/api")` mounts each export at
 /// `/_/users/<name>`, derived from the module's api-relative path and the export

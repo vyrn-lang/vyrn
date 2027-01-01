@@ -17,7 +17,7 @@ import {
     toMillis,
     weekday,
 } from "std/time"
-import { zone, zoneNames } from "std/zone"
+import { zone, zoneNames } from "std/time/zone"
 
 fn millis(s: String) -> String {
     return match parseIso(s) {
@@ -46,7 +46,12 @@ fn main() -> Int64 {
     for ms in [-1, 0, 253402300800000, -8640000000000000] {
         print(formatIso(fromMillis(ms)))
     }
-    for s in ["Sun, 06 Nov 1994 08:49:37 GMT", "6 Nov 1994 08:49:37 GMT", "06 Nov 1994 10:49:37 +0200", "Sun, 31 Feb 1994 08:49:37 GMT"] {
+    for s in [
+        "Sun, 06 Nov 1994 08:49:37 GMT",
+        "6 Nov 1994 08:49:37 GMT",
+        "06 Nov 1994 10:49:37 +0200",
+        "Sun, 31 Feb 1994 08:49:37 GMT",
+    ] {
         match parseHttp(s) {
             Some(i) => print(formatHttp(i)),
             None => print("none"),
@@ -63,7 +68,13 @@ fn main() -> Int64 {
     let Some(d) = parseDate("2024-01-31") else { return 1 }
     print("\{formatDate(addMonths(d, 1))} \{formatDate(addMonths(d, -13))} \{weekday(d)}")
 
-    for name in ["Europe/Kyiv", "America/New_York", "Asia/Kathmandu", "Australia/Lord_Howe", "UTC"] {
+    for name in [
+        "Europe/Kyiv",
+        "America/New_York",
+        "Asia/Kathmandu",
+        "Australia/Lord_Howe",
+        "UTC",
+    ] {
         let Some(z) = zone(name) else { return 2 }
         for s in ["1900-01-01T00:00:00Z", "2024-01-15T12:00:00Z", "2060-07-15T12:00:00Z"] {
             let Some(i) = parseIso(s) else { return 3 }

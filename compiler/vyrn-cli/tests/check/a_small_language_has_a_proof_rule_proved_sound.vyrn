@@ -5,8 +5,8 @@
 // what it stands for.
 
 import { Nat, Int, List, Zero, Succ, Nil, Cons } from "std/logic"
-import { Ordered } from "std/arith"
-import { elementAt, replaceAt, lengthOf } from "std/seqmodel"
+import { Ordered } from "std/logic/arithmetic"
+import { elementAt, replaceAt, lengthOf } from "std/logic/array-model"
 
 type Var = { value: Nat }
 

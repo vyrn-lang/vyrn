@@ -42,7 +42,7 @@ fn main() -> Int64 {
     let o: Option<Stream<Int64>> = Some(feed(7))
     match o {
         Some(s) => print(sum(s).toString()),
-        None => print("none")
+        None => print("none"),
     }
     return 0
 }

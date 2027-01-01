@@ -1,13 +1,20 @@
 /// The browser client root: the view of `client/store.vyrn`, and what the page's
 /// script calls.
 import { i18n } from "std/i18n"
-import { tShelfAdd, tShelfTitle, tShelfUrl, tShelfTagsField, tShelfSave, tShelfRateLabel, tShelfDelete, tShelfConfirm, tShelfCancel, tShelfUnrated, tShelfEmpty, tShelfTags, tShelfFilterAll, tLangSwitch, tShelfCount } from i18n("../strings")
-import { bookCount, bookViews, detail, draft, inDetail, issueText, openDetail, openList, showIssues, tagViews } from "./store"
+import {
+    tShelfAdd, tShelfTitle, tShelfUrl, tShelfTagsField, tShelfSave, tShelfRateLabel, tShelfDelete,
+    tShelfConfirm, tShelfCancel, tShelfUnrated, tShelfEmpty, tShelfTags, tShelfFilterAll,
+    tLangSwitch, tShelfCount,
+} from i18n("../strings")
+import {
+    bookCount, bookViews, detail, draft, inDetail, issueText, openDetail, openList, showIssues,
+    tagViews,
+} from "./store"
 import { splitTrim } from "../shared/util"
 import { Labels } from "../shared/types"
 import { components } from "std/vyx"
 import { shelfApp, bookCard } from components("../app/widgets", "", "../theme.json")
-import { fireEvent, mountedView, patchView } from "std/dom"
+import { fireEvent, mountedView, patchView } from "std/web/dom"
 import { Html, toHtmlString } from "std/html"
 import { assertEq } from "std/assert"
 
@@ -42,7 +49,17 @@ fn labels() -> Labels {
 
 fn listView() -> Html {
     let typed = draft()
-    return shelfApp(labels(), bookViews(), tagViews(), tShelfCount(bookCount()), issueText(), typed.title, typed.url, typed.tags, tLangSwitch())
+    return shelfApp(
+        labels(),
+        bookViews(),
+        tagViews(),
+        tShelfCount(bookCount()),
+        issueText(),
+        typed.title,
+        typed.url,
+        typed.tags,
+        tLangSwitch(),
+    )
 }
 
 fn detailView() -> Html {
@@ -100,5 +117,8 @@ test "parseId maps integers and rejects non-integers" {
 
 test "bookCard renders a labeled card (view snapshot of a .vyx component)" {
     let html = toHtmlString(bookCard("Dune", "https://x.dev/d", "★ 4", "fiction", ""))
-    assertEq(html, "<div class=\"card\"><div class=\"cardbody\"><h3><a href=\"https://x.dev/d\">Dune</a></h3><p class=\"rating\">★ 4</p><p class=\"tags\">fiction</p></div></div>")
+    assertEq(
+        html,
+        "<div class=\"card\"><div class=\"cardbody\"><h3><a href=\"https://x.dev/d\">Dune</a></h3><p class=\"rating\">★ 4</p><p class=\"tags\">fiction</p></div></div>",
+    )
 }

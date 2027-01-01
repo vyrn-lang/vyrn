@@ -1,0 +1,1057 @@
+/// Text to number, correctly rounded, and a float to the shortest text that
+/// reads back as it.
+///
+/// A library, not a builtin: the direct wasm backend has no `strtod`, so one
+/// Vyrn implementation serves every engine. The only primitives are the
+/// IEEE-754 bit views `float64Bits` and `float64FromBits`.
+///
+/// The conversion is exact, on one of three paths. A literal of at most 19
+/// significant digits is an integer `w` times `10^q`: Clinger's one IEEE-754
+/// operation takes it when `w < 2^53` and `|q| <= 22`, and integer arithmetic
+/// on `w` and powers of 5 when `q` is in `[-26, 27]`. Any other literal takes the
+/// digit path: the decimal stays a digit array, scaled by powers of two into
+/// `[1/2, 1)`; repeated doubling yields the mantissa bits, and the leftover
+/// fraction rounds half to even. A subnormal asks for fewer bits and rounds
+/// the same way; overflow is an exponent field past its maximum. At most 800
+/// significant digits are kept; a dropped nonzero digit sets a sticky flag
+/// that turns an exact tie into a round-up.
+
+import { panic, assertEq } from "std/assert"
+
+/// A decimal significand and exponent: the value is
+/// `0.d[0]d[1]...d[n-1] * 10^dp`, sign carried separately. `trunc` means nonzero digits were dropped,
+/// so the true value is strictly greater.
+type Dec = { d: Array<Int64>, dp: Int64, trunc: Bool }
+
+/// A scanned literal; `ok` is false when the text is not a number. The value
+/// is `0.d[0]d[1]... * 10^dp` over its significant digits. `w` holds the first
+/// `nw` of them, at most 19, so `w < 2^64`; `more` means a nonzero digit
+/// follows those.
+type Scanned = { ok: Bool, neg: Bool, w: UInt64, nw: Int64, more: Bool, dp: Int64 }
+
+/// Significant digits kept. Past this a digit can only matter at an exact tie,
+/// which the `trunc` flag resolves.
+fn maxDigits() -> Int64 {
+    return 800
+}
+
+/// Drops trailing zeros, then enforces the digit cap. Sets `trunc` only when a
+/// nonzero digit is dropped: a false flag would round a real tie wrong.
+fn tidy(d: Array<Int64>, dp: Int64, trunc: Bool) -> Dec {
+    let mut t = trunc
+    let mut keep = d.length
+    if keep > maxDigits() {
+        let mut i = maxDigits()
+        while i < keep {
+            if d[i] != 0 {
+                t = true
+            }
+            i = i + 1
+        }
+        keep = maxDigits()
+    }
+    while keep > 0 && d[keep - 1] == 0 {
+        keep = keep - 1
+    }
+    let mut out: Array<Int64> = []
+    let mut j = 0
+    while j < keep {
+        out.push(d[j])
+        j = j + 1
+    }
+    return Dec { d: out, dp: dp, trunc: t }
+}
+
+/// Divides a decimal by `m`, a power of two no larger than 2^32.
+///
+/// Long division with the remainder below `m`, so `r * 10 + digit` stays below
+/// `10 * m` and inside an `Int64`. Dividing 32 bits at a time, not one, took
+/// 10^308 from 0.8 s to 0.05 s on the interpreter. Leading zeros of the
+/// quotient move into the exponent.
+fn halveBy(x: Dec, m: Int64) -> Dec {
+    let mut out: Array<Int64> = []
+    let mut r = 0
+    let mut i = 0
+    while i < x.d.length {
+        let t = r * 10 + x.d[i]
+        out.push(t / m)
+        r = t % m
+        i = i + 1
+    }
+    // The remainder becomes further fractional digits, up to the digit cap.
+    while r > 0 && out.length <= maxDigits() {
+        let t = r * 10
+        out.push(t / m)
+        r = t % m
+    }
+    let mut tr = x.trunc
+    if r > 0 {
+        tr = true
+    }
+    let mut lead = 0
+    while lead < out.length && out[lead] == 0 {
+        lead = lead + 1
+    }
+    let mut o2: Array<Int64> = []
+    let mut j = lead
+    while j < out.length {
+        o2.push(out[j])
+        j = j + 1
+    }
+    return tidy(o2, x.dp - lead, tr)
+}
+
+/// Multiplies a decimal by `m`, a power of two no larger than 2^32. The carry
+/// can exceed a digit; what it leaves over becomes new leading digits and moves
+/// the exponent.
+fn twiceBy(x: Dec, m: Int64) -> Dec {
+    let mut rev: Array<Int64> = []
+    let mut carry = 0
+    let mut j = x.d.length - 1
+    while j >= 0 {
+        let t = x.d[j] * m + carry
+        rev.push(t % 10)
+        carry = t / 10
+        j = j - 1
+    }
+    let mut extra = 0
+    while carry > 0 {
+        rev.push(carry % 10)
+        carry = carry / 10
+        extra = extra + 1
+    }
+    let mut out: Array<Int64> = []
+    let mut i = rev.length - 1
+    while i >= 0 {
+        out.push(rev[i])
+        i = i - 1
+    }
+    return tidy(out, x.dp + extra, x.trunc)
+}
+
+/// Scans `s[start..end]` as `[+-]? digits [. digits] [(e|E) [+-]? digits]`, a
+/// superset of JSON's number grammar. The whole range must match, so `"1 "`,
+/// `"1x"` and `""` are refused. It reads `s` in place and allocates nothing.
+fn scan(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where start <= value <= s.byteLength,
+) -> Scanned {
+    let bad = Scanned { ok: false, neg: false, w: 0, nw: 0, more: false, dp: 0 }
+    let mut i = start
+    let mut neg = false
+    if i < end && (s[i] == '+' || s[i] == '-') {
+        neg = s[i] == '-'
+        i = i + 1
+    }
+    let mut w: UInt64 = 0
+    let mut nw = 0
+    let mut more = false
+    let mut dp = 0
+    let mut sawDigit = false
+    let mut sawDot = false
+    let mut leading = true
+    while i < end {
+        let c = Int64(s[i])
+        if c == '.' {
+            if sawDot {
+                return bad
+            }
+            sawDot = true
+        } else if c < '0' || c > '9' {
+            break
+        } else {
+            sawDigit = true
+            if c == '0' && leading {
+                // A zero after the point, before any significant digit, moves
+                // the exponent.
+                if sawDot {
+                    dp = dp - 1
+                }
+            } else {
+                leading = false
+                if nw < 19 {
+                    w = w * 10 + UInt64(c - 48)
+                    nw = nw + 1
+                } else if c != '0' {
+                    more = true
+                }
+                if !sawDot {
+                    dp = dp + 1
+                }
+            }
+        }
+        i = i + 1
+    }
+    if !sawDigit {
+        return bad
+    }
+    if i < end && (s[i] == 'e' || s[i] == 'E') {
+        i = i + 1
+        let mut esign = 1
+        if i < end && (s[i] == '+' || s[i] == '-') {
+            if s[i] == '-' {
+                esign = 0 - 1
+            }
+            i = i + 1
+        }
+        if i >= end || s[i] < '0' || s[i] > '9' {
+            return bad
+        }
+        let mut ev = 0
+        while i < end && s[i] >= '0' && s[i] <= '9' {
+            // Clamp: past this the answer is already infinity or zero, and an
+            // unclamped sum could overflow into a plausible exponent.
+            if ev < 100000 {
+                ev = ev * 10 + (Int64(s[i]) - 48)
+            }
+            i = i + 1
+        }
+        dp = dp + esign * ev
+    }
+    if i != end {
+        return bad
+    }
+    return Scanned { ok: true, neg: neg, w: w, nw: nw, more: more, dp: dp }
+}
+
+/// The significant digits of `s[start..end]`, which `scan` accepted with
+/// exponent `dp`, for the digit path.
+fn digitsOf(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where start <= value <= s.byteLength,
+    dp: Int64,
+) -> Dec {
+    let mut d: Array<Int64> = []
+    let mut trunc = false
+    let mut i = start
+    while i < end && s[i] != 'e' && s[i] != 'E' {
+        let c = Int64(s[i])
+        if (c >= '1' && c <= '9') || (c == '0' && d.length > 0) {
+            if d.length < maxDigits() {
+                d.push(c - 48)
+            } else if c != '0' {
+                trunc = true
+            }
+        }
+        i = i + 1
+    }
+    return tidy(d, dp, trunc)
+}
+
+/// `m * 2^ex` as a `Float64`, exactly, for `m < 2^53` and `ex >= -1074`. The
+/// only place a `Float64` is built: from its bits, with the mantissa normalized
+/// until bit 52 is set or the exponent bottoms out (a subnormal).
+fn ldexp(neg: Bool, mIn: Int64, exIn: Int64) -> Float64 {
+    let mut m = mIn
+    let mut ex = exIn
+    if m == 0 {
+        if neg {
+            return float64FromBits(9223372036854775808)
+        }
+        return 0.0
+    }
+    // A rounding carry can leave `m` at 2^53, one bit wider than the field. The
+    // encoding below joins fields with `|`, which would drop that carry for an
+    // odd exponent, so normalize here; a carry cannot take `m` past 2^53.
+    if m >= 9007199254740992 {
+        m = m / 2
+        ex = ex + 1
+    }
+    while m < 4503599627370496 && ex > 0 - 1074 {
+        m = m * 2
+        ex = ex - 1
+    }
+    let mut e = 0
+    let mut frac = m
+    if m >= 4503599627370496 {
+        e = ex + 1075
+        frac = m - 4503599627370496
+    }
+    if e > 2046 {
+        // Past the largest finite double: this is the encoding of infinity.
+        e = 2047
+        frac = 0
+    }
+    let mut bits: UInt64 = (UInt64(e) << 52) | UInt64(frac)
+    if neg {
+        bits = bits | (UInt64(1) << 63)
+    }
+    return float64FromBits(bits)
+}
+
+/// `5^k` for `k` in `[0, 27]`, the powers below `2^64`.
+fn pow5(k: Int64) -> UInt64 {
+    let mut r: UInt64 = 1
+    let mut b: UInt64 = 5
+    let mut e = k
+    while e > 0 {
+        if e % 2 == 1 {
+            r = r * b
+        }
+        b = b * b
+        e = e / 2
+    }
+    return r
+}
+
+/// A 128-bit unsigned integer, `hi * 2^64 + lo`.
+type U128 = { hi: UInt64, lo: UInt64 }
+
+/// `a * b` exactly, over 32-bit halves: wasm has no wide multiply.
+fn mul128(a: UInt64, b: UInt64) -> U128 {
+    let low: UInt64 = 4294967295
+    let ll = (a & low) * (b & low)
+    let lh = (a & low) * (b >> 32)
+    let hl = (a >> 32) * (b & low)
+    let mid = (ll >> 32) + (lh & low) + (hl & low)
+    let hi = (a >> 32) * (b >> 32) + (lh >> 32) + (hl >> 32) + (mid >> 32)
+    return U128 { hi: hi, lo: (mid << 32) | (ll & low) }
+}
+
+/// `x`, not 0, shifted left by `z` bits until the top bit of `hi` is set.
+type Shifted = { hi: UInt64, lo: UInt64, z: Int64 }
+
+fn normalize(x: U128) -> Shifted {
+    let mut hi = x.hi
+    let mut lo = x.lo
+    let mut z = 0
+    if hi == 0 {
+        hi = lo
+        lo = 0
+        z = 64
+    }
+    // A shift count is below 64; each mask states it for the prover.
+    let k = Int64(hi.clz()) & 63
+    if k > 0 {
+        hi = (hi << UInt64(k)) | (lo >> UInt64((64 - k) & 63))
+        lo = lo << UInt64(k)
+    }
+    return Shifted { hi: hi, lo: lo, z: z + k }
+}
+
+/// `w * 10^q` for `w > 0` and `q` in `[-26, 27]`, correctly rounded to
+/// `mantBits` bits; every such value is a normal `Float64`. The value is
+/// `w * 5^q * 2^q`. For `q >= 0`, `w * 5^q` is exact in 128 bits. For `q < 0`,
+/// `w * 5^j`, shifted until its top bit is set, is divided by `5^13` once or
+/// twice, so `j - 13` or `j - 26` is `q`; the quotient keeps at least 66 bits.
+/// Either way `m` holds the 64 leading bits and `sticky` whether any bit below
+/// them is set, so the round bit is exact and the rounding is the digit path's:
+/// half to even. The divisor is a literal, so no division check stays.
+export fn exactInt(neg: Bool, w: UInt64, q: Int64, mantBits: Int64) -> Float64 {
+    let mut m: UInt64 = 0
+    let mut e = 0
+    let mut sticky = false
+    if q >= 0 {
+        let s = normalize(mul128(w, pow5(q)))
+        m = s.hi
+        sticky = s.lo != 0
+        e = q + 64 - s.z
+    } else {
+        let twice = q < 0 - 13
+        let j = if twice { 26 + q } else { 13 + q }
+        let s = normalize(mul128(w, pow5(j)))
+        let low: UInt64 = 4294967295
+        let mut hi = s.hi
+        let mut lo = s.lo
+        let mut n = if twice { 2 } else { 1 }
+        while n > 0 {
+            // Long division by 5^13 = 1220703125 over 32-bit limbs: each
+            // remainder is below 2^31, so a limb joined to it fits.
+            let t3 = hi >> 32
+            let t2 = ((t3 % 1220703125) << 32) | (hi & low)
+            let t1 = ((t2 % 1220703125) << 32) | (lo >> 32)
+            let t0 = ((t1 % 1220703125) << 32) | (lo & low)
+            hi = ((t3 / 1220703125) << 32) | (t2 / 1220703125)
+            lo = ((t1 / 1220703125) << 32) | (t0 / 1220703125)
+            sticky = sticky || t0 % 1220703125 != 0
+            n = n - 1
+        }
+        let t = normalize(U128 { hi: hi, lo: lo })
+        m = t.hi
+        sticky = sticky || t.lo != 0
+        e = q + 64 - t.z - s.z
+    }
+    let shift = (64 - mantBits) & 63
+    let keep = m >> UInt64(shift)
+    let rest = m & ((UInt64(1) << UInt64(shift)) - 1)
+    let half = UInt64(1) << UInt64((shift - 1) & 63)
+    let mut up: UInt64 = 0
+    if rest > half || (rest == half && (sticky || (keep & 1) == 1)) {
+        up = 1
+    }
+    return ldexp(neg, Int64(keep + up), e + shift)
+}
+
+/// `10^k` as an exact `Float64`, for `k` up to 22. Every partial product's odd
+/// part is below `2^53`, so every multiply is exact.
+fn pow10Exact(k: Int64) -> Float64 {
+    let mut v = 1.0
+    let mut i = 0
+    while i < k {
+        v = v * 10.0
+        i = i + 1
+    }
+    return v
+}
+
+/// `s[start..end]`, which `scan` read into `sc`, correctly rounded to a binary
+/// format with `mantBits` significand bits and smallest exponent `minExp`:
+/// `Float64` is `(53, -1074)`, `Float32` is `(24, -149)`. A `Float32` result is
+/// exact as a `Float64`, so the caller narrows without a second rounding.
+fn toFloat(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where start <= value <= s.byteLength,
+    sc: Scanned,
+    mantBits: Int64,
+    minExp: Int64,
+) -> Float64 {
+    if sc.nw == 0 {
+        return ldexp(sc.neg, 0, 0)
+    }
+    // With no digit past the 19th, the value is `w * 10^e10` exactly.
+    let mut w = sc.w
+    let mut e10 = sc.dp - sc.nw
+    while !sc.more && w % 10 == 0 {
+        w = w / 10
+        e10 = e10 + 1
+    }
+    // Clinger's fast path. Below `2^53` the significand is an exact `Float64`,
+    // and with the exponent within 22 so is the power of ten; one IEEE-754
+    // multiply or divide of two exact values rounds correctly. `Float64` only:
+    // a `Float32` needs its one rounding at 24 bits.
+    if !sc.more && mantBits == 53 && w < 9007199254740992 {
+        if e10 >= 0 - 22 && e10 <= 22 {
+            let mut v = Float64(Int64(w))
+            if e10 > 0 {
+                v = v * pow10Exact(e10)
+            }
+            if e10 < 0 {
+                v = v / pow10Exact(0 - e10)
+            }
+            if sc.neg {
+                return 0.0 - v
+            }
+            return v
+        }
+    }
+    if !sc.more && e10 >= 0 - 26 && e10 <= 27 {
+        return exactInt(sc.neg, w, e10, mantBits)
+    }
+    // The digit path: past 19 digits, or an exponent outside those.
+    // Coarse guards, far outside every format's range, so the scaling loop
+    // never runs a million steps to reach a known answer.
+    if sc.dp > 400 {
+        return ldexp(sc.neg, 9007199254740991, 4000)
+    }
+    if sc.dp < 0 - 400 {
+        return ldexp(sc.neg, 0, 0)
+    }
+    // Scale into [1/2, 1). `dp > 0` means the value is at least 1; `dp < 0`, or
+    // `dp == 0` with a leading digit below 5, means it is below a half.
+    let mut x = digitsOf(s, start, end, sc.dp)
+    let mut e2 = 0
+    // 32 bits at a time first: each pass moves the decimal exponent by 9 or 10,
+    // so it cannot overshoot. Then one bit at a time, at most about 35 steps.
+    let wide: Int64 = 4294967296
+    while x.dp > 10 {
+        x = halveBy(x, wide)
+        e2 = e2 + 32
+    }
+    while x.dp < 0 - 10 {
+        x = twiceBy(x, wide)
+        e2 = e2 - 32
+    }
+    while x.dp > 0 {
+        x = halveBy(x, 2)
+        e2 = e2 + 1
+    }
+    while x.dp < 0 || (x.dp == 0 && x.d.length > 0 && x.d[0] < 5) {
+        x = twiceBy(x, 2)
+        e2 = e2 - 1
+    }
+    // The bits this format holds at this exponent. Fewer than the full width
+    // is a subnormal; fewer than none is below half the smallest one.
+    let mut nbits = mantBits
+    if e2 - mantBits < minExp {
+        nbits = e2 - minExp
+    }
+    if nbits < 0 {
+        return ldexp(sc.neg, 0, 0)
+    }
+    // Doubling a pure fraction: the carry out of the leading digit is the next
+    // mantissa bit, and the digits left are the residual.
+    let mut f = consume x.d
+    let mut m = 0
+    let mut i = 0
+    while i < nbits {
+        let mut carry = 0
+        let mut j = f.length - 1
+        while j >= 0 {
+            let t = f[j] * 2 + carry
+            f[j] = t % 10
+            carry = t / 10
+            j = j - 1
+        }
+        m = m * 2 + carry
+        i = i + 1
+    }
+    // The residual against a half: above rounds up, below rounds down, a tie
+    // goes to even. If digits were dropped the residual is above a half.
+    let mut cmp = 0 - 1
+    if f.length > 0 {
+        if f[0] > 5 {
+            cmp = 1
+        } else if f[0] == 5 {
+            let mut j = 1
+            while j < f.length {
+                if f[j] != 0 {
+                    cmp = 1
+                    j = f.length
+                } else {
+                    j = j + 1
+                }
+            }
+            if cmp < 0 {
+                cmp = 0
+            }
+        }
+    }
+    if cmp == 0 && x.trunc {
+        cmp = 1
+    }
+    if cmp > 0 || (cmp == 0 && m % 2 == 1) {
+        m = m + 1
+    }
+    return ldexp(sc.neg, m, e2 - nbits)
+}
+
+/// `Float64.parse` of the bytes `s[start..end]`, read in place: a reader parses
+/// a number of its source without copying it out. `0 <= start <= end <=
+/// s.byteLength`, or an index traps.
+export fn parseFloat64Range(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where start <= value <= s.byteLength,
+) -> Option<Float64> {
+    let sc = scan(s, start, end)
+    if !sc.ok {
+        return None
+    }
+    return Some(toFloat(s, start, end, sc, 53, 0 - 1074))
+}
+
+/// `Float32.parse` of the bytes `s[start..end]`, as `parseFloat64Range` reads.
+/// It rounds once: a `Float64` made a `Float32` rounds twice and is wrong near
+/// a `Float32` tie.
+export fn parseFloat32Range(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where start <= value <= s.byteLength,
+) -> Option<Float32> {
+    let sc = scan(s, start, end)
+    if !sc.ok {
+        return None
+    }
+    return Some(Float32(toFloat(s, start, end, sc, 24, 0 - 149)))
+}
+
+/// The number that the decimal digits `s[start..end]` write, at most `most`;
+/// `None` for no digit, another character or a larger number.
+export fn digits(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where value <= s.byteLength,
+    most: UInt64,
+) -> Option<UInt64> {
+    if start >= end {
+        return None
+    }
+    let mut from = end - 1
+    for i in start..end {
+        if s[i] != '0' {
+            from = i
+            break
+        }
+    }
+    let mut n: UInt64 = 0
+    for i in from..end {
+        // A character below `0` wraps far above 9.
+        let d = UInt64(s[i]) - 48
+        if d > 9 {
+            return None
+        }
+        n = n * 10 + d
+    }
+    // Nineteen digits fit. Twenty do if they start with 1 and the sum did not
+    // wrap, which takes it below `10^19`.
+    let count = end - from
+    if count > 20 || count == 20 && (s[from] != '1' || n < 10000000000000000000) {
+        return None
+    }
+    return if n > most { None } else { Some(n) }
+}
+
+/// The number that `s[start..end]` writes, an optional `-` and then digits, if
+/// a signed integer of `bits` bits holds it.
+export fn signed(
+    s: String,
+    start: Int64 where value >= 0,
+    end: Int64 where value <= s.byteLength,
+    bits: Int64 where 1 <= value <= 64,
+) -> Option<Int64> {
+    let top: UInt64 = 1 << UInt64(bits - 1)
+    if start < end && s[start] == '-' {
+        let Some(n) = digits(s, start + 1, end, top) else { return None }
+        return Some(0 - Int64(n))
+    }
+    let Some(n) = digits(s, start, end, top - 1) else { return None }
+    return Some(Int64(n))
+}
+
+/// The shortest decimal that `Float64.parse` reads back as `x`, and of those the
+/// nearest to it. `print` and `.toString()` on a `Float64` call it.
+///
+/// The text always has a point, so it reads as a float: `1.0`. From 10^16 up
+/// and below 10^-4 it takes an exponent: `1.0e16`, `2.5e-7`. Every text of a
+/// finite float is a Vyrn literal and a JSON number.
+export fn f64Str(x: Float64) -> String {
+    let mut out: Array<UInt8> = []
+    out.reserve(24)
+    appendFloat64(out, x)
+    return asciiStr(out)
+}
+
+/// Appends the text `f64Str` gives `x` to `out`. A writer of many numbers
+/// calls it to build no `String` for each.
+export fn appendFloat64(out: modify Array<UInt8>, x: Float64) -> Unit {
+    let b = float64Bits(x)
+    shortest(
+        out,
+        (b >> 63) != 0,
+        b & 4503599627370495,
+        Int64((b >> 52) & 2047),
+        4503599627370496,
+        1075,
+        2047,
+    )
+}
+
+/// The shortest decimal that `Float32.parse` reads back as `x`, written as
+/// `f64Str` writes: `Float32(0.1)` is `0.1`, not the digits of its `Float64`.
+export fn f32Str(x: Float32) -> String {
+    let b = UInt64(float32Bits(x))
+    let mut out: Array<UInt8> = []
+    out.reserve(24)
+    shortest(out, (b >> 31) != 0, b & 8388607, Int64((b >> 23) & 255), 8388608, 150, 255)
+    return asciiStr(out)
+}
+
+/// Appends the text of a float from its fields: the fraction `frac`, the exponent
+/// field `ef` with its `bias` and its `top` value, and the implicit bit `one`.
+///
+/// Schubfach (Giulietti, 2020). The value is `c * 2^q`; the decimals that read
+/// back as it lie between the midpoints to its neighbors, the midpoints
+/// included when `c` is even. With `10^k` the largest power of ten no wider
+/// than that interval, it holds at most one multiple of `10^(k+1)`, and else
+/// one or two of `10^k` next to the value. Scaled by `4 / 10^k`, the value and
+/// the midpoints are integers after `scaled` rounds them.
+fn shortest(
+    out: modify Array<UInt8>,
+    neg: Bool,
+    frac: UInt64,
+    ef: Int64,
+    one: UInt64,
+    bias: Int64,
+    top: Int64,
+) -> Unit {
+    if ef == top {
+        out.append(bytes(if frac != 0 { "NaN" } else if neg { "-inf" } else { "inf" }))
+        return
+    }
+    if ef == 0 && frac == 0 {
+        out.append(bytes(if neg { "-0.0" } else { "0.0" }))
+        return
+    }
+    // A subnormal has no implicit bit and the exponent of field 1.
+    let c = if ef == 0 { frac } else { frac + one }
+    let q = if ef == 0 { 1 - bias } else { ef - bias }
+    // Below a power of two the neighbor is half as far.
+    let closer = frac == 0 && ef > 1
+    // floor(log10(2^q)), or floor(log10(3/4 * 2^q)) for the narrower interval.
+    let k = (q * 1262611 - if closer { 524031 } else { 0 }) >> 22
+    let g = pow10Bits(0 - k)
+    let h = UInt64((q + log2Pow10(0 - k) + 1) & 63)
+    let odd = c & 1
+    let below: UInt64 = if closer { 1 } else { 2 }
+    let low = scaled(g, (4 * c - below) << h) + odd
+    let mid = scaled(g, (4 * c) << h)
+    let high = scaled(g, (4 * c + 2) << h) - odd
+    let s = mid / 4
+    let t = s / 10
+    let tIn = low <= 40 * t
+    if s >= 10 && tIn != (40 * t + 40 <= high) {
+        layout(out, neg, if tIn { t } else { t + 1 }, k + 1)
+        return
+    }
+    let sIn = low <= 4 * s
+    if sIn != (4 * s + 4 <= high) {
+        layout(out, neg, if sIn { s } else { s + 1 }, k)
+        return
+    }
+    let up = mid > 4 * s + 2 || (mid == 4 * s + 2 && (s & 1) == 1)
+    layout(out, neg, if up { s + 1 } else { s }, k)
+}
+
+/// `floor(log2(10^e))`, for `|e|` up to 1233.
+fn log2Pow10(e: Int64) -> Int64 {
+    return (e * 1741647) >> 19
+}
+
+/// `floor(g * n / 2^128)`, with bit 0 set when a bit below was: enough to
+/// compare the product with an even integer. `g` is above its power by at most
+/// 3 units, which adds less than one to the 64 bits read here, and a product
+/// that is no integer has at least one there. The one exception is
+/// 8887055249355788 * 2^664, whose digits a test in `tests/all/numbers.rs` pins.
+fn scaled(g: U128, n: UInt64) -> UInt64 {
+    let x = mul128(g.lo, n)
+    let y = mul128(g.hi, n)
+    let rest = y.lo + x.hi
+    let top = if rest < y.lo { y.hi + 1 } else { y.hi }
+    return if rest != 0 { top | 1 } else { top }
+}
+
+/// The 128 leading bits of `10^e` for `e` in `[-292, 324]`, at most 3 above the
+/// exact value and never below it. Every 27th power is in `pow10Row`; the ones
+/// between are its product with a `5^r` below `2^64`.
+fn pow10Bits(e: Int64) -> U128 {
+    let row = (e + 292) / 27
+    let r = (e + 292) % 27
+    let b = pow10Row(row)
+    if r == 0 {
+        return b
+    }
+    let p = pow5(r)
+    let x = mul128(b.lo, p)
+    let y = mul128(b.hi, p)
+    let mid = y.lo + x.hi
+    let top = if mid < y.lo { y.hi + 1 } else { y.hi }
+    // The product has between 1 and 63 bits past the 128 kept.
+    let a = UInt64((log2Pow10(e) - log2Pow10(e - r) - r) & 63)
+    let z = (64 - a) & 63
+    return U128 { hi: (top << z) | (mid >> a), lo: ((mid << z) | (x.lo >> a)) + 1 }
+}
+
+/// `10^(27 * row - 292)` as its 128 leading bits, rounded up.
+fn pow10Row(row: Int64) -> U128 {
+    return match row {
+        0 => U128 { hi: 18408377700990114895, lo: 2731688931043774331 },
+        1 => U128 { hi: 14870169084777830627, lo: 18089338065998320272 },
+        2 => U128 { hi: 12012026926087520367, lo: 17595469498610763807 },
+        3 => U128 { hi: 9703238076879430844, lo: 12564479580947296664 },
+        4 => U128 { hi: 15676426594103495798, lo: 4300328673033783640 },
+        5 => U128 { hi: 12663316555422952143, lo: 16560178516298602747 },
+        6 => U128 { hi: 10229345649675443343, lo: 14595392310871352258 },
+        7 => U128 { hi: 16526399219756214973, lo: 14718337982853350678 },
+        8 => U128 { hi: 13349918974505688014, lo: 17872785872372055658 },
+        9 => U128 { hi: 10783978666860255917, lo: 15989749085647424169 },
+        10 => U128 { hi: 17422457186352049329, lo: 5991131704928854841 },
+        11 => U128 { hi: 14073748835532800000, lo: 0 },
+        12 => U128 { hi: 11368683772161602973, lo: 17302829768357445632 },
+        13 => U128 { hi: 18367099231598242312, lo: 212292400617608629 },
+        14 => U128 { hi: 14836824602749685542, lo: 17099044250493808519 },
+        15 => U128 { hi: 11985091468012027717, lo: 9573389772656088349 },
+        16 => U128 { hi: 9681479787123295682, lo: 831516194300602803 },
+        17 => U128 { hi: 15641274181117975972, lo: 1957835834444274181 },
+        18 => U128 { hi: 12634920662350609083, lo: 4069786015789754291 },
+        19 => U128 { hi: 10206407629923909156, lo: 6695424375237764563 },
+        20 => U128 { hi: 16489340850168661269, lo: 1129188820640936779 },
+        21 => U128 { hi: 13319983461951343127, lo: 4425478360848884292 },
+        _ => U128 { hi: 10759796952395615435, lo: 1096485900831157193 },
+    }
+}
+
+/// The text of `m * 10^e`, `m` not zero. Written from its last byte, because
+/// that is the order division gives the digits in, and reversed at the end.
+fn layout(out: modify Array<UInt8>, neg: Bool, mIn: UInt64, eIn: Int64) -> Unit {
+    let from = out.length
+    let mut m = mIn
+    let mut e = eIn
+    while m % 10 == 0 {
+        m = m / 10
+        e = e + 1
+    }
+    let mut n = 0
+    let mut left = m
+    while left > 0 {
+        left = left / 10
+        n = n + 1
+    }
+    // Digits right of the point; negative for zeros left of it.
+    let mut places = 0 - e
+    let point = n + e
+    if point > 16 || point < 0 - 3 {
+        places = n - 1
+        let mut x = if point > 0 { point - 1 } else { 1 - point }
+        while x > 0 {
+            out.push(UInt8(48 + x % 10))
+            x = x / 10
+        }
+        if point < 0 {
+            out.push('-')
+        }
+        out.push('e')
+    }
+    if places <= 0 {
+        out.push('0')
+        out.push('.')
+        while places < 0 {
+            out.push('0')
+            places = places + 1
+        }
+        places = 0 - 1
+    }
+    let mut i = 0
+    while m > 0 || i <= places {
+        if i == places {
+            out.push('.')
+        }
+        out.push(UInt8(48 + m % 10))
+        m = m / 10
+        i = i + 1
+    }
+    if neg {
+        out.push('-')
+    }
+    let mut a = from
+    let mut z = out.length - 1
+    while a < z {
+        let t = out[a]
+        out[a] = out[z]
+        out[z] = t
+        a = a + 1
+        z = z - 1
+    }
+}
+
+/// `x` with exactly `places` digits after the point, rounded half to even on
+/// the float's exact value, and no point for 0 places: `toFixed(2.0 / 3.0, 2)`
+/// is `0.67`. Never an exponent. A NaN or an infinity is written as `f64Str`
+/// writes it.
+///
+/// The value is `M * 2^E` with `M < 2^53`: an integer when `E >= 0`, and
+/// `M * 5^k / 10^k` with `k = -E` otherwise, whose last `k` digits are the
+/// fraction. Limbs are base 10^6. Each pass multiplies by the largest chunk of
+/// the power that fits an `Int64`, so the cost follows the size of the answer,
+/// not the exponent.
+export fn toFixed(x: Float64, places: Int64 where value >= 0) -> String {
+    let bits = float64Bits(x)
+    let neg = (bits >> 63) != 0
+    let mut mant = Int64(bits & 4503599627370495) // 2^52 - 1: the fraction field
+    let ef = Int64((bits >> 52) & 2047)
+    if ef == 2047 {
+        return f64Str(x)
+    }
+    // `M * 2^E`: a subnormal has no implicit bit and a fixed exponent.
+    let mut e = -1074
+    if ef != 0 {
+        mant = mant + 4503599627370496
+        e = ef - 1075
+    }
+    if mant == 0 {
+        // Zero would otherwise multiply nothing by five a thousand times.
+        e = 0
+    }
+    let mut k = 0
+    let mut mul = 2
+    let mut reps = e
+    if e < 0 {
+        reps = 0 - e
+        k = reps
+        mul = 5
+    }
+    let m6 = 1000000
+    // Least significant limb first.
+    let mut limbs: Array<Int64> = []
+    let mut v = mant
+    while v > 0 {
+        limbs.push(v % m6)
+        v = v / m6
+    }
+    // The largest power of the multiplier that keeps a limb product in an
+    // `Int64`: `999999 * 5^18` is 3.8e18 and `999999 * 2^40` is 1.1e18.
+    let mut per = 40
+    if mul == 5 {
+        per = 18
+    }
+    while reps > 0 {
+        let mut take = per
+        if take > reps {
+            take = reps
+        }
+        let mut m = 1
+        let mut i = 0
+        while i < take {
+            m = m * mul
+            i = i + 1
+        }
+        let mut carry = 0
+        let mut j = 0
+        // Hoisted: one bounds check per limb instead of two.
+        let n = limbs.length
+        while j < n {
+            let t = limbs[j] * m + carry
+            limbs[j] = t % m6
+            carry = t / m6
+            j = j + 1
+        }
+        // A chunk's carry is wider than one limb, unlike a single doubling's.
+        while carry > 0 {
+            limbs.push(carry % m6)
+            carry = carry / m6
+        }
+        reps = reps - take
+    }
+    // Six digits per limb, most significant first, behind a pad of zeros: there
+    // is always a digit left of the point and a spare zero for a rounding carry.
+    // Leading zeros are stripped at the end.
+    let mut pad = k + 1 - limbs.length * 6
+    if pad < 0 {
+        pad = 0
+    }
+    pad = pad + 1
+    let mut d: Array<Int64> = []
+    let mut i = 0
+    while i < pad {
+        d.push(0)
+        i = i + 1
+    }
+    let mut j = limbs.length - 1
+    while j >= 0 {
+        let limb = limbs[j]
+        let mut p = 100000
+        while p > 0 {
+            d.push((limb / p) % 10)
+            p = p / 10
+        }
+        j = j - 1
+    }
+    while k < places {
+        d.push(0)
+        k = k + 1
+    }
+    // Digits left of `ke` are kept.
+    let ke = d.length - (k - places)
+    // Half to even, as all three references round. `0.0078125` separates it
+    // from half up.
+    let mut up = false
+    if ke < d.length {
+        if d[ke] > 5 {
+            up = true
+        } else if d[ke] == 5 {
+            let mut q = ke + 1
+            while q < d.length {
+                if d[q] != 0 {
+                    up = true
+                    break
+                }
+                q = q + 1
+            }
+            if !up {
+                up = d[ke - 1] % 2 == 1
+            }
+        }
+    }
+    if up {
+        let mut q = ke - 1
+        while q >= 0 {
+            if d[q] == 9 {
+                d[q] = 0
+                q = q - 1
+            } else {
+                d[q] = d[q] + 1
+                break
+            }
+        }
+    }
+    let units = ke - places - 1
+    let mut c = 0
+    while c < units && d[c] == 0 {
+        c = c + 1
+    }
+    let mut out: Array<UInt8> = []
+    if neg {
+        out.push('-')
+    }
+    while c < ke {
+        if c == units + 1 {
+            out.push('.')
+        }
+        out.push(UInt8(48 + d[c]))
+        c = c + 1
+    }
+    return asciiStr(out)
+}
+
+/// The ASCII bytes as a String.
+fn asciiStr(out: Array<UInt8>) -> String {
+    return match stringFromBytes(out) {
+        Ok(s) => s,
+        Err(e) => panic("std/numbers: the text of a float is ASCII"),
+    }
+}
+
+/// `tests/all/numbers.rs` compares both formatters with Rust's on many values.
+test "a float prints the shortest text that reads back" {
+    assertEq(f64Str(0.0), "0.0")
+    assertEq(f64Str(-1.5), "-1.5")
+    assertEq(f64Str(0.1 + 0.2), "0.30000000000000004")
+    assertEq(f64Str(1500.0), "1500.0")
+    assertEq(f64Str(float64FromBits(9223372036854775808)), "-0.0")
+    // The ends of the plain form.
+    assertEq(f64Str(0.0001), "0.0001")
+    assertEq(f64Str(0.00001), "1.0e-5")
+    assertEq(f64Str(9999999999999998.0), "9999999999999998.0")
+    assertEq(f64Str(1e16), "1.0e16")
+    // The ends of the range.
+    assertEq(f64Str(5e-324), "5.0e-324")
+    assertEq(f64Str(1.7976931348623157e308), "1.7976931348623157e308")
+    assertEq(f64Str(1e400), "inf")
+    assertEq(f64Str(-1e400), "-inf")
+    // A runtime division, so `consteval` cannot fold the NaN.
+    let zero = 0.0
+    assertEq(f64Str(zero / zero), "NaN")
+}
+
+test "a Float32 prints the digits of its own width" {
+    assertEq(f32Str(Float32(0.1)), "0.1")
+    assertEq(f32Str(Float32(16777216.0)), "16777216.0")
+    assertEq(f32Str(Float32(3.4028235e38)), "3.4028235e38")
+}
+
+test "toFixed rounds the exact value, half to even" {
+    assertEq(toFixed(2.0 / 3.0, 2), "0.67")
+    assertEq(toFixed(1234.5, 0), "1234")
+    assertEq(toFixed(1.5, 4), "1.5000")
+    assertEq(toFixed(0.0078125, 6), "0.007812")
+    assertEq(toFixed(0.0234375, 6), "0.023438")
+    // A carry that runs the whole way out of the number.
+    assertEq(toFixed(-0.9999999, 6), "-1.000000")
+    assertEq(toFixed(5e-324, 3), "0.000")
+}
+
+/// The IEEE-754 bits of `x`: one instruction that keeps every bit, a NaN's
+/// sign and payload and `-0.0` included. A bit view, not a conversion.
+export intrinsic fn float64Bits(x: Float64) -> UInt64
+
+/// The `Float64` whose IEEE-754 bits are `b`, as `float64Bits` reads them.
+export intrinsic fn float64FromBits(b: UInt64) -> Float64
+
+/// The IEEE-754 bits of `x`, as `float64Bits` reads a `Float64`'s.
+export intrinsic fn float32Bits(x: Float32) -> UInt32
+
+/// The `Float32` whose IEEE-754 bits are `b`.
+export intrinsic fn float32FromBits(b: UInt32) -> Float32
+import { stringFromBytes } from "std/text"

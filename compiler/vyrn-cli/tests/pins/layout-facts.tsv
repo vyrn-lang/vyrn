@@ -6,15 +6,16 @@ R1 hand-built shapes	5
 R2 literal field index	61
 R3 type-keyed header index	0
 R5 sum tag word	21
-R6 literal block bytes	11
-R7 runtime heap map in Rust	2
+R6 literal block bytes	6
+R7 runtime heap map in Rust	0
 R8 map key column	7
 V Array	0
 V Map	0
 V BoundedArray	0
 V map key column	0
-V heap map	2
-M std/mem calls in std/par	11
-M std/mem calls in std/places	71
-M std/mem calls in std/runtime	491
-M std/mem calls in std/turns	0
+V heap map	0
+M std/runtime/memory calls in std/allocators	84
+M std/runtime/memory calls in std/parallel/turns	0
+M std/runtime/memory calls in std/parallel	15
+M std/runtime/memory calls in std/runtime	735
+M std/runtime/memory calls in std/task	3

@@ -11,15 +11,18 @@ import { print } from "std/io"
 
 protocol Pretty {
     fn pretty(self) -> String
+
     derive pretty {
         start(name) => name + "("
-        field(text, x, name, at) => text + (if at > 0 { ", " } else { "" }) + name + ": " + x.pretty()
+        field(text, x, name, at) => text + (if at > 0 { ", " } else { "" }) + name + ": "
+            + x.pretty()
         finish(text) => text + ")"
     }
 }
 
 protocol Before {
     fn before(self, other: Self) -> Bool
+
     derive before {
         start => false
         field(_, x, y) => x.before(y)

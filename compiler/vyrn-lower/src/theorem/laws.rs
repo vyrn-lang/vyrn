@@ -247,9 +247,9 @@ impl<'a> Elab<'a> {
         }
     }
 
-    /// Readies `ring` and `omega`: what std/arith's theorems take, and what
+    /// Readies `ring` and `omega`: what std/logic/arithmetic's theorems take, and what
     /// each type that implements its protocols gives them, the program's own
-    /// where it imports std/arith.
+    /// where it imports std/logic/arithmetic.
     pub(super) fn arithmetic(&mut self) {
         let arith = vyrn_logic::ARITH;
         let own = &*self.root == arith;
@@ -259,7 +259,7 @@ impl<'a> Elab<'a> {
             (self.dicts.read(LAWS, &mut self.env.store, named))
                 .expect("prove.laws holds what vyrn_prove::Dicts wrote");
         }
-        // std/arith's own proofs use the tactics once it has proved what they
+        // std/logic/arithmetic's own proofs use the tactics once it has proved what they
         // apply.
         for name in vyrn_prove::APPLIED.iter().filter(|_| own) {
             self.cited(name);

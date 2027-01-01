@@ -200,7 +200,8 @@ export fn exp(x: Float64) -> Float64 {
     let r = hi - lo
     let rr = r * r
     let p = 0.000000041381367970572385 * rr - 0.0000016533902205465252
-    let c = r - rr * (0.16666666666666602 + rr * (-0.0027777777777015593 + rr * (0.00006613756321437934 + rr * p)))
+    let c = r - rr * (0.16666666666666602
+        + rr * (-0.0027777777777015593 + rr * (0.00006613756321437934 + rr * p)))
     let y = 1.0 + (r * c / (2.0 - c) - lo + hi)
     if k == 0 {
         return y
@@ -241,7 +242,8 @@ export fn log(x: Float64) -> Float64 {
     let z = s * s
     let w = z * z
     let t1 = w * (0.3999999999940942 + w * (0.22222198432149784 + w * 0.15313837699209373))
-    let t2 = z * (0.6666666666666735 + w * (0.2857142874366239 + w * (0.1818357216161805 + w * 0.14798198605116586)))
+    let t2 = z * (0.6666666666666735
+        + w * (0.2857142874366239 + w * (0.1818357216161805 + w * 0.14798198605116586)))
     let r = t2 + t1
     let dk = Float64(k)
     return s * (hfsq + r) + dk * 0.00000000019082149292705877 - hfsq + f + dk * 0.6931471803691238
@@ -264,7 +266,10 @@ export fn pow(x: Float64, y: Float64) -> Float64 {
     if hx == 1072693248 && lx == 0 {
         return 1.0
     }
-    if ix > 2146435072 || (ix == 2146435072 && lx != 0) || iy > 2146435072 || (iy == 2146435072 && ly != 0) {
+    if ix > 2146435072
+            || (ix == 2146435072 && lx != 0)
+            || iy > 2146435072
+            || (iy == 2146435072 && ly != 0) {
         return x + y
     }
     // For a negative `x`: 0 when `y` is not whole, 1 when odd, 2 when even.
@@ -389,7 +394,8 @@ export fn pow(x: Float64, y: Float64) -> Float64 {
         let sL = v * ((u - sH * tH) - sH * tL)
         let s2 = ss * ss
         let q = 0.272728123808534 + s2 * (0.23066074577556175 + s2 * 0.20697501780033842)
-        let r = s2 * s2 * (0.5999999999999946 + s2 * (0.4285714285785502 + s2 * (0.33333332981837743 + s2 * q))) + sL * (sH + ss)
+        let r = s2 * s2 * (0.5999999999999946
+            + s2 * (0.4285714285785502 + s2 * (0.33333332981837743 + s2 * q))) + sL * (sH + ss)
         let sH2 = sH * sH
         let tH2 = zeroLo(3.0 + sH2 + r)
         let tL2 = r - ((tH2 - 3.0) - sH2)
@@ -442,7 +448,8 @@ export fn pow(x: Float64, y: Float64) -> Float64 {
     let w = v - (zz - u)
     let tt = zz * zz
     let p = 0.000000041381367970572385 * tt - 0.0000016533902205465252
-    let c = zz - tt * (0.16666666666666602 + tt * (-0.0027777777777015593 + tt * (0.00006613756321437934 + tt * p)))
+    let c = zz - tt * (0.16666666666666602
+        + tt * (-0.0027777777777015593 + tt * (0.00006613756321437934 + tt * p)))
     let r = (zz * c) / (c - 2.0) - (w + zz * w)
     let out = 1.0 - (r - zz)
     let hj = hiWord(out) + (n << 20)
@@ -484,7 +491,8 @@ fn turned(x: Float64, quarters: Int32) -> Float64 {
 fn sinKernel(x: Float64, y: Float64) -> Float64 {
     let z = x * x
     let v = z * x
-    let r = 0.00833333333332249 + z * (-0.0001984126982985795 + z * 0.0000027557313707070068) + z * (z * z) * (-0.000000025050760253406863 + z * 0.000000000158969099521155)
+    let r = 0.00833333333332249 + z * (-0.0001984126982985795 + z * 0.0000027557313707070068)
+        + z * (z * z) * (-0.000000025050760253406863 + z * 0.000000000158969099521155)
     return x - ((z * (0.5 * y - v * r) - y) + v * 0.16666666666666632)
 }
 
@@ -492,7 +500,9 @@ fn sinKernel(x: Float64, y: Float64) -> Float64 {
 fn cosKernel(x: Float64, y: Float64) -> Float64 {
     let z = x * x
     let w = z * z
-    let r = z * (0.0416666666666666 + z * (-0.001388888888887411 + z * 0.00002480158728947673)) + w * w * (-0.00000027557314351390663 + z * (0.000000002087572321298175 + z * -0.000000000011359647557788195))
+    let r = z * (0.0416666666666666 + z * (-0.001388888888887411 + z * 0.00002480158728947673))
+        + w * w * (-0.00000027557314351390663
+            + z * (0.000000002087572321298175 + z * -0.000000000011359647557788195))
     let half = 0.5 * z
     let head = 1.0 - half
     return head + (((1.0 - head) - half) + (z * r - x * y))
@@ -570,16 +580,12 @@ export fn atan2(y: Float64, x: Float64) -> Float64 {
     }
     // |y / x| < 2^-64 with x < 0 rounds to pi without the quotient.
     let z = if (m & 2) != 0 && iy + 67108864 < ix { 0.0 } else { atan(absF(y / x)) }
-    if m == 0 {
-        return z
+    return match m {
+        0 => z,
+        1 => -z,
+        2 => pi - (z - piLo),
+        _ => (z - piLo) - pi,
     }
-    if m == 1 {
-        return -z
-    }
-    if m == 2 {
-        return pi - (z - piLo)
-    }
-    return (z - piLo) - pi
 }
 
 /// The angle whose tangent is `x`, within [-pi/2, pi/2]. Within 1 ulp.
@@ -618,13 +624,29 @@ export fn atan(x0: Float64) -> Float64 {
     }
     let z = x * x
     let w = z * z
-    let s1 = z * (0.3333333333333293 + w * (0.14285714272503466 + w * (0.09090887133436507 + w * (0.06661073137387531 + w * (0.049768779946159324 + w * 0.016285820115365782)))))
-    let s2 = w * (-0.19999999999876483 + w * (-0.11111110405462356 + w * (-0.0769187620504483 + w * (-0.058335701337905735 - w * 0.036531572744216916))))
+    let s1 = z * (0.3333333333333293
+        + w * (0.14285714272503466
+            + w * (0.09090887133436507
+                + w * (0.06661073137387531
+                    + w * (0.049768779946159324 + w * 0.016285820115365782)))))
+    let s2 = w * (-0.19999999999876483
+        + w * (-0.11111110405462356
+            + w * (-0.0769187620504483 + w * (-0.058335701337905735 - w * 0.036531572744216916))))
     if id < 0 {
         return x - x * (s1 + s2)
     }
-    let hi: Array<Float64, 4> = [0.4636476090008061, 0.7853981633974483, 0.982793723247329, 1.5707963267948966]
-    let lo: Array<Float64, 4> = [0.000000000000000022698777452961687, 0.00000000000000003061616997868383, 0.000000000000000013903311031230998, 0.00000000000000006123233995736766]
+    let hi: Array<Float64, 4> = [
+        0.4636476090008061,
+        0.7853981633974483,
+        0.982793723247329,
+        1.5707963267948966,
+    ]
+    let lo: Array<Float64, 4> = [
+        0.000000000000000022698777452961687,
+        0.00000000000000003061616997868383,
+        0.000000000000000013903311031230998,
+        0.00000000000000006123233995736766,
+    ]
     let r = hi[id] - (x * (s1 + s2) - lo[id] - x)
     return if hx < 0 { -r } else { r }
 }
@@ -701,7 +723,11 @@ fn scaledOf(x: Float64) -> Scaled {
     let e = ((hiWord(y) >> 20) & 2047) - 1023
     let m = scalbn(y, -e)
     let k = if small { e - 100 } else { e }
-    return if m > 1.4142135623730951 { Scaled { m: 0.5 * m, k: k + 1 } } else { Scaled { m: m, k: k } }
+    return if m > 1.4142135623730951 {
+        Scaled { m: 0.5 * m, k: k + 1 }
+    } else {
+        Scaled { m: m, k: k }
+    }
 }
 
 /// The logarithm of `x` to base 2, exact at the powers of 2. Within 2 ulps. `log2` and
@@ -722,7 +748,8 @@ export fn log10(x: Float64) -> Float64 {
     let s = scaledOf(x)
     // log10(2) in two parts, whose first times `k` is exact.
     let k = Float64(s.k)
-    return (k * 0.0000000000003694239077158931 + 0.4342944819032518 * log(s.m)) + k * 0.30102999566361177
+    return (k * 0.0000000000003694239077158931
+        + 0.4342944819032518 * log(s.m)) + k * 0.30102999566361177
 }
 
 /// The cube root of `x`, which may be negative. Within 1 ulp.
@@ -776,8 +803,15 @@ fn tanKernel(x0: Float64, y0: Float64, odd: Int32) -> Float64 {
     }
     let z = x * x
     let w = z * z
-    let r = 0.13333333333320124 + w * (0.021869488294859542 + w * (0.0035920791075913124 + w * (0.0005880412408202641 + w * (0.00007817944429395571 - w * 0.000018558637485527546))))
-    let v = z * (0.05396825397622605 + w * (0.0088632398235993 + w * (0.0014562094543252903 + w * (0.0002464631348184699 + w * (0.00007140724913826082 + w * 0.00002590730518636337)))))
+    let r = 0.13333333333320124 + w * (0.021869488294859542
+        + w * (0.0035920791075913124
+            + w * (0.0005880412408202641
+                + w * (0.00007817944429395571 - w * 0.000018558637485527546))))
+    let v = z * (0.05396825397622605
+        + w * (0.0088632398235993
+            + w * (0.0014562094543252903
+                + w * (0.0002464631348184699
+                    + w * (0.00007140724913826082 + w * 0.00002590730518636337)))))
     let s = z * x
     let rr = y + z * (s * (r + v) + y) + s * 0.3333333333333341
     let ww = x + rr
@@ -843,7 +877,14 @@ fn reducePio2(x: Float64) -> Quadrant {
 fn reducePio2Large(x: Float64) -> Quadrant {
     // 2/pi in 32-bit limbs, most significant first, after two zero limbs
     // that let the window start before the binary point.
-    let twoOverPi: Array<UInt64, 40> = [0, 0, 2734261102, 1313084713, 4230436817, 4113882560, 3680671129, 1011060801, 4266746795, 3736847713, 3072618042, 1112396512, 105459434, 164729372, 4263373596, 2972297022, 3900847605, 784024708, 3919343654, 3026157121, 965858873, 2203269620, 2625920907, 3187222587, 536385535, 3724908559, 4012839307, 1510632735, 1832287951, 667617719, 1330003814, 2657085997, 1965537991, 3957715323, 1023883767, 2320667370, 1811636145, 529358088, 1443049542, 4235946923]
+    let twoOverPi: Array<UInt64, 40> = [
+        0, 0, 2734261102, 1313084713, 4230436817, 4113882560, 3680671129, 1011060801, 4266746795,
+        3736847713, 3072618042, 1112396512, 105459434, 164729372, 4263373596, 2972297022,
+        3900847605, 784024708, 3919343654, 3026157121, 965858873, 2203269620, 2625920907,
+        3187222587, 536385535, 3724908559, 4012839307, 1510632735, 1832287951, 667617719,
+        1330003814, 2657085997, 1965537991, 3957715323, 1023883767, 2320667370, 1811636145,
+        529358088, 1443049542, 4235946923,
+    ]
     let mask: UInt64 = 4294967295
     let bits = float64Bits(x)
     let fraction: UInt64 = 4503599627370495
@@ -1050,8 +1091,16 @@ test "abs saturates at the minimum instead of wrapping negative" {
 // Each encoding maps onto one increasing line, with both zeros at 2^63.
 fn ulpsApart(a: Float64, b: Float64) -> UInt64 {
     let sign: UInt64 = 9223372036854775808
-    let ka = if float64Bits(a) >= sign { sign - (float64Bits(a) - sign) } else { float64Bits(a) + sign }
-    let kb = if float64Bits(b) >= sign { sign - (float64Bits(b) - sign) } else { float64Bits(b) + sign }
+    let ka = if float64Bits(a) >= sign {
+        sign - (float64Bits(a) - sign)
+    } else {
+        float64Bits(a) + sign
+    }
+    let kb = if float64Bits(b) >= sign {
+        sign - (float64Bits(b) - sign)
+    } else {
+        float64Bits(b) + sign
+    }
     if ka > kb {
         return ka - kb
     }
@@ -1197,8 +1246,18 @@ test "tan is within 1 ulp at any finite argument" {
     assert(ulpsApart(tan(1.5707963267948966), 16331239353195370.0) <= 1)
     assert(ulpsApart(tan(float64FromBits(9218868437227405311)), -0.004962015874444895) <= 1)
     assert(ulpsApart(tan(10000000000000000000000.0), -1.6287782256068988) <= 1)
-    assert(ulpsApart(tan(float64FromBits(8432616859780293119)), float64FromBits(14104600760957752886)) <= 1)
-    assert(ulpsApart(tan(float64FromBits(4472406533629990549)), float64FromBits(4472406533629990549)) <= 1)
+    assert(
+        ulpsApart(
+            tan(float64FromBits(8432616859780293119)),
+            float64FromBits(14104600760957752886),
+        ) <= 1,
+    )
+    assert(
+        ulpsApart(
+            tan(float64FromBits(4472406533629990549)),
+            float64FromBits(4472406533629990549),
+        ) <= 1,
+    )
     assert(ulpsApart(tan(0.5), 0.5463024898437905) <= 1)
     assert(ulpsApart(tan(0.785), 0.9992039901050427) <= 1)
     assert(ulpsApart(tan(1.0), 1.5574077246549023) <= 1)
@@ -1235,7 +1294,18 @@ test "atan2 is within 2 ulps and takes the quadrant from the signs" {
     assert(ulpsApart(atan2(0.5, 0.5), 0.7853981633974483) <= 2)
     assert(ulpsApart(atan2(100.0, -0.01), 1.5708963267945633) <= 2)
     assert(ulpsApart(atan2(-7.0, 3.0), -1.1659045405098132) <= 2)
-    assert(ulpsApart(atan2(float64FromBits(118622047889322841), float64FromBits(268231017195544690)), float64FromBits(4457293557087583674)) <= 2)
-    assert(ulpsApart(atan2(2.0, float64FromBits(4918767769633086136)), float64FromBits(4299526033431425064)) <= 2)
+    assert(
+        ulpsApart(
+            atan2(float64FromBits(118622047889322841), float64FromBits(268231017195544690)),
+            float64FromBits(4457293557087583674),
+        ) <= 2,
+    )
+    assert(
+        ulpsApart(
+            atan2(2.0, float64FromBits(4918767769633086136)),
+            float64FromBits(4299526033431425064),
+        ) <= 2,
+    )
 }
-import { float64Bits, float64FromBits } from "std/num"
+
+import { float64Bits, float64FromBits } from "std/numbers"

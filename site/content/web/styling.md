@@ -7,7 +7,7 @@ order: 4
 
 ## A theme {#theme}
 
-[std/tw](/docs/std/tw.html) generates utility classes in the style of Tailwind from a JSON file. This is `site/guide/theme.json`:
+[std/web/utility-css](/docs/std/web/utility-css.html) generates utility classes in the style of Tailwind from a JSON file. This is `site/guide/theme.json`:
 
 ```json
 {
@@ -21,7 +21,7 @@ order: 4
 
 [styled](../../guide/styled.vyrn)
 
-1. `import { cls } from tw(` Generates the classes of this theme.
+1. `import { cls } from utilityCss(` Generates the classes of this theme.
 2. `p-4 bg-paper` A padding of `4` from `spacing`, and a background in the colour `paper`. `md:p-2` applies from a width of 768 pixels.
 
 ```console

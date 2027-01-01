@@ -1,7 +1,7 @@
 import { Release, releaseRows, fixtureReleaseRows, wholeOf } from "./history"
 import { releaseUrlOf, isPrerelease } from "./repo"
 import { siteOrigin } from "./site"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { escapeHtml } from "./code"
 import { assert, assertEq } from "std/assert"
 
@@ -25,7 +25,8 @@ fn feedOf(rows: Array<Release>) -> String {
     let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
     out = out + "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n<channel>\n"
     out = out + "<title>Vyrn releases</title>\n"
-    out = out + "<link>\{siteOrigin()}\{staticHref("/releases").substring(1, staticHref("/releases").byteLength)}</link>\n"
+    out = out
+        + "<link>\{siteOrigin()}\{staticHref("/releases").substring(1, staticHref("/releases").byteLength)}</link>\n"
     out = out + "<atom:link href=\"\{feedUrl()}\" rel=\"self\" type=\"application/rss+xml\"/>\n"
     out = out + "<description>\{channelWords(rows.length)}</description>\n"
     out = out + "<language>en</language>\n"
@@ -79,7 +80,9 @@ fn dayName(y: Int64, m: Int64, d: Int64) -> String {
 }
 
 fn monthName(m: Int64) -> String {
-    let names = ["", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    let names = [
+        "", "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ]
     if m < 1 || m > 12 {
         return ""
     }

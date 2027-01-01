@@ -4,7 +4,7 @@
 // a lambda that calls a generic function waits as the instance it calls. A call
 // of the instance that never waits needs no `await`, whatever types other calls
 // give the function.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 protocol Source {

@@ -35,12 +35,14 @@
 /// accessible name) and `class`; any other attribute is refused.
 
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { parseJson } from "std/jsonread"
-import { fieldsOf, numText, tagOf } from "std/jsondec"
-import { el, toHtmlString, Html, Attr, Cls, Id, A, On, Key, TrustedMarkup, Empty, Text, Raw, El } from "std/html"
-import { report, reportHere, Severity, Error } from "std/diag"
+import { parseJson } from "std/json/reader"
+import { fieldsOf, numText, tagOf } from "std/json/decoder"
+import {
+    el, toHtmlString, Html, Attr, Cls, Id, A, On, Key, TrustedMarkup, Empty, Text, Raw, El,
+} from "std/html"
+import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
 /// One function per glyph in `names` (space-separated Iconify names), read
 /// from `collection`: a relative `.json` path or a `vyrn.json` dependency alias.
@@ -63,7 +65,13 @@ export gen fn iconsAt(
 ) -> Code {
     return match readFile(collection) {
         Ok(text) => iconsModule(text, collection, names, anchorFile, line, col),
-        Err(why) => reported([iconErr(anchorFile, collection, line, col, cannotRead(collection, "\{why}"))]),
+        Err(why) => reported([iconErr(
+            anchorFile,
+            collection,
+            line,
+            col,
+            cannotRead(collection, "\{why}"),
+        )]),
     }
 }
 
@@ -440,7 +448,11 @@ fn aliasGlyph(coll: Collection, want: String, entry: Json, hop: Int64) -> Found 
         if g.key == "parent" {
             parent = tagOf(g.value)
         }
-        if g.key != "parent" && g.key != "width" && g.key != "height" && g.key != "left" && g.key != "top" {
+        if g.key != "parent"
+                && g.key != "width"
+                && g.key != "height"
+                && g.key != "left"
+                && g.key != "top" {
             extra.push(g.key.copy())
         }
     }
@@ -589,16 +601,24 @@ fn iconRequest(attrs: String) -> IconAsk {
     }
     let mut ask = IconAsk { name: "", size: "", label: "", class: "", error: "" }
     for f in fieldsOf(doc) {
-        if f.key == "name" {
-            ask.name = tagOf(f.value)
-        } else if f.key == "size" {
-            ask.size = tagOf(f.value)
-        } else if f.key == "label" {
-            ask.label = tagOf(f.value)
-        } else if f.key == "class" {
-            ask.class = tagOf(f.value)
-        } else if ask.error == "" {
-            ask.error = "`<Icon>` has no `\{f.key}` attribute \u{2014} it takes `name`, and optionally `size` (a CSS length), `label` (the accessible name) and `class`"
+        match f.key {
+            "name" => {
+                ask.name = tagOf(f.value)
+            }
+            "size" => {
+                ask.size = tagOf(f.value)
+            }
+            "label" => {
+                ask.label = tagOf(f.value)
+            }
+            "class" => {
+                ask.class = tagOf(f.value)
+            }
+            _ => {
+                if ask.error == "" {
+                    ask.error = "`<Icon>` has no `\{f.key}` attribute \u{2014} it takes `name`, and optionally `size` (a CSS length), `label` (the accessible name) and `class`"
+                }
+            }
         }
     }
     return ask
@@ -618,7 +638,9 @@ fn iconCollectionOf(name: String, bound: Array<String>) -> IconWhere {
             )
         }
         if glyph == "" {
-            return iconNowhere("`\{name}` names a collection and no glyph \u{2014} write `\{prefix}:github`")
+            return iconNowhere(
+                "`\{name}` names a collection and no glyph \u{2014} write `\{prefix}:github`",
+            )
         }
         return IconWhere { collection: prefix, glyph: glyph, error: "" }
     }
@@ -815,14 +837,27 @@ fn jsonKind(j: Json) -> String {
 }
 
 /// The refusals and the code `iconsModule` writes, as text a test can read.
-gen fn moduleText(text: String, path: String, names: String, anchor: String, line: Int64, col: Int64) -> String {
+gen fn moduleText(
+    text: String,
+    path: String,
+    names: String,
+    anchor: String,
+    line: Int64,
+    col: Int64,
+) -> String {
     let mut errs: Array<IconErr> = []
     let code = iconsCode(text, path, names, anchor, line, col, errs)
     return errsText(errs) + render(code)
 }
 
 /// The code `iconProvider` writes, which a test can read.
-gen fn providerText(attrs: String, file: String, line: Int64, col: Int64, collections: String) -> String {
+gen fn providerText(
+    attrs: String,
+    file: String,
+    line: Int64,
+    col: Int64,
+    collections: String,
+) -> String {
     return render(iconProvider(attrs, file, line, col, collections))
 }
 
@@ -933,7 +968,14 @@ test "a JSON document that is not a collection is refused, naming the path" {
 }
 
 test "a glyph named like the module's own helper is refused, not emitted broken" {
-    let src = moduleText("{\"prefix\":\"t\",\"icons\":{\"glyph\":{\"body\":\"<g/>\"}}}", "t", "glyph", "", 0, 0)
+    let src = moduleText(
+        "{\"prefix\":\"t\",\"icons\":{\"glyph\":{\"body\":\"<g/>\"}}}",
+        "t",
+        "glyph",
+        "",
+        0,
+        0,
+    )
     assert(src.contains("`glyph` becomes `glyph()`, which the generated module itself needs"))
     assert(src.contains("export fn glyph") == false)
 }
@@ -989,7 +1031,9 @@ test "one bound collection takes a bare name" {
 
 test "with two bound collections a bare name is refused, naming the vocabulary" {
     let at = iconCollectionOf("github", ["toy", "other"])
-    assert(at.error.contains("`github` names no collection, and this provider binds `toy`, `other`"))
+    assert(at.error.contains(
+        "`github` names no collection, and this provider binds `toy`, `other`",
+    ))
     assertEq(providerText("{\"name\":\"github\"}", "./B.vyx", 7, 1, "toy other"), "")
 }
 
@@ -1005,7 +1049,11 @@ test "an attribute the provider does not know is refused by name" {
 
 test "a tag with no name says what one looks like in this project's vocabulary" {
     assertEq(iconRequest("{}").name, "")
-    assert(iconNoName("toy").contains("`<Icon>` needs a `name` \u{2014} the glyph to draw, `name=\"toy:github\"`"))
+    assert(
+        iconNoName("toy").contains(
+            "`<Icon>` needs a `name` \u{2014} the glyph to draw, `name=\"toy:github\"`",
+        ),
+    )
 }
 
 test "size, label and class reach the use site" {
@@ -1022,20 +1070,30 @@ test "size, label and class reach the use site" {
 test "a decorative glyph stays hidden and a labelled one is named" {
     let drawn = el(
         "svg",
-        [A("viewBox", "0 0 16 16"), A("width", "1em"), A("height", "1em"), A("aria-hidden", "true")],
+        [
+            A("viewBox", "0 0 16 16"),
+            A("width", "1em"),
+            A("height", "1em"),
+            A("aria-hidden", "true"),
+        ],
         [Raw(TrustedMarkup("<path/>"))],
     )
     assert(
         toHtmlString(iconAttrs(drawn, "", "", ""))
-        == "<svg viewBox=\"0 0 16 16\" width=\"1em\" height=\"1em\" aria-hidden=\"true\"><path/></svg>",
+            == "<svg viewBox=\"0 0 16 16\" width=\"1em\" height=\"1em\" aria-hidden=\"true\"><path/></svg>",
     )
     let named = el(
         "svg",
-        [A("viewBox", "0 0 16 16"), A("width", "1em"), A("height", "1em"), A("aria-hidden", "true")],
+        [
+            A("viewBox", "0 0 16 16"),
+            A("width", "1em"),
+            A("height", "1em"),
+            A("aria-hidden", "true"),
+        ],
         [Raw(TrustedMarkup("<path/>"))],
     )
     assert(
         toHtmlString(iconAttrs(named, "2em", "Search", "find"))
-        == "<svg viewBox=\"0 0 16 16\" width=\"2em\" height=\"2em\" role=\"img\" aria-label=\"Search\" class=\"find\"><path/></svg>",
+            == "<svg viewBox=\"0 0 16 16\" width=\"2em\" height=\"2em\" role=\"img\" aria-label=\"Search\" class=\"find\"><path/></svg>",
     )
 }

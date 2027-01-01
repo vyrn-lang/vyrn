@@ -1,5 +1,5 @@
 //! Outbound HTTP (`std/fetch`): `tests/fetch/roundtrip.vyrn` against a server this test
-//! starts on a port the system picks, over the client `std/httpclient` is and over a page's.
+//! starts on a port the system picks, over the client `std/web/http-client` is and over a page's.
 //! Every host prints the same bytes; the free audit finds
 //! nothing left after a fetch that completes, one that fails and one a `timeout` cancels;
 //! the cancelled request is aborted on the host; a replay of the recorded deliveries sends no

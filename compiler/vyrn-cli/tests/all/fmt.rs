@@ -165,7 +165,7 @@ fn a_brace_inside_an_open_bracket_indents_one_level() {
     let dir = scratch("brace-in-bracket");
     let file = dir.join("a.vyrn");
     let src =
-        "fn main() -> Int64 {\n    print(match 1 {\n        _ => \"x\",\n    })\n    return 0\n}\nimport { print } from \"std/io\"\n";
+        "fn main() -> Int64 {\n    print(match 1 {\n        _ => \"x\",\n    })\n    return 0\n}\n\nimport { print } from \"std/io\"\n";
     std::fs::write(&file, src).unwrap();
     let out = vyrn()
         .arg("fmt")
@@ -181,4 +181,40 @@ fn a_brace_inside_an_open_bracket_indents_one_level() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(std::fs::read_to_string(&file).unwrap(), src);
+}
+
+/// The rules stand in the nearest `vyrn.json` of each file, `skip` included, and a wrong
+/// rule stops the file it is for.
+#[test]
+fn a_project_sets_the_rules_of_its_files() {
+    let dir = scratch("rules");
+    let written = |name: &str, text: &str| {
+        let file = dir.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, text).unwrap();
+        file
+    };
+    let src = "fn main() -> Int64 {\n    return 0\n}\n";
+    written(
+        "two/vyrn.json",
+        r#"{ "format": { "indent": 2, "skip": ["made/**"] } }"#,
+    );
+    written("bad/vyrn.json", r#"{ "format": { "indnt": 2 } }"#);
+    let plain = written("plain/a.vyrn", src);
+    let two = written("two/src/a.vyrn", src);
+    let made = written("two/made/a.vyrn", src);
+    let bad = written("bad/a.vyrn", src);
+    let out = vyrn()
+        .arg("fmt")
+        .args([&plain, &two, &made, &bad])
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("`format.indnt`"), "{said}");
+    let read = |f| std::fs::read_to_string(f).unwrap();
+    assert_eq!(read(&two), src.replace("    ", "  "));
+    for kept in [&plain, &made, &bad] {
+        assert_eq!(read(kept), src, "{}", kept.display());
+    }
 }

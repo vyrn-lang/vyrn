@@ -1,4 +1,4 @@
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 import { LedgerText, parsedLedger } from syntax("./main_page_ledger.syntax")
 
 fn entries(text: LedgerText) -> Int64 {

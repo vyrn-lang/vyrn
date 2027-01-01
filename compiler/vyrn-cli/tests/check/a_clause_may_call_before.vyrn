@@ -1,4 +1,4 @@
-import { Asc, before } from "std/order"
+import { Asc, before } from "std/sorting"
 
 fn above(a: Int64, b: Int64 where before<Asc<Int64>>(a, value)) -> Int64 {
     return b - a

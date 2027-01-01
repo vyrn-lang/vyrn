@@ -2,7 +2,7 @@
 title: "WebAssembly"
 description: "Build a module, load it in a web page, and call functions between Vyrn and JavaScript."
 group: "Other systems"
-order: 6
+order: 8
 ---
 
 ## Build a module {#build}
@@ -67,4 +67,4 @@ Other types are not allowed in such a function. For a record, pass [JSON](/guide
 | files | return an error |
 | sockets, PostgreSQL, MySQL, Redis | are not available, and the module does not load |
 | C libraries, SQLite | the module does not build |
-| `std/par` | runs the jobs one after another |
+| `std/parallel` | runs the jobs one after another |

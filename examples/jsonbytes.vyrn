@@ -125,8 +125,8 @@ test "integers are exact and unsigned stays unsigned" {
     assertEq(
         toJson(n),
         "{\"i\":-9223372036854775807,\"i8v\":-128,\"u8v\":255,\"i16v\":-32768,"
-        + "\"u32v\":4294967295,\"u64v\":18446744073709551615,"
-        + "\"f\":0.0,\"f32v\":1.5}",
+            + "\"u32v\":4294967295,\"u64v\":18446744073709551615,"
+            + "\"f\":0.0,\"f32v\":1.5}",
     )
 }
 
@@ -144,7 +144,7 @@ test "a float is the shortest text that reads back, at its own width" {
     assertEq(
         toJson(n),
         "{\"i\":0,\"i8v\":0,\"u8v\":0,\"i16v\":0,\"u32v\":0,\"u64v\":0,"
-        + "\"f\":-0.3333333333333333,\"f32v\":0.1}",
+            + "\"f\":-0.3333333333333333,\"f32v\":0.1}",
     )
 }
 
@@ -158,4 +158,5 @@ test "field order is declaration order, None omitted, no whitespace" {
         "{\"name\":\"n\",\"tags\":[\"a\",\"b\"],\"opt\":7,\"on\":true}",
     )
 }
+
 import { stringFromBytes } from "std/text"

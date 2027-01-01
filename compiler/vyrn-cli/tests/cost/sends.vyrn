@@ -2,7 +2,7 @@
 
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Cpu, DeviceArray, Kernels } from "std/kernels"
+import { Cpu, DeviceArray, Kernels } from "std/gpu/kernels"
 
 type Table = { rows: Array<Int64>, width: Int64 }
 

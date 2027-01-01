@@ -1,4 +1,4 @@
-import { parMap } from "std/par"
+import { parallelMap } from "std/parallel"
 import { print } from "std/io"
 
 let mut seen: Int64 = 0
@@ -56,5 +56,5 @@ fn odd(n: Int64) -> Bool {
 fn main() -> Int64 {
     let a = once(weigh) + once(x -> weigh(x) + mark(x)) + once(deep)
     let xs: Array<Int64> = [1, 2]
-    return a + parMap(xs, x -> if odd(x) { 1 } else { 0 }).length
+    return a + parallelMap(xs, x -> if odd(x) { 1 } else { 0 }).length
 }

@@ -166,7 +166,7 @@ runs once per element; the sort is `sortWith`'s.
 ## Array.slice
 
 ```vyrn
-fn Array.slice<T>(self: Array<T>, start: Int64 where value >= 0 && value <= self.length, end: Int64 where value >= start && value <= self.length = self.length) -> Array<T> where value.length == end - start
+fn Array.slice<T>(self: Array<T>, start: Int64 where 0 <= value && value <= self.length, end: Int64 where start <= value && value <= self.length = self.length) -> Array<T> where value.length == end - start
 ```
 
 Copies of the elements from `start` up to `end`, which is not included.
@@ -183,7 +183,7 @@ fn Array.filled<T>(n: Int64 where value >= 0, v: T) -> Array<T> where value.leng
 ## Array.insertAt
 
 ```vyrn
-fn Array.insertAt<T>(modify self: Array<T>, at: Int64 where value >= 0 && value <= self.length, v: consume T) -> Unit where self.length == old(..) + 1
+fn Array.insertAt<T>(modify self: Array<T>, at: Int64 where 0 <= value && value <= self.length, v: consume T) -> Unit where self.length == old(..) + 1
 ```
 
 Inserts `v` before the element at `at`, or at the end if `at` is the
@@ -192,7 +192,7 @@ length. The elements after it move up one place and keep their order.
 ## Array.removeAt
 
 ```vyrn
-fn Array.removeAt<T>(modify self: Array<T>, at: Int64 where value >= 0 && value < self.length) -> T
+fn Array.removeAt<T>(modify self: Array<T>, at: Int64 where 0 <= value && value < self.length) -> T
 ```
 
 Removes the element at `at` and returns it. The elements after it move
@@ -243,7 +243,7 @@ The position of the first element that equals `x`, or `None`.
 ## Array.reserve
 
 ```vyrn
-fn Array.reserve<T>(self: Array<T>, n: Int64) -> Array<T> where value.length == self.length && all(k in 0..self.length, value[k] == self[k])
+fn Array.reserve<T>(self: Array<T>, n: Int64) -> Array<T> where value.length == self.length where all(k in 0..self.length, value[k] == self[k])
 ```
 
 Makes room for `n` more elements, so that adding them allocates nothing.
@@ -260,7 +260,7 @@ come next.
 ## Array.copyFrom
 
 ```vyrn
-fn Array.copyFrom<T>(self: Array<T>, ys: Array<T>) -> Array<T> where value.length == ys.length && all(k in 0..ys.length, value[k] == ys[k])
+fn Array.copyFrom<T>(self: Array<T>, ys: Array<T>) -> Array<T> where value.length == ys.length where all(k in 0..ys.length, value[k] == ys[k])
 ```
 
 Replaces the elements with copies of the elements of `ys`, in the memory
@@ -269,7 +269,7 @@ the array has.
 ## Array.append
 
 ```vyrn
-fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length && all(k in 0..self.length, value[k] == self[k]) && all(k in 0..ys.length, value[self.length + k] == ys[k])
+fn Array.append<T>(self: Array<T>, ys: consume Array<T>) -> Array<T> where value.length == self.length + ys.length where all(k in 0..self.length, value[k] == self[k]) where all(k in 0..ys.length, value[self.length + k] == ys[k])
 ```
 
 Adds every element of `ys` at the end, in order. The elements move, so
@@ -278,7 +278,7 @@ Adds every element of `ys` at the end, in order. The elements move, so
 ## Array.pop
 
 ```vyrn
-fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
+fn Array.pop<T>(modify self: Array<T>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) where value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] where value == None ==> self.length == 0
 ```
 
 Removes the last element and returns it. The result is `None` if the array
@@ -287,7 +287,7 @@ is empty.
 ## Array.push
 
 ```vyrn
-fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
+fn Array.push<T>(self: Array<T>, v: consume T) -> Array<T> where value.length == self.length + 1 where all(k in 0..self.length, value[k] == self[k]) where value[self.length] == v
 ```
 
 Adds `v` at the end.
@@ -295,7 +295,7 @@ Adds `v` at the end.
 ## Array.replace
 
 ```vyrn
-fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
+fn Array.replace<T>(modify self: Array<T>, i: Int64, v: consume T) -> T where self.length == old(..) where self[i] == v where all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) where value == old(..)[i]
 ```
 
 Stores `v` at `i` and returns the element that was there. An index out of
@@ -304,7 +304,7 @@ range stops the program.
 ## Array.swapRemove
 
 ```vyrn
-fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
+fn Array.swapRemove<T>(modify self: Array<T>, i: Int64) -> T where self.length == old(..) - 1 where all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) where i < self.length ==> self[i] == old(..)[self.length] where value == old(..)[i]
 ```
 
 Removes the element at `i` and returns it. The last element takes its place,
@@ -313,7 +313,7 @@ so the order changes. An index out of range stops the program.
 ## ArrayN.replace
 
 ```vyrn
-fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
+fn ArrayN.replace<T, N: UInt32>(modify self: Array<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) where self[i] == v where all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) where value == old(..)[i]
 ```
 
 Stores `v` at `i` and returns the element that was there. An index out of
@@ -322,7 +322,7 @@ range stops the program.
 ## BoundedArray.pop
 
 ```vyrn
-fn BoundedArray.pop<T, N: UInt32>(modify self: BoundedArray<T, N>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) && value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] && value == None ==> self.length == 0
+fn BoundedArray.pop<T, N: UInt32>(modify self: BoundedArray<T, N>) -> Option<T> where self.length == old(..) - 1 || old(..) == 0 && self.length == old(..) where value == Some(..) ==> self.length == old(..) - 1 && all(k in 0..self.length, self[k] == old(..)[k]) && y == old(..)[self.length] where value == None ==> self.length == 0
 ```
 
 Removes the last element and returns it. The result is `None` if the array
@@ -331,7 +331,7 @@ is empty.
 ## BoundedArray.push
 
 ```vyrn
-fn BoundedArray.push<T, N: UInt32>(self: BoundedArray<T, N>, v: consume T) -> BoundedArray<T, N> where value.length == self.length + 1 && all(k in 0..self.length, value[k] == self[k]) && value[self.length] == v
+fn BoundedArray.push<T, N: UInt32>(self: BoundedArray<T, N>, v: consume T) -> BoundedArray<T, N> where value.length == self.length + 1 where all(k in 0..self.length, value[k] == self[k]) where value[self.length] == v
 ```
 
 Adds `v` at the end.
@@ -339,7 +339,7 @@ Adds `v` at the end.
 ## BoundedArray.replace
 
 ```vyrn
-fn BoundedArray.replace<T, N: UInt32>(modify self: BoundedArray<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) && self[i] == v && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && value == old(..)[i]
+fn BoundedArray.replace<T, N: UInt32>(modify self: BoundedArray<T, N>, i: Int64, v: consume T) -> T where self.length == old(..) where self[i] == v where all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) where value == old(..)[i]
 ```
 
 Stores `v` at `i` and returns the element that was there. An index out of
@@ -348,7 +348,7 @@ range stops the program.
 ## BoundedArray.swapRemove
 
 ```vyrn
-fn BoundedArray.swapRemove<T, N: UInt32>(modify self: BoundedArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 && all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) && i < self.length ==> self[i] == old(..)[self.length] && value == old(..)[i]
+fn BoundedArray.swapRemove<T, N: UInt32>(modify self: BoundedArray<T, N>, i: Int64) -> T where self.length == old(..) - 1 where all(k in 0..self.length, k != i ==> self[k] == old(..)[k]) where i < self.length ==> self[i] == old(..)[self.length] where value == old(..)[i]
 ```
 
 Removes the element at `i` and returns it. The last element takes its place,

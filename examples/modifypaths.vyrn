@@ -46,7 +46,11 @@ fn grow(xs: modify Array<Int64>, n: Int64) {
 let mut calls: Int64 = 0
 
 fn main() -> Int64 {
-    let mut p = Pair { left: Tally { counts: [], total: 0 }, right: Tally { counts: [], total: 0 }, moves: 0 }
+    let mut p = Pair {
+        left: Tally { counts: [], total: 0 },
+        right: Tally { counts: [], total: 0 },
+        moves: 0,
+    }
     fill(p.left, p.right, 40)
     bump(p.moves)
     print(p.left.total) // 780

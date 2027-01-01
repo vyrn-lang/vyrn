@@ -1,6 +1,6 @@
 // A task cancelled under a plain await releases the handle it holds, and the
 // held task runs on.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, cancel } from "std/task"
 
 fn later(ms: Int64, s: consume String) -> String {

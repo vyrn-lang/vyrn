@@ -1,7 +1,7 @@
 // The proof holds a text or an inner array by its length and a record in an
 // array by its fields apart, so what a call says of one value says nothing
 // of another with that length or that field.
-import { Asc, before } from "std/order"
+import { Asc, before } from "std/sorting"
 
 fn ordered(xs: Array<String>, c: String) -> Bool where value ==> all(k in 0..1, before<Asc<String>>(xs[k], c)) {
     if xs.length < 2 {

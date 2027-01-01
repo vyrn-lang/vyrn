@@ -8,7 +8,7 @@
 //! but never moves emitted code.
 //!
 //! A fact lives on a name: an order predicate `p<O>` of an array, such as
-//! `std/order`'s `sorted` and `strict` or one of the program's own. The walk
+//! `std/sorting`'s `sorted` and `strict` or one of the program's own. The walk
 //! gains and loses facts through the rows. A parameter holds what its clause
 //! requires; a move or a store carries the facts of its value; a call's
 //! result holds what its callee's result clause guarantees, or a private

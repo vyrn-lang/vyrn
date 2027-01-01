@@ -1,7 +1,9 @@
 /// The store: owns the `store` module state and the stateful procedure bodies.
 /// State is loaded from disk in the initializer (via the imported
 /// persist.loadStore) and re-persisted in full after every mutation.
-import { PasteId, Paste, Created, CreateReq, IdReq, PasteList, PasteResult, StoreFile } from "../shared/wire/paste"
+import {
+    PasteId, Paste, Created, CreateReq, IdReq, PasteList, PasteResult, StoreFile,
+} from "../shared/wire/paste"
 import { fullDigest } from "./util"
 import { now, toMillis } from "std/time"
 // The ambient `Result` builtins spelled as explicit imports: this
@@ -19,7 +21,13 @@ let mut store: StoreFile = persist.loadStore()
 /// A deep copy of a paste, so a value can leave the store without moving the
 /// global (nothing may take ownership of module state).
 fn copyPaste(p: Paste) -> Paste {
-    return Paste { id: p.id.copy(), title: p.title.copy(), body: p.body.copy(), lang: p.lang.copy(), created: p.created }
+    return Paste {
+        id: p.id.copy(),
+        title: p.title.copy(),
+        body: p.body.copy(),
+        lang: p.lang.copy(),
+        created: p.created,
+    }
 }
 
 /// A fresh, owned copy of the whole store for saveStore (which consumes it).
@@ -100,7 +108,13 @@ export fn createPaste(req: CreateReq) -> PasteResult {
     // host effect — fine in a procedure, forbidden in gen/comptime.
     let created: Created = toMillis(now())
     let id = deriveId(req.body, req.title)
-    store.pastes.push(Paste { id: id, title: req.title.copy(), body: req.body.copy(), lang: req.lang.copy(), created: created })
+    store.pastes.push(Paste {
+        id: id,
+        title: req.title.copy(),
+        body: req.body.copy(),
+        lang: req.lang.copy(),
+        created: created,
+    })
     // The counter is now just a total-created tally (no longer the stamp source).
     // Named through `Created`'s own constructor, which is where the `where`
     // predicate runs: the boundary would run it either
@@ -169,4 +183,5 @@ test "a corrupt/invalid store JSON is rejected by fromJson (no trap)" {
         Invalid(issues) => assert(issues.length >= 1),
     }
 }
+
 import { stringFromBytes } from "std/text"

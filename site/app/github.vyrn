@@ -36,9 +36,20 @@ export fn ghRelease(tag: String) -> String {
 }
 
 test "an example opens in the playground, and any other address stays" {
-    assertEq(openHref(ghBlob("examples/tree.vyrn")), "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn")
-    assertEq(openHref("https://github.com/vyrn-lang/vyrn/tree/main/examples/shelf"), "/play.html#open=github.com/vyrn-lang/vyrn/tree/main/examples/shelf")
-    for url in [ghBlob("examples"), ghBlob("std/json.vyrn"), "https://github.com/o/r/blob/main/examples/a.vyrn", "/install.html"] {
+    assertEq(
+        openHref(ghBlob("examples/tree.vyrn")),
+        "/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn",
+    )
+    assertEq(
+        openHref("https://github.com/vyrn-lang/vyrn/tree/main/examples/shelf"),
+        "/play.html#open=github.com/vyrn-lang/vyrn/tree/main/examples/shelf",
+    )
+    for url in [
+        ghBlob("examples"),
+        ghBlob("std/json.vyrn"),
+        "https://github.com/o/r/blob/main/examples/a.vyrn",
+        "/install.html",
+    ] {
         assertEq(openHref(url), url)
     }
 }
@@ -46,7 +57,10 @@ test "an example opens in the playground, and any other address stays" {
 test "one repository name, four URL shapes" {
     assertEq(ghBlob("README.md"), "https://github.com/vyrn-lang/vyrn/blob/main/README.md")
     assertEq(ghSpec("std/json.vyrn"), "github:vyrn-lang/vyrn@main/std/json.vyrn")
-    assertEq(ghRaw("main", "install.sh"), "https://raw.githubusercontent.com/vyrn-lang/vyrn/main/install.sh")
+    assertEq(
+        ghRaw("main", "install.sh"),
+        "https://raw.githubusercontent.com/vyrn-lang/vyrn/main/install.sh",
+    )
     assertEq(ghRelease("v0.1.0"), "https://github.com/vyrn-lang/vyrn/releases/tag/v0.1.0")
     assertEq(ghRelease(""), "https://github.com/vyrn-lang/vyrn/releases")
 }

@@ -18,7 +18,11 @@ fn made(i: Int64) -> Part {
 }
 
 fn empty(p: consume Part) -> String {
-    if let Empty = consume p { return "empty" } else { return "full" }
+    if let Empty = consume p {
+        return "empty"
+    } else {
+        return "full"
+    }
 }
 
 fn named(p: consume Part) -> String {
@@ -27,12 +31,20 @@ fn named(p: consume Part) -> String {
 }
 
 fn must(p: consume Part) -> String {
-    if let Named(n) = p { return n } else { panic("no name") }
+    if let Named(n) = p {
+        return n
+    } else {
+        panic("no name")
+    }
 }
 
 fn branch(p: consume Part, ask: Bool) -> String {
     if ask {
-        if let Named(n) = p { return n } else { print("no name") }
+        if let Named(n) = p {
+            return n
+        } else {
+            print("no name")
+        }
     } else {
         print("not asked")
     }

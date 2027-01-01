@@ -1,6 +1,6 @@
-// A singly-linked list over `std/slots`.
+// A singly-linked list over `std/collections/slots`.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 
 type Node = { value: Int64, next: Option<Handle<Node>> }
@@ -11,6 +11,7 @@ fn sum(nodes: Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
         None => 0,
     }
 }
+
 fn length(nodes: Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
     return match o {
         Some(h) => 1 + length(nodes, nodes[h].next),
@@ -19,8 +20,12 @@ fn length(nodes: Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
 }
 
 fn freeList(nodes: modify Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
-    return match o { Some(h) => freeNode(nodes, h), None => 0 }
+    return match o {
+        Some(h) => freeNode(nodes, h),
+        None => 0,
+    }
 }
+
 fn freeNode(nodes: modify Slots<Node>, h: Handle<Node>) -> Int64 {
     let tail = nodes[h].next.copy() // read before remove, or the access would trap
     nodes.remove(h)

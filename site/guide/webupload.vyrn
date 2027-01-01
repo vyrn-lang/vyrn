@@ -1,5 +1,5 @@
-import { Form, formOf } from "std/forms"
-import { Request, Response } from "std/message"
+import { Form, formOf } from "std/web/forms"
+import { Request, Response } from "std/http"
 
 fn upload(form: Form) -> Response {
     let Some(photo) = form.file("photo") else {

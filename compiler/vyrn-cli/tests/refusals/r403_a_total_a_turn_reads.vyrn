@@ -1,6 +1,6 @@
 // A turn that reads a total would see how far the other turns are.
 
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 fn main() -> Int64 {
     let mut seen = 0

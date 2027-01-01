@@ -1,7 +1,7 @@
 /// The paste being written: its text, what was wrong with it, and where to go once it
 /// is stored. The form imports what it does from here. A valid draft fires the typed
 /// pastesCreate stub with a completion callback.
-import { client } from "std/rpc"
+import { client } from "std/web/rpc"
 import * as api from client("../server/api")
 
 /// An unvalidated mirror of CreateReq — constructing it never traps, so a bad
@@ -16,8 +16,8 @@ let mut draftLang: String = "text"
 
 /// The current rejection, structured so the form attaches each issue to its field.
 /// A client-side prevalidation and a server 422 both land here as the
-/// SAME `Array<RpcIssue>`, so the form renders one shape whichever side rejected.
-let mut issues: Array<api.RpcIssue> = []
+/// SAME `Array<Issue>`, so the form renders one shape whichever side rejected.
+let mut issues: Array<Issue> = []
 
 /// The soft-nav target after a successful create, or "" for none. takeNav hands
 /// it to the host, which clears it.
@@ -29,8 +29,8 @@ let mut navTarget: String = ""
 /// carried on a 200) as a form-level issue (empty path), so it renders through the
 /// SAME field-attached path — an empty path matches no field, so the form shows it
 /// on its form-level line.
-fn oneIssue(msg: String) -> Array<api.RpcIssue> {
-    return [api.RpcIssue { key: "app", path: "", message: msg.copy() }]
+fn oneIssue(msg: String) -> Array<Issue> {
+    return [Issue { path: "", rule: "app", values: [:], text: Some(msg.copy()) }]
 }
 
 // ---- RPC completion callback ------------------------------------------------
@@ -44,16 +44,19 @@ fn onPastesCreate(res: api.RpcReply<api.PasteResult>) {
         Failed(msg) => setIssues(oneIssue(msg)),
     }
 }
+
 fn afterCreate(r: api.PasteResult) {
     match r {
         Ok(p) => goToPaste(p),
         Err(why) => setIssues(oneIssue(why)),
     }
 }
+
 fn goToPaste(p: api.Paste) {
     navTarget = "/p/\{p.id}"
 }
-fn setIssues(s: Array<api.RpcIssue>) {
+
+fn setIssues(s: Array<Issue>) {
     issues = s.copy()
 }
 
@@ -62,9 +65,11 @@ fn setIssues(s: Array<api.RpcIssue>) {
 export fn setDraftTitle(value: String) {
     draftTitle = value.copy()
 }
+
 export fn setDraftBody(value: String) {
     draftBody = value.copy()
 }
+
 export fn setDraftLang(value: String) {
     draftLang = value.copy()
 }
@@ -74,7 +79,7 @@ export fn setDraftLang(value: String) {
 export fn submitCreate() {
     match fromJson<api.CreateReq>(toJson(draft())) {
         Valid(req) => api.pastesCreate(req, onPastesCreate),
-        Invalid(iss) => setIssues(api.rpcIssuesFrom(iss)),
+        Invalid(iss) => setIssues(iss.copy()),
     }
 }
 
@@ -94,6 +99,6 @@ export fn draft() -> RawCreate {
     return RawCreate { title: draftTitle.copy(), body: draftBody.copy(), lang: draftLang.copy() }
 }
 
-export fn draftIssues() -> Array<api.RpcIssue> {
+export fn draftIssues() -> Array<Issue> {
     return issues.copy()
 }

@@ -1216,12 +1216,35 @@ const RT_JSON_SPEC: &str = "std/json";
 /// name. `toJson(x)` calls what it wrote for `x`'s type ([`crate::gen::derive`]).
 pub const JSON_ENCODERS: &str = "json$jsonEncoders";
 
-/// The reserved prefix of `std/jsondec`'s declarations.
+/// The reserved prefix of `std/json/decoder`'s declarations.
 pub const JSONDEC_PREFIX: &str = "jsondec$";
 
-/// The `std/jsondec` generator that writes `fromJson`'s decoders, under its
+/// The `std/json/decoder` generator that writes `fromJson`'s decoders, under its
 /// reserved name. `fromJson<T>(s)` calls what it wrote for `T`.
 pub const JSON_DECODERS: &str = "jsondec$jsonDecoders";
+
+/// The reserved prefix of `std/validation`'s declarations.
+pub const VALIDATION_PREFIX: &str = "validation$";
+
+/// The builtins `std/validation` writes code for, each with its generator under its
+/// reserved name.
+pub const VALIDATORS: &[(&str, &str)] = &[
+    ("validate", "validation$validators"),
+    ("checkRules", "validation$ruleChecks"),
+    ("rulesOf", "validation$ruleLists"),
+];
+
+/// The calls that need `std/validation`: each of [`VALIDATORS`], and `fromJson`, whose
+/// decoders report failed rules with it.
+const VALIDATING: [&str; VALIDATORS.len() + 1] = {
+    let mut calls = ["fromJson"; VALIDATORS.len() + 1];
+    let mut i = 0;
+    while i < VALIDATORS.len() {
+        calls[i] = VALIDATORS[i].0;
+        i += 1;
+    }
+    calls
+};
 
 /// A Vyrn module a builtin's implementation lives in, and the reserved prefix
 /// its declarations are renamed to.
@@ -1268,22 +1291,22 @@ pub enum Entries {
 pub const RUNTIME_SPEC: &str = "std/runtime";
 
 /// The raw-memory primitives.
-pub const MEM_SPEC: &str = "std/mem";
+pub const MEM_SPEC: &str = "std/runtime/memory";
 
 /// The logic's own types and definitions: a type it declares exists only in
 /// proofs ([`Program::logic_only`]).
 pub const LOGIC_SPEC: &str = "std/logic";
 
 /// Whether `spec` has no reader outside the compiler: a module behind the
-/// runtime fence, `std/builtins`, which only the table `prelude::BUILT_IN`
-/// and `prelude::built_in_member` read, `std/arrayprotocols`, which only the
+/// runtime fence, `std/types/builtins`, which only the table `prelude::BUILT_IN`
+/// and `prelude::built_in_member` read, `std/types/array-protocols`, which only the
 /// tables `prelude::methods` writes read, and a page twin ([`PAGE_MODULES`]),
 /// which no import names. [`documented`] leaves these modules out of the listings
 /// for readers.
 pub fn is_fenced(spec: &str) -> bool {
     matches!(
         spec,
-        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/arrayprotocols"
+        MEM_SPEC | RUNTIME_SPEC | crate::prelude::BUILT_IN_HOME | "std/types/array-protocols"
     ) || spec.ends_with(".page")
 }
 
@@ -1444,7 +1467,7 @@ pub fn name_std_homes(diags: &mut [Diagnostic], opts: &LoadOptions, resolver: &d
     }
 }
 
-/// The reserved prefix of every `std/mem` declaration. The emitter lowers a call
+/// The reserved prefix of every `std/runtime/memory` declaration. The emitter lowers a call
 /// to one of them to one instruction, not a `call`.
 pub const MEM_PREFIX: &str = "mem$";
 
@@ -1493,11 +1516,13 @@ impl GenHost {
     }
 }
 
-/// One word of a runtime call's wasm signature ([`RUNTIME_CALLS`]).
+/// One word of the wasm signature of a call the emitter makes by name ([`RUNTIME_CALLS`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RtWord {
     I32,
     I64,
+    /// An address, of the width `std/runtime/memory` declares.
+    Addr,
 }
 
 /// Declares the `std/runtime` functions the emitter calls by name: each by the name the module
@@ -1509,7 +1534,7 @@ macro_rules! runtime_calls {
     ($($(#[$m:meta])* $field:ident = $name:literal ($($p:tt)*) -> ($($r:tt)*) $(for $of:tt)?;)*) => {
         /// Every row: the name, the parameters and the results.
         pub const RUNTIME_CALLS: &[(&str, &[RtWord], &[RtWord])] = {
-            use RtWord::{I32, I64};
+            use RtWord::{Addr, I32, I64};
             &[$(($name, &[$($p)*], &[$($r)*])),*]
         };
 
@@ -1550,87 +1575,87 @@ runtime_calls! {
     // The request is an `i64` so `cap * stride` cannot wrap at an `i32` call site; it is the
     // signature `__vyrn_malloc` exports.
     /// A segregated free list whose heads and bump offset live in the heap's first 480 bytes.
-    malloc = "malloc" (I64) -> (I32);
-    free = "free" (I32) -> ();
+    malloc = "malloc" (I64) -> (Addr);
+    free = "free" (Addr) -> ();
     // `strFromBytes` returns a flat `Result<Int64, Int64>` as its two words; the check's
     // answer and the interned message are its last two arguments.
     /// Allocate a `String` block: an `Array<UInt8>`'s `{ len, cap }` header, then `cap` bytes.
-    str_new = "strNew" (I32, I32) -> (I32);
-    concat = "strConcat" (I32, I32) -> (I32);
+    str_new = "strNew" (Addr, Addr) -> (Addr);
+    concat = "strConcat" (Addr, Addr) -> (Addr);
     /// Grow a `String` accumulator in place; called at every `s = s + ...`.
-    str_append = "strAppend" (I32, I32, I32) -> (I32);
+    str_append = "strAppend" (Addr; 3) -> (Addr);
     /// Its failure message, interned from `io_message`, is its last argument, so the wording
     /// stays `trap.rs`'s. `std/text`'s `stringFault`, called at the site, decides whether it
     /// fails.
-    str_from_bytes = "strFromBytes" (I32; 4) -> (I64, I64) for BYTES_CHECKED;
-    strlen = "strLen" (I32) -> (I32);
-    strcmp = "strCmp" (I32, I32) -> (I32);
+    str_from_bytes = "strFromBytes" (Addr; 4) -> (I64, I64) for BYTES_CHECKED;
+    strlen = "strLen" (Addr) -> (Addr);
+    strcmp = "strCmp" (Addr, Addr) -> (I32);
     /// Called only from `std/runtime`; the row reserves its index.
-    starts = "starts" (I32, I32) -> (I32) for [];
-    int_str = "intStr" (I64, I32) -> (I32);
+    starts = "starts" (Addr, Addr) -> (I32) for [];
+    int_str = "intStr" (I64, I32) -> (Addr);
     /// Called only from `std/runtime`; the row reserves its index.
-    str_i64 = "strI64" (I32) -> (I64) for [];
+    str_i64 = "strI64" (Addr) -> (I64) for [];
     /// Called only from `std/runtime`; the row reserves its index.
-    utf8_valid = "utf8Valid" (I32, I32, I32) -> (I32) for [];
+    utf8_valid = "utf8Valid" (Addr; 3) -> (I32) for [];
     /// `=~`: walk a complete DFA over a String's bytes. One helper serves every
     /// pattern, because the pattern is entirely in the table it is handed.
-    regex_run = "regexRun" (I32, I32, I32, I32) -> (I32) for [crate::gen::REGEX_ISLAND];
+    regex_run = "regexRun" (Addr; 4) -> (I32) for [crate::gen::REGEX_ISLAND];
     // The maps. `mapFind`'s `kind` and `klen` are [`MapKey::kind`]'s, and its key is an `i64`:
     // the value for an `Int64` key, a zero-extended address otherwise. The others take the
     // header and the entry bytes of both columns.
-    map_find = "mapFind" (I32, I32, I32, I64, I32, I32) -> (I32) for ["Map"];
-    map_append = "mapAppend" (I32; 4) -> (I32) for ["Map"];
-    map_remove_at = "mapRemoveAt" (I32; 4) -> () for ["Map"];
-    map_settle = "mapSettle" (I32; 3) -> () for ["Map"];
-    map_nth = "mapNth" (I32, I32) -> (I32) for ["Map"];
-    map_keys_copy = "mapKeysCopy" (I32; 2) -> (I32) for ["Map"];
+    map_find = "mapFind" (I32, Addr, Addr, I64, Addr, I32) -> (I32) for ["Map"];
+    map_append = "mapAppend" (Addr, I32, Addr, Addr) -> (I32) for ["Map"];
+    map_remove_at = "mapRemoveAt" (Addr, Addr, Addr, I32) -> () for ["Map"];
+    map_settle = "mapSettle" (Addr; 3) -> () for ["Map"];
+    map_nth = "mapNth" (Addr, I32) -> (I32) for ["Map"];
+    map_keys_copy = "mapKeysCopy" (Addr, Addr) -> (Addr) for ["Map"];
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
-    map_probe = "mapProbe" (I32; 4) -> (I32) for ["Map"];
+    map_probe = "mapProbe" (Addr, I32, I32, I32) -> (I32) for ["Map"];
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
     // takes a full block and returns the greater one; the emitter frees the old block after it
     // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
-    arr_grow = "arrGrow" (I32; 2) -> (I32);
+    arr_grow = "arrGrow" (Addr, Addr) -> (Addr);
     // `BoundedArray` `push`: the address and `N`, for the index of the new element.
-    bounded_push = "boundedPush" (I32, I64) -> (I64) for ["BoundedArray"];
-    arr_reserve = "arrReserve" (I32, I32, I64) -> (I32) for ["reserve", "BoundedArray"];
-    arr_append = "arrAppend" (I32; 3) -> (I32) for ["append"];
-    arr_copy_from = "arrCopyFrom" (I32; 3) -> (I32) for ["copyFrom"];
-    arr_clear = "arrClear" (I32; 1) -> () for ["clear"];
+    bounded_push = "boundedPush" (Addr, I64) -> (I64) for ["BoundedArray"];
+    arr_reserve = "arrReserve" (Addr, Addr, I64) -> (Addr) for ["reserve", "BoundedArray"];
+    arr_append = "arrAppend" (Addr; 3) -> (Addr) for ["append"];
+    arr_copy_from = "arrCopyFrom" (Addr; 3) -> (Addr) for ["copyFrom"];
+    arr_clear = "arrClear" (Addr) -> () for ["clear"];
     // `bytes(s, from, to)`: the triple's slot leads.
-    bytes_of = "bytesOf" (I32, I64, I64) -> (I32) for ["bytes"];
+    bytes_of = "bytesOf" (Addr, I64, I64) -> (Addr) for ["bytes"];
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
-    str_of = "strOf" (I32, I64, I64) -> (I64, I64) for ["stringOf"];
+    str_of = "strOf" (Addr, I64, I64) -> (I64, I64) for ["stringOf"];
     // The I/O family this emitter calls; the builtins route to their own functions
     // (`loader::RT_MODULES`). The fixed-clock keys trail.
     /// The ONE place bytes leave a program, with the stdout buffer behind it.
-    write_all = "writeAll" (I32; 3) -> (I32);
-    print_str = "printStr" (I32) -> ();
-    now_millis = "nowMillis" (I32) -> (I64) for ["hostNowMillis"];
-    mono_nanos = "monoNanos" (I32) -> (I64) for ["hostMonotonicNanos"];
-    random_seed = "randomSeedV" (I32) -> (I64) for ["hostRandomSeed"];
-    open_at = "openAt" (I32, I32, I64, I32) -> (I32) for [];
+    write_all = "writeAll" (I32, Addr, Addr) -> (I32);
+    print_str = "printStr" (Addr) -> ();
+    now_millis = "nowMillis" (Addr) -> (I64) for ["hostNowMillis"];
+    mono_nanos = "monoNanos" (Addr) -> (I64) for ["hostMonotonicNanos"];
+    random_seed = "randomSeedV" (Addr) -> (I64) for ["hostRandomSeed"];
+    open_at = "openAt" (Addr, I32, I64, I32) -> (I32) for [];
     // The traps and renderers. `boolStr` takes the two interned literals; `trapAt`'s table is
     // `trap::Rule`'s, laid out by `runtime`.
     /// Write the canonical line on descriptor 2 and exit 1; every refusal this backend emits
     /// calls it.
-    trap = "trapV" (I32) -> ();
+    trap = "trapV" (Addr) -> ();
     /// Every check the emitter inserts pushes its row number in [`Rt::trap_table`] and calls
     /// this; the module spells no wording.
-    trap_at = "trapAt" (I32, I64, I32) -> ();
+    trap_at = "trapAt" (I32, I64, Addr) -> ();
     print_i64 = "printI64" (I64, I32) -> ();
-    bool_str = "boolStr" (I32; 3) -> (I32);
+    bool_str = "boolStr" (I32, Addr, Addr) -> (Addr);
     // The region arena: `regionEnter` returns the bump top and `regionExit` restores it. The
     // nesting counter and its trap stay inline (see [`Fn_::region_enter`]).
     /// A `return` out of a region calls neither: the value it carries is arena memory the
     /// caller owns, so the bump stays.
-    region_enter = "regionEnter" () -> (I32) for [REGION];
-    region_exit = "regionExit" (I32) -> () for [REGION];
+    region_enter = "regionEnter" () -> (Addr) for [REGION];
+    region_exit = "regionExit" (Addr) -> () for [REGION];
     // The leak instrument's two ends, which only an audited build calls.
-    audit_init = "auditInit" (I32; 5) -> () for [AUDITED];
+    audit_init = "auditInit" (Addr; 5) -> () for [AUDITED];
     audit_exit = "auditExit" () -> () for [AUDITED];
     // The instrument's count of a block another instance made.
-    audit_arrive = "auditArrive" (I32) -> () for [AUDITED];
+    audit_arrive = "auditArrive" (Addr) -> () for [AUDITED];
 }
 
 /// The module of the host's waits and the run queue.
@@ -1638,15 +1663,15 @@ pub const TASK_SPEC: &str = "std/task";
 
 /// The modules whose state serves one instance and that no result shows: the run queue, and
 /// the open connections of the HTTP client.
-pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/httpclient"];
+pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client"];
 
 /// The worker instances, whose copies between memories need the primitives.
-pub const PAR_SPEC: &str = "std/par";
+pub const PAR_SPEC: &str = "std/parallel";
 
 /// The runs of a loop's turns on worker instances.
-pub const TURNS_SPEC: &str = "std/turns";
+pub const TURNS_SPEC: &str = "std/parallel/turns";
 
-/// `std/turns`' functions the emitter calls: how many turns a run has, open an image, a block
+/// `std/parallel/turns`' functions the emitter calls: how many turns a run has, open an image, a block
 /// of it, send it, take an answer in, end one, put the heap back, and end a program whose device
 /// ran no loop.
 pub const TURNS_CALLS: [&str; 8] = [
@@ -1675,9 +1700,9 @@ const WAITS: [&str; crate::prelude::HOST_OPS.len() + 1] = {
 };
 
 /// The allocators a program writes, and the regions that use them.
-pub const PLACES_SPEC: &str = "std/places";
+pub const PLACES_SPEC: &str = "std/allocators";
 
-/// `std/places`' functions the emitter and `region in` call: open and end a region, and what
+/// `std/allocators`' functions the emitter and `region in` call: open and end a region, and what
 /// `malloc` and `free` are in a program that links the module.
 pub const PLACES_PREFIX: &str = "places$";
 pub const PLACES_OPEN: &str = "places$open";
@@ -1823,15 +1848,25 @@ pub const RT_MODULES: &[RtModule] = &[
     // `fromJson`'s decoders: the reader, the path arithmetic, the scalar
     // decoders, and the generator that writes the typed half per target type.
     RtModule {
-        spec: "std/jsondec",
+        spec: "std/json/decoder",
         prefix: JSONDEC_PREFIX,
         desugared: &["fromJson"],
         always: false,
         global: true,
         entries: Entries::Every,
     },
+    // What a failed rule pushes, for the decoders too, and the generators of
+    // [`VALIDATORS`].
+    RtModule {
+        spec: "std/validation",
+        prefix: VALIDATION_PREFIX,
+        desugared: &VALIDATING,
+        always: false,
+        global: true,
+        entries: Entries::Every,
+    },
     // `stringFromBytes` is an `intrinsic fn` here, beside its check
-    // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/mem`.
+    // ([`STRING_FAULT`]); the backend builds the `String`, which needs `std/runtime/memory`.
     //
     // `always`, because the runtime's `intStr` builds its digits with
     // `stringFromBytes`, the only route from bytes to a `String`, and the runtime
@@ -1849,7 +1884,7 @@ pub const RT_MODULES: &[RtModule] = &[
     // links the module too. Nearly every program links it, and only one that
     // writes a float takes its functions ([`CALLED_FOR`]).
     RtModule {
-        spec: "std/num",
+        spec: "std/numbers",
         prefix: "num$",
         desugared: &["@str", "print"],
         always: false,
@@ -1888,7 +1923,7 @@ pub const RT_MODULES: &[RtModule] = &[
             "task$waitFor",
         ]),
     },
-    // The runs of a loop's turns, in a program that links `std/kernels`.
+    // The runs of a loop's turns, in a program that links `std/gpu/kernels`.
     RtModule {
         spec: TURNS_SPEC,
         prefix: "turns$",
@@ -1936,7 +1971,7 @@ pub const RT_MODULES: &[RtModule] = &[
     },
     // The file system, in a program that imports it.
     RtModule {
-        spec: "std/fs",
+        spec: "std/files",
         prefix: "fs$",
         desugared: &[],
         always: false,
@@ -1959,7 +1994,7 @@ pub const RT_MODULES: &[RtModule] = &[
         global: true,
         entries: Entries::Named(&[]),
     },
-    // The runtime, in every program. `std/mem` enters as `std/runtime`'s import;
+    // The runtime, in every program. `std/runtime/memory` enters as `std/runtime`'s import;
     // its row only names its prefix. The emitter's calls are [`RUNTIME_CALLS`],
     // whose rows carry their signatures.
     RtModule {
@@ -1987,7 +2022,7 @@ pub const PLAN_WITH: &str = "test$planWith";
 pub const PLAN_BEGIN: &str = "test$planBegin";
 pub const PLAN_TEXT: &str = "test$planText";
 
-/// The reserved spellings of `std/num`'s float formatters, one a width, reached from
+/// The reserved spellings of `std/numbers`'s float formatters, one a width, reached from
 /// `@str` and `print`. `the_float_formatter_is_std_nums` checks them against the table.
 ///
 /// Not a route: a route renames a whole builtin, and only the float case of
@@ -2011,7 +2046,7 @@ const CALLED_FOR: &[(&str, &str, &[&str])] = &[
 /// [`crate::trap::io`]'s `butf8` words.
 ///
 /// Not a route: the build of the `String` allocates and stays in the backend,
-/// behind `std/mem`'s fence. `the_string_check_is_std_texts` checks the spelling.
+/// behind `std/runtime/memory`'s fence. `the_string_check_is_std_texts` checks the spelling.
 pub const STRING_FAULT: &str = "text$stringFault";
 
 /// The functions a call of the builtin `name` may run, in their reserved
@@ -2076,7 +2111,7 @@ pub fn routed_builtin(name: &str, gen_host: bool) -> Option<&'static str> {
 ///
 /// `contractOf(C)` calls the entry `vyrn-genwasm` appends for `C` and hands on
 /// nothing. `toJson(x)` calls what [`JSON_ENCODERS`] wrote for `x`'s type, and
-/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`. The builder and the
+/// `fromJson<T>(s)` what [`JSON_DECODERS`] wrote for `T`; so do [`VALIDATORS`]. The builder and the
 /// emitter treat it as a call only where the program declares it.
 pub fn routed_callee<'e>(
     name: &str,
@@ -2091,6 +2126,10 @@ pub fn routed_callee<'e>(
         ("toJson", _, [a]) => Some((crate::gen::derived_name(JSON_ENCODERS, &ty_of(a)?), args)),
         ("fromJson", [Arg::Type(t)], [_]) => {
             Some((crate::gen::derived_name(JSON_DECODERS, t), args))
+        }
+        (_, [Arg::Type(t)], _) => {
+            let (_, g) = VALIDATORS.iter().find(|(n, _)| *n == name)?;
+            Some((crate::gen::derived_name(g, t), args))
         }
         _ => None,
     }
@@ -2231,7 +2270,7 @@ fn member_effects(p: &mut Program) {
 /// then held to it like any result clause, and a caller reads it. A prelude
 /// protocol's clause stays with the prelude's tables.
 fn member_clauses(p: &mut Program) {
-    let mut clauses: HashMap<String, (&MethodSig, Expr)> = HashMap::new();
+    let mut clauses: HashMap<String, (&MethodSig, Rules)> = HashMap::new();
     for imp in &p.impls {
         let Some(decl) = p.protocols.iter().rev().find(|d| d.name == imp.protocol) else {
             continue;
@@ -2249,22 +2288,13 @@ fn member_clauses(p: &mut Program) {
             continue;
         };
         let c = member_clause(sig, c, f);
-        f.ret_clause = Some(match f.ret_clause.take() {
-            None => c,
-            Some(own) => Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(c),
-                line: own.line(),
-                rhs: Box::new(own),
-                id: Id::NEW,
-            },
-        });
+        f.ret_clause = Rules::join(Some(c), f.ret_clause.take());
     }
 }
 
 /// The clause `c` of the protocol member `sig`, in the parameter names of the
 /// impl member `f`.
-pub(crate) fn member_clause(sig: &MethodSig, mut c: Expr, f: &Function) -> Expr {
+pub(crate) fn member_clause(sig: &MethodSig, mut c: Rules, f: &Function) -> Rules {
     let declared = (sig.recv.iter().map(|_| "self")).chain(sig.names.iter().map(String::as_str));
     let names: HashMap<&str, String> = std::iter::zip(declared, &f.params)
         .map(|(d, g)| (d, g.name.to_string()))
@@ -6181,7 +6211,7 @@ fn hold(
 /// Contract provenance. A generator is re-loaded as its own root, so a
 /// contract declared in it would carry `module: None` and its diagnostics would
 /// not say which library demanded it. Restamps each contract with its module's
-/// import specifier (`std/ui`, `./contract`), which a reader can type. Only the
+/// import specifier (`std/web/pages`, `./contract`), which a reader can type. Only the
 /// generator's private copy changes, after its check.
 fn restamp_contracts(program: &mut Program, gen_mod_key: &str, std_root: Option<&str>) {
     let gen_dir = dir_of(gen_mod_key).to_string();
@@ -7499,7 +7529,7 @@ fn resolve_aliases(
         let imported = import_locals(&m.program);
         // Non-exported decl names. A parser-injected type is the same everywhere
         // and never renamed. An `extern fn` is a host-ABI contract emitted under
-        // its source spelling, even when several modules restate it (std/rpc's
+        // its source spelling, even when several modules restate it (std/web/rpc's
         // client stubs do). A global is never exported.
         let mut privates: Vec<&str> = decls(&m.program)
             .filter(|d| {
@@ -8279,7 +8309,7 @@ impl NsResolver<'_> {
             for b in t.type_bounds.values_mut().flatten() {
                 self.resolve_bound(&mut b.protocol, t.line);
             }
-            for pred in t.predicate.iter_mut().chain(&mut t.limit) {
+            for pred in t.predicate.as_deref_mut().into_iter().chain(&mut t.limit) {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
@@ -8558,9 +8588,9 @@ fn link(
         m.program.imports.retain(|_| kept.next().unwrap_or(true));
         m.import_targets.retain(|t| !unlinked.contains(t));
     }
-    // The keys of `std/order` and `std/option`, whose declarations the
+    // The keys of `std/sorting` and `std/option`, whose declarations the
     // compiler reads. The root's key may spell a file another way
-    // (`std/order.vyrn` run as the root of its own tests); only a root of that
+    // (`std/sorting.vyrn` run as the root of its own tests); only a root of that
     // file name pays the path lookup.
     let std_key = |spec: &str| {
         resolve_spec(spec, root_key, opts).ok().map(|k| {
@@ -8630,7 +8660,7 @@ fn link(
 
     // Names whose every declaration is a non-exported `extern fn` of one
     // signature, in two or more modules: one host-ABI contract restated per
-    // module (std/rpc plants `extern fn vyrnRpcCall` in every client stub).
+    // module (std/web/rpc plants `extern fn vyrnRpcCall` in every client stub).
     // Renaming would sever the ABI, so they neither clash nor take part in the
     // foreign-reference check, and the merge keeps one copy. Two signatures
     // are two contracts, which clash.
@@ -8918,7 +8948,7 @@ fn link(
     // `importer`. Every refusal of a qualified export asks this one function.
     let real_paths = std::cell::RefCell::new(HashMap::new());
     let admitted = |to: &[String], def_module: &str, m: &Module, (line, col)| {
-        // `foreign::expand` writes the import of `std/c`, at no line.
+        // `foreign::expand` writes the import of `std/runtime/c`, at no line.
         let author = author_of(m, line, col);
         line == 0 || admits(to, def_module, author, opts, &mut real_paths.borrow_mut())
     };
@@ -9263,21 +9293,17 @@ fn link(
                 body_expr(c, &mut HashSet::new(), &mut called);
             }
             for p in &f.params {
-                for n in type_names(&p.ty) {
-                    check_name(&n, f.line, "type", &mut errors);
-                }
+                type_heads(&p.ty, &mut |n| check_name(n, f.line, "type", &mut errors));
             }
-            for n in type_names(&f.ret) {
-                check_name(&n, f.line, "type", &mut errors);
-            }
+            type_heads(&f.ret, &mut |n| check_name(n, f.line, "type", &mut errors));
             for a in &f.annotations {
                 check_name(a.name(), a.line, "annotation", &mut errors);
             }
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
-                    for n in b.fixes.iter().flat_map(|(_, t)| type_names(t)) {
-                        check_name(&n, f.line, "type", &mut errors);
+                    for (_, t) in &b.fixes {
+                        type_heads(t, &mut |n| check_name(n, f.line, "type", &mut errors));
                     }
                 }
             }
@@ -9286,8 +9312,8 @@ fn link(
             if is_injected(t) {
                 continue;
             }
-            for n in t.types().flat_map(type_names) {
-                check_name(&n, t.line, "type", &mut errors);
+            for n in t.types() {
+                type_heads(n, &mut |n| check_name(n, t.line, "type", &mut errors));
             }
             for b in t.type_bounds.values().flatten() {
                 check_name(&b.protocol, t.line, "protocol", &mut errors);
@@ -9298,22 +9324,20 @@ fn link(
         }
         for imp in &m.program.impls {
             check_name(&imp.protocol, imp.line, "protocol", &mut errors);
-            for n in type_names(&imp.ty) {
-                check_name(&n, imp.line, "type", &mut errors);
-            }
+            type_heads(&imp.ty, &mut |n| {
+                check_name(n, imp.line, "type", &mut errors)
+            });
             // A projection's body is checked like a function's.
             for pl in &imp.places {
                 for c in fn_body_ref_names(pl) {
                     check_name(&c.0, c.1, c.2, &mut errors);
                 }
                 for p in &pl.params {
-                    for n in type_names(&p.ty) {
-                        check_name(&n, pl.line, "type", &mut errors);
-                    }
+                    type_heads(&p.ty, &mut |n| check_name(n, pl.line, "type", &mut errors));
                 }
-                for n in type_names(&pl.ret) {
-                    check_name(&n, pl.line, "type", &mut errors);
-                }
+                type_heads(&pl.ret, &mut |n| {
+                    check_name(n, pl.line, "type", &mut errors)
+                });
             }
         }
     }
@@ -10515,7 +10539,7 @@ fn anys(m: &Module) -> impl Iterator<Item = &str> {
 
 /// Whether the module keyed `key`, whose imports are `imports`, holds
 /// bodies only the logic reads: std/logic, or a std module built on it,
-/// such as std/lawful. A load parses each such body, never gives it, so a
+/// such as std/logic/lawful-equality. A load parses each such body, never gives it, so a
 /// program pays for a logic module's bodies only where it imports it. The
 /// file name decides std/logic before the specifier allocates.
 fn logic_module(key: &str, imports: &[ImportDecl], opts: &LoadOptions) -> bool {
@@ -10727,7 +10751,10 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
         let mut visit = Stored(callees, &mut write);
         owned_block(b, &mut HashSet::new(), &mut visit);
     }
-    let predicates = p.type_decls.iter_mut().filter_map(|t| t.predicate.as_mut());
+    let predicates = p
+        .type_decls
+        .iter_mut()
+        .filter_map(|t| t.predicate.as_deref_mut());
     for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
         crate::project::walk_bare(e, &mut write);
     }
@@ -11116,9 +11143,9 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             ty: Some(t), line, ..
         } = s
         {
-            for n in type_names(t) {
-                self.out.push((n.into(), *line, "type"));
-            }
+            type_heads(t, &mut |n| {
+                self.out.push((n.to_string().into(), *line, "type"));
+            });
         }
     }
 
@@ -11127,8 +11154,10 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
             // A parameter's type is a reference, as an annotation is.
             Expr::Lambda { params, .. } => {
                 for p in params {
-                    for n in p.ty.iter().flat_map(type_names) {
-                        self.out.push((n.into(), p.line, "type"));
+                    if let Some(t) = &p.ty {
+                        type_heads(t, &mut |n| {
+                            self.out.push((n.to_string().into(), p.line, "type"));
+                        });
                     }
                 }
             }
@@ -11229,13 +11258,6 @@ fn backtracking_refs(e: &Expr) -> bool {
     }
 }
 
-/// Every named or applied type inside `ty`, in order.
-fn type_names(ty: &Type) -> Vec<String> {
-    let mut out = Vec::new();
-    type_heads(ty, &mut |n| out.push(n.to_string()));
-    out
-}
-
 // Alias reference rewriting: every reference to an alias `Y` becomes
 // the decl name it stands for, in each module's copy before flattening, so the
 // passes after the link never see aliases. The LSP indexes the unlinked root,
@@ -11326,7 +11348,7 @@ fn ren(map: &HashMap<String, String>, n: &mut String) {
 fn rewrite_type(ty: &mut Type, map: &HashMap<String, String>) {
     type_heads_mut(ty, &mut |n| {
         if let Some(r) = map.get(n.as_str()) {
-            *n = r.into();
+            *n = crate::lexer::shared(r);
         }
     });
 }
@@ -11757,7 +11779,13 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         }
         // A refinement predicate and an annotation have no locals of their own.
         let anns = t.annotations.iter_mut().map(|a| &mut a.expr);
-        for e in t.predicate.iter_mut().chain(&mut t.limit).chain(anns) {
+        for e in t
+            .predicate
+            .as_deref_mut()
+            .into_iter()
+            .chain(&mut t.limit)
+            .chain(anns)
+        {
             body_expr_mut(e, &HashSet::new(), rn);
         }
     }
@@ -11821,6 +11849,16 @@ fn program_ref_names(p: &Program) -> HashSet<String> {
 /// argument-bearing call callee (only with `split_ambiguous`): those may be
 /// method dispatch, and nothing else about them proves otherwise.
 fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, HashSet<String>) {
+    // Only the first mention of a name allocates.
+    fn mention(n: &str, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>) {
+        match totals.get_mut(n) {
+            Some(count) => *count += 1,
+            None => {
+                totals.insert(n.to_string(), 1);
+                out.insert(n.to_string());
+            }
+        }
+    }
     let mut out: HashSet<String> = HashSet::new();
     let mut totals: HashMap<String, usize> = HashMap::new();
     let ns: HashSet<String> = p
@@ -11842,15 +11880,11 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
             };
             body_block(b, &mut locals, &mut v);
             for (n, ..) in v.out {
-                *totals.entry(n.to_string()).or_default() += 1;
-                out.insert(n.into_owned());
+                mention(&n, out, totals);
             }
         };
     let add_type = |t: &Type, out: &mut HashSet<String>, totals: &mut HashMap<String, usize>| {
-        for n in type_names(t) {
-            *totals.entry(n.clone()).or_default() += 1;
-            out.insert(n);
-        }
+        type_heads(t, &mut |n| mention(n, out, totals));
     };
     for f in &p.functions {
         for pm in &f.params {
@@ -11902,7 +11936,7 @@ fn program_ref_kinds(p: &Program, split_ambiguous: bool) -> (HashSet<String>, Ha
     }
     for t in &p.type_decls {
         add_type(&t.base, &mut out, &mut totals);
-        if t.predicate.as_ref().is_some_and(backtracking_refs) {
+        if t.predicate.as_deref().is_some_and(backtracking_refs) {
             out.insert(crate::gen::REGEX_ISLAND.to_string());
         }
     }
@@ -12013,8 +12047,8 @@ mod tests {
         );
         let root = r"\\?\D:\a\vyrn\std";
         assert_eq!(
-            import_specifier("", "D:/a/vyrn/std/lawful.vyrn", Some(root)),
-            "std/lawful"
+            import_specifier("", "D:/a/vyrn/std/logic/lawful-equality.vyrn", Some(root)),
+            "std/logic/lawful-equality"
         );
     }
 

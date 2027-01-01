@@ -1,7 +1,7 @@
 // An alias without `where` names any type, with arguments or without.
 
 import { print } from "std/io"
-import { SmallArray } from "std/smallarray"
+import { SmallArray } from "std/collections/small-array"
 
 type Vec4 = Simd<Float32, 4>
 type Row = Array<Float32, 4>
@@ -18,12 +18,14 @@ fn total<N: UInt32>(v: Array<Float32, N>) -> Float32 {
     for x in v { s += x }
     return s
 }
+
 fn twice(v: Vec4) -> Simd<Float32, 4> { return v + v }
 fn count<T, N: UInt32>(v: SmallArray<T, N>) -> Int64 { return v.length }
 fn size<T>(m: Map<String, T>) -> Int64 { return m.length }
 
 fn after<T>(f: Step<T>, x: consume T) -> T { return f(x) }
 fn width<N: UInt32>(v: Vec<N>) -> Int64 { return Int64(N) }
+
 fn grow(xs: modify Names<Int64>, all: modify Array<Quad>) {
     xs["y"] = 2
     all.push(all[0] + all[0])

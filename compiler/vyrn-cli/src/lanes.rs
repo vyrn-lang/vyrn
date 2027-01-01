@@ -19,7 +19,7 @@ pub enum Which {
     Worth,
     /// Every loop they can: a test's loops are short.
     All,
-    /// None, so the turns go to the workers of `std/par` as copies.
+    /// None, so the turns go to the workers of `std/parallel` as copies.
     None,
 }
 
@@ -111,10 +111,10 @@ pub struct Loop {
     /// The program's memory, and the address in it of the block that holds the loop's values.
     pub base: AtomicPtr<u8>,
     pub size: usize,
-    pub block: i32,
+    pub block: usize,
     /// The program's stack pointer, and what each thread needs below it.
-    pub sp: i32,
-    pub room: i32,
+    pub sp: usize,
+    pub room: usize,
     /// The turns: the next none took, the end, and how many a thread takes at once.
     pub next: AtomicI64,
     pub end: i64,

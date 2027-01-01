@@ -18,7 +18,7 @@ This program shows a lamp. A click turns it on or off:
 5. `page.fill(` A box. Its corners have a radius of 40, and it is 80 wide, so it is a circle.
 6. `page.paint(Cpu.threads())` Computes the pixels on all CPU threads.
 
-`windowEvents(16)` waits for at most 16 ms. Use this for a picture that moves.
+`windowEvents(Duration.millis(16))` waits for at most 16 ms. Use this for a picture that moves.
 
 The program needs SDL 3.4 or later on the machine where it runs. A build does not need it. If it is missing, `Window.open` returns the error `NoWindowLibrary`.
 
@@ -36,7 +36,7 @@ The program needs SDL 3.4 or later on the machine where it runs. A build does no
 
 ## Draw {#draw}
 
-`std/draw` also works without a window. This program prints its picture as text:
+`std/graphics/draw` also works without a window. This program prints its picture as text:
 
 [drawing](../../guide/drawing.vyrn)
 
@@ -67,7 +67,7 @@ page.text(face, "Hello", 20.0, 40.0, 16.0, Color.of(0xffffff))
 
 The numbers are the left end of the line on which the letters stand, and the size. `text` returns the place where the text ends.
 
-`std/font` draws no colour emoji, and does not join letters as Arabic needs.
+`std/graphics/font` draws no colour emoji, and does not join letters as Arabic needs.
 
 ## Draw with a GPU {#gpu}
 
@@ -78,3 +78,5 @@ let device = Gpu.open() ?? Cpu.threads()
 ```
 
 The pixels are the same on both.
+
+[Desktop apps](/guide/desktop-apps.html) shows a component with text fields and buttons in a window, and [Draw in 3D](/guide/three-dimensions.html) draws triangles.

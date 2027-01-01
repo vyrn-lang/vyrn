@@ -365,14 +365,14 @@ fn a_pages_ssr_half_may_load_from_the_server_that_mounts_it() {
         "app/routes/index.vyx",
         "<script>\nimport { one } from \"../../server/api/notes\"\n\
          import { Note } from \"../../shared/wire\"\n\
-         import { Query, query } from \"std/ui\"\n\
+         import { Query, query } from \"std/web/pages\"\n\
          export fn data() -> Query<Note> {\n    return query(one)\n}\n</script>\n\n\
          <template>\n<main><p>{{ data.n }}</p></main>\n</template>\n",
     );
     write(
         &dir,
         "server.vyrn",
-        r#"import { pages } from "std/ui"
+        r#"import { pages } from "std/web/pages"
 import { route } from pages("./app/routes")
 fn main() -> Int64 {
     let r = route(Request { method: "GET", path: "/", headers: [:], body: [] })
@@ -380,13 +380,13 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from "std/io"
-import { Request } from "std/message"
+import { Request } from "std/http"
 "#,
     );
     write(
         &dir,
         "client/boot.vyrn",
-        "import { pagesClient } from \"std/ui\"\n\
+        "import { pagesClient } from \"std/web/pages\"\n\
          import { renderPage } from pagesClient(\"../app/routes\")\n\
          export extern fn vyrnRenderPage(p: String) -> String {\n    return renderPage(p)\n}\n\
          fn main() -> Int64 {\n    return 0\n}\n",
@@ -439,12 +439,12 @@ fn a_server_page_mounted_by_the_client_root_is_refused() {
     write(
         &dir,
         "client/boot.vyrn",
-        "import { pages } from \"std/ui\"\n\
+        "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"../server/pages\")\n\
          fn main() -> Int64 {\n    \
          let r = route(Request { method: \"GET\", path: \"/leak\", headers: [:], body: [] })\n    \
          print(r.bodyText() ?? \"\")\n    return 0\n}\nimport { print } from \"std/io\"\n\
-        import { Request } from \"std/message\"\n",
+        import { Request } from \"std/http\"\n",
     );
     let out = vyrn()
         .arg("run")
@@ -572,7 +572,7 @@ fn why_says_so_when_the_project_declared_no_audience() {
     );
 }
 
-/// `std/mem` names who may import it (`export module to`), whatever `vyrn.json` says.
+/// `std/runtime/memory` names who may import it (`export module to`), whatever `vyrn.json` says.
 #[test]
 fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
     for (tag, manifest) in [
@@ -584,7 +584,7 @@ fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
         write(
             &dir,
             "main.vyrn",
-            "import { load8 } from \"std/mem\"\nfn main() -> Int64 {\n    return Int64(load8(0))\n}\n",
+            "import { load8 } from \"std/runtime/memory\"\nfn main() -> Int64 {\n    return Int64(load8(0))\n}\n",
         );
         let out = vyrn()
             .arg("check")
@@ -594,7 +594,7 @@ fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
         assert!(!out.status.success(), "{tag}: the primitives leaked");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            err.contains("`std/mem` may be imported only by `std/runtime`, `std/par`,"),
+            err.contains("`std/runtime/memory` may be imported only by `std/runtime`, `std/task`, `std/parallel`,"),
             "{tag}:\n{err}"
         );
     }
@@ -617,7 +617,7 @@ fn a_user_import_of_std_runtime_is_refused_in_the_namespace_form_too() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("`std/runtime` may be imported only by `std/task`, `std/par`,"),
+        err.contains("`std/runtime` may be imported only by `std/task`, `std/parallel`,"),
         "{err}"
     );
 }
@@ -626,7 +626,7 @@ fn a_user_import_of_std_runtime_is_refused_in_the_namespace_form_too() {
 fn why_names_the_modules_std_mem_admits() {
     let out = vyrn()
         .arg("why")
-        .arg(repo_dir("std").join("mem.vyrn"))
+        .arg(repo_dir("std").join("runtime/memory.vyrn"))
         .output()
         .unwrap();
     assert!(
@@ -637,7 +637,7 @@ fn why_names_the_modules_std_mem_admits() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains(
-            "audience: `std/runtime`, `std/par`, `std/places`, `std/turns`, named by its `export module to`"
+            "audience: `std/runtime`, `std/task`, `std/parallel`, `std/allocators`, `std/parallel/turns`, named by its `export module to`"
         ),
         "{text}"
     );

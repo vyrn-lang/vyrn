@@ -16,7 +16,7 @@ The directory [examples](https://github.com/vyrn-lang/vyrn/tree/main/examples) c
 
 ## Data structures {#data}
 
-- [linkedlist](https://github.com/vyrn-lang/vyrn/blob/main/examples/linkedlist.vyrn) and [tree](https://github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn): a list and a binary tree with handles from `std/slots`.
+- [linkedlist](https://github.com/vyrn-lang/vyrn/blob/main/examples/linkedlist.vyrn) and [tree](https://github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn): a list and a binary tree with handles from `std/collections/slots`.
 - [sparseset](https://github.com/vyrn-lang/vyrn/blob/main/examples/sparseset.vyrn): a set of small numbers that is cleared in constant time.
 - [unionfind](https://github.com/vyrn-lang/vyrn/blob/main/examples/unionfind.vyrn): groups of connected items.
 - [ecs](https://github.com/vyrn-lang/vyrn/blob/main/examples/ecs.vyrn): a game world that stores each property in its own array.

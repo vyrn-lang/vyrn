@@ -1580,7 +1580,7 @@ pub struct Body {
     /// Each function to `Prop` of two lists that an atom of the body calls,
     /// with what its module's theorems show of it.
     pub claims: Vec<(crate::ast::FnId, Claims)>,
-    /// The name `std/order`'s `before` links under, where the program links
+    /// The name `std/sorting`'s `before` links under, where the program links
     /// it: `vyrn_lower::model` gives each relation of it an order's laws.
     pub before: Option<String>,
     /// Whether the result clause or a loop invariant states a bounded

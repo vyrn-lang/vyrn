@@ -41,7 +41,7 @@ fn main() -> Int64 {
         },
         Piece {
             id: "cardProps",
-            src: "import { Asc, sort, insertSorted, lowerBound } from \"std/order\"
+            src: "import { Asc, sort, insertSorted, lowerBound } from \"std/sorting\"
 
 fn main() -> Int64 {
     let mut ages: Array<Int64> = [41, 17, 30]
@@ -117,7 +117,8 @@ export gen fn highlightSrc(src: String) -> String {
     let mut out = ""
     let mut cursor = 0
     for run in codeRuns(src) {
-        out = out + emit("", src.substring(cursor, run.start)) + emit(run.class, src.substring(run.start, run.stop))
+        out = out + emit("", src.substring(cursor, run.start))
+            + emit(run.class, src.substring(run.start, run.stop))
         cursor = run.stop
     }
     return out + emit("", src.substring(cursor, src.byteLength))

@@ -30,7 +30,13 @@ fn find(f: modify Forest, x: Int64) -> Int64 {
 fn union(f: modify Forest, a: Int64, b: Int64) {
     let ra = find(f, a)
     let rb = find(f, b)
-    if ra == rb || ra < 0 || rb < 0 || ra >= f.parent.length || rb >= f.parent.length || ra >= f.size.length || rb >= f.size.length {
+    if ra == rb
+            || ra < 0
+            || rb < 0
+            || ra >= f.parent.length
+            || rb >= f.parent.length
+            || ra >= f.size.length
+            || rb >= f.size.length {
         return
     }
     if f.size[ra] < f.size[rb] {

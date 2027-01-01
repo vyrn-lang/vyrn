@@ -42,4 +42,4 @@ after the form is sent: O V O OO OOO OOOO
   [0.0] 5.0, 7.0: 7.0 by 12.5
   [3] 5.0, 46.0: 80.0 by 49.0
 90 pixels a row, all of them 1765675026
-and of a view: [the element `img`, `width: 3` of `var(--wide)` in `p`, an `input` of type `range`]
+and of a view: [the element `video`, `width: 3` of `var(--wide)` in `p`, an `input` of type `range`]

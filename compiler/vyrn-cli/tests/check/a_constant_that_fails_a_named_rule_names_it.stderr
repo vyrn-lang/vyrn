@@ -1,0 +1,4 @@
+a_constant_that_fails_a_named_rule_names_it.vyrn:7:0: 12 does not satisfy `adult` of `Age` (`value >= 18` is false)
+a_constant_that_fails_a_named_rule_names_it.vyrn:8:0: 200 does not satisfy `Age` (predicate `where value <= 150` is false)
+a_constant_that_fails_a_named_rule_names_it.vyrn:9:13: `Booking { .. }` violates `where inOrder: start < end`
+a_constant_that_fails_a_named_rule_names_it.vyrn:10:13: `Booking { .. }` violates `where start >= 0`

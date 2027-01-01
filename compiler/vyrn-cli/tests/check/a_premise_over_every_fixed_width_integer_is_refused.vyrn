@@ -3,7 +3,7 @@
 // so it is false of the logic where a run finds it true, and would prove
 // anything.
 import { Int, List, Nil, Cons } from "std/logic"
-import { Ordered } from "std/arith"
+import { Ordered } from "std/logic/arithmetic"
 
 type Box = { a: UInt8 }
 

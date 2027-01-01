@@ -1,4 +1,4 @@
-// `nbody.vyrn` on `std/columns`.
+// `nbody.vyrn` on `std/collections/columns`.
 
 import { Body, BodyColumns, bodyColumns, pushBody } from "./lib/bodies"
 import { print } from "std/io"

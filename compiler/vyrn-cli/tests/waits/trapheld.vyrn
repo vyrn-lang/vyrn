@@ -2,7 +2,7 @@
 // that runs goes on without an owner and frees its result at its end, one that
 // ended is freed at the trap, and a handle a fork argument moved into a worker
 // stays the worker's.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { join, sleep } from "std/task"
 
 let mut freed: Int64 = 0

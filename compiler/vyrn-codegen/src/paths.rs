@@ -12,6 +12,7 @@
 //! number of functions. The edge keeps its own `calls`.
 
 use crate::wasm::{mem_arg, BlockType, Instruction, MemArg, ValType};
+use vyrn_frontend::layout::Width;
 use wasm_encoder::Function;
 
 /// The index of the records' memory.
@@ -105,9 +106,12 @@ pub(crate) fn aside(
     ]);
 }
 
-/// `std/mem`'s `site(size)`, before its argument and after it: counts a block of `size` bytes at
+/// `std/runtime/memory`'s `site(size)`, before its argument and after it: counts a block of `size` bytes at
 /// the path the instrument was called from, and yields the global `site`.
-pub(crate) fn made(site: u32) -> (Vec<Instruction<'static>>, Vec<Instruction<'static>>) {
+pub(crate) fn made(
+    site: u32,
+    width: Width,
+) -> (Vec<Instruction<'static>>, Vec<Instruction<'static>>) {
     use Instruction as I;
     let from = [I::I32Const(SCRATCH), I::I32Load(at(TARGET, 2))];
     let counter = |k: usize| at(COUNTS + 8 * k as u32, 3);
@@ -121,12 +125,12 @@ pub(crate) fn made(site: u32) -> (Vec<Instruction<'static>>, Vec<Instruction<'st
     ]);
     before.extend([&from[..], &from].concat());
     before.push(I::I64Load(bytes));
-    let after = vec![
-        I::I64ExtendI32U,
-        I::I64Add,
-        I::I64Store(bytes),
-        I::GlobalGet(site),
-    ];
+    // The size is an address, so it may have 64 bits already.
+    let mut after = match width {
+        Width::W32 => vec![I::I64ExtendI32U],
+        Width::W64 => vec![],
+    };
+    after.extend([I::I64Add, I::I64Store(bytes), I::GlobalGet(site)]);
     (before, after)
 }
 

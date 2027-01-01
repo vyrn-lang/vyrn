@@ -22,7 +22,10 @@ test "clamp reports its edges" {
 
 test "empty pops to None" {
     let mut xs: Array<Int64> = []
-    assert(match xs.pop() { Some(v) => false, None => true })
+    assert(match xs.pop() {
+        Some(v) => false,
+        None => true,
+    })
 }
 
 fn main() -> Int64 {

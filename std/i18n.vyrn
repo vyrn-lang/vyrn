@@ -35,7 +35,7 @@
 /// | Function | Argument |
 /// |---|---|
 /// | `:string` | `String`, or with `.match` a finite type of the variants' keys |
-/// | `:number`, `:integer`, `:percent` | Any type with `Figures` (`std/figures`) |
+/// | `:number`, `:integer`, `:percent` | Any type with `Figures` (`std/i18n/message-values`) |
 /// | `:currency` | Any type with `Priced`, such as `Money` (`std/money`), or with `currency=UAH` one with `Figures` |
 /// | `:date` | `Civil` or `DateTime` (`std/time`) |
 /// | `:time`, `:datetime` | `DateTime` |
@@ -59,22 +59,42 @@
 /// }
 /// ```
 ///
+/// `ruleMessages(dir, module)` writes the texts of failed rules. The message of the rule
+/// `adult` of `type SignUp = { age: Int64 where adult: value >= 18 }` has the key
+/// `rules.SignUp.age.adult` and may read the rule's numbers, here `{$min}`:
+///
+/// ```vyrn
+/// import { ruleMessages } from "std/i18n"
+/// import { issueAt, issueText } from ruleMessages("./locales", "./signup")
+///
+/// fn errorOf(issues: Array<Issue>, field: String) -> String {
+///     return issueAt(issues, field)
+/// }
+/// ```
+///
+/// A named rule without a message fails generation. `rules.invalid` is the message of the
+/// rules without a name. An issue a program words itself keeps its own text, unless there
+/// is a message for its `rule`, such as `rules.json.missing`.
+///
 /// Formats and plural rules come from Unicode CLDR (`std/locales`), and the written
 /// module holds those its messages use. A wrong option or tag fails generation, and so
 /// do a second selector, a currency's name in words and any calendar but the Gregorian.
 /// An argument name may not start with `__`.
 
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
-import { parseJson } from "std/jsonread"
-import { report, reportHere, Severity, Error } from "std/diag"
-import { arm, ifChainOr, join } from "std/code"
-import { categories, categoryFn, currencyFn, dateFn, exactFn, Language, language, languageOf, listFn, numberFn, Opt, option, optionsOf, optionTakes, optionValues } from "std/i18n-locale"
+import { parseJson } from "std/json/reader"
+import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { arm, ifChainOr, join } from "std/generator/code"
+import {
+    categories, categoryFn, currencyFn, dateFn, exactFn, Language, language, languageOf, listFn,
+    numberFn, Opt, option, optionsOf, optionTakes, optionValues,
+} from "std/i18n/languages"
 import { isNone, isSome } from "std/option"
-import { syntax } from "std/syntax"
+import { syntax } from "std/generator/syntax"
 // Each by a namespace: a written module's names, such as `Row`, are program-wide.
 import * as mf from syntax("./i18n.syntax")
 import { assert, assertEq } from "std/assert"
-import { readFile, listDir } from "std/fs"
+import { readFile, listDir } from "std/files"
 
 /// The PascalCase type-name base of a dotted key: `cart.items` -> `CartItems`.
 gen fn keyTypeBase(key: String) -> String {
@@ -104,9 +124,20 @@ gen fn regexEscapeKey(key: String) -> String {
     let ba = bytes(key)
     let mut out: Array<UInt8> = []
     for b in ba {
-        if b == '.' || b == '\\' || b == '(' || b == ')' || b == '[' || b == ']'
-        || b == '{' || b == '}' || b == '|' || b == '*' || b == '+' || b == '?'
-        || b == '^' || b == '$' {
+        if b == '.'
+                || b == '\\'
+                || b == '('
+                || b == ')'
+                || b == '['
+                || b == ']'
+                || b == '{'
+                || b == '}'
+                || b == '|'
+                || b == '*'
+                || b == '+'
+                || b == '?'
+                || b == '^'
+                || b == '$' {
             out.push('\\')
             out.push(b)
         } else {
@@ -116,7 +147,7 @@ gen fn regexEscapeKey(key: String) -> String {
     return String.fromBytesOr(out, key)
 }
 
-// The locale reader: `std/jsonread` parses each `<locale>.json`, and this
+// The locale reader: `std/json/reader` parses each `<locale>.json`, and this
 // adapter flattens it to `home.title` -> value entries. Leaves must be strings;
 // anything else fails with a reason.
 
@@ -149,7 +180,11 @@ fn addEntry(entries: modify Array<LocaleEntry>, key: String, value: String) -> S
 
 /// Flatten an object's fields at `prefix`, dot-joining keys. Returns "" or
 /// the first leaf error.
-fn flattenObj(prefix: String, fields: Array<JsonField>, entries: modify Array<LocaleEntry>) -> String {
+fn flattenObj(
+    prefix: String,
+    fields: Array<JsonField>,
+    entries: modify Array<LocaleEntry>,
+) -> String {
     for f in fields {
         let key = if prefix == "" { f.key.copy() } else { prefix + "." + f.key }
         let e = flattenValue(key, f.value, entries)
@@ -254,14 +289,14 @@ gen fn argsSaid(args: Array<Arg>) -> String {
         out.push(if a.kind == "tag" {
             "`{#\{a.name}}..{/\{a.name}}`"
         } else if a.kind == "mark" {
-                "`{#\{a.name}/}`"
-            } else if a.kind == "select" {
-                "`{$\{a.name} :string}` with the keys `\{String.join(sorted(a.keys), "`, `")}`"
-            } else if a.kind == "price" {
-                "`{$\{a.name} :currency}`"
-            } else {
-                "`{$\{a.name} :\{a.kind}}`"
-            })
+            "`{#\{a.name}/}`"
+        } else if a.kind == "select" {
+            "`{$\{a.name} :string}` with the keys `\{String.join(sorted(a.keys), "`, `")}`"
+        } else if a.kind == "price" {
+            "`{$\{a.name} :currency}`"
+        } else {
+            "`{$\{a.name} :\{a.kind}}`"
+        })
     }
     return if out.length == 0 { "no arguments" } else { String.join(sorted(out), ", ") }
 }
@@ -271,8 +306,10 @@ gen fn mfSay(row: mf.Row) -> String {
     return match row {
         mf.ArgName(name) => "`\{name}` is no parameter name: an argument is letters, digits and `_`, and does not start with `__`",
         mf.BadNumberKey(key) => "`\{key}` is no key of a `:number` selector: a key is an integer, `zero`, `one`, `two`, `few`, `many`, `other` or `*`",
-        mf.BadOption(func, name, value, wants) => "`:\{func}` takes `\{name}` as \{wants}, not `\{value}`",
-        mf.DuplicateDeclaration(name) => "`$\{name}` is declared twice, or declared after a declaration reads it",
+        mf.BadOption(func, name, value, wants) =>
+            "`:\{func}` takes `\{name}` as \{wants}, not `\{value}`",
+        mf.DuplicateDeclaration(name) =>
+            "`$\{name}` is declared twice, or declared after a declaration reads it",
         mf.DuplicateVariant => "two variants have the same keys",
         mf.Escape => "a backslash escapes only `\\`, `{`, `|` or `}`",
         mf.ExpressionForm => "a placeholder holds a variable, `{$name}` or `{$name :function}`",
@@ -280,7 +317,8 @@ gen fn mfSay(row: mf.Row) -> String {
         mf.FunctionAlone => "a function needs a variable before it: `{$name :function}`",
         mf.KeyCount => "a variant needs one key per selector",
         mf.KindClash(name) => "`\{name}` is read as two different things",
-        mf.LiteralAlone => "a literal placeholder is not supported; a literal brace is written `\\{`",
+        mf.LiteralAlone =>
+            "a literal placeholder is not supported; a literal brace is written `\\{`",
         mf.ManySelectors => "`.match` takes one selector",
         mf.MessageBody => "a complex message ends in a quoted pattern `{{...}}` or a `.match`",
         mf.MessageBrace => "a `}` closes nothing; a literal brace is written `\\}`",
@@ -401,7 +439,12 @@ gen fn mfResolve(decls: Array<Decl>, name: String, func: String, opts: Array<Opt
         return Decl { name: name.copy(), arg: name.copy(), func: func.copy(), opts: opts.copy() }
     }
     if func != "" && decls[d].func != "" && func != decls[d].func {
-        return Decl { name: name.copy(), arg: decls[d].arg.copy(), func: func.copy(), opts: opts.copy() }
+        return Decl {
+            name: name.copy(),
+            arg: decls[d].arg.copy(),
+            func: func.copy(),
+            opts: opts.copy(),
+        }
     }
     let f = if func == "" { decls[d].func.copy() } else { func.copy() }
     let mut all = opts.copy()
@@ -420,7 +463,10 @@ gen fn argNameOk(name: String) -> Bool {
         return false
     }
     for b in ba {
-        if !(b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) {
+        if !(b == '_'
+                || (b >= 'a' && b <= 'z')
+                || (b >= 'A' && b <= 'Z')
+                || (b >= '0' && b <= '9')) {
             return false
         }
     }
@@ -454,7 +500,12 @@ gen fn mfOptions(use: Decl) -> Option<mf.Row> {
         let most = option(use.opts, o.name.replace("minimum", "maximum"), "")
         if let (Some(least), Some(top)) = (Int64.parse(o.value), Int64.parse(most)) {
             if least > top {
-                return Some(mf.BadOption(use.func.copy(), o.name.copy(), o.value.copy(), "at most the maximum, \{top}"))
+                return Some(mf.BadOption(
+                    use.func.copy(),
+                    o.name.copy(),
+                    o.value.copy(),
+                    "at most the maximum, \{top}",
+                ))
             }
         }
     }
@@ -487,7 +538,10 @@ gen fn mfHold(args: modify Array<Arg>, name: String, kind: String) -> Option<mf.
     }
     let held = args[i].kind.copy()
     let tag = held == "tag" || held == "mark"
-    if kind == held || kind == "" && !tag || kind == "string" && held == "select" || kind == "date" && held == "time" {
+    if kind == held
+            || kind == "" && !tag
+            || kind == "string" && held == "select"
+            || kind == "date" && held == "time" {
         return None
     }
     if held != "" && !(kind == "time" && held == "date") {
@@ -515,7 +569,10 @@ gen fn mfOpts(e: mf.I18nExpression) -> Array<Opt> {
         for o in f.options {
             let Some(v) = o.value else { continue }
             let value = match v {
-                mf.I18nOptionValueI18nLiteral(l) => mfUnescape(l.text.substring(1, l.text.byteLength - 1)),
+                mf.I18nOptionValueI18nLiteral(l) => mfUnescape(l.text.substring(
+                    1,
+                    l.text.byteLength - 1,
+                )),
                 mf.I18nOptionValueI18nUnquoted(u) => u.text.copy(),
             }
             out.push(Opt { name: o.name.text.copy(), value: value })
@@ -531,7 +588,11 @@ gen fn mfReads(decls: Array<Decl>, e: mf.I18nExpression) -> Decl {
 
 /// Records the arguments the placeholders and the tags of `p` read. Each tag closes
 /// the last one open.
-gen fn mfPatternUses(p: mf.I18nPattern, decls: Array<Decl>, args: modify Array<Arg>) -> Option<Miss> {
+gen fn mfPatternUses(
+    p: mf.I18nPattern,
+    decls: Array<Decl>,
+    args: modify Array<Arg>,
+) -> Option<Miss> {
     let mut open: Array<String> = []
     for part in p.parts {
         match part {
@@ -545,7 +606,7 @@ gen fn mfPatternUses(p: mf.I18nPattern, decls: Array<Decl>, args: modify Array<A
                     return Some(Miss { row: row, at: t.start })
                 }
             }
-            mf.I18nPartI18nText(t) => {}
+            mf.I18nPartI18nText(t) => {},
         }
     }
     if open.length > 0 {
@@ -598,13 +659,24 @@ gen fn mfDeclare(
         return Some(Miss { row: row, at: e.start })
     }
     read.push(src.copy())
-    decls.push(Decl { name: name.copy(), arg: use.arg.copy(), func: use.func.copy(), opts: use.opts.copy() })
+    decls.push(Decl {
+        name: name.copy(),
+        arg: use.arg.copy(),
+        func: use.func.copy(),
+        opts: use.opts.copy(),
+    })
     return None
 }
 
 /// Whether `k` can be a key of a `:number` selector.
 gen fn mfNumberKey(k: String) -> Bool {
-    if k == "*" || k == "zero" || k == "one" || k == "two" || k == "few" || k == "many" || k == "other" {
+    if k == "*"
+            || k == "zero"
+            || k == "one"
+            || k == "two"
+            || k == "few"
+            || k == "many"
+            || k == "other" {
         return true
     }
     return match Int64.parse(k) {
@@ -678,8 +750,24 @@ gen fn mfArgs(tree: mf.I18nMessage, decls: modify Array<Decl>) -> Result<Array<A
     if let Some(c) = tree.complex {
         for d in c.decls {
             let miss = match d {
-                mf.I18nDeclarationI18nInput(i) => mfDeclare(i.expr.var.name.text, i.expr, i.start, true, decls, read, args),
-                mf.I18nDeclarationI18nLocal(l) => mfDeclare(l.var.name.text, l.expr, l.start, false, decls, read, args),
+                mf.I18nDeclarationI18nInput(i) => mfDeclare(
+                    i.expr.var.name.text,
+                    i.expr,
+                    i.start,
+                    true,
+                    decls,
+                    read,
+                    args,
+                ),
+                mf.I18nDeclarationI18nLocal(l) => mfDeclare(
+                    l.var.name.text,
+                    l.expr,
+                    l.start,
+                    false,
+                    decls,
+                    read,
+                    args,
+                ),
             }
             if let Some(m) = miss {
                 return Err(m)
@@ -714,7 +802,9 @@ type Message = { args: Array<Arg>, decls: Array<Decl>, tree: mf.I18nMessage, tex
 gen fn readMessage(msg: String) -> Result<Message, String> {
     return match mf.parseI18nMessage(msg) {
         Ok(tree) => checkMessage(msg, tree),
-        Err(errors) => Err("line \{errors[0].line}, column \{errors[0].col}: " + mfSay(errors[0].row)),
+        Err(errors) => Err(
+            "line \{errors[0].line}, column \{errors[0].col}: " + mfSay(errors[0].row),
+        ),
     }
 }
 
@@ -726,7 +816,11 @@ gen fn checkMessage(msg: String, tree: consume mf.I18nMessage) -> Result<Message
     }
 }
 
-gen fn checked(tree: consume mf.I18nMessage, decls: consume Array<Decl>, args: consume Array<Arg>) -> Message {
+gen fn checked(
+    tree: consume mf.I18nMessage,
+    decls: consume Array<Decl>,
+    args: consume Array<Arg>,
+) -> Message {
     let mut text = ""
     if let Some(p) = tree.simple {
         text = mfText(p)
@@ -742,7 +836,13 @@ gen fn checked(tree: consume mf.I18nMessage, decls: consume Array<Decl>, args: c
 /// The statements appending message `m` to `__acc` in the language `l`: a String, or with
 /// `content` an `Array<Content>` in which the tags stand. `shared` receives the functions
 /// that write its values, each once, under its key in `keys`.
-gen fn mfBody(m: Message, l: Language, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+gen fn mfBody(
+    m: Message,
+    l: Language,
+    content: Bool,
+    keys: modify Array<String>,
+    shared: modify Array<Code>,
+) -> Code {
     if let Some(p) = m.tree.simple {
         return mfPattern(p, m, l, content, keys, shared)
     }
@@ -766,7 +866,7 @@ gen fn mfText(p: mf.I18nPattern) -> String {
                 out = out + mfUnescape(t.text)
             }
             mf.I18nPartI18nExpression(e) => {}
-            mf.I18nPartI18nTag(t) => {}
+            mf.I18nPartI18nTag(t) => {},
         }
     }
     return out
@@ -774,7 +874,13 @@ gen fn mfText(p: mf.I18nPattern) -> String {
 
 /// The expression that writes the value of the placeholder `e` in `l`. A value with no
 /// function of its own is written as the function that claimed its argument writes it.
-gen fn mfValue(e: mf.I18nExpression, m: Message, l: Language, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+gen fn mfValue(
+    e: mf.I18nExpression,
+    m: Message,
+    l: Language,
+    keys: modify Array<String>,
+    shared: modify Array<Code>,
+) -> Code {
     let use = mfReads(m.decls, e)
     let kind = m.args[argIndex(m.args, use.arg)].kind.copy()
     let v = name(use.arg)
@@ -815,7 +921,14 @@ gen fn currencyOf(arg: String) -> Name {
 }
 
 /// The statements appending `p` to `__acc`.
-gen fn mfPattern(p: mf.I18nPattern, m: Message, l: Language, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+gen fn mfPattern(
+    p: mf.I18nPattern,
+    m: Message,
+    l: Language,
+    content: Bool,
+    keys: modify Array<String>,
+    shared: modify Array<Code>,
+) -> Code {
     let mut stmts: Array<Code> = []
     // The text since the last tag, which becomes one piece of content.
     let mut run: Array<Code> = []
@@ -853,7 +966,13 @@ gen fn mfPattern(p: mf.I18nPattern, m: Message, l: Language, content: Bool, keys
     }
     if run.length > 0 {
         let text = join(run, vyrn" + ")
-        stmts.push(if content { vyrn"__acc.push(Content.fromString(\{text}))" } else { vyrn"__acc = \{text}" })
+        stmts.push(
+            if content {
+                vyrn"__acc.push(Content.fromString(\{text}))"
+            } else {
+                vyrn"__acc = \{text}"
+            },
+        )
     }
     return join(stmts, vyrn"\n")
 }
@@ -861,7 +980,14 @@ gen fn mfPattern(p: mf.I18nPattern, m: Message, l: Language, content: Bool, keys
 /// A `.match` as an `if` chain. A number tries its integer keys first, then the
 /// language's plural category, then `*`: a category with no variant falls to `*`, not
 /// `other`. A `:string` selector compares its keys.
-gen fn mfMatch(t: mf.I18nMatcher, m: Message, l: Language, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+gen fn mfMatch(
+    t: mf.I18nMatcher,
+    m: Message,
+    l: Language,
+    content: Bool,
+    keys: modify Array<String>,
+    shared: modify Array<Code>,
+) -> Code {
     let d = m.decls[declIndex(m.decls, t.sels[0].name.text)]
     let v = name(d.arg)
     let mut exact: Array<Code> = []
@@ -923,7 +1049,7 @@ gen fn argSignature(args: Array<Arg>) -> String {
     return String.join(sorted(items), ";")
 }
 
-// Drift errors: one `std/diag` report per issue, anchored in the locale file.
+// Drift errors: one `std/generator/diagnostics` report per issue, anchored in the locale file.
 
 /// A report anchored at line 1, column 1 of a locale file: a flattened entry
 /// keeps no offset into its JSON.
@@ -977,16 +1103,23 @@ gen fn keyCollisionErrors(base: LocaleData) -> Array<String> {
             let mut j = i + 1
             while j < keys.length {
                 if keys[i] == keys[j] {
-                    out.push("key `\{keys[i]}` is defined twice \u{2014} a dotted key and a nested object flatten to one key, so keep only one of them")
+                    out.push(
+                        "key `\{keys[i]}` is defined twice \u{2014} a dotted key and a nested object flatten to one key, so keep only one of them",
+                    )
                 } else if keyFnName(keys[i]) == keyFnName(keys[j]) {
-                    out.push("keys `\{keys[i]}` and `\{keys[j]}` both name the function `\{keyFnName(keys[i])}` \u{2014} a key and a Vyrn identifier are different alphabets, and these two keys convert to one name; rename one key")
-                } else if keyPlainName(keys[i]) == keyFnName(keys[j]) || keyFnName(keys[i]) == keyPlainName(keys[j]) {
+                    out.push(
+                        "keys `\{keys[i]}` and `\{keys[j]}` both name the function `\{keyFnName(keys[i])}` \u{2014} a key and a Vyrn identifier are different alphabets, and these two keys convert to one name; rename one key",
+                    )
+                } else if keyPlainName(keys[i]) == keyFnName(keys[j])
+                        || keyFnName(keys[i]) == keyPlainName(keys[j]) {
                     let shared = if keyPlainName(keys[i]) == keyFnName(keys[j]) {
                         keyFnName(keys[j])
                     } else {
                         keyFnName(keys[i])
                     }
-                    out.push("keys `\{keys[i]}` and `\{keys[j]}` collide through different doors \u{2014} one key's un-prefixed alias is the other's function `\{shared}`; rename one key")
+                    out.push(
+                        "keys `\{keys[i]}` and `\{keys[j]}` collide through different doors \u{2014} one key's un-prefixed alias is the other's function `\{shared}`; rename one key",
+                    )
                 }
                 j = j + 1
             }
@@ -997,7 +1130,9 @@ gen fn keyCollisionErrors(base: LocaleData) -> Array<String> {
     for k in keys {
         for r in reserved {
             if keyPlainName(k) == r || keyFnName(k) == r {
-                out.push("key `\{k}` derives the name `\{r}`, which is the module's own export \u{2014} rename the key")
+                out.push(
+                    "key `\{k}` derives the name `\{r}`, which is the module's own export \u{2014} rename the key",
+                )
             }
         }
     }
@@ -1019,7 +1154,9 @@ gen fn textCollisionErrors(base: LocaleData, read: Array<Message>) -> Array<Stri
         if tagged(read[i].args) {
             for f in [keyFnName(key) + "Text", keyPlainName(key) + "Text"] {
                 if let Some(other) = names[f] {
-                    out.push("key `\{key}` has tags, so its plain text is the function `\{f}`, and that is the name of key `\{other}`: rename one key")
+                    out.push(
+                        "key `\{key}` has tags, so its plain text is the function `\{f}`, and that is the name of key `\{other}`: rename one key",
+                    )
                 }
             }
         }
@@ -1043,6 +1180,14 @@ export gen fn catalogue(dir: String) -> Code {
 /// The module of the locales under `dir`, or why they do not agree: the functions
 /// alone for a `catalogue`.
 gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
+    return match readLocales(dir) {
+        Ok(set) => if functionsOnly { buildCatalogue(set) } else { buildModule(set) },
+        Err(why) => why,
+    }
+}
+
+/// The locales under `dir`, or why they do not agree.
+gen fn readLocales(dir: String) -> Result<Locales, Code> {
     let mut tags: Array<String> = []
     let mut datas: Array<LocaleData> = []
     for entry in listDir(dir) ?? [] {
@@ -1055,21 +1200,21 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
             }
             let data = parseLocaleJson(src)
             if data.ok == false {
-                return localeErr(
+                return Err(localeErr(
                     dir,
                     tag,
                     "locale `\{tag}` is not a usable locale file \u{2014} \{data.error}",
-                )
+                ))
             }
             tags.push(tag)
             datas.push(data)
         }
     }
     if tags.length == 0 {
-        return reportHere(
+        return Err(reportHere(
             Error,
             "no locale files under `\{dir}` \u{2014} i18n reads one `<locale>.json` per locale, so add at least one",
-        )
+        ))
     }
 
     // Two keys that produce one function name fail with a report naming both.
@@ -1078,12 +1223,12 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
         errs.push(localeErr(dir, tags[0], m))
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
 
     // Each message of each locale is read once.
     let Some(plain) = language("und") else {
-        return reportHere(Error, "std/locales/und.json is not readable")
+        return Err(reportHere(Error, "std/locales/und.json is not readable"))
     }
     let mut langs: Array<Language> = []
     let mut msgs: Array<Array<Message>> = []
@@ -1107,7 +1252,11 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
                     read.push(m)
                 }
                 Err(why) => {
-                    errs.push(localeErr(dir, tag, "key `\{e.key}` is not a message std/i18n reads: \{why}"))
+                    errs.push(localeErr(
+                        dir,
+                        tag,
+                        "key `\{e.key}` is not a message std/i18n reads: \{why}",
+                    ))
                 }
             }
         }
@@ -1116,7 +1265,7 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
         li = li + 1
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
 
     // Every locale must have the base key set and the same argument signature
@@ -1174,21 +1323,25 @@ gen fn checkedLocales(dir: String, functionsOnly: Bool) -> Code {
         ki = ki + 1
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
     for m in textCollisionErrors(base, msgs[0]) {
         errs.push(localeErr(dir, baseTag, m))
     }
     if errs.length > 0 {
-        return join(errs, vyrn"")
+        return Err(join(errs, vyrn""))
     }
-    let set = Locales { tags: tags, langs: langs, datas: datas, msgs: msgs }
-    return if functionsOnly { buildCatalogue(set) } else { buildModule(set) }
+    return Ok(Locales { tags: tags, langs: langs, datas: datas, msgs: msgs })
 }
 
 /// The locales a module is written from, each at one index: its tag, its language, its
 /// file and its messages, in the order of the file.
-type Locales = { tags: Array<String>, langs: Array<Language>, datas: Array<LocaleData>, msgs: Array<Array<Message>> }
+type Locales = {
+    tags: Array<String>,
+    langs: Array<Language>,
+    datas: Array<LocaleData>,
+    msgs: Array<Array<Message>>,
+}
 
 /// The name of a locale's type: `en` makes `En`, and `pt-BR` makes `PtBR`.
 gen fn localeName(tag: String) -> String {
@@ -1248,17 +1401,17 @@ gen fn buildImports(read: Array<Message>) -> Code {
     }
     let mut out: Array<Code> = []
     if numbers {
-        out.push(vyrn"import { Figures, Priced } from \"std/figures\"")
+        out.push(vyrn"import { Figures, Priced } from \"std/i18n/message-values\"")
     }
     if dates {
         out.push(vyrn"""
-            import { Dated, Timed } from "std/i18n-date"
-            import * as __day from "std/i18n-date"
+            import { Dated, Timed } from "std/i18n/dates"
+            import * as __day from "std/i18n/dates"
             import { Civil, DateTime } from "std/time"
             """)
     }
     if numbers || dates {
-        out.push(vyrn"import * as __num from \"std/i18n-number\"")
+        out.push(vyrn"import * as __num from \"std/i18n/numbers\"")
     }
     return join(out, vyrn"\n")
 }
@@ -1279,12 +1432,33 @@ gen fn buildCatalogue(set: Locales) -> Code {
             let f = keyFnName(key) + "__" + localeName(set.tags[li])
             if tagged(args) {
                 decls.push(buildLocaleFn(f + "__", key, set.langs[li], m, args, true, keys, shared))
-                decls.push(buildOuterFn(f, "", key, args, vyrn"\{name(f + "__")}(\{innerArgs(args)})"))
+                decls.push(buildOuterFn(
+                    f,
+                    "",
+                    key,
+                    args,
+                    vyrn"\{name(f + "__")}(\{innerArgs(args)})",
+                ))
             }
             let plain = untagged(args)
             let text = if tagged(args) { f + "Text" } else { f.copy() }
-            decls.push(buildLocaleFn(text + "__", key, set.langs[li], m, plain, false, keys, shared))
-            decls.push(buildOuterFn(text, "", key, plain, vyrn"\{name(text + "__")}(\{innerArgs(plain)})"))
+            decls.push(buildLocaleFn(
+                text + "__",
+                key,
+                set.langs[li],
+                m,
+                plain,
+                false,
+                keys,
+                shared,
+            ))
+            decls.push(buildOuterFn(
+                text,
+                "",
+                key,
+                plain,
+                vyrn"\{name(text + "__")}(\{innerArgs(plain)})",
+            ))
             li = li + 1
         }
         ki = ki + 1
@@ -1340,7 +1514,9 @@ gen fn buildSelectTypes(base: LocaleData, read: Array<Message>) -> Code {
                     sels.push(regexEscapeKey(k))
                 }
                 let selSet = "(" + String.join(sels, "|") + ")"
-                decls.push(vyrn"export type \{selectType(base.entries[ki].key, a.name)} = String where value =~ \{selSet}")
+                decls.push(
+                    vyrn"export type \{selectType(base.entries[ki].key, a.name)} = String where value =~ \{selSet}",
+                )
             }
         }
         ki = ki + 1
@@ -1490,16 +1666,29 @@ gen fn argList(args: Array<Arg>) -> Code {
 /// The functions of the key at `ki` of the base locale: a private one per locale and the
 /// exported one over `currentLocale`, documented with the base message. A message with
 /// tags has both again for its plain text.
-gen fn buildKeyFns(ki: Int64, set: Locales, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+gen fn buildKeyFns(
+    ki: Int64,
+    set: Locales,
+    keys: modify Array<String>,
+    shared: modify Array<Code>,
+) -> Code {
     let args = set.msgs[0][ki].args
     if !tagged(args) {
         return buildDispatch(ki, set, args, "", keys, shared)
     }
-    return buildDispatch(ki, set, args, "", keys, shared) + vyrn"\n" + buildDispatch(ki, set, untagged(args), "Text", keys, shared)
+    return buildDispatch(ki, set, args, "", keys, shared) + vyrn"\n"
+        + buildDispatch(ki, set, untagged(args), "Text", keys, shared)
 }
 
 /// The functions of one key that take `args`, named after the key and `suffix`.
-gen fn buildDispatch(ki: Int64, set: Locales, args: Array<Arg>, suffix: String, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
+gen fn buildDispatch(
+    ki: Int64,
+    set: Locales,
+    args: Array<Arg>,
+    suffix: String,
+    keys: modify Array<String>,
+    shared: modify Array<Code>,
+) -> Code {
     let entry = set.datas[0].entries[ki]
     let f = keyFnName(entry.key) + suffix
     let forward = innerArgs(args)
@@ -1509,26 +1698,66 @@ gen fn buildDispatch(ki: Int64, set: Locales, args: Array<Arg>, suffix: String, 
     while li < set.tags.length {
         let locale = localeName(set.tags[li])
         let helper = f + "__" + locale
-        fns.push(buildLocaleFn(helper, entry.key, set.langs[li], set.msgs[li][entryIndex(set.datas[li], entry.key)], args, tagged(args), keys, shared))
+        fns.push(buildLocaleFn(
+            helper,
+            entry.key,
+            set.langs[li],
+            set.msgs[li][entryIndex(set.datas[li], entry.key)],
+            args,
+            tagged(args),
+            keys,
+            shared,
+        ))
         arms.push(vyrn"\{name(locale)} => \{name(helper)}(\{forward})")
         li = li + 1
     }
-    fns.push(buildOuterFn(f, entry.value, entry.key, args, vyrn"match currentLocale { \{join(arms, vyrn", ")} }"))
+    fns.push(buildOuterFn(
+        f,
+        entry.value,
+        entry.key,
+        args,
+        vyrn"match currentLocale { \{join(arms, vyrn", ")} }",
+    ))
     // The unprefixed alias calls the prefixed name, so both share one body.
-    fns.push(buildOuterFn(keyPlainName(entry.key) + suffix, entry.value, entry.key, args, vyrn"\{name(f)}(\{argList(args)})"))
+    fns.push(buildOuterFn(
+        keyPlainName(entry.key) + suffix,
+        entry.value,
+        entry.key,
+        args,
+        vyrn"\{name(f)}(\{argList(args)})",
+    ))
     return join(fns, vyrn"\n")
 }
 
 /// The exported function `f` of `key`, which gives `value` and is documented with `doc`.
 gen fn buildOuterFn(f: String, doc: String, key: String, args: Array<Arg>, value: Code) -> Code {
     let about = if doc == "" { vyrn"" } else { vyrn"/// \{docComment(doc)}\n" }
-    return about + vyrn"export " + functionOf(f, args, true, outerParams(key, args), vyrn"return \{value}")
+    return about + vyrn"export " + functionOf(
+        f,
+        args,
+        true,
+        outerParams(key, args),
+        vyrn"return \{value}",
+    )
 }
 
 /// The function `f` of `key` in the language `l`: the message `m`, under the base
 /// locale's arguments `args`.
-gen fn buildLocaleFn(f: String, key: String, l: Language, m: Message, args: Array<Arg>, content: Bool, keys: modify Array<String>, shared: modify Array<Code>) -> Code {
-    let start = if content { vyrn"let mut __acc: Array<Content> = []" } else { vyrn"let mut __acc = \"\"" }
+gen fn buildLocaleFn(
+    f: String,
+    key: String,
+    l: Language,
+    m: Message,
+    args: Array<Arg>,
+    content: Bool,
+    keys: modify Array<String>,
+    shared: modify Array<Code>,
+) -> Code {
+    let start = if content {
+        vyrn"let mut __acc: Array<Content> = []"
+    } else {
+        vyrn"let mut __acc = \"\""
+    }
     let body = vyrn"""
         \{start}
         \{mfBody(m, l, content, keys, shared)}
@@ -1618,21 +1847,36 @@ test "readMessage finds a plain string arg" {
 }
 
 test "readMessage finds a number selector" {
-    assertEq(argsText(".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}"), "count:number:")
+    assertEq(
+        argsText(
+            ".input {$count :number}\n.match $count\none {{{$count} item}}\n* {{{$count} items}}",
+        ),
+        "count:number:",
+    )
 }
 
 test "readMessage finds a string selector with its keys" {
-    assertEq(argsText(".input {$state :string}\n.match $state\nactive {{A}}\npaused {{P}}\n* {{O}}"), "state:select:active,paused")
+    assertEq(
+        argsText(".input {$state :string}\n.match $state\nactive {{A}}\npaused {{P}}\n* {{O}}"),
+        "state:select:active,paused",
+    )
 }
 
 test "argSignature is order-independent for drift" {
-    let a = argsText(".input {$count :number}\n.match $count\none {{{$name}: {$count}}}\n* {{{$name}: {$count}}}")
-    let b = argsText(".input {$name :string}\n.input {$count :number}\n.match $count\n* {{{$count} for {$name}}}")
+    let a = argsText(
+        ".input {$count :number}\n.match $count\none {{{$name}: {$count}}}\n* {{{$name}: {$count}}}",
+    )
+    let b = argsText(
+        ".input {$name :string}\n.input {$count :number}\n.match $count\n* {{{$count} for {$name}}}",
+    )
     assertEq(a, b)
 }
 
 test "a number tries its integer keys, then the plural category" {
-    let code = bodyText(".input {$n :number}\n.match $n\nfew {{few}}\n1 {{one file}}\n* {{{$n} files}}", false)
+    let code = bodyText(
+        ".input {$n :number}\n.match $n\nfew {{few}}\n1 {{one file}}\n* {{{$n} files}}",
+        false,
+    )
     assert(code.contains("if __exact == \"1\""))
     assert(code.contains("else if __category == \"few\""))
 }
@@ -1645,11 +1889,18 @@ test "tags nest, and each fills its own array" {
 }
 
 test "a quoted key may hold any text" {
-    assertEq(argsText(".input {$state :string}\n.match $state\n|on, off| {{X}}\n* {{Y}}"), "state:select:on, off")
+    assertEq(
+        argsText(".input {$state :string}\n.match $state\n|on, off| {{X}}\n* {{Y}}"),
+        "state:select:on, off",
+    )
 }
 
 test "a number key that is neither an integer nor a category is refused" {
-    assert(argsText(".input {$n :number}\n.match $n\n1.5 {{x}}\n* {{y}}").contains("is no key of a `:number` selector"))
+    assert(
+        argsText(".input {$n :number}\n.match $n\n1.5 {{x}}\n* {{y}}").contains(
+            "is no key of a `:number` selector",
+        ),
+    )
 }
 
 test "an apostrophe is text, and a backslash escapes a brace" {
@@ -1666,14 +1917,32 @@ test "readMessage refuses an unmatched or stray brace" {
 test "readMessage refuses what MessageFormat 2 has and std/i18n does not" {
     assert(argsText("{$n :unit}").contains("not a function std/i18n knows"))
     assert(argsText("{$n :string trim=yes}").contains("takes no options"))
-    assert(argsText("{$n :number digits=2}").contains("has no option `digits` here: it has `select`"))
-    assert(argsText("{$n :number minimumFractionDigits=two}").contains("a number from 0 to 99, not `two`"))
-    assert(argsText("{$n :number minimumFractionDigits=5 maximumFractionDigits=2}").contains("at most the maximum, 2, not `5`"))
+    assert(
+        argsText("{$n :number digits=2}").contains("has no option `digits` here: it has `select`"),
+    )
+    assert(
+        argsText("{$n :number minimumFractionDigits=two}").contains(
+            "a number from 0 to 99, not `two`",
+        ),
+    )
+    assert(
+        argsText(
+            "{$n :number minimumFractionDigits=5 maximumFractionDigits=2}",
+        ).contains("at most the maximum, 2, not `5`"),
+    )
     assertEq(argsText("{$n :number minimumFractionDigits=2 maximumFractionDigits=2}"), "n:number:")
-    assert(argsText("{$n :currency currencyDisplay=name}").contains("one of `narrowSymbol`, `symbol`"))
-    assert(argsText("{$n :number minimumFractionDigits=$d}").contains("cannot come from a variable"))
+    assert(
+        argsText("{$n :currency currencyDisplay=name}").contains("one of `narrowSymbol`, `symbol`"),
+    )
+    assert(
+        argsText("{$n :number minimumFractionDigits=$d}").contains("cannot come from a variable"),
+    )
     assert(argsText(".match $n\n* {{x}}").contains("needs a declaration with a function"))
-    assert(argsText(".input {$a :number}\n.input {$b :number}\n.match $a $b\n* * {{x}}").contains("one selector"))
+    assert(
+        argsText(
+            ".input {$a :number}\n.input {$b :number}\n.match $a $b\n* * {{x}}",
+        ).contains("one selector"),
+    )
     assert(argsText(".input {$n :number}\n.match $n\none {{x}}").contains("all `*`"))
     assert(argsText(".input {$n :number}\n.input {$n :number}\n{{x}}").contains("declared twice"))
     assert(argsText("{$a-b}").contains("no parameter name"))
@@ -1690,12 +1959,18 @@ test "a tag closes the last one open" {
 }
 
 test "a price, a date and a time each have their kind" {
-    assertEq(argsText("{$a :currency} {$b :currency currency=UAH} {$c :date} {$d :time} {$e :percent}"), "a:price:;b:number:;c:date:;d:time:;e:number:")
+    assertEq(
+        argsText("{$a :currency} {$b :currency currency=UAH} {$c :date} {$d :time} {$e :percent}"),
+        "a:price:;b:number:;c:date:;d:time:;e:number:",
+    )
     assertEq(argsText("{$at :date}, {$at :time}"), "at:time:")
 }
 
 test "a local reads its argument under its function" {
-    assertEq(argsText(".local $c = {$count :number}\n.match $c\none {{one}}\n* {{{$c}}}"), "count:number:")
+    assertEq(
+        argsText(".local $c = {$count :number}\n.match $c\none {{one}}\n* {{{$c}}}"),
+        "count:number:",
+    )
 }
 
 test "a list takes an array of text" {
@@ -1740,19 +2015,239 @@ test "regexEscapeKey escapes a dot" {
 
 test "keyCollisionErrors names every collision class" {
     // Dotted vs nested flatten to the same `a.b`.
-    let dup = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "a.b", value: "x" }, LocaleEntry { key: "a.b", value: "y" }] }
+    let dup = LocaleData {
+        ok: true,
+        error: "",
+        slots: [:],
+        entries: [LocaleEntry { key: "a.b", value: "x" }, LocaleEntry { key: "a.b", value: "y" }],
+    }
     assert(String.join(keyCollisionErrors(dup), "\n").contains("key `a.b` is defined twice"))
     // home.title and homeTitle both make tHomeTitle.
-    let clash = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "home.title", value: "A" }, LocaleEntry { key: "homeTitle", value: "B" }] }
-    assert(String.join(keyCollisionErrors(clash), "\n").contains("keys `home.title` and `homeTitle` both name the function `tHomeTitle`"))
+    let clash = LocaleData {
+        ok: true,
+        error: "",
+        slots: [:],
+        entries: [
+            LocaleEntry { key: "home.title", value: "A" },
+            LocaleEntry { key: "homeTitle", value: "B" },
+        ],
+    }
+    assert(
+        String.join(keyCollisionErrors(clash), "\n").contains(
+            "keys `home.title` and `homeTitle` both name the function `tHomeTitle`",
+        ),
+    )
     // The first key's unprefixed alias (`tCartItems`) is the second's
     // function.
-    let cross = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "tCart.items", value: "A" }, LocaleEntry { key: "cart.items", value: "B" }] }
+    let cross = LocaleData {
+        ok: true,
+        error: "",
+        slots: [:],
+        entries: [
+            LocaleEntry { key: "tCart.items", value: "A" },
+            LocaleEntry { key: "cart.items", value: "B" },
+        ],
+    }
     assert(String.join(keyCollisionErrors(cross), "\n").contains("collide through different doors"))
     // A key `Locale` derives the alias `locale`, the module's own export.
-    let reserved = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "Locale", value: "A" }] }
-    assert(String.join(keyCollisionErrors(reserved), "\n").contains("derives the name `locale`, which is the module's own export"))
+    let reserved = LocaleData {
+        ok: true,
+        error: "",
+        slots: [:],
+        entries: [LocaleEntry { key: "Locale", value: "A" }],
+    }
+    assert(
+        String.join(keyCollisionErrors(reserved), "\n").contains(
+            "derives the name `locale`, which is the module's own export",
+        ),
+    )
     // A clean key set collides with nothing.
-    let ok = LocaleData { ok: true, error: "", slots: [:], entries: [LocaleEntry { key: "home.title", value: "A" }, LocaleEntry { key: "cart.items", value: "B" }] }
+    let ok = LocaleData {
+        ok: true,
+        error: "",
+        slots: [:],
+        entries: [
+            LocaleEntry { key: "home.title", value: "A" },
+            LocaleEntry { key: "cart.items", value: "B" },
+        ],
+    }
     assertEq(keyCollisionErrors(ok).length, 0)
+}
+
+// The messages of a module's rules. An issue names the rule that failed and holds its
+// numbers (`std/validation`), and `ruleMessages` joins it with the message of that rule.
+
+/// A rule of a module's types: its id, whether the source names it, and its numbers.
+type RuleOf = { id: String, named: Bool, values: Array<String> }
+
+/// The messages of the rules in the types `module` exports, from the locales under
+/// `dir`: `issueText(issue)`, and `issueAt(issues, path)` for the first issue at a path.
+export gen fn ruleMessages(dir: String, module: String) -> Code {
+    return match readLocales(dir) {
+        Ok(set) => messagesOf(dir, set, rulesIn(moduleInterface(module))),
+        Err(why) => why,
+    }
+}
+
+/// Each rule of the types in `iface` once, in source order.
+gen fn rulesIn(iface: ModuleInterface) -> Array<RuleOf> {
+    let mut out: Array<RuleOf> = []
+    for t in iface.types {
+        for n in t.shape {
+            for r in n.rules {
+                if isSome(ruleNamed(out, r.rule)) {
+                    continue
+                }
+                let mut values: Array<String> = []
+                for v in r.values {
+                    values.push(v.name.copy())
+                }
+                out.push(RuleOf { id: r.rule.copy(), named: r.named, values: values })
+            }
+        }
+    }
+    return out
+}
+
+gen fn ruleNamed(rules: Array<RuleOf>, id: String) -> Option<RuleOf> {
+    for r in rules {
+        if r.id == id {
+            return Some(r.copy())
+        }
+    }
+    return None
+}
+
+/// Whether `id` starts with the type of one of `rules`, so that it should be one of them.
+gen fn ofTheirTypes(rules: Array<RuleOf>, id: String) -> Bool {
+    for r in rules {
+        if r.id.split(".")[0] == id.split(".")[0] {
+            return true
+        }
+    }
+    return false
+}
+
+/// Why `m`, the message of `id`, cannot be written with the numbers `values`, or `None`.
+gen fn unworded(id: String, values: Array<String>, m: Message) -> Option<String> {
+    for a in untagged(m.args) {
+        if isNone(values.indexOf(a.name)) {
+            let has = if values.length == 0 {
+                "no values"
+            } else {
+                "`\{String.join(values, "`, `")}`"
+            }
+            return Some("`{$\{a.name}}` is no value of `\{id}`, which has \{has}")
+        }
+        if a.kind != "number" && a.kind != "string" {
+            return Some(
+                "`{$\{a.name}}` is a number of `\{id}`, so a message writes it alone or with `:number`",
+            )
+        }
+    }
+    return None
+}
+
+/// The module `ruleMessages` writes, or a report for each message that a named rule
+/// lacks or that reads what its rule does not have.
+gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
+    let base = set.datas[0]
+    let mut errs: Array<Code> = []
+    for r in rules {
+        if r.named && hasKey(base, "rules." + r.id) == false {
+            errs.push(localeErr(dir, set.tags[0], "`\{r.id}` has no message: add `rules.\{r.id}`"))
+        }
+    }
+    if hasKey(base, "rules.invalid") == false {
+        errs.push(localeErr(
+            dir,
+            set.tags[0],
+            "no message for a rule without a name: add `rules.invalid`",
+        ))
+    }
+    let mut names: Array<Code> = []
+    let mut arms: Array<Code> = []
+    for e in base.entries {
+        if e.key.startsWith("rules.") == false {
+            continue
+        }
+        let id = e.key.substring(6, e.key.byteLength)
+        let rule = ruleNamed(rules, id)
+        // The message of another module's rule, or of an issue a program words itself,
+        // has no numbers here.
+        let known = isSome(rule)
+        let values = match rule {
+            Some(r) => r.values.copy(),
+            None => [],
+        }
+        if known == false && ofTheirTypes(rules, id) {
+            errs.push(localeErr(
+                dir,
+                set.tags[0],
+                "`\{e.key}` is the message of no rule: no `where` has the name `\{id}`",
+            ))
+            continue
+        }
+        let mut words = true
+        let mut li = 0
+        while li < set.tags.length {
+            let m = set.msgs[li][entryIndex(set.datas[li], e.key)]
+            if let Some(why) = unworded(id, values, m) {
+                words = false
+                if known || id == "invalid" {
+                    errs.push(localeErr(dir, set.tags[li], why))
+                }
+            }
+            li = li + 1
+        }
+        if words == false {
+            continue
+        }
+        let args = set.msgs[0][entryIndex(base, e.key)].args
+        let f = keyFnName(e.key) + if tagged(args) { "Text" } else { "" }
+        names.push(vyrn"\{name(f)}")
+        if id != "invalid" {
+            arms.push(vyrn"""
+                if issue.rule == \{id} {
+                    return \{name(f)}(\{numbersOf(untagged(args))})
+                }
+                """)
+        }
+    }
+    if errs.length > 0 {
+        return join(errs, vyrn"")
+    }
+    return vyrn"""
+        import { i18n } from "std/i18n"
+        import { \{join(names, vyrn", ")} } from i18n(\{dir})
+
+        /// The message of `issue` in the current language.
+        export fn issueText(issue: Issue) -> String {
+            \{join(arms, vyrn"\n")}
+            if let Some(own) = issue.text {
+                return own.copy()
+            }
+            return \{name(keyFnName("rules.invalid"))}()
+        }
+
+        /// The message of the first issue at `path`, or no text if there is none.
+        export fn issueAt(issues: Array<Issue>, path: String) -> String {
+            for issue in issues {
+                if issue.path == path {
+                    return issueText(issue)
+                }
+            }
+            return ""
+        }
+        """
+}
+
+/// The arguments of a rule's message, each read from the issue.
+gen fn numbersOf(args: Array<Arg>) -> Code {
+    let mut out: Array<Code> = []
+    for a in args {
+        let value = vyrn"(issue.values[\{a.name}] ?? 0)"
+        out.push(if a.kind == "string" { vyrn"\{value}.toString()" } else { value })
+    }
+    return join(out, vyrn", ")
 }

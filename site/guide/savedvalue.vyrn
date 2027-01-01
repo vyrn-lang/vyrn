@@ -1,5 +1,7 @@
-import { writeAtomic, loadFile, LoadResult, Missing, Unreadable, Corrupt, Loaded } from "std/storage"
-import { writeFile, removeFile } from "std/fs"
+import {
+    writeAtomic, loadFile, LoadResult, Missing, Unreadable, Corrupt, Loaded,
+} from "std/files/safe-writes"
+import { writeFile, removeFile } from "std/files"
 import { print } from "std/io"
 
 type Config = { port: Int64 where value > 0, name: String }
@@ -7,7 +9,7 @@ type Config = { port: Int64 where value > 0, name: String }
 fn describe(path: String) -> String {
     return match loadFile<Config>(path, s -> fromJson<Config>(s)) {
         Loaded(c) => "\{c.name} on port \{c.port}",
-        Corrupt(issues) => "corrupt: \{issues[0].path} \{issues[0].message}",
+        Corrupt(issues) => "corrupt: \{issues[0].path} \{issues[0].message()}",
         Missing => "no file yet",
         Unreadable(why) => "\{why}",
     }

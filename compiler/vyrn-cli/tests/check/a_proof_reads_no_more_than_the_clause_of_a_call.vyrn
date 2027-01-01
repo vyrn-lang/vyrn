@@ -2,7 +2,7 @@
 // more: each of these claims one step past it. A clause under a bound the
 // call's types do not meet states nothing, and a write after the call ends
 // what the clause says of the name.
-import { LawfulEq } from "std/lawful"
+import { LawfulEq } from "std/logic/lawful-equality"
 
 fn pick(n: Int64 where value >= 0 && value < 100) -> Int64 where value == 0 || value == n + 1 {
     if n > 50 {

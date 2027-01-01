@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep, join } from "std/task"
 
 fn fill(xs: modify Array<Int64>, ms: Int64) -> Int64 {

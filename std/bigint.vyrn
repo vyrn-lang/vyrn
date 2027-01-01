@@ -6,7 +6,7 @@
 /// takes the sign of the left operand, as they do there, and both trap at zero.
 
 import { panic, assert, assertEq } from "std/assert"
-import { Figures } from "std/figures"
+import { Figures } from "std/i18n/message-values"
 import { Parse } from "std/parse"
 
 /// An integer of any size.
@@ -51,13 +51,18 @@ impl Ord for BigInt {
         if self.negative != other.negative {
             return self.negative
         }
-        return if self.negative { below(other.digits, self.digits) } else { below(self.digits, other.digits) }
+        return if self.negative {
+            below(other.digits, self.digits)
+        } else {
+            below(self.digits, other.digits)
+        }
     }
 }
 
 impl Add for BigInt {
     type Other = BigInt
     type Output = BigInt
+
     fn add(self, other: BigInt) -> BigInt {
         if self.negative == other.negative {
             return signed(self.negative, plus(self.digits, other.digits))
@@ -72,6 +77,7 @@ impl Add for BigInt {
 impl Sub for BigInt {
     type Other = BigInt
     type Output = BigInt
+
     fn sub(self, other: BigInt) -> BigInt {
         return self + -other
     }
@@ -80,6 +86,7 @@ impl Sub for BigInt {
 impl Mul for BigInt {
     type Other = BigInt
     type Output = BigInt
+
     fn mul(self, other: BigInt) -> BigInt {
         return signed(self.negative != other.negative, times(self.digits, other.digits))
     }
@@ -88,6 +95,7 @@ impl Mul for BigInt {
 impl Div for BigInt {
     type Other = BigInt
     type Output = BigInt
+
     fn div(self, other: BigInt) -> BigInt {
         return self.divide(other).quotient
     }
@@ -96,6 +104,7 @@ impl Div for BigInt {
 impl Rem for BigInt {
     type Other = BigInt
     type Output = BigInt
+
     fn rem(self, other: BigInt) -> BigInt {
         return self.divide(other).remainder
     }
@@ -103,6 +112,7 @@ impl Rem for BigInt {
 
 impl Neg for BigInt {
     type Output = BigInt
+
     fn neg(self) -> BigInt {
         return signed(!self.negative, self.digits.copy())
     }
@@ -370,7 +380,8 @@ fn quotientOf(a: modify Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
         let part = (UInt64(u[j + n]) << 32) | UInt64(u[j + n - 1])
         let mut guess = part / top
         let mut rest = part % top
-        while rest < base && (guess >= base || guess * next > ((rest << 32) | UInt64(u[j + n - 2]))) {
+        while rest < base
+                && (guess >= base || guess * next > ((rest << 32) | UInt64(u[j + n - 2]))) {
             guess = guess - 1
             rest = rest + top
         }
@@ -426,13 +437,23 @@ fn big(s: String) -> BigInt {
 }
 
 test "text and Int64 go both ways" {
-    for s in ["0", "7", "-1", "4294967296", "-9223372036854775808", "100000000000000000000000000000000000001"] {
+    for s in [
+        "0",
+        "7",
+        "-1",
+        "4294967296",
+        "-9223372036854775808",
+        "100000000000000000000000000000000000001",
+    ] {
         assertEq(big(s).toString(), s)
     }
     assertEq(big("-000").toString(), "0")
     assertEq(big("+12").toString(), "12")
     for s in ["", "-", "1.5", "0x1", " 1"] {
-        assert(match BigInt.parse(s) { Some(_) => false, None => true })
+        assert(match BigInt.parse(s) {
+            Some(_) => false,
+            None => true,
+        })
     }
     let least = -9223372036854775807 - 1
     assertEq(BigInt.of(least).toString(), "-9223372036854775808")
@@ -449,7 +470,10 @@ test "arithmetic" {
     assertEq((a * b).toString(), "-121932631137021795226076817523485749121223746380010")
     assertEq((a / b).toString(), "-124999998")
     assertEq((a % b).toString(), "850308642085140432108")
-    assertEq(BigInt.of(2).pow(200).toString(), "1606938044258990275541962092341162602522202993782792835301376")
+    assertEq(
+        BigInt.of(2).pow(200).toString(),
+        "1606938044258990275541962092341162602522202993782792835301376",
+    )
     assert(b < a && !(a < b) && a > BigInt.of(0) && b < BigInt.of(0))
     assert(a - a == BigInt.of(0))
 }

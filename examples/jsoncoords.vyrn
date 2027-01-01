@@ -5,8 +5,8 @@
 import { print } from "std/io"
 import { panic } from "std/assert"
 import { Json, JNum, JArr } from "std/json"
-import { parseJson } from "std/jsonread"
-import { toFixed } from "std/num"
+import { parseJson } from "std/json/reader"
+import { toFixed } from "std/numbers"
 
 let order = 1
 

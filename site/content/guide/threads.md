@@ -11,8 +11,8 @@ order: 2
 
 1. `fn primesFrom` Counts the primes among a thousand numbers.
 2. `starts.push` One element for each job.
-3. `parMap(starts, primesFrom)` Calls the function for each element, on several threads. The results have the order of `starts`.
-4. `parReduce(` Adds them up.
+3. `parallelMap(starts, primesFrom)` Calls the function for each element, on several threads. The results have the order of `starts`.
+4. `parallelReduce(` Adds them up.
 
 [The elements are divided between the threads](../../pictures.von#par-map)
 
@@ -21,13 +21,13 @@ $ vyrn run site/guide/threads.vyrn
 primes below 100000: 9592
 ```
 
-[std/par](/docs/std/par.html) has three more forms:
+[std/parallel](/docs/std/parallel.html) has three more forms:
 
 | Function | Use |
 | --- | --- |
-| `parFilter` | keep some of the elements |
-| `parRuns` | pass a whole slice to each call |
-| `par(a, b)` | two different calls |
+| `parallelFilter` | keep some of the elements |
+| `parallelRuns` | pass a whole slice to each call |
+| `parallelBoth(a, b)` | two different calls |
 
 ## Change an array in place {#parallel}
 
@@ -67,7 +67,7 @@ site/refused/overlap.vyrn:5:0: two turns of this loop may meet at one element: a
 
 | | Use |
 | --- | --- |
-| `parMap` | make a new array, with any element type |
+| `parallelMap` | make a new array, with any element type |
 | `parallel` | change large arrays of numbers in place |
 
 The same loop can run on a [GPU](/guide/gpu.html).

@@ -2,12 +2,12 @@
 /// click, a key, a form and the wheel do to them.
 import { print } from "std/io"
 import { AppPage, readFonts } from "std/desktop"
+import { views } from "std/desktop/components"
 import { attr, el, text } from "std/html"
-import { Cpu } from "std/kernels"
+import { Cpu } from "std/gpu/kernels"
 import { round } from "std/math"
-import { components } from "std/vyx"
-import { Modifiers } from "std/window"
-import { counter, vyxCss } from components("./desktopui")
+import { Modifiers } from "std/graphics/window"
+import { counter, vyxCss } from views("./desktopui")
 
 fn main() -> Int64 {
     let fonts = readFonts(["data/shapes.ttf", "data/no-such-font.ttf", "desktop.vyrn"])
@@ -16,7 +16,9 @@ fn main() -> Int64 {
     }
     let mut page = AppPage.of(vyxCss(), fonts)
     print("outside the CSS of a window: \{page.refused()}")
-    print("and of another sheet: \{AppPage.of(["p { rotate: 45deg }", "p + p { color: red }"], fonts).refused()}")
+    print(
+        "and of another sheet: \{AppPage.of(["p { rotate: 45deg }", "p + p { color: red }"], fonts).refused()}",
+    )
     page.resize(90.0, 100.0)
     let mut before: Map<String, String> = [:]
     page.show(counter(2))
@@ -48,7 +50,9 @@ fn main() -> Int64 {
     show("after the box is checked by a key", page, before)
 
     page.move(20.0, 90.0)
-    print("scrolled: \{page.scroll(20.0)}, and at the end: \{page.scroll(1000.0) && page.scroll(1.0)}")
+    print(
+        "scrolled: \{page.scroll(20.0)}, and at the end: \{page.scroll(1000.0) && page.scroll(1.0)}",
+    )
     page.show(counter(2))
     show("after the wheel", page, before)
 
@@ -65,7 +69,11 @@ fn main() -> Int64 {
 
     let mut odd = AppPage.of(["p { --wide: 3; width: var(--wide) }"], fonts)
     odd.resize(90.0, 100.0)
-    odd.show(el("main", [], [el("img", [], []), el("p", [], [text("V")]), el("input", [attr("type", "range")], [])]))
+    odd.show(el(
+        "main",
+        [],
+        [el("video", [], []), el("p", [], [text("V")]), el("input", [attr("type", "range")], [])],
+    ))
     print("and of a view: \{odd.refused()}")
     return 0
 }

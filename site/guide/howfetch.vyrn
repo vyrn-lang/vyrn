@@ -1,4 +1,4 @@
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { fetch, fetchText, FetchRequest } from "std/fetch"
 import { timeout } from "std/task"
 import { print } from "std/io"

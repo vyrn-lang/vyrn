@@ -1,5 +1,5 @@
 // `vyrn test` runs timers on a virtual clock: an hour's sleep ends at once.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {

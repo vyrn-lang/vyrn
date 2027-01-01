@@ -1,25 +1,38 @@
 import { Json, JsonField, JArr } from "std/json"
-import { parseJson } from "std/jsonread"
-import { fieldsOf, fieldAt, tagOf } from "std/jsondec"
+import { parseJson } from "std/json/reader"
+import { fieldsOf, fieldAt, tagOf } from "std/json/decoder"
 import { apiHref, apiKnown, apiModules, exportPhrase } from "./docs"
 import { examplesUsing } from "./stdgraph"
 import { blob } from "./repo"
 import { ghSpec } from "./github"
-import { staticHref } from "std/static"
+import { staticHref } from "std/web/static-site"
 import { blurbFrom } from "./meta"
 import { entriesOf } from "./gensrc"
 import { readmeHtml } from "./markdown"
 import { Markup, markupString, TrustedMarkup } from "std/html"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { readFile } from "std/files"
 
-export type Package = { export slug: String, export name: String, kind: String, export summary: String, exports: Int64, deps: Int64, href: String }
+export type Package = {
+    export slug: String,
+    export name: String,
+    kind: String,
+    export summary: String,
+    exports: Int64,
+    deps: Int64,
+    href: String,
+}
 
 export type Artifact = { name: String, entry: String, target: String }
 
 export type PkgLink = { name: String, href: String }
 
-export type Offer = { path: String, export spec: String, alias: String, export exports: Array<String> }
+export type Offer = {
+    path: String,
+    export spec: String,
+    alias: String,
+    export exports: Array<String>,
+}
 
 fn examplesDir() -> String {
     return "examples"
@@ -209,7 +222,14 @@ fn exportName(line: String) -> String {
         if w == "impl" || (i == 0 && w == "to") {
             return ""
         }
-        if w == "mut" || w == "extern" || w == "gen" || w == "fn" || w == "type" || w == "protocol" || w == "let" || w.byteLength == 0 {
+        if w == "mut"
+                || w == "extern"
+                || w == "gen"
+                || w == "fn"
+                || w == "type"
+                || w == "protocol"
+                || w == "let"
+                || w.byteLength == 0 {
             i = i + 1
         } else {
             return cutAt(w)
@@ -273,7 +293,11 @@ export fn offerOf(slug: String) -> Offer {
     }
     return Offer {
         path: best.copy(),
-        spec: if best.byteLength == 0 { "" } else { ghSpec(examplesDir() + "/" + slug + "/" + best) },
+        spec: if best.byteLength == 0 {
+            ""
+        } else {
+            ghSpec(examplesDir() + "/" + slug + "/" + best)
+        },
         alias: aliasOf(best),
         exports: bestNames.copy(),
     }
@@ -299,17 +323,30 @@ export fn artifactsOf(slug: String) -> Array<Artifact> {
     let mut out: Array<Artifact> = []
     for f in top {
         if f.key == "main" || f.key == "server" {
-            out = withArtifact(out, Artifact { name: f.key.copy(), entry: tagOf(f.value), target: "native" })
+            out = withArtifact(
+                out,
+                Artifact { name: f.key.copy(), entry: tagOf(f.value), target: "native" },
+            )
         }
         if f.key == "client" {
-            out = withArtifact(out, Artifact { name: f.key.copy(), entry: tagOf(f.value), target: "browser" })
+            out = withArtifact(
+                out,
+                Artifact { name: f.key.copy(), entry: tagOf(f.value), target: "browser" },
+            )
         }
     }
     for f in top {
         if f.key == "artifacts" {
             for a in fieldsOf(f.value) {
                 let inner = fieldsOf(a.value)
-                out = withArtifact(out, Artifact { name: a.key.copy(), entry: tagOf(fieldAt(inner, "entry")), target: tagOf(fieldAt(inner, "target")) })
+                out = withArtifact(
+                    out,
+                    Artifact {
+                        name: a.key.copy(),
+                        entry: tagOf(fieldAt(inner, "entry")),
+                        target: tagOf(fieldAt(inner, "target")),
+                    },
+                )
             }
         }
     }

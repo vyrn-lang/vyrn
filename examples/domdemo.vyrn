@@ -1,9 +1,9 @@
 // The client side of the UI layer, driven by `web/vyrn-dom.js`.
-import { Duration } from "std/duration"
+import { Duration } from "std/time/duration"
 import { el, text, cls, attr, on, keyed, toHtmlString, Html, Attr, Id } from "std/html"
-import { htmlJson } from "std/htmljson"
-import { Sub, every, fireEvent, mountedView, patchView, subscribeTo } from "std/dom"
-import { onInput, onMouse } from "std/event"
+import { htmlJson } from "std/html/json"
+import { Sub, every, fireEvent, mountedView, patchView, subscribeTo } from "std/web/dom"
+import { onInput, onMouse } from "std/html/events"
 import { print } from "std/io"
 
 let mut count: Int64 = 0
@@ -35,7 +35,15 @@ fn counterView() -> Html {
 fn inputView() -> Html {
     return el("section", [Id("inputbox")], [
         el("h2", [], [text("Text input")]),
-        el("input", [Id("field"), attr("placeholder", "type here…"), on("input", onInput(e -> onType(e.value)))], []),
+        el(
+            "input",
+            [
+                Id("field"),
+                attr("placeholder", "type here…"),
+                on("input", onInput(e -> onType(e.value))),
+            ],
+            [],
+        ),
         el("p", [Id("echo")], [text("you typed: \{typed}")]),
     ])
 }
@@ -58,7 +66,11 @@ fn rowsView() -> Array<Html> {
 fn listView() -> Html {
     return el("section", [Id("list")], [
         el("h2", [], [text("Keyed list")]),
-        el("button", [Id("rotate"), on("click", onMouse(_ -> rotate()))], [text("rotate (first → last)")]),
+        el(
+            "button",
+            [Id("rotate"), on("click", onMouse(_ -> rotate()))],
+            [text("rotate (first → last)")],
+        ),
         el("ul", [Id("rows")], rowsView()),
     ])
 }
@@ -74,7 +86,11 @@ fn subsView() -> Html {
     return el("section", [Id("subs")], [
         el("h2", [], [text("Subscription — Every 1s")]),
         el("p", [Id("ticks")], [text("ticks = \{ticks}")]),
-        el("button", [Id("toggle"), on("click", onMouse(_ -> toggleTimer()))], [text(toggleLabel())]),
+        el(
+            "button",
+            [Id("toggle"), on("click", onMouse(_ -> toggleTimer()))],
+            [text(toggleLabel())],
+        ),
     ])
 }
 

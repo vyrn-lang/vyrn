@@ -1,0 +1,6 @@
+type Name = String
+
+fn main() -> Int64 {
+    let n = Name("a")
+    return 0
+}

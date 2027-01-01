@@ -114,7 +114,7 @@ pub fn check(source: &str) -> Result<ast::Program, String> {
             let from = program.functions.len();
             program
                 .functions
-                .extend(ctor::constructors(&program.type_decls));
+                .extend(ctor::constructors(&program.type_decls, &Default::default()));
             program.number_appended(from);
             Ok(program)
         }
@@ -182,9 +182,10 @@ pub fn check_and_synthesize(
                 program.type_decls.extend(decls);
                 ctor::record_forms(program, at);
                 ctor::name_unions(program);
+                let asked = ctor::asked(&program.functions[at..]);
                 program
                     .functions
-                    .extend(ctor::constructors(&program.type_decls));
+                    .extend(ctor::constructors(&program.type_decls, &asked));
                 // Parsed apart, so numbered from 1: renumbered, or their ids
                 // would key the second check's types over the program's own.
                 program.number_appended(at);
@@ -216,7 +217,7 @@ pub fn check_and_synthesize(
         // One constructor per `where` type, unless the generated join added it.
         let have: std::collections::HashSet<&str> =
             program.functions.iter().map(|f| f.name.as_str()).collect();
-        let fresh: Vec<_> = ctor::constructors(&program.type_decls)
+        let fresh: Vec<_> = ctor::constructors(&program.type_decls, &Default::default())
             .into_iter()
             .filter(|f| !have.contains(f.name.as_str()))
             .collect();

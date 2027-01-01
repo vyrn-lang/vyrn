@@ -5269,7 +5269,7 @@ impl<'a> Walk<'a> {
 
     fn rule(&self, r: Name) -> Option<&vyrn_frontend::ast::Expr> {
         match &self.body.names[r.index()].ty {
-            Type::Named(n) => self.decls.get(n.as_str())?.predicate.as_ref(),
+            Type::Named(n) => self.decls.get(n.as_str())?.predicate.as_deref(),
             _ => None,
         }
     }
@@ -5952,7 +5952,7 @@ impl<'a> Walk<'a> {
                 vec![a.clone(), b.sub(&a)?, len(&Place::Name(*s))?.sub(&b)?]
             }
             // A rule no build checks states comparisons over the fields: no
-            // `std/order` name is among them.
+            // `std/sorting` name is among them.
             Guard::Rule(r) if self.proved(*r) => {
                 let Type::Named(t) = &self.body.names[r.index()].ty else {
                     return None;
@@ -8012,7 +8012,7 @@ fn col(ty: &Type, f: &str, decls: &HashMap<String, TypeDecl>) -> Option<(u32, u3
     let own = at(f)?;
     let mut class = BTreeSet::from([own]);
     let rule = match ty {
-        Type::Named(n) => decls.get(n.as_str()).and_then(|d| d.predicate.as_ref()),
+        Type::Named(n) => decls.get(n.as_str()).and_then(|d| d.predicate.as_deref()),
         _ => None,
     };
     let pairs = rule

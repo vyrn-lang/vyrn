@@ -1,6 +1,6 @@
 import { print } from "std/io"
 import { Device, Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 
 type Body = { x: Array<Int64>, y: Array<Int64>, mass: Int64 }
 

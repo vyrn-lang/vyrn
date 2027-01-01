@@ -50,4 +50,4 @@ test "a mistake says where it is" ... ok
 
 - Add `%`. It needs one more operator in `product` and one more case in `apply`.
 - Add negative numbers such as `-3` in `single`.
-- Write the grammar as a grammar file with [std/syntax](/docs/std/syntax.html), as [syntaxcalc](https://github.com/vyrn-lang/vyrn/blob/main/examples/syntaxcalc.vyrn) does for a larger language.
+- Write the grammar as a grammar file with [std/generator/syntax](/docs/std/generator/syntax.html), as [syntaxcalc](https://github.com/vyrn-lang/vyrn/blob/main/examples/syntaxcalc.vyrn) does for a larger language.

@@ -24,6 +24,7 @@ impl<T> Iterate for Halves<T> {
     fn size(read self) -> Int64 {
         return self.first.length + self.second.length
     }
+
     fn nth(read self, i: Int64) -> read T {
         let split = self.first.length
         return if i < split { self.first[i] } else { self.second[i - split] }
@@ -84,7 +85,10 @@ fn words() {
     let tail = "-\{xs[1]}"
     edit(xs[0], s -> "\{s}\{tail}")
     edit(xs[2], s -> "\{s}\{tail}")
-    xs[1] = match xs[1].byteLength { 1 => "one \{xs[1]}", _ => xs[2].copy() }
+    xs[1] = match xs[1].byteLength {
+        1 => "one \{xs[1]}",
+        _ => xs[2].copy(),
+    }
     for x in xs { print(x) }
     let missed = storeOr(xs, 2, None) ?? -1
     let stored = storeOr(xs, 2, Some("s".copy())) ?? -1

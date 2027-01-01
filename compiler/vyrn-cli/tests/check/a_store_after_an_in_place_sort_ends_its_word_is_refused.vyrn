@@ -1,6 +1,6 @@
 // A store after the call that sorts may put the array out of order, so what
 // the call left no longer holds.
-import { sort, Asc, sorted } from "std/order"
+import { sort, Asc, sorted } from "std/sorting"
 
 fn order(xs: modify Array<Int64>) -> Unit where sorted<Asc<Int64>>(xs) {
     xs = sort<Asc<Int64>>(xs.copy())

@@ -1,19 +1,23 @@
-//! The canonical formatter: one style, no options.
+//! The formatter: where lines break, how deep they sit and what stands between two tokens.
 //!
-//! The printer reads [`crate::lexer::lex_with_trivia`] and decides only the whitespace
-//! between raw token texts, so a literal is reproduced byte for byte. Safety
-//! invariant: the output's tokens are the input's on the same lines, less some
-//! `;`, and the parse is the same without those `;`; or [`fmt`] returns an error
-//! and the caller leaves the file untouched.
+//! The printer reads [`lexer::scan`] and writes raw token texts, so a literal is
+//! reproduced byte for byte. Safety invariant: the output's tokens are the input's, less
+//! some `;` and with other `,` before a closer, and both parse to the same program; or
+//! [`fmt`] returns an error and the caller leaves the file untouched.
 //!
-//! Line structure is the author's: the printer never joins or splits lines. It
-//! sets indentation, intra-line spacing ([`wants_space`]), drops each semicolon
-//! [`semi_separates`] does not keep, collapses blank-line runs to one and ends
-//! the file with one newline.
+//! [`layout`] breaks the lines by the grammar's lists and the project's [`Style`].
+//! [`wants_space`] sets the space between two tokens of a line, and each semicolon
+//! [`semi_separates`] does not keep goes.
+
+mod layout;
+mod style;
+
+pub use style::{Breaks, Style};
 
 use crate::diagnostics::Diagnostic;
-use crate::lexer::{self, Tok, Token, Triv, TrivKind};
+use crate::lexer::{self, Scan, Tok, Token, TrivKind};
 use crate::parser;
+use crate::recognizer::{self, Form, Laid};
 use crate::rules::refuse;
 
 /// Whether [`fmt`] formats the file `path`. It lexes Vyrn: another grammar, such as
@@ -22,86 +26,234 @@ pub fn formats(path: &str) -> bool {
     path.ends_with(".vyrn") || path.ends_with(".von")
 }
 
-/// Formats `source` into its canonical form. The input must lex but need not
-/// parse, so format-on-save works on a broken file. Returns a lex error verbatim.
-pub fn fmt(source: &str) -> Result<String, Diagnostic> {
-    let items = lexer::lex_with_trivia(source)?;
-    let output = print(source, &items);
+/// How often a layout is laid out again. Two rounds settle every file seen so far.
+const ROUNDS: usize = 8;
+
+/// Formats `source` by the rules of `style`. The input must lex but need not parse, so
+/// format-on-save works on a broken file. Returns a lex error verbatim.
+pub fn fmt(source: &str, style: &Style) -> Result<String, Diagnostic> {
+    let text = Text::of(source, lexer::scan(source)?);
+    let mut output = print(&text, style);
     // A formatted file prints as itself, so its tokens and its parse are its own.
     if output == source {
         return Ok(output);
     }
-    let before = lexer::lex(source)?;
-    let after = lexer::lex(&output)?;
-    match kept(&before, &after).is_some_and(|kept| same_parse(before, kept)) {
+    // A break may call for one in a bracket that was settled before it, so the output is
+    // laid out again until it prints as itself: a second run then changes nothing.
+    let mut after = Vec::new();
+    for _ in 0..ROUNDS {
+        let again = Text::of(&output, lexer::scan(&output)?);
+        let next = print(&again, style);
+        after = again.tokens;
+        if next == output {
+            break;
+        }
+        output = next;
+        after.clear();
+    }
+    if after.is_empty() {
+        after = lexer::lex(&output)?;
+    }
+    let (before, value) = (text.tokens, text.value.map(|v| v as usize));
+    match kept(&before, &after).is_some_and(|kept| same_parse(before, kept, value)) {
         true => Ok(output),
         false => Err(refuse!("fmt", 0, 0, FormatterInvariant)),
     }
 }
 
-/// The tokens of `before` that `after` keeps, at `before`'s positions, or
-/// `None` when `after` is not `before` less some `;`, token for token, with two
-/// tokens on one line in `after` exactly when they are in `before`. An
-/// interpolation hole's column moves with its string, so it is not compared.
-fn kept(before: &[Token], after: &[Token]) -> Option<Vec<Token>> {
+/// What an [`Item`] of a file is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Token,
+    /// A `///` line, which is a token of the parser's too.
+    Doc,
+    Comment,
+}
+
+/// A piece of the file that is printed as it stands.
+#[derive(Clone, Copy)]
+struct Item {
+    kind: Kind,
+    /// Whether space precedes it in the source.
+    spaced: bool,
+    /// The bytes of its text.
+    from: u32,
+    to: u32,
+    /// The lines it starts and ends on.
+    line: u32,
+    end_line: u32,
+    /// Its token, or for a comment the next one.
+    token: u32,
+}
+
+/// A file as the formatter reads it: one scan, for the printer and the recognizer.
+struct Text<'s> {
+    source: &'s str,
+    items: Vec<Item>,
+    /// The parser's tokens, `Eof` last.
+    tokens: Vec<Token>,
+    /// The item of each token but `Eof`.
+    at: Vec<u32>,
+    /// The lists the grammar reads in it.
+    laid: Vec<Laid>,
+    /// The token the value of a `.von` file starts at.
+    value: Option<u32>,
+}
+
+impl<'s> Text<'s> {
+    fn of(source: &'s str, scan: Scan) -> Text<'s> {
+        let mut token = 0;
+        let items = (scan.items.iter())
+            .map(|t| {
+                let kind = match t.kind {
+                    TrivKind::Tok(_) => Kind::Token,
+                    TrivKind::Doc(_) => Kind::Doc,
+                    TrivKind::Comment => Kind::Comment,
+                };
+                let at = token;
+                token += u32::from(kind != Kind::Comment);
+                Item {
+                    kind,
+                    spaced: t.space_before,
+                    from: t.span.start as u32,
+                    to: t.span.end as u32,
+                    line: t.start_line as u32,
+                    end_line: t.end_line as u32,
+                    token: at,
+                }
+            })
+            .collect::<Vec<Item>>();
+        let tokens = lexer::tokens(scan);
+        let at = (0..items.len() as u32)
+            .filter(|&i| items[i as usize].kind != Kind::Comment)
+            .collect();
+        let (laid, value) = recognizer::layout(&tokens);
+        Text {
+            source,
+            items,
+            tokens,
+            at,
+            laid,
+            value,
+        }
+    }
+
+    /// The token the item `i` is; a comment and a doc line are none.
+    fn tok(&self, i: usize) -> Option<&Tok> {
+        let it = &self.items[i];
+        (it.kind == Kind::Token).then(|| &self.tokens[it.token as usize].tok)
+    }
+
+    fn text(&self, i: usize) -> &'s str {
+        &self.source[self.items[i].from as usize..self.items[i].to as usize]
+    }
+}
+
+/// The tokens of `after` at the places they have in `before`, or `None` when `after` is not
+/// `before` less some `;` and with other `,` before closers.
+fn kept(before: &[Token], after: &[Token]) -> Option<(Vec<Token>, bool)> {
     let same = |a: &Tok, b: &Tok| match (a, b) {
         (Tok::TemplateStr { parts: p, exprs: e }, Tok::TemplateStr { parts: q, exprs: f }) => {
             p == q && e.len() == f.len() && e.iter().zip(f).all(|(x, y)| x.src == y.src)
         }
         _ => a == b,
     };
-    let mut rest = after.iter().peekable();
+    let closer = |t: Option<&Token>| {
+        matches!(
+            t.map(|t| &t.tok),
+            Some(Tok::RParen | Tok::RBracket | Tok::RBrace)
+        )
+    };
+    let tagged = |ts: &[Token], i: usize| {
+        i > 0
+            && matches!(ts[i].tok, Tok::Str(_) | Tok::TemplateStr { .. })
+            && matches!(ts[i - 1].tok, Tok::Ident(_))
+            && ts[i - 1].line == ts[i].line
+    };
     let mut out = Vec::with_capacity(after.len());
-    // The lines of the last kept token in `before` and in `after`.
-    let mut last: Option<(usize, usize)> = None;
-    for b in before {
-        match rest.peek() {
-            Some(a) if same(&b.tok, &a.tok) => {
-                // `Eof` follows the newline the printer ends the file with.
-                let joined = last.is_some_and(|(bl, al)| (bl == b.line) != (al == a.line));
-                if joined && b.tok != Tok::Eof {
+    let (mut i, mut j) = (0, 0);
+    let mut moved = false;
+    while j < after.len() || i < before.len() {
+        match (before.get(i), after.get(j)) {
+            (Some(b), Some(a)) if same(&b.tok, &a.tok) => {
+                if tagged(before, i) != tagged(after, j) {
                     return None;
                 }
-                last = Some((b.line, a.line));
                 out.push(b.clone());
-                rest.next();
+                i += 1;
+                j += 1;
             }
-            _ if b.tok == Tok::Semi => {}
+            (Some(b), _) if b.tok == Tok::Semi => {
+                moved = true;
+                i += 1;
+            }
+            (Some(b), _) if b.tok == Tok::Comma && closer(before.get(i + 1)) => {
+                moved = true;
+                i += 1;
+            }
+            (Some(b), Some(a)) if a.tok == Tok::Comma && closer(after.get(j + 1)) => {
+                moved = true;
+                out.push(Token {
+                    tok: Tok::Comma,
+                    ..b.clone()
+                });
+                j += 1;
+            }
             _ => return None,
         }
     }
-    rest.next().is_none().then_some(out)
+    Some((out, moved))
 }
 
-/// Whether `before` and `kept`, which is `before` less some `;`, parse to the same
-/// program and diagnostics. With none left out they are the same tokens.
-fn same_parse(before: Vec<Token>, kept: Vec<Token>) -> bool {
-    if kept.len() == before.len() {
+/// Whether `before` and `kept` parse to the same program and diagnostics. The token `value`
+/// of both starts the value of a `.von` file, which is read as what a function returns.
+fn same_parse(before: Vec<Token>, (kept, moved): (Vec<Token>, bool), value: Option<usize>) -> bool {
+    if !moved {
         return true;
     }
-    let (p, e) = parser::parse_accum(before);
-    let (q, f) = parser::parse_accum(kept);
-    let said = |e: &[Diagnostic]| -> Vec<(usize, usize, String)> {
-        e.iter()
-            .map(|d| (d.line, d.col, d.message.clone()))
-            .collect()
+    // A `,` before it may be new, so its place finds it.
+    let place = value.map(|v| before[v].clone());
+    let whole = |mut tokens: Vec<Token>| {
+        let found = |p: &Token| {
+            tokens
+                .iter()
+                .position(|t| (t.line, t.col) == (p.line, p.col))
+        };
+        if let Some((place, v)) = place.as_ref().and_then(|p| Some((p, found(p)?))) {
+            let end = tokens.len() - 1;
+            let at = |tok| Token {
+                tok,
+                ..place.clone()
+            };
+            tokens.insert(end, at(Tok::RBrace));
+            let name = Tok::Ident("value".into());
+            let head = [
+                Tok::Fn,
+                name,
+                Tok::LParen,
+                Tok::RParen,
+                Tok::LBrace,
+                Tok::Return,
+            ];
+            tokens.splice(v..v, head.map(at));
+        }
+        let (program, errors) = parser::parse_accum(tokens);
+        let said = (errors.into_iter()).map(|d| (d.line, d.col, d.message));
+        (program, said.collect::<Vec<_>>())
     };
-    p == q && said(&e) == said(&f)
+    whole(before) == whole(kept)
 }
 
-/// Whether the `;` between the token `prev` and the items `rest` ends a statement
+/// Whether the `;` between the token `prev` and the token after the item `at` ends a statement
 /// that the next token would otherwise continue: `let x = 1; -2` must not print as
 /// `let x = 1 -2`, and `return; f()` must not print as `return f()`.
-fn semi_separates(prev: Option<&Triv>, rest: &[Triv]) -> bool {
+fn semi_separates(text: &Text, prev: Option<usize>, at: usize) -> bool {
     use Tok::*;
-    let next = rest.iter().find_map(|it| match &it.kind {
-        TrivKind::Tok(t) => Some(t),
-        _ => None,
-    });
+    let next = (at + 1..text.items.len()).find_map(|i| text.tok(i));
     let Some(next) = next else {
         return false;
     };
-    let after_return = matches!(prev.map(|p| &p.kind), Some(TrivKind::Tok(Return)));
+    let after_return = matches!(prev.and_then(|p| text.tok(p)), Some(Return));
     // A binary operator, a postfix link, a call, a struct literal or a tagged string.
     let continues = parser::binop(next).is_some()
         || matches!(
@@ -182,6 +334,7 @@ fn is_value_end(t: &Tok) -> bool {
         t,
         Tok::Ident(_)
             | Tok::Int(_)
+            | Tok::Byte(_)
             | Tok::Float(_)
             | Tok::Str(_)
             | Tok::TemplateStr { .. }
@@ -199,21 +352,17 @@ fn is_value_end(t: &Tok) -> bool {
 ///
 /// A generic bracket is tight against its neighbours (`Box<T>`), a comparison is
 /// spaced (`a < b`). The source spacing decides; the formatter builds no AST.
-fn compute_roles(items: &[Triv]) -> Vec<Roles> {
+fn compute_roles(text: &Text) -> Vec<Roles> {
+    let items = &text.items;
     let mut roles = vec![Roles::default(); items.len()];
     // Indices of the tokens, so `prev`/`next` skip comments.
     let toks: Vec<usize> = items
         .iter()
         .enumerate()
-        .filter(|(_, t)| matches!(t.kind, TrivKind::Tok(_)))
+        .filter(|(_, t)| t.kind == Kind::Token)
         .map(|(i, _)| i)
         .collect();
-    let kind = |idx: usize| -> &Tok {
-        match &items[idx].kind {
-            TrivKind::Tok(t) => t,
-            _ => unreachable!("toks holds only Tok items"),
-        }
-    };
+    let kind = |idx: usize| -> &Tok { &text.tokens[items[idx].token as usize].tok };
     // Open generic `<` count. A tight `>` closes a generic only while one is open,
     // so `x>0` stays a comparison while `Int64>` closes.
     let mut generic_depth: i32 = 0;
@@ -227,8 +376,8 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
                 // A generic `<` is tight on both sides, and its first argument starts a type:
                 // a name, `fn`, `{` or a tuple. No expression follows `<` with `fn` or `{`. A const size
                 // is one where the list closes, `Vec<3>`, so `n<10` is a comparison.
-                let tight_before = !items[idx].space_before;
-                let tight_after = next_idx.map(|n| !items[n].space_before).unwrap_or(false);
+                let tight_before = !items[idx].spaced;
+                let tight_after = next_idx.map(|n| !items[n].spaced).unwrap_or(false);
                 // `impl<T>` opens a generic after a keyword; no comparison follows `impl`.
                 let prev_ok = matches!(prev, Some(Tok::Ident(_)) | Some(Tok::Gt) | Some(Tok::Impl));
                 let next_ok = matches!(
@@ -247,7 +396,7 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
             // must agree, or the count stays raised and a later comparison prints tight.
             tok @ (Tok::Gt | Tok::GtEq | Tok::Shr | Tok::ShrEq) => {
                 let closes = 1 + i32::from(matches!(tok, Tok::Shr | Tok::ShrEq));
-                let tight_before = !items[idx].space_before;
+                let tight_before = !items[idx].spaced;
                 if generic_depth >= closes && tight_before && is_type_end(prev) {
                     roles[idx].generic_angle = true;
                     generic_depth -= closes;
@@ -266,6 +415,41 @@ fn compute_roles(items: &[Triv]) -> Vec<Roles> {
                 }
             }
             _ => {}
+        }
+    }
+    // A declaration starts with a word and no value, so a sign after it has one operand:
+    // `operator -a => ..`.
+    for l in
+        (text.laid.iter()).filter(|l| l.form == Form::Item && l.group.called() == "declarations")
+    {
+        let next = (l.from as usize..text.tokens.len())
+            .find(|&t| {
+                text.at
+                    .get(t)
+                    .is_some_and(|&i| text.tok(i as usize).is_some())
+            })
+            .and_then(|t| text.at.get(t + 1));
+        if let Some(&i) = next {
+            roles[i as usize].unary_minus |= text.tok(i as usize) == Some(&Tok::Minus);
+        }
+    }
+    // A type the grammar reads settles its brackets, however the source spaces them.
+    for l in text
+        .laid
+        .iter()
+        .filter(|l| l.form == Form::List && l.from > 0)
+    {
+        let is = |t: u32, kinds: fn(&Tok) -> bool| {
+            text.tokens.get(t as usize).is_some_and(|t| kinds(&t.tok))
+        };
+        if is(l.from - 1, |t| matches!(t, Tok::Lt))
+            && is(l.to, |t| {
+                matches!(t, Tok::Gt | Tok::GtEq | Tok::Shr | Tok::ShrEq)
+            })
+        {
+            for t in [l.from - 1, l.to] {
+                roles[text.at[t as usize] as usize].generic_angle = true;
+            }
         }
     }
     roles
@@ -330,139 +514,82 @@ fn wants_space(
     true
 }
 
-/// How deep the open brackets in `opens` indent a line, in 4-space units.
-///
-/// A level is a line that opened something still open, not a bracket, so in
-/// `take(R {` and `print(match e {` the brace continues the call.
-fn open_levels(opens: &[usize]) -> i32 {
-    opens.windows(2).filter(|w| w[0] != w[1]).count() as i32 + i32::from(!opens.is_empty())
-}
-
-/// Indentation, in 4-space units, of a line whose first token is `first`. A
-/// leading closer dedents.
-fn indent_level(opens: &[usize], first: Option<&Tok>) -> usize {
-    let d = open_levels(opens);
-    let d = match first {
-        Some(Tok::RParen | Tok::RBracket | Tok::RBrace) => d - 1,
-        _ => d,
-    };
-    d.max(0) as usize
-}
-
-/// Pushes an opener with its source line, or pops on a closer.
-fn bump_depth(opens: &mut Vec<usize>, tok: &Tok, line: usize) {
-    match tok {
-        Tok::LParen | Tok::LBracket | Tok::LBrace => opens.push(line),
-        Tok::RParen | Tok::RBracket | Tok::RBrace => {
-            opens.pop();
-        }
-        _ => {}
-    }
-}
-
-fn print(source: &str, items: &[Triv]) -> String {
-    let roles = compute_roles(items);
-    let mut out = String::new();
-    // The source line of each open bracket.
-    let mut opens: Vec<usize> = Vec::new();
-    // The last emitted token; comments and dropped semicolons do not update it.
-    let mut prev_tok: Option<usize> = None;
-    let mut prev_end_line: Option<usize> = None;
-
-    for (idx, it) in items.iter().enumerate() {
-        let tok = match &it.kind {
-            TrivKind::Tok(t) => Some(t),
-            _ => None,
+fn print(text: &Text, style: &Style) -> String {
+    let n = text.items.len();
+    let roles = compute_roles(text);
+    // Whether a space goes before an item on the line of the one before it, whether a `;`
+    // goes, and whether an item is in the `<..>` of a type.
+    let mut space = vec![true; n];
+    let mut dropped = vec![false; n];
+    let mut angled = vec![false; n];
+    let mut open = 0i32;
+    let mut prev: Option<usize> = None;
+    for i in 0..n {
+        let Some(t) = text.tok(i) else {
+            angled[i] = open > 0;
+            continue;
         };
-
-        // Drop a semicolon but advance the line cursor, so the next item's blank-line
-        // count starts from the semicolon's line.
-        if matches!(tok, Some(Tok::Semi))
-            && !semi_separates(prev_tok.map(|p| &items[p]), &items[idx + 1..])
-        {
-            prev_end_line = Some(it.end_line);
+        if roles[i].generic_angle {
+            open += match t {
+                Tok::Lt => 1,
+                Tok::Shr | Tok::ShrEq => -2,
+                _ => -1,
+            };
+        }
+        angled[i] = open > 0;
+        space[i] = false;
+        if *t == Tok::Semi && !semi_separates(text, prev, i) {
+            dropped[i] = true;
             continue;
         }
-
-        let is_doc = matches!(it.kind, TrivKind::Doc(_));
-        let is_comment = matches!(it.kind, TrivKind::Comment);
-
-        match prev_end_line {
-            None => {
-                let indent = if is_comment || is_doc {
-                    open_levels(&opens).max(0) as usize
-                } else {
-                    indent_level(&opens, tok)
-                };
-                out.push_str(&"    ".repeat(indent));
-                out.push_str(it.text(source));
-            }
-            Some(prev_line) => {
-                let gap = it.start_line.saturating_sub(prev_line);
-                if gap == 0 {
-                    if is_comment || is_doc {
-                        // Trailing comment: one space before it.
-                        out.push(' ');
-                        out.push_str(it.text(source));
-                    } else {
-                        let t = tok.expect("non-comment item is a token");
-                        let sp = match prev_tok {
-                            Some(p) => {
-                                let pt = match &items[p].kind {
-                                    TrivKind::Tok(x) => x,
-                                    _ => unreachable!(),
-                                };
-                                // A string tight against an identifier is a tagged template
-                                // (`sql".."`) and stays tight.
-                                if matches!(t, Tok::Str(_) | Tok::TemplateStr { .. })
-                                    && !it.space_before
-                                    && matches!(pt, Tok::Ident(_))
-                                {
-                                    false
-                                } else {
-                                    wants_space(
-                                        pt,
-                                        t,
-                                        roles[p].generic_angle,
-                                        roles[idx].generic_angle,
-                                        roles[p].unary_minus,
-                                        roles[p].open_rule_star,
-                                    )
-                                }
-                            }
-                            None => false,
-                        };
-                        if sp {
-                            out.push(' ');
-                        }
-                        out.push_str(it.text(source));
-                    }
-                } else {
-                    // Collapse blank-line runs to one, but keep one: a blank line after a `///`
-                    // block detaches the doc, which hover and `schemaOf(T).doc` observe.
-                    let newlines = gap.min(2);
-                    for _ in 0..newlines {
-                        out.push('\n');
-                    }
-                    let indent = if is_comment || is_doc {
-                        open_levels(&opens).max(0) as usize
-                    } else {
-                        indent_level(&opens, tok)
-                    };
-                    out.push_str(&"    ".repeat(indent));
-                    out.push_str(it.text(source));
-                }
-            }
+        if let Some((p, pt)) = prev.and_then(|p| Some((p, text.tok(p)?))) {
+            // A string tight against an identifier is a tagged template (`sql".."`).
+            let tagged = matches!(t, Tok::Str(_) | Tok::TemplateStr { .. })
+                && !text.items[i].spaced
+                && matches!(pt, Tok::Ident(_));
+            space[i] = !tagged
+                && wants_space(
+                    pt,
+                    t,
+                    roles[p].generic_angle,
+                    roles[i].generic_angle,
+                    roles[p].unary_minus,
+                    roles[p].open_rule_star,
+                );
         }
-
-        if let Some(t) = tok {
-            bump_depth(&mut opens, t, it.start_line);
-            prev_tok = Some(idx);
-        }
-        prev_end_line = Some(it.end_line);
+        prev = Some(i);
     }
-
-    // Newlines go only before an item, so there is no trailing blank line.
+    let lay = layout::layout(text, &space, &dropped, &angled, style);
+    let source = text.source;
+    let mut out = String::with_capacity(source.len() + source.len() / 8);
+    let (level, columns) = match style.tabs {
+        true => ("\t", 1),
+        false => (" ", style.indent),
+    };
+    let mut owed = 0u8;
+    let mut i = 0;
+    while i < n {
+        let nl = owed.max(lay.nl[i]);
+        if dropped[i] || lay.gone[i] {
+            owed = nl;
+            i += 1;
+            continue;
+        }
+        owed = 0;
+        if nl > 0 && !out.is_empty() {
+            out.extend(std::iter::repeat_n('\n', usize::from(nl)));
+            let depth = u32::from(lay.depth[i]) * columns;
+            out.extend(std::iter::repeat_n(level, depth as usize));
+        } else if space[i] && !out.is_empty() {
+            out.push(' ');
+        }
+        let end = lay.held[i].max(i as u32 + 1) as usize;
+        out.push_str(&source[text.items[i].from as usize..text.items[end - 1].to as usize]);
+        if lay.comma[i] {
+            out.push(',');
+        }
+        i = end;
+    }
     if !out.is_empty() {
         out.push('\n');
     }
@@ -474,7 +601,7 @@ mod tests {
     use super::*;
 
     fn f(s: &str) -> String {
-        fmt(s).expect("should format")
+        fmt(s, &Style::default()).expect("should format")
     }
 
     #[test]
@@ -483,10 +610,251 @@ mod tests {
         assert_eq!(f(src), src);
     }
 
+    /// Formats `src` by the rules `json`, twice, which has to give the same text.
+    fn by(json: &str, src: &str) -> String {
+        let style = Style::of_manifest(&format!("{{\"format\": {json}}}")).expect("the rules");
+        let out = fmt(src, &style).expect("should format");
+        assert_eq!(fmt(&out, &style).expect("formats again"), out, "{json}");
+        out
+    }
+
+    const CALL: &str = "fn m() {\n    let total = add(first, second)\n}\n";
+
+    #[test]
+    fn a_long_line_breaks_at_its_outermost_list() {
+        assert_eq!(
+            by(r#"{"lineWidth": 30}"#, CALL),
+            "fn m() {\n    let total = add(\n        first,\n        second,\n    )\n}\n"
+        );
+        assert_eq!(by(r#"{"lineWidth": 40}"#, CALL), CALL);
+    }
+
+    #[test]
+    fn a_line_break_of_the_author_stays_unless_the_lines_are_fitted() {
+        let src = "fn m() {\n    let total = add(\n        first,\n        second,\n    )\n}\n";
+        assert_eq!(by("{}", src), src);
+        assert_eq!(by(r#"{"lineBreaks": "fit"}"#, src), CALL);
+    }
+
+    #[test]
+    fn a_header_that_breaks_keeps_its_brace() {
+        let src = "fn m() {\n    if first > 1\n        && second > 1 {\n        go()\n    }\n}\n";
+        assert_eq!(
+            by("{}", src),
+            "fn m() {\n    if first > 1\n            && second > 1 {\n        go()\n    }\n}\n"
+        );
+        assert_eq!(
+            by(r#"{"braceOnOwnLine": true}"#, src),
+            "fn m() {\n    if first > 1\n        && second > 1\n    {\n        go()\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn each_clause_of_a_head_that_breaks_has_its_line() {
+        let src = "fn m(a: Int64) -> Int64 where a >= 0 effects clock { return a }\n";
+        assert_eq!(by("{}", src), src);
+        assert_eq!(
+            by(r#"{"lineWidth": 40}"#, src),
+            "fn m(a: Int64) -> Int64\n        where a >= 0\n        effects clock {\n    return a\n}\n"
+        );
+        let tall =
+            "fn m(\n    a: Int64,\n) -> Int64 where a >= 0 effects clock {\n    return a\n}\n";
+        assert_eq!(by("{}", tall), tall);
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 30}"#,
+                "type Port = Int64 where value >= 1 && value < 9\n"
+            ),
+            "type Port = Int64\n    where value >= 1\n        && value < 9\n"
+        );
+    }
+
+    #[test]
+    fn the_modules_of_an_export_stay_on_its_line() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 40}"#,
+                "export to \"./a\", \"./b\" fn sum(a: Int64) -> Int64 { return a }\n"
+            ),
+            "export to \"./a\", \"./b\" fn sum(\n    a: Int64,\n) -> Int64 {\n    return a\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_protocol_lays_out_its_types_and_the_steps_of_a_derive() {
+        let src = "protocol Neg {\n    type Output = Self\n    fn neg(self) -> Output\n    operator -a => a.neg()\n}\n";
+        assert_eq!(by("{}", src), src);
+        let steps = "protocol Same {\n    derive eq {\n        start => true\n        field(same, x, y) => x == y\n        stop if !same\n        apart => false\n    }\n}\n";
+        assert_eq!(by("{}", steps), steps);
+    }
+
+    #[test]
+    fn a_file_closed_to_others_lays_out_its_declarations() {
+        let src = "export module to \"./a\"\n\nfn m() {\n    f()\n}\n\nfn n() {\n    f()\n}\n";
+        assert_eq!(by("{}", src), src);
+    }
+
+    #[test]
+    fn a_long_pattern_breaks_at_its_alternatives() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 44}"#,
+                "fn m(b: UInt8) -> Int64 {\n    return match b {\n        'a' ..= 'z' | 'A' ..= 'Z' | '0' ..= '9' | '_' => 1,\n        _ => 0,\n    }\n}\n"
+            ),
+            "fn m(b: UInt8) -> Int64 {\n    return match b {\n        'a'..='z'\n            | 'A'..='Z'\n            | '0'..='9'\n            | '_' => 1,\n        _ => 0,\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn an_argument_keeps_its_name_beside_it() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 30}"#,
+                "fn m() {\n    await parallel i in lanes(n) {\n        xs[i] = f(ys[i], to: 1, from: 22)\n    }\n}\n"
+            ),
+            "fn m() {\n    await parallel i in lanes(n) {\n        xs[i] = f(\n            ys[i],\n            to: 1,\n            from: 22,\n        )\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn each_rule_and_the_measure_of_a_loop_has_its_line() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 50}"#,
+                "fn m() {\n    while lo < hi where inside: 0 <= lo <= hi where hi <= n decreases hi - lo {\n        f()\n    }\n}\n"
+            ),
+            "fn m() {\n    while lo < hi\n            where inside: 0 <= lo <= hi\n            where hi <= n\n            decreases hi - lo {\n        f()\n    }\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_stays_at_the_brace_of_its_record() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 40}"#,
+                "type Span = { from: Int64, until: Int64 } where inOrder: from < until\n"
+            ),
+            "type Span = {\n    from: Int64,\n    until: Int64,\n} where inOrder: from < until\n"
+        );
+    }
+
+    #[test]
+    fn a_rule_behind_a_bound_breaks_under_its_where() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 50}"#,
+                "fn get<K>(k: K) -> Bool where K: LawfulHash => found: value == first(k) || second(k) {\n    f()\n}\n"
+            ),
+            "fn get<K>(k: K) -> Bool\n        where K: LawfulHash =>\n            found: value == first(k)\n            || second(k) {\n    f()\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_blank_line_goes_around_tall_declarations_only() {
+        let src = "impl Iterate for Ring {\n    fn size(self) -> Int64 { return 1 }\n    fn last(self) -> Int64 { return 2 }\n}\n\nfn m() {\n    f()\n}\n";
+        assert_eq!(by("{}", src), src);
+    }
+
+    #[test]
+    fn the_branches_of_an_if_break_together() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 30}"#,
+                "fn m() {\n    let x = a + (if b > 1 { c } else { longer + d })\n}\n"
+            ),
+            "fn m() {\n    let x = a + (if b > 1 {\n        c\n    } else {\n        longer + d\n    })\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_range_and_a_type_parameter_stay_on_one_line() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 44}"#,
+                "fn m<S: Speaks + Counts>(db: S, query: Query) {\n    f()\n}\n"
+            ),
+            "fn m<S: Speaks + Counts>(\n    db: S,\n    query: Query,\n) {\n    f()\n}\n"
+        );
+        let all = by(
+            r#"{"lineWidth": 40}"#,
+            "fn m() -> Bool {\n    return all(k in xs.length - 1..ys.length, xs[k] == 0)\n}\n",
+        );
+        assert!(all.contains("k in xs.length - 1..ys.length,\n"), "{all}");
+    }
+
+    #[test]
+    fn a_project_sets_the_indent_the_comma_and_the_short_bodies() {
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 30, "indent": "tab", "trailingComma": false}"#,
+                CALL
+            ),
+            "fn m() {\n\tlet total = add(\n\t\tfirst,\n\t\tsecond\n\t)\n}\n"
+        );
+        let one = "fn m() -> Int64 { return 1 }\n";
+        assert_eq!(by("{}", one), one);
+        assert_eq!(
+            by(r#"{"shortBodies": false, "indent": 2}"#, one),
+            "fn m() -> Int64 {\n  return 1\n}\n"
+        );
+    }
+
+    #[test]
+    fn a_list_holds_as_many_items_a_line_as_the_project_says() {
+        assert_eq!(
+            by(
+                r#"{"mostPerLine": {"parameters": 1}}"#,
+                "fn m(a: Int64, b: Int64) {}\n"
+            ),
+            "fn m(\n    a: Int64,\n    b: Int64,\n) {}\n"
+        );
+    }
+
+    #[test]
+    fn a_wrong_rule_is_refused_by_name() {
+        for (json, says) in [
+            (r#"{"indnt": 2}"#, "`format.indnt`"),
+            (r#"{"lineWidth": "x"}"#, "`format.lineWidth`"),
+            (r#"{"mostPerLine": {"foo": 2}}"#, "`format.mostPerLine.foo`"),
+        ] {
+            let Err(e) = Style::of_manifest(&format!("{{\"format\": {json}}}")) else {
+                panic!("{json} was taken");
+            };
+            assert!(e.contains(says), "{e}");
+        }
+    }
+
+    #[test]
+    fn an_operator_after_a_byte_is_binary() {
+        assert_eq!(f("let n = 'a' -b\n"), "let n = 'a' - b\n");
+        assert_eq!(
+            by(
+                r#"{"lineWidth": 32}"#,
+                "let word = c >= 'a' && c <= 'z' || c == '_'\n"
+            ),
+            "let word = c >= 'a' && c <= 'z'\n    || c == '_'\n"
+        );
+    }
+
+    #[test]
+    fn a_skip_comment_keeps_the_statement_under_it() {
+        let src = "fn m() {\n    // fmt: skip\n    let grid = [1,  0,\n                0,  1]\n    let b = 1\n}\n";
+        assert_eq!(f(src), src);
+    }
+
+    #[test]
+    fn a_data_file_is_laid_out_as_a_value() {
+        let src = "import type { Site } from \"./a\"\n\nSite {origin: \"x\",\n menu: [1,2] }\n";
+        assert_eq!(
+            f(src),
+            "import type { Site } from \"./a\"\n\nSite {\n    origin: \"x\",\n    menu: [1, 2],\n}\n"
+        );
+    }
+
     #[test]
     fn drops_semicolons_and_normalizes_spacing() {
         assert_eq!(f("fn main()->Int64{let x=1+2;return x;}"), {
-            "fn main() -> Int64 { let x = 1 + 2 return x }\n"
+            "fn main() -> Int64 {\n    let x = 1 + 2\n    return x\n}\n"
         });
     }
 
@@ -504,20 +872,18 @@ mod tests {
         let src = lex("fn m() -> Int64 { let x = 1; -2 return x }");
         let joined = lex("fn m() -> Int64 { let x = 1 -2 return x }");
         let kept = kept(&src, &joined).expect("the tokens are the source's less one semicolon");
-        assert!(!same_parse(src, kept));
+        assert!(!same_parse(src, kept, None));
     }
 
     #[test]
     fn keeps_a_semicolon_whose_removal_joins_two_statements() {
         assert_eq!(
             f("fn m() -> Int64 { let x = 1; -2; return x; }"),
-            "fn m() -> Int64 { let x = 1; -2 return x }
-"
+            "fn m() -> Int64 {\n    let x = 1;\n    -2\n    return x\n}\n"
         );
         assert_eq!(
             f("fn m() { g(); return; (h)() }"),
-            "fn m() { g() return; (h)() }
-"
+            "fn m() {\n    g()\n    return;\n    (h)()\n}\n"
         );
     }
 
@@ -534,7 +900,7 @@ mod tests {
     fn formats_an_await_as_a_word_before_its_call() {
         assert_eq!(
             f("fn f()->Result<Int64,String>{let y=await  g(1)?\nreturn Ok(y+await h.k())}"),
-            "fn f() -> Result<Int64, String> { let y = await g(1)?\n    return Ok(y + await h.k()) }\n"
+            "fn f() -> Result<Int64, String> {\n    let y = await g(1)?\n    return Ok(y + await h.k())\n}\n"
         );
     }
 
@@ -589,11 +955,11 @@ mod tests {
         // A lambda's arrow is spaced.
         assert_eq!(
             f("fn m()->Int64{let a=g(x ->x*2)  return 0}\n"),
-            "fn m() -> Int64 { let a = g(x -> x * 2) return 0 }\n"
+            "fn m() -> Int64 {\n    let a = g(x -> x * 2)\n    return 0\n}\n"
         );
         assert_eq!(
-            f("fn m()->Int64{let a=z((x, y) ->x+y)  let b=n(||7)  return 0}\n"),
-            "fn m() -> Int64 { let a = z((x, y) -> x + y) let b = n(|| 7) return 0 }\n"
+            f("fn m()->Int64{let a=z((x, y) ->x+y)  let b=n(()->7)  return 0}\n"),
+            "fn m() -> Int64 {\n    let a = z((x, y) -> x + y)\n    let b = n(() -> 7)\n    return 0\n}\n"
         );
     }
 
@@ -656,7 +1022,7 @@ mod tests {
         // the next comparison.
         assert_eq!(
             f("type A = { r: Array<fn(P) -> T> }\nfn m() -> Int64 { if n>0 { return 1 } return 0 }\n"),
-            "type A = { r: Array<fn(P) -> T> }\nfn m() -> Int64 { if n > 0 { return 1 } return 0 }\n"
+            "type A = { r: Array<fn(P) -> T> }\n\nfn m() -> Int64 {\n    if n > 0 { return 1 }\n    return 0\n}\n"
         );
         assert_eq!(
             f("let a: Array<{ x: Int64 }> = v\nlet b = i>0\n"),
@@ -704,7 +1070,7 @@ mod tests {
         // other operator. The re-lex invariant cannot see this: both spellings lex the
         // same.
         for op in ["-", "+", "*", "/", "%", "==", "<<", "&"] {
-            let src = format!("let x = match n {{ 0 => 1, _ => 2, }} {op} 1\n");
+            let src = format!("let x = match n {{\n    0 => 1,\n    _ => 2,\n}} {op} 1\n");
             assert_eq!(f(&src), src, "operator `{op}` after a match block");
         }
         // The other two shapes a `}` can end: an `if` expression and a record literal.
@@ -719,7 +1085,7 @@ mod tests {
         // A unary minus still hugs, including right after an arm's `=>`.
         assert_eq!(
             f("let x = match n { 0 => -1, _ => a - 1, }\n"),
-            "let x = match n { 0 => -1, _ => a - 1, }\n"
+            "let x = match n {\n    0 => -1,\n    _ => a - 1,\n}\n"
         );
     }
 

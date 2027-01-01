@@ -50,7 +50,12 @@ fn asked(w: consume W, ask: Bool) -> String {
 }
 
 fn shown(s: S) -> String {
-    return match s { M(t) => "m:\{t}", N(Some(t)) => "n:\{t}", N(None) => "none", Z => "z" }
+    return match s {
+        M(t) => "m:\{t}",
+        N(Some(t)) => "n:\{t}",
+        N(None) => "none",
+        Z => "z",
+    }
 }
 
 fn keep(s: consume S) -> S { return s }
@@ -70,11 +75,19 @@ fn both(w: consume W) -> String {
 }
 
 fn one(w: consume W) -> String {
-    if let One(M(x)) = w { return x } else { return "no" }
+    if let One(M(x)) = w {
+        return x
+    } else {
+        return "no"
+    }
 }
 
 fn lent(w: read W) -> String {
-    return match w { Two(M(x), N(Some(y))) => x + y, One(M(x)) => x.copy(), Two(M(_), N(None) | M(_) | Z) | Two(N(_) | Z, _) | One(N(_) | Z) | Zero => "read" }
+    return match w {
+        Two(M(x), N(Some(y))) => x + y,
+        One(M(x)) => x.copy(),
+        Two(M(_), N(None) | M(_) | Z) | Two(N(_) | Z, _) | One(N(_) | Z) | Zero => "read",
+    }
 }
 
 fn all(w: W) {

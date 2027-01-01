@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Bump, units } from "std/places"
+import { Bump, units } from "std/allocators"
 
 fn main() -> Int64 {
     let mut memory = Bump.of(units(4000))

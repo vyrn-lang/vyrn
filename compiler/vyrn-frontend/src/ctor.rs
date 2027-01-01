@@ -22,10 +22,11 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{
-    Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Function, Head, Id,
-    ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt, Type,
-    TypeDecl, TypeParam, UnOp,
+    Arg, BinOp, Binder, Block, Bound, CallForm, ContractMemberKind, Expr, Field, Function, Head,
+    Id, ImplBlock, Kind, Literal, Norm, Numbering, Param, Pattern, Program, ProtocolDecl, Stmt,
+    Type, TypeDecl, TypeParam, UnOp,
 };
+use crate::ast::{Rules, WhereRule};
 use crate::rules::{rule, Hole, Rule};
 use crate::types::Decls;
 
@@ -49,6 +50,50 @@ pub fn ctor_name(name: &str) -> String {
     format!("{CTOR_PREFIX}{name}")
 }
 
+/// The prefix of the function that decides one rule of a `where` type alone. A program has
+/// one for each rule of a type that names a rule, or whose rules a generated function asks.
+pub const RULE_PREFIX: &str = "where$r";
+
+/// The function that decides rule `k` of the type `name`, in the order written.
+pub fn rule_name(name: &str, k: usize) -> String {
+    format!("{RULE_PREFIX}{k}${name}")
+}
+
+/// The places in [`crate::types::predicate_binds`] of what `rule` reads of a record base, or
+/// the value's own place: what its function takes.
+pub fn rule_reads(decl: &TypeDecl, rule: &Expr) -> Vec<usize> {
+    let mut named = HashSet::new();
+    crate::ast::each_expr_in(rule, &mut |e| {
+        if let Expr::Var { name, .. } = e {
+            named.insert(name.clone());
+        }
+        true
+    });
+    let binds = crate::types::predicate_binds(decl).into_iter().enumerate();
+    binds
+        .filter(|(_, (n, _, field))| field.is_none() || named.contains(n))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// Whether deciding `rule` may trap, as a rule after `value.length > 0` may: it calls or
+/// indexes, or divides by what is no constant.
+pub fn rule_traps(rule: &Expr) -> bool {
+    let mut traps = false;
+    crate::ast::each_expr_in(rule, &mut |e| {
+        traps |= match e {
+            Expr::Call { .. } | Expr::TryConstruct { .. } => true,
+            Expr::Binary { op, rhs, .. } => {
+                matches!(op, BinOp::Div | BinOp::Rem)
+                    && !matches!(&**rhs, Expr::Int(n, _) if *n != 0)
+            }
+            _ => false,
+        };
+        !traps
+    });
+    traps
+}
+
 /// Returns the arguments of a call to [`pred_name`], given the expression for
 /// the whole value: each field of a record base, or the value itself, as
 /// [`crate::types::predicate_binds`] lists them.
@@ -66,7 +111,9 @@ fn pred_args(decl: &TypeDecl, value: Expr) -> Vec<Expr> {
 /// to append to a linked program. `check_and_synthesize` calls it before any
 /// backend builds its function table; afterwards they are ordinary functions
 /// to every pass.
-pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
+///
+/// `asked` names the types whose rules a generated function asks one at a time.
+pub fn constructors(types: &[TypeDecl], asked: &HashSet<String>) -> Vec<Function> {
     // Stable, so a name declared twice ends on its last declaration, which
     // stands as it does in a table by name.
     let mut by_name: Vec<&TypeDecl> = types.iter().collect();
@@ -86,10 +133,26 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
         }
         // Each states its declaration's lines, so it belongs to the declaration's module.
         let read = read_params(decl);
-        for (f, params) in [
-            (predicate_fn(decl), read),
+        let rules = match (&decl.predicate, asked.contains(&decl.name)) {
+            (Some(rules), true) => rules.each(),
+            _ => named_rules(decl),
+        };
+        let rules = rules.into_iter().enumerate().map(|(k, r)| {
+            let reads = rule_reads(decl, r.holds);
+            let keep = |i| reads.contains(&i);
+            let f = holds_fn(decl, rule_name(&decl.name, k), r.holds.clone(), keep);
+            let field = |p: &Param| Field {
+                name: p.name.to_string(),
+                ty: p.ty.clone(),
+            };
+            let over = Type::Record(f.params.iter().map(field).collect());
+            (f, solved_params(decl, &over))
+        });
+        let made = rules.chain([
+            (predicate_fn(decl), read.clone()),
             (constructor_fn(decl), decl.type_params.clone()),
-        ] {
+        ]);
+        for (f, params) in made {
             out.push(Function {
                 module: decl.module.clone(),
                 type_params: params,
@@ -101,11 +164,27 @@ pub fn constructors(types: &[TypeDecl]) -> Vec<Function> {
     out
 }
 
+/// The types whose rules `fns` ask one at a time, by [`rule_name`].
+pub fn asked(fns: &[Function]) -> HashSet<String> {
+    let mut names = Vec::new();
+    for f in fns {
+        f.body.spelled(&mut names);
+    }
+    (names.into_iter())
+        .filter_map(|n| Some(n.strip_prefix(RULE_PREFIX)?.split_once('$')?.1.to_string()))
+        .collect()
+}
+
 /// The type parameters of `decl` that its fields name, which a call of the
 /// predicate solves from the fields.
 fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
+    solved_params(decl, &decl.base)
+}
+
+/// The type parameters of `decl` that `over` names.
+fn solved_params(decl: &TypeDecl, over: &Type) -> Vec<TypeParam> {
     let mut solved = HashMap::new();
-    crate::types::solve_param(&decl.base, &decl.base, &mut solved);
+    crate::types::solve_param(over, over, &mut solved);
     (decl.type_params.iter())
         .filter(|p| solved.contains_key(&p.name))
         .cloned()
@@ -115,21 +194,36 @@ fn read_params(decl: &TypeDecl) -> Vec<TypeParam> {
 /// `fn where$p<Name>(binds..) -> Bool { return <the where clause> }`, whose
 /// body is the declaration's own predicate node.
 fn predicate_fn(decl: &TypeDecl) -> Function {
+    let holds = decl.predicate.clone().expect("predicate present").whole();
+    holds_fn(decl, pred_name(&decl.name), holds, |_| true)
+}
+
+/// The rules of `decl` where one of them has a name; none otherwise.
+fn named_rules(decl: &TypeDecl) -> Vec<WhereRule<'_>> {
+    match &decl.predicate {
+        Some(rules) if rules.names().next().is_some() => rules.each(),
+        _ => Vec::new(),
+    }
+}
+
+/// `fn name(binds..) -> Bool { return holds }`, over the names `decl`'s rules read that
+/// `keep` takes by their place.
+fn holds_fn(decl: &TypeDecl, name: String, holds: Expr, keep: impl Fn(usize) -> bool) -> Function {
     Function::synth(
-        pred_name(&decl.name),
+        name,
         crate::types::predicate_binds(decl)
             .into_iter()
-            .map(|(name, ty, _)| Param::synth(name, ty))
+            .enumerate()
+            .filter(|(i, _)| keep(*i))
+            .map(|(_, (name, ty, _))| Param::synth(name, ty))
             .collect(),
         Type::Bool,
-        vec![Stmt::ret(
-            decl.predicate.clone().expect("predicate present"),
-            0,
-        )],
+        vec![Stmt::ret(holds, 0)],
     )
 }
 
-/// `fn where$c<Name>(value: Base) { if !where$p<Name>(..) { panic("..") } }`.
+/// `fn where$c<Name>(value: Base) { if !where$p<Name>(..) { panic("..") } }`. Where a rule
+/// has a name, each rule is asked again in turn, so the sentence names the first that fails.
 fn constructor_fn(decl: &TypeDecl) -> Function {
     let value = Expr::var("value", 0);
     let holds = Expr::call(pred_name(&decl.name), pred_args(decl, value), 0);
@@ -140,27 +234,41 @@ fn constructor_fn(decl: &TypeDecl) -> Function {
         true => decl.base.clone(),
         false => Type::App(Head::Decl(decl.name.as_str().into()), args.collect()),
     };
-    let fail = failure(decl, 0);
+    let mut fails = Vec::new();
+    for (k, r) in named_rules(decl).iter().enumerate() {
+        let value = Expr::var("value", 0);
+        let all = pred_args(decl, value);
+        let args = rule_reads(decl, r.holds)
+            .into_iter()
+            .map(|i| all[i].clone());
+        let holds = Expr::call(rule_name(&decl.name, k), args.collect(), 0);
+        let says = r.name.map(|n| crate::trap::validation_of_rule(decl, n));
+        let says = says.unwrap_or_else(|| crate::trap::validation_of(decl));
+        fails.push(unless(holds, vec![panics(says, 0)]));
+    }
+    fails.push(failure(decl, 0));
     Function::synth(
         ctor_name(&decl.name),
         vec![Param::synth("value", over)],
         Type::Unit,
-        vec![Stmt::If {
-            id: Id::NEW,
-            cond: Expr::Unary {
-                id: Id::NEW,
-                op: UnOp::Not,
-                expr: Box::new(holds),
-                line: 0,
-            },
-            then_block: Block {
-                id: Id::NEW,
-                stmts: vec![fail],
-            },
-            else_block: None,
-            line: 0,
-        }],
+        vec![unless(holds, fails)],
     )
+}
+
+/// `if !holds { stmts }`.
+fn unless(holds: Expr, stmts: Vec<Stmt>) -> Stmt {
+    Stmt::If {
+        id: Id::NEW,
+        cond: Expr::Unary {
+            id: Id::NEW,
+            op: UnOp::Not,
+            expr: Box::new(holds),
+            line: 0,
+        },
+        then_block: Block { id: Id::NEW, stmts },
+        else_block: None,
+        line: 0,
+    }
 }
 
 /// `panic(..)` with the sentence a failed rule of `decl` prints.
@@ -194,7 +302,7 @@ pub(crate) fn refinement(
         doc: None,
         type_params: Vec::new(),
         base,
-        predicate,
+        predicate: predicate.map(Rules::from),
         members,
         annotations: Vec::new(),
         member_docs: Vec::new(),
@@ -223,6 +331,7 @@ fn union_decl(name: String, members: Vec<Type>, types: &dyn Decls) -> TypeDecl {
         Type::Named(n) => types.decl(n).and_then(|d| d.predicate.clone()),
         _ => None,
     };
+    let rule = |m: &Type| rule(m).map(Rules::whole);
     let predicate = members
         .iter()
         .filter_map(rule)
@@ -242,7 +351,7 @@ crate::body_scope_descent!(RecordVisit, record_block, record_stmt, record_expr, 
 /// Rewrites each construction of a declared record to its [`Expr::StructLit`]
 /// at each site the visitor reaches.
 struct RecordForms<'a> {
-    /// Each declared record and each declared literal type, by name.
+    /// Each declared record, literal type and alias of a number, by name.
     decls: HashMap<&'a str, &'a Type>,
     fresh: Numbering,
 }
@@ -254,6 +363,18 @@ impl<'a> RecordForms<'a> {
             Type::Record(fs) => Some(fs),
             _ => None,
         }
+    }
+
+    /// The number type the alias `name` names, through other aliases too. A call of
+    /// the alias is the conversion to that type.
+    fn number(&self, name: &str) -> Option<&'a Type> {
+        let mut t = *self.decls.get(name)?;
+        // Past one step for each declaration, an alias cycle is all there is.
+        for _ in 0..self.decls.len() {
+            let Type::Named(n) = t else { break };
+            t = self.decls.get(n.as_str())?;
+        }
+        t.is_numeric().then_some(t)
     }
 
     /// The literal the field `f`'s type is: such a field has one value, so a
@@ -313,10 +434,23 @@ impl<'a> RecordForms<'a> {
 
 impl RecordVisit for RecordForms<'_> {
     fn shadows(&self, name: &str) -> bool {
-        self.fields(name).is_some()
+        self.fields(name).is_some() || self.number(name).is_some()
     }
 
     fn expr(&mut self, e: &mut Expr, locals: &HashSet<String>) -> bool {
+        if let Expr::Call {
+            form: crate::ast::CallForm::Plain,
+            name,
+            type_args,
+            ..
+        } = e
+        {
+            let number = self.number(name).filter(|_| type_args.is_empty());
+            if let Some(n) = number.filter(|_| !locals.contains(name)) {
+                *name = n.to_string();
+                return true;
+            }
+        }
         let name = match e {
             Expr::Match { arms, .. } => {
                 arms.iter_mut().for_each(|a| self.pattern(&mut a.pattern));
@@ -387,7 +521,7 @@ impl RecordVisit for RecordForms<'_> {
 /// Writes each record built by position, `Some(n)` for `type Some<T> = { value:
 /// T }`, and each record built by its name alone, `None` for `type None = {}`,
 /// as the literal it stands for, and fills in each field whose type is a
-/// literal. A call whose count of values is another stays for the checker to
+/// literal. `Id(n)` of `type Id = Int64` becomes the conversion `Int64(n)`. A call whose count of values is another stays for the checker to
 /// refuse. A pattern that names its fields is written by position too. It
 /// rewrites the functions from `at` on, and with them, where `at` is
 /// 0, everything else the program evaluates.
@@ -399,8 +533,9 @@ pub fn record_forms(program: &mut Program, at: usize) {
     for (d, rule) in decls.iter().zip(&rules) {
         if matches!(
             (&d.base, rule),
-            (Type::Record(_), _) | (Type::Literal(_), None)
-        ) {
+            (Type::Record(_), _) | (Type::Literal(_) | Type::Named(_), None)
+        ) || rule.is_none() && d.base.is_numeric()
+        {
             named.insert(d.name.as_str(), &d.base);
         }
     }
@@ -422,7 +557,10 @@ pub fn record_forms(program: &mut Program, at: usize) {
         record_block(b, &mut HashSet::new(), &mut forms);
     }
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
-    for e in bare.chain(rules.iter_mut().flatten()).filter(|_| whole) {
+    for e in bare
+        .chain(rules.iter_mut().flatten().map(|r| &mut **r))
+        .filter(|_| whole)
+    {
         record_expr(e, &HashSet::new(), &mut forms);
     }
     for (d, rule) in decls.iter_mut().zip(rules) {
@@ -2188,7 +2326,11 @@ fn value_ctor_fn(d: &TypeDecl, fallible: bool, declared: &HashSet<String>) -> Fu
     });
     params[0].ty = base.clone();
     let own = Type::App(Head::Decl(d.name.clone().into()), args.into());
-    let holds = d.predicate.clone().expect("a value type with a rule");
+    let holds = d
+        .predicate
+        .clone()
+        .expect("a value type with a rule")
+        .whole();
     let value = || Expr::var("value", line);
     let (ret, stmts) = match fallible {
         false => {
@@ -2326,7 +2468,7 @@ fn erase_values(program: &mut Program) -> Vec<(usize, Rule)> {
     // A base the argument's type fixes is unknown before the check, so the
     // `let` takes its value's type, which the rule's calls then type
     // (`Checker::value_calls`).
-    let mut lets = |ty: &mut Option<Type>, clause: &mut Option<Expr>, line: usize| {
+    let mut lets = |ty: &mut Option<Type>, clause: &mut Option<Rules>, line: usize| {
         let Some(t) = ty else { return };
         if erase_site(t, clause, line, Roots::Let, &kinds, &mut refused) && clause.is_some() {
             *ty = None;
@@ -2380,7 +2522,7 @@ fn erased_base(d: &TypeDecl, args: &[Arg], solved: &HashMap<String, crate::types
 /// argument's type fixes.
 fn erase_site(
     ty: &mut Type,
-    clause: &mut Option<Expr>,
+    clause: &mut Option<Rules>,
     line: usize,
     roots: Roots<'_>,
     kinds: &Kinds,
@@ -2407,18 +2549,7 @@ fn erase_site(
         open |= matches!(t, Type::Param(n) if !d.type_params.iter().any(|tp| tp.name == *n));
     });
     *ty = base;
-    if let Some(rule) = rule {
-        *clause = Some(match clause.take() {
-            Some(c) => Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(rule),
-                rhs: Box::new(c),
-                line,
-                id: Id::NEW,
-            },
-            None => rule,
-        });
-    }
+    *clause = Rules::join(rule, clause.take());
     open
 }
 
@@ -2430,7 +2561,7 @@ fn erase_site(
 /// ([`crate::core::check::PAYLOAD`]), and no build checks it.
 fn payload_site(
     ty: &mut Type,
-    clause: &mut Option<Expr>,
+    clause: &mut Option<Rules>,
     line: usize,
     roots: Roots<'_>,
     kinds: &Kinds,
@@ -2510,16 +2641,7 @@ fn payload_site(
                     *e = crate::core::check::payload_read_of(&c, i, n, line);
                 }
             });
-            *clause = Some(match clause.take() {
-                Some(c) => Expr::Binary {
-                    op: BinOp::And,
-                    lhs: Box::new(rule),
-                    rhs: Box::new(c),
-                    line,
-                    id: Id::NEW,
-                },
-                None => rule,
-            });
+            *clause = Rules::join(Some(rule), clause.take());
         }
     }
 }
@@ -2564,23 +2686,14 @@ fn erase_fields(d: &mut TypeDecl, kinds: &Kinds, refused: &mut Vec<(usize, Rule)
             }
         });
         d.proved = true;
-        d.predicate = Some(match d.predicate.take() {
-            Some(p) => Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(p),
-                rhs: Box::new(rule),
-                line: d.line,
-                id: Id::NEW,
-            },
-            None => rule,
-        });
+        d.predicate = Rules::join(d.predicate.take(), Some(rule));
     }
     d.base = Type::Record(fields);
 }
 
 /// What a value type's site reads: the type declarations, and for a value
 /// parameter whose kind is a protocol, as `m: Contains`, that protocol and
-/// its impls, the program's and std/builtins'.
+/// its impls, the program's and std/types/builtins'.
 struct Kinds {
     decls: HashMap<String, TypeDecl>,
     protocols: Vec<ProtocolDecl>,
@@ -2687,7 +2800,7 @@ fn value_site(
     line: usize,
     roots: Roots<'_>,
     kinds: &Kinds,
-) -> Result<(Type, Option<Expr>), Rule> {
+) -> Result<(Type, Option<Rules>), Rule> {
     let decls = &kinds.decls;
     let ty = Type::App(Head::Decl(d.name.clone().into()), args.into());
     let name = crate::rules::DeclName(&d.name);
@@ -3012,7 +3125,7 @@ struct Sites<'f> {
     value: Option<&'f mut dyn FnMut(&mut Expr)>,
     /// Each annotated `let`'s type and clause, with its line, before `ty`
     /// walks the type.
-    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
+    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Rules>, usize)>,
 }
 
 impl Sites<'_> {
@@ -3134,7 +3247,7 @@ fn written_sites<'f>(
     program: &mut Program,
     f: &'f mut dyn FnMut(&mut Type, usize),
     value: Option<&'f mut dyn FnMut(&mut Expr)>,
-    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Expr>, usize)>,
+    lets: Option<&'f mut dyn FnMut(&mut Option<Type>, &mut Option<Rules>, usize)>,
 ) {
     let mut sites = Sites {
         ty: f,

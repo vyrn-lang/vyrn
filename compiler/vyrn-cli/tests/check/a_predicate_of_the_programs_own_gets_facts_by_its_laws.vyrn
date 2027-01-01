@@ -1,7 +1,7 @@
-// A program's own order predicate with laws of the shapes std/order states
+// A program's own order predicate with laws of the shapes std/sorting states
 // of `sorted` gets the facts `sorted` gets: the walk reads a law by its
 // shape, never by its name, and the prover checks each law from its body.
-import { before, Asc, Order, Elem } from "std/order"
+import { before, Asc, Order, Elem } from "std/sorting"
 
 fn ascending<O: Order>(xs: Array<Elem<O>>) -> Bool
 where (value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])))

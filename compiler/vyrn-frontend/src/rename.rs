@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn a_generated_name_keeps_its_prefix_and_swaps_the_declaration_it_stands_for() {
-        // The three prefixed shapes std/rpc and std/http emit.
+        // The three prefixed shapes std/web/rpc and std/web/routes emit.
         assert_eq!(
             derive_generated("pastesCreate", "create", "add").as_deref(),
             Some("pastesAdd")

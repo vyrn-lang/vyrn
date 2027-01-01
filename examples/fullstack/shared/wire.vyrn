@@ -7,10 +7,10 @@
 /// no hand-written validation anywhere.
 
 /// A human age: the `where` runs on every decode boundary (server-side).
-export type Age = Int64 where value >= 0 && value <= 130
+export type Age = Int64 where 0 <= value <= 130
 
 /// A non-empty, bounded display name.
-export type Username = String where value.byteLength >= 1 && value.byteLength <= 20
+export type Username = String where 1 <= value.byteLength <= 20
 
 export type GetUserReq = { export id: Int64 }
 export type CreateUserReq = { export name: Username, export age: Age }

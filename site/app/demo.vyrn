@@ -1,4 +1,4 @@
-import { fieldsOf, itemsOf, fieldAt, tagOf } from "std/jsondec"
+import { fieldsOf, itemsOf, fieldAt, tagOf } from "std/json/decoder"
 import { readData } from "./history"
 import { assert, assertEq } from "std/assert"
 

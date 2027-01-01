@@ -21,7 +21,7 @@ use vyrn_codegen::paths;
 use vyrn_codegen::wasm::LINES_EXPORT;
 use vyrn_frontend::prelude::{host_op_import, HOST_OPS};
 use vyrn_frontend::trap;
-use vyrn_genwasm::wasi;
+use vyrn_genwasm::wasi::{self, Address};
 use vyrn_lower::profile::{Func as Function, Line, Node, Profile};
 use wasmtime::{Caller, Engine, Func, Global, Module, Store, Val};
 
@@ -39,7 +39,7 @@ pub struct Outcome {
     pub profile: Option<Profile>,
     /// Each completion the host delivered to a waiting module, in order.
     pub wakes: Vec<Wake>,
-    /// How many jobs of `std/par` a worker ran to its end.
+    /// How many jobs of `std/parallel` a worker ran to its end.
     pub jobs: usize,
     /// How many `parallel` loops ran on threads in the program's memory.
     pub lanes: usize,
@@ -57,11 +57,11 @@ pub struct Wake {
 
 impl Wake {
     /// The arguments of `__vyrn_wake`, with the address of the reply in the module.
-    fn args(&self, payload: i32) -> [Val; 3] {
+    fn args(&self, payload: usize) -> [Val; 3] {
         [
             Val::I64(self.id),
             Val::I32(self.status),
-            Val::I64(i64::from(payload)),
+            Val::I64(payload as i64),
         ]
     }
 }
@@ -99,9 +99,9 @@ pub struct Run {
     /// DER certificates an `https://` request trusts beside `webpki-root-certs`: a test harness's
     /// root for its own server. The `vyrn` binary sets none, so no program can add one.
     pub test_roots: Vec<Vec<u8>>,
-    /// How many workers `std/par` finds; [`workers::count`] where `None`.
+    /// How many workers `std/parallel` finds; [`workers::count`] where `None`.
     pub workers: Option<usize>,
-    /// Leaves every job of `std/par` to the workers, where the program otherwise runs one that
+    /// Leaves every job of `std/parallel` to the workers, where the program otherwise runs one that
     /// none has taken: a test counts [`Outcome::jobs`] on a machine that schedules them late.
     pub patient: bool,
     /// Which `parallel` loops run on threads in the program's memory.
@@ -162,7 +162,7 @@ pub struct Extra {
     limiter: Option<Ticker>,
     record: Option<Record>,
     info: Arc<Info>,
-    /// The worker instances `std/par` starts jobs on; none in a worker, and none in a measured
+    /// The worker instances `std/parallel` starts jobs on; none in a worker, and none in a measured
     /// run ([`Compiled::crew`]).
     crew: Option<Crew>,
     /// The threads that run a loop's turns in this memory, where there is a crew.
@@ -485,13 +485,30 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
 #[derive(Clone, Copy)]
 struct Entry(Option<(Global, usize)>);
 
+/// The address `n` as the guest's memory types it.
+fn address(store: &Store<Host>, n: usize) -> Val {
+    match store.data().wasi.mem {
+        Some(m) if m.ty(store).is_64() => Val::I64(Address::of(n)),
+        _ => Val::I32(Address::of(n)),
+    }
+}
+
+/// The address `v` holds.
+pub fn addressed(v: Val) -> Option<usize> {
+    match v {
+        Val::I32(n) => Some(n.at()),
+        Val::I64(n) => Some(n.at()),
+        _ => None,
+    }
+}
+
 impl Entry {
     fn of(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Entry {
         let sp = inst.get_global(&mut *store, vyrn_codegen::wasm::SP_EXPORT);
         let nesting = inst
             .get_global(&mut *store, vyrn_codegen::wasm::NESTING_EXPORT)
-            .and_then(|g| g.get(&mut *store).i32());
-        Entry(sp.zip(nesting.map(|at| at as usize)))
+            .and_then(|g| addressed(g.get(&mut *store)));
+        Entry(sp.zip(nesting))
     }
 }
 
@@ -553,14 +570,14 @@ fn guest_string(
     store: &mut Store<Host>,
     inst: &wasmtime::Instance,
     bytes: &[u8],
-) -> wasmtime::Result<i32> {
+) -> wasmtime::Result<usize> {
     let malloc = (inst.get_func(&mut *store, "__vyrn_malloc"))
         .ok_or_else(|| wasmtime::Error::msg("the module exports no __vyrn_malloc"))?;
     from_host(store, inst);
-    let size = i64::from(STR_HDR) + bytes.len() as i64;
+    let size = (STR_HDR + bytes.len()) as i64;
     let mut base = [Val::I32(0)];
     enter(store, malloc, &[Val::I64(size)], &mut base)?;
-    let base = base[0].unwrap_i32();
+    let base = addressed(base[0]).ok_or_else(|| wasmtime::Error::msg("no address"))?;
     let mem = (store.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
     place_string(mem.data_mut(&mut *store), base, bytes)
         .ok_or_else(|| wasmtime::Error::msg("the guest's memory is too small for the String"))
@@ -568,11 +585,11 @@ fn guest_string(
 
 /// Lays `bytes` out as a String in the block at `base` of `data`: an `Array<UInt8>`'s `len`
 /// and `cap`, then the bytes. Returns the String's address, the block's.
-fn place_string(data: &mut [u8], base: i32, bytes: &[u8]) -> Option<i32> {
+fn place_string(data: &mut [u8], base: usize, bytes: &[u8]) -> Option<usize> {
     let n = bytes.len() as u64;
     wasi::wr64(data, base, n)?;
     wasi::wr64(data, base + 8, n)?;
-    let at = (base + STR_HDR) as usize;
+    let at = base + STR_HDR;
     data.get_mut(at..at + bytes.len())?.copy_from_slice(bytes);
     Some(base)
 }
@@ -691,15 +708,15 @@ fn settle(
     e: wasmtime::Error,
     store: &mut Store<Host>,
     inst: &wasmtime::Instance,
-    top: Option<i32>,
+    top: Option<Val>,
 ) -> wasmtime::Error {
     let sp = inst.get_global(&mut *store, vyrn_codegen::wasm::SP_EXPORT);
     let overflow = match e.downcast_ref::<wasmtime::Trap>() {
         Some(wasmtime::Trap::StackOverflow) => true,
         Some(wasmtime::Trap::MemoryOutOfBounds) => {
-            let at = sp.and_then(|g| g.get(&mut *store).i32());
+            let at = sp.and_then(|g| addressed(g.get(&mut *store)));
             let end = store.data().wasi.mem.map(|m| m.data_size(&*store));
-            matches!((at, end), (Some(at), Some(end)) if at as u32 as usize >= end)
+            matches!((at, end), (Some(at), Some(end)) if at >= end)
         }
         _ => false,
     };
@@ -708,7 +725,7 @@ fn settle(
     }
     let export = inst.get_func(&mut *store, vyrn_codegen::wasm::OVERFLOW_EXPORT);
     match (sp, top, export) {
-        (Some(sp), Some(top), Some(f)) if sp.set(&mut *store, top.into()).is_ok() => {
+        (Some(sp), Some(top), Some(f)) if sp.set(&mut *store, top).is_ok() => {
             enter(store, f, &[], &mut []).err().unwrap_or(e)
         }
         _ => wasmtime::Trap::StackOverflow.into(),
@@ -716,9 +733,9 @@ fn settle(
 }
 
 /// The stack pointer's value, read before a call [`settle`] may need it for.
-fn stack_top(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Option<i32> {
+fn stack_top(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Option<Val> {
     inst.get_global(&mut *store, vyrn_codegen::wasm::SP_EXPORT)
-        .and_then(|g| g.get(&mut *store).i32())
+        .map(|g| g.get(&mut *store))
 }
 
 /// Compiles and runs `bytes` as a WASI command.
@@ -823,7 +840,7 @@ fn open(
         &run.argv,
         gen,
         extra,
-        |linker| link_host(linker, module, foreign.as_ref()),
+        |linker| link_program(linker, module, foreign.as_ref()),
         |store| {
             if module.gauge == Gauge::Time {
                 ticker = Some(sampler::arm(store, sampled));
@@ -873,8 +890,20 @@ fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
     })
 }
 
+/// [`link_host`] at the width of the module's addresses.
+fn link_program(
+    linker: &mut wasmtime::Linker<Host>,
+    module: &Compiled,
+    foreign: Option<&Arc<crate::clib::Loaded>>,
+) -> wasmtime::Result<()> {
+    match wasi::wide(&module.module) {
+        true => link_host::<i64>(linker, module, foreign),
+        false => link_host::<i32>(linker, module, foreign),
+    }
+}
+
 /// Every import of a program but WASI's, over the C functions `foreign` loaded.
-fn link_host(
+fn link_host<A: Address>(
     linker: &mut wasmtime::Linker<Host>,
     module: &Compiled,
     foreign: Option<&Arc<crate::clib::Loaded>>,
@@ -899,9 +928,9 @@ fn link_host(
         linker.func_wrap(
             vyrn_codegen::direct::WAIT_IMPORTS,
             &host_op_import(name),
-            move |mut c: Caller<'_, Host>, at: i32, len: i64| -> wasmtime::Result<i64> {
+            move |mut c: Caller<'_, Host>, at: A, len: i64| -> wasmtime::Result<i64> {
                 let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
-                let request = (mem.data(&c).get(at as u32 as usize..))
+                let request = (mem.data(&c).get(at.at()..))
                     .and_then(|d| d.get(..usize::try_from(len).ok()?))
                     .ok_or_else(|| wasmtime::Error::msg("a request outside memory"))?
                     .to_vec();
@@ -926,7 +955,7 @@ fn link_host(
             c.data_mut().x.waits.ended.push(end);
         },
     )?;
-    link_workers(linker)?;
+    link_workers::<A>(linker)?;
     link_foreign(linker, module, foreign)?;
     // After `sweep`, a `vyrn` import is an `extern fn` the program reaches.
     // Only a browser page supplies that namespace. A terminal answers each
@@ -1022,12 +1051,12 @@ fn sampled(host: &mut Host) -> Option<&mut Sampler> {
     Some(&mut host.x.sampler.as_mut()?.0)
 }
 
-/// The host functions of `std/par` over [`Extra::crew`].
-fn link_workers(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
+/// The host functions of `std/parallel` over [`Extra::crew`].
+fn link_workers<A: Address>(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
     let module = vyrn_codegen::direct::PAR_IMPORTS;
     let [workers, start, join, take, turns, halt] = vyrn_codegen::direct::PAR_HOST;
     let no_job = || wasmtime::Error::msg("no such job");
-    linker.func_wrap(module, turns, run_turns)?;
+    linker.func_wrap(module, turns, run_turns::<A>)?;
     linker.func_wrap(module, halt, |mut c: Caller<'_, Host>| -> i32 {
         if let Some((halts, held)) = &mut c.data_mut().x.halts {
             halts.take();
@@ -1042,38 +1071,38 @@ fn link_workers(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
     linker.func_wrap(
         module,
         start,
-        move |mut c: Caller<'_, Host>, at: i32, end: i32| -> wasmtime::Result<i32> {
+        move |mut c: Caller<'_, Host>, at: A, end: A| -> wasmtime::Result<i32> {
             let bytes = (c.data().wasi.mem)
-                .and_then(|m| m.data(&c).get(at as u32 as usize..end as u32 as usize))
+                .and_then(|m| m.data(&c).get(at.at()..end.at()))
                 .ok_or_else(|| wasmtime::Error::msg("a job outside memory"))?
                 .to_vec();
             let crew = c.data_mut().x.crew.as_mut();
-            Ok(crew.map_or(0, |crew| crew.start(Image { at, bytes })))
+            Ok(crew.map_or(0, |crew| crew.start(Image { at: at.at(), bytes })))
         },
     )?;
-    linker.func_wrap(module, join, |mut c: Caller<'_, Host>, id: i32| -> i32 {
+    linker.func_wrap(module, join, |mut c: Caller<'_, Host>, id: i32| -> A {
         let size = (c.data_mut().x.crew.as_mut()).and_then(|crew| crew.join(id));
-        size.map_or(-1, |n| n as u32 as i32)
+        A::of(size.unwrap_or(usize::MAX))
     })?;
     linker.func_wrap(
         module,
         take,
-        move |mut c: Caller<'_, Host>, id: i32, at: i32| -> wasmtime::Result<i32> {
+        move |mut c: Caller<'_, Host>, id: i32, at: A| -> wasmtime::Result<A> {
             let image = (c.data_mut().x.crew.as_mut())
                 .and_then(|crew| crew.take(id))
                 .ok_or_else(no_job)?;
             let mem = (c.data().wasi.mem).ok_or_else(no_job)?;
-            mem.write(&mut c, at as u32 as usize, &image.bytes)?;
-            Ok(image.at)
+            mem.write(&mut c, at.at(), &image.bytes)?;
+            Ok(A::of(image.at))
         },
     )?;
     Ok(())
 }
 
 /// `vyrn_par.hostTurns`: the first turns run here, and say whether the rest is worth threads.
-fn run_turns(
+fn run_turns<A: Address>(
     mut c: Caller<'_, Host>,
-    block: i32,
+    block: A,
     n: i64,
     jobs: i64,
     room: i32,
@@ -1100,16 +1129,16 @@ fn run_turns(
     }
     let sp = (c.get_export(vyrn_codegen::wasm::SP_EXPORT))
         .and_then(|e| e.into_global())
-        .and_then(|g| g.get(&mut c).i32());
+        .and_then(|g| addressed(g.get(&mut c)));
     let turns = (c.get_export(vyrn_codegen::direct::TURNS_EXPORT))
         .and_then(|e| e.into_func())
-        .and_then(|f| f.typed::<(i32, i64, i64), ()>(&c).ok());
+        .and_then(|f| f.typed::<(A, i64, i64), ()>(&c).ok());
     let (Some(sp), Some(turns), Some(mem)) = (sp, turns, c.data().wasi.mem) else {
         return Ok(COPIES);
     };
-    let room = room & !1;
+    let room = (room & !1).at();
     // Half of what is left of the stack may go to the threads.
-    let mut most = most.min(i64::from(sp / 2 / room));
+    let mut most = most.min((sp / 2 / room) as i64);
     if most < 1 {
         return Ok(COPIES);
     }
@@ -1139,7 +1168,7 @@ fn run_turns(
     let task = Loop {
         base: mem.data_ptr(&c).into(),
         size: mem.data_size(&c),
-        block,
+        block: block.at(),
         sp,
         room,
         next: some.into(),
@@ -1162,7 +1191,7 @@ fn run_turns(
 }
 
 /// One thread's instance of `module`, which [`Lanes`] points at the program's memory.
-fn lane_hand(module: &Compiled) -> Option<lanes::Hand> {
+fn lane_hand<A: Address>(module: &Compiled) -> Option<lanes::Hand> {
     let quiet = Run {
         capture_stdout: true,
         capture_stderr: true,
@@ -1173,7 +1202,7 @@ fn lane_hand(module: &Compiled) -> Option<lanes::Hand> {
     let mem = store.data().wasi.mem?;
     let sp = inst.get_global(&mut store, vyrn_codegen::wasm::SP_EXPORT)?;
     let turns = (inst
-        .get_typed_func::<(i32, i64, i64), ()>(&mut store, vyrn_codegen::direct::TURNS_EXPORT))
+        .get_typed_func::<(A, i64, i64), ()>(&mut store, vyrn_codegen::direct::TURNS_EXPORT))
     .ok()?;
     Some(Box::new(move |task, k, lo, hi| {
         aim.at(
@@ -1182,8 +1211,8 @@ fn lane_hand(module: &Compiled) -> Option<lanes::Hand> {
         );
         store.data_mut().x.halts = Some((task.halts.clone(), false));
         let ran = (mem.grow(&mut store, 1))
-            .and_then(|_| sp.set(&mut store, (task.sp - k * task.room).into()))
-            .and_then(|()| turns.call(&mut store, (task.block, lo, hi)));
+            .and_then(|_| sp.set(&mut store, A::of(task.sp - k as usize * task.room).into()))
+            .and_then(|()| turns.call(&mut store, (A::of(task.block), lo, hi)));
         let host = store.data_mut();
         if let Some((halts, true)) = host.x.halts.take() {
             halts.give();
@@ -1209,28 +1238,33 @@ fn hand(module: Arc<Compiled>) -> Hand {
             Some(h) => h,
             None => open(&module, &quiet, None, None).ok()?,
         };
-        let end = run_job(&mut store, &inst, job)?;
+        let end = match wasi::wide(&module.module) {
+            true => run_job::<i64>(&mut store, &inst, job)?,
+            false => run_job::<i32>(&mut store, &inst, job)?,
+        };
         held = Some((store, inst));
         Some(end)
     })
 }
 
 /// Runs one job on a worker's instance: the image of its result, or `None` for a trap.
-fn run_job(store: &mut Store<Host>, inst: &wasmtime::Instance, job: &Image) -> Option<Image> {
-    let [room, run] = vyrn_codegen::direct::PAR_EXPORTS;
-    let room = inst.get_typed_func::<i32, i32>(&mut *store, room).ok()?;
-    let run = (inst.get_typed_func::<(i32, i32), i64>(&mut *store, run)).ok()?;
+fn run_job<A: Address>(
+    store: &mut Store<Host>,
+    inst: &wasmtime::Instance,
+    job: &Image,
+) -> Option<Image> {
+    let [room, run, end] = vyrn_codegen::direct::PAR_EXPORTS;
+    let room = inst.get_typed_func::<A, A>(&mut *store, room).ok()?;
+    let run = (inst.get_typed_func::<(A, A), A>(&mut *store, run)).ok()?;
+    let end = inst.get_typed_func::<(), A>(&mut *store, end).ok()?;
     let mem = store.data().wasi.mem?;
-    let at = room.call(&mut *store, job.bytes.len() as u32 as i32).ok()?;
-    mem.write(&mut *store, at as u32 as usize, &job.bytes)
-        .ok()?;
-    let span = (run.call(&mut *store, (at, at.wrapping_sub(job.at)))).ok()?;
-    let (from, to) = (span as u32, (span >> 32) as u32);
-    let bytes = (mem.data(&*store).get(from as usize..to as usize))?.to_vec();
-    Some(Image {
-        at: from as i32,
-        bytes,
-    })
+    let at = room.call(&mut *store, A::of(job.bytes.len())).ok()?;
+    mem.write(&mut *store, at.at(), &job.bytes).ok()?;
+    let by = A::of(at.at().wrapping_sub(job.at));
+    let from = run.call(&mut *store, (at, by)).ok()?.at();
+    let to = end.call(&mut *store, ()).ok()?.at();
+    let bytes = mem.data(&*store).get(from..to)?.to_vec();
+    Some(Image { at: from, bytes })
 }
 
 /// One module, translated once and instantiable many times: `--workers N`
@@ -1276,7 +1310,13 @@ impl Compiled {
     /// The threads for the loops of one instance.
     fn lanes(&self, run: &Run) -> Lanes {
         let module = self.clone();
-        Lanes::new(run.lanes, Arc::new(move || lane_hand(&module)))
+        Lanes::new(
+            run.lanes,
+            Arc::new(move || match wasi::wide(&module.module) {
+                true => lane_hand::<i64>(&module),
+                false => lane_hand::<i32>(&module),
+            }),
+        )
     }
 
     /// The C libraries it calls, compiled and loaded by the first instance.
@@ -1294,7 +1334,7 @@ impl Compiled {
     }
 
     /// The crew for one instance of a module that starts jobs. A measured run has none, because
-    /// it looks at one instance: `std/par` then runs each job where it is started.
+    /// it looks at one instance: `std/parallel` then runs each job where it is started.
     fn crew(&self, run: &Run) -> Option<Crew> {
         let par = vyrn_codegen::direct::PAR_IMPORTS;
         let measured = self.gauge != Gauge::None || self.info.sites.is_some();
@@ -1370,7 +1410,7 @@ pub struct Resident {
 }
 
 /// The `{ len, cap }` header of a String's block, `Array<UInt8>`'s, before its bytes.
-const STR_HDR: i32 = 16;
+const STR_HDR: usize = 16;
 
 /// Compiles `bytes`, instantiates, and runs `_start`, leaving the store open.
 /// A non-zero exit code from `main` aborts the serve, as under the interpreter.
@@ -1632,12 +1672,12 @@ impl Resident {
 
     /// Writes `bytes` into guest memory as a String: header, then bytes. Returns
     /// the String's address, its block's.
-    fn alloc(&mut self, bytes: &[u8]) -> Result<i32, String> {
-        let n = bytes.len() as i64;
+    fn alloc(&mut self, bytes: &[u8]) -> Result<usize, String> {
+        let size = (STR_HDR + bytes.len()) as i64;
         let base = self
-            .call("__vyrn_malloc", &[Val::I64(i64::from(STR_HDR) + n)])?
+            .call("__vyrn_malloc", &[Val::I64(size)])?
             .map_err(|e| format!("__vyrn_malloc: {e}"))?
-            .and_then(|v| v.i32())
+            .and_then(addressed)
             .ok_or("__vyrn_malloc: no address")?;
         let mem = self
             .store
@@ -1650,21 +1690,23 @@ impl Resident {
     }
 
     /// Frees a String argument, its block.
-    fn release(&mut self, ptr: i32) -> Result<(), String> {
-        self.call("__vyrn_free", &[Val::I32(ptr)])?
+    fn release(&mut self, ptr: usize) -> Result<(), String> {
+        let at = address(&self.store, ptr);
+        self.call("__vyrn_free", &[at])?
             .map(|_| ())
             .map_err(|e| format!("__vyrn_free: {e}"))
     }
 
     /// [`Resident::bytes`] as text.
-    pub fn text(&mut self, ptr: i32) -> Result<String, String> {
+    pub fn text(&mut self, ptr: Val) -> Result<String, String> {
         Ok(String::from_utf8_lossy(&self.bytes(ptr)?).into_owned())
     }
 
     /// Reads a returned `String` or `Array<UInt8>`, its length from its
     /// header, then frees it: the result is the caller's. Address 0 is the
     /// empty array.
-    pub fn bytes(&mut self, ptr: i32) -> Result<Vec<u8>, String> {
+    pub fn bytes(&mut self, ptr: Val) -> Result<Vec<u8>, String> {
+        let ptr = addressed(ptr).ok_or("the result is no address")?;
         if ptr == 0 {
             return Ok(Vec::new());
         }
@@ -1675,10 +1717,10 @@ impl Resident {
             .mem
             .expect("memory is set before _start");
         let data = mem.data(&self.store);
-        let at = ptr as usize;
+        let at = ptr;
         let bytes = (data.get(at..at + 8))
             .and_then(|n| usize::try_from(u64::from_le_bytes(n.try_into().ok()?)).ok())
-            .and_then(|n| data.get(at + STR_HDR as usize..at + STR_HDR as usize + n))
+            .and_then(|n| data.get(at + STR_HDR..at + STR_HDR + n))
             .ok_or_else(|| "a returned String lies outside memory".to_string())?;
         let out = bytes.to_vec();
         self.release(ptr)?;
@@ -1701,7 +1743,7 @@ impl Resident {
         for a in args {
             ptrs.push(self.alloc(a)?);
         }
-        let vals: Vec<Val> = ptrs.iter().map(|p| Val::I32(*p)).collect();
+        let vals: Vec<Val> = ptrs.iter().map(|p| address(&self.store, *p)).collect();
         let out = self.call(door, &vals)?;
         // The caller owns a String argument, so it is freed even after a trap.
         for p in ptrs {
@@ -1772,7 +1814,7 @@ impl Resident {
     /// A door that answers a `String`, called with `args`.
     pub fn ask_text(&mut self, door: &str, args: &[i64]) -> Result<String, String> {
         let args: Vec<Val> = args.iter().map(|a| Val::I64(*a)).collect();
-        let p = (self.ask(door, &args)?.i32()).ok_or_else(|| format!("{door}: not a String"))?;
+        let p = self.ask(door, &args)?;
         self.text(p)
     }
 }
@@ -2176,20 +2218,20 @@ fn main() -> Int64 {
                     include_str!("../../../std/runtime.vyrn").to_string(),
                 ),
                 (
-                    "std/mem.vyrn".to_string(),
-                    include_str!("../../../std/mem.vyrn").to_string(),
+                    "std/runtime/memory.vyrn".to_string(),
+                    include_str!("../../../std/runtime/memory.vyrn").to_string(),
                 ),
                 (
                     "std/text.vyrn".to_string(),
                     include_str!("../../../std/text.vyrn").to_string(),
                 ),
                 (
-                    "std/num.vyrn".to_string(),
-                    include_str!("../../../std/num.vyrn").to_string(),
+                    "std/numbers.vyrn".to_string(),
+                    include_str!("../../../std/numbers.vyrn").to_string(),
                 ),
                 (
-                    "std/codecs.vyrn".to_string(),
-                    include_str!("../../../std/codecs.vyrn").to_string(),
+                    "std/encoding.vyrn".to_string(),
+                    include_str!("../../../std/encoding.vyrn").to_string(),
                 ),
                 (
                     "std/hash.vyrn".to_string(),

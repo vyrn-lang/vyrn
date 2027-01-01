@@ -93,7 +93,7 @@ fn a_projects_proved_impls_meet_a_bound_without_loading_their_module() {
     write(
         "src/keys/lawful.vyrn",
         "import { Point } from \"../point\"\n\
-         import { LawfulEq, LawfulHash } from \"std/lawful\"\n\n\
+         import { LawfulEq, LawfulHash } from \"std/logic/lawful-equality\"\n\n\
          impl LawfulEq for Point {}\n\
          impl LawfulHash for Point {}\n",
     );

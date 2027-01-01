@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { Bump } from "std/places"
+import { Bump } from "std/allocators"
 
 fn main() -> Int64 {
     let mut frame = Bump.of(1000)

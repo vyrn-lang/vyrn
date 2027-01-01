@@ -1,7 +1,7 @@
 // `ring` and `omega` prove nothing of a type that has not proved the laws they
 // rest on: an `Ordered` type may go below zero, and `Add` promises no order of
 // its operands.
-import { Ordered, Semiring } from "std/arith"
+import { Ordered, Semiring } from "std/logic/arithmetic"
 import { Nat } from "std/logic"
 
 type Plain = { n: Nat }

@@ -1,5 +1,5 @@
 //! Roles and the `Api` contract, driven through the real `vyrn` binary.
-//! `std/rpc` declares `Api` and a project attaches it by role, so a module nothing has
+//! `std/web/rpc` declares `Api` and a project attaches it by role, so a module nothing has
 //! generated from can be asked what governs it. A role scope may span the audience
 //! segment, so `server/api` and `client/api` are different roles. Serializability is
 //! checked on both ends of every procedure by the compiler's own codec rule: a record
@@ -47,7 +47,7 @@ const MANIFEST: &str = r#"{
   "name": "roled",
   "main": "main.vyrn",
   "audience": { "server": ["server"], "client": ["client"], "universal": ["app", "shared"] },
-  "roles": { "server/api": "std/rpc:Api", "app/routes": "std/ui:Page" }
+  "roles": { "server/api": "std/web/rpc:Api", "app/routes": "std/web/pages:Page" }
 }
 "#;
 
@@ -71,7 +71,7 @@ fn api_attaches_by_role_and_why_reports_it() {
     assert!(out.status.success(), "`why` reports; it does not gate");
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(text.contains("path segments `server/api`"), "{text}");
-    assert!(text.contains("contract: Api (std/rpc)"), "{text}");
+    assert!(text.contains("contract: Api (std/web/rpc)"), "{text}");
     // The open rule admits the application's own vocabulary.
     assert!(text.contains("list: matches the open rule"), "{text}");
 }
@@ -114,7 +114,7 @@ fn a_non_serializable_parameter_is_a_named_error() {
     write(
         &dir,
         "main.vyrn",
-        "import { rpcServer } from \"std/rpc\"\n\
+        "import { rpcServer } from \"std/web/rpc\"\n\
          import { rpcHandle } from rpcServer(\"./api\")\n\
          fn main() -> Int64 {\n    return 0\n}\n",
     );
@@ -148,7 +148,7 @@ fn a_non_serializable_return_is_a_named_error() {
     write(
         &dir,
         "main.vyrn",
-        "import { rpcServer } from \"std/rpc\"\n\
+        "import { rpcServer } from \"std/web/rpc\"\n\
          import { rpcHandle } from rpcServer(\"./api\")\n\
          fn main() -> Int64 {\n    return 0\n}\n",
     );
@@ -188,7 +188,7 @@ fn a_nameable_record_that_cannot_be_encoded_is_refused_at_the_contract() {
     write(
         &dir,
         "main.vyrn",
-        "import { rpcServer } from \"std/rpc\"\n\
+        "import { rpcServer } from \"std/web/rpc\"\n\
          import { rpcHandle } from rpcServer(\"./api\")\n\
          fn main() -> Int64 {\n    return 0\n}\n",
     );
@@ -238,7 +238,7 @@ fn a_stream_is_refused_by_name_and_pointed_at_sse() {
         write(
             &dir,
             "main.vyrn",
-            "import { rpcServer } from \"std/rpc\"\n\
+            "import { rpcServer } from \"std/web/rpc\"\n\
              import { rpcHandle } from rpcServer(\"./api\")\n\
              fn main() -> Int64 {\n    return 0\n}\n",
         );
@@ -269,7 +269,7 @@ fn a_unit_return_is_serializable() {
     write(
         &dir,
         "main.vyrn",
-        "import { rpcServer } from \"std/rpc\"\n\
+        "import { rpcServer } from \"std/web/rpc\"\n\
          import { rpcHandle } from rpcServer(\"./api\")\n\
          fn main() -> Int64 {\n    return 0\n}\n",
     );
@@ -301,7 +301,7 @@ fn a_vyrn_page_gets_the_closed_rule_too() {
     write(
         &dir,
         "main.vyrn",
-        "import { pages } from \"std/ui\"\n\
+        "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./routes\")\n\
          fn main() -> Int64 {\n    return 0\n}\n",
     );
@@ -335,7 +335,7 @@ fn an_ordinary_vyrn_page_still_satisfies_the_contract() {
     write(
         &dir,
         "main.vyrn",
-        "import { pages } from \"std/ui\"\n\
+        "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./routes\")\n\
          fn main() -> Int64 {\n    return 0\n}\n",
     );

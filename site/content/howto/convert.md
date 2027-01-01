@@ -17,6 +17,6 @@ order: 2
 | bytes | text | `stringFromBytes(b)`, a `Result` |
 | text | hex, base64, URL | `hexEncode`, `base64Encode`, `urlEncode` |
 
-[std/codecs](/docs/std/codecs.html) has the decoders as well. [std/num](/docs/std/num.html) parses floats.
+[std/encoding](/docs/std/encoding.html) has the decoders as well. [std/numbers](/docs/std/numbers.html) parses floats.
 
 SHA-1 is included for formats that require it, such as Git object ids. It is not secure. For a checksum of your own, use `sha256` from [std/crypto](/docs/std/crypto.html).

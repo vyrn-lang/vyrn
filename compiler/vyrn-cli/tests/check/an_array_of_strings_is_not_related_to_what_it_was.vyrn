@@ -1,4 +1,4 @@
-import { perm } from "std/perm"
+import { perm } from "std/logic/permutations"
 /// A String is no single word, so the model keeps no value of it.
 fn f(xs: modify Array<String>) -> Unit where perm(xs, old(xs)) {
 } proof {

@@ -832,4 +832,5 @@ fn main() -> Int64 {
     drop ws
     return 0
 }
-import { float64Bits, float64FromBits } from "std/num"
+
+import { float64Bits, float64FromBits } from "std/numbers"

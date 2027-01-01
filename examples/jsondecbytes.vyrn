@@ -2,7 +2,7 @@ import { print } from "std/io"
 import { assertEq } from "std/assert"
 
 // The exact bytes `fromJson` produces.
-type Age = Int64 where value > 0 && value < 200
+type Age = Int64 where 0 < value < 200
 
 type Kid = { name: String, age: Age }
 type Fam = { sur: String, kids: Array<Kid>, note: Option<String> }
@@ -23,7 +23,7 @@ type Rect = { width: Int64, height: Int64 }
 type Shape = Dot | Circle | Rect
 
 fn issue(i: Issue) -> String {
-    return i.key + "@" + i.path + ": " + i.message
+    return i.rule + "@" + i.path + ": " + i.message()
 }
 
 fn issues(iss: Array<Issue>) -> String {
@@ -97,7 +97,7 @@ fn main() -> Int64 {
     print(famOf("{\"sur\":\"a\",\"kids\":[],\"extra\":[1,2]}"))
     print(numsOf(
         "{\"i\":9007199254740993,\"i8v\":-128,\"u32v\":4294967295,"
-        + "\"u64v\":18446744073709551615,\"f\":-0.5,\"b\":true}",
+            + "\"u64v\":18446744073709551615,\"f\":-0.5,\"b\":true}",
     ))
     print(ageOf("42"))
     print(colorOf("\"Green\""))
@@ -138,10 +138,10 @@ test "integers decode exactly, never through a Float64" {
     assertEq(
         numsOf(
             "{\"i\":9007199254740993,\"i8v\":-128,\"u32v\":4294967295,"
-            + "\"u64v\":18446744073709551615,\"f\":-0.5,\"b\":true}",
+                + "\"u64v\":18446744073709551615,\"f\":-0.5,\"b\":true}",
         ),
         "ok {\"i\":9007199254740993,\"i8v\":-128,\"u32v\":4294967295,"
-        + "\"u64v\":18446744073709551615,\"f\":-0.5,\"b\":true}",
+            + "\"u64v\":18446744073709551615,\"f\":-0.5,\"b\":true}",
     )
 }
 
@@ -149,7 +149,7 @@ test "a missing field names the field, an unknown one is ignored" {
     assertEq(
         famOf("{}"),
         "json.missing@sur: missing required field `sur` "
-        + "| json.missing@kids: missing required field `kids`",
+            + "| json.missing@kids: missing required field `kids`",
     )
 }
 
@@ -163,9 +163,9 @@ test "a type mismatch says expected X, found Y, at the failing path" {
 test "issues accumulate, in path order, and do not stop at the first" {
     assertEq(
         famOf("{\"sur\":\"a\",\"kids\":[{\"name\":\"k\",\"age\":0},{\"age\":300}]}"),
-        "validate@kids[0].age: validation failed for `Age` "
-        + "| json.missing@kids[1].name: missing required field `name` "
-        + "| validate@kids[1].age: validation failed for `Age`",
+        "Age@kids[0].age: validation failed for `Age` "
+            + "| json.missing@kids[1].name: missing required field `name` "
+            + "| Age@kids[1].age: validation failed for `Age`",
     )
 }
 
@@ -173,17 +173,17 @@ test "every scalar can fail, and each failure is its own issue" {
     assertEq(
         numsOf("{\"i\":1.5,\"i8v\":128,\"u32v\":-1,\"u64v\":true,\"f\":\"x\",\"b\":1}"),
         "json.type@i: expected integer, found number "
-        + "| json.type@i8v: expected integer, found number "
-        + "| json.type@u32v: expected integer, found number "
-        + "| json.type@u64v: expected integer, found boolean "
-        + "| json.type@f: expected number, found string "
-        + "| json.type@b: expected boolean, found number",
+            + "| json.type@i8v: expected integer, found number "
+            + "| json.type@u32v: expected integer, found number "
+            + "| json.type@u64v: expected integer, found boolean "
+            + "| json.type@f: expected number, found string "
+            + "| json.type@b: expected boolean, found number",
     )
 }
 
 test "a refined scalar accumulates rather than trapping" {
     assertEq(ageOf("42"), "ok 42")
-    assertEq(ageOf("0"), "validate@: validation failed for `Age`")
+    assertEq(ageOf("0"), "Age@: validation failed for `Age`")
     assertEq(ageOf("\"7\""), "json.type@: expected integer, found string")
 }
 
@@ -191,7 +191,10 @@ test "unions decode by name, and an unknown tag lists what was expected" {
     assertEq(colorOf("\"Green\""), "ok \"Green\"")
     assertEq(colorOf("\"Blue\""), "json.type@: expected one of `Red`, `Green`, found string")
     assertEq(shapeOf("{\"Circle\":{\"value\":3}}"), "ok {\"Circle\":{\"value\":3}}")
-    assertEq(shapeOf("{\"Rect\":{\"width\":2,\"height\":5}}"), "ok {\"Rect\":{\"width\":2,\"height\":5}}")
+    assertEq(
+        shapeOf("{\"Rect\":{\"width\":2,\"height\":5}}"),
+        "ok {\"Rect\":{\"width\":2,\"height\":5}}",
+    )
 }
 
 test "the three rows the strictness ruling moved" {

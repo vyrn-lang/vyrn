@@ -5,7 +5,9 @@ use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::Arc;
 use vyrn_frontend::ast::{positional, Head, Intrinsic, Spellings, Type, TypeDecl};
-use vyrn_frontend::layout::{array_block, in_layout_order, payload_words, shape_of, Leaf, Shape};
+use vyrn_frontend::layout::{
+    array_block, in_layout_order, payload_words, shape_of, Leaf, Shape, Width,
+};
 use vyrn_frontend::prelude::layouts::{array, bounded_array, map};
 use vyrn_frontend::types::{represented, resolve, resolved};
 
@@ -13,7 +15,7 @@ use vyrn_frontend::types::{represented, resolve, resolved};
 #[derive(Debug, Clone)]
 pub enum Place {
     /// An address in the program's memory.
-    Memory(u32),
+    Memory(u64),
     /// Bytes taken out of wasm locals, laid out as memory would hold them.
     Taken(Arc<[u8]>, u32),
 }
@@ -21,7 +23,7 @@ pub enum Place {
 impl Place {
     fn past(&self, by: u32) -> Place {
         match self {
-            Place::Memory(at) => Place::Memory(at.wrapping_add(by)),
+            Place::Memory(at) => Place::Memory(at.wrapping_add(by.into())),
             Place::Taken(bytes, at) => Place::Taken(bytes.clone(), at + by),
         }
     }
@@ -93,10 +95,12 @@ impl View<'_> {
     fn bytes<'b>(&'b self, at: &'b Place, off: u32, n: usize) -> Read<&'b [u8]> {
         let (bytes, at) = match at {
             Place::Memory(at) => (self.memory, *at),
-            Place::Taken(bytes, at) => (&bytes[..], *at),
+            Place::Taken(bytes, at) => (&bytes[..], u64::from(*at)),
         };
-        let from = at as usize + off as usize;
-        bytes.get(from..from + n).ok_or(Unreadable)
+        (usize::try_from(at).ok())
+            .and_then(|at| at.checked_add(off as usize))
+            .and_then(|from| bytes.get(from..from.checked_add(n)?))
+            .ok_or(Unreadable)
     }
 
     fn word(&self, at: &Place, off: u32) -> Read<u64> {
@@ -104,7 +108,14 @@ impl View<'_> {
         Ok(u64::from_le_bytes(b.try_into().expect("eight bytes")))
     }
 
-    fn address(&self, at: &Place, off: u32) -> Read<u32> {
+    fn address(&self, at: &Place, off: u32) -> Read<u64> {
+        match Width::of(self.types) {
+            Width::W32 => self.half(at, off).map(u64::from),
+            Width::W64 => self.word(at, off),
+        }
+    }
+
+    fn half(&self, at: &Place, off: u32) -> Read<u32> {
         let b = self.bytes(at, off, 4)?;
         Ok(u32::from_le_bytes(b.try_into().expect("four bytes")))
     }
@@ -282,7 +293,7 @@ impl View<'_> {
             Type::Float => Scalar::Float(f64::from_bits(self.word(&v.at, 0)?)),
             Type::Float32 => {
                 // Through its own text, so `0.1` does not show as the nearest `Float64`.
-                let x = f32::from_bits(self.address(&v.at, 0)?);
+                let x = f32::from_bits(self.half(&v.at, 0)?);
                 Scalar::Float(format!("{x:?}").parse().unwrap_or(f64::from(x)))
             }
             _ => return Ok(None),
@@ -384,12 +395,12 @@ impl View<'_> {
         let layout = shape_of(&ty, self.types).layout();
         let layout = layout.map_err(|_| Unreadable)?;
         if let Some((k, val)) = ty.map_of() {
-            let used = self.address(&v.at, layout.fields[map::USED])?;
+            let used = self.half(&v.at, layout.fields[map::USED])?;
             // A position whose hash is zero is a hole; the hashes follow the buckets, eight
             // bytes a position of the capacity.
-            let hashes = u64::from(self.address(&v.at, layout.fields[map::IDX])?)
-                + 8 * u64::from(self.address(&v.at, layout.fields[map::CAP])?);
-            let hashes = Place::Memory(u32::try_from(hashes).map_err(|_| Unreadable)?);
+            let buckets = 8 * u64::from(self.half(&v.at, layout.fields[map::CAP])?);
+            let hashes = self.address(&v.at, layout.fields[map::IDX])?;
+            let hashes = Place::Memory(hashes.checked_add(buckets).ok_or(Unreadable)?);
             let hashes = self.bytes(&hashes, 0, used as usize * 4)?;
             let live = hashes.chunks(4).zip(0..).filter(|(h, _)| *h != [0; 4]);
             let at = live.map(|(_, i)| i).collect();

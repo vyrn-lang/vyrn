@@ -1,8 +1,8 @@
 /// Integers whose high word counts: a GPU without integers of 64 bits computes each as two words.
 import { Gpu } from "std/gpu"
-import { Cpu, Kernels } from "std/kernels"
+import { Cpu, Kernels } from "std/gpu/kernels"
 import { print } from "std/io"
-import { float32Bits } from "std/num"
+import { float32Bits } from "std/numbers"
 
 /// Bits all over the word.
 fn mixed(i: Int64) -> Int64 {

@@ -1,6 +1,6 @@
-// A binary tree over `std/slots`.
+// A binary tree over `std/collections/slots`.
 
-import { Slots, Handle } from "std/slots"
+import { Slots, Handle } from "std/collections/slots"
 import { print } from "std/io"
 
 type Tree = { value: Int64, left: Option<Handle<Tree>>, right: Option<Handle<Tree>> }
@@ -13,8 +13,12 @@ fn treeSum(t: Slots<Tree>, o: Option<Handle<Tree>>) -> Int64 {
 }
 
 fn treeDepth(t: Slots<Tree>, o: Option<Handle<Tree>>) -> Int64 {
-    return match o { Some(h) => 1 + maxDepth(t, h), None => 0 }
+    return match o {
+        Some(h) => 1 + maxDepth(t, h),
+        None => 0,
+    }
 }
+
 fn maxDepth(t: Slots<Tree>, h: Handle<Tree>) -> Int64 {
     let l = treeDepth(t, t[h].left)
     let d = treeDepth(t, t[h].right)
@@ -23,8 +27,12 @@ fn maxDepth(t: Slots<Tree>, h: Handle<Tree>) -> Int64 {
 }
 
 fn treeFree(t: modify Slots<Tree>, o: Option<Handle<Tree>>) -> Int64 {
-    return match o { Some(h) => freeNode(t, h), None => 0 }
+    return match o {
+        Some(h) => freeNode(t, h),
+        None => 0,
+    }
 }
+
 fn freeNode(t: modify Slots<Tree>, h: Handle<Tree>) -> Int64 {
     let l = t[h].left.copy()
     let rt = t[h].right.copy()

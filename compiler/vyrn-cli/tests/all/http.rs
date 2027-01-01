@@ -1,4 +1,4 @@
-//! `std/http`, the REST projection, driven through the real `vyrn` binary over
+//! `std/web/routes`, the REST projection, driven through the real `vyrn` binary over
 //! real project trees.
 //!
 //! A placeholder that is not a field of the input type is a checker error at the call
@@ -91,7 +91,7 @@ fn project(tag: &str, routes: &str) -> PathBuf {
     project_using(tag, "http, Route, GET, POST", routes)
 }
 
-/// [`project`] with the `std/http` import list spelled out (an unused import is noise).
+/// [`project`] with the `std/web/routes` import list spelled out (an unused import is noise).
 fn project_using(tag: &str, imports: &str, routes: &str) -> PathBuf {
     let dir = scratch(tag);
     write(&dir, "wire.vyrn", WIRE);
@@ -100,7 +100,7 @@ fn project_using(tag: &str, imports: &str, routes: &str) -> PathBuf {
         &dir,
         "notes.http.vyrn",
         &format!(
-            "import {{ {imports} }} from \"std/http\"\n\
+            "import {{ {imports} }} from \"std/web/routes\"\n\
              import {{ recent, byId, stamped }} from http(\"./notes\")\n\
              \n\
              export fn routes() -> Array<Route> {{\n    return {routes}\n}}\n"
@@ -163,7 +163,7 @@ fn the_placeholder_a_field_does_name_is_accepted() {
 }
 
 const ROOT: &str = "\
-import { mount, surface, Route } from \"std/http\"
+import { mount, surface, Route } from \"std/web/routes\"
 import * as api from \"./notes.http\"
 import * as stream from \"std/stream\"
 
@@ -187,7 +187,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from \"std/io\"\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
 
 #[test]
 fn mount_resolves_groups_in_order_and_the_first_match_wins() {
@@ -356,7 +356,7 @@ fn two_generated_maps_in_one_program_do_not_collide_and_both_read_back() {
 /// `<status> | <contentType> | <ETag> | <Cache-Control> | <Last-Modified> |
 /// <Location> | <body>`, so the assertions are about policy, not parsing.
 const DRIVER: &str = "\
-import { mount, Route } from \"std/http\"
+import { mount, Route } from \"std/web/routes\"
 import * as api from \"./notes.http\"
 
 fn hit(method: String, path: String, body: String, headers: Map<String, String>) -> Response {
@@ -389,7 +389,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from \"std/io\"\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
 
 /// The full cache and validator chain over one fallible, timestamped procedure.
 fn m2_project(tag: &str) -> PathBuf {
@@ -512,7 +512,7 @@ fn the_derived_line_carries_the_policy() {
     write(
         &dir,
         "root.vyrn",
-        "import { mount, surface, Route } from \"std/http\"\n\
+        "import { mount, surface, Route } from \"std/web/routes\"\n\
          import * as api from \"./notes.http\"\n\
          \n\
          fn all(req: Request) -> Option<Response> {\n    return None\n}\n\
@@ -520,7 +520,7 @@ fn the_derived_line_carries_the_policy() {
          fn main() -> Int64 {\n    \
          let r = mount(Request { method: \"GET\", path: \"/x\", headers: [:], body: [] }, [[surface(\"/\", all)], api.routes()], [], [])\n    \
          return 0\n}\n\
-        import { Request, Response } from \"std/message\"\n",
+        import { Request, Response } from \"std/http\"\n",
     );
     let (ok, out) = run(&dir, "root.vyrn");
     assert!(!ok, "the shadowed route must trap:\n{out}");
@@ -539,7 +539,7 @@ fn the_derived_line_carries_the_policy() {
 /// A value crosses the URL boundary in both directions and is still the value: a
 /// `{name}` placeholder hands user code what the client encoded, and `createdAt` writes
 /// a `Location` that reads back as the field it was filled from. Same rule as the page
-/// router's (RFC 3986 2.3, `std/codecs`).
+/// router's (RFC 3986 2.3, `std/encoding`).
 ///
 /// Each awkward value breaks a different way: a space and a `/` are not path-segment
 /// bytes, `?` and `#` end the path, `%` starts an escape, `+` is a space in no rule that
@@ -581,7 +581,7 @@ export fn make(req: TagReq) -> TagResult {
     write(
         &dir,
         "tags.http.vyrn",
-        r#"import { http, Route, GET, POST } from "std/http"
+        r#"import { http, Route, GET, POST } from "std/web/routes"
 import { show, make } from http("./tags")
 
 export fn routes() -> Array<Route> {
@@ -592,7 +592,7 @@ export fn routes() -> Array<Route> {
     write(
         &dir,
         "root.vyrn",
-        r#"import { mount, Route } from "std/http"
+        r#"import { mount, Route } from "std/web/routes"
 import * as api from "./tags.http"
 
 fn hdr(r: Response, k: String) -> String {
@@ -630,7 +630,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from "std/io"
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 "#,
     );
     let (ok, out) = run(&dir, "root.vyrn");
@@ -682,9 +682,9 @@ import { Request, Response } from "std/message"
 /// resolves to. No server runs, so no stream is pulled (`serveStream` needs a request),
 /// but it shows which shape answered and with what prologue.
 const LIVE_ROOT: &str = "\
-import { Duration } from \"std/duration\"\nimport { mount, surface, event, Live, Route, SocketRoute } from \"std/http\"
-import { sse, ws } from \"std/live\"
-import { WebSocket } from \"std/websocket\"
+import { Duration } from \"std/time/duration\"\nimport { mount, surface, event, Live, Route, SocketRoute } from \"std/web/routes\"
+import { sse, ws } from \"std/web/live-routes\"
+import { WebSocket } from \"std/web/websocket\"
 import * as api from \"./notes.http\"
 import * as stream from \"std/stream\"
 
@@ -733,7 +733,7 @@ fn main() -> Int64 {
     return 0
 }
 import { print } from \"std/io\"\n\
-        import { Request, Response } from \"std/message\"\n";
+        import { Request, Response } from \"std/http\"\n";
 
 #[test]
 fn a_stream_carries_its_own_vocabulary_and_never_policys() {
@@ -878,7 +878,7 @@ fn an_sse_frame_carries_the_fields_it_was_given_and_no_others() {
     write(
         &dir,
         "frames.vyrn",
-        r#"import { event } from "std/http"
+        r#"import { event } from "std/web/routes"
 
 fn main() -> Int64 {
     print(event("1\nevent: hijack\ndata: pwned", "msg", "hello"))

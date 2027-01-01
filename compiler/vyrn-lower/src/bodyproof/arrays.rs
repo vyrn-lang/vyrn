@@ -690,10 +690,10 @@ impl<'a> Walk<'a> {
         let weights = self.items(nat, &weights);
         let cert = self
             .lg
-            .app("std.arith.Cert.Sum", 0, &[weights, times, spare]);
+            .app("std.logic.arithmetic.Cert.Sum", 0, &[weights, times, spare]);
         // The context: the atoms the certificate reads, in the order met.
         let mut ctx: Vec<usize> = Vec::new();
-        let mut claims = self.lg.app("std.arith.Claims.NoClaims", 0, &[]);
+        let mut claims = self.lg.app("std.logic.arithmetic.Claims.NoClaims", 0, &[]);
         let mut proof = (self.n.truth, self.n.refl);
         for (x, f) in used.iter().rev() {
             let Fact::Le(l, h, _) = f else { return None };
@@ -701,7 +701,9 @@ impl<'a> Walk<'a> {
                 self.signed(&l.shape, &mut ctx),
                 self.signed(&h.shape, &mut ctx),
             );
-            claims = self.lg.app("std.arith.Claims.Claim", 0, &[sl, sh, claims]);
+            claims = self
+                .lg
+                .app("std.logic.arithmetic.Claims.Claim", 0, &[sl, sh, claims]);
             let p = self.le(l.e, h.e);
             proof = (self.both(p, proof.0), self.pair(p, proof.0, *x, proof.1));
         }
@@ -712,27 +714,27 @@ impl<'a> Walk<'a> {
         let ctx: Vec<ExprId> = ctx.iter().map(|i| self.atoms[*i].0).collect();
         let ctx = self.items(self.n.int, &ctx);
         let args = [ctx, claims, sa, sb, cert, self.n.refl, proof.1];
-        Some(self.lg.app("std.arith.claimsGive", 0, &args))
+        Some(self.lg.app("std.logic.arithmetic.claimsGive", 0, &args))
     }
 
     fn signed(&mut self, s: &Shape, ctx: &mut Vec<usize>) -> ExprId {
         let two = |w: &mut Self, name: &str, a: &Shape, b: &Shape, ctx: &mut Vec<usize>| {
             let (a, b) = (w.signed(a, ctx), w.signed(b, ctx));
-            w.lg.app(&format!("std.arith.Signed.{name}"), 0, &[a, b])
+            w.lg.app(&format!("std.logic.arithmetic.Signed.{name}"), 0, &[a, b])
         };
         let whole = |w: &mut Self, name: &str, n: u128| {
             let n = w.lg.nat_wide(n);
             let t = w.lg.app(name, 0, &[n]);
-            w.lg.app("std.arith.Signed.Whole", 0, &[t])
+            w.lg.app("std.logic.arithmetic.Signed.Whole", 0, &[t])
         };
         match s {
-            Shape::Num(n) => whole(self, "std.arith.Term.Num", *n),
+            Shape::Num(n) => whole(self, "std.logic.arithmetic.Term.Num", *n),
             Shape::Atom(i) => {
                 let at = ctx.iter().position(|j| j == i).unwrap_or_else(|| {
                     ctx.push(*i);
                     ctx.len() - 1
                 });
-                whole(self, "std.arith.Term.Atom", at as u128)
+                whole(self, "std.logic.arithmetic.Term.Atom", at as u128)
             }
             Shape::Plus(a, b) => two(self, "Total", a, b, ctx),
             Shape::Minus(a, b) => two(self, "Minus", a, b, ctx),

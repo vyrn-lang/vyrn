@@ -7,7 +7,7 @@ order: 3
 
 ## A file is a page {#files}
 
-[std/ui](/docs/std/ui.html) reads a directory at compile time and generates a router from its files:
+[std/web/pages](/docs/std/web/pages.html) reads a directory at compile time and generates a router from its files:
 
 | File | Address |
 |---|---|
@@ -17,9 +17,9 @@ order: 3
 | `pages/users/[id].vyx` | `/users/7` |
 
 ```vyrn
-import { pages } from "std/ui"
+import { pages } from "std/web/pages"
 import { route } from pages("./pages")
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 
 fn handle(req: Request) -> Response {
     return route(req)

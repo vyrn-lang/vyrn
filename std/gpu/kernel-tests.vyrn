@@ -1,0 +1,572 @@
+/// Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
+///
+/// They use each step of a `CheckedCode`, so a library that translates one for another
+/// target runs them on it:
+///
+/// ```vyrn
+/// for line in await integerKernels(dev) { print(line) }
+/// ```
+
+import { Kernels } from "std/gpu/kernels"
+import { float32Bits, float32FromBits } from "std/numbers"
+
+/// 32-bit FNV over a window, which runs past the end for the last lanes.
+fn hashAt(xs: read Array<Int32>, seed: Int64, at: Int64) -> Int64 {
+    let mut h = seed
+    let mut k = 0
+    while k < 32 {
+        let i = at + k
+        if i >= 0 && i < xs.length {
+            h = (h ^ Int64(xs[i])) * 1099511628211
+        }
+        k = k + 1
+    }
+    return h
+}
+
+/// Every wrapping operator at each width.
+fn mix8(a: Int8, i: Int8) -> Int8 {
+    return ((a * i - i) << 1) + ~a
+}
+
+fn mixU8(a: UInt8, i: UInt8) -> UInt8 {
+    return ((a * i - i) << 3) ^ (~a >> 2)
+}
+
+fn mix16(a: Int16, i: Int16) -> Int16 {
+    return -(a * i) >> 3
+}
+
+fn mixU16(a: UInt16, i: UInt16) -> UInt16 {
+    return (a * i - 7) >> 1
+}
+
+fn mix32(a: Int32, i: Int32) -> Int32 {
+    return (a * i) >> 5 ^ -(i << 9)
+}
+
+fn mixU32(a: UInt32, i: UInt32) -> UInt32 {
+    return (a * i) >> 5 | (i & 9)
+}
+
+fn mix64(a: Int64, i: Int64) -> Int64 {
+    return (a * i) >> 21 ^ -(i << 40)
+}
+
+fn mixU64(a: UInt64, i: UInt64) -> UInt64 {
+    return (a * i) >> 21
+}
+
+fn low(a: Int32, by: Int32) -> Int32 {
+    if by == 0 {
+        return a
+    }
+    return a % by
+}
+
+/// A remainder of each pair of signs; the callee guards the divisor.
+fn remainder(xs: read Array<Int32>, i: Int32) -> Int32 {
+    let mut out: Int32 = 0
+    for x in xs {
+        out = out * 31 + low(x, i)
+    }
+    return out
+}
+
+fn quotient(a: Int64, i: Int64) -> Int64 {
+    if i > 0 {
+        return a / i
+    }
+    return a / 7 - i / 3
+}
+
+fn quotientU(a: UInt32, i: UInt32) -> UInt32 {
+    if i > 0 {
+        return a / i + a % i
+    }
+    return a / 10
+}
+
+fn quotient8(a: Int8, i: Int8) -> Int8 {
+    if i > 0 {
+        return a / i
+    }
+    return a % 7 - i % 16
+}
+
+/// Widens and narrows between each pair of kinds.
+fn convert(xs: read Array<Int8>, i: Int64) -> UInt32 {
+    if i < 0 || i >= xs.length {
+        return 0
+    }
+    let x = xs[i]
+    return UInt32(x) ^ UInt32(UInt16(x)) ^ UInt32(Int64(x) >> 9) ^ UInt32(UInt8(x))
+}
+
+/// The first place of `x`, by a loop that leaves early.
+fn find(xs: read Array<UInt16>, x: UInt16) -> Int64 {
+    let mut at = 0
+    for v in xs {
+        at = at + 1
+        if v < 3 {
+            continue
+        }
+        if v == x {
+            return at
+        }
+        if v == 9999 {
+            break
+        }
+    }
+    return -at
+}
+
+fn sumOf(xs: read Array<Int32>, scale: Int32) -> Int32 {
+    let mut s: Int32 = 0
+    for x in xs {
+        s = s + x * scale
+    }
+    return s
+}
+
+/// One callee over two arrays, so it is written once for each.
+fn differs(xs: read Array<Int32>, ys: read Array<Int32>, i: Int32) -> Bool {
+    return sumOf(xs, i) != sumOf(ys, i)
+}
+
+fn holds(flags: read Array<Bool>, want: Bool, i: Int64) -> Bool {
+    return i >= 0 && i < flags.length && flags[i] == want
+}
+
+fn above(a: UInt32, i: Int32) -> UInt8 {
+    return if a > 2147483648 && UInt32(i) > a { 'y' } else { 'n' }
+}
+
+/// Two locals that take each other's value in each turn.
+fn exchanged(a: Int32, i: Int32) -> Int32 {
+    let mut x = a
+    let mut y = i
+    for turn in 0..7 {
+        let was = x
+        x = y
+        y = was - Int32(turn)
+    }
+    return x * 3 + y
+}
+
+/// One callee called twice, and once inside the other call.
+fn twice(a: Int32, i: Int32) -> Int32 {
+    return low(low(a, i), 7) * 31 + low(i, 5)
+}
+
+/// An arm that would fail its check in each lane, and that none takes.
+fn guarded(xs: read Array<Int32>, go: Bool, i: Int64) -> Int32 {
+    return if go { xs[i + 1000] } else { Int32(i) }
+}
+
+/// Sums that round, one operation at a time: a device that contracts `a * x + s` differs.
+fn weigh(xs: read Array<Float32>, a: Float32, i: Int32) -> Float32 {
+    let mut s = Float32(i)
+    for x in xs {
+        s = s + a * x
+    }
+    return s
+}
+
+fn around(a: Float32, b: Float32, i: Int64) -> Float32 {
+    if i % 3 == 0 {
+        return a * b - 0.1
+    }
+    if i % 3 == 1 {
+        return -(a - b)
+    }
+    return Float32(i) + a
+}
+
+fn pick(xs: read Array<Float32>, i: Int64) -> Float32 {
+    if i < 0 || i >= xs.length {
+        return 0.5
+    }
+    return xs[i] * 0.75
+}
+
+fn unsigned(a: Float32, i: UInt64) -> Float32 {
+    return Float32(i) * a
+}
+
+/// `x` without its fraction, in each integer type. A value out of range gives the nearest integer
+/// of 64 bits first, and a NaN gives 0.
+fn cut(x: Float32) -> Cut {
+    return Cut { long: Int64(x), word: UInt32(x), byte: Int8(x), plain: UInt64(x) }
+}
+
+type Cut = { long: Int64, plain: UInt64, word: UInt32, byte: Int8 }
+
+/// Each comparison, a bit each; every one but `!=` is false on a NaN.
+fn ordered(xs: read Array<Float32>, a: Float32, i: Int64) -> UInt8 {
+    let mut bits: UInt8 = 0
+    if i >= 0 && i < xs.length {
+        let x = xs[i]
+        if x < a { bits = bits | 1 }
+        if x <= a { bits = bits | 2 }
+        if x > a { bits = bits | 4 }
+        if x >= a { bits = bits | 8 }
+        if x == a { bits = bits | 16 }
+        if x != a { bits = bits | 32 }
+    }
+    return bits
+}
+
+/// A literal that is a local's first value, and one under a sign.
+fn largest(xs: read Array<Float32>, i: Int32) -> Float32 {
+    let mut m: Float32 = 0.0
+    for x in xs {
+        if x > m { m = x }
+    }
+    if m == 0.0 { return -0.5 }
+    return m
+}
+
+/// The turns a point of the Mandelbrot set stays near 0: names that start as a literal.
+fn escape(x: Float32, i: Int32) -> UInt8 {
+    let y = Float32(i % 256) * 0.0078125 - 1.0
+    let mut a: Float32 = 0.0
+    let mut b: Float32 = -0.0
+    let mut n: UInt8 = 0
+    for turn in 0..50 {
+        let aa = a * a
+        let bb = b * b
+        if aa + bb < 4.0 {
+            b = a * b * 2.0 + y
+            a = aa - bb + x
+            n = n + 1
+        }
+    }
+    return n
+}
+
+type Window = { on: Bool, by: Int32, xs: Array<Int32>, low: Array<UInt8>, start: Int64 }
+
+/// The fields of a record, each a value or an array of its own in a kernel's code.
+fn seen(w: Window, i: Int64) -> Int64 {
+    let at = w.start + i
+    if at >= w.xs.length || at >= w.low.length {
+        return -1
+    }
+    return Int64(w.xs[at]) * 3 + Int64(w.low[at]) + if w.on { Int64(w.by) } else { 0 }
+}
+
+/// How many lanes a kernel runs: not a multiple of a common group size.
+fn runs() -> Int64 {
+    return 130
+}
+
+/// The `i`th input for an integer of `bits` bits: the edges of its type, then values spread
+/// over it.
+fn input(i: Int64, bits: Int64) -> Int64 {
+    let least = 1 << (bits - 1)
+    return match i {
+        0 => 0,
+        1 => 1,
+        2 => -1,
+        3 => least,
+        4 => least - 1,
+        5 => 3,
+        6 => least - 65,
+        7 => -65,
+        _ => i * 7046029254386353131 >> 7,
+    }
+}
+
+/// The `i`th `Float32`: values where a sum rounds, zeros, infinities and a NaN.
+fn float(i: Int64) -> Float32 {
+    return float32FromBits(match i {
+        0 => 0x3dcccccd,
+        1 => 0x3f7fffff,
+        2 => 0x80000000,
+        3 => 0x7f800000,
+        4 => 0x7fc00000,
+        5 => 0x7f7fffff,
+        6 => 0xbf800001,
+        7 => 0x4b7fffff,
+        _ => UInt32((i * 2654435769 & 0x81ffffff) | 0x3e000000),
+    })
+}
+
+/// The `i`th `Float32` with a subnormal as each second one.
+fn small(i: Int64) -> Float32 {
+    return if i % 2 == 0 {
+        float32FromBits(UInt32(i * 104729 % 8388608))
+    } else {
+        float32FromBits(UInt32(0x807fffff - i * 7919))
+    }
+}
+
+/// The elements a kernel reads in turn `turn`: 100, 1 or none.
+fn size(turn: Int64) -> Int64 {
+    return if turn % 3 == 0 { 100 } else if turn % 3 == 1 { 1 } else { 0 }
+}
+
+fn list<T>(n: Int64, f: fn(Int64) -> T) -> Array<T> {
+    let mut out: Array<T> = []
+    for i in 0..n { out.push(f(i)) }
+    return out
+}
+
+/// Adds to `wrong` the first lane of `f` whose result on `dev` is not the CPU's.
+fn compare<T: Eq, D: Kernels>(
+    dev: D,
+    name: String,
+    wrong: modify Array<String>,
+    f: fn(Int64) -> T effects trap,
+) {
+    let got = await dev.fill(runs(), f)
+    for i in 0..runs() {
+        if i >= got.length || got[i] != f(i) {
+            wrong.push("\{name}, lane \{i}")
+            return
+        }
+    }
+}
+
+/// The bits of `x`; a NaN's payload is open.
+fn bits(x: Float32) -> UInt32 {
+    return if x == x { float32Bits(x) } else { 0x7fc00000 }
+}
+
+/// [`compare`] for a kernel that makes a `Float32`.
+fn compareFloats<D: Kernels>(
+    dev: D,
+    name: String,
+    wrong: modify Array<String>,
+    f: fn(Int64) -> Float32 effects trap,
+) {
+    let got = await dev.fill(runs(), f)
+    for i in 0..runs() {
+        if i >= got.length || bits(got[i]) != bits(f(i)) {
+            wrong.push("\{name}, lane \{i}")
+            return
+        }
+    }
+}
+
+/// A record whose numbers stand in memory in another order than here, with bytes between two
+/// elements that are no number's.
+type Inner = { low: UInt8, high: Int64, on: Bool }
+type Shape = { tag: Int16, inner: Inner, count: UInt32 }
+
+fn shape(i: Int64) -> Shape {
+    let inner = Inner { low: UInt8(i * 3), high: i << 33, on: i % 3 == 1 }
+    return Shape { tag: Int16(0 - i), inner: inner, count: UInt32(i * i) }
+}
+
+/// A record changed by its fields and as a whole.
+fn turned(s: Shape, by: Int64) -> Shape {
+    let mut out = s
+    out.inner.high -= by
+    if s.inner.on {
+        out.inner = Inner { low: s.inner.low + 1, high: out.inner.high, on: s.count > 90 }
+    }
+    return out
+}
+
+/// The kernels with no `Float32` whose results on `dev` are not the CPU's, each with its first
+/// wrong lane. Empty if `dev` is right.
+export fn integerKernels<D: Kernels>(dev: D) -> Array<String> {
+    let mut wrong: Array<String> = []
+    for turn in 0..6 {
+        let a8 = Int8(input(turn, 8))
+        let i8 = Int8(input(turn + 2, 8))
+        let a16 = Int16(input(turn, 16))
+        let i16 = Int16(input(turn + 2, 16))
+        let a32 = Int32(input(turn, 32))
+        let i32 = Int32(input(turn + 2, 32))
+        let a64 = input(turn, 64)
+        let i64 = input(turn + 2, 64)
+        await compare(dev, "mix8", wrong, i -> mix8(a8, i8 + Int8(i)))
+        await compare(dev, "mixU8", wrong, i -> mixU8(UInt8(a8), UInt8(i8) + UInt8(i)))
+        await compare(dev, "mix16", wrong, i -> mix16(a16, i16 + Int16(i)))
+        await compare(dev, "mixU16", wrong, i -> mixU16(UInt16(a16), UInt16(i16) + UInt16(i)))
+        await compare(dev, "mix32", wrong, i -> mix32(a32, i32 + Int32(i)))
+        await compare(dev, "mixU32", wrong, i -> mixU32(UInt32(a32), UInt32(i32) + UInt32(i)))
+        await compare(dev, "mix64", wrong, i -> mix64(a64, i64 + i))
+        await compare(dev, "mixU64", wrong, i -> mixU64(UInt64(a64), UInt64(i64) + UInt64(i)))
+        await compare(dev, "quotient", wrong, i -> quotient(a64, i64 + i))
+        await compare(dev, "quotientU", wrong, i -> quotientU(UInt32(a32), UInt32(i32) + UInt32(i)))
+        await compare(dev, "quotient8", wrong, i -> quotient8(a8, i8 + Int8(i)))
+        await compare(dev, "above", wrong, i -> above(UInt32(a32), i32 + Int32(i)))
+
+        await compare(dev, "exchanged", wrong, i -> exchanged(a32, i32 + Int32(i)))
+        await compare(dev, "twice", wrong, i -> twice(a32, i32 + Int32(i)))
+
+        let n = size(turn)
+        let bytes = list(n, i -> Int8(input(i, 8)))
+        let halves = list(n, i -> UInt16(input(i, 16)))
+        let words = list(n, i -> Int32(input(i, 32)))
+        let others = list(n, i -> Int32(input(i + turn % 2, 32)))
+        let flags = list(n, i -> i % 3 == 0)
+        let h = UInt16(input(turn + 2, 16))
+        let first = turn * 7 - 14
+        await compare(dev, "convert", wrong, i -> convert(bytes, first + i))
+        await compare(dev, "find", wrong, i -> find(halves, h + UInt16(i)))
+        await compare(dev, "hashAt", wrong, i -> hashAt(words, a64, first + i))
+        await compare(dev, "remainder", wrong, i -> remainder(words, i32 + Int32(i)))
+        await compare(dev, "differs", wrong, i -> differs(words, others, i32 + Int32(i)))
+        await compare(dev, "holds", wrong, i -> holds(flags, turn < 3, first + i))
+        await compare(dev, "guarded", wrong, i -> guarded(words, turn > 9, i))
+        let w = Window {
+            on: turn % 2 == 0,
+            by: a32,
+            xs: words.copy(),
+            low: list(n, i -> UInt8(i * 3)),
+            start: turn,
+        }
+        await compare(dev, "seen", wrong, i -> seen(w, i))
+        let shapes = list(runs(), i -> shape(i + a64))
+        await compare(dev, "shape", wrong, i -> shape(i + a64))
+        await compare(dev, "turned", wrong, i -> turned(shapes[i], i64))
+    }
+    await loops(dev, wrong)
+    return wrong
+}
+
+/// The kernels of `Float32` whose results on `dev` are not the CPU's, each with its first wrong
+/// lane. Subnormals are apart, in [`subnormalKernels`].
+export fn floatKernels<D: Kernels>(dev: D) -> Array<String> {
+    let mut wrong: Array<String> = []
+    for turn in 0..9 {
+        let a = float(turn)
+        let b = float(turn + 2)
+        let xs = list(size(turn), i -> float(i))
+        let first = turn * 7 - 14
+        let far = Int32(input(turn + 2, 32))
+        await compareFloats(dev, "weigh", wrong, i -> weigh(xs, a, far + Int32(i)))
+        await compareFloats(dev, "around", wrong, i -> around(a, b, first + i))
+        await compareFloats(dev, "pick", wrong, i -> pick(xs, first + i))
+        await compareFloats(
+            dev,
+            "unsigned",
+            wrong,
+            i -> unsigned(a, UInt64(input(turn + 2, 64)) + UInt64(i)),
+        )
+        await compareFloats(dev, "largest", wrong, i -> largest(xs, far + Int32(i)))
+        await compare(dev, "ordered", wrong, i -> ordered(xs, a, first + i))
+        await compare(dev, "escape", wrong, i -> escape(a, far + Int32(i)))
+        // Each exponent, with the least, the largest and a middle fraction, and both signs.
+        let word = UInt32(turn % 3 * 4194303 + turn % 2 * 2147483648 + turn / 3 * 838860800)
+        await compare(dev, "cut", wrong, i -> cut(float32FromBits(word + UInt32(i * 8388608))))
+    }
+    return wrong
+}
+
+/// The kernels of `Float32` that read or make a subnormal and whose results on `dev` are not
+/// the CPU's. A device that takes a subnormal as zero has some.
+export fn subnormalKernels<D: Kernels>(dev: D) -> Array<String> {
+    let mut wrong: Array<String> = []
+    let xs = list(100, i -> small(i))
+    for turn in 0..4 {
+        let a = small(turn)
+        let b = small(turn + 1)
+        await compareFloats(dev, "around", wrong, i -> around(a, b, i))
+        await compareFloats(dev, "pick", wrong, i -> pick(xs, i))
+        await compareFloats(dev, "weigh", wrong, i -> weigh(xs, a, 0))
+        await compare(dev, "ordered", wrong, i -> ordered(xs, a, i))
+    }
+    return wrong
+}
+
+fn differ<T: Eq>(name: String, wrong: modify Array<String>, got: Array<T>, want: Array<T>) {
+    for i in 0..want.length {
+        if i >= got.length || got[i] != want[i] {
+            wrong.push("\{name}, element \{i}")
+            return
+        }
+    }
+}
+
+/// `parallel` loops that store elements of each width, and join values to shared ones.
+fn loops<D: Kernels>(dev: D, wrong: modify Array<String>) {
+    let n = runs()
+    let mut bytes = list(n, i -> UInt8(i))
+    let mut halves = list(n, i -> Int16(i))
+    let mut words = list(n, i -> UInt32(i))
+    let mut longs = list(n, i -> i)
+    let mut flags = list(n, i -> false)
+    await parallel i in dev.lanes(n) {
+        if i % 3 != 0 { bytes[i] = UInt8(i * 7) }
+        halves[i] = halves[i] * Int16(i)
+        words[i] = words[i] ^ 0xffff0000
+        longs[i] = longs[i] - 5
+        flags[i] = i % 2 == 1
+    }
+    differ(
+        "a store of UInt8",
+        wrong,
+        bytes,
+        list(n, i -> if i % 3 != 0 { UInt8(i * 7) } else { UInt8(i) }),
+    )
+    differ("a store of Int16", wrong, halves, list(n, i -> Int16(i) * Int16(i)))
+    differ("a store of UInt32", wrong, words, list(n, i -> UInt32(i) ^ 0xffff0000))
+    differ("a store of Int64", wrong, longs, list(n, i -> i - 5))
+    differ("a store of Bool", wrong, flags, list(n, i -> i % 2 == 1))
+
+    let mut shapes = list(n, i -> shape(i))
+    await parallel i in dev.lanes(n) {
+        if i % 4 == 0 {
+            shapes[i] = turned(shapes[i], i)
+        } else {
+            shapes[i].inner.low ^= 255
+        }
+        shapes[i].tag -= 9
+    }
+    let mut want = list(n, i -> shape(i))
+    for i in 0..n {
+        if i % 4 == 0 {
+            want[i] = turned(want[i], i)
+        } else {
+            want[i].inner.low ^= 255
+        }
+        want[i].tag -= 9
+    }
+    differ("a store of a record", wrong, shapes, want)
+
+    let mut sum8 = list(4, i -> UInt8(250))
+    let mut sum16 = list(3, i -> Int16(32000))
+    let mut sum32 = list(3, i -> Int32(2147483600))
+    let mut sum64 = list(3, i -> 0)
+    let mut or64 = list(3, i -> 0)
+    let mut and16 = list(3, i -> UInt16(65535))
+    let mut xor32 = 5
+    await parallel i in dev.lanes(n) {
+        sum8[i % 4] += UInt8(i)
+        sum16[i % 3] += Int16(i)
+        sum32[i % 3] -= Int32(i)
+        sum64[i % 3] += i << 30
+        or64[i % 3] = or64[i % 3] | 1 << i % 60
+        and16[i % 3] = and16[i % 3] & UInt16(65535 - i % 8)
+        xor32 = xor32 ^ i
+    }
+    let mut want8 = list(4, i -> UInt8(250))
+    let mut want16 = list(3, i -> Int16(32000))
+    let mut want32 = list(3, i -> Int32(2147483600))
+    let mut want64 = list(3, i -> 0)
+    let mut wantOr = list(3, i -> 0)
+    let mut wantAnd = list(3, i -> UInt16(65535))
+    let mut wantXor = 5
+    for i in 0..n {
+        want8[i % 4] += UInt8(i)
+        want16[i % 3] += Int16(i)
+        want32[i % 3] -= Int32(i)
+        want64[i % 3] += i << 30
+        wantOr[i % 3] = wantOr[i % 3] | 1 << i % 60
+        wantAnd[i % 3] = wantAnd[i % 3] & UInt16(65535 - i % 8)
+        wantXor = wantXor ^ i
+    }
+    differ("a sum of UInt8", wrong, sum8, want8)
+    differ("a sum of Int16", wrong, sum16, want16)
+    differ("a sum of Int32", wrong, sum32, want32)
+    differ("a sum of Int64", wrong, sum64, want64)
+    differ("an or of Int64", wrong, or64, wantOr)
+    differ("an and of UInt16", wrong, and16, wantAnd)
+    differ("an xor of Int64", wrong, [xor32], [wantXor])
+}

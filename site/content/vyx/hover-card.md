@@ -19,7 +19,7 @@ On a phone, a tap follows the link, and the card is not shown. Do not put inform
 
 ## What it may hold {#content}
 
-The link is part of a line of text, and HTML allows text, links and images there. A `<p>` or a `<div>` in the card is reported by [std/vyx-hints](/docs/std/vyx-hints.html).
+The link is part of a line of text, and HTML allows text, links and images there. A `<p>` or a `<div>` in the card is reported by [std/vyx/hints](/docs/std/vyx/hints.html).
 
 ## Props {#props}
 

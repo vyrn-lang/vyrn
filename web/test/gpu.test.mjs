@@ -35,10 +35,10 @@ test("an exception as a kernel starts ends its loop as failed", async () => {
   const memory = { buffer: new ArrayBuffer(65536) };
   const waits = [];
   const { vyrn_gpu_work: work } = await library({ memory: () => memory, wait: (p) => waits.push(p), named: "" });
-  const table = new Int32Array(memory.buffer, AT, 80);
+  const table = new BigInt64Array(memory.buffer, AT, 38);
   const ask = (...words) => {
-    table.fill(0);
-    table.set(words);
+    table.fill(0n);
+    table.set(words.map(BigInt));
     return work(AT, BigInt(words.length));
   };
 
@@ -48,10 +48,10 @@ test("an exception as a kernel starts ends its loop as failed", async () => {
   ask(AT, LAND, 0, 0, 0, 0, 0, 256, ARRAY, 64, 0);
   await waits[0];
   ask(AT, LAND, 0, 0, 0, 0, 0, 256, ARRAY, 64, 0);
-  assert.equal(table[11], FAILED);
+  assert.equal(table[11], BigInt(FAILED));
   assert.equal(scopes, 0);
 
   ask(AT, WHY);
-  const text = new TextDecoder().decode(new Uint8Array(memory.buffer, AT + 24, table[5]));
+  const text = new TextDecoder().decode(new Uint8Array(memory.buffer, AT + 48, Number(table[5])));
   assert.equal(text, "no room for a module");
 });

@@ -100,7 +100,7 @@ fn a_place_store_owns_what_it_displaces() {
 }
 
 /// A take sharing a loop with a store refuses the store unless the binding's
-/// `let` is inside that loop: the back edge re-initializes it (`std/graphql`'s
+/// `let` is inside that loop: the back edge re-initializes it (`std/web/graphql`'s
 /// alias path leaked one copy per alias).
 #[test]
 fn a_loop_local_store_owns_past_a_same_loop_take() {

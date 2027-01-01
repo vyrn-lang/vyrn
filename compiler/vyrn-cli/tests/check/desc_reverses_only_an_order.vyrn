@@ -1,4 +1,4 @@
-import { Desc } from "std/order"
+import { Desc } from "std/sorting"
 
 type Down = Desc<Int64>
 

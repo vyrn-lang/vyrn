@@ -1,9 +1,9 @@
 /// Squares of one color each, whose pixels say what a pipeline did with them.
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
-import { Kernels } from "std/kernels"
-import { Ink, Pipeline, Pixel, Placed, Renderer, ink, nothing, solid } from "std/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/vector"
+import { Kernels } from "std/gpu/kernels"
+import { Ink, Pipeline, Pixel, Placed, Renderer, ink, nothing, solid } from "std/graphics/scene"
+import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
 
 type Square = { x: Float32, y: Float32, size: Float32, depth: Float32, color: Vec3 }
 

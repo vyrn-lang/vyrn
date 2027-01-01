@@ -1,13 +1,28 @@
 /// The shelf store: owns the `books` module state and the stateful procedure
 /// bodies. It imports its wire types from wire.vyrn and exports its accessors;
 /// the contract delegates every procedure here.
-import { BookId, Rating, Stars, Title, Url, Tag, Book, IdReq, AddBookReq, RateReq, BookList, BookResult, DeleteResult, TagCounts } from "../shared/wire"
+import {
+    BookId, Rating, Stars, Title, Url, Tag, Book, IdReq, AddBookReq, RateReq, BookList, BookResult,
+    DeleteResult, TagCounts,
+} from "../shared/wire"
 import { assert, assertEq } from "std/assert"
 
 let mut books: Array<Book> = [
-    Book { id: 0, title: "The Pragmatic Programmer", url: "https://pragprog.com/titles/tpp20", tags: ["reference", "web"], rating: 5 },
+    Book {
+        id: 0,
+        title: "The Pragmatic Programmer",
+        url: "https://pragprog.com/titles/tpp20",
+        tags: ["reference", "web"],
+        rating: 5,
+    },
     Book { id: 1, title: "Dune", url: "https://example.com/dune", tags: ["fiction"], rating: 4 },
-    Book { id: 2, title: "SICP", url: "https://mitpress.mit.edu/sicp", tags: ["reference"], rating: 0 },
+    Book {
+        id: 2,
+        title: "SICP",
+        url: "https://mitpress.mit.edu/sicp",
+        tags: ["reference"],
+        rating: 0,
+    },
 ]
 let mut nextId: Int64 = 3
 

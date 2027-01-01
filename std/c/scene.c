@@ -1,5 +1,5 @@
-/* Draws with shaders: the C of `std/scene`. The device and its queue are those of `gpu.c`, so a
-   draw and a kernel share one. The module's side of the contract is `std/spirv`. Each failure is
+/* Draws with shaders: the C of `std/graphics/scene`. The device and its queue are those of `gpu.c`, so a
+   draw and a kernel share one. The module's side of the contract is `std/gpu/spirv`. Each failure is
    an answer of 0 or -1 with a reason in `g_why`. */
 #include "scene.h"
 #include "gpu.h"
@@ -52,7 +52,7 @@ static PFN_vkCmdDrawMeshTasksEXT vkCmdDrawMeshTasksEXT;
 /* The frames the program is ahead of the device. */
 #define AHEAD 2
 #define MOST_SHOWN 16
-/* The bindings a shader has (`std/spirv`): in set 0 the slots and arrays, and in set 1 the list of
+/* The bindings a shader has (`std/gpu/spirv`): in set 0 the slots and arrays, and in set 1 the list of
    pictures and the ways to read one. From its low bits up a `Picture` is its way (2 bits),
    its place in the list (6) and the renderer. */
 #define MOST_ARRAYS 15
@@ -577,7 +577,7 @@ static bool new_frame(const struct scene* s, struct frame* f) {
            good(vkCreateSemaphore(g_device, &semaphore, NULL, &f->taken), "vkCreateSemaphore");
 }
 
-/* What a command hands its shaders (`std/spirv`): the first patch, how many there are, and how bright
+/* What a command hands its shaders (`std/gpu/spirv`): the first patch, how many there are, and how bright
    the first picture is drawn. */
 struct pushed {
     uint64_t from, count;
@@ -1041,23 +1041,26 @@ static VkDescriptorSet list_of(struct scene* s, struct frame* f) {
     return s->list = set;
 }
 
-int32_t vyrn_scene_work(const int32_t* work, int64_t words) {
+int32_t vyrn_scene_work(const int64_t* work, int64_t words) {
     struct scene* s = find(work[VYRN_WORK_DEVICE]);
     if (!s) return 0;
     if (!s->layers) return because("there is no open frame");
     struct frame* f = &s->frames[s->turn % AHEAD];
-    const uint8_t* memory = (const uint8_t*)work - (uint32_t)work[VYRN_WORK_AT];
+    const uint8_t* memory = (const uint8_t*)work - (size_t)work[VYRN_WORK_AT];
     const VkDescriptorSet sets[2] = {new_set(&f->sets, s->layout_of_set, SETS, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, MOST_ARRAYS + 1), list_of(s, f)};
     if (!sets[0] || !sets[1]) return 0;
     VkDescriptorBufferInfo arrays[MOST_ARRAYS];
     uint32_t n = 0, number;
-    memcpy(&number, memory + (uint32_t)work[VYRN_WORK_NUMBER], sizeof number);
+    memcpy(&number, memory + (size_t)work[VYRN_WORK_NUMBER], sizeof number);
     for (int64_t at = VYRN_WORK_SPANS; at + 3 <= words; at += 3) {
-        const uint32_t *span = (const uint32_t*)&work[at], len = span[1];
+        const uint64_t* span = (const uint64_t*)&work[at];
         if ((span[2] & 15) == VYRN_SPAN_RESULTS) continue;
+        /* No buffer of a device holds more. */
+        if (span[1] > UINT32_MAX) return because("an array is too large for a device");
+        const uint32_t len = (uint32_t)span[1];
         if (n == MOST_ARRAYS) return because("a shader reads at most %d arrays", MOST_ARRAYS - 1);
         /* What a kernel left on the device is there already. */
-        const uint64_t kept = number ? g_gpu->kept(g_gpu->gpu, (uint64_t)number << 32 | span[0], len) : 0;
+        const uint64_t kept = number ? g_gpu->kept(g_gpu->gpu, number, span[0], len) : 0;
         if (kept == VYRN_KEPT_LOST) return because("the device lost an array");
         if (kept) {
             arrays[n++] = (VkDescriptorBufferInfo){(VkBuffer)kept, 0, VK_WHOLE_SIZE};

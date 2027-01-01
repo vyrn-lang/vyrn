@@ -7,7 +7,7 @@
 //! that fails is an error at that element, not a backtrack. `@e` backtracks over a
 //! committed failure; `&e` and `!e` never commit. A refusal is
 //! `^Row(hole=source)@anchor`: it names a row and fills its holes, and the host
-//! renders the sentence. `std/syntax.syntax` is the file format,
+//! renders the sentence. `std/generator/syntax.syntax` is the file format,
 //! written in itself.
 //!
 //! Entry points: [`load`] reads a grammar, [`lexer`] writes its lexical rules as
@@ -230,6 +230,9 @@ pub struct Grammar {
     /// The rows a `row` line names, with their holes: the host's tree builder or a
     /// reader raises them.
     builder: BTreeMap<Rc<str>, Vec<Rc<str>>>,
+    /// What each `group` line calls the lists its rules hold, for a reader that lays text
+    /// out. A rule is in one group at most.
+    groups: Vec<(String, Vec<RuleId>)>,
 }
 
 impl Grammar {
@@ -292,7 +295,7 @@ mod tests {
 
     #[test]
     fn the_loader_reads_the_format_grammar_and_vyrn() {
-        assert!(load(&text("../../std/syntax.syntax")).is_ok());
+        assert!(load(&text("../../std/generator/syntax.syntax")).is_ok());
         assert!(load(&text("vyrn.syntax")).is_ok());
     }
 

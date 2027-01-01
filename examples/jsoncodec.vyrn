@@ -2,7 +2,7 @@
 
 import { print } from "std/io"
 
-type Age = Int64 where value >= 0 && value <= 130
+type Age = Int64 where 0 <= value <= 130
 
 type Username = String where value.byteLength >= 1
 
@@ -19,7 +19,7 @@ type User = { name: Username, age: Age, role: Role, nick: Option<String> }
 fn report(issues: Array<Issue>) -> Int64 {
     let mut i = 0
     for issue in issues {
-        print("\{issues[i].key} | \{issues[i].path} | \{issues[i].message}")
+        print("\{issues[i].rule} | \{issues[i].path} | \{issues[i].message()}")
         i = i + 1
     }
     return issues.length

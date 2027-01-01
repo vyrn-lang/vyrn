@@ -1,5 +1,5 @@
 // The client boot for the fullstack home page. The HTML surface is
-// server-rendered by a std/ui page; this module runs the interactive RPC demo
+// server-rendered by a std/web/pages page; this module runs the interactive RPC demo
 // (client.wasm + vyrn-dom + the RPC transport).
 import { mount } from "/vyrn-runtime/vyrn-dom.js";
 import { makeRpcTransport } from "/vyrn-runtime/vyrn-rpc.js";

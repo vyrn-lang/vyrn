@@ -16,5 +16,5 @@ json.type |  | expected one of `Circle`, `Rect`, `Nothing`, found string
 json.type |  | expected one of `Circle`, `Rect`, `Nothing`, found object
 json.type | Circle.value | expected integer, found string
 json.type | Rect | expected object, found number
-validate | Circle.value | validation failed for `Radius`
+Radius | Circle.value | validation failed for `Radius`
 json.type |  | expected one of `Ok`, `Err`, found string

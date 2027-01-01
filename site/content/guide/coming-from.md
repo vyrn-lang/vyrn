@@ -77,7 +77,7 @@ Read [Values](/guide/values.html), then [Ownership](/guide/ownership.html) and [
 | `if err != nil { return err }` | `?` |
 | `defer f.Close()` | `impl Owned`, whose `release` is called at the end of the block |
 | `go f(x)` | `fork f(x)`, which returns a task you can join or cancel |
-| goroutines on several cores | [std/par](/guide/threads.html) |
+| goroutines on several cores | [std/parallel](/guide/threads.html) |
 | `nil` | `Option<T>` |
 
 Read [Unions and match](/guide/unions.html), then [Errors](/guide/errors.html).

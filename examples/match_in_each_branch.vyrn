@@ -10,17 +10,29 @@ type Name = Known | Unknown
 
 fn shown(n: consume Name, loud: Bool) -> String {
     let said = if loud {
-        match n { Known(t) => t + "!", Unknown => "who!" }
+        match n {
+            Known(t) => t + "!",
+            Unknown => "who!",
+        }
     } else {
-        match n { Known(t) => t, Unknown => "who" }
+        match n {
+            Known(t) => t,
+            Unknown => "who",
+        }
     }
     return said
 }
 
 fn first(n: consume Name, m: consume Name, swap: Bool) -> String {
     return match n {
-        Known(a) => if swap { match m { Known(b) => b, Unknown => a } } else { a },
-        Unknown => match m { Known(b) => b, Unknown => "nobody" },
+        Known(a) => if swap { match m {
+            Known(b) => b,
+            Unknown => a,
+        } } else { a },
+        Unknown => match m {
+            Known(b) => b,
+            Unknown => "nobody",
+        },
     }
 }
 

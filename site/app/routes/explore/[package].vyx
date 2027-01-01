@@ -2,7 +2,7 @@
 import { text, toMarkup } from "std/html"
 import { openHref } from "../../github"
 import { Package, Artifact, packageBlurb, packageKnown, packages, packageOf, packageDeps, packageSource, offerOf, addCommand, artifactsOf, packageReadme } from "../../packages"
-import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/ui"
+import { Head, PageError, ParamQuery, notFound, paramQuery } from "std/web/pages"
 import { pageHeadWith } from "../../nav"
 params { package: String }
 

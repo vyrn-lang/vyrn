@@ -1,4 +1,6 @@
-import { FileError, listDir, fileInfo, createDir, writeFile, removeFile, removeDir } from "std/fs"
+import {
+    FileError, listDir, fileInfo, createDir, writeFile, removeFile, removeDir,
+} from "std/files"
 import { print } from "std/io"
 
 fn walk(dir: String, out: modify Array<String>) -> Result<Int64, FileError> {

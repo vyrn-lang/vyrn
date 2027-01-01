@@ -1,6 +1,6 @@
 // A header's value holds no line's end, so text from a request adds no header.
 
-import { Request, Response } from "std/message"
+import { Request, Response } from "std/http"
 import { print } from "std/io"
 
 fn handle(req: Request) -> Response {

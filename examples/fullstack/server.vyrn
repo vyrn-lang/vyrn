@@ -9,10 +9,10 @@
 ///
 /// `vyrn dev` serves this alongside the built client wasm + the `public/` static
 /// assets (style.css, app.js); `vyrn serve server.vyrn` runs just this.
-import { Request, Response } from "std/message"
-import { rpc } from "std/rpc"
+import { Request, Response } from "std/http"
+import { rpc } from "std/web/rpc"
 import { rpcHandle } from rpc("./server/api")
-import { pages } from "std/ui"
+import { pages } from "std/web/pages"
 import { route } from pages("./server/pages")
 import { print } from "std/io"
 

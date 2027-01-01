@@ -181,7 +181,7 @@ deterministic in-`main` loop, so it is a normal three-way parity citizen
 
 ## Typed RPC — the browser client
 
-Two more zero-dependency runtimes turn a `std/rpc` `rpcClient` wasm module into a
+Two more zero-dependency runtimes turn a `std/web/rpc` `rpcClient` wasm module into a
 typed browser client. They build only on the `extern` import/export ABI above —
 no framework, nothing new in the shim.
 
@@ -249,21 +249,21 @@ Architecture, host-side:
 
 - **render:** `mount(bytes, el, opts)` instantiates and calls the exported
   `vyrnPatch()`, at mount and after every event. It answers the ops of
-  `std/htmldiff`'s `diff` from the tree it last returned, starting from `Empty`, and
+  `std/html/diff`'s `diff` from the tree it last returned, starting from `Empty`, and
   the host applies them. A child keeps its DOM node by key, or by its place among
   the children without one, so focus, caret and typed text survive.
 - **new mount:** `app.remount(el)` builds the exported `vyrnView()`
   under another element and keeps the instance.
 - **events:** one delegated listener per event type on the mount root. The host
   sends `vyrnEvent()` the event's name, the place of its element in the view and
-  what it carries, and [`std/dom`](../std/dom.vyrn) runs the handlers the view
+  what it carries, and [`std/web/dom`](../std/web/dom.vyrn) runs the handlers the view
   holds there and on each element around it. `stopEvent()` ends that climb and
   `preventDefault()` keeps the browser from its own response, which a `submit`
   always does. An event that does not bubble (`focus`, `mouseenter`) reaches its
   own element alone. An event a render causes is handled after that render.
-  [`std/event`](../std/event.vyrn) has what each kind of event carries.
+  [`std/html/events`](../std/html/events.vyrn) has what each kind of event carries.
 - **component state:** a `.vyx` component's `state` block is kept per copy in
-  [`std/viewstate`](../std/viewstate.vyrn), and `patchView` drops the state of a copy
+  [`std/html/component-state`](../std/html/component-state.vyrn), and `patchView` drops the state of a copy
   the new view leaves out.
 - **subscriptions:** the app may export `vyrnSubs()` (= `subscribeTo(subs())`) of
   `every(ms, run)` and `keydown(key, run)`; the host reconciles the names it gets
@@ -273,7 +273,7 @@ Architecture, host-side:
   returned for disappear; a changed name does both.
 
 ```vyrn
-import { fireEvent, mountedView, patchView } from "std/dom"
+import { fireEvent, mountedView, patchView } from "std/web/dom"
 
 export extern fn vyrnPatch() -> String { return patchView(view()) }
 export extern fn vyrnView() -> String { return mountedView() }
