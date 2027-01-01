@@ -2393,6 +2393,10 @@ const SPAN_CHANGED: i32 = 2;
 const SPAN_PARTS: i32 = 1 << 16;
 /// The bit of the role of an array that other code may write while the kernel runs.
 const SPAN_LOOSE: i64 = 17;
+/// What the host adds to the role of an array a loop changes that a device held: the device alone
+/// has it from here on, or the program's memory does.
+const SPAN_STAYS: i64 = 1 << 18;
+const SPAN_HERE: i64 = 1 << 19;
 /// A kernel the program waits for, which may read its arrays where they are (`gpu.h`).
 const HOW_LENT: i64 = 3;
 
@@ -14246,7 +14250,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     body: inner, lanes, ..
                 } => {
                     let out = match lanes {
-                        Some(l) => self.turns_out(m, b, *l, body.names[l.turn.index()].line)?,
+                        Some(l) => {
+                            let line = body.names[l.turn.index()].line;
+                            self.take_turns_home(m, b, *l, inner, line)?;
+                            self.turns_out(m, b, *l, line)?
+                        }
                         None => false,
                     };
                     let over = self.core_w.over.len();
@@ -15298,28 +15306,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ty
             }
             Away::Home => {
-                let n = b.local(ValType::I64);
-                arr_capacity(b, xs);
-                b.ins(&Instruction::I64Const(0))
-                    .ins(&Instruction::I64LtS)
-                    .ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                self.ask(b, &hosts, Asked::Home, None, (from, bytes));
-                b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
-                arr_count(b, xs);
-                b.ins(&Instruction::LocalSet(n))
-                    .ins(&Instruction::LocalGet(xs))
-                    .ins(&Instruction::LocalGet(n))
-                    .ins(&Instruction::I64Store(at(arr_len())))
-                    .ins(&Instruction::LocalGet(xs))
-                    .ins(&Instruction::LocalGet(n))
-                    .ins(&Instruction::I64Store(at(arr_cap())))
-                    .ins(&Instruction::I32Const(1))
-                    .ins(&Instruction::Else)
-                    .ins(&Instruction::I32Const(0))
-                    .ins(&Instruction::End)
-                    .ins(&Instruction::Else)
-                    .ins(&Instruction::I32Const(1))
-                    .ins(&Instruction::End);
+                self.bring_home(b, &hosts, xs, (from, bytes));
                 Type::Bool
             }
             Away::About => {
@@ -15358,6 +15345,70 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Away::Ask | Away::Element => unreachable!(),
         })
+    }
+
+    /// Copies the array at the local `xs` back if the device alone has it, where `pair` holds the
+    /// bytes the host names it by, and pushes whether its elements are here.
+    fn bring_home(&mut self, b: &mut Frame, hosts: &[u32], xs: u32, pair: (u32, u32)) {
+        arr_capacity(b, xs);
+        b.ins(&Instruction::I64Const(0))
+            .ins(&Instruction::I64LtS)
+            .ins(&Instruction::If(BlockType::Result(ValType::I32)));
+        self.ask(b, hosts, Asked::Home, None, pair);
+        b.ins(&Instruction::If(BlockType::Result(ValType::I32)));
+        let n = b.local(ValType::I64);
+        arr_count(b, xs);
+        b.ins(&Instruction::LocalSet(n));
+        for off in [arr_len(), arr_cap()] {
+            b.ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Store(at(off)));
+        }
+        b.ins(&Instruction::I32Const(1))
+            .ins(&Instruction::Else)
+            .ins(&Instruction::I32Const(0))
+            .ins(&Instruction::End)
+            .ins(&Instruction::Else)
+            .ins(&Instruction::I32Const(1))
+            .ins(&Instruction::End);
+    }
+
+    /// Readies the array of `elem` at the local `xs` for turns that write it here: it comes back
+    /// if the device alone has it, and no device holds what it was. One that is lost stays away,
+    /// and the turns stop at their first index of it.
+    fn take_home(
+        &mut self,
+        b: &mut Frame,
+        xs: u32,
+        elem: &Type,
+        written: bool,
+        line: usize,
+    ) -> Result<(), String> {
+        let hosts = self.device_hosts()?;
+        if hosts.is_empty() {
+            return Ok(());
+        }
+        let size = self.stride(elem, line)?;
+        let (from, bytes) = (b.local(ValType::I64), b.local(ValType::I64));
+        arr_data(b, xs);
+        b.i64_of_addr().ins(&Instruction::LocalSet(from));
+        arr_count(b, xs);
+        b.ins(&Instruction::I64Const(size.into()))
+            .ins(&Instruction::I64Mul)
+            .ins(&Instruction::LocalSet(bytes));
+        self.bring_home(b, &hosts, xs, (from, bytes));
+        if !written {
+            b.ins(&Instruction::Drop);
+            return Ok(());
+        }
+        b.ins(&Instruction::If(BlockType::Empty))
+            .ins(&Instruction::LocalGet(from))
+            .ins(&Instruction::I64Const(1))
+            .ins(&Instruction::I64Add)
+            .ins(&Instruction::LocalSet(bytes));
+        self.ask(b, &hosts, Asked::Drop, None, (from, bytes));
+        b.ins(&Instruction::Drop).ins(&Instruction::End);
+        Ok(())
     }
 
     /// Pushes whether the array at the local `xs`, whose elements are `elem`, may be module state
@@ -15755,6 +15806,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             b.ins(&Instruction::I64Store(at(0)));
         };
         let mut bound = 1 + u32::from(results.is_some());
+        let mut changed = Vec::new();
         for (i, t) in types.iter().enumerate() {
             let slot = slots + 8 * i as u32;
             // The kernel takes every sequence ([`crate::fncode`]), and each keeps its elements
@@ -15783,6 +15835,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     0 => 0,
                     is => is | self.span_parts(&w.elem),
                 };
+                if is != 0 && self.cx.resolve(t).array_of().is_some() {
+                    changed.push((w.data, span + 16));
+                }
                 let loose = b.local(ValType::I32);
                 match self.cx.resolve(t).array_of() {
                     Some(of) => self.is_state(m, b, w.data, &of.clone(), line)?,
@@ -15847,9 +15902,38 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalGet(l)).i64_of_addr();
             });
         }
-        b.slot(work)
-            .ins(&Instruction::Call(host))
-            .slot(lane + 16)
+        b.slot(work).ins(&Instruction::Call(host));
+        for (xs, role) in changed {
+            let n = b.local(ValType::I64);
+            let is = |b: &mut Frame, bits: i64| {
+                b.slot(role)
+                    .ins(&Instruction::I64Load(at(0)))
+                    .ins(&Instruction::I64Const(bits))
+                    .ins(&Instruction::I64And)
+                    .ins(&Instruction::I64Eqz);
+            };
+            is(b, SPAN_STAYS | SPAN_HERE);
+            b.ins(&Instruction::I32Eqz)
+                .ins(&Instruction::If(BlockType::Empty));
+            arr_count(b, xs);
+            b.ins(&Instruction::LocalSet(n))
+                .ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Const(0));
+            is(b, SPAN_STAYS);
+            b.ins(&Instruction::Select)
+                .ins(&Instruction::I64Store(at(arr_len())))
+                .ins(&Instruction::LocalGet(xs))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Const(0))
+                .ins(&Instruction::LocalGet(n))
+                .ins(&Instruction::I64Sub);
+            is(b, SPAN_STAYS);
+            b.ins(&Instruction::Select)
+                .ins(&Instruction::I64Store(at(arr_cap())))
+                .ins(&Instruction::End);
+        }
+        b.slot(lane + 16)
             .ins(&Instruction::I32Load(word_at(0)))
             .ins(&Instruction::I32GtU);
         Ok(())

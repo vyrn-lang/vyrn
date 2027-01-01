@@ -1255,7 +1255,12 @@ elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
 else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. With `how` 2 and 3 the array is away too, and the host
+kernel still copies nothing. A loop on one device that changes an array the device holds
+runs on a copy of the buffer, which takes the buffer's place once no lane failed (`stay`). The
+host says so in the binding's role (`VYRN_SPAN_STAYS`), and the emitter then writes the away header. For
+a loop on several devices the host first fills the block, and no device holds the array
+afterwards (`VYRN_SPAN_HERE`). A loop on the CPU asks for each array its turns index through
+`Away::Home` before them (`take_turns_home`), and makes the devices let go of those they write. With `how` 2 and 3 the array is away too, and the host
 waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
 number asks nothing. `get` asks for one element (`VYRN_ASKED_NEXT` with the count of them), which
 the host writes into its place in the block, and `arrayElement` reads it there although the

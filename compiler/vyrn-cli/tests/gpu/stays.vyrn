@@ -1,0 +1,136 @@
+//! `parallel` loops that change an array a device holds. It stays there, and every loop and
+//! kernel after it, on that device or on the CPU, sees what the last one wrote.
+
+import { print } from "std/io"
+import { Device, Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/gpu/kernels"
+
+fn hash(xs: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in xs {
+        s = s * 31 + x
+    }
+    return s
+}
+
+/// Two loops, the second of which reads what the first wrote.
+fn twice(dev: Device, n: Int64) -> Int64 {
+    let a = await dev.keep(n, i -> i * 7 % 101)
+    let mut out = await dev.keep(n, i -> 0)
+    await parallel i in dev.lanes(n) {
+        out[i] = a[i] + 1
+    }
+    await parallel i in dev.lanes(n) {
+        out[i] += a[i] * i
+    }
+    let one = await out.get(n - 1)
+    return hash(await out.toArray()) + one
+}
+
+/// The device and the CPU's threads in turns, over one array.
+fn inTurns(dev: Device, n: Int64) -> Int64 {
+    let mut out = await dev.keep(n, i -> i)
+    for round in 1..4 {
+        await parallel i in dev.lanes(n) {
+            out[i] = out[i] * 3 + round
+        }
+        await parallel i in Cpu.threads().lanes(n) {
+            out[i] = out[i] ^ i
+        }
+    }
+    let sum = await dev.reduceKept(out, 0, (x, y) -> x + y)
+    return sum + await out.get(3)
+}
+
+/// An array the program sent, windows of several elements, and an array of the program beside it.
+fn windows(dev: Device, n: Int64) -> Int64 {
+    let mut given: Array<Int64> = []
+    for i in 0..n * 3 {
+        given.push(i % 17)
+    }
+    let mut kept = dev.send(given)
+    let mut here: Array<Int64> = []
+    for i in 0..n {
+        here.push(0)
+    }
+    await parallel i in dev.lanes(n) {
+        for k in 0..3 {
+            kept[3 * i + k] += i * k
+        }
+        here[i] = kept[3 * i + 2]
+    }
+    let copied = kept.copy()
+    await parallel i in dev.lanes(n) {
+        kept[3 * i + 1] = copied[3 * i] + here[i]
+    }
+    return hash(await kept.toArray()) + hash(here) + hash(await copied.toArray())
+}
+
+/// Totals that any lane may update.
+fn counted(dev: Device, n: Int64) -> Int64 {
+    let data = await dev.keep(n, i -> i * 7919 % 1009)
+    let mut counts = await dev.keep(37, i -> i)
+    await parallel i in dev.lanes(n) {
+        counts[data[i] % 37] += i
+    }
+    await parallel i in dev.lanes(n) {
+        counts[data[i] % 37] += 1
+    }
+    return hash(await counts.toArray())
+}
+
+type Ball = { x: Int32, seen: Bool, weight: Int64 }
+type Table = { balls: DeviceArray<Ball>, step: Int32 }
+
+/// Records in a field of a parameter.
+fn moved(dev: Device, t: modify Table, n: Int64) {
+    await parallel i in dev.lanes(n) {
+        t.balls[i].x += t.step
+        t.balls[i].weight = Int64(t.balls[i].x) * 1000000007
+    }
+}
+
+fn records(dev: Device, n: Int64) -> Int64 {
+    let balls = await dev.keep(n, i -> Ball { x: Int32(i), seen: i % 2 == 0, weight: 0 })
+    let mut t = Table { balls: balls, step: 5 }
+    await moved(dev, t, n)
+    await moved(dev, t, n)
+    let last = await t.balls.get(n - 1)
+    return last.weight + Int64(last.x) + if last.seen { 1 } else { 0 }
+}
+
+/// Bytes, whose count no word of a device divides.
+fn bytes(dev: Device, n: Int64) -> Int64 {
+    let mut out = await dev.keep(n, i -> UInt8(i % 200))
+    await parallel i in dev.lanes(n) {
+        out[i] = UInt8(Int64(out[i]) * 3 % 251)
+    }
+    let mut s = 0
+    for x in await out.toArray() {
+        s = s * 31 + Int64(x)
+    }
+    return s
+}
+
+fn stops(dev: Device, n: Int64) {
+    let mut out = await dev.keep(n, i -> 100 - i)
+    await parallel i in dev.lanes(n) {
+        out[i] = 1000 / out[i]
+    }
+    print("\{await out.get(0)}")
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    for n in [1, 64, 1000] {
+        print("\{await twice(dev, n)}")
+    }
+    print("\{await inTurns(dev, 1000)}")
+    print("\{await windows(dev, 300)}")
+    print("\{await counted(dev, 5000)}")
+    print("\{await records(dev, 777)}")
+    print("\{await bytes(dev, 1003)}")
+    await stops(dev, 100)
+    await stops(dev, 1000)
+    return 0
+}

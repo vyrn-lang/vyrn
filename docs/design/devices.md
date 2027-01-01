@@ -143,7 +143,7 @@ reading has the effect `lane`, which only what a device runs may have. `get` cop
 element, after the kernels the device was given before.
 
 `dev.send(xs)` puts an array of the program's there, for more than one kernel to
-read. A `DeviceArray` never changes, so where it is shows in the time alone, and
+read. Only a `parallel` loop changes a `DeviceArray`, and every device then lets go of what it was. So where it is shows in the time alone, and
 on `Cpu.threads()` it is an array. `vyrn why --cost` names each array a run
 copies.
 

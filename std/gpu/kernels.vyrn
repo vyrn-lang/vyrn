@@ -117,8 +117,9 @@ intrinsic fn arrayCount<T>(xs: Array<T>) -> Int64
 intrinsic fn arrayForget<T>(xs: Array<T>)
 
 /// An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
-/// `await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
-/// changes, so where its elements are shows in the time alone.
+/// `await a.get(i)` brings one element back and `await a.toArray()` all of them. The
+/// turns of a `parallel` loop may write their own elements of it, and on its device these
+/// stay there too. Where its elements are shows in the time alone.
 export type DeviceArray<T> = { xs: Array<T> }
 
 // The words of a table about an array, and what they ask for (`gpu.h`).
@@ -180,6 +181,16 @@ fn lost() {
 impl<T> Index for DeviceArray<T> {
     fn at(read self, i: Int64) -> read T {
         // An array on the device alone has no length here.
+        if i >= self.xs.length && !arrayHeld(self.xs) {
+            lost()
+        }
+        return self.xs[i]
+    }
+}
+
+/// A turn of a `parallel` loop writes its own elements where they are, on the device too.
+impl<T> IndexStore for DeviceArray<T> {
+    fn atSet(modify self, i: Int64) -> modify T {
         if i >= self.xs.length && !arrayHeld(self.xs) {
             lost()
         }

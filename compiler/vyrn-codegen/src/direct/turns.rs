@@ -158,6 +158,37 @@ impl Turns {
 }
 
 impl<'p> Fn_<'_, 'p> {
+    /// Readies the arrays a device may hold for the turns of `inner`, unless a device runs them.
+    pub(super) fn take_turns_home(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        lanes: vyrn_frontend::core::Lanes,
+        inner: &[vyrn_frontend::core::St],
+        line: usize,
+    ) -> Result<(), String> {
+        let arrays = vyrn_lower::lanes::asked(self.body(), inner);
+        if arrays.is_empty() || self.device_hosts()?.is_empty() {
+            return Ok(());
+        }
+        self.core_val(m, b, &Val::Name(lanes.jobs), &Type::Int, line)?;
+        b.ins(&Instruction::I64Const(0))
+            .ins(&Instruction::I64GeS)
+            .ins(&Instruction::If(BlockType::Empty));
+        self.depth += 1;
+        for (array, written) in arrays {
+            let ty = self.core_read(m, b, &place_of(&array), line)?;
+            let xs = b.addr_local();
+            b.ins(&Instruction::LocalSet(xs));
+            if let Some(elem) = self.cx.resolve(&ty).into_array() {
+                self.take_home(b, xs, &elem, written, line)?;
+            }
+        }
+        self.depth -= 1;
+        b.ins(&Instruction::End);
+        Ok(())
+    }
+
     /// Calls the function that shares the turns of the loop `lanes` out, under the test that
     /// more than one thread may run them, and leaves its `else` open: the loop in order.
     /// `false`, with nothing written, where the turns can only run here.
@@ -1098,6 +1129,14 @@ impl Fn_<'_, '_> {
         }
         b.ins(&Instruction::I32Eqz)
             .ins(&Instruction::If(BlockType::Empty));
+        for c in captures.iter().filter(|c| c.written) {
+            self.project(b, c.param as u32, &given[c.param].ty, &c.path, t.line)?;
+            let xs = b.addr_local();
+            b.ins(&Instruction::LocalSet(xs));
+            if let Some(elem) = cx.resolve(&c.ty).into_array() {
+                self.take_home(b, xs, &elem, true, t.line)?;
+            }
+        }
         for i in 0..given.len() as u32 {
             b.ins(&Instruction::LocalGet(i));
         }

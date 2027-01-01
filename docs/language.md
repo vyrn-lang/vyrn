@@ -823,7 +823,7 @@ writes no state by its name, and a function may not be lent state as `modify` if
 array of the function's own and store it afterwards.
 
 The arrays the loop reads and writes are copied to the GPU, and those it writes
-are copied back. A `DeviceArray` the loop reads is there already. Outside a kernel `await a.get(i)`
+are copied back. A `DeviceArray` the loop reads is there already, and one it writes stays there. Outside a kernel `await a.get(i)`
 reads one of its elements and `await a.toArray()` all, and `a[i]` is refused. A turn may do
 what a function passed to `dev.fill` may, so it allocates nothing, and the
 elements it reads and writes are integers, `Bool` or, on a

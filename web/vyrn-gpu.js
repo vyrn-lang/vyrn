@@ -13,7 +13,7 @@ const TEXTS = { name: 0, driver: 1, id: 2 };
 const TELL = { kind: 38, maker: 39, largest: 40, memory: 41, free: 42, end: 43 };
 const NEXT = { good: 11, wait: 12 };
 const TURNS = { done: 0, run: 1, failed: 2 };
-const RESULTS = 1, CHANGED = 2;
+const RESULTS = 1, CHANGED = 2, STAYS = 1 << 18;
 // The lanes of a group, and the groups in a row of a dispatch.
 const GROUP = 64, ROW = 65535;
 const SOFTWARE = 4;
@@ -132,6 +132,7 @@ export async function library({ memory, wait, named }) {
     const groups = Math.ceil(count / GROUP);
     const all = await give((commands) => {
       const { layout, pipe } = pipeline(j.code, j.kinds);
+      for (const s of j.stays) commands.copyBufferToBuffer(s.was.buffer, 0, s.room.buffer, 0, even(s.n));
       const pass = commands.beginComputePass();
       pass.setPipeline(pipe);
       pass.setBindGroup(0, device.createBindGroup({ layout, entries: j.rooms.map((r, binding) => ({ binding, resource: { buffer: r.buffer } })) }));
@@ -151,12 +152,13 @@ export async function library({ memory, wait, named }) {
       let all = await lanes(j, 0, j.lanes, parts);
       if (!all || all.first === NONE) return all && all.parts;
       const lane = all.first;
-      if (device) j.spans.forEach((s, b) => { if (s.does === CHANGED) device.queue.writeBuffer(j.rooms[b].buffer, 0, padded(s.from, s.n)); });
+      if (device) j.spans.forEach((s, b) => { if (s.does === CHANGED && !s.stays) device.queue.writeBuffer(j.rooms[b].buffer, 0, padded(s.from, s.n)); });
       all = device && await lanes(j, lane, 1, []);
       if (all) because(textOf(j.code, all.text, all.number), true);
       return null;
     } finally {
       j.rooms.forEach(free);
+      j.stays.forEach((s) => free(s.was));
     }
   };
 
@@ -184,17 +186,31 @@ export async function library({ memory, wait, named }) {
     const over = spans.find((s) => s.n > most);
     if (over) return because(`an array takes ${over.n} bytes, and the page's GPU takes at most ${most}`);
     const code = new TextDecoder().decode(bytes(w[AT.code], w[AT.size]));
+    // The turns of a loop change a copy of an array the GPU holds, which then takes its place.
+    for (const [b, s] of spans.entries()) {
+      const h = s.does === CHANGED && kept.get(s.from);
+      if (!h) continue;
+      if (!h.good || h.busy || h.n !== s.n) return because("no GPU has an array it changes");
+      s.stays = true;
+      const role = words(at, count).subarray(AT.spans + 3 * b + 2);
+      role[0] |= BigInt(STAYS);
+    }
     const rooms = spans.map((s, b) => {
-      if (b === 0) return room(s.n);
+      if (b === 0 || s.stays) return room(s.n);
       if (s.does === RESULTS) return room(s.n);
       const h = s.does ? undefined : kept.get(s.from);
       return h && h.n === s.n ? use(h.room) : room(s.n, s.from);
     });
     const kinds = spans.map((s, b) => (b === 0 || s.does ? "storage" : "read-only-storage"));
-    const j = { code, rooms, kinds, spans, lanes: w[AT.lanes], slots: bytes(spans[0].from, spans[0].n).slice() };
+    const stays = spans.map((s, b) => ({ ...s, room: rooms[b] })).filter((s) => s.stays);
+    for (const s of stays) {
+      s.was = use(kept.get(s.from).room);
+      use(s.room);
+    }
+    const j = { code, rooms, kinds, stays, spans, lanes: w[AT.lanes], slots: bytes(spans[0].from, spans[0].n).slice() };
     if (isLoop) {
-      const changed = spans.map((s, b) => ({ ...s, b })).filter((s) => s.does === CHANGED);
-      const l = { number: ++lastLoop, changed, state: TURNS.run };
+      const changed = spans.map((s, b) => ({ ...s, b })).filter((s) => s.does === CHANGED && !s.stays);
+      const l = { number: ++lastLoop, changed, stays, state: TURNS.run };
       l.done = finish(j, changed.map((s) => [rooms[s.b].buffer, 0, s.n])).then((all) => {
         l.state = all ? TURNS.done : TURNS.failed;
         l.bytes = all;
@@ -280,8 +296,15 @@ export async function library({ memory, wait, named }) {
       words(at, AT.spans)[AT.how] = BigInt(l.number);
       if (l.state === TURNS.run) return answer(at, TURNS.run, l.done);
       l.bytes?.forEach((b, k) => bytes(l.changed[k].from, b.length).set(b));
+      if (l.state === TURNS.done) {
+        for (const s of l.stays) {
+          forget(s.from);
+          kept.set(s.from, { n: s.n, room: use(s.room), good: true, parts: new Map() });
+        }
+      }
       answer(at, l.state);
     }
+    l.stays.forEach((s) => free(s.room));
     loops = loops.filter((o) => o !== l);
     return 1;
   };

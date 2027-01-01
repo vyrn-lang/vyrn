@@ -19,7 +19,7 @@ use vyrn_frontend::core::check::{Atom, Check, Guard, Operand, Raises, Side, Verd
 use vyrn_frontend::core::{
     rows, Arg, Body, Lanes, Lit, Name, NameInfo, Old, Op, Place, Rhs, Said, St, Use, Val,
 };
-use vyrn_frontend::prelude::{Spec, LENGTH};
+use vyrn_frontend::prelude::{Away, Spec, LENGTH};
 use vyrn_frontend::rule;
 use vyrn_frontend::types;
 
@@ -736,13 +736,64 @@ pub fn claims(callee: &str) -> bool {
 
 /// The array the row `s` claims an element of.
 fn claim(reads: &Reads, s: &St) -> Option<Path> {
+    asked_of(reads, s, |spec| matches!(spec, Spec::Claims))
+}
+
+/// The array of which the row `s` asks where it is or how many elements it has, which reads none.
+pub fn asks_where(reads: &Reads, s: &St) -> Option<Path> {
+    asked_of(reads, s, |spec| {
+        matches!(spec, Spec::Away(Away::Home | Away::Count))
+    })
+}
+
+/// The arrays from outside the loop `body` of `b` that a row of it asks where they are, and whether
+/// it writes an element of each.
+pub fn asked(b: &Body, body: &[St]) -> Vec<(Path, bool)> {
+    if !rows(body).any(|(s, _)| asks(s)) {
+        return Vec::new();
+    }
+    let (reads, inner) = (reads(b), bound(body));
+    let mut out: Vec<(Path, bool)> = Vec::new();
+    for at in rows(body).filter_map(|(s, _)| asks_where(&reads, s)) {
+        if !inner.contains(&at.0) && !out.iter().any(|(p, _)| *p == at) {
+            out.push((at, false));
+        }
+    }
+    for (s, _) in rows(body) {
+        if let St::Store { place, .. } = s {
+            if let Some((at, Some(_))) = path(&reads, place) {
+                let of = out.iter_mut().filter(|(p, _)| *p == at);
+                of.for_each(|(_, written)| *written = true);
+            }
+        }
+    }
+    out
+}
+
+/// Whether the row `s` asks where an array is. Allocates nothing.
+fn asks(s: &St) -> bool {
+    let (St::Let(_, Rhs::Call { callee, .. })
+    | St::Do {
+        rhs: Rhs::Call { callee, .. },
+        ..
+    }) = s
+    else {
+        return false;
+    };
+    let op = vyrn_frontend::prelude::intrinsic_op(callee);
+    matches!(op.map(|o| &o.spec), Some(Spec::Away(Away::Home)))
+}
+
+/// The array the row `s` gives first to an intrinsic `is` holds of.
+fn asked_of(reads: &Reads, s: &St, is: fn(&Spec) -> bool) -> Option<Path> {
     let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
         return None;
     };
     let Rhs::Call { callee, args, .. } = rhs else {
         return None;
     };
-    let (a, _) = args.first().filter(|_| claims(callee))?;
+    let op = || vyrn_frontend::prelude::intrinsic_op(callee);
+    let (a, _) = args.first().filter(|_| op().is_some_and(|o| is(&o.spec)))?;
     let named;
     let p = match a {
         Arg::Place(p) => p,
@@ -786,6 +837,10 @@ fn whole(b: &Body, reads: &Reads, body: &[St], f: &mut dyn FnMut(Path, bool, usi
             continue;
         }
         let line = crate::verdict::line_of(s, b).unwrap_or(0);
+        if let Some(at) = asks_where(reads, s) {
+            f(at, true, line);
+            continue;
+        }
         let mut read = |p: &Place| match (path(reads, p), p) {
             (Some((mut at, None)), Place::Field(_, name)) if name == LENGTH => {
                 at.1.pop();

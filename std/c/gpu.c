@@ -1023,7 +1023,7 @@ static int carry(struct gpu* g, struct room* r, uint8_t* host, uint32_t len, int
 }
 
 /* The arrays the devices hold, each under the key of the bytes it stands for. Two devices may
-   hold one array, and hold the same elements, because it never changes. */
+   hold one array, and hold the same elements: a loop that changes it leaves one (`stay`). */
 static struct held {
     struct vyrn_gpu_key key;
     uint32_t len;
@@ -1085,6 +1085,11 @@ static void restore(const struct loop* l) {
     const struct job* j = l->job;
     for (uint32_t b = VYRN_SLOTS + 1; b < l->count; b++) {
         if (does(&l->spans[b]) != VYRN_SPAN_CHANGED) continue;
+        if (l->spans[b].role & VYRN_SPAN_STAYS) {
+            const struct held* h = held(l->spans[b].key, j->on);
+            if (h) copy(l->job, h->room.buffer, l->inner[b].buffer, l->spans[b].len);
+            continue;
+        }
         memcpy(j->rooms[b].at, l->spans[b].at, l->spans[b].len);
         if (l->inner[b].buffer) copy(l->job, j->rooms[b].buffer, l->inner[b].buffer, l->spans[b].len);
     }
@@ -1170,13 +1175,17 @@ static void let_go(struct gpu* g, struct room* r) {
     free_room(g, r);
 }
 
+/* Ends the job that brings `h` to memory the program sees, if one runs. */
+static void end_coming(struct held* h) {
+    if (!h->comes_by) return;
+    is_done(h->comes_by, 1);
+    end(h->comes_by);
+    h->comes_by = NULL;
+}
+
 static void forget(struct held* h) {
     settle(h);
-    if (h->comes_by) {
-        is_done(h->comes_by, 1);
-        end(h->comes_by);
-        h->comes_by = NULL;
-    }
+    end_coming(h);
     /* A frame that is not on the queue yet may draw with it. `drawn` forgets it then. */
     if (h->on->shared.open) {
         h->key = (struct vyrn_gpu_key){0, 0};
@@ -1244,13 +1253,15 @@ struct part {
     int bound_all;
     /* Whether only `inner` holds what the lanes made, and `rooms` what was there before. */
     int away;
+    /* What the device holds of an array that stays there. The lanes change `inner`, a copy. */
+    VkBuffer held[VYRN_MOST_SPANS];
 };
 
 /* What a run is. */
 struct run {
     const uint8_t* code;
     size_t len;
-    const struct vyrn_gpu_span* spans;
+    struct vyrn_gpu_span* spans;
     uint32_t count, lanes, how;
 };
 
@@ -1264,8 +1275,8 @@ static int may_lend(const struct run* r, const struct vyrn_gpu_span* span) {
 /* Records the copies of the `inner` arrays of `p` to the device, or `back`. */
 static void move_inner(struct part* p, struct job* j, const struct run* r, int back) {
     for (uint32_t b = 0; b < r->count; b++) {
-        const VkBuffer here = p->rooms[b].buffer, there = p->inner[b].buffer;
-        if (there) copy(j, back ? there : here, back ? here : there, r->spans[b].len);
+        const VkBuffer here = p->held[b] ? p->held[b] : p->rooms[b].buffer, there = p->inner[b].buffer;
+        if (there && !(back && p->held[b])) copy(j, back ? there : here, back ? here : there, r->spans[b].len);
     }
 }
 
@@ -1285,7 +1296,8 @@ static int bind(struct part* p, const struct run* r) {
     for (uint32_t b = VYRN_SLOTS + 1; b < r->count; b++) {
         const struct vyrn_gpu_span* span = &r->spans[b];
         if (does(span) == VYRN_SPAN_RESULTS) continue;
-        if (does(span) == VYRN_SPAN_READ) {
+        const int stays = (span->role & VYRN_SPAN_STAYS) != 0;
+        if (does(span) == VYRN_SPAN_READ || stays) {
             struct held* h = held(span->key, g);
             struct held* there = h ? h : held(span->key, NULL);
             if (there) {
@@ -1293,6 +1305,10 @@ static int bind(struct part* p, const struct run* r) {
                 if (!settle(there) || there->len != span->len) return because("no GPU has an array it reads");
                 if (!h && (!cross(g, span, there) || !(h = held(span->key, g)))) return 0;
                 p->bound[b] = h->room.buffer;
+                if (!stays) continue;
+                if (!make_room(g, &p->inner[b], span->len, KEPT)) return 0;
+                p->held[b] = h->room.buffer;
+                p->bound[b] = p->inner[b].buffer;
                 continue;
             }
         }
@@ -1499,6 +1515,22 @@ static int keep_turns(struct part* p, struct job* j, const struct run* r) {
     return 1;
 }
 
+/* Lets the device of `l` hold what its turns made of `span`, for `made`, and no other device what
+   the array was. */
+static void stay(struct gpu* on, const struct vyrn_gpu_span* span, struct room* made) {
+    for (uint32_t i = g_held_count; i-- > 0;)
+        if (g_held[i].key.memory == span->key.memory && g_held[i].key.at == span->key.at && g_held[i].on != on) forget(&g_held[i]);
+    struct held* h = held(span->key, on);
+    if (!h) return;
+    end_coming(h);
+    struct room was = h->room;
+    h->room = *made;
+    memset(made, 0, sizeof *made);
+    /* A frame that is not on the queue yet may draw with it (`forget`). */
+    const struct vyrn_gpu_span none = {NULL, span->len, 0, {0, 0}};
+    if (!on->shared.open || !hold(on, &none, &was, NULL)) let_go(on, &was);
+}
+
 /* Ends the loop at `at`, whose job is done. */
 static void end_turns(struct loop** at) {
     struct loop* l = *at;
@@ -1591,6 +1623,30 @@ const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats floats[2]) {
     return g_gpus[device].name;
 }
 
+static int bring_home(const struct vyrn_gpu_span* span) {
+    struct held* h = held(span->key, NULL);
+    int back = h && settle(h) && h->len == span->len;
+    struct job* comes = h ? h->comes_by : NULL;
+    if (comes) {
+        h->comes_by = NULL;
+        back = back && is_done(comes, 1) > 0;
+        if (back) memcpy(span->at, comes->rooms[0].at, span->len);
+        end(comes);
+    } else if (back && h->room.use != LENT) {
+        if (h->room.at) memcpy(span->at, h->room.at, span->len);
+        else back = carry(h->on, &h->room, span->at, span->len, 1);
+    }
+    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->name : "no device", back ? "gave" : "did not give", span->len);
+    return back;
+}
+
+static void drop(struct vyrn_gpu_key from, uint64_t end) {
+    for (uint32_t i = g_held_count; i-- > 0;) {
+        const struct vyrn_gpu_key key = g_held[i].key;
+        if (key.memory == from.memory && key.at >= from.at && key.at < end) forget(&g_held[i]);
+    }
+}
+
 /* Whether a part of the devices of `mask` runs the kernel, and how much each did of it. */
 static int run_kernel(uint32_t mask, const struct run* r) {
     struct part parts[VYRN_MOST_DEVICES];
@@ -1616,11 +1672,23 @@ static int run_kernel(uint32_t mask, const struct run* r) {
     int later = r->how != VYRN_HOW_BACK;
     /* Only a device by itself holds what it makes. */
     const int alone = of == 1 || is_loop(r);
-    int ran = of && (alone || !r->how) && run(parts, of, r);
+    int ready = of > 0;
+    for (uint32_t b = VYRN_SLOTS + 1; ready && is_loop(r) && b < r->count; b++) {
+        struct vyrn_gpu_span* span = &r->spans[b];
+        if (does(span) != VYRN_SPAN_CHANGED || !held(span->key, NULL)) continue;
+        /* Several devices each change a part, and the program's memory joins them. */
+        span->role |= later && of == 1 ? VYRN_SPAN_STAYS : VYRN_SPAN_HERE;
+        if (span->role & VYRN_SPAN_HERE && !bring_home(span)) ready = because("no GPU has an array it changes");
+    }
+    int ran = ready && (alone || !r->how) && run(parts, of, r);
     if (!ran || of > 1) later = 0;
     /* A device that found a failed check ran the kernel; the caller looks at the slot. */
     uint64_t check = 0;
     if (of) memcpy(&check, r->spans[VYRN_SLOTS].at + r->spans[VYRN_SLOTS].len - 16, sizeof check);
+    for (uint32_t b = 0; b < r->count; b++) {
+        if (!ran || check) r->spans[b].role &= ~(VYRN_SPAN_STAYS | VYRN_SPAN_HERE);
+        if (r->spans[b].role & VYRN_SPAN_HERE) drop(r->spans[b].key, r->spans[b].key.at + 1);
+    }
     if (check) ran = 1;
     for (uint32_t i = 0; i < of; i++)
         for (uint32_t b = 0; b < r->count; b++) {
@@ -1649,30 +1717,6 @@ static int send(uint32_t mask, const struct vyrn_gpu_span* span) {
         all &= sent;
     }
     return all;
-}
-
-static int bring_home(const struct vyrn_gpu_span* span) {
-    struct held* h = held(span->key, NULL);
-    int back = h && settle(h) && h->len == span->len;
-    struct job* comes = h ? h->comes_by : NULL;
-    if (comes) {
-        h->comes_by = NULL;
-        back = back && is_done(comes, 1) > 0;
-        if (back) memcpy(span->at, comes->rooms[0].at, span->len);
-        end(comes);
-    } else if (back && h->room.use != LENT) {
-        if (h->room.at) memcpy(span->at, h->room.at, span->len);
-        else back = carry(h->on, &h->room, span->at, span->len, 1);
-    }
-    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->name : "no device", back ? "gave" : "did not give", span->len);
-    return back;
-}
-
-static void drop(struct vyrn_gpu_key from, uint64_t end) {
-    for (uint32_t i = g_held_count; i-- > 0;) {
-        const struct vyrn_gpu_key key = g_held[i].key;
-        if (key.memory == from.memory && key.at >= from.at && key.at < end) forget(&g_held[i]);
-    }
 }
 
 /* Answers a table that asks for `text`; NULL if there is none. */
@@ -1844,7 +1888,8 @@ static int land(int64_t* work, int32_t words, uint8_t* memory, uint32_t number) 
         good = 0;
     }
     for (uint32_t b = VYRN_SLOTS + 1; good && b < l->count; b++)
-        if (does(&l->spans[b]) == VYRN_SPAN_CHANGED) memcpy(l->spans[b].at, j->rooms[b].at, l->spans[b].len);
+        if (l->spans[b].role & VYRN_SPAN_STAYS) stay(j->on, &l->spans[b], &l->inner[b]);
+        else if (does(&l->spans[b]) == VYRN_SPAN_CHANGED) memcpy(l->spans[b].at, j->rooms[b].at, l->spans[b].len);
     end_turns(at);
     work[VYRN_NEXT_GOOD] = good ? VYRN_TURNS_DONE : VYRN_TURNS_FAILED;
     return 1;
@@ -1900,7 +1945,9 @@ int32_t vyrn_gpu_work(const int64_t* table, int32_t words) {
     case VYRN_ASKED_RUN: {
         const uint32_t how = (uint32_t)work[VYRN_WORK_HOW];
         const struct run r = {memory + (size_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count, (uint32_t)work[VYRN_WORK_LANES], how == VYRN_HOW_TRY ? VYRN_HOW_BACK : how};
-        return run_kernel(mask, &r);
+        const int ran = run_kernel(mask, &r);
+        for (uint32_t k = 0; k < count; k++) work[VYRN_WORK_SPANS + 3 * k + 2] = spans[k].role;
+        return ran;
     }
     case VYRN_ASKED_SEND: return send(mask, &spans[0]);
     case VYRN_ASKED_HOME: return bring_home(&spans[0]);

@@ -248,6 +248,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("maps.vyrn", 17, 0, "error: division by zero"),
         ("checks.vyrn", 3, 0, "error: "),
+        ("stays.vyrn", 34, 0, "error: division by zero"),
         ("started.vyrn", 8, 0, ""),
         ("waits.vyrn", 12, 0, "error: division by zero"),
         ("joined.vyrn", 5, 0, ""),
