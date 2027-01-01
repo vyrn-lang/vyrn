@@ -128,6 +128,9 @@ fn candidate(list: &[St], a: usize, body: &Body, pass: Pass) -> Option<(Name, us
     if !body.names[out.index()].runs.is_empty() {
         return None;
     }
+    // Each look below goes over the rows after this one, so only an array is worth it.
+    let types = pass.world.ownership.proto.types();
+    vyrn_frontend::types::resolved(&body.names[out.index()].ty, types).elem()?;
     let loops = read_once(list, a + 1, out, pass.leaves);
     let counts = counted::asked(list, a, out);
     let call = match (&loops, counts) {
