@@ -1,10 +1,11 @@
 // A fork takes each argument that a row before it computes: a copied String, a copied Array
 // and a number. The function that forks does not wait.
+import { Duration } from "std/duration"
 import { print } from "std/io"
 import { join, sleep } from "std/task"
 
 fn later(name: consume String, xs: consume Array<Int64>, n: Int64) {
-    await sleep(1)
+    await sleep(Duration.millis(1))
     print("\{name} \{xs.length} \{n}")
 }
 
@@ -17,7 +18,7 @@ fn one(name: String) -> Task<Unit> {
 }
 
 fn shown(name: consume String) {
-    await sleep(2)
+    await sleep(Duration.millis(2))
     print("shown \{name}")
 }
 

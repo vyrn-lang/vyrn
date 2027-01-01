@@ -1,6 +1,7 @@
 /// A server whose bodies are bytes: it answers an image, refuses an upload that
 /// is not text, and keeps a session in a cookie. `vyrn serve` runs it; `main`
 /// calls `handle` as a test does.
+import { Duration } from "std/duration"
 import { Request, Response } from "std/message"
 import { cookie, cookies } from "std/cookies"
 import { print } from "std/io"
@@ -24,7 +25,7 @@ fn handle(req: Request) -> Response {
     if let Some(name) = sent["name"] {
         return Response.text(200, "text/plain", "hello again, \{name}")
     }
-    return Response.text(200, "text/plain", "hello").with("Set-Cookie", cookie("name", "ada").lasting(3600).line())
+    return Response.text(200, "text/plain", "hello").with("Set-Cookie", cookie("name", "ada").lasting(Duration.hours(1)).line())
 }
 
 fn show(path: String, headers: Map<String, String>, body: Array<UInt8>) {

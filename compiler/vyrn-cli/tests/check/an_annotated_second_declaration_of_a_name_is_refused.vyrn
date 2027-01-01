@@ -1,0 +1,11 @@
+import { cli } from "std/cli"
+
+type Run = { fast: Bool }
+
+/// Runs.
+@cli
+type Run = { slow: Bool }
+
+fn main() -> Int64 {
+    return 0
+}

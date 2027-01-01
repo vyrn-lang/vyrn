@@ -1,0 +1,22 @@
+// A bound grants the members of each protocol it requires, however far up, in a
+// generic function as on a value.
+import { print } from "std/io"
+
+protocol Base { fn bee(self) -> Int64 }
+protocol Mid: Base { fn mee(self) -> Int64 }
+protocol Top: Mid { fn tee(self) -> Int64 }
+
+type R = { n: Int64 }
+
+impl Base for R { fn bee(self) -> Int64 { return self.n } }
+impl Mid for R { fn mee(self) -> Int64 { return self.n * 10 } }
+impl Top for R { fn tee(self) -> Int64 { return self.n * 100 } }
+
+fn total<T: Mid>(x: T) -> Int64 { return x.bee() + x.mee() }
+
+fn deep<T: Top>(x: T) -> Int64 { return x.bee() + x.mee() + x.tee() }
+
+fn main() -> Int64 {
+    print("\{total(R { n: 2 })} \{deep(R { n: 3 })}")
+    return 0
+}

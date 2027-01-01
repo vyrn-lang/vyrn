@@ -551,6 +551,9 @@ pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Bo
         let Some((s, holder)) = held_by(program, world, body) else {
             continue;
         };
+        if program.functions[s.index()].is_side() {
+            continue;
+        }
         match holders.iter().find(|h| h.0 == s) {
             Some(h) if h.1 != holder => continue,
             Some(_) => {}
@@ -559,6 +562,60 @@ pub fn root_frames<'w>(program: &Program, world: &'w World) -> Vec<(FnId, &'w Bo
         out.push((s, body));
     }
     out
+}
+
+/// Per function the root file declares, what the build does in it with each proved
+/// theorem that fits ([`crate::join`]), by line.
+pub fn theorems(program: &Program, world: &World) -> Vec<(FnId, Vec<(usize, String)>)> {
+    let mut out: Vec<(FnId, Vec<(usize, String)>)> = Vec::new();
+    if world.swaps.is_empty() {
+        return out;
+    }
+    for (s, body) in root_frames(program, world) {
+        let mut notes: Vec<(usize, String)> = (crate::join::uses(body, world).into_iter())
+            .map(|u| (u.line, spoken_use(program, world, &u)))
+            .collect();
+        notes.dedup();
+        match out.iter_mut().find(|(f, _)| *f == s) {
+            Some((_, of)) => of.extend(notes),
+            None if notes.is_empty() => {}
+            None => out.push((s, notes)),
+        }
+    }
+    out.iter_mut()
+        .for_each(|(_, notes)| notes.sort_by_key(|n| n.0));
+    out
+}
+
+fn spoken_use(program: &Program, world: &World, u: &crate::join::Use) -> String {
+    use crate::join::Stop;
+    let theorem = program
+        .spellings
+        .written(world.swaps[u.swap].theorem.as_str());
+    let some = |n: usize, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1{one}")),
+        n => Some(format!("{n}{one}s")),
+    };
+    match u.did {
+        Ok([loops, arrays]) => {
+            let fewer = [some(loops, " loop"), some(arrays, " array")];
+            let fewer: Vec<String> = fewer.into_iter().flatten().collect();
+            format!(
+                "the theorem `{theorem}` replaces this code: {} fewer",
+                fewer.join(" and ")
+            )
+        }
+        Err(stop) => {
+            let why = match stop {
+                Stop::Shows => "this code reads or writes what other code sees",
+                Stop::Fails => "this code may fail",
+                Stop::Endless => "this code may not end",
+                Stop::Unknown => "this code calls a function not known here",
+            };
+            format!("the theorem `{theorem}` is not used: {why}")
+        }
+    }
 }
 
 /// The source function whose code `body` is, and the instance of it that `body` is or was lifted

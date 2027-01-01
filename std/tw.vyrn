@@ -26,14 +26,14 @@
 /// but get no CSS rule. An unknown top-level key, a non-string leaf, an unsafe
 /// class name or an unsafe CSS value fails generation, naming the offender.
 
-import { Scanner, cssScanner, skipWs, peek, atEnd, advance, looksAt } from "std/scan"
+import { Scanner } from "std/scan"
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 
 // `reportHere` throughout: the flattened theme has no line to point at.
 import { reportHere, Severity, Error } from "std/diag"
 import { assert, assertEq } from "std/assert"
-import { readFile } from "std/fs"
+import { FileError, readFile } from "std/fs"
 
 /// A class name must be `[a-z][a-z0-9-]*`.
 fn twClassSafe(name: String) -> Bool {
@@ -115,28 +115,28 @@ fn twValueSafe(v: String) -> Bool {
 /// by the `std/scan` CSS cursor. This makes "no comment, no second token" hold
 /// apart from the character grammar in `twValueSafe`.
 fn twCssSingleToken(v: String) -> Bool {
-    let mut sc = cssScanner(v)
-    skipWs(sc)
+    let mut sc = Scanner.css(v)
+    sc.skipWs()
     if sc.pos != 0 {
         return false
     }
-    while atEnd(sc) == false {
-        let b = peek(sc)
+    while sc.atEnd() == false {
+        let b = sc.peek()
         if b == ' ' || b == '\t' || b == '\n' || b == '\r' {
             return twCssNothingAfter(sc)
         }
-        if looksAt(sc, "/*") {
+        if sc.looksAt("/*") {
             return false
         }
-        advance(sc)
+        sc.advance()
     }
     return true
 }
 
 fn twCssNothingAfter(sc: Scanner) -> Bool {
     let mut s = sc.copy()
-    skipWs(s)
-    return atEnd(s)
+    s.skipWs()
+    return s.atEnd()
 }
 
 /// Every value that reaches a rule body or a `@media` query passes here.
@@ -653,12 +653,12 @@ type TwRead = {
 }
 
 /// [`tw`] with the read handed in, so a test reaches the cannot-read report.
-gen fn twLoaded(theme: String, read: Result<String, String>) -> Code {
+gen fn twLoaded(theme: String, read: Result<String, FileError>) -> Code {
     // A failed read is refused before parsing; the parser would mislabel it
     // as a theme fault.
     let got = match read {
         Ok(v) => TwRead { data: v.copy(), err: "" },
-        Err(e) => TwRead { data: "", err: cannotReadTheme(theme, e) },
+        Err(e) => TwRead { data: "", err: cannotReadTheme(theme, "\{e}") },
     }
     if got.err != "" {
         return reportHere(Error, got.err)

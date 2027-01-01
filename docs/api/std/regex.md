@@ -32,7 +32,7 @@ which keeps the first way its body matches, and a `+` after a repeat or a count
 makes it possessive, an atomic group around it. A search of a pattern with a
 backreference, an atomic group or a possessive repeat backtracks from each
 offset in turn, which takes time exponential in the pattern in the worst case,
-so one call of `find`, `countMatches`, `replaceAll` or `captures` takes at most
+so one call of `find`, `count`, `replaceAll` or `captures` takes at most
 1000000 steps and 1000 more per byte of the haystack, and past them it traps
 with `a backtracking pattern ran past its step budget of N steps`. A repeat
 that comes back to its loop at the offset it left it ends there, as a thread
@@ -49,7 +49,7 @@ the NFA, not the lazy DFAs: the time stays linear. A capturing group inside a
 lookaround is refused.
 
 `captures` gives a match's groups, numbered from 1 in the order of their `(`;
-`(?:..)` and `(?i:..)` do not count. `capture` and `named` read one.
+`(?:..)` and `(?i:..)` do not count. `group` and `named` read one.
 
 Leftmost-first, as Perl, PCRE and RE2 match: of the matches that start
 leftmost, the one the pattern prefers, so an earlier alternative wins, a greedy
@@ -81,15 +81,6 @@ type Match = { at: Int64, end: Int64 }
 
 One match: a half-open byte range of the haystack.
 
-## compile
-
-```vyrn
-fn compile(pattern: String) -> Result<Regex, String>
-```
-
-Compiles `pattern`, or says what is wrong with it. Compile once and search
-often: the whole cost of a pattern is paid here.
-
 ## matchesWhole
 
 ```vyrn
@@ -104,63 +95,72 @@ ponytail: compiles the pattern on every call. A memo in module state costs
 every search of this module 22% more fuel (regexredux, 2026-11-28); a memo the
 emitter owns, one slot per pattern, if a program matches often.
 
-## find
+## Regex.compile
 
 ```vyrn
-fn find(re: Regex, hay: String, from: Int64) -> Option<Match>
+fn Regex.compile(pattern: String) -> Result<Regex, String>
+```
+
+Compiles `pattern`, or says what is wrong with it. Compile once and search
+often: the whole cost of a pattern is paid here.
+
+## Regex.find
+
+```vyrn
+fn Regex.find(self: Regex, hay: String, from: Int64 = 0) -> Option<Match>
 ```
 
 The first match at or after `from`, or `None`. It reads `hay` from `from` to the
 match's end, and back to its start.
 
-## countMatches
+## Regex.count
 
 ```vyrn
-fn countMatches(re: Regex, hay: String) -> Int64
+fn Regex.count(self: Regex, hay: String) -> Int64
 ```
 
-How many non-overlapping matches `re` has in `hay`: `aa` in `aaa` is one. An
+How many non-overlapping matches there are in `hay`: `aa` in `aaa` is one. An
 empty match advances by one byte.
 
-## replaceAll
+## Regex.replaceAll
 
 ```vyrn
-fn replaceAll(re: Regex, hay: String, with: String) -> String
+fn Regex.replaceAll(self: Regex, hay: String, with: String) -> String
 ```
 
 `hay` with every non-overlapping match replaced by `with`, taken literally:
 `$1` is two characters, not a group.
 
-## Captures
+## Regex.captures
 
 ```vyrn
-type Captures = { whole: Match, spans: Array<Int64> }
-```
-
-A match and the span of each group of its pattern that took part in it.
-
-## captures
-
-```vyrn
-fn captures(re: Regex, hay: String, from: Int64) -> Option<Captures>
+fn Regex.captures(self: Regex, hay: String, from: Int64 = 0) -> Option<Captures>
 ```
 
 The first match at or after `from` and its groups, or `None`. The groups cost a
 Thompson simulation over the match alone; a backtracking search has them.
 
-## capture
+## Captures
 
 ```vyrn
-fn capture(c: Captures, k: Int64) -> Option<Match>
+type Captures = { whole: Match, spans: Array<Int64>, names: Array<String> }
 ```
 
-Group `k` of `c`: the whole match for 0, or `None` if the group took no part or the
+A match and the span of each group of its pattern that took part in it.
+
+## Captures.group
+
+```vyrn
+fn Captures.group(self: Captures, k: Int64) -> Option<Match>
+```
+
+Group `k`: the whole match for 0, or `None` if the group took no part or the
 pattern does not have it.
 
-## named
+## Captures.named
 
 ```vyrn
-fn named(re: Regex, c: Captures, name: String) -> Option<Match>
+fn Captures.named(self: Captures, name: String) -> Option<Match>
 ```
 
-The group of `c` that `re` names `name`, or `None`.
+The group with this name, or `None`.

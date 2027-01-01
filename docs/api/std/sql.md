@@ -143,6 +143,38 @@ The columns it reads, in the order it takes them.
 
 The value of the row that `r` stands at.
 
+## Database
+
+```vyrn
+protocol Database { fn query(self, q: SqlQuery) -> Result<Rows, SqlError>; fn transaction(self, work: fn(Self) -> Result<T, SqlError>) -> Result<T, SqlError> }
+```
+
+A database that answers SQL: `Sqlite`, `Postgres`, `MySql`, or a type of your
+own. A function that takes any of them writes `await`, since a server has to
+be waited for; with `Sqlite` it finishes at once.
+
+```vyrn
+import { Database, SqlError, sql } from "std/sql"
+
+fn move<D: Database>(db: D, from: Int64, to: Int64, n: Int64) -> Result<Int64, SqlError> {
+    return await db.transaction(tx -> {
+        await tx.query(sql"UPDATE accounts SET held = held - \{n} WHERE id = \{from}")?
+        return Ok((await tx.query(sql"UPDATE accounts SET held = held + \{n} WHERE id = \{to}"))?.changed)
+    })
+}
+```
+
+### `fn query(self, q: SqlQuery) -> Result<Rows, SqlError>`
+
+Runs one statement. Each value is a hole: a place that the text writes
+itself, and a second statement, are refused.
+
+### `fn transaction(self, work: fn(Self) -> Result<T, SqlError>) -> Result<T, SqlError>`
+
+Runs `work` as one change: every query it runs on the database it is given
+holds, or none does if it answers `Err`. A transaction in a transaction is a
+part of it that can fail alone.
+
 ## sql
 
 ```vyrn

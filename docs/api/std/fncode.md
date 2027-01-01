@@ -408,7 +408,8 @@ type Func = { name: String, file: String, results: Array<Kind>, params: Array<Pa
 ```
 
 One function. It has no result, one, or the parts of a record. `file` is `std/math.vyrn` for
-one of std's and empty for one of the program's main file. A translator may write a machine's
+one of std's, empty for one of the program's main file, and starts with `./` for one of another
+file in the project's folder, so `./std/math.vyrn` is not std's. A translator may write a machine's
 own instruction for a call, if `name` and `file` name a function the machine has: the rows are
 what the program computes without that machine, and the two may round differently.
 

@@ -1,0 +1,91 @@
+// Loops on the CPU over arrays a device keeps. The first read brings the elements back, and the
+// loop sees them: twice, through a field or a list, and beside new arrays and writes.
+
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/kernels"
+
+fn summed(a: DeviceArray<Int64>) -> Int64 {
+    let mut sum = 0
+    for k in 0..a.length {
+        sum += a[k] ^ k
+    }
+    return sum
+}
+
+type Pair = { a: DeviceArray<Int64>, n: Int64 }
+
+fn ofField(pair: Pair) -> Int64 {
+    let mut sum = 0
+    for k in 0..pair.a.length {
+        sum += pair.a[k] * (k + 1)
+    }
+    for k in 0..pair.n {
+        sum += pair.a[k]
+    }
+    return sum
+}
+
+fn ofList(list: Array<DeviceArray<Int64>>) -> Int64 {
+    let mut sum = 0
+    for j in 0..list.length {
+        for k in 0..list[j].length {
+            sum += list[j][k] ^ j
+        }
+    }
+    return sum
+}
+
+/// Each round reads the last array, and then puts a new one in its place.
+fn replaced<D: Kernels>(dev: D, n: Int64) -> Int64 {
+    let mut a = dev.keep(n, i -> i)
+    let mut sum = 0
+    for round in 0..4 {
+        for k in 0..a.length {
+            sum += a[k]
+        }
+        a = dev.keep(n + round, i -> i * (round + 2))
+        sum = sum * 3 + a[n - 1]
+    }
+    return sum
+}
+
+/// The elements of an array of the program's, before and after it is written.
+fn written<D: Kernels>(dev: D, n: Int64) -> Int64 {
+    let mut xs = [1, 2, 3, 4]
+    let before = dev.keep(n, i -> xs[i % 4])
+    for k in 0..4 {
+        xs[k] = xs[k] * 100
+    }
+    let after = dev.keep(n, i -> xs[i % 4] + before[i])
+    let mut sum = 0
+    for k in 0..n {
+        sum = sum * 7 + before[k] + after[k]
+    }
+    let mut own = after.copy().toArray()
+    for k in 0..own.length {
+        own[k] = own[k] + after[k] + before[k]
+    }
+    return sum + own[n - 1]
+}
+
+fn shown<D: Kernels>(dev: D) {
+    let a = dev.keep(300, i -> i * 3)
+    print("\{summed(a)} \{summed(a)}")
+    print("\{ofField(Pair { a: dev.keep(300, i -> i * 5), n: 7 })}")
+    print("\{ofList([dev.keep(10, i -> i), dev.keep(300, i -> i + 1)])}")
+    print("\{replaced(dev, 300)} \{written(dev, 20)}")
+    let b = dev.keep(300, i -> i * 7)
+    let mut sum = 0
+    let mut k = 0
+    while k < b.length {
+        sum += b[k] + a[k]
+        k += 1
+    }
+    print("\{sum}")
+}
+
+fn main() -> Int64 {
+    shown(Gpu.open() ?? Cpu.threads())
+    return 0
+}

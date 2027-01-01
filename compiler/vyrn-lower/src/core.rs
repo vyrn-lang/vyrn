@@ -2930,7 +2930,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The member `name` of a bound of the type or constructor parameter
-    /// `t`, only of `via` where the call names it.
+    /// `t`, or of a protocol a bound requires, only of `via` where the call names it.
     fn bounded_member(
         &self,
         name: &str,
@@ -2938,15 +2938,20 @@ impl<'a> Builder<'a> {
         via: Option<&str>,
     ) -> Option<(MethodId, &'a MethodSig)> {
         let bound = self.bounds?.get(t)?;
-        let named = |p: &str| bound.iter().any(|b| b.protocol == p) && via.is_none_or(|v| v == p);
-        self.program.every_protocol(named).find_map(|(i, p)| {
-            let j = (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
-            let id = MethodId {
-                protocol: i,
-                member: j as u32,
-            };
-            Some((id, &p.methods[j]))
-        })
+        let of = |held: &dyn Fn(&str, &str) -> bool| {
+            let named =
+                |p: &str| via.is_none_or(|v| v == p) && bound.iter().any(|b| held(&b.protocol, p));
+            self.program.every_protocol(named).find_map(|(i, p)| {
+                let j =
+                    (named(&p.name)).then(|| p.methods.iter().position(|m| m.name == name))??;
+                let id = MethodId {
+                    protocol: i,
+                    member: j as u32,
+                };
+                Some((id, &p.methods[j]))
+            })
+        };
+        of(&|b, p| b == p).or_else(|| of(&|b, p| prelude::grants(&self.program.protocols, b, p)))
     }
 
     /// The projection `name` that `recv`'s type declares. Another type's
@@ -7009,7 +7014,7 @@ impl<'a> Builder<'a> {
         if g.type_params.is_empty() {
             return Some(Vec::new());
         }
-        let mut subst = crate::member_args(g, args, ret, checked);
+        let mut subst = crate::member_args(g, args, ret, checked, self.proto.types());
         subst.extend(
             on.into_iter()
                 .flatten()
@@ -9899,7 +9904,7 @@ impl<'a> Builder<'a> {
                     }
                 ) =>
             {
-                match self.leave_cancel(e.id(), e.line(), held) {
+                match self.leave_cancel(e, held) {
                     Ok(c) => *awaits = Some(Box::new(c)),
                     Err(g) => r = Err(g),
                 }
@@ -10104,7 +10109,8 @@ impl<'a> Builder<'a> {
     /// over the temporaries held before the call (the first `held`), then the
     /// call's own read temporaries, which its binding would release, then the
     /// plan's releases.
-    fn leave_cancel(&mut self, site: NodeId, line: usize, held: usize) -> Result<Await, Gap> {
+    fn leave_cancel(&mut self, call: &Expr, held: usize) -> Result<Await, Gap> {
+        let site = call.id();
         let mut rows = Vec::new();
         self.leave_loops(&mut rows);
         for &t in &self.frame.held[..held] {
@@ -10116,7 +10122,24 @@ impl<'a> Builder<'a> {
             rows.push(St::Drop(t, Site::None, 0, None));
         }
         self.drops_at(Exit::Cancel, site, &mut rows)?;
-        Ok(Await { rows, site, line })
+        Ok(Await {
+            rows,
+            site,
+            line: call.line(),
+            bound: self.of_a_bound(call),
+        })
+    }
+
+    /// Whether `call` is of a member of a type parameter's bound: `x.f()` with
+    /// `x: T`, or `T.f()`.
+    fn of_a_bound(&self, call: &Expr) -> bool {
+        let Expr::Call { name, args, .. } = call else {
+            return false;
+        };
+        let member = |x: &Expr| self.protocol_member(name, x, None).is_some();
+        args.first().is_some_and(member)
+            || (name.split_once('.'))
+                .is_some_and(|(t, _)| self.bounds.is_some_and(|b| b.contains_key(t)))
     }
 
     /// Refuses the `await` on `e` where the core states the call as no call
@@ -10130,6 +10153,9 @@ impl<'a> Builder<'a> {
             ..
         } = e
         {
+            if self.of_a_bound(e) {
+                return;
+            }
             let callee = prelude::method_surface(name);
             (self.body.refused).push(Said::of(*line, e, rule!(AwaitNoWait, callee)));
         }
@@ -11114,7 +11140,13 @@ impl<'a> Builder<'a> {
             return gap("a `?` on a type with no `Fallible` impl", line);
         };
         let failure_ty = self.declared(&failure_name).map(|(_, g)| {
-            let solved = crate::member_args(g, [Some(Cow::Borrowed(&ity))], None, &[]);
+            let solved = crate::member_args(
+                g,
+                [Some(Cow::Borrowed(&ity))],
+                None,
+                &[],
+                self.proto.types(),
+            );
             vyrn_frontend::types::substitute(&g.ret, &solved)
         });
         let failure_ty = failure_ty.unwrap_or(Type::Unit);
@@ -11481,7 +11513,9 @@ impl<'a> Builder<'a> {
             // The receiver's type declares it, so it comes before a built-in of the name.
             kind = Callee::Projection;
             p.params.iter().map(|p| p.capability).collect()
-        } else if prelude::signature(name).is_some() {
+        } else if prelude::signature(name).is_some()
+            && !(method.is_some() && dest.is_some_and(|d| self.by_receiver(name, args, d)))
+        {
             kind = Callee::Builtin;
             // The emitter turns a routed builtin into a call to its target, so
             // no `Callee::Fn` row stands for `check::clause_guards` to write a
@@ -12583,7 +12617,7 @@ fn held_in(key: &str, to: &Target, fns: &[(String, Target)]) -> bool {
 }
 
 /// How many arguments a call row lists for a `fn` argument bound to `t`.
-fn forwards(t: &Target) -> usize {
+pub(crate) fn forwards(t: &Target) -> usize {
     match t {
         Target::Lambda(_, captures, ..) => captures.len(),
         Target::Value(_) => 1,
@@ -14327,7 +14361,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let served = (serve(memo.as_ref(), key.as_ref()))
                 .map(|(key, j)| (Some(key), Cow::Owned(j)))
                 .or_else(|| match job {
-                    Job::Inst(inst) => given.serve(program, inst.func, memo.is_some()),
+                    Job::Inst(inst) => given.serve(program, inst, memo.is_some()),
                     Job::Outside(_) => None,
                 });
             Pending { job, key, served }
@@ -14405,6 +14439,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let mut waiting: Vec<Refusal> = Vec::new();
     let mut bounds: Vec<Refusal> = Vec::new();
     let mut waiting_values = Vec::new();
+    // Whether the program gives a std function a function that may not wait and does.
+    let mut inside = false;
     let named = crate::fact_flow::predicates(program, own.proto.types(), tops.iter().map(|t| t.1));
     use crate::effects::judge_built;
     let ((mut state, read, answers, reached, allocating, quiet, impure), uses, ran) = judge_built(
@@ -14534,6 +14570,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             let mut rules =
                 |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
                     for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                        inside |= !foreign[i] && matches!(rule, Rule::AwaitInside { .. });
                         say(&mut waiting, file(f, body), line, rule);
                     }
                     for (line, rule) in judged.lend_rules(i) {
@@ -14603,6 +14640,10 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     let own_call = |r: &Refusal| (r.diagnostic.file.as_deref()).is_none_or(|f| !std.contains(f));
     if bounds.iter().any(own_call) {
         bounds.retain(own_call);
+    }
+    // Such a function shares its type with std's own, whose calls would be refused too.
+    if inside {
+        waiting.retain(own_call);
     }
     r.kernel.extend(waiting);
     r.kernel.extend(bounds);

@@ -1757,9 +1757,15 @@ impl Step {
 }
 
 impl Func {
-    /// The record a translator reads. Its `file` is the same on every machine for one of std.
+    /// The record a translator reads. Its `file` is the same on every machine for one of std, and
+    /// starts with `std/` for no other: a project may have a folder of that name.
     fn lit(&self, std: Option<&str>) -> Expr {
-        let shown = |file: &String| vyrn_frontend::loader::shown_key(file, std);
+        let shown = |file: &String| match vyrn_frontend::loader::under_std(file, std)
+            || file.starts_with(['/', '.'])
+        {
+            true => vyrn_frontend::loader::shown_key(file, std),
+            false => format!("./{}", vyrn_frontend::loader::shown_key(file, std)),
+        };
         let param = |p: &Param| match p {
             Param::Value(v) => record("ByValue", vec![("value", at(*v))]),
             Param::Place(v) => record("ByPlace", vec![("value", at(*v))]),

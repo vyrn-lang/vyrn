@@ -12,8 +12,8 @@ use common::{scratch, vyrn};
 
 /// A program whose acceptance reads a std row: `sleep` waits only by its
 /// frames, and an `await` before a call that does not wait is refused.
-const ROOT: &str = "import { sleep } from \"std/task\"\n\
-                    fn nap() {\n    await sleep(5)\n}\n\
+const ROOT: &str = "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\n\
+                    fn nap() {\n    await sleep(Duration.millis(5))\n}\n\
                     fn main() -> Int64 {\n    await nap()\n    print(String.join([\"a\"], \",\"))\n    return 0\n}\nimport { print } from \"std/io\"\n";
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -62,9 +62,14 @@ impl Tree {
     /// `vyrn check` of the root: its exit code and standard error, the scratch
     /// path left out.
     fn check(&self, no_cache: bool) -> (Option<i32>, String) {
+        self.check_of(&self.root, no_cache)
+    }
+
+    /// [`Tree::check`] of the program at `root`.
+    fn check_of(&self, root: &Path, no_cache: bool) -> (Option<i32>, String) {
         let mut cmd = vyrn();
         cmd.arg("check")
-            .arg(&self.root)
+            .arg(root)
             .env("VYRN_STD", &self.std)
             .env("VYRN_GEN_CACHE_DIR", &self.cache);
         if no_cache {
@@ -525,7 +530,7 @@ export fn viaAny(hook: any Hook) -> Int64 {
     assert!(err.contains("`names` is written here while"), "{err}");
     let closed = bumps.entries("closed-");
     assert!(closed.iter().all(|(_, text)| !text.contains("viaAny")));
-    let err = agree(&tree("await sleep(1)"), "viaAny", 1);
+    let err = agree(&tree("await sleep(Duration.millis(1))"), "viaAny", 1);
     assert!(err.contains("`any Hook.fire` waits"), "{err}");
 }
 
@@ -541,6 +546,77 @@ fn a_std_body_whose_calls_close_is_given() {
             "{entry} is not given"
         );
     }
+}
+
+/// `listDir` sorts with `sortBy`, whose row it brings: a program that calls only
+/// `listDir` gives both, and one that sorts by itself reads `sortBy`'s body, for
+/// `listDir`'s instance and its own.
+#[test]
+fn a_generic_only_std_bodies_call_is_given_and_one_the_program_calls_is_built() {
+    let program = |own: &str| {
+        format!(
+            "import {{ listDir }} from \"std/fs\"\n\n\
+             fn main() -> Int64 {{\n    let n = match listDir(\".\") {{\n        \
+             Ok(es) => es.length,\n        Err(e) => 0,\n    }}\n    return {own}\n}}\n"
+        )
+    };
+    for (name, own) in [
+        ("stdrows-generic", "n - n"),
+        (
+            "stdrows-generic-own",
+            "[n, 0].sortBy(x -> 0 - x).length - 2",
+        ),
+    ] {
+        agree(&tree_of(name, &program(own)), "listDir", 0);
+    }
+}
+
+/// A program that imports a std module reads its rows, whatever they hold: one
+/// program per module, checked as its entry is written, as it is read, and with
+/// no cache.
+#[test]
+fn every_std_module_checks_alike_as_its_rows_are_written_and_read() {
+    let t = tree("stdrows-every");
+    let mut modules: Vec<String> = (std::fs::read_dir(&t.std).expect("read std").flatten())
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            let m = name.strip_suffix(".vyrn")?;
+            (!m.contains('.')).then(|| m.to_string())
+        })
+        .collect();
+    modules.sort();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let failed = std::sync::Mutex::new(Vec::new());
+    let accepted = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, |n| n.get()) {
+            s.spawn(|| loop {
+                let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(m) = modules.get(at) else {
+                    return;
+                };
+                let root = t.root.with_file_name(format!("imports_{m}.vyrn"));
+                let text = format!(
+                    "import * as m from \"std/{m}\"\n\nfn main() -> Int64 {{\n    return 0\n}}\n"
+                );
+                std::fs::write(&root, text).expect("write the program");
+                let [written, read, none] = [false, false, true].map(|c| t.check_of(&root, c));
+                let (code, err) = &written;
+                if *code == Some(0) {
+                    accepted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                let broken = !matches!(code, Some(0 | 1)) || err.contains("internal error");
+                if broken || written != read || written != none {
+                    let all = format!("std/{m}: {written:?}\n  read {read:?}\n  none {none:?}");
+                    failed.lock().expect("no panic").push(all);
+                }
+            });
+        }
+    });
+    let failed = failed.into_inner().expect("no panic");
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+    let accepted = accepted.into_inner();
+    assert!(accepted >= 100, "{accepted} of {} accepted", modules.len());
 }
 
 /// The test reads calls, not borrows: a body with an open call is built in

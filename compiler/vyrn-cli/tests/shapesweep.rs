@@ -1878,7 +1878,7 @@ const FN_USES: [FnUse; 16] = [
     FnUse { id: "filter", sig: Sig::Plain, decl: "fn yes{i}(f: fn() -> Unit) -> Bool {\n    {a}f()\n    return true\n}\n\n",
         body: "let r = {a}[1].filter(x -> {a}yes{i}(p))", later: "", calls: 1, waits: None },
     FnUse { id: "timeout", sig: Sig::Plain, decl: "fn one{i}(f: fn() -> Unit) -> Int64 {\n    {a}f()\n    return 1\n}\n\n",
-        body: "let r = await timeout(1000, () -> {a}one{i}(p))", later: "", calls: 1, waits: Some(true) },
+        body: "let r = await timeout(Duration.seconds(1), () -> {a}one{i}(p))", later: "", calls: 1, waits: Some(true) },
     FnUse { id: "return", sig: Sig::Ret, decl: "", body: "return p", later: "", calls: 1, waits: Some(false) },
     FnUse { id: "generic", sig: Sig::Gen, decl: "", body: "{a}p()", later: "", calls: 1, waits: None },
 ];
@@ -1961,7 +1961,8 @@ fn fn_decls(i: usize, sh: &FnShape) -> (String, bool) {
     (out, run_waits)
 }
 
-const FN_PRELUDE: &str = "import { sleep, timeout } from \"std/task\"
+const FN_PRELUDE: &str =
+    "import { Duration } from \"std/duration\"\nimport { sleep, timeout } from \"std/task\"
 
 type Box = { run: fn() -> Unit }
 
@@ -1970,7 +1971,7 @@ fn named() {
 }
 
 fn waiter() {
-    await sleep(0)
+    await sleep(Duration.seconds(0))
     print(\"wt\")
 }
 

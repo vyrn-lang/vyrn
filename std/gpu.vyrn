@@ -2,8 +2,8 @@
 
 import { panic } from "std/assert"
 import { translated, CheckedCode, Translation } from "std/fncode"
-import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, turnsOf, Turns } from "std/kernels"
-import { spirv } from "std/spirv"
+import { Cpu, DeviceArray, DeviceInfo, DeviceKind, Kernels, Shares, Started, Tensors, checkSizes, deviceArray, fullRun, reduceEnd, reduceRuns, reduceSize, reduceThere, started, turnsOf, Turns } from "std/kernels"
+import { matrixProduct, spirv } from "std/spirv"
 import { textEnd, textOf, unrun } from "std/turns"
 
 // `std/spirv` writes `f` as a kernel while the program compiles, or refuses it: a kernel holds
@@ -299,6 +299,65 @@ impl<F> Kernels for Gpu<F> {
     }
 }
 
+/// Element `at` of the product of `a`, whose rows have `inner` elements, and `b`, whose have
+/// `columns`.
+fn dotted(a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64, columns: Int64, at: Int64) -> Int32 effects trap {
+    let row = at / columns * inner
+    let column = at % columns
+    let mut sum: Int32 = 0
+    for k in 0..inner {
+        sum += Int32(a[row + k]) * Int32(b[k * columns + column])
+    }
+    return sum
+}
+
+/// `xs`, whose rows have `columns` elements, with zeros up to `toRows` rows of `toColumns`, or
+/// without what is past them.
+fn resized<T: Num, F>(gpu: Gpu<F>, xs: DeviceArray<T>, columns: Int64, toRows: Int64, toColumns: Int64, zero: T) -> DeviceArray<T> {
+    let rows = xs.length / columns
+    return gpu.keep(toRows * toColumns, i -> if i / toColumns < rows && i % toColumns < columns { xs[i / toColumns * columns + i % toColumns].copy() } else { zero.copy() })
+}
+
+/// The least multiple of `of` that is not below `n`.
+fn upTo(n: Int64, of: Int64) -> Int64 {
+    return (n + of - 1) / of * of
+}
+
+// What the sizes of a matrix unit divide (`gpu.c`): the rows and columns of a product, and the
+// products of one sum.
+let sideOfTile = 16
+let depthOfTile = 32
+
+/// The `n` elements `f` computes of the product of matrices whose sizes a matrix unit divides.
+fn product(id: Int64, n: Int64, f: fn(Int64) -> Int32 effects trap) -> DeviceArray<Int32> {
+    let out = deviceArray(runLanes(n, id, stay, f, translated<NoFloats>(f, matrixProduct), vulkan))
+    if out.length < n {
+        rerun(n, f)
+    }
+    return out
+}
+
+impl<F> Tensors for Gpu<F> {
+    fn matmul(self, a: DeviceArray<Int8>, b: DeviceArray<Int8>, inner: Int64) -> DeviceArray<Int32> {
+        checkSizes(a.length, b.length, inner)
+        let rows = a.length / inner
+        let columns = b.length / inner
+        if !sized(rows * columns) {
+            return deviceArray([])
+        }
+        let toRows = upTo(rows, sideOfTile)
+        let toColumns = upTo(columns, sideOfTile)
+        let toInner = upTo(inner, depthOfTile)
+        if toRows == rows && toColumns == columns && toInner == inner {
+            return product(self.id, rows * columns, at -> dotted(a, b, inner, columns, at))
+        }
+        let wideA = resized(self, a, inner, toRows, toInner, 0)
+        let wideB = resized(self, b, columns, toInner, toColumns, 0)
+        let wide = product(self.id, toRows * toColumns, at -> dotted(wideA, wideB, toInner, toColumns, at))
+        return resized(self, wide, toColumns, rows, columns, 0)
+    }
+}
+
 // The C shares a kernel among the devices whose bits are set.
 fn together<F>(each: Array<Gpu<F>>) -> Gpu<F> {
     let mut ids = 0
@@ -323,3 +382,4 @@ impl<F> Shares for Gpu<F> {
 }
 
 impl<F> Kernels for Device<F> {}
+impl<F> Tensors for Device<F> {}

@@ -12,6 +12,16 @@ A kernel has two forms, each after its number of words. A device without integer
 or without arrays of 8 or 16, runs the second, which computes the same with integers of 32.
 A kernel for a GPU that computes `Float16` has two more forms before them, which use the
 device's own instructions for it. The others compute a `Float16` as `std/narrow` does.
+A matrix product has one form before them, for a device with a matrix unit.
+
+## matrixProduct
+
+```vyrn
+fn matrixProduct(code: CheckedCode) -> Translation
+```
+
+The forms of `code`, element `at` of a matrix product of `std/gpu`, with one before them that a
+device with a matrix unit runs. `code` takes both matrices, `inner`, the columns and `at`.
 
 [`shaders`](#shaders) writes the two shaders of a pipeline of `std/scene` instead.
 

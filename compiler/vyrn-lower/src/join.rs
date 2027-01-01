@@ -28,6 +28,9 @@ use crate::World;
 
 mod copies;
 mod placed;
+mod swapped;
+
+pub(crate) use swapped::{rules, uses, Rules, Stop, Use};
 
 /// The most rows the copies of one reader's turn add.
 const COPIED: usize = 256;
@@ -39,12 +42,14 @@ const PLACED: usize = 512;
 /// `body` with every pair of loops joined that may be; `None` where there is
 /// none.
 pub(crate) fn joined(body: &Body, world: &World) -> Option<Body> {
+    let swapped = swapped::swapped(body, world);
+    let body = swapped.as_ref().unwrap_or(body);
     let viewed = copies::in_place(body, world);
     let loops = one_loop(viewed.as_ref().unwrap_or(body), world);
     match loops {
         // An element pushed as a copy may now be one the reader's turn only reads.
         Some(new) => Some(copies::in_place(&new, world).unwrap_or(new)),
-        None => viewed,
+        None => viewed.or(swapped),
     }
 }
 

@@ -487,7 +487,7 @@ fn a_field_read_through_a_dead_slots_handle_traps_in_at() {
     let file = dir.join("dead.vyrn");
     std::fs::write(
         &file,
-        "import { Slots, Handle, newSlots, insert, remove } from \"std/slots\"\n\
+        "import { Slots, Handle } from \"std/slots\"\n\
          type Node = { value: Int64, next: Option<Handle<Node>> }\n\
          fn nextValue(s: Slots<Node>, h: Handle<Node>) -> Int64 {\n\
          let n = s[h].next.copy()\n\
@@ -497,11 +497,11 @@ fn a_field_read_through_a_dead_slots_handle_traps_in_at() {
          }\n\
          }\n\
          fn main() -> Int64 {\n\
-         let mut s: Slots<Node> = newSlots()\n\
-         let a = insert(s, Node { value: 7, next: None })\n\
-         let b = insert(s, Node { value: 2, next: Some(a) })\n\
+         let mut s: Slots<Node> = Slots.new()\n\
+         let a = s.insert(Node { value: 7, next: None })\n\
+         let b = s.insert(Node { value: 2, next: Some(a) })\n\
          print(nextValue(s, b))\n\
-         remove(s, a)\n\
+         s.remove(a)\n\
          print(nextValue(s, b))\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
@@ -525,11 +525,11 @@ fn a_drop_of_a_slots_calls_its_release() {
     let file = dir.join("drop.vyrn");
     std::fs::write(
         &file,
-        "import { newSlots, insert, count } from \"std/slots\"\n\
+        "import { Slots } from \"std/slots\"\n\
          fn main() -> Int64 {\n\
-         let mut s = newSlots<String>()\n\
-         let h = insert(s, \"a\".copy())\n\
-         print(count(s))\n\
+         let mut s = Slots<String>.new()\n\
+         let h = s.insert(\"a\".copy())\n\
+         print(s.length)\n\
          drop s\n\
          return 0\n\
          }\nimport { print } from \"std/io\"\n",
@@ -791,7 +791,7 @@ fn a_member_wins_over_a_function_of_its_name() {
     let dir = scratch("member-wins");
     let file = dir.join("s.vyrn");
     let source = r##"import { print } from "std/io"
-import { newSlots, insert, remove, Slots } from "std/slots"
+import { Slots } from "std/slots"
 
 type Money = { cents: Int64 }
 
@@ -854,9 +854,9 @@ fn main() -> Int64 {
     xs.push(3)
     let mut ages = ["ann": 30, "bo": 40]
     ages.remove("ann")
-    let mut slots: Slots<Int64> = newSlots()
-    let at = insert(slots, 7)
-    let gone = remove(slots, at) ?? 0
+    let mut slots: Slots<Int64> = Slots.new()
+    let at = slots.insert(7)
+    let gone = slots.remove(at) ?? 0
     print("given \{xs.copy().length} \{ages.length} \{push(9)} \{gone} \{7.toString()}")
     return 0
 }

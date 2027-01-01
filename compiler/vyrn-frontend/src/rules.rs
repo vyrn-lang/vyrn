@@ -1478,11 +1478,6 @@ rules! {
         may state a theorem the logic takes with no proof"
         fix "prove `{name}`: `theorem {name}(..) where .. {{ tactics }}`";
     UnknownEffect { name, word } "`{word}` in the `effects` of `{name}` names no effect";
-    SimdNeedsCount {} "`Simd` needs its number of lanes: `Simd<Float32, 4>`";
-    BoundedArrayNeedsCapacity {}
-        "`BoundedArray<T, N>` needs an inline capacity, e.g. \
-        `BoundedArray<Int64, 16>`";
-    NeedsField { name } "`{name}` needs at least one field, e.g. `{name}<T, field>`";
     NestingTooDeep { max } "nesting exceeds {max} levels";
     AwaitNotCall {} "`await` marks a call: write `await f(..)`";
     ForkNotCall { operand }
@@ -1701,9 +1696,9 @@ rules! {
     NotImported { what, name, def_module }
         "{what} `{name}` is defined in `{def_module}` but not \
         imported here: add it to an `import {{ .. }} from` list";
-    NotImportedList { what, name, list }
-        "{what} `{name}` is defined in `{list}` but not imported here: add \
-        it to an `import {{ .. }} from` list";
+    MemberNotImported { name, protocol, module, others }
+        "`{name}` is a member of the protocol `{protocol}`, which is not imported here: add \
+        `import {{ {protocol} }} from \"{module}\"`{others}";
     MockOutsideTest { verb, name }
         "`{verb}` is only available inside a `test` block, and `{name}` calls it";
     MockNoFunction { verb }

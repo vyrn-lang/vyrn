@@ -4,12 +4,6 @@ answer	answerStreams
 answer	answerNext
 answer	answerEnd
 answer	serveStream
-args	cli
-args	cliOf
-args	flag
-args	opt
-args	positionals
-args	rest
 arrays	Array.reserve	-> value.length == self.length	-> all(k in 0..self.length, value[k] == self[k])
 arrays	Array.clear	-> value.length == 0
 arrays	Array.copyFrom	-> value.length == ys.length	-> all(k in 0..ys.length, value[k] == ys[k])
@@ -62,11 +56,9 @@ code	ifChainOr
 code	isIntegerKind
 code	isFloatKind
 codecs	hexEncode
-codecs	hexEncodeBytes
 codecs	hexDecode
 codecs	hexDecodeBytes
 codecs	base64Encode
-codecs	base64EncodeBytes
 codecs	base64Decode
 codecs	base64DecodeBytes
 codecs	base64UrlEncode
@@ -167,24 +159,30 @@ fncode	translation
 fncode	refused
 forms	formOf
 forms	formWithin
+fs	textAt
+fs	bytesAt
+fs	writeBytes
+fs	appendBytes
+fs	renameAt
+fs	fsyncAt
+fs	removeFileAt
+fs	removeDirAt
+fs	makeDir
+fs	statFile
+fs	namesAt
 fs	readFile
 fs	readFileBytes
 fs	writeFile
-fs	writeFileBytes
 fs	appendFile
-fs	appendFileBytes
 fs	copyFile
 fs	renameFile
 fs	fsyncFile
 fs	removeFile
 fs	removeDir
-fs	makeDir
 fs	createDir
-fs	statFile
 fs	fileInfo
 fs	exists
 fs	listDir
-fs	listDirKinds
 gpu	runLanes
 gpu	laneTurns
 gpu	arraySend
@@ -208,7 +206,6 @@ graphql	gqlArgError
 graphql	gqlAnswer
 graphql	graphqlServer
 hash	fnv1a
-hash	fnv1aStr
 hash	shaPadding
 hash	bigEndian
 hash	sha1
@@ -412,6 +409,7 @@ jsonread	admitJsonKey
 jsonread	refuseJsonDuplicate
 jsonread	skipJsonValue
 jsonread	parseJson
+kernels	checkSizes
 kernels	turnsOf	-> value.count == n
 kernels	arrayHome
 kernels	arrayCount
@@ -507,7 +505,6 @@ mem	load32At
 mem	load64At
 mem	store32At
 mem	store64At
-mem	ioTable
 mem	utf8Table
 mem	trap
 mem	fdWrite
@@ -532,11 +529,6 @@ mem	fdReaddir
 mem	genRead
 mem	genFetch
 message	headerOf
-metrics	describeMetric
-metrics	countOne
-metrics	countBy
-metrics	setGauge
-metrics	observe
 metrics	metricsText
 metrics	metricsPage
 narrow	toFloat16
@@ -555,15 +547,12 @@ net	askSocket
 net	netReply
 net	takeSocket
 net	lookupHost
+net	readAll
 num	exactInt
-num	parseFloat64
 num	parseFloat64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
-num	parseFloat32
 num	parseFloat32Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
-num	parseInt64
-num	parseInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
-num	parseUInt64
-num	parseUInt64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
+num	digits	start: value >= 0	end: value <= s.byteLength
+num	signed	start: value >= 0	end: value <= s.byteLength	bits: value >= 1	bits: value <= 64
 num	f64Str
 num	appendFloat64
 num	f32Str
@@ -640,17 +629,7 @@ process	exit
 process	stopSignal
 random	hostRandomSeed
 random	randomSeed
-random	seededRng
-random	nextInt
-random	nextInRange
-regex	compile
 regex	matchesWhole
-regex	find
-regex	countMatches
-regex	replaceAll
-regex	captures
-regex	capture
-regex	named
 rpc.editor	vyrnSymbolMapsRpc
 rpc.editor	vyrnDevServerRpc
 rpc	validateContract
@@ -711,8 +690,6 @@ runtime	readLineV
 runtime	openAt
 runtime	writeFileBytesV
 runtime	appendFileBytesV
-runtime	writeFileV
-runtime	appendFileV
 runtime	writeStdoutV
 runtime	readFileV
 runtime	readFileGenV
@@ -725,28 +702,12 @@ runtime	removeDirV
 runtime	removeFileV
 runtime	statFileV
 runtime	listDirV
-runtime	listDirKindsV
 runtime	listDirGenV
-runtime	listDirKindsGenV
 runtime	appPathGenV
 runtime	printI64
 runtime	boolStr
 runtime	trapV
 runtime	trapAt
-scan	newScanner
-scan	cssScanner
-scan	scanner
-scan	atEnd
-scan	peek
-scan	peekAt
-scan	looksAt
-scan	advance
-scan	skipWs
-scan	ident
-scan	quotedString
-scan	until
-scan	untilStr
-scan	balanced
 screen	showView
 screen	renderAgain
 screen	screenHtml
@@ -801,17 +762,9 @@ simd	SimdMask.lane
 simd	SimdMask.anyTrue
 simd	SimdMask.allTrue
 simd	SimdMask.select
-slots	newSlots
-slots	insert
-slots	alive
-slots	get
-slots	remove
-slots	count
-slots	capacity
-slots	handles
 snapshot	assertSnapshot
+spirv	matrixProduct
 spirv	spirv
-spirv	floatSpirv
 sql	sql
 sql	listed
 sql	sqlName
@@ -871,18 +824,10 @@ task	settled
 task	runningTask
 task	cancel
 task	stopTask
-task	newBell
-task	awaitBell
-task	ringBell
 task	both
 task	race
 task	timeout
 task	joinAll
-task	group	limit: value >= 1
-task	room
-task	add
-task	joinGroup
-task	cancelGroup
 test	planning
 test	planWith
 test	planBegin
@@ -986,11 +931,8 @@ ui	uiDataMiss
 ui	uiErrorResponseOf
 ui	uiParam
 ui	pagesStatic
-ui	pagesStaticWith
 ui	pages
-ui	pagesWith
 ui	pagesClient
-ui	pagesClientWith
 uikit	pinPattern
 uikit	pinKeys
 uikit	ratingChoices
@@ -1021,8 +963,6 @@ von	emitVon
 von	toVon
 von	jsonToVon
 vyx-hints	vyxHints
-vyx-hints	vyxHintsWith
-vyx-hints	vyxHintsConfigured
 vyx.editor	vyrnCompleteVyx
 vyx.editor	vyxScriptView
 vyx.editor	vyxHasTemplate
@@ -1048,8 +988,6 @@ vyx	vyxTagOf
 vyx	vyxIsIdentifier
 vyx	componentApi
 vyx	components
-vyx	componentsThemed
-vyx	componentsWith
 vyx	vyxDataFormIsLazy
 vyx	vyxDataFormHasParams
 vyx	vyxDataRunner
@@ -1058,13 +996,9 @@ vyx	vyxPageInterface
 vyx	vyxPageShape
 vyx	vyxPage
 vyx	vyxPageClient
-vyx	vyxPageWith
-vyx	vyxPageClientWith
 vyx	vyxDirOf
 vyx	vyxLayout
-vyx	vyxLayoutWith
 vyx	vyxError
-vyx	vyxErrorWith
 websocket	publishTo
 websocket	hearers
 websocket	openSocket
@@ -1087,6 +1021,7 @@ window	setPointerShape
 window	isDark
 window	copyText
 window	pastedText
+wire	openWire
 wire	textOf
 wire	isLocal
 wire	encryptedBy

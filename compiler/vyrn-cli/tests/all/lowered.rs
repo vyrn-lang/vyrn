@@ -518,7 +518,8 @@ fn walk(path: &std::path::Path) -> Seen {
     let mut idle: BTreeSet<&str> = (lowering.iter())
         .filter(|k| {
             let f = k.split('<').next().unwrap_or(k);
-            !runs(f) || by_name.get(f).is_some_and(|f| f.is_gen)
+            // A side of a theorem is placed where it is used, and no call names it.
+            !runs(f) || by_name.get(f).is_some_and(|f| f.is_gen || f.is_side())
         })
         .map(String::as_str)
         .collect();

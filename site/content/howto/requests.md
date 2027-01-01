@@ -15,7 +15,7 @@ The program sends a note to a server and reads the list back:
 2. `let req = FetchRequest` A request with a method, headers and a body.
 3. `Ok(res) => res.status` Any response is an `Ok`, also one with status 404 or 500.
 4. `Err(_) => 0` No response arrived. The cases of [std/fetch](/docs/std/fetch.html) name the cause.
-5. `await timeout(2000` Cancels the request after two seconds and returns `None`.
+5. `await timeout(` Cancels the request after two seconds and returns `None`.
 
 Start [webnotes](/web/server.html#json), and run the program in a second terminal:
 

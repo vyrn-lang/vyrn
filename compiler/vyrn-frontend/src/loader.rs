@@ -28,7 +28,7 @@ pub trait ModuleResolver {
     }
     /// Lists the entry names directly under the directory `resolved`, without
     /// `.` and `..`; a directory's name ends in `/`. Only generation-time
-    /// `listDir` and `listDirKinds` call it, and the generator cache validates
+    /// `listDir` calls it, and the generator cache validates
     /// a listing with it. The default is unsupported.
     fn list_kinds(&self, resolved: &str) -> Result<Vec<String>, String> {
         Err(crate::trap::io_at("listerr", resolved))
@@ -498,6 +498,12 @@ fn push_shown_key(out: &mut String, key: &str, std_root: Option<&str>) {
             None => out.push_str(part),
         }
     }
+}
+
+/// Whether `key` is a file under `std_root`, which [`shown_key`] does not say: a project may have
+/// a folder `std` of its own.
+pub fn under_std(key: &str, std_root: Option<&str>) -> bool {
+    std_root.is_some_and(|root| under(&normal(key), &normal(root)).is_some())
 }
 
 /// `path` below the folder `dir`, which ends in no slash.
@@ -2358,12 +2364,14 @@ fn load_modules(
                     benches: Vec::new(),
                     theorems: Vec::new(),
                     lemmas: Vec::new(),
+                    swaps: Vec::new(),
                     theorem_imports: Default::default(),
                     logic: None,
                     module_to: Default::default(),
                     module_to_line: 0,
                     instance_state: std::sync::Arc::default(),
                     keyed: false,
+                    anys: Default::default(),
                     words: Vec::new(),
                     units: 0,
                     host: Host::default(),
@@ -2949,6 +2957,9 @@ struct Row {
     /// The names its body spells, as a range of [`Bodies::names`], where it
     /// is given ([`is_given`]).
     given: Option<std::ops::Range<usize>>,
+    /// Whether it has type parameters: it is given only where no written body
+    /// reaches it ([`is_given_generic`]).
+    generic: bool,
     /// Whether its body spells its module's mutable state, so it is given
     /// only where its module's closed entry names it ([`read_closed`]).
     stateful: bool,
@@ -3479,6 +3490,7 @@ impl Row {
             head,
             cut,
             given: None,
+            generic: names.contains(' '),
             stateful: false,
         };
         ok.then_some(row)
@@ -3517,7 +3529,7 @@ fn text_hash(text: &str) -> String {
 
 /// Whether `key` is a module of the std tree.
 pub fn in_std(key: &str, opts: &LoadOptions) -> bool {
-    StdTree::new(opts).holds(&normalize(key))
+    under_std(key, opts.std_root.as_deref())
 }
 
 /// The std tree's key prefix, normalized once, so a link asks [`in_std`] of
@@ -3659,6 +3671,18 @@ fn gives_unrun(opts: &LoadOptions) -> bool {
 /// its body names its module's mutable state.
 pub fn is_given(f: &Function) -> bool {
     f.type_params.is_empty() && !f.is_extern && !f.is_intrinsic
+}
+
+/// Whether the generic `f`, declared as `written`, a top-level function of an imported std module or a
+/// type's own, may be given where only given bodies reach it: their modules'
+/// entries hold a row for each instance they call. An impl member is reached by
+/// its type, which no spelling shows, and a row holds no constructor.
+pub fn is_given_generic(f: &Function, written: &str) -> bool {
+    !f.type_params.is_empty()
+        && f.type_params.iter().all(|tp| tp.kind != Kind::Ctor)
+        && !written.contains('$')
+        && !f.is_extern
+        && !f.is_intrinsic
 }
 
 /// The options of std module `m`'s own load, which writes its stored rows
@@ -3831,7 +3855,7 @@ fn skims(key: &str, root_key: &str, opts: &LoadOptions) -> bool {
 }
 
 /// The format word that opens a std module's interface entry.
-const INTERFACE_TAG: &str = "interface19";
+const INTERFACE_TAG: &str = "interface20";
 
 /// `text` with each top-level `test` and `bench` block, its doc lines
 /// included, cut out and its newlines kept. An imported module's parse skips
@@ -3982,10 +4006,11 @@ fn interface_parse(
     // A flattened method with no line spells its module's state
     // ([`Interface::of`]).
     for r in &mut rows {
-        let names = &interface.rows[r.names.clone()];
-        if !names.contains(' ') {
-            r.given = next(names);
-            r.stateful = interface.stateful.contains(names);
+        let mut words = interface.rows[r.names.clone()].split(' ');
+        let name = words.next().unwrap_or_default();
+        if !r.generic || !name.contains('$') && words.all(|w| !w.ends_with(":_")) {
+            r.given = next(name);
+            r.stateful = interface.stateful.contains(name);
         }
     }
     let mut given = Vec::new();
@@ -4163,8 +4188,9 @@ impl Interface {
             .filter(|g| g.mutable)
             .map(|g| g.name.as_str())
             .collect();
-        // The rows' given functions, then the flattened methods'.
-        let given = (program.functions.iter()).filter(|f| is_given(f));
+        // The rows' functions that may be given, then the flattened methods'.
+        let given = (program.functions.iter())
+            .filter(|f| is_given(f) || is_given_generic(f, &f.name) && b.row(f).is_some());
         let (mut cut, flat): (Vec<&Function>, Vec<&Function>) =
             given.partition(|f| b.row(f).is_some());
         // The parse flattens impl members after the top-level functions, and
@@ -4208,6 +4234,8 @@ impl Interface {
                 }
                 stateful.insert(f.name.to_string());
             }
+            let body = parsed.as_ref().or(f.body.written());
+            names.extend(body.filter(|b| b.writes_await()).map(|_| GivenNames::AWAIT));
             names.sort_unstable();
             names.dedup();
             spells.push_str(&f.name);
@@ -4481,12 +4509,49 @@ fn module_gen(m: &Module, name: &str) -> Option<GenFn> {
     Some(GenFn::of(&f))
 }
 
+/// How many arguments a generator's call may write: all of its parameters, or
+/// fewer where the last ones have defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Arity {
+    least: usize,
+    most: usize,
+}
+
+impl Arity {
+    fn of(params: &[Param]) -> Arity {
+        let defaults = params.iter().filter(|p| p.default.is_some()).count();
+        Arity {
+            least: params.len() - defaults,
+            most: params.len(),
+        }
+    }
+
+    /// The function that a call of the generator `name` with `got` arguments runs:
+    /// `name` itself, or the one that passes the defaults left out
+    /// ([`crate::ast::short_name`]). `skip` parameters are not the call's to write.
+    fn run(self, name: &str, got: usize, skip: usize) -> Result<String, Rule> {
+        let n = got + skip;
+        if n == self.most {
+            return Ok(name.to_string());
+        }
+        if self.least <= n && n < self.most {
+            return Ok(crate::ast::short_name(name, n));
+        }
+        let (least, most) = (self.least.saturating_sub(skip), self.most - skip);
+        let want = match least < most {
+            true => format!("{least} to {most}"),
+            false => most.to_string(),
+        };
+        Err(rule!(GenImportArity, name, want, got))
+    }
+}
+
 /// An exported `gen fn` as a load reads it: what a generator import checks its
 /// call against, and the paths its `export to` admits.
 #[derive(Clone, Debug, PartialEq)]
 struct GenFn {
     name: String,
-    params: usize,
+    takes: Arity,
     /// The return type as a sentence spells it, when it is not `Code`.
     ret: Option<String>,
     export_to: std::sync::Arc<[String]>,
@@ -4497,7 +4562,7 @@ impl GenFn {
         let code = f.ret == Type::Named("Code".into());
         GenFn {
             name: f.name.to_string(),
-            params: f.params.len(),
+            takes: Arity::of(&f.params),
             ret: (!code).then(|| f.ret.to_string()),
             export_to: f.export_to.clone(),
         }
@@ -4735,20 +4800,13 @@ fn run_generator(
 
     // The generator must be an exported `gen fn` in a module this file loaded.
     let (gen_mod_key, gen_fn) = home.ok_or_else(|| err(rule!(GenImportNotGen, name)))?;
-    if gen_fn.params != consts.len() {
-        return Err(err(rule!(
-            GenImportArity,
-            name,
-            want = gen_fn.params,
-            got = consts.len()
-        )));
-    }
+    let run = gen_fn.takes.run(name, consts.len(), 0).map_err(err)?;
     if let Some(ret) = &gen_fn.ret {
         return Err(err(rule!(GenImportNotCode, name, ret)));
     }
     let generated = run_resolved(
         importer,
-        name,
+        &run,
         (&consts, &[]),
         gen_mod_key,
         Site { line, root_key },
@@ -4864,16 +4922,14 @@ fn annotate(
             let Some(consts) = consts else {
                 return Err(at(rule!(AnnotationConstArgs, name)));
             };
-            if consts.len() + 2 != params.len() {
-                let (want, got) = (params.len() - 2, consts.len());
-                return Err(at(rule!(GenImportArity, name, want, got)));
-            }
+            let run = Arity::of(&params).run(&name, consts.len(), 2);
+            let run = run.map_err(at)?;
             let params = params[2..].iter().map(|p| p.name.to_string()).collect();
             a.generator = Some(AnnotationGen {
                 module: target.clone(),
                 params,
             });
-            runs.push((ti, ai, name, consts));
+            runs.push((ti, ai, (name, run), consts));
         }
     }
     if runs.is_empty() {
@@ -4908,8 +4964,12 @@ fn annotate(
     let origins = crate::schema_reflect::Origins::new([(own, key, text)]);
     let mut written: Vec<(String, usize)> =
         (decls(program).map(|d| (d.name.to_string(), d.line))).collect();
-    for (ti, ai, name, consts) in runs {
+    for (ti, ai, (name, run), consts) in runs {
         let t = &types[&program.type_decls[ti].name];
+        // `types` holds the first declaration of a name. The checker refuses a second one.
+        if t.line != program.type_decls[ti].line {
+            continue;
+        }
         let a = &t.annotations[ai];
         let g = a.generator.as_ref().expect("the pass above resolved it");
         let (code, iface) = crate::schema_reflect::annotated_lit(t, &types, &specifiers, &origins);
@@ -4922,7 +4982,7 @@ fn annotate(
         let call = (consts.as_slice(), &reflected[..]);
         let g = run_resolved(
             key,
-            &name,
+            &run,
             call,
             &g.module,
             site,
@@ -5297,6 +5357,7 @@ fn run_resolved(
 ) -> Result<Generated, Vec<Diagnostic>> {
     let Site { line, root_key } = site;
     let err = |rule: Rule| -> Vec<Diagnostic> { vec![load_error(importer, root_key, line, rule)] };
+    let declared = crate::ast::full_name(name).unwrap_or(name);
     let mut call = gen_call(importer, consts, root_key, opts);
     let arg_repr = call.arg_repr.clone();
     if !reflected.is_empty() {
@@ -5330,11 +5391,11 @@ fn run_resolved(
             })
             .collect(),
         GenFault::Run(crate::gen::GenError::Failed(trap)) => {
-            err(rule!(GenFailed, name, args = arg_repr, trap))
+            err(rule!(GenFailed, name = declared, args = arg_repr, trap))
         }
         GenFault::Run(crate::gen::GenError::Unchecked) => err(rule!(
             GenFailed,
-            name,
+            name = declared,
             args = arg_repr,
             trap = "the engine asked to check a checked program"
         )),
@@ -5483,9 +5544,12 @@ pub(crate) fn generation(
             Ok(ds) => GenFault::Load(ds),
             Err(why) => GenFault::Reread(why),
         })?;
+        let full = crate::ast::full_name(name).unwrap_or(name);
+        let linked =
+            own_gen(&checked.program, full).unwrap_or(full).to_string() + &name[full.len()..];
         let out = crate::gen::generate(
             &checked.program,
-            own_gen(&checked.program, name).unwrap_or(name),
+            &linked,
             call.consts,
             crate::gen::GenInputs {
                 engine,
@@ -5935,6 +5999,9 @@ fn generator_cache_keys<'a>(
     call: &'a GenCall<'_>,
     opts: &'a LoadOptions,
 ) -> EntryKeys<'a> {
+    // One entry for the call and what it runs ([`Arity::run`]): `call` holds the
+    // arguments the call writes.
+    let name = crate::ast::full_name(name).unwrap_or(name);
     let mut aliases: Vec<_> = opts.aliases.iter().collect();
     aliases.sort();
     let mut inputs: Vec<&String> = call.allowed.iter().collect();
@@ -6185,7 +6252,10 @@ fn render_cache_entry(
     }
     for g in gens.unwrap_or_default() {
         let ret = g.ret.as_deref().unwrap_or("-");
-        body.push_str(&format!("{}\t{}\t{ret}", g.name, g.params));
+        body.push_str(&format!(
+            "{}\t{}\t{}\t{ret}",
+            g.name, g.takes.least, g.takes.most
+        ));
         g.export_to
             .iter()
             .for_each(|t| body.push_str(&format!("\t{t}")));
@@ -6414,14 +6484,18 @@ fn read_cache_entry(
             let mut gens = Vec::new();
             for _ in 0..count.parse::<usize>().ok()? {
                 let mut field = line()?.split('\t');
-                let (name, params) = (field.next()?.to_string(), field.next()?.parse().ok()?);
+                let name = field.next()?.to_string();
+                let takes = Arity {
+                    least: field.next()?.parse().ok()?,
+                    most: field.next()?.parse().ok()?,
+                };
                 let ret = Some(field.next()?)
                     .filter(|r| *r != "-")
                     .map(str::to_string);
                 let export_to = field.map(str::to_string).collect();
                 gens.push(GenFn {
                     name,
-                    params,
+                    takes,
                     ret,
                     export_to,
                 });
@@ -8587,9 +8661,9 @@ fn link(
             if d.injected
                 || impl_methods.contains(d.name)
                 || (d.kind == DeclKind::Fn && shared_externs.contains(d.name))
-                // A type word stands for the type in each module, so a function of
+                // A built-in type's name stands for the type in each module, so a function of
                 // that name, which the checker refuses, answers no use of it.
-                || (d.kind == DeclKind::Fn && crate::checker::type_word(d.name))
+                || (d.kind == DeclKind::Fn && crate::spelled::is_built_in(d.name))
             {
                 continue;
             }
@@ -8662,6 +8736,11 @@ fn link(
         d.from_generated = true;
         d
     };
+    let requires: BTreeMap<&str, &Vec<String>> = (modules.iter())
+        .flat_map(|m| &m.program.protocols)
+        .filter(|p| !p.requires.is_empty())
+        .map(|p| (p.name.as_str(), &p.requires))
+        .collect();
     let declares_intrinsic = |m: &Module, name: &str| {
         (m.program.functions.iter()).any(|f| f.is_intrinsic && f.name == name)
     };
@@ -8818,6 +8897,19 @@ fn link(
             .filter(|f| f.is_host_import() && !f.exported)
             .map(|f| f.name.as_str())
             .collect();
+        // A protocol this module sees brings the members of each one it requires.
+        let mut granted: HashSet<&str> = HashSet::new();
+        let mut sees: Vec<&str> = (requires.keys())
+            .filter(|p| own.contains(**p) || visible.contains(**p))
+            .copied()
+            .collect();
+        while let Some(p) = sees.pop() {
+            for r in requires.get(p).into_iter().copied().flatten() {
+                if granted.insert(r) {
+                    sees.push(r);
+                }
+            }
+        }
         let check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
             let dot = what == "method";
             let what = if dot { "function" } else { what };
@@ -8907,25 +8999,37 @@ fn link(
             // or imported.
             if candidates.iter().any(|(decl, def_module)| {
                 in_scope(decl)
+                    || dot && granted.contains(decl.as_str())
                     || def_module == home(m)
                     || the_importers(name, line, def_module)
                     || !dot && imported_modules.binary_search(&def_module.as_str()).is_ok()
             }) {
                 return;
             }
-            // No candidate is imported. Several candidates are all listed, since
-            // naming one would be a guess.
-            let mut modules: Vec<String> = (candidates.iter())
-                .map(|(_, md)| spoken(&m.key, md, opts))
+            // No candidate is imported. One is named with its import and the rest
+            // after it, since choosing would be a guess. A protocol that requires
+            // the member's own brings it too, with the rest the type has.
+            let mut from: Vec<(&str, String)> = (candidates.iter())
+                .map(|(decl, md)| {
+                    let wider = (requires.iter())
+                        .find(|(p, rs)| {
+                            rs.contains(decl) && owner.get(**p) == Some(&(md.as_str(), true))
+                        })
+                        .map_or(decl.as_str(), |(p, _)| p);
+                    (unprefixed(wider), spoken(&m.key, md, opts))
+                })
                 .collect();
-            modules.sort_unstable();
-            modules.dedup();
-            let list = modules.join("`, `");
+            from.sort_unstable();
+            from.dedup();
+            let others: String = (from.iter().skip(1))
+                .map(|(p, md)| format!(", or `{p}` from `{md}`"))
+                .collect();
+            let (protocol, module) = from.swap_remove(0);
             errors.push(load_error(
                 &m.key,
                 root_key,
                 line,
-                rule!(NotImportedList, what, name, list),
+                rule!(MemberNotImported, name, protocol, module, others),
             ));
         };
 
@@ -9573,6 +9677,7 @@ impl<'a> Keys<'a> {
         match ty {
             Type::Named(n) | Type::App(Head::Decl(n), _) => {
                 let known = self.nominal.get(n.as_str()) == Some(&true)
+                    || crate::spelled::is_built_in(n)
                     || crate::prelude::ambient_type(n).is_some();
                 known.then(|| n.to_string())
             }
@@ -9703,7 +9808,11 @@ fn cite(modules: &mut [Module]) -> Result<(), Vec<Diagnostic>> {
 /// [`LoadOptions::host_calls`]. A reached function's spellings are reached too.
 /// They are taken before `link` renames, so a spelling reaches every function
 /// that declares it, and a namespace member `ns.f` is the field `f`: the
-/// link's walk ([`drop_unreached`]) drops every function left out here. A
+/// link's walk ([`drop_unreached`]) drops every function left out here.
+///
+/// What given bodies spell reaches after what written ones do, so a generic
+/// function only given bodies reach is given too ([`is_given_generic`]): their
+/// modules' entries hold a row for each instance they call.
 ///
 /// Under a build ([`gives_unrun`]) gen fns and their bodies reach last,
 /// because a gen fn runs in no run: a function only they reach takes its
@@ -9857,6 +9966,13 @@ fn parse_reached(
     let mut parsed: Vec<(usize, usize, Block)> = Vec::new();
     let mut stored: Vec<(usize, usize, GivenNames)> = Vec::new();
     let mut given: Vec<(usize, usize, GivenNames)> = Vec::new();
+    // What given bodies spell, reached once no written body reaches more; the
+    // generic rows reached since, with what each spells; and the names a body
+    // written since spells, which take such a row written.
+    let mut soft: Vec<GivenNames> = Vec::new();
+    let mut lent: Vec<(usize, usize, GivenNames)> = Vec::new();
+    let mut late: Vec<String> = Vec::new();
+    let mut lending = false;
     // Whether the walk reaches from `unrun`, after every run's reach, and
     // each gen fn a run's reach met: a gen fn runs in no run.
     let mut giving = false;
@@ -9867,6 +9983,18 @@ fn parse_reached(
     for (k, n) in &pairs {
         reach_keyed(k, n, &waiting, &keys, &mut work);
     }
+    // The body of a row, parsed as its module's own load parses it.
+    let written = |mi: usize, ri: usize| -> Result<Block, Vec<Diagnostic>> {
+        let (m, (b, r)) = (&modules[mi], row(mi, ri));
+        let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
+            ds.into_iter().map(|d| in_module(d, &m.key, "")).collect()
+        };
+        let mut body = b.parse(&r.cut, &b.params(r)).map_err(in_key)?;
+        let site = site_file(&m.key, "", opts.std_root.as_deref());
+        let panics = panic_locals(&m.program);
+        crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
+        Ok(body)
+    };
     // A row waits under two names where its short name is a method-form
     // builtin's too (`String.replace` under `replace` and `@replace`).
     let mut taken: HashSet<(usize, usize)> = HashSet::new();
@@ -9900,30 +10028,41 @@ fn parse_reached(
             let gift = (spelled.clone().filter(|_| giving))
                 .filter(|_| runtime_module(&m.key, opts).is_none());
             let kept = spelled.filter(|_| std_given(opts));
-            if let Some(g) = gift.or(kept) {
+            // An instance of a body that waits is named at its calls.
+            let lendable =
+                |g: &GivenNames| !r.generic || lending && g.iter().all(|n| n != GivenNames::AWAIT);
+            if let Some(g) = gift.or(kept).filter(lendable) {
+                soft.push(g.clone());
+                let list = match (r.generic, giving) {
+                    (true, _) => &mut lent,
+                    (false, true) => &mut given,
+                    (false, false) => &mut stored,
+                };
+                list.push((mi, ri, g));
+                continue;
+            }
+            let body = written(mi, ri)?;
+            let mut names: Vec<&str> = Vec::new();
+            spelled_calling(&body, &mut names);
+            for n in names {
+                reach(n, &mut waiting, &mut work);
+                if lending {
+                    late.push(n.to_string());
+                }
+            }
+            parsed.push((mi, ri, body));
+        }
+        if !soft.is_empty() {
+            lending = true;
+            for g in std::mem::take(&mut soft) {
                 for n in g.iter() {
                     match crate::ast::owner_of(n) {
                         Some((k, f)) => reach_keyed(k, f, &waiting, &keys, &mut work),
                         None => reach(n, &mut waiting, &mut work),
                     }
                 }
-                let list = if giving { &mut given } else { &mut stored };
-                list.push((mi, ri, g));
-                continue;
             }
-            let in_key = |ds: Vec<Diagnostic>| -> Vec<Diagnostic> {
-                ds.into_iter().map(|d| in_module(d, &m.key, "")).collect()
-            };
-            let mut body = b.parse(&r.cut, &b.params(r)).map_err(in_key)?;
-            let site = site_file(&m.key, "", opts.std_root.as_deref());
-            let panics = panic_locals(&m.program);
-            crate::project::walk_block(&mut body, &mut site_stamp(&site, &m.key, &panics));
-            let mut names: Vec<&str> = Vec::new();
-            spelled_calling(&body, &mut names);
-            for n in names {
-                reach(n, &mut waiting, &mut work);
-            }
-            parsed.push((mi, ri, body));
+            continue;
         }
         if giving || (unrun.is_empty() && deferred.is_empty()) {
             break;
@@ -9932,6 +10071,33 @@ fn parse_reached(
         work.append(&mut deferred);
         for n in std::mem::take(&mut unrun) {
             reach(n, &mut waiting, &mut work);
+        }
+    }
+    let mut at = 0;
+    while !lent.is_empty() && at < late.len() {
+        let mut named: HashSet<&str> = HashSet::new();
+        for n in &late[at..] {
+            named.insert(n);
+            for r in routes_of(n) {
+                named.insert(unprefixed(r));
+            }
+        }
+        let (now, rest): (Vec<_>, Vec<_>) = (lent.into_iter()).partition(|&(mi, ri, _)| {
+            let (b, r) = row(mi, ri);
+            let n = b.name(r);
+            let f = crate::ast::owner_of(n).map_or(n, |(_, f)| f);
+            named.contains(f)
+                || crate::prelude::method_builtin(f).is_some_and(|f| named.contains(f))
+        });
+        drop(named);
+        at = late.len();
+        lent = rest;
+        for (mi, ri, _) in now {
+            let body = written(mi, ri)?;
+            let mut names: Vec<&str> = Vec::new();
+            spelled_calling(&body, &mut names);
+            late.extend(names.into_iter().map(str::to_string));
+            parsed.push((mi, ri, body));
         }
     }
     // A gen fn an import line names stays for the link to resolve the import
@@ -9962,7 +10128,7 @@ fn parse_reached(
     for (mi, ri, body) in parsed {
         read[mi].push((ri, Some(Body::Written(body))));
     }
-    for (mi, ri, names) in stored.into_iter().chain(given) {
+    for (mi, ri, names) in stored.into_iter().chain(given).chain(lent) {
         read[mi].push((ri, Some(Body::Given(names))));
     }
     for (mi, mut rows) in read.into_iter().enumerate() {
@@ -9994,22 +10160,45 @@ fn parse_reached(
         place(&mut m.program.functions, fns);
     }
     // An impl block the interface cut whole joins its module where the root
-    // reaches its protocol: the walk reached a member's row, or a bound names
-    // the protocol. A joined block's members may name another bound.
+    // reaches its protocol: the walk reached a member's row, a bound or an
+    // `any P` names the protocol, one that is reached requires it, or an impl
+    // that writes no member calls the impls of a union's cases. A joined
+    // block's members may name another bound.
     let mut blocks: Vec<(usize, &str, &[usize])> = (bodies.iter().enumerate())
         .filter_map(|(mi, b)| Some((mi, (*b)?)))
         .flat_map(|(mi, b)| (b.deferred.iter()).map(move |(p, at)| (mi, p.as_str(), &at[..])))
+        .collect();
+    let required: HashMap<String, Vec<String>> = (modules.iter())
+        .flat_map(|m| &m.program.protocols)
+        .filter(|p| !p.requires.is_empty() && !blocks.is_empty())
+        .map(|p| (p.name.clone(), p.requires.clone()))
         .collect();
     while !blocks.is_empty() {
         let fns = (modules.iter().map(|m| &m.program)).flat_map(|p| {
             (p.functions.iter()).chain(p.impls.iter().flat_map(|i| i.methods.iter()))
         });
         let impls = modules.iter().flat_map(|m| m.program.impls.iter());
-        let named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
-            .chain(impls.map(|i| &i.type_bounds))
+        let forwarded = (impls.clone())
+            .filter(|i| i.methods.is_empty() && i.places.is_empty())
+            .map(|i| i.protocol.as_str())
+            .filter(|p| crate::prelude::derives(p).is_empty());
+        let mut named: HashSet<&str> = (fns.map(|f| &f.type_bounds))
+            .chain(impls.clone().map(|i| &i.type_bounds))
             .chain((modules.iter().flat_map(|m| &m.program.type_decls)).map(|t| &t.type_bounds))
             .flat_map(|b| b.values().flatten().map(|b| b.protocol.as_str()))
+            .chain(modules.iter().flat_map(anys))
+            .chain(forwarded)
             .collect();
+        let mut requiring: Vec<&str> = (named.iter().copied())
+            .chain(impls.map(|i| i.protocol.as_str()))
+            .collect();
+        while let Some(p) = requiring.pop() {
+            for q in required.get(p).into_iter().flatten() {
+                if named.insert(q) {
+                    requiring.push(q);
+                }
+            }
+        }
         let (now, rest): (Vec<_>, Vec<_>) = blocks.into_iter().partition(|(mi, p, at)| {
             named.contains(p) || at.iter().any(|&ri| reached.contains(&(*mi, ri)))
         });
@@ -10029,6 +10218,16 @@ fn parse_reached(
         m.unclosed = matches!(c, Some(None)) && !gen_cache_off();
     }
     Ok(())
+}
+
+/// The protocols `m` writes in an `any P`, by the names their modules declare.
+fn anys(m: &Module) -> impl Iterator<Item = &str> {
+    m.program.anys.iter().map(|p| {
+        let short = p.rsplit('.').next().unwrap_or(p);
+        (m.program.imports.iter().flat_map(|i| &i.names))
+            .find(|n| n.alias.as_deref() == Some(short))
+            .map_or(short, |n| n.original.as_str())
+    })
 }
 
 /// Whether the module keyed `key`, whose imports are `imports`, holds
@@ -10246,6 +10445,16 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
         crate::project::walk_bare(e, &mut write);
     }
+    // A projection's body was copied to each place that reads through it.
+    let units: HashSet<u32> = (callees.keys().map(|n| n.unit()))
+        .filter(|u| *u >= NodeId::EXPANDED)
+        .collect();
+    if !units.is_empty() {
+        p.expansions.rewrite(&units, |b| {
+            let mut visit = Stored(callees, &mut write);
+            owned_block(b, &mut HashSet::new(), &mut visit);
+        });
+    }
 }
 
 /// Keeps what the gen fn `gen` reaches ([`reached`]) in every module and drops
@@ -10260,7 +10469,9 @@ fn keep_reached(program: &mut Program, gen: &str, std: bool) {
     let calls: Vec<String> = (RUNTIME_CALLS.iter())
         .map(|(n, ..)| format!("{RUNTIME_PREFIX}{n}"))
         .collect();
-    let mut roots: Vec<&str> = own_gen(program, gen).into_iter().collect();
+    // What passes a gen fn's defaults is kept beside it ([`reached`]).
+    let declared = crate::ast::full_name(gen).unwrap_or(gen);
+    let mut roots: Vec<&str> = own_gen(program, declared).into_iter().collect();
     if std {
         let gens = program.functions.iter().filter(|f| f.module.is_none());
         roots.extend(
@@ -11539,6 +11750,34 @@ mod tests {
         }
     }
 
+    /// `Int64.parse(s)` names its type, so it links no other home that has a
+    /// `parse`. A local of the name is a value of its own type.
+    #[test]
+    fn a_call_on_a_type_word_reaches_that_type() {
+        let key = |body: &str| {
+            let text = format!("fn f(s: String) {{ {body} }}");
+            let (program, errors) = parser::parse_accum(crate::lexer::lex(&text).unwrap());
+            assert!(errors.is_empty(), "{body}");
+            let f = &program.functions[0];
+            let b = f.body.written().unwrap();
+            let mut key = None;
+            crate::ast::each_expr(b, &mut |e| {
+                if let Expr::Call { args, .. } = e {
+                    key = Keys::default().receiver(&f.params, b, &args[0]);
+                }
+                true
+            });
+            key
+        };
+        assert_eq!(key("Int64.parse(s)").as_deref(), Some("Int64"));
+        assert_eq!(key("Float32.parse(s)").as_deref(), Some("Float32"));
+        assert_eq!(
+            key("let Int64 = \"\" Int64.parse()").as_deref(),
+            Some("String")
+        );
+        assert_eq!(key("Other.parse(s)"), None);
+    }
+
     #[test]
     fn a_call_past_the_cap_counts_the_outputs_that_wrote_its_caller() {
         let deep = |depth| LoadOptions {
@@ -11656,13 +11895,13 @@ mod tests {
         let gens = vec![
             GenFn {
                 name: "mk".into(),
-                params: 1,
+                takes: Arity { least: 0, most: 1 },
                 ret: None,
                 export_to: ["./a:b.vyrn".into(), "./c.vyrn".into()].into(),
             },
             GenFn {
                 name: "bad".into(),
-                params: 0,
+                takes: Arity { least: 0, most: 0 },
                 ret: Some("Array<String>".into()),
                 export_to: Default::default(),
             },

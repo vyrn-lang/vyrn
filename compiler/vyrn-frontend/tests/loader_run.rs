@@ -42,8 +42,18 @@ const RT_FILES: &[(&str, &str)] = &[
     ),
     ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
     ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
+    ("std/uint64.vyrn", include_str!("../../../std/uint64.vyrn")),
+    (
+        "std/float32.vyrn",
+        include_str!("../../../std/float32.vyrn"),
+    ),
+    (
+        "std/float64.vyrn",
+        include_str!("../../../std/float64.vyrn"),
+    ),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
+    ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
     ("std/fs.vyrn", include_str!("../../../std/fs.vyrn")),
 ];
 
@@ -1162,8 +1172,11 @@ fn main() -> Int64 {
         let root = "import { C } from \"./c\" \
                     fn main() -> Int64 { let x = C { v: 1 } return x.area() }";
         let e = load_err(root, &[("a.vyrn", a), ("b.vyrn", b), ("c.vyrn", c)]);
-        assert!(e.contains("`area` is defined in"), "{e}");
-        assert!(e.contains("defined in `./a`, `./b`"), "{e}");
+        assert!(e.contains("`area` is a member of the protocol `P`"), "{e}");
+        assert!(
+            e.contains("add `import { P } from \"./a\"`, or `Q` from `./b`"),
+            "{e}"
+        );
     }
 
     #[test]
@@ -1555,9 +1568,9 @@ mod gen_tests {
     }
 
     fn run_with(root: &str, r: &dyn ModuleResolver) -> Result<i64, String> {
-        let program = load(root, "main.vyrn", &shared_opts(), r, Some(&*engine()))
+        let mut program = load(root, "main.vyrn", &shared_opts(), r, Some(&*engine()))
             .map_err(|ds| ds.iter().map(|d| d.render()).collect::<Vec<_>>().join("\n"))?;
-        let diags = vyrn_frontend::checker::check_accum_recording(&program).0;
+        let diags = vyrn_lower::check_and_synthesize(&mut program, Some(&*engine()));
         if let Some(d) = diags.first() {
             return Err(d.render());
         }
@@ -1579,7 +1592,7 @@ mod gen_tests {
     /// The message a load+check produced.
     fn gen_err(root: &str, files: &[(&str, &str)]) -> String {
         match load(root, "main.vyrn", &opts(), &map(files), Some(&*engine())) {
-            Ok(p) => match vyrn_frontend::checker::check_accum_recording(&p).0.first() {
+            Ok(mut p) => match vyrn_lower::check_and_synthesize(&mut p, Some(&*engine())).first() {
                 Some(d) => d.message.clone(),
                 None => panic!("expected an error, load+check succeeded"),
             },
@@ -2261,13 +2274,13 @@ fn main() -> Int64 { return shape().byteLength }"#;
     }
 
     #[test]
-    fn a_kinds_listing_with_a_subdirectory_hits_and_a_changed_kind_misses() {
-        // The byte lengths tell `b` from `b/`, so the answer follows the kind.
+    fn a_listing_with_a_subdirectory_hits_and_a_changed_kind_misses() {
+        // A directory counts one more, so the answer follows the kind.
         let gen = "export gen fn kinds(dir: String) -> Code { \
                        let mut n = 0 \
-                       if let Ok(names) = listDirKinds(dir) { \
-                           for s in names { n = n + s.byteLength } } \
-                       return vyrn\"export fn n() -> Int64 { return \\{n} }\" } import { listDirKinds } from \"std/fs\"";
+                       if let Ok(names) = listDir(dir) { \
+                           for e in names { n = n + e.name.byteLength + (if e.isDir { 1 } else { 0 }) } } \
+                       return vyrn\"export fn n() -> Int64 { return \\{n} }\" } import { listDir } from \"std/fs\"";
         let root = "import { kinds } from \"./gen\" \
                     import { n } from kinds(\"./data\") \
                     fn main() -> Int64 { return n() }";

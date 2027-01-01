@@ -40,6 +40,12 @@ enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XO
 #define VYRN_INT64 11
 #define VYRN_STORAGE_16 4433
 #define VYRN_STORAGE_8 4448
+/* The products of a matrix unit. A module with them has three constants, 0 to 2: the rows and
+   the columns of a tile of the product, and the products of a sum that one step adds. The
+   sizes of its matrices are multiples of the numbers below. */
+#define VYRN_MATRICES 6022
+#define VYRN_TILE_SIDE 16u
+#define VYRN_TILE_DEPTH 32u
 /* Each float control's capability and execution mode. */
 #define VYRN_FLOAT16 9
 #define VYRN_DENORM_PRESERVE 4464

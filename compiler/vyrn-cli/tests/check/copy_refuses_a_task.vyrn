@@ -1,8 +1,9 @@
 // A task has one owner, which joins or cancels it, so a copy of one is refused.
+import { Duration } from "std/duration"
 import { sleep, joinAll } from "std/task"
 
 fn pause(ms: Int64) -> Int64 {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return ms
 }
 

@@ -728,6 +728,11 @@ impl Summaries {
         runs(&self.instances, rhs)
     }
 
+    /// The instances of the generic function `g`, each by its type arguments.
+    pub(crate) fn instances(&self, g: FnId) -> &[(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)] {
+        self.instances.get(&g).map_or(&[], Vec::as_slice)
+    }
+
     /// The rows of the instances of the generic function `g`.
     pub(crate) fn instances_of(&self, g: FnId) -> impl Iterator<Item = FnId> + '_ {
         self.instances

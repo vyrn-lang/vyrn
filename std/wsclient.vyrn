@@ -17,33 +17,19 @@
 /// program running after `main` returns: `close` ends it. It runs over
 /// `std/net`, so it is not for a page.
 
+import { Duration } from "std/duration"
 import { assert, assertEq } from "std/assert"
-import { base64EncodeBytes } from "std/codecs"
+import { base64Encode } from "std/codecs"
 import { FetchError, errorOf } from "std/fetch"
 import { NoReply, inbound, lists, messageFrames, part } from "std/http1"
-import { Address, Plain, Reader, Secure, Wire, addressOf, answerHead, openWire, requestBytes, say, valueOf } from "std/httpwire"
+import { Address, Reader, addressOf, answerHead, openWire, requestBytes, say, valueOf } from "std/httpwire"
 import { Header, headerOf } from "std/message"
-import { Input, Output } from "std/net"
+import { Input, Output, Socket } from "std/net"
 import { isSome } from "std/option"
 import { randomSeed } from "std/random"
 import { timeout } from "std/task"
-import { TlsInput, TlsOutput } from "std/tls"
 import { acceptOf } from "std/wsaccept"
 import { WebSocket, socketBegin, socketGone, socketHears, socketOver, socketSays } from "std/websocket"
-
-type PlainEar = { input: Input }
-
-type SecureEar = { tlsInput: TlsInput }
-
-/// What the server sends.
-type Ear = PlainEar | SecureEar
-
-type PlainMouth = { output: Output }
-
-type SecureMouth = { tlsOutput: TlsOutput }
-
-/// What the server gets.
-type Mouth = PlainMouth | SecureMouth
 
 /// Opens a WebSocket to `url`, `ws://` or `wss://`, and waits for the handshake.
 /// `headers` go with its request, such as an `Authorization` or a
@@ -76,7 +62,7 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     }
     let mut nonce = keyOf(randomSeed(), 8)
     nonce.append(keyOf(randomSeed(), 8))
-    let key = base64EncodeBytes(nonce)
+    let key = base64Encode(nonce)
     let own = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: \{key}\r\n"
     let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
     await say(r.wire, requestBytes("GET", to, own, asked, []))?
@@ -132,31 +118,19 @@ fn keyOf(seed: Int64, n: Int64) -> Array<UInt8> {
 }
 
 /// Carries the frames of `w` over `wire` until it closes.
-fn carries(w: WebSocket, wire: consume Wire, early: consume Array<UInt8>) {
-    match consume wire {
-        Plain(c) => {
-            let d = c.directions()
-            await runs(w, PlainEar { input: consume d.input }, PlainMouth { output: consume d.output }, early)
-        },
-        Secure(c) => {
-            let d = c.directions()
-            await runs(w, SecureEar { tlsInput: consume d.input }, SecureMouth { tlsOutput: consume d.output }, early)
-        },
-    }
-}
-
-fn runs(w: WebSocket, ear: consume Ear, mouth: consume Mouth, early: consume Array<UInt8>) {
-    let hearing = fork hears(w.copy(), ear, early)
-    await says(w, mouth)
+fn carries(w: WebSocket, wire: consume any Socket, early: consume Array<UInt8>) {
+    let d = wire.directions()
+    let hearing = fork hears(w.copy(), consume d.input, early)
+    await says(w, consume d.output)
     // The server closes its side after it read the close frame. One that does
     // not is left behind.
-    await timeout(5000, hearing)
+    await timeout(Duration.seconds(5), hearing)
     socketOver(w)
 }
 
 /// Takes in what the server sends until the socket closes, and then waits for
 /// the server's end.
-fn hears(w: WebSocket, ear: consume Ear, early: consume Array<UInt8>) {
+fn hears(w: WebSocket, ear: consume any Input, early: consume Array<UInt8>) {
     if early.length > 0 {
         await socketHears(w, early)
     }
@@ -167,26 +141,17 @@ fn hears(w: WebSocket, ear: consume Ear, early: consume Array<UInt8>) {
 }
 
 /// The next bytes, none if the connection ended.
-fn heardOn(ear: Ear) -> Array<UInt8> {
-    let got = match ear {
-        PlainEar(i) => await i.read(65536),
-        SecureEar(i) => await i.read(65536),
-    }
-    return match got {
+fn heardOn(ear: any Input) -> Array<UInt8> {
+    return match await ear.read(65536) {
         Ok(b) => b,
         Err(_) => [],
     }
 }
 
 /// Writes what waits for the server until the socket closes.
-fn says(w: WebSocket, mouth: consume Mouth) {
+fn says(w: WebSocket, mouth: consume any Output) {
     while let Some(b) = await socketSays(w) {
-        let out = maskedFrames(b)
-        let done = match mouth {
-            PlainMouth(o) => await o.write(out),
-            SecureMouth(o) => await o.write(out),
-        }
-        if let Err(_) = done {
+        if let Err(_) = await mouth.write(maskedFrames(b)) {
             socketGone(w)
         }
     }

@@ -159,7 +159,9 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "wide.vyrn",
         "narrow.vyrn",
         "half.vyrn",
+        "halfsubnormals.vyrn",
         "both.vyrn",
+        "matrices.vyrn",
     ] {
         for words in modules(
             &dir,
@@ -232,7 +234,8 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("balls.vyrn", 0, 3, ""),
         ("shrinks.vyrn", 232, 0, ""),
-        ("kept.vyrn", 57, 0, "error: division by zero"),
+        ("kept.vyrn", 58, 0, "error: division by zero"),
+        ("loops.vyrn", 13, 0, ""),
         ("lanes.vyrn", 44, 0, "error: division by zero"),
         ("totals.vyrn", 50, 0, "error: array index 9 out of bounds"),
         (
@@ -250,7 +253,14 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ("wide.vyrn", 5, 3, ""),
         ("narrow.vyrn", 3, 6, ""),
         ("half.vyrn", 0, 3, ""),
+        ("halfsubnormals.vyrn", 0, 2, ""),
         ("both.vyrn", 0, 3, ""),
+        (
+            "matrices.vyrn",
+            34,
+            0,
+            "error: `matmul` of 6 and 6 elements",
+        ),
     ];
     for (name, ints, floats, says) in programs {
         let src = program(name);
@@ -273,7 +283,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             let all = (cpu.clone(), ints + floats, ints + floats);
             // What `Float32` needs, or for these programs `Float16` too or alone.
             let exact = match name {
-                "half.vyrn" => promises[1] == ALL,
+                "half.vyrn" | "halfsubnormals.vyrn" => promises[1] == ALL,
                 "both.vyrn" => *promises == [ALL; 2],
                 _ => promises[0] == ALL,
             };
@@ -291,7 +301,12 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             );
             assert_eq!(run(&mut Command::new(&exe), gpu), want, "{name} on {gpu}");
             // A device that takes a subnormal as a zero gives something else for one.
-            if name != "subnormals.vyrn" || promises[0].subnormals == 1 {
+            let keeps = match name {
+                "subnormals.vyrn" => promises[0].subnormals == 1,
+                "halfsubnormals.vyrn" => promises[1].subnormals == 1,
+                _ => true,
+            };
+            if keeps {
                 assert_eq!(run(&mut Command::new(&any), gpu), all, "{name} on {gpu}");
             }
         }
@@ -356,8 +371,15 @@ fn a_program_prints_on_a_group_of_gpus_what_it_prints_on_the_cpu() {
     for entry in std::fs::read_dir(program("")).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
-        // One measures time, and one asks what a device does with a subnormal.
-        if ["speed.vyrn", "subnormals.vyrn"].contains(&name.as_str()) {
+        // One measures time, two ask what a device does with a subnormal, and a group multiplies
+        // no matrices.
+        let alone = [
+            "speed.vyrn",
+            "subnormals.vyrn",
+            "halfsubnormals.vyrn",
+            "matrices.vyrn",
+        ];
+        if alone.contains(&name.as_str()) {
             continue;
         }
         let (file, exe) = (on_a_group(&dir, &name), dir.join(format!("{name}-exe")));
@@ -801,6 +823,82 @@ fn a_page_has_no_gpu_and_builds() {
     assert!(!ok);
     assert!(said.contains("it calls a C library"), "{said}");
     assert!(said.contains("std/sqlite.vyrn"), "{said}");
+}
+
+/// A project's own `std/narrow.vyrn` is not std's: its `Float16` adds as it says, in a kernel too,
+/// and needs no GPU that computes a `Float16`.
+#[test]
+fn a_file_of_a_project_with_the_name_of_one_of_std_keeps_its_own_operators() {
+    let dir = own_narrow();
+    let out = (vyrn().args(["run", "main.vyrn"]).current_dir(&dir))
+        .env("VYRN_STD", std_dir())
+        .env("VYRN_GPU", "off")
+        .output()
+        .expect("vyrn run");
+    assert_eq!(norm(&out.stderr), "");
+    assert_eq!(norm(&out.stdout), "[15, 16, 17] [15, 16, 17]\n");
+}
+
+/// The same on a GPU opened for std's `Float16`, where std's operators are instructions.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn a_gpu_keeps_the_operators_of_a_file_with_the_name_of_one_of_std() {
+    let dir = own_narrow();
+    let wasm2c = vyrn_codegen::toolchain::wasm2c_from(&program(""));
+    let (simde, _) = vyrn_codegen::toolchain::simde_from(&program("")).expect("simde");
+    let out = (vyrn().args(["build", "--set", "std/spirv.nativeFloat=true"]))
+        .args(["main.vyrn", "-o", "own"])
+        .current_dir(&dir)
+        .env("VYRN_STD", std_dir())
+        .env("VYRN_WASM2C", &wasm2c.unwrap().expect("wasm2c").exe)
+        .env("VYRN_SIMDE", &simde)
+        .output()
+        .expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let out = (Command::new(dir.join("own")).env("VYRN_GPU_LOG", "1"))
+        .env("VYRN_GPU", &gpu::devices()[0].0)
+        .output()
+        .expect("the program runs");
+    let log = norm(&out.stderr);
+    assert_eq!(log.matches(" ran 3 lanes").count(), 2, "{log}");
+    assert_eq!(norm(&out.stdout), "[15, 16, 17] [15, 16, 17]\n");
+}
+
+fn std_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .unwrap()
+        .join("std")
+}
+
+/// A project with a `std/narrow.vyrn`, whose `main.vyrn` adds by it in two kernels.
+fn own_narrow() -> Scratch {
+    let dir = scratch("gpu-own-std");
+    std::fs::create_dir_all(dir.join("std")).unwrap();
+    std::fs::write(
+        dir.join("std/narrow.vyrn"),
+        "export type Float16 = { export v: UInt32 }\n\nimpl Add for Float16 {\n    \
+         fn add(self, o: Float16) -> Float16 {\n        \
+         return Float16 { v: self.v + o.v * 3 }\n    }\n}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("main.vyrn"),
+        "import { print } from \"std/io\"\n\
+         import { Float16 } from \"./std/narrow\"\n\
+         import { Float16 as Half } from \"std/narrow\"\n\
+         import { Gpu } from \"std/gpu\"\n\
+         import { Cpu, Kernels } from \"std/kernels\"\n\n\
+         fn tripled(i: Int64) -> UInt32 {\n    \
+         return (Float16 { v: UInt32(i) } + Float16 { v: 5 }).v\n}\n\n\
+         fn main() -> Int64 {\n    \
+         let halves = (Gpu.open<Half>() ?? Cpu.threads()).fill(3, tripled)\n    \
+         let plain = (Gpu.open() ?? Cpu.threads()).fill(3, tripled)\n    \
+         print(\"\\{halves} \\{plain}\")\n    return 0\n}\n",
+    )
+    .unwrap();
+    dir
 }
 
 /// `vyrn run` holds the C of `std/gpu`, so a program that uses a GPU needs no C compiler.

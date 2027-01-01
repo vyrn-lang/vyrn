@@ -47,7 +47,7 @@ import { readFile } from "std/fs"
 export gen fn icons(collection: String, names: String) -> Code {
     return match readFile(collection) {
         Ok(text) => iconsModule(text, collection, names, "", 0, 0),
-        Err(why) => reportHere(Error, cannotRead(collection, why)),
+        Err(why) => reportHere(Error, cannotRead(collection, "\{why}")),
     }
 }
 
@@ -63,7 +63,7 @@ export gen fn iconsAt(
 ) -> Code {
     return match readFile(collection) {
         Ok(text) => iconsModule(text, collection, names, anchorFile, line, col),
-        Err(why) => reported([iconErr(anchorFile, collection, line, col, cannotRead(collection, why))]),
+        Err(why) => reported([iconErr(anchorFile, collection, line, col, cannotRead(collection, "\{why}"))]),
     }
 }
 

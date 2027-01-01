@@ -782,7 +782,7 @@ const ROWS: &[Row] = &[
 fn shapes_fixture() -> String {
     let pad = "x".repeat(900);
     format!(
-        r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
+        r#"import {{ Slots }} from "std/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
 import {{ args }} from "std/env"
 import {{ monotonic }} from "std/time"
@@ -970,9 +970,9 @@ export extern fn takenField() {{
 }}
 
 export extern fn slotsContainer() {{
-    let mut s: Slots<String> = newSlots()
-    let h = insert(s, tag() + "!")
-    seen = seen + count(s)
+    let mut s: Slots<String> = Slots.new()
+    let h = s.insert(tag() + "!")
+    seen = seen + s.length
 }}
 
 /// The price of copying views. `m.keys()` copies its keys, and the snapshot
@@ -1064,7 +1064,7 @@ export extern fn argsBlock() {{
 export extern fn clockRead() {{
     let mut i = 0
     while i < 100 {{
-        seen = seen + monotonic()
+        seen = seen + monotonic().toNanos()
         i = i + 1
     }}
 }}
@@ -2666,7 +2666,7 @@ import { print } from \"std/io\"\n";
 /// copy: each comes back to the caller owned, and each is disposed of once.
 #[test]
 fn a_must_use_element_is_replaced_sorted_and_removed_by_moves() {
-    let src = r#"import { Slots, newSlots, insert, remove } from "std/slots"
+    let src = r#"import { Slots } from "std/slots"
 
 type Txn = { label: String, n: Int64 }
 
@@ -2686,9 +2686,9 @@ fn vyrnTestMain() -> Int64 {
     let up = ts.sortBy((t) -> t.n)
     total = total * 10 + up[0].n
     drop up
-    let mut s: Slots<Txn> = newSlots()
-    let h = insert(s, ts.swapRemove(0))
-    match remove(s, h) {
+    let mut s: Slots<Txn> = Slots.new()
+    let h = s.insert(ts.swapRemove(0))
+    match s.remove(h) {
         Some(t) => {
             total = total * 10 + t.n
             drop t
@@ -2859,10 +2859,10 @@ fn a_unit_parameter_is_one_unread_word() {
     let shapes = [
         ("declared", "fn f(u: Unit, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(f(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("generic", "fn g<T>(x: T, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(g(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("fork", "import { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("fork", "import { Duration } from \"std/duration\"\nimport { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("stored", "fn f(u: Unit) -> Int64 {\n    return 3\n}\nfn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    print(call(f))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("lambda", "fn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    let k = 2\n    print(call(u -> k + 1))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("waits", "import { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("waits", "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
     ];
     for (stem, body) in shapes {
         let src = format!(
@@ -4095,7 +4095,7 @@ fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
 /// the array's deep release.
 #[test]
 fn an_array_of_a_generic_owned_type_releases_each_element() {
-    let src = "import { Slots, newSlots, insert } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = newSlots()                let h = insert(s, \"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
+    let src = "import { Slots } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = Slots.new()                let h = s.insert(\"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
     clean_on_both_routes(&common::scratch("slots-array"), "slots", src, "1");
 }
 
@@ -4659,12 +4659,13 @@ const PAYLOADS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "a body that waits",
-        r#"import { sleep } from "std/task"
+        r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
     let h: Option<fn(Int64) -> Int64> = Some(f)
-    await sleep(1)
+    await sleep(Duration.millis(1))
     let c = h.copy()
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return ran(h) + ran(c)
 }
 "#,
@@ -5483,4 +5484,60 @@ fn main() -> Int64 {
     let out = run.output().expect("vyrn run");
     assert_eq!(common::norm(&out.stdout), "x2a1\ny3a1\n4\na1\n");
     assert_eq!(common::norm(&out.stderr), "");
+}
+
+const LENT_CONSTANT: &str = r#"import { print } from "std/io"
+type R = { s: String, xs: Array<String> }
+type Full = { s: String }
+type Bare = { n: Int64 }
+type U = Full | Bare
+fn text(s: modify String) -> Unit { s = s + "z" }
+fn constant(s: modify String) -> Unit { s = "b" }
+fn list(xs: modify Array<String>) -> Unit { xs = ["n\{1}", "n\{2}"] }
+fn entry(m: modify Map<String, String>) -> Unit { m["k\{1}"] = "v\{1}" }
+fn record(r: modify R) -> Unit { r = R { s: "r\{1}", xs: ["x\{1}"] } }
+fn option(o: modify Option<String>) -> Unit { o = Some("o\{1}") }
+fn union(u: modify U) -> Unit { u = Full { s: "u\{1}" } }
+fn left(n: Int64) -> Int64 {
+    let mut s = "a"
+    if n == 0 { return 0 }
+    text(s)
+    if n == 1 { return s.byteLength }
+    constant(s)
+    return s.byteLength
+}
+fn main() -> Int64 {
+    let mut s = "a"
+    while s.byteLength < 4 { text(s) }
+    let mut once = ""
+    if s == "azzz" { text(once) } else { constant(once) }
+    let mut again = "a"
+    text(again)
+    again = "c"
+    text(again)
+    let taken = again
+    let mut xs: Array<String> = []
+    list(xs)
+    let mut m: Map<String, String> = [:]
+    entry(m)
+    let mut r = R { s: "a", xs: [] }
+    record(r)
+    let mut part = R { s: "a", xs: [] }
+    text(part.s)
+    let mut o: Option<String> = None
+    option(o)
+    let mut u: U = Bare { n: 1 }
+    union(u)
+    print("\{s} \{once} \{taken} \{xs.length} \{m.length} \{r.s} \{part.s} \{o ?? ""}")
+    print("\{left(0)}\{left(1)}\{left(2)}")
+    return 0
+}
+"#;
+
+/// A name that starts with a constant owns what a `modify` call leaves in it.
+#[test]
+fn a_constant_a_modify_call_replaces_is_freed() {
+    let dir = common::scratch("lent-constant");
+    let want = "azzz z cz 2 1 r1 az o1\n021\n";
+    prints(&dir.join("s.vyrn"), LENT_CONSTANT, "a lent constant", want);
 }

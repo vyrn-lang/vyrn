@@ -9,9 +9,9 @@
 /// M2 is the policy below, and every line of it is a decision no reflection could
 /// make: how long a lookup may be cached, that it carries a validator, where a
 /// created user lives, and which of `del`'s two errors means the user was never
-/// there. It reads left to right because `Policy`'s methods are protocol methods
-/// on a record.
-import { http, Policy, Route, DELETE, GET, POST } from "std/http"
+/// there. It reads left to right because each policy is a method of `Route`.
+import { Duration } from "std/duration"
+import { http, Route, DELETE, GET, POST } from "std/http"
 import { byId, create, del } from http("./users")
 
 export fn routes() -> Array<Route> {
@@ -19,7 +19,7 @@ export fn routes() -> Array<Route> {
         // An hour of caching with a strong validator, so a client that comes back
         // with `If-None-Match` gets a bodyless 304. `Accept` is declared because
         // this URL is JSON here and a page elsewhere.
-        GET(byId("/{id}")).cacheFor(3600).etag().vary("Accept"),
+        GET(byId("/{id}")).cacheFor(Duration.hours(1)).etag().vary("Accept"),
         // 201 with a `Location` built from the created user's own `id`.
         POST(create("/")).createdAt("/users/{id}"),
         // `del` reports absence and refusal with different words; only the first
