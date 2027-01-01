@@ -21,10 +21,14 @@ Tasks:
   `vyrn build --quick`, which is left out if this `vyrn` has no such flag.
 * **check**: errors only: `clang -fsyntax-only`, `rustc --emit=metadata`, `vyrn check`. Rust
   checks ownership here and C does not. Vyrn also proves the rules of types and functions.
+  `bun check` infers the types of the JavaScript, which has none written, with `node.d.ts` for
+  the names of node.
 * **editor**: from a changed line to the errors that the language server sends back.
   `clangd` is left out if it is not installed. rust-analyzer is not compared, because the errors
   of the compiler come from a separate `cargo check` after a save.
-* **format**: all programs in one command: `clang-format`, `rustfmt`, `vyrn fmt`.
+* **format**: all programs in one command: `clang-format`, `rustfmt`, `bun fmt`, `vyrn fmt`.
+  They are formatted before the first round, so each tool finds only formatted text. They are in
+  a folder outside the repository, because `bun fmt` skips what git ignores.
 * **test**: the same two tests from source to result: `rustc --test` and the program it
   writes, `node --test`, `bun test`, `vyrn test`.
 
@@ -70,7 +74,7 @@ def edited(text: str, lang: str, round_: int) -> str:
     if lang == "c":
         return text + f"\nint edited(void) {{ return {round_}; }}\n"
     if lang == "js":
-        return text + f"\nfunction edited() {{ return {round_}; }}\n"
+        return text + f"\nfunction edited() {{\n  return {round_};\n}}\n"
     return text + f"\n#[allow(dead_code)]\nfn edited() -> i64 {{\n    {round_}\n}}\n"
 
 
@@ -130,20 +134,37 @@ def commands(vyrn: Path) -> dict:
         return all_
 
     def check(w):
-        return {
+        all_ = {
             "c": lambda: each(w, "c", lambda s: ["clang", "-fsyntax-only", "-std=c11", s]),
             "rust": lambda: each(w, "rust", lambda s: ["rustc", "--emit=metadata", "-o", w.at / "rust.rmeta", s]),
             "vyrn": lambda: each(w, "vyrn", lambda s: [vyrn, "check", s]),
         }
+        if helps(["bun", "--help"], "Type check a TypeScript project"):
+            names = ["bun", "check", "--allowJs", "--checkJs", "--noEmit", "--strict", "false", TESTS / "node.d.ts"]
+            all_["bun"] = lambda: each(w, "js", lambda s: [*names, s])
+        return all_
 
     def format_(w):
-        def all_of(lang, cmd):
-            files = [w.source(lang, p) for p in PROGRAMS]
-            return timed([*cmd, *files], cwd=run.ROOT)
-        out = {"rust": lambda: all_of("rust", ["rustfmt", "--edition", "2021"]), "vyrn": lambda: all_of("vyrn", [vyrn, "fmt"])}
+        tools = {"rust": ("rust", ["rustfmt", "--edition", "2021"]), "vyrn": ("vyrn", [vyrn, "fmt"])}
         if shutil.which("clang-format"):
-            out["c"] = lambda: all_of("c", ["clang-format", "-i"])
-        return out
+            tools["c"] = ("c", ["clang-format", "-i"])
+        if helps(["bun", "--help"], "Format JavaScript and TypeScript"):
+            tools["bun"] = ("js", ["bun", "fmt"])
+        texts = {}
+        for lang, cmd in tools.values():
+            files = [w.source(lang, p) for p in PROGRAMS]
+            before = files[0].read_text(encoding="utf-8")
+            files[0].write_text("\n\n\n\n" + before, encoding="utf-8", newline="")
+            run.sh([*cmd, *files], cwd=w.at)
+            texts[lang] = {f: f.read_text(encoding="utf-8") for f in files}
+            if texts[lang][files[0]].startswith("\n"):
+                run.die(f"{cmd[0]} left {files[0]} as it was")
+
+        def all_of(lang, cmd):
+            for file, text in texts[lang].items():
+                file.write_text(text.replace(str(w.first), str(w.first + w.round)), encoding="utf-8", newline="")
+            return timed([*cmd, *texts[lang]], cwd=w.at)
+        return {name: lambda tool=tool: all_of(*tool) for name, tool in tools.items()}
 
     def test(w):
         def rust():
@@ -275,20 +296,22 @@ def main():
     record = {"date": str(date.today()), "rounds": args.rounds, "programs": [p.name for p in PROGRAMS], "lines": lines, "environment": env, "tasks": {}}
     # Inside the repository, where `vyrn` finds the pinned tools of its vyrn.lock.
     run.BUILD.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="tools-", dir=run.BUILD) as tmp:
+    with tempfile.TemporaryDirectory(prefix="tools-", dir=run.BUILD) as tmp, tempfile.TemporaryDirectory(prefix="vyrn-format-") as outside:
         work = Work(Path(tmp).resolve())
+        apart = Work(Path(outside).resolve())
         tasks = commands(vyrn)
         for task in args.only.split(","):
             if task == "editor":
                 took = editor(work, vyrn, args.rounds)
             else:
-                contestants = tasks[task](work)
+                at = apart if task == "format" else work
+                contestants = tasks[task](at)
                 took = {name: [] for name in contestants}
                 # Round 0 fills the caches that every later build shares, and is not kept.
-                for work.round in range(args.rounds + 1):
+                for at.round in range(args.rounds + 1):
                     for name, once in contestants.items():
                         t = once()
-                        if work.round:
+                        if at.round:
                             took[name].append(t)
             record["tasks"][task] = {name: summary(t) for name, t in took.items()}
             print(f"{task:8}", "  ".join(f"{n} {v['p50_ms']:.0f} ms" for n, v in record["tasks"][task].items()), flush=True)
