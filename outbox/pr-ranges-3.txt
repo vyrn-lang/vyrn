@@ -1,0 +1,23 @@
+kind: pr
+number: 681
+title: feat(match): ranges of integers as patterns, and "Turn into match" in the editor
+
+## What changed
+
+- **A range is a pattern.** `'0'..='9' =>` takes each byte between its ends, and `0..10 =>` leaves `10` out. It works on any integer type, alone, beside alternatives and in a payload. Each end is an integer or a byte literal; `0..name` is refused and the message says what an end may be.
+- **Ranges count toward covering every case.** Ranges that hold every value need no `_`, a `_` after them is refused, and a missing part is named. The bounds a type's rule states narrow what has to be covered. A range that ends before it starts, and one the arms above take whole, are refused.
+- **A proof reads the arm as its branch.** `0..8 => xs[n]` has no index check.
+- **In the editor**, three or more branches that compare one value with constants get the code action "Turn into `match x`". The server checks the rewritten document and offers nothing where it would be refused. Nothing is reported in a file that stays as it is.
+
+## Numbers
+
+- 70 `if` chains were found in every `.vyrn` file of std, examples, site, web and tests. Each rewritten file passes `vyrn check`, except std/style.vyrn, where a chain holds another and the trial replaced both at once, and site/app/card.vyrn, which does not check outside its project.
+- The wasm manifest and the fuel pin do not move.
+
+## Gates
+
+On the join with main (PR 680 is in it):
+
+- The workspace suite (2,527 tests), the ignored pin tests, the grammar's tests and the editor server's tests (201) pass, and so does `cargo check --tests` for Windows.
+- parse-diagnostics gains the four new programs, and no row that was there moves.
+- No change of std or its proofs. Compiler allocations are as on main.
