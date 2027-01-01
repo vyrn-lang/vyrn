@@ -1,0 +1,18 @@
+// Whole numbers with + - * and parentheses.
+syntax Sums
+
+expect ^Expected(found=found)
+
+trivia = [ \t\r\n]*
+token = number / .
+
+Input = sum:Sum
+Sum = climb Value {
+    left '+' '-'
+    left '*'
+    }
+Value = Num / Paren
+Num = digits:number
+Paren = '(' inner:Sum ')'
+
+number = [0-9]+

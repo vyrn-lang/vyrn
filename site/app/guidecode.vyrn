@@ -1,5 +1,5 @@
 import { highlightRows } from "./hl"
-import { quotedList, branch, lookup, vyrnStems } from "./gensrc"
+import { entriesOf, quotedList, branch, lookup, vyrnStems } from "./gensrc"
 import { assertEq } from "std/assert"
 import { readFile } from "std/fs"
 import { isSome } from "std/option"
@@ -115,6 +115,18 @@ gen fn callsIn(src: String, toks: Array<Token>) -> Array<String> {
     return out
 }
 
+/// The text files of the directory `dir` that are no program and no output of one, such as
+/// a grammar a program reads, each as a branch of its text.
+gen fn filesIn(dir: String) -> Array<Code> {
+    let mut out: Array<Code> = []
+    for name in entriesOf(dir) {
+        if !name.endsWith(".vyrn") && !name.endsWith(".stdout") {
+            out.push(branch("name", name, vyrn"\{readFile(dir + "/" + name) ?? ""}"))
+        }
+    }
+    return out
+}
+
 /// The programs of the directory `dir`. The output of one is the file `<id>.stdout` beside
 /// it, which the test `pagesays` compares with a run.
 export gen fn guideCode(dir: String) -> Code {
@@ -168,7 +180,10 @@ export gen fn guideCode(dir: String) -> Code {
     let usesFn = lookup("guideUses", "id", strings, names, vyrn"[]")
     let playableFn = lookup("guidePlayable", "id", vyrn"Bool", playable, vyrn"false")
     let outputFn = lookup("guideOutput", "id", vyrn"String", outputs, vyrn"\"\"")
+    let fileFn = lookup("guideFile", "name", vyrn"String", filesIn(dir), vyrn"\"\"")
     return vyrn"""
+        /// The text of a file a program reads, or "" for a name that is none.
+        \{fileFn}
         /// Every block id, sorted.
         export fn guideBlocks() -> Array<String> { return \{blockIds} }
         /// A block's program, as it is shown and as the playground link carries it.

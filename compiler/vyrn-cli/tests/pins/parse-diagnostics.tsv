@@ -2527,8 +2527,8 @@ site/app/facts.vyrn	0	cbf29ce484222325	20	17	044b7ae7d05a68f1
 site/app/feed.vyrn	0	cbf29ce484222325	20	19	3a9282f0d9093081
 site/app/gensrc.vyrn	0	cbf29ce484222325	20	18	021cdcf5a00dad37
 site/app/github.vyrn	0	cbf29ce484222325	20	15	71dcdd6d23b5a964
-site/app/guide.vyrn	0	cbf29ce484222325	20	17	1a0a646714ca91c5
-site/app/guidecode.vyrn	0	cbf29ce484222325	20	15	418621a22043cba5
+site/app/guide.vyrn	0	cbf29ce484222325	20	20	9486b5a6c0cdec90
+site/app/guidecode.vyrn	0	cbf29ce484222325	20	17	e5786aae7540e453
 site/app/history.vyrn	0	cbf29ce484222325	20	19	f6a230bed9e0cbb6
 site/app/hl.vyrn	0	cbf29ce484222325	20	18	3b50450726b1b8d5
 site/app/home.vyrn	0	cbf29ce484222325	20	18	f26d5afe0eec1ecd
@@ -2540,7 +2540,7 @@ site/app/marks.vyrn	0	cbf29ce484222325	20	16	194b57fe7e9a71e2
 site/app/meta.vyrn	0	cbf29ce484222325	20	15	4c6826ca69bdd831
 site/app/nav.vyrn	0	cbf29ce484222325	20	18	0d8a56260b64b23b
 site/app/packages.vyrn	0	cbf29ce484222325	20	17	02963e57348bf061
-site/app/pagemd.vyrn	0	cbf29ce484222325	20	18	5ded421acee8030f
+site/app/pagemd.vyrn	0	cbf29ce484222325	20	17	4862bda9385cbc53
 site/app/part.vyrn	0	cbf29ce484222325	20	19	ad7fb25492acfe21
 site/app/pictures.vyrn	0	cbf29ce484222325	20	19	bbdb18f3c01ad9f0
 site/app/play.vyrn	0	cbf29ce484222325	20	19	ac89524d693b7e7c
@@ -2624,6 +2624,9 @@ site/guide/jsonwork.vyrn	0	cbf29ce484222325	20	19	8106c1a3e691cac1
 site/guide/lambdas.vyrn	0	cbf29ce484222325	20	17	946d7fb37ba794a4
 site/guide/laws.vyrn	0	cbf29ce484222325	20	19	e4940e1e526ae77a
 site/guide/lazyfield.vyrn	0	cbf29ce484222325	20	19	7731a4b8cb9df90d
+site/guide/ledger.vyrn	0	cbf29ce484222325	20	17	9d7d9df505257057
+site/guide/ledgerbad.vyrn	0	cbf29ce484222325	20	14	a5cc349a73eb0e3c
+site/guide/ledgertext.vyrn	0	cbf29ce484222325	20	15	5664c8ecfc2fff37
 site/guide/letelse.vyrn	0	cbf29ce484222325	20	17	57e3cd898de1c9cb
 site/guide/logfields.vyrn	0	cbf29ce484222325	20	15	cfd4e4217cdacefe
 site/guide/logging.vyrn	0	cbf29ce484222325	20	15	c2dfe38992f3f8c9
@@ -2658,6 +2661,7 @@ site/guide/slowwords.vyrn	0	cbf29ce484222325	20	15	f66d32b9b83d4a0e
 site/guide/sortedfacts.vyrn	0	cbf29ce484222325	20	17	30e30af7a0de4116
 site/guide/streams.vyrn	0	cbf29ce484222325	20	15	5f800ef75b47e837
 site/guide/styled.vyrn	0	cbf29ce484222325	20	18	8b422ea2dc4c0089
+site/guide/sums.vyrn	0	cbf29ce484222325	20	20	9740115017abeb83
 site/guide/tasks.vyrn	0	cbf29ce484222325	20	18	83418b7ca76cc602
 site/guide/temperature.vyrn	0	cbf29ce484222325	20	18	f862547501cac9a7
 site/guide/tests.vyrn	0	cbf29ce484222325	20	17	f3bb81633c9ad518
@@ -2700,6 +2704,7 @@ site/play/trap/main.vyrn	0	cbf29ce484222325	20	16	4b24b49c6dca1e1f
 site/play/types/main.vyrn	0	cbf29ce484222325	20	13	7b6d55549b85d59d
 site/playparts.vyrn	0	cbf29ce484222325	20	18	bd69c01d42f60886
 site/refused/gputext.vyrn	0	cbf29ce484222325	20	16	d698b10cf0cd1703
+site/refused/ledgerline.vyrn	0	cbf29ce484222325	20	15	c410dc36ebc88d31
 site/refused/mismatch.vyrn	0	cbf29ce484222325	20	17	dacecf45c94667ff
 site/refused/missingarm.vyrn	0	cbf29ce484222325	20	15	84437396b80888e1
 site/refused/newfield.vyrn	0	cbf29ce484222325	20	19	b5a8cac7eab74a96
