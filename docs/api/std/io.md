@@ -1,6 +1,7 @@
 # std/io
 
-Standard output and standard error: `print` and `printError` write a value and a newline.
+Standard input, output and error: `print` and `printError` write a value and a newline,
+and `readLine` reads a line.
 
 ## print
 
@@ -20,3 +21,19 @@ fn printError(line: String) -> Unit effects writeOutput
 
 Writes `line` and a newline to standard error. Use it for messages, so that standard
 output holds only the result.
+
+## writeStdout
+
+```vyrn
+fn writeStdout(b: Array<UInt8>) -> Unit effects writeOutput
+```
+
+Writes the bytes of `b` to standard output as they are, with no newline.
+
+## readLine
+
+```vyrn
+fn readLine() -> Option<String> effects readInput
+```
+
+The next line of standard input without its line break, or `None` at the end.

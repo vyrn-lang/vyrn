@@ -1,1 +1,1 @@
-error: std/gpu.vyrn: a device cannot run the lambda of line 351: it has a `fn(Int64) -> Int64` it calls as a value, and a kernel calls a function known at the call
+error: std/gpu.vyrn: a device cannot run the lambda of line 292: it has a `fn(Int64) -> Int64` it calls as a value, and a kernel calls a function known at the call

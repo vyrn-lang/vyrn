@@ -1,1 +1,1 @@
-row_needs_field.vyrn:4:1: `Omit` needs at least one field, e.g. `Omit<T, field>`
+row_needs_field.vyrn:2:0: `Omit` takes at least 2 type argument(s), got 1

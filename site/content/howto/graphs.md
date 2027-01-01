@@ -26,8 +26,8 @@ A value has one owner, and two records cannot contain each other. A `Slots` owns
 [howlinked](../../guide/howlinked.vyrn)
 
 1. `after: Option<Handle<Job>>` A handle takes the place of the record.
-2. `let fetch = insert(` `insert` returns the handle.
-3. `get(jobs, before)` `get` looks a handle up.
-4. `alive(jobs, fetch)` The handle of a removed record stays invalid, even if a new record uses its slot.
+2. `let fetch = jobs.insert(` `insert` returns the handle.
+3. `jobs.get(before)` `get` looks a handle up.
+4. `jobs.alive(fetch)` The handle of a removed record stays invalid, even if a new record uses its slot.
 
 [linkedlist](https://github.com/vyrn-lang/vyrn/blob/main/examples/linkedlist.vyrn) and [tree](https://github.com/vyrn-lang/vyrn/blob/main/examples/tree.vyrn) build a list and a tree this way.

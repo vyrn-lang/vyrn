@@ -1,0 +1,13 @@
+import { print } from "std/io"
+
+fn highBit<N: UInt32>(x: UInt<N>) -> Bool {
+    return x >> UInt<N>(N - 1) == 1
+}
+
+fn main() -> Int64 {
+    let small: UInt8 = 200
+    let large: UInt32 = 200
+    print("\{highBit(small)}")
+    print("\{highBit(large)}")
+    return 0
+}

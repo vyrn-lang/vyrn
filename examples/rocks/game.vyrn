@@ -1,0 +1,68 @@
+/// The rules of Rocks: a ship moves aside, and rocks fly at it. Nothing here draws.
+import { assert, assertEq } from "std/assert"
+import { Vec2, vec2 } from "std/vector"
+
+export type Rock = { export at: Vec2, export size: Float32, export shape: Float32 }
+
+/// `ship` is how far right the ship is, and `move` is -1, 0 or 1.
+export type Game = { export ship: Float32, export move: Float32, export rocks: Array<Rock>, export passed: Int64, export over: Bool }
+
+/// How far to each side the ship and the rocks go.
+export fn side() -> Float32 { return 6.0 }
+
+/// The number `i` of a list that looks random, from 0 to 1.
+fn chance(i: Int64) -> Float32 { return Float32((i * 7919 + 13) % 97) / 96.0 }
+
+fn rock(i: Int64, y: Float32) -> Rock {
+    return Rock { at: vec2((chance(i) * 2.0 - 1.0) * side(), y), size: 0.45 + chance(i + 31) * 0.5, shape: chance(i + 7) }
+}
+
+export fn newGame(count: Int64) -> Game {
+    let mut rocks: Array<Rock> = []
+    for i in 0..count {
+        rocks.push(rock(i, 14.0 + Float32(i) * 1.5))
+    }
+    return Game { ship: 0.0, move: 0.0, rocks: rocks, passed: 0, over: false }
+}
+
+/// Moves the game on by `seconds`. A rock behind the ship starts again far ahead.
+export fn step(game: modify Game, seconds: Float32) {
+    if game.over {
+        return
+    }
+    let to = game.ship + game.move * 7.0 * seconds
+    game.ship = if to < 0.0 - side() { 0.0 - side() } else if to > side() { side() } else { to }
+    let count = game.rocks.length
+    for i in 0..count {
+        game.rocks[i].at.y -= (6.0 + Float32(game.passed) * 0.05) * seconds
+        let gone = game.rocks[i].at - vec2(game.ship, 0.0)
+        if gone.length() < game.rocks[i].size + 0.4 {
+            game.over = true
+        }
+        if gone.y + 8.0 < 0.0 {
+            game.passed += 1
+            game.rocks[i] = rock(game.passed + count, gone.y + Float32(count) * 1.5)
+        }
+    }
+}
+
+test "a rock in the way ends the game" {
+    let mut game = newGame(0)
+    game.rocks.push(Rock { at: vec2(0.0, 2.0), size: 0.5, shape: 0.0 })
+    step(game, 0.1)
+    assert(!game.over)
+    step(game, 0.2)
+    assert(game.over)
+}
+
+test "a ship that moves aside lets it pass" {
+    let mut game = newGame(0)
+    game.rocks.push(Rock { at: vec2(0.0, 6.0), size: 0.5, shape: 0.0 })
+    game.move = 1.0
+    for _ in 0..150 {
+        step(game, 0.016)
+    }
+    assert(!game.over)
+    assertEq(game.passed, 1)
+    assertEq(game.ship, side())
+}

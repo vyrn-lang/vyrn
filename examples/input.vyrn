@@ -1,6 +1,6 @@
 // Reading stdin.
 
-import { print } from "std/io"
+import { print, readLine } from "std/io"
 
 fn nextLine() -> String {
     return match readLine() {

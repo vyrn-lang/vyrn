@@ -58,12 +58,18 @@ pub struct World {
     /// placer judged them, a body the judgment memo served included, with their file: what
     /// [`World::allocating_file`] answers.
     pub(crate) allocating: HashMap<FnId, Arc<str>>,
+    /// The functions that do nothing but allocate and return, as the effect judgment
+    /// found them: no trap, no output and no module state. What [`crate::idle`] may
+    /// leave out where nothing reads the result.
+    pub(crate) quiet: HashSet<FnId>,
+    /// The module state that holds one constant for the whole run ([`crate::decide`]).
+    pub(crate) constants: HashMap<String, crate::decide::Const>,
     /// What a call into each frame the placer built may do, as the effect
     /// judgment found it: what [`World::state_use`] answers.
     pub(crate) state_uses: Arc<HashMap<FnId, crate::effects::StateUse>>,
-    /// The effects each declaration without a body states: an intrinsic's
-    /// clause, and `extern` for a host import.
-    pub(crate) stated_effects: HashMap<Name, Effects>,
+    /// The effects each declaration without a body states, by its linked name: an
+    /// intrinsic's clause, and `extern` for a host import.
+    pub(crate) stated_effects: Arc<HashMap<Name, Effects>>,
     /// The `fn` types a call waits through, as the effect judgment found them:
     /// what [`World::waits_through`] answers.
     pub(crate) waiting_values: Vec<Type>,
@@ -74,6 +80,8 @@ pub struct World {
     /// states, made once from `bodies` when an emitter first decides one
     /// ([`World::summaries`]).
     summaries: OnceLock<crate::elide::Summaries>,
+    /// Lazy like `summaries`, and read by a build that solves none.
+    instances: OnceLock<Arc<crate::elide::Instances>>,
     /// The contracts every body shows ([`World::contracts`]).
     contracts: OnceLock<Contracts>,
     /// The declared result clause of each body that has one, which a body of
@@ -81,11 +89,19 @@ pub struct World {
     declared: OnceLock<crate::elide::Summaries>,
     /// The modules the manifest's `proved` key names ([`Program::proved`]).
     proved: std::collections::BTreeSet<Option<Name>>,
+    /// Which builtins' copies of a container's items the join pass may read in place.
+    pub(crate) walks: vyrn_frontend::proved::Walks,
     /// Whether a body's checks are decided. A generator's program keeps every
     /// one: it runs once, and proving them costs more than running them.
     decides: bool,
     /// Set where each loop is emitted as written ([`World::keep_loops`]).
     loops_kept: OnceLock<()>,
+    /// The theorems a build may replace code by ([`Program::swaps`]).
+    pub(crate) swaps: Vec<vyrn_frontend::ast::Swap>,
+    /// Which of `swaps` this build proved, by its place there.
+    pub(crate) shown: OnceLock<HashSet<usize>>,
+    /// Which side of each stands in the place of which ([`crate::join::rules`]).
+    rules: OnceLock<crate::join::Rules>,
     /// The declared functions only a call can enter: none is `export`,
     /// `extern`, `gen`, `main`, synthesized, an `impl` method or derived
     /// function (two `$` in its spelling), or `std/runtime`'s, which the
@@ -375,7 +391,8 @@ pub(crate) fn add_callees(top: &Body, fns: &HashMap<&str, (FnId, &Function)>, ou
 /// `w`'s calls ([`World::callees`]). An entry is a function of a module
 /// [`Program::lazy`] does not name, an `extern` or `export extern` function,
 /// a function the emitter, a desugar or dispatch enters by its reserved
-/// spelling ([`vyrn_frontend::loader::called_by_name`], and every one of
+/// spelling ([`vyrn_frontend::loader::called_by_name`] but an impl method of a
+/// protocol the program declares, and every one of
 /// `std/runtime`; the run queue's only where the program [`World::waits`]), a
 /// function a `fn` value may be ([`checker::StoredFnEffects::every_source`]),
 /// and every row that is no function: a projection, a test, a bench, a
@@ -402,8 +419,20 @@ fn unreached_from(
     };
     let fns = program.functions.len();
     let queued = w.waits(program);
+    // A member of a protocol the program declares runs from a call alone: only a
+    // prelude protocol's is entered with no call that names it.
+    let declared: Vec<&str> = (program.protocols.iter())
+        .map(|p| p.name.as_str())
+        .filter(|p| {
+            vyrn_frontend::prelude::PROTOCOLS
+                .iter()
+                .all(|of| of.name != *p)
+        })
+        .collect();
+    let called =
+        |n: &str| (declared.iter()).any(|p| n.strip_prefix(p).is_some_and(|m| m.starts_with('$')));
     let reserved = |n: &str| {
-        (n.starts_with(RUNTIME_PREFIX) || vyrn_frontend::loader::called_by_name(n))
+        (n.starts_with(RUNTIME_PREFIX) || (vyrn_frontend::loader::called_by_name(n) && !called(n)))
             && (queued || !n.starts_with(TASK_PREFIX))
     };
     let gen = |f: &Function| f.is_gen && program.lazy.is_some();
@@ -412,6 +441,10 @@ fn unreached_from(
             || f.is_extern
             || f.is_export_extern
     };
+    // A build may put a call of either side of a theorem anywhere, so both run.
+    let swapped = (program.swaps.iter())
+        .flat_map(|s| s.sides)
+        .filter(|s| enters(&program.functions[s.index()]));
     // Where a load emits, only what no run reaches is given
     // (`vyrn_frontend::loader::parse_reached`), so what calls or stores such a
     // function never runs: a union's member over a case's.
@@ -424,6 +457,7 @@ fn unreached_from(
         .map(FnId::nth)
         .collect();
     work.extend((fns..w.fns.rows.len()).map(FnId::nth));
+    work.extend(swapped.filter(|s| !given[s.index()]));
     let stored = &w.ownership.record.stored;
     work.extend(
         stored
@@ -511,8 +545,15 @@ impl World {
             private,
             records,
             proved: program.proved.clone(),
+            walks: vyrn_frontend::proved::Walks::of(program),
+            stated_effects: Arc::new(
+                (program.functions.iter().chain(program.intrinsics()))
+                    .filter_map(|f| Some((f.name.clone(), crate::effects::declared(f)?)))
+                    .collect(),
+            ),
             decides: crate::core::decides() && !program.host.gen,
             loops_kept: OnceLock::new(),
+            swaps: program.swaps.clone(),
             ..World::default()
         };
         world.reads.replace(rows);
@@ -560,6 +601,22 @@ impl World {
         let s = self.bodies.get(&id)?.as_ref()?;
         let new = (s.emitted).get_or_init(|| crate::join::joined(decided, self));
         Some(new.as_ref().unwrap_or(decided))
+    }
+
+    /// What the proved theorems let a build put in the place of what.
+    pub(crate) fn rules(&self) -> &crate::join::Rules {
+        self.rules.get_or_init(|| crate::join::rules(self))
+    }
+
+    /// Whether the core built `f`, or an instance of it.
+    pub(crate) fn has_body(&self, f: FnId) -> bool {
+        let of = |r: &FnRow| r.generic.as_ref().is_some_and(|(g, _)| *g == f);
+        self.bodies.contains_key(&f) || self.fns.rows.iter().any(of)
+    }
+
+    /// Whether this build proved `swaps[i]`.
+    pub(crate) fn proved_swap(&self, i: usize) -> bool {
+        self.swaps[i].proved || self.shown.get().is_some_and(|s| s.contains(&i))
     }
 
     /// Decides the body of each of `fs` ([`World::body_of`]) on every thread.
@@ -610,8 +667,19 @@ impl World {
             }
             // What the body's own proof shows holds whatever that one finds.
             crate::vcgen::mark(&mut body, self.covered(s));
+            if self.facts.is_some() {
+                crate::idle::leave_out(self, &mut body);
+            }
             body
         }))
+    }
+
+    /// What reads the program's constants.
+    pub(crate) fn decider(&self) -> crate::decide::Decide<'_> {
+        crate::decide::Decide {
+            world: self,
+            state: &self.constants,
+        }
     }
 
     /// Keeps each check the walk removed from `body` that the logic kernel
@@ -1317,13 +1385,12 @@ impl World {
     /// instance its solved type arguments spell, and the function's own row
     /// and every instance where they spell none.
     fn ran(&self, body: &Body) -> Vec<FnId> {
-        let sums = self.summaries();
         let mut out = Vec::new();
         for (st, _) in body.frames().into_iter().flat_map(|b| rows(&b.stmts)) {
             let (St::Let(_, rhs) | St::Do { rhs, .. }) = st else {
                 continue;
             };
-            match (sums.runs(rhs), rhs) {
+            match (self.called(rhs), rhs) {
                 (Some(f), _) => out.push(f),
                 (
                     None,
@@ -1331,13 +1398,25 @@ impl World {
                         kind: Callee::Fn(g),
                         ..
                     },
-                ) => out.extend(sums.instances_of(*g).chain([*g])),
+                ) => out.extend(self.instances_of(*g).chain([*g])),
                 _ => {}
             }
         }
         out.sort_by_key(|f| f.index());
         out.dedup();
         out
+    }
+
+    /// Per row, the rows whose bodies may run it ([`World::ran`]). A call to a generic function
+    /// runs an instance, which [`World::callers`] does not tell apart.
+    pub(crate) fn runners(&self) -> Vec<Vec<FnId>> {
+        let mut by = vec![Vec::new(); self.fns.rows.len()];
+        for id in (0..by.len()).map(FnId::nth) {
+            for f in self.body_at(id).map_or(Vec::new(), |b| self.ran(b)) {
+                by[f.index()].push(id);
+            }
+        }
+        by
     }
 
     /// The recursion group of each of `ids`: two bodies share one where
@@ -1383,10 +1462,18 @@ impl World {
     fn declared(&self) -> &crate::elide::Summaries {
         self.declared.get_or_init(|| {
             let mut clauses: Vec<_> = (self.bodies.iter())
-                .filter_map(|(f, s)| Some((*f, s.as_ref()?.body.ensures.clone()?)))
+                .filter_map(|(id, s)| {
+                    Some(vyrn_frontend::core::Ensured {
+                        id: *id,
+                        solved: Vec::new(),
+                        clause: s.as_ref()?.body.ensures.clone()?,
+                    })
+                })
                 .collect();
-            clauses.sort_by_key(|(f, _)| f.index());
-            crate::elide::Summaries::declared(clauses)
+            clauses.sort_by_key(|e| e.id.index());
+            let mut sums = crate::elide::Summaries::declared(clauses);
+            sums.stated_effects = Arc::clone(&self.stated_effects);
+            sums
         })
     }
 
@@ -1459,22 +1546,43 @@ impl World {
                 .filter(|(f, _)| !generic.contains(f) && runs(f))
                 .filter_map(|(f, s)| Some((*f, &s.as_ref()?.body)));
             let records = known.then_some(&self.records);
-            let mut instances: HashMap<
-                FnId,
-                Vec<(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)>,
-            > = HashMap::new();
-            for (i, r) in self.fns.rows.iter().enumerate() {
-                if let Some((g, args)) = &r.generic {
-                    instances
-                        .entry(*g)
-                        .or_default()
-                        .push((args.clone(), FnId::nth(i)));
-                }
-            }
             let types = self.ownership.proto.types();
             let state = Arc::clone(&self.state_uses);
-            crate::elide::summaries(bodies, types, &closed, records, Arc::new(instances), state)
+            let (instances, stated) = (
+                Arc::clone(self.by_generic()),
+                Arc::clone(&self.stated_effects),
+            );
+            crate::elide::summaries(bodies, types, &closed, records, instances, state, stated)
         })
+    }
+
+    /// Each generic function's instances, by the function's row.
+    fn by_generic(&self) -> &Arc<crate::elide::Instances> {
+        self.instances.get_or_init(|| {
+            let mut out = crate::elide::Instances::new();
+            for (i, r) in self.fns.rows.iter().enumerate() {
+                if let Some((g, args)) = &r.generic {
+                    let of = out.entry(*g).or_default();
+                    of.push((args.clone(), FnId::nth(i)));
+                }
+            }
+            Arc::new(out)
+        })
+    }
+
+    /// The row whose body the call row `rhs` runs ([`crate::elide::runs`]).
+    pub(crate) fn called(&self, rhs: &Rhs) -> Option<FnId> {
+        crate::elide::runs(self.by_generic(), rhs)
+    }
+
+    /// The instances of the generic function `g`, each by its type arguments.
+    pub(crate) fn instances(&self, g: FnId) -> &[crate::elide::Instance] {
+        self.by_generic().get(&g).map_or(&[], Vec::as_slice)
+    }
+
+    /// The rows of the instances of the generic function `g`.
+    pub(crate) fn instances_of(&self, g: FnId) -> impl Iterator<Item = FnId> + '_ {
+        self.instances(g).iter().map(|(_, f)| *f)
     }
 
     /// Each frame the World serves, as stated before its checks are decided,
@@ -1486,6 +1594,18 @@ impl World {
     /// Whether `body` is of a module the manifest's `proved` key names.
     pub fn proves(&self, body: &Body) -> bool {
         self.proved.contains(&body.file)
+    }
+
+    /// Whether the frame of the function `name` waits: its body holds an `await`,
+    /// and the judgment found that a call of it may wait. An instance whose types
+    /// never wait keeps its `await`s and is a plain frame.
+    pub fn frame_waits(&self, name: &str) -> bool {
+        let Some(id) = self.fn_id(name) else {
+            return false;
+        };
+        let may =
+            |u: &crate::effects::StateUse| u.effects.has(vyrn_frontend::effects::Effect::Waits);
+        self.state_use(id).is_none_or(may) && self.body_at(id).is_some_and(Body::waits)
     }
 
     /// Whether a call through a value of the `fn` type `ty` waits: the waits bit
@@ -1529,7 +1649,7 @@ impl World {
                 .map(|u| u.effects)
         };
         match kind {
-            Callee::Fn(_) => self.summaries().runs(rhs).and_then(of),
+            Callee::Fn(_) => self.called(rhs).and_then(of),
             // A lambda that holds a known function calls it as a value.
             Callee::Bound if !holds(targets) => self.fn_id(callee).and_then(of),
             Callee::Builtin | Callee::Ctor => Some(Effects::PURE),
@@ -1558,11 +1678,11 @@ impl World {
         self.waiting(program).next().is_some()
     }
 
-    /// The frames from `f` to one whose own statements read or store module
+    /// The frames from `f` to one whose own statements store into module
     /// state, on a shortest call path by the effect judgment, with the first
-    /// global that frame names. `None` when a call into `f` reaches no module
-    /// state but what each instance keeps for itself.
-    pub fn state_path(&self, f: FnId) -> Option<(Vec<FnId>, Option<&str>)> {
+    /// global that frame stores into. `None` when a call into `f` stores into no
+    /// module state but what each instance keeps for itself.
+    pub fn state_path(&self, f: FnId) -> Option<(Vec<FnId>, Option<String>)> {
         let mut path = vec![f];
         self.state_use(f)
             .filter(|u| u.effects.has(vyrn_frontend::effects::Effect::ModuleState))?;
@@ -1576,7 +1696,7 @@ impl World {
         }
         let own = &self.ownership.proto;
         let global = match self.body_at(path[path.len() - 1]) {
-            Some(b) => Some(crate::effects::first_global(b, own)?),
+            Some(b) => Some(crate::effects::first_stored(b, own)?),
             None => None,
         };
         Some((path, global))
@@ -1616,16 +1736,9 @@ impl World {
     }
 
     /// Returns, per row, whether it is one of `seeds` or calls one,
-    /// transitively. Each row's callers are pushed once.
+    /// transitively.
     pub fn callers_closure(&self, seeds: impl IntoIterator<Item = FnId>) -> Vec<bool> {
-        let mut seen = vec![false; self.fns.rows.len()];
-        let mut stack: Vec<FnId> = seeds.into_iter().collect();
-        while let Some(f) = stack.pop() {
-            if !std::mem::replace(&mut seen[f.index()], true) {
-                stack.extend(self.callers(f));
-            }
-        }
-        seen
+        crate::fixpoint::closure(self.fns.rows.len(), seeds, |f| self.callers(f))
     }
 
     /// The functions whose text read `key`.

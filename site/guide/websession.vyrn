@@ -1,9 +1,10 @@
+import { Duration } from "std/duration"
 import { cookie, cookies } from "std/cookies"
 import { Request, Response } from "std/message"
 
 fn handle(req: Request) -> Response {
     let sent = cookies(req)
     let seen = Int64.parse(sent["visits"] ?? "0") ?? 0
-    let next = cookie("visits", "\{seen + 1}").lasting(3600)
+    let next = cookie("visits", "\{seen + 1}").lasting(Duration.hours(1))
     return Response.text(200, "text/plain", "visit \{seen + 1}").with("Set-Cookie", next.line())
 }

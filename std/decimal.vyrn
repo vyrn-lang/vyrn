@@ -7,7 +7,7 @@
 
 import { panic, assert, assertEq } from "std/assert"
 import { BigInt } from "std/bigint"
-import { parseFloat64 } from "std/num"
+import { Parse } from "std/parse"
 
 /// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the
 /// first and `toFixed(2)` the second.
@@ -104,6 +104,50 @@ impl Decimal {
         return Decimal { units: u, scale: 0 }
     }
 
+    /// The number with at most `places` digits after the point.
+    fn round(self, places: Int64 where value >= 0, how: Rounding) -> Decimal {
+        if self.scale <= places {
+            return self.copy()
+        }
+        let by = BigInt.of(10).pow(self.scale - places)
+        return Decimal.scaled(rounded(self.units, by, how), places)
+    }
+
+    /// `self / other` to `places` digits after the point. Traps if `other`
+    /// is zero.
+    fn divide(self, other: Decimal, places: Int64 where value >= 0, how: Rounding) -> Decimal {
+        // The quotient of the units is off by 10^(other.scale - self.scale).
+        let shift = places + other.scale - self.scale
+        let ten = BigInt.of(10)
+        let top = if shift > 0 { self.units * ten.pow(shift) } else { self.units.copy() }
+        let bottom = if shift < 0 { other.units * ten.pow(-shift) } else { other.units.copy() }
+        return Decimal.scaled(rounded(top, bottom, how), places)
+    }
+
+    /// The number with exactly `places` digits after the point, a half rounded
+    /// away from zero: `19.9` to 2 places is `19.90`.
+    fn toFixed(self, places: Int64 where value >= 0) -> String {
+        return pointed(self.round(places, HalfUp).unitsAt(places), places)
+    }
+
+    /// The nearest `Float64`.
+    fn toFloat64(self) -> Float64 {
+        return Float64.parse(self.toString()) ?? 0.0
+    }
+
+    /// The number without its sign.
+    fn abs(self) -> Decimal {
+        return Decimal { units: self.units.abs(), scale: self.scale }
+    }
+
+    /// The units at a scale no less than the number's own.
+    fn unitsAt(self, scale: Int64) -> BigInt {
+        let more = scale - self.scale
+        return if more > 0 { self.units * BigInt.of(10).pow(more) } else { self.units.copy() }
+    }
+}
+
+impl Parse for Decimal {
     /// The number `s` writes: digits with an optional sign, fraction and
     /// exponent, `-12.50` or `1.2e-3`; `None` for any other text. An exponent
     /// past 9999 either way is `None` too, because its digits would fill memory.
@@ -152,46 +196,9 @@ impl Decimal {
         return Some(Decimal.scaled(units, places))
     }
 
-    /// The number with at most `places` digits after the point.
-    fn round(self, places: Int64 where value >= 0, how: Rounding) -> Decimal {
-        if self.scale <= places {
-            return self.copy()
-        }
-        let by = BigInt.of(10).pow(self.scale - places)
-        return Decimal.scaled(rounded(self.units, by, how), places)
-    }
-
-    /// `self / other` to `places` digits after the point. Traps if `other`
-    /// is zero.
-    fn divide(self, other: Decimal, places: Int64 where value >= 0, how: Rounding) -> Decimal {
-        // The quotient of the units is off by 10^(other.scale - self.scale).
-        let shift = places + other.scale - self.scale
-        let ten = BigInt.of(10)
-        let top = if shift > 0 { self.units * ten.pow(shift) } else { self.units.copy() }
-        let bottom = if shift < 0 { other.units * ten.pow(-shift) } else { other.units.copy() }
-        return Decimal.scaled(rounded(top, bottom, how), places)
-    }
-
-    /// The number with exactly `places` digits after the point, a half rounded
-    /// away from zero: `19.9` to 2 places is `19.90`.
-    fn toFixed(self, places: Int64 where value >= 0) -> String {
-        return pointed(self.round(places, HalfUp).unitsAt(places), places)
-    }
-
-    /// The nearest `Float64`.
-    fn toFloat64(self) -> Float64 {
-        return parseFloat64(self.toString()) ?? 0.0
-    }
-
-    /// The number without its sign.
-    fn abs(self) -> Decimal {
-        return Decimal { units: self.units.abs(), scale: self.scale }
-    }
-
-    /// The units at a scale no less than the number's own.
-    fn unitsAt(self, scale: Int64) -> BigInt {
-        let more = scale - self.scale
-        return if more > 0 { self.units * BigInt.of(10).pow(more) } else { self.units.copy() }
+    /// What `parse` takes, for a refusal.
+    fn expects() -> String {
+        return "a number"
     }
 }
 

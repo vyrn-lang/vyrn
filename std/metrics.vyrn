@@ -3,20 +3,24 @@
 ///
 /// ```vyrn
 /// import { Request, Response } from "std/message"
-/// import { countOne, metricsPage } from "std/metrics"
+/// import { Counter, metricsPage } from "std/metrics"
+///
+/// let views = Counter.of("page_views_total", "Pages shown")
 ///
 /// fn handle(req: Request) -> Response {
 ///     if req.path == "/metrics" {
 ///         return metricsPage()
 ///     }
-///     countOne("page_views_total", ["page": "home"])
+///     views.add(1.0, ["page": "home"])
 ///     return Response.text(200, "text/plain", "hello")
 /// }
 /// ```
 ///
-/// A metric starts at its first use, and its name has one kind from then on.
-/// Each set of labels is a series of its own that stays until the program
-/// ends, so a label takes few values: a route, not a user's id.
+/// A metric is declared once, by a `let` of a module, and shown from its first
+/// number on. A second declaration of a name is the same metric if it says the
+/// same, and otherwise traps. Each set of labels is a series of its own that
+/// stays until the program ends, so a label takes few values: a route, not a
+/// user's id.
 
 import { assertEq, panic } from "std/assert"
 import { Response } from "std/message"
@@ -30,109 +34,129 @@ export type MetricName = String where value =~ "[a-zA-Z_:][a-zA-Z0-9_:]*"
 /// The labels of a series, by name.
 export type Labels = Map<String, String>
 
-/// One series: its metric, its labels as the text form writes them, the sum of
-/// a histogram or the value of any other, and how many observations fell in
-/// each bucket and past the last.
-type Series = { name: String, labels: String, value: Float64, buckets: Array<Int64> }
+/// The numbers of one set of labels: the sum of a histogram or the value of any
+/// other, and how many observations fell in each bucket and past the last.
+type Series = { value: Float64, buckets: Array<Int64> }
 
-/// A metric: its kind, what it means, and the keys of its series.
-type Metric = { kind: String, help: String, keys: Array<String> }
+/// A metric: its kind, what it means, the upper bounds of a histogram's
+/// buckets, and its series by their labels as the text form writes them.
+type Metric = {
+    name: String,
+    kind: String,
+    help: String,
+    bounds: Array<Float64>,
+    series: Map<String, Series>,
+}
 
-let mut metrics: Map<String, Metric> = [:]
+let mut metrics: Array<Metric> = []
 
-let mut series: Map<String, Series> = [:]
+/// The place in `metrics` of the metric this declares.
+fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>) -> Int64 {
+    for i in 0..metrics.length {
+        if metrics[i].name == name {
+            if metrics[i].kind != kind || metrics[i].help != help || metrics[i].bounds != bounds {
+                panic("the metric \{name} is declared twice, each time differently")
+            }
+            return i
+        }
+    }
+    metrics.push(Metric { name: name.copy(), kind: kind.copy(), help: help.copy(), bounds: bounds.copy(), series: [:] })
+    return metrics.length - 1
+}
 
-/// The upper bounds of a histogram's buckets, in seconds, as Prometheus's own
-/// clients choose them.
-let bounds: Array<Float64> = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0]
+/// The value of the series `key` of metric `at`, which starts at 0.
+fn valueOf(at: Int64, key: String) -> Float64 {
+    return match metrics[at].series[key] {
+        Some(s) => s.value,
+        None => 0.0,
+    }
+}
 
-/// `bounds` as the text form writes them.
-let boundNames: Array<String> = ["0.005", "0.01", "0.025", "0.05", "0.1", "0.25", "0.5", "1", "2.5", "5", "10"]
+/// Makes the value of the series of metric `at` with `labels` larger by `n`.
+fn grow(at: Int64, n: Float64, labels: Labels) {
+    let key = labelText(labels)
+    let value = valueOf(at, key) + n
+    metrics[at].series[key] = Series { value: value, buckets: [] }
+}
 
-/// The key of the series of metric `name` with `labels`, which starts at 0.
-fn seriesOf(name: MetricName, kind: String, labels: Labels) -> String {
-    let written = labelText(labels)
-    let key = "\{name}{\{written}}"
-    if series.has(key) {
-        if let Some(m) = metrics[name] {
-            if m.kind != kind {
-                panic("the metric \{name} is a \{m.kind}, not a \{kind}")
+/// A number that only grows, such as the requests answered.
+export type Counter = { at: Int64 }
+
+impl Counter {
+    /// The counter `name`; `help` says what it counts.
+    fn of(name: MetricName, help: String) -> Counter {
+        return Counter { at: declare(name, "counter", help, []) }
+    }
+
+    /// Adds `n` to the series with `labels`. An `n` below 0 traps.
+    fn add(self, n: Float64 = 1.0, labels: Labels = [:]) {
+        if !(n >= 0.0) {
+            panic("the counter \{metrics[self.at].name} cannot fall")
+        }
+        grow(self.at, n, labels)
+    }
+}
+
+/// A number that goes up and down, such as the length of a queue.
+export type Gauge = { at: Int64 }
+
+impl Gauge {
+    /// The gauge `name`; `help` says what it measures.
+    fn of(name: MetricName, help: String) -> Gauge {
+        return Gauge { at: declare(name, "gauge", help, []) }
+    }
+
+    /// Makes the series with `labels` be `v`.
+    fn set(self, v: Float64, labels: Labels = [:]) {
+        metrics[self.at].series[labelText(labels)] = Series { value: v, buckets: [] }
+    }
+
+    /// Adds `n`, which may be below 0, to the series with `labels`.
+    fn add(self, n: Float64, labels: Labels = [:]) {
+        grow(self.at, n, labels)
+    }
+}
+
+/// How many observations fell in each range of values, such as the times or
+/// the sizes of answers.
+export type Histogram = { at: Int64 }
+
+impl Histogram {
+    /// The histogram `name`; `help` says what it observes. `bounds` holds the
+    /// upper bound of each bucket, in rising order; one more bucket takes what lies
+    /// above the last. Left out, they suit a time in seconds, from 5 milliseconds
+    /// to 10 seconds, as Prometheus's own clients choose them.
+    fn of(
+        name: MetricName,
+        help: String,
+        bounds: Array<Float64> = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0],
+    ) -> Histogram {
+        for i in 1..bounds.length {
+            if !(bounds[i - 1] < bounds[i]) {
+                panic("the bounds of the histogram \{name} do not rise")
             }
         }
-        return key
+        return Histogram { at: declare(name, "histogram", help, bounds) }
     }
-    describe(name, kind, "", key)
-    series[key.copy()] = Series { name: name.copy(), labels: written, value: 0.0, buckets: [] }
-    return key
-}
 
-/// Adds the series `key` to metric `name`, or no series for "", and `help`
-/// if it says something.
-fn describe(name: String, kind: String, help: String, key: String) {
-    let none = Metric { kind: kind.copy(), help: "", keys: [] }
-    let old = match metrics[name] {
-        Some(m) => m.copy(),
-        None => none,
-    }
-    if old.kind != "" && kind != "" && old.kind != kind {
-        panic("the metric \{name} is a \{old.kind}, not a \{kind}")
-    }
-    let mut keys = old.keys.copy()
-    if key != "" {
-        keys.push(key.copy())
-    }
-    metrics[name.copy()] = Metric {
-        kind: if kind != "" { kind.copy() } else { old.kind.copy() },
-        help: if help != "" { help.copy() } else { old.help.copy() },
-        keys: keys,
-    }
-}
-
-/// Says what metric `name` means, for whoever reads it.
-export fn describeMetric(name: MetricName, help: String) {
-    describe(name, "", help, "")
-}
-
-/// Adds 1 to the counter `name`.
-export fn countOne(name: MetricName, labels: Labels) {
-    countBy(name, labels, 1.0)
-}
-
-/// Adds `n` to the counter `name`, which only grows: an `n` below
-/// 0 traps.
-export fn countBy(name: MetricName, labels: Labels, n: Float64) {
-    if !(n >= 0.0) {
-        panic("the counter \{name} cannot fall")
-    }
-    let key = seriesOf(name, "counter", labels)
-    if let Some(s) = series[key] {
-        series[key.copy()] = Series { name: s.name.copy(), labels: s.labels.copy(), value: s.value + n, buckets: [] }
-    }
-}
-
-/// Sets the gauge `name`, a number that goes up and down, to `v`.
-export fn setGauge(name: MetricName, labels: Labels, v: Float64) {
-    let key = seriesOf(name, "gauge", labels)
-    if let Some(s) = series[key] {
-        series[key.copy()] = Series { name: s.name.copy(), labels: s.labels.copy(), value: v, buckets: [] }
-    }
-}
-
-/// Adds the observation `v`, a time in seconds, to the histogram `name`. Its
-/// buckets reach from 5 milliseconds to 10 seconds.
-export fn observe(name: MetricName, labels: Labels, v: Float64) {
-    let key = seriesOf(name, "histogram", labels)
-    if let Some(s) = series[key] {
-        let mut buckets = s.buckets.copy()
+    /// Adds the observation `v` to the series with `labels`.
+    fn observe(self, v: Float64, labels: Labels = [:]) {
+        let bounds = metrics[self.at].bounds.copy()
+        let mut bucket = 0
+        while bucket < bounds.length && v > bounds[bucket] {
+            bucket = bucket + 1
+        }
+        let key = labelText(labels)
+        let mut buckets = match metrics[self.at].series[key] {
+            Some(s) => s.buckets.copy(),
+            None => [],
+        }
         while buckets.length <= bounds.length {
             buckets.push(0)
         }
-        let mut at = 0
-        while at < bounds.length && v > bounds[at] {
-            at = at + 1
-        }
-        buckets[at] = buckets[at] + 1
-        series[key.copy()] = Series { name: s.name.copy(), labels: s.labels.copy(), value: s.value + v, buckets: buckets }
+        let sum = valueOf(self.at, key) + v
+        buckets[bucket] = buckets[bucket] + 1
+        metrics[self.at].series[key] = Series { value: sum, buckets: buckets }
     }
 }
 
@@ -154,34 +178,28 @@ fn sample(name: String, labels: String, value: String) -> String {
 
 /// The lines of a histogram: how many observations each bound holds, their sum
 /// and their number.
-fn histogram(name: String, labels: String, sum: Float64, buckets: Array<Int64>) -> String {
+fn histogram(name: String, labels: String, bounds: Array<Float64>, s: Series) -> String {
     let comma = if labels == "" { "" } else { "," }
     let mut out = ""
     let mut n = 0
-    for i in 0..buckets.length {
-        n = n + buckets[i]
-        let bound = if i < boundNames.length { boundNames[i].copy() } else { "+Inf" }
+    for i in 0..s.buckets.length {
+        n = n + s.buckets[i]
+        let bound = if i < bounds.length { bounds[i].toString() } else { "+Inf" }
         out = out + sample(name + "_bucket", "\{labels}\{comma}le=\"\{bound}\"", n.toString())
     }
-    return out + sample(name + "_sum", labels, sum.toString()) + sample(name + "_count", labels, n.toString())
+    return out + sample(name + "_sum", labels, s.value.toString()) + sample(name + "_count", labels, n.toString())
 }
 
-/// Every metric in the text form, in the order of first use.
+/// Every metric that has a number in the text form, in the order of declaration.
 export fn metricsText() -> String {
     let mut out = ""
-    for name in metrics.keys() {
-        if let Some(m) = metrics[name] {
-            if m.keys.length > 0 {
-                out = out + heading(name, m.kind, m.help)
-            }
-            for key in m.keys {
-                if let Some(s) = series[key] {
-                    if m.kind == "histogram" {
-                        out = out + histogram(name, s.labels, s.value, s.buckets)
-                    } else {
-                        out = out + sample(name, s.labels, s.value.toString())
-                    }
-                }
+    for m in metrics {
+        if m.series.length > 0 {
+            out = out + heading(m.name, m.kind, m.help)
+        }
+        for labels in m.series.keys() {
+            if let Some(s) = m.series[labels] {
+                out = out + if m.kind == "histogram" { histogram(m.name, labels, m.bounds, s) } else { sample(m.name, labels, s.value.toString()) }
             }
         }
     }
@@ -190,8 +208,7 @@ export fn metricsText() -> String {
 
 fn heading(name: String, kind: String, help: String) -> String {
     let said = help.replace("\\", "\\\\").replace("\n", "\\n")
-    let line = if help == "" { "" } else { "# HELP \{name} \{said}\n" }
-    return line + "# TYPE \{name} \{kind}\n"
+    return "# HELP \{name} \{said}\n# TYPE \{name} \{kind}\n"
 }
 
 /// What the server of this program keeps of its requests, in the text form.
@@ -203,7 +220,7 @@ fn serverText() -> String {
     for status in s.answered.keys() {
         out = out + sample("http_requests_total", "code=\"\{status}\"", (s.answered[status] ?? 0).toString())
     }
-    let seconds = Float64(s.nanos) / 1000000000.0
+    let seconds = Float64(s.time.toNanos()) / 1000000000.0
     out = out + heading("http_handler_seconds", "summary", "Time from a request to its handler's answer")
     return out + sample("http_handler_seconds_sum", "", seconds.toString()) + sample("http_handler_seconds_count", "", s.handled.toString())
 }
@@ -215,24 +232,28 @@ export fn metricsPage() -> Response {
 }
 
 test "each kind has its text" {
-    describeMetric("jobs_total", "Jobs\ndone")
-    countOne("jobs_total", ["kind": "a\"b", "at": "x"])
-    countOne("jobs_total", ["at": "x", "kind": "a\"b"])
-    countBy("jobs_total", [:], 2.5)
-    setGauge("depth", [:], 4.0)
-    setGauge("depth", [:], 3.0)
-    observe("wait_seconds", ["q": "1"], 0.25)
-    observe("wait_seconds", ["q": "1"], 60.0)
-    let two = 2.0
-    let sum = 60.25
-    let part = 2.5
-    let three = 3.0
+    let jobs = Counter.of("jobs_total", "Jobs\ndone")
+    jobs.add(1.0, ["kind": "a\"b", "at": "x"])
+    Counter.of("jobs_total", "Jobs\ndone").add(1.0, ["at": "x", "kind": "a\"b"])
+    jobs.add(2.5)
+    let unused = Counter.of("unused_total", "Never counted")
+    let depth = Gauge.of("depth", "Jobs that wait")
+    depth.set(4.0)
+    depth.add(-1.0)
+    let wait = Histogram.of("wait_seconds", "Time in the queue")
+    wait.observe(0.25, ["q": "1"])
+    wait.observe(60.0, ["q": "1"])
+    let sizes = Histogram.of("upload_bytes", "Bytes of an upload", [1000.0, 100000.0])
+    sizes.observe(52000.0)
     let text = metricsText()
-    assertEq(text.substring(0, text.indexOf("wait") ?? 0), "# HELP jobs_total Jobs\\ndone\n# TYPE jobs_total counter\njobs_total{at=\"x\",kind=\"a\\\"b\"} \{two}\njobs_total \{part}\n# TYPE depth gauge\ndepth \{three}\n# TYPE ")
+    let two = 2.0
+    let three = 3.0
+    assertEq(text.substring(0, text.indexOf("# HELP wait") ?? 0), "# HELP jobs_total Jobs\\ndone\n# TYPE jobs_total counter\njobs_total{at=\"x\",kind=\"a\\\"b\"} \{two}\njobs_total 2.5\n# HELP depth Jobs that wait\n# TYPE depth gauge\ndepth \{three}\n")
     let lines = text.lines()
-    assertEq(lines[lines.length - 9], "wait_seconds_bucket{q=\"1\",le=\"0.25\"} 1")
-    assertEq(lines[lines.length - 10], "wait_seconds_bucket{q=\"1\",le=\"0.1\"} 0")
-    assertEq(lines[lines.length - 3], "wait_seconds_bucket{q=\"1\",le=\"+Inf\"} 2")
-    assertEq(lines[lines.length - 2], "wait_seconds_sum{q=\"1\"} \{sum}")
-    assertEq(lines[lines.length - 1], "wait_seconds_count{q=\"1\"} 2")
+    let from = lines.length - 17
+    assertEq(lines[from], "wait_seconds_bucket{q=\"1\",le=\"0.1\"} 0")
+    assertEq(lines[from + 1], "wait_seconds_bucket{q=\"1\",le=\"0.25\"} 1")
+    assertEq(lines[from + 7], "wait_seconds_bucket{q=\"1\",le=\"+Inf\"} 2")
+    assertEq(lines[from + 8], "wait_seconds_sum{q=\"1\"} 60.25")
+    assertEq(lines[from + 9], "wait_seconds_count{q=\"1\"} 2")
 }

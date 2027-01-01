@@ -22,9 +22,11 @@ impl<K, V> Map<K, V> {
     /// order.
     intrinsic fn remove(modify self, k: K) -> Bool where K: LawfulHash => !self.has(k) && forall j: K, j != k ==> self.has(j) == old(self).has(j)
 
+    // The items of `keys` are those a walk of the map meets, so a loop that only reads the
+    // copy walks the map in place.
     /// A new array with a copy of each key, in the order the keys were
     /// added.
-    intrinsic fn keys(self) -> Array<K> where K: LawfulHash => all(i in 0..value.length, self.has(value[i])) && forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
+    intrinsic fn keys(self) -> Array<K> where K: LawfulHash => value.length == self.length && all(i in 0..value.length, value[i] == self.nth(i)) && all(i in 0..value.length, self.has(value[i])) && forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 
 }
 

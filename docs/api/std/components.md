@@ -9,8 +9,8 @@ on its tag styles its root. Each one works from the server's HTML alone;
 it.
 
 ```vyrn
-import { componentsWith } from "std/vyx"
-import { home } from componentsWith("./components", "std/components")
+import { components } from "std/vyx"
+import { home } from components("./components", "std/components")
 ```
 
 ## Tab

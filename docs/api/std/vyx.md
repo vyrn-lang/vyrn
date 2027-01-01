@@ -13,7 +13,7 @@ import { components } from "std/vyx"
 import { itemRow, cart } from components("./components")
 ```
 
-`componentsWith(dir, kit)` also resolves tags in the folder `kit`, after the
+`components(dir, kit)` also resolves tags in the folder `kit`, after the
 siblings and the imported providers. A folder the script imports as a namespace
 answers the tags that name it, so a component may wrap one of the same name:
 `import * as base from components("std/components")`, then `<base.Tabs>`.
@@ -195,6 +195,7 @@ attributes, a comment is no node, and `<slot/>` is an element. `err` is set when
 A generator that writes the outline of a template, saved as `outline.vyrn`:
 
 ```vyrn
+// outline.vyrn
 import { syntax } from "std/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { vyxParseTemplate } from "std/vyx"
@@ -275,30 +276,19 @@ What the component in the `.vyx` file at `path` takes.
 ## components
 
 ```vyrn
-fn components(dir: String) -> Code
+fn components(dir: String, kit: String = "", theme: String = "") -> Code
 ```
 
 Compiles every `<Name>.vyx` under `dir` into one module exporting one view
-per component. `class` is unchecked; `componentsThemed` checks it.
+per component. Each path resolves relative to the importing module, and a
+folder of `std` is spelled `std/<name>`.
 
-## componentsThemed
+`kit` is a folder of `.vyx` components the ones in `dir` call too. A tag
+resolves to a sibling file, then to an imported provider, then to a file of the
+kit.
 
-```vyrn
-fn componentsThemed(dir: String, theme: String) -> Code
-```
-
-[`components`](#components) with a theme: the module imports `tw(<theme>)` as
-`vyxTheme`, a static class literal is checked against `Tw` at compile time
-at its `.vyx` position, and a dynamic `:class` is coerced at run time.
-`theme` resolves relative to the importing module, like `dir`.
-
-## componentsWith
-
-```vyrn
-fn componentsWith(dir: String, kit: String) -> Code
-```
-
-[`components`](#components) with a kit: a directory of `.vyx` components the ones in `dir` call
-too. A tag resolves to a sibling file, then to an imported provider, then to a file
-of the kit. A `theme.json` in the kit is the theme of both. `kit` resolves relative
-to the importing module, like `dir`, and a kit of `std` is spelled `std/<name>`.
+`theme` is a theme file, and without one a `theme.json` in the kit is the theme
+of both folders. With a theme the module imports `tw(<theme>)` as `vyxTheme`, a
+static class literal is checked against `Tw` at compile time at its `.vyx`
+position, and a dynamic `:class` is coerced at run time. Without one no class
+is checked.

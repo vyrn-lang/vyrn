@@ -1,7 +1,7 @@
 import { print } from "std/io"
-import { readFile, readFileBytes, writeFile } from "std/fs"
+import { FileError, readFile, readFileBytes, writeFile } from "std/fs"
 
-fn showRead(r: Result<String, String>) -> String {
+fn showRead(r: Result<String, FileError>) -> String {
     return match r {
         Ok(s) => "ok: \{s}",
         Err(e) => "error: \{e}",

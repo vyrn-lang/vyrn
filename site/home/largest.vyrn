@@ -1,0 +1,16 @@
+import { print } from "std/io"
+
+fn largest(xs: Array<Int64>) -> Int64 {
+    let mut best = 0
+    for x in xs {
+        if x > best {
+            best = x
+        }
+    }
+    return best
+}
+
+fn main() -> Int64 {
+    print(largest([-3, -7]))
+    return 0
+}

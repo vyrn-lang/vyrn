@@ -7,15 +7,7 @@ Hex, base64 and percent encoding over UTF-8 bytes. These are the
 ## hexEncode
 
 ```vyrn
-fn hexEncode(s: String) -> String
-```
-
-A string's UTF-8 bytes as lowercase hex, two digits per byte.
-
-## hexEncodeBytes
-
-```vyrn
-fn hexEncodeBytes(b: Array<UInt8>) -> String
+fn hexEncode<B>(data: B) -> String
 ```
 
 Bytes that are not text, such as a digest, as lowercase hex.
@@ -41,13 +33,7 @@ either case.
 ## base64Encode
 
 ```vyrn
-fn base64Encode(s: String) -> String
-```
-
-## base64EncodeBytes
-
-```vyrn
-fn base64EncodeBytes(b: Array<UInt8>) -> String
+fn base64Encode<B>(data: B) -> String
 ```
 
 Base64 of bytes that are not text, such as a digest: they can hold a NUL and need not be UTF-8.

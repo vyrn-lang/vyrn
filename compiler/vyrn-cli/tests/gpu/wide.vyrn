@@ -1,0 +1,82 @@
+/// Integers whose high word counts: a GPU without integers of 64 bits computes each as two words.
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/kernels"
+import { print } from "std/io"
+import { float32Bits } from "std/num"
+
+/// Bits all over the word.
+fn mixed(i: Int64) -> Int64 {
+    let x = (i + 1) * 6364136223846793005
+    return x ^ x >> 29
+}
+
+/// Divisors of each length, of both signs.
+fn divides(i: Int64) -> Int64 {
+    let a = mixed(i)
+    let b = mixed(i * 7 + 3) >> i % 64
+    if b == 0 || b == -1 {
+        return a
+    }
+    return a / b * 31 + a % b
+}
+
+fn dividesPlain(i: Int64) -> UInt64 {
+    let a = UInt64(mixed(i))
+    let b = UInt64(mixed(i * 5 + 1)) >> UInt64(i % 64)
+    if b == 0 {
+        return a
+    }
+    return a / b * 31 + a % b
+}
+
+fn one(holds: Bool) -> Int64 {
+    return if holds { 1 } else { 0 }
+}
+
+fn orders(i: Int64) -> Int64 {
+    let a = mixed(i)
+    let b = if i % 3 == 0 { a } else if i % 3 == 1 { a ^ i } else { mixed(i ^ 5) }
+    let x = UInt64(a)
+    let y = UInt64(b)
+    return one(a < b) + 2 * one(a <= b) + 4 * one(a == b) + 8 * one(a != b) + 16 * one(x < y) + 32 * one(x <= y)
+}
+
+fn shifts(i: Int64) -> Int64 {
+    let a = mixed(i)
+    let by = i % 64
+    return (a << by) - (a >> by) ^ Int64(UInt64(a) >> UInt64(by)) ^ -a
+}
+
+/// Each length of number, and halfway cases.
+fn rounds(i: Int64) -> Float32 {
+    return Float32(if i % 4 == 0 { 0x1000001 << i % 39 } else { mixed(i) >> i % 64 })
+}
+
+fn roundsPlain(i: Int64) -> Float32 {
+    return Float32(UInt64(mixed(i)) >> UInt64(i % 64))
+}
+
+fn show(name: String, xs: Array<Int64>) {
+    let mut sum = 0
+    for x in xs {
+        sum = sum * 31 + x
+    }
+    print("\{name} \{sum}")
+}
+
+fn bits(xs: Array<Float32>) -> Array<Int64> {
+    return xs.map(x -> Int64(float32Bits(x)))
+}
+
+fn main() -> Int64 {
+    let gpu = Gpu.open() ?? Cpu.threads()
+    let floats = Gpu.open<Float32>() ?? Cpu.threads()
+    let n = 20000
+    show("divides", gpu.fill(n, divides))
+    show("dividesPlain", gpu.fill(n, dividesPlain).map(x -> Int64(x)))
+    show("orders", gpu.fill(n, orders))
+    show("shifts", gpu.fill(n, shifts))
+    show("rounds", bits(floats.fill(n, rounds)))
+    show("roundsPlain", bits(floats.fill(n, roundsPlain)))
+    return 0
+}

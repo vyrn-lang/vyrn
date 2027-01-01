@@ -1,1 +1,1 @@
-a_vector_states_its_number_of_lanes.vyrn:3:23: `Simd` needs its number of lanes: `Simd<Float32, 4>`
+a_vector_states_its_number_of_lanes.vyrn:3:0: `Simd` takes 2 type argument(s), got 1

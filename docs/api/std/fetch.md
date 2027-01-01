@@ -13,10 +13,11 @@ memory, whatever its size. `timeout` sets a limit for both:
 
 ```vyrn
 import { FetchError, fetchText } from "std/fetch"
+import { Duration } from "std/duration"
 import { timeout } from "std/task"
 
 fn page() -> Option<Result<String, FetchError>> {
-    return await timeout(5000, fork fetchText("https://example.com/"))
+    return await timeout(Duration.seconds(5), fork fetchText("https://example.com/"))
 }
 ```
 

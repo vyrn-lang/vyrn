@@ -1441,6 +1441,18 @@ fn census() -> Vec<Row> {
             "a region with an `else` may not take `text` from outside it, because the `else` finds it as it was before the region",
             Kernel::Its,
         ),
+        row(
+            "r415_an_import_of_no_std_module.vyrn",
+            "an import names a module that std has",
+            "std has no module `std/nowhere`",
+            Kernel::Elsewhere,
+        ),
+        row(
+            "r416_an_import_of_a_name_from_another_std_module.vyrn",
+            "an import of a std module that does not exist is told where its names are",
+            "std has no module `std/filesystem`: import `readFile` from `std/fs`",
+            Kernel::Elsewhere,
+        ),
     ]
 }
 
@@ -1463,7 +1475,7 @@ fn a_refusal_sits_where_its_subject_is_spelled() {
         ("r113_an_interpolated_value_with_no_to_string.vyrn", "4:16"),
         (
             "r100_a_variant_of_an_enum_the_module_does_not_import.vyrn",
-            "12:9",
+            "13:9",
         ),
         (
             "r119_a_name_moved_before_a_loop_and_bound_inside_it.vyrn",
@@ -1983,7 +1995,7 @@ fn the_shapes_rule_twos_unit_tests_pinned_are_still_refused() {
             "a stream producer",
             vec!["`xs` may not be stored into `fromArray(..)`: it is a `read` parameter"],
             vec![],
-            format!("fn mk(xs: Array<Int64>) -> Stream<Int64> {{ return fromArray(xs) }}{END}"),
+            format!("import {{ fromArray }} from \"std/stream\"\nfn mk(xs: Array<Int64>) -> Stream<Int64> {{ return fromArray(xs) }}{END}"),
         ),
         (
             "a projection whose root this frame owns",
@@ -3091,7 +3103,7 @@ fn a_generator_programs_must_use_refusal_names_its_module() {
     let dir = common::scratch("gen-must-use");
     std::fs::write(
         dir.join("lib.vyrn"),
-        "export gen fn g() -> Code {\n\
+        "import { fromArray } from \"std/stream\"\nexport gen fn g() -> Code {\n\
          \x20   let xs: Array<Int64> = [1, 2]\n\
          \x20   let s = fromArray(xs)\n\
          \x20   return vyrn\"export fn f() -> Int64 { return 1 }\"\n\
@@ -3107,7 +3119,7 @@ fn a_generator_programs_must_use_refusal_names_its_module() {
     )
     .expect("write host.vyrn");
     let cold = refused_cold_and_warm(&dir, &["check", "host.vyrn"]);
-    assert!(cold.starts_with("lib.vyrn:3:"), "{cold}");
+    assert!(cold.starts_with("lib.vyrn:4:"), "{cold}");
 }
 
 /// A generator program the typed judgment refuses is refused even when its
@@ -3810,8 +3822,8 @@ fn a_std_impl_members_refusal_stops_only_its_callers() {
         "out.validator = true",
         "out.validator = 5",
     );
-    let import = "import { Route, Policy } from \"std/http\"\n\n";
-    let call = "fn tagged(r: Route) -> Route {\n    return r.etag()\n}\n\n";
+    let import = "import { Route } from \"std/http\"\n\n";
+    let call = "fn tagged(r: consume Route) -> Route {\n    return r.etag()\n}\n\n";
     let main = "fn main() -> Int64 {\n    return 0\n}\n";
     let quiet = format!("{import}{main}");
     let calls = format!("{import}{call}{main}");
@@ -4001,6 +4013,59 @@ fn a_type_parameter_calls_its_bounds_members() {
     assert_eq!((out.status.code(), err.as_ref()), (Some(14), ""));
 }
 
+/// A static member of a generic impl has no argument to solve the impl's
+/// parameters from: the type it is called on does, a constant only the body
+/// reads included.
+#[test]
+fn a_static_member_reads_its_impls_constant() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_static_member_reads_its_impls_constant.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said,
+        "Int8\nInt64\nInt32\n3 of text\n9 of 2 of Int16\n7\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// A tag's hole takes what `print` takes: a number `Value` has no case for was
+/// refused, with the advice to write an `impl Show` that it has.
+#[test]
+fn a_template_hole_takes_what_print_takes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_template_hole_takes_what_print_takes.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said,
+        "int 1;text kk;text kkz;bool true;text qq;text xx;\n\
+         text own;text Point { x: 1, name: qq };text [xx, y];text LOUD;int 4;\
+         text Some { value: 2 };\n\
+         int 200;int -5;text 7;text 1.5;text 2.5;\n\
+         int 4;int 4;int 3;int 3;text 1.25;text 1.25;text kk;text kk;\
+         text Point { x: 1, name: qq };text Point { x: 1, name: qq };\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// `Name?(v)` takes a type over any number, not over `Int64` alone.
+#[test]
+fn a_try_construction_takes_every_scalar_base() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_try_construction_takes_every_scalar_base.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    let said = String::from_utf8_lossy(&out.stdout);
+    assert_eq!(
+        said,
+        "no port 80\nport 8080\nshare 0.25\nno share\nlow -128\nnot low\nhalf 0.75\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 /// `vyrn run root` over a std copy that holds `module` as `lib`: its exit code
 /// and standard error.
 fn std_module_run(tag: &str, module: &str, lib: &str, root: &str) -> (i32, String) {
@@ -4022,15 +4087,8 @@ fn std_module_run(tag: &str, module: &str, lib: &str, root: &str) -> (i32, Strin
 /// edits std.
 fn std_copy(dir: &Path) -> PathBuf {
     let std_dir = dir.join("std");
-    std::fs::create_dir_all(&std_dir).expect("create the std copy");
     let repo_std = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std");
-    for e in std::fs::read_dir(repo_std).expect("read std") {
-        let e = e.expect("a std entry").path();
-        if e.is_file() {
-            let name = e.file_name().expect("a std file name");
-            std::fs::copy(&e, std_dir.join(name)).expect("copy a std file");
-        }
-    }
+    common::copy_dir(&repo_std, &std_dir);
     std_dir
 }
 
@@ -4081,7 +4139,7 @@ fn a_std_result_clause_may_not_weaken() {
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/order.vyrn:232:0: `lowerBound` no longer promises `value <= xs.length`, which \
+        "std/order.vyrn:235:0: `lowerBound` no longer promises `value <= xs.length`, which \
          `laws.lock` records and a caller outside the build may rest on\n  \
          fix: `vyrn laws accept` records the weaker law\n"
     );
@@ -4105,14 +4163,15 @@ fn a_std_function_with_a_result_clause_may_not_go() {
 /// outside the build proved only the recorded one.
 #[test]
 fn a_std_parameter_clause_may_not_strengthen() {
-    let from = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0,";
-    let to = "fn parseInt64Range(\n    s: String,\n    start: Int64 where value >= 0 && value < 9,";
+    let from = "fn parseFloat64Range(\n    s: String,\n    start: Int64 where value >= 0,";
+    let to =
+        "fn parseFloat64Range(\n    s: String,\n    start: Int64 where value >= 0 && value < 9,";
     let std = EditedStd::new("law-requires", "num", from, to);
     let (ok, err) = std.run(&["check", "std/num.vyrn"]);
     assert!(!ok, "accepted");
     assert_eq!(
         err,
-        "std/num.vyrn:579:0: `parseInt64Range` requires `value < 9` of `start`, which `laws.lock` \
+        "std/num.vyrn:534:0: `parseFloat64Range` requires `value < 9` of `start`, which `laws.lock` \
          does not record and a caller outside the build may not prove\n  \
          fix: `vyrn laws accept` records the stronger requirement\n"
     );
@@ -4167,7 +4226,7 @@ fn a_std_module_named_from_inside_std_keeps_its_laws() {
     let err = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(!out.status.success(), "accepted");
     assert!(
-        err.starts_with("order.vyrn:232:0: `lowerBound` no longer promises"),
+        err.starts_with("order.vyrn:235:0: `lowerBound` no longer promises"),
         "{err}"
     );
 }
@@ -4504,7 +4563,7 @@ fn a_map_keyed_by_a_parameter_without_a_hashable_bound_is_refused() {
                fn main() -> Int64 {\n    return 0\n}\n";
     assert_eq!(
         refused_src("map-key-unbounded", src),
-        "main.vyrn:1:0: a `Map` key is `String`, `Int64`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `K`\n"
+        "main.vyrn:1:0: a `Map` key is `String`, an integer, `Bool`, a parameter bounded by `Hashable`, or a record or union with `impl Hashable`, found `K`\n"
     );
 }
 
@@ -4579,5 +4638,27 @@ fn the_emitter_refuses_what_the_module_cannot_hold() {
     assert_eq!(
         built_src("no-main", library),
         "error: direct backend: program has no `main`"
+    );
+}
+
+/// Every integer size and `Bool` keys a map, in a generic function too.
+#[test]
+fn a_map_takes_every_integer_and_bool_as_a_key() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_map_takes_every_integer_and_bool_as_a_key.vyrn");
+    let out = vyrn().arg("run").arg(&root).output().expect("vyrn");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "2 of 3: -128=first 127=three gone two\n\
+         2 of 3: 0=first 255=three gone two\n\
+         2 of 3: -300=first 300=three gone two\n\
+         2 of 3: 1=first 65535=three gone two\n\
+         2 of 3: -2000000000=first 7=three gone two\n\
+         2 of 3: 1=first 4000000000=three gone two\n\
+         2 of 3: -9000000000=first 9000000000=three gone two\n\
+         2 of 3: 1=first 18446744073709551615=three gone two\n\
+         2 3 2\nhttp 2\n5000 0 4999 12497500\ntrue\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
     );
 }

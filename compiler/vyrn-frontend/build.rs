@@ -1,5 +1,5 @@
 //! Writes the std export index of the types the compiler supplies: each
-//! `export intrinsic type` line of a top-level `std/*.vyrn` module, as
+//! `export intrinsic type` line of a module under `std/`, as
 //! `(type key, module spec)` rows sorted by key (`prelude::TYPE_HOMES`), and
 //! each function of an `impl T { .. }` of such a module as `(type key, name)`
 //! rows (`prelude::TYPE_HOME_FNS`), and the text of each such module that
@@ -11,12 +11,12 @@
 //! where it names a protocol, each function's line starts `    fn ` or
 //! `    intrinsic fn `, and its `}` stands alone on a line. A home's protocol
 //! member is a row of `prelude::TYPE_HOME_FNS`: `xs.map(f)` links every home
-//! that implements `map`. In a home with module state (a top-level `let`)
-//! it is a row of `prelude::TYPE_HOME_BUILT_FNS` instead: it links its home
-//! only in a program that also calls a builtin building the type
-//! (`fromArray`), so no other `.map` program carries that state.
+//! that implements `map`. A home with module state (a top-level `let`) gets
+//! no row for it, so no other `.map` program carries that state: a program
+//! that has a value of its type has imported it.
 //! An intrinsic is no home function: no program links it.
-//! Each module `<stem>.page.vyrn` is a row `"<stem>"` (`loader::PAGE_MODULES`).
+//! Each module `<stem>.page.vyrn` is a row `"<stem>"` (`loader::PAGE_MODULES`), a
+//! stem being the path below `std/`.
 //! Read at build time, because a load that read the index from its std root
 //! would read every std module on each mention of a home.
 //!
@@ -31,19 +31,14 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let mut rows = Vec::new();
     let mut fns = Vec::new();
-    let mut built = Vec::new();
     // The homes' types that `export type` declares (`prelude::TYPE_HOME_NAMED`).
     let mut named = Vec::new();
     let mut sources = Vec::new();
     let mut pages = Vec::new();
-    for entry in std::fs::read_dir(&std_dir).expect("the std tree beside the compiler") {
-        let path = entry.expect("a std entry").path();
-        let Some(stem) = path
-            .file_name()
-            .and_then(|n| n.to_str()?.strip_suffix(".vyrn"))
-        else {
-            continue;
-        };
+    let mut modules = Vec::new();
+    walk(&std_dir, "", &mut modules);
+    for (stem, path) in modules {
+        let stem = stem.as_str();
         if let Some(stem) = stem.strip_suffix(".page") {
             println!("cargo:rerun-if-changed={}", path.display());
             pages.push(format!("    \"{stem}\",\n"));
@@ -123,15 +118,13 @@ fn main() {
         if !homes.is_empty() {
             println!("cargo:rerun-if-changed={}", path.display());
             // A dot call that spells a home's protocol member links the
-            // home, but a home with module state only where a builtin builds
-            // its type, so no other `.map` program carries that state.
+            // home, but not one with module state, which only an import links.
             for (ty, protocol, name) in own {
                 let row = format!("    (\"{ty}\", \"{name}\"),\n");
                 match (protocol, homes.contains(&ty)) {
                     (false, _) => fns.push(row),
                     (true, true) if !stateful => fns.push(row),
-                    (true, true) => built.push(row),
-                    (true, false) => {}
+                    (true, _) => {}
                 }
             }
             if intrinsic {
@@ -150,8 +143,6 @@ fn main() {
     write("page_modules.rs", &pages);
     write("type_homes.rs", &rows);
     write("type_home_fns.rs", &fns);
-    built.sort();
-    write("type_home_built_fns.rs", &built);
     named.sort();
     write("type_home_named.rs", &named);
     sources.sort();
@@ -164,4 +155,20 @@ fn main() {
         })
         .collect();
     write("method_sources.rs", &sources);
+}
+
+/// Adds each module under `dir`, as `prefix` and its path below `std/` without the
+/// extension.
+fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, std::path::PathBuf)>) {
+    for entry in std::fs::read_dir(dir).expect("the std tree beside the compiler") {
+        let path = entry.expect("a std entry").path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if path.is_dir() {
+            walk(&path, &format!("{prefix}{name}/"), out);
+        } else if let Some(stem) = name.strip_suffix(".vyrn") {
+            out.push((format!("{prefix}{stem}"), path));
+        }
+    }
 }

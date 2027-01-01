@@ -3,6 +3,7 @@
 /// A function that reaches a wait waits itself, and each call of it is
 /// marked `await` (language.md, Waiting).
 
+import { Duration } from "std/duration"
 import { assertEq } from "std/assert"
 import { Addr, UAddr } from "std/mem"
 import { arenaFree, arenaSwap, exited, regionExit } from "std/runtime"
@@ -41,11 +42,11 @@ intrinsic fn taskWait(op: Int64) effects waits
 /// code, which may trap.
 intrinsic fn hostResume(root: Int32, frame: Addr) -> Addr effects trap
 
-/// Waits while the host runs other tasks, until `ms` milliseconds after the
+/// Waits while the host runs other tasks, until `time` after the
 /// deadline of the wake this task runs in, or after the start of the program
 /// or of the request: the time the task computes before it counts against it.
-export fn sleep(ms: Int64) {
-    await hostSleep(ms)
+export fn sleep(time: Duration) {
+    await hostSleep(time.atLeastMillis())
 }
 
 /// The results of the two tasks of a `both`, in argument order.
@@ -145,45 +146,48 @@ export fn stopTask(task: Int64) {
 ///
 /// ```vyrn
 /// while inbox.length == 0 {
-///     await awaitBell(news)
+///     await news.wait()
 /// }
 /// ```
 ///
 /// No other task runs between the test and the wait, so no ring is lost there.
 export type Bell = { id: Int64 }
 
-export fn newBell() -> Bell {
-    return Bell { id: newOp() }
-}
+impl Bell {
+    /// A bell of its own.
+    fn new() -> Bell {
+        return Bell { id: newOp() }
+    }
 
-/// Waits until the next `ringBell` of `b`.
-export fn awaitBell(b: Bell) {
-    let id = b.id
-    let op = newOp()
-    let i = placeOf(bellPlaces, id)
-    if i < 0 {
-        place(bellPlaces, id, bells.length)
-        bells.push(Hung { id: id, ops: [op] })
-    } else {
-        let mut h = bells.replace(i, Hung { id: id, ops: [] })
-        h.ops.push(op)
-        bells[i] = h
+    /// Waits until the next `ring`.
+    fn wait(self) {
+        let id = self.id
+        let op = newOp()
+        let i = placeOf(bellPlaces, id)
+        if i < 0 {
+            place(bellPlaces, id, bells.length)
+            bells.push(Hung { id: id, ops: [op] })
+        } else {
+            let mut h = bells.replace(i, Hung { id: id, ops: [] })
+            h.ops.push(op)
+            bells[i] = h
+        }
+        if await waitAware(op) {
+            unhang(id, op)
+            await cancelled()
+        }
     }
-    if await waitAware(op) {
-        unhang(id, op)
-        await cancelled()
-    }
-}
 
-/// Wakes every task that waits at `b`, in the order they came. Does not wait:
-/// they run once the running task waits or ends.
-export fn ringBell(b: Bell) {
-    let i = placeOf(bellPlaces, b.id)
-    if i < 0 {
-        return
-    }
-    for op in takeHung(i).ops {
-        deliver(op, 0, 0)
+    /// Wakes every task that waits at the bell, in the order they came. Does not wait:
+    /// they run once the running task waits or ends.
+    fn ring(self) {
+        let i = placeOf(bellPlaces, self.id)
+        if i < 0 {
+            return
+        }
+        for op in takeHung(i).ops {
+            deliver(op, 0, 0)
+        }
     }
 }
 
@@ -263,7 +267,7 @@ export fn both<A, B>(first: consume Task<A>, second: consume Task<B>) -> Both<A,
 }
 
 /// The first task to return, in argument order once both started, and its
-/// result: `await race(fork f(a), fork sleep(500))`. The other is cancelled
+/// result: `await race(fork f(a), fork sleep(Duration.millis(500)))`. The other is cancelled
 /// where it waits, or released if it returned. If the first to end was
 /// cancelled, `race` is cancelled. If the caller is cancelled while it waits
 /// here, `race` cancels both tasks.
@@ -287,10 +291,10 @@ export fn race<A, B>(first: consume Task<A>, second: consume Task<B>) -> Race<A,
     return Second(await join(second))
 }
 
-/// `Some` of `t`'s result if it returns within `ms` milliseconds, else `None`,
+/// `Some` of `t`'s result if it returns within `limit`, else `None`,
 /// and `t` is cancelled where it waits.
-export fn timeout<T>(ms: Int64, t: consume Task<T>) -> Option<T> {
-    return match await race(t, fork sleep(ms)) {
+export fn timeout<T>(limit: Duration, t: consume Task<T>) -> Option<T> {
+    return match await race(t, fork sleep(limit)) {
         First(v) => Some(v),
         Second(_) => None,
     }
@@ -311,18 +315,39 @@ export fn joinAll<T>(ts: consume Array<Task<T>>) -> Array<T> {
 /// or cancelled together; `ids` holds their run queue ids in the same order.
 export type Group<T> = { tasks: Array<Task<T>>, ids: Array<Int64>, limit: Int64 }
 
-/// An empty group whose tasks run at most `limit` at once. A limit below 1
-/// traps at the call, because `room` would wait forever.
-export fn group<T>(limit: Int64 where value >= 1) -> Group<T> {
-    return Group { tasks: [], ids: [], limit: limit }
-}
+impl<T> Group<T> {
+    /// An empty group whose tasks run at most `limit` at once. A limit below 1
+    /// traps at the call, because `room` would wait forever.
+    fn atMost(limit: Int64 where value >= 1) -> Group<T> {
+        return Group { tasks: [], ids: [], limit: limit }
+    }
 
-/// Waits until fewer than the limit of `g`'s tasks run: call it before each
-/// `fork` the group will hold. If one was cancelled, or the caller is
-/// cancelled while it waits here, `room` cancels the group's tasks and is
-/// cancelled.
-export fn room<T>(g: modify Group<T>) {
-    await settle(g.ids, g.limit)
+    /// Waits until fewer than the limit of its tasks run: call it before each
+    /// `fork` the group will hold. If one was cancelled, or the caller is
+    /// cancelled while it waits here, `room` cancels the group's tasks and is
+    /// cancelled.
+    fn room(modify self) {
+        await settle(self.ids, self.limit)
+    }
+
+    /// Adds `t`.
+    fn add(modify self, t: consume Task<T>) {
+        self.ids.push(taskId(t))
+        self.tasks.push(t)
+    }
+
+    /// Waits for every task: the results, in the order they were added.
+    fn join(consume self) -> Array<T> {
+        return await joinTasks(consume self.tasks, consume self.ids)
+    }
+
+    /// Cancels every task where it waits.
+    fn cancel(consume self) {
+        let ts = consume self.tasks
+        for t in consume ts {
+            cancel(t)
+        }
+    }
 }
 
 /// Waits while at least `limit` of the tasks `ids` names run and none was
@@ -344,17 +369,6 @@ fn settle(ids: Array<Int64>, limit: Int64) {
     }
 }
 
-/// Adds `t` to `g`.
-export fn add<T>(g: modify Group<T>, t: consume Task<T>) {
-    g.ids.push(taskId(t))
-    g.tasks.push(t)
-}
-
-/// Waits for every task of `g`: the results, in the order they were added.
-export fn joinGroup<T>(g: consume Group<T>) -> Array<T> {
-    return await joinTasks(consume g.tasks, consume g.ids)
-}
-
 /// Waits until none of `ts`, whose run queue ids are `ids`, runs, and returns
 /// their results in index order.
 fn joinTasks<T>(ts: consume Array<Task<T>>, ids: consume Array<Int64>) -> Array<T> {
@@ -365,14 +379,6 @@ fn joinTasks<T>(ts: consume Array<Task<T>>, ids: consume Array<Int64>) -> Array<
         out.push(await join(t))
     }
     return out
-}
-
-/// Cancels every task of `g` where it waits.
-export fn cancelGroup<T>(g: consume Group<T>) {
-    let ts = consume g.tasks
-    for t in consume ts {
-        cancel(t)
-    }
 }
 
 /// Cancels each of the tasks `ids` names where it waits.

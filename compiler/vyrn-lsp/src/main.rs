@@ -894,6 +894,7 @@ fn handle_request(connection: &Connection, server: &mut Server, req: Request) ->
         "vyrn/isDevEntry" => {
             Response::new_ok(req.id, Some(handle_is_dev_entry(server, req.params)))
         }
+        "vyrn/runLenses" => Response::new_ok(req.id, Some(handle_run_lenses(server, req.params))),
         "vyrn/costLenses" => Response::new_ok(req.id, Some(handle_cost_lenses(server, req.params))),
         "vyrn/costRows" => Response::new_ok(req.id, Some(handle_cost_rows(server, req.params))),
         "vyrn/theoremLenses" => {
@@ -934,6 +935,23 @@ fn handle_is_dev_entry(server: &Server, params: serde_json::Value) -> bool {
     let opts = (is_vyrn_uri(&uri).then(|| uri_path(&uri)).flatten())
         .and_then(|path| input_load_options(server, &path));
     opts.is_some_and(|opts| companion_lists(server, &opts, &uri, "vyrnDevServer"))
+}
+
+/// `vyrn/runLenses`: one `{ line, act, name }` per block of the document a command runs
+/// ([`vyrn_frontend::runs::runs`]), `line` 0-based, `act` its verb and `name` its name.
+fn handle_run_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_json::Value> {
+    let uri = (params.pointer("/textDocument/uri"))
+        .and_then(|v| v.as_str())
+        .and_then(|u| Url::parse(u).ok())
+        .filter(is_vyrn_uri);
+    let src = uri.and_then(|u| doc_text(server, &u)).unwrap_or_default();
+    (vyrn_frontend::runs::runs(&src).iter())
+        .map(|r| {
+            serde_json::json!({
+                "line": r.line.saturating_sub(1), "act": r.act.verb(), "name": r.name
+            })
+        })
+        .collect()
 }
 
 /// `vyrn/costLenses`: one `{ line, title }` per function that allocates, copies, grows a
@@ -2636,11 +2654,7 @@ fn input_type_hints(server: &Server, input_uri: &Url, from: usize, to: usize) ->
     input_back_map(
         server,
         input_uri,
-        // A line without a binding keyword carries no hint; most template lines.
-        |region, input_line| {
-            (from..=to).contains(&region.origin.line)
-                && (input_line.contains("let") || input_line.contains("for"))
-        },
+        |region, _| (from..=to).contains(&region.origin.line),
         |sp, out| {
             for b in &sp.synth.analysis.locals {
                 if !sp.within(b.line, b.end_col, b.end_col) {
@@ -3733,6 +3747,8 @@ fn check_language(connection: &Connection, server: &Server, uri: &Url, claim: Re
                 return;
             };
             vyrn_frontend::audience::input_check(&claim, &file, &opts, &resolver, Some(&*engine()))
+                .and_then(Result::ok)
+                .unwrap_or_default()
         }
         (Ok(()), None) => Vec::new(),
     };
@@ -3762,7 +3778,8 @@ fn language_runs(server: &Server, uri: &Url) -> Option<Vec<vyrn_syntax::colour::
         &opts,
         &resolver,
         Some(&*engine),
-    )?;
+    )
+    .ok()??;
     let g = vyrn_syntax::load(&resolver.read(&grammar).ok()?).ok()?;
     Some(vyrn_syntax::colour::runs(
         &g,
@@ -3845,13 +3862,7 @@ fn collect_sources(
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if name.starts_with('.')
-                || name == "vyrn_vendor"
-                || name == "target"
-                || name == "node_modules"
-                || name == "public"
-                || Some(p.as_path()) == except
-            {
+            if vyrn_frontend::manifest::holds_no_source(&name) || Some(p.as_path()) == except {
                 continue;
             }
             subdirs.push(p);

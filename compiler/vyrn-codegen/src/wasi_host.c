@@ -66,6 +66,7 @@
 #define E_ISDIR 31
 #define E_NOENT 44
 #define E_NOTDIR 54
+#define E_XDEV 75
 #define E_NOTCAPABLE 76
 #define OFLAGS_CREAT 1
 #define OFLAGS_DIRECTORY 2
@@ -331,7 +332,8 @@ struct iov {
 static int wasi_errno(int e) {
     switch (e) {
         case ENOENT: return E_NOENT;
-        case EACCES: return E_ACCES;
+        case EACCES: case EPERM: return E_ACCES;
+        case EXDEV: return E_XDEV;
         case EEXIST: return E_EXIST;
         case EISDIR: return E_ISDIR;
         case ENOTDIR: return E_NOTDIR;
@@ -407,6 +409,7 @@ static void push_ent(struct desc* d, const char* name, uint8_t kind) {
 /* The listing the wasm engine's host takes at the open: `.` and `..` first,
    then the entries in the operating system's order; the guest sorts. */
 static int list_dir(struct desc* d, const char* path) {
+    if (!*path) return E_NOENT;
     push_ent(d, ".", FILETYPE_DIRECTORY);
     push_ent(d, "..", FILETYPE_DIRECTORY);
 #ifdef _WIN32

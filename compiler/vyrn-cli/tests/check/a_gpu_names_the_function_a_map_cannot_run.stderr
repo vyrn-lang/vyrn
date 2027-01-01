@@ -1,1 +1,1 @@
-error: std/gpu.vyrn: a device cannot run the lambda of line 414: it calls the lambda of line 7 of the program at line 414, which has a division of `Float32`, which a GPU rounds in its own way, at line 7
+error: std/gpu.vyrn: a device cannot run the lambda of line 292: it calls the lambda of line 7 of the program at line 292, which has a division of `Float32`, which a GPU rounds in its own way, at line 7

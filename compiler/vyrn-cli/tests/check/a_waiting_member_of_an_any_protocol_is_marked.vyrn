@@ -1,4 +1,5 @@
 // One type that enters waits, so each call is marked; where none does, a mark is kept.
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 protocol Handler {
     fn handle(self, n: Int64) -> Int64
@@ -9,7 +10,7 @@ protocol Quick {
 type A = { n: Int64 }
 impl Handler for A {
     fn handle(self, n: Int64) -> Int64 {
-        await sleep(1)
+        await sleep(Duration.millis(1))
         return self.n + n
     }
 }

@@ -11,6 +11,14 @@ is a slot in this module's `Slots<CursorCell>`, so a cursor that outlives its
 stream traps as a dead handle. There is no merge-by-arrival and no `channel`:
 both need to know which source is ready, and streams have no concurrency.
 
+## fromArray
+
+```vyrn
+fn fromArray<T>(xs: consume Array<T>) -> Stream<T>
+```
+
+Moves the elements of `xs` into a stream.
+
 ## Cursor
 
 ```vyrn

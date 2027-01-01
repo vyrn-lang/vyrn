@@ -5,6 +5,8 @@
 /// Everything else is pure. The calendar is the Gregorian one, before 1582
 /// too, and it reads UTC: `std/zone` gives the clocks of a time zone. No locale.
 
+import { Duration } from "std/duration"
+import { assertEq } from "std/assert"
 import { floorDiv, floorMod } from "std/math"
 
 /// Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
@@ -36,10 +38,10 @@ export fn now() -> Instant {
     return fromMillis(hostNowMillis())
 }
 
-/// Monotonic nanoseconds, for durations: `now()` jumps when the wall clock is
-/// set.
-export fn monotonic() -> Int64 {
-    return hostMonotonicNanos()
+/// The time since some fixed moment, to measure how long a thing takes:
+/// `monotonic() - start`. `now()` jumps when the wall clock is set.
+export fn monotonic() -> Duration {
+    return Duration.nanos(hostMonotonicNanos())
 }
 
 export fn toMillis(i: Instant) -> Int64 {
@@ -407,5 +409,22 @@ export fn parseHttp(s: String) -> Option<Instant> {
         c.at = c.at + 3
         return finished(c, t, 0)
     }
-    return finished(c, t, offsetAt(c))
+    let offset = offsetAt(c)
+    return finished(c, t, offset)
+}
+
+/// `i + Duration.hours(2)` is the instant two hours after `i`. A part of a
+/// millisecond is dropped.
+impl Add for Instant {
+    type Other = Duration
+
+    fn add(self, other: Duration) -> Instant {
+        return fromMillis(toMillis(self) + other.toMillis())
+    }
+}
+
+test "a duration moves an instant" {
+    let start = fromMillis(1000)
+    assertEq(toMillis(start + Duration.seconds(2)), 3000)
+    assertEq(toMillis(start + Duration.seconds(-1)), 0)
 }

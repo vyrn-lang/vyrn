@@ -23,6 +23,15 @@ order: 3
 1. `device.map` Calls the function with each element. The result has one number for each square.
 2. `device.reduce` Combines all elements into one value, here their sum. `0` is the sum of an empty array.
 
+## Fill an array of records {#records}
+
+The function can also return a record:
+
+[gpurecord](../../guide/gpurecord.vyrn#gpufill)
+
+1. `Colour` A record of numbers. Its fields can be integers, `Bool`, `Float32` and other records.
+2. `device.fill` Returns an `Array<Colour>` with one record for each pixel.
+
 ## When the GPU is faster {#faster}
 
 A GPU wins when each element takes a lot of work and there are many elements. Each call has a fixed cost of about half a millisecond, plus the time to copy the result back.
@@ -40,16 +49,41 @@ The 1,000 squares above are faster on the CPU. To compare the two on your machin
 1. `device.start` Hands the work to the GPU. On the CPU, the work is done when `start` returns.
 2. `running.finish()` Waits for the GPU and returns the array.
 
+## Multiply matrices {#matmul}
+
+`matmul` multiplies two matrices of `Int8`, the numbers of a quantized AI model:
+
+[gpumatmul](../../guide/gpumatmul.vyrn#gpufill)
+
+1. `device.send` Copies an array to the GPU, where it can be used many times.
+2. `3` The size both matrices share: the columns of `weights` and the rows of `input`. Each array holds its rows one after another.
+3. `product.toArray()` Copies the product back, an array of `Int32`.
+
+A GPU with a matrix unit uses it, with the same result.
+
 ## Use several GPUs {#several}
 
-`Gpu.all()` returns every GPU of the machine, the fastest kind first. `Gpu.of` combines them into one device:
+`Gpu.all()` returns every GPU of the machine, the fastest kind first. `DeviceGroup.of` combines them into one device:
 
 [gpuall](../../guide/gpuall.vyrn#gpufill)
 
-1. `Gpu.all()` Each GPU can also be used by itself, with a `start` of its own.
-2. `Gpu.of(gpus)` Splits each call between the GPUs. A faster GPU computes more of the elements.
+1. `<D: Kernels>` Accepts one GPU, a group and the CPU.
+2. `Gpu.all()` Each GPU can also be used by itself, with a `start` of its own.
+3. `DeviceGroup.of(gpus)` Splits each call between the GPUs. A faster GPU computes more of the elements.
 
 Each GPU receives its own copy of the arrays that the function reads. Several GPUs therefore help when each element takes a lot of work.
+
+## Read what a GPU is {#info}
+
+`gpu.info()` returns what the driver reports about one GPU:
+
+[gpuinfo](../../guide/gpuinfo.vyrn)
+
+1. `info.kind` Is `"discrete"`, `"integrated"`, `"virtual"`, `"software"` or `"other"`.
+2. `info.largestArray` The largest array, in bytes, that a function can read or return on this GPU.
+3. `info.memory` Is `None` if the driver does not report it.
+
+A call with a larger array stops the program, and the error names the size and the limit.
 
 ## What the function can contain {#kernel}
 
@@ -58,6 +92,7 @@ The compiler checks each function that is passed to a device:
 | Allowed | A compile error |
 | --- | --- |
 | integers, `Bool`, `Float32` | `Float64` |
+| records of these | a record with a `String` or an array in it, unions |
 | reading an array of these | building a string or an array |
 | `for turn in 0..200` | a `while` loop the compiler cannot prove to end |
 
@@ -73,14 +108,14 @@ An index out of bounds inside the function stops the program with the usual inde
 
 ## Float32 {#floats}
 
-Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a `FloatGpu`:
+Some GPU drivers round `Float32` differently from the CPU. A function that computes with it therefore needs a GPU opened for it:
 
-- `FloatGpu.open()` returns `None` if the driver does not guarantee the CPU's rounding.
-- `vyrn build --set native-float` skips that check. Use it when a different last digit is acceptable.
+- `Gpu.open<Float32>()` returns `None` if the driver does not guarantee the CPU's rounding.
+- `vyrn build --set std/spirv.nativeFloat=true` skips that check. Use it when a different last digit is acceptable.
 
 ## Pick a GPU {#device}
 
-The GPU needs an installed Vulkan driver. In a program built for a web page, `Gpu.open()` returns `None`. Environment variables select it:
+The GPU needs an installed driver for Vulkan 1.2 or later. In a program built for a web page, `Gpu.open()` returns `None`. Environment variables select it:
 
 | Variable | Effect |
 | --- | --- |

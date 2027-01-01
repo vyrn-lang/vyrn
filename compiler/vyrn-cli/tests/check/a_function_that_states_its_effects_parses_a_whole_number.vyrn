@@ -1,0 +1,12 @@
+// Reading a whole number loops once per character and never traps.
+fn signedOf(s: String) -> Int64 effects alloc {
+    return Int64.parse(s) ?? 0
+}
+
+fn unsignedOf(s: String) -> UInt64 effects alloc {
+    return UInt64.parse(s) ?? 0
+}
+
+fn main() -> Int64 {
+    return signedOf("0") + Int64(unsignedOf("0"))
+}

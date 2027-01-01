@@ -45,12 +45,21 @@ use vyrn_frontend::core::{Arg, Body, Callee, Name, NameInfo, Op, Place, Rhs, Spa
 /// executions and fails the run where a proved row would have trapped. The
 /// wasm host appends the counts to that file, one row per line.
 pub fn mode() -> &'static Mode {
-    static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
     MODE.get_or_init(|| match std::env::var_os("VYRN_CHECKS") {
         None => Mode::Elide,
         Some(v) if v == "keep" => Mode::Keep,
         Some(v) => Mode::Count(v.into()),
     })
+}
+
+static MODE: std::sync::OnceLock<Mode> = std::sync::OnceLock::new();
+
+/// Keeps every check of this process's build, unless `VYRN_CHECKS` says otherwise. A
+/// call after the first [`mode`] changes nothing.
+pub fn keep() {
+    if std::env::var_os("VYRN_CHECKS").is_none() {
+        let _ = MODE.set(Mode::Keep);
+    }
 }
 
 /// See [`mode`].
@@ -731,7 +740,7 @@ fn call_guards(
         Arg::Val(Val::Lit(_)) => None,
     };
     let val = |a: &Arg| a.val().cloned();
-    let Some(indexes) = vyrn_frontend::prelude::builtin(callee).and_then(|b| b.indexes) else {
+    let Some(indexes) = vyrn_frontend::prelude::indexes(callee) else {
         return;
     };
     match (indexes, args) {

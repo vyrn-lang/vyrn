@@ -1,5 +1,5 @@
 import { print } from "std/io"
-import { FloatGpu } from "std/gpu"
+import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/kernels"
 import { float32Bits } from "std/num"
 
@@ -11,7 +11,7 @@ fn part(i: Int64) -> Part {
 }
 
 fn main() -> Int64 {
-    let dev = FloatGpu.open() ?? Cpu.threads()
+    let dev = Gpu.open<Float32>() ?? Cpu.threads()
     let half: Float32 = 0.1
     for x in dev.fill(5, i -> Float32(i) * half + half) {
         print("\{float32Bits(x)}")

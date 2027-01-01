@@ -1,4 +1,5 @@
 <script>
+import { readLine } from "std/io"
 import { Head, stylesheet } from "std/ui"
 import { pageHeadOf } from "../nav"
 import { commandSets, exampleGroups, keyLabel, playCommands, Command, CommandSet, ExampleGroup } from "../play"

@@ -1,0 +1,15 @@
+// `Pipe` requires `Reads`, so its import brings `next` too, on a value, on an
+// `any Pipe` and under a name of the module's own.
+import { print } from "std/io"
+import { Pair, Pipe as Duct } from "./a_protocol_module_with_a_required_one"
+
+fn both(p: any Duct) -> Int64 {
+    return p.next() * 10 + p.last()
+}
+
+fn main() -> Int64 {
+    let p = Pair { a: 4, b: 2 }
+    print(p.next() + p.last())
+    print(both(p))
+    return 0
+}

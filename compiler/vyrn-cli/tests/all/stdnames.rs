@@ -637,20 +637,14 @@ fn the_layout_census_only_shrinks() {
         .collect();
     // Each std module's calls of the `std/mem` intrinsics it imports, so a reader
     // beyond the loader's audience shows in review.
-    let mut modules: Vec<_> = std::fs::read_dir(repo_root().join("std"))
-        .expect("the std tree")
-        .map(|e| {
-            e.expect("a std entry")
-                .file_name()
-                .to_string_lossy()
-                .into_owned()
-        })
-        .filter(|f| f.ends_with(".vyrn"))
-        .collect();
-    modules.sort();
+    let mut modules = Vec::new();
+    files_with(&repo_root().join("std"), "vyrn", &mut modules);
     for file in modules {
-        let rel = format!("std/{file}");
-        let src = read(&repo_root().join(&rel));
+        let rel = file
+            .strip_prefix(repo_root())
+            .expect("a path in the repository");
+        let rel = rel.to_string_lossy().replace('\\', "/");
+        let src = read(&file);
         let Some(names) = src
             .split_once("} from \"std/mem\"")
             .and_then(|(head, _)| head.rsplit_once("import {"))

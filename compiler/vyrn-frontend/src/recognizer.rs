@@ -131,6 +131,8 @@ pub struct Recognized {
     /// The tokens a rule consumed as a word, sorted, with those of text a recovery
     /// dropped.
     pub words: Vec<usize>,
+    /// The `<` of each list of type arguments a call gives, sorted.
+    pub type_args: Vec<usize>,
 }
 
 /// Recognizes a file. `tokens` ends in `Eof`, as [`lexer::lex`] leaves it.
@@ -162,7 +164,18 @@ fn run<'t>(
     });
     words.extend(run_words);
     words.sort_unstable();
-    Recognized { errors, words }
+    let mut type_args: Vec<usize> = (r.events.iter())
+        .filter_map(|e| match e {
+            Event::Open(Kind::TypeArgs, i) => Some(*i as usize),
+            _ => None,
+        })
+        .collect();
+    type_args.sort_unstable();
+    Recognized {
+        errors,
+        words,
+        type_args,
+    }
 }
 
 /// What a reader starts from.
@@ -390,8 +403,6 @@ struct Recognizer<'t> {
     /// The contract running and its members so far.
     contract: &'t str,
     members: Vec<Member<'t>>,
-    /// Whether the file has a `logging` block already.
-    saw_logging: bool,
 }
 
 /// The token a split `>>` leaves.
@@ -438,7 +449,6 @@ impl<'t> Recognizer<'t> {
             whole: false,
             contract: "",
             members: Vec::new(),
-            saw_logging: false,
         }
     }
 
@@ -697,7 +707,13 @@ impl<'t> Recognizer<'t> {
         let open = open as usize;
         match hook {
             Hook::TName => {
-                self.bind(name(start.at));
+                let name = name(start.at);
+                // The name would mean the parameter alone and the built-in type before `<`.
+                if crate::spelled::is_built_in(name) {
+                    let at = (first.line, first.col);
+                    self.refuse(at, |_| rule!(RedefinesBuiltinType, name))?;
+                }
+                self.bind(name);
                 self.params = self.scope.len();
             }
             Hook::IHead => {
@@ -832,13 +848,6 @@ impl<'t> Recognizer<'t> {
                         let at = (first.line, first.col);
                         self.refuse(at, |_| rule!(InlineWhereBase, name))?;
                     }
-                }
-            }
-            Hook::LogHead => {
-                if std::mem::replace(&mut self.saw_logging, true) {
-                    // The refused word is the declaration's first token: recovery skips it.
-                    self.cur = start;
-                    self.refuse((first.line, first.col), |_| Rule::DuplicateLogging {})?;
                 }
             }
             Hook::DeclName | Hook::ImportName => {

@@ -1,0 +1,27 @@
+<script>
+props { step: Int64 }
+state { count: Int64 = 0, name: String = "" }
+
+fn many(n: Int64) -> String { return "O".repeat(n) }
+</script>
+<template>
+<main class="page">
+  <header class="row"><b>{{ many(state.count + 1) }}</b><button id="more" class="more" @click="state.count = state.count + step">V</button></header>
+  <form class="row" @submit='state.count = 0; state.name = ""'>
+    <input id="name" :value="state.name" @input="state.name = event.value.copy()"/>
+    <input id="big" type="checkbox" :checked="state.count > 2" @change="state.count = if event.checked { 3 } else { 0 }"/>
+  </form>
+  <p v-if="state.count > 0" class="words">AVO <i>OVA</i> VOVA {{ state.name }}</p>
+  <div id="list" class="list"><div v-for="n in [1, 2, 3, 4]" :key="n.toString()" class="item">{{ many(n) }}</div></div>
+</main>
+</template>
+<style>
+.page { display: flex; flex-direction: column; gap: 4px; padding: 5px; font-size: 10px; background: #eeeeee }
+.row { display: flex; gap: 6px; align-items: center; justify-content: space-between }
+.more { padding: 2px 8px; border: 0; background: #333333; color: white }
+.more:hover { background: black }
+.words { margin: 0; line-height: 1.5 }
+#name { flex: 1; min-width: 0 }
+.list { overflow: auto; flex: 1 }
+.item:last-child { font-weight: 700 }
+</style>

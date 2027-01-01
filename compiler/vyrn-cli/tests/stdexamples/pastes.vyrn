@@ -1,0 +1,24 @@
+export type Paste = { export id: Int64, export body: String }
+
+export type IdReq = { export id: Int64 }
+
+export type NewPaste = { export body: String }
+
+export type Recent = { export pastes: Array<Paste> }
+
+export type Found = Result<Paste, String>
+
+/// The newest pastes.
+export fn recent() -> Recent {
+    return Recent { pastes: [] }
+}
+
+/// One paste.
+export fn byId(req: IdReq) -> Found {
+    return Err("no such paste")
+}
+
+/// Stores a paste.
+export mut fn create(req: NewPaste) -> Paste {
+    return Paste { id: 1, body: req.body.copy() }
+}

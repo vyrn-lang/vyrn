@@ -58,19 +58,99 @@ export type Capability = { export id: Line, export word: Line, export means: Lin
 
 export type NonGoal = { export what: Line, export why: Line }
 
-/// `site/home.von`: the main page. `opening` is the program beside its heading, and
-/// `engines` names those of `site/bench.von` that its chart compares.
-export type HomePage = { export opening: Shown, export points: Array<Point>, export engines: Array<Line>, export racks: Array<Rack>, export doors: Array<Door> }
+/// `site/home.von`: the main page. `opening` names the refused program whose number a
+/// reader changes, and `engines` names those of `site/bench.von` that the charts of a
+/// `Charted` group compare. `own` is the one of them that the page is about.
+export type HomePage = { export opening: Line, export groups: Array<Feature>, export engines: Array<Line>, export own: Line, export racks: Array<Rack>, export doors: Array<Door> }
 
-/// A section with a program. `text` is Markdown.
-export type Point = { export id: Line, export heading: Line, export text: Line, export code: Shown, export more: Door }
+/// A group of key features: what it shows, and links. `label` is its name, `hue` its colour
+/// in degrees, and `text` Markdown.
+export type Feature = { export id: Line, export label: Line, export hue: Hue, export heading: Line, export text: Line, export shows: Shows, export items: Array<Door> }
 
-/// A program with what the compiler prints for it, or a program of the book.
-export type Shown = Refused | Booked
+export type Hue = Int64 where value >= 0 && value < 360
 
-/// `tests/check/main_page_<refused>.vyrn` of the compiler's tests, with the `.stderr`
-/// beside it.
-export type Refused = { export refused: Line }
+export type Shows = Tried | Charted
+
+/// Programs behind tabs.
+export type Tried = { export tries: Array<Try> }
+
+/// The charts of the benchmarks.
+export type Charted = {}
+
+/// A tab with a program and a drawing of it. `note` is Markdown, and empty for a program
+/// with words of its own.
+export type Try = { export label: Line, export code: Shown, export note: String, export drawing: Drawing }
+
+export type Drawing = Bare | Gate | Columns | Odds | Figures | Board | Lanes | Parsed | Browser | Grid
+
+/// No drawing: the program itself moves.
+export type Bare = {}
+
+/// A line of numbers up to `most`, with a gate at `least`, and `values` on it.
+export type Gate = { export values: Array<Count>, export least: Count, export most: Order }
+
+/// Shapes, each with what the program says of it.
+export type Figures = { export figures: Array<Figure> }
+
+/// `says` is empty for a shape that the program has no words for.
+export type Figure = { export kind: FigureKind, export says: String }
+
+export type FigureKind = "circle" | "square" | "line"
+
+/// A lamp for each effect. Those of `lit` are on.
+export type Board = { export effects: Array<Line>, export lit: Array<Line> }
+
+/// Work side by side: what each thread gets and gives back.
+export type Lanes = { export lanes: Array<Lane> }
+
+export type Lane = { export name: Line, export gets: Line, export gives: Line }
+
+/// A text taken apart, with a name under each part.
+export type Parsed = { export bits: Array<Bit> }
+
+export type Bit = { export text: Line, export name: Line, export tone: Tone }
+
+export type Tone = "plain" | "good" | "bad"
+
+/// A browser with an address and the page it shows.
+export type Browser = { export address: Line, export body: Line }
+
+/// A column for each value, and a line at the height `find`. The values from `broken` on
+/// break the order.
+export type Columns = { export values: Array<Count>, export find: Count, export broken: Count }
+
+/// The square of `side` dots, in the colours of the odd numbers that it is the sum of.
+export type Odds = { export side: Count }
+
+/// `cells` squares that light up in `waves` steps.
+export type Grid = { export cells: Count, export waves: Count }
+
+/// A program as the page shows it.
+export type Shown = Written | Played | Marked | Booked | Typed
+
+/// A file of `site/home/`, or `tests/check/main_page_<written>` of the compiler's tests.
+export type Written = { export written: Line }
+
+/// A program of `site/home/` that a reader runs step by step. What moves along its lines is
+/// a value with an owner, or the values that a debugger shows.
+export type Played = { export played: Line, export moves: Moving, export steps: Array<Step> }
+
+export type Moving = "owned" | "watched"
+
+/// The program stands at the line that starts with `at`, after it printed `printed` lines.
+/// `tag` stands behind the line that starts with `by`, and is empty if there is none.
+/// `note` is Markdown.
+export type Step = { export at: Line, export printed: Count, export tag: String, export by: Line, export note: Line }
+
+/// A program of `site/home/` with the marks an editor shows in it, recorded beside it in
+/// `.marks.json`.
+export type Marked = { export marked: Line }
+
+/// A block of `site/content/tooling/` that starts with the command `typed`. `program` is the
+/// program of the book that the command is about, or empty.
+export type Typed = { export typed: Line, export program: String }
+
+export type Count = Int64 where value >= 0
 
 /// `site/guide/<booked>.vyrn`.
 export type Booked = { export booked: Line }

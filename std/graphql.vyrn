@@ -37,6 +37,7 @@
 /// a `null` propagates.
 
 import { importBlock, procImports } from "std/imports"
+import { isFloatKind, isIntegerKind } from "std/code"
 import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/jsonread"
 import { syntax } from "std/syntax"
@@ -94,19 +95,7 @@ fn gqlIsRecord(name: String, iface: ModuleInterface) -> Bool {
 /// The GraphQL scalar for a Vyrn primitive, or "".
 fn gqlPrim(spelling: String) -> String {
     let s = spelling.trimAscii()
-    if s == "Int64" || s == "Int8" || s == "Int16" || s == "Int32" || s == "UInt8" || s == "UInt16" || s == "UInt32" || s == "UInt64" {
-        return "Int"
-    }
-    if s == "Float64" || s == "Float32" || s == "Float" {
-        return "Float"
-    }
-    if s == "String" {
-        return "String"
-    }
-    if s == "Bool" {
-        return "Boolean"
-    }
-    return ""
+    return if isIntegerKind(s) { "Int" } else if isFloatKind(s) { "Float" } else if s == "String" { "String" } else if s == "Bool" { "Boolean" } else { "" }
 }
 
 /// A GraphQL type reference, with `!` markers, in output or input position, of the
@@ -120,15 +109,15 @@ gen fn gqlRef(spelling: String, inputCtx: Bool, iface: ModuleInterface) -> Strin
 }
 
 /// [`gqlRef`] of node `i` of `nodes`, read from `src`. `Option<T>` is the one nullable
-/// form.
+/// form. A type's first node is its name, and its arguments follow.
 gen fn gqlNodeRef(src: String, nodes: Array<VyrnNode>, i: Int64, inputCtx: Bool, iface: ModuleInterface) -> String {
     let n = nodes[i]
     let s = src.slice(n.start, n.stop) ?? ""
     if s.startsWith("Option<") {
-        return gqlStripBang(gqlNodeRef(src, nodes, n.kids[0], inputCtx, iface))
+        return gqlStripBang(gqlNodeRef(src, nodes, n.kids[1], inputCtx, iface))
     }
     if s.startsWith("Array<") {
-        return "[" + gqlNodeRef(src, nodes, n.kids[0], inputCtx, iface) + "]!"
+        return "[" + gqlNodeRef(src, nodes, n.kids[1], inputCtx, iface) + "]!"
     }
     if s.startsWith("Map<") || s.startsWith("Result<") {
         return "JSON!"

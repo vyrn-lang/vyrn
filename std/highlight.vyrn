@@ -107,6 +107,8 @@ type InkContext = {
     /// The context closes where no rule of it matches.
     once: Bool,
     numbers: Bool,
+    /// Type arguments in `<` and `>` may stand between a called name and its `(`.
+    generics: Bool,
     escape: Int64,
     words: Int64,
     key: Int64,
@@ -543,15 +545,16 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
             let known = if dotted && c.member != 0 { 0 - 1 } else { wordRole(l, c.words, src, start, at) }
             let after = if at < stop { src[at] } else { 10 }
             let next = if at + 1 < stop { src[at + 1] } else { 10 }
+            let calls = after == '(' || c.generics && known < 0 && typesThenCall(src, at, stop)
             let role = if c.label != 0 && known != KEYWORD && after == ':' && next != ':' {
                 c.label
             } else if known >= 0 {
                 known
             } else if c.lead != 0 && !r.value {
                 c.lead
-            } else if c.built != 0 && isInkCapital(b) && after == '(' {
+            } else if c.built != 0 && isInkCapital(b) && calls {
                 c.built
-            } else if c.called != 0 && (after == '(' || after == '!' && next == '(') {
+            } else if c.called != 0 && (calls || after == '!' && next == '(') {
                 c.called
             } else if c.member != 0 && dotted {
                 c.member
@@ -580,6 +583,40 @@ export fn readOn(l: Languages, r: modify Reading, src: String, from: Int64, stop
         }
         at = at + 1
     }
+}
+
+/// Whether type arguments and then a `(` start at `at`, as in `<T, fn(T) -> U>(` or Rust's
+/// `::<T>(`. They end on their line and take at most 200 bytes, so a text of many `<` is read
+/// in linear time. A `;`, a `&&`, a `||` or a bracket left open says that the `<` compares.
+fn typesThenCall(src: String, at: Int64, stop: Int64) -> Bool {
+    let from = if at + 2 < stop && src[at] == ':' && src[at + 1] == ':' { at + 2 } else { at }
+    if from >= stop || src[from] != '<' {
+        return false
+    }
+    let end = if stop - from > 200 { from + 200 } else { stop }
+    let mut angles = 0
+    let mut brackets = 0
+    let mut i = from
+    while i < end {
+        let b = src[i]
+        if b == '<' {
+            angles = angles + 1
+        } else if b == '>' && src[i - 1] != '-' && src[i - 1] != '=' {
+            angles = angles - 1
+            if angles == 0 {
+                return brackets == 0 && i + 1 < stop && src[i + 1] == '('
+            }
+        } else if b == '(' || b == '[' || b == '{' {
+            brackets = brackets + 1
+        } else if b == ')' || b == ']' || b == '}' {
+            brackets = brackets - 1
+        }
+        if brackets < 0 || b == 10 || b == ';' || (b == '&' || b == '|') && src[i - 1] == b {
+            return false
+        }
+        i = i + 1
+    }
+    return false
 }
 
 /// Applies the first rule of `c` that matches at `at`, and answers where the text goes on, or
@@ -688,7 +725,7 @@ fn ruleSize() -> Int64 {
 
 fn contextText(c: InkContext) -> String {
     let mut out = ""
-    for n in [c.paint, flags([c.plain, c.line, c.once, c.numbers]), c.escape, c.words, c.key, c.named, c.called, c.built, c.capital, c.member, c.label, c.lead, c.from, c.to, c.through] {
+    for n in [c.paint, flags([c.plain, c.line, c.once, c.numbers, c.generics]), c.escape, c.words, c.key, c.named, c.called, c.built, c.capital, c.member, c.label, c.lead, c.from, c.to, c.through] {
         out = out + "\{n} "
     }
     return out + setText(c.marks) + setText(c.names)
@@ -702,6 +739,7 @@ fn contextFrom(n: Array<Int64>, at: Int64) -> InkContext {
         line: is & 2 != 0,
         once: is & 4 != 0,
         numbers: is & 8 != 0,
+        generics: is & 16 != 0,
         escape: n[at + 2],
         words: n[at + 3],
         key: n[at + 4],
@@ -913,6 +951,7 @@ type ContextFile = {
     line: Option<Bool>,
     once: Option<Bool>,
     numbers: Option<Bool>,
+    generics: Option<Bool>,
     escape: Option<String>,
     words: Option<Map<String, String>>,
     names: Option<String>,
@@ -946,7 +985,7 @@ export gen fn languagesIn(dir: String) -> Code {
             return reportHere(Error, "languagesIn: cannot read `\{dir}`: \{why}")
         },
         Ok(all) => {
-            names = all
+            names = all.map(e -> e.name.copy())
         },
     }
     let mut read: Array<LanguageRead> = []
@@ -1078,6 +1117,7 @@ fn overlaid(own: ContextFile, under: ContextFile) -> ContextFile {
         line: ownOr(own.line, under.line),
         once: ownOr(own.once, under.once),
         numbers: ownOr(own.numbers, under.numbers),
+        generics: ownOr(own.generics, under.generics),
         escape: ownOr(own.escape, under.escape),
         words: Some(words),
         names: ownOr(own.names, under.names),
@@ -1285,6 +1325,7 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
             line: f.line ?? false,
             once: f.once ?? false,
             numbers: f.numbers ?? false,
+            generics: f.generics ?? false,
             escape: if escape == "" { 0 } else { Int64(escape[0]) },
             words: c.words,
             key: roleOf(f.key),

@@ -726,6 +726,7 @@ pub fn type_arg_lit(
         folds: HashMap::new(),
         nodes: Vec::new(),
         at: HashMap::new(),
+        tuples: false,
     };
     let mut placed = Vec::new();
     for ty in roots {
@@ -751,6 +752,27 @@ pub fn type_arg_lit(
         vec![("roots", array_lit(rooted)), ("nodes", array_lit(w.nodes))],
     );
     (lit, placed, w.folds)
+}
+
+/// The type `ty` as an array of `TypeNode`s, itself first, as [`type_arg_lit`] walks it, or
+/// `None` if that places no node of it. A
+/// tuple is a node too, of kind `tuple` with a member for each part.
+pub fn type_nodes_lit(ty: &Type, types: &HashMap<String, TypeDecl>) -> Option<Expr> {
+    let mut w = ArgWalk {
+        types,
+        folds: HashMap::new(),
+        nodes: Vec::new(),
+        at: HashMap::new(),
+        tuples: true,
+    };
+    w.node(ty)?;
+    let shape = |n| match n {
+        Expr::StructLit { fields, .. } => {
+            (fields.into_iter()).find_map(|(f, shape)| (f == "shape").then_some(shape))
+        }
+        _ => None,
+    };
+    Some(array_lit(w.nodes.into_iter().filter_map(shape).collect()))
 }
 
 /// The placeholder prefix a spelling writes for a name of `std/json`'s, which
@@ -817,6 +839,8 @@ struct ArgWalk<'a> {
     at: HashMap<String, (usize, Type)>,
     /// What each placeholder of [`type_arg_lit`]'s map stands for.
     folds: HashMap<String, String>,
+    /// Whether a tuple is a node, of kind `tuple`: it has no wire form.
+    tuples: bool,
 }
 
 impl ArgWalk<'_> {
@@ -867,54 +891,56 @@ impl ArgWalk<'_> {
         }
         let scalar = |t: Type| (t.to_string(), Vec::new(), Vec::new());
         let mut tagged = String::new();
-        let (kind, args, mut members): (String, Vec<usize>, Vec<(String, Vec<usize>)>) =
-            match crate::codec::wire(ty, self.types, false).ok()? {
-                Wire::Int => scalar(Type::Int),
-                Wire::IntN { bits, signed } => scalar(Type::IntN { bits, signed }),
-                Wire::Float => scalar(Type::Float),
-                Wire::Float32 => scalar(Type::Float32),
-                Wire::Bool => scalar(Type::Bool),
-                Wire::Str => scalar(Type::string()),
-                Wire::Option(t) => ("option".into(), vec![self.node(&t)?], Vec::new()),
-                Wire::Array(t) | Wire::FixedArray(t, _) => {
-                    ("array".into(), vec![self.node(&t)?], Vec::new())
+        let resolved = crate::types::resolved(ty, self.types);
+        let tuple = matches!(&*resolved, Type::Record(fs) if crate::ast::positional(fs));
+        let wire = match (&*resolved, tuple && self.tuples) {
+            (Type::Record(fs), true) => Wire::Record(fs.clone()),
+            _ => crate::codec::wire(ty, self.types, false).ok()?,
+        };
+        let (kind, args, mut members): (String, Vec<usize>, Vec<(String, Vec<usize>)>) = match wire
+        {
+            Wire::Int => scalar(Type::Int),
+            Wire::IntN { bits, signed } => scalar(Type::IntN { bits, signed }),
+            Wire::Float => scalar(Type::Float),
+            Wire::Float32 => scalar(Type::Float32),
+            Wire::Bool => scalar(Type::Bool),
+            Wire::Str => scalar(Type::string()),
+            Wire::Option(t) => ("option".into(), vec![self.node(&t)?], Vec::new()),
+            Wire::Array(t) | Wire::FixedArray(t, _) => {
+                ("array".into(), vec![self.node(&t)?], Vec::new())
+            }
+            Wire::Map(k, v) => (
+                "map".into(),
+                vec![self.node(&k)?, self.node(&v)?],
+                Vec::new(),
+            ),
+            Wire::Record(fs) => {
+                let mut ms = Vec::new();
+                for f in fs {
+                    let n = self.node(&crate::types::forced(&f.ty))?;
+                    ms.push((f.name, vec![n]));
                 }
-                Wire::Map(v) => (
-                    "map".into(),
-                    vec![self.node(&Type::string())?, self.node(&v)?],
-                    Vec::new(),
-                ),
-                Wire::MapI(v) => (
-                    "map".into(),
-                    vec![self.node(&Type::Int)?, self.node(&v)?],
-                    Vec::new(),
-                ),
-                Wire::Record(fs) => {
-                    let mut ms = Vec::new();
-                    for f in fs {
-                        let n = self.node(&crate::types::forced(&f.ty))?;
-                        ms.push((f.name, vec![n]));
-                    }
-                    ("record".into(), Vec::new(), ms)
+                let kind = if tuple { "tuple" } else { "record" };
+                (kind.into(), Vec::new(), ms)
+            }
+            Wire::Result(ok, err) => {
+                let sum = crate::sums::result();
+                let mut ms = Vec::new();
+                for (case, p) in [(sum.success(), ok), (sum.failure(), err)] {
+                    ms.push((case.to_string(), vec![self.node(&p)?]));
                 }
-                Wire::Result(ok, err) => {
-                    let sum = crate::sums::result();
-                    let mut ms = Vec::new();
-                    for (case, p) in [(sum.success(), ok), (sum.failure(), err)] {
-                        ms.push((case.to_string(), vec![self.node(&p)?]));
-                    }
-                    ("result".into(), Vec::new(), ms)
+                ("result".into(), Vec::new(), ms)
+            }
+            Wire::Cases(cs, tag) => {
+                let mut ms = Vec::new();
+                for c in cs {
+                    let name = crate::types::decl_name(&c)?.to_string();
+                    ms.push((name, vec![self.node(&c)?]));
                 }
-                Wire::Cases(cs, tag) => {
-                    let mut ms = Vec::new();
-                    for c in cs {
-                        let name = crate::types::decl_name(&c)?.to_string();
-                        ms.push((name, vec![self.node(&c)?]));
-                    }
-                    tagged = tag.unwrap_or_default();
-                    ("cases".into(), Vec::new(), ms)
-                }
-            };
+                tagged = tag.unwrap_or_default();
+                ("cases".into(), Vec::new(), ms)
+            }
+        };
         let mut ctors = Vec::new();
         if matches!(&*kind, "result" | "cases") {
             for (n, (linked, _)) in members.iter_mut().enumerate() {

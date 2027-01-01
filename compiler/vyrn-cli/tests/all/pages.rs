@@ -120,7 +120,7 @@ fn emit_gen_shows_the_synthesized_router() {
 
     // A dynamic segment is validated against the declared type before user code.
     assert!(
-        src.contains("fromJson<UiRouteInt>(segs["),
+        src.contains("uiParam<Int64>(segs["),
         "dynamic segment parse:\n{src}"
     );
     // The loader's Invalid arm renders a 422 error page.
@@ -275,11 +275,11 @@ fn page_type_error_remaps_to_the_page_module() {
 #[test]
 fn unsupported_param_type_fails_naming_the_file() {
     let dir = scratch("badtype");
-    // `Int64`/`String` are supported; `Float64` is not.
+    // A segment is one value, never a list.
     write(
         &dir.join("pages/tag/[id].vyrn"),
         "import { el, text, Html } from \"std/html\"\n\
-         export type Params = { export id: Float64 }\n\
+         export type Params = { export id: Array<Int64> }\n\
          export fn page(p: Params) -> Html { return el(\"main\", [], []) }\n",
     );
     write(&dir.join("app.vyrn"), APP);
@@ -303,6 +303,97 @@ fn unsupported_param_type_fails_naming_the_file() {
 
 /// A `String` dynamic segment matches any non-empty segment without
 /// `/`; a page that exports `respond` controls the content type and status.
+/// A route parameter has any type that implements `Parse` and `Show`, or a rule
+/// over a scalar, in a `.vyrn` page and a `.vyx` one. A text the type refuses, and
+/// a second spelling of a value, is a 404.
+#[test]
+fn a_route_parameter_has_any_type_a_text_can_write() {
+    let dir = scratch("anytype");
+    write(
+        &dir.join("shared/level.vyrn"),
+        r#"import { Parse } from "std/parse"
+export type Level = { export n: Int64 }
+impl Parse for Level {
+    fn parse(s: String) -> Option<Level> {
+        return if s == "low" { Some(Level { n: 1 }) } else if s == "hi/gh" { Some(Level { n: 2 }) } else { None }
+    }
+    fn expects() -> String { return "a level" }
+}
+impl Show for Level {
+    fn toString(self) -> String { return if self.n == 1 { "low" } else { "hi/gh" } }
+}
+export type Port = UInt16 where value >= 1024
+"#,
+    );
+    write(
+        &dir.join("pages/lvl/[id].vyrn"),
+        r#"import { el, text, Html } from "std/html"
+import { Level } from "../../shared/level"
+export type Params = { export id: Level }
+export fn page(p: Params) -> Html { return el("main", [], [text("lvl \{p.id}")]) }
+"#,
+    );
+    write(
+        &dir.join("pages/port/[id].vyrn"),
+        r#"import { el, text, Html } from "std/html"
+import { Port } from "../../shared/level"
+export type Params = { export id: Port }
+export fn page(p: Params) -> Html { return el("main", [], [text("port \{p.id}")]) }
+"#,
+    );
+    write(
+        &dir.join("pages/day/[id].vyrn"),
+        r#"import { el, text, Html } from "std/html"
+export type Params = { export id: UInt8 }
+export fn page(p: Params) -> Html { return el("main", [], [text("day \{p.id}")]) }
+"#,
+    );
+    write(
+        &dir.join("pages/v/[a].vyx"),
+        r#"<script>
+import { Level } from "../../shared/level"
+params { a: Level }
+</script>
+<template><main>vyx {{ a.n }}</main></template>
+"#,
+    );
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { pages } from "std/ui"
+import { route, hrefDayId, hrefLvlId, hrefPortId, hrefVA } from pages("./pages")
+import { Level, Port } from "./shared/level"
+import { print } from "std/io"
+import { Request, Response } from "std/message"
+fn h(path: String) {
+    let r = route(Request { method: "GET", path: path.copy(), headers: [:], body: [] })
+    let b = r.bodyText() ?? ""
+    let from = b.indexOf("<main>") ?? 0
+    let body = b.substring(from + 6, b.byteLength)
+    print("\{path} \{r.status} \{if r.status == 200 { body.substring(0, body.indexOf("<") ?? 0) } else { "" }}")
+}
+fn main() -> Int64 {
+    for p in ["/day/7", "/day/07", "/day/256", "/lvl/low", "/lvl/hi%2Fgh", "/lvl/mid", "/port/80", "/port/8080", "/v/low"] { h(p) }
+    print(hrefDayId(9))
+    print(hrefLvlId(Level { n: 2 }))
+    print(hrefPortId(Port(8080)))
+    print(hrefVA(Level { n: 1 }))
+    return 0
+}
+"#,
+    );
+    let out = vyrn().arg("run").arg(dir.join("app.vyrn")).output();
+    let out = out.expect("run");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "/day/7 200 day 7\n/day/07 404 \n/day/256 404 \n/lvl/low 200 lvl low\n\
+         /lvl/hi%2Fgh 200 lvl hi/gh\n/lvl/mid 404 \n/port/80 404 \n\
+         /port/8080 200 port 8080\n/v/low 200 vyx 1\n\
+         /day/9\n/lvl/hi%2Fgh\n/port/8080\n/v/low\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
 #[test]
 fn string_segment_and_respond_route_end_to_end() {
     let dir = scratch("stringseg");
@@ -464,8 +555,8 @@ fn vyx_page_with_loader_routes_through_pages_themed() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { pagesWith } from \"std/ui\"\n\
-         import { route } from pagesWith(\"./pages\", \"\", \".\")\n\
+        "import { pages } from \"std/ui\"\n\
+         import { route } from pages(\"./pages\", \"\", \".\")\n\
          fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
@@ -666,8 +757,8 @@ fn layout_head_and_error_pages_route_end_to_end() {
     );
     write(
         &dir.join("app.vyrn"),
-        "import { pagesWith } from \"std/ui\"\n\
-         import { route } from pagesWith(\"./pages\", \"\", \".\")\n\
+        "import { pages } from \"std/ui\"\n\
+         import { route } from pages(\"./pages\", \"\", \".\")\n\
          fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\

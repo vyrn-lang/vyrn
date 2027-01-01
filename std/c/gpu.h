@@ -11,7 +11,11 @@
 
 /* The entry point of a kernel's module. */
 #define VYRN_ENTRY "main"
-/* What a module built with `--set native-float` names in its OpModuleProcessed. */
+/* Those of the module of a pipeline (`scene.c`): for a corner or a patch, and for a pixel. */
+#define VYRN_ENTRY_CORNER "corner"
+#define VYRN_ENTRY_PIXEL "pixel"
+#define VYRN_ENTRY_SIEVE "sieve"
+/* What a module built with `--set std/spirv.nativeFloat=true` names in its OpModuleProcessed. */
 #define VYRN_NATIVE "native-float"
 /* The bindings of the slots, which hold whether a lane failed, and of the results. */
 #define VYRN_SLOTS 0
@@ -22,8 +26,9 @@ enum { VYRN_HOW_BACK, VYRN_HOW_KEEP, VYRN_HOW_LATER };
 /* What a kernel does with a span, in the low four bits of its third word: reads it, answers it,
    or changes it in place. A kernel that changes one answers none. Of one whose elements are
    totals the next four bits name the operator that joins two updates, and the next eight the
-   bytes of an element. */
+   bytes of an element. `VYRN_SPAN_PARTS` is set where a kernel stores an element in parts. */
 enum { VYRN_SPAN_READ, VYRN_SPAN_RESULTS, VYRN_SPAN_CHANGED };
+#define VYRN_SPAN_PARTS (1u << 16)
 enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XOR };
 /* The most buffers one kernel binds: what every Vulkan device allows a stage. */
 #define VYRN_MOST_SPANS 16
@@ -31,7 +36,18 @@ enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XO
 #define VYRN_GROUP 64u
 /* The groups in one row of a dispatch: the most every device allows. */
 #define VYRN_ROW 65535u
+/* The capabilities a device may lack: integers of 64 bits, and arrays of 16 and of 8. */
+#define VYRN_INT64 11
+#define VYRN_STORAGE_16 4433
+#define VYRN_STORAGE_8 4448
+/* The products of a matrix unit. A module with them has three constants, 0 to 2: the rows and
+   the columns of a tile of the product, and the products of a sum that one step adds. The
+   sizes of its matrices are multiples of the numbers below. */
+#define VYRN_MATRICES 6022
+#define VYRN_TILE_SIDE 16u
+#define VYRN_TILE_DEPTH 32u
 /* Each float control's capability and execution mode. */
+#define VYRN_FLOAT16 9
 #define VYRN_DENORM_PRESERVE 4464
 #define VYRN_DENORM_PRESERVE_MODE 4459
 #define VYRN_SIGNED_ZERO 4466
@@ -39,7 +55,7 @@ enum { VYRN_JOIN_NONE, VYRN_JOIN_PLUS, VYRN_JOIN_AND, VYRN_JOIN_OR, VYRN_JOIN_XO
 #define VYRN_ROUND_RTE 4467
 #define VYRN_ROUND_RTE_MODE 4462
 
-/* The float controls a device offers for a 32-bit float. */
+/* The float controls a device offers for a float of one width. */
 struct vyrn_gpu_floats {
     uint32_t subnormals, round_to_even, signed_zero_inf_nan;
 };
@@ -71,24 +87,52 @@ enum {
     VYRN_WORK_NUMBER,
     VYRN_WORK_SPANS
 };
-/* The most devices, and the words of a table that asks about one: what is asked, the device,
-   then the answer: whether there is one, 2 for a discrete GPU, 1 for another and 0 for a CPU,
-   and the bytes of the name and then the name, eight to a word. */
+/* The most devices. */
 #define VYRN_MOST_DEVICES 16
-#define VYRN_NAME_BYTES 256
-enum { VYRN_TELL_KNOWN = 3, VYRN_TELL_KIND, VYRN_TELL_LENGTH, VYRN_TELL_NAME, VYRN_TELL_WORDS = VYRN_TELL_NAME + VYRN_NAME_BYTES / 8 };
+/* The words of a table that asks for a text: which one, then the answer: whether there is one,
+   its bytes, and the text, eight bytes to a word (`std/turns`, `textOf`). */
+#define VYRN_TEXT_BYTES 256
+enum { VYRN_TEXT_WHICH = 3, VYRN_TEXT_KNOWN, VYRN_TEXT_LENGTH, VYRN_TEXT_AT, VYRN_TEXT_END = VYRN_TEXT_AT + VYRN_TEXT_BYTES / 8 };
+/* The texts of a device: its name, its driver, and what names it after a restart. */
+enum { VYRN_TEXT_NAME, VYRN_TEXT_DRIVER, VYRN_TEXT_ID };
+/* What follows the text of a device: its `VkPhysicalDeviceType`, the number of its maker, and
+   three counts of bytes: the largest array, its memory, and what the program may still take of
+   it, below 0 if the driver does not say. */
+enum { VYRN_TELL_KIND = VYRN_TEXT_END, VYRN_TELL_MAKER, VYRN_TELL_LARGEST, VYRN_TELL_MEMORY, VYRN_TELL_FREE, VYRN_TELL_WORDS };
 /* To run a kernel; to hold a copy of the span; to copy what the device holds of the span into
    it; to forget each array whose bytes begin at the span or above, and below its second word;
-   to tell of a device; to tell what `VYRN_GPU` holds, as a device's name. */
-enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_TELL, VYRN_ASKED_NAMED };
+   for the text that says why the last kernel did not run; to tell of a device; for the text
+   `VYRN_GPU` holds; for the address of a `vyrn_gpu_shared`, in the word
+   `VYRN_TEXT_AT`. */
+enum { VYRN_ASKED_RUN, VYRN_ASKED_SEND, VYRN_ASKED_HOME, VYRN_ASKED_DROP, VYRN_ASKED_WHY, VYRN_ASKED_TELL, VYRN_ASKED_NAMED, VYRN_ASKED_SHARED };
+
+/* An open device, for another library of the program that uses it (`scene.c`): Vulkan's own
+   handles, and `get`, its `vkGetInstanceProcAddr`. `draws` is whether the queue draws with
+   VK_KHR_dynamic_rendering, `shows` whether it shows in a window, and `meshes` whether it has
+   mesh shaders. `pick`, called with `gpu`, finds the form of a module that runs there, and `kept`
+   the buffer of an array that a kernel left on the device. The library counts its
+   `renderers`, and the frames that are `open`, which have no place on the queue yet. It calls
+   `drawn` once the last of these has. */
+struct vyrn_gpu_shared {
+    void *get, *instance, *physical, *device, *queue;
+    void* gpu;
+    int (*pick)(const void* gpu, const uint8_t** code, size_t* len);
+    uint32_t family;
+    int32_t draws, shows, meshes;
+    uint64_t (*kept)(void* gpu, uint64_t memory, uint64_t at, uint32_t len);
+    void (*drawn)(void* gpu);
+    int32_t open, renderers;
+};
+#define VYRN_KEPT_LOST UINT64_MAX
 
 /* Does what the table of `words` words at `work` asks; 0 where no device could. One that tells
    writes its answer into the table. One thread at a time, here and below. */
 int32_t vyrn_gpu_work(const int64_t* work, int32_t words);
 
-/* The name of a device and what it offers; NULL past the last. */
-const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats* floats);
+/* The name of a device and what it offers for a 32-bit float and then for one of 16 bits; NULL
+   past the last. */
+const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats floats[2]);
 
-/* Removes from a module what a device with `floats` lacks; 0 where it may not run there. */
-int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats* floats);
+/* Removes from a module what a device with `floats`, the two above, lacks; 0 where it may not run there. */
+int vyrn_gpu_adapt(uint32_t* code, size_t* words, const struct vyrn_gpu_floats floats[2]);
 #endif

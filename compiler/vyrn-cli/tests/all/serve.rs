@@ -275,6 +275,77 @@ import { Request, Response } from "std/message"
     }
 }
 
+/// A wait never ends before its time, though the host counts milliseconds: 100
+/// waits of 0.9 ms take 90 at least. A server refuses a limit of no time, and a
+/// sum of durations past what one holds traps.
+#[test]
+fn a_duration_is_waited_out_and_refused_where_it_cannot_be_one() {
+    let dir = std::env::temp_dir().join(format!("vyrn_durations_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.vyrn");
+    std::fs::write(
+        &file,
+        r#"import { Duration } from "std/duration"
+import { print } from "std/io"
+import { Response } from "std/message"
+import { Limits, Listen, serveWithin, usualLimits } from "std/serve"
+import { sleep } from "std/task"
+import { monotonic } from "std/time"
+
+fn main() -> Int64 {
+    let start = monotonic()
+    for i in 0..100 {
+        await sleep(Duration.micros(900))
+    }
+    print(monotonic() - start >= Duration.millis(90))
+    let usual = usualLimits()
+    let none = Limits { body: 1, request: Duration.nanos(0), idle: usual.idle.copy(), stop: usual.stop.copy() }
+    print(await serveWithin(req -> Response.text(200, "text/plain", ""), Listen { host: "127.0.0.1", port: 0 }, none))
+    print(Duration.days(106751) + Duration.days(106751))
+    return 0
+}
+"#,
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "true\n1\n", "{err}");
+    assert!(
+        err.contains("`request` and `idle` must be longer than 0 s"),
+        "{err}"
+    );
+    assert!(err.contains("a duration is at most 292 years"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A server program refuses an argument it does not know, and lists those it does.
+#[test]
+fn a_server_refuses_an_unknown_argument() {
+    let file = write_temp_source(
+        "import { Request, Response } from \"std/message\"\n\
+         fn handle(req: Request) -> Response { return Response.text(200, \"text/plain\", \"\") }\n",
+    );
+    let run = |args: &[&str]| {
+        let mut c = common::vyrn();
+        c.arg("run").arg(&file.path).args(args);
+        c.output().expect("run vyrn run")
+    };
+    let out = run(&["--prot", "80", "--port", "70000"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr).replace('\r', ""),
+        "error: unknown option `--prot`\nerror: unexpected argument `80`\n\
+         error: option `--port` expects a number, 0 to 65535\n"
+    );
+    let help = run(&["--help"]);
+    assert_eq!(help.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--max-body <value>"));
+}
+
 /// A form's file reaches the handler whole, up to the limit the command line
 /// sets on a body.
 #[test]
@@ -343,10 +414,11 @@ fn handle(req: Request) -> Response {
     if req.path == "/metrics" {
         return metricsPage()
     }
-    countOne("views_total", [:])
+    views.add()
     return Response.text(if req.path == "/" { 200 } else { 404 }, "text/plain", "")
 }
-import { countOne, metricsPage } from "std/metrics"
+let views = Counter.of("views_total", "Pages shown")
+import { Counter, metricsPage } from "std/metrics"
 import { Request, Response } from "std/message"
 "#;
     let s = start_server_on(src, &[]);
@@ -374,13 +446,14 @@ fn a_server_that_is_asked_to_stop_answers_what_it_has() {
     let src = r#"
 fn handle(req: Request) -> Response {
     if req.path == "/slow" {
-        await sleep(1000)
+        await sleep(Duration.seconds(1))
     }
     if req.path == "/never" {
-        await sleep(600000)
+        await sleep(Duration.minutes(10))
     }
     return Response.text(200, "text/plain", "done")
 }
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 import { Request, Response } from "std/message"
 "#;
@@ -716,9 +789,9 @@ import { Request, Response } from "std/message"
     let err = workers_refusal(src);
     assert!(
         err.contains(
-            "error: `--workers` needs a module-state-free `handle`: `handle` -> `bump` \
-             reads or writes module state `hits` (shared by definition) — run without \
-             `--workers` for the sequential loop"
+            "error: `--workers` needs a `handle` that changes no module state: `handle` -> \
+             `bump` changes `hits`, and each worker has a copy of its own — run without \
+             `--workers` for one copy"
         ),
         "refusal names the call path:\n{err}"
     );
@@ -745,8 +818,69 @@ import { Request, Response } from "std/message"
 "#;
     let err = workers_refusal(src);
     assert!(
-        err.contains("`handle` -> `apply` -> `bump` reads or writes module state `hits`"),
+        err.contains("`handle` -> `apply` -> `bump` changes `hits`"),
         "refusal names the call path through the argument:\n{err}"
+    );
+}
+
+/// State that differs per run, and state only `main` sets, are the same in every worker.
+#[test]
+fn workers_all_have_the_state_main_left() {
+    let s = start_server_on(
+        r#"
+let secret = randomBytes(8)
+let mut greeting: String = "unset"
+
+fn main() -> Int64 {
+    greeting = "set by main"
+    return 0
+}
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "\{greeting} \{hexEncode(secret)}")
+}
+import { randomBytes } from "std/crypto"
+import { hexEncode } from "std/codecs"
+import { Request, Response } from "std/message"
+"#,
+        &["--workers", "4"],
+    );
+    wait_for(&s.stderr, "with 4 workers", Duration::from_secs(10));
+    let port = s.server.port;
+    // Held open together, so several workers answer.
+    let asked: Vec<_> = (0..16)
+        .map(|_| std::thread::spawn(move || get(port, "/").1))
+        .collect();
+    let said: Vec<String> = asked.into_iter().map(|h| h.join().unwrap()).collect();
+    assert!(said[0].starts_with("set by main "), "{said:?}");
+    assert!(said.iter().all(|b| *b == said[0]), "{said:?}");
+}
+
+/// A socket is not in the memory each worker starts from a copy of.
+#[test]
+fn workers_are_refused_when_main_leaves_a_connection_open() {
+    let err = workers_refusal(
+        r#"
+let mut doors: Array<Listener> = []
+
+fn main() -> Int64 {
+    match await Listener.open("127.0.0.1", 0) {
+        Ok(door) => { doors.push(door) }
+        Err(_) => { return 1 }
+    }
+    return 0
+}
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "ok")
+}
+import { Listener } from "std/net"
+import { Request, Response } from "std/message"
+"#,
+    );
+    assert!(
+        err.contains("leaves a connection open before it serves"),
+        "{err}"
     );
 }
 
@@ -793,7 +927,7 @@ import { Request, Response } from "std/message"
     let err = String::from_utf8_lossy(&out.stderr).to_string();
     let _ = std::fs::remove_dir_all(&dir);
     assert!(
-        err.contains("`handle` reads or writes module state `hits` (shared"),
+        err.contains("`handle` changes `hits`, "),
         "the gate quoted a renamed name:
 {err}"
     );
@@ -1120,11 +1254,12 @@ fn a_mapped_feed_streams_and_its_release_walks_the_chain() {
 // WebSockets as a program mounts them (`std/live`, `std/websocket`).
 const WS_SRC: &str = r#"
 import { Request, Response } from "std/message"
-import { Frames, Live, Route, Socket, mount } from "std/http"
+import { Live, Route, SocketRoute, mount } from "std/http"
 import { ws } from "std/live"
 import { WebSocket, publishTo } from "std/websocket"
 import { panic } from "std/assert"
 import { clientAddress } from "std/serve"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut steps: Int64 = 0
@@ -1135,7 +1270,7 @@ fn tick(client: WebSocket, req: Request, ps: Map<String, String>) {
     while await client.sendText("e\{n}") {
         n = n + 1
         steps = steps + 1
-        await sleep(1)
+        await sleep(Duration.millis(1))
     }
 }
 
@@ -1174,7 +1309,7 @@ fn broken(client: WebSocket, req: Request, ps: Map<String, String>) {
     panic("no more")
 }
 
-fn sockets() -> Array<Socket> {
+fn sockets() -> Array<SocketRoute> {
     return [
         ws("/socket", tick),
         ws("/echo", echo),
@@ -1869,6 +2004,7 @@ fn dev_profiles_each_build_of_the_server_and_leaves_the_client_plain() {
 /// others wrote across its wait. `/boom` traps once its wait ends. `/parked`
 /// answers at once how many requests reached their wait ([`wait_parked`]).
 const WAITING_SRC: &str = r#"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut count: Int64 = 0
@@ -1892,7 +2028,7 @@ fn handle(req: Request) -> Response {
         ms = 400
     }
     parked = parked + 1
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     count = count + 1
     if req.path == "/boom" {
         let z = count - count
@@ -1992,6 +2128,7 @@ fn a_trap_in_one_of_two_waiting_requests_answers_500_for_it_alone() {
 fn dev_answers_a_request_parked_across_a_rebuild_with_503() {
     let d = start_dev_on(
         r#"import { msg } from "./msg"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 let mut parked: Int64 = 0
@@ -2002,7 +2139,7 @@ fn handle(req: Request) -> Response {
     }
     if req.path == "/slow" {
         parked = parked + 1
-        await sleep(60000)
+        await sleep(Duration.minutes(1))
     }
     return Response.text(200, "text/plain", msg())
 }
@@ -2027,6 +2164,7 @@ import { Request, Response } from "std/message"
 
 /// A `handle` that waits and reads no module state, for `--workers`.
 const WAITING_FREE_SRC: &str = r#"
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 
 fn handle(req: Request) -> Response {
@@ -2034,7 +2172,7 @@ fn handle(req: Request) -> Response {
     if req.path == "/slow" {
         ms = 1500
     }
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     return Response.text(200, "text/plain", req.path.copy())
 }
 import { Request, Response } from "std/message"
@@ -2072,12 +2210,15 @@ fn waiting_workers_answer_overlapping_requests_together() {
     );
 }
 
-/// A waiting `handle` that reads module state is refused under `--workers`,
+/// A waiting `handle` that changes module state is refused under `--workers`,
 /// as any `handle` that does.
 #[test]
-fn workers_refuse_a_waiting_handle_that_reads_module_state() {
+fn workers_refuse_a_waiting_handle_that_changes_module_state() {
     let err = workers_refusal(WAITING_SRC);
-    assert!(err.contains("module-state-free `handle`"), "{err}");
+    assert!(
+        err.contains("`handle` that changes no module state"),
+        "{err}"
+    );
     assert!(err.contains("`count`"), "{err}");
 }
 
@@ -2162,6 +2303,7 @@ fn upstream() -> Upstream {
 fn fetching_src(port: u16) -> String {
     r#"
 import { fetchText, FetchError } from "std/fetch"
+import { Duration } from "std/duration"
 import { race, Race, timeout, First, Second } from "std/task"
 
 fn upstream() -> String {
@@ -2185,7 +2327,7 @@ fn handle(req: Request) -> Response {
     if req.path == "/timeout" {
         let slow = fork hang()
         let held = await fetchText(upstream() + "/held")
-        return match await timeout(200, slow) {
+        return match await timeout(Duration.millis(200), slow) {
             Some(_) => reply("answered"),
             None => reply("fallback"),
         }

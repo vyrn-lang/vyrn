@@ -5,18 +5,19 @@
 /// it copies freely and is never released.
 ///
 /// ```vyrn
-/// import { Slots, newSlots, insert, remove, get } from "std/slots"
+/// import { print } from "std/io"
+/// import { Slots } from "std/slots"
 ///
 /// type Person = { name: String }
 ///
 /// fn rename() -> Option<Person> {
-///     let mut people: Slots<Person> = newSlots()
-///     let h = insert(people, Person { name: "ada" })
+///     let mut people: Slots<Person> = Slots.new()
+///     let h = people.insert(Person { name: "ada" })
 ///     people[h].name = "lovelace"  // stops the program if `h` is dead, as `a[i]` does out of bounds
-///     if let Some(p) = get(people, h) {
+///     if let Some(p) = people.get(h) {
 ///         print(p.name)
 ///     }
-///     return remove(people, h)  // every copy of `h` is dead from here
+///     return people.remove(h)  // every copy of `h` is dead from here
 /// }
 /// ```
 ///
@@ -56,97 +57,101 @@ fn takeIdentity() -> Int64 {
     return issued
 }
 
-/// An empty slab. The element type comes from the context:
-/// `let mut people: Slots<Person> = newSlots()`.
-export fn newSlots<T>() -> Slots<T> {
-    return Slots {
-        vals: [],
-        gens: [],
-        dense: [],
-        denseAt: [],
-        free: 0,
-        owner: takeIdentity(),
+impl<T> Slots<T> {
+    /// An empty slab. The element type comes from the context:
+    /// `let mut people: Slots<Person> = Slots.new()`.
+    fn new() -> Slots<T> {
+        return Slots {
+            vals: [],
+            gens: [],
+            dense: [],
+            denseAt: [],
+            free: 0,
+            owner: takeIdentity(),
+        }
     }
-}
 
-/// Puts `v` in the slab and returns a handle to it. Reuses a free slot when there
-/// is one: the first free position is the one after the live ones, where `v`
-/// lands.
-export fn insert<T>(s: modify Slots<T>, v: consume T) -> Handle<T> {
-    s.vals.push(v)
-    if s.free > 0 {
-        let i = s.dense[s.dense.length - s.free]
-        s.free = s.free - 1
-        return Handle { slot: i, gen: s.gens[i], owner: s.owner }
+    /// Puts `v` in the slab and returns a handle to it. Reuses a free slot when there
+    /// is one: the first free position is the one after the live ones, where `v`
+    /// lands.
+    fn insert(modify self, v: consume T) -> Handle<T> {
+        self.vals.push(v)
+        if self.free > 0 {
+            let i = self.dense[self.dense.length - self.free]
+            self.free = self.free - 1
+            return Handle { slot: i, gen: self.gens[i], owner: self.owner }
+        }
+        let i = self.gens.length
+        self.gens.push(1)
+        self.dense.push(i)
+        self.denseAt.push(i)
+        return Handle { slot: i, gen: 1, owner: self.owner }
     }
-    let i = s.gens.length
-    s.gens.push(1)
-    s.dense.push(i)
-    s.denseAt.push(i)
-    return Handle { slot: i, gen: 1, owner: s.owner }
-}
 
-/// Whether `h` still names a live element of `s`. False for a handle from
-/// another container, an out-of-range slot, a slot whose generation has moved
-/// on, and a free slot: `remove` sets the generation the next `insert` will
-/// issue, so a handle built by hand can match a free slot's generation.
-export fn alive<T>(s: Slots<T>, h: Handle<T>) -> Bool {
-    if h.owner != s.owner || h.slot < 0 || h.slot >= s.gens.length {
-        return false
+    /// Whether `h` still names a live element. False for a handle from
+    /// another container, an out-of-range slot, a slot whose generation has moved
+    /// on, and a free slot: `remove` sets the generation the next `insert` will
+    /// issue, so a handle built by hand can match a free slot's generation.
+    fn alive(self, h: Handle<T>) -> Bool {
+        if h.owner != self.owner || h.slot < 0 || h.slot >= self.gens.length {
+            return false
+        }
+        return self.gens[h.slot] == h.gen && self.denseAt[h.slot] < self.dense.length - self.free
     }
-    return s.gens[h.slot] == h.gen && s.denseAt[h.slot] < s.dense.length - s.free
-}
 
-/// The element `h` names, copied out, or `None` when `h` is not alive.
-///
-/// Use `s[h]` to read in place, or `if let Some(v) = s.tryAt(h)` when the value
-/// does not outlive the test; neither copies.
-export fn get<T>(s: Slots<T>, h: Handle<T>) -> Option<T> {
-    if !alive(s, h) {
-        return None
+    /// The element `h` names, copied out, or `None` when `h` is not alive.
+    ///
+    /// Use `s[h]` to read in place, or `if let Some(v) = s.tryAt(h)` when the value
+    /// does not outlive the test; neither copies.
+    fn get(self, h: Handle<T>) -> Option<T> {
+        if !self.alive(h) {
+            return None
+        }
+        return Some(self.vals[self.denseAt[h.slot]].copy())
     }
-    return Some(s.vals[s.denseAt[h.slot]].copy())
-}
 
-/// Takes the element `h` names out of `s`: bumps the slot's generation, so every
-/// handle to it is dead, and returns the slot to the free list. Answers the
-/// element, or `None` when `h` was not alive, so removing twice is a no-op.
-export fn remove<T>(s: modify Slots<T>, h: Handle<T>) -> Option<T> {
-    if !alive(s, h) {
-        return None
+    /// Takes the element `h` names out: bumps the slot's generation, so every
+    /// handle to it is dead, and returns the slot to the free list. Answers the
+    /// element, or `None` when `h` was not alive, so removing twice is a no-op.
+    fn remove(modify self, h: Handle<T>) -> Option<T> {
+        if !self.alive(h) {
+            return None
+        }
+        let d = self.denseAt[h.slot]
+        let end = self.dense.length - self.free - 1
+        let last = self.dense[end]
+        self.dense[d] = last
+        self.denseAt[last] = d
+        self.dense[end] = h.slot
+        self.denseAt[h.slot] = end
+        self.free = self.free + 1
+        self.gens[h.slot] = h.gen + 1
+        return Some(self.vals.swapRemove(d))
     }
-    let d = s.denseAt[h.slot]
-    let end = s.dense.length - s.free - 1
-    let last = s.dense[end]
-    s.dense[d] = last
-    s.denseAt[last] = d
-    s.dense[end] = h.slot
-    s.denseAt[h.slot] = end
-    s.free = s.free + 1
-    s.gens[h.slot] = h.gen + 1
-    return Some(s.vals.swapRemove(d))
+
+    /// How many slots the table holds, live and free together.
+    fn capacity(self) -> Int64 {
+        return self.gens.length
+    }
+
+    /// A handle to every live element, in iteration order.
+    fn handles(self) -> Array<Handle<T>> {
+        let mut out: Array<Handle<T>> = []
+        let mut k = 0
+        while k < self.dense.length - self.free {
+            let slot = self.dense[k]
+            out.push(Handle { slot: slot, gen: self.gens[slot], owner: self.owner })
+            k = k + 1
+        }
+        return out
+    }
 }
 
 /// How many elements are live.
-export fn count<T>(s: Slots<T>) -> Int64 {
-    return s.dense.length - s.free
-}
-
-/// How many slots the table holds, live and free together.
-export fn capacity<T>(s: Slots<T>) -> Int64 {
-    return s.gens.length
-}
-
-/// A handle to every live element, in iteration order.
-export fn handles<T>(s: Slots<T>) -> Array<Handle<T>> {
-    let mut out: Array<Handle<T>> = []
-    let mut k = 0
-    while k < s.dense.length - s.free {
-        let slot = s.dense[k]
-        out.push(Handle { slot: slot, gen: s.gens[slot], owner: s.owner })
-        k = k + 1
+impl<T> Length for Slots<T> {
+    fn length(self) -> Int64 {
+        return self.dense.length - self.free
     }
-    return out
 }
 
 /// `s[h]` and `s[h] = v` yield the element's place, so `s[h].field = v` writes
@@ -155,14 +160,14 @@ impl<T> Index for Slots<T> {
     /// A live handle's element as a place, a dead one as `None`; nothing is
     /// copied.
     fn tryAt(read self, h: Handle<T>) -> read Option<T> {
-        if !alive(self, h) {
+        if !self.alive(h) {
             return None
         }
         return Some(self.vals[self.denseAt[h.slot]])
     }
 
     fn at(read self, h: Handle<T>) -> read T {
-        if !alive(self, h) {
+        if !self.alive(h) {
             panic("slots: handle is not alive")
         }
         return self.vals[self.denseAt[h.slot]]
@@ -171,7 +176,7 @@ impl<T> Index for Slots<T> {
 
 impl<T> IndexStore for Slots<T> {
     fn atSet(modify self, h: Handle<T>) -> modify T {
-        if !alive(self, h) {
+        if !self.alive(h) {
             panic("slots: handle is not alive")
         }
         return self.vals[self.denseAt[h.slot]]
@@ -204,10 +209,10 @@ impl<T> Copy for Slots<T> {
 }
 
 test "a handle built by hand to a freed slot is not alive" {
-    let mut s: Slots<Int64> = newSlots()
-    let h = insert(s, 7)
-    assert((remove(s, h) ?? 0) == 7)
+    let mut s: Slots<Int64> = Slots.new()
+    let h = s.insert(7)
+    assert((s.remove(h) ?? 0) == 7)
     let f: Handle<Int64> = Handle { slot: h.slot, gen: h.gen + 1, owner: h.owner }
-    assert(!alive(s, f))
-    assert((remove(s, f) ?? 0) == 0)
+    assert(!s.alive(f))
+    assert((s.remove(f) ?? 0) == 0)
 }

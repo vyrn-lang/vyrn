@@ -1,0 +1,42 @@
+// `await` before a member of a bound is accepted where the type never waits:
+// one function serves a type that waits and one that does not. A function that
+// calls its parameter with no `await` takes the instance that never waits, and
+// a lambda that calls a generic function waits as the instance it calls. A call
+// of the instance that never waits needs no `await`, whatever types other calls
+// give the function.
+import { Duration } from "std/duration"
+import { sleep } from "std/task"
+
+protocol Source {
+    fn next(self) -> Int64
+    fn whole<T>(self, work: fn(Self) -> T) -> T
+}
+
+type Here = { n: Int64 }
+type Far = { n: Int64, far: Bool }
+
+impl Source for Here {
+    fn next(self) -> Int64 { return self.n }
+    fn whole<T>(self, work: fn(Here) -> T) -> T { return work(self) }
+}
+
+impl Source for Far {
+    fn next(self) -> Int64 {
+        await sleep(Duration.millis(1))
+        return self.n
+    }
+    fn whole<T>(self, work: fn(Far) -> T) -> T { return await work(self) }
+}
+
+fn twice<S: Source>(s: S) -> Int64 { return await s.next() * 2 }
+
+fn both<S: Source>(s: S) -> Int64 {
+    return await s.next() + await s.whole(x -> await x.next()) + await s.whole(x -> await twice(x))
+}
+
+fn big(n: Int64) -> Bool { return twice(Here { n: n }) > 2 }
+
+fn main() -> Int64 {
+    let some = [1, 2, 3].filter(big).filter(n -> both(Here { n: n }) > 8)
+    return some.length + await both(Here { n: 1 }) + await both(Far { n: 2, far: true })
+}

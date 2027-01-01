@@ -164,6 +164,13 @@ impl Key {
 }
 
 impl Order {
+    /// The order these parts, read from a stored one, make. `None` where a key
+    /// names no parameter of `params`.
+    pub fn stored(elem: Type, keys: Vec<Key>, params: Vec<Type>) -> Option<Order> {
+        let held = |k: &Key| !matches!(k.leaf, Leaf::Param(i) if i >= params.len());
+        (keys.iter().all(held)).then_some(Order { elem, keys, params })
+    }
+
     /// `Asc<elem, fields..>`: by each field in turn, or by the element's own
     /// order with no field. Each field is an integer, a `Bool` or a `String`
     /// field of the record `elem`, and with no field `elem` is one of those.
@@ -600,7 +607,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     // A function's own `Order` parameters are orders in its signature,
     // clauses and body.
     let mut param_orders = HashMap::new();
-    for f in &mut program.functions {
+    for f in (program.functions.iter_mut()).chain(program.intrinsics.iter_mut().flatten()) {
         let b = f.type_bounds.clone();
         let mut written: Vec<Order> = Vec::new();
         crate::ctor::each_type_of(f, &mut |t, line| {

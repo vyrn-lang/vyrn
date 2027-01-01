@@ -81,12 +81,10 @@ The rule the audit applies (Max, 2026-12-11): no special type, and no rule that 
 - String keeps a length word and a protocol of its own. `prelude::BYTE_LENGTH` and `measured_by` (`compiler/vyrn-frontend/src/prelude.rs`), `impl Bytes for String` with `byteLength` (`std/builtins.vyrn`), `TAG_STR` (`compiler/vyrn-codegen/src/lib.rs`), and `str_dup` and `str_len` in `direct.rs`. A String is an `Array<UInt8>`, so its byte count is the array's `length` and `bytes` is an identity. The `Hashable` key rewrite is under "Map keys" below.
 - A measure is a word, not a member. `is_length` decides by spelling, "because a core place carries no type" (`prelude.rs`), and 29 references in 9 files call it (`git grep -c is_length compiler`). The general form: a measure is any pure `-> Int64` member whose result clause defines it, and a core place carries the member. Map, String, `Iterate.size` and a user `Ring.size` gain it.
 - Only `Array` and `BoundedArray` change a map's entry in place with its default. `(m[k] ?? []).push(v)` is a rewrite of the parser over the calls `prelude::rebuilds` names (`write_back`, `compiler/vyrn-frontend/src/parser.rs`), so a `modify self` method of `SmallArray`, `Set`, `Deque` or a program's own type is refused there, and the entry is copied out and stored back. The general form: any `modify self` call on `a[k] ?? d` takes the entry out, runs, and stores it.
-- The checker types 13 builtin calls by name. `name == "assertEq"`, `"blackBox"`, `"@push"`, `"unboxStream"`, `"pullAt"`, `"@pop"`, `"@swapRemove"`, `"@replace"`, `"@concat"`, `"@copy"`, `"@copyFrom"`, `"@has"`, `"@remove"` (`compiler/vyrn-frontend/src/checker.rs`). Each is declared once in std as an `intrinsic fn` member, so the call can be typed through its declared signature. No wasm moves; 8 refusal rows merge into the generic argument and receiver refusals.
+- The checker types 11 builtin calls by name. `name == "assertEq"`, `"blackBox"`, `"@push"`, `"@pop"`, `"@swapRemove"`, `"@replace"`, `"@toArray"`, `"@concat"`, `"@copy"`, `"@copyFrom"`, `"@has"`, `"@remove"` (`compiler/vyrn-frontend/src/checker.rs`). Each is declared once in std as an `intrinsic fn` member, so the call can be typed through its declared signature. No wasm moves; 8 refusal rows merge into the generic argument and receiver refusals.
 - Map keys have codegen kinds. `enum MapKey { Bytes, I64, Pack, Impls }` (`compiler/vyrn-codegen/src/direct.rs`); a heap key goes through its impls (`02005a3`), the others do not. The general form: the map calls the key's `Hashable` and `Eq` for every key type, and a packed-bytes hash is one std impl. Max decided on 2026-12-17 to rewrite that decision: every key hashes through its `Hashable` impl, and String keeps its speed because its impl is fast, not because the map names it.
 - Stream is still named in two walks. `contains_fn` skips a `Stream<T>`'s element (`checker.rs`), and the impl walk names it (`compiler/vyrn-frontend/src/declared.rs`). `impl MustUse for Stream<T>` is in `std/builtins.vyrn`, so the rest of finding 7 has landed. `holds_task` in codegen stays (lead, 2026-12-12).
-- The grammar names the types. `&('Stream' / 'Task' / 'Array' / 'BoundedArray' / 'Map' / 'Option' / 'Result' / ... / 'Readonly') Constructor` and the `BoundedArray` alternative with `BoundedArrayNeedsCapacity` (`compiler/vyrn-syntax/vyrn.syntax`); `RedefinesBuiltinType` names `"Int64" | "Bool" | "Unit"` (`checker.rs`). `Readonly<T>` parses to `T` (`compiler/vyrn-frontend/src/parser.rs`) and goes. The general form is one rule, `TypeName ('<' TypeArg (',' TypeArg)* '>')?`, resolved against declarations.
 - std/order and its element type are `Type` variants. `Type::Order` and `Type::Elem` (`ast.rs`); `order.rs` is 696 lines. Needs a design: orders as values of a std sum passed as const arguments is the candidate.
-- `Logger` is a `Type` variant. `Type::Logger` (`ast.rs`), 20 references. It becomes an `intrinsic type` in `std/log`, as the same rule of `docs/decisions.md` requires of every supplied type.
 - Two home tables. `prelude::TYPE_HOME_BUILT_FNS` beside `TYPE_HOME_FNS` (`prelude.rs`), and `impl Mappable for Validation<_>` still sits in `std/arrays.vyrn`. One table, and every impl in its type's home.
 - An array literal narrows to the growable Array. `fn growable` (`checker.rs`). The general form is a literal protocol, as `FromString` is for strings.
 - Three impl-key functions. `types::type_key`, `home_key` and `built_in_key` (`compiler/vyrn-frontend/src/types.rs`). Every type's key is its declaration's name.
@@ -111,7 +109,7 @@ The rewrite of map keys above has a speed or size reason behind it today, so it 
 Slices 1 to 5, 7, 8, 11 and 12 have landed: `ConstInt`, `SmallArrayCapacity` and `SmallArrayCapacityType` are gone; `KindMismatch`, `ConstOutOfRange`, `InlineTooLarge`, the `Ctor*` refusals, `ValueArgNotName` and `ValueWriteBreaks` are rules (`compiler/vyrn-frontend/src/rules.rs`); `Mappable`, `Filterable`, `Zip`, `Chain` and `Traverse` are prelude protocols.
 
 - Slice 9, one home for value types. `core::check::Promise` (`compiler/vyrn-frontend/src/core/check.rs`) still judges a `let` clause apart from value types, and `Promise` has 21 references in 8 files. Delete the Promise path and the parameter-clause carrier, licensed by a byte-equal corpus diff, fnverdicts, whyproofs and canon.
-- Slice 10, the remaining `Type` variants. `Order`, `Elem` and `Logger` are still variants (see the generalize audit above). `BoundedArrayNeedsCapacity` stays in the grammar (`vyrn.syntax`); the design replaces it with a kind refusal.
+- Slice 10, the remaining `Type` variants. `Order` and `Elem` are still variants (see the generalize audit above).
 - Slice 6, the layout-relevant classification and the hidden argument: not checked. Shows open or closed only with a probe of a generic over `N` in wasm2wat.
 
 ## Decouple (`docs/design/decouple.md`)
@@ -150,18 +148,18 @@ Tracks T1 to T4 landed. The fifth track the user added on 2026-11-27 did not.
 
 ## Builtins into Vyrn (`docs/design/builtins.md`)
 
-S1 and the gaps G1 and G9 landed: `charCount`, `parse`, `lineAt` and `colAt` left the table, `old(e)` reads a value at a call's start, and `assert` takes its caller's line (`std/assert.vyrn`). `grep -cE '^\s+(b|ctor|mem|splat|op|view|unary)\("' compiler/vyrn-frontend/src/prelude.rs` counts 102 rows, against the design's 123, plus the five `ast::LOG_LEVELS`. Each open item names its rows in `prelude::table`.
+S1 and the gaps G1 and G9 landed: `charCount`, `parse`, `lineAt` and `colAt` left the table, `old(e)` reads a value at a call's start, and `assert` takes its caller's line (`std/assert.vyrn`). `grep -cE '^\s+(b|ctor|mem|splat|op|view|unary)\("' compiler/vyrn-frontend/src/prelude.rs` counts 91 rows, against the design's 123, plus the five `ast::LOG_LEVELS`. Each open item names its rows in `prelude::table`.
 
 - S2: `@str` written in std, and `Spec::Renders` deleted. Open: rows `@str` and `print` hold `Spec::Renders`.
-- S3: the I/O rows become declarations with their effects, and `effects::RUNTIME_ATOMS` folds into them. Types-ns Q5 spells them `Stdin.readLine()`, `Stdout.write(b)` and `Process.args()`. Open: rows `args`, `readLine`, `writeStdout` and `logger`, and `RUNTIME_ATOMS` in `compiler/vyrn-frontend/src/effects.rs`.
+- S3: `effects::RUNTIME_ATOMS` folds into the declarations. Open: `RUNTIME_ATOMS` in `compiler/vyrn-frontend/src/effects.rs`.
 - S4: generator imports, entries and the reflection rows as declarations. Open: rows `toJson`, `moduleInterface`, `moduleCode` and `lex`.
 - S5: the single instructions as bodiless declarations in `std/simd` and `std/bits`. Open: the `mem("@f32x4Load", ..)` rows and the `unary` rows `@clz` and `@sqrt`.
 - S6: G2, strict order from `<=` and `!=` with a certificate kind, and G3, a capacity term. Open: `git grep -n -i 'strict\|Cap(' compiler/vyrn-lower/src/facts.rs` prints nothing.
 - S8: G4, core inlining of marked std functions. Open: `git grep -n -i inline compiler/vyrn-lower/src/core.rs` names no such pass.
 - S9 and S10: `push`, `reserve`, `append`, `clear`, `copyFrom` and `swapRemove` in Vyrn over the primitives, with G5 `sizeOf` and G7 merged bodies. Open: rows `@push` to `@copyFrom` and `@swapRemove`, and `prelude::ShapeMap`.
-- S11: the String primitives, and `@concat`, `@strAppend`, `bytes`, `stringOf` and `stringFromBytes` in Vyrn. Open: those five rows.
+- S11: the String primitives, and `@concat`, `@strAppend`, `bytes`, `stringOf` and `stringFromBytes` in Vyrn. Open: those five; `stringOf` and `stringFromBytes` are declared in std.
 - S12: `Map<K, V>` as a Vyrn record over arrays, held to parity (decision Q5). Open: `export intrinsic type Map<K, V>` in `std/map.vyrn`, and rows `@has`, `@remove` and `@keys`.
-- S13: `Box<T>`, streams and tasks over the primitives. Open: rows `fromArray`, `fromStep`, `boxStream` and `pullAt`, and the `task$` rows.
+- S13: `Box<T>`, streams and tasks over the primitives. Open: the intrinsics of `std/stream`, and the `task$` rows.
 - S14: G6 `exchange`, G8 extern buffers, the allocator proved over typed blocks (decision Q3), and `addr` and `adopt` deleted. Open: both are `intrinsic` in `std/mem.vyrn`. Until S14 lands, the allocator is the one stated postulate.
 
 ## Functions attach to their types (`docs/design/types-ns.md`)
@@ -169,7 +167,6 @@ S1 and the gaps G1 and G9 landed: `charCount`, `parse`, `lineAt` and `colAt` lef
 The rule landed: `T.f` and the receiver fallback through `prelude::TYPE_HOMES`, `TypeLacksFunction`, `DeclaredByBothLinked`, one std module per scalar, `print` from `std/io`, and `panic`, `assert` and `assertEq` from `std/assert`.
 
 - `Map`, `Option`, `Result`, `Stream` and `Task` are imported like any other type, and the slice that moves them counts and rewrites their call sites (decided 2026-11-27). Open: `docs/decisions.md` keeps "ambient use stays legal" for `Option` and `Result`, and `vyrn check` accepts a file that names `Option`, `Result` and `Map` with no import.
-- `readLine`, `writeStdout` and `args` move to `std/io` and `std/process` (Q5). Open: the S3 item above.
 
 ## Proofs are ordinary code (`docs/design/proofs-r.md`)
 

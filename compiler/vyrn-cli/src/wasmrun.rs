@@ -130,7 +130,7 @@ impl Record {
 }
 
 impl Run {
-    fn gauge(&self) -> Gauge {
+    pub fn gauge(&self) -> Gauge {
         match (&self.debugger, self.sampled, self.limited) {
             (Some(_), ..) => Gauge::Debug,
             (None, true, _) => Gauge::Time,
@@ -169,6 +169,9 @@ pub struct Extra {
     lanes: Option<Lanes>,
     /// In an instance of such a thread, its turn to trap, and whether it took it.
     halts: Option<(Arc<Halts>, bool)>,
+    /// The library, a row of [`Compiled::foreign`], of the last C function the module called:
+    /// the module may hold an address of its memory.
+    outside: Option<usize>,
     /// Whether the instance outlives a trap ([`Resident`], [`entries::Entries`]).
     resident: bool,
     /// Whether a debugger may stop the module ([`enter`]).
@@ -802,6 +805,7 @@ fn open(
         lanes: crew.is_some().then(|| module.lanes(run)),
         crew,
         halts: None,
+        outside: None,
         resident: false,
         debugged: run.debugger.is_some(),
         stops: false,
@@ -1000,6 +1004,7 @@ fn link_foreign(
                 })
                 .chain([0])
                 .collect();
+            c.data_mut().x.outside = Some(k);
             let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
             if let Err(why) = loaded.call(k, mem.data_mut(&mut c), &mut slots) {
                 c.data_mut().wasi.write_err(trap::line(&why).as_bytes());
@@ -1435,7 +1440,54 @@ pub fn instantiate(
     })
 }
 
+/// What a module's `main` left behind: its memory, which holds all its state, and its clocks.
+/// Each worker of `--workers` starts from a copy.
+pub struct Left {
+    bytes: Vec<u8>,
+    started: std::time::Instant,
+    waits: std::time::Instant,
+    now: u64,
+}
+
+/// An instance of `module` that goes on from what `left` holds, so `_start` never runs in it.
+pub fn resume(module: &Compiled, run: &Run, left: &Left) -> Result<Resident, String> {
+    let mut r = instantiate(module, run, None)?;
+    let store = &mut r.store;
+    let mem = (store.data().wasi.mem).ok_or("the module has no memory")?;
+    let more = left.bytes.len().saturating_sub(mem.data_size(&*store));
+    let pages = (more as u64).div_ceil(mem.page_size(&*store));
+    (mem.grow(&mut *store, pages)).map_err(|e| format!("the worker's memory: {e}"))?;
+    mem.data_mut(&mut *store)[..left.bytes.len()].copy_from_slice(&left.bytes);
+    let host = store.data_mut();
+    host.wasi.count_from(left.started);
+    (host.x.waits.start, host.x.waits.now) = (left.waits, left.now);
+    Ok(r)
+}
+
 impl Resident {
+    /// What the module left, or why no copy of it can go on: what the module holds that is not
+    /// in its memory.
+    pub fn left(&self, module: &Compiled) -> Result<Left, String> {
+        let host = self.store.data();
+        if host.wasi.holds_files() {
+            return Err("leaves a file open".to_string());
+        }
+        if host.x.waits.net.sockets.holds() {
+            return Err("leaves a connection open".to_string());
+        }
+        if let Some(k) = host.x.outside {
+            let library = &module.foreign.0[k].library;
+            return Err(format!("calls the C library `{library}`"));
+        }
+        let mem = host.wasi.mem.ok_or("has no memory")?;
+        Ok(Left {
+            bytes: mem.data(&self.store).to_vec(),
+            started: host.wasi.started(),
+            waits: host.x.waits.start,
+            now: host.x.waits.now,
+        })
+    }
+
     /// What the calls so far measured ([`Outcome::profile`]).
     pub fn profile(&mut self) -> Option<Profile> {
         self.info.so_far(&self.inst, &mut self.store)

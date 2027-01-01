@@ -1,3 +1,4 @@
+import { args } from "std/env"
 import { cli, Opt, wantsHelp } from "std/cli"
 import { print } from "std/io"
 

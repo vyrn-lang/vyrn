@@ -334,21 +334,9 @@ impl Effect {
     }
 }
 
-/// Returns whether the atom `name` may run at generation time: its row's
-/// cell. A name that is no atom is allowed.
-pub fn gen_allows(name: &str) -> bool {
-    atom(name).is_none_or(Effect::gen)
-}
-
-/// Returns why the fence refuses `name`, for the diagnostic's "it ..." clause;
-/// the reason follows the row, not the spelling.
-pub fn gen_refusal(name: &str) -> Option<String> {
-    (!gen_allows(name)).then(|| refusal(atom(name), name))
-}
-
-/// [`gen_refusal`] for a call to the declared `extern fn` or `intrinsic fn`
-/// `f`: refused where one of its [`declared`] effects cannot run at generation
-/// time, naming it as `written`. `None` for a function with a body.
+/// Returns why the fence refuses a call to the declared `extern fn` or `intrinsic fn`
+/// `f`, for the diagnostic's "it ..." clause: one of its [`declared`] effects cannot
+/// run at generation time. It names `f` as `written`. `None` for a function with a body.
 pub fn decl_gen_refusal(f: &crate::ast::Function, written: &str) -> Option<String> {
     let e = declared(f)?.iter().find(|e| !e.gen())?;
     Some(refusal(Some(e), written))
@@ -369,8 +357,8 @@ fn refusal(e: Option<Effect>, name: &str) -> String {
         Some(Effect::Process) => "runs programs or takes signals".to_string(),
         Some(Effect::Device) => "may run on a device".to_string(),
         Some(Effect::Extern) => format!("calls the extern `{name}`"),
-        // Name the word the source wrote: `@info` is the sugar's internal spelling of
-        // `log.info(..)`, and no source can lex it.
+        // Name the word the source wrote: `@push` is the sugar's internal spelling of
+        // `xs.push(..)`, and no source can lex it.
         _ => format!("calls `{}`", crate::prelude::method_surface(name)),
     }
 }
@@ -467,6 +455,9 @@ pub enum Given {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
     pub callee: crate::ast::Name,
+    /// The instance of a generic callee that the call runs: whether it waits is the
+    /// instance's own. `None` for a call of a function that is not generic or writes no `await`.
+    pub instance: Option<crate::ast::Name>,
     /// The type of the function value the call runs through; `None` for a
     /// call by name.
     pub through: Option<crate::ast::Type>,
@@ -507,8 +498,18 @@ pub enum Mark {
     None,
     /// `await` before the call.
     Await,
+    /// `await` before a call that waits or not by the type a type parameter
+    /// stands for: a member of its bound.
+    AwaitBound,
     /// `fork` before the call: it starts a task and does not wait.
     Fork,
+}
+
+impl Mark {
+    /// Whether the source wrote `await`.
+    pub fn awaits(self) -> bool {
+        matches!(self, Mark::Await | Mark::AwaitBound)
+    }
 }
 
 #[cfg(test)]
@@ -536,28 +537,10 @@ mod tests {
         );
     }
 
-    /// The fence reads the `gen` column, by row and by override.
+    /// The fence reads declarations alone, so no builtin may have an effect it refuses.
     #[test]
-    fn the_gen_column_answers_by_row_and_by_override() {
-        // One effect, one cell: `writeStdout` is refused with the rest.
-        for n in ["writeStdout"] {
-            assert_eq!(gen_refusal(n).as_deref(), Some(&*format!("calls `{n}`")));
-        }
-        // A log level is keyed by its call-site spelling, and the reason names the
-        // word the program wrote.
-        for n in ["trace", "error"] {
-            assert_eq!(
-                gen_refusal(&format!("@{n}")).as_deref(),
-                Some(&*format!("calls `{n}`"))
-            );
-        }
-        // A host-boundary spelling is no atom: its declaration decides.
-        assert!(gen_allows("hostRandomSeed"));
-        // An allocation and a generation-only call are allowed.
-        for n in ["runtime$malloc", "moduleInterface"] {
-            assert!(gen_allows(n), "`{n}`");
-        }
-        // Not an atom: allowed.
-        assert!(gen_allows("main"));
+    fn a_generator_may_call_every_atom() {
+        let refused: Vec<_> = atoms().filter(|(_, e)| !e.gen()).collect();
+        assert!(refused.is_empty(), "{refused:?}");
     }
 }

@@ -93,6 +93,21 @@ pub struct Wasi {
 }
 
 impl Wasi {
+    /// Whether the guest left a file or a directory open.
+    pub fn holds_files(&self) -> bool {
+        !self.files.is_empty() || !self.dirs.is_empty()
+    }
+
+    /// When the guest's monotonic clock began.
+    pub fn started(&self) -> std::time::Instant {
+        self.started
+    }
+
+    /// Lets the monotonic clock count on from another guest's start.
+    pub fn count_from(&mut self, started: std::time::Instant) {
+        self.started = started;
+    }
+
     fn new(policy: &Policy, argv: &[String]) -> Wasi {
         let environ = match policy.ambient {
             Some(_) => (policy.env.iter())
@@ -270,6 +285,7 @@ const IO: i32 = 29;
 const ISDIR: i32 = 31;
 const NOENT: i32 = 44;
 const NOTDIR: i32 = 54;
+const XDEV: i32 = 75;
 const NOTCAPABLE: i32 = 76;
 
 // `path_open` bits, from the witx.
@@ -399,6 +415,7 @@ fn errno(e: &std::io::Error) -> i32 {
         AlreadyExists => EXIST,
         IsADirectory => ISDIR,
         NotADirectory => NOTDIR,
+        CrossesDevices => XDEV,
         _ => IO,
     }
 }

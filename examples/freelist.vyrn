@@ -1,6 +1,6 @@
 // A slab reuses what it reclaims.
 
-import { Slots, Handle, newSlots, insert, remove, capacity } from "std/slots"
+import { Slots, Handle } from "std/slots"
 import { print } from "std/io"
 
 type Node = { value: Int64, next: Option<Handle<Node>> }
@@ -13,19 +13,19 @@ fn freeList(s: modify Slots<Node>, o: Option<Handle<Node>>) -> Int64 {
 }
 fn freeNode(s: modify Slots<Node>, h: Handle<Node>) -> Int64 {
     let tail = s[h].next.copy()
-    remove(s, h)
+    s.remove(h)
     return freeList(s, tail)
 }
 
 fn main() -> Int64 {
-    let mut nodes: Slots<Node> = newSlots()
+    let mut nodes: Slots<Node> = Slots.new()
     let mut i = 0
     let mut last = 0
     while i < 20000 {
         let mut head: Option<Handle<Node>> = None
         let mut j = 5
         while j > 0 {
-            head = Some(insert(nodes, Node { value: j, next: head }))
+            head = Some(nodes.insert(Node { value: j, next: head }))
             j = j - 1
         }
         last = sum(nodes, head)
@@ -33,6 +33,6 @@ fn main() -> Int64 {
         i = i + 1
     }
     print(last) // 15
-    print(capacity(nodes)) // 5 — 100,000 inserts, five slots
+    print(nodes.capacity()) // 5 — 100,000 inserts, five slots
     return last
 }

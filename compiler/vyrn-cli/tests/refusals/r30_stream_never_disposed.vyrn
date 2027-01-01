@@ -6,4 +6,5 @@ fn main() -> Int64 {
     print(1)
     return 0
 }
+import { fromArray } from "std/stream"
 import { print } from "std/io"

@@ -209,6 +209,7 @@ fn main() -> Int64 {
     print(given)
     return n + second.id + f(1) + doubled
 }
+import { fromArray } from "std/stream"
 import { print } from "std/io"
 "#;
 
@@ -781,8 +782,9 @@ const ROWS: &[Row] = &[
 fn shapes_fixture() -> String {
     let pad = "x".repeat(900);
     format!(
-        r#"import {{ Slots, newSlots, insert, count }} from "std/slots"
+        r#"import {{ Slots }} from "std/slots"
 import {{ Json, JsonField, emit, JStr, JArr, JObj }} from "std/json"
+import {{ args }} from "std/env"
 import {{ monotonic }} from "std/time"
 import {{ stringFromBytes }} from "std/text"
 
@@ -968,9 +970,9 @@ export extern fn takenField() {{
 }}
 
 export extern fn slotsContainer() {{
-    let mut s: Slots<String> = newSlots()
-    let h = insert(s, tag() + "!")
-    seen = seen + count(s)
+    let mut s: Slots<String> = Slots.new()
+    let h = s.insert(tag() + "!")
+    seen = seen + s.length
 }}
 
 /// The price of copying views. `m.keys()` copies its keys, and the snapshot
@@ -1062,7 +1064,7 @@ export extern fn argsBlock() {{
 export extern fn clockRead() {{
     let mut i = 0
     while i < 100 {{
-        seen = seen + monotonic()
+        seen = seen + monotonic().toNanos()
         i = i + 1
     }}
 }}
@@ -2664,7 +2666,7 @@ import { print } from \"std/io\"\n";
 /// copy: each comes back to the caller owned, and each is disposed of once.
 #[test]
 fn a_must_use_element_is_replaced_sorted_and_removed_by_moves() {
-    let src = r#"import { Slots, newSlots, insert, remove } from "std/slots"
+    let src = r#"import { Slots } from "std/slots"
 
 type Txn = { label: String, n: Int64 }
 
@@ -2684,9 +2686,9 @@ fn vyrnTestMain() -> Int64 {
     let up = ts.sortBy((t) -> t.n)
     total = total * 10 + up[0].n
     drop up
-    let mut s: Slots<Txn> = newSlots()
-    let h = insert(s, ts.swapRemove(0))
-    match remove(s, h) {
+    let mut s: Slots<Txn> = Slots.new()
+    let h = s.insert(ts.swapRemove(0))
+    match s.remove(h) {
         Some(t) => {
             total = total * 10 + t.n
             drop t
@@ -2736,7 +2738,7 @@ import { print } from "std/io"
 // and a stream closed unread.
 #[test]
 fn a_stream_releases_each_element_once() {
-    let src = r#"import { merge } from "std/stream"
+    let src = r#"import { fromArray, merge } from "std/stream"
 
 type R = { name: String, n: Int64 }
 
@@ -2857,10 +2859,10 @@ fn a_unit_parameter_is_one_unread_word() {
     let shapes = [
         ("declared", "fn f(u: Unit, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(f(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("generic", "fn g<T>(x: T, n: Int64) -> Int64 {\n    return n\n}\nfn main() -> Int64 {\n    print(g(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("fork", "import { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("fork", "import { Duration } from \"std/duration\"\nimport { sleep, join } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    let t = fork w(named(), 3)\n    print(await join(t))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("stored", "fn f(u: Unit) -> Int64 {\n    return 3\n}\nfn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    print(call(f))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
         ("lambda", "fn call(g: fn(Unit) -> Int64) -> Int64 {\n    return g(named())\n}\nfn main() -> Int64 {\n    let k = 2\n    print(call(u -> k + 1))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
-        ("waits", "import { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(1)\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
+        ("waits", "import { Duration } from \"std/duration\"\nimport { sleep } from \"std/task\"\nfn w(u: Unit, n: Int64) -> Int64 {\n    await sleep(Duration.millis(1))\n    return n\n}\nfn main() -> Int64 {\n    print(await w(named(), 3))\n    return 0\n}\nimport { print } from \"std/io\"\n"),
     ];
     for (stem, body) in shapes {
         let src = format!(
@@ -3485,6 +3487,28 @@ fn start() -> Int64 { return "ab".byteLength }
     assert_eq!(ran, (Some(0), "b2 3 2 2 2 1\n".to_string()));
 }
 
+// A generic type at an argument of its own is nested, not recursive: it owns heap where
+// its parts do. One that owns none is a plain value, which a second name copies.
+#[test]
+fn a_nested_generic_record_owns_what_its_parts_do() {
+    let src = r#"import { print } from "std/io"
+type Two<T> = { a: T, b: T }
+type Tree<T> = { v: T, kids: Array<Tree<T>> }
+fn main() -> Int64 {
+    let deep = Two { a: Two { a: 1, b: 2 }, b: Two { a: 3, b: 4 } }
+    let one = deep
+    let two = deep
+    let text = Two { a: Two { a: "a\{deep.a.a}", b: "b" }, b: Two { a: "c", b: "d" } }
+    let copy = text.copy()
+    let tree = Tree { v: Two { a: 5, b: 6 }, kids: [Tree { v: Two { a: 7, b: 8 }, kids: [] }] }
+    print("\{one.a.b} \{two.b.b} \{copy.a.a} \{text.b.b} \{tree.kids[0].v.b}")
+    return 0
+}
+"#;
+    let want = "2 4 a1 d 8\n".to_string();
+    assert_eq!(audited_run("nestedgeneric", src), (Some(0), want));
+}
+
 // A union runs the release of the case it holds, once, wherever the union ends,
 // and a pattern takes the value apart only by a written `consume`.
 #[test]
@@ -4071,7 +4095,7 @@ fn clean_on_both_routes(dir: &Path, name: &str, src: &str, prints: &str) {
 /// the array's deep release.
 #[test]
 fn an_array_of_a_generic_owned_type_releases_each_element() {
-    let src = "import { Slots, newSlots, insert } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = newSlots()                let h = insert(s, \"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
+    let src = "import { Slots } from \"std/slots\"                fn main() -> Int64 { let mut s: Slots<String> = Slots.new()                let h = s.insert(\"a\" + \"b\") let mut xs: Array<Slots<String>> = []                xs.push(s) print(xs.length) return 0 }\nimport { print } from \"std/io\"\n";
     clean_on_both_routes(&common::scratch("slots-array"), "slots", src, "1");
 }
 
@@ -4635,12 +4659,13 @@ const PAYLOADS: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "a body that waits",
-        r#"import { sleep } from "std/task"
+        r#"import { Duration } from "std/duration"
+import { sleep } from "std/task"
 fn waited(f: consume fn(Int64) -> Int64) -> Int64 {
     let h: Option<fn(Int64) -> Int64> = Some(f)
-    await sleep(1)
+    await sleep(Duration.millis(1))
     let c = h.copy()
-    await sleep(1)
+    await sleep(Duration.millis(1))
     return ran(h) + ran(c)
 }
 "#,
@@ -5361,5 +5386,365 @@ fn a_value_its_own_closure_reads_is_freed_when_it_is_replaced() {
     assert_eq!(
         (run.status.code(), out.as_str(), err.as_ref()),
         (Some(0), "20 e0xctxbt e1xbtxct q0r1kr1zkr1zzk r1zzz 8\n", "")
+    );
+}
+
+const OPERANDS: &str = r#"import { print } from "std/io"
+type P = { a: Int64, b: Int64 }
+type Q = { a: Int64 }
+type U = P | Q
+fn inc(x: modify Int64) -> Int64 { x = x + 1 return x }
+fn two(a: Int64, b: Int64) -> Int64 { return a * 10 + b }
+fn app(s: modify String) -> Int64 { s = s + "z" return 2 }
+fn show(s: String, n: Int64) -> String { return "\{s}\{n}" }
+fn bump(p: modify P) -> Int64 { p.a += 1 return p.a }
+fn sum(p: P, n: Int64) -> Int64 { return p.a * 10 + n }
+fn first(f: fn(Int64) -> Int64, n: Int64) -> Int64 { return f(n) }
+fn last(n: Int64, f: fn(Int64) -> Int64) -> Int64 { return f(n) }
+fn param(x: modify Int64) -> Int64 { return x + inc(x) }
+protocol More { fn more(modify self, n: Int64) -> Int64
+    fn get(self, n: Int64) -> Int64 }
+impl More for Q {
+    fn more(modify self, n: Int64) -> Int64 { self.a += n return self.a }
+    fn get(self, n: Int64) -> Int64 { return self.a * 10 + n }
+}
+fn operators() -> Unit {
+    let mut m = 5
+    let sum = m + inc(m)
+    let less = m < inc(m)
+    let negated = -m + inc(m)
+    let nested = m + (m + inc(m)) + inc(m)
+    m = m + inc(m)
+    m += inc(m)
+    print("\{sum} \{less} \{negated} \{nested} \{m} \{param(m)} \{two(m, two(m, inc(m)))}")
+}
+fn literals() -> Unit {
+    let mut m = 5
+    let r = P { a: m, b: inc(m) }
+    let xs = [m, inc(m), m]
+    let t = (m, inc(m))
+    let ks: Map<Int64, Int64> = [m: inc(m)]
+    let u: U = P { a: m, b: inc(m) }
+    let o = (Some(m), inc(m))
+    let s = match u { P(a, b) => two(a, b), Q(_) => 0 }
+    print("\{two(r.a, r.b)} \{xs[0]}\{xs[1]}\{xs[2]} \{t.0}\{t.1} \{ks[8] ?? 0} \{s} \{o.0 ?? 0}")
+}
+fn calls() -> Unit {
+    let mut m = 5
+    let mut p = P { a: 1, b: 0 }
+    let mut q = Q { a: 1 }
+    let whole = sum(p, bump(p))
+    let read = q.get(q.more(1))
+    let captured = first(x -> x + m, inc(m))
+    let after = last(inc(m), x -> x + m)
+    let none: Option<Int64> = None
+    print("\{whole} \{read} \{captured} \{after} \{m + (none ?? inc(m))}")
+}
+fn places() -> Unit {
+    let mut m = 0
+    let g = [[1, 2], [3, 4]]
+    let picked = g[m][inc(m)]
+    let mut xs: Array<Int64> = [1, 2, 3, 4]
+    xs[m] = inc(m)
+    xs[m] += inc(m)
+    let passed = two(inc(xs[m]), inc(m))
+    let mut rows: Array<Array<Int64>> = [[1], [2]]
+    m = 0
+    rows[m].push(inc(m))
+    let mut held: Map<Int64, Array<Int64>> = [0: [1], 1: [2]]
+    m = 0
+    (held[m] ?? []).push(inc(m))
+    xs.push(xs.pop() ?? 0)
+    print("\{picked} \{xs[1]} \{xs[2]} \{passed} \{rows[0].length} \{rows[1].length}")
+    print("\{(held[0] ?? []).length} \{(held[1] ?? []).length} \{xs.length}")
+}
+fn main() -> Int64 {
+    operators()
+    literals()
+    calls()
+    places()
+    let mut s = "a\{1}"
+    print(show(s.copy(), app(s)))
+    return 0
+}
+"#;
+
+/// The operands of an expression are evaluated in written order, so one that names a local reads
+/// it before a later one changes it.
+#[test]
+fn an_operand_is_read_before_a_later_one_changes_it() {
+    let dir = common::scratch("operands");
+    let want = "11 true 1 35 43 87 925\n56 677 78 9 100 10\n12 12 11 14 15\n\
+                2 2 6 54 2 1\n2 1 4\na12\n";
+    prints(&dir.join("s.vyrn"), OPERANDS, "operands", want);
+}
+
+/// A stream that ends, is left or is closed unread frees its step and what the step
+/// captured, through every wrapper around it.
+#[test]
+fn a_stream_frees_what_its_step_captured() {
+    let src = r#"
+import { print } from "std/io"
+import { unfold, fromArray, take } from "std/stream"
+fn main() -> Int64 {
+    let tag = "a\{1}"
+    let words = ["x\{2}", "y\{3}", "z\{4}"]
+    for w in take(fromArray(words).map(w -> w + tag).filter(w -> w != tag), 2) {
+        print(w)
+    }
+    for n in unfold(0, c -> Some(tag.byteLength)).map(n -> n + tag.byteLength) {
+        print(n)
+        break
+    }
+    close(unfold(0, c -> Some(tag.copy())))
+    print(tag)
+    return 0
+}
+"#;
+    let dir = common::scratch("stream-captures");
+    let file = dir.join("main.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let mut run = common::vyrn();
+    run.arg("run").arg(&file).env("VYRN_LEAK_CHECK", "1");
+    let out = run.output().expect("vyrn run");
+    assert_eq!(common::norm(&out.stdout), "x2a1\ny3a1\n4\na1\n");
+    assert_eq!(common::norm(&out.stderr), "");
+}
+
+const LENT_CONSTANT: &str = r#"import { print } from "std/io"
+type R = { s: String, xs: Array<String> }
+type Full = { s: String }
+type Bare = { n: Int64 }
+type U = Full | Bare
+fn text(s: modify String) -> Unit { s = s + "z" }
+fn constant(s: modify String) -> Unit { s = "b" }
+fn list(xs: modify Array<String>) -> Unit { xs = ["n\{1}", "n\{2}"] }
+fn entry(m: modify Map<String, String>) -> Unit { m["k\{1}"] = "v\{1}" }
+fn record(r: modify R) -> Unit { r = R { s: "r\{1}", xs: ["x\{1}"] } }
+fn option(o: modify Option<String>) -> Unit { o = Some("o\{1}") }
+fn union(u: modify U) -> Unit { u = Full { s: "u\{1}" } }
+fn left(n: Int64) -> Int64 {
+    let mut s = "a"
+    if n == 0 { return 0 }
+    text(s)
+    if n == 1 { return s.byteLength }
+    constant(s)
+    return s.byteLength
+}
+fn main() -> Int64 {
+    let mut s = "a"
+    while s.byteLength < 4 { text(s) }
+    let mut once = ""
+    if s == "azzz" { text(once) } else { constant(once) }
+    let mut again = "a"
+    text(again)
+    again = "c"
+    text(again)
+    let taken = again
+    let mut xs: Array<String> = []
+    list(xs)
+    let mut m: Map<String, String> = [:]
+    entry(m)
+    let mut r = R { s: "a", xs: [] }
+    record(r)
+    let mut part = R { s: "a", xs: [] }
+    text(part.s)
+    let mut o: Option<String> = None
+    option(o)
+    let mut u: U = Bare { n: 1 }
+    union(u)
+    print("\{s} \{once} \{taken} \{xs.length} \{m.length} \{r.s} \{part.s} \{o ?? ""}")
+    print("\{left(0)}\{left(1)}\{left(2)}")
+    return 0
+}
+"#;
+
+/// A name that starts with a constant owns what a `modify` call leaves in it.
+#[test]
+fn a_constant_a_modify_call_replaces_is_freed() {
+    let dir = common::scratch("lent-constant");
+    let want = "azzz z cz 2 1 r1 az o1\n021\n";
+    prints(&dir.join("s.vyrn"), LENT_CONSTANT, "a lent constant", want);
+}
+
+/// Two tasks read module state declared without `mut` across their waits.
+const LENT_ACROSS_WAITS: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { sleep, join } from "std/task"
+type R = { names: Array<String>, m: Map<String, Int64> }
+let g = R { names: ["ada\{1 + 1}", "grace"], m: ["a": 1] }
+let t = "text\{3 + 4}"
+fn f(r: R, s: String, ms: Int64) -> String {
+  let mut out = ""
+  for n in r.names { await sleep(Duration.millis(ms))
+    out = out + n + s }
+  return out + (r.m["a"] ?? 0).toString()
+}
+fn bg() -> Int64 { print(await f(g, t, 2))
+return 0 }
+export fn main() -> Int64 {
+  let b = fork bg()
+  let a = g.names
+  print(await f(g, t, 1))
+  print(await f(g, t, 1))
+  await join(b)
+  print(a[0])
+  return 0
+}
+"#;
+
+/// Nothing stores into module state without `mut`, so a borrow of it lasts
+/// across an `await` and is read where it lies.
+#[test]
+fn module_state_without_mut_is_read_across_waits() {
+    let dir = common::scratch("lent-across-waits");
+    let want = "ada2text7gracetext71\nada2text7gracetext71\nada2text7gracetext71\nada2\n";
+    prints(
+        &dir.join("s.vyrn"),
+        LENT_ACROSS_WAITS,
+        "state lent across waits",
+        want,
+    );
+}
+
+/// Values made of parts, where a later part returns or waits.
+const LEFT_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+import { Duration } from "std/duration"
+import { cancel, sleep } from "std/task"
+type O = { a: Option<String>, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn late(n: Int64) -> Option<String> {
+  await sleep(Duration.millis(5))
+  return opt(n)
+}
+fn tag(parts: Array<String>, holes: consume Array<Value>) -> String {
+  return match holes[1] { StrVal(s) => s.copy(), IntVal(_) => "int", BoolVal(_) => "bool" }
+}
+fn template(n: Int64) -> Option<String> { return Some(tag"\{rep(n)}\{opt(n)?}") }
+fn array(n: Int64) -> Option<String> {
+  let x = [[rep(n)], [opt(n)?], [rep(n)]]
+  return Some(x[1][0] + x[2][0])
+}
+fn record(n: Int64) -> Option<String> {
+  let x = O { a: Some(rep(n)), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn tuple(n: Int64) -> Option<String> {
+  let x = ([rep(n)], opt(n)?)
+  return Some(x.1.copy())
+}
+fn waits(n: Int64) -> Option<String> {
+  let x = [Some(rep(n)), Some(await late(n)?), Some(rep(n))]
+  return x[1].copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(template(n) ?? "none")
+    print(array(n) ?? "none")
+    print(record(n) ?? "none")
+    print(tuple(n) ?? "none")
+    print(await waits(n) ?? "none")
+  }
+  let t = fork waits(1)
+  await sleep(Duration.millis(1))
+  cancel(t)
+  await sleep(Duration.millis(10))
+  return 0
+}
+"#;
+
+/// A part made before one that may leave the function has storage of its own, freed
+/// where the function leaves.
+#[test]
+fn a_part_before_an_early_return_is_freed() {
+    let dir = common::scratch("left-before-a-part");
+    let want = "o\noa\no\no\no\nnone\nnone\nnone\nnone\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        LEFT_BEFORE_A_PART,
+        "an early return",
+        want,
+    );
+}
+
+/// A lambda and a case with its own release, before a part that returns.
+const HELD_BEFORE_A_PART: &str = r#"import { print } from "std/io"
+type Quiet = {}
+type Loud = { n: Int64 }
+type Q = Quiet | Loud
+impl Owned for Quiet { fn release(consume self) { print("released") } }
+type F = { f: fn() -> String, b: String }
+type C = { q: Q, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn lambda(n: Int64) -> Option<String> {
+  let s = rep(n)
+  let x = F { f: () -> s.copy(), b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn case(n: Int64) -> Option<String> {
+  let x = C { q: Quiet, b: opt(n)? }
+  return Some(x.b.copy())
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lambda(n) ?? "none")
+    print(case(n) ?? "none")
+  }
+  return 0
+}
+"#;
+
+/// A `?` releases a lambda and a case that stand before it in the same value.
+#[test]
+fn an_early_return_releases_a_lambda_and_a_case() {
+    let dir = common::scratch("held-before-a-part");
+    let want = "o\nreleased\no\nnone\nreleased\nnone\n";
+    prints(
+        &dir.join("s.vyrn"),
+        HELD_BEFORE_A_PART,
+        "a lambda before an early return",
+        want,
+    );
+}
+
+/// A field taken out and only read.
+const TAKEN_TO_READ: &str = r#"import { print } from "std/io"
+type R = { a: String, b: String }
+fn rep(n: Int64) -> String { return "a".repeat(n) }
+fn opt(n: Int64) -> Option<String> { return if n > 2 { None } else { Some("o".repeat(n)) } }
+fn read(a: String, b: String) -> String { return a + b }
+fn lent(n: Int64) -> Option<String> {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  let t = read(consume r.a, opt(n)?)
+  return Some(t + r.b)
+}
+fn compared(n: Int64) -> String {
+  let r = R { a: rep(n), b: "b".repeat(n) }
+  if (consume r.a) == "a" {
+    return "one"
+  }
+  return r.b.copy()
+}
+fn main() -> Int64 {
+  for n in [1, 3] {
+    print(lent(n) ?? "none")
+    print(compared(n))
+  }
+  return 0
+}
+"#;
+
+/// `consume r.a` where a value is read is freed after the read.
+#[test]
+fn a_field_taken_to_be_read_is_freed() {
+    let dir = common::scratch("taken-to-read");
+    let want = "aob\none\nnone\nbbb\n";
+    prints(
+        &dir.join("s.vyrn"),
+        TAKEN_TO_READ,
+        "a field taken to be read",
+        want,
     );
 }

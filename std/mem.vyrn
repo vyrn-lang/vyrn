@@ -3,12 +3,13 @@
 ///
 /// Every function is an `intrinsic fn`: the emitter maps each call to one wasm
 /// instruction or one host-import `call`. A load, a store, `copy` and `fill`
-/// trap out of bounds, and a host call may trap, so each declares `trap`. The
-/// loader limits the audience to `std/runtime`, so a user import is refused.
+/// trap out of bounds, and a host call may trap, so each declares `trap`.
 ///
 /// An address, and a count of bytes that may be as large as one, is an `Addr`. A
 /// number of a stated width converts: `p + Addr(n)`. So the two lines below decide
 /// the width of each.
+
+export module to "std/runtime", "std/task", "std/par", "std/places", "std/turns"
 
 /// An address in this memory: as wide as the target's, so an `Int32` on wasm32.
 export type Addr = Int32
@@ -121,10 +122,6 @@ export intrinsic fn store64At(base: Addr, part: String, v: UInt64) effects trap
 
 /// Stores the address `v` in the `Addr` field `part`.
 export intrinsic fn storeAddrAt(base: Addr, part: String, v: Addr) effects trap
-
-/// The address of `trap.rs`'s `IO` table: for each wording with a `%s`, in
-/// the table's order, the interned text before it and after it, two `Addr`s.
-export intrinsic fn ioTable() -> Addr
 
 /// The address of the UTF-8 DFA table `utf8Valid` walks.
 export intrinsic fn utf8Table() -> Addr

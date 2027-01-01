@@ -1,0 +1,14 @@
+type Circle = { radius: Int64 }
+
+type Square = { side: Int64 }
+
+type Line = { length: Int64 }
+
+type Shape = Circle | Square | Line
+
+fn name(s: Shape) -> String {
+    return match s {
+        Circle(r) => "circle of radius \{r}",
+        Square(a) => "square of side \{a}",
+    }
+}

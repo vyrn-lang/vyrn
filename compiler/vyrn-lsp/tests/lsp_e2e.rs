@@ -1468,7 +1468,7 @@ fn a_left_out_generator_module_answers_hover_and_definition() {
     assert!(
         hover
             .to_string()
-            .contains("fn components(dir: String) -> Code"),
+            .contains("fn components(dir: String, kit: String = "),
         "{hover}"
     );
     let definition = ask(&mut client, 3, "textDocument/definition");
@@ -2003,8 +2003,8 @@ const THEMED_THEME: &str =
   \"breakpoints\": { \"md\": \"768px\" },\n\
   \"safelist\": [\"book-card\"] }";
 
-const THEMED_APP: &str = "import { componentsThemed } from \"std/vyx\"\n\
-    import { widget } from componentsThemed(\"./comp\", \"./theme.json\")\n\
+const THEMED_APP: &str = "import { components } from \"std/vyx\"\n\
+    import { widget } from components(\"./comp\", \"\", \"./theme.json\")\n\
     fn main() -> Int64 { return 0 }\n";
 
 const THEMED_VYX: &str = "<script>\n\
@@ -2807,9 +2807,9 @@ fn semantic_tokens_classify_constructor_in_vyx_script() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `pagesWith` app with one themed route, `routes/index.vyx`.
-const PAGES_PAGE_APP: &str = "import { pagesWith } from \"std/ui\"\n\
-    import { route } from pagesWith(\"./routes\", \"\", \".\")\n\
+/// A `pages` app with one themed route, `routes/index.vyx`.
+const PAGES_PAGE_APP: &str = "import { pages } from \"std/ui\"\n\
+    import { route } from pages(\"./routes\", \"\", \".\")\n\
     fn handle(req: Request) -> Response { return route(req) }\n\
         import { Request, Response } from \"std/message\"\n";
 const PAGES_INDEX: &str = "<script>\n\
@@ -2880,7 +2880,7 @@ fn live_transcript_pagesthemed() {
     let _ = read_diags_for(&mut client, "index.vyx");
     did_open(&mut client, &index_uri, "vyx", PAGES_INDEX);
 
-    println!("\n===== LIVE TRANSCRIPT (pagesWith route: routes/index.vyx) =====");
+    println!("\n===== LIVE TRANSCRIPT (pages route: routes/index.vyx) =====");
 
     for (label, line, name) in [
         ("format", 2u32, "format"),
@@ -3018,8 +3018,8 @@ fn open_only_page_vyx_is_fully_analyzed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-const OPEN_ONLY_COMP_APP: &str = "import { componentsThemed } from \"std/vyx\"\n\
-    import { widget } from componentsThemed(\"./widgets\", \"./theme.json\")\n\
+const OPEN_ONLY_COMP_APP: &str = "import { components } from \"std/vyx\"\n\
+    import { widget } from components(\"./widgets\", \"\", \"./theme.json\")\n\
     fn main() -> Int64 { return 0 }\n";
 const OPEN_ONLY_WIDGET: &str = "<script>\n\
     import { format, fromMillis } from \"std/time\"\n\
@@ -3797,8 +3797,8 @@ const STYLED_THEME: &str = "{ \"colors\": { \"brand\": { \"500\": \"#4f46e5\" } 
   \"spacing\": { \"2\": \"0.5rem\" },\n\
   \"safelist\": [\"book-card\", \"no-style\"] }";
 
-const STYLED_APP: &str = "import { componentsThemed } from \"std/vyx\"\n\
-    import { widget } from componentsThemed(\"./comp\", \"./theme.json\")\n\
+const STYLED_APP: &str = "import { components } from \"std/vyx\"\n\
+    import { widget } from components(\"./comp\", \"\", \"./theme.json\")\n\
     fn main() -> Int64 { return 0 }\n";
 
 const STYLED_VYX: &str = "<script>\n\
@@ -6132,7 +6132,7 @@ fn the_editor_shows_a_typed_refusal_beside_a_type_error() {
 fn the_editor_makes_the_floor_decision() {
     let manifest = "{ \"name\": \"p\", \"artifacts\": { \"app\": \
                     { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n";
-    let boot = "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { print } from \"std/io\"\n";
+    let boot = "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { args } from \"std/env\"\nimport { print } from \"std/io\"\n";
     let said = project_diagnostics(
         "floor",
         &[("vyrn.json", manifest), ("client/boot.vyrn", boot)],
@@ -7128,8 +7128,8 @@ fn a_class_completes_from_a_stylesheets_glob() {
 
 #[test]
 fn a_class_completes_from_the_theme_after_the_sheets() {
-    let app = "import { componentsThemed } from \"std/vyx\"\n\
-        import { widget } from componentsThemed(\"./comp\", \"./theme.json\")\n\
+    let app = "import { components } from \"std/vyx\"\n\
+        import { widget } from components(\"./comp\", \"\", \"./theme.json\")\n\
         fn main() -> Int64 { return 0 }\n";
     let vyx = "<template>\n<div class=\"own  p-2\">x</div>\n</template>\n<style>\n.own { color: red; }\n</style>\n";
     let theme = "{ \"spacing\": { \"2\": \"0.5rem\" }, \"safelist\": [\"own\"] }";
@@ -7977,9 +7977,12 @@ fn a_builtin_jumps_to_its_row_in_the_prelude_document() {
     did_open(&mut client, &uri, "vyrn", &text);
     let _ = read_diags_for(&mut client, "syntax.vyrn");
     let (_, parser) = prelude_row(&mut client, &uri, &text, "syntaxParser(path)", 1);
-    assert_eq!(parser, "fn syntaxParser(String) -> Code", "{parser}");
+    assert_eq!(parser, "fn syntaxParser(path: String) -> Code", "{parser}");
     let (_, reporter) = prelude_row(&mut client, &uri, &text, "syntaxReporter(path)", 1);
-    assert_eq!(reporter, "fn syntaxReporter(String) -> Code", "{reporter}");
+    assert_eq!(
+        reporter, "fn syntaxReporter(path: String) -> Code",
+        "{reporter}"
+    );
 }
 
 /// The generator's path string jumps to the file it names.
@@ -8238,6 +8241,29 @@ fn a_case_arm_shows_its_goal() {
     assert_eq!(g["before"][0]["target"], "oddSum(Zero) == Zero * Zero");
     let hover = hover_value(&mut client, uri, line, ch).expect("a hover on the arm");
     assert!(hover.contains("|- "), "{hover}");
+}
+
+/// `vyrn/runLenses` names each block a command runs, from the parse: not one a comment
+/// spells, and a test by the name `--name` takes.
+#[test]
+fn a_run_lens_stands_over_each_block_the_parser_reads() {
+    let mut client = spawn_client();
+    let uri = "file:///lenses/run.vyrn";
+    let src = "// fn main() { }\nfn main() -> Int64 {\n    return 0\n}\n\n\
+               test \"a \\\"b\\\"\" {\n}\n\nbench \"c\" {\n}\n";
+    did_open(&mut client, uri, "vyrn", src);
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "id": 97, "method": "vyrn/runLenses",
+        "params": { "textDocument": { "uri": uri } }
+    }));
+    assert_eq!(
+        client.read_response(&serde_json::json!(97))["result"],
+        serde_json::json!([
+            { "line": 1, "act": "run", "name": "main" },
+            { "line": 5, "act": "test", "name": "a \"b\"" },
+            { "line": 8, "act": "bench", "name": "c" },
+        ])
+    );
 }
 
 /// `vyrn/theoremLenses` of `uri`, each as its line, title and name.

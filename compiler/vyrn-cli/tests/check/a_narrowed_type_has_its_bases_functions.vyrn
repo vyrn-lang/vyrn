@@ -1,0 +1,47 @@
+// A type over another, with a `where` or without, has the functions of that type. A
+// function or an impl of its own is nearer.
+
+import { print } from "std/io"
+
+protocol Trims {
+    fn trim(self) -> String
+}
+
+type Tone = String where value =~ "soft|solid"
+
+type Plain = String
+
+type Named = String where value.byteLength > 0
+
+impl Named {
+    fn trim(self) -> String {
+        return "own"
+    }
+}
+
+type Kept = String where value.byteLength > 0
+
+impl Trims for Kept {
+    fn trim(self) -> String {
+        return "kept"
+    }
+}
+
+fn tone() -> Tone {
+    return "soft"
+}
+
+fn main() -> Int64 {
+    let t = tone()
+    print(t.startsWith("s"))
+    print(t.replace("o", "0"))
+    print(t.split("f").length)
+    print(tone().trim().toAsciiUpper())
+    let p: Plain = "plain"
+    print(p.endsWith("in"))
+    let n: Named = " a "
+    print(n.trim())
+    let k: Kept = " a "
+    print(k.trim())
+    return 0
+}

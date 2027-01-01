@@ -53,16 +53,22 @@ Heap memory is allocated when a ninth element is added. [std/smallarray](/docs/s
 4. `?? 0` The value for a missing key.
 5. `scores.keys()` The order in which the keys were first added.
 
-In JSON, a map with string keys is an object. See [JSON and validation](/guide/json.html).
+In JSON, a map is an object. Its keys can be strings, integers or `Bool`. See [JSON and validation](/guide/json.html).
 
 ## Count, test and remove {#mapwork}
 
 [mapwork](../../guide/mapwork.vyrn)
 
 1. `Map<Seat, String>` A record is a key if all its fields can be.
-2. `?? 0` The count of a word that appears for the first time.
+2. `(counts[word] ?? 0) += 1` Changes the value in the map. A missing key is added with 0 first.
 3. `counts.entries()` The keys with their values. `for word in counts` visits the keys alone.
 4. `taken.has(` Tests for a key. `taken.remove(k)` removes one.
+
+The same form works for a map of arrays:
+
+[mapgroup](../../guide/mapgroup.vyrn)
+
+1. `?? []).push(` Adds to the array in the map. Nothing is copied or stored back.
 
 `Float64` cannot be a key. `NaN` is not equal to itself, and an entry stored under it could not be found again.
 

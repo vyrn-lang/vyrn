@@ -6,6 +6,7 @@
 //! produces: a floor that never over-counts, kept canonical by `vyrn fmt
 //! --check` in the same CI job.
 
+use crate::common;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -36,16 +37,9 @@ fn reported_passed(output: &str) -> Option<usize> {
         .and_then(|n| n.trim().parse().ok())
 }
 
-/// Every `.vyrn` file directly under `std/`, sorted so a failure names the same
-/// module on every machine.
+/// Every std module, sorted so a failure names the same module on every machine.
 fn std_modules() -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = std::fs::read_dir(repo_root().join("std"))
-        .expect("read std/")
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "vyrn"))
-        .collect();
-    out.sort();
+    let out = common::std_files(&repo_root().join("std"));
     assert!(out.len() > 20, "std/ has only {} modules?", out.len());
     out
 }

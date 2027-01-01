@@ -1,5 +1,41 @@
 # std/static
 
+A router's pages as files, for a host that only serves files: documents, data, relative links, a sitemap, and a check of every link.
+
+The router answers `/docs/std/json` with a document, and the file is
+`docs/std/json.html`; the root is `index.html`. Beside each document goes
+`docs/std/json.data.json`, what the page's soft navigation reads. A link
+from the root, `/style.css` or a route's path, is written relative to its
+document, so the site works under any path and from a disk.
+
+The `assets` are what the pages load: styles, scripts and what a script loads.
+They go to `assets/<version>/`, and the version is a hash of all of them, so a page
+and its assets are always of one version, also when a browser keeps some of them.
+
+```vyrn
+import { StaticSite, writeStatic } from "std/static"
+import { pagesStatic } from "std/ui"
+import { print } from "std/io"
+import { pagePaths, route } from pagesStatic("./routes")
+
+fn main() -> Int64 {
+    let site = StaticSite {
+        route: route,
+        paths: pagePaths(),
+        origin: None,
+        files: [],
+        assets: [],
+        moved: [],
+        stateful: [],
+    }
+    let problems = writeStatic(site, "out")
+    for p in problems {
+        print(p)
+    }
+    return if problems.length > 0 { 1 } else { 0 }
+}
+```
+
 ## FileText
 
 ```vyrn

@@ -12,7 +12,7 @@
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat64, exactInt, parseFloat64, parseInt64 } from "std/num"
+import { appendFloat64, exactInt, parseFloat64Range, signed } from "std/num"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -88,7 +88,7 @@ impl JsonNumber {
         return writtenText(out)
     }
 
-    /// The nearest `Float64`. Too large is `inf`, as `parseFloat64` reads it.
+    /// The nearest `Float64`. Too large is `inf`, as `Float64.parse` reads it.
     fn toFloat64(self) -> Float64 {
         return match self.form {
             PlacedNumber(digits, places) => placedFloat(digits, Int64(places)) ?? textFloat(self.toString()),
@@ -101,7 +101,7 @@ impl JsonNumber {
     fn toInt64(self) -> Option<Int64> {
         return match self.form {
             PlacedNumber(digits, places) => if places == 0 { Some(digits) } else { None },
-            WrittenNumber(text) => parseInt64(text),
+            WrittenNumber(text) => signed(text, 0, text.byteLength, 64),
         }
     }
 }
@@ -131,7 +131,7 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
 }
 
 fn textFloat(text: String) -> Float64 {
-    return parseFloat64(text) ?? panic("json: a JSON number is a float's text")
+    return parseFloat64Range(text, 0, text.byteLength) ?? panic("json: a JSON number is a float's text")
 }
 
 /// What `scanNumber` read: the offset after the number, and in `fault` what is
@@ -653,7 +653,7 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
             """
     }
     if n.kind == "map" {
-        // An `Int64` key is the decimal text `toString` writes.
+        // A key is a `String` or the text `toString` writes.
         let key = if t.nodes[n.args[0]].shape.kind == "String" { vyrn"k" } else { vyrn"k.toString()" }
         return vyrn"""
             VyrnRt_writeMark(out, '{')
@@ -847,14 +847,14 @@ test "a number keeps the text it was written with" {
     for text in texts {
         let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")
         assertEq(n.toString(), text)
-        assertEq(n.toFloat64().toString(), (parseFloat64(text) ?? 0.5).toString())
+        assertEq(n.toFloat64().toString(), (Float64.parse(text) ?? 0.5).toString())
     }
     // A place count is a byte, so the text holds a number past 255 places.
     for zeros in [21, 22, 254, 255, 300] {
         let text = "0.\{"0".repeat(zeros)}7"
         let n = JsonNumber.parse(text) ?? panic("`\{text}` is a number")
         assertEq(n.toString(), text)
-        assertEq(n.toFloat64().toString(), (parseFloat64(text) ?? 0.5).toString())
+        assertEq(n.toFloat64().toString(), (Float64.parse(text) ?? 0.5).toString())
     }
 }
 

@@ -27,7 +27,7 @@ pub(super) struct Turns {
     owner: String,
     line: usize,
     /// The translators that may write them as a kernel, each with the `most` that says so.
-    devices: Vec<(i64, String)>,
+    devices: Vec<(i64, vyrn_lower::lanes::Translator)>,
     /// The arrays they write.
     writes: Vec<Path>,
     /// Those of them whose elements are totals, with the operator that joins two.
@@ -554,6 +554,8 @@ const LAND: &str = TURNS_CALLS[4];
 const ANSWER: &str = TURNS_CALLS[5];
 const CLOSE: &str = TURNS_CALLS[6];
 const UNRUN: &str = TURNS_CALLS[7];
+/// The spans whose words, with those before them, hold a text (`std/turns`, `textEnd`).
+const WHY_SPANS: u32 = 10;
 
 impl Cx<'_> {
     /// The host's function that runs turns in the program's own memory, or the one a trap of
@@ -1000,8 +1002,11 @@ impl Fn_<'_, '_> {
             cx.program, &cx.world, &cx.erased, &body, &to, &t.writes, &t.totals, t.line,
         )?;
         let kernels: Vec<(i64, Arc<_>)> = (t.devices.iter())
-            .map(|(jobs, with)| (*jobs, Arc::new((with.clone(), code.clone()))))
-            .collect();
+            .map(|(jobs, (with, given))| {
+                let given = crate::fncode::given(given.as_ref(), &cx.types)?;
+                Ok((*jobs, Arc::new((with.clone(), code.under(given)))))
+            })
+            .collect::<Result<_, String>>()?;
         let Some((first, _)) = kernels.first() else {
             return internal("a device's turns of no translator", t.line);
         };
@@ -1093,7 +1098,19 @@ impl Fn_<'_, '_> {
         }
         b.ins(&Instruction::Call(run));
         if changes {
-            b.ins(&Instruction::Call(cx.turns(UNRUN)?));
+            // The host writes why into a table with room for the text.
+            let (block, words) = self.work(b, Asked::Why, WHY_SPANS);
+            for k in 2..WORK_HEAD {
+                b.slot(words + 8 * k)
+                    .ins(&Instruction::I64Const(0))
+                    .ins(&Instruction::I64Store(at(0)));
+            }
+            if cx.device_code {
+                b.slot(block)
+                    .ins(&Instruction::Call(host))
+                    .ins(&Instruction::Drop);
+            }
+            b.slot(block).ins(&Instruction::Call(cx.turns(UNRUN)?));
         }
         b.ins(&Instruction::End).ins(&Instruction::Else);
         Ok(())

@@ -1309,6 +1309,7 @@ dependencies = [
  "vyrn-lower",
  "vyrn-prove",
  "vyrn-syntax",
+ "vyrn-x64",
  "wasmtime",
  "webpki-root-certs",
 ]
@@ -1370,6 +1371,17 @@ dependencies = [
 [[package]]
 name = "vyrn-syntax"
 version = "0.0.0"
+
+[[package]]
+name = "vyrn-x64"
+version = "0.0.0"
+dependencies = [
+ "sha2",
+ "vyrn-codegen",
+ "wasm-encoder 0.221.3",
+ "wasmparser 0.263.0",
+ "wasmtime",
+]
 
 [[package]]
 name = "walkdir"

@@ -15,7 +15,6 @@ use common::run_compiled;
 /// `std/runtime`, and the loader injects the modules a program's builtins imply, so the
 /// resolver must answer for any of them. Listed, not walked: `include_str!` takes a literal.
 const STD: &[(&str, &str)] = &[
-    ("std/args.vyrn", include_str!("../../../std/args.vyrn")),
     ("std/arrays.vyrn", include_str!("../../../std/arrays.vyrn")),
     ("std/assert.vyrn", include_str!("../../../std/assert.vyrn")),
     ("std/io.vyrn", include_str!("../../../std/io.vyrn")),
@@ -60,6 +59,17 @@ const STD: &[(&str, &str)] = &[
     ("std/math.vyrn", include_str!("../../../std/math.vyrn")),
     ("std/mem.vyrn", include_str!("../../../std/mem.vyrn")),
     ("std/num.vyrn", include_str!("../../../std/num.vyrn")),
+    ("std/parse.vyrn", include_str!("../../../std/parse.vyrn")),
+    ("std/int64.vyrn", include_str!("../../../std/int64.vyrn")),
+    ("std/uint64.vyrn", include_str!("../../../std/uint64.vyrn")),
+    (
+        "std/float32.vyrn",
+        include_str!("../../../std/float32.vyrn"),
+    ),
+    (
+        "std/float64.vyrn",
+        include_str!("../../../std/float64.vyrn"),
+    ),
     (
         "std/openapi.vyrn",
         include_str!("../../../std/openapi.vyrn"),
@@ -120,9 +130,12 @@ fn run(source: &str) -> Result<i64, String> {
     run_as("main.vyrn", source)
 }
 
-/// The key of a program that calls a builtin only `std/stream` may call, so that it
-/// stands in for that module.
-const STREAM: &str = "std/stream.vyrn";
+/// [`run`] over `source` inside `std/stream`, the one module that sees the box intrinsics.
+fn run_in_stream(source: &str) -> Result<i64, String> {
+    let key = "std/stream.vyrn";
+    let module = STD.iter().find(|(k, _)| *k == key).expect("std/stream").1;
+    run_as(key, &format!("{module}\n{source}"))
+}
 
 /// [`run`], with the program loaded under `key`.
 fn run_as(key: &str, source: &str) -> Result<i64, String> {
@@ -278,13 +291,13 @@ fn write_atomic_replaces_and_leaves_no_tmp() {
     let path = temp_path("wa-ok");
     std::fs::write(path.as_str(), "OLD").unwrap();
     let src = format!(
-        "fn writeAtomic(path: String, content: String) -> Result<Bool, String> {{ \
+        "fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {{ \
                  let tmp = \"\\{{path}}.tmp\" \
                  return match writeFile(tmp, content) {{ \
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"BRANDNEW\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }} import {{ writeFile, renameFile }} from \"std/fs\""
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 1);
     assert_eq!(std::fs::read_to_string(path.as_str()).unwrap(), "BRANDNEW");
@@ -302,13 +315,13 @@ fn write_atomic_failed_temp_leaves_target_unchanged() {
     std::fs::write(path.as_str(), "ORIGINAL").unwrap();
     std::fs::create_dir(&tmp).unwrap(); // writeFile("<path>.tmp") now fails
     let src = format!(
-        "fn writeAtomic(path: String, content: String) -> Result<Bool, String> {{ \
+        "fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {{ \
                  let tmp = \"\\{{path}}.tmp\" \
                  return match writeFile(tmp, content) {{ \
                      Ok(d) => renameFile(tmp, path), Err(w) => Err(w) }} }} \
              fn main() -> Int64 {{ \
                  return match writeAtomic(\"{path}\", \"CLOBBERED\") {{ \
-                     Ok(b) => 1, Err(e) => 0 }} }} import {{ writeFile, renameFile }} from \"std/fs\""
+                     Ok(b) => 1, Err(e) => 0 }} }} import {{ FileError, writeFile, renameFile }} from \"std/fs\""
     );
     // The write reports failure...
     assert_eq!(run(&src).unwrap(), 0);
@@ -351,18 +364,34 @@ fn read_file_rejects_invalid_utf8_canonically_and_keeps_a_nul() {
     std::fs::write(&bad, [0x63u8, 0xE9, 0x21]).unwrap();
     std::fs::write(&nul, [0x61u8, 0x00, 0x62]).unwrap();
     let src = format!(
-        "fn msgOf(r: Result<String, String>) -> String {{ \
-                 return match r {{ Ok(s) => s.byteLength.toString(), Err(e) => e.copy() }} }} \
+        "fn msgOf(r: Result<String, FileError>) -> String {{ \
+                 return match r {{ Ok(s) => s.byteLength.toString(), Err(e) => \"\\{{e}}\" }} }} \
              fn main() -> Int64 {{ \
                  let a = msgOf(readFile(\"{bad}\")) \
                  let b = msgOf(readFile(\"{nul}\")) \
                  if a != \"`{bad}` is not valid UTF-8\" {{ return 1 }} \
                  if b != \"3\" {{ return 2 }} \
-                 return 0 }} import {{ readFile }} from \"std/fs\""
+                 return 0 }} import {{ FileError, readFile }} from \"std/fs\""
     );
     assert_eq!(run(&src).unwrap(), 0);
     let _ = std::fs::remove_file(&bad);
     let _ = std::fs::remove_file(&nul);
+}
+
+/// `Bytes` has a member of the name of the builtin function `bytes`: a bound and
+/// a program's own impl answer the dot call, and `String` keeps the builtin.
+#[test]
+fn a_type_of_the_program_answers_bytes() {
+    let src = "type Packet = { n: Int64 } \
+         impl Bytes for Packet { \
+           fn bytes(self) -> Array<UInt8> { return [UInt8(self.n), 7] } \
+           fn byteLength(self) -> Int64 { return 2 } } \
+         fn last<B: Bytes>(b: B) -> Int64 { let all = b.bytes() return Int64(all[all.length - 1]) } \
+         fn main() -> Int64 { \
+           let raw: Array<UInt8> = [1, 2, 3] \
+           let own = Int64(Packet { n: 100 }.bytes()[0]) \
+           return own + last(\"a!\") + last(raw) + last(Packet { n: 1 }) }";
+    assert_eq!(run(src), Ok(100 + 33 + 3 + 7));
 }
 
 /// `stringFromBytes` is declared in `std/text`, beside its check `stringFault`, so a
@@ -903,38 +932,6 @@ fn a_tag_boxes_string_and_int_distinctly() {
     assert_eq!(run(src).unwrap(), 10);
 }
 
-#[test]
-fn log_level_requires_a_logger() {
-    // Calling a level on a non-Logger is rejected.
-    let src = "fn main() -> Int64 { info(\"notalogger\", \"x\"); return 0; }";
-    assert!(run(src).is_err());
-}
-
-#[test]
-fn invalid_log_level_is_rejected() {
-    let src = "logging { level: loud } fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("log level"));
-}
-
-#[test]
-fn duplicate_logging_block_is_rejected() {
-    let src = "logging { level: info } logging { level: warn } \
-                   fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("duplicate"));
-}
-
-#[test]
-fn unknown_sink_is_rejected() {
-    let src = "logging { sink: syslog } fn main() -> Int64 { return 0; }";
-    assert!(run(src).unwrap_err().contains("sink"));
-}
-
-#[test]
-fn file_sink_needs_a_string_path() {
-    let src = "logging { sink: file(main) } fn main() -> Int64 { return 0; }";
-    assert!(run(src).is_err());
-}
-
 /// The native arena runtime has a fixed 64-slot region stack and traps on a 65th nested
 /// region; depth accumulates across calls.
 #[test]
@@ -1090,15 +1087,15 @@ fn releasing_a_chain_closes_one_stream_per_link() {
                  close(s) i = i + 1 }} \
                return closed }}"
     );
-    assert_eq!(run(&src), Ok(10000));
+    assert_eq!(run_in_stream(&src), Ok(10000));
 }
 
 #[test]
 fn pull_at_an_address_with_no_stream_traps() {
-    // An address is an ordinary `Int64`, so even `std/stream` can hand `pullAt` a
+    // An address is an ordinary `Int64`, so `std/stream` can hand `pullAt` a
     // number. The wording is the compiled backends'.
     let src = "fn main() -> Int64 { let x: Option<Int64> = pullAt(24) return 0 }";
-    match run_as(STREAM, src) {
+    match run_in_stream(src) {
         Err(e) => assert!(e.contains("no stream in this box"), "unexpected trap: {e}"),
         other => panic!("expected a trap, got {other:?}"),
     }
@@ -1108,7 +1105,7 @@ fn pull_at_an_address_with_no_stream_traps() {
                    fn main() -> Int64 { let a = boxStream(fromStep(0, 1, tick)) \
                      let s: Stream<Int64> = unboxStream(a) close(s) \
                      let t: Stream<Int64> = unboxStream(a) close(t) return 0 }";
-    match run_as(STREAM, src) {
+    match run_in_stream(src) {
         Err(e) => assert!(e.contains("no stream in this box"), "unexpected trap: {e}"),
         other => panic!("expected a trap, got {other:?}"),
     }
@@ -1121,7 +1118,7 @@ fn a_box_address_past_the_32_bit_range_traps_rather_than_wrapping() {
     let src = "fn main() -> Int64 { let h = boxStream(fromArray([7, 8])) \
                  let x: Option<Int64> = pullAt(h + 4294967296) \
                  let s: Stream<Int64> = unboxStream(h) close(s) return 0 }";
-    match run_as(STREAM, src) {
+    match run_in_stream(src) {
         Err(e) => assert!(e.contains("no stream in this box"), "unexpected trap: {e}"),
         other => panic!("expected a trap, got {other:?}"),
     }
@@ -1148,7 +1145,7 @@ fn every_released_stream_asks_its_step_to_close_exactly_once() {
                    fn main() -> Int64 { let mut i = 0 \
                      while i < 100000 { let s = fromStep(i, 1, tick) close(s) i = i + 1 } \
                      return closed }";
-    assert_eq!(run(src), Ok(100000));
+    assert_eq!(run_in_stream(src), Ok(100000));
 }
 
 /// A call of an alias of a number is the conversion to that number, through an

@@ -1,0 +1,77 @@
+// A map keeps a hole where a key was removed. A loop that only reads and adds asks
+// once whether there are any, so every loop here runs with holes and without them.
+import { print } from "std/io"
+
+fn total(m: Map<Int64, Int64>) -> Int64 {
+    let mut s = 0
+    for k in m {
+        s = s + k
+    }
+    return s
+}
+
+fn upTo(m: Map<Int64, Int64>, end: Int64) -> Int64 {
+    let mut s = 0
+    for k in m {
+        if k == end { break }
+        if k % 2 == 0 { continue }
+        s = s + k
+    }
+    return s
+}
+
+// One of the two may have holes and the other none.
+fn both(a: Map<Int64, Int64>, b: Map<Int64, Int64>) -> Int64 {
+    let xs = a.keys()
+    let ys = b.keys()
+    let mut s = 0
+    for i in 0..xs.length {
+        if i < ys.length {
+            s = s * 3 + xs[i] - ys[i]
+        }
+    }
+    return s
+}
+
+// The outer loop holds a loop, so only the inner one asks once.
+fn pairs(a: Map<Int64, Int64>, b: Map<Int64, Int64>) -> Int64 {
+    let mut s = 0
+    for x in a {
+        for y in b {
+            s = s + x * y
+        }
+    }
+    return s
+}
+
+fn filled(n: Int64) -> Map<Int64, Int64> {
+    let mut m: Map<Int64, Int64> = [:]
+    for i in 0..n {
+        m[i * 3 + 1] = i
+    }
+    return m
+}
+
+fn show(a: Map<Int64, Int64>, b: Map<Int64, Int64>) {
+    print("\{total(a)} \{upTo(a, 40)} \{both(a, b)} \{pairs(a, b)}")
+}
+
+fn main() -> Int64 {
+    let empty = filled(0)
+    let whole = filled(20)
+    let mut first = filled(20)
+    let _ = first.remove(1)
+    let mut last = filled(20)
+    let _ = last.remove(58)
+    let mut many = filled(20)
+    for i in 0..9 {
+        let _ = many.remove(i * 6 + 4)
+    }
+    show(empty, whole)
+    show(whole, whole)
+    show(whole, first)
+    show(first, whole)
+    show(last, many)
+    show(many, last)
+    return 0
+}

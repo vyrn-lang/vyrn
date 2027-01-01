@@ -47,14 +47,15 @@ use std::sync::Arc;
 
 use vyrn_frontend::ast::{Capability, FnId, NodeId};
 use vyrn_frontend::core::{
-    Arg, Arm, Body, BorrowKind, Name, NameInfo, Old, Op, Payload, Place, Rhs, Site, Spelled, St,
-    Test, Use, Val, Walk,
+    Arg, Arm, Body, BorrowKind, Name, NameInfo, Old, Op, Payload, Place, ReadFrom, Rhs, Site,
+    Spelled, St, Test, Use, Val, Walk,
 };
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::diagnostics::Fix;
 use vyrn_frontend::guard;
 use vyrn_frontend::movecheck::Refusal;
 use vyrn_frontend::own::{Exit, StateCallees};
+use vyrn_frontend::prelude::{self, Away, Spec};
 use vyrn_frontend::rule;
 use vyrn_frontend::rules::Rule;
 
@@ -131,7 +132,8 @@ enum Own {
     /// Consumed, or not yet bound: nothing to release.
     Gone,
     /// Bound to a literal, or an owing name bound to a value made from no
-    /// parts: nothing to release until a store replaces it.
+    /// parts: nothing to release until a store replaces it, or a call that
+    /// takes it by `modify` may have.
     Static,
 }
 
@@ -397,6 +399,21 @@ pub fn modifies(ss: &[St], on: Root, path: &str, names: &[NameInfo]) -> bool {
     walk_writes(ss, on, path, names, None, &StateCallees::new(), true)
 }
 
+/// Whether a row of `ss` hands anything to a `modify` parameter.
+pub fn lends(ss: &[St]) -> bool {
+    ss.iter().any(|s| match s {
+        St::Let(_, Rhs::Call { args, .. })
+        | St::Do {
+            rhs: Rhs::Call { args, .. },
+            ..
+        } => args.iter().any(|(_, c)| *c == Capability::Modify),
+        St::If { then, els, .. } => lends(then) || lends(els),
+        St::Block { body, .. } | St::Loop { body, .. } => lends(body),
+        St::Switch { arms, .. } => arms.iter().any(|a| lends(&a.body)),
+        _ => false,
+    })
+}
+
 fn walk_writes(
     ss: &[St],
     on: Root,
@@ -478,6 +495,26 @@ impl Writes<'_> {
                     || (self.aliased(r) && in_element(path))))
     }
 
+    /// Whether `s` copies the elements of the place asked about back from a device, which writes the
+    /// header of an array it only reads.
+    fn brings_home(&self, s: &St) -> bool {
+        let (St::Let(_, rhs) | St::Do { rhs, .. }) = s else {
+            return false;
+        };
+        let Rhs::Call { callee, args, .. } = rhs else {
+            return false;
+        };
+        let hits = args.iter().any(|(a, _)| match a {
+            Arg::Val(v) => matches!(v, Val::Name(k) if self.under(&Root::N(*k))),
+            Arg::Place(p) => {
+                let (r, path) = root(p);
+                self.hits(&r, &path, false)
+            }
+        });
+        let op = || prelude::intrinsic_op(callee).map(|o| &o.spec);
+        hits && matches!(op(), Some(Spec::Away(Away::Home)))
+    }
+
     fn list(&mut self, ss: &[St]) -> bool {
         let depth = self.depth;
         ss.iter().enumerate().any(|(i, s)| {
@@ -517,6 +554,9 @@ impl Writes<'_> {
                 },
             });
         if hit {
+            return true;
+        }
+        if !self.modify && self.brings_home(s) {
             return true;
         }
         match s {
@@ -589,6 +629,9 @@ struct Kernel<'b> {
     /// The line of the statement being judged and its taker, recorded
     /// against every name it consumes.
     here: usize,
+    /// Whether the statement being judged is a call that waits, so another task
+    /// may store into module state before it ends.
+    waits: bool,
     /// The statement being judged ([`NameInfo::stmt`]).
     stmt: NodeId,
     by: By,
@@ -723,6 +766,15 @@ pub enum TookHow {
     Other,
 }
 
+/// How a write is worded in a refusal: one that another task makes, where `waits`
+/// holds, or this line's.
+fn written(waits: bool) -> &'static str {
+    match waits {
+        true => "may be written by another task during this `await`",
+        false => "is written here",
+    }
+}
+
 fn taker_of(rhs: &Rhs) -> Taker {
     match rhs {
         Rhs::Call { kind, .. } if kind.declared() => Taker::Declared,
@@ -807,6 +859,7 @@ fn run(
         loops: Vec::new(),
         arms: Vec::new(),
         here: 0,
+        waits: false,
         stmt: NodeId::NONE,
         by: By::Nothing,
         made: Vec::new(),
@@ -1085,7 +1138,7 @@ impl<'b> Kernel<'b> {
             })
             .map(|(k, x)| (k, self.alias_text(x)))
             .collect();
-        self.bury(st, dead, || self.src(r).to_string());
+        self.bury(st, dead, false, || self.src(r).to_string());
         if !st.holes(r).contains(&hole) {
             self.leaves_outside(r, n);
             st.hole_taken((r, hole.clone(), self.here, Vec::new()));
@@ -1246,13 +1299,20 @@ impl<'b> Kernel<'b> {
     /// `modify` argument writes what it reads and ends a walked borrow
     /// whatever it holds.
     fn end(&self, st: &mut State, w: Write) {
+        self.end_by(st, w, false);
+    }
+
+    /// [`Kernel::end`] for a write that another task makes during a wait, where
+    /// `waits` holds.
+    fn end_by(&self, st: &mut State, w: Write, waits: bool) {
         // A call that may store into a global writes the whole of it, as a
         // `modify` argument naming it would: the judgment names no place
         // under a global.
         if let Write::State(gs) = w {
+            let waits = self.waits;
             for g in gs {
                 let whole = Arg::Place(Place::Global(g.to_string()));
-                self.end(st, Write::Modify(&whole));
+                self.end_by(st, Write::Modify(&whole), waits);
             }
             return;
         }
@@ -1304,7 +1364,7 @@ impl<'b> Kernel<'b> {
             .map(|(k, x)| (k, self.source_text(st, x)))
             .collect();
         // Spelled as the reader wrote it: `t.xs[..]`, not `t.xs[][..]`.
-        self.bury(st, dead, || match whole {
+        self.bury(st, dead, waits, || match whole {
             Some(n) => self.src(n).to_string(),
             None => self.alias_text(&targets.first),
         });
@@ -1318,14 +1378,20 @@ impl<'b> Kernel<'b> {
 
     /// Ends the aliases `dead`, each beside the place it reads, at a write here of
     /// the place spelled `what`. One ended before stays ended there.
-    fn bury(&self, st: &mut State, dead: Vec<(Name, String)>, what: impl FnOnce() -> String) {
+    fn bury(
+        &self,
+        st: &mut State,
+        dead: Vec<(Name, String)>,
+        waits: bool,
+        what: impl FnOnce() -> String,
+    ) {
         if dead.is_empty() {
             return;
         }
         let what = what();
         for (k, src) in dead {
             if st.dead(k).is_none() {
-                st.set_dead(k, Some((self.here, what.clone(), src)));
+                st.set_dead(k, Some((self.here, what.clone(), src, waits)));
             }
         }
     }
@@ -1449,7 +1515,8 @@ impl<'b> Kernel<'b> {
                         let s = self.place_text(p);
                         let place = self.body.spelled(&g);
                         let here = self.here;
-                        let r = rule!(StateRead, place, s, here, what = &what);
+                        let written = written(self.waits);
+                        let r = rule!(StateRead, place, written, s, here, what = &what);
                         return Err(self.refuse(self.here, r));
                     }
                     (Root::G(_), _) => continue,
@@ -1470,13 +1537,22 @@ impl<'b> Kernel<'b> {
     /// Refuses a read of an alias whose place was written since, at the write,
     /// in the checker's two-line form.
     fn alias_read(&self, st: &State, n: Name, what: &str) -> Result<(), Refusal> {
-        let Some((l, place, src)) = st.dead(n).filter(|_| guard!(AliasRead, true)) else {
+        let Some((l, place, src, waits)) = st.dead(n).filter(|_| guard!(AliasRead, true)) else {
             return Ok(());
         };
         // The way out copies the place the alias reads, where it was bound.
         let at = self.body.names[n.index()].line;
         let (s, here) = (self.src(n), self.here);
-        let r = self.refuse(*l, rule!(AliasRead, place, s, here, what, src, at));
+        // An operand that is the written place itself ([`Builder::settle`]).
+        let info = &self.body.names[n.index()];
+        let operand = info.source.starts_with('@') && matches!(info.read_from, ReadFrom::Name(_));
+        if operand && s == place.as_str() && guard!(OperandChanged, true) {
+            let r = self.refuse(at, rule!(OperandChanged, s, what));
+            let r = self.on(self.body.names[n.index()].stmt, n, r);
+            return Err(Self::fixed(r, self.copy_at_binding(n)));
+        }
+        let written = written(*waits);
+        let r = self.refuse(*l, rule!(AliasRead, place, written, s, here, what, src, at));
         Err(Self::fixed(r, self.copy_at_binding(n)))
     }
 
@@ -2454,6 +2530,10 @@ impl<'b> Kernel<'b> {
                             let r = self.write(st, n);
                             self.takes.set(takes);
                             r?;
+                            // The callee may store a value of its own there.
+                            if st.own(n) == Own::Static {
+                                st.set_own(n, Own::Held);
+                            }
                         }
                     }
                 }
@@ -2510,6 +2590,7 @@ impl<'b> Kernel<'b> {
         self.scope_end(&mut edge, &live, End::Exit(Exit::Cancel, c.site))?;
         (self.here, self.stmt, self.by) = (row.0, row.1, row.2);
         self.takes.set(row.3);
+        self.waits = true;
         Ok(())
     }
 
@@ -2624,6 +2705,10 @@ impl<'b> Kernel<'b> {
             } => kind.stores(),
             _ => false,
         };
+        self.waits = matches!(
+            s,
+            St::Let(_, rhs) | St::Do { rhs, .. } if matches!(rhs, Rhs::Call { awaits: Some(_), .. })
+        );
         match s {
             St::Let(n, rhs) => {
                 self.here = self.body.names[n.index()].line;
@@ -2818,7 +2903,7 @@ impl<'b> Kernel<'b> {
                     if back {
                         self.read(st, value)?;
                         let place = self.place_text(place);
-                        st.set_dead(*m, Some((self.here, place.clone(), place)));
+                        st.set_dead(*m, Some((self.here, place.clone(), place, false)));
                         return Ok(());
                     }
                 }

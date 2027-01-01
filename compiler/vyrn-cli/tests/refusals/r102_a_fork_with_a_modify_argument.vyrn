@@ -1,7 +1,8 @@
+import { Duration } from "std/duration"
 import { sleep, join } from "std/task"
 
 fn fill(xs: modify Array<Int64>, ms: Int64) -> Int64 {
-    await sleep(ms)
+    await sleep(Duration.millis(ms))
     xs.push(ms)
     return ms
 }

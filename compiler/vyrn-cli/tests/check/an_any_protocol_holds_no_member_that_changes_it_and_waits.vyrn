@@ -1,4 +1,5 @@
 // A cancelled wait would leave the value taken out of its place.
+import { Duration } from "std/duration"
 import { sleep } from "std/task"
 protocol Step {
     fn step(modify self) -> Int64
@@ -6,7 +7,7 @@ protocol Step {
 type A = { n: Int64 }
 impl Step for A {
     fn step(modify self) -> Int64 {
-        await sleep(1)
+        await sleep(Duration.millis(1))
         self.n += 1
         return self.n
     }

@@ -43,6 +43,19 @@ fn mark_member_type_params(ty: &mut Type) {
     });
 }
 
+/// Records which parameter of the impl's type `ty` each of the impl's `tps`
+/// stands for ([`TypeParam::of`]).
+fn stand_for(tps: &mut [TypeParam], ty: &Type) {
+    let Type::App(_, args) = ty else { return };
+    for tp in tps {
+        tp.of = args.iter().position(|a| match a {
+            Arg::Type(Type::Param(n) | Type::Named(n)) => *n == tp.name,
+            Arg::Const(n) => n.as_param().is_some_and(|p| *p == tp.name),
+            _ => false,
+        });
+    }
+}
+
 /// Parses the grammar alone: no prelude, no module-declared method names, no
 /// `impl` flattening. [`crate::prelude::type_decls`] parses `prelude.vyrn` through
 /// this, because the prelude is what [`parse_accum`] adds.
@@ -153,17 +166,13 @@ impl Skimmed {
     }
 
     /// Every identifier a skimmed body spells, and `.f` for each function `f`
-    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`],
-    /// [`crate::prelude::TYPE_HOME_BUILT_FNS`]) it calls after a `.`, as a
+    /// of a language type's `impl` ([`crate::prelude::TYPE_HOME_FNS`]) it calls after a `.`, as a
     /// dot call or a `T.f` call does. A field of its name (`bd.fold`) is no
     /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
     /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
     /// in an `impl` of `T`.
     pub fn idents(&self) -> HashSet<String> {
-        let homes = crate::prelude::TYPE_HOME_FNS
-            .iter()
-            .chain(crate::prelude::TYPE_HOME_BUILT_FNS);
-        let home_fn = |s: &str| homes.clone().any(|(_, f)| *f == s);
+        let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
         let mut out = HashSet::new();
         let mut buf = String::new();
         for (_, _, range, head) in &self.bodies {
@@ -992,12 +1001,15 @@ fn build(
         benches: Vec::new(),
         theorems: Vec::new(),
         lemmas: Vec::new(),
+        swaps: Vec::new(),
         theorem_imports: Default::default(),
         logic: None,
+        module_to: Default::default(),
+        module_to_line: 0,
         instance_state: std::sync::Arc::default(),
-        log_level: DEFAULT_LOG_LEVEL,
-        log_sink: LogSink::Stderr,
+        // The loader fills this once every module is linked.
         keyed: false,
+        anys: Default::default(),
         words: Vec::new(),
         host: Host::default(),
         module_hashes: std::collections::BTreeMap::new(),
@@ -1021,13 +1033,18 @@ fn build(
     let mut bodies = Vec::new();
     let events = std::mem::take(&mut run.events);
     let mut b = Build::take(tokens, &mut run.holes, &events, answers);
+    (program.module_to, program.module_to_line) = b.module_to();
     while b.at < events.len() {
         b.aliases.clear();
         b.item(&mut program, &mut bodies, imported, &run.skips);
         b.at += 1;
     }
     std::mem::take(&mut b.consts).release();
+    if !program.module_to.is_empty() {
+        program.narrow_exports();
+    }
     program.keyed = b.keyed;
+    program.anys = b.anys;
     program.words = b.words;
     (program, bodies)
 }
@@ -1098,6 +1115,11 @@ struct Build<'a> {
     consts: Params,
     /// [`Program::keyed`].
     keyed: bool,
+    /// The type arguments read so far of each type still open, the innermost last, so a
+    /// type allocates no list to gather them.
+    args: Vec<Arg>,
+    /// [`Program::anys`].
+    anys: std::collections::BTreeSet<String>,
     /// [`Program::words`].
     words: Vec<(usize, usize)>,
 }
@@ -1235,6 +1257,8 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::lease(),
             keyed: false,
+            args: Vec::new(),
+            anys: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1257,6 +1281,8 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: Params::default(),
             keyed: false,
+            args: Vec::new(),
+            anys: Default::default(),
             words: Vec::new(),
         }
     }
@@ -1611,6 +1637,11 @@ impl<'a> Build<'a> {
                 g.doc = doc;
                 program.globals.push(g);
             }
+            _ if self.at_word("setting") => {
+                let mut g = self.global_decl();
+                (g.doc, g.setting) = (doc, true);
+                program.globals.push(g);
+            }
             _ if self.at_word("contract") => {
                 let mut c = self.contract_decl();
                 c.doc = doc;
@@ -1687,7 +1718,6 @@ impl<'a> Build<'a> {
                 f.export_to = export_to;
                 program.functions.push(f);
             }
-            _ if self.at_word("logging") => self.logging_config(program),
             _ if self.at_word("theorem") => {
                 let mut t = self.theorem(doc);
                 t.exported = exported;
@@ -1775,16 +1805,35 @@ impl<'a> Build<'a> {
         out
     }
 
-    /// The paths of an `export to "a", "b"` clause; empty without one.
-    fn export_to(&mut self) -> Vec<String> {
-        let mut out = Vec::new();
-        if self.eat_word("to") {
-            out.push(self.plain_str());
-            while self.eat(&Tok::Comma) {
-                out.push(self.plain_str());
-            }
+    /// The paths of the file's `export module to "a", "b"`; empty without one, and the cursor
+    /// stays at the first item then.
+    fn module_to(&mut self) -> (std::sync::Arc<[String]>, usize) {
+        let start = self.at;
+        // A step over a doc leaves its text to the item that owns it.
+        while matches!(self.peek(), Tok::Doc(_)) {
+            self.at += 1;
         }
-        out
+        if !self.eat(&Tok::Export) || !self.at_word("module") {
+            self.at = start;
+            return Default::default();
+        }
+        let line = self.line();
+        self.at += 1;
+        let to = self.export_to();
+        self.eat_semi();
+        (to, line)
+    }
+
+    /// The paths of an `export to "a", "b"` clause; empty without one.
+    fn export_to(&mut self) -> std::sync::Arc<[String]> {
+        if !self.eat_word("to") {
+            return Default::default();
+        }
+        let mut out = vec![self.plain_str()];
+        while self.eat(&Tok::Comma) {
+            out.push(self.plain_str());
+        }
+        out.into()
     }
 
     /// `protocol Name { type A  fn m(self, p: T, ..) -> R; .. }`: method
@@ -1920,7 +1969,7 @@ impl<'a> Build<'a> {
         }
         ProtocolDecl {
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             name,
             doc: None,
@@ -2013,7 +2062,7 @@ impl<'a> Build<'a> {
         ContractDecl {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             members,
@@ -2133,11 +2182,12 @@ impl<'a> Build<'a> {
         skips: &[std::ops::Range<usize>],
         bodies: &mut Vec<SkimmedBody>,
         (line, col): (usize, usize),
-        type_params: Vec<TypeParam>,
+        mut type_params: Vec<TypeParam>,
         type_bounds: crate::ast::Bounds,
     ) {
         if !matches!(self.peek_next(), Tok::For) {
             let ty = self.type_();
+            stand_for(&mut type_params, &ty);
             let key = crate::types::owner_key(&ty)
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
@@ -2172,6 +2222,7 @@ impl<'a> Build<'a> {
         let protocol = self.ident();
         self.eat(&Tok::For);
         let ty = self.type_();
+        stand_for(&mut type_params, &ty);
         let head = Some(((line, col), (self.line(), self.col())));
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
@@ -2374,7 +2425,7 @@ impl<'a> Build<'a> {
         (
             Function {
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 name,
                 doc: None,
@@ -2401,25 +2452,6 @@ impl<'a> Build<'a> {
             },
             result_cap,
         )
-    }
-
-    /// `logging { level: <name>, sink: <dest> }`, each field optional.
-    fn logging_config(&mut self, program: &mut Program) {
-        self.at += 1;
-        self.eat(&Tok::LBrace);
-        while !self.eat(&Tok::RBrace) {
-            let key = self.ident();
-            self.eat(&Tok::Colon);
-            match key.as_str() {
-                "level" => {
-                    let name = self.ident();
-                    program.log_level = log_level_ordinal(&name)
-                        .unwrap_or_else(|| unreachable!("the grammar names each level"));
-                }
-                _ => program.log_sink = self.log_sink(),
-            }
-            self.eat(&Tok::Comma);
-        }
     }
 
     /// `theorem name<T>(params) where claim { tactics }`.
@@ -2450,7 +2482,7 @@ impl<'a> Build<'a> {
             tactics,
             is_intrinsic: false,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             of: None,
             given_by: None,
             module: None,
@@ -2571,20 +2603,6 @@ impl<'a> Build<'a> {
         out
     }
 
-    fn log_sink(&mut self) -> LogSink {
-        let name = self.ident();
-        match name.as_str() {
-            "stderr" => LogSink::Stderr,
-            "stdout" => LogSink::Stdout,
-            _ => {
-                self.eat(&Tok::LParen);
-                let path = self.plain_str();
-                self.eat(&Tok::RParen);
-                LogSink::File(path)
-            }
-        }
-    }
-
     /// `import { a, b } from "path"`; `from` is contextual. `import type { .. }`
     /// marks a JSON Schema import; the loader dispatches on the path's extension.
     /// `import * as ns from <source>` binds one name and adds none of the target's
@@ -2665,7 +2683,7 @@ impl<'a> Build<'a> {
                     limit: None,
                     released: false,
                     exported: false,
-                    export_to: Vec::new(),
+                    export_to: Default::default(),
                     module: None,
                     name: synthetic.clone(),
                     doc: None,
@@ -2692,7 +2710,7 @@ impl<'a> Build<'a> {
                 released: false,
                 name,
                 exported: false,
-                export_to: Vec::new(),
+                export_to: Default::default(),
                 module: None,
                 doc: None,
                 type_params: t.type_params,
@@ -2820,28 +2838,30 @@ impl<'a> Build<'a> {
                         bounds.push(self.type_bound());
                     }
                     if let Some(b) = bounds.first() {
-                        if kind == crate::ast::Kind::Type {
+                        if kind == crate::ast::Kind::Type && bounds.len() == 1 {
                             kind = crate::ast::Kind::of_bound(&b.protocol);
                         }
                         if matches!(kind, crate::ast::Kind::Type | crate::ast::Kind::Ctor) {
                             type_bounds.insert(name.clone(), bounds);
                         }
                     }
-                    if self.eat(&Tok::Eq) {
-                        default = Some(match self.peek() {
-                            Tok::True | Tok::False => {
-                                let b = matches!(self.peek(), Tok::True);
-                                self.at += 1;
-                                Arg::Bool(b)
-                            }
-                            _ => Arg::Const(self.const_sum()),
-                        });
-                    }
+                }
+                if self.eat(&Tok::Eq) {
+                    let mark = self.scope(&type_params);
+                    default = Some(match (self.type_arg(), kind.int_type()) {
+                        // An integer parameter's name is a constant's.
+                        (Arg::Type(Type::Named(n)), Some(_)) => {
+                            Arg::Const(Norm::param(n.to_string()))
+                        }
+                        (a, _) => a,
+                    });
+                    self.consts.close(mark);
                 }
                 type_params.push(TypeParam {
                     name,
                     kind,
                     default,
+                    of: None,
                     refined: None,
                 });
                 self.eat(&Tok::Comma);
@@ -2983,7 +3003,8 @@ impl<'a> Build<'a> {
             let Tok::Int(v) = self.advance() else {
                 unreachable!("peeked an integer")
             };
-            return Norm::lit(i128::from(v));
+            // The token holds the 64 bits, and a sign is no part of it.
+            return Norm::lit(i128::from(v as u64));
         }
         let word = self.at_word(Norm::MIN) || self.at_word(Norm::MAX);
         let name = self.ident();
@@ -3129,7 +3150,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3288,7 +3309,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported: false,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params,
@@ -3417,7 +3438,7 @@ impl<'a> Build<'a> {
         Function {
             name,
             exported,
-            export_to: Vec::new(),
+            export_to: Default::default(),
             module: None,
             doc: None,
             type_params: Vec::new(),
@@ -3517,35 +3538,46 @@ impl<'a> Build<'a> {
             };
             return Type::Fn(params, Box::new(ret));
         }
-        if let Event::Word(_) = self.event() {
-            let name = self.spelling();
-            if name == "any" {
-                let mut of = self.ident();
-                while self.eat(&Tok::Dot) {
-                    of = format!("{of}.{}", self.ident());
-                }
-                return Type::Named(crate::any::name(&of).into());
+        if self.at_word("any") {
+            self.at += 1;
+            let mut of = self.ident();
+            while self.eat(&Tok::Dot) {
+                of = format!("{of}.{}", self.ident());
             }
-            return self.named_type(&name);
+            let any = Type::Named(crate::any::name(&of).into());
+            self.anys.insert(of);
+            return any;
         }
         // `ns.User` / `ns.Box<T>`: the loader checks `ns` and rewrites the
         // dotted name to the resolved declaration, so no later pass sees a dot.
         // A module names few types often, so each name is allocated once.
         let mut full = crate::lexer::shared(self.spelling().as_str());
         while self.eat(&Tok::Dot) {
-            full = format!("{full}.{}", self.ident()).into();
+            full = format!("{full}.{}", self.spelling().as_str()).into();
         }
-        if self.eat(&Tok::Lt) {
-            let mut args = Vec::new();
-            while !self.eat_close() {
-                args.push(self.type_arg());
-                self.eat(&Tok::Comma);
+        let from = self.args.len();
+        let applied = self.eat(&Tok::Lt);
+        while applied && !self.eat_close() {
+            let a = self.type_arg();
+            self.args.push(a);
+            self.eat(&Tok::Comma);
+        }
+        let t = crate::spelled::written(&full, &mut self.args[from..]);
+        let args = self.args.drain(from..);
+        if let Some(t) = t {
+            drop(args);
+            if let Some((key, _)) = t.map_of() {
+                self.keyed |= !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), key);
             }
-            // No grammar word: a module's own `Int` wins, as std/arith's does.
+            return t;
+        }
+        if applied {
+            // A module's own `Int` wins, as std/arith's does.
+            let args: Args = args.collect();
             if let ([Arg::Const(n)], true) = (args.as_slice(), self.sizes(&full)) {
-                return Type::sized(full.as_str() == "Int", n.clone());
+                return Type::sized(&*full == "Int", n.clone());
             }
-            return Type::App(Head::Decl(full), args.into());
+            return Type::App(Head::Decl(full), args);
         }
         Type::Named(full)
     }
@@ -3569,118 +3601,6 @@ impl<'a> Build<'a> {
         };
         self.at += 1;
         Some(l)
-    }
-
-    /// The type a constructor or primitive word spells, the word consumed.
-    fn named_type(&mut self, name: &str) -> Type {
-        let one = |b: &mut Self| {
-            b.eat(&Tok::Lt);
-            let inner = b.type_();
-            b.eat_close();
-            inner
-        };
-        let two = |b: &mut Self| {
-            b.eat(&Tok::Lt);
-            let a = b.type_();
-            b.eat(&Tok::Comma);
-            let c = b.type_();
-            b.eat_close();
-            (a, c)
-        };
-        let int = |bits, signed| Type::IntN { bits, signed };
-        match name {
-            // `Int64` is the default integer, but always written: there is no unsized
-            // `Int`.
-            "Int64" => Type::Int,
-            "Int8" => int(8, true),
-            "Int16" => int(16, true),
-            "Int32" => int(32, true),
-            "UInt8" => int(8, false),
-            "UInt16" => int(16, false),
-            "UInt32" => int(32, false),
-            "UInt64" => int(64, false),
-            "Float64" => Type::Float,
-            "Float32" => Type::Float32,
-            "Bool" => Type::Bool,
-            "Prop" => Type::PROP,
-            "String" => Type::string(),
-            "Unit" => Type::Unit,
-            "Logger" => Type::Logger,
-            // `Stream<T>`: linear, disposed exactly once; movecheck checks it.
-            "Stream" => Type::stream(one(self)),
-            "Task" => Type::task(one(self)),
-            "Array" => {
-                self.eat(&Tok::Lt);
-                let inner = self.type_();
-                let size = self.eat(&Tok::Comma).then(|| self.type_arg());
-                self.eat_close();
-                match size {
-                    Some(n) => Type::App(
-                        Head::Intrinsic(Intrinsic::ArrayN),
-                        [Arg::Type(inner), n].into(),
-                    ),
-                    None => Type::array(inner),
-                }
-            }
-            // `BoundedArray<T, N>`: up to `N` elements, in place.
-            "BoundedArray" | "Simd" => {
-                self.eat(&Tok::Lt);
-                let inner = self.type_();
-                self.eat(&Tok::Comma);
-                let n = self.type_arg();
-                self.eat_close();
-                let k = match name {
-                    "Simd" => Intrinsic::Simd,
-                    _ => Intrinsic::BoundedArray,
-                };
-                Type::App(Head::Intrinsic(k), [Arg::Type(inner), n].into())
-            }
-            "SimdMask" => {
-                self.eat(&Tok::Lt);
-                let n = self.type_arg();
-                self.eat_close();
-                Type::App(Head::Intrinsic(Intrinsic::SimdMask), [n].into())
-            }
-            // `Map<K, V>`: insertion-ordered. The checker enforces the key
-            // rule, because a validated string type resolves to `String` only there.
-            "Map" => {
-                let (key, val) = two(self);
-                self.keyed |=
-                    !crate::prelude::built_in(crate::prelude::Role::Hashable.name(), &key);
-                Type::map(key, val)
-            }
-            // Compile-time transformers.
-            "Omit" | "Pick" => {
-                self.eat(&Tok::Lt);
-                let base = Box::new(self.type_());
-                let mut keys = Vec::new();
-                while self.eat(&Tok::Comma) {
-                    keys.push(self.ident());
-                }
-                self.eat_close();
-                if name == "Omit" {
-                    Type::Omit(base, keys)
-                } else {
-                    Type::Pick(base, keys)
-                }
-            }
-            "Merge" => {
-                let (a, b) = two(self);
-                Type::Merge(Box::new(a), Box::new(b))
-            }
-            "Partial" => Type::Partial(Box::new(one(self))),
-            // Records are immutable, so `Readonly<T>` is `T`.
-            "Readonly" => one(self),
-            // An ambient sum, at the arguments its declaration takes.
-            other => match crate::sums::named(other) {
-                Some(sum) if sum.params.len() == 1 => sum.of([one(self)]),
-                Some(sum) => {
-                    let (a, c) = two(self);
-                    sum.of([a, c])
-                }
-                None => unreachable!("the grammar's type word is `{other}`"),
-            },
-        }
     }
 
     // Statements.
@@ -3734,6 +3654,7 @@ impl<'a> Build<'a> {
             doc: None,
             module: None,
             line,
+            setting: false,
             held: None,
         }
     }
@@ -4817,10 +4738,13 @@ impl<'a> Build<'a> {
             cases: 0,
             consts: std::mem::take(&mut self.consts),
             keyed: self.keyed,
+            args: Vec::new(),
+            anys: std::mem::take(&mut self.anys),
             words: Vec::new(),
         };
         let e = sub.expr();
         self.keyed = sub.keyed;
+        self.anys = std::mem::take(&mut sub.anys);
         self.aliases = sub.aliases;
         self.consts = sub.consts;
         e
@@ -5250,7 +5174,6 @@ mod tests {
             &["protocol P { ", " }"],
             &["contract C { ", " }"],
             &["contract C { fn m(", ") }"],
-            &["logging { ", " }"],
             &["import { ", " } from \"x\""],
             &["import { a } from ", ""],
             &["import * as a from ", "(1)"],
@@ -5749,11 +5672,26 @@ test \"t\" {{ assert(c(1) == 1) }}"
         );
         let g = p.functions.iter().find(|f| f.name == "g").unwrap();
         assert!(g.is_gen && g.exported);
-        assert_eq!(g.export_to, ["./a", "std/b"]);
+        assert_eq!(*g.export_to, ["./a", "std/b"]);
         assert!(p
             .type_decls
             .iter()
             .any(|t| t.name == "to" && t.export_to.is_empty()));
+    }
+
+    /// `export module to` narrows each export that names no importers, and is a name elsewhere.
+    #[test]
+    fn module_to_narrows_the_exports_of_the_file() {
+        let p = parse_src(
+            "/// What the module is.\n\nexport module to \"./a\", \"std/b\"\n\
+             export fn f(module: Int64) -> Int64 { return module }\n\
+             export to \"./c\" type T = Int64\n\
+             fn own() {}",
+        );
+        assert_eq!(*p.module_to, ["./a", "std/b"]);
+        assert_eq!(*p.functions[0].export_to, ["./a", "std/b"]);
+        assert_eq!(*p.type_decls[0].export_to, ["./c"]);
+        assert!(p.functions[1].export_to.is_empty());
     }
 
     #[test]
