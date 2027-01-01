@@ -667,6 +667,210 @@ pub(super) fn leaves(ss: &[Stmt]) -> bool {
     })
 }
 
+/// The rules that say what a slice needs, as a graph each place of which holds once
+/// enough of the places that lead to it do. Each place is visited once, however many
+/// rows and branches a body has.
+#[derive(Default)]
+struct Needs {
+    /// How many more places have to lead to this one before it holds.
+    left: Vec<u8>,
+    leads: Vec<Vec<usize>>,
+    /// The two places of a unit: that it is needed, and that what it is set from, over
+    /// every row that sets it, reads a needed unit.
+    units: std::collections::HashMap<Unit, [usize; 2]>,
+    start: Vec<usize>,
+}
+
+/// Where a row stands: the innermost branch around it, as the place its test reads a
+/// needed unit and the place it writes one.
+type Under = Option<[usize; 2]>;
+
+impl Needs {
+    /// The units `ss` needs for the goals [`sliced`] names.
+    fn of(ss: &[Stmt], all: bool) -> std::collections::BTreeSet<Unit> {
+        let mut g = Needs::default();
+        g.rows(ss, all, None);
+        let mut held = vec![false; g.left.len()];
+        let mut todo = std::mem::take(&mut g.start);
+        while let Some(at) = todo.pop() {
+            if g.left[at] > 1 {
+                g.left[at] -= 1;
+            } else if !std::mem::replace(&mut held[at], true) {
+                todo.extend(&g.leads[at]);
+            }
+        }
+        let needed = g.units.into_iter().filter(|(_, [need, _])| held[*need]);
+        needed.map(|(u, _)| u).collect()
+    }
+
+    fn place(&mut self, of: u8) -> usize {
+        self.left.push(of);
+        self.leads.push(Vec::new());
+        self.left.len() - 1
+    }
+
+    fn unit(&mut self, u: Unit) -> [usize; 2] {
+        if let Some(at) = self.units.get(&u) {
+            return *at;
+        }
+        let at = [self.place(1), self.place(1)];
+        self.leads[at[0]].push(at[1]);
+        self.units.insert(u, at);
+        at
+    }
+
+    /// Once `from` holds, or from the start, each of `units` is needed.
+    fn needs(&mut self, from: Option<usize>, units: &std::collections::BTreeSet<Unit>) {
+        for u in units {
+            let [need, _] = self.unit(*u);
+            match from {
+                Some(from) => self.leads[from].push(need),
+                None => self.start.push(need),
+            }
+        }
+    }
+
+    /// Any of `when` needed makes each of `units` needed.
+    fn ties<'u>(
+        &mut self,
+        when: impl IntoIterator<Item = &'u Unit>,
+        units: &std::collections::BTreeSet<Unit>,
+    ) {
+        let rule = self.place(1);
+        for u in when {
+            let [need, _] = self.unit(*u);
+            self.leads[need].push(rule);
+        }
+        self.needs(Some(rule), units);
+    }
+
+    fn rows(&mut self, ss: &[Stmt], all: bool, under: Under) {
+        use std::collections::BTreeSet;
+        let of_poly = |p: &Poly| {
+            let mut u = BTreeSet::new();
+            poly_units(p, &mut u);
+            u
+        };
+        let of_ex = |e: &Ex| {
+            let mut u = BTreeSet::new();
+            ex_units(e, &mut u);
+            u
+        };
+        for s in ss {
+            if let Some([_, wrote]) = under {
+                let mut w = BTreeSet::new();
+                match s {
+                    // Their own rows say what they write.
+                    Stmt::Block(_) | Stmt::Loop { .. } | Stmt::Ite(..) => {}
+                    s => writes(s, &mut w),
+                }
+                for u in w {
+                    let [need, _] = self.unit(u);
+                    self.leads[need].push(wrote);
+                }
+            }
+            match s {
+                Stmt::Check(ps, Raises::Where, _) => {
+                    ps.iter().for_each(|p| self.needs(None, &of_poly(p)));
+                }
+                Stmt::Check(ps, ..) if all => {
+                    ps.iter().for_each(|p| self.needs(None, &of_poly(p)));
+                }
+                Stmt::Ret(e) if all => self.needs(None, &of_ex(e)),
+                // An assumption that ties a needed unit to others needs them,
+                // and one of an array's elements where they are needed.
+                Stmt::Assume(ps, qs) => {
+                    for q in qs {
+                        let u = quant_units(q);
+                        // A fact that binds nothing says something of what
+                        // it concludes on, once its premises are known.
+                        let mut when: BTreeSet<Unit> = u.iter().copied().collect();
+                        when.retain(|x| matches!(x, Unit::Elems(_)));
+                        if q.k == Quant::NONE {
+                            q.body.iter().for_each(|p| poly_units(p, &mut when));
+                        }
+                        self.ties(&when, &u);
+                    }
+                    for p in ps {
+                        let u = of_poly(p);
+                        self.ties(&u, &u);
+                    }
+                }
+                Stmt::Set(x, e) => {
+                    let [need, reads] = self.unit(Unit::Name(*x));
+                    let from = of_ex(e);
+                    self.needs(Some(need), &from);
+                    for u in &from {
+                        let [_, other] = self.unit(*u);
+                        self.leads[other].push(reads);
+                    }
+                    // Each test the row runs under decides its value too.
+                    if let Some([tested, _]) = under {
+                        self.leads[tested].push(reads);
+                    }
+                }
+                Stmt::Store(a, i, v) => {
+                    let mut u = of_ex(i);
+                    ex_units(v, &mut u);
+                    self.ties(&[Unit::Elems(*a)], &u);
+                }
+                Stmt::Push(a, v) => self.ties(&[Unit::Elems(*a)], &of_ex(v)),
+                Stmt::Ite(c, a, b) => {
+                    let test = of_ex(c);
+                    // A branch that leaves the rows decides what runs after.
+                    // Otherwise the test matters only where a branch writes a
+                    // needed unit or shows a goal, and the test reads, through
+                    // what sets it, a unit a goal needs: one that reads none
+                    // may pick either branch, which every run of the rows
+                    // still is.
+                    if leaves(a) || leaves(b) {
+                        self.needs(None, &test);
+                    }
+                    let (own, tested, wrote) = (self.place(1), self.place(1), self.place(1));
+                    for u in &test {
+                        let [_, reads] = self.unit(*u);
+                        self.leads[reads].push(own);
+                    }
+                    self.leads[own].push(tested);
+                    if let Some([around, outer]) = under {
+                        self.leads[around].push(tested);
+                        self.leads[wrote].push(outer);
+                    }
+                    let goal = shows(a, all) || shows(b, all);
+                    let rule = self.place(if goal { 1 } else { 2 });
+                    self.leads[own].push(rule);
+                    if !goal {
+                        self.leads[wrote].push(rule);
+                    }
+                    self.needs(Some(rule), &test);
+                    // What a branch assumes of a needed unit is known only
+                    // where its test holds.
+                    let mut assumed = BTreeSet::new();
+                    for s in a.iter().chain(b) {
+                        if let Stmt::Assume(ps, _) = s {
+                            ps.iter().for_each(|p| poly_units(p, &mut assumed));
+                        }
+                    }
+                    self.ties(&assumed, &test);
+                    self.rows(a, all, Some([tested, wrote]));
+                    self.rows(b, all, Some([tested, wrote]));
+                }
+                Stmt::Loop { inv, body, .. } => {
+                    // That a length lies in its range is true of any array, so
+                    // only what reads the array needs it.
+                    if all {
+                        let goals = inv.iter().filter(|p| !p.of_a_length());
+                        goals.for_each(|p| self.needs(None, &of_poly(p)));
+                    }
+                    self.rows(body, all, under);
+                }
+                Stmt::Block(b) => self.rows(b, all, under),
+                _ => {}
+            }
+        }
+    }
+}
+
 /// `ss` cut to what its goals read: the units the goals read, and each unit
 /// a write into a needed unit reads, and the condition of a branch that
 /// writes one, leaves the rows or shows a goal. A goal is an invariant's
@@ -678,121 +882,6 @@ pub(super) fn leaves(ss: &[Stmt]) -> bool {
 /// read one value.
 pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     use std::collections::BTreeSet;
-    type Defs = std::collections::HashMap<Unit, BTreeSet<Unit>>;
-    // What each name is set from, over every row that sets it: the value's
-    // units and those of each test the row runs under.
-    fn defs(ss: &[Stmt], under: &BTreeSet<Unit>, out: &mut Defs) {
-        for s in ss {
-            match s {
-                Stmt::Set(x, e) => {
-                    let to = out.entry(Unit::Name(*x)).or_default();
-                    ex_units(e, to);
-                    to.extend(under);
-                }
-                Stmt::Ite(c, a, b) => {
-                    let mut under = under.clone();
-                    ex_units(c, &mut under);
-                    defs(a, &under, out);
-                    defs(b, &under, out);
-                }
-                Stmt::Loop { body: b, .. } | Stmt::Block(b) => defs(b, under, out),
-                _ => {}
-            }
-        }
-    }
-    fn grow(ss: &[Stmt], need: &mut BTreeSet<Unit>, all: bool, defs: &Defs) {
-        for s in ss {
-            match s {
-                Stmt::Check(ps, Raises::Where, _) => ps.iter().for_each(|p| poly_units(p, need)),
-                Stmt::Check(ps, ..) if all => ps.iter().for_each(|p| poly_units(p, need)),
-                Stmt::Ret(e) if all => ex_units(e, need),
-                // An assumption that ties a needed unit to others needs them,
-                // and one of an array's elements where they are needed.
-                Stmt::Assume(ps, qs) => {
-                    for q in qs {
-                        let u = quant_units(q);
-                        let elems = |x: &Unit| matches!(x, Unit::Elems(_));
-                        // A fact that binds nothing says something of what
-                        // it concludes on, once its premises are known.
-                        let mut says = BTreeSet::new();
-                        if q.k == Quant::NONE {
-                            q.body.iter().for_each(|p| poly_units(p, &mut says));
-                        }
-                        let read = |x: &Unit| need.contains(x);
-                        if u.iter().any(|x| elems(x) && read(x)) || says.iter().any(read) {
-                            need.extend(u);
-                        }
-                    }
-                    for p in ps {
-                        let mut u = BTreeSet::new();
-                        poly_units(p, &mut u);
-                        if u.iter().any(|x| need.contains(x)) {
-                            need.extend(u);
-                        }
-                    }
-                }
-                Stmt::Set(x, e) if need.contains(&Unit::Name(*x)) => ex_units(e, need),
-                Stmt::Store(a, i, v) if need.contains(&Unit::Elems(*a)) => {
-                    ex_units(i, need);
-                    ex_units(v, need);
-                }
-                Stmt::Push(a, v) if need.contains(&Unit::Elems(*a)) => ex_units(v, need),
-                Stmt::Ite(c, a, b) => {
-                    // A branch that leaves the rows decides what runs after.
-                    // Otherwise the test matters only where a branch writes a
-                    // needed unit or shows a goal, and the test reads, through
-                    // what sets it, a unit a goal needs: one that reads none
-                    // may pick either branch, which every run of the rows
-                    // still is.
-                    let mut read = BTreeSet::new();
-                    ex_units(c, &mut read);
-                    let mut todo: Vec<Unit> = read.iter().copied().collect();
-                    while let Some(x) = todo.pop() {
-                        for y in defs.get(&x).into_iter().flatten() {
-                            if read.insert(*y) {
-                                todo.push(*y);
-                            }
-                        }
-                    }
-                    let mut w = BTreeSet::new();
-                    a.iter().chain(b).for_each(|s| writes(s, &mut w));
-                    let matters =
-                        w.iter().any(|u| need.contains(u)) || shows(a, all) || shows(b, all);
-                    // What a branch assumes of a needed unit is known only
-                    // where its test holds.
-                    let known = a.iter().chain(b).any(|s| match s {
-                        Stmt::Assume(ps, _) => ps.iter().any(|p| {
-                            let mut u = BTreeSet::new();
-                            poly_units(p, &mut u);
-                            u.iter().any(|x| need.contains(x))
-                        }),
-                        _ => false,
-                    });
-                    if leaves(a)
-                        || leaves(b)
-                        || known
-                        || (matters && read.iter().any(|u| need.contains(u)))
-                    {
-                        ex_units(c, need);
-                    }
-                    grow(a, need, all, defs);
-                    grow(b, need, all, defs);
-                }
-                Stmt::Loop { inv, body, .. } => {
-                    // That a length lies in its range is true of any array, so
-                    // only what reads the array needs it.
-                    if all {
-                        inv.iter()
-                            .filter(|p| !p.of_a_length())
-                            .for_each(|p| poly_units(p, need));
-                    }
-                    grow(body, need, all, defs);
-                }
-                Stmt::Block(b) => grow(b, need, all, defs),
-                _ => {}
-            }
-        }
-    }
     fn cut(ss: Vec<Stmt>, need: &BTreeSet<Unit>, test: usize) -> Vec<Stmt> {
         let keep = |p: &Poly| {
             let mut u = BTreeSet::new();
@@ -861,16 +950,7 @@ pub(super) fn sliced(ss: Vec<Stmt>, test: usize, all: bool) -> Vec<Stmt> {
     if all && any_quant(&ss) {
         return ss;
     }
-    let mut sets = Defs::new();
-    defs(&ss, &BTreeSet::new(), &mut sets);
-    let mut need = BTreeSet::new();
-    loop {
-        let before = need.len();
-        grow(&ss, &mut need, all, &sets);
-        if need.len() == before {
-            break;
-        }
-    }
+    let need = Needs::of(&ss, all);
     cut(ss, &need, test)
 }
 
