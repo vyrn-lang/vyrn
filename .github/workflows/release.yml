@@ -223,10 +223,9 @@ jobs:
           "$vyrn" --version
           cat > hello.vyrn <<'EOF'
           import { print } from "std/io"
-          import { toUpper } from "std/strings"
 
           fn main() -> Int64 {
-              print(toUpper("hello from the release archive"))
+              print("hello from the release archive".toUpper())
               return 0
           }
           EOF
