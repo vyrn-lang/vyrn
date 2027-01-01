@@ -132,6 +132,15 @@ read. A `DeviceArray` never changes, so where it is shows in the time alone, and
 on `Cpu.threads()` it is an array. `vyrn why --cost` names each array a run
 copies.
 
+In a web page a kernel of integers runs on the GPU through WebGPU, and the program is the same
+text. The differences are:
+
+- A kernel with `Float32` or `Float16` runs on the CPU, since WebGPU promises no exact float. So
+  does one of more than 8 arrays.
+- A page is given one GPU.
+- A page cannot stand still, so `kept.copy()`, and a CPU kernel that reads an array the GPU alone
+  holds, stop the program. Take the array with `await kept.toArray()` first.
+
 Twelve kernels in a row, the last a sum, native on Mesa's lavapipe with 4 cores,
 where a copy is one of memory to memory, best of 9, in microseconds on
 2026-12-29:
