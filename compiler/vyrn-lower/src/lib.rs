@@ -1021,9 +1021,16 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 // checker types as a call of `Fallible$Key$success`, adds an
                 // instance to the worklist.
                 if matches!(e, Expr::Call { .. } | Expr::Try { .. }) {
-                    let written: Vec<(String, Bound)> = (at.iter())
+                    let mut written: Vec<(String, Bound)> = (at.iter())
                         .map(|(p, t)| (vyrn_frontend::ast::written_param(p).to_string(), t.clone()))
                         .collect();
+                    // The chain fixes a caller's `V`, and its impl then `V.SIZE`.
+                    for i in 0..written.len() {
+                        let of = |o: &str| written.iter().find(|(p, _)| p == o).map(|(_, t)| t);
+                        if let Some(size) = const_of(&written[i].0, of, self.impls) {
+                            written[i].1 = size;
+                        }
+                    }
                     self.calls
                         .push((callee.clone(), written.iter().cloned().collect()));
                     if !written.is_empty() {
@@ -1829,31 +1836,35 @@ pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Ro
     })
 }
 
-/// Solves each parameter `B.SIZE` of `target` from what `solved` gives `B`: the constant its impl
-/// binds ([`vyrn_frontend::types::Impls::assoc_const`]), or the caller's own `C.SIZE` if `B` is the
-/// caller's parameter `C`. No argument's type names such a parameter.
+/// Solves each parameter `B.SIZE` of `target` from what `solved` gives `B` ([`const_of`]). No
+/// argument's type names such a parameter.
 pub(crate) fn solve_consts(
     target: &Function,
     impls: &vyrn_frontend::types::Impls,
     solved: &mut HashMap<String, Bound>,
 ) {
-    use vyrn_frontend::norm::Norm;
     for p in &target.type_params {
-        let Some((owner, name)) = p.name.split_once('.') else {
-            continue;
-        };
-        let value = match solved.get(owner) {
-            Some(Bound::Type(Type::Param(c))) => Some(Norm::param(format!("{c}.{name}"))),
-            Some(Bound::Type(t)) => impls
-                .assoc_const(t, name)
-                .and_then(Result::ok)
-                .map(Norm::lit),
-            _ => None,
-        };
-        if let Some(v) = value {
-            solved.insert(p.name.clone(), Bound::Const(v));
+        if let Some(size) = const_of(&p.name, |o| solved.get(o), impls) {
+            solved.insert(p.name.clone(), size);
         }
     }
+}
+
+/// What the parameter `p` is if it is a `B.SIZE` and `of` gives `B`: the constant that the impl of
+/// `B`'s type binds ([`vyrn_frontend::types::Impls::assoc_const`]), or the caller's own `C.SIZE` if
+/// `B` is the caller's parameter `C`.
+fn const_of<'b>(
+    p: &str,
+    of: impl Fn(&str) -> Option<&'b Bound>,
+    impls: &vyrn_frontend::types::Impls,
+) -> Option<Bound> {
+    use vyrn_frontend::norm::Norm;
+    let (owner, name) = p.split_once('.')?;
+    Some(Bound::Const(match of(owner)? {
+        Bound::Type(Type::Param(c)) => Norm::param(format!("{c}.{name}")),
+        Bound::Type(t) => Norm::lit(impls.assoc_const(t, name)?.ok()?),
+        _ => return None,
+    }))
 }
 
 /// The type arguments of `target`, an impl member, at a call whose
