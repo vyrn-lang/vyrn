@@ -18,7 +18,7 @@ This program shows a lamp. A click turns it on or off:
 5. `page.fill(` A box. Its corners have a radius of 40, and it is 80 wide, so it is a circle.
 6. `page.paint(Cpu.threads())` Computes the pixels on all CPU threads.
 
-`windowEvents(16)` waits for at most 16 ms. Use this for a picture that moves.
+`windowEvents(Duration.millis(16))` waits for at most 16 ms. Use this for a picture that moves.
 
 The program needs SDL 3.4 or later on the machine where it runs. A build does not need it. If it is missing, `Window.open` returns the error `NoWindowLibrary`.
 

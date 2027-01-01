@@ -2,12 +2,12 @@
 /// click, a key, a form and the wheel do to them.
 import { print } from "std/io"
 import { AppPage, readFonts } from "std/desktop"
+import { views } from "std/desktop-views"
 import { attr, el, text } from "std/html"
 import { Cpu } from "std/kernels"
 import { round } from "std/math"
-import { components } from "std/vyx"
 import { Modifiers } from "std/window"
-import { counter, vyxCss } from components("./desktopui")
+import { counter, vyxCss } from views("./desktopui")
 
 fn main() -> Int64 {
     let fonts = readFonts(["data/shapes.ttf", "data/no-such-font.ttf", "desktop.vyrn"])
