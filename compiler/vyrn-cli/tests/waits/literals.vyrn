@@ -23,6 +23,8 @@ fn whole() -> Int64 {
     let t = (H { name: "h18" }, await f(19), 4)
     let (x, y, z) = t
     print("tuple \{x.name} \{y.name} \{z} \{u.a.name}")
+    let (v, w) = (H { name: "h23" }, H { name: "h24" })
+    print("parts \{v.name} \{(await f(25)).name} \{w.name}")
     let k: Result<H, String> = Ok(await f(22))
     print(match k { Ok(h) => h.name, Err(e) => e })
     return 1

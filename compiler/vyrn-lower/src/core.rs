@@ -7636,6 +7636,8 @@ impl<'a> Builder<'a> {
             self.keyed(n, b.id());
             self.bind(n, rhs, &mut body);
             self.enter(b.name.clone(), n);
+            // The binder holds the part now, as a `let` does.
+            self.frame.held.truncate(held);
         }
         self.alias(&arm.alias);
         let mut yielded = None;
