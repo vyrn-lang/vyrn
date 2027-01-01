@@ -360,7 +360,8 @@ pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
     }
     let bodies = || {
         let ids = (0..world.fn_rows().len()).map(FnId::nth);
-        ids.filter_map(|id| Some((id, world.body_at(id)?)))
+        // As the check left them: [`World::body_at`] would prove the checks of each.
+        ids.filter_map(|id| Some((id, &world.bodies.get(&id)?.as_ref()?.body)))
     };
     let mut askers: HashSet<FnId> = HashSet::new();
     let asks = |askers: &HashSet<FnId>, r: &Rhs| match r {
@@ -370,26 +371,35 @@ pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
         },
         _ => false,
     };
-    let row = |s: &St, b: &Body| match s {
-        St::Let(n, rhs) => Some((rhs.clone(), b.names[n.index()].line)),
-        St::Do { rhs, line, .. } => Some((rhs.clone(), *line)),
-        _ => None,
-    };
+    fn row<'b>(s: &'b St, b: &Body) -> Option<(&'b Rhs, usize)> {
+        match s {
+            St::Let(n, rhs) => Some((rhs, b.names[n.index()].line)),
+            St::Do { rhs, line, .. } => Some((rhs, *line)),
+            _ => None,
+        }
+    }
     let passes = |r: &Rhs, of: &dyn Fn(Name) -> bool| match r {
         Rhs::Call { args, .. } => (args.iter()).any(
             |(a, _)| matches!(a, Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)) if of(*n)),
         ),
         _ => false,
     };
+    // A program of which no function asks is walked once.
+    let mut asked = false;
     loop {
         let before = askers.len();
         for (id, b) in bodies() {
             let own = |n: Name| b.params.contains(&n);
-            if (rows(&b.stmts).filter_map(|(s, _)| row(s, b)))
-                .any(|(r, _)| asks(&askers, &r) && passes(&r, &own))
-            {
+            if (rows(&b.stmts).filter_map(|(s, _)| row(s, b))).any(|(r, _)| {
+                let here = asks(&askers, r);
+                asked |= here;
+                here && passes(r, &own)
+            }) {
                 askers.insert(id);
             }
+        }
+        if !asked {
+            return Vec::new();
         }
         if askers.len() == before {
             break;
@@ -397,17 +407,15 @@ pub fn asked_outside(program: &Program, world: &World) -> Vec<Diagnostic> {
     }
     let mut out = Vec::new();
     for (id, b) in bodies().filter(|(_, b)| vyrn_frontend::ast::claimed(&b.name).is_none()) {
-        let made: Vec<Name> = rows(&b.stmts)
-            .filter_map(|(s, _)| match s {
-                St::Let(n, Rhs::Make(Ctor::Closure(_), _)) => Some(*n),
-                _ => None,
-            })
-            .collect();
+        let made = |n: Name| {
+            (rows(&b.stmts))
+                .any(|(s, _)| matches!(s, St::Let(m, Rhs::Make(Ctor::Closure(_), _)) if *m == n))
+        };
         for (r, line) in rows(&b.stmts).filter_map(|(s, _)| row(s, b)) {
-            let Rhs::Call { callee, .. } = &r else {
+            let Rhs::Call { callee, .. } = r else {
                 continue;
             };
-            if asks(&askers, &r) && (!askers.contains(&id) || passes(&r, &|n| made.contains(&n))) {
+            if asks(&askers, r) && (!askers.contains(&id) || passes(r, &made)) {
                 let callee = b.speech().name(callee);
                 let rule = vyrn_frontend::rule!(ClaimOutside, callee);
                 out.push(Diagnostic::refusal(line, 0, "check", rule).in_file(b.file.as_deref()));

@@ -233,7 +233,7 @@ pub fn settle(
     world: &World,
     translate: crate::direct::Translate<'_>,
 ) -> Result<(), Vec<Diagnostic>> {
-    let erased = verdict::erased(program, world);
+    let erased = std::cell::OnceCell::new();
     let why = std::cell::RefCell::new(Vec::new());
     let ask = |f: &str, ty: Option<&Type>, with: &str| {
         let made = (|| {
@@ -241,7 +241,8 @@ pub fn settle(
             let returns = returns.map_or(Type::Unit, |g| g.ret.clone());
             let given = given(ty, world.ownership.proto.types())?;
             let target = Target::Fn(f.to_string());
-            let code = read(program, world, &erased, &target, &returns, given, true)?;
+            let erased = erased.get_or_init(|| verdict::erased(program, world));
+            let code = read(program, world, erased, &target, &returns, given, true)?;
             translate(with, &code.lit()).map_err(|e| code.refused(e))
         })();
         let taken = made.is_ok();
