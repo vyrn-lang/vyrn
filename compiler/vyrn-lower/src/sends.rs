@@ -205,7 +205,7 @@ impl Sends {
     fn runs(&self, world: &World, r: &Rhs) -> bool {
         matches!(r, Rhs::Call { callee, .. }
             if intrinsic(callee, |s| matches!(s, Spec::Kernels))
-                || world.summaries().runs(r).is_some_and(|f| self.run.contains(&f)))
+                || world.called(r).is_some_and(|f| self.run.contains(&f)))
     }
 
     /// The names a kernel run under the call `r` reads.
@@ -214,7 +214,7 @@ impl Sends {
             return Vec::new();
         };
         let mut at = Vec::new();
-        if let Some(read) = world.summaries().runs(r).and_then(|f| self.read.get(&f)) {
+        if let Some(read) = world.called(r).and_then(|f| self.read.get(&f)) {
             at.extend(read.iter().copied());
         }
         if self.runs(world, r) {
@@ -249,8 +249,7 @@ fn copies(world: &World, ty: &Type) -> bool {
     let forgets = |f: &String| {
         let away = |b| calls_intrinsic(b, |s| matches!(s, Spec::Away(_)));
         world.fn_id(f).is_some_and(|f| {
-            (world.summaries().instances_of(f).chain([f]))
-                .any(|f| world.body_at(f).is_some_and(away))
+            (world.instances_of(f).chain([f])).any(|f| world.body_at(f).is_some_and(away))
         })
     };
     if proto.declares_release(ty).is_some() && proto.declared_releases(ty).iter().any(forgets) {

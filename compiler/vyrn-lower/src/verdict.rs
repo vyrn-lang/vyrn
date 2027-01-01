@@ -329,7 +329,6 @@ impl<'w> Graph<'w> {
         b: &'w Body,
         erased: Option<&Erased>,
     ) -> (Option<Cause>, Option<Cause>, Vec<Call>) {
-        let sums = world.summaries();
         let (mut own, mut hard): (Option<Cause>, Option<Cause>) = (None, None);
         let mut calls = Vec::new();
         let mut cause = |trap: Trap, line: usize| {
@@ -385,7 +384,7 @@ impl<'w> Graph<'w> {
             let f = world.fn_id(r);
             let generic = f.and_then(|f| program.functions.get(f.index()));
             match generic.filter(|d| !d.type_params.is_empty()) {
-                Some(_) => (f.into_iter().flat_map(|f| sums.instances_of(f)))
+                Some(_) => (f.into_iter().flat_map(|f| world.instances_of(f)))
                     .for_each(|i| into(b.speech().name(r), Some(i), line, &mut cause)),
                 None => into(b.speech().name(r), f, line, &mut cause),
             }
@@ -475,7 +474,7 @@ pub(crate) fn unstated(
         Callee::Named => (vyrn_frontend::validate::of(types.get(callee.as_str())))
             .is_some_and(|d| !integer_rule(d) && !matches!(d.base, Type::Record(_))),
         Callee::Fn(_) => {
-            let to = world.summaries().runs(rhs).and_then(|id| world.body_at(id));
+            let to = world.called(rhs).and_then(|id| world.body_at(id));
             let params = to
                 .iter()
                 .flat_map(|to| to.params.iter().map(move |p| (to, p)));
@@ -512,7 +511,7 @@ fn call_traps_under(world: &World, b: &Body, rhs: &Rhs, open: &mut Vec<FnId>) ->
         Rhs::Call {
             kind: Callee::Fn(_),
             ..
-        } => world.summaries().runs(rhs),
+        } => world.called(rhs),
         Rhs::Call {
             kind: Callee::Bound,
             callee,
@@ -580,7 +579,7 @@ fn reach(program: &Program, world: &World, b: &Body, rhs: &Rhs) -> Reach {
         }
         Callee::Fn(f) => match program.functions.get(f.index()) {
             Some(d) if d.is_extern => Reach::Traps(Trap::Extern(name())),
-            _ => Reach::Runs(world.summaries().runs(rhs)),
+            _ => Reach::Runs(world.called(rhs)),
         },
         Callee::Builtin | Callee::Reserved | Callee::Ctor | Callee::Named | Callee::Proven => {
             Reach::Free
@@ -763,7 +762,7 @@ fn effect_call(world: &World, s: &St) -> Option<FnId> {
     else {
         return None;
     };
-    world.summaries().runs(rhs)
+    world.called(rhs)
 }
 
 /// The judgment of every row a call row for its effect runs, in the bodies

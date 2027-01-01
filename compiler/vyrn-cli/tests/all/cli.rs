@@ -369,6 +369,31 @@ fn check_json_prints_every_diagnostic_as_one_array() {
     assert!(!fixes.is_empty() && !text(&rows[0], "message").contains("fix:"));
 }
 
+/// `vyrn test` solves for no proof: that takes longer than the checks it would
+/// remove. `vyrn run` of the same file does.
+#[test]
+fn a_test_run_proves_no_check_away() {
+    let dir = common::scratch("test-keeps-checks");
+    let file = dir.join("a.vyrn");
+    let text = "fn at(a: Array<Int64>, i: Int64) -> Int64 {\n    return a[i % 2]\n}\n\n\
+                fn main() -> Int64 {\n    return at([0, 1], 2)\n}\n\n\
+                test \"reads\" {\n    assert(at([0, 1], 1) == 1)\n}\n";
+    std::fs::write(&file, text).expect("write a.vyrn");
+    let solves = |command: &str| {
+        let out = (vyrn().arg(command).arg(&file))
+            .env("VYRN_BUILD_PROFILE", "1")
+            .output()
+            .expect("run vyrn");
+        assert!(
+            out.status.success(),
+            "{command}: {}",
+            common::norm(&out.stderr)
+        );
+        common::norm(&out.stderr).contains("elide: summaries")
+    };
+    assert_eq!((solves("run"), solves("test")), (true, false));
+}
+
 /// A native build asks clang for its version once: each question is a process.
 #[cfg(unix)]
 #[test]

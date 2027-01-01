@@ -415,7 +415,9 @@ prints `no tests` and exits 0. Timers wake in the order every host gives them wi
 waiting out their deadlines, so a test that sleeps an hour ends at once. `assert` and
 `assertEq` are legal only inside a test body. The root's test blocks are type-checked
 with the program and stripped from `run` and `build`; an imported module's are neither
-parsed nor checked.
+parsed nor checked. Every check at run time stays, also the ones a build proves away:
+a test is over sooner than such a proof. Under `--profile` the tests run as a build
+ships them.
 
 With no file, inside a project, it runs every module under the manifest's directory
 that declares a test; with a directory, every one under that. Each file runs in a

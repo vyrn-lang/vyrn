@@ -707,25 +707,6 @@ impl Summaries {
     pub fn decided(&self, f: FnId) -> Option<Body> {
         self.decided.get(&f)?.lock().ok()?.take()
     }
-
-    /// The row whose body the call row `rhs` runs ([`runs`]).
-    pub(crate) fn runs(&self, rhs: &Rhs) -> Option<FnId> {
-        runs(&self.instances, rhs)
-    }
-
-    /// The instances of the generic function `g`, each by its type arguments.
-    pub(crate) fn instances(&self, g: FnId) -> &[(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)] {
-        self.instances.get(&g).map_or(&[], Vec::as_slice)
-    }
-
-    /// The rows of the instances of the generic function `g`.
-    pub(crate) fn instances_of(&self, g: FnId) -> impl Iterator<Item = FnId> + '_ {
-        self.instances
-            .get(&g)
-            .into_iter()
-            .flatten()
-            .map(|(_, f)| *f)
-    }
 }
 
 /// Whether the model's contracts read term `t` of a fact a body states: the
@@ -743,7 +724,10 @@ fn part(t: &Term) -> bool {
 /// Per generic function's row, each instance's row under the type arguments
 /// that spell it, by parameter name in the function's order: the body the
 /// emitter runs for a call row whose `solved` they equal.
-pub type Instances = HashMap<FnId, Vec<(Vec<(String, vyrn_frontend::ast::Bound)>, FnId)>>;
+pub type Instances = HashMap<FnId, Vec<Instance>>;
+
+/// An instance's type arguments and its row.
+pub type Instance = (Vec<(String, vyrn_frontend::ast::Bound)>, FnId);
 
 /// [`Summaries`] borrowed: the solver's values while one body is walked.
 #[derive(Clone, Copy)]

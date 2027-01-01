@@ -492,7 +492,7 @@ impl Devices {
                 (Arg::Val(Val::Name(n)) | Arg::Place(Place::Name(n)), _) => made(*n)?,
                 _ => return None,
             };
-            world.summaries().runs(run)
+            world.called(run)
         };
         let by = of();
         (self.of.iter().enumerate())
