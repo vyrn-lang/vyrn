@@ -45,7 +45,7 @@ jobs:
           exe=compiler/target/${{ matrix.target }}/dist/vyrn.exe
           llvm=$(ls -d "/c/Program Files/LLVM/bin" 2>/dev/null || true)
           "$llvm/llvm-readobj" --coff-imports "$exe" > imports.txt || true
-          grep -E "^(Import|DelayImport)|Name: .*\.(dll|DLL)" imports.txt || true
+          grep -A200 "^DelayImport" imports.txt | grep -E "Name:|Symbol:|Import" || true
           "$exe" check examples/nbody.vyrn
           "$exe" test site/guide/tests.vyrn
           printf 'let a = 20\na + 22\n"ab" =~ "a."\n' | "$exe" repl
@@ -53,7 +53,8 @@ jobs:
         if: always()
         continue-on-error: true
         run: |
-          npm install --global bun@1.5.0
+          npm install --global --allow-scripts=bun bun@1.5.0
+          "$PWD/compiler/target/${{ matrix.target }}/dist/vyrn.exe" update --locked
           git fetch --depth 1 origin main-page-build-and-tools
           git checkout FETCH_HEAD -- bench/harness/tools.py bench/harness/tests
           export VYRN="$PWD/compiler/target/${{ matrix.target }}/dist/vyrn.exe"
