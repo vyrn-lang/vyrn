@@ -1,0 +1,54 @@
+kind: pr
+head: argument-names-in-calls
+base: main
+title: feat(lang)!: argument names in calls, and translations in a template
+
+## What changed
+
+An argument may carry the name of its parameter:
+
+```vyrn
+tAccept(privacy: text -> link("/privacy", text), terms: text -> link("/terms", text))
+```
+
+A template needs the names to say which child is which tag of a message:
+
+```vyx
+<msg.accept>
+  <a slot="terms" href="/terms"></a>
+  <Link slot="privacy" to="/privacy" @pick="seen(event)"></Link>
+</msg.accept>
+```
+
+
+- **Names.** They work in a call of a function, a method, a static member and a protocol's member, for std and for the built-in members too. Arguments without a name come first. A name that no parameter has, one given twice and a parameter left out are refused, with the names that exist. A record or a case built by position, such as `Pair(1, 2)` or `Some(1)`, takes no names: the refusal shows the form with braces.
+- **Order.** Arguments run as written. A parameter between two given ones may be left out if its default is a literal.
+- **Templates.** A tag of an imported namespace with a lowercase name calls that function. Attributes and children with a `slot` are its arguments. A child may be an element or a component, with its own content, attributes and events. The text of the tag goes after the child's content, or to the `<slot/>` of a component.
+- **Editor.** The name is the parameter: hover, go to definition, references and colour. A function or local of the same name is another thing.
+- **A wrong call in a loop.** `for x in made(() -> "a")` gave "internal error: the core cannot state a `for` over what no loop walks". It now gives the refusal of the call. Main has the same fault.
+- **Checks of templates.** `std/vyx-hints` judges the children of such a call where the call stands, and no longer reads a folder of messages as one of components.
+- **Digits.** `minimumFractionDigits=5 maximumFractionDigits=2` is refused.
+
+BREAKING CHANGE: a tag `<ns.name>` with a lowercase name is a call, and no longer a component of the folder `ns`.
+
+The checker places the arguments and the loader writes the call in parameter order. The passes after it see a plain call. A name is not yet offered by completion.
+
+## Numbers
+
+Against `numbers-from-bytes` 47e9a0e0d, which is on main:
+
+| | before | here |
+|---|---|---|
+| site/export build, allocations | 11,031,339 | 11,033,987 (+0.02%) |
+| examples/numbertypes check, allocations | 12,800 | 12,824 (+0.19%), for the parameter names of built-in members |
+| examples/pagesdemo check, allocations | 64,663 | 64,733 (+0.11%) |
+| The other 399 roots | | at most +0.1% each |
+| `vyrn check` of the corpus, 3,011 roots | | the same output for every root that was there; 6 are new |
+| WebAssembly of the examples | | no recorded hash moves |
+| Search index | | 254,572 bytes, 40,003 gzipped; its ceilings are now 255,000 and 40,200 |
+
+`Allocs-Budget: 0.2%` is stated in the commit `perf(core): a call without names places no argument`.
+
+## Gates
+
+Std's proofs lock, the laws lock, docs/api, docs/refusals.md and all pins are written. These pass: the workspace with debug assertions (2,518 tests), `compiler_scaling`, the editor server, `vyrn-genwasm`, the web and site tests (311 pages), and `cargo check --tests` for Windows. A program with argument names gives the same output from `vyrn run`, `vyrn build` and `vyrn build --quick`.
