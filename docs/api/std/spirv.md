@@ -37,6 +37,15 @@ are refused, unless `translated<T>` names it: `T` is the type or a tuple with it
 it keeps subnormals and signed zeros and rounds to nearest even. Under
 `--set std/spirv.nativeFloat=true` any device may.
 
+## shader
+
+```vyrn
+fn shader(code: CheckedCode) -> Translation
+```
+
+Whether a shader may be or call the function `code`, which `std/scene` asks. Its arguments are what
+a corner or a pixel gets, so any number of them fits. The bytes are empty.
+
 ## shaders
 
 ```vyrn

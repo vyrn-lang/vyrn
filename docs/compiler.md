@@ -1086,6 +1086,15 @@ given. Only the emitter knows which function a call hands on, so
 `vyrn check` emits a program with a `main` that calls `translated`. A library with
 none and the editor show no such refusal.
 
+A function may promise that a translator accepts it: `where Gpu<Float32>.runs(weigh)`. The parser
+moves the parts of a result clause that pass the function its own name into a function of their
+own, `weigh@where() -> Bool` (`ast::claim_name`), so every pass checks them as it checks any body,
+and nothing calls it. `fncode::settle` answers each one before a module is emitted: `decide::claims`
+follows the core's rows as it does for a build setting's `if`, and at `translates(f, with)` it writes
+the `CheckedCode` of `f`, runs `with` and keeps only whether it accepted. `vyrn check` settles a
+program with no `main` too, and the editor and the playground load the file as a build does if a
+clause of it is of this kind (`fncode::unsettled`), because their own analysis builds no body.
+
 ### SPIR-V
 
 `std/spirv` writes a module with one entry point, `main`. A dispatch runs the function

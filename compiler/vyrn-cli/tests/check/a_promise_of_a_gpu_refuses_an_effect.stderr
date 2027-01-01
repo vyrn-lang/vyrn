@@ -1,0 +1,4 @@
+a_promise_of_a_gpu_refuses_an_effect.vyrn:4:0: `loud` breaks its `where` clause: `Gpu.runs` takes a function whose effects are at most `trap`, and `loud` also has `write-output`; `loud` writes output at line 5 via `print`
+  fix: move that work out of `loud`, or remove that part of its clause
+a_promise_of_a_gpu_refuses_an_effect.vyrn:9:0: `halve` breaks its `where` clause: `Gpu.runs` takes a function whose effects are at most `trap`, and `halve` also has `unbounded`; `halve` loops with no bound at line 11
+  fix: move that work out of `halve`, or remove that part of its clause

@@ -3408,6 +3408,7 @@ fn f_shell(line: usize) -> Function {
         is_mut: false,
         caller_line: false,
         is_intrinsic: false,
+        claim: None,
         effects: Vec::new(),
         proof: Vec::new(),
         annotations: Vec::new(),
@@ -14768,6 +14769,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     signed: false,
                 })),
                 Some(Spec::Claims) => Ok(Type::Unit),
+                Some(Spec::Translates) => Ok(Type::Bool),
                 Some(Spec::Joins) => Ok(Type::string()),
                 Some(Spec::Tasks | Spec::Blocks | Spec::Kernels | Spec::Away(_)) => at
                     .clone()
@@ -15926,6 +15928,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Some(Spec::Tasks) => return self.task_op(m, b, callee, args, hint, line),
             Some(Spec::Blocks) => return self.block_op(m, b, callee, args, ret, hint, line),
             Some(Spec::Translated) => return self.translated(m, b, targets, solved),
+            Some(Spec::Translates) => {
+                return Err(
+                    "`translates` is known only to a `where` clause about a function".into(),
+                )
+            }
             Some(Spec::Kernels) => return self.run_lanes(m, b, targets, args, ret, line),
             Some(Spec::DeviceTurns) => {
                 let devices = self.cx.devices();
@@ -19862,6 +19869,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 | Spec::Kernels
                 | Spec::DeviceTurns
                 | Spec::Translated
+                | Spec::Translates
                 | Spec::Away(_)
                 | Spec::Claims
                 | Spec::Traps(_),

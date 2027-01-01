@@ -78,8 +78,9 @@ export function markOf(d, text) {
 }
 
 // The hover box's markup at 1-based (line, col) of `text`: each diagnostic marking that cell, then the hover of the
-// name there, which a null `play` has none of. Empty when there is neither.
-export async function hoverHtml(play, text, project, line, col, diags, prose = docHtml) {
+// name there, which a null `play` has none of. `more` is what else is known of the function declared at
+// [line, col]. Empty when there is neither.
+export async function hoverHtml(play, text, project, line, col, diags, prose = docHtml, more = () => undefined) {
   const row = text.split("\n")[line - 1];
   if (row === undefined || col < 1) return "";
   let html = "";
@@ -91,7 +92,9 @@ export async function hoverHtml(play, text, project, line, col, diags, prose = d
   }
   if (play && WORD.test([...row][col - 1] || "")) {
     try {
-      html += await infoHtml(play, await play.hover(text, project, line, col), prose);
+      const info = await play.hover(text, project, line, col);
+      const says = info.at && more(info.at);
+      html += await infoHtml(play, says ? { ...info, doc: [info.doc, says].filter(Boolean).join("\n\n") } : info, prose);
     } catch (err) {
       report(err);
     }
@@ -213,7 +216,7 @@ export function bindIntel(ed, ctx) {
     const mine = ++hoverAsk;
     const text = ed.value;
     const { line, col } = lineCol(text, at);
-    const html = await hoverHtml(vyrn(), text, ctx.project(), line, col, diags, ctx.prose);
+    const html = await hoverHtml(vyrn(), text, ctx.project(), line, col, diags, ctx.prose, (to) => ed.lensOf(indexOf(text, ...to)));
     if (!html || mine !== hoverAsk || ed.value !== text) return;
     tip.innerHTML = html;
     const here = diags.filter((d) => {
