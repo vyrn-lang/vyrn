@@ -737,8 +737,9 @@ pub struct LoadOptions {
     pub proved: crate::manifest::Proved,
     /// The C libraries the manifest names.
     pub libraries: Vec<String>,
-    /// The projection expansions of this compile, stamped on the program the
-    /// load links. A compile passes [`crate::project::Expansions::shared`].
+    /// Whether the program keeps its projection expansions: a compile passes
+    /// [`crate::project::Expansions::shared`]. Each load gives its program a table of its
+    /// own ([`crate::project::Expansions::another`]), so options may serve many loads.
     pub expansions: std::sync::Arc<crate::project::Expansions>,
     /// The host's session, stamped on every program the load links, a
     /// generator's included; `None` keeps nothing between loads.
@@ -2138,7 +2139,7 @@ pub fn load_with_origins(
             let linked = link(modules, &root_key, &lazy, opts).map(|mut p| {
                 member_clauses(&mut p);
                 member_effects(&mut p);
-                p.expansions = opts.expansions.clone();
+                p.expansions = opts.expansions.another();
                 p.session = crate::session::SessionRef(opts.session.clone());
                 p.seen = seen;
                 crate::held::mark(&mut p, &opts.held);
