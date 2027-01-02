@@ -835,7 +835,7 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
     let mut before: Option<String> = None
     // Whether the lines of the patch itself end in `\r\n`. If not, a `\r` is the file's own.
     let mut wide = false
-    for raw in text.split("\n") {
+    for raw in linesOf(text) {
         let returns = raw.endsWith("\r")
         let line = if returns && (wide || old <= 0 && new <= 0) {
             raw.substring(0, raw.byteLength - 1)
@@ -864,11 +864,11 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                     d.newLines.push(rest)
                     new = new - 1
                 }
-            } else {
-                old = 0
-                new = 0
+                continue
             }
-            continue
+            // The hunk was cut short, and this line may start the next file.
+            old = 0
+            new = 0
         }
         if line.startsWith("diff --git ") {
             if open {
@@ -1255,8 +1255,16 @@ test "text that is no patch has no files, and one cut short keeps what it has" {
     assertEq(patchFiles("hello\n@@ -1 +1 @@\n").length, 0)
     assertEq(patchFiles("").length, 0)
     let cut = patchFiles("--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n a\n-b\n")
-    assertEq(cut[0].rows.length, 3)
-    assert(cut[0].hunks[0].to == 3)
+    assertEq(cut[0].rows.length, 2)
+    assert(cut[0].hunks[0].to == 2)
+}
+
+test "the file after a hunk cut short is a file of its own" {
+    let read = patchFiles(
+        "--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n a\ndiff --git a/o b/n\nrename from o\nrename to n\n",
+    )
+    assertEq(read.length, 2)
+    assertEq("\{read[0].name} \{read[1].name}", "x n")
 }
 
 test "a header that names nothing, and a letter where a sign belongs, are read past" {
