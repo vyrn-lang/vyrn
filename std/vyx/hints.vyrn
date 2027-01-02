@@ -208,7 +208,8 @@ gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) 
     let mut open: Array<VhOpen> = []
     let mut frames: Array<VhFrame> = []
     let mut ids: Array<VhId> = []
-    vhWalk(set, set[at].top, None, top, open, frames, ids, found)
+    let mut walked: Map<String, Bool> = [:]
+    vhWalk(set, set[at].top, None, top, open, frames, ids, walked, found)
     // Only a template carrying a marker pays for the waiver audit.
     if src.marked {
         for w in unusedWaivers(p, src.text, found) {
@@ -509,7 +510,8 @@ fn vhCalling(callee: Int64, at: VhAt, frames: Array<VhFrame>) -> Bool {
 /// replaced by its template and each `<slot/>` by the caller's children that fill it, or
 /// by its own when none does. `only` limits the siblings to those that fill one slot. A finding is
 /// raised in the file that puts its two elements together, and only there: a fault
-/// inside one component is that component's.
+/// inside one component is that component's. `walked` holds the calls that find nothing more
+/// ([`vhSameCall`]).
 fn vhWalk(
     set: Array<VhTree>,
     first: Int64,
@@ -518,6 +520,7 @@ fn vhWalk(
     open: modify Array<VhOpen>,
     frames: modify Array<VhFrame>,
     ids: modify Array<VhId>,
+    walked: modify Map<String, Bool>,
     out: modify Array<Finding>,
 ) {
     let mut i = first
@@ -538,7 +541,7 @@ fn vhWalk(
         }
         if n.tag == "slot" {
             if at.frame < 0 || vhFilled(set, frames[at.frame], n.name) == false {
-                vhWalk(set, n.kid, None, here, open, frames, ids, out)
+                vhWalk(set, n.kid, None, here, open, frames, ids, walked, out)
             } else {
                 let f = frames[at.frame].copy()
                 let back = VhAt {
@@ -548,11 +551,11 @@ fn vhWalk(
                     loop: here.loop,
                     cond: here.cond || f.from.cond,
                 }
-                vhWalk(set, f.kid, Some(n.name.copy()), back, open, frames, ids, out)
+                vhWalk(set, f.kid, Some(n.name.copy()), back, open, frames, ids, walked, out)
             }
         } else if vyxIsCall(n.tag) {
             // A call writes its children where it stands, and no tag of its own.
-            vhWalk(set, n.kid, None, here, open, frames, ids, out)
+            vhWalk(set, n.kid, None, here, open, frames, ids, walked, out)
         } else if callee >= 0 {
             if vhCalling(callee, at, frames) == false {
                 let mut gives: Map<String, String> = [:]
@@ -561,6 +564,16 @@ fn vhWalk(
                         gives[name.copy()] = vhSaid(v, at.frame, frames)
                     }
                 }
+                let same = if n.kid < 0 && n.text == false {
+                    vhSameCall(callee, gives, here, open)
+                } else {
+                    ""
+                }
+                if same != "" && walked.has(same) {
+                    i = n.next
+                    continue
+                }
+                walked[same] = true
                 frames.push(VhFrame { kid: n.kid, text: n.text, gives: gives, from: here.copy() })
                 let inner = VhAt {
                     tree: callee,
@@ -569,7 +582,7 @@ fn vhWalk(
                     loop: here.loop,
                     cond: here.cond,
                 }
-                vhWalk(set, set[callee].top, None, inner, open, frames, ids, out)
+                vhWalk(set, set[callee].top, None, inner, open, frames, ids, walked, out)
                 frames.pop()
             }
         } else {
@@ -600,11 +613,40 @@ fn vhWalk(
                 vhIdOnce(id, cure, mine, here, set[root].src, mark, ids, out)
             }
             open.push(mine)
-            vhWalk(set, n.kid, None, here, open, frames, ids, out)
+            vhWalk(set, n.kid, None, here, open, frames, ids, walked, out)
             open.pop()
         }
         i = n.next
     }
+}
+
+/// What the findings of a call of `callee` at `at` depend on, if it has no children and stands in
+/// an element that the same call of the checked file brought, and `""` otherwise. The elements
+/// around that one decide, and those are the same each time. Without this a file that calls the
+/// next one twice, and so on, doubles the walk with each file.
+fn vhSameCall(
+    callee: Int64,
+    gives: Map<String, String>,
+    at: VhAt,
+    open: Array<VhOpen>,
+) -> String {
+    let mut p = open.length - 1
+    while p >= 0 && open[p].passes {
+        p = p - 1
+    }
+    if at.site < 0 || p < 0 || open[p].site != at.site {
+        return ""
+    }
+    let mut key = "\{at.site} \{callee} \{at.loop} \{at.cond}"
+    for name in gives.keys() {
+        key = key + " \{name}=\{gives[name] ?? ""};"
+    }
+    for o in open {
+        if o.site != at.site {
+            key = key + " \{o.site}<\{o.tag}>"
+        }
+    }
+    return key
 }
 
 /// Whether a tag's children `body` hold text or an interpolation.
@@ -1667,6 +1709,37 @@ test "the children of a call are judged where the call stands, and its text name
 
 test "a component that calls itself is walked once" {
     assert(beside("<div><Part/></div>", "<Part/>") == "")
+}
+
+test "a fault in a component that a page holds twice is found in each place" {
+    let spec = htmlSpec()
+    let mut set: Array<VhTree> = []
+    let inner = "<div><Leaf/><Leaf/></div>"
+    set.push(vhTree(
+        spec,
+        "Leaf",
+        ".",
+        "<template><button type=\"button\">x</button></template>",
+        "",
+    ))
+    set.push(vhTree(spec, "Twice", ".", "<template>\{inner}</template>", ""))
+    set.push(vhTree(
+        spec,
+        "Fork",
+        ".",
+        "<template><i><b v-if=\"on\"><slot/></b><a v-else href=\"/\"><slot/></a></i></template>",
+        "",
+    ))
+    let page = "<template>\n<section>\n<Twice/>\n<a href=\"/\"><Twice/></a>\n<Fork><Twice/></Fork>\n</section>\n</template>"
+    set.push(vhTree(spec, "Page", ".", page, ""))
+    let said = findingsText(vhFindings(noPolicy(), spec, set, 3), "Page.vyx")
+    assert(said.contains("Page.vyx:3:") == false)
+    assert(said.contains(
+        "Page.vyx:4:13 html/content-model: `<button>` (from `<Leaf>`) is inside `<a>`",
+    ))
+    assert(said.contains(
+        "Page.vyx:5:7 html/content-model: `<button>` (from `<Leaf>`) is inside `<a>` (from `<Fork>`)",
+    ))
 }
 
 test "target=_blank without noreferrer fires" {

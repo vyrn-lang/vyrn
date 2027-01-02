@@ -359,6 +359,28 @@ fn a_template_of_4000_elements_stays_in_the_step_budget() {
     assert_eq!((r.code, r.stdout.as_str()), (0, "1\n"), "{}", r.stderr);
 }
 
+#[test]
+fn files_that_each_call_the_next_one_twice_stay_in_the_step_budget() {
+    let dir = project(
+        "chain",
+        "<template><div><C0/></div></template>\n",
+        APP,
+        None,
+    );
+    for i in 0..24 {
+        let next = i + 1;
+        let markup = format!("<template><div><C{next}/><C{next}/></div></template>\n");
+        std::fs::write(dir.join(format!("widgets/C{i}.vyx")), markup).unwrap();
+    }
+    std::fs::write(
+        dir.join("widgets/C24.vyx"),
+        "<template><p>x</p></template>\n",
+    )
+    .unwrap();
+    let r = run_in(&dir, "run", "app.vyrn");
+    assert_eq!((r.code, r.stdout.as_str()), (0, "26\n"), "{}", r.stderr);
+}
+
 /// A third-party hint library for a format `std` does not know. It imports
 /// `std/generator/diagnostics` and `std/generator/hint-levels` and nothing else `std/vyx/hints` imports.
 const SQL_HINTS: &str = r#"import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
