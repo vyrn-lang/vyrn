@@ -64,6 +64,7 @@ export type Style = {
     export margin: Array<Option<Length>>,
     export padding: Array<Length>,
     export border: Array<Float64>,
+    /// The color of the top border. [`edge`] has that of each side.
     export borderColor: Color,
     export radius: Length,
     export position: String,
@@ -88,6 +89,7 @@ export type Style = {
     export cursor: String,
     export touchable: Bool,
     export fit: String,
+    edges: Array<Color>,
     variables: Map<String, String>,
 }
 
@@ -144,8 +146,19 @@ impl Style {
             cursor: "default",
             touchable: true,
             fit: "fill",
+            edges: [Color.of(0), Color.of(0), Color.of(0), Color.of(0)],
             variables: [:],
         }
+    }
+
+    /// The color of the border at `side`.
+    fn edge(self, side: Int64) -> Color { return self.edges[side] }
+
+    fn paint(modify self, sides: Array<Int64>, color: Color) {
+        for i in sides {
+            self.edges[i] = color
+        }
+        self.borderColor = self.edges[0]
     }
 
     /// Drops what only the elements below need, once they have their styles.
@@ -532,7 +545,7 @@ impl Sheet {
                 }
             }
             if first {
-                style.borderColor = style.ink
+                style.paint([0, 1, 2, 3], style.ink)
                 style.outlineColor = style.ink
             }
         }
@@ -1271,6 +1284,7 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         ("inset", ""),
         ("border", ""),
         ("border", "-width"),
+        ("border", "-color"),
     ] {
         if !name.endsWith(end) {
             continue
@@ -1288,14 +1302,16 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
                     s.inset[i] = around.inset[i].copy()
                 }
                 _ => {
-                    s.border[i] = around.border[i]
+                    if end != "-color" {
+                        s.border[i] = around.border[i]
+                    }
+                    if end != "-width" {
+                        s.paint([i], around.edges[i])
+                    }
                 }
             }
         }
         if sides.length > 0 {
-            if group == "border" && end == "" {
-                s.borderColor = around.borderColor
-            }
             return true
         }
     }
@@ -1330,9 +1346,6 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         }
         "background" | "background-color" => {
             s.back = around.back
-        }
-        "border-color" => {
-            s.borderColor = around.borderColor
         }
         "outline-color" => {
             s.outlineColor = around.outlineColor
@@ -1548,7 +1561,19 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         for i in edges {
             s.border[i] = wide
         }
-        s.borderColor = tint
+        s.paint(edges, tint)
+        return true
+    }
+    if name.startsWith("border-") && name.endsWith("-color") {
+        let sides = sideOf(part(name, 0, name.byteLength - 6), "border")
+        let each = spread(words, sides.length)
+        if each.length == 0 {
+            return false
+        }
+        for i in 0..sides.length {
+            let Some(c) = color(each[i], s.ink) else { return false }
+            s.paint([sides[i]], c)
+        }
         return true
     }
     if name.startsWith("border-") && name.endsWith("-width") {
@@ -1567,7 +1592,6 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         "color",
         "background",
         "background-color",
-        "border-color",
         "outline-color",
     ].indexOf(name) ?? -1
     if marks >= 0 {
@@ -1580,8 +1604,6 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             s.ink = tint
         } else if marks < 3 {
             s.back = tint
-        } else if marks == 3 {
-            s.borderColor = tint
         } else {
             s.outlineColor = tint
         }
@@ -1968,7 +1990,7 @@ fn looks(css: String) -> String {
     for i in 0..4 {
         if s.border[i] > 0.0 {
             out.push(
-                "\{["top", "right", "bottom", "left"][i]} \{s.border[i]} \{tint(s.borderColor)}",
+                "\{["top", "right", "bottom", "left"][i]} \{s.border[i]} \{tint(s.edge(i))}",
             )
         }
     }
@@ -2048,6 +2070,15 @@ top 1.0 0 0 255, right 1.0 0 0 255, bottom 1.0 0 0 255, left 1.0 0 0 255, backgr
 
 main { color: red } p { color: lime; color: currentColor; border: 1px solid }
 top 1.0 255 0 0, right 1.0 255 0 0, bottom 1.0 255 0 0, left 1.0 255 0 0
+
+p { border: 1px solid red; border-left: 2px solid blue }
+top 1.0 255 0 0, right 1.0 255 0 0, bottom 1.0 255 0 0, left 2.0 0 0 255
+
+p { border: 1px solid; border-color: red lime blue; border-left-color: white; border-top-width: 3px }
+top 3.0 255 0 0, right 1.0 0 255 0, bottom 1.0 0 0 255, left 1.0 255 255 255
+
+main { border: 1px solid red; border-right: 2px solid blue } p { border: inherit }
+top 1.0 255 0 0, right 2.0 0 0 255, bottom 1.0 255 0 0, left 1.0 255 0 0
 
 [title="a ] b"], p { width: 1px } [title="a ' b"] { height: 1px }
 width 1.0
