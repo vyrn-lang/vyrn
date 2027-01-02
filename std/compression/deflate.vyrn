@@ -801,7 +801,7 @@ export to "std/graphics/webp/lossless" fn entryOf(
 
 /// Decompresses `data`, which has no header, to at most `most` bytes. A few
 /// compressed bytes can hold a thousand times as many, so choose `most` for
-/// data from outside.
+/// data from outside. Bytes after the end of the compressed data are `Damaged`.
 export fn inflate(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError> {
     let mut s: BitReader<Lowest> = BitReader { place: 0, end: data.length * 8 }
     let mut out = Output.of(min(most, data.length * 2))
@@ -809,7 +809,7 @@ export fn inflate(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Infla
     if let Some(e) = expand(s, data, out, most, fixed) {
         return Err(e)
     }
-    return Ok(out.done())
+    return if s.left() == 0 { Ok(out.done()) } else { Err(Damaged) }
 }
 
 /// Decompresses the zlib form (RFC 1950) of a picture's data to at most `most` bytes, and checks its
@@ -1228,6 +1228,13 @@ test "damaged and oversized data is refused" {
         Ok(_) => assert(false),
         Err(e) => assertEq(e.reason(), "the data is larger than allowed"),
     }
+}
+
+test "bytes after the compressed data are refused" {
+    let mut data = deflate(bytes("some text"))
+    assertEq(inflate(data, 9) ?? [], bytes("some text"))
+    data.push(0)
+    assertEq(inflate(data, 9) ?? [], [])
 }
 
 /// The bits of `text`, written as 0 and 1, `times` times and then an empty last block, as bytes.
