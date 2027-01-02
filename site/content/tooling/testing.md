@@ -58,7 +58,7 @@ test "it reaches the server" { .. }
 
 ## Ask for values {#values}
 
-A test can ask for values instead of listing them. `anyValue<T>()` of [`std/test/values`](/docs/std/test/values.html) makes a value of the type `T` that follows each `where` of `T`.
+A test can ask for values instead of listing them. `anyValue<T>()` of [`std/test/values`](/docs/std/test/values.html) makes a value of that type, and the value follows the type's rules.
 
 ```vyrn
 type Order = { id: Int64 where value > 0, tags: Array<String> }
