@@ -527,7 +527,7 @@ pull request.
 ## Standard library and web
 
 - std's fact establishers (`sort`, `insertSorted`, `mergeSorted`, `dedupSorted` in `std/sorting`) are bodies with their proof: push-and-pop ones that the fact flow proves, and the two of `sort` that `vcgen` proves by their loops' rules and a `proof` block, because they compare elements where they lie. `sort` merges runs of the reversed order, so each level turns the direction round and no merge copies back. It takes the last element of a run by `swapRemove`, which moves a string or a record as it moves an integer; a merge by index would need a copy of each element. Runs of 16 or fewer are sorted by insertion. An in-place sort, and `sortWith` with its arbitrary comparator, stay outside the fact system.
-- std stays Vyrn. No std function gets a native body, and speed comes from the algorithm (Horspool, SWAR), not from a second implementation.
+- std stays Vyrn. No std function gets a native body, and speed comes from the algorithm (SIMD, SWAR), not from a second implementation.
 - One `String` type, with several algorithms behind one function; the cheap path allocates nothing.
 - Failure in std is a value: `Result` over small per-operation error unions.
 - A float prints as the shortest text that reads back as it, at its own width, by `std/numbers`'s `f64Str` and `f32Str` (Schubfach, with 23 table rows instead of 617): fixed decimals lose data in JSON. The text always has a point, so it is a float in Vyrn, VON and JSON alike, and `toFixed` writes a chosen number of places. A NaN or an infinity has no JSON number, so `toJson` stops on it; text to number is `std/numbers` over the bit views `float64Bits` and `float64FromBits`. No `parseFloat` builtin.

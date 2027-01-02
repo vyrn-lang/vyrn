@@ -1902,20 +1902,21 @@ fn a_bound_by_a_difference_of_lengths_keeps_the_counter_exact() {
     );
 }
 
-/// `std/strings`'s private `findSkipping` states `from >= 0` and a table of at
-/// least 256 entries, so its reads are proved: an entry is a `UInt32`, so the
-/// step `i + entry` is exact and keeps `i >= 0`. `contains` reaches it on a
-/// haystack of 512 bytes or more.
+/// `std/strings`'s private `find` states `from >= 0` and `nextBlock` that it answers no
+/// earlier place than it got, so the checks of both are proved. `contains` reaches them on
+/// a text of 24 bytes more than the word.
 #[test]
-fn a_skip_table_clause_proves_find_skippings_reads() {
+fn the_clauses_of_a_search_prove_its_reads() {
     let src = "fn found(s: String) -> Bool {
     return s.contains(\"ab\")
 }
 ";
     let call = "    print(\"\\{found(\"x\".repeat(600) + \"ab\")}\")";
-    let (err, rows) = oracle(src, call, "findSkipping");
-    let verdicts: Vec<&str> = rows.iter().map(|r| r.split(' ').nth(3).unwrap()).collect();
-    assert_eq!((err.as_str(), verdicts), ("", vec!["proved"; 5]));
+    for (body, checks) in [("find", 8), ("nextBlock", 3)] {
+        let (err, rows) = oracle(src, call, body);
+        let verdicts: Vec<&str> = rows.iter().map(|r| r.split(' ').nth(3).unwrap()).collect();
+        assert_eq!((err.as_str(), verdicts), ("", vec!["proved"; checks]));
+    }
 }
 
 /// A call the caller's facts do not show keeps its clause check and traps

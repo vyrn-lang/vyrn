@@ -523,3 +523,77 @@ fn written(text: String) -> Int64 {
         "written(text)",
     );
 }
+
+#[test]
+fn a_search_for_a_made_up_word() {
+    grows_with_its_text(
+        "hostile-search",
+        r#"/// What each search of `text` for a word of half its length says, and one more.
+fn found(text: String) -> Int64 {
+    let half = "a".repeat(text.byteLength / 2)
+    let mut n = text.split("b" + half).length + text.replace(half + "b", "").byteLength
+    for word in ["b" + half, half + "b", half + "b" + half] {
+        n += if text.contains(word) { 1 } else { 0 }
+        n += (text.indexOf(word) ?? 0) + (text.lastIndexOf(word) ?? 0)
+    }
+    return n
+}"#,
+        &[
+            ("one letter", r#""a".repeat(n)"#),
+            ("two letters", r#""ab".repeat(n / 2)"#),
+        ],
+        "found(text)",
+    );
+}
+
+#[test]
+fn a_diff_of_made_up_texts() {
+    grows_with_its_text(
+        "hostile-diff",
+        r#"import { fileDiff, wordMarks } from "std/text/diff"
+
+/// Each swap of two lines hides the next one, so a search for lines that occur once finds
+/// one of them at a time.
+fn nested(n: Int64) -> String {
+    let mut before = ""
+    let mut after = ""
+    for k in 0..n / 30 {
+        before += "L\{k + 1} L\{k} "
+        after += "L\{k + 1} J L\{k} J "
+    }
+    return before + "|" + after
+}
+
+/// Words of four kinds, in an order that does not repeat.
+fn kinds(n: Int64) -> String {
+    let mut out = ""
+    let mut x = 1
+    for _ in 0..n / 2 {
+        x = x * 1103515245 + 12345 & 2147483647
+        out += ["a ", "b ", "c ", "| "][(x >> 16) % 4]
+    }
+    return out
+}
+
+/// The sizes of the diff by line and by word of the two halves of `text`.
+fn compared(text: String) -> Int64 {
+    let at = text.indexOf("|") ?? 0
+    let parts = [text.substring(0, at), text.substring(at + 1)]
+    let marks = wordMarks(parts[0], parts[1])
+    return fileDiff("t", parts[0].replace(" ", "\n"), parts[1].replace(" ", "\n")).rows.length
+        + marks.old.length + marks.new.length
+}"#,
+        &[
+            ("swaps in swaps", "nested(n)"),
+            (
+                "no line alone",
+                r#"kinds(n).replace("|", "b") + "|" + kinds(n).replace("|", "c")"#,
+            ),
+            (
+                "nothing shared",
+                r#""a ".repeat(n / 4) + "|" + "b ".repeat(n / 4)"#,
+            ),
+        ],
+        "compared(text)",
+    );
+}
