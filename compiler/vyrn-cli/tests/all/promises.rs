@@ -115,6 +115,45 @@ fn main() -> Int64 {
     }
 }
 
+/// A listing is given back when it is read, so a server that lists for each request keeps its size.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listing_keeps_no_memory() {
+    let _end = deadline("a_listing_keeps_no_memory", 120);
+    let dir = scratch("listmemory");
+    std::fs::create_dir(dir.join("many")).unwrap();
+    for i in 0..1000 {
+        std::fs::write(dir.join(format!("many/{i}-{}", "x".repeat(30))), "").unwrap();
+    }
+    std::os::unix::fs::symlink("/proc/self", dir.join("self")).unwrap();
+    let src = r#"import { listDir, readFile } from "std/files"
+import { print } from "std/io"
+fn kilobytes() -> Int64 {
+    for line in (readFile("self/status") ?? "").split("\n") {
+        if line.startsWith("VmRSS:") {
+            return Int64.parse(line.replace("VmRSS:", "").replace("kB", "").trim()) ?? 0
+        }
+    }
+    return 0
+}
+fn list(times: Int64) {
+    for _ in 0..times {
+        let _ = listDir("many")
+    }
+}
+fn main() -> Int64 {
+    list(50)
+    let before = kilobytes()
+    list(300)
+    print("\{before > 0} \{kilobytes() - before < 8000}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "true true\n");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]

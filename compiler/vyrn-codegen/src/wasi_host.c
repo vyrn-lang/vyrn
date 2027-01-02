@@ -123,8 +123,7 @@ static struct w2c_vyrn__gpu g_vyrn__gpu;
 /*@VYRN_EXTERN_STUBS@*/
 
 /* One open descriptor above the preopen: a file, or a directory listing read
-   once at the open for `fd_readdir`. Numbers are handed out in order and never
-   reused, as the wasm engine's host does. */
+   once at the open for `fd_readdir`. The number of a closed one is handed out again. */
 struct dent {
     char* name;
     uint8_t kind;
@@ -352,6 +351,8 @@ static struct desc* desc_of(uint32_t fd) {
 }
 
 static uint32_t desc_new(void) {
+    for (uint32_t i = 0; i < g_ndesc; i++)
+        if (!g_desc[i].kind) return PREOPEN_FD + 1 + i;
     g_desc = realloc(g_desc, (g_ndesc + 1) * sizeof *g_desc);
     if (!g_desc) {
         fputs("host: out of memory\n", stderr);
@@ -430,6 +431,14 @@ static char* utf8_name(const char* name) {
     }
     *to = 0;
     return out;
+}
+
+/* Closes the file or frees the listing of `d`, whose number is then free. */
+static void desc_end(struct desc* d) {
+    if (d->kind == 1) vh_close(d->fd);
+    for (uint32_t i = 0; i < d->nents; i++) free(d->ents[i].name);
+    free(d->ents);
+    memset(d, 0, sizeof *d);
 }
 
 static void push_ent(struct desc* d, const char* name, uint8_t kind) {
@@ -565,8 +574,7 @@ uint32_t w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__previe
     if (fd <= PREOPEN_FD) return E_SUCCESS;
     struct desc* d = desc_of(fd);
     if (!d) return E_BADF;
-    if (d->kind == 1) vh_close(d->fd);
-    d->kind = 0;
+    desc_end(d);
     return E_SUCCESS;
 }
 
@@ -713,6 +721,8 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
         if (rc == E_SUCCESS) {
             d->kind = 2;
             rc = wr32(out, fd) ? E_SUCCESS : E_BADF;
+        } else {
+            desc_end(d);
         }
         free(name);
         return rc;
