@@ -789,7 +789,7 @@ fn canStop(i: Int64) -> Bool {
         return false
     }
     let id = runs[i].id
-    if id != running && starting.indexOf(id) == None {
+    if id != running && !starting.includes(id) {
         return true
     }
     if !runs[i].stopped {
