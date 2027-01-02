@@ -30,10 +30,6 @@
 ///     return await timeout(Duration.seconds(5), fork fetchText("https://example.com/"))
 /// }
 /// ```
-///
-/// Nothing limits the size. The whole body is held in memory, and a fast server sends
-/// hundreds of megabytes in one second, so a body that does not fit ends the program.
-/// Until a limit exists, send requests only to servers that you trust.
 
 import { assertEq } from "std/assert"
 import { NoReply } from "std/web/http-messages"
