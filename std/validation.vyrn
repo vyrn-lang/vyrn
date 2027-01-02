@@ -42,7 +42,9 @@
 /// 1,000 issues, enough for a person to see what is wrong with a large import. A path
 /// and a message show a key of a `Map` up to its first 64 bytes, which hold a UUID or a
 /// SHA-256 in hexadecimal, and then an ellipsis. Two longer keys that start alike have
-/// one path. `checkRules` shortens keys too, and lists every rule.
+/// one path. `checkRules` shortens keys too, and lists every rule. A path is the names of
+/// fields and keys with a `.` between them, `[3]` for an element and `["a.b"]` for a key
+/// that is empty or has a `.` or a `[`.
 
 import { join } from "std/generator/code"
 import { assertEq } from "std/assert"
@@ -106,9 +108,27 @@ export fn fieldPath(path: String, name: String) -> String {
     return if path == "" { name.copy() } else { path + "." + name }
 }
 
-/// `path` and the entry `key` of a `Map` below it, as `shownKey` shows it.
+/// `path` and the entry `key` of a `Map` below it, as `shownKey` shows it: `hosts.main`,
+/// and `hosts["a.b"]` for a key that is empty or has a `.` or a `[`. So two places never
+/// share a path, unless `shownKey` cuts both keys to one text.
 export fn keyPath(path: String, key: String) -> String {
-    return if key.byteLength <= 64 { fieldPath(path, key) } else { fieldPath(path, shownKey(key)) }
+    if key.byteLength <= 64 && !needsQuotes(key) {
+        return fieldPath(path, key)
+    }
+    let shown = shownKey(key)
+    if !needsQuotes(shown) {
+        return fieldPath(path, shown)
+    }
+    return path + "[\"" + shown.replace("\\", "\\\\").replace("\"", "\\\"") + "\"]"
+}
+
+fn needsQuotes(key: String) -> Bool {
+    for i in 0..key.byteLength {
+        if key[i] == '.' || key[i] == '[' {
+            return true
+        }
+    }
+    return key.byteLength == 0
 }
 
 /// `key` as an issue shows it: whole up to 64 bytes, and otherwise its first characters
@@ -128,6 +148,19 @@ export fn shownKey(key: String) -> String {
 /// How many issues a value may cause before the rest of its arrays and maps is skipped.
 export fn mostIssues() -> Int64 {
     return 1000
+}
+
+/// Puts `place` before the path of each rule in `out` from `start` on. So a map builds
+/// no path for an entry that reports nothing.
+export fn under(out: modify Array<RuleCheck>, start: Int64, place: String) -> Unit {
+    for i in start..out.length {
+        let below = out[i].path.copy()
+        out[i].path = if below.startsWith("[") { place + below } else if below == "" {
+            place.copy()
+        } else {
+            fieldPath(place, below)
+        }
+    }
 }
 
 // The generators. A node without `raw` is a type with no rule to check, so its value
@@ -325,12 +358,15 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
             for k in v.keys() {
                 \{enough()}
                 if let Some(x) = v[k] {
-                    let here = VyrnVd_keyPath(path, \{key})
-                    let mut ks = \{checked(t, n.args[0], vyrn"k", vyrn"here")}
-                    for e in \{checked(t, n.args[1], vyrn"x", vyrn"here")} {
+                    let start = out.length
+                    let mut ks = \{checked(t, n.args[0], vyrn"k", vyrn"\"\"")}
+                    for e in \{checked(t, n.args[1], vyrn"x", vyrn"\"\"")} {
                         if ks.length == 1 {
                             m[ks[0].copy()] = e
                         }
+                    }
+                    if out.length > start {
+                        VyrnVd_under(out, start, VyrnVd_keyPath(path, \{key}))
                     }
                 }
             }
@@ -611,6 +647,27 @@ test "an issue words itself, or names its rule" {
     pushRule(iss, "age", "SignUp.age.adult", ["min": 18])
     assertEq(iss[0].message(), "validation failed for `SignUp.age.adult`")
     assertEq(iss[0].values["min"] ?? 0, 18)
+}
+
+test "two places have two paths" {
+    assertEq(keyPath("b", "p.q"), "b[\"p.q\"]")
+    assertEq(fieldPath(keyPath("b", "p.q"), "r"), "b[\"p.q\"].r")
+    assertEq(keyPath(fieldPath("b", "p"), "q.r"), "b.p[\"q.r\"]")
+    assertEq(keyPath("b", "x[0]"), "b[\"x[0]\"]")
+    assertEq(keyPath("b", ""), "b[\"\"]")
+    assertEq(keyPath("", ""), "[\"\"]")
+    assertEq(keyPath("b", "p\"]["), "b[\"p\\\"][\"]")
+    assertEq(keyPath("b", "p\\\"]["), "b[\"p\\\\\\\"][\"]")
+    assertEq(keyPath("b", "user 7-a"), "b.user 7-a")
+}
+
+test "a place goes before the paths of its rules" {
+    let mut out: Array<RuleCheck> = []
+    for path in ["first", "", "[3]", "a.b"] {
+        pushCheck(out, path, "R", [:], 2)
+    }
+    under(out, 1, "m")
+    assertEq(String.join(out.map(c -> c.path.copy()), " "), "first m m[3] m.a.b")
 }
 
 test "a path shows a long key by its first characters" {

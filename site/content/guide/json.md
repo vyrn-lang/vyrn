@@ -26,6 +26,8 @@ Records, unions, arrays and maps can be written as JSON and read from it:
 
 Fields of the JSON that the type does not have are ignored. Once a document has 1,000 issues, the remaining elements of its arrays and maps are not checked. An issue shows a map key of more than 64 bytes by its first 64 bytes and `…`.
 
+The path of an issue is `kids[1].name`. A map key that is empty or has a `.` or a `[` stands in quotes, as in `hosts["a.b"].port`.
+
 ## A tag inside the object {#tag}
 
 Many APIs write a union as `{"kind":"circle","r":2}`. A field whose type is one literal produces this form:
