@@ -14958,6 +14958,18 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 foreign: &foreign,
                 decls: own.proto.types(),
             };
+            // Per frame, whether no `await` of the root's can stand in it: the function around a
+            // call of another language is the compiler's.
+            let mut closed = foreign.clone();
+            for (i, frame) in judged.frames.iter().enumerate() {
+                let crosses = |c: &vyrn_frontend::effects::Call| {
+                    vyrn_frontend::foreign::is_crossing(&c.callee)
+                };
+                if frame.calls.iter().any(crosses) {
+                    closed[i] = true;
+                    frame.lambdas.iter().for_each(|k| closed[i + k] = true);
+                }
+            }
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
@@ -14982,7 +14994,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 };
             let mut rules =
                 |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                    for (line, rule) in judged.wait_rules(i, at, &closed) {
                         inside |= !foreign[i] && matches!(rule, Rule::AwaitInside { .. });
                         say(&mut waiting, file(f, body), (line, 0), rule);
                     }

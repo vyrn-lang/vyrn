@@ -21,6 +21,28 @@ void vyrn_x64_c_vyrn_take(const void* none, u64 at, u64 count, u64 release, u64 
     if (n) memcpy(memory + to, (const void*)(uintptr_t)at, n);
     if (release) ((void (*)(void*, u64, u64))(uintptr_t)release)((void*)(uintptr_t)at, count, number);
 }
+
+/* `vyrn_give` of `std/c/kept.h`. */
+u64 vyrn_x64_c_vyrn_give(const void* none, guest from, u64 n) {
+    (void)none;
+    struct { void (*give)(void*); u64 n; u8 bytes[]; }* to = malloc(16 + n);
+    unsigned char* memory = enter_c();
+    leave_c();
+    if (!to) return 0;
+    to->give = free;
+    to->n = n;
+    memcpy(to->bytes, memory + from, n);
+    return (u64)(uintptr_t)to;
+}
+
+/* The function `number` of those the program lends to a library, and the `instance` it takes
+   first. */
+const void* vyrn_callback(u64 number, void** instance) {
+    const struct program* p = program();
+    const char* start = (const char*)p;
+    *instance = &g_inst;
+    return start + ((const u32*)(start + p->callbacks))[number];
+}
 #endif
 #ifdef VYRN_FULL
 int32_t vyrn_gpu_work(const int64_t* table, int32_t words);

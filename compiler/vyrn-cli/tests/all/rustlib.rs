@@ -30,6 +30,21 @@ a counts
 none
 7
 2 1 1
+123 60
+10
+one3 é2 three5
+[ ]
+6.5
+0: 2 1.0, 1: 1 3.5
+20000000
+3.0
+1 -1
+2.0 -1.5
+20.5
+41
+0
+41
+-1
 0
 ";
 
@@ -90,6 +105,20 @@ fn a_panic_of_rust_ends_the_program() {
     }
 }
 
+/// Rust unwinds, and the program says what a check of its own says.
+#[test]
+fn a_trap_in_a_function_that_rust_calls_ends_the_program() {
+    let Some(()) = clang() else { return };
+    let program = "import { print } from \"std/io\"\n\
+                   extern \"kinds\" fn fold(n: Int64, by: fn(Int64, Int64) -> Int64) -> Int64\n\
+                   fn main() -> Int64 {\n    print(\"before\")\n    let xs = [1, 2]\n\
+                   \x20   print(fold(3, (sum, i) -> sum + xs[i]))\n    return 0\n}\n";
+    let says = "error: array index 2 out of bounds\n";
+    for said in ends(&placed("rustlib-lent-trap", program), says) {
+        assert_eq!(said, says);
+    }
+}
+
 /// Each declaration that disagrees with the crate is refused at its line.
 #[test]
 fn rustc_holds_a_declaration_to_the_crate() {
@@ -121,6 +150,26 @@ fn rustc_holds_a_declaration_to_the_crate() {
             "trimmed(text: String) -> Option<String>",
             "trimmed(\"\")",
             "mismatched types",
+        ),
+        (
+            "keep(by: fn(Int64) -> Int64) -> Int64",
+            "keep(x -> x)",
+            "`call` does not live long enough",
+        ),
+        (
+            "apart(by: fn(Int64) -> Int64) -> Int64",
+            "apart(x -> x)",
+            "`*const FunctionOfTheProgram` cannot be ",
+        ),
+        (
+            "fold(n: Int64, by: fn(Int64) -> Int64) -> Int64",
+            "fold(1, x -> x)",
+            "closure is expected to take 2 arguments, but it takes 1 argument",
+        ),
+        (
+            "fold(n: Int64, by: fn(Int64, String) -> Int64) -> Int64",
+            "fold(1, (x, y) -> x)",
+            "the trait bound `i64: AsRef<str>` is not satisfied",
         ),
         (
             "check(n: Int32) -> Bool",
@@ -196,9 +245,13 @@ fn a_native_binary_holds_the_crate_and_tls() {
         return;
     };
     let dir = scratch("rustlib-native");
-    for (program, prints) in [("main.vyrn", PRINTS), ("tls.vyrn", "0\nno connection\n")] {
+    for (program, prints, by) in [
+        ("main.vyrn", PRINTS, None),
+        ("main.vyrn", PRINTS, Some("--clang")),
+        ("tls.vyrn", "0\nno connection\n", None),
+    ] {
         let exe = dir.join(program).with_extension("exe");
-        let built = (vyrn().args(["build", program, "-o"]).arg(&exe))
+        let built = (vyrn().args(["build", program, "-o"]).arg(&exe).args(by))
             .env("VYRN_WASM2C", &w2c)
             .env("VYRN_SIMDE", &simde)
             .current_dir(project())

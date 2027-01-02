@@ -436,6 +436,7 @@ fn compile_linked(
     // from the page's hooks. This is not a pre-scan: an `extern fn` is its import, one for one,
     // and `Module::sweep` drops the ones a program never calls.
     let mut externs: HashMap<String, Ext> = HashMap::new();
+    let callbacks = crate::foreign::callbacks(program);
     for f in program.functions.iter().filter(|f| f.is_extern) {
         let (params, results) = extern_abi_sig(f, types);
         let from = match f.foreign {
@@ -444,7 +445,11 @@ fn compile_linked(
         };
         let index = imports.import(from, &f.name, &params, &results);
         if let Some(c) = &f.foreign {
-            imports.describe(index, crate::foreign::SECTION, crate::foreign::row(f, c));
+            imports.describe(
+                index,
+                crate::foreign::SECTION,
+                crate::foreign::row(f, c, &callbacks),
+            );
         }
         externs.insert(
             f.name.to_string(),
@@ -781,6 +786,8 @@ fn compile_linked(
     // Drain the instances the bodies discovered, then the shapes, then the dispatchers, until
     // none is left. One body may discover more of any kind, so each turn rereads the lists.
     let mut derived = false;
+    // The function values lent to libraries whose callers are written.
+    let mut lent = 0;
     loop {
         let p = {
             let reg = cx.reg.borrow();
@@ -889,6 +896,21 @@ fn compile_linked(
                 &name,
             )?;
             cx.reg.borrow_mut().dispatch.done += 1;
+            continue;
+        }
+        // A library calls one from inside its own call, where nothing can wait, so its caller is
+        // no dispatcher.
+        if let Some(ty) = callbacks.get(lent) {
+            let sig_ty = crate::normalize_fn_sig(ty, &cx.types);
+            if cx.reg.borrow().fnvals.iter().any(|v| v.sig == sig_ty) {
+                let sig = top_level(&cx).caller(&sig_ty, false, 0)?;
+                let (params, results) = cx.wasm_sig(&sig, 0)?;
+                let index = m.reserve_func(params, results);
+                let body = emit_here(&mut m, &cx, |log| lower_dispatcher(log, &cx, &sig_ty, &sig))?;
+                fill_named(&mut m, index, body, format_args!("call back {sig_ty}"))?;
+                m.export(&crate::foreign::callback_export(lent), index);
+            }
+            lent += 1;
             continue;
         }
         // The registry closes once every body is walked, so the two derived walks over it are
@@ -4650,7 +4672,7 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
 
     let variants: Vec<(usize, FnVal)> = (cx.reg.borrow().fnvals.iter())
         .enumerate()
-        .filter(|(_, v)| v.sig == *sig_ty)
+        .filter(|(_, v)| v.sig == *sig_ty && (dsig.waits || !v.target.sig.waits))
         .map(|(i, v)| (i, v.clone()))
         .collect();
     let arm_ty = match (&dsig.ret, wait) {
@@ -7571,20 +7593,7 @@ impl<'p> Fn_<'_, 'p> {
         {
             return Ok(s.clone());
         }
-        let Type::Fn(ptys, ret) = sig_ty else {
-            return internal("a dispatcher for a non-function type", line);
-        };
-        let mut params = vec![sig_ty.clone()];
-        params.extend(ptys.iter().cloned());
-        let s = Sig {
-            index: 0,
-            modify: vec![false; params.len()],
-            params,
-            ret: self.cx.ret(ret, line)?,
-            ret_ty: (**ret).clone(),
-            in_place: None,
-            waits: self.cx.world.waits_through(sig_ty),
-        };
+        let s = self.caller(sig_ty, self.cx.world.waits_through(sig_ty), line)?;
         let (wp, wr) = self.cx.wasm_sig(&s, line)?;
         let sig = Sig {
             index: m.func(Owner::Dispatch(wp, wr)),
@@ -7592,6 +7601,23 @@ impl<'p> Fn_<'_, 'p> {
         };
         (self.cx.reg.borrow_mut().dispatch.sigs).push((sig_ty.clone(), sig.clone()));
         Ok(sig)
+    }
+
+    /// The signature of what calls a function value of `sig_ty`: the value, then its arguments.
+    fn caller(&self, sig_ty: &Type, waits: bool, line: usize) -> Result<Sig, String> {
+        let Type::Fn(ptys, ret) = sig_ty else {
+            return internal("a dispatcher for a non-function type", line);
+        };
+        let params: Vec<Type> = [sig_ty].into_iter().chain(ptys).cloned().collect();
+        Ok(Sig {
+            index: 0,
+            modify: vec![false; params.len()],
+            params,
+            ret: self.cx.ret(ret, line)?,
+            ret_ty: (**ret).clone(),
+            in_place: None,
+            waits,
+        })
     }
 
     /// Emits `.length` or `.byteLength`, consuming the receiver already on the stack.

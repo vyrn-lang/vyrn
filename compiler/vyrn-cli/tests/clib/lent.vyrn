@@ -1,0 +1,53 @@
+/// Functions of a program that C calls.
+
+import { print } from "std/io"
+
+extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }
+extern "shapes" type mixed = { s: Float32, m: Float64, tag: Int8 }
+extern "shapes" type counter
+extern "shapes" type void
+
+extern "shapes" fn fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64
+extern "shapes" fn mixed_by(m: mixed, by: fn(Float32, Float64, Int8) -> Float64) -> Float64
+extern "shapes" fn any(cs: Array<color>, is: fn(color) -> Bool) -> Bool
+extern "shapes" fn each_word(text: String, see: fn(String))
+extern "shapes" fn counter_new(start: Int64) -> counter
+extern "shapes" fn counter_value(c: counter) -> Int64
+extern "shapes" fn counter_free(c: counter)
+extern "shapes" fn counter_visit(
+    c: counter,
+    data: Option<void>,
+    see: fn(Option<counter>, Option<void>),
+)
+
+fn triangle(n: Int64) -> Int64 {
+    return fold(n + 1, (sum, i) -> sum + Int64(i))
+}
+
+fn main() -> Int64 {
+    let by = 10
+    print(fold(4, (sum, i) -> sum * by + Int64(i)))
+    // A function that C calls may call the same C function.
+    print(fold(4, (sum, i) -> sum + triangle(Int64(i))))
+    print(mixed_by(
+        mixed { s: 1.5, m: 2.25, tag: -3 },
+        (s, m, tag) -> Float64(s) + m * Float64(tag),
+    ))
+    let cs = [color { r: 1, g: 2, b: 3, a: 4 }, color { r: 9, g: 8, b: 7, a: 6 }]
+    print("\{any(cs, c -> c.b == 7 && c.a == 6)} \{any(cs, c -> c.r == 2)}")
+    each_word("one é two", word -> print("\{word} \{word.byteLength}"))
+    let c = counter_new(5)
+    counter_visit(c, None, (one, data) -> {
+        let value = match one {
+            Some(x) => counter_value(x),
+            None => -1,
+        }
+        let given = match data {
+            Some(_) => "something",
+            None => "nothing",
+        }
+        print("\{value} with \{given}")
+    })
+    counter_free(c)
+    return 0
+}

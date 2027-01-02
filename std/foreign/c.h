@@ -1,6 +1,8 @@
 /* The helpers of the C that calls a library (`std/foreign/c`). */
+#include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #define VYRN_UNUSED __attribute__((unused))
@@ -100,3 +102,65 @@ VYRN_UNUSED static uint64_t vyrn_bits32(float f) {
     memcpy(&w, &f, 4);
     return w;
 }
+
+/* A function of the program that the library may call until its own call ends. */
+struct vyrn_lent {
+    const void* call; /* 0 if no call lends one */
+    void* program;
+    uint64_t at;
+    uint64_t number;
+};
+
+/* Where the thread that last lent a function has its own `vyrn_here`. */
+static _Thread_local char vyrn_here;
+static const char* vyrn_lender;
+
+VYRN_UNUSED static void vyrn_leave(const char* why);
+
+/* Ends the program because a function of it is called where none is lent. Another thread may not
+   run the program's code, which writes what it has printed. */
+VYRN_UNUSED static void vyrn_stray(const char* why) {
+    if (&vyrn_here == vyrn_lender) vyrn_leave(why);
+    fprintf(stderr, "error: %s\n", why);
+    exit(1);
+}
+
+#ifdef VYRN_LOADED
+typedef int vyrn_call(uint64_t number, uint64_t* slots);
+static vyrn_call* vyrn_program;
+
+VYRN_UNUSED static void vyrn_leave(const char* why) {
+    uint64_t s[] = {(uint64_t)(uintptr_t)why};
+    vyrn_program(UINT64_MAX, s);
+}
+
+/* Where a call goes on whose function of the program ended it. */
+static _Thread_local jmp_buf* vyrn_out;
+
+VYRN_UNUSED static struct vyrn_lent vyrn_lend(uint64_t* s, int slot, uint64_t number) {
+    vyrn_lender = &vyrn_here;
+    vyrn_program = (vyrn_call*)(uintptr_t)s[-1];
+    struct vyrn_lent l = {(const void*)(uintptr_t)s[-1], 0, s[slot], number};
+    return l;
+}
+
+VYRN_UNUSED static void vyrn_back(const struct vyrn_lent* l, uint64_t* slots) {
+    slots[0] = l->at;
+    if (((vyrn_call*)(uintptr_t)l->call)(l->number, slots)) longjmp(*vyrn_out, 1);
+}
+#else
+const void* vyrn_callback(uint64_t number, void** program);
+extern uint32_t vyrn_lent;
+
+VYRN_UNUSED static void vyrn_leave(const char* why) {
+    vyrn_lent++;
+    vyrn_stop(why);
+}
+
+VYRN_UNUSED static struct vyrn_lent vyrn_lend(uint64_t* s, int slot, uint64_t number) {
+    vyrn_lender = &vyrn_here;
+    struct vyrn_lent l = {0, 0, s[slot], number};
+    l.call = vyrn_callback(number, &l.program);
+    return l;
+}
+#endif

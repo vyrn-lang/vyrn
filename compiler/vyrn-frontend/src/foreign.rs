@@ -37,6 +37,11 @@ const KEPT: &str = "Handed";
 /// name the program wrote.
 const RAW: &str = "$c";
 
+/// Whether `name` is of a function that crosses.
+pub fn is_crossing(name: &str) -> bool {
+    name.ends_with(RAW)
+}
+
 /// `name` as the program wrote it.
 pub fn spoken(name: &str) -> &str {
     name.strip_suffix(RAW).unwrap_or(name)
@@ -90,6 +95,14 @@ pub enum Form {
     Pointer(Pointer),
     /// An array of one pointer to this foreign type: its address. With `maybe`, it may be NULL.
     PointerOut { of: String, maybe: bool },
+    /// A function of the program, which the library may call until its own call ends: an array of
+    /// one function value, whose address crosses. The value takes numbers alone ([`Form::Value`]
+    /// one, a text its address and its length, an array and a record their address, the count
+    /// and the bytes, and a pointer itself) and answers one: a text as `givenText` of [`SPEC`] does.
+    Callback {
+        args: Vec<(Type, Form)>,
+        ret: (Type, Back),
+    },
 }
 
 /// A pointer to the foreign type `of` that a program hands over.
@@ -257,6 +270,8 @@ enum Shape {
     Elements(Option<String>),
     Pointer(String),
     Record(String),
+    /// A function of these parameters and this result.
+    Function(Vec<Type>, Type),
 }
 
 /// The types a module declares of its libraries, by name.
@@ -353,6 +368,7 @@ fn shape(ty: &Type, types: &Declared) -> Option<Shape> {
     Some(match ty {
         t if t.is_string() => Shape::Text,
         t if t.is_scalar() => Shape::Scalar,
+        Type::Fn(args, ret) => Shape::Function(args.clone(), (**ret).clone()),
         Type::Named(n) if types.pointers.iter().any(|p| *p == **n) => Shape::Pointer(n.to_string()),
         Type::Named(n) if types.record(ty).is_some() => Shape::Record(n.to_string()),
         t => {
@@ -558,6 +574,11 @@ impl Around {
             (Shape::Scalar, true, true)
             | (Shape::Elements(_), true, _)
             | (Shape::Record(_), true, _) => return Err(no_form()),
+            (Shape::Function(args, ret), false, false) => {
+                self.callback(i, word, &args, &ret, types)
+                    .ok_or_else(no_form)?;
+            }
+            (Shape::Function(..), ..) => return Err(no_form()),
             (Shape::Scalar, false, false) => self.as_is(p, Form::Value),
             (Shape::Scalar, false, true) => {
                 self.local(i, one(&p.ty), true, &format!("[{word}]"), Form::Out(None));
@@ -638,6 +659,129 @@ impl Around {
         Ok(())
     }
 
+    /// The function `word`, the parameter `i`, crosses in a function that takes and answers
+    /// numbers ([`Form::Callback`]). `None` if one of its types does not cross so.
+    fn callback(
+        &mut self,
+        i: usize,
+        word: &str,
+        args: &[Type],
+        ret: &Type,
+        types: &Declared,
+    ) -> Option<()> {
+        let (mut takes, mut names, mut given) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut forms, mut before, mut after) = (Vec::new(), String::new(), String::new());
+        for (k, ty) in args.iter().enumerate() {
+            let mut number = |ty: &Type, of: &str| {
+                takes.push(ty.clone());
+                names.push(format!("c_{of}{k}"));
+                format!("c_{of}{k}")
+            };
+            let value = format!("c_v{k}");
+            let (ty, maybe) = optional(ty);
+            let shape = shape(ty, types)?;
+            if maybe && !matches!(shape, Shape::Pointer(_)) {
+                return None;
+            }
+            match shape {
+                Shape::Scalar => {
+                    given.push(number(ty, "n"));
+                    forms.push((ty.clone(), Form::Value));
+                }
+                Shape::Text => {
+                    let (at, n) = (number(&Type::Int, "n"), number(&Type::Int, "m"));
+                    let _ = writeln!(before, "let {value} = c_lentText({at}, {n})");
+                    given.push(value);
+                    forms.push((ty.clone(), Form::Text));
+                }
+                Shape::Elements(of) => {
+                    let at = number(&Type::Int, "n");
+                    let (n, size) = (number(&Type::Int, "m"), number(&Type::Int, "k"));
+                    let e = match &of {
+                        Some(r) => self.word(r),
+                        None => ty.array_of()?.to_string(),
+                    };
+                    let _ = writeln!(
+                        before,
+                        "let {value}: Array<{e}> = c_lent({at}, {n}, {size})"
+                    );
+                    given.push(value);
+                    forms.push((ty.clone(), Form::Elements { writes: false, of }));
+                }
+                Shape::Record(r) => {
+                    let at = number(&Type::Int, "n");
+                    let (n, size) = (number(&Type::Int, "m"), number(&Type::Int, "k"));
+                    let of = self.word(&ty.to_string());
+                    let _ = writeln!(
+                        before,
+                        "let {value}: Array<{of}> = c_lent({at}, {n}, {size})"
+                    );
+                    given.push(format!("{value}[0]"));
+                    forms.push((ty.clone(), Form::Record(r)));
+                }
+                Shape::Pointer(t) => {
+                    let at = number(&Type::Int, "n");
+                    let made = self.made(&t, maybe, &at);
+                    let of = self.word(&t);
+                    let _ = match maybe {
+                        true => writeln!(before, "let {value}: Option<{of}> = {made}"),
+                        false => writeln!(before, "let mut {value} = {made}"),
+                    };
+                    // The library ends the value, so its release here does nothing.
+                    if types.owned.contains(&t) {
+                        let _ = match maybe {
+                            true => writeln!(
+                                after,
+                                "if let Some(c_w) = {value} {{\nlet mut c_z = c_w\nc_z.c_address = 0\n}}"
+                            ),
+                            false => writeln!(after, "{value}.c_address = 0"),
+                        };
+                    }
+                    given.push(value);
+                    let to = Pointer {
+                        maybe,
+                        ..Pointer::to(&t)
+                    };
+                    forms.push((ty.clone(), Form::Pointer(to)));
+                }
+                Shape::Function(..) => return None,
+            }
+        }
+        let call = format!("{word}({})", given.join(", "));
+        let (back, raw, first, last) = match (ret, shape(ret, types)) {
+            (Type::Unit, _) => (Back::Nothing, Type::Unit, call, ""),
+            (_, Some(Shape::Scalar)) => (
+                Back::Value,
+                ret.clone(),
+                format!("let c_r = {call}"),
+                "return c_r",
+            ),
+            (_, Some(Shape::Text)) => (
+                Back::Text,
+                Type::Int,
+                format!("let c_r = {call}"),
+                "return c_givenText(c_r)",
+            ),
+            _ => return None,
+        };
+        let ty = one(&Type::Fn(takes, Box::new(raw)));
+        let value = format!(
+            "[({}) -> {{\n{before}{first}\n{after}{last}\n}}]",
+            names.join(", ")
+        );
+        self.local(
+            i,
+            ty,
+            false,
+            &value,
+            Form::Callback {
+                args: forms,
+                ret: (ret.clone(), back),
+            },
+        );
+        Some(())
+    }
+
     /// The source of a value of `ty`, a type [`Declared::holds`], that is all zeros.
     fn zero(&mut self, ty: &Type, types: &Declared) -> String {
         if let Some((e, n)) = fixed(ty) {
@@ -698,6 +842,16 @@ impl Around {
             }
             (_, Some(Shape::Record(r))) => {
                 (Back::Record(r), ty.clone(), self.zero(ty, types), there)
+            }
+            (_, Some(Shape::Function(..))) => {
+                return Err(refuse!(
+                    "check",
+                    f.line,
+                    f.col,
+                    ForeignReturnType,
+                    func = f.name,
+                    ty = f.ret
+                ))
             }
             (_, Some(Shape::Text)) => {
                 let value = format!("c_takenText({there}, \"{}\")", f.name);

@@ -28,6 +28,10 @@ extern "vyrn" fn vyrn_take(
     to: modify Array<UInt8>,
 )
 
+/// Copies `bytes` into memory of the library's own and answers the address, as `Callback` of
+/// `std/foreign` says.
+extern "vyrn" fn vyrn_give(bytes: Array<UInt8>) -> Int64
+
 /// The place where the library says what it keeps.
 export fn nothingKept<T>() -> Handed<T> {
     return Handed { words: [0, 0, 0, 0, 0] }
@@ -56,4 +60,24 @@ export fn takenText(kept: Handed<UInt8>, name: String) -> String {
         Ok(s) => s,
         Err(e) => panic("the text that \{name} gives is not UTF-8: \{e}"),
     }
+}
+
+/// A copy of the `count` elements of `size` bytes at `at`, which a library lends to a function of
+/// the program.
+export fn lent<T>(at: Int64, count: Int64, size: Int64) -> Array<T> {
+    let kept: Handed<T> = Handed { words: [at, count, size, 0, 0] }
+    return taken(kept)
+}
+
+/// `lent` as text.
+export fn lentText(at: Int64, size: Int64) -> String {
+    return match stringFromBytes(lent(at, size, size)) {
+        Ok(s) => s,
+        Err(e) => panic("the text that a library gives to a function is not UTF-8: \{e}"),
+    }
+}
+
+/// Hands the text that a function of the program returns to the library that called it.
+export fn givenText(text: String) -> Int64 {
+    return vyrn_give(bytes(text))
 }

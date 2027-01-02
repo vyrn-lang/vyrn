@@ -1533,6 +1533,7 @@ The declaration is what the program trusts, so a function or a C type is never e
 | `R`, a C record (below) | the struct `R`, by value, also as a result |
 | `modify R` | `R*`, read and written |
 | `Array<R>`, `modify Array<R>` | as an array of a number: `const R*` or `R*`, and the number of elements |
+| `fn(A) -> R` (below) | a function pointer `R (*)(A)` |
 | a result `String`, `Array<UInt8>` or an `Option` of one | `const char*`, copied up to its NUL. A `String` must be UTF-8, and `NULL` needs the `Option` |
 
 C has no form for an `Option` of a number, a `Result`, another array as a result or an `extern impl`, and `std/foreign/c` refuses each at its line.
@@ -1540,11 +1541,14 @@ C has no form for an `Option` of a number, a `Result`, another array as a result
 - clang compiles each call against the library's own header and refuses, at the declaration's line, a wrong number of arguments, another pointer type, an integer the parameter or the result cannot hold, and a missing or invented result. It does not tell the elements of an `Array<Int64>` or an `Array<UInt64>`, or what a `modify Int64` points at, from another pointer: C has two 64-bit integers and the declaration does not say which.
 - A program cannot read through a C type, make one, compare two or write one as text or JSON.
 - What stays trusted: C keeps inside the memory it is lent, does not keep it after the call, and a pointer is still open when it is passed.
-- A signature takes no function. A few lines of the project's own C, under `sources`, stand between.
+- A parameter may be a function: `extern "work" fn fold(n: Int64, by: fn(Int64, Int64) -> Int64) -> Int64`. The library calls it while its own call runs. The function takes numbers, texts, arrays, records and types of the library, and an `Option` only of such a type. It returns a number, a `Bool`, a `String` or nothing. In C it takes no array and returns no `String`, because C does not say how long the one is and who frees the other.
+- What the library lends to such a function is copied into the program's memory first. Numbers and pointers are not. A function the library calls may use the library again, may change module state that the call is not lent, and may not wait: a call that gives one that waits is refused.
+- A function that stops the program (an index out of bounds, `panic`) ends all of it, also in a program that listens, because the library's own functions cannot go on.
+- C may keep a function pointer or call it from another thread, and no declaration shows it. Such a call ends the program with a message. So does a `NULL` for a parameter that is no `Option`.
 - `extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` declares a record that C has too, the struct `color`. Its fields are integers, `Float32`, `Float64`, `Bool`, a fixed array of these, and a C record declared above it. They keep the order they are written in, as in C, so an array of them is C's array and crosses without a copy. clang refuses, at the record's line, a field of another name, type or place and a struct with more fields. In Vyrn it is a record as any other: a literal builds it, its fields are read and written, and `==`, `print`, `toJson` and a map's key take it. Only a module that says `export extern "shapes" type` gives it to others.
 - A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
 - A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
-- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang, except for the library of `std/gpu`, which `vyrn` holds. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
 
 ### Rust crates
 
@@ -1579,7 +1583,9 @@ extern "regex" impl Regex {
 - rustc compiles each call and refuses, at the declaration's line, a function that is not there, another number of arguments, another type, and a function that wants to keep what it is lent.
 - A result `String` or `Array<T>` is copied once into the program's memory, and Rust frees its own.
 - A record is the crate's struct if one has its name, and otherwise a struct that `std/foreign/rust` writes, which the project's own Rust files call `crate::Name`. Where Rust orders the fields in another way, the record is refused and the message says what to change: `#[repr(C)]`, or the fields in Rust's order.
-- A panic ends the program with `the Rust function f panicked:` and its message.
+- A function parameter is a closure, which fits `impl Fn`, `impl FnMut` and `impl FnOnce`. It may return a `String`. rustc refuses a crate that keeps it or gives it to another thread. A `&dyn Fn` or a `Box<dyn Fn>` needs a line of the project's own Rust, under `sources`.
+- A panic ends the program with `the Rust function f panicked at`, the place in the crate, its message and the place of the declaration.
+- A crate needs Cargo and a linker: clang, or on Linux and macOS the `cc` that Rust itself needs.
 - What stays trusted is what the crate's own `unsafe` code does.
 
 ## Input and output

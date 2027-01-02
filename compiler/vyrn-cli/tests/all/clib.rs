@@ -29,6 +29,19 @@ none
 2.5 false true 3
 ";
 
+/// What `tests/clib/lent.vyrn` prints.
+const LENT: &str = "\
+123
+10
+-5.25
+true false
+one 3
+é 2
+two 3
+5 with nothing
+-1 with something
+";
+
 fn library() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clib")
 }
@@ -63,13 +76,89 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
 #[test]
 fn a_run_calls_the_library() {
     let Some(()) = clang() else { return };
-    let out = (vyrn().args(["run", "main.vyrn"]))
-        .env("VYRN_LEAK_CHECK", "1")
-        .current_dir(library())
-        .output()
-        .expect("run vyrn");
-    assert_eq!(norm(&out.stderr), "");
-    assert_eq!(norm(&out.stdout), PRINTS);
+    for (program, prints) in [("main.vyrn", PRINTS), ("lent.vyrn", LENT)] {
+        let out = (vyrn().args(["run", program]))
+            .env("VYRN_LEAK_CHECK", "1")
+            .current_dir(library())
+            .output()
+            .expect("run vyrn");
+        assert_eq!(norm(&out.stderr), "");
+        assert_eq!(norm(&out.stdout), prints);
+    }
+}
+
+/// C cannot say that it keeps a function, calls it on another thread or leaves out a pointer, so
+/// the program ends there.
+#[test]
+fn a_function_that_c_may_not_call_ends_the_program() {
+    let Some(()) = clang() else { return };
+    let after = " calls a function of the program after its own call ended, or on another thread (main.vyrn:2)\n";
+    let rows = [
+        (
+            "keep(by: fn(Int64) -> Int64)\nextern \"shapes\" fn kept(n: Int64) -> Int64",
+            "keep(x -> x)\n    kept(1)",
+            format!("error: keep{after}"),
+        ),
+        (
+            "counter_visit(c: counter, d: Option<void>, see: fn(counter, Option<void>))\n\
+             extern \"shapes\" type counter\nextern \"shapes\" type void\n\
+             extern \"shapes\" fn counter_new(start: Int64) -> counter",
+            "counter_visit(counter_new(1), None, (c, d) -> {})",
+            "error: counter_visit gives NULL to a function of the program, whose declaration has \
+             no Option (main.vyrn:2)\n"
+                .to_string(),
+        ),
+        (
+            "fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64",
+            "let xs = [1, 2]\n    print(fold(3, (sum, i) -> sum + xs[Int64(i)]))",
+            "error: array index 2 out of bounds\n".to_string(),
+        ),
+    ];
+    for (sig, call, says) in rows {
+        let program = format!(
+            "import {{ print }} from \"std/io\"\nextern \"shapes\" fn {sig}\n\
+             fn main() -> Int64 {{\n    print(\"before\")\n    {call}\n    return 0\n}}\n"
+        );
+        for said in ends(&placed("clib-stray", &program), &says) {
+            assert_eq!(said, says);
+        }
+    }
+    // The library may not go on after a trap of the function, so no task of a server does.
+    let program = r#"
+import { print } from "std/io"
+import { Listener } from "std/sockets"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "shapes" fn fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64
+
+fn work(xs: Array<Int64>) -> Int64 {
+    await sleep(Duration.millis(5))
+    return fold(3, (sum, i) -> sum + xs[Int64(i)])
+}
+
+fn main() -> Int64 {
+    if let Ok(l) = await Listener.open("127.0.0.1", 0) {
+        print("before")
+        let t = fork work([1, 2])
+        await sleep(Duration.millis(500))
+        print("after")
+    }
+    return 0
+}
+"#;
+    ends(
+        &placed("clib-serves", program),
+        "array index 2 out of bounds",
+    );
+    // What the program printed is not written from another thread.
+    let program = "extern \"shapes\" fn apart(by: fn(Int64) -> Int64) -> Int64\n\
+                   fn main() -> Int64 { return apart(x -> x) }\n";
+    let (ok, err) = said("clib-apart", program, &["run"]);
+    assert!(
+        !ok && err.starts_with("error: apart calls a function of the program after"),
+        "{err}"
+    );
 }
 
 /// What `main` got from C may be an address, which a copy of the memory does not make its own.
@@ -98,6 +187,34 @@ fn handle(req: Request) -> Response {
         !ok && err.contains("calls the library `shapes` before it serves"),
         "{err}"
     );
+}
+
+/// A library goes on when the function returns, so no `await` helps.
+#[test]
+fn a_function_lent_to_a_library_does_not_wait() {
+    let Some(()) = clang() else { return };
+    let program = r#"
+import { print } from "std/io"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "shapes" fn fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64
+
+fn slow(sum: Int64, i: Int32) -> Int64 {
+    await sleep(Duration.millis(1))
+    return sum
+}
+
+fn main() -> Int64 {
+    print(fold(2, slow))
+    return await fold(2, (sum, i) -> await slow(sum, i))
+}
+"#;
+    let (ok, err) = said("clib-waits", program, &["check"]);
+    let refused = err
+        .matches("`fold` waits only because it calls `by` with no `await`")
+        .count();
+    assert!(!ok && refused == 2, "{err}");
 }
 
 /// A library's C is described in the library's directory, and runs only where
@@ -157,16 +274,20 @@ fn a_native_binary_calls_the_library() {
     };
     let dir = scratch("clib-native");
     let exe = dir.join("main.exe");
-    let built = (vyrn().args(["build", "main.vyrn", "-o"]).arg(&exe))
-        .env("VYRN_WASM2C", w2c)
-        .env("VYRN_SIMDE", simde)
-        .current_dir(library())
-        .output()
-        .expect("run vyrn build");
-    assert!(built.status.success(), "{}", norm(&built.stderr));
-    let out = std::process::Command::new(&exe).output().expect("run it");
-    assert_eq!(norm(&out.stderr), "");
-    assert_eq!(norm(&out.stdout), PRINTS);
+    for by in [None, Some("--clang")] {
+        for (program, prints) in [("main.vyrn", PRINTS), ("lent.vyrn", LENT)] {
+            let built = (vyrn().args(["build", program, "-o"]).arg(&exe).args(by))
+                .env("VYRN_WASM2C", &w2c)
+                .env("VYRN_SIMDE", &simde)
+                .current_dir(library())
+                .output()
+                .expect("run vyrn build");
+            assert!(built.status.success(), "{}", norm(&built.stderr));
+            let out = std::process::Command::new(&exe).output().expect("run it");
+            assert_eq!(norm(&out.stderr), "");
+            assert_eq!(norm(&out.stdout), prints);
+        }
+    }
 }
 
 /// Each declaration that disagrees with the header is refused at its line.

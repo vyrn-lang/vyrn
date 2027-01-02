@@ -62,6 +62,7 @@ impl Entries {
             lanes: None,
             halts: None,
             outside: None,
+            jumped: false,
             resident: true,
             debugged: false,
             stops: true,

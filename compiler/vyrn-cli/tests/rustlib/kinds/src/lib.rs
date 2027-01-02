@@ -86,6 +86,34 @@ pub fn boom(text: &str) {
     panic!("no {text}");
 }
 
+pub fn fold(n: i64, by: impl Fn(i64, i64) -> i64) -> i64 {
+    (0..n).fold(0, by)
+}
+
+/// Each word of `text` as `by` writes it.
+pub fn rewrite(text: &str, by: impl Fn(&str) -> String) -> String {
+    text.split(' ').map(by).collect::<Vec<_>>().join(" ")
+}
+
+/// Calls `see` with two elements of `xs` at a time. It reads `xs` after the last call.
+pub fn chunks(xs: &[f64], mut see: impl FnMut(&[f64], usize)) -> f64 {
+    xs.chunks(2).enumerate().for_each(|(i, c)| see(c, i));
+    xs.iter().sum()
+}
+
+pub fn first(items: &[u8], is: impl Fn(u8) -> bool) -> Option<usize> {
+    items.iter().position(|b| is(*b))
+}
+
+/// Keeps `by` for as long as the process lives, which no function of a program does.
+pub fn keep(by: impl Fn(i64) -> i64 + 'static) -> i64 {
+    by(1)
+}
+
+pub fn apart(by: impl Fn(i64) -> i64 + Send + Sync) -> i64 {
+    std::thread::scope(|s| s.spawn(|| by(1)).join().unwrap())
+}
+
 static ALIVE: AtomicI64 = AtomicI64::new(0);
 
 /// How many `Tally`s there are.
@@ -130,6 +158,16 @@ impl Tally {
             Some(o) if o.total() > self.total() => &o.name,
             _ => &self.name,
         }
+    }
+
+    pub fn visit(&self, see: impl FnOnce(&Tally) -> f32) -> f32 {
+        see(self)
+    }
+
+    /// Calls `see` with this one and then with `other`.
+    pub fn against(&self, other: Option<&Tally>, mut see: impl FnMut(Option<&Tally>)) {
+        see(Some(self));
+        see(other);
     }
 
     pub fn into_counts(self) -> Vec<i64> {

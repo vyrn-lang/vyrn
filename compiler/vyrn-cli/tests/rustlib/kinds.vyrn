@@ -2,7 +2,11 @@
 
 export extern "kinds" type Point = { export x: Float32, export y: Float32 }
 export extern "kinds" type Line = { export from: Point, export to: Point }
-export extern "kinds" type Mark = { export line: Line, export codePoint: UInt32, export on: Array<Bool, 3> }
+export extern "kinds" type Mark = {
+    export line: Line,
+    export codePoint: UInt32,
+    export on: Array<Bool, 3>,
+}
 
 /// Counts numbers, and ends in Rust.
 export extern "kinds" type Tally
@@ -16,6 +20,8 @@ extern "kinds" impl Tally {
     fn merge(consume self, other: consume Tally) -> Tally
     fn larger(self, other: Option<Tally>) -> String
     fn intoCounts(consume self) -> Array<Int64>
+    fn visit(self, see: fn(Tally) -> Float32) -> Float32
+    fn against(self, other: Option<Tally>, see: fn(Option<Tally>))
 }
 
 extern "kinds" impl Point {
@@ -24,7 +30,15 @@ extern "kinds" impl Point {
 }
 
 extern "kinds" fn alive() -> Int64
-extern "kinds" fn narrow(a: Int8, b: UInt8, c: Int16, d: UInt16, e: Int32, f: UInt32, g: UInt64) -> Int64
+extern "kinds" fn narrow(
+    a: Int8,
+    b: UInt8,
+    c: Int16,
+    d: UInt16,
+    e: Int32,
+    f: UInt32,
+    g: UInt64,
+) -> Int64
 extern "kinds" fn half(x: Float32) -> Float32
 extern "kinds" fn flip(on: Bool) -> Bool
 extern "kinds" fn nth(items: Array<Int64>, k: Int64) -> Option<Int64>
@@ -42,6 +56,11 @@ extern "kinds" fn areaOf(points: Array<Point>) -> Float32
 extern "kinds" fn corners(size: Float32) -> Array<Point>
 extern "kinds" fn marked(line: Line, mark: Option<UInt32>) -> Option<Mark>
 extern "kinds" fn turn(mark: modify Mark)
+extern "kinds" fn fold(n: Int64, by: fn(Int64, Int64) -> Int64) -> Int64
+extern "kinds" fn rewrite(text: String, by: fn(String) -> String) -> String
+extern "kinds" fn chunks(xs: Array<Float64>, see: fn(Array<Float64>, Int64)) -> Float64
+extern "kinds" fn first(items: Array<UInt8>, is: fn(UInt8) -> Bool) -> Option<Int64>
+extern "kinds" fn corner(points: Array<Point>, better: fn(Point, Point) -> Bool) -> Point
 
 /// How many of them Rust has not ended.
 export fn tallies() -> Int64 {
@@ -61,7 +80,9 @@ export fn numbers() {
 export fn texts() {
     print("[\{trimmed("  été \u{0} ")}] [\{trimmed("")}] \{shout("straße")}")
     print("\{greeting(None, None)}, \{greeting(Some("you"), Some(2))}")
-    print("\{words("a bcd ef").map(n -> "\{n}")[1]} \{firstWord(" one two") ?? "none"} \{firstWord("") ?? "none"}")
+    print(
+        "\{words("a bcd ef").map(n -> "\{n}")[1]} \{firstWord(" one two") ?? "none"} \{firstWord("") ?? "none"}",
+    )
 }
 
 export fn results() {
@@ -97,6 +118,48 @@ export fn records() {
 
 export fn panics() {
     boom("way")
+}
+
+let mut seen: Array<String> = []
+
+fn note(part: Array<Float64>, at: Int64) {
+    seen.push("\{at}: \{part.length} \{part[0]}")
+}
+
+fn triangle(n: Int64) -> Int64 {
+    return fold(n + 1, (sum, i) -> sum + i)
+}
+
+/// A function that the program does not know by name is lent too.
+fn twice(by: fn(Int64, Int64) -> Int64) -> Int64 {
+    return fold(3, by) + fold(3, by)
+}
+
+export fn callbacks() {
+    let by = 10
+    print("\{fold(4, (sum, i) -> sum * by + i)} \{twice((a, b) -> a + b * by)}")
+    // A function that Rust calls may call Rust.
+    print(fold(4, (sum, i) -> sum + triangle(i)))
+    print(rewrite("one é three", word -> "\{word}\{word.byteLength}"))
+    print("[\{rewrite("a b", word -> "")}]")
+    print(chunks([1.0, 2.0, 3.5], note))
+    print("\{seen[0]}, \{seen[1]}")
+    // The memory grows while Rust holds an address of `xs`.
+    let n = 20000000
+    print(chunks([1.0, 2.0], (_, i) -> { print(Array.filled(n, i).length) }))
+    print("\{first([3, 200, 7], b -> b > 100) ?? -1} \{first([], b -> true) ?? -1}")
+    let low = corner([Point { x: 1.0, y: 5.0 }, Point { x: 2.0, y: -1.5 }], (a, b) -> a.y < b.y)
+    print("\{low.x} \{low.y}")
+    let mut t = Tally.new("lent")
+    t.add(41)
+    print(t.visit(one -> Float32(one.total()) / 2.0))
+    let other = Tally.new("other")
+    for o in [Some(other), None] {
+        t.against(o, one -> print(match one {
+            Some(x) => x.total(),
+            None => -1,
+        }))
+    }
 }
 
 import { print } from "std/io"

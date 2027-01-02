@@ -35,3 +35,13 @@ body body_new(mixed first, float x);
 double body_weight(body b);
 void body_all(body* bs, int n);
 int reds(const color* cs, int n);
+
+/* Functions that call back. */
+int64_t fold(int64_t n, int64_t (*by)(int64_t, int32_t));
+double mixed_by(mixed m, double (*by)(float, double, int8_t));
+bool any(const color* cs, int n, bool (*is)(color));
+void each_word(const char* text, void (*see)(const char*));
+void counter_visit(counter* c, void* data, void (*see)(counter*, void*));
+void keep(int64_t (*by)(int64_t));
+int64_t kept(int64_t n);
+int64_t apart(int64_t (*by)(int64_t));

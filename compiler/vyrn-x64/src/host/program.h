@@ -35,6 +35,7 @@ struct program {
     u32 nesting;
     u32 data;
     u32 entries[ENTRIES];  /* 0 for one the program does not have */
+    u32 callbacks;         /* where the places of the functions stand that a library calls */
 };
 
 #ifdef _WIN32

@@ -65,6 +65,20 @@ C reads the array in place, without a copy. In Vyrn it is an ordinary record: `r
 
 clang checks the fields against the header.
 
+## Give C a function {#callbacks}
+
+```vyrn
+extern "meter" fn meter_each(m: meter, see: fn(Float64))
+```
+
+In C, the parameter is a function pointer, `void (*see)(double)`. C can call it until `meter_each` returns:
+
+```vyrn
+meter_each(m, value -> print(value))
+```
+
+If C calls it later, or on another thread, the program ends with a message.
+
 ## Wrap it in a type {#wrap}
 
 A function cannot be exported. The module exports a type instead:
@@ -116,7 +130,6 @@ fn main() -> Int64 {
 - C code can write outside its memory. Vyrn cannot prevent that.
 - C must not keep a `String` or an array after the call, because Vyrn frees it.
 - A call to C blocks all tasks until it returns.
-- A declaration cannot take a function. Write a small C function for it and add the file to `sources`.
 
 A program that calls C needs `clang` to build and to run with `vyrn run`. It cannot be built for WebAssembly.
 

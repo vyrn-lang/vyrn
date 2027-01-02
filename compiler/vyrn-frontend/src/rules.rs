@@ -1655,7 +1655,8 @@ rules! {
         "foreign function `{func}` parameter `{param}` has type {ty}, which has no form in \
         another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an \
         Array of integers or floats, a foreign type of this module, an Option of one, a foreign \
-        record of this module and an Array of one)";
+        record of this module, an Array of one, and a function that takes these, an Option \
+        only of a foreign type, and returns a number, a Bool, a String or nothing)";
     ForeignFieldType { record, field, ty }
         "record `{record}` of another language has the field `{field}` of type {ty}, which has no \
         form there (allowed: integers, Float64, Float32, Bool, a fixed array of these such as \

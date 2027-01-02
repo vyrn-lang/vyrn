@@ -429,6 +429,10 @@ fn read_sum(dir: &Path, deps: &Path, object: &Path, kept: &[(String, String)]) -
 /// A function of the shape `vyrn_codegen::foreign` says.
 type Call = unsafe extern "C" fn(*mut u8, *mut u64) -> *const std::ffi::c_char;
 
+/// Calls the function `number` of those the program lends, of the address and the arguments in the
+/// slots. Its result is then in slot 0, and it returns 0 unless the program has ended.
+pub type Back = unsafe extern "C" fn(number: u64, slots: *mut u64) -> std::ffi::c_int;
+
 /// A program's libraries, loaded for the process's life.
 pub struct Loaded {
     calls: Vec<Call>,
@@ -440,8 +444,11 @@ extern "C" {
 
 /// The functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
 /// native build compiles. A program that calls no other runs with no other tool.
-const BUILT_IN: &[(&str, &str, Call)] =
-    &[("gpu", "vyrn_gpu_work", work), ("vyrn", "vyrn_take", take)];
+const BUILT_IN: &[(&str, &str, Call)] = &[
+    ("gpu", "vyrn_gpu_work", work),
+    ("vyrn", "vyrn_take", take),
+    ("vyrn", "vyrn_give", give),
+];
 
 /// `vyrn_take` of `std/c/kept.h` in that shape.
 unsafe extern "C" fn take(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
@@ -458,6 +465,37 @@ unsafe extern "C" fn take(memory: *mut u8, slots: *mut u64) -> *const std::ffi::
             let release: unsafe extern "C" fn(*mut u8, u64, u64) = std::mem::transmute(release);
             release(at, count, number);
         }
+    }
+    std::ptr::null()
+}
+
+/// What `vyrn_give` of `std/c/kept.h` answers, before the bytes.
+#[repr(C)]
+struct Given {
+    give: unsafe extern "C" fn(*mut Given),
+    length: u64,
+}
+
+/// `vyrn_give` in that shape.
+unsafe extern "C" fn give(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    fn place(length: u64) -> std::alloc::Layout {
+        std::alloc::Layout::from_size_align(size_of::<Given>() + length as usize, 8)
+            .expect("a text has a size")
+    }
+    unsafe extern "C" fn free(at: *mut Given) {
+        // SAFETY: the library gives back what `give` made.
+        unsafe { std::alloc::dealloc(at.cast(), place((*at).length)) }
+    }
+    // SAFETY: the emitter passed the address and the length of an array of `memory`.
+    unsafe {
+        let [from, length] = *slots.cast::<[u64; 2]>();
+        let at: *mut Given = std::alloc::alloc(place(length)).cast();
+        if !at.is_null() {
+            at.write(Given { give: free, length });
+            let bytes = memory.add(from as usize);
+            std::ptr::copy_nonoverlapping(bytes, at.add(1).cast(), length as usize);
+        }
+        *slots = at as usize as u64;
     }
     std::ptr::null()
 }
@@ -527,6 +565,11 @@ fn one() -> MutexGuard<'static, ()> {
     ONE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+thread_local! {
+    /// Whether this thread is in a library. A function that the program lends may call one again.
+    static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Loaded {
     /// Builds and loads `libraries`, which hold the functions of `rows`.
     pub fn open(rows: &[Row], libraries: &[Built]) -> Result<Loaded, String> {
@@ -554,16 +597,27 @@ impl Loaded {
         Ok(Loaded { calls })
     }
 
-    /// Calls function `k` on the module's `memory`: `slots` holds its arguments,
-    /// then its result first. `Err` says why the call cannot be made.
-    pub fn call(&self, k: usize, memory: &mut [u8], slots: &mut [u64]) -> Result<(), String> {
-        let _one = one();
+    /// Calls function `k` on the program's memory at `memory`: `slots` holds its arguments,
+    /// then its result first. `back` calls a function that the program lends, as `Callback` of
+    /// `std/foreign` says. `Err` says why the call cannot be made.
+    pub fn call(
+        &self,
+        k: usize,
+        memory: *mut u8,
+        slots: &[u64],
+        back: Back,
+    ) -> Result<u64, String> {
+        let inside = INSIDE.replace(true);
+        let _one = (!inside).then(one);
+        // One slot at least, for the result.
+        let mut slots: Vec<u64> = [&[back as usize as u64], slots, &[0]].concat();
         // SAFETY: the emitter passed each address with the length its block
         // has, and the function reads as many slots as the import has values.
         // What the library does past that is what its declaration trusts.
-        let said = unsafe { self.calls[k](memory.as_mut_ptr(), slots.as_mut_ptr()) };
+        let said = unsafe { self.calls[k](memory, slots.as_mut_ptr().add(1)) };
+        INSIDE.set(inside);
         match said.is_null() {
-            true => Ok(()),
+            true => Ok(slots[1]),
             // SAFETY: a text that stays, as `std/foreign` asks.
             false => Err(unsafe { std::ffi::CStr::from_ptr(said) }
                 .to_string_lossy()

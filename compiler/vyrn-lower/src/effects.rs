@@ -277,17 +277,20 @@ impl Judged<'_> {
         out
     }
 
-    /// The parameter frame `f` calls with no `await` where every call of `f`
-    /// that waits is such a call through a function value; `None` where `f`
-    /// waits by any other call, or by none.
+    /// The parameter frame `f`, or a lambda it builds, calls with no `await` where every call
+    /// there that waits is such a call through a function value; `None` where one waits by any
+    /// other call, or none waits.
     fn waits_inside(&self, f: usize) -> Option<&str> {
-        let (calls, ks) = (&self.frames[f].calls, &self.resolved[f]);
         let mut param = None;
-        for (c, _) in calls.iter().zip(ks).filter(|(_, k)| self.waits(**k)) {
-            if c.mark != Mark::None || c.through.is_none() {
-                return None;
+        let built = self.frames[f].lambdas.iter().map(|k| f + k);
+        for f in std::iter::once(f).chain(built) {
+            let (calls, ks) = (&self.frames[f].calls, &self.resolved[f]);
+            for (c, _) in calls.iter().zip(ks).filter(|(_, k)| self.waits(**k)) {
+                if c.mark != Mark::None || c.through.is_none() {
+                    return None;
+                }
+                param.get_or_insert(c.callee.as_str());
             }
-            param.get_or_insert(c.callee.as_str());
         }
         param
     }
@@ -317,7 +320,7 @@ impl Judged<'_> {
     /// not wait, because the call finishes at its start. So is one on a member
     /// of a bound, where the type does not wait.
     ///
-    /// A frame outside the root's modules (`foreign`, per frame) that waits
+    /// A frame that holds no `await` of the root's (`closed`, per frame) and waits
     /// only by calls through a parameter with no `await` is refused at each
     /// call into it, mark or none, because no `await` there can help; its own
     /// calls are not refused.
@@ -325,10 +328,10 @@ impl Judged<'_> {
         &'s self,
         i: usize,
         at: Waiting,
-        foreign: &'s [bool],
+        closed: &'s [bool],
     ) -> impl Iterator<Item = (usize, Rule)> + 's {
         let (calls, ks) = (&self.frames[i].calls, &self.resolved[i]);
-        let inside = move |f: usize| foreign[f].then(|| self.waits_inside(f)).flatten();
+        let inside = move |f: usize| closed[f].then(|| self.waits_inside(f)).flatten();
         let copies_a_wait = move |line: usize| {
             let copies = |c: &Call| c.part.as_ref().is_some_and(|p| p.walk == Kind::Copy);
             let mut all = calls.iter().zip(ks);

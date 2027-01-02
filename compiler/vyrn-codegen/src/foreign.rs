@@ -148,8 +148,8 @@ fn element(ty: &Type) -> Option<&Type> {
 }
 
 /// How `form`, a value of type `ty`, crosses: the record of `std/foreign` and its fields.
-/// `None` for the second of two parameters.
-fn word(ty: &Type, form: &Form) -> Option<String> {
+/// `None` for the second of two parameters. `callbacks` are those of [`callbacks`].
+fn word(ty: &Type, form: &Form, callbacks: &[Type]) -> Option<String> {
     Some(match form {
         Form::Value => format!("Scalar {}", scalar(ty)),
         Form::Text => "LentText".into(),
@@ -166,6 +166,15 @@ fn word(ty: &Type, form: &Form) -> Option<String> {
             )
         }
         Form::PointerOut { of, maybe } => format!("PointerPlace {of} {maybe}"),
+        Form::Callback { args, ret } => {
+            let number = callbacks.iter().position(|c| Some(c) == element(ty))?;
+            let mut out = format!("Callback {number}");
+            for (ty, form) in args {
+                let _ = write!(out, "|{}", word(ty, form, callbacks)?);
+            }
+            let _ = write!(out, "|{}", back_word(&ret.1, &ret.0));
+            out
+        }
     })
 }
 
@@ -224,7 +233,18 @@ fn answer_words(answer: &Answer, ret: &Type, places: &[Param]) -> String {
 fn form_expr(word: &str) -> Expr {
     let mut parts = word.split('|');
     let head = parts.next().unwrap_or_default();
-    let of: Vec<Expr> = parts.map(form_expr).collect();
+    let mut of: Vec<Expr> = parts.map(form_expr).collect();
+    if let Some(number) = head.strip_prefix("Callback ") {
+        let result = of.pop().expect("a function has a result");
+        return record(
+            "Callback",
+            vec![
+                ("number", Expr::int(number.parse().unwrap_or_default())),
+                ("args", list(of.into_iter())),
+                ("result", result),
+            ],
+        );
+    }
     if !of.is_empty() {
         let names = if of.len() == 1 {
             &["of"][..]
@@ -287,15 +307,35 @@ fn file<'a>(module: &'a str, root: &'a str) -> &'a str {
     }
 }
 
+/// The types of the function values that `program` lends to libraries, each with its number as
+/// its place. The module exports what calls one under [`callback_export`].
+pub fn callbacks(program: &Program) -> Vec<Type> {
+    let mut out = Vec::new();
+    for f in program.functions.iter().filter(|f| f.foreign.is_some()) {
+        for e in f.params.iter().filter_map(|p| Some(p.ty.as_inline()?.1)) {
+            if matches!(e, Type::Fn(..)) && !out.contains(e) {
+                out.push(e.clone());
+            }
+        }
+    }
+    out
+}
+
+/// The export that calls a function value of the type `number` of [`callbacks`]: it takes the
+/// address of the value and then the arguments.
+pub fn callback_export(number: usize) -> String {
+    format!("__vyrn_callback_{number}")
+}
+
 /// The part of [`SECTION`] that says what the import of `f` calls.
-pub fn row(f: &Function, c: &Foreign) -> Vec<u8> {
+pub fn row(f: &Function, c: &Foreign, callbacks: &[Type]) -> Vec<u8> {
     let module = f.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
     let args = f.params.iter().zip(&c.args);
     let mut words: Vec<String> = (args.clone().enumerate())
         .filter_map(|(i, (p, form))| match form {
             // The scalar stands after the word that says whether there is one.
-            Form::MaybeValue => word(&f.params[i + 1].ty, form),
-            _ => word(&p.ty, form),
+            Form::MaybeValue => word(&f.params[i + 1].ty, form, callbacks),
+            _ => word(&p.ty, form, callbacks),
         })
         .collect();
     let places = &f.params[c.args.len()..];

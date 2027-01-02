@@ -12,6 +12,7 @@ import {
     answered,
     Argument,
     BuildStep,
+    Callback,
     built,
     Either,
     Elements,
@@ -137,6 +138,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     for f in p.features {
         on.push(quoted(if f.contains("/") { f.copy() } else { "\{first}/\{f}" }))
     }
+    if lib.loaded { on.push(quoted("loaded")) }
     for c in lib.calls {
         if let Some(why) = refused(c) {
             return refusedAt(c.file, c.line, why)
@@ -160,6 +162,7 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         crate-type = ["staticlib"]
 
         [features]
+        loaded = []
         default = [\{on}]
 
         [dependencies]
@@ -340,7 +343,7 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
     let mut b = Body { before: "", args: [] }
     let mut slot = 0
     for a in c.args {
-        b.arg(a, slot)
+        b.arg(a, slot, loaded)
         slot = slot + slots(a)
     }
     let args = String.join(b.args, ", ")
@@ -434,7 +437,7 @@ fn put(r: Returned, v: String, k: Int64, error: Bool) -> String {
 
 impl Body {
     /// Adds the argument `a`, which begins at slot `s`.
-    fn arg(modify self, a: Argument, s: Int64) {
+    fn arg(modify self, a: Argument, s: Int64, loaded: Bool) {
         let i = self.args.length
         let value = match a {
             Scalar(kind) => scalar(kind, s),
@@ -447,6 +450,7 @@ impl Body {
             ForeignPointer(of, maybe, writes, given) =>
                 pointer(of, maybe, writes, given, "crate::vyrn::slot(s, \{s})"),
             PointerPlace(_, _) => "()",
+            Callback(number, _, _) => "crate::vyrn::Lent::new(&call, s, \{s}, \{number})",
         }
         self.before = "\{self.before}let p\{i} = \{value};\n"
         self.args.push(match a {
@@ -459,7 +463,113 @@ impl Body {
             Whole(_) => "p\{i}",
             ForeignPointer(_, _, _, _) => "p\{i}",
             PointerPlace(_, _) => "p\{i}",
+            Callback(_, args, result) => calledBack("p\{i}", args, result, loaded),
         })
+    }
+}
+
+/// The closure that the crate calls for `lent`, a function of the program.
+fn calledBack(lent: String, args: Array<Argument>, result: Returned, loaded: Bool) -> String {
+    let mut params: Array<String> = []
+    let mut before = ""
+    let mut types = "*mut ::core::ffi::c_void, u64"
+    let mut given = "l.program(), l.at()"
+    let mut slots = "l.at()"
+    for i in 0..args.length {
+        let v = "v\{i}"
+        params.push("a\{i}")
+        let read = match args[i] {
+            Scalar(kind) => "\{spelled(kind)} = crate::vyrn::Fits::fit(a\{i})",
+            LentText => "&str = ::core::convert::AsRef::<str>::as_ref(&a\{i})",
+            Elements(kind, _) =>
+                "&[\{placed(kind)}] = ::core::convert::AsRef::<[\{placed(kind)}]>::as_ref(&a\{i})",
+            Whole(r) => "\{r} = crate::vyrn::Fits::fit(a\{i})",
+            ForeignPointer(t, maybe, _, _) => if maybe {
+                "*const \{t} = a\{i}.map_or(::core::ptr::null(), |a| a as *const \{t})"
+            } else {
+                "*const \{t} = a\{i}"
+            },
+            MaybeText => "() = ()",
+            MaybeScalar(_) => "() = ()",
+            Place(_) => "() = ()",
+            PointerPlace(_, _) => "() = ()",
+            Callback(_, _, _) => "() = ()",
+        }
+        before = "\{before}let \{v}: \{read}; "
+        for (ty, n) in numbersOf(args[i], v) {
+            types = "\{types}, \{ty}"
+            given = "\{given}, \{n} as \{ty}"
+            slots = if ty.startsWith("f") {
+                "\{slots}, \{n}.to_bits() as u64"
+            } else {
+                "\{slots}, \{n} as u64"
+            }
+        }
+    }
+    let (ty, back) = match result {
+        Scalar(kind) => (carried(kind), match kind {
+            BoolKind => "r != 0",
+            IntKind(_, _) => "r as \{spelled(kind)}",
+            FloatKind(bits) => if loaded { "f\{bits}::from_bits(r as u\{bits})" } else { "r" },
+        }),
+        KeptText => ("u64", "crate::vyrn::given_text(r)"),
+        Nothing => ("()", "r"),
+        ReturnedPointer(_, _) => ("()", "r"),
+        Whole(_) => ("()", "r"),
+        KeptElements(_) => ("()", "r"),
+    }
+    let value = match result {
+        Scalar(_) => "crate::vyrn::Fits::fit(\{back})",
+        KeptText => back.copy(),
+        Nothing => back.copy(),
+        ReturnedPointer(_, _) => back.copy(),
+        Whole(_) => back.copy(),
+        KeptElements(_) => back.copy(),
+    }
+    let call = if loaded {
+        "let mut n = [\{slots}]; let r = l.back(&mut n)\{if ty == "()" { "; let r = ()" } else { "" }};"
+    } else {
+        "let f: unsafe extern \"C\" fn(\{types}) -> \{ty} = unsafe { ::core::mem::transmute(l.call()) }; let r = unsafe { f(\{given}) };"
+    }
+    return "move |\{String.join(params, ", ")}| { let l = &\{lent}; \{before}\{call} \{value} }"
+}
+
+/// The numbers that the value `v` of Rust crosses as to a function of the program, each with its
+/// type.
+fn numbersOf(a: Argument, v: String) -> Array<(String, String)> {
+    let mut numbers: Array<(String, String)> = []
+    match a {
+        Scalar(kind) => { numbers.push((carried(kind), v.copy())) }
+        LentText => {
+            numbers.push(("u64", "\{v}.as_ptr() as usize"))
+            numbers.push(("u64", "\{v}.len()"))
+        }
+        Elements(_, _) => {
+            numbers.push(("u64", "\{v}.as_ptr() as usize"))
+            numbers.push(("u64", "\{v}.len()"))
+            numbers.push(("u64", "::core::mem::size_of_val(\{v})"))
+        }
+        Whole(_) => {
+            numbers.push(("u64", "&raw const \{v} as usize"))
+            numbers.push(("u64", "1"))
+            numbers.push(("u64", "::core::mem::size_of_val(&\{v})"))
+        }
+        ForeignPointer(_, _, _, _) => { numbers.push(("u64", "\{v} as usize")) }
+        MaybeText => {}
+        MaybeScalar(_) => {}
+        Place(_) => {}
+        PointerPlace(_, _) => {}
+        Callback(_, _, _) => {},
+    }
+    return numbers
+}
+
+/// The type that `kind` crosses as on the way to a function of the program and back.
+fn carried(kind: ScalarKind) -> String {
+    return match kind {
+        IntKind(bits, _) => if bits == 64 { "u64" } else { "i32" },
+        FloatKind(_) => spelled(kind),
+        BoolKind => "i32",
     }
 }
 

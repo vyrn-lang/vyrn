@@ -1,6 +1,6 @@
 import { args } from "std/env"
 import { print } from "std/io"
-import { numbers, panics, records, results, tallies, Tally, texts } from "./kinds"
+import { callbacks, numbers, panics, records, results, tallies, Tally, texts } from "./kinds"
 
 fn main() -> Int64 {
     if args().length > 0 {
@@ -11,6 +11,7 @@ fn main() -> Int64 {
     results()
     records()
     owned()
+    callbacks()
     print(tallies())
     return 0
 }

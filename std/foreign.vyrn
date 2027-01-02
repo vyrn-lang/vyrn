@@ -77,6 +77,39 @@ export type ForeignPointer = {
 /// 8 bytes that hold it. With `maybe` it may be NULL, before the call and after.
 export type PointerPlace = { export of: String, export maybe: Bool }
 
+/// A function of the program that the library may call until its own call ends, and on no other
+/// thread. Of `args`, an `Elements` is never written, and the value behind a `ForeignPointer` stays
+/// the library's.
+///
+/// It takes one slot, which holds the address of a value of the program. To call it, hand over that
+/// address and then, for each argument, the numbers:
+///
+/// - a `Scalar` itself. Less than 64 bits cross as an `int32_t`, and a float as it is.
+/// - a `LentText`: the address of the text and its length in bytes.
+/// - an `Elements`: the address, the count of elements and their bytes. A `Whole` is an array of
+///   one.
+/// - a `ForeignPointer` itself.
+///
+/// These addresses are those of the process. The result is a `Scalar`, `Nothing` or a `KeptText`,
+/// which comes as the address of `struct { void (*give)(void*); uint64_t length; char text[]; }`,
+/// or as 0 if there is no memory. The library reads it and then hands it to its `give`.
+///
+/// In a native program, `const void* vyrn_callback(uint64_t number, void** program)` gives the
+/// function that makes the call. It takes `program` before the address. What the call says while
+/// it runs ends the program past the library, which may not go on then: add 1 to
+/// `uint32_t vyrn_lent` before the library's function and take it away after.
+///
+/// In a loaded library, slot -1 holds the address of
+/// `int call(uint64_t number, uint64_t* slots)`, which takes the same numbers in `slots`, a float as
+/// its bits, and writes the result to slot 0. If it does not return 0, the program has ended: leave
+/// the library's function at once and return any text. With the number `UINT64_MAX` it ends the
+/// process and says why, the text whose address is in slot 0.
+export type Callback = {
+    export number: Int64,
+    export args: Array<Argument>,
+    export result: Returned,
+}
+
 /// How an argument crosses.
 export type Argument = Scalar
     | LentText
@@ -87,6 +120,7 @@ export type Argument = Scalar
     | Whole
     | ForeignPointer
     | PointerPlace
+    | Callback
 
 /// A pointer to the library's type `of`, never NULL. With `owned` it is the program's, which ends
 /// it with a `Release`.
@@ -240,6 +274,7 @@ export fn slots(a: Argument) -> Int64 {
         Place(_) => 1,
         Whole(_) => 1,
         PointerPlace(_, _) => 1,
+        Callback(_, _, _) => 1,
     }
 }
 

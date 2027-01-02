@@ -33,7 +33,10 @@ const ENTRIES: [&str; 9] = [
 
 /// The globals `program.h` has room for, and the size of its `struct program`.
 const WORDS: usize = 8;
-const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len();
+const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len() + 4;
+
+/// The start of the names of the exports that a library calls, before their numbers.
+const CALLBACK: &str = "__vyrn_callback_";
 
 /// The functions of the host that the code calls.
 const TRAP: &str = "wasm_rt_trap";
@@ -162,12 +165,21 @@ fn finish_for<T: Target>(
     }
     let mut entries = [None; ENTRIES.len()];
     let (mut stack_pointer, mut nesting) = (0, 0);
+    // The functions a library calls, by number, and where the table of their places stands.
+    let mut callbacks: Vec<Option<usize>> = Vec::new();
     for (name, kind, index) in &m.exports {
         match kind {
             ExternalKind::Func => {
                 if let Some(e) = ENTRIES.iter().position(|e| e == name) {
                     let stub = T::from_c(m.func_type(*index), *index, abi);
                     entries[e] = Some(code.len());
+                    code.push(stub.map_err(|e| format!("`{name}`: {e}"))?);
+                }
+                if let Some(k) = (name.strip_prefix(CALLBACK)).and_then(|k| k.parse::<usize>().ok())
+                {
+                    let stub = T::from_c(m.func_type(*index), *index, abi);
+                    callbacks.resize(callbacks.len().max(k + 1), None);
+                    callbacks[k] = Some(code.len());
                     code.push(stub.map_err(|e| format!("`{name}`: {e}"))?);
                 }
             }
@@ -177,6 +189,9 @@ fn finish_for<T: Target>(
         }
     }
 
+    data.resize(data.len().next_multiple_of(4), 0);
+    let table = data.len();
+    data.resize(table + 4 * callbacks.len(), 0);
     // Where each piece of code lies in the program.
     let mut starts = Vec::new();
     let mut end = (HEAD + data.len()).next_multiple_of(64);
@@ -184,9 +199,14 @@ fn finish_for<T: Target>(
         starts.push(end);
         end = (end + c.bytes.len()).next_multiple_of(16);
     }
+    for (k, c) in callbacks.iter().enumerate() {
+        let at = c.map_or(0, |c| starts[c] as u32);
+        data[table + 4 * k..][..4].copy_from_slice(&at.to_le_bytes());
+    }
     let mut own = head(m, stack, stack_pointer, nesting, |e| {
         entries[e].map_or(0, |k| starts[k] as u32)
     });
+    own.extend(((HEAD + table) as u32).to_le_bytes());
     own.extend(data);
     // Nothing may lie between two parts of a PE file, so there the smallest page counts.
     let page = match host.form {
@@ -299,7 +319,7 @@ pub(crate) fn number(b: &[u8], at: usize, n: usize) -> u64 {
     u64::from_le_bytes(x)
 }
 
-/// The `struct program` of `program.h`. `entry` gives the place of an entry.
+/// The `struct program` of `program.h` but its last word. `entry` gives the place of an entry.
 fn head(
     m: &Module,
     stack: u64,

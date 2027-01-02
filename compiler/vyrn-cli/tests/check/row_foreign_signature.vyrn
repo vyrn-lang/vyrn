@@ -3,7 +3,12 @@ extern "z" type z_stream
 extern "z" fn words(xs: Array<String>) -> Int32
 extern "z" fn flags(xs: Array<Bool>)
 extern "z" fn port(p: Port)
-extern "z" fn call(f: fn(Int64) -> Int64)
+extern "z" fn call(f: fn(Option<Int64>) -> Int64)
+extern "z" fn lists(f: fn(Int64) -> Array<Int64>)
+extern "z" fn higher(f: fn(fn(Int64) -> Int64))
+extern "z" fn perhaps(f: Option<fn(Int64) -> Int64>)
+extern "z" fn change(f: modify fn(Int64) -> Int64)
+extern "z" fn back() -> fn(Int64) -> Int64
 extern "z" fn maybe(xs: Option<Array<UInt8>>)
 extern "z" fn numbers() -> Array<String>
 extern "z" fn record() -> Result<Int64, Array<Bool>>

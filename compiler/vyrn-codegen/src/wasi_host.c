@@ -140,6 +140,12 @@ static w2c_prog g_inst;
 #ifdef VYRN_FOREIGN
 static unsigned char* enter_c(void);
 static void leave_c(void);
+/* How many calls run that lent a function of the program to a library. A trap then jumps over the
+   library's own functions, which may not go on after it, so it ends the whole program. */
+uint32_t vyrn_lent;
+#define LENT vyrn_lent
+#else
+#define LENT 0
 #endif
 /*@VYRN_FOREIGN_CALLS@*/
 static char** g_argv;
@@ -595,7 +601,7 @@ static void leave(uint32_t code) {
     if (t_said) t_said->code = code;
     if (t_worker || t_said) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
 #ifdef VYRN_SOCKET
-    if (g_guarded) {
+    if (g_guarded && !LENT) {
         g_exit = (int)code;
         WASM_RT_LONGJMP(g_wasm_rt_jmp_buf, EXITED);
     }
@@ -992,6 +998,7 @@ static void guarded_turns(void) {
             fprintf(stderr, "error: %s\n", wasm_rt_strerror((wasm_rt_trap_t)trap));
             g_exit = 1;
         }
+        if (LENT) exit(1);
         *sp = g_top;
         *(u32*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4) = g_depth;
         /* A trap in this call would jump into the setjmp above, again and again. */

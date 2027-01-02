@@ -1,5 +1,6 @@
 /* How `std/runtime/foreign` takes what a library hands back. */
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* Copies the `n` bytes at `at` and gives the memory there back to its library:
@@ -9,4 +10,15 @@ static inline void vyrn_take(int64_t at, int64_t count, int64_t release, int64_t
     if (n) memcpy(to, (const void*)(uintptr_t)at, (size_t)n);
     if (release) ((void (*)(void*, uint64_t, uint64_t))(uintptr_t)release)(
         (void*)(uintptr_t)at, (uint64_t)count, (uint64_t)number);
+}
+
+/* Copies `n` bytes for the library that called a function of the program, which gives them back
+   with the function that stands first. 0 if there is no memory. */
+static inline int64_t vyrn_give(const uint8_t* from, unsigned _BitInt(31) n) {
+    struct { void (*give)(void*); uint64_t n; uint8_t bytes[]; }* to = malloc(16 + (size_t)n);
+    if (!to) return 0;
+    to->give = free;
+    to->n = n;
+    memcpy(to->bytes, from, (size_t)n);
+    return (int64_t)(uintptr_t)to;
 }

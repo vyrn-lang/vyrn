@@ -179,8 +179,8 @@ pub struct Wasm2c {
     pub version: String,
     /// `include/`, where `wasm-rt.h` is.
     pub include: PathBuf,
-    /// `share/wabt/wasm2c/`: `wasm-rt-impl.h`, `wasm-rt-impl.c` and
-    /// `wasm-rt-mem-impl.c`, compiled into every binary the route links.
+    /// `share/wabt/wasm2c/`: `wasm-rt-impl.h` and
+    /// `wasm-rt-impl.c`, compiled into every binary the route links.
     pub runtime: PathBuf,
     pub why: &'static str,
 }
@@ -330,6 +330,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
     let mut instantiate = String::from("(inst)");
     let mut wakes = false;
     let mut calls = String::new();
+    // The functions of the program that it lends to a library, each with its number.
+    let mut lent = String::new();
     for line in w2c_header.lines() {
         let line = line.trim();
         if !line.ends_with(");") {
@@ -348,6 +350,11 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
             continue;
         }
         wakes |= sym == "w2c_prog_0x5F_vyrn_wake";
+        if let Some(k) = sym.strip_prefix("w2c_prog_0x5F_vyrn_callback_") {
+            lent.push_str(&format!(
+                "    if (number == {k}) return (const void*){sym};\n"
+            ));
+        }
         if let Some(mangled) = sym.strip_prefix("w2c_vyrn__foreign_") {
             let name = demangle_w2c(mangled);
             if let Some(k) = foreign.iter().position(|r| r.import == name) {
@@ -425,6 +432,10 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
             "#define VYRN_FOREIGN 1\nstruct w2c_vyrn__foreign {\n    int unused;\n};\nstatic struct w2c_vyrn__foreign g_vyrn__foreign;\n\
              void vyrn_stop(const char* why) {\n    stop(why);\n}\n",
         );
+        calls.push_str(&format!(
+            "const void* vyrn_callback(uint64_t number, void** program) {{\n    \
+             *program = &g_inst;\n{lent}    return NULL;\n}}\n"
+        ));
     }
     // The stack pointer is an address.
     let guest = match w2c_header.contains("u64* w2c_prog_0x5F_stack_pointer(") {

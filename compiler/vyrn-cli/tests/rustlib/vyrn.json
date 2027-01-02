@@ -4,7 +4,7 @@
     "kinds": {
       "by": "std/foreign/rust",
       "crate": "kinds@./kinds",
-      "use": ["kinds::shapes::{Point, area_of}"],
+      "use": ["kinds::shapes::{Point, area_of, corner}"],
       "sources": ["rust/extra.rs"]
     }
   }

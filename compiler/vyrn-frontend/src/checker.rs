@@ -4943,7 +4943,9 @@ impl<'a> Checker<'a> {
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
-                if (f.is_extern || f.is_export_extern) && self.contains_fn(&p.ty) {
+                // `foreign::expand` wrote the one that a library calls.
+                let host = f.is_extern && f.foreign.is_none() || f.is_export_extern;
+                if host && self.contains_fn(&p.ty) {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), ExternTakesFn));
                 }
                 if f.is_gen && self.contains_fn(&p.ty) {
