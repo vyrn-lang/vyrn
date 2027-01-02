@@ -377,6 +377,36 @@ fn a_spliced_field_read_is_not_carried_under_the_tag() {
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "5");
 }
 
+/// A member of a hole is a member of its whole value, a negative number too, and a
+/// comment prints the number as it is.
+#[test]
+fn a_negative_number_in_a_hole_is_one_value() {
+    let gen = r#"export gen fn mk(n: Int64) -> Code {
+    let x = -0.5
+    let small: Int8 = -128
+    return vyrn"""
+        // from \{n} on
+        export fn got() -> String {
+            return \{n}.toString() + " " + \{x}.toString() + " " + \{small}.toString()
+        }
+        export fn sign(n: Int64) -> Int64 { return match n { \{n} => 1 - \{n}, _ => 0 } }
+        """
+}
+"#;
+    let app = r#"import { mk } from "./gen"
+import { got, sign } from mk(-3)
+fn main() -> Int64 {
+    if got() == "-3 -0.5 -128" && sign(-3) == 4 { return 0 }
+    return 1
+}
+"#;
+    assert_eq!(run_gen("negativehole", gen, app), (Some(0), String::new()));
+    let path = gen_app("negativecomment", gen, app);
+    let out = vyrn().arg("emit-gen").arg(path).output().unwrap();
+    let src = String::from_utf8_lossy(&out.stdout);
+    assert!(src.contains("// from -3 on"), "{src}");
+}
+
 /// Runs `app` beside `gen` and returns its exit code and standard error.
 fn run_gen(tag: &str, gen: &str, app: &str) -> (Option<i32>, String) {
     let out = vyrn()

@@ -197,6 +197,9 @@ pub enum Spliced {
 /// `Bool` as it prints, and each newline continues the comment with `indent`,
 /// so the text never leaves it.
 ///
+/// A negative number stands in parentheses outside a comment, because a member
+/// or an index after the hole binds tighter than the minus.
+///
 /// The wasm generation engine applies it host-side, so the escaping and float
 /// formatting have one implementation.
 pub fn gen_code_splice(val: &Spliced, indent: &str) -> Result<Arc<Rope>, String> {
@@ -205,11 +208,7 @@ pub fn gen_code_splice(val: &Spliced, indent: &str) -> Result<Arc<Rope>, String>
         let plain = match val {
             Spliced::Str(s) => s.clone(),
             Spliced::Code(rope) => rope.spans().iter().map(|s| s.text.as_str()).collect(),
-            scalar => gen_code_splice(scalar, "")?
-                .spans()
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect(),
+            scalar => literal(scalar)?,
         };
         let plain = plain.replace("\r\n", "\n").replace('\r', "\n");
         return text(plain.replace('\n', &format!("\n{indent}")));
@@ -218,23 +217,30 @@ pub fn gen_code_splice(val: &Spliced, indent: &str) -> Result<Arc<Rope>, String>
         Spliced::Code(rope) if indent.is_empty() => Ok(rope.clone()),
         Spliced::Code(rope) => Ok(Arc::new(Rope::Leaf(reindented(rope, indent)))),
         Spliced::Str(s) => text(escape_string_literal(s)),
-        Spliced::Int { v, signed } => text(if *signed {
-            v.to_string()
-        } else {
-            (*v as u64).to_string()
+        scalar => text(match literal(scalar)? {
+            negative if negative.starts_with('-') => format!("({negative})"),
+            other => other,
         }),
-        // `NaN` and `inf` have no Vyrn literal, so a non-finite value fails here,
-        // not later as a module that cannot parse.
-        Spliced::F64(f) if f.is_finite() => text(splice_float(format!("{f}"))),
-        Spliced::F32(f) if f.is_finite() => text(splice_float(format!("{f}"))),
-        Spliced::F64(f) => Err(format!(
-            "cannot splice non-finite float {f} into a code quote"
-        )),
-        Spliced::F32(f) => Err(format!(
-            "cannot splice non-finite float {f} into a code quote"
-        )),
-        Spliced::Bool(b) => text(b.to_string()),
     }
+}
+
+/// A number or `Bool` as source spells it. `NaN` and `inf` have no Vyrn literal,
+/// so a non-finite value fails here, not later as a module that cannot parse.
+fn literal(val: &Spliced) -> Result<String, String> {
+    Ok(match val {
+        Spliced::Int { v, signed: true } => v.to_string(),
+        Spliced::Int { v, signed: false } => (*v as u64).to_string(),
+        Spliced::F64(f) if f.is_finite() => splice_float(f.to_string()),
+        Spliced::F32(f) if f.is_finite() => splice_float(f.to_string()),
+        Spliced::F64(f) => return Err(not_finite(f)),
+        Spliced::F32(f) => return Err(not_finite(f)),
+        Spliced::Bool(b) => b.to_string(),
+        Spliced::Str(_) | Spliced::Code(_) => unreachable!("text is no scalar"),
+    })
+}
+
+fn not_finite(f: &dyn std::fmt::Display) -> String {
+    format!("cannot splice non-finite float {f} into a code quote")
 }
 
 /// The spans of `rope` with `indent` after each newline of a quote span that
