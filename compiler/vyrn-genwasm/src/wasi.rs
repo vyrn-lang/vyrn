@@ -770,7 +770,7 @@ fn link<X: 'static, A: Address>(
     linker.func_wrap(
         wasi,
         "fd_sync",
-        |mut caller: Caller<'_, Guest<X>>, fd: i32| -> i32 {
+        |caller: Caller<'_, Guest<X>>, fd: i32| -> i32 {
             let host = &caller.data().wasi;
             match host.files.get(&fd) {
                 Some(f) => match f.sync_all() {
