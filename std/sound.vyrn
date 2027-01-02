@@ -1,0 +1,1069 @@
+/// Sounds, and a mixer that plays many at once. `std/sound/speakers` lets them be heard.
+///
+/// ```vyrn
+/// import { readFileBytes } from "std/files"
+/// import { Mixer, Sound } from "std/sound"
+/// import { Speakers } from "std/sound/speakers"
+///
+/// fn main() -> Int64 {
+///     let Ok(file) = readFileBytes("shot.wav") else { return 1 }
+///     let Ok(sound) = Sound.wav(file) else { return 1 }
+///     let Ok(speakers) = Speakers.open() else { return 1 }
+///     let mut mixer = Mixer.of()
+///     let shot = mixer.add(sound)
+///     mixer.play(shot, volume: 0.8)
+///     await speakers.finish(mixer)
+///     return 0
+/// }
+/// ```
+///
+/// A mixer makes 48,000 frames a second, each with a sample for the left and one for the right.
+/// What a program asks of it takes effect at the next `speakers.play(mixer)`, or the next
+/// `mixer.take(n)` in a test. The change of a volume takes a few milliseconds, so it does not click.
+///
+/// If the sum of all sounds is louder than a speaker can play, the mixer turns it down for a
+/// moment. It mixes at most 64 sounds at once, those of the highest priority first and then the
+/// loudest. The others go on unheard and come back when there is room.
+
+import { assert, assertEq, panic } from "std/assert"
+import { readUInt, writeUInt } from "std/bytes"
+import { float32FromBits } from "std/numbers"
+import {
+    Converter, Limiter, Stereo, addTo, badRate, blockFrames, wipe, closer, finite, isRate, loudest,
+    sampleAt, silence, weights,
+} from "std/sound/samples"
+import { Duration } from "std/time/duration"
+
+/// One or two rows of samples, each from -1 to 1, and how many a second has. An empty `right` means
+/// that both sides hear `left`.
+export type Sound = {
+    export rate: Int64,
+    export left: Array<Float32>,
+    export right: Array<Float32>,
+}
+
+/// Why a file is not read as a sound.
+export type NotSound = { export why: String }
+
+impl Show for NotSound {
+    fn toString(self) -> String { return self.why.copy() }
+}
+
+/// How a WAV file writes a sample.
+type WavSample = { bytes: Int64, float: Bool }
+
+impl Sound {
+    /// A sound of one row, the same on both sides.
+    fn mono(rate: Int64, samples: consume Array<Float32>) -> Sound {
+        return Sound { rate: rate, left: samples, right: [] }
+    }
+
+    /// The sound of a WAV file without compression, with samples of 8 to 32 bits in one or two
+    /// rows.
+    fn wav(file: Array<UInt8>) -> Result<Sound, NotSound> {
+        if file.length < 12
+                || readUInt<32>(file, 0) != 0x46464952
+                || readUInt<32>(file, 8) != 0x45564157 {
+            return Err(NotSound { why: "this is no WAV file" })
+        }
+        let mut at = 12
+        let mut rate = 0
+        let mut rows = 0
+        let mut kind = WavSample { bytes: 0, float: false }
+        while at + 8 <= file.length {
+            let name = readUInt<32>(file, at)
+            let size = Int64(readUInt<32>(file, at + 4))
+            let from = at + 8
+            let end = if from + size > file.length { file.length } else { from + size }
+            if name == 0x20746d66 && end - from >= 16 {
+                // The kind 0xfffe says the real one behind the head.
+                let mut code = readUInt<16>(file, from)
+                if code == 0xfffe && end - from >= 26 {
+                    code = readUInt<16>(file, from + 24)
+                }
+                rows = Int64(readUInt<16>(file, from + 2))
+                rate = Int64(readUInt<32>(file, from + 4))
+                let bits = Int64(readUInt<16>(file, from + 14))
+                kind = WavSample { bytes: bits / 8, float: code == 3 }
+                let whole = code == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32)
+                if !whole && !(code == 3 && bits == 32) {
+                    return Err(NotSound {
+                        why: "a WAV file with compression or unusual samples is not read",
+                    })
+                }
+            }
+            if name == 0x61746164 {
+                if rows < 1 || rows > 2 || kind.bytes < 1 {
+                    return Err(NotSound { why: "only a WAV file of one or two rows is read" })
+                }
+                if !isRate(rate) {
+                    return Err(NotSound { why: badRate(rate) })
+                }
+                return Ok(wavRows(file, from, end, rate, rows, kind))
+            }
+            at = from + size + size % 2
+        }
+        return Err(NotSound { why: "the WAV file has no samples" })
+    }
+
+    /// The sound as a WAV file with samples of 16 bits.
+    fn toWav(self) -> Array<UInt8> {
+        let rows = if self.right.length > 0 { 2 } else { 1 }
+        let size = self.left.length * rows * 2
+        let mut out: Array<UInt8> = Array.filled(44 + size, UInt8(0))
+        writeUInt<32>(out, 0, 0x46464952)
+        writeUInt<32>(out, 4, UInt32(36 + size))
+        writeUInt<32>(out, 8, 0x45564157)
+        writeUInt<32>(out, 12, 0x20746d66)
+        writeUInt<32>(out, 16, 16)
+        writeUInt<16>(out, 20, 1)
+        writeUInt<16>(out, 22, UInt16(rows))
+        writeUInt<32>(out, 24, UInt32(self.rate))
+        writeUInt<32>(out, 28, UInt32(self.rate * rows * 2))
+        writeUInt<16>(out, 32, UInt16(rows * 2))
+        writeUInt<16>(out, 34, 16)
+        writeUInt<32>(out, 36, 0x61746164)
+        writeUInt<32>(out, 40, UInt32(size))
+        let mut at = 44
+        for i in 0..self.left.length {
+            writeUInt<16>(out, at, sample16(self.left[i]))
+            at += 2
+            if rows == 2 {
+                writeUInt<16>(
+                    out,
+                    at,
+                    sample16(if i < self.right.length { self.right[i] } else { 0.0 }),
+                )
+                at += 2
+            }
+        }
+        return out
+    }
+
+    /// How long it plays.
+    fn duration(self) -> Duration {
+        return Duration.nanos(
+            if self.rate > 0 { self.left.length * 1000000 / self.rate * 1000 } else { 0 },
+        )
+    }
+}
+
+fn sample16(x: Float32) -> UInt16 {
+    let y = finite(x)
+    let most: Float32 = if y > 1.0 { 1.0 } else if y + 1.0 < 0.0 { -1.0 } else { y }
+    return UInt16(Int64(most * 32767.0) & 65535)
+}
+
+/// The samples of a WAV file from `from` to `end`.
+fn wavRows(
+    file: Array<UInt8>,
+    from: Int64,
+    end: Int64,
+    rate: Int64,
+    rows: Int64,
+    kind: WavSample,
+) -> Sound {
+    let mut out = Sound { rate: rate, left: [], right: [] }
+    let each = rows * kind.bytes
+    let n = (end - from) / each
+    out.left.reserve(n)
+    for i in 0..n {
+        out.left.push(wavSample(file, from + i * each, kind))
+        if rows == 2 {
+            out.right.push(wavSample(file, from + i * each + kind.bytes, kind))
+        }
+    }
+    return out
+}
+
+fn wavSample(file: Array<UInt8>, at: Int64, kind: WavSample) -> Float32 {
+    if kind.float {
+        return finite(float32FromBits(readUInt<32>(file, at)))
+    }
+    if kind.bytes == 1 {
+        return Float32(Int64(file[at]) - 128) / 128.0
+    }
+    let mut n = 0
+    for k in 0..kind.bytes {
+        n = n | Int64(file[at + k]) << (64 - kind.bytes * 8 + k * 8)
+    }
+    return Float32(n) / 9223372036854775807.0
+}
+
+/// Sound that is made while it plays, such as a compressed file or a synthesizer.
+///
+/// ```vyrn
+/// import { sin } from "std/math"
+/// import { Source } from "std/sound"
+///
+/// type Siren = { at: Int64 }
+///
+/// impl Source for Siren {
+///     fn rate(self) -> Int64 { return 48000 }
+///
+///     fn next(modify self) -> Array<Float32> {
+///         let mut out: Array<Float32> = []
+///         for _ in 0..512 {
+///             let v = Float32(sin(Float64(self.at) * 0.06) * 0.3)
+///             out.push(v)
+///             out.push(v)
+///             self.at += 1
+///         }
+///         return out
+///     }
+/// }
+/// ```
+export protocol Source {
+    /// Frames in a second.
+    fn rate(self) -> Int64
+
+    /// The next frames, left and right in turn, or none at the end.
+    fn next(modify self) -> Array<Float32>
+}
+
+/// Changes what a group plays. It gets 64 frames at a time.
+export protocol Effect {
+    fn apply(modify self, left: modify Array<Float32>, right: modify Array<Float32>)
+}
+
+/// A sound that a mixer took in.
+export type Clip = { n: Int64 }
+
+/// Sounds that share a volume, effects and a pause.
+export type Group = { n: Int64 }
+
+/// A sound that plays, or has played.
+export type Playing = { id: Int64 }
+
+// What a program asks for, in order. Clips, groups and sounds have the numbers the mixer gave them.
+type Added = { sound: Sound }
+
+type Streamed = { source: any Source }
+
+type Removed = { clip: Int64 }
+
+type Grouped = { volume: Float32 }
+
+type GroupSet = { group: Int64, volume: Float32 }
+
+type Paused = { group: Int64, on: Bool }
+
+type EffectAdded = { group: Int64, effect: any Effect }
+
+type Started = { voice: Voice }
+
+type Louder = { id: Int64, volume: Float32 }
+
+type Faster = { id: Int64, speed: Float64 }
+
+type Stopped = { id: Int64, blocks: Float32 }
+
+export to "std/sound/speakers" type Change =
+    Added
+        | Streamed
+        | Removed
+        | Grouped
+        | GroupSet
+        | Paused
+        | EffectAdded
+        | Started
+        | Louder
+        | Faster
+        | Stopped
+
+/// What the mixer knows of a sound that plays.
+type Known = { clip: Int64, group: Int64, repeat: Bool }
+
+/// Plays sounds together. The speakers, or `take`, move it on.
+export type Mixer = {
+    changes: Array<Change>,
+    playing: Map<Int64, Known>,
+    clips: Int64,
+    /// Whether each group is paused.
+    groups: Array<Bool>,
+    voices: Int64,
+    most: Int64,
+    /// What makes the sound if no other thread does.
+    engine: Option<Engine>,
+    /// The number the speakers know it by, or 0 before they first play it.
+    number: Int64,
+}
+
+/// The group of each sound that names no other.
+fn everything() -> Group { return Group { n: 0 } }
+
+/// A volume the mixer can use.
+fn usable(volume: Float32) -> Float32 {
+    return if finite(volume) > 0.0 { finite(volume) } else { 0.0 }
+}
+
+/// A speed the mixer can use: at most six octaves up.
+fn usableSpeed(speed: Float64) -> Float64 {
+    return if !(speed > 0.0) { 0.0 } else if speed > 64.0 { 64.0 } else { speed }
+}
+
+impl Mixer {
+    /// At most `most` sounds are mixed at once.
+    fn of(most: Int64 = 64) -> Mixer {
+        return Mixer {
+            changes: [],
+            playing: [:],
+            clips: 0,
+            groups: [false],
+            voices: 0,
+            most: most,
+            engine: None,
+            number: 0,
+        }
+    }
+
+    /// Takes a sound in, to play it any number of times.
+    fn add(modify self, sound: consume Sound) -> Clip {
+        if sound.rate < 1 {
+            panic("a sound has at least one sample a second")
+        }
+        self.changes.push(Added { sound: sound })
+        self.clips += 1
+        return Clip { n: self.clips - 1 }
+    }
+
+    /// Gives the memory of a clip back. What still plays of it ends, and nothing plays it again.
+    fn remove(modify self, clip: Clip) {
+        let n = self.taken(clip)
+        for id in self.playing.keys() {
+            if let Some(known) = self.playing[id] {
+                if known.clip == n {
+                    self.stop(Playing { id: id })
+                }
+            }
+        }
+        self.changes.push(Removed { clip: n })
+    }
+
+    /// Makes a group, such as music or voices.
+    fn group(modify self, volume: Float32 = 1.0) -> Group {
+        self.changes.push(Grouped { volume: usable(volume) })
+        self.groups.push(false)
+        return Group { n: self.groups.length - 1 }
+    }
+
+    fn setGroup(modify self, group: Group, volume: Float32) {
+        self.changes.push(GroupSet { group: self.known(group), volume: usable(volume) })
+    }
+
+    /// Stops the time of a group. Its sounds go on from there at `resume`.
+    fn pause(modify self, group: Group) { self.hold(group, true) }
+
+    fn resume(modify self, group: Group) { self.hold(group, false) }
+
+    fn hold(modify self, group: Group, on: Bool) {
+        let n = self.known(group)
+        self.groups[n] = on
+        self.changes.push(Paused { group: n, on: on })
+    }
+
+    /// Adds an effect after the others of a group.
+    fn addEffect(modify self, group: Group, effect: consume any Effect) {
+        self.changes.push(EffectAdded { group: self.known(group), effect: effect })
+    }
+
+    /// Plays a clip, as loud as it was made if `volume` is 1. At `speed` 2 it is an octave higher
+    /// and takes half the time. If too many sounds play, those of a higher `priority` are heard.
+    fn play(
+        modify self,
+        clip: Clip,
+        volume: Float32 = 1.0,
+        speed: Float64 = 1.0,
+        repeat: Bool = false,
+        priority: Int64 = 0,
+        group: Group = everything()
+    ) -> Playing {
+        let n = self.taken(clip)
+        self.voices += 1
+        let known = Known { clip: n, group: self.known(group), repeat: repeat }
+        self.playing[self.voices] = known
+        self.changes.push(Started { voice: Voice {
+            id: self.voices,
+            clip: n,
+            group: group.n,
+            repeat: repeat,
+            priority: priority,
+            volume: usable(volume),
+            speed: usableSpeed(speed),
+            at: 0.0,
+            gain: 0.0,
+            fade: 1.0,
+            fadeTo: 1.0,
+            fadeBy: 1.0,
+            started: false,
+            mixed: false,
+            loud: 0.0,
+        } })
+        return Playing { id: self.voices }
+    }
+
+    /// Plays what `source` makes, such as the music of a file. It is made a little ahead of what is
+    /// heard.
+    fn stream(
+        modify self,
+        source: consume any Source,
+        volume: Float32 = 1.0,
+        priority: Int64 = 1,
+        group: Group = everything()
+    ) -> Playing {
+        if source.rate() < 1 {
+            panic("a source has at least one frame a second")
+        }
+        self.changes.push(Streamed { source: source })
+        self.clips += 1
+        return self.play(
+            Clip { n: self.clips - 1 },
+            volume: volume,
+            priority: priority,
+            group: group,
+        )
+    }
+
+    fn setVolume(modify self, playing: Playing, volume: Float32) {
+        self.changes.push(Louder { id: playing.id, volume: usable(volume) })
+    }
+
+    /// Changes how fast and how high a sound plays.
+    fn setSpeed(modify self, playing: Playing, speed: Float64) {
+        self.changes.push(Faster { id: playing.id, speed: usableSpeed(speed) })
+    }
+
+    /// Ends a sound, over `fade` so that it does not click.
+    fn stop(modify self, playing: Playing, fade: Duration = Duration.millis(10)) {
+        self.changes.push(Stopped {
+            id: playing.id,
+            blocks: Float32(fade.toMillis() * 48 / blockFrames()),
+        })
+    }
+
+    /// Whether a sound has not ended yet. A sound that is paused, or that nobody hears, has not.
+    fn isPlaying(self, playing: Playing) -> Bool { return self.playing.has(playing.id) }
+
+    /// How many sounds have not ended yet.
+    fn count(self) -> Int64 { return self.playing.length }
+
+    /// The next frames, left and right in turn: `n` of them, or up to 63 more so that they are a
+    /// multiple of 64. A test reads what would be heard, with no speakers.
+    fn take(modify self, n: Int64) -> Array<Float32> {
+        let mut engine = self.own()
+        let out = engine.take(n)
+        self.keep(engine)
+        return out
+    }
+
+    /// The mixer's own engine, with all that was asked for. `keep` puts it back.
+    fn own(modify self) -> Engine {
+        let changes = asked(self)
+        let kept = consume self.engine
+        self.engine = None
+        let mut engine = kept ?? Engine.of(self.most)
+        engine.change(changes)
+        return engine
+    }
+
+    fn keep(modify self, engine: consume Engine) {
+        let mut kept = engine
+        forget(self, kept.ended)
+        kept.ended = []
+        self.engine = Some(kept)
+    }
+
+    fn taken(self, clip: Clip) -> Int64 {
+        if clip.n >= self.clips {
+            panic("the clip is of another mixer")
+        }
+        return clip.n
+    }
+
+    fn known(self, group: Group) -> Int64 {
+        if group.n >= self.groups.length {
+            panic("the group is of another mixer")
+        }
+        return group.n
+    }
+}
+
+/// Goes on by `n` frames that were heard as they were, then takes in what was asked for since, and
+/// returns what would be heard of the next `ahead` frames if nothing changed.
+export to "std/sound/speakers" fn rewritten(
+    mixer: modify Mixer,
+    n: Int64,
+    ahead: Int64,
+) -> Array<Float32> {
+    let changes = asked(mixer)
+    let mut engine = mixer.own()
+    engine.take(n)
+    engine.change(changes)
+    let out = engine.ahead(ahead)
+    mixer.keep(engine)
+    return out
+}
+
+/// What was asked for since the last call.
+export to "std/sound/speakers" fn asked(mixer: modify Mixer) -> Array<Change> {
+    let out = consume mixer.changes
+    mixer.changes = []
+    return out
+}
+
+/// The number the speakers know `mixer` by, which is `next` if it has none yet, and how many sounds
+/// it mixes at once.
+export to "std/sound/speakers" fn numbered(mixer: modify Mixer, next: Int64) -> (Int64, Int64) {
+    if mixer.number == 0 {
+        mixer.number = next
+    }
+    return (mixer.number, mixer.most)
+}
+
+export to "std/sound/speakers" fn forget(mixer: modify Mixer, ids: Array<Int64>) {
+    for id in ids {
+        mixer.playing.remove(id)
+    }
+}
+
+/// Whether a sound plays that ends by itself.
+export to "std/sound/speakers" fn unfinished(mixer: Mixer) -> Bool {
+    for known in mixer.playing.values() {
+        if !known.repeat && !mixer.groups[known.group] {
+            return true
+        }
+    }
+    return false
+}
+
+// What is heard. `Engine` takes changes in and makes the next samples, on whichever thread it is.
+
+/// A clip or a source, in the mixer's rate. Of a source it has the frames from `first` on. `source`
+/// and `converter` hold one or none.
+type Row = {
+    rows: Stereo,
+    first: Int64,
+    ended: Bool,
+    /// Whether nothing plays it again once its sounds are over.
+    gone: Bool,
+    source: Array<any Source>,
+    converter: Array<Converter>,
+}
+
+/// A sound that plays: first what the program wants, then where it is.
+type Voice = {
+    id: Int64,
+    clip: Int64,
+    group: Int64,
+    repeat: Bool,
+    priority: Int64,
+    volume: Float32,
+    speed: Float64,
+    fadeTo: Float32,
+    fadeBy: Float32,
+    at: Float64,
+    fade: Float32,
+    gain: Float32,
+    started: Bool,
+    /// Whether it is among the sounds that are mixed, and how loud it would be.
+    mixed: Bool,
+    loud: Float32,
+}
+
+/// A group. Its volume goes to 0 in a pause, and then its sounds stand still.
+type Bus = {
+    volume: Float32,
+    now: Float32,
+    paused: Bool,
+    effects: Array<any Effect>,
+    left: Array<Float32>,
+    right: Array<Float32>,
+}
+
+fn bus(volume: Float32) -> Bus {
+    let n = blockFrames()
+    return Bus {
+        volume: volume,
+        now: volume,
+        paused: false,
+        effects: [],
+        left: silence(n),
+        right: silence(n),
+    }
+}
+
+/// All that changes as time goes on. A copy of it goes on by itself.
+type Live = { voices: Array<Voice>, buses: Array<Bus>, limiter: Limiter, turn: Int64 }
+
+export to "std/sound/speakers" type Engine = {
+    rows: Array<Row>,
+    live: Live,
+    taps: Array<Float32>,
+    most: Int64,
+    /// The sounds that ended since somebody last asked.
+    export ended: Array<Int64>,
+}
+
+/// The frames the mixer makes in a second.
+export to "std/sound/speakers" fn mixerRate() -> Int64 { return 48000 }
+
+impl Engine {
+    fn of(most: Int64) -> Engine {
+        let live = Live { voices: [], buses: [bus(1.0)], limiter: Limiter.of(), turn: 0 }
+        return Engine { rows: [], live: live, taps: weights(), most: most, ended: [] }
+    }
+
+    fn change(modify self, all: consume Array<Change>) {
+        for c in consume all {
+            self.one(c)
+        }
+    }
+
+    fn one(modify self, c: consume Change) {
+        match consume c {
+            Added(sound) => self.rows.push(rowOf(sound, self.taps)),
+            Streamed(source) => self.rows.push(streamOf(source)),
+            Removed(clip) => {
+                self.rows[clip].gone = true
+                self.tidy()
+            },
+            Grouped(volume) => self.live.buses.push(bus(volume)),
+            GroupSet(group, volume) => { self.live.buses[group].volume = volume },
+            Paused(group, on) => { self.live.buses[group].paused = on },
+            EffectAdded(group, effect) => self.live.buses[group].effects.push(effect),
+            Started(voice) => {
+                self.live.voices.push(voice)
+                self.live.turn = 0
+            },
+            Louder(id, volume) => {
+                if let Some(i) = self.find(id) { self.live.voices[i].volume = volume }
+            },
+            Faster(id, speed) => {
+                if let Some(i) = self.find(id) { self.live.voices[i].speed = speed }
+            },
+            Stopped(id, blocks) => {
+                if let Some(i) = self.find(id) {
+                    self.live.voices[i].fadeTo = 0.0
+                    self.live.voices[i].fadeBy = if blocks < 1.0 { 1.0 } else { 1.0 / blocks }
+                }
+            },
+        }
+    }
+
+    /// Where the voice `id` is. Ids only grow, so the voices are in order.
+    fn find(self, id: Int64) -> Option<Int64> {
+        let mut lo = 0
+        let mut hi = self.live.voices.length
+        while lo < hi {
+            let m = (lo + hi) / 2
+            if self.live.voices[m].id < id {
+                lo = m + 1
+            } else {
+                hi = m
+            }
+        }
+        let found = lo < self.live.voices.length && self.live.voices[lo].id == id
+        return if found { Some(lo) } else { None }
+    }
+
+    /// The next `n` frames or up to 63 more, left and right in turn.
+    fn take(modify self, n: Int64) -> Array<Float32> {
+        let mut out: Array<Float32> = []
+        let before = self.ended.length
+        for _ in 0..(n + blockFrames() - 1) / blockFrames() {
+            block(self.rows, self.live, self.taps, self.most, out, self.ended)
+        }
+        if self.ended.length > before {
+            self.tidy()
+        }
+        return out
+    }
+
+    /// Frees the samples that no sound will play again.
+    fn tidy(modify self) {
+        for i in 0..self.rows.length {
+            if self.rows[i].gone && !self.live.voices.any(v -> v.clip == i) {
+                self.rows[i] = Row {
+                    rows: Stereo { left: [], right: [] },
+                    first: 0,
+                    ended: true,
+                    gone: false,
+                    source: [],
+                    converter: [],
+                }
+            }
+        }
+    }
+
+    /// `take` of what would be heard if nothing changed from here on.
+    fn ahead(modify self, n: Int64) -> Array<Float32> {
+        let mut live = self.live.copy()
+        let mut out: Array<Float32> = []
+        let mut ended: Array<Int64> = []
+        for _ in 0..n / blockFrames() {
+            block(self.rows, live, self.taps, self.most, out, ended)
+        }
+        return out
+    }
+}
+
+fn rowOf(sound: consume Sound, taps: Array<Float32>) -> Row {
+    let mut rows = Stereo { left: [], right: [] }
+    let given = Stereo { left: consume sound.left, right: consume sound.right }
+    if sound.rate == mixerRate() {
+        rows = given
+    } else {
+        let mut converter = Converter.of(sound.rate, mixerRate())
+        converter.take(given, true, taps, rows)
+    }
+    return Row { rows: rows, first: 0, ended: true, gone: false, source: [], converter: [] }
+}
+
+fn streamOf(source: consume any Source) -> Row {
+    let rate = source.rate()
+    return Row {
+        rows: Stereo { left: [], right: [] },
+        first: 0,
+        ended: false,
+        gone: true,
+        source: [source],
+        converter: if rate == mixerRate() { [] } else { [Converter.of(rate, mixerRate())] },
+    }
+}
+
+/// Whether the sounds of a group stand still.
+fn still(bus: Bus) -> Bool { return bus.paused && bus.now == 0.0 }
+
+/// Marks the sounds to mix: the highest priority first, then the loudest. One that is mixed already
+/// stays until another is a quarter louder.
+fn choose(live: modify Live, most: Int64) {
+    let mut order: Array<Int64> = []
+    for i in 0..live.voices.length {
+        if still(live.buses[live.voices[i].group]) {
+            continue
+        }
+        let loud = live.voices[i].volume * live.voices[i].fade
+        live.voices[i].loud = if live.voices[i].mixed { loud * 1.25 } else { loud }
+        order.push(i)
+    }
+    if order.length > most {
+        order = order.sortWith((a, b) -> compare(live.voices[a], live.voices[b]))
+    }
+    for k in 0..order.length {
+        live.voices[order[k]].mixed = k < most
+    }
+}
+
+fn compare(a: Voice, b: Voice) -> Int64 {
+    if a.priority != b.priority {
+        return if a.priority > b.priority { -1 } else { 1 }
+    }
+    return if a.loud > b.loud { -1 } else if a.loud < b.loud { 1 } else { 0 }
+}
+
+/// Mixes the next frames onto the end of `out`.
+fn block(
+    rows: modify Array<Row>,
+    live: modify Live,
+    taps: Array<Float32>,
+    most: Int64,
+    out: modify Array<Float32>,
+    ended: modify Array<Int64>,
+) {
+    // Which sounds are mixed changes every 11 ms, and when one starts.
+    if live.turn % 8 == 0 {
+        choose(live, most)
+    }
+    live.turn += 1
+    for b in 0..live.buses.length {
+        wipe(live.buses[b].left)
+        wipe(live.buses[b].right)
+    }
+    let mut piece = silence(blockFrames())
+    let mut over = false
+    for i in 0..live.voices.length {
+        if still(live.buses[live.voices[i].group]) {
+            continue
+        }
+        let clip = live.voices[i].clip
+        if sounded(rows[clip], live.voices[i], live.buses[live.voices[i].group], taps, piece) {
+            ended.push(live.voices[i].id)
+            live.voices[i].clip = -1
+            over = true
+        }
+    }
+    if over {
+        live.voices = live.voices.filter(v -> v.clip >= 0)
+    }
+    for b in 1..live.buses.length {
+        group(live.buses, b)
+    }
+    let mut left = silence(blockFrames())
+    let mut right = silence(blockFrames())
+    for e in 0..live.buses[0].effects.length {
+        affect(live.buses[0], e)
+    }
+    let (was, now) = turned(live.buses[0])
+    addTo(left, live.buses[0].left, was, now)
+    addTo(right, live.buses[0].right, was, now)
+    live.limiter.pass(left, right, out)
+}
+
+/// Moves the volume of a group on, and returns it before and after.
+fn turned(bus: modify Bus) -> (Float32, Float32) {
+    let was = bus.now
+    bus.now = closer(was, if bus.paused { 0.0 } else { bus.volume })
+    return (was, bus.now)
+}
+
+/// Adds the group `b` to the first one.
+fn group(buses: modify Array<Bus>, b: Int64) {
+    if still(buses[b]) {
+        return
+    }
+    for e in 0..buses[b].effects.length {
+        affect(buses[b], e)
+    }
+    let (was, now) = turned(buses[b])
+    let left = buses[b].left.copy()
+    let right = buses[b].right.copy()
+    addTo(buses[0].left, left, was, now)
+    addTo(buses[0].right, right, was, now)
+}
+
+/// Lets the effect `e` change what its group plays. A value that is no number would stay in the
+/// sound for ever.
+fn affect(bus: modify Bus, e: Int64) {
+    bus.effects[e].apply(bus.left, bus.right)
+    for k in 0..bus.left.length {
+        bus.left[k] = finite(bus.left[k])
+    }
+    for k in 0..bus.right.length {
+        bus.right[k] = finite(bus.right[k])
+    }
+}
+
+/// Adds the next frames of a sound to its group, and returns whether it is over.
+fn sounded(
+    row: modify Row,
+    v: modify Voice,
+    bus: modify Bus,
+    taps: Array<Float32>,
+    piece: modify Array<Float32>,
+) -> Bool {
+    let wanted: Float32 = if v.mixed { v.volume } else { 0.0 }
+    // A loop or a song may start in the middle of a wave.
+    let softly = v.repeat || row.source.length > 0
+    let was = if v.started || softly { v.gain } else { wanted }
+    v.gain = closer(was, wanted)
+    v.started = true
+    let fade = v.fade
+    if v.fadeTo < v.fade {
+        v.fade = if v.fade - v.fadeBy > v.fadeTo { v.fade - v.fadeBy } else { v.fadeTo }
+    }
+    let end = v.at + v.speed * 64.0
+    feed(row, taps, Int64(v.at) - 64, Int64(end) + 16)
+    if was > 0.0 || v.gain > 0.0 {
+        let base = v.at - Float64(row.first)
+        sampleAt(piece, row.rows.left, base, v.speed, v.repeat)
+        addTo(bus.left, piece, was * fade, v.gain * v.fade)
+        if row.rows.right.length > 0 {
+            sampleAt(piece, row.rows.right, base, v.speed, v.repeat)
+        }
+        addTo(bus.right, piece, was * fade, v.gain * v.fade)
+    }
+    v.at = end
+    if v.fade == 0.0 {
+        return true
+    }
+    let frames = Float64(row.first + row.rows.left.length)
+    if v.repeat && frames > 0.0 {
+        while v.at >= frames {
+            v.at -= frames
+        }
+        return false
+    }
+    return row.ended && v.at >= frames
+}
+
+/// Makes a source give its frames up to `to`. Frames before `from` are not needed again, but the
+/// ones of the last second stay for a mix that is made anew.
+fn feed(row: modify Row, taps: Array<Float32>, from: Int64, to: Int64) {
+    if row.ended {
+        return
+    }
+    let old = from - row.first - 65536
+    if old > mixerRate() {
+        row.rows.left = row.rows.left.slice(old)
+        row.rows.right = row.rows.right.slice(old)
+        row.first += old
+    }
+    while !row.ended && row.first + row.rows.left.length < to {
+        let more = row.source[0].next()
+        row.ended = more.length < 2
+        let mut given = Stereo { left: [], right: [] }
+        for i in 0..more.length / 2 {
+            given.left.push(finite(more[i * 2]))
+            given.right.push(finite(more[i * 2 + 1]))
+        }
+        if row.converter.length > 0 {
+            row.converter[0].take(given, row.ended, taps, row.rows)
+        } else {
+            for x in given.left { row.rows.left.push(x) }
+            for x in given.right { row.rows.right.push(x) }
+        }
+    }
+}
+
+/// A clip of `n` samples of `level`.
+fn flat(level: Float32, n: Int64) -> Sound { return Sound.mono(48000, Array.filled(n, level)) }
+
+test "a clip is heard one block after it starts, as loud as it was made" {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(flat(0.5, 480))
+    let shot = mixer.play(clip)
+    let heard = mixer.take(1024)
+    assertEq(heard.length, 2048)
+    assertEq(heard[127], 0.0)
+    assertEq(heard[200], 0.5)
+    assertEq(heard[201], 0.5)
+    assertEq(heard[1200], 0.0)
+    assert(!mixer.isPlaying(shot))
+}
+
+test "a group has a volume, a pause and effects of its own" {
+    let mut mixer = Mixer.of()
+    let music = mixer.group(volume: 0.5)
+    let clip = mixer.add(flat(0.4, 48000))
+    let song = mixer.play(clip, group: music)
+    let first = mixer.take(960)
+    assertEq(first[1000], 0.2)
+    mixer.pause(music)
+    mixer.take(4800)
+    assert(mixer.isPlaying(song))
+    let held = mixer.take(96000)
+    assert(held.all(x -> x == 0.0))
+    assert(mixer.isPlaying(song))
+    mixer.resume(music)
+    let again = mixer.take(4800)
+    assertEq(again[9000], 0.2)
+    mixer.addEffect(music, Halved {})
+    let halved = mixer.take(4800)
+    assertEq(halved[9000], 0.1)
+}
+
+type Halved = {}
+
+impl Effect for Halved {
+    fn apply(modify self, left: modify Array<Float32>, right: modify Array<Float32>) {
+        for i in 0..left.length { left[i] = left[i] * 0.5 }
+        for i in 0..right.length { right[i] = right[i] * 0.5 }
+    }
+}
+
+test "the sounds of the highest priority are mixed, and the others come back" {
+    let mut mixer = Mixer.of(most: 1)
+    let quiet = mixer.add(flat(0.1, 9600))
+    let loud = mixer.add(flat(0.5, 4800))
+    mixer.play(quiet, repeat: true)
+    let first = mixer.take(2400)
+    assertEq(first[4000], 0.1)
+    mixer.play(loud, priority: 1)
+    let both = mixer.take(4800)
+    assertEq(both[6000], 0.5)
+    let after = mixer.take(4800)
+    assertEq(after[9000], 0.1)
+}
+
+test "a sound that stops fades, and a removed clip ends" {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(flat(0.5, 48000))
+    let one = mixer.play(clip, repeat: true)
+    mixer.take(4800)
+    mixer.stop(one)
+    let end = mixer.take(960)
+    for i in 1..960 {
+        assert(end[i * 2 - 2] - end[i * 2] < 0.01)
+    }
+    assert(!mixer.isPlaying(one))
+    mixer.play(clip, repeat: true)
+    mixer.take(960)
+    mixer.remove(clip)
+    mixer.take(960)
+    assertEq(mixer.count(), 0)
+    mixer.play(clip)
+    mixer.take(960)
+    assertEq(mixer.count(), 0)
+}
+
+type Steps = { left: Int64, rate: Int64 }
+
+impl Source for Steps {
+    fn rate(self) -> Int64 { return self.rate }
+
+    fn next(modify self) -> Array<Float32> {
+        if self.left == 0 { return [] }
+        self.left -= 1
+        let level: Float32 = 0.25
+        return Array.filled(200, level)
+    }
+}
+
+test "a source of any rate plays to its end" {
+    for rate in [48000, 44100, 8000] {
+        let mut mixer = Mixer.of()
+        let song = mixer.stream(Steps { left: 100, rate: rate })
+        let first = mixer.take(4800)
+        assert(first[8000] > 0.249 && first[8000] < 0.251)
+        assert(mixer.isPlaying(song))
+        mixer.take(10000 * 48000 / rate - 4800 + 200)
+        assert(!mixer.isPlaying(song))
+    }
+}
+
+test "what is rewritten is what is then heard" {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(flat(0.5, 3000))
+    mixer.play(clip, speed: 0.7, repeat: true)
+    let first = rewritten(mixer, 0, 4800)
+    let second = rewritten(mixer, 640, 4800)
+    assertEq(first.slice(1280), second.slice(0, 9600 - 1280))
+}
+
+test "a WAV file with a rate that no speaker has is refused" {
+    for rate in [1, 999, 768001] {
+        assert(match Sound.wav(Sound.mono(rate, [0.5]).toWav()) {
+            Ok(_) => false,
+            Err(_) => true,
+        })
+    }
+    for rate in [1000, 768000] {
+        assert(match Sound.wav(Sound.mono(rate, [0.5]).toWav()) {
+            Ok(_) => true,
+            Err(_) => false,
+        })
+    }
+}
+
+test "a WAV file is read and written" {
+    let sound = Sound { rate: 44100, left: [0.0, 0.5, -1.0], right: [1.0, -0.25, 2.0] }
+    let Ok(back) = Sound.wav(sound.toWav()) else {
+        assert(false)
+        return
+    }
+    assertEq(back.rate, 44100)
+    assertEq(back.left.length, 3)
+    assert(back.left[1] > 0.4999 && back.left[1] < 0.5001)
+    assert(back.right[2] > 0.999)
+    assertEq(sound.duration().toMillis(), 0)
+}
+
+test "a damaged WAV file is refused or read, and never traps" {
+    let whole = Sound.mono(8000, [0.1, 0.2, 0.3]).toWav()
+    for n in 0..whole.length {
+        let _ = Sound.wav(whole.slice(0, n))
+        let mut bent = whole.copy()
+        bent[n] = bent[n] ^ 255
+        let _ = Sound.wav(bent)
+    }
+}

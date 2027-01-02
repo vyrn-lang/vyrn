@@ -60,6 +60,10 @@ const REVIEWED: &[(&str, &str)] = &[
         "std/web/http-messages's message of a WebSocket and std/graphics/scene's picture being drawn; a program that needs both renames one",
     ),
     (
+        "Group",
+        "std/task's tasks that end together and std/sound's sounds that share a volume; a program that needs both renames one",
+    ),
+    (
         "Ink",
         "std/highlight's colored part of a text and std/graphics/scene's color of a pixel; a program that needs both renames one",
     ),

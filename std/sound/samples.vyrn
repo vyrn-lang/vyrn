@@ -1,0 +1,344 @@
+/// The arithmetic of `std/sound` on rows of samples.
+export module to "std/sound", "std/sound/speakers", "std/sound/vorbis-packets"
+
+import { assert } from "std/assert"
+import { min, pi, sin } from "std/math"
+
+type F4 = Simd<Float32, 4>
+
+/// The frames mixed in one go, 1.3 ms at 48,000 a second. A volume moves evenly over them.
+export fn blockFrames() -> Int64 { return 64 }
+
+/// Whether a file can have `hertz` frames a second. A rate of 1 would make each frame 48,000.
+export fn isRate(hertz: Int64) -> Bool { return hertz >= 1000 && hertz <= 768000 }
+
+/// What a file is told that has another rate.
+export fn badRate(hertz: Int64) -> String {
+    return "the file has \{hertz} frames a second, and 1,000 to 768,000 are read"
+}
+
+export fn silence(n: Int64) -> Array<Float32> {
+    let none: Float32 = 0.0
+    return Array.filled(n, none)
+}
+
+export fn wipe(xs: modify Array<Float32>) {
+    for k in 0..xs.length {
+        xs[k] = 0.0
+    }
+}
+
+/// `x` with each endless or undefined value as silence.
+export fn finite(x: Float32) -> Float32 { return if x - x == 0.0 { x } else { 0.0 } }
+
+/// `x` without its sign.
+fn strength(x: Float32) -> Float32 { return if x < 0.0 { -x } else { x } }
+
+/// A part of the way from `now` to `to`, for one block of a change that must not click.
+export fn closer(now: Float32, to: Float32) -> Float32 {
+    let d = to - now
+    return if d * d < 0.00000001 { to } else { now + d * 0.35 }
+}
+
+/// Adds a block to `to`, with the gain going evenly from `a` to `b`.
+export fn addTo(to: modify Array<Float32>, piece: Array<Float32>, a: Float32, b: Float32) {
+    let step = (b - a) / 64.0
+    let mut g = F4.of([a, a + step, a + step * 2.0, a + step * 3.0])
+    let by = F4.splat(step * 4.0)
+    let mut k = 0
+    while k + 4 <= to.length && k + 4 <= piece.length {
+        F4.store(to, k, F4.load(to, k) + F4.load(piece, k) * g)
+        g = g + by
+        k += 4
+    }
+}
+
+// A clip of another rate is turned into the mixer's once, by sixteen samples around each place.
+
+/// The weights of sixteen samples for each of 513 places between two: a sinc under a Kaiser window.
+export fn weights() -> Array<Float32> {
+    let mut out: Array<Float32> = []
+    for p in 0..514 {
+        let f = Float64(p) / 512.0
+        let mut row: Array<Float64> = []
+        let mut sum = 0.0
+        for k in 0..16 {
+            let x = Float64(k) - 7.0 - f
+            let r = x / 8.0
+            let inside = if r * r < 1.0 { 1.0 - r * r } else { 0.0 }
+            let window = bessel(8.0 * inside.sqrt()) / bessel(8.0)
+            let wave = if x * x < 0.000000000001 { 1.0 } else { sin(pi() * x) / (pi() * x) }
+            row.push(wave * window)
+            sum += wave * window
+        }
+        for v in row {
+            out.push(Float32(v / sum))
+        }
+    }
+    return out
+}
+
+/// The modified Bessel function of order 0, by its series.
+fn bessel(x: Float64) -> Float64 {
+    let mut sum = 1.0
+    let mut term = 1.0
+    for k in 1..25 {
+        term = term * (x / (2.0 * Float64(k))) * (x / (2.0 * Float64(k)))
+        sum += term
+    }
+    return sum
+}
+
+/// The value of `xs` at `place` / 512 of the way from `i` to the next, by the `weights`.
+fn between(xs: Array<Float32>, i: Int64, place: Float64, taps: Array<Float32>) -> Float32 {
+    let row = Int64(place)
+    let part = Float32(place - Float64(row))
+    let r = row * 16
+    if i < 7 || i + 9 > xs.length {
+        let mut edge: Float32 = 0.0
+        for t in 0..16 {
+            let j = i - 7 + t
+            if j >= 0 && j < xs.length {
+                edge += xs[j] * (taps[r + t] + (taps[r + 16 + t] - taps[r + t]) * part)
+            }
+        }
+        return edge
+    }
+    let mut sum = F4.splat(0.0)
+    for q in 0..4 {
+        let w = F4.load(taps, r + q * 4)
+        let next = F4.load(taps, r + 16 + q * 4)
+        sum = sum + F4.load(xs, i - 7 + q * 4) * (w + (next - w) * F4.splat(part))
+    }
+    return sum.total()
+}
+
+/// Samples of another rate on their way to the mixer's. The next place to read is `made * step`,
+/// counted from the first sample there ever was, of which `gone` are no longer here.
+export type Converter = {
+    left: Array<Float32>,
+    right: Array<Float32>,
+    made: Int64,
+    gone: Int64,
+    step: Float64,
+}
+
+impl Converter {
+    fn of(from: Int64, to: Int64) -> Converter {
+        return Converter {
+            left: [],
+            right: [],
+            made: 0,
+            gone: 0,
+            step: Float64(from) / Float64(to),
+        }
+    }
+
+    /// Takes samples in, and adds what they make to `left` and `right`. `last` says that no more
+    /// follow. Without a right row there is one row throughout.
+    fn take(
+        modify self,
+        rows: consume Stereo,
+        last: Bool,
+        taps: Array<Float32>,
+        to: modify Stereo
+    ) {
+        if self.left.length == 0 {
+            self.left = consume rows.left
+            self.right = consume rows.right
+        } else {
+            for x in rows.left {
+                self.left.push(x)
+            }
+            for x in rows.right {
+                self.right.push(x)
+            }
+        }
+        let n = self.left.length
+        let end = Float64(if last { n } else { n - 9 })
+        let mut at = Float64(self.made) * self.step - Float64(self.gone)
+        while at < end {
+            let i = Int64(at)
+            let place = (at - Float64(i)) * 512.0
+            to.left.push(between(self.left, i, place, taps))
+            if self.right.length > 0 {
+                to.right.push(between(self.right, i, place, taps))
+            }
+            self.made += 1
+            at = Float64(self.made) * self.step - Float64(self.gone)
+        }
+        let gone = min(Int64(at) - 16, n)
+        if last {
+            self.left = []
+            self.right = []
+        } else if gone > 0 {
+            self.left = self.left.slice(gone)
+            self.right = self.right.slice(min(gone, self.right.length))
+            self.gone += gone
+        }
+    }
+}
+
+/// A row of samples for each side. An empty right row means that both sides are the left one.
+export type Stereo = { export left: Array<Float32>, export right: Array<Float32> }
+
+/// Fills `piece` with `from` read at `at`, `at + step` and so on, by a cubic curve through four
+/// samples. Past an end there is silence, or the other end if it repeats.
+export fn sampleAt(
+    piece: modify Array<Float32>,
+    from: Array<Float32>,
+    at: Float64,
+    step: Float64,
+    repeat: Bool,
+) {
+    let n = piece.length
+    // Places are whole numbers of 2^-32 samples.
+    let one: Int64 = 4294967296
+    let mut p = Int64(at * 4294967296.0 + 4294967296.0 * 64.0) - one * 64
+    let by = Int64(step * 4294967296.0)
+    let inside = p >> 32 >= 1 && (p + by * n) >> 32 < from.length - 3
+    if !inside {
+        for k in 0..n {
+            let i = p >> 32
+            let w = curve(Float32(p & 4294967295) / 4294967296.0)
+            piece[k] = edge(from, i - 1, repeat) * w.lane(0)
+                + edge(from, i, repeat) * w.lane(1)
+                + edge(from, i + 1, repeat) * w.lane(2)
+                + edge(from, i + 2, repeat) * w.lane(3)
+            p += by
+        }
+        return
+    }
+    if by == one {
+        let i = p >> 32
+        let mut k = 0
+        if p & 4294967295 == 0 {
+            while k + 4 <= n {
+                F4.store(piece, k, F4.load(from, i + k))
+                k += 4
+            }
+            return
+        }
+        let w = curve(Float32(p & 4294967295) / 4294967296.0)
+        let (a, b) = (F4.splat(w.lane(0)), F4.splat(w.lane(1)))
+        let (c, d) = (F4.splat(w.lane(2)), F4.splat(w.lane(3)))
+        while k + 4 <= n {
+            let j = i + k
+            let first = F4.load(from, j - 1) * a + F4.load(from, j) * b
+            F4.store(piece, k, first + F4.load(from, j + 1) * c + F4.load(from, j + 2) * d)
+            k += 4
+        }
+        return
+    }
+    for k in 0..n {
+        let i = p >> 32
+        let f = Float32(p & 4294967295) / 4294967296.0
+        let (a, b, c, d) = (from[i - 1], from[i], from[i + 1], from[i + 2])
+        let half: Float32 = 0.5
+        let u = (c - a) * half
+        let v = (d - b) * half
+        let t = u + v - (c - b) * 2.0
+        piece[k] = b + f * (u + f * (c - b - u - t + f * t))
+        p += by
+    }
+}
+
+fn edge(xs: Array<Float32>, i: Int64, repeat: Bool) -> Float32 {
+    if xs.length == 0 {
+        return 0.0
+    }
+    let j = if repeat { ((i % xs.length) + xs.length) % xs.length } else { i }
+    return if j >= 0 && j < xs.length { xs[j] } else { 0.0 }
+}
+
+/// The weights of four samples for a place `f` of the way from the second to the third.
+fn curve(f: Float32) -> F4 {
+    let half: Float32 = 0.5
+    let g = f * f
+    let e = g * f
+    return F4.of([
+        g - (e + f) * half,
+        e * 1.5 - g * 2.5 + 1.0,
+        g * 2.0 - e * 1.5 + f * half,
+        (e - g) * half,
+    ])
+}
+
+/// Keeps the sum of all sounds under what a speaker can play. It gives each block out one block
+/// late, so that the volume can go down evenly before a loud one.
+export type Limiter = { left: Array<Float32>, right: Array<Float32>, now: Float32, fits: Float32 }
+
+/// The loudest sample that goes out, one decibel below the most a speaker can play.
+export fn loudest() -> Float32 { return 0.89 }
+
+impl Limiter {
+    fn of() -> Limiter {
+        let n = blockFrames()
+        return Limiter { left: silence(n), right: silence(n), now: 1.0, fits: 1.0 }
+    }
+
+    /// Takes a block in and adds the one before to `out`, left and right in turn.
+    fn pass(
+        modify self,
+        left: Array<Float32>,
+        right: Array<Float32>,
+        out: modify Array<Float32>
+    ) {
+        let n = blockFrames()
+        if left.length < n || right.length < n {
+            return
+        }
+        let mut peak: Float32 = 0.0
+        for k in 0..n {
+            let (l, r) = (strength(left[k]), strength(right[k]))
+            if l > peak { peak = l }
+            if r > peak { peak = r }
+        }
+        let fits: Float32 = if peak > loudest() { loudest() / peak } else { 1.0 }
+        let from = self.now
+        // It comes back within about half a second.
+        let slow = from + (1.0 - from) * 0.004
+        let low = if fits < self.fits { fits } else { self.fits }
+        let to = if low < slow { low } else { slow }
+        let by = (to - from) / 64.0
+        for k in 0..n {
+            let g = from + by * Float32(k)
+            out.push(self.left[k] * g)
+            out.push(self.right[k] * g)
+            self.left[k] = left[k]
+            self.right[k] = right[k]
+        }
+        self.now = to
+        self.fits = fits
+    }
+}
+
+test "a limited row is never louder than the loudest, and a quiet one stays as it is" {
+    let mut limiter = Limiter.of()
+    let mut out: Array<Float32> = []
+    for block in 0..40 {
+        let level: Float32 = if block % 7 == 3 { 5.0 } else { 0.5 }
+        limiter.pass(Array.filled(64, level), Array.filled(64, -level), out)
+    }
+    for x in out {
+        assert(strength(x) <= loudest() + 0.00001)
+    }
+    assert(out.slice(128, 256).all(x -> strength(x) == 0.5))
+}
+
+test "a converted tone is the tone at the new rate" {
+    let mut from: Array<Float32> = []
+    for i in 0..4410 {
+        from.push(Float32(sin(Float64(i) * 2.0 * pi() * 440.0 / 44100.0)))
+    }
+    let taps = weights()
+    let mut converter = Converter.of(44100, 48000)
+    let mut out = Stereo { left: [], right: [] }
+    converter.take(Stereo { left: from.slice(0, 1000), right: [] }, false, taps, out)
+    converter.take(Stereo { left: from.slice(1000), right: [] }, true, taps, out)
+    assert(out.left.length == 4800)
+    for i in 100..4700 {
+        let want = Float32(sin(Float64(i) * 2.0 * pi() * 440.0 / 48000.0))
+        assert(strength(out.left[i] - want) < 0.0002)
+    }
+}

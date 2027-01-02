@@ -455,6 +455,11 @@ impl<Out, In> Channel<Out, In> {
     }
 }
 
+/// The channel whose end on this side the host numbered `end`.
+export to "std/sound/speakers" fn channelOf<Out, In>(end: Int32) -> Channel<Out, In> {
+    return Channel { end: end }
+}
+
 /// `said` of `hostSend` or `hostReceive`, unless the other thread trapped.
 fn heard(said: Int32) -> Int32 {
     if said < -1 {

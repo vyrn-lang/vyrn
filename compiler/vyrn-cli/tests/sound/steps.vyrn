@@ -1,0 +1,43 @@
+// Plays 9600 frames at a level of 0.25, for 150 ms of which the program does nothing else, and then
+// 2400 frames at 0.5. `all/sound.rs` and `web/test/sound.test.mjs` look at what was heard.
+import { print } from "std/io"
+import { Mixer, Sound } from "std/sound"
+import { Speakers } from "std/sound/speakers"
+import { monotonic } from "std/time"
+
+fn step(level: Float32, n: Int64) -> Sound {
+    return Sound.mono(48000, Array.filled(n, level))
+}
+
+fn hold(ms: Int64) {
+    let from = monotonic()
+    while (monotonic() - from).toMillis() < ms {}
+}
+
+fn steps(speakers: Speakers) {
+    let mut mixer = Mixer.of()
+    let long = mixer.add(step(0.25, 9600))
+    let short = mixer.add(step(0.5, 2400))
+    mixer.play(long)
+    speakers.play(mixer)
+    hold(150)
+    print(mixer.count())
+    await speakers.finish(mixer)
+    print(mixer.count())
+    mixer.play(short)
+    await speakers.finish(mixer)
+}
+
+fn main() -> Int64 {
+    match Speakers.open() {
+        Ok(speakers) => {
+            await steps(speakers)
+            match Speakers.open() {
+                Ok(_) => print("opened twice"),
+                Err(e) => print(e),
+            }
+        },
+        Err(e) => print(e),
+    }
+    return 0
+}

@@ -1,0 +1,1102 @@
+/// The decoder of `std/sound/vorbis`, from the packets of a file to samples.
+export module to "std/sound/vorbis"
+
+import { badRate, isRate } from "std/sound/samples"
+import { readUInt } from "std/bytes"
+import { cos, exp, max, min, pi, sin } from "std/math"
+
+/// Bits of a packet, the lowest of each byte first. Past the end they are 0, and `over` says so.
+type Bits = { data: Array<UInt8>, at: Int64, over: Bool }
+
+impl Bits {
+    fn take(modify self, n: Int64) -> Int64 {
+        if n == 0 { return 0 }
+        let v = self.peek() & ((1 << n) - 1)
+        self.skip(n)
+        return v
+    }
+
+    /// At least the next 32 bits.
+    fn peek(self) -> Int64 {
+        let b = self.at >> 3
+        if b >= 0 && b + 8 <= self.data.length {
+            return Int64(readUInt<64>(self.data, b) >> UInt64(self.at & 7))
+        }
+        let mut v = 0
+        for k in 0..5 {
+            if b + k >= 0 && b + k < self.data.length { v = v | Int64(self.data[b + k]) << (k * 8) }
+        }
+        return v >> (self.at & 7)
+    }
+
+    fn skip(modify self, n: Int64) {
+        self.at += n
+        if self.at > self.data.length * 8 { self.over = true }
+    }
+}
+
+/// A Huffman tree and the vectors its entries stand for. A node holds two links: another node, or
+/// -1 - entry. `fast` has the link that the next ten bits lead to, and how many of them count.
+type Book = { width: Int64, links: Array<Int32>, fast: Array<Int32>, vectors: Array<Float32> }
+
+type Floor = {
+    classOf: Array<Int64>,
+    width: Array<Int64>,
+    sub: Array<Int64>,
+    master: Array<Int64>,
+    books: Array<Int64>,
+    step: Int64,
+    xs: Array<Int64>,
+    order: Array<Int64>,
+    low: Array<Int64>,
+    high: Array<Int64>,
+}
+
+type Residue = {
+    kind: Int64,
+    begin: Int64,
+    end: Int64,
+    size: Int64,
+    classes: Int64,
+    book: Int64,
+    books: Array<Int64>,
+}
+
+type Mapping = {
+    from: Array<Int64>,
+    to: Array<Int64>,
+    mux: Array<Int64>,
+    floors: Array<Int64>,
+    residues: Array<Int64>,
+}
+
+type Mode = { long: Bool, mapping: Int64 }
+
+type Turns = {
+    n: Int64,
+    c: Array<Float32>,
+    s: Array<Float32>,
+    order: Array<Int64>,
+    turnC: Array<Float32>,
+    turnS: Array<Float32>,
+}
+
+/// An Ogg Vorbis file that plays from its start to its end, and then again if `again` is true.
+export type Decoder = {
+    data: Array<UInt8>,
+    page: Int64,
+    piece: Int64,
+    body: Int64,
+    export channels: Int64,
+    export hertz: Int64,
+    short: Int64,
+    long: Int64,
+    books: Array<Book>,
+    floors: Array<Floor>,
+    residues: Array<Residue>,
+    mappings: Array<Mapping>,
+    modes: Array<Mode>,
+    shortTurn: Turns,
+    longTurn: Turns,
+    levels: Array<Float32>,
+    shortSlope: Array<Float32>,
+    longSlope: Array<Float32>,
+    tail: Array<Array<Float32>>,
+    before: Int64,
+    first: Int64,
+    firstPiece: Int64,
+    firstBody: Int64,
+    given: Int64,
+    /// The frames before the start, and how many of them were made since.
+    skip: Int64,
+    dropped: Int64,
+    total: Int64,
+    again: Bool,
+    /// The number that the pages of this stream have.
+    serial: UInt32,
+}
+
+fn ilog(v: Int64) -> Int64 {
+    let mut n = 0
+    let mut x = v
+    while x > 0 {
+        n += 1
+        x = x >> 1
+    }
+    return n
+}
+
+/// The number of an unusual 32-bit float: 21 bits of it times a power of two.
+fn unpacked(x: Int64) -> Float64 {
+    let mut v = Float64(x & 0x1fffff)
+    let mut e = (x >> 21 & 0x3ff) - 788
+    while e > 0 {
+        v = v * 2.0
+        e -= 1
+    }
+    while e < 0 {
+        v = v / 2.0
+        e += 1
+    }
+    return if x >> 31 & 1 == 1 { 0.0 - v } else { v }
+}
+
+fn bookOf(bits: modify Bits) -> Option<Book> {
+    if bits.take(24) != 0x564342 { return None }
+    let width = bits.take(16)
+    let entries = bits.take(24)
+    if width == 0 || entries == 0 || width * entries > 4000000 { return None }
+    let mut lengths: Array<Int64> = []
+    if bits.take(1) == 1 {
+        let mut length = bits.take(5) + 1
+        while lengths.length < entries && !bits.over {
+            let n = bits.take(ilog(entries - lengths.length))
+            if length > 32 || n > entries - lengths.length { return None }
+            for _ in 0..n { lengths.push(length) }
+            length += 1
+        }
+    } else {
+        let sparse = bits.take(1) == 1
+        for _ in 0..entries {
+            lengths.push(if sparse && bits.take(1) == 0 { 0 } else { bits.take(5) + 1 })
+            if bits.over { return None }
+        }
+    }
+    let kind = bits.take(4)
+    let mut vectors: Array<Float32> = []
+    if kind == 1 || kind == 2 {
+        let least = unpacked(bits.take(32))
+        let step = unpacked(bits.take(32))
+        let size = bits.take(4) + 1
+        let adds = bits.take(1) == 1
+        let count = if kind == 1 { rootOf(entries, width) } else { entries * width }
+        let mut values: Array<Int64> = []
+        for _ in 0..count { values.push(bits.take(size)) }
+        for e in 0..entries {
+            let mut last = 0.0
+            let mut by = 1
+            for d in 0..width {
+                let i = if kind == 1 { e / by % count } else { e * width + d }
+                let v = Float64(values[i]) * step + least + last
+                if adds { last = v }
+                vectors.push(Float32(v))
+                by = by * count
+                if by > entries { by = entries + 1 }
+            }
+        }
+    }
+    if bits.over || kind > 2 || lengths.length != entries { return None }
+    let Some(links) = treeOf(lengths) else { return None }
+    let mut fast: Array<Int32> = []
+    for code in 0..1024 {
+        let mut node = 0
+        let mut used = 0
+        while used < 10 && node >= 0 {
+            node = Int64(links[node * 2 + (code >> used & 1)])
+            used += 1
+        }
+        fast.push(Int32(node << 4 | used))
+    }
+    return Some(Book { width: width, links: links, fast: fast, vectors: vectors })
+}
+
+/// The largest number whose power `width` is at most `entries`.
+fn rootOf(entries: Int64, width: Int64) -> Int64 {
+    let mut r = 1
+    while true {
+        let mut p = 1
+        for _ in 0..width {
+            if p <= entries { p = p * (r + 1) }
+        }
+        if p > entries { return r }
+        r += 1
+    }
+    return r
+}
+
+/// Gives each entry the lowest free code of its length.
+fn treeOf(lengths: Array<Int64>) -> Option<Array<Int32>> {
+    let mut links: Array<Int32> = [0, 0]
+    let mut free: Array<Int64> = []
+    for _ in 0..33 { free.push(0) }
+    let mut used = 0
+    let mut last = 0
+    for e in 0..lengths.length {
+        let n = lengths[e]
+        if n == 0 { continue }
+        used += 1
+        last = e
+        let code = free[n]
+        if code >> n != 0 { return None }
+        let mut j = n
+        while j > 0 {
+            if free[j] & 1 == 1 {
+                free[j] = if j == 1 { free[1] + 1 } else { free[j - 1] << 1 }
+                break
+            }
+            free[j] += 1
+            j -= 1
+        }
+        let mut was = code
+        for k in n + 1..33 {
+            if free[k] >> 1 != was { break }
+            was = free[k]
+            free[k] = free[k - 1] << 1
+        }
+        let mut node = 0
+        for b in 0..n {
+            let at = node * 2 + (code >> (n - 1 - b) & 1)
+            if b == n - 1 {
+                links[at] = Int32(0 - 1 - e)
+            } else {
+                if links[at] == 0 {
+                    links[at] = Int32(links.length / 2)
+                    links.push(0)
+                    links.push(0)
+                }
+                node = Int64(links[at])
+                if node < 0 { return None }
+            }
+        }
+    }
+    // One entry takes a bit of either value. A link nobody set is an entry too, so a broken file ends.
+    for i in 0..links.length {
+        if links[i] == 0 { links[i] = Int32(0 - 1 - last) }
+    }
+    return Some(links)
+}
+
+impl Book {
+    fn next(self, bits: modify Bits) -> Int64 {
+        let ahead = bits.peek()
+        let f = Int64(self.fast[ahead & 1023])
+        let mut used = f & 15
+        let mut node = f >> 4
+        while node >= 0 {
+            node = Int64(self.links[node * 2 + (ahead >> used & 1)])
+            used += 1
+        }
+        bits.skip(used)
+        return -1 - node
+    }
+}
+
+fn floorOf(bits: modify Bits) -> Option<Floor> {
+    if bits.take(16) != 1 { return None }
+    let parts = bits.take(5)
+    let mut classOf: Array<Int64> = []
+    let mut most = -1
+    for _ in 0..parts {
+        let c = bits.take(4)
+        classOf.push(c)
+        if c > most { most = c }
+    }
+    let mut width: Array<Int64> = []
+    let mut sub: Array<Int64> = []
+    let mut master: Array<Int64> = []
+    let mut books: Array<Int64> = []
+    for _ in 0..most + 1 {
+        width.push(bits.take(3) + 1)
+        let s = bits.take(2)
+        sub.push(s)
+        master.push(if s > 0 { bits.take(8) } else { 0 })
+        for k in 0..8 { books.push(if k < 1 << s { bits.take(8) - 1 } else { 0 - 1 }) }
+    }
+    let step = bits.take(2) + 1
+    let range = bits.take(4)
+    let mut xs = [0, 1 << range]
+    for c in classOf {
+        for _ in 0..width[c] { xs.push(bits.take(range)) }
+    }
+    let mut order: Array<Int64> = []
+    for i in 0..xs.length {
+        order.push(i)
+        let mut k = i
+        while k > 0 && xs[order[k - 1]] > xs[i] {
+            order[k] = order[k - 1]
+            k -= 1
+        }
+        order[k] = i
+    }
+    let mut low: Array<Int64> = []
+    let mut high: Array<Int64> = []
+    for i in 0..xs.length {
+        let mut l = 0
+        let mut h = 1
+        for k in 0..i {
+            if xs[k] < xs[i] && xs[k] > xs[l] { l = k }
+            if xs[k] > xs[i] && xs[k] < xs[h] { h = k }
+        }
+        low.push(l)
+        high.push(h)
+    }
+    for k in 1..order.length {
+        if xs[order[k]] == xs[order[k - 1]] { return None }
+    }
+    return Some(Floor {
+        classOf: classOf,
+        width: width,
+        sub: sub,
+        master: master,
+        books: books,
+        step: step,
+        xs: xs,
+        order: order,
+        low: low,
+        high: high,
+    })
+}
+
+fn residueOf(bits: modify Bits) -> Residue {
+    let kind = bits.take(16)
+    let begin = bits.take(24)
+    let end = bits.take(24)
+    let size = bits.take(24) + 1
+    let classes = bits.take(6) + 1
+    let book = bits.take(8)
+    let mut uses: Array<Int64> = []
+    for _ in 0..classes {
+        let low = bits.take(3)
+        uses.push(low | (if bits.take(1) == 1 { bits.take(5) << 3 } else { 0 }))
+    }
+    let mut books: Array<Int64> = []
+    for u in uses {
+        for k in 0..8 { books.push(if u >> k & 1 == 1 { bits.take(8) } else { 0 - 1 }) }
+    }
+    return Residue {
+        kind: kind,
+        begin: begin,
+        end: end,
+        size: size,
+        classes: classes,
+        book: book,
+        books: books,
+    }
+}
+
+fn mappingOf(bits: modify Bits, channels: Int64) -> Option<Mapping> {
+    if bits.take(16) != 0 { return None }
+    let subs = if bits.take(1) == 1 { bits.take(4) + 1 } else { 1 }
+    let mut from: Array<Int64> = []
+    let mut to: Array<Int64> = []
+    if bits.take(1) == 1 {
+        for _ in 0..bits.take(8) + 1 {
+            from.push(bits.take(ilog(channels - 1)))
+            to.push(bits.take(ilog(channels - 1)))
+        }
+    }
+    if bits.take(2) != 0 { return None }
+    let mut mux: Array<Int64> = []
+    for _ in 0..channels { mux.push(if subs > 1 { bits.take(4) } else { 0 }) }
+    let mut floors: Array<Int64> = []
+    let mut residues: Array<Int64> = []
+    for _ in 0..subs {
+        bits.skip(8)
+        floors.push(bits.take(8))
+        residues.push(bits.take(8))
+    }
+    return Some(Mapping { from: from, to: to, mux: mux, floors: floors, residues: residues })
+}
+
+fn turnsOf(n: Int64) -> Turns {
+    let q = n / 4
+    let mut c: Array<Float32> = []
+    let mut s: Array<Float32> = []
+    let mut order: Array<Int64> = []
+    let bits = ilog(q) - 1
+    for i in 0..q {
+        let a = 2.0 * pi() * (Float64(i) + 0.125) / Float64(n)
+        c.push(Float32(cos(a)))
+        s.push(Float32(sin(a)))
+        let mut r = 0
+        for b in 0..bits { r = r | (i >> b & 1) << (bits - 1 - b) }
+        order.push(r)
+    }
+    // The turns of each stage of the FFT, one stage after the other.
+    let mut turnC: Array<Float32> = []
+    let mut turnS: Array<Float32> = []
+    let mut half = 1
+    while half < q {
+        for k in 0..half {
+            let a = pi() * Float64(k) / Float64(half)
+            turnC.push(Float32(cos(a)))
+            turnS.push(Float32(sin(a)))
+        }
+        half = half * 2
+    }
+    return Turns { n: n, c: c, s: s, order: order, turnC: turnC, turnS: turnS }
+}
+
+type F4 = Simd<Float32, 4>
+
+impl Turns {
+    /// The inverse MDCT of the `n / 2` numbers in `xs`, as `n` samples.
+    fn back(self, xs: Array<Float32>) -> Array<Float32> {
+        let q = self.n / 4
+        let e = q / 2
+        let mut re: Array<Float32> = []
+        let mut im: Array<Float32> = []
+        for i in 0..q {
+            let k = self.order[i]
+            let a = xs[self.n / 2 - 1 - 2 * k]
+            let b = xs[2 * k]
+            re.push(a * self.c[k] - b * self.s[k])
+            im.push(a * self.s[k] + b * self.c[k])
+        }
+        let mut half = 1
+        while half < q {
+            let t = half - 1
+            let mut at = 0
+            while at < q {
+                let mut k = 0
+                while half >= 4 && k + 4 <= half {
+                    let c = F4.load(self.turnC, t + k)
+                    let s = F4.load(self.turnS, t + k)
+                    let r = F4.load(re, at + half + k)
+                    let i = F4.load(im, at + half + k)
+                    let x = r * c - i * s
+                    let y = r * s + i * c
+                    let u = F4.load(re, at + k)
+                    let v = F4.load(im, at + k)
+                    F4.store(re, at + k, u + x)
+                    F4.store(im, at + k, v + y)
+                    F4.store(re, at + half + k, u - x)
+                    F4.store(im, at + half + k, v - y)
+                    k += 4
+                }
+                while k < half {
+                    let c = self.turnC[t + k]
+                    let s = self.turnS[t + k]
+                    let r = re[at + half + k]
+                    let i = im[at + half + k]
+                    let x = r * c - i * s
+                    let y = r * s + i * c
+                    let u = re[at + k]
+                    let v = im[at + k]
+                    re[at + k] = u + x
+                    im[at + k] = v + y
+                    re[at + half + k] = u - x
+                    im[at + half + k] = v - y
+                    k += 1
+                }
+                at += half * 2
+            }
+            half = half * 2
+        }
+        let mut mid: Array<Float32> = []
+        for _ in 0..self.n / 2 { mid.push(0.0) }
+        for k in 0..e {
+            let p = e - 1 - k
+            let r = e + k
+            mid[2 * p] = im[p] * self.s[p] - re[p] * self.c[p]
+            mid[2 * r + 1] = im[p] * self.c[p] + re[p] * self.s[p]
+            mid[2 * r] = im[r] * self.s[r] - re[r] * self.c[r]
+            mid[2 * p + 1] = im[r] * self.c[r] + re[r] * self.s[r]
+        }
+        let mut out: Array<Float32> = []
+        for k in 0..q { out.push(mid[q - 1 - k]) }
+        for v in mid { out.push(0.0 - v) }
+        for k in 0..q { out.push(0.0 - mid[2 * q - 1 - k]) }
+        return out
+    }
+}
+
+/// Whether a page of an Ogg file, whose head has 27 bytes, starts at `at`.
+fn isPage(data: Array<UInt8>, at: Int64) -> Bool {
+    return at + 27 <= data.length
+        && data[at] == 79
+        && data[at + 1] == 103
+        && data[at + 2] == 103
+        && data[at + 3] == 83
+}
+
+/// Whether a packet of the head is the one of number `kind`. The word `vorbis` follows the number.
+fn isHead(packet: Array<UInt8>, kind: UInt8) -> Bool {
+    return packet.length >= 7
+        && packet[0] == kind
+        && packet.slice(1, 7) == [118, 111, 114, 98, 105, 115]
+}
+
+/// Whether each of `numbers` is less than `count`.
+fn below(numbers: Array<Int64>, count: Int64) -> Bool { return numbers.all(n -> n < count) }
+
+impl Decoder {
+    /// Reads the head of `file`. The music is decoded while it plays, and starts anew at its end if
+    /// `again` is true.
+    fn open(file: consume Array<UInt8>, again: Bool = false) -> Result<Decoder, String> {
+        let bad = "the file is no Ogg Vorbis file, or a damaged one"
+        if file.length < 58 || !isPage(file, 0) { return Err(bad) }
+        let mut f = Decoder {
+            data: file,
+            page: 0,
+            piece: 0,
+            body: 0,
+            channels: 0,
+            hertz: 0,
+            short: 0,
+            long: 0,
+            books: [],
+            floors: [],
+            residues: [],
+            mappings: [],
+            modes: [],
+            shortTurn: turnsOf(64),
+            longTurn: turnsOf(64),
+            levels: [],
+            shortSlope: [],
+            longSlope: [],
+            tail: [],
+            before: 0,
+            first: 0,
+            firstPiece: 0,
+            firstBody: 0,
+            given: 0,
+            skip: 0,
+            dropped: 0,
+            total: 0,
+            again: again,
+            serial: 0,
+        }
+        f.serial = readUInt<32>(f.data, 14)
+        f.body = 27 + Int64(f.data[26])
+        let head = f.packet()
+        if head.length < 30 || !isHead(head, 1) { return Err(bad) }
+        f.channels = Int64(head[11])
+        f.hertz = Int64(readUInt<32>(head, 12))
+        f.short = 1 << Int64(head[28] & 15)
+        f.long = 1 << Int64(head[28] >> 4)
+        if f.short < 64 || f.long > 8192 || f.short > f.long || f.channels == 0 {
+            return Err(bad)
+        }
+        if !isRate(f.hertz) { return Err(badRate(f.hertz)) }
+        if f.channels > 2 {
+            return Err("the file has \{f.channels} channels, and one or two are read")
+        }
+        let _ = f.packet()
+        let setup = f.packet()
+        if !isHead(setup, 5) || !f.setUp(setup) { return Err(bad) }
+        f.shortTurn = turnsOf(f.short)
+        f.longTurn = turnsOf(f.long)
+        // The levels are 140/256 of a decibel apart.
+        for i in 0..256 {
+            f.levels.push(Float32(exp(Float64(i - 255) * 0.546875 * 0.1151292546497023)))
+        }
+        for i in 0..f.short / 2 { f.shortSlope.push(slope(i, f.short / 2)) }
+        for i in 0..f.long / 2 { f.longSlope.push(slope(i, f.long / 2)) }
+        f.first = f.page
+        f.firstPiece = f.piece
+        f.firstBody = f.body
+        f.measure()
+        return Ok(f)
+    }
+
+    /// Finds how many frames the stream has, and how many at its start are not part of it. A page
+    /// says how many frames have passed at its end. If its packets make more, the first ones are
+    /// dropped, as in a file cut out of a longer one. If they make less, it counts from a later start.
+    fn measure(modify self) {
+        // The last page where a packet ends.
+        let mut last = self.data.length - 27
+        while last > 0 && !(isPage(self.data, last)
+                && readUInt<32>(self.data, last + 14) == self.serial
+                && self.passed(last) >= 0) {
+            last -= 1
+        }
+        self.total = self.passed(last)
+        let mut made = 0
+        let mut before = 0
+        let mut page = -1
+        while self.page < self.data.length {
+            let packet = self.packet()
+            if page < 0 { page = self.page }
+            if self.page != page { break }
+            let mut bits = Bits { data: packet, at: 0, over: false }
+            if let Some(mode) = self.modeOf(bits) {
+                let n = if self.modes[mode].long { self.long } else { self.short }
+                if before > 0 { made += before / 4 + n / 4 }
+                before = n
+            }
+        }
+        // The only page with sound is cut at its end.
+        if page > 0 && page < last && self.passed(page) >= 0 {
+            let start = self.passed(page) - made
+            self.skip = max(0, -start)
+            self.total -= max(0, start)
+        }
+        self.restart()
+    }
+
+    /// The frames that have passed at the end of the page at `page`, or -1 if no packet ends there.
+    fn passed(self, page: Int64) -> Int64 { return Int64(readUInt<64>(self.data, page + 6)) }
+
+    /// Goes back to the first packet with sound.
+    fn restart(modify self) {
+        self.page = self.first
+        self.piece = self.firstPiece
+        self.body = self.firstBody
+        self.before = 0
+        self.tail = []
+        self.given = 0
+        self.dropped = 0
+    }
+
+    /// The mode of a packet with sound, whose first bits say it.
+    fn modeOf(self, bits: modify Bits) -> Option<Int64> {
+        if bits.data.length == 0 || bits.take(1) != 0 { return None }
+        let m = bits.take(ilog(self.modes.length - 1))
+        return if m < self.modes.length { Some(m) } else { None }
+    }
+
+    /// How many frames the file says it has, and not more than its packets could make.
+    fn frames(self) -> Int64 { return max(0, min(self.total, self.data.length * 8192)) }
+
+    /// Reads the tables of the third packet, and says whether each names only tables there are.
+    fn setUp(modify self, packet: consume Array<UInt8>) -> Bool {
+        let mut bits = Bits { data: packet, at: 56, over: false }
+        let mut size = 0
+        for _ in 0..bits.take(8) + 1 {
+            let Some(b) = bookOf(bits) else { return false }
+            // A few bits may ask for much memory.
+            size += b.links.length + b.vectors.length
+            if size > 16000000 { return false }
+            self.books.push(b)
+        }
+        for _ in 0..bits.take(6) + 1 { bits.skip(16) }
+        for _ in 0..bits.take(6) + 1 {
+            let Some(fl) = floorOf(bits) else { return false }
+            self.floors.push(fl)
+        }
+        for _ in 0..bits.take(6) + 1 { self.residues.push(residueOf(bits)) }
+        for _ in 0..bits.take(6) + 1 {
+            let Some(m) = mappingOf(bits, self.channels) else { return false }
+            self.mappings.push(m)
+        }
+        for _ in 0..bits.take(6) + 1 {
+            let long = bits.take(1) == 1
+            bits.skip(32)
+            self.modes.push(Mode { long: long, mapping: bits.take(8) })
+        }
+        let books = self.books.length
+        for f in self.floors {
+            if !(below(f.books, books) && below(f.master, books)) { return false }
+        }
+        for r in self.residues {
+            if r.book >= books || !below(r.books, books) { return false }
+        }
+        for m in self.mappings {
+            let known = below(m.floors, self.floors.length)
+                && below(m.residues, self.residues.length)
+            let fits = below(m.mux, m.floors.length)
+                && below(m.from, self.channels)
+                && below(m.to, self.channels)
+            if !known || !fits { return false }
+        }
+        return !bits.over && self.modes.all(m -> m.mapping < self.mappings.length)
+    }
+
+    /// The next packet, empty at the end. It lies in pieces of up to 255 bytes, over pages.
+    fn packet(modify self) -> Array<UInt8> {
+        let mut out: Array<UInt8> = []
+        while isPage(self.data, self.page) {
+            let pieces = Int64(self.data[self.page + 26])
+            if self.page + 27 + pieces > self.data.length { break }
+            let ours = readUInt<32>(self.data, self.page + 14) == self.serial
+            while self.piece < pieces {
+                let n = Int64(self.data[self.page + 27 + self.piece])
+                self.piece += 1
+                if self.body + n > self.data.length {
+                    self.page = self.data.length
+                    return []
+                }
+                if ours {
+                    for k in 0..n { out.push(self.data[self.body + k]) }
+                }
+                self.body += n
+                if ours && n < 255 { return out }
+            }
+            self.page = self.body
+            self.piece = 0
+            if isPage(self.data, self.page) {
+                self.body = self.page + 27 + Int64(self.data[self.page + 26])
+            }
+        }
+        self.page = self.data.length
+        return []
+    }
+
+    /// The curve of a channel, or an empty one for silence.
+    fn curve(self, fl: Floor, bits: modify Bits, n: Int64) -> Array<Float32> {
+        let mut out: Array<Float32> = []
+        if bits.take(1) == 0 { return out }
+        let range = if fl.step == 1 {
+            256
+        } else if fl.step == 2 {
+            128
+        } else if fl.step == 3 {
+            86
+        } else {
+            64
+        }
+        let size = ilog(range - 1)
+        let mut ys = [bits.take(size), bits.take(size)]
+        for c in fl.classOf {
+            let mut v = if fl.sub[c] > 0 { self.books[fl.master[c]].next(bits) } else { 0 }
+            for _ in 0..fl.width[c] {
+                let b = fl.books[c * 8 + (v & ((1 << fl.sub[c]) - 1))]
+                v = v >> fl.sub[c]
+                ys.push(if b >= 0 { self.books[b].next(bits) } else { 0 })
+            }
+        }
+        if bits.over { return out }
+        let mut used = [true, true]
+        for i in 2..ys.length {
+            let (l, h) = (fl.low[i], fl.high[i])
+            let guess = lineAt(fl.xs[l], ys[l], fl.xs[h], ys[h], fl.xs[i])
+            let v = ys[i]
+            let up = range - guess
+            let room = (if up < guess { up } else { guess }) * 2
+            used.push(v != 0)
+            if v == 0 {
+                ys[i] = guess
+            } else {
+                used[l] = true
+                used[h] = true
+                ys[i] = if v >= room {
+                    if up > guess { v } else { range - 1 - v }
+                } else if v % 2 == 1 {
+                    guess - (v + 1) / 2
+                } else {
+                    guess + v / 2
+                }
+            }
+        }
+        let mut x = 0
+        let mut y = ys[0] * fl.step
+        for k in 1..fl.order.length {
+            let i = fl.order[k]
+            if used[i] {
+                let hx = fl.xs[i]
+                let hy = ys[i] * fl.step
+                line(out, x, y, hx, hy, n, self.levels)
+                x = hx
+                y = hy
+            }
+        }
+        while out.length < n {
+            out.push(self.levels[if y < 0 { 0 } else if y > 255 { 255 } else { y }])
+        }
+        return out
+    }
+
+    /// Adds the fine shape of `rows` channels, which one residue may hold in turn.
+    fn shape(
+        self,
+        r: Residue,
+        bits: modify Bits,
+        out: modify Array<Array<Float32>>,
+        silent: Array<Bool>,
+        n: Int64
+    ) {
+        let both = r.kind == 2
+        let rows = if both { 1 } else { out.length }
+        let most = if both { n * out.length } else { n }
+        let end = if r.end < most { r.end } else { most }
+        let book = self.books[r.book].width
+        let parts = if end > r.begin { (end - r.begin) / r.size } else { 0 }
+        if both {
+            let mut any = false
+            for s in silent {
+                if !s { any = true }
+            }
+            if !any { return }
+        }
+        let mut kinds: Array<Int64> = []
+        for _ in 0..rows * (parts + book) { kinds.push(0) }
+        for pass in 0..8 {
+            let mut p = 0
+            while p < parts {
+                if pass == 0 {
+                    for c in 0..rows {
+                        if both || !silent[c] {
+                            let mut v = self.books[r.book].next(bits)
+                            let mut k = book - 1
+                            while k >= 0 {
+                                kinds[c * (parts + book) + p + k] = v % r.classes
+                                v = v / r.classes
+                                k -= 1
+                            }
+                        }
+                    }
+                }
+                for k in p..if p + book < parts { p + book } else { parts } {
+                    for c in 0..rows {
+                        if both || !silent[c] {
+                            let b = r.books[kinds[c * (parts + book) + k] * 8 + pass]
+                            if b >= 0 {
+                                if bits.over { return }
+                                let from = r.begin + k * r.size
+                                if both {
+                                    self.books[b].spread(bits, out, from, r.size)
+                                } else {
+                                    self.books[b].add(bits, out[c], from, r.size, r.kind == 0)
+                                }
+                            }
+                        }
+                    }
+                }
+                p += book
+            }
+        }
+    }
+
+    fn block(modify self) -> Array<Float32> {
+        let mut out: Array<Float32> = []
+        let mut bits = Bits { data: self.packet(), at: 0, over: false }
+        let Some(m) = self.modeOf(bits) else { return out }
+        let long = self.modes[m].long
+        let n = if long { self.long } else { self.short }
+        let mut left = n
+        let mut right = n
+        if long {
+            left = if bits.take(1) == 1 { n } else { self.short }
+            right = if bits.take(1) == 1 { n } else { self.short }
+        }
+        let map = self.modes[m].mapping
+        let mut curves: Array<Array<Float32>> = []
+        let mut silent: Array<Bool> = []
+        let mut rows: Array<Array<Float32>> = []
+        for c in 0..self.channels {
+            let fl = self.mappings[map].floors[self.mappings[map].mux[c]]
+            let curve = self.curve(self.floors[fl], bits, n / 2)
+            silent.push(curve.length == 0)
+            curves.push(curve)
+            rows.push(zeros(n / 2))
+        }
+        for i in 0..self.mappings[map].from.length {
+            let (a, b) = (self.mappings[map].from[i], self.mappings[map].to[i])
+            if !silent[a] || !silent[b] {
+                silent[a] = false
+                silent[b] = false
+            }
+        }
+        let uses = self.mappings[map].residues.length
+        for u in 0..uses {
+            let residue = self.mappings[map].residues[u]
+            if uses == 1 {
+                self.shape(self.residues[residue], bits, rows, silent, n / 2)
+                break
+            }
+            // Only the channels that name this residue.
+            let mut mine: Array<Int64> = []
+            for c in 0..self.channels {
+                if self.mappings[map].mux[c] == u { mine.push(c) }
+            }
+            if mine.length == 0 { continue }
+            let mut part = mine.map(c -> zeros(n / 2))
+            self.shape(self.residues[residue], bits, part, mine.map(c -> silent[c]), n / 2)
+            for k in 0..mine.length { rows[mine[k]] = part[k].copy() }
+        }
+        let mut i = self.mappings[map].from.length - 1
+        while i >= 0 {
+            uncouple(rows, self.mappings[map].from[i], self.mappings[map].to[i])
+            i -= 1
+        }
+        let first = self.before == 0
+        let count = if first { 0 } else { self.before / 4 + n / 4 }
+        let mut heard: Array<Array<Float32>> = []
+        for c in 0..self.channels {
+            let mut row = rows.swapRemove(0)
+            if curves[c].length == row.length {
+                scale(row, curves[c])
+            } else {
+                row = zeros(n / 2)
+            }
+            let mut block = if long { self.longTurn.back(row) } else { self.shortTurn.back(row) }
+            window(
+                block,
+                if left == self.short { self.shortSlope } else { self.longSlope },
+                if right == self.short { self.shortSlope } else { self.longSlope },
+            )
+            if !first { heard.push(joined(self.tail[c], block, self.before, n)) }
+            let half = block.slice(n / 2)
+            if first {
+                self.tail.push(half)
+            } else {
+                self.tail[c] = half
+            }
+        }
+        self.before = n
+        for k in 0..count {
+            let l = heard[0][k]
+            out.push(l)
+            out.push(if self.channels == 2 { heard[1][k] } else { l })
+        }
+        return out
+    }
+}
+
+fn zeros(n: Int64) -> Array<Float32> {
+    let mut out: Array<Float32> = []
+    for _ in 0..n { out.push(0.0) }
+    return out
+}
+
+fn scale(xs: modify Array<Float32>, by: Array<Float32>) {
+    for i in 0..xs.length {
+        if i < by.length { xs[i] = xs[i] * by[i] }
+    }
+}
+
+/// The end of the last block under the start of this one.
+fn joined(tail: Array<Float32>, block: Array<Float32>, before: Int64, n: Int64) -> Array<Float32> {
+    let mut out: Array<Float32> = []
+    let shift = n / 4 - before / 4
+    for i in 0..before / 4 + n / 4 {
+        let a: Float32 = if i < tail.length { tail[i] } else { 0.0 }
+        let j = i + shift
+        out.push(if j >= 0 { a + block[j] } else { a })
+    }
+    return out
+}
+
+/// Fades a block in by the slope `left` and out by `right`.
+fn window(xs: modify Array<Float32>, left: Array<Float32>, right: Array<Float32>) {
+    let n = xs.length
+    let from = n / 4 - left.length / 2
+    for i in 0..from { xs[i] = 0.0 }
+    for i in 0..left.length { xs[from + i] = xs[from + i] * left[i] }
+    let to = n * 3 / 4 - right.length / 2
+    for i in 0..right.length { xs[to + i] = xs[to + i] * right[right.length - 1 - i] }
+    for i in to + right.length..n { xs[i] = 0.0 }
+}
+
+fn slope(i: Int64, n: Int64) -> Float32 {
+    let s = sin((Float64(i) + 0.5) / Float64(n) * pi() / 2.0)
+    return Float32(sin(pi() / 2.0 * s * s))
+}
+
+fn uncouple(rows: modify Array<Array<Float32>>, a: Int64, b: Int64) {
+    for k in 0..rows[a].length {
+        let m = rows[a][k]
+        let g = rows[b][k]
+        if m > 0.0 {
+            if g > 0.0 {
+                rows[b][k] = m - g
+            } else {
+                rows[b][k] = m
+                rows[a][k] = m + g
+            }
+        } else if g > 0.0 {
+            rows[b][k] = m + g
+        } else {
+            rows[b][k] = m
+            rows[a][k] = m - g
+        }
+    }
+}
+
+fn lineAt(x0: Int64, y0: Int64, x1: Int64, y1: Int64, x: Int64) -> Int64 {
+    let d = y1 - y0
+    let off = (if d < 0 { 0 - d } else { d }) * (x - x0) / (x1 - x0)
+    return if d < 0 { y0 - off } else { y0 + off }
+}
+
+/// Adds the levels of a line, all in whole numbers, up to `n` of them.
+fn line(
+    out: modify Array<Float32>,
+    x0: Int64,
+    y0: Int64,
+    x1: Int64,
+    y1: Int64,
+    n: Int64,
+    levels: Array<Float32>,
+) {
+    let dy = y1 - y0
+    let dx = x1 - x0
+    if dx <= 0 { return }
+    let base = dy / dx
+    let more = (if dy < 0 { 0 - dy } else { dy }) - (if base < 0 { 0 - base } else { base }) * dx
+    let turn = if dy < 0 { -1 } else { 1 }
+    let mut y = y0
+    let mut err = 0
+    for x in x0..if x1 < n { x1 } else { n } {
+        if x > x0 {
+            err += more
+            y += base
+            if err >= dx {
+                err -= dx
+                y += turn
+            }
+        }
+        out.push(levels[if y < 0 { 0 } else if y > 255 { 255 } else { y }])
+    }
+}
+
+impl Book {
+    /// Adds vectors to `size` numbers from `from` on, one after the other or, for `mixed`, in turn.
+    fn add(
+        self,
+        bits: modify Bits,
+        out: modify Array<Float32>,
+        from: Int64,
+        size: Int64,
+        mixed: Bool
+    ) {
+        let w = self.width
+        if w == 0 || self.vectors.length == 0 { return }
+        for i in 0..size / w {
+            let e = self.next(bits) * w
+            for d in 0..w {
+                let at = from + if mixed { i + d * (size / w) } else { i * w + d }
+                if at < out.length { out[at] += self.vectors[e + d] }
+            }
+        }
+    }
+
+    /// `add` for numbers that go to the channels in turn.
+    fn spread(
+        self,
+        bits: modify Bits,
+        out: modify Array<Array<Float32>>,
+        from: Int64,
+        size: Int64
+    ) {
+        let w = self.width
+        if w == 0 || self.vectors.length == 0 { return }
+        let rows = out.length
+        if rows == 1 {
+            self.add(bits, out[0], from, size, false)
+            return
+        }
+        let mut at = from
+        for _ in 0..size / w {
+            let e = self.next(bits) * w
+            for d in 0..w {
+                out[at & 1][at >> 1] += self.vectors[e + d]
+                at += 1
+            }
+        }
+    }
+}
+
+impl Decoder {
+    /// The next frames, left and right in turn, or none at the end.
+    fn next(modify self) -> Array<Float32> {
+        while true {
+            while self.page < self.data.length && self.given < self.total {
+                let mut out = self.block()
+                let n = out.length / 2
+                let lost = min(n, self.skip - self.dropped)
+                self.dropped += lost
+                let kept = min(n - lost, self.total - self.given)
+                if kept > 0 {
+                    self.given += kept
+                    return if kept == n { out } else { out.slice(lost * 2, (lost + kept) * 2) }
+                }
+            }
+            // A file without a frame would start again for ever.
+            if !self.again || self.given == 0 { return [] }
+            self.restart()
+        }
+        return []
+    }
+}
