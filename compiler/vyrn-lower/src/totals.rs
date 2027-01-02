@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use crate::lanes::{bound, each_place, meet, path, written, Path, Reads};
+use crate::lanes::{asks_where, bound, each_place, meet, path, written, Path, Reads};
 use vyrn_frontend::ast::{Arg, BinOp, Head, Intrinsic, Type};
 use vyrn_frontend::core::{rows, Lit, Name, NameInfo, Op, Place, Rhs, St, Use, Val};
 use vyrn_frontend::norm::Norm;
@@ -115,26 +115,34 @@ impl<'a> Turn<'a> {
             _ => None,
         };
         let kept = |v: &Val| !matches!(v, Val::Name(n) if self.stored.contains(n));
-        (a == b && kept(a))
-            || match (made(a), made(b)) {
-                (Some(Rhs::Prim(o, xs, t)), Some(Rhs::Prim(p, ys, u))) => {
-                    (o, t, xs.len()) == (p, u, ys.len())
-                        && xs.iter().zip(ys).all(|(x, y)| self.same(x, y))
-                }
-                (Some(Rhs::Read(p)), Some(Rhs::Read(q))) => {
-                    let mut fixed = p == q && path(self.reads, p).is_some();
-                    let mut p = p;
-                    while let Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) = p {
-                        if let Place::Elem(_, i) | Place::Key(_, i) = p {
-                            fixed &= kept(i);
-                        }
-                        p = b;
-                    }
-                    let at = path(self.reads, p);
-                    fixed && at.is_some_and(|(at, _)| !self.stored.contains(&at.0))
-                }
-                _ => false,
+        if a == b && kept(a) {
+            return true;
+        }
+        // An inlined call gives its parameter a name of its own.
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(Rhs::Val(v)) = made(x).filter(|_| kept(x)) {
+                return self.same(v, y);
             }
+        }
+        match (made(a), made(b)) {
+            (Some(Rhs::Prim(o, xs, t)), Some(Rhs::Prim(p, ys, u))) => {
+                (o, t, xs.len()) == (p, u, ys.len())
+                    && xs.iter().zip(ys).all(|(x, y)| self.same(x, y))
+            }
+            (Some(Rhs::Read(p)), Some(Rhs::Read(q))) => {
+                let mut fixed = p == q && path(self.reads, p).is_some();
+                let mut p = p;
+                while let Place::Field(b, _) | Place::Elem(b, _) | Place::Key(b, _) = p {
+                    if let Place::Elem(_, i) | Place::Key(_, i) = p {
+                        fixed &= kept(i);
+                    }
+                    p = b;
+                }
+                let at = path(self.reads, p);
+                fixed && at.is_some_and(|(at, _)| !self.stored.contains(&at.0))
+            }
+            _ => false,
+        }
     }
 
     /// The path of the integer `p` from outside the loop, and the index of the element it is of
@@ -226,6 +234,10 @@ impl<'a> Turn<'a> {
             }
         };
         for (s, _) in rows(body) {
+            // A row that asks where an array is reads none of its elements.
+            if asks_where(self.reads, s).is_some() {
+                continue;
+            }
             let of = |n: Name| updates.iter().find(|u| u.stored == n || u.old == Some(n));
             // The total a row of its update reads or writes, and the operand of `total + x`
             // that is the total itself.

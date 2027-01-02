@@ -41,6 +41,24 @@ function `{name}` defined twice
 
 [Example](../compiler/vyrn-cli/tests/check/an_associated_type_no_member_names_is_bound_by_the_impl.vyrn)
 
+## AssocIsConst
+
+`{name}` of protocol `{protocol}` is a constant of `{ty}`, not a type
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
+## AssocIsType
+
+`{name}` of protocol `{protocol}` is a type, not a constant
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
+## AssocSizeType
+
+`type {name}: {ty}` declares a constant, so it needs an integer type
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
 ## AssocConstNotInteger
 
 `let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`
@@ -269,6 +287,12 @@ projection `{name}` uses `?`, which returns: a projection is inlined at the acce
 projection `{name}` returns a value, not a place: a `read`/`modify` result must be a field or element of `self`; a projection that computes a new value is an ordinary `fn` returning `-> T`
 
 [Example](../compiler/vyrn-cli/tests/check/a_projection_must_yield_a_place_not_a_value.vyrn)
+
+## OwnProjectionOfProtocol
+
+`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax reads it; declare it in `impl {protocol} for {ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
 
 ## OptionalProjectionSugarName
 
@@ -919,6 +943,12 @@ map values must share a type: expected {val_ty}, found {vt}
 a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
 
 [Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
+
+## GenericNeedsFnType
+
+`{name}` is generic, and nothing here says which types it takes: pass it to a `fn`-typed parameter, or annotate the binding (e.g. `let f: fn(Int64) -> Int64 = {name}`)
+
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_needs_a_function_type_to_be_a_value.vyrn)
 
 ## LambdaParamType
 
@@ -1791,9 +1821,9 @@ this lambda takes {got} parameter(s), but the expected function type `{exp}` tak
 
 ## GenericFnValue
 
-`{name}` is generic and cannot be used as a function value in v1
+`{name}` is generic and has a parameter that is a function, is not `read` or has a `where` clause, so it cannot be used as a function value
 
-[Example](../compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_that_keeps_its_argument_is_no_function_value.vyrn)
 
 ## ExternFnValue
 
@@ -2883,6 +2913,24 @@ a `lazy` field may not carry an inline `where`: name the refinement type and def
 
 [Example](../compiler/vyrn-cli/tests/check/row_lazy_where.vyrn)
 
+## PartShape
+
+`{name}` is a named part, read as `v.{name}`: write it `fn {name}(modify self) -> modify T`, with a body of one `return` of a field or an element of `self`, which it names once
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_is_one_place_of_self.vyrn)
+
+## PartOfItself
+
+the named part `{name}` is a place inside itself
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_is_one_place_of_self.vyrn)
+
+## PartOutside
+
+`{ty}` has no `{name}`: it is an element past the end of an array of {len}
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_past_the_end_is_refused.vyrn)
+
 ## FreeFnCapability
 
 `fn {name}` cannot return a capability: a projection's result is a place inside its receiver, and a free function has none. Declare it on an `impl`.
@@ -3307,7 +3355,7 @@ an annotation sits on a `type` declaration, a field, a variant, a function, a pa
 
 ## ParamDefault
 
-only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument
 
 [Example](../compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn)
 
@@ -4397,7 +4445,7 @@ this lambda returns {t}, but `{callee}` expects it to return {r}
 
 ## GenericFnArg
 
-`{vn}` is generic and cannot be passed as a function value in v1
+`{vn}` is generic and has a parameter that is a function, is not `read` or has a `where` clause, so it cannot be passed as a function value
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 

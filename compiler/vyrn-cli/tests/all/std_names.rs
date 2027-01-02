@@ -44,6 +44,14 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 /// Collisions that have been reviewed and kept, with why.
 const REVIEWED: &[(&str, &str)] = &[
     (
+        "Box",
+        "std/geometry's shape and std/desktop/layout's place of a widget; a program that needs both renames one",
+    ),
+    (
+        "Triangle",
+        "std/geometry's shape and std/graphics/scene's numbers of three corners; a program that needs both renames one",
+    ),
+    (
         "Error",
         "std/log's highest level and std/generator/diagnostics's worst severity; a program that needs both renames one",
     ),

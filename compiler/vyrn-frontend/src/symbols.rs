@@ -647,13 +647,14 @@ fn adopt_foreign(mut d: Diagnostic) -> Diagnostic {
     d
 }
 
-/// Appends the identifier, `.` and `::` tokens of `tokens`, moved to stand at
+/// Appends the identifier, `.` and `::` tokens of `tokens`, and each reserved word that
+/// stands where a field's name does, after a `.` or before a `:`, moved to stand at
 /// 1-based `at`, then each interpolation hole's, in source order. A hole that
 /// does not lex has no tokens: its refusal is the parser's.
 fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenInfo>) {
     // The name before each open `<`, and the one whose `>` was the last token.
     let (mut open, mut closed) = (Vec::new(), None);
-    for t in tokens {
+    for (i, t) in tokens.iter().enumerate() {
         let (line, col) = lexer::moved((t.line, t.col), at);
         let of = closed.take();
         let text = match &t.tok {
@@ -673,6 +674,14 @@ fn token_infos(tokens: &[lexer::Token], at: (usize, usize), out: &mut Vec<TokenI
             Tok::Ident(s) => s.to_string(),
             Tok::Dot => ".".to_string(),
             Tok::ColonColon => "::".to_string(),
+            word if let Some(name) = word.keyword_text() => {
+                let after = i > 0 && tokens[i - 1].tok == Tok::Dot;
+                let before = tokens.get(i + 1).is_some_and(|n| n.tok == Tok::Colon);
+                if !after && !before {
+                    continue;
+                }
+                name.to_string()
+            }
             Tok::TemplateStr { exprs, .. } => {
                 for hole in exprs {
                     if let Ok(inner) = lexer::lex(&hole.src) {
@@ -921,6 +930,21 @@ fn analyze_inner(
     for imp in &member_src.impls {
         let module = imp.module.as_deref();
         let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
+        for m in own_projections(imp).filter(|_| !imp.holds_parts()) {
+            let (_, name) = ast::owner_of(&m.name).expect("an owned name");
+            let at = word_on_line(tokens, name, m.line);
+            let decl = MethodDecl {
+                protocol: imp.protocol.clone(),
+                completion: Completion {
+                    label: name.to_string(),
+                    kind: SymbolKind::Method,
+                    detail: projection_detail(&m, &spellings),
+                    doc: m.doc.clone(),
+                },
+                site: at.map(|at| site_in(module, at)),
+            };
+            impl_members.push((imp.ty.clone(), decl));
+        }
         for m in &imp.methods {
             let doc = m
                 .doc
@@ -1011,6 +1035,27 @@ fn analyze_inner(
                 });
             }
         }
+    }
+    // A named part reads as a field does.
+    let parts = member_src.impls.iter().filter(|i| i.holds_parts());
+    for (imp, f) in parts.flat_map(|i| i.places.iter().map(move |f| (i, f))) {
+        let Some(of) = declared_name(&imp.ty) else {
+            continue;
+        };
+        let module = imp.module.as_deref();
+        let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
+        let say = signature_speech(&spellings, &[&f.ret], &[]);
+        record_fields.push(RecordField {
+            of: of.to_string(),
+            ty: f.ret.clone(),
+            site: word_on_line(tokens, &f.name, f.line).map(|at| site_in(module, at)),
+            completion: Completion {
+                label: f.name.to_string(),
+                kind: SymbolKind::Field,
+                detail: format!("{}: {}", f.name, say.ty(&f.ret)),
+                doc: f.doc.clone(),
+            },
+        });
     }
 
     // Enumerate each finite string type's language once, up to the cap,
@@ -2549,7 +2594,7 @@ fn receiver_protocols(analysis: &Analysis, recv: &TokenInfo, line: usize) -> Vec
         return Vec::new();
     };
     let mut names: Vec<&str> = (analysis.impl_members.iter())
-        .filter(|(t, _)| *t == ty)
+        .filter(|(t, m)| *t == ty && m.protocol != ast::OWN)
         .map(|(_, m)| m.protocol.as_str())
         .collect();
     if let (Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _), Some(fl)) =
@@ -2770,6 +2815,13 @@ fn decl_symbols(
                     claim_doc(f, sp, f.doc.clone()),
                 ),
             ));
+        }
+    }
+    for m in program.impls.iter().flat_map(own_projections) {
+        if keep(Of::Function, &m.name, false) {
+            let detail = projection_detail(&m, sp);
+            let sym = sym(&m.name, SymbolKind::Function, m.line, detail, m.doc.clone());
+            out.push(one(Of::Function, sym));
         }
     }
     for g in &program.globals {
@@ -3566,6 +3618,27 @@ fn claim_doc(f: &Function, sp: &Spellings, doc: Option<String>) -> Option<String
 }
 
 pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
+    member_detail(f, sp, "")
+}
+
+/// [`function_detail`] of a projection of [`own_projections`].
+fn projection_detail(f: &Function, sp: &Spellings) -> String {
+    let writes = f.params[0].capability == ast::Capability::Modify;
+    member_detail(f, sp, if writes { "modify " } else { "read " })
+}
+
+/// The projections `imp` holds where it is a type's own `impl`, under the names the type's
+/// other functions have: `Model.parts`.
+fn own_projections(imp: &ast::ImplBlock) -> impl Iterator<Item = Function> + '_ {
+    let key = crate::types::owner_key(&imp.ty).unwrap_or_default();
+    (imp.places.iter().filter(|_| imp.is_own())).map(move |f| Function {
+        name: ast::owned_name(&key, &f.name).into(),
+        ..f.clone()
+    })
+}
+
+/// [`function_detail`] with `lends` before the result's type.
+fn member_detail(f: &Function, sp: &Spellings, lends: &str) -> String {
     let mut types: Vec<&Type> = f.params.iter().map(|p| &p.ty).collect();
     types.push(&f.ret);
     let say = signature_speech(sp, &types, &[&f.name]);
@@ -3638,7 +3711,7 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
         .or_else(|| Some(rules_detail(f, f.rules.as_deref()?, sp)))
         .unwrap_or_default();
     format!(
-        "{} {}{}({}) -> {}{ensures}{}",
+        "{} {}{}({}) -> {lends}{}{ensures}{}",
         kw,
         name,
         tp,
@@ -3797,6 +3870,17 @@ fn binder(params: &[ast::TypeParam]) -> String {
 }
 
 pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
+    // An alias is not what it names: `type Circle<T> = Ball<T, 2>`.
+    let others;
+    let sp = match sp.aliases.iter().any(|a| a.name == t.name) {
+        true => {
+            let mut without = sp.clone();
+            without.aliases.retain(|a| a.name != t.name);
+            others = without;
+            &others
+        }
+        false => sp,
+    };
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
     let name = format!("{}{}", say.name(&t.name), binder(&t.type_params));
     // The part of the `where` that limits the parameters shows for every type.
@@ -3982,6 +4066,21 @@ pub fn module_doc(source: &str) -> ModuleDoc {
                 members: Vec::new(),
             });
         }
+    }
+    for f in program
+        .impls
+        .iter()
+        .flat_map(own_projections)
+        .filter(public)
+    {
+        exports.push(DocExport {
+            name: f.name.to_string(),
+            kind: SymbolKind::Function,
+            line: f.line,
+            signature: projection_detail(&f, &Spellings::default()),
+            doc: f.doc.clone(),
+            members: Vec::new(),
+        });
     }
     // The home of a built-in type documents the members std/types/builtins' impls
     // give it (`Array.push`), after its own.
@@ -5420,6 +5519,32 @@ return 0\n\
         assert_eq!(r.target_line, 7);
     }
 
+    /// A projection of a type's own `impl` completes, hovers and is documented as its other
+    /// functions are.
+    #[test]
+    fn a_projection_of_a_type_is_one_of_its_functions() {
+        let src = "export type Parts = { size: Int64 }\n\
+export type Model = { inner: Parts }\n\
+impl Model {\n\
+/// the parts\n\
+fn parts(self) -> read Parts { return self.inner }\n\
+}\n\
+fn main() -> Int64 {\n\
+let m = Model { inner: Parts { size: 1 } }\n\
+return m.parts().size\n\
+}\n";
+        let want = "fn Model.parts(self: Model) -> read Parts";
+        let a = analyze(src);
+        let r = resolve(&a, 9, 11).expect("parts at (9,11) resolves");
+        assert_eq!(r.hover, format!("{want}\n\nthe parts"));
+        assert_eq!(r.target_line, 5);
+        let found = member_completions(&a, 9, 10);
+        let found = found.iter().filter(|c| c.label == "parts");
+        assert_eq!(found.map(|c| &c.detail).collect::<Vec<_>>(), [want]);
+        let doc = module_doc(src);
+        assert!(doc.exports.iter().any(|e| e.signature == want));
+    }
+
     #[test]
     fn module_doc_header_is_the_detached_leading_block() {
         // A leading block split from the first decl by a blank line is the file
@@ -5685,6 +5810,21 @@ fn f(r: Ring<Int8, 4>, v: Simd<Float32, 4>, n: Int<8>) -> Int64 {
         let lcol = src.lines().nth(2).unwrap().find("age").unwrap() + 1;
         let r = resolve(&a, 3, lcol).expect("local resolves");
         assert_eq!(r.kind, SymbolKind::Local);
+    }
+
+    #[test]
+    fn a_reserved_word_that_names_a_field_resolves_to_it() {
+        let src = "type A = { type: Int64 }\n\
+                   fn f(a: A) -> Int64 { return a.type }\n\
+                   fn main() -> Int64 { return 0 }";
+        let a = analyze(src);
+        assert!(a.diagnostics.is_empty(), "{:?}", a.diagnostics);
+        let col = src.lines().nth(1).unwrap().find("a.type").unwrap() + 3;
+        let r = resolve(&a, 2, col).expect("the field resolves");
+        assert_eq!(r.kind, SymbolKind::Field, "{}", r.hover);
+        let kind = |line, col| classify_at(&a, line, col).map(|c| c.0);
+        assert_eq!(kind(2, col), Some(SemKind::Property));
+        assert_eq!(kind(1, 12), Some(SemKind::Property));
     }
 
     /// A field's and a variant's `///` show where each is used.

@@ -3,7 +3,7 @@ import { print } from "std/io"
 import { args } from "std/env"
 import { Gpu } from "std/gpu"
 import { Ink, Pixel, Placed, Renderer, flat, ink } from "std/graphics/scene"
-import { Vec4, vec3 } from "std/graphics/vector"
+import { Vec4 } from "std/graphics/vector"
 
 type Page = { shade: Float32 }
 
@@ -17,7 +17,7 @@ fn corner(page: Page, i: Int64) -> Corner {
     return Corner { at: flat(if i % 3 == 1 { 3.0 } else { -1.0 }, if i % 3 == 2 { 3.0 } else { -1.0 }) }
 }
 
-fn color(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(vec3(page.shade, 1.0, 1.0)) }
+fn color(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink([page.shade, 1.0, 1.0]) }
 
 fn main() -> Int64 {
     let Some(gpu) = Gpu.open() else { return 1 }
@@ -35,8 +35,8 @@ fn main() -> Int64 {
     let how = if args().length > 0 { args()[0] } else { "" }
     for turn in 0..40 {
         let Some(frame) = renderer.next() else { return 1 }
-        frame.into(if how == "picture" { target } else { own }, vec3(0.0, 0.0, 0.0))
-        frame.background(vec3(0.0, 0.0, 0.0))
+        frame.into(if how == "picture" { target } else { own }, [0.0, 0.0, 0.0])
+        frame.background([0.0, 0.0, 0.0])
         frame.draw(all, if how == "count" { 5000000000 } else { 3 }, Page { shade: 1.0 })
     }
     let mut white = 0

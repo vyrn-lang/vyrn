@@ -55,11 +55,19 @@ struct kernel {
     VkDescriptorSetLayout set;
     VkPipelineLayout layout;
     VkPipeline pipeline;
+    int groups;
 };
 
 #define VK_EXT_LENT "VK_EXT_external_memory_host"
+/* Gives another API a handle of a device's memory. */
+#ifdef _WIN32
+#define VK_EXT_GIVEN "VK_KHR_external_memory_win32"
+#else
+#define VK_EXT_GIVEN "VK_KHR_external_memory_fd"
+#endif
 
 struct host_asked;
+struct given_asked;
 struct gpu {
     VkPhysicalDevice physical;
     VkPhysicalDeviceProperties of;
@@ -72,6 +80,8 @@ struct gpu {
        `page`. */
     VkResult(VKAPI_PTR* lends)(VkDevice, VkFlags, const void*, struct host_asked*);
     VkDeviceSize page;
+    /* Gives a handle of memory that was made to be given; NULL where the device has none. */
+    VkResult(VKAPI_PTR* gives)(VkDevice, const struct given_asked*, void*);
     struct vyrn_gpu_floats floats[2];
     /* Whether it has integers of 64 bits, floats of 16, and arrays of 16 and 8. */
     VkBool32 int64, float16, small16, small8;
@@ -363,10 +373,11 @@ static VkResult make_device(struct gpu* g, int draws) {
     base.robustBufferAccess = VK_TRUE;
     /* A device on another API than Vulkan must be asked for the first of these. The next two are for
        its matrix unit, and the others for `scene.c`. */
-    const char* with[7];
+    const char* with[8];
     uint32_t extensions = 0;
     if (offers(g->physical, "VK_KHR_portability_subset")) with[extensions++] = "VK_KHR_portability_subset";
     if (offers(g->physical, VK_EXT_LENT)) with[extensions++] = VK_EXT_LENT;
+    if (offers(g->physical, VK_EXT_GIVEN)) with[extensions++] = VK_EXT_GIVEN;
     if (g->tile[0]) {
         with[extensions++] = VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME;
         with[extensions++] = VK_EXT_SUBGROUP_SIZE_CONTROL_EXTENSION_NAME;
@@ -388,7 +399,7 @@ static VkResult make_device(struct gpu* g, int draws) {
         if (mesh) has12.pNext = &meshes;
         vkGetPhysicalDeviceFeatures2(g->physical, &has);
         /* The pixels of one draw read any picture, and each shader says what check failed. */
-        shared->draws = has12.shaderSampledImageArrayNonUniformIndexing && has.features.fragmentStoresAndAtomics && has.features.vertexPipelineStoresAndAtomics;
+        shared->draws = has12.shaderSampledImageArrayNonUniformIndexing && has12.runtimeDescriptorArray && has12.descriptorBindingPartiallyBound && has.features.fragmentStoresAndAtomics && has.features.vertexPipelineStoresAndAtomics;
     }
     if (shared->draws) {
         with[extensions++] = "VK_KHR_dynamic_rendering";
@@ -404,7 +415,7 @@ static VkResult make_device(struct gpu* g, int draws) {
         rendering.pNext = shared->meshes ? &meshes : v12.pNext;
         v12.pNext = &rendering;
         v12.descriptorIndexing = has12.descriptorIndexing;
-        v12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        v12.shaderSampledImageArrayNonUniformIndexing = v12.runtimeDescriptorArray = v12.descriptorBindingPartiallyBound = VK_TRUE;
         base.fragmentStoresAndAtomics = VK_TRUE;
         base.vertexPipelineStoresAndAtomics = VK_TRUE;
     }
@@ -420,6 +431,7 @@ static VkResult make_device(struct gpu* g, int draws) {
 }
 
 static void find_lends(struct gpu* g);
+static void find_gives(struct gpu* g);
 
 static int open_device(struct gpu* g) {
     if (g->state) return g->state > 0;
@@ -439,6 +451,7 @@ static int open_device(struct gpu* g) {
     done.pNext = &counts;
     if (g->vkCreateSemaphore(g->device, &done, NULL, &g->done) != VK_SUCCESS) return 0;
     find_lends(g);
+    find_gives(g);
     struct vyrn_gpu_shared* shared = &g->shared;
     shared->get = (void*)g_get;
     shared->instance = g_instance;
@@ -504,6 +517,22 @@ static int asks_for(const uint8_t* code, size_t words, uint32_t c) {
         memcpy(op, code + 4 * at, sizeof op);
         if (op[0] != (2u << 16 | OP_CAPABILITY)) return 0;
         if (op[1] == c) return 1;
+    }
+    return 0;
+}
+
+/* Whether each turn of the module `code` of `words` words is a group of lanes, as the name of its
+   entry point says. */
+static int has_groups(const uint8_t* code, size_t words) {
+    const uint32_t entry = 15;
+    for (size_t at = 5; at + 3 < words;) {
+        uint32_t word;
+        memcpy(&word, code + 4 * at, sizeof word);
+        const size_t len = word >> 16;
+        if (!len || at + len > words) return 0;
+        if ((word & 0xffff) == entry)
+            return (len - 3) * 4 >= sizeof VYRN_ENTRY_TURNS && !memcmp(code + 4 * (at + 3), VYRN_ENTRY_TURNS, sizeof VYRN_ENTRY_TURNS);
+        at += len;
     }
     return 0;
 }
@@ -583,6 +612,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
     k->len = len;
     k->buffers = buffers;
     k->pipeline = VK_NULL_HANDLE;
+    k->groups = has_groups(code, len / 4);
     g->made++;
     size_t count = len / 4;
     vyrn_gpu_adapt(words, &count, g->floats);
@@ -615,7 +645,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
         info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         info.stage.module = module;
-        info.stage.pName = VYRN_ENTRY;
+        info.stage.pName = k->groups ? VYRN_ENTRY_TURNS : VYRN_ENTRY;
         info.layout = k->layout;
         VkSpecializationMapEntry constants[3];
         for (uint32_t i = 0; i < 3; i++) constants[i] = (VkSpecializationMapEntry){i, 4 * i, 4};
@@ -632,8 +662,9 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
     return k->pipeline || because("%s refused it", g->name) ? k : NULL;
 }
 
-/* What a buffer is for: the host writes it, the host reads it, or only the device uses it. */
-enum use { SENT, BACK, KEPT, LENT };
+/* What a buffer is for: the host writes it, the host reads it, or only the device uses it. One over
+   the program's own memory is lent, and one whose memory another API may have open is given. */
+enum use { SENT, BACK, KEPT, LENT, GIVEN };
 
 struct room {
     VkBuffer buffer;
@@ -690,7 +721,8 @@ static void free_room(struct gpu* g, struct room* r) {
         memset(r, 0, sizeof *r);
         return;
     }
-    if (g->state <= 0 || !r->size || r->size > MOST_IDLE_BYTES) {
+    /* What another API may still write is no buffer for a later run. */
+    if (g->state <= 0 || !r->size || r->size > MOST_IDLE_BYTES || r->use == GIVEN) {
         destroy_room(g, r);
         return;
     }
@@ -712,16 +744,35 @@ static int take_over(struct gpu* g, struct room* r, VkDeviceSize size, enum use 
     return 0;
 }
 
+/* Of VK_KHR_external_memory and the extension that gives a handle of the system. */
+enum { OUTSIDE_BUFFER = 1000072000, GIVEN_MEMORY = 1000072002 };
+#ifdef _WIN32
+enum { GIVEN_ASKED = 1000073003, GIVEN_HANDLE = 2 };
+#else
+enum { GIVEN_ASKED = 1000074002, GIVEN_HANDLE = 1 };
+#endif
+struct outside { VkStructureType sType; const void* pNext; VkFlags handles; };
+struct given_asked { VkStructureType sType; const void* pNext; VkDeviceMemory memory; VkFlags handle; };
+
+static void find_gives(struct gpu* g) {
+    const char* name = GIVEN_HANDLE == 1 ? "vkGetMemoryFdKHR" : "vkGetMemoryWin32HandleKHR";
+    const PFN_vkVoidFunction f = offers(g->physical, VK_EXT_GIVEN) ? vkGetDeviceProcAddr(g->device, name) : NULL;
+    memcpy(&g->gives, &f, sizeof f);
+}
+
 /* A new buffer, as `make_room` gives it. */
 static int new_room(struct gpu* g, struct room* r, VkDeviceSize size, enum use use) {
     VkBufferCreateInfo info = {0};
     info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     info.size = size;
     info.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    const struct outside outside = {(VkStructureType)OUTSIDE_BUFFER, NULL, GIVEN_HANDLE};
+    const struct outside given = {(VkStructureType)GIVEN_MEMORY, NULL, GIVEN_HANDLE};
+    if (use == GIVEN) info.pNext = &outside;
     if (g->vkCreateBuffer(g->device, &info, NULL, &r->buffer) != VK_SUCCESS) return 0;
     VkMemoryRequirements needs;
     g->vkGetBufferMemoryRequirements(g->device, r->buffer, &needs);
-    const VkMemoryPropertyFlags seen = use == KEPT ? 0 : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const VkMemoryPropertyFlags seen = use == KEPT || use == GIVEN ? 0 : VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
     const VkMemoryPropertyFlags likes = use == BACK ? VK_MEMORY_PROPERTY_HOST_CACHED_BIT : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     /* The liked kind first; any that will do where it is missing or full. */
     for (int liked = 1; liked >= 0; liked--) {
@@ -730,6 +781,7 @@ static int new_room(struct gpu* g, struct room* r, VkDeviceSize size, enum use u
             if (!(needs.memoryTypeBits >> k & 1) || (has & seen) != seen || ((has & likes) != 0) != liked) continue;
             VkMemoryAllocateInfo take = {0};
             take.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+            take.pNext = use == GIVEN ? &given : NULL;
             take.allocationSize = needs.size;
             take.memoryTypeIndex = k;
             if (g->vkAllocateMemory(g->device, &take, NULL, &r->memory) != VK_SUCCESS) {
@@ -738,7 +790,7 @@ static int new_room(struct gpu* g, struct room* r, VkDeviceSize size, enum use u
             }
             if (g->vkBindBufferMemory(g->device, r->buffer, r->memory, 0) != VK_SUCCESS) return 0;
             void* at = NULL;
-            if (use != KEPT && g->vkMapMemory(g->device, r->memory, 0, VK_WHOLE_SIZE, 0, &at) != VK_SUCCESS) return 0;
+            if (use != KEPT && use != GIVEN && g->vkMapMemory(g->device, r->memory, 0, VK_WHOLE_SIZE, 0, &at) != VK_SUCCESS) return 0;
             r->at = at;
             r->size = size;
             r->use = use;
@@ -1023,7 +1075,7 @@ static int carry(struct gpu* g, struct room* r, uint8_t* host, uint32_t len, int
 }
 
 /* The arrays the devices hold, each under the key of the bytes it stands for. Two devices may
-   hold one array, and hold the same elements, because it never changes. */
+   hold one array, and hold the same elements: a loop that changes it leaves one (`stay`). */
 static struct held {
     struct vyrn_gpu_key key;
     uint32_t len;
@@ -1062,7 +1114,8 @@ static void dispatch(struct job* j, uint32_t lanes) {
     g->vkCmdBindPipeline(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, j->kernel->pipeline);
     g->vkCmdBindDescriptorSets(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, j->kernel->layout, 0, 1, &j->set, 0, NULL);
     /* A row of groups is as long as every device allows; the kernel counts the rows. */
-    const uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
+    const uint32_t each = j->kernel->groups ? 1 : VYRN_GROUP;
+    const uint32_t groups = lanes / each + (lanes % each != 0);
     g->vkCmdDispatch(j->run, groups < VYRN_ROW ? groups : VYRN_ROW, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
 }
 
@@ -1085,6 +1138,11 @@ static void restore(const struct loop* l) {
     const struct job* j = l->job;
     for (uint32_t b = VYRN_SLOTS + 1; b < l->count; b++) {
         if (does(&l->spans[b]) != VYRN_SPAN_CHANGED) continue;
+        if (l->spans[b].role & VYRN_SPAN_STAYS) {
+            const struct held* h = held(l->spans[b].key, j->on);
+            if (h) copy(l->job, h->room.buffer, l->inner[b].buffer, l->spans[b].len);
+            continue;
+        }
         memcpy(j->rooms[b].at, l->spans[b].at, l->spans[b].len);
         if (l->inner[b].buffer) copy(l->job, j->rooms[b].buffer, l->inner[b].buffer, l->spans[b].len);
     }
@@ -1170,13 +1228,17 @@ static void let_go(struct gpu* g, struct room* r) {
     free_room(g, r);
 }
 
+/* Ends the job that brings `h` to memory the program sees, if one runs. */
+static void end_coming(struct held* h) {
+    if (!h->comes_by) return;
+    is_done(h->comes_by, 1);
+    end(h->comes_by);
+    h->comes_by = NULL;
+}
+
 static void forget(struct held* h) {
     settle(h);
-    if (h->comes_by) {
-        is_done(h->comes_by, 1);
-        end(h->comes_by);
-        h->comes_by = NULL;
-    }
+    end_coming(h);
     /* A frame that is not on the queue yet may draw with it. `drawn` forgets it then. */
     if (h->on->shared.open) {
         h->key = (struct vyrn_gpu_key){0, 0};
@@ -1244,13 +1306,15 @@ struct part {
     int bound_all;
     /* Whether only `inner` holds what the lanes made, and `rooms` what was there before. */
     int away;
+    /* What the device holds of an array that stays there. The lanes change `inner`, a copy. */
+    VkBuffer held[VYRN_MOST_SPANS];
 };
 
 /* What a run is. */
 struct run {
     const uint8_t* code;
     size_t len;
-    const struct vyrn_gpu_span* spans;
+    struct vyrn_gpu_span* spans;
     uint32_t count, lanes, how;
 };
 
@@ -1264,8 +1328,8 @@ static int may_lend(const struct run* r, const struct vyrn_gpu_span* span) {
 /* Records the copies of the `inner` arrays of `p` to the device, or `back`. */
 static void move_inner(struct part* p, struct job* j, const struct run* r, int back) {
     for (uint32_t b = 0; b < r->count; b++) {
-        const VkBuffer here = p->rooms[b].buffer, there = p->inner[b].buffer;
-        if (there) copy(j, back ? there : here, back ? here : there, r->spans[b].len);
+        const VkBuffer here = p->held[b] ? p->held[b] : p->rooms[b].buffer, there = p->inner[b].buffer;
+        if (there && !(back && p->held[b])) copy(j, back ? there : here, back ? here : there, r->spans[b].len);
     }
 }
 
@@ -1285,7 +1349,8 @@ static int bind(struct part* p, const struct run* r) {
     for (uint32_t b = VYRN_SLOTS + 1; b < r->count; b++) {
         const struct vyrn_gpu_span* span = &r->spans[b];
         if (does(span) == VYRN_SPAN_RESULTS) continue;
-        if (does(span) == VYRN_SPAN_READ) {
+        const int stays = (span->role & VYRN_SPAN_STAYS) != 0;
+        if (does(span) == VYRN_SPAN_READ || stays) {
             struct held* h = held(span->key, g);
             struct held* there = h ? h : held(span->key, NULL);
             if (there) {
@@ -1293,6 +1358,10 @@ static int bind(struct part* p, const struct run* r) {
                 if (!settle(there) || there->len != span->len) return because("no GPU has an array it reads");
                 if (!h && (!cross(g, span, there) || !(h = held(span->key, g)))) return 0;
                 p->bound[b] = h->room.buffer;
+                if (!stays) continue;
+                if (!make_room(g, &p->inner[b], span->len, KEPT)) return 0;
+                p->held[b] = h->room.buffer;
+                p->bound[b] = p->inner[b].buffer;
                 continue;
             }
         }
@@ -1499,6 +1568,81 @@ static int keep_turns(struct part* p, struct job* j, const struct run* r) {
     return 1;
 }
 
+static int answer(int64_t* work, int32_t words, const char* text);
+
+/* Copies the `len` bytes of `from` to `to`, two buffers of `g`, and waits for it. */
+static int move(struct gpu* g, const struct room* from, const struct room* to, uint32_t len) {
+    /* A job that reads `to` may have to run again to name a check. */
+    for (uint32_t i = g_held_count; i-- > 0;)
+        for (uint32_t b = 0; g_held[i].made_by && b < VYRN_MOST_SPANS; b++)
+            if (g_held[i].made_by->bound[b] == to->buffer) {
+                settle(&g_held[i]);
+                break;
+            }
+    struct job* j = begin(g);
+    if (!j) return 0;
+    copy(j, from->buffer, to->buffer, len);
+    const int done = submit(j) && is_done(j, 1) > 0;
+    end(j);
+    return done;
+}
+
+/* Gives another API a handle of the memory that holds `span`, which a device keeps. The array moves
+   once to memory that can be given, and stays there. */
+static int give(int64_t* work, int32_t words, const struct vyrn_gpu_span* span) {
+    struct held* h = held(span->key, NULL);
+    if (words < VYRN_GIVEN_WORDS) return 0;
+    if (!h || !settle(h) || h->len != span->len) return because("no GPU holds the array");
+    struct gpu* g = h->on;
+    if (!g->gives) return because("%s gives no other API its memory", g->name);
+    if (h->room.use != GIVEN) {
+        struct room made = {0};
+        if (!make_room(g, &made, span->len, GIVEN) || !move(g, &h->room, &made, span->len)) {
+            free_room(g, &made);
+            return 0;
+        }
+        end_coming(h);
+        struct room was = h->room;
+        h->room = made;
+        let_go(g, &was);
+    }
+    VkMemoryRequirements needs;
+    g->vkGetBufferMemoryRequirements(g->device, h->room.buffer, &needs);
+    const struct given_asked asked = {(VkStructureType)GIVEN_ASKED, NULL, h->room.memory, GIVEN_HANDLE};
+#ifdef _WIN32
+    void* handle = NULL;
+#else
+    int handle = -1;
+#endif
+    if (g->gives(g->device, &asked, &handle) != VK_SUCCESS) return because("%s did not give its memory", g->name);
+    answer(work, words, g->id);
+    work[VYRN_GIVEN_GOOD] = 1;
+    work[VYRN_GIVEN_HANDLE] = (int64_t)(intptr_t)handle;
+    work[VYRN_GIVEN_BYTES] = (int64_t)needs.size;
+    return 1;
+}
+
+/* Lets the device of `l` hold what its turns made of `span`, for `made`, and no other device what
+   the array was. */
+static void stay(struct gpu* on, const struct vyrn_gpu_span* span, struct room* made) {
+    for (uint32_t i = g_held_count; i-- > 0;)
+        if (g_held[i].key.memory == span->key.memory && g_held[i].key.at == span->key.at && g_held[i].on != on) forget(&g_held[i]);
+    struct held* h = held(span->key, on);
+    if (!h) return;
+    end_coming(h);
+    /* Another API reads this memory, so the elements move and not the array. */
+    if (h->room.use == GIVEN) {
+        if (!move(on, made, &h->room, span->len)) forget(h);
+        return;
+    }
+    struct room was = h->room;
+    h->room = *made;
+    memset(made, 0, sizeof *made);
+    /* A frame that is not on the queue yet may draw with it (`forget`). */
+    const struct vyrn_gpu_span none = {NULL, span->len, 0, {0, 0}};
+    if (!on->shared.open || !hold(on, &none, &was, NULL)) let_go(on, &was);
+}
+
 /* Ends the loop at `at`, whose job is done. */
 static void end_turns(struct loop** at) {
     struct loop* l = *at;
@@ -1591,6 +1735,30 @@ const char* vyrn_gpu_device(uint32_t device, struct vyrn_gpu_floats floats[2]) {
     return g_gpus[device].name;
 }
 
+static int bring_home(const struct vyrn_gpu_span* span) {
+    struct held* h = held(span->key, NULL);
+    int back = h && settle(h) && h->len == span->len;
+    struct job* comes = h ? h->comes_by : NULL;
+    if (comes) {
+        h->comes_by = NULL;
+        back = back && is_done(comes, 1) > 0;
+        if (back) memcpy(span->at, comes->rooms[0].at, span->len);
+        end(comes);
+    } else if (back && h->room.use != LENT) {
+        if (h->room.at) memcpy(span->at, h->room.at, span->len);
+        else back = carry(h->on, &h->room, span->at, span->len, 1);
+    }
+    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->name : "no device", back ? "gave" : "did not give", span->len);
+    return back;
+}
+
+static void drop(struct vyrn_gpu_key from, uint64_t end) {
+    for (uint32_t i = g_held_count; i-- > 0;) {
+        const struct vyrn_gpu_key key = g_held[i].key;
+        if (key.memory == from.memory && key.at >= from.at && key.at < end) forget(&g_held[i]);
+    }
+}
+
 /* Whether a part of the devices of `mask` runs the kernel, and how much each did of it. */
 static int run_kernel(uint32_t mask, const struct run* r) {
     struct part parts[VYRN_MOST_DEVICES];
@@ -1616,11 +1784,23 @@ static int run_kernel(uint32_t mask, const struct run* r) {
     int later = r->how != VYRN_HOW_BACK;
     /* Only a device by itself holds what it makes. */
     const int alone = of == 1 || is_loop(r);
-    int ran = of && (alone || !r->how) && run(parts, of, r);
+    int ready = of > 0;
+    for (uint32_t b = VYRN_SLOTS + 1; ready && is_loop(r) && b < r->count; b++) {
+        struct vyrn_gpu_span* span = &r->spans[b];
+        if (does(span) != VYRN_SPAN_CHANGED || !held(span->key, NULL)) continue;
+        /* Several devices each change a part, and the program's memory joins them. */
+        span->role |= later && of == 1 ? VYRN_SPAN_STAYS : VYRN_SPAN_HERE;
+        if (span->role & VYRN_SPAN_HERE && !bring_home(span)) ready = because("no GPU has an array it changes");
+    }
+    int ran = ready && (alone || !r->how) && run(parts, of, r);
     if (!ran || of > 1) later = 0;
     /* A device that found a failed check ran the kernel; the caller looks at the slot. */
     uint64_t check = 0;
     if (of) memcpy(&check, r->spans[VYRN_SLOTS].at + r->spans[VYRN_SLOTS].len - 16, sizeof check);
+    for (uint32_t b = 0; b < r->count; b++) {
+        if (!ran || check) r->spans[b].role &= ~(VYRN_SPAN_STAYS | VYRN_SPAN_HERE);
+        if (r->spans[b].role & VYRN_SPAN_HERE) drop(r->spans[b].key, r->spans[b].key.at + 1);
+    }
     if (check) ran = 1;
     for (uint32_t i = 0; i < of; i++)
         for (uint32_t b = 0; b < r->count; b++) {
@@ -1649,30 +1829,6 @@ static int send(uint32_t mask, const struct vyrn_gpu_span* span) {
         all &= sent;
     }
     return all;
-}
-
-static int bring_home(const struct vyrn_gpu_span* span) {
-    struct held* h = held(span->key, NULL);
-    int back = h && settle(h) && h->len == span->len;
-    struct job* comes = h ? h->comes_by : NULL;
-    if (comes) {
-        h->comes_by = NULL;
-        back = back && is_done(comes, 1) > 0;
-        if (back) memcpy(span->at, comes->rooms[0].at, span->len);
-        end(comes);
-    } else if (back && h->room.use != LENT) {
-        if (h->room.at) memcpy(span->at, h->room.at, span->len);
-        else back = carry(h->on, &h->room, span->at, span->len, 1);
-    }
-    if (logs()) fprintf(stderr, "gpu: %s %s %u bytes back\n", h ? h->on->name : "no device", back ? "gave" : "did not give", span->len);
-    return back;
-}
-
-static void drop(struct vyrn_gpu_key from, uint64_t end) {
-    for (uint32_t i = g_held_count; i-- > 0;) {
-        const struct vyrn_gpu_key key = g_held[i].key;
-        if (key.memory == from.memory && key.at >= from.at && key.at < end) forget(&g_held[i]);
-    }
 }
 
 /* Answers a table that asks for `text`; NULL if there is none. */
@@ -1844,7 +2000,8 @@ static int land(int64_t* work, int32_t words, uint8_t* memory, uint32_t number) 
         good = 0;
     }
     for (uint32_t b = VYRN_SLOTS + 1; good && b < l->count; b++)
-        if (does(&l->spans[b]) == VYRN_SPAN_CHANGED) memcpy(l->spans[b].at, j->rooms[b].at, l->spans[b].len);
+        if (l->spans[b].role & VYRN_SPAN_STAYS) stay(j->on, &l->spans[b], &l->inner[b]);
+        else if (does(&l->spans[b]) == VYRN_SPAN_CHANGED) memcpy(l->spans[b].at, j->rooms[b].at, l->spans[b].len);
     end_turns(at);
     work[VYRN_NEXT_GOOD] = good ? VYRN_TURNS_DONE : VYRN_TURNS_FAILED;
     return 1;
@@ -1900,9 +2057,12 @@ int32_t vyrn_gpu_work(const int64_t* table, int32_t words) {
     case VYRN_ASKED_RUN: {
         const uint32_t how = (uint32_t)work[VYRN_WORK_HOW];
         const struct run r = {memory + (size_t)work[VYRN_WORK_CODE], (uint32_t)work[VYRN_WORK_SIZE], spans, count, (uint32_t)work[VYRN_WORK_LANES], how == VYRN_HOW_TRY ? VYRN_HOW_BACK : how};
-        return run_kernel(mask, &r);
+        const int ran = run_kernel(mask, &r);
+        for (uint32_t k = 0; k < count; k++) work[VYRN_WORK_SPANS + 3 * k + 2] = spans[k].role;
+        return ran;
     }
     case VYRN_ASKED_SEND: return send(mask, &spans[0]);
+    case VYRN_ASKED_GIVE: return give(work, words, &spans[0]);
     case VYRN_ASKED_HOME: return bring_home(&spans[0]);
     case VYRN_ASKED_LAND:
     case VYRN_ASKED_LEAVE: return land(work, words, memory, number);

@@ -5,7 +5,7 @@ R1 sum payload rule	2
 R1 hand-built shapes	5
 R2 literal field index	61
 R3 type-keyed header index	0
-R5 sum tag word	21
+R5 sum tag word	22
 R6 literal block bytes	6
 R7 runtime heap map in Rust	0
 R8 map key column	7

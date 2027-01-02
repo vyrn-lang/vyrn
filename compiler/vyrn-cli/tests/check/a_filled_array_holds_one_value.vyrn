@@ -1,0 +1,26 @@
+import { print } from "std/io"
+import { filled } from "std/arrays/fixed"
+
+type Spot = { x: Int8, y: Int64 }
+
+fn many<N: UInt32>(x: Int64) -> Array<Int64, N> {
+    return filled(x)
+}
+
+fn main() -> Int64 {
+    let mut flags: Array<Bool, 5> = filled(true)
+    flags[3] = false
+    let spots: Array<Spot, 3> = filled(Spot { x: 1, y: 2 })
+    let rows: Array<Array<Int64, 2>, 3> = filled([7, 8])
+    let none: Array<Int64, 0> = filled(1)
+    let nine: Array<Int64, 9> = many(4)
+    let n = 5
+    let name = "n\{n}"
+    let mut names: Array<String, 3> = filled(name)
+    names[1] += "!"
+    let list: Array<Int64> = [n, n + 1]
+    let lists: Array<Array<Int64>, 2> = filled(list)
+    print("\{names} \{name} \{lists} \{filled<String, 2>("x\{n}")}")
+    print("\{flags} \{spots[2]} \{rows} \{none.length} \{nine}")
+    return 0
+}

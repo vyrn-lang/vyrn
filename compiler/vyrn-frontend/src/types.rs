@@ -500,12 +500,28 @@ impl Impls {
         }) || crate::prelude::gives(&resolved(ty, decls), name)
     }
 
+    /// The named part `name` of `ty`, `fn x(modify self) -> modify T` of an `impl T`.
+    pub fn part(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
+        self.in_places(ty, name, true)
+    }
+
+    /// The projection `name` of `ty` that an impl of a protocol holds.
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
+        self.in_places(ty, name, false)
+    }
+
+    fn in_places(&self, ty: &Type, name: &str, part: bool) -> Option<(&ImplBlock, &Function)> {
         if crate::project::is_builtin_container(ty) {
             return None;
         }
-        (self.of_key(&type_key(ty)?))
+        let key = type_key(ty)?;
+        let of = |own: bool| {
+            (self
+                .of_key(&key)
+                .filter(move |i| i.is_own() == own && i.holds_parts() == part))
             .find_map(|i| Some((i, i.places.iter().find(|f| f.name == name)?)))
+        };
+        of(true).or_else(|| of(false))
     }
 }
 
@@ -682,7 +698,7 @@ pub fn assoc_of(p: &crate::ast::ProtocolDecl, imp: &ImplBlock) -> HashMap<String
     let declared = |n: &String| p.assoc.iter().any(|(a, _)| a == n);
     let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
         .filter(|(a, _)| declared(a))
-        .map(|(a, t)| (a.clone(), Bound::Type(t.clone())))
+        .map(|(a, t)| (a.clone(), t.clone().into()))
         .collect();
     for sig in &p.methods {
         if fixed.len() == p.assoc.len() {
@@ -720,6 +736,16 @@ pub fn under_head(imp: &ImplBlock, recv: &Type, ty: &Type) -> Type {
     let mut subst = HashMap::new();
     solve_param(&imp.ty, recv, &mut subst);
     substitute(ty, &subst)
+}
+
+/// [`under_head`] of a constant.
+pub fn const_under_head(imp: &ImplBlock, recv: &Type, n: &Norm) -> Norm {
+    let mut subst = HashMap::new();
+    solve_param(&imp.ty, recv, &mut subst);
+    match substitute_arg(&Arg::Const(n.clone()), &subst) {
+        Arg::Const(n) => n,
+        _ => n.clone(),
+    }
 }
 
 /// The inclusive `(min, max)` a `where` predicate implies, from `value OP N`
@@ -948,6 +974,7 @@ pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
     };
     Expr::StructLit {
         id: Id::NEW,
+        alias: None,
         name: "Schema".to_string(),
         fields: vec![
             ("name".to_string(), Expr::str(decl.written())),
@@ -2115,6 +2142,34 @@ pub fn substitute_arg(a: &Arg, subst: &(impl Solution + ?Sized)) -> Arg {
             })),
         },
         Arg::Bool(_) | Arg::Variant(..) => a.clone(),
+    }
+}
+
+/// Whether the protocol `p` lets its associated type `assoc` be `to`: a type, or a constant of the
+/// integer type `p` declares.
+///
+/// # Errors
+///
+/// `AssocIsConst` and `AssocIsType` where `to` is the other, `ConstOutOfRange` where the constant
+/// does not fit.
+pub fn assoc_takes(
+    p: &crate::ast::ProtocolDecl,
+    assoc: &str,
+    to: &Arg,
+) -> Result<(), crate::rules::Rule> {
+    use crate::rules::rule;
+    let size = p.sizes.iter().find(|(a, _)| a == assoc).map(|(_, ty)| ty);
+    let (name, protocol) = (assoc, &p.name);
+    match (size, to) {
+        (Some(ty), Arg::Const(n)) => match n.constant() {
+            Some(v) if !crate::ast::Kind::of_type(ty).holds(v) => {
+                Err(rule!(ConstOutOfRange, arg = v.to_string(), ty, tp = name))
+            }
+            _ => Ok(()),
+        },
+        (Some(ty), _) => Err(rule!(AssocIsConst, name, protocol, ty)),
+        (None, Arg::Type(_)) => Ok(()),
+        (None, _) => Err(rule!(AssocIsType, name, protocol)),
     }
 }
 

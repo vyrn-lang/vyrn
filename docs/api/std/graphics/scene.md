@@ -122,7 +122,7 @@ The color `color`, its parts from 0 to 1 in linear light. `alpha` counts in a pi
 ## Ink.beside
 
 ```vyrn
-fn Ink.beside(self: Ink, second: Vec4, third: Vec4 = vec4(..), fourth: Vec4 = vec4(..)) -> Ink
+fn Ink.beside(self: Ink, second: Vec4, third: Vec4 = [..], fourth: Vec4 = [..]) -> Ink
 ```
 
 The same color, with numbers for the pictures after the first that `frame.intoAll` names. The
@@ -338,7 +338,8 @@ fn Renderer.picture(self: Renderer, pixels: Array<UInt32>, across: Int64, parts:
 ```
 
 A picture of the pixels `0xAARRGGBB` in rows of `across`, with smaller copies for the distance. Make
-it before the first frame, since it waits for the GPU. A renderer has at most 64 pictures.
+it before the first frame, since it waits for the GPU. A renderer has at most 1023 pictures,
+and fewer on a GPU whose shaders read fewer.
 
 ## Renderer.target
 
@@ -501,6 +502,24 @@ fn View.place(self: View, p: Vec3) -> Vec4
 ```
 
 The place of the point `p` on the screen.
+
+## View.ray
+
+```vyrn
+fn View.ray(self: View, x: Float32, y: Float32) -> Ray<Float32, 3>
+```
+
+The ray of all places seen at `x` and `y` of the screen, both from -1 to 1 as `place` gives
+them, from the nearest: what is under the mouse is the first thing this ray meets.
+
+## View.sees
+
+```vyrn
+fn View.sees(self: View, box: Box<Float32, 3>) -> Bool
+```
+
+Whether any of `box` may be on the screen. `false` is certain, so a program draws only what
+this is true for.
 
 ## flat
 

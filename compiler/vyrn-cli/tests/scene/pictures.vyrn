@@ -2,7 +2,7 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Ink, Picture, Pixel, Placed, Renderer, flat, ink } from "std/graphics/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Vec3, Vec4 } from "std/graphics/vector"
 
 /// Tiles of 16 by 16 pixels, four in a row, each with a picture of its own.
 type Wall = { tiles: Array<Picture>, how: Array<Int32>, drawing: Picture }
@@ -21,7 +21,7 @@ fn tileCorner(wall: Wall, i: Int64) -> Corner {
     let left = Float32(tile % 4) * 0.5 - 1.0
     let top = 1.0 - Float32(tile / 4) * 0.5
     let c = wall.tiles[tile].sharp(0.9, 0.9)
-    return Corner { at: flat(left + x * 0.5, top - y * 0.5), x: x, y: y, tile: tile, seen: vec3(c.x, c.y, c.z) }
+    return Corner { at: flat(left + x * 0.5, top - y * 0.5), x: x, y: y, tile: tile, seen: [c.x, c.y, c.z] }
 }
 
 fn tile(wall: Wall, c: Corner, pixel: Pixel) -> Ink {
@@ -31,18 +31,18 @@ fn tile(wall: Wall, c: Corner, pixel: Pixel) -> Ink {
     let how = wall.how[c.tile]
     if how == 1 {
         let v = p.crisp().sharp(c.x, c.y)
-        return ink(vec3(v.x, v.y, v.z))
+        return ink([v.x, v.y, v.z])
     }
     if how == 2 {
-        return ink(vec3(twice.x, twice.y, twice.z))
+        return ink([twice.x, twice.y, twice.z])
     }
     if how == 3 {
-        return ink(vec3(smooth.w, smooth.w, smooth.w))
+        return ink([smooth.w, smooth.w, smooth.w])
     }
     if how == 4 {
         return ink(c.seen)
     }
-    return ink(vec3(smooth.x, smooth.y, smooth.z))
+    return ink([smooth.x, smooth.y, smooth.z])
 }
 
 /// The upper left quarter, in the color of a picture, which is black if it is the one drawn into.
@@ -51,12 +51,12 @@ fn quarter(wall: Wall, i: Int64) -> Corner {
     let y: Float32 = if i < 2 || i == 3 { 0.0 } else { 1.0 }
     let right: Float32 = if i == 1 || i == 3 || i == 4 { 0.0 } else { -1.0 }
     let up: Float32 = if i == 2 || i == 4 || i == 5 { 1.0 } else { 0.0 }
-    return Corner { at: flat(right, up), x: x, y: y, tile: 0, seen: vec3(1.0, 0.0, 0.0) }
+    return Corner { at: flat(right, up), x: x, y: y, tile: 0, seen: [1.0, 0.0, 0.0] }
 }
 
 fn plain(wall: Wall, c: Corner, pixel: Pixel) -> Ink {
     let was = wall.drawing.sharp(0.5, 0.5)
-    return ink(c.seen + vec3(0.0, was.y, was.z))
+    return ink(c.seen + [0.0, was.y, was.z])
 }
 
 fn expect(wrong: modify Int64, what: String, pixels: Array<UInt32>, x: Int64, y: Int64, want: Int64) {
@@ -102,10 +102,10 @@ fn main() -> Int64 {
             return 1
         }
         if turn > 0 {
-            frame.into(target, vec3(0.0, 1.0, 0.0))
+            frame.into(target, [0.0, 1.0, 0.0])
             frame.draw(quarters, 6, wall)
         }
-        frame.background(vec3(0.0, 0.0, 0.0))
+        frame.background([0.0, 0.0, 0.0])
         frame.draw(tiles, 48, wall)
         let _ = move(frame)
         let px = renderer.pixels() ?? []

@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use vyrn_frontend::ast::Type;
 
 use crate::paths;
-use vyrn_frontend::layout::{Leaf, Width};
+use vyrn_frontend::layout::{Layout, Leaf, Width};
 pub use wasm_encoder::{BlockType, Catch, Instruction, MemArg, ValType};
 use wasm_encoder::{
     CodeSection, ConstExpr, CustomSection, DataSection, EntityType, ExportKind, ExportSection,
@@ -1870,10 +1870,21 @@ impl Frame {
 
     /// Copies `n` bytes from the address on top of the stack to the address under it.
     ///
-    /// Up to [`WORD_COPY_LIMIT`] bytes move as loads and stores of the widest words, because
+    /// Up to [`WORD_COPY_LIMIT`] bytes move as loads and stores of 8 bytes, because
     /// wasm2c makes a `memory.copy` a call to `memmove`. The alignment hints say 1 byte: the
     /// caller does not pass the alignment, and an overstated hint is a lie.
     pub fn copy(&mut self, n: u32) -> &mut Self {
+        self.copy_by(n, 8)
+    }
+
+    /// [`Frame::copy`] of a value of the layout `l`, by words as wide as its widest member: a
+    /// load of two numbers that were just stored one by one waits until both are in the cache.
+    pub fn copy_of(&mut self, l: &Layout) -> &mut Self {
+        self.copy_by(l.size, l.align.clamp(4, 8))
+    }
+
+    /// [`Frame::copy`] by words of at most `widest` bytes.
+    fn copy_by(&mut self, n: u32, widest: u32) -> &mut Self {
         if n > WORD_COPY_LIMIT {
             self.addr(n).ins(&MEMORY_COPY);
             return self;
@@ -1893,7 +1904,7 @@ impl Frame {
         // memory's end traps before any byte moves.
         let (mut stores, mut off) = (Vec::new(), 0);
         while off < n {
-            let (log, m) = ((n - off).min(8).ilog2(), mem_arg(off, 0));
+            let (log, m) = ((n - off).min(widest).ilog2(), mem_arg(off, 0));
             let (load, store) = match log {
                 3 => (I::I64Load(m), I::I64Store(m)),
                 2 => (I::I32Load(m), I::I32Store(m)),

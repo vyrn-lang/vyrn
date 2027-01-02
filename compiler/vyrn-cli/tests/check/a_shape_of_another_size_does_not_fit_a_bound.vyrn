@@ -1,0 +1,26 @@
+protocol Shape {
+    type Size: UInt32
+    fn middle(self) -> Array<Float64, Size>
+}
+
+type Dot = { at: Array<Float64, 2> }
+
+impl Shape for Dot {
+    fn middle(self) -> Array<Float64, 2> { return self.at.copy() }
+}
+
+type Spot = { at: Array<Float64, 3> }
+
+impl Shape for Spot {
+    fn middle(self) -> Array<Float64, 3> { return self.at.copy() }
+}
+
+fn flat<S: Shape<Size = 2>>(s: S) -> Int64 { return s.middle().length }
+fn same<A: Shape<Size = N>, B: Shape<Size = N>, N: UInt32>(a: A, b: B) -> Int64 { return Int64(N) }
+
+fn main() -> Int64 {
+    let (d, s) = (Dot { at: [1.0, 2.0] }, Spot { at: [1.0, 2.0, 3.0] })
+    let fine = flat(d) + same(s, s)
+    let small = flat(s)
+    return same(d, s)
+}

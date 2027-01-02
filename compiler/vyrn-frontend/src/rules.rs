@@ -215,7 +215,7 @@ impl IntoHole for crate::ast::Bounded {
         for (i, (a, t)) in self.fixes.iter().enumerate() {
             let open = if i == 0 { "<" } else { ", " };
             parts.push(Hole::Text(format!("{open}{a} = ")));
-            parts.push(Hole::Type(t.clone()));
+            parts.push(t.hole());
         }
         parts.push(Hole::Text(">".to_string()));
         Hole::Parts(parts)
@@ -318,6 +318,11 @@ rules! {
     ImplMissesAssociatedType { protocol, ty, name }
         "`impl {protocol} for {ty}` does not bind the associated type `{name}`: \
         add `type {name} = ..` (protocol `{protocol}` declares it)";
+    AssocIsConst { name, protocol, ty }
+        "`{name}` of protocol `{protocol}` is a constant of `{ty}`, not a type";
+    AssocIsType { name, protocol } "`{name}` of protocol `{protocol}` is a type, not a constant";
+    AssocSizeType { name, ty }
+        "`type {name}: {ty}` declares a constant, so it needs an integer type";
     AssocConstNotInteger { name, ty }
         "`let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`";
     AssocConstType { protocol, name, want, got }
@@ -431,6 +436,9 @@ rules! {
         "projection `{name}` returns a value, not a place: a `read`/`modify` \
         result must be a field or element of `self`; a projection that \
         computes a new value is an ordinary `fn` returning `-> T`";
+    OwnProjectionOfProtocol { ty, name, protocol }
+        "`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax \
+        reads it; declare it in `impl {protocol} for {ty}`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
         an optional projection needs a name of its own. An index that may miss \
@@ -674,6 +682,10 @@ rules! {
         "a lambda `x -> ..` needs a function type from context: \
         pass it to a `fn`-typed parameter, or write its parameter types \
         (e.g. `let f = (x: Int64) -> x * 2`)";
+    GenericNeedsFnType { name }
+        "`{name}` is generic, and nothing here says which types it takes: pass it to a \
+        `fn`-typed parameter, or annotate the binding \
+        (e.g. `let f: fn(Int64) -> Int64 = {name}`)";
     LambdaParamType { name, t, pty }
         "the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}";
     RecordFailsPredicate { name, pred } "`{name} {{ .. }}` violates `where {pred}`";
@@ -988,8 +1000,8 @@ rules! {
         here, so there is no signature to check `{name}` against. Annotate the \
         binding with a type that names `{first}`";
     GenericFnValue { name }
-        "`{name}` is generic and cannot be used as a function \
-        value in v1";
+        "`{name}` is generic and has a parameter that is a function, is not `read` or has a \
+        `where` clause, so it cannot be used as a function value";
     ExternFnValue {}
         "an `extern` function cannot be used as a function \
         value: the host boundary dispatches by name";
@@ -1494,6 +1506,12 @@ rules! {
     LazyWhere {}
         "a `lazy` field may not carry an inline `where`: name the \
         refinement type and defer that (`field: lazy Body`)";
+    PartShape { name }
+        "`{name}` is a named part, read as `v.{name}`: write it `fn {name}(modify self) -> modify T`, \
+        with a body of one `return` of a field or an element of `self`, which it names once";
+    PartOfItself { name } "the named part `{name}` is a place inside itself";
+    PartOutside { name, ty, len }
+        "`{ty}` has no `{name}`: it is an element past the end of an array of {len}";
     FreeFnCapability { name }
         "`fn {name}` cannot return a capability: a projection's result \
         is a place inside its receiver, and a free function has none. \
@@ -1667,7 +1685,7 @@ rules! {
         a parameter of one or a `test`";
     ParamDefault {}
         "only a function with a body gives a parameter a default: an `extern fn`, an \
-        `intrinsic fn`, a protocol's member and an impl of one take every argument";
+        `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";
@@ -2119,7 +2137,9 @@ rules! {
         {want}";
     ValueParam { owner, a, callee, b }
         "{owner} expects a {a} argument, but `{callee}` will pass it {b}";
-    GenericFnArg { vn } "`{vn}` is generic and cannot be passed as a function value in v1";
+    GenericFnArg { vn }
+        "`{vn}` is generic and has a parameter that is a function, is not `read` or has a \
+        `where` clause, so it cannot be passed as a function value";
     FnArity { vn, got, callee, n, want }
         "`{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument \
         function";

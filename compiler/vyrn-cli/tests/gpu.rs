@@ -157,12 +157,14 @@ fn each_module_is_valid_and_has_groups_of_the_size_the_host_counts() {
         "records.vyrn",
         "elements.vyrn",
         "balls.vyrn",
+        "math.vyrn",
         "wide.vyrn",
         "narrow.vyrn",
         "half.vyrn",
         "halfsubnormals.vyrn",
         "both.vyrn",
         "matrices.vyrn",
+        "groups.vyrn",
     ] {
         for words in modules(
             &dir,
@@ -234,6 +236,7 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
             "error: validation failed: `Range` violates its `where` clause",
         ),
         ("balls.vyrn", 0, 3, ""),
+        ("math.vyrn", 0, 3, ""),
         ("shrinks.vyrn", 232, 0, ""),
         ("bytes.vyrn", 2, 0, ""),
         ("kept.vyrn", 58, 0, "error: division by zero"),
@@ -248,6 +251,12 @@ fn a_program_prints_on_a_gpu_what_it_prints_on_the_cpu() {
         ),
         ("maps.vyrn", 17, 0, "error: division by zero"),
         ("checks.vyrn", 3, 0, "error: "),
+        ("stays.vyrn", 34, 0, "error: division by zero"),
+        ("given.vyrn", 5, 0, ""),
+        ("boards.vyrn", 9, 0, ""),
+        ("cases.vyrn", 0, 10, ""),
+        ("groups.vyrn", 9, 0, "error: array index 60 out of bounds"),
+        ("rearranged.vyrn", 219, 0, "error: division by zero"),
         ("started.vyrn", 8, 0, ""),
         ("waits.vyrn", 12, 0, "error: division by zero"),
         ("joined.vyrn", 5, 0, ""),
@@ -506,6 +515,31 @@ fn a_gpu_with_no_64_bit_integers_prints_what_the_cpu_does() {
     println!("{ran} kernels");
 }
 
+/// A C library opens the memory of a kernel's array with a Vulkan device of its own, and each of
+/// the two sees what the other wrote.
+#[test]
+#[ignore = "needs a Vulkan driver and clang (scripts/ci/gpu.sh)"]
+fn another_user_of_the_gpu_reads_and_writes_a_shared_array() {
+    let dir = scratch("gpu-outside");
+    let exe = dir.join("outside");
+    let src = program("../outside/main.vyrn");
+    let out = (vyrn().args(["build", "-o"]).args([&exe, &src]).output()).expect("vyrn build");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    for (gpu, _) in gpu::devices() {
+        let out = (Command::new(&exe).env("VYRN_GPU", &gpu).output()).expect("the program runs");
+        assert_eq!(
+            (&*norm(&out.stdout), out.status.code()),
+            (
+                "no GPU holds the array\nmade 299995\nadded 10 1299995\n\
+                 doubled, added 1 2699990\nlast 29\n",
+                Some(0)
+            ),
+            "{gpu}: {}",
+            norm(&out.stderr)
+        );
+    }
+}
+
 /// Each program of `tests/scene` draws and reads its pixels, on a device with mesh shaders and
 /// integers of 64 bits and
 /// on one with neither. If the driver opens no device that draws, a kernel still runs.
@@ -531,6 +565,12 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
         (
             "pictures",
             "a picture whose last row is short\n3 frames as they should be\n",
+        ),
+        (
+            "many",
+            "400 pictures, 0 parts of a color are wrong\n\
+             one of another renderer is 0, and what lies behind is 16777215\n\
+             1023: a renderer on this GPU has at most 1023 pictures\n",
         ),
         (
             "limits",

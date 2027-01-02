@@ -1,0 +1,2 @@
+a_shape_of_another_size_does_not_fit_a_bound.vyrn:24:17: `flat` requires `S: Shape<Size = 2>`, but Spot does not satisfy `Shape<Size = 2>`
+a_shape_of_another_size_does_not_fit_a_bound.vyrn:25:12: `same` requires `B: Shape<Size = 2>`, but Spot does not satisfy `Shape<Size = 2>`

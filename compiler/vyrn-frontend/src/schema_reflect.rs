@@ -1239,6 +1239,7 @@ pub(crate) fn field_text<'a>(
 fn struct_lit(name: &str, fields: Vec<(&str, Expr)>) -> Expr {
     Expr::StructLit {
         id: Id::NEW,
+        alias: None,
         name: name.to_string(),
         fields: fields
             .into_iter()

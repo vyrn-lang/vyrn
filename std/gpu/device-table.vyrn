@@ -13,7 +13,7 @@ export to "std/gpu" fn textEnd() -> Int64 {
 }
 
 /// The text a host wrote into `table`; `None` if it has none.
-export to "std/gpu", "std/parallel/turns" fn textOf(table: Array<Int64>) -> Option<String> {
+export to "std/gpu", "std/gpu/kernels", "std/parallel/turns" fn textOf(table: Array<Int64>) -> Option<String> {
     if table[textKnown] == 0 {
         return None
     }

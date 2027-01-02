@@ -1399,11 +1399,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look
-                // honoured if accepted. A method call reads none.
-                if !d.recv && !type_args.is_empty() && d.type_params == 0 {
+                // honoured if accepted.
+                if !type_args.is_empty() && d.type_params == 0 {
                     return Some(rule!(NoTypeParams, shown));
                 }
-                if !d.recv && type_args.len() > d.type_params {
+                if type_args.len() > d.type_params {
                     let (want, got) = (d.type_params, type_args.len());
                     return Some(rule!(TypeArity, name = shown, want, got));
                 }
@@ -3021,6 +3021,17 @@ impl<'a> Builder<'a> {
         self.projection(name)?;
         let rty = self.ty_of(recv?).ok()?;
         (self.program.impls.place(&rty, name)).map(|(_, f)| f)
+    }
+
+    /// Whether `e` reads a place its owner keeps: one named in full, or one that a
+    /// projection yields, as `m.parts().a`.
+    fn yields_a_place(&self, e: &Expr) -> bool {
+        is_place_read(e)
+            || match e {
+                Expr::Field { expr, .. } => self.yields_a_place(expr),
+                Expr::Call { name, args, .. } => self.placed(name, args.first()).is_some(),
+                _ => false,
+            }
     }
 
     fn projection(&self, name: &str) -> Option<&'a Function> {
@@ -5586,7 +5597,7 @@ impl<'a> Builder<'a> {
                             t
                         }
                     }
-                    _ if !*consuming && is_place_read(iter) && !self.forces(iter) => {
+                    _ if !*consuming && self.yields_a_place(iter) && !self.forces(iter) => {
                         // `for p in e.path`: the loop walks a container
                         // somebody else owns.
                         let place = self.place(iter, out)?;
@@ -5722,13 +5733,10 @@ impl<'a> Builder<'a> {
                 let loops_alone = !ic.borrow && !ic.bound_by_let;
                 // A projection yields a place in the container, never its own
                 // element. A loop that takes its container owns each
-                // must-use element, which the body disposes of.
+                // element, which a `match` in the body may take apart.
                 let owned = self.owns(&ety)
                     && !projected
-                    && (streaming
-                        || loops_alone
-                            && (self.seed.contains(&ekey)
-                                || *consuming && self.proto.must_use(&ety)));
+                    && (streaming || loops_alone && (self.seed.contains(&ekey) || *consuming));
                 // Where every element left through the variable, the
                 // container's release frees the buffer alone, and nothing
                 // where the elements lie in the value itself (`Array<T, N>`).
@@ -7125,6 +7133,7 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .map(|(p, b)| (p.clone(), b.clone())),
         );
+        crate::solve_consts(g, &self.program.impls, &mut subst);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -10952,7 +10961,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Try(name.clone()), vs))
             }
             // A part crosses into its slot's type as a stored value does.
-            // The literal of a type with a `FromItems` impl is the call the
+            // The literal of a type with a `FromItems` or a `FromArray` impl is the call the
             // checker typed (`project::from_items`).
             Expr::ArrayLit { .. } if let Some(call) = self.array_call(e) => self.rhs(call, out),
             Expr::ArrayLit { elems, line, id: _ } => {
@@ -10971,10 +10980,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Array, vs))
             }
             Expr::StructLit {
-                name,
-                fields,
-                line,
-                id: _,
+                name, fields, line, ..
             } => {
                 let ty = self.ty_of(e).ok();
                 if let Some(to) = &ty {
@@ -11371,14 +11377,16 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let sum = match &*vyrn_frontend::types::resolved(&rt, &decls) {
             r @ Type::Enum(vs) if prelude::built_in(fallible.name(), r) => {
-                vyrn_frontend::sums::of_variants(vs)
+                vyrn_frontend::sums::of_variants(vs).map(|s| (s, vs[0].payload.first().cloned()))
             }
             _ => None,
         };
-        if let Some(sum) = sum {
+        if let Some((sum, takes)) = sum {
             if sum.variants[0].1.is_empty() {
                 return Ok(Some(self.nullary(sum.failure(), rt, line, out)?));
             }
+            // The return type may hold a wider failure, such as a union of more cases.
+            let v = self.fit(v, takes.as_ref(), line, out)?;
             let t = self.temp(rt.clone(), line);
             out.push(St::Let(
                 t,

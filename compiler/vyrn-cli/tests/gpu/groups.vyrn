@@ -1,0 +1,200 @@
+// A `parallel` loop inside another: each turn of the outer one is a group of lanes, which share the
+// arrays the turn makes.
+import { print } from "std/io"
+import { filled } from "std/arrays/fixed"
+import { Device, Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+
+type Spot = { at: Int16, weight: Int64, ok: Bool }
+type Case = { n: Int32 }
+type Nothing = {}
+type Found = Case | Nothing
+type Work = { name: Int64, steps: Array<Int32, 8>, spots: Array<Spot, 8> }
+
+fn hash(xs: Array<Int64>) -> Int64 {
+    let mut h = 7
+    for x in xs {
+        h = h * 31 + x
+    }
+    return h
+}
+
+fn digits(xs: Array<Int64, 4>) -> Int64 {
+    let mut s = 0
+    for x in xs {
+        s = s * 10 + x
+    }
+    return s
+}
+
+fn turnOver(xs: modify Array<Int64, 4>) {
+    for i in 0..2 {
+        let was = xs[i]
+        xs[i] = xs[3 - i]
+        xs[3 - i] = was
+    }
+}
+
+/// Groups of 100, more than the lanes of a group and no multiple of them.
+fn mirrored(dev: Device, xs: Array<Int64>, n: Int64) -> Int64 {
+    let mut out = Cpu.threads().fill(n * 100, i -> 0)
+    await parallel g in dev.lanes(n) {
+        let mut half: Array<Int64, 100> = filled(0)
+        parallel i in dev.lanes(100) {
+            half[i] = xs[g * 100 + i] / 2
+        }
+        parallel i in dev.lanes(100) {
+            out[g * 100 + i] = half[99 - i] * 1000 + half[i]
+        }
+    }
+    return hash(out)
+}
+
+/// Totals that the lanes of a group join, of integers of each size, and one of every group.
+fn totals(dev: Device, xs: Array<Int64>, n: Int64) -> Int64 {
+    let mut out = Cpu.threads().fill(n, i -> 0)
+    let mut every = 0
+    await parallel g in dev.lanes(n) {
+        let mut all = 0
+        let mut counts: Array<Int32, 7> = filled(Int32(0))
+        let mut small: Array<UInt8, 3> = [250, 1, 7]
+        let mut bits: Array<UInt16, 2> = filled(UInt16(65535))
+        parallel i in dev.lanes(90) {
+            let x = xs[g * 90 + i]
+            all += x * 4294967297
+            counts[x % 7] += 1
+            small[i % 3] += UInt8(x % 256)
+            bits[i % 2] = bits[i % 2] & UInt16(65535 - x % 8)
+        }
+        let mut h = all
+        for c in counts {
+            h = h * 31 + Int64(c)
+        }
+        for s in small {
+            h = h * 31 + Int64(s)
+        }
+        out[g] = h * 31 + Int64(bits[0]) + Int64(bits[1])
+        every += Int64(counts[3])
+        parallel i in dev.lanes(5) {
+            every += i
+        }
+    }
+    return hash(out) + every
+}
+
+/// What a group stores outside its inner loops, the lanes of it read, and the other way round.
+fn steps(dev: Device, n: Int64) -> Int64 {
+    let mut out = Cpu.threads().fill(n * 4, i -> i)
+    await parallel g in dev.lanes(n) {
+        let mut parts: Array<Int64, 4> = [1, 2, 3, g % 10]
+        for round in 0..3 {
+            out[g * 4] = out[g * 4 + 3] + round
+            parallel i in dev.lanes(4) {
+                parts[i] += out[g * 4] % 5 + i
+            }
+            parts[0] = parts[3] + 1
+            if parts[0] % 2 == 0 {
+                parts[1] = parts[0]
+                turnOver(parts)
+            }
+            parallel i in dev.lanes(4) {
+                out[g * 4 + i] = parts[3 - i] + digits(parts)
+            }
+        }
+    }
+    return hash(out)
+}
+
+/// Records, unions and a loop inside an inner loop.
+fn worked(dev: Device, n: Int64) -> Int64 {
+    let mut out = Cpu.threads().fill(n, i -> 0)
+    let none: Found = Nothing {}
+    await parallel g in dev.lanes(n) {
+        let mut w = Work {
+            name: g,
+            steps: filled(Int32(g)),
+            spots: filled(Spot { at: 1, weight: g, ok: false }),
+        }
+        let mut found: Array<Found, 8> = filled(none)
+        parallel i in dev.lanes(8) {
+            w.steps[i] = w.steps[i] * Int32(i) + 1
+            w.spots[i].at = Int16(i * 300)
+            w.spots[i].ok = i % 3 == g % 3
+            if i % 2 == 0 {
+                found[i] = Case { n: Int32(i * g) }
+            }
+            let mut more = 0
+            parallel j in dev.lanes(3) {
+                more += j * i
+            }
+            w.spots[i].weight += more
+        }
+        let mut s = w.name
+        for i in 0..8 {
+            let spot = w.spots[i]
+            let more = match found[i] {
+                Case { n } => Int64(n),
+                Nothing => 17,
+            }
+            s = s * 31 + Int64(w.steps[i]) + Int64(spot.at) * spot.weight
+                + (if spot.ok { 1 } else { 0 }) + more
+        }
+        out[g] = s
+    }
+    return hash(out)
+}
+
+/// A function that holds the loops: whatever runs the turn runs them.
+fn summed(cpu: Cpu, g: Int64, xs: Array<Int64>) -> Int64 {
+    let mut all = 0
+    let mut parts: Array<Int64, 4> = filled(0)
+    parallel i in cpu.lanes(64) {
+        all += xs[g * 64 + i]
+        parts[i / 16] += xs[g * 64 + i]
+    }
+    let mut best: Array<Int64, 64> = filled(0)
+    parallel i in cpu.lanes(64) {
+        best[i] = parts[i / 16] * i % 1000 + all
+    }
+    return all + best[5] * 3 + best[63]
+}
+
+/// Groups of a kernel that answers, of no turn, and of as many as an array says.
+fn answered(dev: Device, xs: Array<Int64>, n: Int64) -> Int64 {
+    let cpu = Cpu.threads()
+    let most = await dev.fill(n, g -> {
+        let mut odd = 0
+        parallel i in cpu.lanes(xs[g] % 130) {
+            odd += xs[i] % 2
+        }
+        return odd
+    })
+    return hash(most)
+}
+
+fn all(dev: Device) -> String {
+    let xs = Cpu.threads().fill(7000, i -> i * 7919 % 1009)
+    let cpu = Cpu.threads()
+    let mut out = cpu.fill(10, i -> i)
+    await parallel g in dev.lanes(10) {
+        out[g] += summed(cpu, g, xs)
+    }
+    return "\{await mirrored(dev, xs, 70)} \{await totals(dev, xs, 70)} \{await steps(dev, 50)} \{await worked(dev, 40)} \{hash(out)} \{await answered(dev, xs, 300)} \{await steps(dev, 3000)}"
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    print(await all(dev))
+    // The turn that fails first in order says so, though others of its group fail too.
+    let xs = Cpu.threads().fill(7000, i -> if i > 900 { i % 90 } else { 1 })
+    let mut out = Cpu.threads().fill(70, i -> 0)
+    await parallel g in dev.lanes(70) {
+        let mut seen: Array<Int64, 60> = filled(0)
+        parallel i in dev.lanes(100) {
+            seen[xs[g * 100 + i]] += 1
+        }
+        out[g] = seen[1]
+    }
+    print("\{hash(out)}")
+    return 0
+}

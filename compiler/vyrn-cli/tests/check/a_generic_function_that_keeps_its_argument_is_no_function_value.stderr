@@ -1,0 +1,1 @@
+a_generic_function_that_keeps_its_argument_is_no_function_value.vyrn:5:33: `id` is generic and has a parameter that is a function, is not `read` or has a `where` clause, so it cannot be used as a function value

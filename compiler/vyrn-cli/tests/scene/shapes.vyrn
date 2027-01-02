@@ -3,7 +3,7 @@ import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Kernels } from "std/gpu/kernels"
 import { Ink, Pipeline, Pixel, Placed, Renderer, ink, nothing, solid } from "std/graphics/scene"
-import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Vec3, Vec4 } from "std/graphics/vector"
 
 type Square = { x: Float32, y: Float32, size: Float32, depth: Float32, color: Vec3 }
 
@@ -23,7 +23,7 @@ fn corner(page: Page, i: Int64) -> Corner {
     let up = k == 2 || k == 4 || k == 5
     let x = if right != page.turned { s.size } else { 0.0 - s.size }
     let y = if up { s.size } else { 0.0 - s.size }
-    return Corner { at: vec4(s.x + x, s.y + y, s.depth, 1.0), color: s.color, nth: i / 6, odd: i / 6 % 2 == 1, small: Int32(page.small[i / 6]), across: if right { 1.0 } else { 0.0 } }
+    return Corner { at: [s.x + x, s.y + y, s.depth, 1.0], color: s.color, nth: i / 6, odd: i / 6 % 2 == 1, small: Int32(page.small[i / 6]), across: if right { 1.0 } else { 0.0 } }
 }
 
 fn plain(page: Page, c: Corner, pixel: Pixel) -> Ink { return ink(c.color, page.alpha) }
@@ -34,7 +34,7 @@ fn arrived(page: Page, c: Corner, pixel: Pixel) -> Ink {
     let odd = c.odd == (c.nth % 2 == 1)
     let small = c.small == Int32(page.small[c.nth]) && c.small == Int32(c.nth) + 250
     let big = page.far == 4611686018427387905 + Int64(page.count)
-    return if same && odd && small && big { ink(vec3(0.0, 1.0, 0.0)) } else { ink(vec3(1.0, 0.0, 0.0)) }
+    return if same && odd && small && big { ink([0.0, 1.0, 0.0]) } else { ink([1.0, 0.0, 0.0]) }
 }
 
 /// No pixel on the left half.
@@ -50,7 +50,7 @@ fn slopes(page: Page, c: Corner, pixel: Pixel) -> Ink {
     let x = pixel.dx(c.across) * 32.0
     let y = pixel.dy(c.across) + 1.0
     let near = pixel.x > 16.0 && pixel.x < 48.0 && pixel.y > 16.0 && pixel.y < 48.0
-    return ink(vec3(x, y, if near && pixel.front { 1.0 } else { 0.0 }))
+    return ink([x, y, if near && pixel.front { 1.0 } else { 0.0 }])
 }
 
 fn square(size: Float32, depth: Float32, color: Vec3) -> Square {
@@ -92,9 +92,9 @@ type Pipelines = {
 
 /// Draws frame `turn`, or answers `false` if the renderer has none.
 fn drawTurn(renderer: read Renderer, turn: Int64, p: read Pipelines) -> Bool {
-    let red = vec3(1.0, 0.0, 0.0)
-    let blue = vec3(0.0, 0.0, 1.0)
-    let gray = vec3(0.5, 0.5, 0.5)
+    let red: Vec3 = [1.0, 0.0, 0.0]
+    let blue: Vec3 = [0.0, 0.0, 1.0]
+    let gray: Vec3 = [0.5, 0.5, 0.5]
     let Some(frame) = renderer.next() else { return false }
     frame.background(gray)
     if turn == 0 {

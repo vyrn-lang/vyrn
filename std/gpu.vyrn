@@ -49,7 +49,7 @@ intrinsic fn runLanes<T>(
 
 /// What `turnsOf` takes for a loop whose turns are lanes of the devices of `host` in `device`, which run the
 /// module the translator `with` writes of the loop, given the type `F`. If `with` refuses it, the program does not compile. The
-/// host copies back each array the loop writes. A loop with a lane that fails a check runs on
+/// host copies back each array the loop writes, but not one that a device holds. A loop with a lane that fails a check runs on
 /// the CPU, in order, and prints why there.
 intrinsic fn laneTurns<F>(
     device: Int64,

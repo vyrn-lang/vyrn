@@ -1,0 +1,64 @@
+// An associated type of a protocol may be a constant: each impl fixes it, as `Size` here.
+
+import { print } from "std/io"
+
+protocol Shape {
+    type Number
+    type Size: UInt32
+
+    fn middle(self) -> Array<Number, Size>
+}
+
+type Circle = { at: Array<Float64, 2>, radius: Float64 }
+type Ball<T, N: UInt32> = { at: Array<T, N>, radius: T }
+
+// The member says what both are: `Float64` and 2.
+impl Shape for Circle {
+    fn middle(self) -> Array<Float64, 2> {
+        return self.at.copy()
+    }
+}
+
+// Or a line does.
+impl<T: Num, N: UInt32> Shape for Ball<T, N> {
+    type Size = N
+
+    fn middle(self) -> Array<T, N> {
+        return self.at.copy()
+    }
+}
+
+// A bound reads the constant by a name of its own.
+fn size<S: Shape<Size = N>, N: UInt32>(s: S) -> Int64 {
+    return Int64(N)
+}
+
+// Or asks for one.
+fn height<S: Shape<Number = Float64, Size = 3>>(s: S) -> Float64 {
+    return s.middle()[2]
+}
+
+// Two shapes of one size and one number.
+fn apart<
+        A: Shape<Number = T, Size = N>,
+        B: Shape<Number = T, Size = N>,
+        T: Num,
+        N: UInt32,
+        >(a: A, b: B) -> T {
+    let (p, q) = (a.middle(), b.middle())
+    let mut sum = p[0] - p[0]
+    for i in 0..p.length {
+        sum = sum + (p[i] - q[i]) * (p[i] - q[i])
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let pond = Circle { at: [1.0, 2.0], radius: 3.0 }
+    let wheel = Ball { at: [4.0, 6.0], radius: 1.0 }
+    let moon = Ball { at: [1.0, 2.0, 30.0], radius: 1.0 }
+    print("\{size(pond)} \{size(wheel)} \{size(moon)}")
+    print(height(moon))
+    print(apart(pond, wheel))
+    return 0
+}

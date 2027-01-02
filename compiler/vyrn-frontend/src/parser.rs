@@ -1159,6 +1159,30 @@ fn vector_fn(args: &mut Vec<Expr>, name: &str) -> Option<String> {
     Some(vector::call(args, name))
 }
 
+/// Reads the type argument `a` as a constant if it is a name `count` holds for, which no
+/// scope held as the argument was read.
+fn name_const(a: &mut Arg, count: &dyn Fn(&str) -> bool) {
+    if let Arg::Type(Type::Named(n) | Type::Param(n)) = a {
+        if count(n) {
+            *a = Arg::Const(Norm::param(n.to_string()));
+        }
+    }
+}
+
+/// [`name_const`] for each type argument in `t`.
+fn name_consts(t: &mut Type, count: &dyn Fn(&str) -> bool) {
+    crate::types::walk_type_mut(t, &mut |t| {
+        if let Type::App(_, args) = t {
+            if args
+                .iter()
+                .any(|a| matches!(a, Arg::Type(Type::Named(n) | Type::Param(n)) if count(n)))
+            {
+                args.iter_mut().for_each(|a| name_const(a, count));
+            }
+        }
+    });
+}
+
 /// A read of [`Event`]s into the tree. The cursor is `at`.
 struct Build<'a> {
     src: Src<'a>,
@@ -1263,6 +1287,8 @@ impl Params {
 
 /// What [`Build::peek`] returns where the next event holds no token.
 static NO_TOKEN: Tok = Tok::Eof;
+/// What [`Build::peek`] returns for a reserved word that names a field.
+static FIELD_NAME: Tok = Tok::Ident(Spelling::Static(""));
 /// What a split leaves of a `>=`.
 static REST_EQ: Tok = Tok::Eq;
 static REST_GE: Tok = Tok::GtEq;
@@ -1448,6 +1474,7 @@ impl<'a> Build<'a> {
             | Event::Rest(i)
             | Event::Tail(i)
             | Event::Word(i)
+            | Event::Name(i)
             | Event::Bound(i)
             | Event::Open(_, i) => &self.toks()[i as usize],
             other => unreachable!("no token at {other:?}"),
@@ -1459,6 +1486,7 @@ impl<'a> Build<'a> {
     fn peek(&self) -> &Tok {
         match self.event() {
             Event::Token(i) | Event::Word(i) | Event::Bound(i) => &self.toks()[i as usize].tok,
+            Event::Name(_) => &FIELD_NAME,
             Event::Rest(i) => match self.toks()[i as usize].tok {
                 Tok::GtEq => &REST_EQ,
                 Tok::ShrEq => &REST_GE,
@@ -1568,6 +1596,7 @@ impl<'a> Build<'a> {
             Some(Event::Token(i) | Event::Word(i) | Event::Bound(i)) => {
                 &self.toks()[*i as usize].tok
             }
+            Some(Event::Name(_)) => &FIELD_NAME,
             _ => &NO_TOKEN,
         }
     }
@@ -1575,10 +1604,15 @@ impl<'a> Build<'a> {
     /// Consumes the next event's token with its payload.
     #[inline]
     fn advance(&mut self) -> Tok {
-        let (Event::Token(i) | Event::Word(i) | Event::Bound(i)) = self.event() else {
-            unreachable!("no token to take at {:?}", self.event())
+        let event = self.event();
+        let (Event::Token(i) | Event::Word(i) | Event::Name(i) | Event::Bound(i)) = event else {
+            unreachable!("no token to take at {event:?}")
         };
         self.at += 1;
+        if let Event::Name(_) = event {
+            let word = self.toks()[i as usize].tok.keyword_text();
+            return Tok::Ident(Spelling::Static(word.expect("a reserved word")));
+        }
         match &mut self.src {
             Src::Read(toks, _) => toks[i as usize].tok.clone(),
             Src::Take(toks, _) => std::mem::replace(&mut toks[i as usize].tok, Tok::Eof),
@@ -1672,6 +1706,7 @@ impl<'a> Build<'a> {
         (events.iter().rev()).find_map(|e| match *e {
             Event::Token(i)
             | Event::Word(i)
+            | Event::Name(i)
             | Event::Bound(i)
             | Event::Rest(i)
             | Event::Tail(i) => Some(&self.toks()[i as usize]),
@@ -1795,7 +1830,9 @@ impl<'a> Build<'a> {
         skips: &[std::ops::Range<usize>],
     ) {
         let start = match self.event() {
-            Event::Token(_) | Event::Word(_) | Event::Open(..) => (self.line(), self.col()),
+            Event::Token(_) | Event::Word(_) | Event::Name(_) | Event::Open(..) => {
+                (self.line(), self.col())
+            }
             _ => (0, 0),
         };
         let doc = self.take_docs();
@@ -1807,7 +1844,7 @@ impl<'a> Build<'a> {
         match self.peek() {
             Tok::Fn => {
                 let skimmed = bodies.len();
-                let mut f = self.function(None, start, skips, bodies);
+                let (mut f, _) = self.function(None, start, skips, bodies);
                 f.is_gen = is_gen;
                 f.doc = doc;
                 f.exported = exported;
@@ -2081,6 +2118,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut assoc = Vec::new();
+        let mut sizes: Vec<(String, Type)> = Vec::new();
         let mut consts = Vec::new();
         let mut theorems = Vec::new();
         let mut derives = Vec::new();
@@ -2114,6 +2152,9 @@ impl<'a> Build<'a> {
             }
             if self.eat(&Tok::Type) {
                 let name = self.ident();
+                if self.eat(&Tok::Colon) {
+                    sizes.push((name.clone(), self.type_()));
+                }
                 let default = self.eat(&Tok::Eq).then(|| self.type_());
                 assoc.push((name, default));
                 self.eat_semi();
@@ -2194,6 +2235,9 @@ impl<'a> Build<'a> {
             }
             methods.push(sig);
         }
+        for t in methods.iter_mut().flat_map(MethodSig::types_mut) {
+            name_consts(t, &|n| sizes.iter().any(|(s, _)| s == n));
+        }
         ProtocolDecl {
             exported: false,
             export_to: Default::default(),
@@ -2202,6 +2246,7 @@ impl<'a> Build<'a> {
             doc: None,
             requires,
             assoc,
+            sizes,
             consts,
             methods,
             theorems,
@@ -2419,6 +2464,7 @@ impl<'a> Build<'a> {
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
+            let (mut places, mut parts) = (Vec::new(), Vec::new());
             loop {
                 let start = (self.line(), self.col());
                 let doc = self.take_docs();
@@ -2427,8 +2473,8 @@ impl<'a> Build<'a> {
                 }
                 let skimmed = bodies.len();
                 let owner = Some((&ty, key.as_str()));
-                let mut f = match self.at_word("intrinsic") {
-                    true => self.intrinsic_function(owner),
+                let (mut f, place) = match self.at_word("intrinsic") {
+                    true => (self.intrinsic_function(owner), None),
                     false => self.function(owner, start, skips, bodies),
                 };
                 if let Some(b) = bodies.get_mut(skimmed) {
@@ -2440,11 +2486,40 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
+                if let Some(gives) = place {
+                    self.defaults.clear();
+                    match gives {
+                        Capability::Modify => parts.push(f),
+                        _ => places.push(f),
+                    }
+                    continue;
+                }
                 let claim = claim_of(&mut f);
                 let shorter = self.shorter(&f, bodies.len() > skimmed);
                 program.functions.push(f);
                 program.functions.extend(shorter);
                 program.functions.extend(claim);
+            }
+            for (protocol, places) in [(crate::ast::OWN, places), (crate::ast::PARTS, parts)] {
+                if places.is_empty() {
+                    continue;
+                }
+                program.impls.push(ImplBlock {
+                    protocol: protocol.to_string(),
+                    type_params: type_params.clone(),
+                    type_bounds: type_bounds.clone(),
+                    ty: ty.clone(),
+                    assoc: Vec::new(),
+                    consts: Vec::new(),
+                    methods: Vec::new(),
+                    places,
+                    proofs: Vec::new(),
+                    derived: false,
+                    implied: false,
+                    module: None,
+                    line,
+                    col,
+                });
             }
             return;
         }
@@ -2493,8 +2568,10 @@ impl<'a> Build<'a> {
             if self.eat(&Tok::Type) {
                 let aname = self.ident();
                 self.eat(&Tok::Eq);
-                let bound = self.type_();
-                self.aliases.insert(aname.clone(), bound.clone());
+                let bound = self.fixed();
+                if let Arg::Type(t) = &bound {
+                    self.aliases.insert(aname.clone(), t.clone());
+                }
                 assoc.push((aname, bound));
                 self.eat_semi();
                 continue;
@@ -3100,7 +3177,14 @@ impl<'a> Build<'a> {
             }
         }
         // A bound may name a parameter the binder declares after it.
-        for t in type_bounds.types_mut() {
+        let count = |n: &str| {
+            let named = type_params.iter().find(|tp| tp.name == *n);
+            named.is_some_and(|tp| tp.kind.int_type().is_some())
+        };
+        for (_, a) in (type_bounds.values_mut().flatten()).flat_map(|b| &mut b.fixes) {
+            name_const(a, &count);
+            let Arg::Type(t) = a else { continue };
+            name_consts(t, &count);
             crate::types::walk_type_mut(t, &mut |t| {
                 if let Type::Named(n) = t {
                     if type_params.iter().any(|tp| tp.name == *n) {
@@ -3112,6 +3196,18 @@ impl<'a> Build<'a> {
         (type_params, type_bounds)
     }
 
+    /// What an associated type is fixed to: a type, or the integer of one that is a constant.
+    fn fixed(&mut self) -> Arg {
+        match self.type_() {
+            Type::Param(n) if self.consts.has(&n, false) => Arg::Const(Norm::param(n.to_string())),
+            Type::Literal(l) => match *l {
+                Literal::Int(v) => Arg::Const(Norm::lit(i128::from(v))),
+                l => Arg::Type(Type::Literal(Box::new(l))),
+            },
+            t => Arg::Type(t),
+        }
+    }
+
     /// A bound of a type parameter: `Mul`, or `Mul<Other = K, Output = V>`.
     fn type_bound(&mut self) -> Bounded {
         let mut b = Bounded::plain(self.ident());
@@ -3119,7 +3215,7 @@ impl<'a> Build<'a> {
             while !self.eat_close() {
                 let assoc = self.ident();
                 self.eat(&Tok::Eq);
-                b.fixes.push((assoc, self.type_()));
+                b.fixes.push((assoc, self.fixed()));
                 self.eat(&Tok::Comma);
             }
         }
@@ -3356,30 +3452,33 @@ impl<'a> Build<'a> {
         start: (usize, usize),
         skips: &[std::ops::Range<usize>],
         bodies: &mut Vec<SkimmedBody>,
-    ) -> Function {
+    ) -> (Function, Option<Capability>) {
         let line = self.line();
         self.at += 1;
         let col = self.col();
-        let name: Name = match (owner, self.advance()) {
-            (Some((_, key)), Tok::Ident(f)) => owned_name(key, &f).into(),
-            (None, Tok::Ident(f)) => f.into(),
-            (_, other) => unreachable!("the grammar's name is {other:?}"),
+        let Tok::Ident(written) = self.advance() else {
+            unreachable!("the grammar has a name here")
         };
         let (type_params, type_bounds) = self.type_param_binder(false);
         let mark = self.scope(&type_params);
         let params = self.params(owner.map(|(ty, _)| ty));
         let annotations = std::mem::take(&mut self.member_anns);
         // No `-> Type` means Unit.
-        let ret = match self.eat(&Tok::Arrow) {
-            true => self.type_(),
-            false => Type::Unit,
+        let (place, ret) = match self.eat(&Tok::Arrow) {
+            true => (self.result_capability(), self.type_()),
+            false => (None, Type::Unit),
+        };
+        // A projection is found by its receiver's impls, as one of a protocol is.
+        let name: Name = match owner {
+            Some((_, key)) if place.is_none() => owned_name(key, &written).into(),
+            _ => written.into(),
         };
         let (clause_bounds, ret_clause) = self.where_clause();
         let effects = self.effects().unwrap_or_default();
         let body = self.skimmable_block((line, col), start, skips, bodies);
         let proof = self.proof_block();
         self.consts.close(mark);
-        Function {
+        let f = Function {
             name,
             exported: false,
             export_to: Default::default(),
@@ -3407,7 +3506,8 @@ impl<'a> Build<'a> {
             proof,
             annotations,
             rules: None,
-        }
+        };
+        (f, place)
     }
 
     /// The function each call of `f` that leaves arguments out calls
@@ -5189,6 +5289,7 @@ impl<'a> Build<'a> {
         if tag == "template" {
             return Expr::StructLit {
                 id: Id::NEW,
+                alias: None,
                 name: "Template".to_string(),
                 fields: vec![
                     ("parts".to_string(), wrap(parts_lit)),
@@ -5322,6 +5423,7 @@ impl<'a> Build<'a> {
         });
         Expr::StructLit {
             id: Id::NEW,
+            alias: None,
             name,
             fields,
             line,

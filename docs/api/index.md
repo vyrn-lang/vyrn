@@ -48,18 +48,25 @@
 - [std/generator/symbol-map](std/generator/symbol-map.md) — The symbol map of a generated module: for each
 - [std/generator/syntax](std/generator/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
 - [std/generator/text-scanner](std/generator/text-scanner.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
+- [std/geometry](std/geometry.md) — Shapes in a plane and in space: the nearest place of one to a point, where a ray meets it, and the box around it.
+- [std/geometry/nearby](std/geometry/nearby.md) — Finds which of many shapes are near a place, within a box or first on a ray, without looking at each.
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
 - [std/gpu/matrix-tiles](std/gpu/matrix-tiles.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
+- [std/gpu/rearrange](std/gpu/rearrange.md) — Running folds, filters and sorts of arrays on a device, which stay there. Each is a `parallel`
 - [std/gpu/spirv](std/gpu/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
+- [std/graphics/image](std/graphics/image.md) — A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`
+- [std/graphics/image-files](std/graphics/image-files.md) — Reads picture files of any format that std reads: PNG and JPEG. The format is told by the first
+- [std/graphics/jpeg](std/graphics/jpeg.md) — JPEG pictures, in which photographs and the surfaces of most 3D models are stored, read into pixels.
 - [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
 - [std/graphics/png](std/graphics/png.md) — PNG pictures, read into pixels and written from them.
 - [std/graphics/scene](std/graphics/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
-- [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
+- [std/graphics/transform](std/graphics/transform.md) — How a thing is moved, turned and stretched: one value that takes each of its points to where it is drawn.
+- [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors: one type `Vec<T, N>` of `N` numbers, for the CPU, a kernel or a shader.
 - [std/graphics/window](std/graphics/window.md) — Windows of the desktop, and what a person does in them.
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.

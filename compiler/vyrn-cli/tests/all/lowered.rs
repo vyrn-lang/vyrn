@@ -8,6 +8,7 @@
 //! the compared answers never cross a process boundary.
 
 use vyrn_frontend::loader::DiskResolver;
+use vyrn_frontend::norm::Norm;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -512,7 +513,17 @@ fn walk(path: &std::path::Path) -> Seen {
             let Some(args) = args.collect::<Option<Vec<_>>>() else {
                 continue;
             };
-            let to = inst_key(callee, &args, &decls);
+            let mut to = inst_key(callee, &args, &decls);
+            if !lowering.contains(&to) {
+                // The instances of a shared constant are one, which takes it as a hidden argument.
+                let open: Vec<Bound> = (args.iter().zip(&f.type_params))
+                    .map(|(a, p)| match a {
+                        Bound::Const(_) => Bound::Const(Norm::param(p.name.clone())),
+                        a => a.clone(),
+                    })
+                    .collect();
+                to = inst_key(callee, &open, &decls);
+            }
             callers.entry(to).or_default().push(from.clone());
         }
     }
