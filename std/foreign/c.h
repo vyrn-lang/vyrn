@@ -26,6 +26,13 @@
     (VYRN_CLASS(e) == 5 || \
      (VYRN_CLASS(e) >= 1 && VYRN_CLASS(e) <= 3 && !VYRN_IS_BOOL(e) && \
       ((__typeof__(e))-1 < (__typeof__(e))1) == (is_signed)))
+/* Compiles only if the struct `record` has no field besides those that the values start. */
+#define VYRN_HAS_NO_MORE_FIELDS(record, ...) \
+    _Pragma("clang diagnostic push") \
+    _Pragma("clang diagnostic error \"-Wmissing-field-initializers\"") \
+    _Pragma("clang diagnostic ignored \"-Wexcess-initializers\"") \
+    _Static_assert(sizeof((record){__VA_ARGS__}) != 0, "") \
+    _Pragma("clang diagnostic pop")
 
 _Static_assert(sizeof(void*) == 8, "a C pointer crosses as 64 bits");
 
