@@ -84,7 +84,7 @@ fn ending(session: Int64, socket: Int64, whole: Bool) {
 /// Says that this side sends no more.
 fn ended(session: Int64, socket: Int64) -> Result<Bool, NetError> {
     let f = await askTls(field("end"), bytes(session.toString()))
-    await sent(socket, f)?
+    await sent(socket, fieldBytes(f, 3))?
     netReply(await askSocket(field("finish"), bytes(socket.toString())))?
     return Ok(true)
 }
@@ -96,37 +96,45 @@ fn askTls(head: String, body: consume Array<UInt8>) -> Fields {
     }
 }
 
-/// Puts on the wire what the session's reply `f` has for it.
-fn sent(socket: Int64, f: Fields) -> Result<Bool, NetError> {
-    let out = fieldBytes(f, 3)
+/// Puts on the wire what a session has for it.
+fn sent(socket: Int64, out: consume Array<UInt8>) -> Result<Bool, NetError> {
     if out.length > 0 {
         netReply(await askSocket(field("write") + field(socket.toString()), out))?
     }
     return Ok(true)
 }
 
-/// Gives the session the bytes that `came` and the ones to `say`, sends what
-/// follows from them, and answers how the session stands and at most `most` of
-/// the bytes the other side said.
-fn stepped(
+/// Gives the session the bytes that `came` and the ones to `say`, and answers how
+/// it stands, at most `most` of the bytes the other side said, and the ones to
+/// put on the wire.
+fn step(
     session: Int64,
-    socket: Int64,
     most: Int64,
     came: consume Array<UInt8>,
     say: consume Array<UInt8>,
-) -> Result<Fields, NetError> {
+) -> Fields {
     let mut head = bytes(
         field("step") + field(session.toString()) + field(most.toString()) + "\{came.length}:",
     )
     head.append(came)
     head.append(bytes("\{say.length}:"))
     head.append(say)
-    let f = match unpacked(await hostTls(head)) {
+    return match unpacked(await hostTls(head)) {
         Some(f) => f,
         None => noFields(),
     }
+}
+
+/// A `step` that hears nothing, and sends what follows from it.
+fn stepped(
+    session: Int64,
+    socket: Int64,
+    came: consume Array<UInt8>,
+    say: consume Array<UInt8>,
+) -> Result<Fields, NetError> {
+    let f = await step(session, 0, came, say)
     // A failure has bytes too: they tell the other side why this one leaves.
-    let went = await sent(socket, f)
+    let went = await sent(socket, fieldBytes(f, 3))
     let whole = netReply(f)?
     went?
     return Ok(whole)
@@ -146,7 +154,15 @@ fn arrived(socket: Int64) -> Result<Array<UInt8>, NetError> {
 fn readTls(session: Int64, socket: Int64, most: Int64) -> Result<Array<UInt8>, NetError> {
     let mut came: Array<UInt8> = []
     while true {
-        let f = await stepped(session, socket, most, came, [])?
+        let answer = await step(session, most, came, [])
+        let out = fieldBytes(answer, 3)
+        if out.length > 0 {
+            // A read that is cancelled here would lose what was said, and the other
+            // side a record. So a task of its own sends.
+            let t = fork sent(socket, out)
+            drop t
+        }
+        let f = netReply(answer)?
         let said = fieldBytes(f, 2)
         if said.length > 0 || fieldText(f, 1) == "ended" {
             return Ok(said)
@@ -171,7 +187,7 @@ fn readTlsWithin(
 }
 
 fn writeTls(c: Channel, b: Array<UInt8>) -> Result<Bool, NetError> {
-    await stepped(c.session, c.socket, 0, [], b.copy())?
+    await stepped(c.session, c.socket, [], b.copy())?
     return Ok(true)
 }
 
@@ -204,7 +220,7 @@ impl TlsConnection {
         }
         let mut came: Array<UInt8> = []
         while true {
-            let f = await stepped(t.channel.session, t.channel.socket, 0, came, [])?
+            let f = await stepped(t.channel.session, t.channel.socket, came, [])?
             if fieldText(f, 1) != "shakes" {
                 return Ok(t)
             }
