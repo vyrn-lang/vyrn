@@ -107,7 +107,7 @@ fn run(
     // Checked here because the key does not name the target: a sibling's
     // artifact is a cache hit, and dispatching to a name the wrapper never
     // emitted traps rather than declines.
-    let argv = argv_of(program, fn_name, args, inputs).map_err(|why| decline(&why))?;
+    let given = given(program, fn_name, args, inputs).map_err(|why| decline(&why))?;
 
     let t = std::time::Instant::now();
     let key = artifact_key(program, inputs.sources_fingerprint.as_deref());
@@ -117,11 +117,19 @@ fn run(
     let mut reads = Vec::new();
     // Only a fingerprinted key is trusted across processes; see `artifact_key`.
     let persist = inputs.sources_fingerprint.is_some();
-    let written = run_module(&key, persist, &argv, program, inputs, &mut reads, || {
-        let wrapper = wrapper_program(program)
-            .ok_or_else(|| decline("the wrapper program cannot be synthesized"))?;
-        compile_to_wasm(&key, &wrapper)
-    })?;
+    let written = run_module(
+        &key,
+        persist,
+        (fn_name, given),
+        program,
+        inputs,
+        &mut reads,
+        || {
+            let wrapper = wrapper_program(program)
+                .ok_or_else(|| decline("the wrapper program cannot be synthesized"))?;
+            compile_to_wasm(&key, &wrapper)
+        },
+    )?;
     trace("run", t.elapsed());
     if written.source.len() > inputs.max_output {
         return Err(EngineError::Failed(format!(
@@ -290,15 +298,16 @@ fn syntax_parser(
         .map(|(span, islands)| Served::Parser(key, Box::new(span), islands))
 }
 
-/// The argv a run of `fn_name` on `args` hands its module, or why no wrapper
-/// can call it. The arguments travel as argv, so one compiled artifact serves
-/// every call; argv[0] is the generator's name, which `main` dispatches on.
-fn argv_of(
+/// The values a run of `fn_name` on `args` hands its module, one per parameter: what the call
+/// reflects, then its constants. Or why no wrapper can call it. The module asks for each
+/// ([`given_entry`]), so one compiled artifact serves every call; its argv is the
+/// generator's name, which `main` dispatches on.
+fn given(
     program: &Program,
     fn_name: &str,
     args: &[ConstVal],
     inputs: &GenInputs<'_>,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<Expr>, String> {
     let target = match program.functions.iter().find(|f| f.name == fn_name) {
         Some(f)
             if dispatchable(f, program) && f.params.len() == args.len() + reflected(f, program) =>
@@ -308,20 +317,24 @@ fn argv_of(
         _ => return Err("the generator is not one this path serves".to_string()),
     };
     let n = reflected(target, program);
-    let given = inputs.reflected.iter().map(lit_type);
-    if !given.eq(target.params[..n].iter().map(|p| named(&p.ty, program))) {
+    let names = inputs.reflected.iter().map(lit_name);
+    if !names.eq(target.params[..n].iter().map(|p| named(&p.ty, program))) {
         return Err("its reflected parameters are not the values the call reflects".to_string());
     }
-    let mut argv: Vec<String> = vec![fn_name.to_string()];
+    let mut out = inputs.reflected.clone();
     for (a, p) in args.iter().zip(&target.params[n..]) {
-        argv.push(match (a, &p.ty) {
-            (ConstVal::Str(s), t) if t.is_string() => s.clone(),
-            // Decimal, which `parse` reads.
-            (ConstVal::Int(n), Type::Int) => n.to_string(),
-            _ => return Err("a constant argument this path cannot write".to_string()),
-        });
+        let lit = match a {
+            ConstVal::Str(s) => Expr::str(s.clone()),
+            ConstVal::Int(n) => Expr::int(*n),
+            ConstVal::Bool(b) => Expr::Bool(*b, Id::NEW),
+            ConstVal::Float(_) => return Err("it is given a float constant".to_string()),
+        };
+        if lit_type(&lit) != p.ty {
+            return Err("a constant argument is not of its parameter's type".to_string());
+        }
+        out.push(lit);
     }
-    Ok(argv)
+    Ok(out)
 }
 
 /// What the page's host serves a run's `read`, `syntaxParser` and
@@ -366,8 +379,8 @@ pub fn run_pure(
             vyrn_lower::gen_refusal(program).unwrap_or(GenError::Failed(sentence))
         ))
     };
-    let argv = match argv_of(program, fn_name, args, inputs) {
-        Ok(argv) => argv,
+    let given = match given(program, fn_name, args, inputs) {
+        Ok(given) => given,
         Err(why) => return declined(why),
     };
     if let Some(what) = reaches_unserved(program, UNSERVED_PURE) {
@@ -386,9 +399,8 @@ pub fn run_pure(
         reads: Vec::new(),
     };
     let run = || -> Result<GenOutput, GenError> {
-        for lit in &inputs.reflected {
-            let ty = Type::Named(lit_type(lit).unwrap_or_default().into());
-            encode(&ty, lit, &types, &mut atoms).map_err(GenError::Failed)?;
+        for lit in &given {
+            encode(&lit_type(lit), lit, &types, &mut atoms).map_err(GenError::Failed)?;
         }
         let wrapper = wrapper_program(program).ok_or(GenError::Failed(
             "the wrapper program cannot be synthesized".into(),
@@ -396,7 +408,8 @@ pub fn run_pure(
         let bytes = vyrn_codegen::direct::compile_gen_host(&wrapper)?;
         let mut arena = Arena::default();
         arena.page = Some(page);
-        let (_, mut code) = exec(&bytes, &argv, &atoms, arena).map_err(GenError::Failed)?;
+        let (_, mut code) =
+            exec(&bytes, &[fn_name.to_string()], &atoms, arena).map_err(GenError::Failed)?;
         let reads = code.page.take().map(|p| p.reads).unwrap_or_default();
         let written = code.written().map_err(GenError::Failed)?;
         Ok(GenOutput { written, reads })
@@ -407,15 +420,14 @@ pub fn run_pure(
 /// Whether the engine can serve this function: an exported `gen fn`, or what
 /// passes the defaults of one. It returns `Code`, a module, or `String`, an
 /// editor companion's answer, and takes its reflected parameters
-/// ([`reflected`]) and then `String` or `Int64` parameters (written to argv and
-/// read back, `Int64` by `parse`). A translator answers a `Translation`. The
+/// ([`reflected`]) and then `String`, `Int64` or `Bool` parameters. A translator answers a `Translation`. The
 /// loader links only a `Code` result.
 fn dispatchable(f: &Function, p: &Program) -> bool {
     f.generates()
         && (returns_code(f) || f.ret.is_string() || translates(f, p))
         && f.params[reflected(f, p)..]
             .iter()
-            .all(|par| par.ty.is_string() || par.ty == Type::Int)
+            .all(|par| par.ty.is_string() || matches!(par.ty, Type::Int | Type::Bool))
 }
 
 fn returns_code(f: &Function) -> bool {
@@ -458,16 +470,26 @@ fn reflected(f: &Function, program: &Program) -> usize {
     f.params.iter().take_while(is).count()
 }
 
-/// The type a reflected literal is built as: the record it names.
-fn lit_type(lit: &Expr) -> Option<&str> {
+/// The record a reflected literal names.
+fn lit_name(lit: &Expr) -> Option<&str> {
     match lit {
         Expr::StructLit { name, .. } => Some(name),
         _ => None,
     }
 }
 
-/// The entry that decodes reflected value `i` of the call as `ty`.
-fn reflected_entry(i: usize, ty: &Type) -> String {
+/// The type of a value [`given`] makes.
+fn lit_type(lit: &Expr) -> Type {
+    match lit {
+        Expr::Str(..) => Type::string(),
+        Expr::Int(..) => Type::Int,
+        Expr::Bool(..) => Type::Bool,
+        _ => Type::Named(lit_name(lit).unwrap_or_default().into()),
+    }
+}
+
+/// The entry that decodes value `i` of the call ([`given`]) as `ty`.
+fn given_entry(i: usize, ty: &Type) -> String {
     format!("{}{i}_{ty}", vyrn_codegen::GEN_ENTRY_TYPE_ARG)
 }
 
@@ -476,9 +498,9 @@ fn reflected_entry(i: usize, ty: &Type) -> String {
 /// `result` import: a `Code` handle, or a `String` answer as the call site's
 /// data.
 ///
-/// Arguments and the name come from `args()`, so one artifact per module serves
-/// every generator in it for every call; `std/vyx` exports three generators
-/// over the same program.
+/// The name comes from `args()` and the arguments from the host, so one artifact per module
+/// serves every generator in it for every call; `std/vyx` exports three generators over the
+/// same program.
 fn wrapper_program(program: &Program) -> Option<Program> {
     // A module with its own `main` would collide with the synthesized one.
     if program.functions.iter().any(|f| f.name == "main") {
@@ -507,23 +529,9 @@ fn wrapper_program(program: &Program) -> Option<Program> {
             col: 0,
         },
     ];
-    let (ty, name) = GEN_HOST.parse;
-    let parse = p.home_member(ty, name).map(str::to_string);
     for f in p.functions.iter().filter(|f| dispatchable(f, program)) {
-        let args = (f.params.iter().enumerate())
-            .map(|(i, par)| match i < reflected(f, program) {
-                true => Some(Expr::var(format!("@reflected{i}"), 0)),
-                false => at_type(
-                    argv(i + 1 - reflected(f, program)),
-                    &par.ty,
-                    parse.as_deref(),
-                ),
-            })
-            .collect::<Option<Vec<_>>>();
-        // The load links `Int64.parse` where the root's own generators need it, and a
-        // call names one of those: an imported generator without it is not the target.
-        let Some(args) = args else { continue };
-        let call = Expr::call(&f.name, args, 0);
+        let args = (0..f.params.len()).map(|i| Expr::var(format!("@given{i}"), 0));
+        let call = Expr::call(&f.name, args.collect(), 0);
         let text = |e| Expr::call(vyrn_codegen::GEN_CODE, vec![e], 0);
         let code = match returns_code(f) {
             true => call,
@@ -549,10 +557,10 @@ fn wrapper_program(program: &Program) -> Option<Program> {
                 id: Id::NEW,
                 // Bound, not passed inline: the release of an argument
                 // temporary is refused.
-                stmts: (f.params.iter().take(reflected(f, program)).enumerate())
+                stmts: (f.params.iter().enumerate())
                     .map(|(i, par)| {
-                        let entry = Expr::call(reflected_entry(i, &par.ty), vec![], 0);
-                        Stmt::let_(format!("@reflected{i}"), entry, 0)
+                        let entry = Expr::call(given_entry(i, &par.ty), vec![], 0);
+                        Stmt::let_(format!("@given{i}"), entry, 0)
                     })
                     .chain([hand_over])
                     .chain([Stmt::ret(Expr::int(0), 0)])
@@ -600,33 +608,6 @@ pub fn prepare(p: &mut Program) -> Option<()> {
 // Option's presence are tagged, because the reader knows what comes next. The
 // decoders are ordinary Vyrn, so a change to record lowering cannot make the
 // two walks disagree.
-
-/// One `args()[i]` read back at the parameter's declared type, an `Int64`
-/// by `parse`, the linked name of the [`GEN_HOST`] home member; `None` where
-/// one is needed and the load linked none. The `None` arm of `parse` is
-/// unreachable, because [`dispatchable`] admits only what argv carries; its
-/// `0` gives the `match` a type.
-fn at_type(e: Expr, ty: &Type, parse: Option<&str>) -> Option<Expr> {
-    use vyrn_frontend::ast::{ArmBody, Binder, MatchArm, Pattern};
-    if ty.is_string() {
-        return Some(e);
-    }
-    let option = vyrn_frontend::sums::option();
-    Some(Expr::matching(
-        Expr::call(parse?, vec![e], 0),
-        vec![
-            MatchArm::new(
-                Pattern::variant(option.success(), vec![Binder::synthetic("v")]),
-                ArmBody::Expr(Expr::var("v", 0)),
-            ),
-            MatchArm::new(
-                Pattern::variant(option.failure(), Vec::new()),
-                ArmBody::Expr(Expr::int(0)),
-            ),
-        ],
-        0,
-    ))
-}
 
 /// Appends an entry point per reachable structured builtin, plus its decoders.
 /// `None` declines the whole run.
@@ -680,18 +661,18 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
             &mut dec,
         )?;
     }
-    // One entry per reflected parameter's place and type. `prepare` has cleared
-    // `is_gen`, so `dispatchable` no longer answers.
+    // One entry per parameter's place and type of what `main` dispatches to.
     let mut wanted: Vec<(usize, Type)> = Vec::new();
     for f in p.functions.iter().filter(|f| f.exported) {
-        for (i, par) in f.params.iter().take(reflected(f, p)).enumerate() {
-            if !wanted.contains(&(i, par.ty.clone())) {
-                wanted.push((i, par.ty.clone()));
+        for (i, par) in f.params.iter().enumerate() {
+            let want = (i, par.ty.clone());
+            if !wanted.contains(&want) && reaches(&given_entry(i, &par.ty)) {
+                wanted.push(want);
             }
         }
     }
     for (i, ty) in wanted {
-        let name = reflected_entry(i, &ty);
+        let name = given_entry(i, &ty);
         let at = Expr::str(i.to_string());
         entry(
             name,
@@ -1128,8 +1109,8 @@ pub struct GenState {
     /// this thread without the resolver.
     types: std::sync::Arc<std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>>,
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
-    /// What the generator's reflected parameters receive, in order.
-    reflected: Vec<Expr>,
+    /// What the generator's parameters receive, in order ([`given`]).
+    given: Vec<Expr>,
     /// The line to the thread that holds the resolver; `None` for a `test`
     /// door, whose `readFile` and `moduleInterface` are refused.
     caps: Option<Caps>,
@@ -1875,13 +1856,12 @@ fn link<X: 'static, A: wasi::Address>(
                     let lit = vyrn_frontend::schema_reflect::contract_info_lit(decl);
                     streams.stream(&Type::Named("ContractInfo".into()), &lit)
                 }
-                // The argument is the reflected value's place.
+                // The argument is the value's place ([`given`]).
                 vyrn_codegen::REFLECT_TYPE_ARG => {
                     let lit = (arg.parse::<usize>().ok())
-                        .and_then(|i| streams.reflected.get(i).cloned())
-                        .ok_or_else(|| Error::msg("no reflected value at that place"))?;
-                    let ty = Type::Named(lit_type(&lit).unwrap_or_default().into());
-                    streams.stream(&ty, &lit)
+                        .and_then(|i| streams.given.get(i).cloned())
+                        .ok_or_else(|| Error::msg("no value at that place"))?;
+                    streams.stream(&lit_type(&lit), &lit)
                 }
                 vyrn_codegen::REFLECT_LEX => {
                     streams.stream_rows(vyrn_frontend::gen::gen_lex_tokens(&arg))
@@ -1957,7 +1937,7 @@ fn guest_string(data: &[u8], at: impl wasi::Address) -> wasmtime::Result<String>
 }
 
 /// The key of a compiled artifact: the generator's whole module closure, not
-/// the function or the arguments (both arrive as argv), so one artifact serves
+/// the function or the arguments (the host gives both), so one artifact serves
 /// every generator in the module for every call.
 ///
 /// With a fingerprint (content hashes of the closure's sources, which the
@@ -2084,7 +2064,7 @@ fn module_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String,
 fn run_module(
     key: &str,
     persist: bool,
-    argv: &[String],
+    call: (&str, Vec<Expr>),
     program: &Program,
     inputs: &GenInputs<'_>,
     reads: &mut Vec<GenRead>,
@@ -2126,7 +2106,7 @@ fn run_module(
             m
         }
     };
-    run_hosted(key, &module, argv, program, inputs, reads)
+    run_hosted(key, &module, call, program, inputs, reads)
 }
 
 /// A program's type declarations by name, which reflection resolves against.
@@ -2218,7 +2198,7 @@ fn guest_thread() -> Result<mpsc::Sender<Job>, EngineError> {
 fn run_hosted(
     key: &str,
     module: &wasmtime::Module,
-    argv: &[String],
+    (fn_name, given): (&str, Vec<Expr>),
     program: &Program,
     inputs: &GenInputs<'_>,
     reads: &mut Vec<GenRead>,
@@ -2229,15 +2209,14 @@ fn run_hosted(
     let (done_tx, done_rx) = mpsc::channel::<Result<Written, EngineError>>();
 
     let prepared = prepared(key, module, program)?;
-    let argv: Vec<String> = argv.to_vec();
+    let fn_name = fn_name.to_string();
     // Cloned because the store's data must be `'static`.
-    let reflected = inputs.reflected.clone();
     let job: Job = Box::new(move || {
         let caps = Caps {
             req: req_tx,
             resp: resp_rx,
         };
-        let _ = done_tx.send(run_wasm(&prepared, &argv, reflected, fuel, caps));
+        let _ = done_tx.send(run_wasm(&prepared, fn_name, given, fuel, caps));
     });
     let mut worker = match GUEST.with(|g| g.borrow_mut().take()) {
         Some(w) => w,
@@ -2271,8 +2250,8 @@ fn run_hosted(
 #[cfg(feature = "host")]
 fn run_wasm(
     prepared: &Prepared,
-    argv: &[String],
-    reflected: Vec<Expr>,
+    fn_name: String,
+    given: Vec<Expr>,
     fuel: u64,
     caps: Caps,
 ) -> Result<Written, EngineError> {
@@ -2280,13 +2259,11 @@ fn run_wasm(
         caps: Some(caps),
         types: prepared.types.clone(),
         contracts: prepared.contracts.clone(),
-        reflected,
+        given,
         ..GenState::default()
     };
     // argv[0] is the program name, which `args()` skips.
-    let argv: Vec<String> = std::iter::once("gen".to_string())
-        .chain(argv.iter().cloned())
-        .collect();
+    let argv = ["gen".to_string(), fn_name];
     let policy = wasi::Policy::generator(fuel);
     let (mut store, inst) =
         wasi::start(&prepared.pre, &policy, &argv, gen, (), |_| ()).map_err(EngineError::Failed)?;

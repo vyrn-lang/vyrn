@@ -5254,15 +5254,6 @@ impl Program {
             .as_deref()
             .unwrap_or_else(|| crate::prelude::intrinsics())
     }
-    /// The linked name of `ty.name`, a function of language type `ty`'s
-    /// `impl ty { .. }` ([`Program::homes`]); `None` where the load linked
-    /// no such function.
-    pub fn home_member(&self, ty: &str, name: &str) -> Option<&str> {
-        let owned = owned_name(ty, name);
-        (self.functions.iter())
-            .find(|f| self.spellings.written(&f.name) == owned)
-            .map(|f| f.name.as_str())
-    }
 
     /// The id of `body`: the functions, then the projections, tests,
     /// benches, module-state initializers and type-declaration checks, each

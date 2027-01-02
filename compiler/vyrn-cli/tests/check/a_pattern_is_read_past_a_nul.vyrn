@@ -1,0 +1,8 @@
+// The grammar reads the whole text of a pattern, also what stands after a NUL.
+type Whole = String where value =~ "[^\u{0}]*"
+
+type Open = String where value =~ "a\u{0}(b"
+
+fn main() -> Int64 {
+    return 0
+}

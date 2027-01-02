@@ -542,8 +542,7 @@ fn a_generator_trap_reads_with_the_language_wording() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The engine dispatches to every exported generator of the program, and only the root's
-/// own `Int64` parameters link the function that reads one.
+/// The engine dispatches to every exported generator of the program, an imported one included.
 #[test]
 fn a_generator_may_import_one_that_takes_an_integer() {
     let dir = std::env::temp_dir().join(format!("vyrn_gen_int_import_{}", std::process::id()));
@@ -576,6 +575,36 @@ fn a_generator_may_import_one_that_takes_an_integer() {
         String::from_utf8_lossy(&out.stderr)
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A generator takes each constant whole: a text with a NUL in it, a `Bool`, and an integer
+/// below 0.
+#[test]
+fn a_generator_takes_each_constant_whole() {
+    let dir = common::scratch("gen-constants");
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    write(
+        "g.vyrn",
+        r#"export gen fn g(s: String, b: Bool, n: Int64) -> Code {
+    let k = if b { s.byteLength + n } else { 0 }
+    return vyrn"export fn x() -> Int64 { return \{k} }"
+}
+"#,
+    );
+    write(
+        "main.vyrn",
+        r#"import { g } from "./g"
+import { x } from g("a\u{0}bc", true, -50)
+fn main() -> Int64 { return x() + 50 }
+"#,
+    );
+    let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .env("VYRN_NO_GEN_CACHE", "1")
+        .arg("run")
+        .arg(dir.join("main.vyrn"))
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(4), "{out:?}");
 }
 
 /// A generator no import runs may name a local as std/logic names a function:
