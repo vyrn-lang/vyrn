@@ -9244,6 +9244,11 @@ fn link(
     let declares_intrinsic = |m: &Module, name: &str| {
         (m.program.functions.iter()).any(|f| f.is_intrinsic && f.name == name)
     };
+    let is_function = |key: &str, name: &str| {
+        let of = modules.iter().filter(|m| m.key == key);
+        of.flat_map(|m| &m.program.functions)
+            .any(|f| f.name == name)
+    };
     // The names `x.f()` spells that a type's own function answers. Two modules' functions of
     // one name are linked as `F.g__from0` and `F.g__from1`, and a call spells `g`.
     let owned_short: HashSet<&str> = (modules.iter())
@@ -9331,6 +9336,8 @@ fn link(
                         } else if let Some(to) = shut_out(name, target, m, (imp.line, imp.col)) {
                             let rule = exported_only_to(name, to, target, &m.key, opts);
                             errors.push(refused_import(m, imp, imp.line, rule));
+                        } else if imp.types && is_function(target, name) {
+                            errors.push(at_name(rule!(ImportTypeFunction, name = written)));
                         }
                         // Importing a protocol brings its methods; the check below resolves them through this name.
                         visible.insert(name.clone());

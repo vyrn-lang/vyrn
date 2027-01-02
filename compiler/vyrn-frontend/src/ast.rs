@@ -977,6 +977,8 @@ pub struct ImportDecl {
     /// `ns` in `import * as ns from ..`. The loader folds each `ns.member` to the
     /// foreign declaration's symbol, so no later stage knows namespaces.
     pub namespace: Option<String>,
+    /// Whether it is an `import type { .. }`, which names no function.
+    pub types: bool,
     pub source: ImportSource,
     /// The `import` keyword's line and column.
     pub line: usize,

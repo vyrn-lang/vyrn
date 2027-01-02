@@ -428,6 +428,7 @@ fn import(names: &[String]) -> crate::ast::ImportDecl {
             })
             .collect(),
         namespace: None,
+        types: false,
         source: crate::ast::ImportSource::Path(SPEC.to_string()),
         line: 0,
         col: 0,

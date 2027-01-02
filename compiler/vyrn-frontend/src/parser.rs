@@ -2957,11 +2957,12 @@ impl<'a> Build<'a> {
         self.at += 1;
         let mut names = Vec::new();
         let mut namespace = None;
+        let mut types = false;
         if self.eat(&Tok::Star) {
             self.at += 1;
             namespace = Some(self.ident());
         } else {
-            self.eat(&Tok::Type);
+            types = self.eat(&Tok::Type);
             self.eat(&Tok::LBrace);
             self.list_to(&Tok::RBrace, |b| {
                 let col = b.col();
@@ -2982,6 +2983,7 @@ impl<'a> Build<'a> {
         ImportDecl {
             names,
             namespace,
+            types,
             source,
             line,
             col,

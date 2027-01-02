@@ -1,0 +1,1 @@
+an_import_of_types_brings_in_no_function.vyrn:2:22: `import type` brings in types only, and `weekday` is a function: import it with `import { weekday }`

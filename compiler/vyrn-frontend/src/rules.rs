@@ -1779,6 +1779,9 @@ rules! {
     NotExported { name, target }
         "`{name}` exists in `{target}` but is not exported: \
         add `export` to its declaration";
+    ImportTypeFunction { name }
+        "`import type` brings in types only, and `{name}` is a function: \
+        import it with `import {{ {name} }}`";
     SettingImported { name, target }
         "`{name}` of `{target}` is a setting, which only its own module reads: export a \
         function that returns it";

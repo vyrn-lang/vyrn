@@ -1,0 +1,7 @@
+// `import type` names types and protocols, and a function is refused.
+import type { Civil, weekday } from "std/time"
+import type { ToSql } from "std/database/sql"
+
+fn main() -> Int64 {
+    return weekday(Civil { year: 2024, month: 1, day: 1 })
+}
