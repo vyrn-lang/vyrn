@@ -8049,7 +8049,6 @@ impl<'p> Fn_<'_, 'p> {
                     .addr(b, 0)
                     .ok_or_else(|| defect("a boxed payload with no address", line))?;
                 self.box_value(b, t, line)?;
-                b.ins(&Instruction::I64ExtendI32U);
             }
         }
         b.ins(&Instruction::I64Store(at(0)));
