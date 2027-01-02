@@ -349,6 +349,16 @@ fn a_waiver_in_the_component_drops_one_report_and_only_that_one() {
     );
 }
 
+#[test]
+fn a_template_of_4000_elements_stays_in_the_step_budget() {
+    // A walk that counts the lines from the start for each element runs out of steps.
+    let rows = "<p class=\"a\" title=\"b\">x</p>\n".repeat(4000);
+    let widget = format!("<template>\n<div>\n{rows}</div>\n</template>\n");
+    let dir = project("long", &widget, APP, None);
+    let r = run_in(&dir, "run", "app.vyrn");
+    assert_eq!((r.code, r.stdout.as_str()), (0, "1\n"), "{}", r.stderr);
+}
+
 /// A third-party hint library for a format `std` does not know. It imports
 /// `std/generator/diagnostics` and `std/generator/hint-levels` and nothing else `std/vyx/hints` imports.
 const SQL_HINTS: &str = r#"import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"

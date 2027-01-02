@@ -227,9 +227,36 @@ export to "./vyx.editor" fn vyxLineAt(ba: Array<UInt8>, off: Int64) -> Int64 {
     return lineAt(ba, off)
 }
 
+/// The offset at which each line of `ba` starts.
+export to "std/vyx/hints" fn vyxLineStarts(ba: Array<UInt8>) -> Array<Int64> {
+    let mut starts = [0]
+    for i in 0..ba.length {
+        if ba[i] == '\n' {
+            starts.push(i + 1)
+        }
+    }
+    return starts
+}
+
+/// The 1-based number of the line that holds the offset `off`, of the lines that start at `starts`:
+/// [`vyxLineAt`] for a reader that asks for each element of a file.
+export to "std/vyx/hints" fn vyxLineIn(starts: Array<Int64>, off: Int64) -> Int64 {
+    let mut low = 0
+    let mut high = starts.length
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if starts[mid] <= off {
+            low = mid
+        } else {
+            high = mid
+        }
+    }
+    return high
+}
+
 /// The 1-based column of byte offset `off` within `ba`, in characters since the
 /// last LF: the column `codeAt` and the lexer count.
-export to "./vyx.editor" fn vyxColAt(ba: Array<UInt8>, off: Int64) -> Int64 {
+export to "./vyx.editor", "std/vyx/hints" fn vyxColAt(ba: Array<UInt8>, off: Int64) -> Int64 {
     let mut col = 1
     let mut i = off
     while i > 0 && ba[i - 1] != '\n' {
@@ -376,16 +403,17 @@ export to "std/vyx/hints" fn vyxAttrText(a: vx.VyxAttr) -> String {
     }
 }
 
-/// The value of `a` in the `.vyx` bytes `ba`: the quoted text, trimmed, and its
+/// The value of `a` in the `.vyx` text `src`: the quoted text, trimmed, and its
 /// position, or `""` at the name for a bare attribute (`disabled`).
-export to "std/vyx/hints" fn vyxAttrValue(ba: Array<UInt8>, a: vx.VyxAttr) -> VyxSpan {
-    return match a.value {
-        Some(v) => vyxSpanAt(ba, v.start + 1, v.end - 1),
-        None => VyxSpan {
-            text: "",
-            line: vyxLineAt(ba, a.name.start),
-            col: vyxColAt(ba, a.name.start),
-        },
+fn vyxAttrValue(src: VyxSource, a: vx.VyxAttr) -> VyxSpan {
+    let at = match a.value {
+        Some(v) => vyxSkipWs(src.bytes, v.start + 1, v.end - 1),
+        None => a.name.start,
+    }
+    return VyxSpan {
+        text: vyxAttrText(a),
+        line: vyxLineIn(src.lines, at),
+        col: vyxColAt(src.bytes, at),
     }
 }
 
@@ -631,18 +659,18 @@ fn vyxCloseFault(nodes: Array<vx.VyxNode>, src: VyxSource) -> Option<VyxErr> {
                 if let Some(fault) = inner {
                     return Some(fault)
                 }
-                let line = vyxLineAt(src.bytes, e.start)
                 match kids.close {
                     Some(c) => {
                         if c.name.text != e.tag.text {
                             return Some(vyxRow(
                                 src.path,
-                                line,
+                                vyxLineIn(src.lines, e.start),
                                 vx.TagMismatch(e.tag.text.copy(), c.name.text.copy()),
                             ))
                         }
                     }
                     None => {
+                        let line = vyxLineIn(src.lines, e.start)
                         return Some(vyxRow(src.path, line, vx.ElemUnclosed(e.tag.text.copy())))
                     }
                 }
@@ -657,10 +685,10 @@ fn vyxCloseFault(nodes: Array<vx.VyxNode>, src: VyxSource) -> Option<VyxErr> {
 type VyxDir = { found: Bool, value: String, dyn: Bool, bare: Bool, line: Int64, col: Int64 }
 
 /// Looks up directive or attribute `name` (exact, non-event) on `attrs`.
-fn vyxDir(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String) -> VyxDir {
+fn vyxDir(src: VyxSource, attrs: Array<vx.VyxAttr>, name: String) -> VyxDir {
     for a in attrs {
         if vyxEvt(a) == false && a.name.text == name {
-            let v = vyxAttrValue(ba, a)
+            let v = vyxAttrValue(src, a)
             return VyxDir {
                 found: true,
                 value: consume v.text,
@@ -749,7 +777,7 @@ type VyxGroup = { nodes: Array<VyxFlow>, errs: Array<VyxErr> }
 
 type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 
-/// Text and the bytes its positions read, with the scope attribute its elements
+/// Text, the bytes its positions read and where their lines start, with the scope attribute its elements
 /// carry: `data-v-<id>` when the component has a style block, `""` without one. `names`
 /// are the props and the loop variables an expression here can read, and `state` the
 /// module's name for the type a component's code calls `State`, `""` without a `state`
@@ -758,12 +786,28 @@ type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 type VyxSource = {
     path: String,
     bytes: Array<UInt8>,
+    lines: Array<Int64>,
     scope: String,
     names: Array<String>,
     state: String,
     again: Array<String>,
     own: Array<String>,
     comp: String,
+}
+
+/// The text `ba` of the file `path` with nothing readable in it yet.
+fn vyxSourceOf(path: String, ba: Array<UInt8>, scope: String) -> VyxSource {
+    return VyxSource {
+        path: path.copy(),
+        bytes: ba.copy(),
+        lines: vyxLineStarts(ba),
+        scope: scope.copy(),
+        names: [],
+        state: "",
+        again: [],
+        own: [],
+        comp: "",
+    }
 }
 
 /// `src` with `more` readable too.
@@ -773,6 +817,7 @@ fn vyxReading(src: VyxSource, more: Array<String>) -> VyxSource {
     return VyxSource {
         path: src.path.copy(),
         bytes: src.bytes.copy(),
+        lines: src.lines.copy(),
         scope: src.scope.copy(),
         names: names,
         state: src.state.copy(),
@@ -821,7 +866,7 @@ fn vyxPaired(e: vx.VyxElem) -> Bool {
 gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool) -> VyxOne {
     let tag = e.tag.text
     if tag == "slot" {
-        let named = vyxDir(src.bytes, e.attrs, "name")
+        let named = vyxDir(src, e.attrs, "name")
         let fallback = match e.body {
             Some(kids) => vyxGroupNodes(kids.nodes, src, false, false),
             None => VyxGroup { nodes: [], errs: [] },
@@ -840,7 +885,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
             if n != "slot" && n != "name" && ["v-if", "v-else-if", "v-else"].includes(n) == false {
                 errs.push(vyxErr(
                     src.path,
-                    vyxAttrValue(src.bytes, a).line,
+                    vyxAttrValue(src, a).line,
                     "`<slot/>` is replaced by what fills it, so it takes a `name` and a `v-if` chain, not `\{n}`",
                 ))
             }
@@ -848,8 +893,8 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
         return VyxOne { node: VNSlot(consume named.value, consume fallback.nodes), errs: errs }
     }
     let isComp = vyxIsComponent(tag)
-    let line = vyxLineAt(src.bytes, e.start)
-    let vhtml = vyxDir(src.bytes, e.attrs, "v-html")
+    let line = vyxLineIn(src.lines, e.start)
+    let vhtml = vyxDir(src, e.attrs, "v-html")
     let mut childNodes: Array<VyxFlow> = []
     let mut errs: Array<VyxErr> = []
     if vhtml.found {
@@ -866,7 +911,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
     if inCall && vyxPaired(e) {
         childNodes.push(VNHole {})
     }
-    let vfor = vyxDir(src.bytes, e.attrs, "v-for")
+    let vfor = vyxDir(src, e.attrs, "v-for")
     for a in e.attrs {
         if tag == "template" && ["v-for", "v-if", "v-else-if", "v-else"].includes(a.name.text) {
             errs.push(vyxErr(
@@ -877,7 +922,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
         }
     }
     if vfor.found {
-        let key = vyxDir(src.bytes, e.attrs, "key")
+        let key = vyxDir(src, e.attrs, "key")
         if key.found == false {
             errs.push(vyxRow(src.path, line, vx.VforNoKey))
         }
@@ -910,13 +955,13 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
 }
 
 /// Whether `n` ends an open `v-if` chain: whitespace and a chained directive do not.
-fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
+fn vyxEndsChain(n: vx.VyxNode, src: VyxSource) -> Bool {
     return match n {
         vx.VyxNodeVyxText(t) => t.value.text.trimAscii().byteLength > 0,
         vx.VyxNodeVyxInterp(x) => true,
-        vx.VyxNodeVyxElem(e) => vyxDir(ba, e.attrs, "v-if").found
-            || (vyxDir(ba, e.attrs, "v-else-if").found == false
-                && vyxDir(ba, e.attrs, "v-else").found == false),
+        vx.VyxNodeVyxElem(e) => vyxDir(src, e.attrs, "v-if").found
+            || (vyxDir(src, e.attrs, "v-else-if").found == false
+                && vyxDir(src, e.attrs, "v-else").found == false),
     }
 }
 
@@ -985,7 +1030,7 @@ gen fn vyxGroupNodes(
     // The slot the open chain fills.
     let mut slot = ""
     for n in nodes {
-        if conds.length > 0 && vyxEndsChain(n, src.bytes) {
+        if conds.length > 0 && vyxEndsChain(n, src) {
             out.push(vyxFill(slot, VNIf(conds, bodies, VyxBody { nodes: [] }, false)))
             conds = []
             bodies = []
@@ -1002,7 +1047,7 @@ gen fn vyxGroupNodes(
                 let at = x.expr.start
                 let code = VyxSpan {
                     text: x.expr.text.copy(),
-                    line: vyxLineAt(src.bytes, at),
+                    line: vyxLineIn(src.lines, at),
                     col: vyxColAt(src.bytes, at),
                 }
                 vyxPairs(src.path, code, errs)
@@ -1011,14 +1056,14 @@ gen fn vyxGroupNodes(
             vx.VyxNodeVyxElem(e) => {
                 for a in e.attrs {
                     if vyxEvt(a) || vyxDyn(a) || a.name.text.startsWith("v-") {
-                        vyxPairs(src.path, vyxAttrValue(src.bytes, a), errs)
+                        vyxPairs(src.path, vyxAttrValue(src, a), errs)
                     }
                 }
-                let line = vyxLineAt(src.bytes, e.start)
-                let head = vyxDir(src.bytes, e.attrs, "v-if")
-                let chained = vyxDir(src.bytes, e.attrs, "v-else-if")
-                let last = vyxDir(src.bytes, e.attrs, "v-else")
-                let fills = vyxDir(src.bytes, e.attrs, "slot")
+                let line = vyxLineIn(src.lines, e.start)
+                let head = vyxDir(src, e.attrs, "v-if")
+                let chained = vyxDir(src, e.attrs, "v-else-if")
+                let last = vyxDir(src, e.attrs, "v-else")
+                let fills = vyxDir(src, e.attrs, "slot")
                 let into = if inComp { fills.value.copy() } else { "" }
                 if inComp && fills.found && (fills.dyn || vyxIsIdentifier(fills.value) == false) {
                     errs.push(vyxErrAt(
@@ -1787,16 +1832,7 @@ export gen fn vyxParseTemplate(source: String) -> VyxTemplate {
 gen fn vyxTemplateOf(file: consume vx.VyxFile, source: String) -> VyxTemplate {
     let grouped = vyxGroupFile(
         file,
-        VyxSource {
-            path: "",
-            bytes: bytes(source),
-            scope: "",
-            names: [],
-            state: "",
-            again: [],
-            own: [],
-            comp: "",
-        },
+        vyxSourceOf("", bytes(source), ""),
     )
     if grouped.errs.length > 0 {
         return VyxTemplate { nodes: [], err: grouped.errs[0].message.copy() }
@@ -1944,16 +1980,7 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
                     vyxSay(errors[0].row),
                 )],
             },
-            src: VyxSource {
-                path: srcPath.copy(),
-                bytes: [],
-                scope: "",
-                names: [],
-                state: "",
-                again: [],
-                own: [],
-                comp: "",
-            },
+            src: vyxSourceOf(srcPath, [], ""),
             css: "",
             classes: [],
         },
@@ -2026,7 +2053,7 @@ gen fn vyxGroupFile(file: vx.VyxFile, src: VyxSource) -> VyxGroup {
             return VyxGroup { nodes: [], errs: [fault] }
         }
         if let Some(stray) = section.body.stray {
-            let line = vyxLineAt(src.bytes, stray.start)
+            let line = vyxLineIn(src.lines, stray.start)
             return VyxGroup {
                 nodes: [],
                 errs: [vyxRow(src.path, line, vx.StrayClose(stray.name.text.copy()))],
@@ -2050,12 +2077,13 @@ type VyxClassUse = { name: String, file: String, line: Int64, col: Int64, kind: 
 /// digits of the FNV-1a hash of the file's path from the project root, so every
 /// importer and both engines agree on it.
 gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRead {
-    let mut scope = ""
+    let mut src = vyxSourceOf(srcPath, ba, "")
     let mut css = ""
     let mut classes: Array<VyxClassUse> = []
     if let Some(st) = file.style {
         let key = appPath(srcPath)
-        scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1a(key))), 0, 8)
+        let scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1a(key))), 0, 8)
+        src.scope = scope.copy()
         css = "/* " + key + " */\n" + vyxScopeItems(st.body.items, ba, scope)
         classes.push(VyxClassUse {
             name: "<style>",
@@ -2065,49 +2093,37 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
             kind: "class-block",
         })
         if let Some(t) = file.template {
-            vyxClassUses(t.body.nodes, ba, srcPath, classes)
+            vyxClassUses(t.body.nodes, src, classes)
         }
-    }
-    let src = VyxSource {
-        path: srcPath.copy(),
-        bytes: ba.copy(),
-        scope: scope,
-        names: [],
-        state: "",
-        again: [],
-        own: [],
-        comp: "",
     }
     return VyxRead { grouped: vyxGroupFile(file, src), src: src, css: css, classes: classes }
 }
 
-/// Appends to `out` each class the elements of `nodes` name, read from `ba`, at its
-/// place in `path`: a `.<class>` row for each word of a static `class` and of a
+/// Appends to `out` each class the elements of `nodes` name, at its place in `src`: a `.<class>` row for each word of a static `class` and of a
 /// `:class` that is one string literal, and a `:class` row for any other `:class`,
 /// whose classes are built at run time. `vyrn_frontend::classes` warns from them.
 fn vyxClassUses(
     nodes: Array<vx.VyxNode>,
-    ba: Array<UInt8>,
-    path: String,
+    src: VyxSource,
     out: modify Array<VyxClassUse>,
 ) {
     for n in nodes {
         if let vx.VyxNodeVyxElem(e) = n {
             for a in e.attrs {
                 if a.name.text == "class" && vyxEvt(a) == false {
-                    let v = vyxAttrValue(ba, a)
+                    let v = vyxAttrValue(src, a)
                     let vb = bytes(v.text)
                     let literal = vb.length >= 2
                         && vb[0] == '"'
                         && vyxFind(vb, [vb[0]], 1) == vb.length - 1
                     if vyxDyn(a) == false {
-                        vyxClassWords(v, 0, vb.length, path, out)
+                        vyxClassWords(v, 0, vb.length, src.path, out)
                     } else if literal {
-                        vyxClassWords(v, 1, vb.length - 1, path, out)
+                        vyxClassWords(v, 1, vb.length - 1, src.path, out)
                     } else {
                         out.push(VyxClassUse {
                             name: ":class",
-                            file: path.copy(),
+                            file: src.path.copy(),
                             line: v.line,
                             col: v.col,
                             kind: "class-dynamic",
@@ -2116,7 +2132,7 @@ fn vyxClassUses(
                 }
             }
             if let Some(kids) = e.body {
-                vyxClassUses(kids.nodes, ba, path, out)
+                vyxClassUses(kids.nodes, src, out)
             }
         }
     }
@@ -2444,16 +2460,7 @@ fn vyxCompErr(name: String, fnName: String, srcPath: String, errs: Array<VyxErr>
     return VyxComp {
         name: name.copy(),
         fnName: fnName.copy(),
-        src: VyxSource {
-            path: srcPath.copy(),
-            bytes: [],
-            scope: "",
-            names: [],
-            state: "",
-            again: [],
-            own: [],
-            comp: "",
-        },
+        src: vyxSourceOf(srcPath, [], ""),
         script: vyxNoScript([], []),
         root: VNText(""),
         slots: [],
@@ -3079,7 +3086,7 @@ gen fn vyxEmitCall(
     let mut args: Array<Code> = []
     for a in attrs {
         let n = a.name.text
-        let v = vyxAttrValue(src.bytes, a)
+        let v = vyxAttrValue(src, a)
         if vyxEvt(a) || vyxIsIdentifier(n) == false {
             errs.push(vyxErr(
                 src.path,
@@ -3253,13 +3260,13 @@ gen fn vyxCallOf(
     }
     for p in comp.script.props {
         let pn = p.name.text.copy()
-        let av = vyxDir(src.bytes, attrs, pn)
+        let av = vyxDir(src, attrs, pn)
         let ev = vyxEventAt(attrs, pn)
         if ev >= 0 {
             if p.ty.text.startsWith("fn(") == false || av.found {
                 errs.push(vyxErr(
                     src.path,
-                    vyxAttrValue(src.bytes, attrs[ev]).line,
+                    vyxAttrValue(src, attrs[ev]).line,
                     "`@\{attrs[ev].name.text}` gives `<\{tag}>` its prop `\{pn}`, which \{if av.found { "`:\{pn}` gives it too" } else { "holds no function" }}",
                 ))
             }
@@ -3307,7 +3314,7 @@ gen fn vyxCallOf(
             } else {
                 errs.push(vyxErr(
                     src.path,
-                    vyxAttrValue(src.bytes, a).line,
+                    vyxAttrValue(src, a).line,
                     "`<\{tag}>` has no prop `\{n}` \u{2014} its `props` block decides what it takes",
                 ))
             }
@@ -3443,7 +3450,7 @@ gen fn vyxEmitProvider(
 ) -> Code {
     let before = errs.length
     for a in attrs {
-        let at = vyxAttrValue(src.bytes, a).line
+        let at = vyxAttrValue(src, a).line
         let n = a.name.text
         if vyxEvt(a) {
             errs.push(vyxErr(
@@ -3472,7 +3479,7 @@ gen fn vyxEmitProvider(
     // The provider reports at this `.vyx` file and the tag's line; the column is
     // always 1. Its import shows a loader error at the tag.
     let ns = name(vyxProvNs(src.path, path))
-    let json = vyxProvAttrs(src.bytes, attrs)
+    let json = vyxProvAttrs(attrs)
     imports.push(at(
         vyrn"import * as \{ns} from \{name(tag)}(\{json}, \{src.path}, \{line}, 1)",
         src.path,
@@ -3505,11 +3512,11 @@ fn vyxIdentBytes(s: String) -> String {
 
 /// A provider tag's static attributes as a JSON object in source order, `{}`
 /// when there are none. Dynamic and event attributes were refused before this.
-fn vyxProvAttrs(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>) -> String {
+fn vyxProvAttrs(attrs: Array<vx.VyxAttr>) -> String {
     let mut fs: Array<JsonField> = []
     for a in attrs {
         if vyxEvt(a) == false && vyxDyn(a) == false {
-            fs.push(JsonField { key: a.name.text.copy(), value: JStr(vyxAttrValue(ba, a).text) })
+            fs.push(JsonField { key: a.name.text.copy(), value: JStr(vyxAttrText(a)) })
         }
     }
     return emit(JObj(fs))
@@ -3665,7 +3672,7 @@ gen fn vyxEmitAttrs(
     for a in attrs {
         let slot = name(clsBase + "_a" + ai.toString())
         let n = a.name.text
-        let v = vyxAttrValue(src.bytes, a)
+        let v = vyxAttrValue(src, a)
         let dyn = vyxDyn(a)
         if vyxEvt(a) {
             parts.push(vyxEmitEvent(a, src, clsBase + "_a" + ai.toString(), pre, errs))
@@ -3737,7 +3744,7 @@ gen fn vyxEmitEvent(
     if kind == "" {
         errs.push(vyxErr(
             src.path,
-            vyxAttrValue(src.bytes, a).line,
+            vyxAttrValue(src, a).line,
             "`@\{n}` is no event a browser sends, and no prop `\{vyxEventProp(n)}` takes it",
         ))
         return vyrn""
@@ -3758,7 +3765,7 @@ gen fn vyxEventCode(
     pre: modify Array<Code>,
     errs: modify Array<VyxErr>,
 ) -> Code {
-    let code = vyxAttrValue(src.bytes, a)
+    let code = vyxAttrValue(src, a)
     let n = a.name.text
     if code.text == "" {
         errs.push(vyxErr(
@@ -6032,7 +6039,7 @@ test "a single-quoted attr value carries a string literal expression" {
     let comp = vyxCompileComponent("Lnk", src, "./c")
     assertEq(comp.errs.length, 0)
     if let VNElem(tag, isComp, attrs, kids, line) = comp.root {
-        assertEq(vyxAttrValue(comp.src.bytes, attrs[0]).text, "\"/raw/\" + id")
+        assertEq(vyxAttrValue(comp.src, attrs[0]).text, "\"/raw/\" + id")
     } else {
         assert(false)
     }
