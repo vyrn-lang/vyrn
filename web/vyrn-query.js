@@ -60,9 +60,9 @@ export function createQueryClient({ baseUrl = "", staleTime = 0, fetchImpl } = {
     exportsRef[name](BigInt(id), BigInt(status), body);
   }
 
-  function networkFetch(proc, reqJson) {
+  function networkFetch(path, reqJson) {
     fetchCount++;
-    return doFetch(baseUrl + "/rpc/" + proc, {
+    return doFetch(baseUrl + path, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: reqJson,
@@ -73,14 +73,17 @@ export function createQueryClient({ baseUrl = "", staleTime = 0, fetchImpl } = {
   }
 
   /**
-   * The `vyrnRpcCall` extern: mint an id, then serve the (proc, body) request
-   * from cache policy —
+   * The `vyrnRpcCall` extern: mint an id, then serve the request from cache
+   * policy. `rpcClient` passes (proc, body) and `client`, whose paths an `rpc.json`
+   * can move, (proc, path, body) —
    * - a fresh settled entry within `staleTime` ⇒ re-dispatch cached on a
    *   microtask, no fetch;
    * - an in-flight entry ⇒ join its waiters, no second fetch (dedupe);
    * - otherwise ⇒ one network fetch; on settle, dispatch to every waiter id.
    */
-  function vyrnRpcCall(proc, reqJson) {
+  function vyrnRpcCall(proc, ...rest) {
+    const reqJson = rest[rest.length - 1];
+    const path = rest.length > 1 ? rest[0] : "/rpc/" + proc;
     const id = nextId++;
     const key = keyOf(proc, reqJson);
     const entry = cache.get(key);
@@ -97,7 +100,7 @@ export function createQueryClient({ baseUrl = "", staleTime = 0, fetchImpl } = {
 
     const rec = { settled: false, status: 0, body: "", ts: now, waiters: [id] };
     cache.set(key, rec);
-    networkFetch(proc, reqJson).then((r) => {
+    networkFetch(path, reqJson).then((r) => {
       rec.settled = true;
       rec.status = r.status;
       rec.body = r.body;
