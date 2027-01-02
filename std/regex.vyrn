@@ -17,9 +17,11 @@
 /// The flags `i` (ASCII case folding), `s` (`.` takes `\n` and `\r`) and `m` hold
 /// for the rest of a group after `(?ims-ims)`, or inside `(?ims-ims:..)`, and the
 /// empty pattern matches the empty string. A pattern with no backreference is a
-/// Thompson NFA with no backtracking, so the time is linear in the pattern size times
-/// the input. A search runs it as two lazy DFAs, one forward to a match's end and one
-/// back to its start: one table read per byte.
+/// Thompson NFA with no backtracking, so the time of one search is linear in the
+/// pattern size times the text it reads. A search runs it as two lazy DFAs, one forward
+/// to a match's end and one back to its start: one table read per byte. It reads on
+/// until no match it prefers is possible, so `count` and `replaceAll` of `a*b|a` read a
+/// run of `a` to its end for each `a` in it, which takes the square of its length.
 ///
 /// `\1` to `\99`, `\gN` and `\g{N}` refer to a group by number, `\g{-N}` to the Nth
 /// group opened before it, and `\k<n>`, `\k'n'`, `\k{n}` and `(?P=n)` by name. A
@@ -2883,7 +2885,9 @@ impl Regex {
     }
 
     /// How many non-overlapping matches there are in `hay`: `aa` in `aaa` is one. An
-    /// empty match advances by one character.
+    /// empty match advances by one character. Each match is a search of its own, so a
+    /// pattern that reads far past its matches, as `a*b|a` does, takes the square of the
+    /// time.
     fn count(self, hay: String) -> Int64 {
         let raw = bytes(hay)
         let mut se = newSearch(self, raw, dfaCap)
