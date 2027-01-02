@@ -182,7 +182,11 @@ static int listens(void) {
     own(g_pipe[1]);
     fcntl(g_pipe[1], F_SETFL, O_NONBLOCK);
     pthread_t t;
-    if (pthread_create(&t, NULL, listener, NULL)) return 0;
+    if (pthread_create(&t, NULL, listener, NULL)) {
+        close(g_pipe[0]);
+        close(g_pipe[1]);
+        return 0;
+    }
     pthread_detach(t);
     struct sigaction a;
     memset(&a, 0, sizeof a);
@@ -192,15 +196,12 @@ static int listens(void) {
 }
 #endif
 
-static struct job* start_signal(struct span got, struct buf* reply) {
+/* Where the system gives no file or thread to listen with, the job waits and a
+   signal ends the program, as it would without the job. The next job tries again. */
+static struct job* start_signal(struct span got) {
     static int listening;
     lock_take(&g_signals);
     if (!listening) listening = listens();
-    if (!listening) {
-        lock_give(&g_signals);
-        fails(reply, "the system gave no signals");
-        return NULL;
-    }
     struct job* j = new_job();
     j->waits = 1;
     j->seen = number(got);
@@ -821,7 +822,7 @@ struct job* vyrn_job_start(const uint8_t* bytes, size_t len, struct buf* reply) 
     struct job* j = NULL;
     struct ask a;
     if (n == 2 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6)) {
-        j = start_signal(f[1], reply);
+        j = start_signal(f[1]);
     } else if (!read_ask(f, n, &a)) {
         fails(reply, "a name, an argument or a variable holds a NUL byte");
     } else {

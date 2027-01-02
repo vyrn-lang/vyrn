@@ -310,3 +310,34 @@ fn main() -> Int64 {
         ("100\n".into(), String::new())
     );
 }
+
+/// Where the system has no file left to listen for signals with, nobody asked the program to
+/// stop: the wait goes on.
+#[cfg(unix)]
+#[test]
+fn no_file_to_hear_a_stop_signal_with_is_no_signal() {
+    let _end = deadline("no_file_to_hear_a_stop_signal", 120);
+    let dir = scratch("nosignal");
+    let src = r#"import { print } from "std/io"
+import { stopSignal } from "std/process"
+import { timeout } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn main() -> Int64 {
+    print(match await timeout(Duration.millis(200), fork stopSignal()) {
+        Some(_) => "asked to stop",
+        None => "nobody asked",
+    })
+    return 0
+}
+"#;
+    std::fs::write(dir.join("waits.vyrn"), src).expect("write the program");
+    let exe = dir.join("waits.exe");
+    hosts(&dir, "waits.vyrn", &exe);
+    let out = Command::new("sh")
+        .args(["-c", "ulimit -n 4; exec \"$0\""])
+        .arg(&exe)
+        .output()
+        .expect("run it");
+    assert_eq!(norm(&out.stdout), "nobody asked\n");
+}
