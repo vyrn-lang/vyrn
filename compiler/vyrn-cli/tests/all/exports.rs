@@ -3,6 +3,7 @@
 //!
 //! The generator cache is disabled so a stale entry never masks a regression.
 
+use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
@@ -863,6 +864,50 @@ fn main() -> Int64 {
     );
 }
 
+/// Each form a type may have in a contract, in an answer and in a parameter.
+#[test]
+fn a_graphql_document_names_only_types_it_defines() {
+    let dir = gql_fixture(
+        r#"import { panic } from "std/assert"
+export type Card = { kind: "card", last4: String }
+export type Cash = { kind: "cash", amount: Int64 }
+export type Pay = Card | Cash
+export type Circle = { radius: Int64 }
+export type Square = { side: Int64 }
+export type Dot = {}
+export type Shape = Circle | Square
+export type Mark = Circle | Dot
+export type Done = Result<Circle, Square>
+export type Box<T> = { held: T }
+export type Each = {
+    size: "S" | "M",
+    sizes: Array<"S" | "M">,
+    step: Option<1 | 2>,
+    pay: Pay,
+    shape: Shape,
+    shapes: Array<Shape>,
+    mark: Mark,
+    done: Done,
+    inline: Circle | Square,
+    box: Box<Int64>,
+    picked: Pick<Card, "last4">,
+}
+export fn each(req: Each) -> Each { return panic("only its document is read") }
+"#,
+    );
+    let sdl = run(&dir.join("gql.vyrn"));
+    sdl_definitions_are_valid(&sdl);
+    for line in [
+        "  kind: String!\n  last4",
+        "  step: Int\n",
+        "input ShapeInput {\n  Circle: CircleInput\n  Square: SquareInput\n}",
+        "  shapes: [ShapeInput!]!\n",
+        "  pay: JSON!\n",
+    ] {
+        assert!(sdl.contains(line), "{line} missing:\n{sdl}");
+    }
+}
+
 /// A fixture directory holding just `contract.vyrn` and the SDL root.
 fn gql_fixture(contract: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -1024,9 +1069,9 @@ fn sdl_without_descriptions(sdl: &str) -> String {
     out
 }
 
-/// Checks the two rules balanced braces cannot see: no definition has an empty
-/// body, and no name is defined twice. Type references and the rest of the
-/// grammar are not checked; a `graphql-js` parse would subsume this.
+/// Checks the rules balanced braces cannot see: no definition has an empty body, no
+/// name is defined twice, and each reference names a definition that may stand there.
+/// The rest of the grammar is not checked; a `graphql-js` parse would subsume this.
 fn sdl_definitions_are_valid(sdl: &str) {
     let body = sdl_without_descriptions(sdl).replace("\r\n", "\n");
     assert!(
@@ -1049,4 +1094,51 @@ fn sdl_definitions_are_valid(sdl: &str) {
         seen.push(name);
     }
     assert!(seen.len() >= 2, "no definitions found in:\n{sdl}");
+    sdl_references_are_valid(&body);
+}
+
+/// Checks that each field's type is a built-in scalar or a definition, and that an
+/// input position names no `type` and an output position no `input`.
+fn sdl_references_are_valid(body: &str) {
+    let mut kinds: HashMap<&str, &str> = ["Int", "Float", "String", "Boolean", "ID"]
+        .map(|n| (n, "scalar"))
+        .into();
+    for line in body.lines() {
+        let mut words = line.split_whitespace();
+        if let (false, Some(kind), Some(name)) = (line.starts_with(' '), words.next(), words.next())
+        {
+            kinds.insert(name, kind);
+        }
+    }
+    let mut within = "";
+    for line in body.lines() {
+        let Some(field) = line.strip_prefix("  ") else {
+            within = line.split(' ').next().unwrap_or("");
+            continue;
+        };
+        if within == "enum" {
+            continue;
+        }
+        let (input, output) = match field.split_once("): ") {
+            Some((args, ret)) => (args.split_once(": ").map(|a| a.1), Some(ret)),
+            None => {
+                let of = field.split_once(": ").map(|a| a.1);
+                if within == "input" {
+                    (of, None)
+                } else {
+                    (None, of)
+                }
+            }
+        };
+        for (of, wrong) in [(input, "type"), (output, "input")] {
+            let Some(of) = of else { continue };
+            let name = of.trim_matches(['[', ']', '!']);
+            let kind = kinds.get(name).copied();
+            assert!(
+                kind.is_some_and(|k| k != wrong),
+                "`{}`: `{name}` is {kind:?}:\n{body}",
+                line.trim()
+            );
+        }
+    }
 }

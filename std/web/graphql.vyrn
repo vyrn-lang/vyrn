@@ -15,10 +15,16 @@
 ///     `String` => `String`, `Bool` => `Boolean`.
 ///   - a scalar refinement type (`BookId = Int64 where value >= 0`) becomes a
 ///     named `scalar` whose description carries its base and constraint.
+///   - a literal type is the scalar of its literals: `"S" | "M"` => `String`.
+///   - a type that the document cannot name, such as `Box<Int64>`, `Pick<Card, "id">` or a
+///     union written at its field, becomes `scalar JSON`.
 ///   - `Map<String, V>` becomes `scalar JSON`; a named map alias its own `scalar`.
 ///   - a union of records (`Result<A, B>` too) becomes an object with one
 ///     nullable field per record, its type, or `Boolean` for a record with no
-///     field; a union of records with no fields is a GraphQL `enum`.
+///     field; a union of records with no fields is a GraphQL `enum`. In a parameter
+///     it is an `input` of the same fields, of which a client gives exactly one.
+///   - a union in a parameter that JSON writes in another way, because a field tells
+///     its records apart or one has no field, is `JSON` there, in the form of `toJson`.
 ///   - a `mut fn` is a `Mutation` field, any other procedure a `Query` field
 ///     (`FnInfo.mutates`). A procedure with a parameter takes
 ///     `(input: <Req>Input)`. An empty `Mutation` is omitted.
@@ -82,14 +88,69 @@ fn gqlDeclaresRecord(t: TypeInfo) -> Bool {
     return t.shape[0].kind == "record"
 }
 
-/// Whether the named type is a record.
-fn gqlIsRecord(name: String, iface: ModuleInterface) -> Bool {
+/// Whether `t` is a `Result` alias or a union of which one record or more has a field.
+fn gqlDeclaresChoice(t: TypeInfo) -> Bool {
+    let root = t.shape[0]
+    return root.kind == "result" || root.kind == "union" && root.members.any(m -> m.args.length > 0)
+}
+
+/// Whether `t` has an `input` twin. A record has one always, a union or a `Result` that
+/// stands in a type or a parameter and that `fromJson` reads as the document writes it, each
+/// member under its name.
+fn gqlHasTwin(t: TypeInfo, iface: ModuleInterface) -> Bool {
+    let root = t.shape[0]
+    return gqlDeclaresRecord(t)
+        || gqlDeclaresChoice(t)
+            && root.name == ""
+            && root.members.all(m -> m.args.length > 0)
+            && gqlStandsIn(t.name, iface)
+}
+
+/// Whether a declared type or a parameter has a part of the type `name`.
+fn gqlStandsIn(name: String, iface: ModuleInterface) -> Bool {
     for t in iface.types {
-        if t.name == name {
-            return gqlDeclaresRecord(t)
+        if t.shape.any(n -> n.kind == "named" && n.name == name) {
+            return true
+        }
+    }
+    for f in iface.functions {
+        if f.params.any(p -> p.spelling.contains(name)) {
+            return true
         }
     }
     return false
+}
+
+/// Whether `t` takes type arguments, so that no reference to it has its name alone.
+fn gqlIsGeneric(t: TypeInfo) -> Bool {
+    return t.shape.any(n -> n.kind == "param")
+}
+
+/// The name that a reference to the type of spelling `s` has in the document.
+fn gqlDeclaredRef(s: String, inputCtx: Bool, iface: ModuleInterface) -> String {
+    for t in iface.types {
+        if t.name == s && !gqlIsGeneric(t) {
+            return if !inputCtx {
+                s.copy()
+            } else if gqlHasTwin(t, iface) {
+                s + "Input"
+            } else if gqlDeclaresChoice(t) {
+                "JSON"
+            } else {
+                s.copy()
+            }
+        }
+    }
+    return gqlLiteral(s)
+}
+
+/// The scalar of a literal type of spelling `s`, or `JSON` for any other type.
+fn gqlLiteral(s: String) -> String {
+    return match if s == "" { ' ' } else { s[0] } {
+        '"' => "String",
+        '-' | '0'..='9' => "Int",
+        _ => "JSON",
+    }
 }
 
 /// The GraphQL scalar for a Vyrn primitive, or "".
@@ -113,7 +174,7 @@ fn gqlPrim(spelling: String) -> String {
 gen fn gqlRef(spelling: String, inputCtx: Bool, iface: ModuleInterface) -> String {
     let nodes = vyrnType(spelling)
     if nodes.length == 0 {
-        return spelling + "!"
+        return "JSON!"
     }
     return gqlNodeRef(spelling, nodes, nodes.length - 1, inputCtx, iface)
 }
@@ -142,10 +203,7 @@ gen fn gqlNodeRef(
     if p != "" {
         return p + "!"
     }
-    if inputCtx && gqlIsRecord(s, iface) {
-        return s + "Input!"
-    }
-    return s + "!"
+    return gqlDeclaredRef(s, inputCtx, iface) + "!"
 }
 
 /// A type's `///` doc with whitespace folded, or "".
@@ -286,8 +344,8 @@ fn gqlObjectSdl(name: String, doc: String, ms: Array<GqlMember>) -> String {
     return doc + "type " + name + " " + gqlBlock(fields)
 }
 
-/// A record's `type Name` and `input NameInput`, from one member list.
-fn gqlRecord(name: String, doc: String, ms: Array<GqlMember>) -> String {
+/// The `type Name` and `input NameInput` of a type with a twin, from one member list.
+fn gqlTwins(name: String, doc: String, ms: Array<GqlMember>) -> String {
     let mut fields = ""
     for m in ms {
         fields = fields + "  " + m.name + ": " + m.inputRef + "\n"
@@ -319,8 +377,8 @@ fn gqlScalar(t: TypeInfo, iface: ModuleInterface) -> String {
 gen fn gqlTypeSdl(t: TypeInfo, iface: ModuleInterface) -> String {
     let doc = gqlDocOf(t.name, iface)
     let ms = gqlMembers(t, iface)
-    if gqlDeclaresRecord(t) {
-        return gqlRecord(t.name, doc, ms)
+    if gqlHasTwin(t, iface) {
+        return gqlTwins(t.name, doc, ms)
     }
     if ms.length > 0 {
         return gqlObjectSdl(t.name, doc, ms)
@@ -334,10 +392,10 @@ gen fn gqlTypeSdl(t: TypeInfo, iface: ModuleInterface) -> String {
 /// One name the document defines, and the route that defined it, for a collision message.
 type GqlDef = { name: String, from: String }
 
-/// The names a declaration defines: its own, and a record's `Input` twin, by the
+/// The names a declaration defines: its own, and its `Input` twin's, by the
 /// same test `gqlTypeSdl` uses.
-fn gqlDeclNames(t: TypeInfo) -> Array<String> {
-    if gqlDeclaresRecord(t) {
+fn gqlDeclNames(t: TypeInfo, iface: ModuleInterface) -> Array<String> {
+    if gqlHasTwin(t, iface) {
         return [t.name.copy(), t.name + "Input"]
     }
     return [t.name.copy()]
@@ -454,15 +512,15 @@ export gen fn sdl(contract: String) -> Code {
     let mut defs: Array<GqlDef> = []
     let mut diags = gqlDefine(defs, "JSON", "the built-in JSON scalar")
 
-    for t in iface.types {
+    for t in iface.types.filter(t -> !gqlIsGeneric(t)) {
         doc = doc + gqlTypeSdl(t, iface)
         let dname = t.name
         diags = diags + gqlReservedName(dname)
-        for n in gqlDeclNames(t) {
+        for n in gqlDeclNames(t, iface) {
             let from = if n == dname {
                 "the contract's type `\{dname}`"
             } else {
-                "the input twin of the contract's record `\{dname}`"
+                "the input twin of the contract's type `\{dname}`"
             }
             diags = diags + gqlDefine(defs, n, from)
         }
