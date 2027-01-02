@@ -1,0 +1,2 @@
+a_union_does_not_pass_over_a_cases_own_impl.vyrn:15:1: `impl Show for Key` writes no member, so it would read the fields of each case and pass over the `impl Show` that `Secret` writes; write the members
+a_union_does_not_pass_over_a_cases_own_impl.vyrn:39:14: `toString` needs a number, Bool, or String, found Any: say how it renders with `impl Show for Any`

@@ -1248,6 +1248,9 @@ pub fn derive_members(program: &mut Program) {
                 &ambient
             }
         };
+        if !derives.is_empty() && passed_over(program, imp, types).is_some() {
+            continue;
+        }
         let members: Option<Vec<Function>> = match (&td.base, derives) {
             (Type::Union(_), []) => forwarded(program, imp, decl, types).and_then(Result::ok),
             _ => Shape::of(td, types).and_then(|shape| {
@@ -1330,6 +1333,26 @@ fn unread_members<'p>(
         })
         .map(|(_, m)| &*m.name)
         .collect()
+}
+
+/// The type under the union of `imp`, an impl that writes no member, that writes its own impl
+/// of the protocol: a derivation reads the fields of each case, so it would pass that over.
+pub fn passed_over(
+    program: &Program,
+    imp: &ImplBlock,
+    types: &dyn crate::types::Decls,
+) -> Option<Type> {
+    let writes = |t: &Type| {
+        let key = crate::types::type_key(t);
+        let own = |i: &ImplBlock| {
+            i.protocol == imp.protocol
+                && !i.derived
+                && !i.methods.is_empty()
+                && crate::types::type_key(&i.ty) == key
+        };
+        key.is_some() && program.impls.iter().any(own)
+    };
+    crate::types::under_union(&imp.ty, types, &writes)
 }
 
 /// The members of `imp`, an impl that writes none for a union of records: each

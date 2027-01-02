@@ -1340,7 +1340,7 @@ This prints `Point { x: 1, name: a }` and `true`. `examples/implied.vyrn` shows 
 
 - The rule is the protocol's, not the type's: a protocol that states a `derive` for each of its members is implied for every type whose fields have what the `derive` asks of them, and a program's own protocol may be one (`examples/derived.vyrn`). `impl Eq for Point {}` writes the same impl by hand.
 - A union compares and prints the case it is. A tuple, an array, a map, an `Option` and a `Result` compare and print when their elements do; a map is equal to one with the same entries in any order. An array and a map have no `Hashable`, so neither is part of a `Map` key.
-- An impl the program writes wins. A union with a case that writes its own impl has none implied, because the derived members would pass the case's own over: write the union's.
+- An impl the program writes wins. A union with a case that writes its own impl, or with a union inside it that does, has none implied, because the derived members would pass that one over: write the union's. `impl Show for Key {}` is refused there for the same reason.
 - `Hashable` requires `Eq`, because equal values hash alike. A type that writes its own `Eq` has no implied `Hashable`: it writes the `hash` that agrees with it.
 - An implied impl reads every field, so a module asks for one only where it may read each, down through the fields of its fields: a record with a private field is compared and printed by its own module, and by others once that module writes the impl.
 - A protocol that states theorems is never implied: `impl LawfulEq for Point {}` asks for its proof.

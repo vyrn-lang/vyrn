@@ -349,6 +349,9 @@ rules! {
     UnionNotForwarded { protocol, ty, why }
         "`impl {protocol} for {ty}` writes no member, so each call would go to the \
         type `{ty}` holds, and {why}; write the members";
+    UnionPassesOver { protocol, ty, own }
+        "`impl {protocol} for {ty}` writes no member, so it would read the fields of each case and \
+        pass over the `impl {protocol}` that `{own}` writes; write the members";
     AnyNoProtocol { p } "`any {p}` names no protocol: `any` stands before a protocol, and there is no \
         protocol `{p}`";
     AnyInUnion { p }

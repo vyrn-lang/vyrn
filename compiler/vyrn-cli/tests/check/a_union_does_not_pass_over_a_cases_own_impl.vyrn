@@ -1,0 +1,42 @@
+// A derived member reads the fields of each case, so a case that writes its own would be
+// passed over: a secret would be printed. A union inside the union counts too.
+import { print } from "std/io"
+
+type Secret = { text: String }
+
+type Nope = {}
+
+impl Show for Secret {
+    fn toString(self) -> String { return "(secret)" }
+}
+
+type Key = Secret | Nope
+
+impl Show for Key {}
+
+type Low = {}
+
+type High = {}
+
+type Level = Low | High
+
+impl Show for Level {
+    fn toString(self) -> String {
+        return match self {
+            Low => "low",
+            High => "high",
+        }
+    }
+}
+
+type Lost = { path: String }
+
+type Any = Lost | Level
+
+fn main() -> Int64 {
+    let k: Key = Secret { text: "hunter2" }
+    let a: Any = Low
+    print("\{a}")
+    print(k)
+    return 0
+}

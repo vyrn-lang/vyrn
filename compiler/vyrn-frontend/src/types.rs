@@ -2824,6 +2824,27 @@ pub fn cases<'a>(ty: &'a Type, types: &'a dyn Decls) -> Option<Cow<'a, [Type]>> 
     distinct.then_some(Cow::Owned(out))
 }
 
+/// The first type under the union `ty` that `is` answers true of: a member, or a union or an
+/// alias on the way to one, which [`written_cases`] leaves out.
+pub fn under_union(ty: &Type, types: &dyn Decls, is: &dyn Fn(&Type) -> bool) -> Option<Type> {
+    fn go(ty: &Type, types: &dyn Decls, is: &dyn Fn(&Type) -> bool, depth: usize) -> Option<Type> {
+        let inside = |t: &Type| matches!(t, Type::Union(_) | Type::Named(_) | Type::App(..));
+        let base = match ty {
+            Type::Union(_) => ty.clone(),
+            _ => based(ty, types, inside).filter(|_| depth < MAX_DEPTH)?,
+        };
+        let parts = match base {
+            Type::Union(ms) => ms,
+            alias => vec![alias],
+        };
+        (parts.into_iter()).find_map(|m| match is(&m) {
+            true => Some(m),
+            false => go(&m, types, is, depth + 1),
+        })
+    }
+    go(ty, types, is, 0)
+}
+
 /// [`cases`] in the order they are written, which a derived member counts
 /// them in: `Low | High` derives an order with `Low` first.
 pub fn written_cases(ty: &Type, types: &dyn Decls) -> Option<Vec<Type>> {

@@ -1248,6 +1248,18 @@ fn check_accum_inner(
                         out.push(cerr_at!(imp.line, at, UnionNotForwarded, protocol, ty, why));
                         break;
                     }
+                    if let Some(own) = crate::ctor::passed_over(program, imp, &decls) {
+                        let (protocol, ty) = (&imp.protocol, &imp.ty);
+                        out.push(cerr_at!(
+                            imp.line,
+                            imp.head_span(),
+                            UnionPassesOver,
+                            protocol,
+                            ty,
+                            own
+                        ));
+                        break;
+                    }
                     out.push(cerr_at!(
                         imp.line,
                         imp.head_span(),

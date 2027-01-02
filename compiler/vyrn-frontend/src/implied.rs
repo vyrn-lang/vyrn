@@ -251,7 +251,7 @@ impl Implied<'_> {
             _ => crate::types::written_cases(ty, self.decls).unwrap_or_default(),
         };
         // The derivation reads a case's fields, so it would pass over the
-        // members a case writes itself.
+        // members a case writes itself, or a union it came in by.
         let writes = |case: &Type| {
             let own = self.impls.get(protocol, case, self.decls);
             own.is_some_and(|i| !i.derived)
@@ -263,9 +263,8 @@ impl Implied<'_> {
             own.is_some_and(|i| !i.derived)
         };
         if cases.is_empty()
-            || cases
-                .iter()
-                .any(|c| hidden(c, here, self.decls) || writes(c))
+            || cases.iter().any(|c| hidden(c, here, self.decls))
+            || crate::types::under_union(ty, self.decls, &writes).is_some()
             || crate::prelude::required(self.protocols, protocol).any(apart)
         {
             return false;
