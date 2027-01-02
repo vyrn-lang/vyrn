@@ -108,6 +108,15 @@ export to "std/database/postgres", "std/database/mysql" fn queried<S: Speaks + S
     if seat.change != 0 {
         let mut line = taken(seat.change)?
         let r = await db.ask(line, q)
+        if line.state == 'I' {
+            leave(seat.change)
+            keep(seat.pool, line)
+            r?
+            return Err(SqlRefused {
+                code: "25P01",
+                why: "the query ended the transaction, and what came before it holds; MySQL does so at each change of a table",
+            })
+        }
         let i = changeAt(seat.change)
         if i >= 0 {
             changes[i].line.push(line)
@@ -145,7 +154,11 @@ export to "std/database/postgres", "std/database/mysql" fn changed<S: Speaks + S
     let change = Change { number: number, trap: onTrap(_ -> leave(number)) }
     changes.push(Open { number: number, line: [line] })
     let done = await work(db.seated(Seat { pool: seat.pool, change: number, depth: 1 }))
-    let mut end = taken(number)?
+    let last = taken(number)
+    if !last.isSuccess() && !done.isSuccess() {
+        return done
+    }
+    let mut end = last?
     // PostgreSQL answers a COMMIT of a failed transaction by undoing it, and
     // calls that no error.
     let failed = end.state == 'E'
@@ -292,6 +305,26 @@ fn ending(r: consume Result<Int64, SqlError>) -> String {
         Ok(_) => "",
         Err(e) => e.toString(),
     }
+}
+
+/// A change whose second statement ends the transaction, and whose work goes on.
+fn endedEarly(db: Fake, kept: Bool) -> Result<Int64, SqlError> {
+    return await changed(db, tx -> {
+        await queried(tx, sql"INSERT")?
+        let _ = await queried(tx, sql"CREATE")
+        let after = await queried(tx, sql"DELETE")
+        return if kept { Ok(0) } else { Err(SqlOffline("its own")) }
+    })
+}
+
+test "a query that ends the transaction is the last of it" {
+    let Ok(door) = await Listener.open("127.0.0.1", 0) else {
+        return
+    }
+    let db = faked(door)
+    assertEq(ending(await endedEarly(db, true)), "the transaction has ended (25P01)")
+    assertEq(ending(await endedEarly(db, false)), "its own")
+    assertEq(asked, "BEGIN;INSERT;CREATE;BEGIN;INSERT;CREATE;")
 }
 
 fn trapping(db: Fake) -> Int64 {
