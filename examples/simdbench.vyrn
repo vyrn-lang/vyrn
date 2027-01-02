@@ -833,4 +833,5 @@ fn main() -> Int64 {
     return 0
 }
 
+import { Real } from "std/math"
 import { float64Bits, float64FromBits } from "std/numbers"
