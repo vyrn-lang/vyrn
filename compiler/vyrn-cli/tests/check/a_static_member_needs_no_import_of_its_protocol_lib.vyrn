@@ -1,0 +1,11 @@
+export protocol Born {
+    fn born(n: Int64) -> Self
+    fn age(self) -> Int64
+}
+
+export type Dog = { years: Int64 }
+
+impl Born for Dog {
+    fn born(n: Int64) -> Dog { return Dog { years: n } }
+    fn age(self) -> Int64 { return self.years }
+}

@@ -1,0 +1,12 @@
+// The type names the member, whatever else the program loads. A dot call on a value needs
+// the protocol.
+import { Dog } from "./a_static_member_needs_no_import_of_its_protocol_lib"
+import { BigInt } from "std/bigint"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    let d = Dog.born(3)
+    print("\{d.years} \{BigInt.parse("12")}")
+    print(d.age())
+    return 0
+}

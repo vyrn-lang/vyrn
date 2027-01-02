@@ -834,6 +834,23 @@ pub fn home_links_on_mention(t: &str) -> bool {
 /// key, name)`, sorted: a dot call that spells the name links the home.
 pub static TYPE_HOME_FNS: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/type_home_fns.rs"));
 
+/// The members that the constructors a prelude protocol's `name` is generic over must have:
+/// `traverse<G<_>: Zip, ..>` calls the `zipWith` of what its function answers, and no syntax
+/// at the call says whose that is.
+pub fn asked_members(name: &str) -> impl Iterator<Item = &'static str> + '_ {
+    let members = |of: &'static str| PROTOCOLS.iter().filter(move |p| p.name == of);
+    let named = PROTOCOLS
+        .iter()
+        .flat_map(|p| p.members)
+        .filter(move |m| m.name == name);
+    (named.flat_map(|m| m.binder))
+        .filter(|(_, kind, _)| *kind == crate::ast::Kind::Ctor)
+        .flat_map(|(_, _, bounds)| *bounds)
+        .flat_map(move |b| members(b))
+        .flat_map(|p| p.members)
+        .map(|m| m.name)
+}
+
 fn bounded(mut f: Function, tp: &str, bound: &str) -> Function {
     f.type_bounds
         .insert(tp.to_string(), vec![Bounded::plain(bound)]);

@@ -1,0 +1,26 @@
+// No syntax at the call says whose `zipWith` joins the results, and nothing else in the
+// program names a member of `Option` or `Result`.
+import { assertEq } from "std/assert"
+
+fn half(x: Int64) -> Option<Int64> {
+    if x % 2 == 0 {
+        return Some(x / 2)
+    }
+    return None
+}
+
+fn share(x: Int64) -> Result<Int64, String> {
+    if x == 0 {
+        return Err("zero")
+    }
+    return Ok(12 / x)
+}
+
+test "each element's answer joins in its own constructor" {
+    assertEq("\{[2, 4].traverse(half)}", "Some { value: [1, 2] }")
+    assertEq("\{[2, 3].traverse(half)}", "None")
+    assertEq("\{[2, 3].traverse(share)}", "Ok { value: [6, 4] }")
+    assertEq("\{[2, 0].traverse(share)}", "Err { value: zero }")
+}
+
+fn main() -> Int64 { return 0 }

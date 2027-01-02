@@ -9464,6 +9464,11 @@ fn link(
             }
         }
         let check_name = |name: &str, line: usize, what: &str, errors: &mut Vec<Diagnostic>| {
+            // The type, which the module sees, names the member, and a type parameter's
+            // bound does: neither needs the protocol.
+            if what == STATIC {
+                return;
+            }
             let dot = what == "method";
             let what = if dot { "function" } else { what };
             // Resolve methods to their owning declarations. Same-named methods
@@ -9896,6 +9901,14 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                 };
                 if !heads.contains(t) && (head == Some(*t) || owns()) {
                     heads.push(*t);
+                }
+            }
+            for asked in crate::prelude::asked_members(name) {
+                let fns = crate::prelude::TYPE_HOME_FNS.iter();
+                for (t, _) in fns.filter(|(_, f)| *f == asked) {
+                    if !heads.contains(t) {
+                        heads.push(*t);
+                    }
                 }
             }
             true
@@ -11483,6 +11496,9 @@ fn is_ambient_arm(name: &str) -> bool {
         })
 }
 
+/// What [`RefNames`] calls `m` in `T.m(..)`.
+const STATIC: &str = "static member";
+
 /// The reference collector at each site of [`body_scope_descent`].
 struct RefNames<'a, 'b> {
     out: Vec<(Cow<'a, str>, usize, &'static str)>,
@@ -11547,11 +11563,10 @@ impl<'a> BodyVisit<'a> for RefNames<'a, '_> {
                             .push((format!("{recv}.{name}").into(), *line, "function"));
                     }
                 } else if !locals.contains(name) {
-                    // `F.wrap(x)` reaches a protocol member, as a dot call does.
-                    let noun = if matches!(form, CallForm::Method | CallForm::Static(_)) {
-                        "method"
-                    } else {
-                        "function"
+                    let noun = match form {
+                        CallForm::Method => "method",
+                        CallForm::Static(_) => STATIC,
+                        _ => "function",
                     };
                     self.out.push((name.into(), *line, noun));
                     // `f(x)` is also how method sugar `x.f()` arrives. For

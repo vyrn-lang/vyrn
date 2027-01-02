@@ -1,0 +1,1 @@
+a_static_member_needs_no_import_of_its_protocol.vyrn:10:0: `age` is a member of the protocol `Born`, which is not imported here: add `import { Born } from "./a_static_member_needs_no_import_of_its_protocol_lib"`
