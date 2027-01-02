@@ -1,0 +1,12 @@
+{
+  "main": "main.vyrn",
+  "libraries": {
+    "outside": {
+      "by": "std/foreign/c",
+      "headers": ["outside.h"],
+      "include": ["c"],
+      "sources": ["c/outside.c"],
+      "on": { "linux": { "link": ["dl"] } }
+    }
+  }
+}

@@ -36,6 +36,7 @@ struct program {
     u32 data;
     u32 entries[ENTRIES];  /* 0 for one the program does not have */
     u32 callbacks;         /* where the places of the functions stand that a library calls */
+    u32 dir;               /* the folder the program is locked into, "" for none */
 };
 
 #ifdef _WIN32
@@ -132,3 +133,4 @@ static void stop(const char* why);
 #define VYRN_PAR 1
 #define VYRN_TURNS 1
 #define VYRN_STACK program()->stack
+#define VYRN_DIR ((const char*)program() + program()->dir)

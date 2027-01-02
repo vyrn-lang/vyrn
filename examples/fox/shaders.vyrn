@@ -1,0 +1,72 @@
+/// What the GPU runs to draw the fox and the grass.
+
+import { Ink, Picture, Pixel, Placed, View, ink } from "std/graphics/scene"
+import { Bones } from "std/graphics/model"
+import { Light, ModelSurface, ShownModel } from "std/graphics/model-drawing"
+import { Vec3, Vec4 } from "std/graphics/vector"
+
+/// What one draw hands the shaders. `view` is the sun's while its shadows are drawn.
+export type World = {
+    export view: View,
+    export sun: View,
+    export eye: Vec3,
+    export light: Light,
+    export shadows: Picture,
+    export fox: ShownModel,
+    export bones: Bones,
+}
+
+export fn corner(world: World, i: Int64) -> ModelSurface {
+    return world.fox.corner(i, world.bones, 0, world.view)
+}
+
+export fn color(world: World, s: ModelSurface, pixel: Pixel) -> Ink {
+    let matter = world.fox.matter(s, pixel)
+    return ink(matter.lit(s.world, world.eye, world.light, sunlight(world, s.world)))
+}
+
+/// How near the pixel is to the sun, for the picture of shadows.
+export fn nearness(world: World, s: ModelSurface, pixel: Pixel) -> Ink {
+    let near = world.sun.place(s.world).z
+    return ink([near, near, near])
+}
+
+/// How much of the sun reaches `p`, from 0 to 1, by nine looks at the picture of shadows.
+fn sunlight(world: World, p: Vec3) -> Float32 {
+    let q = world.sun.place(p)
+    let mut sum: Float32 = 0.0
+    for i in 0..9 {
+        let x = q.x * 0.5 + 0.5 + Float32(i % 3 - 1) * 0.0006
+        let y = 0.5 - q.y * 0.5 + Float32(i / 3 - 1) * 0.0006
+        if world.shadows.sharp(x, y).x < q.z + 0.003 {
+            sum += 0.11111111
+        }
+    }
+    return sum
+}
+
+export type Ground = { export at: Vec4, export world: Vec3 }
+
+impl Placed for Ground {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+export fn groundCorner(world: World, i: Int64) -> Ground {
+    let x: Float32 = if i == 1 || i == 2 || i == 4 { 90.0 } else { -90.0 }
+    let z: Float32 = if i == 2 || i == 4 || i == 5 { -90.0 } else { 90.0 }
+    let p: Vec3 = [x + world.eye.x, 0.0, z + world.eye.z]
+    return Ground { at: world.view.place(p), world: p }
+}
+
+export fn haze() -> Vec3 { return [0.42, 0.55, 0.72] }
+
+/// Grass in squares of a meter, so that one sees the fox move.
+export fn groundColor(world: World, g: Ground, pixel: Pixel) -> Ink {
+    let away = (g.world - world.eye).length()
+    let fog = 1.0 - 1.0 / (1.0 + away * away * 0.003)
+    let square = Int32(g.world.x + 1000.0) + Int32(g.world.z + 1000.0)
+    let shade: Float32 = if square % 2 == 0 { 1.0 } else { 0.86 }
+    let green: Vec3 = [0.20, 0.27, 0.13]
+    let grass = green * (shade * (0.35 + sunlight(world, g.world) * 0.9))
+    return ink(grass.mix(haze(), fog))
+}

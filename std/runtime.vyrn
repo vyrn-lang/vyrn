@@ -1728,10 +1728,8 @@ fn typeUnder(fd: Int32, path: Addr) -> Int32 {
 /// `worse` keeps. WASI resolves every path under a
 /// preopened directory, so the preopens are tried from fd 3 until
 /// `fd_prestat_get` fails; the first that resolves the path wins. With no
-/// preopens (a browser) every path gives -1.
-///
-/// ponytail: no prefix matching against the preopens' names, so an absolute
-/// guest path opens only under a preopen mounted at `/`.
+/// preopens (a browser) every path gives -1. The path goes to the host as it is, also an
+/// absolute one: Vyrn's hosts open it, and another may refuse it.
 export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> Int32 {
     return openLike(path, oflags, rights, fdFlags, 0)
 }

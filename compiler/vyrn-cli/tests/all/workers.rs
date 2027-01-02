@@ -3,7 +3,7 @@
 //! natively and in the browser shim. The runs on `vyrn run` count the jobs its workers ended, so
 //! a silent fall back to the program's own thread fails here.
 
-use super::waits::on_every_host;
+use super::waits::{on_both_engines, on_every_host};
 use crate::common;
 use common::*;
 use std::path::{Path, PathBuf};
@@ -202,4 +202,41 @@ fn turns_in_place_give_what_they_give_in_order() {
         );
         assert_eq!(hosts, want, "{name}");
     }
+}
+
+/// A thread of `beside` and the program give each other values of any kind, a thread starts one of
+/// its own, and a program ends with a thread that never does. Nothing is left allocated.
+#[test]
+fn a_thread_that_stays_answers() {
+    let out = on(
+        &audited("beside.vyrn"),
+        "beside.vyrn",
+        2,
+        false,
+        Which::None,
+    );
+    assert_eq!((out.code, norm(&out.stderr)), (0, String::new()));
+    let want = "a=1 b=12 c=0 \na=2 b=0 c=2 \nfalse none\n35\ntrue late\nend\n";
+    assert_eq!(norm(&out.stdout), want);
+    let hosts = on_every_host(&workers_dir(), "beside.vyrn");
+    assert_eq!(hosts, format!("exit Some(0)\n{want}"));
+}
+
+/// What a thread of `beside` stopped with ends the program at its next use of the line, after
+/// the values the thread sent before. A page's host starts no thread.
+#[test]
+fn the_trap_of_a_thread_that_stays_is_the_programs() {
+    let out = on(
+        &audited("beside_trap.vyrn"),
+        "beside_trap.vyrn",
+        2,
+        false,
+        Which::None,
+    );
+    assert_eq!((out.code, norm(&out.stdout)), (1, "4\n".to_string()));
+    let err = norm(&out.stderr);
+    let want = "error: a thread of `beside` stopped: no half of 7 (beside_trap.vyrn:";
+    assert!(err.starts_with(want), "{err}");
+    let hosts = on_both_engines(&workers_dir(), "beside_trap.vyrn");
+    assert_eq!(hosts, format!("exit Some(1)\n4\n{err}"));
 }

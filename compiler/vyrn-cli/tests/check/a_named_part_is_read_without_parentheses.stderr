@@ -1,0 +1,2 @@
+a_named_part_is_read_without_parentheses.vyrn:9:5: cannot mutate a field of `p` (declared without `mut`)
+a_named_part_is_read_without_parentheses.vyrn:10:14: call to unknown function `x`

@@ -71,7 +71,10 @@ next, says where it ends. `hostJoin` answers -1 for a job that trapped or that
 no worker took, and the program runs that job itself. A program with a
 `parallel` loop also imports `hostTurns(block, n, jobs, room, own) -> done` and `hostHalt() -> 0`,
 and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.
-A host without threads answers 0 to `hostTurns`, and the loop runs in order. `vyrn run`, `serve`,
+A host without threads answers 0 to `hostTurns`, and the loop runs in order.
+A program that calls `beside` also imports `hostBeside(at, end) -> channel`, `hostLine() -> channel`,
+`hostSend(channel, at, end) -> sent`, `hostReceive(channel, wait) -> id` and `hostHangUp(channel) -> 0`.
+A host without threads answers 0 to `hostBeside`. `vyrn run`, `serve`,
 `test` and a native binary start up to `VYRN_WORKERS` threads, by default as
 many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
@@ -103,7 +106,7 @@ while the program loads.
 
 ## Commands
 
-### `vyrn run [file] [args...]`
+### `vyrn run [--dir folder] [file] [args...]`
 
 Compiles the file and runs it. Arguments after the file reach the program's
 `args()`. The process exits with `main`'s return value once every task has
@@ -112,6 +115,21 @@ ended; a trap prints one `error: ...` line on stderr and exits 1.
 `vyrn run --profile [file] [args...]` and `vyrn run --profile=time [file]
 [args...]` also measure the run: see [`vyrn profile`](#vyrn-profile-file). The
 flag counts only before the file, so a program can take its own `--profile`.
+
+A program may open any file that the user may. `--dir folder`, which also counts only
+before the file, locks it into one folder:
+
+- Paths still start at the working directory. A path that ends outside the folder is an
+  `OutsideFolder` error, also if `..` or a link leads there.
+- It starts no other program, because that one would not be locked.
+- It opens no Unix socket outside the folder. The network stays open.
+- A program that calls a library of C is refused, because C opens what it likes.
+- If the folder does not exist, the program does not start.
+
+`vyrn serve` takes the flag too. `vyrn build --dir folder` puts the lock into the
+executable: a relative folder counts from where the program is started. It is refused
+with `--target wasm`, where the wasm runtime decides what a module may open.
+
 `VYRN_FUEL=<file>` appends the fuel `_start` spent to a file.
 `VYRN_BUILD_PROFILE=1` prints the time of each compile phase.
 
@@ -360,7 +378,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--quick] [--clang]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick] [--clang] [--dir folder]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -523,7 +541,7 @@ Runs the root file's `bench "name" { ... }` blocks in declaration order.
 `--check` excludes `--json` and `--compare`. The harness is imported from
 `std/test/benchmark` and loaded with the program once, never merged into it.
 
-### `vyrn serve [file] [--port N] [--workers N]`
+### `vyrn serve [file] [--port N] [--workers N] [--dir folder]`
 
 Serves the file's `fn handle(req: Request) -> Response` over HTTP/1.1 on
 `127.0.0.1`. The default port is 8080, and `--port 0` takes a free one. The
@@ -695,6 +713,10 @@ an exported theorem by its statement and a protocol with the laws it states,
 and reads a parse, not a checked program. Output is byte-stable: every list is
 sorted, newlines are LF. The default output is `docs/api/`; `--std` documents
 the standard library.
+
+`index.md` lists the pages a run wrote. The next run removes those that no module has
+any more and says how many. A file the index does not list is your own: the run leaves
+it, and refuses, before it writes anything, to put a page in its place.
 
 `--verify` writes nothing and exits 1 if the output directory differs from what
 would be generated. CI runs `vyrn doc --std -o ../docs/api --verify`, so a
@@ -1364,6 +1386,8 @@ a dependency.
   promise of the result, settled when its task ends.
 - `vyrn-gpu.js`: runs kernels of `std/gpu` on the page's GPU through WebGPU. `wasi-min.js` loads it
   for a module that asks for a GPU. If the file or the GPU is missing, `Gpu.open()` is `None`.
+- `vyrn-sound.js`: the speakers of `std/sound/speakers`, and the worker that mixes for them.
+  `wasi-min.js` loads it for a module that plays sound.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.
 - `vyrn-nav.js`: soft navigation between server-rendered pages.
 - `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),

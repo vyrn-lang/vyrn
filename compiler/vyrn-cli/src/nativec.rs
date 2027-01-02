@@ -335,6 +335,13 @@ impl Native {
         self.compiled(&stem, text, &[])
     }
 
+    /// Returns the object that names the folder `dir` the program is locked into, "" for none.
+    pub fn locked(&self, dir: &str) -> Result<PathBuf, ()> {
+        let bytes: String = dir.bytes().map(|b| format!("\\{b:03o}")).collect();
+        let text = format!("const char vyrn_dir[] = \"{bytes}\";\n");
+        self.host_part("dir", &text)
+    }
+
     /// Returns what a module that speaks TLS links beside its host: the client
     /// ([`vyrn_codegen::toolchain::WASI_TLS_C`]), rustls-ffi's static library, and the
     /// roots' object. `extra` is a PEM certificate the roots end with: the test harness's
@@ -580,11 +587,13 @@ const PARTS: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/host-p
 /// The program of `module` as a finished executable, with no C compiled, or why it is none:
 /// `build.rs` made the host with this compiler. `foreign` are the C functions it calls. If they
 /// are of `libraries` that no host holds, a linker joins a host's objects with them. The next
-/// build of the program takes that host as it is.
+/// build of the program takes that host as it is. The program is locked into the folder `dir`,
+/// unless that is empty.
 pub fn ready(
     module: &[u8],
     foreign: &[vyrn_codegen::foreign::Row],
     libraries: &[vyrn_codegen::foreign::Built],
+    dir: &str,
 ) -> Result<Vec<u8>, Unready> {
     const HOSTS: [&[u8]; 2] = [
         include_bytes!(env!("VYRN_READY_HOST")),
@@ -632,7 +641,7 @@ pub fn ready(
     let threads = vyrn_frontend::par::threads();
     let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;
     let missing = vyrn_frontend::trap::extern_unavailable;
-    vyrn_x64::program::finish(&hosts, module, threads, stack, library, missing)
+    vyrn_x64::program::finish(&hosts, module, threads, stack, library, missing, dir)
         .map_err(Unready::Clang)
 }
 

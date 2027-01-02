@@ -215,7 +215,7 @@ impl IntoHole for crate::ast::Bounded {
         for (i, (a, t)) in self.fixes.iter().enumerate() {
             let open = if i == 0 { "<" } else { ", " };
             parts.push(Hole::Text(format!("{open}{a} = ")));
-            parts.push(Hole::Type(t.clone()));
+            parts.push(t.hole());
         }
         parts.push(Hole::Text(">".to_string()));
         Hole::Parts(parts)
@@ -318,6 +318,11 @@ rules! {
     ImplMissesAssociatedType { protocol, ty, name }
         "`impl {protocol} for {ty}` does not bind the associated type `{name}`: \
         add `type {name} = ..` (protocol `{protocol}` declares it)";
+    AssocIsConst { name, protocol, ty }
+        "`{name}` of protocol `{protocol}` is a constant of `{ty}`, not a type";
+    AssocIsType { name, protocol } "`{name}` of protocol `{protocol}` is a type, not a constant";
+    AssocSizeType { name, ty }
+        "`type {name}: {ty}` declares a constant, so it needs an integer type";
     AssocConstNotInteger { name, ty }
         "`let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`";
     AssocConstType { protocol, name, want, got }
@@ -434,9 +439,6 @@ rules! {
     OwnProjectionOfProtocol { ty, name, protocol }
         "`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax \
         reads it; declare it in `impl {protocol} for {ty}`";
-    OwnProjectionWrites { ty, name }
-        "`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; \
-        a place that a program writes is `atSet` of an `impl IndexStore for {ty}`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
         an optional projection needs a name of its own. An index that may miss \
@@ -663,6 +665,7 @@ rules! {
     ArrayLiteralNotArray { ty }
         "`[]` is an array literal, but {ty} is not an \
         array type";
+    LiteralLength { ty, takes, has } "`{ty}` takes {takes} elements, and this literal has {has}";
     InferEmptyArray {}
         "cannot infer the element type of `[]`; annotate it, \
         e.g. `let a: Array<Int64> = [];`";
@@ -1279,8 +1282,8 @@ rules! {
         also has {over}{why}"
         fix "do that work before or after the loop";
     LaneOutside { name, why }
-        "{name} reads what a device holds, and only a kernel may{why}"
-        fix "read it in a function or loop the device runs, or with a call that waits, such as \
+        "{name} reads or writes what a device holds, and only a kernel may{why}"
+        fix "do it in a function or loop the device runs, or read with a call that waits, such as \
         `await a.get(i)`";
     ElseLeaves { what }
         "`{what}` may not leave a region with an `else`: what the region changed is kept only where \
@@ -1517,6 +1520,12 @@ rules! {
     LazyWhere {}
         "a `lazy` field may not carry an inline `where`: name the \
         refinement type and defer that (`field: lazy Body`)";
+    PartShape { name }
+        "`{name}` is a named part, read as `v.{name}`: write it `fn {name}(modify self) -> modify T`, \
+        with a body of one `return` of a field or an element of `self`, which it names once";
+    PartOfItself { name } "the named part `{name}` is a place inside itself";
+    PartOutside { name, ty, len }
+        "`{ty}` has no `{name}`: it is an element past the end of an array of {len}";
     FreeFnCapability { name }
         "`fn {name}` cannot return a capability: a projection's result \
         is a place inside its receiver, and a free function has none. \

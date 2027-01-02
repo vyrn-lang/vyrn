@@ -1,7 +1,7 @@
 form	parser	checker	movecheck	own	lower	shared	wasm	editor	all
 Stmt::Let	3	5	0	0	5	0	0	0	13
 Stmt::Assign	2	7	0	0	4	0	0	0	13
-Stmt::Store	2	6	0	0	4	0	0	0	12
+Stmt::Store	2	8	0	0	4	0	0	0	14
 Stmt::Return	5	6	0	0	3	0	0	2	16
 Stmt::Break	2	1	0	0	1	0	0	0	4
 Stmt::Continue	1	1	0	0	1	0	0	0	3
@@ -11,7 +11,7 @@ Stmt::ForIn	2	4	0	0	4	0	0	0	10
 Stmt::Drop	1	5	0	0	2	0	0	0	8
 Stmt::Expr	3	3	0	0	5	0	0	0	11
 Stmt::Region	1	3	0	0	2	0	0	0	6
-Expr::Int	4	9	0	0	11	0	0	1	25
+Expr::Int	4	10	0	0	11	0	0	1	26
 Expr::Byte	2	4	0	0	7	0	0	1	14
 Expr::Float	2	5	0	0	5	0	0	1	13
 Expr::Bool	7	2	0	0	4	0	0	1	14
@@ -19,7 +19,7 @@ Expr::Str	4	3	0	0	11	0	0	2	20
 Expr::Var	19	39	1	0	69	0	0	0	128
 Expr::Unary	4	5	0	0	7	0	0	1	17
 Expr::Binary	10	4	0	0	17	0	0	0	31
-Expr::Call	24	29	1	0	67	0	0	0	121
+Expr::Call	24	30	1	0	67	0	0	0	122
 Expr::Match	7	5	0	0	17	0	0	0	29
 Expr::IfExpr	1	3	0	0	7	0	0	0	11
 Expr::Try	3	2	0	0	5	0	0	0	10
@@ -39,4 +39,4 @@ Pattern::Wild	0	2	0	0	5	0	0	0	7
 Pattern::Success	1	4	0	0	6	0	0	0	11
 Pattern::Failure	1	3	0	0	3	0	0	0	7
 Pattern::Other	1	3	0	0	3	0	0	0	7
-all	145	221	3	0	390	0	0	11	770
+all	145	225	3	0	390	0	0	11	774

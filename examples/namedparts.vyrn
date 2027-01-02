@@ -1,0 +1,63 @@
+// A named part of a type is a place inside a value, read and written as a field is: `p.x`.
+
+import { print } from "std/io"
+
+type Point<T, N: UInt32> = { parts: Array<T, N> }
+
+impl<T, N: UInt32> Point<T, N> {
+    fn x(modify self) -> modify T {
+        return self.parts[0]
+    }
+
+    fn y(modify self) -> modify T {
+        return self.parts[1]
+    }
+}
+
+type Car = { name: String, places: Array<Point<Int64, 2>> }
+
+// A part may be a part of a part, and a type may have several blocks of them.
+impl Car {
+    fn front(modify self) -> modify Point<Int64, 2> {
+        return self.places[0]
+    }
+}
+
+impl Car {
+    fn height(modify self) -> modify Int64 {
+        return self.front.y
+    }
+}
+
+fn double(n: modify Int64) {
+    n = n * 2
+}
+
+fn makes() -> Point<Int64, 2> {
+    return Point { parts: [7, 8] }
+}
+
+fn main() -> Int64 {
+    let mut p = Point { parts: [1.5, 2.5, 3.5] }
+    p.x = 4.0
+    p.y += p.x
+    print("\{p.x} \{p.y} \{p.parts[2]}")
+
+    let mut car = Car { name: "red", places: [Point { parts: [1, 2] }, Point { parts: [3, 4] }] }
+    car.front.x = 10
+    car.places[1].y = 20
+    car.height = 5
+    double(car.height)
+    print("\{car.places[0].parts[0]} \{car.front.y} \{car.places[1].y}")
+
+    // A part of a value that no name holds is read from that value.
+    print(makes().y)
+
+    // Parts of text and lists change in place too.
+    let mut words: Point<Array<String>, 2> = Point { parts: [["a"], ["b"]] }
+    words.x.push("c")
+    print(words.x.length)
+    let ys = car.places.map(q -> q.y)
+    print(ys)
+    return 0
+}

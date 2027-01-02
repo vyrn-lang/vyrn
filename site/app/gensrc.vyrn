@@ -48,7 +48,7 @@ export fn documentedStems(dir: String) -> Array<String> {
     for name in moduleStems(dir) {
         let spec = "std/" + name
         let closed = ("\n"
-            + (readFile(dir + "/" + name + ".vyrn") ?? "")).contains("\nexport module to ")
+            + (readFile(dir + "/" + name + ".vyrn") ?? "")).contains("\nexport module to")
         if !closed
                 && spec != "std/types/builtins"
                 && spec != "std/types/array-protocols"

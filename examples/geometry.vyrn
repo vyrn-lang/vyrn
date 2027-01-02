@@ -1,0 +1,49 @@
+/// Shapes, rays and the search for what is near: a small town with lamps, a wall and a mouse.
+
+import { Ball, Box, Capsule, distance, ray } from "std/geometry"
+import { Nearby } from "std/geometry/nearby"
+import { Transform } from "std/graphics/transform"
+import { Vec2 } from "std/graphics/vector"
+import { print } from "std/io"
+import { pow, sin } from "std/math"
+
+type Lamp = { name: String, at: Vec2 }
+
+fn main() -> Int64 {
+    // The same functions take a `Float64` and a `Float32`.
+    let small: Float32 = 0.5
+    print("\{sin(0.5)} \{sin(small)} \{pow(small, 3.0)}")
+
+    // A circle, a rectangle and a rounded line in a plane.
+    let wall = Capsule { a: [0.0, 0.0], b: [4.0, 0.0], radius: 0.5 }
+    print("to the wall: \{distance(wall, [2.0, 3.0])}")
+
+    // Which lamps are near?
+    let lamps = [
+        Lamp { name: "gate", at: [0.0, 0.0] },
+        Lamp { name: "well", at: [6.0, 1.0] },
+        Lamp { name: "mill", at: [9.0, 7.0] },
+    ]
+    let near = Nearby.of(lamps.map(lamp -> lamp.at))
+    for found in near.nearestOf([7.0, 2.0], 2) {
+        print("\{lamps[found.index].name} is \{found.distance} away")
+    }
+
+    // The first ball that a ray meets in space.
+    let balls = Nearby.of([
+        Ball { at: [0.0, 0.0, 9.0], radius: 1.0 },
+        Ball { at: [0.0, 0.5, 4.0], radius: 1.0 },
+    ])
+    if let Some(seen) = balls.first(ray([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])) {
+        print("ball \{seen.index} at \{seen.hit.distance}")
+    }
+
+    // Twice as large, and then 3 up. `back` undoes both.
+    let change = Transform.stretch([2.0, 2.0, 2.0]).then(Transform.move([0.0, 3.0, 0.0]))
+    let top = change.point([0.0, 1.0, 0.0])
+    print("\{top}")
+    if let Some(back) = change.back() {
+        print("\{back.point(top)}")
+    }
+    return 0
+}

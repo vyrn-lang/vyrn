@@ -5,7 +5,8 @@
 //!
 //! A [`Policy`] decides what the guest sees of this process. A program sees it
 //! as `wasmtime run --dir . --env ..` shows it (`vyrn-cli/tests/all/fixtures.rs`
-//! checks the two agree); a generator sees nothing ([`Policy::generator`]).
+//! checks the two agree), and [`Reach`] says which files beside; a generator sees
+//! nothing ([`Policy::generator`]).
 //! Enter through [`instantiate`]; read the outcome with [`exit_code`].
 
 use std::io::{Read, Write};
@@ -20,12 +21,11 @@ pub type Console = std::sync::Arc<dyn Fn(i32, &[u8]) + Send + Sync>;
 
 /// What the guest sees of this process, and how its run is bounded.
 pub struct Policy {
-    /// This process, as `wasmtime run --dir <root> --env ..` shows it: its
-    /// environment, `<root>` preopened as fd 3, stdin, the clocks and the random
-    /// source. `None` shows none of it: the environment is empty, the random call
-    /// fails, and the file, stdin and clock calls are not linked, so a guest that
-    /// reaches one traps.
-    pub ambient: Option<PathBuf>,
+    /// This process: its environment, its files as fd 3, stdin, the clocks and the
+    /// random source. `None` shows none of it: the environment is empty, the random
+    /// call fails, and the file, stdin and clock calls are not linked, so a guest
+    /// that reaches one traps.
+    pub ambient: Option<Reach>,
     /// Keeps standard output in [`Wasi::stdout`] instead of writing it through.
     pub capture_stdout: bool,
     /// Keeps standard error in [`Wasi::stderr`] instead of writing it through.
@@ -432,27 +432,98 @@ fn errno(e: &std::io::Error) -> i32 {
     }
 }
 
-/// A guest path under the preopen, or `None` when it leaves it: an absolute
-/// path, or more `..` than segments above it. The `wasmtime` CLI applies the
-/// same rule to `--dir .`.
-fn under_root(root: &Path, guest: &str) -> Option<PathBuf> {
-    if guest.starts_with('/') || guest.starts_with('\\') || Path::new(guest).is_absolute() {
-        return None;
+/// The files a program reaches: every one of this process, or those of one folder.
+/// The native host's twin is `reach` in `wasi_host.c`.
+#[derive(Clone, Default)]
+pub struct Reach {
+    /// The directory where a relative path starts.
+    pub start: PathBuf,
+    /// The folder the program is locked into, as [`Reach::locked`] resolves it.
+    lock: Option<PathBuf>,
+}
+
+impl Reach {
+    /// Every file, from the directory `start`.
+    pub fn all(start: PathBuf) -> Reach {
+        Reach { start, lock: None }
     }
-    let mut depth = 0i32;
-    for seg in guest.split(['/', '\\']) {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                depth -= 1;
-                if depth < 0 {
-                    return None;
+
+    /// The files of the folder `lock` alone, from the directory `start`.
+    pub fn locked(start: PathBuf, lock: &Path) -> std::io::Result<Reach> {
+        let lock = std::fs::canonicalize(start.join(lock))?;
+        if !lock.is_dir() {
+            return Err(std::io::ErrorKind::NotADirectory.into());
+        }
+        let lock = Some(lock);
+        Ok(Reach { start, lock })
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.lock.is_some()
+    }
+
+    /// The path the program calls `name`. In a locked program it has no link in it, so the
+    /// call that uses it stays in the folder; `follow` says whether that call would follow a
+    /// link at the end. The error is the errno that refuses it.
+    pub fn path(&self, name: &str, follow: bool) -> Result<PathBuf, i32> {
+        let path = self.start.join(name);
+        let Some(lock) = &self.lock else {
+            return Ok(path);
+        };
+        let (mut at, last) = match (follow, path.file_name(), path.parent()) {
+            (false, Some(last), Some(dir)) => (real(dir)?, Some(last)),
+            _ => (real(&path)?, None),
+        };
+        if !at.starts_with(lock) {
+            return Err(NOTCAPABLE);
+        }
+        at.extend(last);
+        // A separator at the end asks for a directory.
+        if name.ends_with(std::path::is_separator) {
+            at.push("");
+        }
+        Ok(at)
+    }
+}
+
+/// `path` with every link and `..` in it resolved. What does not exist stands after the part
+/// that does, as it was written. A link to nothing is refused: a call that creates a file would
+/// create the one it names.
+fn real(path: &Path) -> Result<PathBuf, i32> {
+    use std::path::Component;
+    let mut there = path;
+    let mut rest = Vec::new();
+    let mut real = loop {
+        // The parent of a relative path of one part is the empty path.
+        let look = match there.as_os_str().is_empty() {
+            true => Path::new("."),
+            false => there,
+        };
+        match std::fs::canonicalize(look) {
+            Ok(real) => break real,
+            Err(e) if matches!(errno(&e), NOENT | NOTDIR) => {
+                if std::fs::symlink_metadata(look).is_ok_and(|m| m.is_symlink()) {
+                    return Err(NOTCAPABLE);
                 }
+                let (Some(last), Some(dir)) = (there.components().next_back(), there.parent())
+                else {
+                    return Err(NOTCAPABLE);
+                };
+                rest.push(last);
+                there = dir;
             }
-            _ => depth += 1,
+            Err(e) => return Err(errno(&e)),
+        }
+    };
+    for part in rest.iter().rev() {
+        match part {
+            Component::Normal(name) => real.push(name),
+            // No system goes back out of a directory that is not there, but Windows
+            // takes the two parts out of the path.
+            _ => return Err(NOENT),
         }
     }
-    Some(root.join(guest))
+    Ok(real)
 }
 
 /// Fills `buf` from the OS random source (`getentropy`, or `BCryptGenRandom`
@@ -551,15 +622,16 @@ fn temp_mode(_temp: &std::fs::File, _to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// The path of `len` bytes at `path`, under the preopen `fd` that shows `root`,
-/// or the errno that refuses it. An empty path names nothing, as POSIX has it and the
-/// native host's calls answer; joined to the root it would name the root.
+/// The path of `len` bytes at `path`, under the preopen `fd` that shows `reach`,
+/// or the errno that refuses it ([`Reach::path`]). An empty path names nothing, as POSIX has it
+/// and the native host's calls answer; joined to the start it would name the start.
 fn at_path(
     data: &[u8],
-    root: &Path,
+    reach: &Reach,
     fd: i32,
     path: impl Address,
     len: i32,
+    follow: bool,
 ) -> Result<PathBuf, i32> {
     if fd != PREOPEN_FD {
         return Err(BADF);
@@ -569,11 +641,11 @@ fn at_path(
     if name.is_empty() {
         return Err(NOENT);
     }
-    under_root(root, name).ok_or(NOTCAPABLE)
+    reach.path(name, follow)
 }
 
 /// Links the calls `policy` serves: every `WASI_IMPORTS` call with an ambient
-/// root, and only the ones that read nothing of this process without one.
+/// process, and only the ones that read nothing of this process without one.
 fn link<X: 'static, A: Address>(
     linker: &mut Linker<Guest<X>>,
     policy: &Policy,
@@ -682,7 +754,7 @@ fn link<X: 'static, A: Address>(
         },
     )?;
 
-    let Some(root) = policy.ambient.clone() else {
+    let Some(reach) = policy.ambient.clone() else {
         // `std/runtime` then hashes a map's keys from fixed words.
         linker.func_wrap(wasi, "random_get", |_: A, _: i32| -> i32 { IO })?;
         return Ok(());
@@ -785,7 +857,7 @@ fn link<X: 'static, A: Address>(
         },
     )?;
 
-    let open_root = root.clone();
+    let opens = reach.clone();
     linker.func_wrap(
         wasi,
         "path_open",
@@ -801,7 +873,7 @@ fn link<X: 'static, A: Address>(
               out: A|
               -> i32 {
             let (data, host) = guest(&mut caller);
-            let full = match at_path(data, &open_root, dirfd, path, path_len) {
+            let full = match at_path(data, &opens, dirfd, path, path_len, true) {
                 Ok(p) => p,
                 Err(e) => return e,
             };
@@ -891,7 +963,7 @@ fn link<X: 'static, A: Address>(
         },
     )?;
 
-    let rename_root = root.clone();
+    let renames = reach.clone();
     linker.func_wrap(
         wasi,
         "path_rename",
@@ -904,8 +976,8 @@ fn link<X: 'static, A: Address>(
               new_len: i32|
               -> i32 {
             let (data, host) = guest(&mut caller);
-            let from = at_path(data, &rename_root, old_fd, old, old_len);
-            let to = at_path(data, &rename_root, new_fd, new, new_len);
+            let from = at_path(data, &renames, old_fd, old, old_len, false);
+            let to = at_path(data, &renames, new_fd, new, new_len, false);
             match (from, to) {
                 (Ok(from), Ok(to)) => {
                     let ready = match host.take_temp(&from) {
@@ -923,7 +995,7 @@ fn link<X: 'static, A: Address>(
     )?;
 
     // The calls about one path. Each answers what `std::fs` does with the path
-    // under the root.
+    // it names.
     type PathCall = fn(&Path) -> std::io::Result<()>;
     let calls: [(&str, PathCall); 3] = [
         ("path_create_directory", |p| std::fs::create_dir(p)),
@@ -931,13 +1003,13 @@ fn link<X: 'static, A: Address>(
         ("path_unlink_file", |p| std::fs::remove_file(p)),
     ];
     for (name, call) in calls {
-        let root = root.clone();
+        let reach = reach.clone();
         linker.func_wrap(
             wasi,
             name,
             move |mut caller: Caller<'_, Guest<X>>, fd: i32, path: A, len: i32| -> i32 {
                 let (data, host) = guest(&mut caller);
-                let at = at_path(data, &root, fd, path, len);
+                let at = at_path(data, &reach, fd, path, len, false);
                 let done = at.map(|p| {
                     drop(host.take_temp(&p));
                     call(&p)
@@ -951,7 +1023,7 @@ fn link<X: 'static, A: Address>(
         )?;
     }
 
-    let stat_root = root.clone();
+    let stats = reach.clone();
     linker.func_wrap(
         wasi,
         "path_filestat_get",
@@ -963,11 +1035,12 @@ fn link<X: 'static, A: Address>(
               out: A|
               -> i32 {
             let (data, _) = guest(&mut caller);
-            let full = match at_path(data, &stat_root, fd, path, len) {
+            let follow = flags & LOOKUP_SYMLINK_FOLLOW != 0;
+            let full = match at_path(data, &stats, fd, path, len, follow) {
                 Ok(p) => p,
                 Err(e) => return e,
             };
-            let meta = match flags & LOOKUP_SYMLINK_FOLLOW != 0 {
+            let meta = match follow {
                 true => std::fs::metadata(full),
                 false => std::fs::symlink_metadata(full),
             };
@@ -1155,7 +1228,7 @@ mod tests {
     #[test]
     fn a_program_gets_exactly_the_declared_wasi_calls() {
         let program = Policy {
-            ambient: Some(PathBuf::from(".")),
+            ambient: Some(Reach::default()),
             capture_stdout: false,
             capture_stderr: false,
             fuel: None,
@@ -1201,6 +1274,6 @@ mod tests {
             (wasi.stdout, wasi.stderr),
             (Some(Vec::new()), Some(Vec::new()))
         );
-        assert_eq!((policy.ambient, policy.fuel), (None, Some(7)));
+        assert!(policy.ambient.is_none() && policy.fuel == Some(7));
     }
 }

@@ -1433,11 +1433,11 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                     return Some(rule!(CallArity, shown, want, got));
                 }
                 // A type argument to a callee that declares none would look
-                // honoured if accepted. A method call reads none.
-                if !d.recv && !type_args.is_empty() && d.type_params == 0 {
+                // honoured if accepted.
+                if !type_args.is_empty() && d.type_params == 0 {
                     return Some(rule!(NoTypeParams, shown));
                 }
-                if !d.recv && type_args.len() > d.type_params {
+                if type_args.len() > d.type_params {
                     let (want, got) = (d.type_params, type_args.len());
                     return Some(rule!(TypeArity, name = shown, want, got));
                 }
@@ -3114,14 +3114,7 @@ impl<'a> Builder<'a> {
             Ok(None) => return Ok(None),
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
         };
-        let first = self.body.names.len();
-        for s in &p.prologue {
-            self.stmt(s, out)?;
-        }
-        // A refusal names the site, not the line of the projection's own module.
-        for n in &mut self.body.names[first..] {
-            n.line = line;
-        }
+        self.prologue(&p.prologue, line, out)?;
         // The yield is a borrow of the receiver (`-> read T`), so read it
         // through `Builder::place`: `Builder::rhs`'s field arm would take a
         // heap field out of the receiver. `check_places` refuses a yield that
@@ -3130,6 +3123,24 @@ impl<'a> Builder<'a> {
             return gap_d("a projection whose yield is not a place", method, line);
         }
         self.place(&p.place, out).map(Some)
+    }
+
+    /// Runs what stands before the place a projection yields at the site on `line`. A refusal
+    /// names the site, not the line of the projection's own module.
+    fn prologue(
+        &mut self,
+        stmts: impl IntoIterator<Item = &'a Stmt>,
+        line: usize,
+        out: &mut Vec<St>,
+    ) -> Result<(), Gap> {
+        let first = self.body.names.len();
+        for s in stmts {
+            self.stmt(s, out)?;
+        }
+        for n in &mut self.body.names[first..] {
+            n.line = line;
+        }
+        Ok(())
     }
 
     /// Notes `a[i]` of a type `of` with its own `at`, where [`Builder::inlined`] expands none.
@@ -3218,9 +3229,7 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<bool, Gap> {
-        for s in &p.prologue {
-            self.stmt(s, out)?;
-        }
+        self.prologue(&p.prologue, line, out)?;
         let cond = self.read_val(&p.miss, out)?;
         // The true edge is the miss: the source's `else`, the branch's edge 0.
         let mut miss = Vec::new();
@@ -4636,9 +4645,7 @@ impl<'a> Builder<'a> {
         let Some((last, prologue)) = blk.stmts.split_last() else {
             return gap("an `atSet` expansion with no store", line);
         };
-        for s in prologue {
-            self.stmt(s, out)?;
-        }
+        self.prologue(prologue, line, out)?;
         self.store_yielded(sid, name, base, leaf, k, last, value, line, col, out)
     }
 
@@ -4862,9 +4869,7 @@ impl<'a> Builder<'a> {
                 // The branch that picks an arm ran what stands before it.
                 let mut at = &p.place;
                 if !self.picks(at) {
-                    for s in &p.prologue {
-                        self.stmt(s, out)?;
-                    }
+                    self.prologue(&p.prologue, line, out)?;
                 }
                 while let Some(arm) = self.frame.picked.get(&at.id()) {
                     at = arm;
@@ -5742,13 +5747,10 @@ impl<'a> Builder<'a> {
                 let loops_alone = !ic.borrow && !ic.bound_by_let;
                 // A projection yields a place in the container, never its own
                 // element. A loop that takes its container owns each
-                // must-use element, which the body disposes of.
+                // element, which a `match` in the body may take apart.
                 let owned = self.owns(&ety)
                     && !projected
-                    && (streaming
-                        || loops_alone
-                            && (self.seed.contains(&ekey)
-                                || *consuming && self.proto.must_use(&ety)));
+                    && (streaming || loops_alone && (self.seed.contains(&ekey) || *consuming));
                 // Where every element left through the variable, the
                 // container's release frees the buffer alone, and nothing
                 // where the elements lie in the value itself (`Array<T, N>`).
@@ -6813,10 +6815,8 @@ impl<'a> Builder<'a> {
         self.frame
             .scope
             .push((vyrn_frontend::project::FOR_INDEX.to_string(), i));
-        let r = p
-            .prologue
-            .iter()
-            .try_for_each(|s| self.stmt(s, out))
+        let r = self
+            .prologue(&p.prologue, line, out)
             .and_then(|()| self.place(&p.place, out));
         self.frame.scope.truncate(mark);
         r
@@ -7122,6 +7122,7 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .map(|(p, b)| (p.clone(), b.clone())),
         );
+        crate::solve_consts(g, &self.program.impls, &mut subst);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -10268,9 +10269,7 @@ impl<'a> Builder<'a> {
         let Some((cond, places)) = vyrn_frontend::project::choice(pick) else {
             return gap("a pick that is no `if`", *line);
         };
-        for s in prologue {
-            self.stmt(s, out)?;
-        }
+        self.prologue(prologue, *line, out)?;
         let ty = self.ty_of(e)?.into_owned();
         let res = (ty != Type::Unit).then(|| self.temp(ty.clone(), *line));
         let cond = self.condition(cond, "if", *line, out)?;
@@ -10941,7 +10940,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Try(name.clone()), vs))
             }
             // A part crosses into its slot's type as a stored value does.
-            // The literal of a type with a `FromItems` impl is the call the
+            // The literal of a type with a `FromItems` or a `FromArray` impl is the call the
             // checker typed (`project::from_items`).
             Expr::ArrayLit { .. } if let Some(call) = self.array_call(e) => self.rhs(call, out),
             Expr::ArrayLit { elems, line, id: _ } => {
@@ -10960,10 +10959,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Array, vs))
             }
             Expr::StructLit {
-                name,
-                fields,
-                line,
-                id: _,
+                name, fields, line, ..
             } => {
                 let ty = self.ty_of(e).ok();
                 if let Some(to) = &ty {
@@ -11350,14 +11346,16 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let sum = match &*vyrn_frontend::types::resolved(&rt, &decls) {
             r @ Type::Enum(vs) if prelude::built_in(fallible.name(), r) => {
-                vyrn_frontend::sums::of_variants(vs)
+                vyrn_frontend::sums::of_variants(vs).map(|s| (s, vs[0].payload.first().cloned()))
             }
             _ => None,
         };
-        if let Some(sum) = sum {
+        if let Some((sum, takes)) = sum {
             if sum.variants[0].1.is_empty() {
                 return Ok(Some(self.nullary(sum.failure(), rt, line, out)?));
             }
+            // The return type may hold a wider failure, such as a union of more cases.
+            let v = self.fit(v, takes.as_ref(), line, out)?;
             let t = self.temp(rt.clone(), line);
             out.push(St::Let(
                 t,

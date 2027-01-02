@@ -143,8 +143,8 @@ fn a_written_parser_reports_a_broken_line_in_its_sentence() {
     let got = (report("./broken.toy"), report("./comma.toy"));
     let _ = std::fs::remove_dir_all(&dir);
     let want = (
-        vec!["error ./broken.toy:2:5 x cannot stand here".to_string()],
-        vec!["error ./comma.toy:1:7 Comma(at=2)".to_string()],
+        vec!["error\0./broken.toy:2:5\0x cannot stand here".to_string()],
+        vec!["error\0./comma.toy:1:7\0Comma(at=2)".to_string()],
     );
     assert_eq!(got, want);
 }

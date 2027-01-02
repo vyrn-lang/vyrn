@@ -16,8 +16,7 @@ void vyrn_stop(const char* why) {
 /* `vyrn_take` of `std/c/kept.h`. */
 void vyrn_x64_c_vyrn_take(const void* none, u64 at, u64 count, u64 release, u64 number, guest to, u32 n) {
     (void)none;
-    unsigned char* memory = enter_c();
-    leave_c();
+    unsigned char* memory = caller()->w2c_memory.data;
     if (n) memcpy(memory + to, (const void*)(uintptr_t)at, n);
     if (release) ((void (*)(void*, u64, u64))(uintptr_t)release)((void*)(uintptr_t)at, count, number);
 }
@@ -32,8 +31,7 @@ void vyrn_x64_c_vyrn_fail(const void* none, u64 why) {
 u64 vyrn_x64_c_vyrn_give(const void* none, guest from, u64 n) {
     (void)none;
     struct { void (*give)(void*); u64 n; u8 bytes[]; }* to = malloc(16 + n);
-    unsigned char* memory = enter_c();
-    leave_c();
+    unsigned char* memory = caller()->w2c_memory.data;
     if (!to) return 0;
     to->give = free;
     to->n = n;
@@ -46,7 +44,7 @@ u64 vyrn_x64_c_vyrn_give(const void* none, guest from, u64 n) {
 const void* vyrn_callback(u64 number, void** instance) {
     const struct program* p = program();
     const char* start = (const char*)p;
-    *instance = &g_inst;
+    *instance = caller();
     return start + ((const u32*)(start + p->callbacks))[number];
 }
 #endif
@@ -55,9 +53,11 @@ int32_t vyrn_gpu_work(const int64_t* table, int32_t words);
 
 u32 vyrn_x64_c_vyrn_gpu_work(const void* none, guest at, u32 words) {
     (void)none;
-    const int64_t* table = (const int64_t*)(enter_c() + at);
+    static uint32_t busy;
+    const int64_t* table = (const int64_t*)(caller()->w2c_memory.data + at);
+    vyrn_wait(&busy);
     u32 done = (u32)vyrn_gpu_work(table, (int32_t)words);
-    leave_c();
+    vyrn_wake(&busy);
     return done;
 }
 #endif

@@ -249,11 +249,11 @@ impl<'a> Lent<'a> {
     pub unsafe fn new(_: &'a Call, slots: *mut u64, k: usize, number: u64) -> Lent<'a> {
         unsafe extern "C" {
             fn vyrn_callback(number: u64, program: *mut *mut c_void) -> *const c_void;
-            static mut vyrn_lent: u32;
+            fn vyrn_lent() -> *mut u32;
         }
         let mut program = std::ptr::null_mut();
         unsafe {
-            vyrn_lent += 1;
+            *vyrn_lent() += 1;
             let call = vyrn_callback(number, &mut program) as usize;
             Lent { call, program: program as usize, at: slot(slots, k), number, of: PhantomData }
         }
@@ -292,9 +292,9 @@ impl Drop for Lent<'_> {
     #[inline(always)]
     fn drop(&mut self) {
         unsafe extern "C" {
-            static mut vyrn_lent: u32;
+            fn vyrn_lent() -> *mut u32;
         }
-        unsafe { vyrn_lent -= 1 }
+        unsafe { *vyrn_lent() -= 1 }
     }
 }
 

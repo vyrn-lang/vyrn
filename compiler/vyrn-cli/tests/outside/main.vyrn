@@ -1,0 +1,51 @@
+// A C library opens the memory of an array that a kernel made, with a Vulkan device of its own.
+
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, DeviceArray, Kernels } from "std/gpu/kernels"
+
+extern "outside" fn outside_add(
+    handle: Int64,
+    bytes: Int64,
+    device: String,
+    n: Int64,
+    by: Int32,
+) -> Int32
+
+fn sum(dev: Gpu, xs: DeviceArray<Int32>) -> Int32 {
+    return await dev.reduceKept(xs, 0, (a, b) -> a + b)
+}
+
+fn main() -> Int64 {
+    let onCpu = await Cpu.threads().keep(4, i -> i)
+    match await onCpu.share() {
+        Ok(_) => print("shared an array of the program"),
+        Err(why) => print(why),
+    }
+    let Some(dev) = Gpu.open() else {
+        return 1
+    }
+    let n = 100000
+    let mut xs = await dev.keep(n, i -> Int32(i % 7))
+    print("made \{await sum(dev, xs)}")
+    let Ok(shared) = await xs.share() else {
+        return 2
+    }
+    if outside_add(shared.handle, shared.bytes, shared.device, n, 10) == 0 {
+        return 3
+    }
+    print("added 10 \{await sum(dev, xs)}")
+    // The loop's turns write the same memory, so a second handle shows what they wrote.
+    await parallel i in dev.lanes(n) {
+        xs[i] = xs[i] * 2
+    }
+    let Ok(again) = await xs.share() else {
+        return 4
+    }
+    if outside_add(again.handle, again.bytes, again.device, n, 1) == 0 {
+        return 5
+    }
+    print("doubled, added 1 \{await sum(dev, xs)}")
+    print("last \{await xs.get(n - 1)}")
+    return 0
+}

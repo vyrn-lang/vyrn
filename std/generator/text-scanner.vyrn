@@ -169,7 +169,7 @@ impl Scanner {
         let start = self.pos
         while !self.atEnd() {
             let b = self.peek()
-            if b == stop && !isQuoteByte(self, b) {
+            if b == stop && !isQuoteByte(self, b) && !insideChar(b) {
                 return String.slice(self.src, start, self.pos) ?? panic(walked())
             }
             skipUnit(self)
@@ -214,7 +214,7 @@ impl Scanner {
             } else if b == open {
                 depth = depth + 1
                 self.advance()
-            } else if b == close {
+            } else if b == close && !insideChar(b) {
                 depth = depth - 1
                 if depth == 0 {
                     let inner = String.slice(self.src, start, self.pos) ?? panic(walked())
@@ -228,6 +228,11 @@ impl Scanner {
         }
         return String.slice(self.src, start, self.pos) ?? panic(walked())
     }
+}
+
+/// Whether `b` continues a character, so that a cut before it would split one.
+fn insideChar(b: Int64) -> Bool {
+    return b >= 128 && b < 192
 }
 
 fn isSpaceByte(b: Int64) -> Bool {
@@ -284,9 +289,9 @@ fn skipUnit(sc: modify Scanner) {
 }
 
 /// The reason every `slice` here is `?? panic(walked())`: a cursor position is
-/// 0, `sc.src.byteLength`, or the offset of a byte a loop compared against an
-/// ASCII constant. No loop can stop inside a multi-byte character, so `slice`
-/// cannot fail.
+/// 0, `sc.src.byteLength`, or the offset of a byte that starts a character: a loop
+/// stops at an ASCII constant, or at a caller's byte that [`insideChar`] allows, so
+/// `slice` cannot fail.
 fn walked() -> String {
     return "std/generator/text-scanner: the range came from walking this same string"
 }
@@ -298,6 +303,14 @@ test "until is string- and line-comment aware" {
     // A stop byte inside a line comment is skipped.
     let mut b = Scanner.new("head // ; not a stop\nreal ; here")
     assertEq(b.until(59), "head // ; not a stop\nreal ")
+}
+
+test "a stop inside a character is no stop" {
+    // 169 is the last byte of an e with an acute accent, and of the copyright sign.
+    let mut a = Scanner.new("a\u{e9}\u{a9}")
+    assertEq(a.until(169), "a\u{e9}\u{a9}")
+    let mut b = Scanner.new("(\u{e9})x")
+    assertEq(b.balanced(40, 169), "\u{e9})x")
 }
 
 test "balanced is nesting- and string-aware" {

@@ -18,7 +18,7 @@ An entry of a map: its key and its value.
 ## get
 
 ```vyrn
-fn get<K, V>(m: List<Entry<K, V>>, k: K) -> Option<V>
+fn get<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Option<V>
 ```
 
 `m[k]`: the value of `k`'s entry, or `None`.
@@ -26,7 +26,7 @@ fn get<K, V>(m: List<Entry<K, V>>, k: K) -> Option<V>
 ## has
 
 ```vyrn
-fn has<K, V>(m: List<Entry<K, V>>, k: K) -> Bool
+fn has<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> Bool
 ```
 
 `m.has(k)`.
@@ -34,7 +34,7 @@ fn has<K, V>(m: List<Entry<K, V>>, k: K) -> Bool
 ## set
 
 ```vyrn
-fn set<K, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>>
+fn set<K: Eq, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>>
 ```
 
 `m[k] = v`: updates `k`'s entry in place, or appends one.
@@ -42,7 +42,7 @@ fn set<K, V>(m: List<Entry<K, V>>, k: K, v: V) -> List<Entry<K, V>>
 ## remove
 
 ```vyrn
-fn remove<K, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>>
+fn remove<K: Eq, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>>
 ```
 
 `m.remove(k)`: the entries without `k`'s.
@@ -50,7 +50,7 @@ fn remove<K, V>(m: List<Entry<K, V>>, k: K) -> List<Entry<K, V>>
 ## keyList
 
 ```vyrn
-fn keyList<K, V>(m: List<Entry<K, V>>) -> List<K>
+fn keyList<K: Eq, V>(m: List<Entry<K, V>>) -> List<K>
 ```
 
 `m.keys()`: each entry's key, in insertion order.
@@ -58,7 +58,7 @@ fn keyList<K, V>(m: List<Entry<K, V>>) -> List<K>
 ## inList
 
 ```vyrn
-fn inList<K>(ks: List<K>, k: K) -> Bool
+fn inList<K: Eq>(ks: List<K>, k: K) -> Bool
 ```
 
 Whether an element of `ks` is `k`.

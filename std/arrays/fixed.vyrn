@@ -20,6 +20,9 @@ export intrinsic fn heaped<T, N: UInt32>(
     more: UInt32,
 ) -> Array<T>
 
+/// An inline array with a copy of `x` as each element: `let seen: Array<Bool, 64> = filled(false)`.
+export intrinsic fn filled<T: Copy, N: UInt32>(x: T) -> Array<T, N>
+
 /// Moves the elements of `a`, then `x`, into one inline array.
 export fn append<T, N: UInt32>(a: consume Array<T, N>, x: consume T) -> Array<T, N + 1> {
     return concat(a, [x])

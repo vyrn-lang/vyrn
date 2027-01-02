@@ -1,0 +1,105 @@
+// Reads `tone.flac`, which holds 440 Hz at 0.5 on the left and 660 Hz at 0.25 on the right, at 16,000
+// frames a second in blocks of 576. Then reads it damaged in many ways.
+import { readFileBytes } from "std/files"
+import { print } from "std/io"
+import { monotonic } from "std/time"
+import { FlacFile } from "std/sound/flac"
+import { damaged, farthest, starts } from "./tones"
+
+fn main() -> Int64 {
+    let Ok(data) = readFileBytes("tone.flac") else {
+        return 1
+    }
+    let Ok(sound) = FlacFile.sound(data.copy()) else {
+        return 2
+    }
+    print("\{sound.rate} \{sound.left.length} \{sound.right.length}")
+    print(farthest(sound.left, 440.0, 0.5) < 0.0001)
+    print(farthest(sound.right, 660.0, 0.25) < 0.0001)
+    let Ok(once) = FlacFile.open(data.copy()) else {
+        return 5
+    }
+    let Ok(again) = FlacFile.open(data.copy(), again: true) else {
+        return 6
+    }
+    print("\{starts(once, 100)} \{starts(again, 100) > 2}")
+    let mut played = 0
+    for round in 0..300 {
+        if let Ok(_) = FlacFile.sound(damaged(data, round)) {
+            played += 1
+        }
+    }
+    print(played > 0)
+    // One damaged block is silent, and the sound after it keeps its time.
+    let mut hurt = data.copy()
+    let middle = hurt.length / 2
+    hurt[middle] = hurt[middle] ^ 1
+    let Ok(rest) = FlacFile.sound(hurt) else {
+        return 3
+    }
+    let mut same = 0
+    for k in 0..sound.left.length {
+        if rest.left[k] == sound.left[k] && rest.right[k] == sound.right[k] {
+            same += 1
+        }
+    }
+    print("\{rest.left.length} \{same >= 4800 - 576 && same < 4800}")
+    // A tag at the end, and a missing end. Neither may make the file of 400 blocks slow to
+    // open. A search that sums each block to the end takes some 200 times as long as for a whole file.
+    let Ok(many) = readFileBytes("blocks.flac") else {
+        return 4
+    }
+    let mut tagged = many.copy()
+    for byte in "TAG".bytes() {
+        tagged.push(byte)
+    }
+    for _ in 0..125 {
+        tagged.push(0)
+    }
+    let mut whole: Int64 = 0
+    for file in [many.copy(), tagged, many.slice(0, many.length - 5)] {
+        let start = monotonic()
+        for _ in 0..200 {
+            if let Err(_) = FlacFile.open(file.copy()) {
+                return 5
+            }
+        }
+        let took = (monotonic() - start).toNanos()
+        if whole == 0 {
+            whole = took
+        }
+        let Ok(opened) = FlacFile.open(file.copy()) else {
+            return 6
+        }
+        let Ok(heard) = FlacFile.sound(file) else {
+            return 7
+        }
+        print("\{opened.duration().toMillis()} \{heard.left.length} \{took < whole * 30}")
+    }
+    // Bytes that only look like heads of long blocks. Ten times as many take no longer.
+    let (few, more) = (falseHeads(400), falseHeads(4000))
+    print(more < few * 5)
+    match FlacFile.open([1, 2, 3]) {
+        Ok(_) => print("read"),
+        Err(why) => print("\{why}"),
+    }
+    return 0
+}
+
+/// The nanoseconds to read a file of one good block and `count` heads of 65,535 frames whose sums are wrong.
+fn falseHeads(count: Int64) -> Int64 {
+    let mut file: Array<UInt8> = [
+        102, 76, 97, 67, 128, 0, 0, 34, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 11, 184, 0, 240,
+    ]
+    file.append(Array.filled(20, UInt8(0)))
+    file.append([255, 248, 112, 0, 0, 255, 254, 137, 0, 1, 0, 64, 212])
+    for _ in 0..count {
+        file.append([255, 248, 112, 0, 0, 255, 254, 137, 2, 1, 0, 192, 254])
+    }
+    file.append(Array.filled(140000, UInt8(1)))
+    let start = monotonic()
+    let Ok(_) = FlacFile.sound(file) else {
+        return 0
+    }
+    return (monotonic() - start).toNanos()
+}

@@ -3,9 +3,9 @@ test	1318	2
 why	1075	15
 bench	491	11
 dev	461	16
-(dispatch)	430	4
+(dispatch)	433	4
 build	391	20
-doc	298	9
+doc	347	10
 run	285	5
 serve, dev	281	5
 test, bench	269	0

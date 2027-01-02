@@ -1,0 +1,55 @@
+/// Ogg Vorbis files, read from the Vorbis I specification.
+///
+/// ```vyrn
+/// import { readFileBytes } from "std/files"
+/// import { Mixer } from "std/sound"
+/// import { VorbisFile } from "std/sound/vorbis"
+///
+/// fn playMusic(mixer: modify Mixer) -> Bool {
+///     let Ok(file) = readFileBytes("music.ogg") else { return false }
+///     let Ok(music) = VorbisFile.open(file, again: true) else { return false }
+///     mixer.stream(music, volume: 0.5)
+///     return true
+/// }
+/// ```
+///
+/// A file has one or two channels. Of a file with several streams, the first is read.
+
+import { NotSound, Sound, Source, wholeOf } from "std/sound"
+import { Decoder } from "std/sound/vorbis-packets"
+import { Duration } from "std/time/duration"
+
+/// A file that plays from its start to its end, as a `Source` for `mixer.stream`.
+export type VorbisFile = { decoder: Decoder }
+
+impl VorbisFile {
+    /// Reads the head of `file`. The music is decoded while it plays, and starts anew at its end if
+    /// `again` is true.
+    fn open(file: consume Array<UInt8>, again: Bool = false) -> Result<VorbisFile, NotSound> {
+        return match Decoder.open(file, again) {
+            Ok(decoder) => Ok(VorbisFile { decoder: decoder }),
+            Err(why) => Err(NotSound { why: why }),
+        }
+    }
+
+    /// The whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+    /// file can hold a long sound, so choose `most` for files from outside.
+    fn sound(
+        file: consume Array<UInt8>,
+        most: Int64 = 268435456,
+    ) -> Result<Sound, NotSound> {
+        let f = VorbisFile.open(file)?
+        return wholeOf(f, f.decoder.channels == 1, most)
+    }
+
+    /// How long the file plays once.
+    fn duration(self) -> Duration {
+        return Duration.millis(self.decoder.frames() * 1000 / self.decoder.hertz)
+    }
+}
+
+impl Source for VorbisFile {
+    fn rate(self) -> Int64 { return self.decoder.hertz }
+
+    fn next(modify self) -> Array<Float32> { return self.decoder.next() }
+}

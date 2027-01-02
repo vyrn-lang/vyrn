@@ -50,12 +50,12 @@ type TlsSide = Int64 where 0 <= value <= 2
 
 /// A TLS session and the socket it runs on, by their numbers. Its release says
 /// that no more bytes follow, and closes the two.
-type Channel = { session: Int64, socket: Int64, side: TlsSide }
+type TlsWire = { session: Int64, socket: Int64, side: TlsSide }
 
 /// The split sessions one of whose directions ended.
 let mut tlsHalfEnded: Map<Int64, Bool> = [:]
 
-impl Owned for Channel {
+impl Owned for TlsWire {
     fn release(consume self) {
         let whole = self.side == 0 || tlsHalfEnded.has(self.session)
         if whole {
@@ -173,7 +173,7 @@ fn readTls(session: Int64, socket: Int64, most: Int64) -> Result<Array<UInt8>, N
 }
 
 fn readTlsWithin(
-    c: Channel,
+    c: TlsWire,
     limit: Duration,
     most: Int64,
 ) -> Result<Option<Array<UInt8>>, NetError> {
@@ -186,14 +186,14 @@ fn readTlsWithin(
     }
 }
 
-fn writeTls(c: Channel, b: Array<UInt8>) -> Result<Bool, NetError> {
+fn writeTls(c: TlsWire, b: Array<UInt8>) -> Result<Bool, NetError> {
     await stepped(c.session, c.socket, [], b.copy())?
     return Ok(true)
 }
 
 /// A connection to a server that TLS encrypts. `peerHost` and `peerPort` are the
 /// address of the `Connection` under it.
-export type TlsConnection = { channel: Channel, export peerHost: String, export peerPort: Int64 }
+export type TlsConnection = { channel: TlsWire, export peerHost: String, export peerPort: Int64 }
 
 impl TlsConnection {
     /// Connects to `port` of `host` and speaks TLS from the first byte. The
@@ -225,7 +225,7 @@ impl TlsConnection {
         let made = netReply(await askTls(field("client") + field(host), bytes(roots ?? "")))?
         let session = Int64.parse(fieldText(made, 1)) ?? 0
         let t = TlsConnection {
-            channel: Channel { session: session, socket: takeSocket(c), side: 0 },
+            channel: TlsWire { session: session, socket: takeSocket(c), side: 0 },
             peerHost: at,
             peerPort: port,
         }
@@ -272,7 +272,7 @@ impl Socket for TlsConnection {
 
     fn directions(consume self) -> Directions {
         let mut c = self
-        let output = Channel { session: c.channel.session, socket: c.channel.socket, side: 2 }
+        let output = TlsWire { session: c.channel.session, socket: c.channel.socket, side: 2 }
         c.channel.side = TlsSide(1)
         return Directions {
             input: TlsInput { channel: consume c.channel },
@@ -281,9 +281,9 @@ impl Socket for TlsConnection {
     }
 }
 
-type TlsInput = { channel: Channel }
+type TlsInput = { channel: TlsWire }
 
-type TlsOutput = { channel: Channel }
+type TlsOutput = { channel: TlsWire }
 
 impl Input for TlsInput {
     fn read(self, most: ReadLimit) -> Result<Array<UInt8>, NetError> {

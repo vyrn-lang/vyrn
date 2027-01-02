@@ -202,10 +202,30 @@ VYRN_UNUSED static void vyrn_back(const struct vyrn_lent* l, uint64_t* slots) {
 }
 #else
 const void* vyrn_callback(uint64_t number, void** program);
-extern uint32_t vyrn_lent;
+uint32_t* vyrn_lent(void);
+void vyrn_wait(uint32_t* busy);
+void vyrn_wake(uint32_t* busy);
+extern uint32_t vyrn_beside;
+
+/* One thread at a time is in this library. Until the program starts a second one no call waits. A
+   function that the library calls may call it again, which `vyrn_depth` counts. */
+static uint32_t vyrn_busy;
+static _Thread_local uint32_t vyrn_depth;
+
+VYRN_UNUSED static inline void vyrn_enter(void) {
+    if (vyrn_depth++) return;
+    if (vyrn_beside) vyrn_wait(&vyrn_busy);
+    else vyrn_busy = 1;
+}
+
+VYRN_UNUSED static inline void vyrn_exit(void) {
+    if (--vyrn_depth) return;
+    if (vyrn_beside) vyrn_wake(&vyrn_busy);
+    else vyrn_busy = 0;
+}
 
 VYRN_UNUSED static void vyrn_leave(const char* why) {
-    vyrn_lent++;
+    ++*vyrn_lent();
     vyrn_stop(why);
 }
 

@@ -1330,3 +1330,70 @@ fn a_settled_generator_that_gained_a_default_still_takes_its_call() {
     );
     assert!(t.written().contains("return 103"));
 }
+
+/// A report may name any path and quote any text of the file there.
+#[test]
+fn a_report_shows_its_path_whole_and_no_control_character() {
+    let dir = common::scratch("report-path");
+    std::fs::create_dir_all(dir.join("my docs")).unwrap();
+    std::fs::write(dir.join("my docs/a.txt"), "x").unwrap();
+    let g = "import { report, Warning } from \"std/generator/diagnostics\"\n\
+        export gen fn g(p: String) -> Code {\n    \
+        return report(Warning, p, 1, 2, \"odd \\u{1b}[31m\") + vyrn\"export fn n() -> Int64 { return 1 }\"\n}\n";
+    std::fs::write(dir.join("g.vyrn"), g).unwrap();
+    let main = "import { g } from \"./g\"\nimport { n } from g(\"./my docs/a.txt\")\n\
+        fn main() -> Int64 { return n() }\n";
+    std::fs::write(dir.join("m.vyrn"), main).unwrap();
+    let out = common::vyrn()
+        .args(["check", "m.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = common::norm(&out.stderr);
+    assert!(
+        said.starts_with("my docs/a.txt:1:2: warning: odd \\u{1b}[31m\n"),
+        "{said}"
+    );
+}
+
+/// A field may be named as what the generator writes beside it.
+#[test]
+fn columns_of_a_field_named_capacity_run() {
+    let dir = common::scratch("columns-names");
+    let source =
+        "import { columns } from \"std/collections/columns\"\nimport { print } from \"std/io\"\n\
+        @columns\ntype Tank = { capacity: Int64, c: Int64, v: String, i: Int64, column1: Bool }\n\
+        fn main() -> Int64 {\n    let mut t = tankColumns(4)\n    \
+        pushTank(t, Tank { capacity: 1, c: 2, v: \"x\", i: 3, column1: true })\n    \
+        print(tankAt(t, 0))\n    return 0\n}\n";
+    std::fs::write(dir.join("m.vyrn"), source).unwrap();
+    let out = common::vyrn()
+        .args(["run", "m.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        common::norm(&out.stdout),
+        "Tank { capacity: 1, c: 2, v: x, i: 3, column1: true }\n",
+        "{}",
+        common::norm(&out.stderr)
+    );
+}
+
+#[test]
+fn columns_of_a_record_with_no_field_say_why() {
+    let dir = common::scratch("columns-empty");
+    let source = "import { columns } from \"std/collections/columns\"\n\
+        @columns\ntype Nothing = {}\nfn main() -> Int64 { return 0 }\n";
+    std::fs::write(dir.join("m.vyrn"), source).unwrap();
+    let out = common::vyrn()
+        .args(["check", "m.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = common::norm(&out.stderr);
+    assert!(
+        said.contains("`Nothing`, which has no field, so there is no column to lay out."),
+        "{said}"
+    );
+}

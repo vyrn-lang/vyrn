@@ -65,7 +65,7 @@ Concatenates the arrays `f` builds from each element, in order.
 impl Traverse for Array<_>
 ```
 
-### `fn traverse<G<_>, A, B>(self: Array<A>, f: fn(A) -> G<B>) -> G<Array<B>>`
+### `fn traverse<G: Zip, A, B>(self: Array<A>, f: fn(A) -> G<B>) -> G<Array<B>>`
 
 Applies `f` to every element and collects the results inside `G`:
 `G.zipWith` decides how two results combine, so a traverse into
@@ -157,7 +157,7 @@ calls of `cmp`, and `n - 1` if `self` is in order.
 ## Array.sortBy
 
 ```vyrn
-fn Array.sortBy<T, K>(self: Array<T>, key: fn(T) -> K) -> Array<T>
+fn Array.sortBy<T, K: Ord>(self: Array<T>, key: fn(T) -> K) -> Array<T>
 ```
 
 A stable sorted copy, ascending by a key of any ordered type. `key`
@@ -218,7 +218,7 @@ The position of the first element for which `pred` holds, or `None`.
 ## Array.groupBy
 
 ```vyrn
-fn Array.groupBy<T, K>(self: Array<T>, key: fn(T) -> K) -> Map<K, Array<T>>
+fn Array.groupBy<T, K: Hashable>(self: Array<T>, key: fn(T) -> K) -> Map<K, Array<T>>
 ```
 
 The elements in groups by `key`. The groups keep the order in which
@@ -227,7 +227,7 @@ their keys come, and each group the order of its elements.
 ## Array.includes
 
 ```vyrn
-fn Array.includes<T>(self: Array<T>, x: T) -> Bool
+fn Array.includes<T: Eq>(self: Array<T>, x: T) -> Bool
 ```
 
 Whether an element of `self` equals `x`.
@@ -235,7 +235,7 @@ Whether an element of `self` equals `x`.
 ## Array.indexOf
 
 ```vyrn
-fn Array.indexOf<T>(self: Array<T>, x: T) -> Option<Int64>
+fn Array.indexOf<T: Eq>(self: Array<T>, x: T) -> Option<Int64>
 ```
 
 The position of the first element that equals `x`, or `None`.

@@ -1,0 +1,56 @@
+/// Says what a model file holds: `vyrn run main.vyrn box.obj`.
+
+import { args } from "std/env"
+import { print } from "std/io"
+import { readFileBytes } from "std/files"
+import { openModel } from "std/graphics/gltf"
+import { Model, ModelRefused } from "std/graphics/model"
+import { readObj } from "./obj"
+import { readStl } from "./stl"
+
+/// Opens a model by the ending of its name. Every format gives the same `Model`.
+fn open(path: String) -> Result<Model, ModelRefused> {
+    let name = path.toLower()
+    if name.endsWith(".glb") || name.endsWith(".gltf") {
+        return openModel(path)
+    }
+    let Some(bytes) = file(path) else {
+        return Err(ModelRefused { place: path.copy(), why: "it cannot be read" })
+    }
+    if name.endsWith(".stl") {
+        return readStl(bytes)
+    }
+    let folder = path.slice(0, (path.lastIndexOf("/") ?? -1) + 1) ?? ""
+    return readObj(bytes, name -> file(folder + name))
+}
+
+fn file(path: String) -> Option<Array<UInt8>> {
+    return match readFileBytes(path) {
+        Ok(bytes) => Some(bytes),
+        Err(_) => None,
+    }
+}
+
+fn main() -> Int64 {
+    for path in args() {
+        match open(path) {
+            Err(e) => print("\{path}: \{e}"),
+            Ok(m) => {
+                let parts = m.parts()
+                print(
+                    "\{path}: \{parts.order.length / 3} triangles, \{parts.corners.length} corners",
+                )
+                let mut low = parts.corners[0].at
+                let mut high = low
+                for c in parts.corners {
+                    low = low.min(c.at)
+                    high = high.max(c.at)
+                }
+                let size = high - low
+                print("  \{size.x} by \{size.y} by \{size.z} meters")
+                print("  materials: \{parts.looks.length}, pictures: \{parts.pictures.length}")
+            }
+        }
+    }
+    return 0
+}

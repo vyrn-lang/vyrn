@@ -277,10 +277,13 @@ pub fn name_span(s: &str) -> Result<Span, String> {
     }
 }
 
-/// Returns the `Diag` span of one report, `<severity> <anchor> <message>`. The
-/// loader splits it at whitespace, and a report is one line.
+/// What stands between the parts of a report: the one character no path holds.
+pub const REPORT_SEP: char = '\0';
+
+/// Returns the `Diag` span of one report: severity, anchor and message, with
+/// [`REPORT_SEP`] between them. A report is one line.
 pub fn diag_span(severity: &str, anchor: &str, message: &str) -> Result<Span, String> {
-    let line = format!("{severity} {anchor} {message}");
+    let line = format!("{severity}{REPORT_SEP}{anchor}{REPORT_SEP}{message}");
     if line.contains(['\n', '\r']) {
         return Err(format!("a report is one line, and {line:?} is not"));
     }
@@ -1229,11 +1232,11 @@ pub fn island_verdicts(
     out
 }
 
-/// The 1-based line and byte column, and the sentence, of a report line
-/// `error :<line>:<col> <sentence>` that a report with an empty path writes.
+/// The 1-based line and byte column, and the sentence, of a report whose anchor
+/// is `:<line>:<col>`, which a report with an empty path writes.
 fn report_place(line: &str) -> Option<((usize, usize), String)> {
-    let (_, rest) = line.split_once(' ')?;
-    let (anchor, sentence) = rest.split_once(' ')?;
+    let (_, rest) = line.split_once(REPORT_SEP)?;
+    let (anchor, sentence) = rest.split_once(REPORT_SEP)?;
     let mut parts = anchor.rsplitn(3, ':');
     let col = parts.next()?.parse().ok()?;
     let line = parts.next()?.parse().ok()?;
@@ -1435,6 +1438,7 @@ pub fn translate(
     };
     let code = Expr::StructLit {
         id: crate::ast::Id::NEW,
+        alias: None,
         name: "CheckedCode".into(),
         fields: code.to_vec(),
         line: 0,

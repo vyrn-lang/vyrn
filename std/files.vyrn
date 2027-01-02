@@ -30,6 +30,9 @@ export type NotFound = { export path: String }
 /// The program may not do this at `path`.
 export type Denied = { export path: String }
 
+/// `path` leaves the folder that the program is locked into with `--dir`.
+export type OutsideFolder = { export path: String }
+
 /// The file at `path` is not UTF-8. `readFileBytes` reads it.
 export type NotText = { export path: String }
 
@@ -43,13 +46,14 @@ export type FileFault = { export path: String, export act: String }
 
 /// Why a file or a directory could not be used. It prints as a sentence that
 /// names the path.
-export type FileError = NotFound | Denied | NotText | AcrossDevices | FileFault
+export type FileError = NotFound | Denied | OutsideFolder | NotText | AcrossDevices | FileFault
 
 impl Show for FileError {
     fn toString(self) -> String {
         return match self {
             NotFound(path) => "cannot find `\{path}`",
             Denied(path) => "access to `\{path}` is denied",
+            OutsideFolder(path) => "`\{path}` is outside the folder this program is locked into",
             NotText(path) => "`\{path}` is not valid UTF-8",
             AcrossDevices(path) => "cannot rename `\{path}` across devices",
             FileFault(path, act) => "cannot \{act} `\{path}`",
@@ -61,10 +65,11 @@ impl Show for FileError {
 fn failed(errno: Int64, act: String, path: String) -> FileError {
     let at = path.copy()
     // By the names of `wasi_snapshot_preview1`: noent, acces, perm, notcapable (the
-    // path leaves the directories the program may reach), ilseq and xdev.
+    // path leaves the folder the program may reach), ilseq and xdev.
     return match errno {
         44 => NotFound { path: at },
-        2 | 63 | 76 => Denied { path: at },
+        2 | 63 => Denied { path: at },
+        76 => OutsideFolder { path: at },
         25 => NotText { path: at },
         75 => AcrossDevices { path: at },
         _ => FileFault { path: at, act: act.copy() },

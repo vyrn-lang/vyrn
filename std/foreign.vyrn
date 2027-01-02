@@ -97,7 +97,13 @@ export type PointerPlace = { export of: String, export maybe: Bool }
 /// In a native program, `const void* vyrn_callback(uint64_t number, void** program)` gives the
 /// function that makes the call. It takes `program` before the address. What the call says while
 /// it runs ends the program past the library, which may not go on then: add 1 to
-/// `uint32_t vyrn_lent` before the library's function and take it away after.
+/// what `uint32_t* vyrn_lent(void)` points at before the library's function and take it away after.
+/// It counts for the thread that asks.
+///
+/// A thread of `beside` may call a library too. `uint32_t vyrn_beside` is 0 until one was started.
+/// From then on `void vyrn_wait(uint32_t* busy)` waits until `busy` is 0 and sets it to 1, and
+/// `void vyrn_wake(uint32_t* busy)` sets it back, for a language whose functions ask for one thread
+/// at a time.
 ///
 /// In a loaded library, slot -1 holds the address of
 /// `int call(uint64_t number, uint64_t* slots)`, which takes the same numbers in `slots`, a float as

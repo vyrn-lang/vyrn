@@ -472,6 +472,9 @@ fn in_unit(r: &Recorded, unit: u32) -> Recorded {
         trapped: r.trapped.iter().map(at).collect(),
         owned: (r.owned.iter()).map(|(k, c)| (at(k), c.clone())).collect(),
         placed: (r.placed.iter()).map(|(k, p)| (at(k), p.clone())).collect(),
+        // A body that reads one holds a node of an expansion, and so has no entry.
+        parts: Default::default(),
+        part_stores: Default::default(),
         coercions: r.coercions.clone(),
         entered: r.entered.clone(),
     }

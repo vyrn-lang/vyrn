@@ -1,0 +1,24 @@
+import { Mixer, Sound } from "std/sound"
+import { Speakers } from "std/sound/speakers"
+import { sin } from "std/math"
+
+/// A tone that grows quiet over half a second.
+fn bell(hertz: Float64) -> Sound {
+    let mut samples: Array<Float32> = []
+    for i in 0..24000 {
+        let left = 1.0 - Float64(i) / 24000.0
+        samples.push(Float32(sin(Float64(i) * hertz * 6.2832 / 48000.0) * left * left))
+    }
+    return Sound.mono(48000, samples)
+}
+
+fn main() -> Int64 {
+    let Ok(speakers) = Speakers.open() else {
+        return 1
+    }
+    let mut mixer = Mixer.of()
+    let ding = mixer.add(bell(880.0))
+    mixer.play(ding, volume: 0.5)
+    await speakers.finish(mixer)
+    return 0
+}

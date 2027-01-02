@@ -1,0 +1,29 @@
+// `reduce` in each of its forms: of an array, of one the device holds, and of values no array holds.
+import { print } from "std/io"
+import { Device, Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+
+fn all(dev: Device, n: Int64) -> String {
+    let xs = await dev.keep(n, i -> i * 7919 % 1009)
+    let ys = Cpu.threads().fill(n, i -> Int32(i * 31 % 77))
+    let dot = await dev.reduceLanes(n, i -> xs[i] * Int64(ys[i]), 5, (a, b) -> a * 31 + b)
+    let most = await dev.reduceLanes(
+        n,
+        i -> (xs[i], i),
+        (0 - 1, 0),
+        (a, b) -> if b.0 > a.0 { b } else { a },
+    )
+    let kept = await dev.reduceKept(xs, 1, (a, b) -> a * 3 ^ b)
+    let host = await dev.reduce(ys, 2, (a, b) -> a * 5 + b)
+    return "\{dot} \{most.0} \{most.1} \{kept} \{host}"
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    for n in [0, 1, 2, 255, 256, 257, 513, 100000, 1048577] {
+        print(await all(dev, n))
+    }
+    let words = Cpu.threads().reduceLanes(600, i -> "\{i % 10}", "", (a, b) -> a + b)
+    print("\{words.byteLength}")
+    return 0
+}

@@ -6,10 +6,12 @@
 //! hashes each file the tool read for it, so a changed header, the system's
 //! included, builds it again.
 
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, PoisonError};
 
 use vyrn_codegen::foreign::{self as section, Built, Row, Step};
 use vyrn_frontend::ast::{Expr, Program};
@@ -447,6 +449,8 @@ pub type Back = unsafe extern "C" fn(number: u64, slots: *mut u64) -> std::ffi::
 /// A program's libraries, loaded for the process's life.
 pub struct Loaded {
     calls: Vec<Call>,
+    /// What keeps two threads out of the library of each.
+    locks: Vec<&'static Mutex<()>>,
 }
 
 extern "C" {
@@ -568,6 +572,17 @@ pub fn to_link(rows: &[Row]) -> Option<&str> {
     Some(&row.library)
 }
 
+/// Refuses a library of C that `rows` call in a program that is locked into a folder, unless
+/// `vyrn` holds it: its code opens what it likes.
+pub fn keeps_lock(rows: &[Row]) -> Result<(), String> {
+    match to_link(rows) {
+        None => Ok(()),
+        Some(library) => Err(format!(
+            "the library `{library}` of C can open any file, so `--dir` cannot lock this program"
+        )),
+    }
+}
+
 /// Whether `module` is one of std.
 fn of_std(module: &str) -> bool {
     manifest::std_root().is_some_and(|root| {
@@ -575,30 +590,31 @@ fn of_std(module: &str) -> bool {
     })
 }
 
-/// The instances of a program run on several threads, and nothing says that its
-/// libraries may.
-static ONE: Mutex<()> = Mutex::new(());
-
-fn one() -> MutexGuard<'static, ()> {
-    ONE.lock().unwrap_or_else(PoisonError::into_inner)
+/// The instances of a program run on several threads, and nothing says that a
+/// library may: one at a time is in the library `name`.
+fn lock_of(name: &str) -> &'static Mutex<()> {
+    static LOCKS: Mutex<BTreeMap<String, &'static Mutex<()>>> = Mutex::new(BTreeMap::new());
+    let mut locks = LOCKS.lock().unwrap_or_else(PoisonError::into_inner);
+    (locks.entry(name.to_string())).or_insert_with(|| Box::leak(Box::default()))
 }
 
 thread_local! {
-    /// Whether this thread is in a library. A function that the program lends may call one again.
-    static INSIDE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The locks of the libraries this thread is in. A function that the program lends may call
+    /// one of them again.
+    static INSIDE: RefCell<Vec<&'static Mutex<()>>> = const { RefCell::new(Vec::new()) };
 }
 
 impl Loaded {
     /// Builds and loads `libraries`, which hold the functions of `rows`.
     pub fn open(rows: &[Row], libraries: &[Built]) -> Result<Loaded, String> {
+        let locks = rows.iter().map(|r| lock_of(&r.library)).collect();
         let held: Vec<Option<Call>> = rows.iter().map(built_in).collect();
         if let Some(calls) = held.iter().copied().collect() {
-            return Ok(Loaded { calls });
+            return Ok(Loaded { calls, locks });
         }
         let names = (held.iter().enumerate()).filter(|(_, h)| h.is_none());
         let names: Vec<String> = names.map(|(k, _)| section::symbol(k)).collect();
         let path = Tool::linker()?.linked(&[], &build(libraries)?, &names, true)?;
-        let _one = one();
         let lib = system::open(&path)?;
         let calls = (held.into_iter().enumerate())
             .map(|(k, held)| {
@@ -612,7 +628,7 @@ impl Loaded {
                 Ok(unsafe { std::mem::transmute::<*mut std::ffi::c_void, Call>(at) })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        Ok(Loaded { calls })
+        Ok(Loaded { calls, locks })
     }
 
     /// Calls function `k` on the program's memory at `memory`: `slots` holds its arguments,
@@ -625,15 +641,17 @@ impl Loaded {
         slots: &[u64],
         back: Back,
     ) -> Result<u64, String> {
-        let inside = INSIDE.replace(true);
-        let _one = (!inside).then(one);
+        let lock = self.locks[k];
+        let inside = INSIDE.with_borrow(|i| i.iter().any(|l| std::ptr::eq(*l, lock)));
+        let _one = (!inside).then(|| lock.lock().unwrap_or_else(PoisonError::into_inner));
+        INSIDE.with_borrow_mut(|i| i.push(lock));
         // One slot at least, for the result.
         let mut slots: Vec<u64> = [&[back as usize as u64], slots, &[0]].concat();
         // SAFETY: the emitter passed each address with the length its block
         // has, and the function reads as many slots as the import has values.
         // What the library does past that is what its declaration trusts.
         let said = unsafe { self.calls[k](memory, slots.as_mut_ptr().add(1)) };
-        INSIDE.set(inside);
+        INSIDE.with_borrow_mut(|i| i.pop());
         match said.is_null() {
             true => Ok(slots[1]),
             // SAFETY: a text that stays, as `std/foreign` asks.

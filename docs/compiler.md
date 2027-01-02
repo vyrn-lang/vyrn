@@ -1091,7 +1091,9 @@ calls, with structured rows of about 25 steps. Generics, lambdas and captured
 functions are resolved (`core::Target`), so a function that takes one is written
 once per target. A record is each scalar and array it holds, in memory order
 (`verdict::leaves`), so a function answers one value per number of its result, and an array of
-records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. The
+records has a `Layout` that says where each number stands (`layout::in_layout_order`). Each check no pass proved is an `If` around a `Fail`. A
+`parallel` loop inside another is a function of its own that a `ParallelCall` row calls once per number,
+and a fixed array its turns change is one of the outer function's `shared` arrays. The
 compiler's core stays private: a change to it moves `fncode.rs`, not a library.
 
 `with` is an exported `gen fn(CheckedCode) -> Translation`. The build runs it as it runs
@@ -1260,7 +1262,12 @@ elements are then on the device alone. The array's header says so: a length of 0
 and a capacity of the count below zero. So `a[i]` fails its bound and nothing
 else asks where an array is; `at` then asks the host to fill the block,
 and the header is an ordinary one from there on. The buffer stays, so the next
-kernel still copies nothing. With `how` 2 and 3 the array is away too, and the host
+kernel still copies nothing. A loop on one device that changes an array the device holds
+runs on a copy of the buffer, which takes the buffer's place once no lane failed (`stay`). The
+host says so in the binding's role (`VYRN_SPAN_STAYS`), and the emitter then writes the away header. For
+a loop on several devices the host first fills the block, and no device holds the array
+afterwards (`VYRN_SPAN_HERE`). A loop on the CPU asks for each array its turns index through
+`Away::Home` before them (`take_turns_home`), and makes the devices let go of those they write. With `how` 2 and 3 the array is away too, and the host
 waits for the kernel when it is asked for the elements. A release asks the host to forget it, and a memory with no
 number asks nothing. `get` asks for one element (`VYRN_ASKED_NEXT` with the count of them), which
 the host writes into its place in the block, and `arrayElement` reads it there although the
@@ -1381,7 +1388,7 @@ the waiting rules judge a lent function as one the caller runs itself. The modul
 `__vyrn_callback_<n>` for each type of such a value, and `vyrn_callback(n, ..)` of the host
 gives the library its machine code. If the lambda only passes its numbers on, the emitter
 stores the program's function itself (`Body::forwards`). A trap jumps over the library, so the host
-counts the calls that lend (`vyrn_lent`), and one inside them ends the process. The memory never moves (`vyrn-x64/src/memory.c`),
+counts the calls of each thread that lend (`vyrn_lent`), and one inside them ends the process. The memory never moves (`vyrn-x64/src/memory.c`),
 so what a library borrows stays where it is when such a function allocates.
 
 A function with `effects waits` crosses as two calls. The first, made at once, gives the
@@ -1656,6 +1663,14 @@ allocates nothing, so a type that copies also crosses. The import names are
 a job's image, `parRun` runs it and says where the image of the result starts, and `parEnd`
 says where that ends. The hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
+
+`beside` sends the image of a closure that never answers. `hostBeside` starts a
+thread for it, outside the count of workers, and returns the program's end of a
+channel: end 2k is the program's and 2k + 1 the thread's. A value sent is an image
+that the host keeps as a finished job, so the receiver takes it as it takes a
+result. `hostReceive` gives the job's id, 0 if nothing is there or the other end
+is gone, and a number below -1 for a trap, whose text is then the image. The
+release of a `Channel` calls `hostHangUp`.
 
 A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the
 count and the most threads. `vyrn_lower::lanes` states a `Raises::Lane` row

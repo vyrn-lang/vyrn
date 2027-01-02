@@ -6,7 +6,7 @@ and `readLine` reads a line.
 ## print
 
 ```vyrn
-fn print<T>(x: T) -> Unit effects writeOutput
+fn print<T: Show>(x: T) -> Unit effects writeOutput
 ```
 
 Writes `x` and a newline to standard output. `x` is a number, a `Bool`, a

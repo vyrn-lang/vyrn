@@ -40,6 +40,14 @@ type Denied = { path: String }
 
 The program may not do this at `path`.
 
+## OutsideFolder
+
+```vyrn
+type OutsideFolder = { path: String }
+```
+
+`path` leaves the folder that the program is locked into with `--dir`.
+
 ## NotText
 
 ```vyrn
@@ -69,7 +77,7 @@ such as `read`.
 ## FileError
 
 ```vyrn
-type FileError = NotFound | Denied | NotText | AcrossDevices | FileFault
+type FileError = NotFound | Denied | OutsideFolder | NotText | AcrossDevices | FileFault
 ```
 
 Why a file or a directory could not be used. It prints as a sentence that
@@ -94,7 +102,7 @@ The bytes of the file at `p`.
 ## writeFile
 
 ```vyrn
-fn writeFile<B>(p: String, b: B) -> Result<Bool, FileError>
+fn writeFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
 Creates or truncates the file at `p` and writes `b`, text or bytes.
@@ -103,7 +111,7 @@ Creates or truncates the file at `p` and writes `b`, text or bytes.
 ## appendFile
 
 ```vyrn
-fn appendFile<B>(p: String, b: B) -> Result<Bool, FileError>
+fn appendFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError>
 ```
 
 Writes `b`, text or bytes, at the end of the file at `p`, which is created if

@@ -4,8 +4,9 @@
 struct job;
 
 /* Starts the operation the packed `bytes` name, which stay the caller's until
-   `vyrn_job_end`. NULL where it did not start, and `reply` then says why. */
-struct job* vyrn_job_start(const uint8_t* bytes, size_t len, struct buf* reply);
+   `vyrn_job_end`. NULL where it did not start, and `reply` then says why: a program
+   that is `locked` into a folder starts no other, which would not be. */
+struct job* vyrn_job_start(const uint8_t* bytes, size_t len, int locked, struct buf* reply);
 /* Blocks until the operation is over, and fills `reply`. */
 void vyrn_job_wait(struct job* j, struct buf* reply);
 /* Ends the operation early, from any thread: `vyrn_job_wait` then returns. */

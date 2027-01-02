@@ -41,6 +41,24 @@ function `{name}` defined twice
 
 [Example](../compiler/vyrn-cli/tests/check/an_associated_type_no_member_names_is_bound_by_the_impl.vyrn)
 
+## AssocIsConst
+
+`{name}` of protocol `{protocol}` is a constant of `{ty}`, not a type
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
+## AssocIsType
+
+`{name}` of protocol `{protocol}` is a type, not a constant
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
+## AssocSizeType
+
+`type {name}: {ty}` declares a constant, so it needs an integer type
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
 ## AssocConstNotInteger
 
 `let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`
@@ -273,12 +291,6 @@ projection `{name}` returns a value, not a place: a `read`/`modify` result must 
 ## OwnProjectionOfProtocol
 
 `{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax reads it; declare it in `impl {protocol} for {ty}`
-
-[Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
-
-## OwnProjectionWrites
-
-`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; a place that a program writes is `atSet` of an `impl IndexStore for {ty}`
 
 [Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
 
@@ -889,6 +901,12 @@ cannot infer the type of `{name}`; add an annotation
 `[]` is an array literal, but {ty} is not an array type
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+
+## LiteralLength
+
+`{ty}` takes {takes} elements, and this literal has {has}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_of_another_length_is_no_value_of_a_fixed_one.vyrn)
 
 ## InferEmptyArray
 
@@ -2303,7 +2321,7 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
-[Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_job_that_sends_on_a_channel_is_refused.vyrn)
 
 ## ClaimEffects
 
@@ -2389,9 +2407,9 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 
 ## LaneOutside
 
-{name} reads what a device holds, and only a kernel may{why}
+{name} reads or writes what a device holds, and only a kernel may{why}
 
-- Fix: read it in a function or loop the device runs, or with a call that waits, such as `await a.get(i)`
+- Fix: do it in a function or loop the device runs, or read with a call that waits, such as `await a.get(i)`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r417_a_kept_array_read_outside_a_kernel.vyrn)
 
@@ -2928,6 +2946,24 @@ the `forall` frame of `{name}` needs an `intrinsic` declaration: the prover cann
 a `lazy` field may not carry an inline `where`: name the refinement type and defer that (`field: lazy Body`)
 
 [Example](../compiler/vyrn-cli/tests/check/row_lazy_where.vyrn)
+
+## PartShape
+
+`{name}` is a named part, read as `v.{name}`: write it `fn {name}(modify self) -> modify T`, with a body of one `return` of a field or an element of `self`, which it names once
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_is_one_place_of_self.vyrn)
+
+## PartOfItself
+
+the named part `{name}` is a place inside itself
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_is_one_place_of_self.vyrn)
+
+## PartOutside
+
+`{ty}` has no `{name}`: it is an element past the end of an array of {len}
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_past_the_end_is_refused.vyrn)
 
 ## FreeFnCapability
 

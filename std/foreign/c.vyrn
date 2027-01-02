@@ -315,9 +315,9 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
         \{functions}VYRN_UNUSED static inline const char* \{c.entry}_call(unsigned char* m, uint64_t* s) {
         (void)m;
         (void)s;
-        \{b.before}\{if inside { "vyrn_lent++;\n" } else { "" }}#line \{c.line} \{quoted(c.file)}
+        \{b.before}\{if inside { "++*vyrn_lent();\n" } else { "" }}#line \{c.line} \{quoted(c.file)}
         \{value};
-        \{if inside { "vyrn_lent--;\n" } else { "" }}\{check}\{b.after}\{result}return 0;
+        \{if inside { "--*vyrn_lent();\n" } else { "" }}\{check}\{b.after}\{result}return 0;
         }
         \{entry(c, loaded, lent)}
 
@@ -467,7 +467,7 @@ fn entry(c: ForeignCall, loaded: Bool, lent: String) -> String {
     if c.waits {
         return "uint64_t \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; uint64_t job = vyrn_later(\{c.entry}_call, m, s, \{all.length}); if (!job) vyrn_stop(VYRN_MEMORY); return job; }"
     }
-    return "\{ty} \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; vyrn_made(\{c.entry}_call(m, s)); return \{back}; }"
+    return "\{ty} \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; vyrn_enter(); const char* why = \{c.entry}_call(m, s); vyrn_exit(); vyrn_made(why); return \{back}; }"
 }
 
 /// The statement that makes the `call` of `c`, what checks its type, and what hands its result

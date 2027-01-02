@@ -33,7 +33,7 @@ const ENTRIES: [&str; 9] = [
 
 /// The globals `program.h` has room for, and the size of its `struct program`.
 const WORDS: usize = 8;
-const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len() + 4;
+const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len() + 8;
 
 /// The bytes of a cache line, where each function starts. A processor reads its code in parts
 /// of such a line, so how fast a loop runs does not depend on the functions before it.
@@ -90,7 +90,8 @@ fn behind(i: &Import, library: &impl Fn(&str) -> Option<String>) -> (String, Fir
 /// Of `hosts`, the first that has all the program calls serves it, or the last.
 /// `library` names the function of a library behind an import
 /// of C, if the host does not hold it under its own name. `stack` is what a worker's stack holds, and `missing`
-/// words the end of a program that calls a function only a browser page has.
+/// words the end of a program that calls a function only a browser page has. The program is
+/// locked into the folder `dir`, unless that is empty.
 ///
 /// # Errors
 ///
@@ -102,6 +103,7 @@ pub fn finish(
     stack: u64,
     library: impl Fn(&str) -> Option<String>,
     missing: impl Fn(&str) -> String,
+    dir: &str,
 ) -> Result<Vec<u8>, String> {
     let m = Module::read(wasm)?;
     // What an import calls.
@@ -118,8 +120,8 @@ pub fn finish(
     }
     let host = host?;
     match host.arch {
-        Arch::X64 => finish_for::<X64>(&host, &m, &of, threads, stack, missing),
-        Arch::A64 => finish_for::<A64>(&host, &m, &of, threads, stack, missing),
+        Arch::X64 => finish_for::<X64>(&host, &m, &of, threads, stack, missing, dir),
+        Arch::A64 => finish_for::<A64>(&host, &m, &of, threads, stack, missing, dir),
     }
 }
 
@@ -130,6 +132,7 @@ fn finish_for<T: Target>(
     threads: usize,
     stack: u64,
     missing: impl Fn(&str) -> String,
+    dir: &str,
 ) -> Result<Vec<u8>, String> {
     let abi = host.abi();
     if m.globals.len() > WORDS {
@@ -137,6 +140,9 @@ fn finish_for<T: Target>(
     }
     let bodies = bodies::<T>(m, threads)?;
     let mut data = data(m);
+    let dir_at = HEAD + data.len();
+    data.extend(dir.as_bytes());
+    data.push(0);
 
     // The symbols: the module's functions, the helpers, and
     // from `first_c` the host's.
@@ -216,7 +222,9 @@ fn finish_for<T: Target>(
     let mut own = head(m, stack, stack_pointer, nesting, |e| {
         entries[e].map_or(0, |k| starts[k] as u32)
     });
-    own.extend(((HEAD + table) as u32).to_le_bytes());
+    for at in [HEAD + table, dir_at] {
+        own.extend((at as u32).to_le_bytes());
+    }
     own.extend(data);
     // Nothing may lie between two parts of a PE file, so there the smallest page counts.
     let page = match host.form {
@@ -344,7 +352,7 @@ pub(crate) fn number(b: &[u8], at: usize, n: usize) -> u64 {
     u64::from_le_bytes(x)
 }
 
-/// The `struct program` of `program.h` but its last word. `entry` gives the place of an entry.
+/// The `struct program` of `program.h` but its last two words. `entry` gives the place of an entry.
 fn head(
     m: &Module,
     stack: u64,

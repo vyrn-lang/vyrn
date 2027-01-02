@@ -27,15 +27,11 @@
 #include <direct.h>
 #include <io.h>
 #include <malloc.h>
-#define vh_open _open
 #define vh_read _read
 #define vh_write _write
 #define vh_close _close
-#define vh_mkdir(p) _mkdir(p)
-#define vh_rmdir _rmdir
-#define vh_unlink _unlink
-#define vh_stat _stat64
-#define vh_lstat _stat64
+#define vh_lstat vh_stat
+typedef struct _stat64 vh_stat_t;
 #define VH_BINARY _O_BINARY
 #else
 #include <dirent.h>
@@ -52,6 +48,7 @@
 #define vh_unlink unlink
 #define vh_stat stat
 #define vh_lstat lstat
+typedef struct stat vh_stat_t;
 #define VH_BINARY 0
 #endif
 #include "wasm-rt.h"
@@ -137,15 +134,18 @@ struct desc {
 static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
-/* The module's libraries, `vyrn_foreign`: a call per function it imports, between these two. The
-   first waits until no other thread is in a library and gives the calling instance's memory. */
+/* The module's libraries, `vyrn_foreign`: a call per function it imports, on the memory of the
+   instance that calls, `caller`. */
 #ifdef VYRN_FOREIGN
-static unsigned char* enter_c(void);
-static void leave_c(void);
-/* How many calls run that lent a function of the program to a library. A trap then jumps over the
-   library's own functions, which may not go on after it, so it ends the whole program. */
-uint32_t vyrn_lent;
-#define LENT vyrn_lent
+static w2c_prog* caller(void);
+/* How many calls of this thread run that lent a function of the program to a library. A trap then
+   jumps over the library's own functions, which may not go on after it, so it ends the whole
+   program. */
+static WASM_RT_THREAD_LOCAL uint32_t t_lent;
+uint32_t* vyrn_lent(void) { return &t_lent; }
+#define LENT t_lent
+/* Whether a thread of `beside` was started, which may call a library too. */
+uint32_t vyrn_beside;
 #else
 #define LENT 0
 #endif
@@ -155,6 +155,21 @@ static uint64_t g_started;
 /* Whether this thread is a worker. Its instance prints nothing and ends no
    process: a job that traps is run again by the program, which says so. */
 static WASM_RT_THREAD_LOCAL int t_worker;
+#ifdef VYRN_PAR
+/* A worker's own instance. */
+static WASM_RT_THREAD_LOCAL w2c_prog t_inst;
+/* The end of its line that a thread of `hostBeside` holds, or 0. */
+static WASM_RT_THREAD_LOCAL uint32_t t_line;
+#endif
+
+/* The instance this thread runs, whose memory the addresses of its calls lie in. */
+static w2c_prog* mine(void) {
+#ifdef VYRN_PAR
+    if (t_line) return &t_inst;
+#endif
+    return &g_inst;
+}
+
 /* What a turn this thread runs in the program's memory says as it traps, and
    how much of it; NULL outside such a turn. */
 struct said {
@@ -181,13 +196,14 @@ static uint64_t mono_ns(void) {
 /* Each pending timer's deadline, in milliseconds since the start, and its id,
    on the logical clock of `vyrn-cli/src/wasmrun.rs`'s `Waits`: `g_now` is the
    deadline of the wake the module runs in, 0 before the first, so the time the
-   module computes never moves a later deadline. */
+   module computes never moves a later deadline. The timers are a heap: the one at
+   `k` is due no later than those at `2 * k + 1` and `2 * k + 2`. */
 struct timer {
     uint64_t at;
     int64_t id;
 };
 static struct timer* g_due;
-static uint32_t g_ndue;
+static uint32_t g_ndue, g_room_due;
 static int64_t g_next_wait = 1;
 static uint64_t g_now;
 
@@ -196,17 +212,42 @@ static uint64_t real_ms(void) {
     return (mono_ns() - g_started) / 1000000ull;
 }
 
+static int sooner(struct timer a, struct timer b) {
+    return a.at < b.at || (a.at == b.at && a.id < b.id);
+}
+
+/* Puts `t` into the free place `k`, or where it belongs above or below it. */
+static void settle(uint32_t k, struct timer t) {
+    for (uint32_t up; k && sooner(t, g_due[up = (k - 1) / 2]); k = up) g_due[k] = g_due[up];
+    for (uint32_t down; (down = 2 * k + 1) < g_ndue; k = down) {
+        if (down + 1 < g_ndue && sooner(g_due[down + 1], g_due[down])) down++;
+        if (!sooner(g_due[down], t)) break;
+        g_due[k] = g_due[down];
+    }
+    g_due[k] = t;
+}
+
+/* Takes the timer at `k` out. */
+static struct timer timer_out(uint32_t k) {
+    struct timer t = g_due[k];
+    if (k < --g_ndue) settle(k, g_due[g_ndue]);
+    return t;
+}
+
 /* A timer due `ms` after `g_now`; a negative `ms` is due now. */
 u64 w2c_vyrn__wait_sleep(struct w2c_vyrn__wait* w, u64 ms) {
     (void)w;
-    g_due = realloc(g_due, (g_ndue + 1) * sizeof *g_due);
-    if (!g_due) {
-        fputs("host: out of memory\n", stderr);
-        exit(1);
+    if (g_ndue == g_room_due) {
+        g_room_due = g_room_due * 2 + 16;
+        g_due = realloc(g_due, g_room_due * sizeof *g_due);
+        if (!g_due) {
+            fputs("host: out of memory\n", stderr);
+            exit(1);
+        }
     }
-    g_due[g_ndue].at = g_now + ((int64_t)ms > 0 ? ms : 0);
-    g_due[g_ndue].id = g_next_wait++;
-    return (u64)g_due[g_ndue++].id;
+    const struct timer t = {g_now + ((int64_t)ms > 0 ? ms : 0), g_next_wait++};
+    settle(g_ndue++, t);
+    return (u64)t.id;
 }
 
 #ifdef VYRN_OPS
@@ -268,7 +309,7 @@ void w2c_vyrn__wait_cancel(struct w2c_vyrn__wait* w, u64 id) {
 #endif
     for (uint32_t i = 0; i < g_ndue; i++) {
         if (g_due[i].id == (int64_t)id) {
-            g_due[i] = g_due[--g_ndue];
+            timer_out(i);
             return;
         }
     }
@@ -288,13 +329,7 @@ void w2c_vyrn__wait_done(struct w2c_vyrn__wait* w, u64 task, u32 status, u64 res
    time, or 0 when none is pending. `g_now` moves to its deadline. */
 static int64_t fire(void) {
     if (!g_ndue) return 0;
-    uint32_t k = 0;
-    for (uint32_t i = 1; i < g_ndue; i++) {
-        if (g_due[i].at < g_due[k].at || (g_due[i].at == g_due[k].at && g_due[i].id < g_due[k].id))
-            k = i;
-    }
-    struct timer t = g_due[k];
-    g_due[k] = g_due[--g_ndue];
+    const struct timer t = timer_out(0);
     for (uint64_t now = real_ms(); t.at > now; now = real_ms()) {
         uint64_t left = t.at - now;
 #ifdef _WIN32
@@ -312,7 +347,7 @@ static int64_t fire(void) {
    bounds; every import answers EBADF to NULL, the way the wasm engine's host
    answers a slice it cannot take. */
 static void* mem_at(guest off, uint64_t len) {
-    wasm_rt_memory_t* m = &g_inst.w2c_memory;
+    wasm_rt_memory_t* m = &mine()->w2c_memory;
     if (off > m->size || len > m->size - off) return NULL;
     return m->data + off;
 }
@@ -368,30 +403,6 @@ static uint32_t desc_new(void) {
     return PREOPEN_FD + 1 + g_ndesc++;
 }
 
-/* A guest path stays under the preopen: not absolute, and never more `..` than
-   segments above it. That is the capability rule the wasm engine applies to
-   `--dir .`. */
-static int under_root(const char* p, uint32_t len) {
-    if (len && (p[0] == '/' || p[0] == '\\')) return 0;
-#ifdef _WIN32
-    if (len >= 2 && p[1] == ':') return 0;
-#endif
-    int depth = 0;
-    uint32_t i = 0;
-    while (i <= len) {
-        uint32_t j = i;
-        while (j < len && p[j] != '/' && p[j] != '\\') j++;
-        uint32_t n = j - i;
-        if (n == 2 && p[i] == '.' && p[i + 1] == '.') {
-            if (--depth < 0) return 0;
-        } else if (n > 1 || (n == 1 && p[i] != '.')) {
-            depth++;
-        }
-        i = j + 1;
-    }
-    return 1;
-}
-
 /* The path bytes at `at`, NUL-terminated in a fresh buffer, or NULL when they
    are out of bounds or hold a NUL, which would cut the path short. */
 static char* path_at(guest at, uint32_t len) {
@@ -404,9 +415,229 @@ static char* path_at(guest at, uint32_t len) {
     return s;
 }
 
+#ifdef _WIN32
+/* `s` as UTF-8, which every string of the module is. */
+static char* utf8(const WCHAR* s) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    char* out = malloc((size_t)n);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, out, n, NULL, NULL);
+    return out;
+}
+
+/* `s`, which is UTF-8, for the calls that take any letter: those that take bytes read
+   them in the machine's code page. */
+static WCHAR* wide(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    WCHAR* out = malloc((size_t)n * sizeof *out);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, out, n);
+    return out;
+}
+
+/* Returns what `call` answers about the path `p`, which it has as `w`. */
+#define ON_PATH(p, call)   \
+    WCHAR* w = wide(p);    \
+    int answer = (call);   \
+    int why = errno;       \
+    free(w);               \
+    errno = why;           \
+    return answer
+
+static int vh_open(const char* p, int flags, int mode) { ON_PATH(p, _wopen(w, flags, mode)); }
+static int vh_mkdir(const char* p) { ON_PATH(p, _wmkdir(w)); }
+static int vh_rmdir(const char* p) { ON_PATH(p, _wrmdir(w)); }
+static int vh_unlink(const char* p) { ON_PATH(p, _wunlink(w)); }
+static int vh_stat(const char* p, vh_stat_t* st) { ON_PATH(p, _wstat64(w, st)); }
+#endif
+
 static int is_dir(const char* path) {
+    vh_stat_t st;
+    return vh_stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+}
+
+/* The folder the program is locked into, from `--dir` of its build, as the program head
+   names it, or an empty text for none. */
+#ifndef VYRN_DIR
+extern const char vyrn_dir[];
+#define VYRN_DIR vyrn_dir
+#endif
+
+/* That folder with every link resolved, or NULL. `main` sets it before the program starts. */
+static char* g_lock;
+
+int vyrn_locked(void) { return g_lock != NULL; }
+
+static int is_sep(char c) {
+#ifdef _WIN32
+    if (c == '\\') return 1;
+#endif
+    return c == '/';
+}
+
+/* What is at `path`, with every link and `..` resolved, in a fresh buffer; NULL with
+   `errno` if nothing is. */
+static char* resolved(const char* path) {
+#ifdef _WIN32
+    WCHAR* w = wide(path);
+    HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    DWORD e = GetLastError();
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ENOENT : EACCES;
+        return NULL;
+    }
+    DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, 0);
+    WCHAR* out = n ? malloc(n * sizeof *out) : NULL;
+    if (out) n = GetFinalPathNameByHandleW(h, out, n, 0);
+    CloseHandle(h);
+    char* real = out && n ? utf8(out) : NULL;
+    free(out);
+    errno = EACCES;
+    return real;
+#else
+    return realpath(path, NULL);
+#endif
+}
+
+/* Whether a link is at `path`, to something or to nothing. */
+static int is_link(const char* path) {
+#ifdef _WIN32
+    WCHAR* w = wide(path);
+    DWORD a = GetFileAttributesW(w);
+    free(w);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
     struct stat st;
-    return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+}
+
+/* The length of `p` up to its last part, whose own length is in `part`, with no separator at
+   the end but the one that names a root. */
+static size_t before_last(const char* p, size_t n, size_t* part) {
+    while (n && is_sep(p[n - 1])) n--;
+    size_t at = n;
+    while (at && !is_sep(p[at - 1])) at--;
+    *part = n - at;
+    size_t up = at;
+    while (up && is_sep(p[up - 1])) up--;
+#ifdef _WIN32
+    if (up == 2 && p[1] == ':') return at > up ? up + 1 : up;
+#endif
+    return up ? up : at ? 1 : 0;
+}
+
+/* `n` bytes of `a`, a separator and `m` bytes of `b`, in a fresh buffer. */
+static char* joined(const char* a, size_t n, const char* b, size_t m) {
+    char* out = malloc(n + m + 2);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    memcpy(out, a, n);
+#ifdef _WIN32
+    /* The resolved path starts with a mark after which `/` is a letter. */
+    if (n && !is_sep(out[n - 1])) out[n++] = '\\';
+#else
+    if (n && !is_sep(out[n - 1])) out[n++] = '/';
+#endif
+    memcpy(out + n, b, m);
+    out[n + m] = 0;
+    return out;
+}
+
+/* The first `n` bytes of `path` with every link and `..` resolved, in a fresh buffer; NULL
+   with the refusal in `rc`. What does not exist stands after the part that does, as it was
+   written. A link to nothing is refused: a call that creates a file would create the one it
+   names. The twin is `real` in `wasi.rs`. */
+static char* real_path(const char* path, size_t n, uint32_t* rc) {
+    size_t part, up = before_last(path, n, &part);
+    while (n > 1 && is_sep(path[n - 1]) && part) n--;
+    char* here = joined("", 0, n ? path : ".", n ? n : 1);
+    char* real = resolved(here);
+    int e = real ? 0 : errno;
+    int link = e && is_link(here);
+    free(here);
+    if (real) return real;
+    *rc = wasi_errno(e);
+    if (e != ENOENT && e != ENOTDIR) return NULL;
+    if (link || !part) {
+        *rc = E_NOTCAPABLE;
+        return NULL;
+    }
+    size_t end = n;
+    while (end && is_sep(path[end - 1])) end--;
+    const char* last = path + end - part;
+    char* dir = real_path(path, up, rc);
+    if (!dir || (part == 1 && *last == '.')) return dir;
+    /* No system goes back out of a directory that is not there, but Windows takes the two
+       parts out of the path. */
+    if (part == 2 && last[0] == '.' && last[1] == '.') {
+        free(dir);
+        *rc = E_NOENT;
+        return NULL;
+    }
+    char* out = joined(dir, strlen(dir), last, part);
+    free(dir);
+    return out;
+}
+
+/* The path a call uses for `name`, which it frees: `name` itself, or in a locked program one
+   with no link in it, so the call stays in the folder. `follow` says whether the call would
+   follow a link at the end. NULL with the refusal in `rc` if it leaves the folder. The twin
+   is `Reach::path` in `wasi.rs`. */
+static char* reach(char* name, int follow, uint32_t* rc) {
+    if (!g_lock || !*name) return name;
+    size_t n = strlen(name), part, up = before_last(name, n, &part), end = n;
+    while (end && is_sep(name[end - 1])) end--;
+    const char* last = name + end - part;
+    int dots = (part == 1 && *last == '.') || (part == 2 && last[0] == '.' && last[1] == '.');
+    int whole = follow || !part || dots;
+    char* at = real_path(name, whole ? n : up, rc);
+    size_t k = strlen(g_lock);
+    if (at && (strncmp(at, g_lock, k) || (at[k] && !is_sep(at[k]) && !is_sep(g_lock[k - 1])))) {
+        free(at);
+        at = NULL;
+        *rc = E_NOTCAPABLE;
+    }
+    if (at && !whole) {
+        char* all = joined(at, strlen(at), last, part);
+        free(at);
+        at = all;
+    }
+    /* A separator at the end asks for a directory. */
+    if (at && is_sep(name[n - 1])) {
+        char* all = joined(at, strlen(at), "", 0);
+        free(at);
+        at = all;
+    }
+    free(name);
+    return at;
+}
+
+int vyrn_reaches(const char* path) {
+    uint32_t rc;
+    char* at = reach(joined("", 0, path, strlen(path)), 1, &rc);
+    free(at);
+    return at != NULL;
+}
+
+/* Locks the program into the folder its build names, if any. */
+static void lock_in(void) {
+    if (!*VYRN_DIR) return;
+    g_lock = resolved(VYRN_DIR);
+    if (g_lock && is_dir(g_lock)) return;
+    fprintf(stderr, "error: cannot lock the program into %s: %s\n", VYRN_DIR,
+            g_lock ? "it is no folder" : strerror(errno));
+    exit(1);
 }
 
 static uint8_t filetype(unsigned mode) {
@@ -475,18 +706,24 @@ static int list_dir(struct desc* d, const char* path) {
     push_ent(d, ".", FILETYPE_DIRECTORY);
     push_ent(d, "..", FILETYPE_DIRECTORY);
 #ifdef _WIN32
-    char pat[MAX_PATH + 4];
-    snprintf(pat, sizeof pat, "%s\\*", path);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pat, &fd);
+    char* all = malloc(strlen(path) + 3);
+    if (!all) return E_IO;
+    sprintf(all, "%s\\*", path);
+    WCHAR* pat = wide(all);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    free(pat);
+    free(all);
     if (h == INVALID_HANDLE_VALUE) return is_dir(path) ? E_IO : E_NOENT;
     do {
-        if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
         uint8_t kind = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? FILETYPE_SYMBOLIC_LINK
                      : (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)   ? FILETYPE_DIRECTORY
                                                                           : FILETYPE_REGULAR_FILE;
-        push_ent(d, fd.cFileName, kind);
-    } while (FindNextFileA(h, &fd));
+        char* name = utf8(fd.cFileName);
+        push_ent(d, name, kind);
+        free(name);
+    } while (FindNextFileW(h, &fd));
     FindClose(h);
 #else
     DIR* dir = opendir(path);
@@ -734,6 +971,15 @@ static int temp_mode(int fd, const char* to) {
 }
 #endif
 
+/* The path at `at` under the preopen `fd`, in a buffer the caller frees, or
+   NULL with the errno that refuses it in `rc` (`reach`). */
+static char* named(uint32_t fd, guest at, uint32_t len, int follow, uint32_t* rc) {
+    *rc = E_BADF;
+    if (fd != PREOPEN_FD) return NULL;
+    char* name = path_at(at, len);
+    return name ? reach(name, follow, rc) : NULL;
+}
+
 uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__preview1* w,
                                                 uint32_t dirfd, uint32_t dirflags,
                                                 guest path, uint32_t path_len,
@@ -742,13 +988,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
                                                 guest out) {
     (void)w;
     (void)dirflags;
-    if (dirfd != PREOPEN_FD) return E_BADF;
-    char* name = path_at(path, path_len);
-    if (!name) return E_BADF;
-    if (!under_root(name, path_len)) {
-        free(name);
-        return E_NOTCAPABLE;
-    }
+    uint32_t refused;
+    char* name = named(dirfd, path, path_len, 1, &refused);
+    if (!name) return refused;
     int rc;
     if (oflags & OFLAGS_DIRECTORY) {
         uint32_t fd = desc_new();
@@ -816,21 +1058,19 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
                                                   uint32_t old_len, uint32_t new_fd,
                                                   guest new_, uint32_t new_len) {
     (void)w;
-    if (old_fd != PREOPEN_FD || new_fd != PREOPEN_FD) return E_BADF;
-    char* from = path_at(old, old_len);
-    char* to = path_at(new_, new_len);
-    int rc;
-    if (!from || !to) {
-        rc = E_BADF;
-    } else if (!under_root(from, old_len) || !under_root(to, new_len)) {
-        rc = E_NOTCAPABLE;
-    } else {
+    uint32_t rc;
+    char* from = named(old_fd, old, old_len, 0, &rc);
+    char* to = from ? named(new_fd, new_, new_len, 0, &rc) : NULL;
+    if (to) {
 #ifdef _WIN32
         /* `rename` refuses an existing target on Windows; the engine's host
            replaces it, as POSIX does. */
-        rc = MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? E_SUCCESS : E_IO;
+        WCHAR *before = wide(from), *after = wide(to);
+        rc = MoveFileExW(before, after, MOVEFILE_REPLACE_EXISTING) ? E_SUCCESS : E_IO;
+        DWORD e = GetLastError();
+        free(before);
+        free(after);
         if (rc != E_SUCCESS) {
-            DWORD e = GetLastError();
             rc = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? E_NOENT
                : e == ERROR_ACCESS_DENIED                               ? E_ACCES
                                                                         : E_IO;
@@ -847,30 +1087,20 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
     return rc;
 }
 
-/* The path at `at` under the preopen `fd`, in a buffer the caller frees, or
-   NULL with the errno that refuses it in `rc`. */
-static char* named(uint32_t fd, guest at, uint32_t len, uint32_t* rc) {
-    *rc = E_BADF;
-    if (fd != PREOPEN_FD) return NULL;
-    char* name = path_at(at, len);
-    if (!name || under_root(name, len)) return name;
-    free(name);
-    *rc = E_NOTCAPABLE;
-    return NULL;
-}
-
 uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
     struct w2c_wasi__snapshot__preview1* w, uint32_t fd, guest path, uint32_t len) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, 0, &rc);
     if (!name) return rc;
     rc = vh_mkdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
 #ifdef _WIN32
     /* The C library says of a path that is too long what it says of a missing directory,
        and `createDir` would then make each directory above it. A directory's whole path has
        at most 247 characters, and one past 32,767 has no length here. */
-    DWORD whole = rc == E_NOENT ? GetFullPathNameA(name, 0, NULL, NULL) : 1;
+    WCHAR* w = wide(name);
+    DWORD whole = rc == E_NOENT ? GetFullPathNameW(w, 0, NULL, NULL) : 1;
+    free(w);
     if (!whole || whole > 248) rc = E_IO;
 #endif
     free(name);
@@ -881,7 +1111,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_remove_directory(
     struct w2c_wasi__snapshot__preview1* w, uint32_t fd, guest path, uint32_t len) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, 0, &rc);
     if (!name) return rc;
     rc = vh_rmdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
     free(name);
@@ -893,7 +1123,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot
                                                        uint32_t len) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, 0, &rc);
     if (!name) return rc;
 #ifndef _WIN32
     int temp = temp_take(name);
@@ -916,9 +1146,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapsho
                                                         guest out) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, flags & LOOKUP_SYMLINK_FOLLOW, &rc);
     if (!name) return rc;
-    struct vh_stat st;
+    vh_stat_t st;
     int bad = flags & LOOKUP_SYMLINK_FOLLOW ? vh_stat(name, &st) : vh_lstat(name, &st);
     rc = bad ? wasi_errno(errno) : E_SUCCESS;
     free(name);
@@ -1046,7 +1276,7 @@ uint32_t w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__prev
 static int overflowed(int trap) {
     return trap == WASM_RT_TRAP_EXHAUSTION ||
            (trap == WASM_RT_TRAP_OOB &&
-            *w2c_prog_0x5F_stack_pointer(&g_inst) >= g_inst.w2c_memory.size);
+            *w2c_prog_0x5F_stack_pointer(mine()) >= mine()->w2c_memory.size);
 }
 
 #ifdef VYRN_WAKE
@@ -1085,9 +1315,7 @@ static uint32_t g_late;
 static int deliver_reply(void) {
     int64_t ms = -1;
     if (g_ndue) {
-        uint64_t at = g_due[0].at, real = real_ms();
-        for (uint32_t i = 1; i < g_ndue; i++)
-            if (g_due[i].at < at) at = g_due[i].at;
+        const uint64_t at = g_due[0].at, real = real_ms();
         ms = at > real ? (int64_t)(at - real) : 0;
     }
     if (ms != 0) {
@@ -1179,8 +1407,9 @@ static void guarded_turns(void) {
 #endif
 
 #if defined VYRN_FOREIGN && !defined VYRN_PAR
-static unsigned char* enter_c(void) { return g_inst.w2c_memory.data; }
-static void leave_c(void) {}
+static w2c_prog* caller(void) { return &g_inst; }
+void vyrn_wait(uint32_t* busy) { *busy = 1; }
+void vyrn_wake(uint32_t* busy) { *busy = 0; }
 #endif
 
 #ifdef VYRN_PAR
@@ -1192,6 +1421,10 @@ static void leave_c(void) {}
 static SRWLOCK g_board = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_queued = CONDITION_VARIABLE_INIT;
 static CONDITION_VARIABLE g_ended = CONDITION_VARIABLE_INIT;
+static CONDITION_VARIABLE g_told = CONDITION_VARIABLE_INIT;
+#ifdef VYRN_FOREIGN
+static CONDITION_VARIABLE g_left = CONDITION_VARIABLE_INIT;
+#endif
 #define LOCK() AcquireSRWLockExclusive(&g_board)
 #define UNLOCK() ReleaseSRWLockExclusive(&g_board)
 #define WAIT(c) SleepConditionVariableSRW(&(c), &g_board, INFINITE, 0)
@@ -1202,6 +1435,10 @@ static CONDITION_VARIABLE g_ended = CONDITION_VARIABLE_INIT;
 static pthread_mutex_t g_board = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_queued = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_ended = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_told = PTHREAD_COND_INITIALIZER;
+#ifdef VYRN_FOREIGN
+static pthread_cond_t g_left = PTHREAD_COND_INITIALIZER;
+#endif
 #define LOCK() pthread_mutex_lock(&g_board)
 #define UNLOCK() pthread_mutex_unlock(&g_board)
 #define WAIT(c) pthread_cond_wait(&(c), &g_board)
@@ -1210,7 +1447,8 @@ static pthread_cond_t g_ended = PTHREAD_COND_INITIALIZER;
 #endif
 
 /* A job, then its result: a span of one instance's memory, by the address it
-   had there. Only a worker touches a running job. */
+   had there. Only a worker touches a running job. A value sent on a line is a
+   job that is done. */
 struct job {
     struct job* next;
     uint32_t id;
@@ -1218,8 +1456,12 @@ struct job {
     guest at, len;
     uint8_t* bytes;
 };
-/* Every job the program has not taken back, oldest first. */
-static struct job* g_jobs;
+/* Jobs, oldest first. */
+struct jobs {
+    struct job *first, *last;
+};
+/* Every job the program has not taken back. */
+static struct jobs g_jobs;
 static uint32_t g_next_job = 1;
 static uint32_t g_hired;
 
@@ -1315,46 +1557,60 @@ static void join_turns(void) {
 }
 #endif
 
-static struct job** job_at(uint32_t id) {
-    struct job** at = &g_jobs;
-    while (*at && (*at)->id != id) at = &(*at)->next;
-    return at;
+static struct job* job_of(uint32_t id) {
+    struct job* j = g_jobs.first;
+    while (j && j->id != id) j = j->next;
+    return j;
 }
 
-static void forget(struct job** at) {
-    struct job* j = *at;
-    *at = j->next;
-    free(j->bytes);
+static void append(struct jobs* to, struct job* j) {
+    j->next = NULL;
+    *(to->last ? &to->last->next : &to->first) = j;
+    to->last = j;
+}
+
+static struct job* first_out(struct jobs* from) {
+    struct job* j = from->first;
+    if (j && !(from->first = j->next)) from->last = NULL;
+    return j;
+}
+
+/* Frees `j`, which is in no list. */
+static void forget(struct job* j) {
+    if (j) free(j->bytes);
     free(j);
 }
 
-/* The worker's instance, and whether it is made: one that trapped is made
-   again for the next job. */
-static WASM_RT_THREAD_LOCAL w2c_prog t_inst;
+/* Takes `j` out of `g_jobs` and frees it. */
+static void drop_job(struct job* j) {
+    struct job* before = NULL;
+    for (struct job* i = g_jobs.first; i != j; i = i->next) before = i;
+    *(before ? &before->next : &g_jobs.first) = j->next;
+    if (g_jobs.last == j) g_jobs.last = before;
+    forget(j);
+}
+
+/* Whether `t_inst` is made: one that trapped is made again for the next job. */
 static WASM_RT_THREAD_LOCAL int t_made;
 
 #ifdef VYRN_FOREIGN
-#ifdef _WIN32
-static SRWLOCK g_library = SRWLOCK_INIT;
-#else
-static pthread_mutex_t g_library = PTHREAD_MUTEX_INITIALIZER;
-#endif
+static w2c_prog* caller(void) { return t_worker ? &t_inst : &g_inst; }
 
-static unsigned char* enter_c(void) {
-#ifdef _WIN32
-    AcquireSRWLockExclusive(&g_library);
-#else
-    pthread_mutex_lock(&g_library);
-#endif
-    return t_worker ? t_inst.w2c_memory.data : g_inst.w2c_memory.data;
+/* Waits until no thread is in the library whose word is `busy`, and takes it for this one
+   (`std/foreign/c.h`). */
+void vyrn_wait(uint32_t* busy) {
+    LOCK();
+    while (*busy) WAIT(g_left);
+    *busy = 1;
+    UNLOCK();
 }
 
-static void leave_c(void) {
-#ifdef _WIN32
-    ReleaseSRWLockExclusive(&g_library);
-#else
-    pthread_mutex_unlock(&g_library);
-#endif
+/* This thread left the library whose word is `busy`. */
+void vyrn_wake(uint32_t* busy) {
+    LOCK();
+    *busy = 0;
+    WAKE_ALL(g_left);
+    UNLOCK();
 }
 #endif
 
@@ -1405,7 +1661,7 @@ static void* work(void* unused) {
             continue;
         }
 #endif
-        struct job* j = g_jobs;
+        struct job* j = g_jobs.first;
         while (j && j->state != QUEUED) j = j->next;
         if (!j) {
             WAIT(g_queued);
@@ -1437,25 +1693,34 @@ static void* work(void* unused) {
     return 0;
 }
 
-/* Starts one more worker. A machine that gives no thread leaves its jobs
-   queued, where `join` hands them back. */
-static void hire(void) {
 #ifdef _WIN32
-    HANDLE t = CreateThread(NULL, VYRN_STACK, work, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (!t) return;
+typedef DWORD(WINAPI* life)(void*);
+#else
+typedef void* (*life)(void*);
+#endif
+
+/* Starts a thread of a worker's stack; 0 where the machine gives none. */
+static int begin(life f, void* of) {
+#ifdef _WIN32
+    HANDLE t = CreateThread(NULL, VYRN_STACK, f, of, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t) return 0;
     CloseHandle(t);
+    return 1;
 #else
     pthread_t t;
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, VYRN_STACK);
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-    int refused = pthread_create(&t, &a, work, NULL);
+    int refused = pthread_create(&t, &a, f, of);
     pthread_attr_destroy(&a);
-    if (refused) return;
+    return !refused;
 #endif
-    g_hired++;
 }
+
+/* Starts one more worker. A machine that gives no thread leaves its jobs
+   queued, where `join` hands them back. */
+static void hire(void) { g_hired += begin(work, NULL); }
 
 uint32_t w2c_vyrn__par_hostWorkers(struct w2c_vyrn__par* w) {
     (void)w;
@@ -1556,25 +1821,37 @@ uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, guest block, uint64_t 
 }
 #endif
 
-uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
-    if (t_worker) return 0;
+/* A job of the image from `at` to `end`, or NULL. */
+static struct job* imaged(guest at, guest end) {
     struct job* j = calloc(1, sizeof *j);
     uint8_t* bytes = malloc(end - at);
     const uint8_t* from = mem_at(at, end - at);
     if (!j || !bytes || !from) {
         free(j);
         free(bytes);
-        return 0;
+        return NULL;
     }
     memcpy(bytes, from, end - at);
-    j->id = g_next_job++;
     j->at = at;
     j->len = end - at;
     j->bytes = bytes;
+    return j;
+}
+
+/* Puts `j` behind every other job, with the lock held. Its number is one that an `i32` of the
+   module holds above 0. */
+static void enlist(struct job* j) {
+    j->id = g_next_job;
+    g_next_job = g_next_job % INT32_MAX + 1;
+    append(&g_jobs, j);
+}
+
+uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
+    if (t_worker) return 0;
+    struct job* j = imaged(at, end);
+    if (!j) return 0;
     LOCK();
-    struct job** last = &g_jobs;
-    while (*last) last = &(*last)->next;
-    *last = j;
+    enlist(j);
     WAKE_ONE(g_queued);
     UNLOCK();
     if (g_hired < w2c_vyrn__par_hostWorkers(w)) hire();
@@ -1583,16 +1860,14 @@ uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
 
 guest w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
     (void)w;
-    if (t_worker) return (guest)-1;
     LOCK();
-    struct job** at = job_at(id);
-    struct job* j = *at;
+    struct job* j = job_of(id);
     while (j && j->state == RUNNING) WAIT(g_ended);
     guest len = (guest)-1;
     if (j && j->state == DONE) {
         len = j->len;
     } else if (j) {
-        forget(job_at(id));
+        drop_job(j);
     }
     UNLOCK();
     return len;
@@ -1601,16 +1876,215 @@ guest w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
 guest w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, guest to) {
     (void)w;
     LOCK();
-    struct job** at = job_at(id);
+    struct job* j = job_of(id);
     guest from = 0;
-    if (*at) {
-        from = (*at)->at;
-        void* room = mem_at(to, (*at)->len);
-        if (room) memcpy(room, (*at)->bytes, (*at)->len);
-        forget(at);
+    if (j) {
+        from = j->at;
+        void* room = mem_at(to, j->len);
+        if (room) memcpy(room, j->bytes, j->len);
+        drop_job(j);
     }
     UNLOCK();
     return from;
+}
+
+/* A line between two threads, whose ends are `2 * k` and `2 * k + 1`. An end
+   that is gone sends and receives no more. */
+struct line {
+    struct line* next;
+    uint32_t k;
+    int gone[2];
+    /* What was sent to each end and waits there. */
+    struct jobs sent[2];
+    /* What the thread says as it traps, which the program then ends with. */
+    struct job* trap;
+    /* The thread's job. */
+    struct job* body;
+};
+static struct line* g_lines;
+static uint32_t g_next_line = 1;
+
+static struct line* line_of(uint32_t end) {
+    struct line* l = g_lines;
+    while (l && l->k != end / 2) l = l->next;
+    return l;
+}
+
+/* Ends `end`, with the lock held: nobody receives what was sent to it. */
+static void hang_up(uint32_t end) {
+    struct line* l = line_of(end);
+    if (!l || l->gone[end & 1]) return;
+    l->gone[end & 1] = 1;
+    for (struct job* j; (j = first_out(&l->sent[end & 1]));) forget(j);
+    if (l->gone[0] && l->gone[1]) {
+        struct line** at = &g_lines;
+        while (*at != l) at = &(*at)->next;
+        *at = l->next;
+        forget(l->trap);
+        free(l);
+    }
+    WAKE_ALL(g_told);
+}
+
+/* The life of the thread of a line: its job, and its words if that traps. */
+#ifdef _WIN32
+static DWORD WINAPI stay(void* of) {
+    ULONG guarantee = 64 * 1024;
+    SetThreadStackGuarantee(&guarantee);
+#else
+static void* stay(void* of) {
+#endif
+    struct line* l = of;
+    struct job* j = l->body;
+    struct said said = {0};
+    l->body = NULL;
+    t_worker = 1;
+    t_line = l->k * 2 + 1;
+    t_said = &said;
+    wasm_rt_init_thread();
+    WASM_RT_SAVE_STACK_DEPTH();
+    static WASM_RT_THREAD_LOCAL guest top;
+    const wasm_rt_trap_t trap = (wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
+    if (trap == WASM_RT_TRAP_NONE) {
+        VYRN_INSTANTIATE(&t_inst);
+        t_made = 1;
+        top = *w2c_prog_0x5F_stack_pointer(&t_inst);
+        guest at = w2c_prog_parRoom(&t_inst, j->len);
+        memcpy(t_inst.w2c_memory.data + at, j->bytes, j->len);
+        w2c_prog_parRun(&t_inst, at, at - j->at);
+    } else if (overflowed(trap) && !said.code) {
+        /* The module says it, and traps again. */
+        *w2c_prog_0x5F_stack_pointer(&t_inst) = top;
+        if (!WASM_RT_SETJMP(g_wasm_rt_jmp_buf)) w2c_prog_0x5F_vyrn_stop(&t_inst, 0);
+    }
+    if (trap != WASM_RT_TRAP_NONE && !said.code) {
+        /* One the module did not spell. */
+        const char* why = wasm_rt_strerror(trap);
+        free(said.text);
+        said.len = strlen(why) + 8;
+        said.text = malloc(said.len + 1);
+        if (said.text) snprintf(said.text, said.len + 1, "error: %s\n", why);
+    }
+    if (trap != WASM_RT_TRAP_NONE && LENT) {
+        if (said.text) fwrite(said.text, 1, said.len, stderr);
+        exit(said.code ? (int)said.code : 1);
+    }
+    forget(j);
+    LOCK();
+    if (trap != WASM_RT_TRAP_NONE && (l = line_of(t_line)) && (j = calloc(1, sizeof *j))) {
+        j->bytes = (uint8_t*)said.text;
+        j->len = said.text ? (guest)said.len : 0;
+        j->state = DONE;
+        l->trap = j;
+        said.text = NULL;
+    }
+    hang_up(t_line);
+    UNLOCK();
+    free(said.text);
+    if (t_made) wasm2c_prog_free(&t_inst);
+    return 0;
+}
+
+/* Runs the image from `at` to `end` on a thread of its own, and returns this
+   side's end of the line to it, or 0. */
+uint32_t w2c_vyrn__par_hostBeside(struct w2c_vyrn__par* w, guest at, guest end) {
+    (void)w;
+    if (t_worker && !t_line) return 0;
+    struct line* l = calloc(1, sizeof *l);
+    struct job* j = imaged(at, end);
+    if (!l || !j) {
+        free(l);
+        forget(j);
+        return 0;
+    }
+    l->body = j;
+    LOCK();
+    l->k = g_next_line++;
+    l->next = g_lines;
+    g_lines = l;
+    const uint32_t mine = l->k * 2;
+#ifdef VYRN_FOREIGN
+    vyrn_beside = 1;
+#endif
+    if (!begin(stay, l)) {
+        g_lines = l->next;
+        forget(j);
+        free(l);
+        UNLOCK();
+        return 0;
+    }
+    UNLOCK();
+    return mine;
+}
+
+/* The end of the line that this thread was started with. */
+uint32_t w2c_vyrn__par_hostLine(struct w2c_vyrn__par* w) {
+    (void)w;
+    return t_line;
+}
+
+/* What a call at `end` answers once the thread at the other one trapped: below
+   -1, minus the job that holds its words, less 1. */
+static int32_t told(struct line* l) {
+    struct job* j = l->trap;
+    l->trap = NULL;
+    enlist(j);
+    return -1 - (int32_t)j->id;
+}
+
+/* Sends the image from `at` to `to`: 1, 0 if the other end is gone, or `told`. */
+uint32_t w2c_vyrn__par_hostSend(struct w2c_vyrn__par* w, uint32_t end, guest at, guest to) {
+    (void)w;
+    struct job* j = imaged(at, to);
+    int32_t said = 0;
+    LOCK();
+    struct line* l = line_of(end);
+    if (l && l->trap) {
+        said = told(l);
+    } else if (l && j && !l->gone[(end & 1) ^ 1]) {
+        j->state = DONE;
+        append(&l->sent[(end & 1) ^ 1], j);
+        j = NULL;
+        said = 1;
+        WAKE_ALL(g_told);
+    }
+    UNLOCK();
+    forget(j);
+    return (uint32_t)said;
+}
+
+/* The oldest value sent to `end`, as a job that is done: 0 for none yet, -1 for
+   none any more, or `told`. Waits for one if `patient`. */
+uint32_t w2c_vyrn__par_hostReceive(struct w2c_vyrn__par* w, uint32_t end, uint32_t patient) {
+    (void)w;
+    int32_t said = -1;
+    LOCK();
+    for (struct line* l; (l = line_of(end));) {
+        struct job* j = first_out(&l->sent[end & 1]);
+        if (j) {
+            enlist(j);
+            said = (int32_t)j->id;
+        } else if (l->trap) {
+            said = told(l);
+        } else if (!l->gone[(end & 1) ^ 1]) {
+            said = 0;
+            if (patient) {
+                WAIT(g_told);
+                continue;
+            }
+        }
+        break;
+    }
+    UNLOCK();
+    return (uint32_t)said;
+}
+
+uint32_t w2c_vyrn__par_hostHangUp(struct w2c_vyrn__par* w, uint32_t end) {
+    (void)w;
+    LOCK();
+    hang_up(end);
+    UNLOCK();
+    return 0;
 }
 #endif
 
@@ -1635,18 +2109,6 @@ static void stop(const char* why) {
 #endif
 
 #ifdef _WIN32
-/* `s` as UTF-8, which every string of the module is. */
-static char* utf8(const WCHAR* s) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
-    char* out = malloc((size_t)n);
-    if (!out) {
-        fputs("host: out of memory\n", stderr);
-        exit(1);
-    }
-    WideCharToMultiByte(CP_UTF8, 0, s, -1, out, n, NULL, NULL);
-    return out;
-}
-
 /* The strings of `from` as UTF-8, with a NULL after them. */
 static char** utf8_all(WCHAR** from) {
     size_t n = 0;
@@ -1696,6 +2158,7 @@ int main(int argc, char** argv) {
     ULONG guarantee = 64 * 1024;
     SetThreadStackGuarantee(&guarantee);
 #endif
+    lock_in();
     wasm_rt_init();
     VYRN_INSTANTIATE(&g_inst);
     /* `wasm_rt_impl_try` spelled out, without the exceptions runtime it pulls

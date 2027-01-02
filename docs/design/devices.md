@@ -106,6 +106,34 @@ data, stated by a protocol. A refusal names the reason, the line and the call
 chain: "`weigh` allocates at line 12 via `Array.push`". A device picked at run
 time holds a function to the rules of every device it may be.
 
+## Turns that share memory
+
+A `parallel` loop inside another is a group of lanes, and a fixed array the outer turn makes is
+their memory. There is no word for a group, its memory or a barrier: an inner loop ends before the
+next statement starts, so the translator knows where the lanes must wait. One program means the
+same on CPU threads, where the inner loops run in order.
+
+`std/gpu/spirv` gives each outer turn one workgroup of 64 lanes, which take the numbers of an inner
+loop 64 at a time. A GPU promises 16,384 bytes of such memory. A kernel that shares more gives each
+outer turn one lane, which runs its inner loops in order. So does `std/gpu/wgsl` always: WGSL
+refuses a barrier inside a branch or a loop if it cannot prove that all lanes reach it, and the
+failed checks of a kernel are such branches.
+
+Groups pay where the outer turns are too few to fill the GPU. Best of 7 on a Tesla T4, in ms: a
+table of 256 counts per group over 16,777,216 numbers, and the pull of 256 bodies on each other in
+each group. "`for`" is the same program with `for` as its inner loops, so one lane does a group.
+
+| Groups | Counts, `parallel` | Counts, `for` | Pull, `parallel` | Pull, `for` |
+|---|---|---|---|---|
+| 16 | 11.2 | 154 | 0.12 | 1.35 |
+| 256 | 1.9 | 11.7 | 0.49 | 1.41 |
+| 1,024 | 2.4 | 3.6 | 1.53 | 1.44 |
+| 4,096 | 4.0 | 1.9 | 5.5 | 2.4 |
+| 16,384 | 26.0 | 3.1 | 21.5 | 22.5 |
+
+So write `for` inside if the groups are thousands. A form with one lane per outer turn, which the
+host took for many turns, was tried and dropped: it took 17.9 ms for the pull of 4,096 groups.
+
 ## Results
 
 A type gives one result on every device. `Int64` and narrower integers do so on
@@ -118,8 +146,8 @@ driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `Float32`, so `Gpu.open<Float16>()` finds it. There the operators of `Float16` are
 instructions of the GPU. On that T4 they made a kernel of 1,000 operations on each of
 4,000,000 numbers take 7 ms, against 112 ms as `std/narrow-numbers` computes them, and a sum of
-256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each run of 256
-elements from its first, then `zero` and the runs' answers in order. So a sum of
+256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each 8
+elements from their first, each 32 of those answers, then `zero` and the answers so far in order. So a sum of
 `Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
 
@@ -137,15 +165,73 @@ let first = await b.get(0)                       // one element comes back
 let all = await b.toArray()                      // every element comes back
 ```
 
+Write steps that only feed the next one as one function, and no array between them is made:
+
+```vyrn
+let sum = await dev.reduceLanes(n, i -> xs[i] * ys[i], 0, (a, b) -> a + b)
+```
+
+From 1,048,576 elements on, a fold is two kernels: one folds each 8 elements, and the next each 32 of
+its answers. Lanes that run at once are side by side, and with 8 elements each they read memory that
+is side by side too. One kernel whose lanes read 256 elements each is the other form, with the same
+order and so the same answer. Best of 11 on a Tesla T4 on 2027-01-02, in microseconds, in a trial that
+folds `Int32`. "Kept first" is `keep` of the products and then `reduceKept` in one kernel:
+
+| Elements | Sum, 256 a lane | Sum, 8 and 32 | Products, 256 a lane | Products, 8 and 32 | Products, kept first |
+|---|---|---|---|---|---|
+| 100,000 | 54 | 55 | 85 | 56 | 81 |
+| 1,000,000 | 88 | 92 | 165 | 157 | 161 |
+| 10,000,000 | 1,453 | 557 | 7,709 | 907 | 2,124 |
+
+`reduceKept` folds in the same two kernels, so `reduceLanes` saves the array between the steps and little
+time. What one function saves is clearer in a chain of maps. The finished version on the same GPU, best
+of three runs, each the best of 9, in microseconds:
+
+| Elements | Products, `keep` then `reduceKept` | Products, `reduceLanes` | Three maps, each a `keep` | Three maps as one |
+|---|---|---|---|---|
+| 100,000 | 100 | 125 | 86 | 28 |
+| 1,000,000 | 202 | 221 | 229 | 81 |
+| 10,000,000 | 1,189 | 999 | 1,553 | 605 |
+
 `a[i]` is for kernels. Elsewhere the element may be on the device alone, so the program would
 stand still until it is back, and a web page cannot do that. The compiler refuses it there:
 reading has the effect `lane`, which only what a device runs may have. `get` copies the one
 element, after the kernels the device was given before.
 
 `dev.send(xs)` puts an array of the program's there, for more than one kernel to
-read. A `DeviceArray` never changes, so where it is shows in the time alone, and
+read. Only a `parallel` loop changes a `DeviceArray`, and every device then lets go of what it was. So where it is shows in the time alone, and
 on `Cpu.threads()` it is an array. `vyrn why --cost` names each array a run
 copies.
+
+### Arrays shared with another API
+
+`xs.share()` opens the memory of a `DeviceArray` to another user of the same GPU:
+
+```vyrn
+match await xs.share() {
+    Ok(memory) => show(memory.handle, memory.bytes, memory.device),
+    Err(why) => print(why),
+}
+```
+
+`handle` is a descriptor of a file, or a `HANDLE` on Windows. OpenGL opens it with
+`GL_EXT_memory_object`, CUDA with `cuImportExternalMemory`, and Vulkan with
+`VK_KHR_external_memory_fd` or `VK_KHR_external_memory_win32`. `device` is the id by which that API
+finds the same GPU. Both then read and write one memory, and nothing is copied.
+
+- The first call copies the array once, on the GPU, to memory that was made to be shared. Memory is
+  not made so from the start, because most arrays are never shared.
+- A `parallel` loop changes a copy of its array, so that a failed check changes nothing. The elements
+  of a shared array are then copied back into the shared memory, on the GPU.
+- Nothing orders the two APIs. `await` of a kernel ends Vyrn's work, and the other API must end its
+  own before the next kernel. No semaphore is shared.
+- The buffers are not handed from one queue family to another, as Vulkan asks for an array that two
+  users write. Drivers have no work to do there for a buffer, and a Tesla T4 and Mesa gave the right
+  elements without it.
+- A handle on Windows has been compiled and not run.
+
+On a Tesla T4 a second device of Vulkan and CUDA each read what the other user wrote, and wrote what
+it read (2027-01-02).
 
 In a web page a kernel of integers runs on the GPU through WebGPU, and the program is the same
 text. The differences are:
@@ -321,6 +407,20 @@ kernels whose time is in the table.
 `robustBufferAccess` is on: a module that reads past an array gets a value of the
 program or 0. Over 63 rows the median time with it was 0.99 of the time without it.
 
+`scan`, `filter` and `sort` (`std/gpu/rearrange`) on the same T4 on 2027-01-01, over
+`Int32` elements that are on the device already, the best of 6 in milliseconds. `filter` keeps
+half of them. The CPU is one thread of that machine, with the same member of `Cpu`:
+
+| | T4, 1,000,000 | CPU | T4, 10,000,000 | CPU |
+|---|---|---|---|---|
+| `scan` | 1.2 | 4.6 | 15.4 | 46.8 |
+| `filter` | 1.1 | 1.7 | 7.4 | 20.0 |
+| `sort` | 8.3 | 84.1 | 62.0 | 1,029.0 |
+
+A `Cpu` also keeps the runs of `scan`; a plain loop over 10,000,000 elements takes 24 ms. So one
+`scan` or `filter` alone is not worth sending an array for. The first call on a device takes up
+to 110 ms, in which the driver compiles the kernels.
+
 ## What the language has, and lacks
 
 Tried on 2026-12-25 with a `Kernels` protocol whose `fill` is generic and takes
@@ -344,9 +444,15 @@ a lambda:
 
 ## Open
 
-- A union, an `Option` or an array of fixed size as an element or a result. A kernel holds
-  integers, `Bool`, `Float32`, records of them and `read` arrays of either, and `vyrn check`
-  refuses any other function by its calls and line.
+- A union in a kernel whose payload has a box of its own, such as an `Option` of a record that
+  is not two `Int64`. A kernel holds integers, `Bool`, `Float32`, records, unions and fixed
+  arrays of them and `read` arrays of these, and `vyrn check` refuses any other function by its
+  calls and line. In memory a union is the number of its case and then its
+  words, as on the CPU. In a kernel it is that number and the payloads of each case, so a
+  `match` reads its own and converts nothing. A fixed array of records is one array for each
+  number in the record, and one of fixed arrays is flat. An index the program computes into a
+  fixed array that stands in an element of a device's array compares itself with each place, so
+  copy such an array first if it is long.
 
 ## Not built
 

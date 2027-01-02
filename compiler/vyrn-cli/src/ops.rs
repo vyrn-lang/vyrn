@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use crate::poll::{poll, For, Waker, Watch};
 use crate::sockets::{Act, Sockets, Step, Undo, Wait};
 use crate::tls::{Clients, Sessions};
+use vyrn_genwasm::wasi::Reach;
 
 /// The operations in flight and the channel their threads' replies come back on.
 pub struct Net {
@@ -31,6 +32,8 @@ pub struct Net {
     turns: usize,
     /// Whether a [`Bell`] rang since [`Net::rang`] was last asked.
     rung: bool,
+    /// Whether the module is locked into a folder, and starts no program.
+    locked: bool,
     /// The sockets the module holds.
     pub sockets: Sockets,
     tls: Clients,
@@ -145,15 +148,17 @@ impl Net {
     /// never wait hold up none that do.
     const TURNS: usize = 16;
 
-    /// No request in flight; `test_roots` are trusted beside `webpki-root-certs`.
-    pub fn new(test_roots: Vec<Vec<u8>>) -> Self {
+    /// No request in flight; `test_roots` are trusted beside `webpki-root-certs`, and `reach`
+    /// says which files the module reaches.
+    pub fn new(test_roots: Vec<Vec<u8>>, reach: Reach) -> Self {
         let (tx, rx) = mpsc::channel();
         let post = Post {
             tx,
             waker: Arc::default(),
         };
         Net {
-            sockets: Sockets::new(post.clone()),
+            locked: reach.is_locked(),
+            sockets: Sockets::new(post.clone(), reach),
             post,
             rx,
             flying: BTreeMap::new(),
@@ -178,7 +183,7 @@ impl Net {
 
     /// Starts the packed `request` for a child process or a stop signal as operation `id`.
     pub fn process(&mut self, id: i64, request: Vec<u8>) {
-        self.begin(id, crate::process::start(request));
+        self.begin(id, crate::process::start(request, self.locked));
     }
 
     /// Starts the packed `request` on the module's sockets as operation `id`.
@@ -463,7 +468,7 @@ mod tests {
 
     #[test]
     fn a_bell_comes_before_a_reply_that_waits() {
-        let mut net = Net::new(Vec::new());
+        let mut net = Net::new(Vec::new(), Reach::default());
         net.run(1, Box::new(|_| b"one".to_vec()));
         while net.held.is_empty() {
             net.gather();

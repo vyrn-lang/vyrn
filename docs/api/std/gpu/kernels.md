@@ -5,42 +5,47 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
+protocol Kernels { fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn reduceLanes<T>(self, n: Int64, of: fn(Int64) -> T effects trap + lane, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
 device gives the same results.
 
-### `fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>`
+### `fn fill<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>`
 
 `f` of each index from 0 up to `n`, in order.
 
-### `fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>`
+### `fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>`
 
 `f` of each element of `xs`, in order.
 
-### `fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
+### `fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
-`xs` folded by `f` from `zero`: each run of 256 elements from its first,
-then `zero` and those answers in order. So a rounding `f` gives one answer
-on every device, and an associative `f` the fold of `xs`.
+`xs` folded by `f` from `zero`: each 8 elements from their first, each
+32 of those answers, and then `zero` and the answers so far in order. So a rounding
+`f` gives one answer on every device, and an associative `f` the fold of `xs`.
 
-### `fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>`
+### `fn keep<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>`
 
 `fill` whose elements stay on the device, for its next kernels to read.
 
-### `fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>`
+### `fn start<T>(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>`
 
 `fill` that returns while the device runs: the program goes on, and `finish` gives the
 elements. The CPU's threads, and a group of devices, are done when it returns.
 
-### `fn send(self, xs: consume Array<T>) -> DeviceArray<T>`
+### `fn send<T>(self, xs: consume Array<T>) -> DeviceArray<T>`
 
 `xs` on the device, so each kernel that reads it finds it there.
 
-### `fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
+### `fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
 `reduce` of an array on the device, which stays there.
+
+### `fn reduceLanes<T>(self, n: Int64, of: fn(Int64) -> T effects trap + lane, zero: T, f: fn(T, T) -> T effects trap) -> T`
+
+`reduce` of the values `of(0)` to `of(n - 1)`, each computed where it is folded, so no
+array of them is made: `dev.reduceLanes(n, i -> xs[i] * ys[i], 0, (a, b) -> a + b)`.
 
 ### `fn lanes(self, n: Int64) -> Turns`
 
@@ -124,8 +129,9 @@ type DeviceArray<T> = { xs: Array<T> }
 ```
 
 An array a device holds. A kernel of that device reads `a[i]` with no copy. Elsewhere
-`await a.get(i)` brings one element back and `await a.toArray()` all of them. It never
-changes, so where its elements are shows in the time alone.
+`await a.get(i)` brings one element back and `await a.toArray()` all of them. The
+turns of a `parallel` loop may write their own elements of it, and on its device these
+stay there too. Where its elements are shows in the time alone.
 
 ## DeviceArray.get
 
@@ -135,6 +141,18 @@ fn DeviceArray.get<T>(self: DeviceArray<T>, i: Int64) -> T
 
 Element `i`, which comes back by itself if the device alone has the array.
 
+## DeviceArray.share
+
+```vyrn
+fn DeviceArray.share<T>(self: DeviceArray<T>) -> Result<SharedMemory, String>
+```
+
+Opens the array's memory to another graphics or compute API on the same GPU, such as
+OpenGL, CUDA or a second user of Vulkan, which then reads and writes the elements with no
+copy. The first call moves the array once to memory that can be shared. Later loops change
+the elements in that memory. Nothing orders the two APIs: wait for the other one before a
+kernel reads the array.
+
 ## DeviceArray.toArray
 
 ```vyrn
@@ -142,6 +160,27 @@ fn DeviceArray.toArray<T>(consume self: DeviceArray<T>) -> Array<T>
 ```
 
 The elements as an array of the program's, and the end of the device's hold.
+
+## SharedMemory
+
+```vyrn
+type SharedMemory = { handle: Int64, bytes: Int64, device: String }
+```
+
+Memory of a GPU that another API can open. Its elements lie as in an array of the program's.
+
+### `handle: Int64`
+
+A descriptor of a file, or on Windows a `HANDLE`. The API that opens it takes it over: call
+`share` again for a second one.
+
+### `bytes: Int64`
+
+The bytes to open, which may be more than the elements take.
+
+### `device: String`
+
+The `id` of the GPU's `DeviceInfo`, by which the other API finds the same GPU.
 
 ## Started
 
@@ -192,8 +231,8 @@ The elements, if none was written twice. Otherwise the program stops.
 fn reduceSize() -> Int64
 ```
 
-How many elements a device folds in one run of `reduce`. The answer depends on
-it if `f` rounds.
+How many elements a device folds in one run of `reduce`: it folds each 8 of them from their
+first, and then the answers in order. The answer depends on it if `f` rounds.
 
 ## reduceRuns
 
@@ -201,7 +240,7 @@ it if `f` rounds.
 fn reduceRuns<T>(xs: Array<T>, from: Int64, out: consume Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T>
 ```
 
-Each run of `xs` from element `from` on folded by `f` from its first, after `out`.
+Each run of `xs` from element `from` on folded by `f`, as `reduceSize` says, after `out`.
 
 ## reduceEnd
 
@@ -214,7 +253,7 @@ The answers of the runs folded by `f` from `zero`: what `reduce` answers.
 ## Shares
 
 ```vyrn
-protocol Shares { fn startTogether(each: Array<Self>, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn sendTogether(each: Array<Self>, xs: consume Array<T>) -> DeviceArray<T>; fn lanesTogether(each: Array<Self>, n: Int64) -> Turns }
+protocol Shares { fn startTogether<T>(each: Array<Self>, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn sendTogether<T>(each: Array<Self>, xs: consume Array<T>) -> DeviceArray<T>; fn lanesTogether(each: Array<Self>, n: Int64) -> Turns }
 ```
 
 A device that can share one kernel with others of its type. Each member is one of `Kernels`
@@ -223,7 +262,7 @@ for all of `each` together, and gives what one of them would.
 ## DeviceGroup
 
 ```vyrn
-type DeviceGroup<D> = { each: Array<D> }
+type DeviceGroup<D: Shares> = { each: Array<D> }
 ```
 
 Devices of one type that run each kernel together. A faster one takes more of the lanes, and
@@ -232,13 +271,13 @@ the results are those of one device.
 ## DeviceGroup.of
 
 ```vyrn
-fn DeviceGroup.of<D>(each: Array<D> where value.length > 0) -> DeviceGroup<D>
+fn DeviceGroup.of<D: Shares>(each: Array<D> where value.length > 0) -> DeviceGroup<D>
 ```
 
 ## DeviceGroup.devices
 
 ```vyrn
-fn DeviceGroup.devices<D>(self: DeviceGroup<D>) -> Array<D>
+fn DeviceGroup.devices<D: Shares>(self: DeviceGroup<D>) -> Array<D>
 ```
 
 The devices in it.

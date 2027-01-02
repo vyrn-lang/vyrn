@@ -56,7 +56,9 @@ fn main() {
         let mut homes = Vec::new();
         // Each type the module declares `export type`, and each it writes a
         // constructor protocol's impl (`impl P for T<_>`) or an inherent impl for.
+        // A type only the modules beside it may import is no home.
         let (mut declared, mut ctor) = (Vec::new(), Vec::new());
+        let closed = text.lines().any(|l| l.starts_with("export module to"));
         // Whether the module holds module state.
         let mut stateful = false;
         let mut own = Vec::new();
@@ -84,7 +86,15 @@ fn main() {
                 let protocol = head.contains(" for ");
                 let head = match (head.split_once(" for "), head.strip_prefix('<')) {
                     (Some((_, t)), _) => t,
-                    (None, Some(rest)) => rest.split_once('>').map_or("", |(_, t)| t.trim_start()),
+                    (None, Some(rest)) => {
+                        // A bound holds angle brackets too: `<S: Shape<Place = V>>`.
+                        let mut open = 1;
+                        let after = rest.split_once(|c| {
+                            open += i32::from(c == '<') - i32::from(c == '>');
+                            open == 0
+                        });
+                        after.map_or("", |(_, t)| t.trim_start())
+                    }
                     (None, None) => head,
                 };
                 let ty: String = head
@@ -126,7 +136,8 @@ fn main() {
         // A module is also the home of a type it declares and writes a
         // constructor protocol's impl or an inherent impl for (`Option` in
         // `std/option`, `String` in `std/strings`).
-        for name in declared.into_iter().filter(|t| ctor.contains(t)) {
+        let open = declared.into_iter().filter(|_| !closed);
+        for name in open.filter(|t| ctor.contains(t)) {
             rows.push(format!("    (\"{name}\", \"std/{stem}\"),\n"));
             named.push(format!("    \"{name}\",\n"));
             homes.push(name);

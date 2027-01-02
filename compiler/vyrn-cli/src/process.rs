@@ -17,7 +17,7 @@ struct Buf {
 struct Job(c_void);
 
 extern "C" {
-    fn vyrn_job_start(bytes: *const u8, len: usize, reply: *mut Buf) -> *mut Job;
+    fn vyrn_job_start(bytes: *const u8, len: usize, locked: i32, reply: *mut Buf) -> *mut Job;
     fn vyrn_job_wait(job: *mut Job, reply: *mut Buf);
     fn vyrn_job_stop(job: *mut Job);
     fn vyrn_job_end(job: *mut Job);
@@ -73,10 +73,11 @@ impl At {
 
 /// Starts the operation the packed `request` names. It starts before this returns, so a
 /// signal that comes right after a task waits for one finds it waiting.
-pub fn start(request: Vec<u8>) -> Step {
+pub fn start(request: Vec<u8>, locked: bool) -> Step {
     let mut reply = Buf::EMPTY;
     // SAFETY: the operation keeps `request`, whose bytes the job reads, until the job ended.
-    let job = At(unsafe { vyrn_job_start(request.as_ptr(), request.len(), &mut reply) });
+    let job =
+        At(unsafe { vyrn_job_start(request.as_ptr(), request.len(), locked.into(), &mut reply) });
     if job.0.is_null() {
         return Step::done(reply.take());
     }

@@ -26,9 +26,27 @@ The error of every call is a `FileError`. It prints as a sentence, and `match` t
 
 - `NotFound`
 - `Denied`
+- `OutsideFolder`
 - `NotText`
 - `AcrossDevices`
 - `FileFault`
+
+## Lock a program into a folder {#lock}
+
+A path can be absolute, or relative to the folder where the program is started. The program can open every file that you can.
+
+If a program works on files or names from strangers, lock it into one folder:
+
+```console
+$ vyrn run --dir data app.vyrn
+error: `/etc/hosts` is outside the folder this program is locked into
+```
+
+- `..` and links do not lead out of the folder.
+- The program cannot start other programs or call C libraries.
+- The network stays open.
+
+`vyrn serve` has the same option. `vyrn build --dir data` makes an executable that is always locked.
 
 ## Writes that are interrupted {#atomic}
 

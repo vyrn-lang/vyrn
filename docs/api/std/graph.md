@@ -15,7 +15,7 @@ stops the program.
 ## DirectedGraph
 
 ```vyrn
-type DirectedGraph<K> = { places: Map<K, Int64>, out: Array<Array<Out>> }
+type DirectedGraph<K: Hashable> = { places: Map<K, Int64>, out: Array<Array<Out>> }
 ```
 
 Places with links that each lead one way: tasks that wait for others, pages that link to pages.
@@ -26,7 +26,7 @@ A place has the number of its turn in `places`, and `out` holds the links of eac
 ## AcyclicGraph
 
 ```vyrn
-type AcyclicGraph<K> = { graph: DirectedGraph<K>, order: Array<Int64> }
+type AcyclicGraph<K: Hashable> = { graph: DirectedGraph<K>, order: Array<Int64> }
 ```
 
 A `DirectedGraph` with no circle, as its `acyclic` makes it: tasks in an order that works.
@@ -37,7 +37,7 @@ Nothing can be added to it, so it stays without one.
 ## Graph
 
 ```vyrn
-type Graph<K> = { both: DirectedGraph<K> }
+type Graph<K: Hashable> = { both: DirectedGraph<K> }
 ```
 
 Places with links that lead both ways: roads, cables, friends. A place is of any type a `Map`
@@ -93,7 +93,7 @@ A step from one place to the next, as `findPath` asks for them.
 ## DirectedGraph.new
 
 ```vyrn
-fn DirectedGraph.new<K>() -> DirectedGraph<K>
+fn DirectedGraph.new<K: Hashable>() -> DirectedGraph<K>
 ```
 
 A graph with no places.
@@ -101,7 +101,7 @@ A graph with no places.
 ## DirectedGraph.add
 
 ```vyrn
-fn DirectedGraph.add<K>(modify self: DirectedGraph<K>, k: K) -> Unit
+fn DirectedGraph.add<K: Hashable>(modify self: DirectedGraph<K>, k: K) -> Unit
 ```
 
 Adds the place `k` if the graph has none like it. `connect` adds both its ends, so only a
@@ -110,7 +110,7 @@ place with no links needs this.
 ## DirectedGraph.connect
 
 ```vyrn
-fn DirectedGraph.connect<K>(modify self: DirectedGraph<K>, from: K, to: K, cost: Cost = 1) -> Unit
+fn DirectedGraph.connect<K: Hashable>(modify self: DirectedGraph<K>, from: K, to: K, cost: Cost = 1) -> Unit
 ```
 
 Adds a link that leads from `from` to `to`.
@@ -118,7 +118,7 @@ Adds a link that leads from `from` to `to`.
 ## DirectedGraph.neighbors
 
 ```vyrn
-fn DirectedGraph.neighbors<K>(self: DirectedGraph<K>, k: K) -> Array<K>
+fn DirectedGraph.neighbors<K: Hashable>(self: DirectedGraph<K>, k: K) -> Array<K>
 ```
 
 The places that one link leads to from `k`, in the order the links were added.
@@ -126,7 +126,7 @@ The places that one link leads to from `k`, in the order the links were added.
 ## DirectedGraph.links
 
 ```vyrn
-fn DirectedGraph.links<K>(self: DirectedGraph<K>) -> Array<Link<K>>
+fn DirectedGraph.links<K: Hashable>(self: DirectedGraph<K>) -> Array<Link<K>>
 ```
 
 Every link, grouped by the place it leads from.
@@ -134,7 +134,7 @@ Every link, grouped by the place it leads from.
 ## DirectedGraph.breadthFirst
 
 ```vyrn
-fn DirectedGraph.breadthFirst<K>(self: DirectedGraph<K>, from: K) -> Array<K>
+fn DirectedGraph.breadthFirst<K: Hashable>(self: DirectedGraph<K>, from: K) -> Array<K>
 ```
 
 Every place that can be reached from `from`: itself, then the places one link away, then
@@ -143,7 +143,7 @@ those two links away. It is empty if the graph has no such place.
 ## DirectedGraph.depthFirst
 
 ```vyrn
-fn DirectedGraph.depthFirst<K>(self: DirectedGraph<K>, from: K) -> Array<K>
+fn DirectedGraph.depthFirst<K: Hashable>(self: DirectedGraph<K>, from: K) -> Array<K>
 ```
 
 Every place that can be reached from `from`, where each link is followed to its end before
@@ -152,7 +152,7 @@ the next one is tried. It is empty if the graph has no such place.
 ## DirectedGraph.acyclic
 
 ```vyrn
-fn DirectedGraph.acyclic<K>(consume self: DirectedGraph<K>) -> Result<AcyclicGraph<K>, Cycle<K>>
+fn DirectedGraph.acyclic<K: Hashable>(consume self: DirectedGraph<K>) -> Result<AcyclicGraph<K>, Cycle<K>>
 ```
 
 The same graph as a type that has an order, or one circle if places lead to each other in
@@ -173,7 +173,7 @@ fn steps() -> Result<Array<String>, Cycle<String>> {
 ## DirectedGraph.stronglyConnectedGroups
 
 ```vyrn
-fn DirectedGraph.stronglyConnectedGroups<K>(self: DirectedGraph<K>) -> Array<Array<K>>
+fn DirectedGraph.stronglyConnectedGroups<K: Hashable>(self: DirectedGraph<K>) -> Array<Array<K>>
 ```
 
 The places in groups: two places are in one group if each can be reached from the other. A
@@ -182,7 +182,7 @@ group comes before the groups it leads to. This is Tarjan's algorithm.
 ## DirectedGraph.shortestPath
 
 ```vyrn
-fn DirectedGraph.shortestPath<K>(self: DirectedGraph<K>, from: K, to: K, guess: fn(K) -> Float64 = |_| ..) -> Option<Path<K>>
+fn DirectedGraph.shortestPath<K: Hashable>(self: DirectedGraph<K>, from: K, to: K, guess: fn(K) -> Float64 = |_| ..) -> Option<Path<K>>
 ```
 
 The path from `from` to `to` with the lowest sum of costs, or `None` if no links lead there.
@@ -195,7 +195,7 @@ can give a path that is not the shortest.
 ## DirectedGraph.nearest
 
 ```vyrn
-fn DirectedGraph.nearest<K>(self: DirectedGraph<K>, from: K, found: fn(K) -> Bool) -> Option<Path<K>>
+fn DirectedGraph.nearest<K: Hashable>(self: DirectedGraph<K>, from: K, found: fn(K) -> Bool) -> Option<Path<K>>
 ```
 
 The shortest path from `from` to the closest place where `found` holds, which can be `from`
@@ -204,7 +204,7 @@ itself, or `None` if it holds for no place that links lead to.
 ## DirectedGraph.filterLinks
 
 ```vyrn
-fn DirectedGraph.filterLinks<K>(self: DirectedGraph<K>, keep: fn(Link<K>) -> Bool) -> DirectedGraph<K>
+fn DirectedGraph.filterLinks<K: Hashable>(self: DirectedGraph<K>, keep: fn(Link<K>) -> Bool) -> DirectedGraph<K>
 ```
 
 The graph with only the links where `keep` holds. Every place stays.
@@ -212,7 +212,7 @@ The graph with only the links where `keep` holds. Every place stays.
 ## DirectedGraph.filterPlaces
 
 ```vyrn
-fn DirectedGraph.filterPlaces<K>(self: DirectedGraph<K>, keep: fn(K) -> Bool) -> DirectedGraph<K>
+fn DirectedGraph.filterPlaces<K: Hashable>(self: DirectedGraph<K>, keep: fn(K) -> Bool) -> DirectedGraph<K>
 ```
 
 The graph with only the places where `keep` holds, and the links between them.
@@ -220,7 +220,7 @@ The graph with only the places where `keep` holds, and the links between them.
 ## DirectedGraph.distances
 
 ```vyrn
-fn DirectedGraph.distances<K>(self: DirectedGraph<K>, from: K) -> Map<K, Float64>
+fn DirectedGraph.distances<K: Hashable>(self: DirectedGraph<K>, from: K) -> Map<K, Float64>
 ```
 
 What the shortest path from `from` costs to every place it leads to.
@@ -228,7 +228,7 @@ What the shortest path from `from` costs to every place it leads to.
 ## AcyclicGraph.topologicalOrder
 
 ```vyrn
-fn AcyclicGraph.topologicalOrder<K>(self: AcyclicGraph<K>) -> Array<K>
+fn AcyclicGraph.topologicalOrder<K: Hashable>(self: AcyclicGraph<K>) -> Array<K>
 ```
 
 Every place, each before the places it leads to.
@@ -236,7 +236,7 @@ Every place, each before the places it leads to.
 ## AcyclicGraph.longestPath
 
 ```vyrn
-fn AcyclicGraph.longestPath<K>(self: AcyclicGraph<K>, from: K, to: K) -> Option<Path<K>>
+fn AcyclicGraph.longestPath<K: Hashable>(self: AcyclicGraph<K>, from: K, to: K) -> Option<Path<K>>
 ```
 
 The path from `from` to `to` with the highest sum of costs, or `None` if no links lead
@@ -245,7 +245,7 @@ there. If a cost is the time a task takes, this is how long the whole work takes
 ## AcyclicGraph.directed
 
 ```vyrn
-fn AcyclicGraph.directed<K>(consume self: AcyclicGraph<K>) -> DirectedGraph<K>
+fn AcyclicGraph.directed<K: Hashable>(consume self: AcyclicGraph<K>) -> DirectedGraph<K>
 ```
 
 Gives the graph back as one that can be searched in every way and added to.
@@ -253,7 +253,7 @@ Gives the graph back as one that can be searched in every way and added to.
 ## Graph.new
 
 ```vyrn
-fn Graph.new<K>() -> Graph<K>
+fn Graph.new<K: Hashable>() -> Graph<K>
 ```
 
 A graph with no places.
@@ -261,7 +261,7 @@ A graph with no places.
 ## Graph.add
 
 ```vyrn
-fn Graph.add<K>(modify self: Graph<K>, k: K) -> Unit
+fn Graph.add<K: Hashable>(modify self: Graph<K>, k: K) -> Unit
 ```
 
 Adds the place `k` if the graph has none like it. `connect` adds both its ends, so only a
@@ -270,7 +270,7 @@ place with no links needs this.
 ## Graph.connect
 
 ```vyrn
-fn Graph.connect<K>(modify self: Graph<K>, a: K, b: K, cost: Cost = 1) -> Unit
+fn Graph.connect<K: Hashable>(modify self: Graph<K>, a: K, b: K, cost: Cost = 1) -> Unit
 ```
 
 Adds a link between `a` and `b`.
@@ -278,7 +278,7 @@ Adds a link between `a` and `b`.
 ## Graph.neighbors
 
 ```vyrn
-fn Graph.neighbors<K>(self: Graph<K>, k: K) -> Array<K>
+fn Graph.neighbors<K: Hashable>(self: Graph<K>, k: K) -> Array<K>
 ```
 
 The places that have a link with `k`, in the order the links were added.
@@ -286,7 +286,7 @@ The places that have a link with `k`, in the order the links were added.
 ## Graph.links
 
 ```vyrn
-fn Graph.links<K>(self: Graph<K>) -> Array<Link<K>>
+fn Graph.links<K: Hashable>(self: Graph<K>) -> Array<Link<K>>
 ```
 
 Every link once, from the end that was added to the graph first.
@@ -294,7 +294,7 @@ Every link once, from the end that was added to the graph first.
 ## Graph.breadthFirst
 
 ```vyrn
-fn Graph.breadthFirst<K>(self: Graph<K>, from: K) -> Array<K>
+fn Graph.breadthFirst<K: Hashable>(self: Graph<K>, from: K) -> Array<K>
 ```
 
 Every place that can be reached from `from`: itself, then the places one link away, then
@@ -303,7 +303,7 @@ those two links away. It is empty if the graph has no such place.
 ## Graph.depthFirst
 
 ```vyrn
-fn Graph.depthFirst<K>(self: Graph<K>, from: K) -> Array<K>
+fn Graph.depthFirst<K: Hashable>(self: Graph<K>, from: K) -> Array<K>
 ```
 
 Every place that can be reached from `from`, where each link is followed to its end before
@@ -312,7 +312,7 @@ the next one is tried. It is empty if the graph has no such place.
 ## Graph.connectedGroups
 
 ```vyrn
-fn Graph.connectedGroups<K>(self: Graph<K>) -> Array<Array<K>>
+fn Graph.connectedGroups<K: Hashable>(self: Graph<K>) -> Array<Array<K>>
 ```
 
 The places in groups: two places are in one group if links lead from one to the other.
@@ -320,7 +320,7 @@ The places in groups: two places are in one group if links lead from one to the 
 ## Graph.minimumSpanningTree
 
 ```vyrn
-fn Graph.minimumSpanningTree<K>(self: Graph<K>) -> Graph<K>
+fn Graph.minimumSpanningTree<K: Hashable>(self: Graph<K>) -> Graph<K>
 ```
 
 The links with the lowest sum of costs that still connect all places, as a graph: the
@@ -330,7 +330,7 @@ is Prim's algorithm.
 ## Graph.shortestPath
 
 ```vyrn
-fn Graph.shortestPath<K>(self: Graph<K>, from: K, to: K, guess: fn(K) -> Float64 = |_| ..) -> Option<Path<K>>
+fn Graph.shortestPath<K: Hashable>(self: Graph<K>, from: K, to: K, guess: fn(K) -> Float64 = |_| ..) -> Option<Path<K>>
 ```
 
 The path from `from` to `to` with the lowest sum of costs, or `None` if no links lead there.
@@ -343,7 +343,7 @@ can give a path that is not the shortest.
 ## Graph.nearest
 
 ```vyrn
-fn Graph.nearest<K>(self: Graph<K>, from: K, found: fn(K) -> Bool) -> Option<Path<K>>
+fn Graph.nearest<K: Hashable>(self: Graph<K>, from: K, found: fn(K) -> Bool) -> Option<Path<K>>
 ```
 
 The shortest path from `from` to the closest place where `found` holds, which can be `from`
@@ -361,7 +361,7 @@ fn toTheSea(roads: Graph<String>, ports: Set<String>) -> Option<Path<String>> {
 ## Graph.filterLinks
 
 ```vyrn
-fn Graph.filterLinks<K>(self: Graph<K>, keep: fn(Link<K>) -> Bool) -> Graph<K>
+fn Graph.filterLinks<K: Hashable>(self: Graph<K>, keep: fn(Link<K>) -> Bool) -> Graph<K>
 ```
 
 The graph with only the links where `keep` holds. Every place stays. `keep` gets a link as
@@ -370,7 +370,7 @@ The graph with only the links where `keep` holds. Every place stays. `keep` gets
 ## Graph.filterPlaces
 
 ```vyrn
-fn Graph.filterPlaces<K>(self: Graph<K>, keep: fn(K) -> Bool) -> Graph<K>
+fn Graph.filterPlaces<K: Hashable>(self: Graph<K>, keep: fn(K) -> Bool) -> Graph<K>
 ```
 
 The graph with only the places where `keep` holds, and the links between them.
@@ -378,7 +378,7 @@ The graph with only the places where `keep` holds, and the links between them.
 ## Graph.distances
 
 ```vyrn
-fn Graph.distances<K>(self: Graph<K>, from: K) -> Map<K, Float64>
+fn Graph.distances<K: Hashable>(self: Graph<K>, from: K) -> Map<K, Float64>
 ```
 
 What the shortest path from `from` costs to every place it leads to.
@@ -386,7 +386,7 @@ What the shortest path from `from` costs to every place it leads to.
 ## findPath
 
 ```vyrn
-fn findPath<K>(from: K, steps: fn(K) -> Array<Step<K>>, done: fn(K) -> Bool, guess: fn(K) -> Float64 = |_| ..) -> Option<Path<K>>
+fn findPath<K: Hashable>(from: K, steps: fn(K) -> Array<Step<K>>, done: fn(K) -> Bool, guess: fn(K) -> Float64 = |_| ..) -> Option<Path<K>>
 ```
 
 The shortest path from `from` to the nearest place where `done` holds, in a graph that is not

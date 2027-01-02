@@ -680,6 +680,18 @@ mod tests {
         );
     }
 
+    /// On one line the first would be read as the tag of the second.
+    #[test]
+    fn a_name_and_the_string_under_it_stay_on_two_lines() {
+        let src = "export module to\n    \"./a\",\n    \"./b\"\n\nfn m() {}\n";
+        assert_eq!(by("{}", src), src);
+        let fitted = by(r#"{"lineBreaks": "fit"}"#, src);
+        assert!(
+            fitted.starts_with("export module to\n    \"./a\", \"./b\"\n"),
+            "{fitted}"
+        );
+    }
+
     #[test]
     fn a_protocol_lays_out_its_types_and_the_steps_of_a_derive() {
         let src = "protocol Neg {\n    type Output = Self\n    fn neg(self) -> Output\n    operator -a => a.neg()\n}\n";

@@ -69,7 +69,6 @@ fn main() -> Int64 {
         Err(why) => "list nothing: \{why}",
     })
     show("copy nothing", copyFile("data/ops/none", "data/ops/other"))
-    show("outside", createDir("../../../../../../../ops"))
     show("remove", removeFile("data/ops/deep/log.txt"))
     show("remove again", removeFile("data/ops/deep/log.txt"))
     show("remove", removeFile("data/ops/deep/copy.txt"))

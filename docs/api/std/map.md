@@ -33,7 +33,7 @@ added.
 ## Map.get
 
 ```vyrn
-fn Map.get<K, V>(self: Map<K, V>, k: Key<self>) -> V
+fn Map.get<K: Hashable, V>(self: Map<K, V>, k: Key<self>) -> V
 ```
 
 A copy of the value at `k`, a key the map holds, so there is no `None` to handle;
@@ -42,7 +42,7 @@ A copy of the value at `k`, a key the map holds, so there is no `None` to handle
 ## Map.values
 
 ```vyrn
-fn Map.values<K, V>(self: Map<K, V>) -> Array<V>
+fn Map.values<K: Hashable, V>(self: Map<K, V>) -> Array<V>
 ```
 
 Copies the values, in insertion order.
@@ -50,7 +50,7 @@ Copies the values, in insertion order.
 ## Map.entries
 
 ```vyrn
-fn Map.entries<K, V>(self: Map<K, V>) -> Array<MapEntry<K, V>>
+fn Map.entries<K: Hashable, V>(self: Map<K, V>) -> Array<MapEntry<K, V>>
 ```
 
 Copies the entries, in insertion order, so `for e in m.entries()`
@@ -77,29 +77,29 @@ key, and stops the program if the bytes are no UTF-8 text.
 ## Mappable for Map<K, _>
 
 ```vyrn
-impl<K> Mappable for Map<K, _>
+impl<K: Hashable> Mappable for Map<K, _>
 ```
 
-### `fn map<K, A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> where forall j: K, @has(..) ==> @has(..)`
+### `fn map<K: Hashable, A, B>(self: Map<K, A>, f: fn(A) -> B) -> Map<K, B> where forall j: K, @has(..) ==> @has(..)`
 
 Applies `f` to every value, keeping each key and the map's order.
 
 ## Filterable for Map<K, _>
 
 ```vyrn
-impl<K> Filterable for Map<K, _>
+impl<K: Hashable> Filterable for Map<K, _>
 ```
 
-### `fn filter<K, A>(self: Map<K, A>, keep: fn(A) -> Bool) -> Map<K, A>`
+### `fn filter<K: Hashable, A>(self: Map<K, A>, keep: fn(A) -> Bool) -> Map<K, A>`
 
 Keeps only the entries whose value `keep` admits, in the map's order.
 
 ## Foldable for Map<K, _>
 
 ```vyrn
-impl<K> Foldable for Map<K, _>
+impl<K: Hashable> Foldable for Map<K, _>
 ```
 
-### `fn fold<K, A, B>(self: Map<K, A>, init: B, f: fn(B, A) -> B) -> B`
+### `fn fold<K: Hashable, A, B>(self: Map<K, A>, init: B, f: fn(B, A) -> B) -> B`
 
 Left fold over the values, in the map's order.

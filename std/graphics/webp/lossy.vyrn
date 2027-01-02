@@ -1,0 +1,964 @@
+/// The lossy half of WebP: a key frame of VP8 (RFC 6386).
+export module to "std/graphics/webp"
+
+import { readUInt, readUIntBig } from "std/bytes"
+import { Damaged, TooLarge } from "std/bytes"
+import { Image, ImageError } from "std/graphics/image"
+import { blockChances, tokenChances, tokenChanges } from "std/graphics/webp/chances"
+
+// ---- bits ----
+
+/// Bits that were written with their chances, from the byte `at` up to the byte `end`. `value` holds
+/// the bytes under way, `spare` of its bits not looked at, and `range` the size of the part they lie
+/// in, less 1. `ended` is whether more was read than there is.
+type Bits = { at: Int64, end: Int64, value: UInt64, spare: Int64, range: Int64, ended: Bool }
+
+impl Bits {
+    fn from(at: Int64, end: Int64) -> Bits {
+        return Bits { at: at, end: end, value: 0, spare: -8, range: 254, ended: false }
+    }
+
+    fn fill(modify self, data: Array<UInt8>) {
+        if self.at >= 0 && self.at + 8 <= self.end && self.at + 8 <= data.length {
+            self.value = self.value << 56 | readUIntBig<64>(data, self.at) >> 8
+            self.at += 7
+            self.spare += 56
+            return
+        }
+        self.value = self.value << 8
+        self.spare += 8
+        if self.at < self.end {
+            self.value = self.value | UInt64(data[self.at])
+            self.at += 1
+        } else {
+            self.ended = true
+        }
+    }
+
+    /// The next bit, which is 0 in `chance` of 256 cases.
+    fn bit(modify self, data: Array<UInt8>, chance: UInt8) -> Bool {
+        if self.spare < 0 {
+            self.fill(data)
+        }
+        let split = self.range * Int64(chance) >> 8
+        let one = Int64(self.value >> UInt64(self.spare)) > split
+        let size = if one { self.range - split } else { split + 1 }
+        if one {
+            self.value -= UInt64(split + 1) << UInt64(self.spare)
+        }
+        let shift = Int64(UInt32(size).clz()) - 24
+        self.range = (size << shift) - 1
+        self.spare -= shift
+        return one
+    }
+
+    /// The next bit as a number.
+    fn digit(modify self, data: Array<UInt8>, chance: UInt8) -> Int64 {
+        return if self.bit(data, chance) { 1 } else { 0 }
+    }
+
+    /// The next bit, 0 as often as 1.
+    fn flag(modify self, data: Array<UInt8>) -> Bool { return self.bit(data, 128) }
+
+    /// A number of `n` bits, the highest first.
+    fn number(modify self, data: Array<UInt8>, n: Int64) -> Int64 {
+        let mut v = 0
+        for _ in 0..n {
+            v = v << 1 | self.digit(data, 128)
+        }
+        return v
+    }
+
+    /// A number of `n` bits and its sign.
+    fn signed(modify self, data: Array<UInt8>, n: Int64) -> Int64 {
+        let v = self.number(data, n)
+        return if self.flag(data) { -v } else { v }
+    }
+
+    /// A number of `n` bits and its sign if the next bit says that there is one, otherwise `old`.
+    fn change(modify self, data: Array<UInt8>, n: Int64, old: Int64) -> Int64 {
+        return if self.flag(data) { self.signed(data, n) } else { old }
+    }
+}
+
+// ---- the tables of RFC 6386 ----
+
+/// The step of the first number of a block, for each quality.
+fn levelSteps() -> Array<Int64> {
+    return [
+        4, 5, 6, 7, 8, 9, 10, 10, 11, 12, 13, 14, 15, 16, 17, 17, 18, 19, 20, 20, 21, 21, 22, 22,
+        23,
+        23, 24, 25, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 37, 38, 39, 40, 41, 42, 43,
+        44,
+        45, 46, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66,
+        67,
+        68, 69, 70, 71, 72, 73, 74, 75, 76, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89,
+        91,
+        93, 95, 96, 98, 100, 101, 102, 104, 106, 108, 110, 112, 114, 116, 118, 122, 124, 126, 128,
+        130,
+        132, 134, 136, 138, 140, 143, 145, 148, 151, 154, 157,
+    ]
+}
+
+/// The step of the other numbers.
+fn waveSteps() -> Array<Int64> {
+    return [
+        4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+        28,
+        29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51,
+        52,
+        53, 54, 55, 56, 57, 58, 60, 62, 64, 66, 68, 70, 72, 74, 76, 78, 80, 82, 84, 86, 88, 90, 92,
+        94,
+        96, 98, 100, 102, 104, 106, 108, 110, 112, 114, 116, 119, 122, 125, 128, 131, 134, 137, 140,
+        143, 146, 149, 152, 155, 158, 161, 164, 167, 170, 173, 177, 181, 185, 189, 193, 197, 201,
+        205,
+        209, 213, 217, 221, 225, 229, 234, 239, 245, 249, 254, 259, 264, 269, 274, 279, 284,
+    ]
+}
+
+/// The tables that every block needs: `bands` of the 16 places of a block and one past the end, the
+/// places in the order in which they are written, and the chances of the bits of large numbers in
+/// four groups.
+type Tables = {
+    bands: Array<Int64>,
+    zigzag: Array<Int64>,
+    large: Array<Array<UInt8>>,
+    block: Array<UInt8>,
+    /// See `directions`.
+    places: Array<Int64>,
+}
+
+fn tables() -> Tables {
+    return Tables {
+        bands: [0, 1, 2, 3, 6, 4, 5, 6, 6, 6, 6, 6, 6, 6, 6, 7, 0],
+        zigzag: [0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15],
+        large: [
+            [173, 148, 140],
+            [176, 155, 140, 135],
+            [180, 157, 141, 134, 130],
+            [254, 254, 243, 230, 196, 177, 153, 140, 133, 130, 129],
+        ],
+        block: blockChances(),
+        places: directions(),
+    }
+}
+
+// ---- guesses ----
+
+/// A guess for a block from the pixels left and above: their mean, the slope, or one of 8 directions.
+fn mean() -> Int64 { return 0 }
+
+fn slope() -> Int64 { return 1 }
+
+fn fromAbove() -> Int64 { return 2 }
+
+fn fromLeft() -> Int64 { return 3 }
+
+/// The place in the edge of a small block that each of its pixels is a mean around, for the guesses
+/// from 2 on: `2 * place` for the mean of two from there on, `2 * place + 1` for that of three around
+/// it. The edge is the 4 pixels left from the lowest up, the corner, and 8 above, with its first and
+/// last one twice.
+fn directions() -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for kind in 2..10 {
+        for y in 0..4 {
+            for x in 0..4 {
+                let (right, down) = (2 * x - y, 2 * y - x)
+                out.push(match kind {
+                    2 => 2 * (6 + x) + 1,
+                    3 => 2 * (4 - y) + 1,
+                    4 => 2 * (5 + x - y) + 1,
+                    5 => around(right, 5, 1),
+                    6 => 2 * (7 + x + y) + 1,
+                    // The last two pixels leave the direction.
+                    7 => if x == 3 && y > 1 {
+                        2 * (9 + y) + 1
+                    } else {
+                        2 * (6 + x + (y + 1) / 2) + y % 2
+                    },
+                    8 => around(down, 4, -1),
+                    _ => if x + 2 * y > 5 { 0 } else { 2 * (3 - (x + 2 * y) / 2) + x % 2 },
+                })
+            }
+        }
+    }
+    return out
+}
+
+/// The place for a pixel `n` half steps along a steep direction that starts at `from` and goes `by`.
+fn around(n: Int64, from: Int64, by: Int64) -> Int64 {
+    if n < -1 {
+        return 2 * (if by > 0 { 6 + n } else { 4 - n }) + 1
+    }
+    let corner = 2 * 5 + 1
+    return if n % 2 == 0 { 2 * (from + by * (n / 2)) } else { corner + 2 * by * ((n + 1) / 2) }
+}
+
+fn clipped(v: Int64) -> UInt8 { return UInt8(if v < 0 { 0 } else if v > 255 { 255 } else { v }) }
+
+/// One of the three parts of a picture, brightness or a color, in rows of `across`. Around it lie the
+/// pixels that the guesses at the border take.
+type Plane = { px: Array<UInt8>, across: Int64, start: Int64 }
+
+impl Plane {
+    /// A plane of `wide` by `high` pixels.
+    fn sized(wide: Int64, high: Int64) -> Plane {
+        let across = wide + 5
+        let mut px: Array<UInt8> = Array.filled(across * (high + 1), UInt8(127))
+        for y in 0..high {
+            px[(y + 1) * across] = 129
+        }
+        return Plane { px: px, across: across, start: across + 1 }
+    }
+
+    /// Guesses the block of `size` by `size` pixels at `at`. `left` and `above` are whether it has
+    /// neighbors there.
+    fn guess(modify self, at: Int64, size: Int64, kind: Int64, left: Bool, above: Bool) {
+        let across = self.across
+        let up = at - across
+        if kind == slope() {
+            let corner = Int64(self.px[up - 1])
+            for y in 0..size {
+                let row = at + y * across
+                let more = Int64(self.px[row - 1]) - corner
+                for x in 0..size {
+                    self.px[row + x] = clipped(Int64(self.px[up + x]) + more)
+                }
+            }
+            return
+        }
+        let mut sum = 0
+        if kind == mean() {
+            let mut count = 0
+            if left {
+                for y in 0..size {
+                    sum += Int64(self.px[at + y * across - 1])
+                }
+                count += size
+            }
+            if above {
+                for x in 0..size {
+                    sum += Int64(self.px[up + x])
+                }
+                count += size
+            }
+            sum = if count > 0 { (sum + count / 2) / count } else { 128 }
+        }
+        for y in 0..size {
+            let row = at + y * across
+            let same = if kind == fromLeft() { self.px[row - 1] } else { UInt8(sum) }
+            for x in 0..size {
+                self.px[row + x] = if kind == fromAbove() { self.px[up + x] } else { same }
+            }
+        }
+    }
+
+    /// Guesses the small block at `at`. The pixels above and right of it lie from `right` on.
+    fn guessSmall(modify self, at: Int64, right: Int64, kind: Int64, places: Array<Int64>) {
+        let across = self.across
+        if kind < 2 {
+            self.guess(at, 4, kind, true, true)
+            return
+        }
+        let up = at - across
+        let mut e: Array<Int64, 15> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for k in 0..4 {
+            e[1 + k] = Int64(self.px[at + (3 - k) * across - 1])
+            e[6 + k] = Int64(self.px[up + k])
+            e[10 + k] = Int64(self.px[right + k])
+        }
+        e[0] = e[1]
+        e[5] = Int64(self.px[up - 1])
+        e[14] = e[13]
+        for k in 0..16 {
+            let place = places[(kind - 2) * 16 + k]
+            let c = place >> 1
+            self.px[at + (k >> 2) * across + (k & 3)] = UInt8(if place & 1 == 0 {
+                e[c] + e[c + 1] + 1 >> 1
+            } else {
+                e[c - 1] + 2 * e[c] + e[c + 1] + 2 >> 2
+            })
+        }
+    }
+
+    /// Adds the numbers `c` from `from` on to the small block at `at`, as the waves that they are the
+    /// strengths of, and clears them. `one` is whether only the first is not 0.
+    fn add(modify self, at: Int64, c: modify Array<Int16>, from: Int64, one: Bool) {
+        let across = self.across
+        if one {
+            let v = Int64(c[from]) + 4 >> 3
+            c[from] = 0
+            for y in 0..4 {
+                for x in 0..4 {
+                    let i = at + y * across + x
+                    self.px[i] = clipped(Int64(self.px[i]) + v)
+                }
+            }
+            return
+        }
+        let mut half: Array<Int64, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        for i in 0..4 {
+            let (c0, c1) = (Int64(c[from + i]), Int64(c[from + 4 + i]))
+            let (c2, c3) = (Int64(c[from + 8 + i]), Int64(c[from + 12 + i]))
+            let w = waves(c0, c1, c2, c3)
+            half[i] = w.0
+            half[4 + i] = w.1
+            half[8 + i] = w.2
+            half[12 + i] = w.3
+        }
+        for i in 0..16 {
+            c[from + i] = 0
+        }
+        for y in 0..4 {
+            let k = 4 * y
+            let w = waves(half[k] + 4, half[k + 1], half[k + 2], half[k + 3])
+            let row = at + y * across
+            self.px[row] = clipped(Int64(self.px[row]) + (w.0 >> 3))
+            self.px[row + 1] = clipped(Int64(self.px[row + 1]) + (w.1 >> 3))
+            self.px[row + 2] = clipped(Int64(self.px[row + 2]) + (w.2 >> 3))
+            self.px[row + 3] = clipped(Int64(self.px[row + 3]) + (w.3 >> 3))
+        }
+    }
+}
+
+/// Four numbers as the sum of four waves of these strengths.
+fn waves(c0: Int64, c1: Int64, c2: Int64, c3: Int64) -> (Int64, Int64, Int64, Int64) {
+    let (a, b) = (c0 + c2, c0 - c2)
+    let c = (c1 * 35468 >> 16) - c3 - (c3 * 20091 >> 16)
+    let d = c1 + (c1 * 20091 >> 16) + (c3 * 35468 >> 16)
+    return (a + d, b + c, b - c, a - d)
+}
+
+// ---- numbers of a block ----
+
+/// Reads the numbers of a block from place `first` on into `c` from `at` on. Its chances start at
+/// `kind`, `near` of its two neighbors have numbers, and the first number counts `level`, the others
+/// `wave`. Answers the place after the last number.
+fn readBlock(
+    s: modify Bits,
+    data: Array<UInt8>,
+    t: Tables,
+    chances: Array<UInt8>,
+    kind: Int64,
+    near: Int64,
+    level: Int64,
+    wave: Int64,
+    first: Int64,
+    c: modify Array<Int16>,
+    at: Int64,
+) -> Int64 {
+    let mut n = first
+    let mut p = kind + t.bands[n] * 33 + near * 11
+    while n < 16 {
+        if !s.bit(data, chances[p]) {
+            return n
+        }
+        while !s.bit(data, chances[p + 1]) {
+            n += 1
+            if n == 16 {
+                return 16
+            }
+            p = kind + t.bands[n] * 33
+        }
+        let mut v = 1
+        let next = kind + t.bands[n + 1] * 33
+        if s.bit(data, chances[p + 2]) {
+            v = large(s, data, t, chances, p)
+            p = next + 22
+        } else {
+            p = next + 11
+        }
+        v = if s.flag(data) { -v } else { v }
+        c[at + t.zigzag[n]] = Int16(v * (if n > 0 { wave } else { level }))
+        n += 1
+    }
+    return 16
+}
+
+/// A number above 1, whose chances start at `p`.
+fn large(
+    s: modify Bits,
+    data: Array<UInt8>,
+    t: Tables,
+    chances: Array<UInt8>,
+    p: Int64,
+) -> Int64 {
+    if !s.bit(data, chances[p + 3]) {
+        return if s.bit(data, chances[p + 4]) { 3 + s.digit(data, chances[p + 5]) } else { 2 }
+    }
+    if !s.bit(data, chances[p + 6]) {
+        if !s.bit(data, chances[p + 7]) {
+            return 5 + s.digit(data, 159)
+        }
+        let two = s.digit(data, 165)
+        return 7 + 2 * two + s.digit(data, 145)
+    }
+    let high = s.digit(data, chances[p + 8])
+    let group = 2 * high + s.digit(data, chances[p + 9 + high])
+    let mut v = 0
+    for i in 0..t.large[group].length {
+        v = v << 1 | s.digit(data, t.large[group][i])
+    }
+    return v + 3 + (8 << group)
+}
+
+/// Spreads the 16 numbers of `c` from 384 on, which are the means of the small blocks as waves, over
+/// the first numbers of those blocks.
+fn spreadMeans(c: modify Array<Int16>) {
+    let mut half: Array<Int64, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    for i in 0..4 {
+        let (c0, c1) = (Int64(c[384 + i]), Int64(c[388 + i]))
+        let (c2, c3) = (Int64(c[392 + i]), Int64(c[396 + i]))
+        let (a, b) = (c0 + c3, c1 + c2)
+        let (d, e) = (c1 - c2, c0 - c3)
+        half[i] = a + b
+        half[4 + i] = e + d
+        half[8 + i] = a - b
+        half[12 + i] = e - d
+    }
+    for y in 0..4 {
+        let k = 4 * y
+        let first = half[k] + 3
+        let (a, b) = (first + half[k + 3], half[k + 1] + half[k + 2])
+        let (d, e) = (half[k + 1] - half[k + 2], first - half[k + 3])
+        c[64 * y] = Int16(a + b >> 3)
+        c[64 * y + 16] = Int16(e + d >> 3)
+        c[64 * y + 32] = Int16(a - b >> 3)
+        c[64 * y + 48] = Int16(e - d >> 3)
+    }
+    for i in 384..400 {
+        c[i] = 0
+    }
+}
+
+// ---- smoothing of the edges of blocks ----
+
+fn far(a: Int64, b: Int64) -> Int64 { return if a > b { a - b } else { b - a } }
+
+fn within(v: Int64, least: Int64, most: Int64) -> Int64 {
+    return if v < least { least } else if v > most { most } else { v }
+}
+
+/// How an edge is smoothed: a step across it of more than `edge` stays, and one beside it of more than
+/// `inner`. One of more than `sharp` beside it means a real edge, where only two pixels change.
+type Smooth = { edge: Int64, inner: Int64, sharp: Int64 }
+
+/// Smooths the edge of `size` pixels from `at` on, `along` apart. `step` leads across it. `outer` is
+/// whether it is the edge of a large block, which changes more.
+fn smooth(
+    px: modify Array<UInt8>,
+    at: Int64,
+    step: Int64,
+    along: Int64,
+    size: Int64,
+    f: Smooth,
+    outer: Bool,
+) {
+    for n in 0..size {
+        let i = at + n * along
+        let (p3, p2) = (Int64(px[i - 4 * step]), Int64(px[i - 3 * step]))
+        let (p1, p0) = (Int64(px[i - 2 * step]), Int64(px[i - step]))
+        let (q0, q1) = (Int64(px[i]), Int64(px[i + step]))
+        let (q2, q3) = (Int64(px[i + 2 * step]), Int64(px[i + 3 * step]))
+        let even = 4 * far(p0, q0) + far(p1, q1) <= f.edge
+            && far(p3, p2) <= f.inner
+            && far(p2, p1) <= f.inner
+            && far(p1, p0) <= f.inner
+            && far(q3, q2) <= f.inner
+            && far(q2, q1) <= f.inner
+            && far(q1, q0) <= f.inner
+        if even {
+            if far(p1, p0) > f.sharp || far(q1, q0) > f.sharp {
+                smoothTwo(px, i, step)
+            } else if outer {
+                let a = within(3 * (q0 - p0) + within(p1 - q1, -128, 127), -128, 127)
+                let (a1, a2, a3) = (27 * a + 63 >> 7, 18 * a + 63 >> 7, 9 * a + 63 >> 7)
+                px[i - 3 * step] = clipped(p2 + a3)
+                px[i - 2 * step] = clipped(p1 + a2)
+                px[i - step] = clipped(p0 + a1)
+                px[i] = clipped(q0 - a1)
+                px[i + step] = clipped(q1 - a2)
+                px[i + 2 * step] = clipped(q2 - a3)
+            } else {
+                let a = 3 * (q0 - p0)
+                let (a1, a2) = (within(a + 4 >> 3, -16, 15), within(a + 3 >> 3, -16, 15))
+                let a3 = a1 + 1 >> 1
+                px[i - 2 * step] = clipped(p1 + a3)
+                px[i - step] = clipped(p0 + a2)
+                px[i] = clipped(q0 - a1)
+                px[i + step] = clipped(q1 - a3)
+            }
+        }
+    }
+}
+
+/// Changes the two pixels at an edge.
+fn smoothTwo(px: modify Array<UInt8>, i: Int64, step: Int64) {
+    let (p1, p0) = (Int64(px[i - 2 * step]), Int64(px[i - step]))
+    let (q0, q1) = (Int64(px[i]), Int64(px[i + step]))
+    let a = 3 * (q0 - p0) + within(p1 - q1, -128, 127)
+    px[i - step] = clipped(p0 + within(a + 3 >> 3, -16, 15))
+    px[i] = clipped(q0 - within(a + 4 >> 3, -16, 15))
+}
+
+/// The simple way, which looks at the edge alone.
+fn smoothSimply(px: modify Array<UInt8>, at: Int64, step: Int64, along: Int64, edge: Int64) {
+    for n in 0..16 {
+        let i = at + n * along
+        let (p1, p0) = (Int64(px[i - 2 * step]), Int64(px[i - step]))
+        let (q0, q1) = (Int64(px[i]), Int64(px[i + step]))
+        if 4 * far(p0, q0) + far(p1, q1) <= edge {
+            smoothTwo(px, i, step)
+        }
+    }
+}
+
+// ---- the frame ----
+
+/// What the head of a frame states for the blocks of a segment: the steps of the means, of the
+/// brightness and of the colors, each for the first number and the others, and how edges are
+/// smoothed, for large blocks and small ones, nothing for an `edge` of 0.
+type Segment = { means: (Int64, Int64), light: (Int64, Int64), color: (Int64, Int64) }
+
+/// The limits for the edges of blocks at level `level`.
+fn smoothness(level: Int64, sharpness: Int64) -> Smooth {
+    if level == 0 {
+        return Smooth { edge: 0, inner: 0, sharp: 0 }
+    }
+    let mut inner = level
+    if sharpness > 0 {
+        inner = inner >> (if sharpness > 4 { 2 } else { 1 })
+        inner = if inner > 9 - sharpness { 9 - sharpness } else { inner }
+    }
+    inner = if inner < 1 { 1 } else { inner }
+    let sharp = if level >= 40 { 2 } else if level >= 15 { 1 } else { 0 }
+    return Smooth { edge: 2 * level + inner, inner: inner, sharp: sharp }
+}
+
+/// What the head of a frame states.
+type Head = {
+    segments: Array<Segment>,
+    /// By segment, for large blocks and then for small ones.
+    smooth: Array<Smooth>,
+    /// The chances of a block's segment, or nothing if all are of the first.
+    which: Array<UInt8>,
+    simple: Bool,
+    smoothed: Bool,
+    chances: Array<UInt8>,
+    /// The chance that a block has numbers, if that is stated.
+    full: Option<UInt8>,
+    parts: Array<Bits>,
+}
+
+/// Reads the head. The parts that hold the numbers of the blocks lie from `after` up to `end`.
+fn readHead(s: modify Bits, data: Array<UInt8>, after: Int64, end: Int64) -> Option<Head> {
+    // The space of the colors and whether they are in range, which is always so here.
+    s.number(data, 2)
+    let segmented = s.flag(data)
+    let mut which: Array<UInt8> = []
+    let mut whole = true
+    let mut quality = [0, 0, 0, 0]
+    let mut level = [0, 0, 0, 0]
+    if segmented {
+        let mapped = s.flag(data)
+        if s.flag(data) {
+            whole = s.flag(data)
+            for i in 0..4 {
+                quality[i] = s.change(data, 7, 0)
+            }
+            for i in 0..4 {
+                level[i] = s.change(data, 6, 0)
+            }
+        }
+        if mapped {
+            for _ in 0..3 {
+                which.push(UInt8(if s.flag(data) { s.number(data, 8) } else { 255 }))
+            }
+        }
+    }
+    let simple = s.flag(data)
+    let base = s.number(data, 6)
+    let sharpness = s.number(data, 3)
+    let shifted = s.flag(data)
+    // By how much the level changes for key frames, and for blocks of small blocks.
+    let mut shifts = [0, 0, 0, 0, 0, 0, 0, 0]
+    if shifted && s.flag(data) {
+        for i in 0..8 {
+            shifts[i] = s.change(data, 6, 0)
+        }
+    }
+    let count = 1 << s.number(data, 2)
+    let mut parts: Array<Bits> = []
+    let mut from = after + 3 * (count - 1)
+    if from >= end {
+        return None
+    }
+    for i in 0..count {
+        let at = after + 3 * i
+        let size = if i + 1 < count {
+            Int64(data[at]) | Int64(data[at + 1]) << 8 | Int64(data[at + 2]) << 16
+        } else {
+            end - from
+        }
+        let to = if size < end - from { from + size } else { end }
+        parts.push(Bits.from(from, to))
+        from = to
+    }
+    if parts[count - 1].at >= end {
+        return None
+    }
+    let start = s.number(data, 7)
+    let mut more = [0, 0, 0, 0, 0]
+    for i in 0..5 {
+        more[i] = s.change(data, 4, 0)
+    }
+    let (levels, steps) = (levelSteps(), waveSteps())
+    let mut segments: Array<Segment> = []
+    let mut smooths: Array<Smooth> = []
+    for i in 0..4 {
+        let q = if segmented { quality[i] + (if whole { 0 } else { start }) } else { start }
+        let wave = steps[within(q + more[2], 0, 127)] * 155 / 100
+        segments.push(Segment {
+            light: (levels[within(q + more[0], 0, 127)], steps[within(q, 0, 127)]),
+            means: (2 * levels[within(q + more[1], 0, 127)], if wave < 8 { 8 } else { wave }),
+            color: (levels[within(q + more[3], 0, 117)], steps[within(q + more[4], 0, 127)]),
+        })
+        let own = if segmented { level[i] + (if whole { 0 } else { base }) } else { base }
+        smooths.push(smoothness(within(own + shifts[0], 0, 63), sharpness))
+        smooths.push(smoothness(within(own + shifts[0] + shifts[4], 0, 63), sharpness))
+    }
+    // Whether the chances below stay for a next frame, which a picture has not.
+    s.flag(data)
+    let mut chances: Array<UInt8> = []
+    let (first, changes) = (tokenChances(), tokenChanges())
+    for i in 0..first.length {
+        chances.push(
+            if s.bit(data, changes[i]) { UInt8(s.number(data, 8)) } else { first[i] },
+        )
+    }
+    let full = if s.flag(data) { Some(UInt8(s.number(data, 8))) } else { None }
+    return Some(Head {
+        segments: segments, smooth: smooths, which: which, simple: simple, smoothed: base > 0,
+        chances: chances, full: full, parts: parts,
+    })
+}
+
+/// Reads the guess of a small block with the guesses `up` above and `left` left of it.
+fn readGuess(
+    s: modify Bits,
+    data: Array<UInt8>,
+    chances: Array<UInt8>,
+    up: Int64,
+    left: Int64,
+) -> Int64 {
+    let p = (up * 10 + left) * 9
+    if !s.bit(data, chances[p]) {
+        return 0
+    }
+    if !s.bit(data, chances[p + 1]) {
+        return 1
+    }
+    if !s.bit(data, chances[p + 2]) {
+        return 2
+    }
+    if !s.bit(data, chances[p + 3]) {
+        if !s.bit(data, chances[p + 4]) {
+            return 3
+        }
+        return 4 + s.digit(data, chances[p + 5])
+    }
+    if !s.bit(data, chances[p + 6]) {
+        return 6
+    }
+    if !s.bit(data, chances[p + 7]) {
+        return 7
+    }
+    return 8 + s.digit(data, chances[p + 8])
+}
+
+/// The three planes of a picture.
+type Frame = { light: Plane, blue: Plane, red: Plane }
+
+/// Reads the blocks of 16 by 16 pixels, `across` in a row.
+fn readBlocks(
+    s: modify Bits,
+    data: Array<UInt8>,
+    head: modify Head,
+    across: Int64,
+    down: Int64,
+) -> Option<Frame> {
+    let mut f = Frame {
+        light: Plane.sized(across * 16, down * 16),
+        blue: Plane.sized(across * 8, down * 8),
+        red: Plane.sized(across * 8, down * 8),
+    }
+    let t = tables()
+    // The numbers of a block: 16 small blocks of brightness, 4 of each color, and the means.
+    let mut c: Array<Int16> = Array.filled(400, Int16(0))
+    // The guesses above each column and left, and whether the small blocks there have numbers: 4 of
+    // brightness, 2 of each color and the means.
+    let mut up = Array.filled(across * 4, 0)
+    let mut fullUp = Array.filled(across * 9, 0)
+    // How the edges of each block are smoothed: twice the place in `head.smooth`, and 1 for the
+    // edges inside it.
+    let mut edges: Array<UInt8> = Array.filled(across * down, UInt8(0))
+    for y in 0..down {
+        let mut left = [0, 0, 0, 0]
+        let mut fullLeft = [0, 0, 0, 0, 0, 0, 0, 0, 0]
+        let part = y % head.parts.length
+        for x in 0..across {
+            let mut segment = 0
+            if head.which.length == 3 {
+                segment = if s.bit(data, head.which[0]) {
+                    2 + s.digit(data, head.which[2])
+                } else {
+                    s.digit(data, head.which[1])
+                }
+            }
+            let empty = match head.full {
+                Some(chance) => s.bit(data, chance),
+                None => false,
+            }
+            let small = !s.bit(data, 145)
+            let mut kind = 0
+            let mut kinds: Array<Int64, 16> = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+            if small {
+                for k in 0..16 {
+                    let (i, j) = (x * 4 + (k & 3), k >> 2)
+                    let guess = readGuess(s, data, t.block, up[i], left[j])
+                    kinds[k] = guess
+                    up[i] = guess
+                    left[j] = guess
+                }
+            } else {
+                kind = if s.bit(data, 156) {
+                    if s.flag(data) { slope() } else { fromLeft() }
+                } else if s.bit(data, 163) {
+                    fromAbove()
+                } else {
+                    mean()
+                }
+                for k in 0..4 {
+                    up[x * 4 + k] = kind
+                    left[k] = kind
+                }
+            }
+            let color = if !s.bit(data, 142) {
+                mean()
+            } else if !s.bit(data, 114) {
+                fromAbove()
+            } else if s.bit(data, 183) {
+                slope()
+            } else {
+                fromLeft()
+            }
+
+            // What each small block has: 0 for no numbers, 1 for the first alone, 2 for more.
+            let mut has: Array<Int64, 24> = [
+                0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]
+            let mut filled = false
+            let col = x * 9
+            if empty {
+                for k in 0..if small { 8 } else { 9 } {
+                    fullUp[col + k] = 0
+                    fullLeft[k] = 0
+                }
+            } else {
+                let steps = head.segments[segment]
+                let mut first = 0
+                let mut sort = 3 * 264
+                if !small {
+                    let near = fullUp[col + 8] + fullLeft[8]
+                    let (level, wave) = steps.means
+                    let n = readBlock(
+                        head.parts[part], data, t, head.chances, 264, near, level, wave, 0, c, 384,
+                    )
+                    fullUp[col + 8] = if n > 0 { 1 } else { 0 }
+                    fullLeft[8] = fullUp[col + 8]
+                    if n > 0 {
+                        spreadMeans(c)
+                    }
+                    first = 1
+                    sort = 0
+                }
+                for k in 0..24 {
+                    // The neighbors of brightness are 4, those of each color 2 by 2.
+                    let light = k < 16
+                    let i = if light { k & 3 } else { 4 + (k - 16 >> 2) * 2 + (k & 1) }
+                    let j = if light { k >> 2 } else { 4 + (k - 16 >> 2) * 2 + (k >> 1 & 1) }
+                    let (level, wave) = if light { steps.light } else { steps.color }
+                    let from = if light { first } else { 0 }
+                    let n = readBlock(
+                        head.parts[part], data, t, head.chances, if light { sort } else { 2 * 264 },
+                        fullUp[col + i] + fullLeft[j], level, wave, from, c, k * 16,
+                    )
+                    let full = if n > from { 1 } else { 0 }
+                    fullUp[col + i] = full
+                    fullLeft[j] = full
+                    has[k] = if n > 1 { 2 } else if c[k * 16] != 0 { 1 } else { 0 }
+                    filled = filled || has[k] > 0
+                }
+                if head.parts[part].ended {
+                    return None
+                }
+            }
+            let sort = segment * 2 + (if small { 1 } else { 0 })
+            edges[y * across + x] = UInt8(sort << 1 | (if small || filled { 1 } else { 0 }))
+
+            let at = f.light.start + (y * f.light.across + x) * 16
+            if !small {
+                f.light.guess(at, 16, kind, x > 0, y > 0)
+            }
+            for k in 0..16 {
+                let to = at + (k >> 2) * 4 * f.light.across + (k & 3) * 4
+                if small {
+                    // Right of the last column, every row takes the pixels above the large block.
+                    let above = if k & 3 == 3 { at + 12 } else { to }
+                    f.light.guessSmall(to, above - f.light.across + 4, kinds[k], t.places)
+                }
+                if has[k] > 0 {
+                    f.light.add(to, c, k * 16, has[k] == 1)
+                }
+            }
+            let colorAt = f.blue.start + (y * f.blue.across + x) * 8
+            f.blue.guess(colorAt, 8, color, x > 0, y > 0)
+            f.red.guess(colorAt, 8, color, x > 0, y > 0)
+            for k in 0..4 {
+                let to = colorAt + (k >> 1) * 4 * f.blue.across + (k & 1) * 4
+                if has[16 + k] > 0 {
+                    f.blue.add(to, c, 256 + k * 16, has[16 + k] == 1)
+                }
+                if has[20 + k] > 0 {
+                    f.red.add(to, c, 320 + k * 16, has[20 + k] == 1)
+                }
+            }
+        }
+        if s.ended {
+            return None
+        }
+        // Right of the last block, the next row sees its last pixel.
+        let end = f.light.start + (y * 16 + 15) * f.light.across + across * 16
+        for k in 0..4 {
+            f.light.px[end + k] = f.light.px[end - 1]
+        }
+    }
+    if head.smoothed {
+        smoothAll(f, head, edges, across)
+    }
+    return Some(f)
+}
+
+/// Smooths the edges of all blocks, the left ones of a block first and the upper ones last.
+fn smoothAll(f: modify Frame, head: Head, edges: Array<UInt8>, across: Int64) {
+    for n in 0..edges.length {
+        let (x, y) = (n % across, n / across)
+        let own = head.smooth[Int64(edges[n] >> 1)]
+        let inside = edges[n] & 1 == 1
+        if own.edge > 0 {
+            let inner = Smooth { edge: 2 * own.edge + 1, inner: own.inner, sharp: own.sharp }
+            let outer = Smooth { edge: 2 * own.edge + 9, inner: own.inner, sharp: own.sharp }
+            let row = f.light.across
+            let at = f.light.start + (y * row + x) * 16
+            let colorRow = f.blue.across
+            let colorAt = f.blue.start + (y * colorRow + x) * 8
+            for way in 0..2 {
+                let (step, along) = if way == 0 { (1, row) } else { (row, 1) }
+                let (colorStep, colorAlong) = if way == 0 { (1, colorRow) } else { (colorRow, 1) }
+                let first = if way == 0 { x == 0 } else { y == 0 }
+                for k in if first { 1 } else { 0 }..if inside { 4 } else { 1 } {
+                    let limits = if k == 0 { outer } else { inner }
+                    if head.simple {
+                        smoothSimply(f.light.px, at + 4 * k * step, step, along, limits.edge)
+                    } else {
+                        smooth(f.light.px, at + 4 * k * step, step, along, 16, limits, k == 0)
+                        if k % 2 == 0 {
+                            let to = colorAt + 2 * k * colorStep
+                            smooth(f.blue.px, to, colorStep, colorAlong, 8, limits, k == 0)
+                            smooth(f.red.px, to, colorStep, colorAlong, 8, limits, k == 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- colors ----
+
+fn narrowed(v: Int64) -> Int64 { return if v < 0 { 0 } else if v > 16383 { 255 } else { v >> 6 } }
+
+/// The pixel of a brightness and two colors, `blue | red << 16`.
+fn colorOf(light: UInt8, both: Int64) -> UInt32 {
+    let y = Int64(light) * 19077 >> 8
+    let (u, v) = (both & 255, both >> 16 & 255)
+    let r = narrowed(y + (v * 26149 >> 8) - 14234)
+    let g = narrowed(y - (u * 6419 >> 8) - (v * 13320 >> 8) + 8708)
+    let b = narrowed(y + (u * 33050 >> 8) - 17685)
+    return UInt32(0xff00_0000 | r << 16 | g << 8 | b)
+}
+
+/// The first `wide` by `high` pixels of a frame. A color stands for 2 by 2 pixels, and each of them
+/// takes 9 parts of 16 from it, 3 from each of the two nearest beside it and 1 from the fourth.
+fn joined(f: Frame, wide: Int64, high: Int64) -> Array<UInt32> {
+    let mut out: Array<UInt32> = Array.filled(wide * high, UInt32(0))
+    let last = (high - 1) / 2
+    for y in 0..high {
+        let near = y / 2
+        let other = if y % 2 == 0 { near - 1 } else { near + 1 }
+        let far = if other < 0 || other > last { near } else { other }
+        let light = f.light.start + y * f.light.across
+        let (n, m) = (f.blue.start + near * f.blue.across, f.blue.start + far * f.blue.across)
+        let to = y * wide
+        let mut n0 = Int64(f.blue.px[n]) | Int64(f.red.px[n]) << 16
+        let mut m0 = Int64(f.blue.px[m]) | Int64(f.red.px[m]) << 16
+        out[to] = colorOf(f.light.px[light], 3 * n0 + m0 + 0x2_0002 >> 2)
+        for k in 1..(wide - 1) / 2 + 1 {
+            let n1 = Int64(f.blue.px[n + k]) | Int64(f.red.px[n + k]) << 16
+            let m1 = Int64(f.blue.px[m + k]) | Int64(f.red.px[m + k]) << 16
+            let sum = n0 + n1 + m0 + m1 + 0x8_0008
+            let (a, b) = (sum + 2 * (n1 + m0) >> 3, sum + 2 * (n0 + m1) >> 3)
+            out[to + 2 * k - 1] = colorOf(f.light.px[light + 2 * k - 1], a + n0 >> 1)
+            out[to + 2 * k] = colorOf(f.light.px[light + 2 * k], b + n1 >> 1)
+            n0 = n1
+            m0 = m1
+        }
+        if wide % 2 == 0 {
+            let x = wide - 1
+            out[to + x] = colorOf(f.light.px[light + x], 3 * n0 + m0 + 0x2_0002 >> 2)
+        }
+    }
+    return out
+}
+
+/// Reads the lossy picture in the bytes `at` to `end` of `data`, of at most `most` pixels.
+export fn readLossy(
+    data: Array<UInt8>,
+    at: Int64,
+    end: Int64,
+    most: Int64,
+) -> Result<Image, ImageError> {
+    if at < 0 || at + 10 > end || end > data.length {
+        return Err(Damaged)
+    }
+    let tag = Int64(readUInt<32>(data, at))
+    let start = Int64(data[at + 3]) << 16 | Int64(data[at + 4]) << 8 | Int64(data[at + 5])
+    let wide = Int64(readUInt<16>(data, at + 6)) & 0x3fff
+    let high = Int64(readUInt<16>(data, at + 8)) & 0x3fff
+    // A key frame of a known kind that is shown.
+    let known = tag & 1 == 0 && tag >> 1 & 7 <= 3 && tag >> 4 & 1 == 1 && start == 0x9d_012a
+    let after = at + 10 + (tag >> 5 & 0x7_ffff)
+    if !known || wide == 0 || high == 0 || after > end {
+        return Err(Damaged)
+    }
+    if wide > most / high {
+        return Err(TooLarge)
+    }
+    let mut s = Bits.from(at + 10, after)
+    let Some(h) = readHead(s, data, after, end) else { return Err(Damaged) }
+    let mut head = h
+    let Some(f) = readBlocks(s, data, head, (wide + 15) / 16, (high + 15) / 16) else {
+        return Err(Damaged)
+    }
+    return Ok(Image { wide: wide, high: high, pixels: joined(f, wide, high) })
+}

@@ -28,7 +28,6 @@ read a directory: cannot read `data/ops/deep`
 list a file: cannot list `data/ops/deep/log.txt`
 list nothing: cannot find `data/ops/none`
 copy nothing: cannot find `data/ops/none`
-outside: access to `../../../../../../../ops` is denied
 remove: true
 remove again: false
 remove: true

@@ -7,6 +7,30 @@ result goes to. The clause on `at` asks for all `N / 8` bytes to be in the array
 the prover can settle runs no check, and any other call checks it and stops the program
 if it fails.
 
+## Damaged
+
+```vyrn
+type Damaged = {  }
+```
+
+The bytes are not what their format says: cut off, changed, or never of that format.
+
+## TooLarge
+
+```vyrn
+type TooLarge = {  }
+```
+
+The answer would take more than the caller allows.
+
+## Unsupported
+
+```vyrn
+type Unsupported = { what: String }
+```
+
+The bytes are whole, but of a kind that is not read. `what` names it, such as `12 bits a color`.
+
 ## readUInt
 
 ```vyrn

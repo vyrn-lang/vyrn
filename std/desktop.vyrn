@@ -14,7 +14,7 @@
 /// each file in a directory, and `vyxCss` of their styles.
 ///
 /// State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/desktop/style`
-/// reads. Pictures are PNG files, and `src` is a path from the folder the app runs in. Tables and
+/// reads. Pictures are PNG, JPEG and WebP files, and `src` is a path from the folder the app runs in. Tables and
 /// `v-html` are not there yet. `app` names whatever it cannot show on the standard error, and if
 /// that is in the first view, it opens no window. An [`AppPage`] is the same app without a window, so a test clicks and types in it and
 /// compares its pixels.
@@ -34,7 +34,8 @@ import {
 } from "std/desktop/layout"
 import { floor, round } from "std/math"
 import { Line } from "std/graphics/paragraph"
-import { Png, readPng } from "std/graphics/png"
+import { Image } from "std/graphics/image"
+import { readImage } from "std/graphics/image-files"
 import { Screen, Sheet } from "std/desktop/style"
 import {
     Closed, Composing, Focused, KeyDown, KeyUp, Modifiers, PointerDown, PointerLeft, PointerMoved,
@@ -129,8 +130,8 @@ export type AppPage = {
     y: Float64,
     edit: Edit,
     written: Map<String, String>,
-    pictures: Map<String, Png>,
-    sized: Map<String, Png>,
+    pictures: Map<String, Image>,
+    sized: Map<String, Image>,
     menu: Option<Menu>,
     /// What a copy took last and a paste writes. [`app`] keeps it equal to the system's.
     export clipboard: String,
@@ -194,7 +195,7 @@ fn halvings(from: Float64, to: Float64) -> Int64 {
 
 /// The middle of `p`, `wide` by `high` pixels of it, with `2^across` columns and `2^down` rows
 /// of it in one.
-fn shrunk(p: Png, wide: Int64, high: Int64, across: Int64, down: Int64) -> Png {
+fn shrunk(p: Image, wide: Int64, high: Int64, across: Int64, down: Int64) -> Image {
     let (w, h) = (if wide < 1 { 1 } else { wide }, if high < 1 { 1 } else { high })
     let (left, top) = ((p.wide - w) / 2, (p.high - h) / 2)
     let (byX, byY) = (1 << across, 1 << down)
@@ -231,7 +232,7 @@ fn shrunk(p: Png, wide: Int64, high: Int64, across: Int64, down: Int64) -> Png {
             }
         }
     }
-    return Png { wide: outWide, high: outHigh, pixels: pixels }
+    return Image { wide: outWide, high: outHigh, pixels: pixels }
 }
 
 /// The place of the character before or after `at`.
@@ -315,7 +316,7 @@ impl AppPage {
 
     /// Gives the page the picture that `src="\{name}"` of an `img` shows. [`app`] reads it from the
     /// file of that name.
-    fn picture(modify self, name: String, picture: consume Png) {
+    fn picture(modify self, name: String, picture: consume Image) {
         self.layout.pictures[name.copy()] = (picture.wide, picture.high)
         self.pictures[name.copy()] = picture
         self.sized = [:]
@@ -1813,7 +1814,7 @@ impl AppPage {
     }
 }
 
-/// Reads the pictures that the view of `page` names and it does not have yet, from PNG files. One
+/// Reads the pictures that the view of `page` names and it does not have yet, from their files. One
 /// that is not there is named once: `sought` holds the names asked for.
 fn fetch(page: modify AppPage, title: String, sought: modify Map<String, Bool>) -> Bool {
     let mut some = false
@@ -1825,11 +1826,12 @@ fn fetch(page: modify AppPage, title: String, sought: modify Map<String, Bool>) 
         match readFileBytes(name) {
             Err(e) => printError("\{title}: \{e}"),
             Ok(file) => {
-                if let Ok(picture) = readPng(file) {
-                    page.picture(name, picture)
-                    some = true
-                } else {
-                    printError("\{title}: \{name}: not a PNG file")
+                match readImage(file) {
+                    Ok(picture) => {
+                        page.picture(name, picture)
+                        some = true
+                    }
+                    Err(e) => printError("\{title}: \{name}: \{e.reason()}"),
                 }
             },
         }

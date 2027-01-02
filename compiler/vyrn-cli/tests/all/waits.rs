@@ -511,6 +511,21 @@ fn a_bell_wakes_the_tasks_that_wait_at_it_on_every_host() {
     assert_eq!(on_every_host(&waits_dir(), "bell.vyrn"), want);
 }
 
+/// A task in the middle of a step cannot be resumed: one that is stopped there ends at its next
+/// wait and frees what it holds.
+#[test]
+fn a_task_that_runs_is_stopped_at_its_next_wait_on_every_host() {
+    let want = "exit Some(0)
+still here with 5 and 7
+None
+still here with 5 and 7
+None
+after the fork
+None
+";
+    assert_eq!(on_every_host(&waits_dir(), "stopped.vyrn"), want);
+}
+
 /// Cancellation is explicit: a cancelled `timeout` cancels its branch in `std/task`'s code, and
 /// a task cancelled under a plain await releases its handle, whose task runs on. Each frees
 /// every value on every host.
@@ -716,6 +731,58 @@ fn a_group_with_no_room_traps_at_its_making() {
         norm(&out.stderr),
         "error: validation failed for parameter `limit` of `Group.atMost`\n"
     );
+}
+
+/// A group looks at the tasks that run and not at those that returned: four times the tasks
+/// take less than eight times as long, where a look at every task takes sixteen.
+#[test]
+fn a_group_costs_the_same_for_each_task() {
+    let dir = scratch("waits-group");
+    let path = dir.join("grows.vyrn");
+    let src = r#"import { sleep, Group } from "std/task"
+import { print } from "std/io"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
+
+fn one(i: Int64) -> Int64 {
+    await sleep(Duration.nanos(0))
+    return i
+}
+
+fn best(n: Int64) -> Duration {
+    let mut least = Duration.hours(1)
+    for _ in 0..5 {
+        let from = monotonic()
+        let mut g: Group<Int64> = Group.atMost(8)
+        for i in 0..n {
+            await g.room()
+            g.add(fork one(i))
+        }
+        let mut sum = 0
+        for i in await g.join() {
+            sum += i
+        }
+        let took = monotonic() - from
+        if sum != n * (n - 1) / 2 {
+            print("the results of \{n} tasks add up to \{sum}")
+        }
+        least = if took < least { took } else { least }
+    }
+    return least
+}
+
+fn main() -> Int64 {
+    let small = await best(2000)
+    let big = await best(8000)
+    if big > small * 8 {
+        print("\{small}, then \{big} for four times the tasks")
+    }
+    return 0
+}
+"#;
+    std::fs::write(&path, src).expect("write");
+    let out = vyrn().arg("run").arg(&path).output().expect("run vyrn run");
+    assert_eq!(say(&out), "exit Some(0)\n");
 }
 
 /// A program that waits shows what it printed before, though its output is a pipe: this one

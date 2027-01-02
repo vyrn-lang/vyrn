@@ -53,19 +53,33 @@
 - [std/generator/syntax](std/generator/syntax.md) — A parser written from a `.syntax` grammar, as ordinary Vyrn code.
 - [std/generator/text-scanner](std/generator/text-scanner.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/generator/vyrn-hints](std/generator/vyrn-hints.md) — A rule for Vyrn code that `vyrn check` reports only where a project asks for it.
+- [std/geometry](std/geometry.md) — Shapes in a plane and in space: the nearest place of one to a point, where a ray meets it, and the box around it.
+- [std/geometry/nearby](std/geometry/nearby.md) — Finds which of many shapes are near a place, within a box or first on a ray, without looking at each.
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
 - [std/gpu/matrix-tiles](std/gpu/matrix-tiles.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
+- [std/gpu/rearrange](std/gpu/rearrange.md) — Running folds, filters and sorts of arrays on a device, which stay there. Each is a `parallel`
 - [std/gpu/spirv](std/gpu/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
 - [std/graph](std/graph.md) — Graphs: places with links between them, the order they depend on each other, and the shortest
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
+- [std/graphics/gltf](std/graphics/gltf.md) — Reads 3D models from glTF 2.0 files, the open standard for finished models: their triangles, materials
+- [std/graphics/gltf-file](std/graphics/gltf-file.md) — The parts of a glTF 2.0 file, for `std/graphics/gltf`: its JSON, and the numbers and pictures that it
+- [std/graphics/image](std/graphics/image.md) — A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`,
+- [std/graphics/image-files](std/graphics/image-files.md) — Reads picture files of any format that std reads: PNG, JPEG and WebP. The format is told by the first
+- [std/graphics/jpeg](std/graphics/jpeg.md) — JPEG pictures, in which photographs and the surfaces of most 3D models are stored, read into pixels.
+- [std/graphics/model](std/graphics/model.md) — A 3D model as plain data: its corners, its looks, the limbs that move them and its motions. A reader of
+- [std/graphics/model-drawing](std/graphics/model-drawing.md) — A 3D model on the GPU, for the shaders of a program to read: a field of the record that a draw hands
+- [std/graphics/model-names](std/graphics/model-names.md) — The names in a 3D model as types, so that a program which misspells one is not built.
 - [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
 - [std/graphics/png](std/graphics/png.md) — PNG pictures, read into pixels and written from them.
+- [std/graphics/pose](std/graphics/pose.md) — Where a thing is and which way it is turned, for a model, a body, a sound or a camera.
 - [std/graphics/scene](std/graphics/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
-- [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
+- [std/graphics/transform](std/graphics/transform.md) — How a thing is moved, turned and stretched: one value that takes each of its points to where it is drawn.
+- [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors: one type `Vec<T, N>` of `N` numbers, for the CPU, a kernel or a shader.
+- [std/graphics/webp](std/graphics/webp.md) — WebP pictures, lossy and lossless, with and without transparency, read into pixels.
 - [std/graphics/window](std/graphics/window.md) — Windows of the desktop, and what a person does in them.
 - [std/hash](std/hash.md) — Non-cryptographic byte hashing, and SHA-1 for the
 - [std/highlight](std/highlight.md) — Colours source code by a data file for each language, in the program or while it compiles.
@@ -102,7 +116,7 @@
 - [std/narrow-numbers](std/narrow-numbers.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/numbers](std/numbers.md) — Text to number, correctly rounded, and a float to the shortest text that
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
-- [std/parallel](std/parallel.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/parallel](std/parallel.md) — Runs pure functions on several CPU threads, with the results a sequential run gives, and
 - [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and
@@ -113,6 +127,12 @@
 - [std/simd](std/simd.md) — `Simd<T, N>`, `N` numbers of type `T` that one instruction computes with,
 - [std/sockets](std/sockets.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
 - [std/sorting](std/sorting.md) — Orders, the comparison under one, and the functions that sort by one.
+- [std/sound](std/sound.md) — Sounds, and a mixer that plays many at once. `std/sound/speakers` lets them be heard.
+- [std/sound/flac](std/sound/flac.md) — FLAC files: music and sounds stored without any loss.
+- [std/sound/mp3](std/sound/mp3.md) — Reads music and short sounds from MP3 files: layer III of MPEG 1, 2 and 2.5.
+- [std/sound/sound-files](std/sound/sound-files.md) — Reads sound files of any format that std reads: WAV, Ogg Vorbis, MP3 and FLAC.
+- [std/sound/speakers](std/sound/speakers.md) — The machine's speakers, which play what a mixer of `std/sound` makes.
+- [std/sound/vorbis](std/sound/vorbis.md) — Ogg Vorbis files, read from the Vorbis I specification.
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
 - [std/strings](std/strings.md)
 - [std/task](std/task.md) — Waiting for the host: `sleep`, the host's timer, and the run queue.

@@ -1,0 +1,111 @@
+import { print } from "std/io"
+import { beside, Channel } from "std/parallel"
+
+type Ask = Count | Stop
+type Count = { words: Array<String>, by: Map<String, Int64> }
+type Stop = {}
+
+/// Counts words for as long as it is asked, in values that own memory both ways.
+fn count(channel: Channel<Map<String, Int64>, Ask>) {
+    let mut asked = 0
+    while let Some(ask) = channel.wait() {
+        match consume ask {
+            Stop => {
+                return
+            },
+            Count(words, by) => {
+                asked += 1
+                let mut out = by.copy()
+                for w in words {
+                    out[w] = (out[w] ?? 0) + asked
+                }
+                channel.send(out)
+            },
+        }
+    }
+}
+
+fn shown(m: Map<String, Int64>) -> String {
+    return String.join(["a", "b", "c"].map(k -> "\{k}=\{m[k] ?? 0} "))
+}
+
+fn counted() {
+    let Some(channel) = beside<Ask, Map<String, Int64>>(count) else {
+        print("a=1 b=12 c=0 ")
+        print("a=2 b=0 c=2 ")
+        print("false none")
+        return
+    }
+    channel.send(Count { words: ["a", "b", "b"], by: ["b": 10] })
+    channel.send(Count { words: ["c", "a"], by: [:] })
+    for _ in 0..2 {
+        if let Some(m) = channel.wait() {
+            print(shown(m))
+        }
+    }
+    channel.send(Stop {})
+    let end = channel.wait()
+    let sent = channel.send(Stop {})
+    print("\{sent} \{if end == None { "none" } else { "some" }}")
+}
+
+/// Adds up until the program's end of the channel is gone, and says so to a thread of its own.
+fn relay(channel: Channel<Int64, Int64>) {
+    let inner = beside<Int64, Int64>(channel -> {
+        while let Some(n) = channel.wait() {
+            channel.send(n * n)
+        }
+    })
+    while let Some(n) = channel.wait() {
+        if let Some(inner) = inner {
+            inner.send(n)
+            channel.send(inner.wait() ?? -1)
+        }
+    }
+}
+
+fn squares() {
+    let mut total = 0
+    for k in 0..5 {
+        let Some(channel) = beside<Int64, Int64>(relay) else {
+            total += k * k + 1
+            continue
+        }
+        channel.send(k)
+        total += (channel.wait() ?? 0) + 1
+    }
+    print(total)
+}
+
+/// Polls with `next`, which waits for nothing.
+fn polled() {
+    let Some(channel) = beside<Int64, String>(channel -> {
+        channel.wait()
+        channel.send("late")
+    }) else {
+        print("true late")
+        return
+    }
+    let early = channel.next() == None
+    channel.send(1)
+    let mut got = ""
+    while got.byteLength == 0 {
+        got = channel.next() ?? ""
+    }
+    print("\{early} \{got}")
+}
+
+fn main() -> Int64 {
+    counted()
+    squares()
+    polled()
+    // The program ends although this thread never does.
+    let endless = beside<Int64, Int64>(channel -> {
+        let mut n = 0
+        while true {
+            n = (n + 1) % 7
+        }
+    })
+    print("end")
+    return 0
+}

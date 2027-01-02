@@ -131,6 +131,19 @@ pub fn diagnostics(source: &str) -> Vec<diagnostics::Diagnostic> {
     symbols::analyze(source).diagnostics
 }
 
+/// Numbers `program`, which changed after its check, and writes each call in it as the one it
+/// resolves to. The check writes the calls in the place an array literal stands for
+/// ([`project::Expansions::from_items`]) and not those in the literal, whose place the new
+/// numbers drop, so a program with such a literal resolves its calls again.
+pub fn number_again(program: &mut ast::Program) {
+    let literals = program.expansions.has_arrays();
+    program.number();
+    if literals {
+        let record = checker::record(program);
+        loader::resolve_owned_calls(program, &record);
+    }
+}
+
 /// Type-checks `program` and synthesizes what its builtins need into it, with
 /// `engine` running the generator of each `toJson` and `fromJson` site in a load
 /// through `linker`, the load that linked `program` ([`gen::derive`]). Its

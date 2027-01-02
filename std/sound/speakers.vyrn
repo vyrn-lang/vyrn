@@ -1,0 +1,280 @@
+/// The machine's speakers, which play what a mixer of `std/sound` makes.
+///
+/// A program calls `speakers.play(mixer)` once a frame. That sends what the program asked of the
+/// mixer to a thread of its own, which mixes 20 to 40 ms ahead of what is heard. So the sound goes
+/// on if a frame takes long.
+///
+/// Where no thread can start, as under `vyrn run --profile`, `play` itself mixes 100 ms ahead. A
+/// frame that takes longer is then heard as a pause.
+///
+/// The sound goes through SDL 3, which a program finds beside itself or among the system's
+/// libraries when it opens the speakers.
+///
+/// In a web page a second instance of the program mixes in a worker. Serve `vyrn-sound.js` beside
+/// `wasi-min.js`. A browser plays nothing before the user's first click or key, and the sounds wait
+/// for it.
+
+import { beside, Channel, channelOf } from "std/parallel"
+import { panic } from "std/assert"
+import {
+    asked, Change, unfinished, Engine, numbered, Mixer, mixerRate, forget, rewritten,
+} from "std/sound"
+import { sleep } from "std/task"
+import { stringFromBytes } from "std/text"
+import { Duration } from "std/time/duration"
+
+extern "sound" fn vyrn_sound_open(rate: Int32) -> Int64
+extern "sound" fn vyrn_sound_error(text: modify Array<UInt8>) -> Int64
+extern "sound" fn vyrn_sound_close(id: Int64)
+extern "sound" fn vyrn_sound_beside(id: Int64) -> Int32
+extern "sound" fn vyrn_sound_wait(id: Int64) -> Int64
+extern "sound" fn vyrn_sound_gap(id: Int64) -> Bool
+extern "sound" fn vyrn_sound_add(id: Int64, samples: Array<Float32>)
+extern "sound" fn vyrn_sound_next(id: Int64) -> Int64
+extern "sound" fn vyrn_sound_since(id: Int64) -> Int64
+extern "sound" fn vyrn_sound_put(id: Int64, from: Int64, samples: Array<Float32>)
+extern "sound" fn vyrn_sound_end(id: Int64) -> Int64
+extern "sound" fn vyrn_sound_heard(id: Int64) -> Int64
+
+/// The machine has no SDL 3.
+export type NoSoundLibrary = {}
+
+/// The system gave the program no speakers, and why.
+export type NoSpeakers = { export why: String }
+
+/// The program has the speakers open already.
+export type SpeakersInUse = {}
+
+export type SpeakersError = NoSoundLibrary | NoSpeakers | SpeakersInUse
+
+impl Show for SpeakersError {
+    fn toString(self) -> String {
+        return match self {
+            NoSoundLibrary => "SDL 3 is not installed and not beside the program",
+            NoSpeakers(why) => "the system gave no speakers: \{why}",
+            SpeakersInUse => "the program has the speakers open already",
+        }
+    }
+}
+
+/// The open speakers. Their release ends the sound.
+export type Speakers = { id: Int64, mixing: Option<Channel<Asked, Ended>> }
+
+impl Owned for Speakers {
+    fn release(consume self) {
+        if let Some(channel) = self.mixing {
+            // The thread closes the speakers, because it may be waiting in the library. It hangs up
+            // after that.
+            channel.send(Asked { mixer: 0, most: 0, changes: [] })
+            while let Some(_) = channel.wait() {}
+        }
+        vyrn_sound_close(self.id)
+    }
+}
+
+/// What a program asked of the mixer `mixer` since it last did. `most` sounds are mixed at once.
+/// Mixer 0 is none, and ends the sound.
+type Asked = { mixer: Int64, most: Int64, changes: Array<Change> }
+
+/// Sounds of `mixer` that were heard to their end.
+type Ended = { mixer: Int64, sounds: Array<Int64> }
+
+/// The side that mixes. It plays one mixer, the newest it heard of.
+type Desk = {
+    mixer: Int64,
+    engine: Engine,
+    ending: Array<Ending>,
+    /// Whether the last frame it mixed was silent.
+    silent: Bool,
+}
+
+/// Sounds whose last frame is before frame `at`.
+type Ending = { at: Int64, sounds: Array<Int64> }
+
+fn emptyDesk() -> Desk {
+    return Desk { mixer: 0, engine: Engine.of(1), ending: [], silent: true }
+}
+
+/// Takes in what the program asked. Returns false if it closed the speakers.
+fn hear(desk: modify Desk, channel: Channel<Ended, Asked>) -> Bool {
+    while let Some(asked) = channel.next() {
+        if asked.mixer == 0 {
+            return false
+        }
+        if asked.mixer > desk.mixer {
+            desk.mixer = asked.mixer
+            desk.engine = Engine.of(asked.most)
+            desk.ending = []
+        }
+        if asked.mixer == desk.mixer {
+            desk.engine.change(consume asked.changes)
+        }
+    }
+    return true
+}
+
+/// Mixes the next `n` frames, and tells the program which sounds were heard to their end.
+fn mix(desk: modify Desk, channel: Channel<Ended, Asked>, id: Int64, n: Int64) {
+    if n > 0 {
+        let mut more = desk.engine.take(n)
+        // What goes on after a gap comes back evenly. A sound that starts then is heard as it is.
+        if vyrn_sound_gap(id) && !desk.silent {
+            fadeIn(more, 0.0)
+        }
+        desk.silent = more[more.length - 2] == 0.0 && more[more.length - 1] == 0.0
+        vyrn_sound_add(id, more)
+        if desk.engine.ended.length > 0 {
+            let sounds = consume desk.engine.ended
+            desk.engine.ended = []
+            desk.ending.push(Ending { at: vyrn_sound_end(id), sounds: sounds })
+        }
+    }
+    while desk.ending.length > 0 && desk.ending[0].at <= vyrn_sound_heard(id) {
+        let first = desk.ending.removeAt(0)
+        channel.send(Ended { mixer: desk.mixer, sounds: consume first.sounds })
+    }
+}
+
+/// The life of the thread that mixes.
+fn mixing(channel: Channel<Ended, Asked>, id: Int64) {
+    let mut desk = emptyDesk()
+    while true {
+        let n = vyrn_sound_wait(id)
+        if !hear(desk, channel) {
+            vyrn_sound_close(id)
+            return
+        }
+        mix(desk, channel, id, n)
+    }
+}
+
+/// What the second instance of a page mixes with.
+let mut desks: Array<Desk> = []
+let mut channels: Array<Channel<Ended, Asked>> = []
+
+/// Mixes the next `n` frames in the second instance of a page. `web/vyrn-sound.js` calls it.
+export extern fn vyrnSoundMix(channel: Int32, n: Int64) {
+    if desks.length == 0 {
+        desks.push(emptyDesk())
+        channels.push(channelOf<Ended, Asked>(channel))
+    }
+    hear(desks[0], channels[0])
+    mix(desks[0], channels[0], 1, n)
+}
+
+/// The number of the newest mixer. An older one has lost its place, and what it was given with it.
+let mut newest = 0
+
+/// The number of `mixer`, and how many sounds it mixes at once.
+fn place(mixer: modify Mixer) -> (Int64, Int64) {
+    let (number, most) = numbered(mixer, newest + 1)
+    if number > newest {
+        newest = number
+    }
+    if number < newest {
+        panic("this mixer has lost the speakers: they were closed, or play another mixer")
+    }
+    return (number, most)
+}
+
+fn why() -> String {
+    let none: UInt8 = 0
+    let mut text = Array.filled(256, none)
+    let n = vyrn_sound_error(text)
+    return match stringFromBytes(text.slice(0, n)) {
+        Ok(why) => why,
+        Err(_) => "it did not say why",
+    }
+}
+
+/// How many frames `play` mixes ahead if no other thread does: 100 ms.
+fn span() -> Int64 { return 4800 }
+
+impl Speakers {
+    /// Opens the default speakers of the system. A program has them open once at a time.
+    fn open() -> Result<Speakers, SpeakersError> {
+        let id = vyrn_sound_open(Int32(mixerRate()))
+        if id == 0 {
+            return Err(NoSoundLibrary {})
+        }
+        if id == -2 {
+            return Err(SpeakersInUse {})
+        }
+        if id < 0 {
+            return Err(NoSpeakers { why: why() })
+        }
+        newest += 1
+        let page = vyrn_sound_beside(id)
+        if page > 0 {
+            return Ok(Speakers { id: id, mixing: Some(channelOf<Asked, Ended>(page)) })
+        }
+        return Ok(Speakers { id: id, mixing: beside<Asked, Ended>(channel -> mixing(channel, id)) })
+    }
+
+    /// Brings what is heard up to date with `mixer`. Call it once a frame, with the same mixer each
+    /// time. A new mixer takes the place of the one before, whose sounds end. Traps for a mixer that
+    /// has lost its place.
+    fn play(self, mixer: modify Mixer) {
+        let (number, most) = place(mixer)
+        if let Some(channel) = self.mixing {
+            let changes = asked(mixer)
+            if changes.length > 0 {
+                channel.send(Asked { mixer: number, most: most, changes: changes })
+            }
+            while let Some(ended) = channel.next() {
+                if ended.mixer == number {
+                    forget(mixer, ended.sounds)
+                }
+            }
+            return
+        }
+        let can = vyrn_sound_next(self.id)
+        let since = vyrn_sound_since(self.id)
+        // What is heard while this mixes stays as it is, and so does what the last call left.
+        let next = if can > since { can } else { since }
+        let gone = next - since
+        // What nobody mixed in time was not heard, so the sounds wait for it.
+        let mut more = rewritten(mixer, if gone > span() { span() } else { gone }, span())
+        fadeOut(more)
+        // What was heard last had faded to this part if the program is late.
+        fadeIn(more, if gone > span() { 0.0 } else { Float32(span() - gone) / 240.0 })
+        vyrn_sound_put(self.id, next, more)
+    }
+
+    /// Plays on until each sound of `mixer` that ends by itself was heard. A program whose last act
+    /// is a sound calls it before it ends. Sounds that repeat and paused ones are not waited for.
+    fn finish(self, mixer: modify Mixer) {
+        self.play(mixer)
+        while unfinished(mixer) {
+            await sleep(Duration.millis(5))
+            self.play(mixer)
+        }
+        if let Some(_) = self.mixing {
+            return
+        }
+        // Without a thread, a sound has ended once it is mixed.
+        let last = vyrn_sound_end(self.id)
+        while vyrn_sound_heard(self.id) < last {
+            await sleep(Duration.millis(5))
+            self.play(mixer)
+        }
+    }
+}
+
+/// The end of what is mixed ahead fades. It is heard only if the program is late.
+fn fadeOut(xs: modify Array<Float32>) {
+    let n = xs.length
+    for k in 0..480 {
+        if k < n {
+            xs[n - 1 - k] = xs[n - 1 - k] * Float32(k / 2) / 240.0
+        }
+    }
+}
+
+fn fadeIn(xs: modify Array<Float32>, from: Float32) {
+    for k in 0..480 {
+        if k < xs.length && from < 1.0 {
+            xs[k] = xs[k] * (from + (1.0 - from) * Float32(k / 2) / 240.0)
+        }
+    }
+}

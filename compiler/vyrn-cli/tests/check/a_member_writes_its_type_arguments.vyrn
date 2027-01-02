@@ -1,0 +1,62 @@
+// A protocol's member has type parameters of its own, and a call writes the ones its
+// arguments do not fix: an order of `std/sorting`, or a type only the body names. A bound, a
+// union and an impl that names the parameter otherwise all pass it on.
+
+import { Asc, before, Desc, Elem, Order } from "std/sorting"
+
+type Box<T> = { held: T }
+
+protocol Picks {
+    fn first<O: Order>(self, a: Elem<O>, b: Elem<O>) -> Elem<O>
+    fn held<O: Order>(self, a: Box<Elem<O>>, b: Box<Elem<O>>) -> Box<Elem<O>>
+    fn none<T>(self) -> Option<T>
+}
+
+type Plain = {}
+type Turned = { by: Int64 }
+type Either = Plain | Turned
+
+impl Picks for Plain {
+    fn first<O: Order>(self, a: Elem<O>, b: Elem<O>) -> Elem<O> {
+        return if before<O>(b, a) { b.copy() } else { a.copy() }
+    }
+    fn held<O: Order>(self, a: Box<Elem<O>>, b: Box<Elem<O>>) -> Box<Elem<O>> {
+        return Box { held: self.first<O>(a.held, b.held) }
+    }
+    fn none<T>(self) -> Option<T> {
+        return None
+    }
+}
+
+impl Picks for Turned {
+    fn first<P: Order>(self, a: Elem<P>, b: Elem<P>) -> Elem<P> {
+        return if before<Desc<P>>(b, a) { b.copy() } else { a.copy() }
+    }
+    fn held<P: Order>(self, a: Box<Elem<P>>, b: Box<Elem<P>>) -> Box<Elem<P>> {
+        return Box { held: self.first<P>(a.held, b.held) }
+    }
+    fn none<U>(self) -> Option<U> {
+        return None
+    }
+}
+
+impl Picks for Either {}
+
+fn least<P: Picks>(p: P, xs: Array<Int64>) -> Int64 {
+    let mut out = xs[0]
+    for x in xs {
+        out = p.first<Asc<Int64>>(out, x)
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let either: Either = Turned { by: 1 }
+    let a = Box { held: 3 }
+    let b = Box { held: 4 }
+    let texts = Plain {}.first<Desc<Asc<String>>>("a", "b")
+    let none = either.none<String>()
+    let size = match none { Some(s) => s.byteLength, None => 0 }
+    return least(Plain {}, [5, 2, 9]) * 16 + either.held<Asc<Int64>>(a, b).held * 8
+        + Plain {}.held<Asc<Int64>>(a, b).held * 2 + texts.byteLength + size
+}

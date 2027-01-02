@@ -34,7 +34,7 @@ capability, which a page's artifact lacks.
 ## TlsConnection
 
 ```vyrn
-type TlsConnection = { channel: Channel, peerHost: String, peerPort: Int64 }
+type TlsConnection = { channel: TlsWire, peerHost: String, peerPort: Int64 }
 ```
 
 A connection to a server that TLS encrypts. `peerHost` and `peerPort` are the
