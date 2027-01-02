@@ -388,6 +388,8 @@ const WRITTEN_FOR: &str = "//@ ";
 fn placed(said: &str, files: &[(String, String)]) -> String {
     let mut out = said.to_string();
     for (name, text) in files.iter().filter(|(_, text)| text.contains(WRITTEN_FOR)) {
+        // As a tool of this system writes the path.
+        let name = name.replace('/', std::path::MAIN_SEPARATOR_STR);
         let marks: Vec<Option<&str>> = (text.lines())
             .scan(None, |at, l| {
                 *at = l.trim_start().strip_prefix(WRITTEN_FOR).or(*at);
