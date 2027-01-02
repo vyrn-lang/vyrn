@@ -13,7 +13,8 @@ empty means the issue is already recorded. `Option<T>` cannot serve: with
 `T = Option<U>` it has no wire form. Every message is the canonical wording,
 byte for byte. A refused document yields its `json.parse` Issue alone, and a
 record's Issues follow its members' declaration order, whatever the
-document's key order.
+document's key order. Once a document has 1,000 Issues, the rest of its
+arrays and maps is read for its grammar alone.
 
 The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 read a `Json` from `parseJson`.
@@ -118,6 +119,20 @@ The path of a value a decoder reads: `path` itself when `idx` is `-2`,
 `path[idx]` for an element, and `path.seg` for a member when `idx` is `-1`.
 A decoder builds it only for an Issue or for its own members, so a value
 that decodes builds no path.
+
+Every record in an array copies the array's path, and a stranger chooses the
+keys in it. So a value whose path would pass 1,000 bytes has the path of the
+nearest value around it that stays below.
+
+## full
+
+```vyrn
+fn full(iss: Array<Issue>) -> Bool
+```
+
+Whether `iss` holds as many Issues as one document may cause. The elements
+and entries that follow are then read past: a wrong one of 3 bytes causes an
+Issue for each member of its type.
 
 ## openDoc
 

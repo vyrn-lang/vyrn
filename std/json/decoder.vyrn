@@ -11,7 +11,8 @@
 /// `T = Option<U>` it has no wire form. Every message is the canonical wording,
 /// byte for byte. A refused document yields its `json.parse` Issue alone, and a
 /// record's Issues follow its members' declaration order, whatever the
-/// document's key order.
+/// document's key order. Once a document has 1,000 Issues, the rest of its
+/// arrays and maps is read for its grammar alone.
 ///
 /// The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 /// read a `Json` from `parseJson`.
@@ -131,14 +132,25 @@ export fn indexPath(parent: String, i: Int64) -> String {
 /// `path[idx]` for an element, and `path.seg` for a member when `idx` is `-1`.
 /// A decoder builds it only for an Issue or for its own members, so a value
 /// that decodes builds no path.
+///
+/// Every record in an array copies the array's path, and a stranger chooses the
+/// keys in it. So a value whose path would pass 1,000 bytes has the path of the
+/// nearest value around it that stays below.
 export fn pathAt(path: String, seg: String, idx: Int64) -> String {
-    if idx == -2 {
+    if idx == -2 || path.byteLength + seg.byteLength > 1000 {
         return path.copy()
     }
     if idx >= 0 {
         return indexPath(path, idx)
     }
     return fieldPath(path, seg)
+}
+
+/// Whether `iss` holds as many Issues as one document may cause. The elements
+/// and entries that follow are then read past: a wrong one of 3 bytes causes an
+/// Issue for each member of its type.
+export fn full(iss: Array<Issue>) -> Bool {
+    return iss.length >= 1000
 }
 
 // The reader the generated decoders call. Generated source spells only this
@@ -787,8 +799,12 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterArray(p) {
                 let mut i = 0
                 while true {
-                    for e in \{jsonDecoder(t, n.args[0])}(p, here, "", i, iss) {
-                        acc.push(e)
+                    if VyrnRd_full(iss) {
+                        VyrnRd_skipValue(p)
+                    } else {
+                        for e in \{jsonDecoder(t, n.args[0])}(p, here, "", i, iss) {
+                            acc.push(e)
+                        }
                     }
                     i = i + 1
                     \{counted}
@@ -856,7 +872,9 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterObject(p) {
                 while true {
                     let key = VyrnRd_readKey(p)
-                    if VyrnRd_mapMember(p, keys, key) {
+                    if VyrnRd_full(iss) {
+                        VyrnRd_skipMember(p, keys, key)
+                    } else if VyrnRd_mapMember(p, keys, key) {
                         \{put}
                     }
                     if VyrnRd_nextMember(p) == false {
@@ -1320,6 +1338,13 @@ test "a wrong kind is a type issue, and the value is read past" {
     assertEq(dString(p, "s", "", 0 - 2, iss).length, 0)
     assertEq(iss[0].message(), "expected string, found object")
     assertEq(closeDoc(p).length, 0)
+}
+
+test "a path stops before it passes 1,000 bytes" {
+    let key = "k".repeat(1001)
+    assertEq(pathAt("a", key, 0 - 1), "a")
+    assertEq(pathAt("a", "b", 0 - 1), "a.b")
+    assertEq(pathAt(key, "", 3), key)
 }
 
 test "paths compose the canonical way" {

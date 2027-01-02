@@ -177,3 +177,23 @@ fn fields(n: Int64) -> String {
         "emit(sortKeys(parseJson(text) ?? JNull)).byteLength",
     );
 }
+
+#[test]
+fn json_under_a_long_key() {
+    let shapes: &[(&str, &str)] = &[
+        (
+            "records",
+            r#""{\"" + "k".repeat(n / 2) + "\":[" + "{},".repeat(n / 6) + "{}]}""#,
+        ),
+        (
+            "wrong elements",
+            r#""{\"" + "k".repeat(n / 2) + "\":[" + "1,".repeat(n / 4) + "1]}""#,
+        ),
+    ];
+    grows_with_its_text(
+        "hostile-json-key",
+        "type One = { a: Option<Int64> }",
+        shapes,
+        "match fromJson<Map<String, Array<One>>>(text) { Valid(_) => 1, Invalid(i) => i.length }",
+    );
+}
