@@ -15185,7 +15185,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         if callee == "blockFor" {
             let t = self.core_arg(m, b, callee, args, 0, None, line)?;
-            let size = self.cx.layout(&t, line)?.size;
+            let t = self.cx.resolve(&t);
+            let Some(t) = ftypes::option_payload(&t) else {
+                return internal("`blockFor` of no `Option`", line);
+            };
+            let size = self.cx.layout(t, line)?.size;
             b.ins(&Instruction::Drop);
             b.ins(&Instruction::I64Const(size as i64))
                 .ins(&Instruction::Call(self.cx.rt.malloc));
