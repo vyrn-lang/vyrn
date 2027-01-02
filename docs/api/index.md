@@ -143,6 +143,7 @@
 - [std/test/views](std/test/views.md) — Tests of a view without a browser: show it, find its elements, click and type, and
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
 - [std/text/diff](std/text/diff.md) — What changed between two texts: lines, words, and patches as git writes them.
+- [std/text/escapes](std/text/escapes.md) — Text on one line that a terminal and an editor show as it is. std/log and std/cli write
 - [std/theme](std/theme.md) — A design system as data: tokens, and the values each variant may take.
 - [std/time](std/time.md) — Wall-clock time at the host boundary, the calendar, and dates as text.
 - [std/time/duration](std/time/duration.md) — A length of time: how long `sleep` waits, when `timeout` gives up, how long a

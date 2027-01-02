@@ -1691,6 +1691,7 @@ runtime_calls! {
     write_all = "writeAll" (I32, Addr, Addr) -> (I32);
     print_str = "printStr" (Addr) -> ();
     now_millis = "nowMillis" (Addr) -> (I64) for ["hostNowMillis"];
+    now_ticks = "nowTicks" (Addr) -> (I64) for ["hostNowTicks"];
     mono_nanos = "monoNanos" (Addr) -> (I64) for ["hostMonotonicNanos"];
     random_seed = "randomSeedV" (Addr) -> (I64) for ["hostRandomSeed"];
     open_at = "openAt" (Addr, I32, I64, I32) -> (I32) for [];
@@ -1729,9 +1730,9 @@ pub fn hashers() -> impl Iterator<Item = &'static str> {
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
-/// The modules whose state serves one instance and that no result shows: the run queue, and
-/// the open connections of the HTTP client.
-pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client"];
+/// The modules whose state serves one instance and that no result shows: the run queue, the
+/// open connections of the HTTP client, and the transactions of SQLite that run.
+pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client", "std/database/sqlite"];
 
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/parallel";

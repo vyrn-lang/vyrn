@@ -123,8 +123,7 @@ static struct w2c_vyrn__gpu g_vyrn__gpu;
 /*@VYRN_EXTERN_STUBS@*/
 
 /* One open descriptor above the preopen: a file, or a directory listing read
-   once at the open for `fd_readdir`. Numbers are handed out in order and never
-   reused, as the wasm engine's host does. */
+   once at the open for `fd_readdir`. The number of a closed one is handed out again. */
 struct dent {
     char* name;
     uint8_t kind;
@@ -376,6 +375,8 @@ static struct desc* desc_of(uint32_t fd) {
 }
 
 static uint32_t desc_new(void) {
+    for (uint32_t i = 0; i < g_ndesc; i++)
+        if (!g_desc[i].kind) return PREOPEN_FD + 1 + i;
     g_desc = realloc(g_desc, (g_ndesc + 1) * sizeof *g_desc);
     if (!g_desc) {
         fputs("host: out of memory\n", stderr);
@@ -426,6 +427,17 @@ static int is_dir(const char* path) {
     return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
 }
 
+static uint8_t filetype(unsigned mode) {
+    switch (mode & S_IFMT) {
+        case S_IFDIR: return FILETYPE_DIRECTORY;
+        case S_IFREG: return FILETYPE_REGULAR_FILE;
+#ifdef S_IFLNK
+        case S_IFLNK: return FILETYPE_SYMBOLIC_LINK;
+#endif
+        default: return FILETYPE_UNKNOWN;
+    }
+}
+
 /* The bytes of the UTF-8 character at `s`, or 0 if there is none. */
 static size_t utf8_len(const uint8_t* s) {
     if (s[0] < 0x80) return 1;
@@ -454,6 +466,16 @@ static char* utf8_name(const char* name) {
     }
     *to = 0;
     return out;
+}
+
+/* Closes the file or frees the listing of `d`, whose number is then free. A disk of the
+   network may say only here that it is full. */
+static int desc_end(struct desc* d) {
+    int rc = d->kind == 1 && vh_close(d->fd) != 0 ? wasi_errno(errno) : E_SUCCESS;
+    for (uint32_t i = 0; i < d->nents; i++) free(d->ents[i].name);
+    free(d->ents);
+    memset(d, 0, sizeof *d);
+    return rc;
 }
 
 static void push_ent(struct desc* d, const char* name, uint8_t kind) {
@@ -488,15 +510,18 @@ static int list_dir(struct desc* d, const char* path) {
     DIR* dir = opendir(path);
     if (!dir) return wasi_errno(errno);
     struct dirent* e;
-    while ((e = readdir(dir))) {
+    while (errno = 0, e = readdir(dir)) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        uint8_t kind = e->d_type == DT_DIR ? FILETYPE_DIRECTORY
-                     : e->d_type == DT_REG ? FILETYPE_REGULAR_FILE
-                     : e->d_type == DT_LNK ? FILETYPE_SYMBOLIC_LINK
-                                           : FILETYPE_UNKNOWN;
-        push_ent(d, e->d_name, kind);
+        unsigned mode = DTTOIF(e->d_type);
+        /* Some file systems do not say the type in the listing. */
+        struct stat st;
+        if (!mode && fstatat(dirfd(dir), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0)
+            mode = st.st_mode;
+        push_ent(d, e->d_name, filetype(mode));
     }
+    int failed = errno;
     closedir(dir);
+    if (failed) return wasi_errno(failed);
 #endif
     return E_SUCCESS;
 }
@@ -589,9 +614,7 @@ uint32_t w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__previe
     if (fd <= PREOPEN_FD) return E_SUCCESS;
     struct desc* d = desc_of(fd);
     if (!d) return E_BADF;
-    if (d->kind == 1) vh_close(d->fd);
-    d->kind = 0;
-    return E_SUCCESS;
+    return desc_end(d);
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_readdir(struct w2c_wasi__snapshot__preview1* w,
@@ -639,6 +662,10 @@ uint32_t w2c_wasi__snapshot__preview1_fd_sync(struct w2c_wasi__snapshot__preview
                                               uint32_t fd) {
     (void)w;
     struct desc* d = desc_of(fd);
+#ifdef _WIN32
+    /* Windows has no flush of a directory. */
+    if (d && d->kind == 2) return E_SUCCESS;
+#endif
     if (!d || d->kind != 1) return E_BADF;
 #ifdef _WIN32
     return FlushFileBuffers((HANDLE)_get_osfhandle(d->fd)) ? E_SUCCESS : E_IO;
@@ -668,40 +695,52 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
 
 #ifndef _WIN32
 /* The files `path_open` created with OFLAGS_EXCL, which WASI gives no mode: each
-   is a temp that only its owner reads. `path_rename` gives it the mode of the
-   file it replaces, or the usual one. The twin is `Wasi::temps` in `wasi.rs`.
+   is a temp that only its owner reads. `path_rename` gives it the owner and the
+   mode of the file it replaces, or the usual mode, through `fd`: the name may be
+   another file by then. The twin is `Wasi::temps` in `wasi.rs`.
    A new file on Windows has the rights of its directory, and a temp too. */
-static char** g_temps;
+struct temp {
+    char* name;
+    int fd;
+};
+static struct temp* g_temps;
 static size_t g_ntemps;
 
-static int temp_new(const char* name) {
-    char** all = realloc(g_temps, (g_ntemps + 1) * sizeof *g_temps);
+static int temp_new(const char* name, int fd) {
+    struct temp* all = realloc(g_temps, (g_ntemps + 1) * sizeof *g_temps);
     if (!all) return 0;
     g_temps = all;
-    char* own = malloc(strlen(name) + 1);
-    if (!own) return 0;
-    strcpy(own, name);
-    g_temps[g_ntemps++] = own;
+    struct temp t = {strdup(name), fcntl(fd, F_DUPFD_CLOEXEC, 0)};
+    if (!t.name || t.fd < 0) {
+        free(t.name);
+        if (t.fd >= 0) close(t.fd);
+        return 0;
+    }
+    g_temps[g_ntemps++] = t;
     return 1;
 }
 
-/* Whether `name` is a temp, which it is no longer after this. */
+/* The descriptor of the temp `name`, which is no temp after this, or -1. */
 static int temp_take(const char* name) {
     for (size_t i = 0; i < g_ntemps; i++) {
-        if (strcmp(g_temps[i], name) != 0) continue;
-        free(g_temps[i]);
+        if (strcmp(g_temps[i].name, name) != 0) continue;
+        int fd = g_temps[i].fd;
+        free(g_temps[i].name);
         g_temps[i] = g_temps[--g_ntemps];
-        return 1;
+        return fd;
     }
-    return 0;
+    return -1;
 }
 
-/* Gives the temp `from` the mode it has to have at `to`. */
-static int temp_mode(const char* from, const char* to) {
+/* Gives the temp `fd` what it has to have at `to`. */
+static int temp_mode(int fd, const char* to) {
     struct stat st;
     mode_t mode;
     if (stat(to, &st) == 0) {
         mode = st.st_mode & 0777;
+        /* Only root gives a file away. Without the group of the old file, what that
+           group may do is not for the group this one has. */
+        if (fchown(fd, st.st_uid, st.st_gid) && fchown(fd, (uid_t)-1, st.st_gid)) mode &= ~070;
     } else {
         /* The mask can only be read by a write. 077 in between takes rights from
            a file another thread creates, and gives none. */
@@ -709,7 +748,7 @@ static int temp_mode(const char* from, const char* to) {
         umask(mask);
         mode = 0666 & ~mask;
     }
-    return chmod(from, mode);
+    return fchmod(fd, mode);
 }
 #endif
 
@@ -721,7 +760,6 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
                                                 guest out) {
     (void)w;
     (void)dirflags;
-    (void)rights_inheriting;
     if (dirfd != PREOPEN_FD) return E_BADF;
     char* name = path_at(path, path_len);
     if (!name) return E_BADF;
@@ -737,17 +775,29 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
         if (rc == E_SUCCESS) {
             d->kind = 2;
             rc = wr32(out, fd) ? E_SUCCESS : E_BADF;
+        } else {
+            desc_end(d);
         }
         free(name);
         return rc;
     }
-    /* A directory opens on some hosts; the guest asked for a file, and the
-       engine's host refuses it with EISDIR. */
-    if (is_dir(name)) {
-        free(name);
-        return E_ISDIR;
-    }
     int r = (rights & RIGHT_FD_READ) != 0, wr = (rights & RIGHT_FD_WRITE) != 0;
+    /* A directory opens on some hosts; the guest asked for a file, and the
+       engine's host refuses it with EISDIR. It opens to be flushed alone. */
+    if (is_dir(name)) {
+        int file = r || wr;
+#ifdef _WIN32
+        uint32_t fd = file ? 0 : desc_new();
+        if (!file) g_desc[fd - (PREOPEN_FD + 1)].kind = 2;
+        free(name);
+        return file ? E_ISDIR : wr32(out, fd) ? E_SUCCESS : E_BADF;
+#else
+        if (file) {
+            free(name);
+            return E_ISDIR;
+        }
+#endif
+    }
     int flags = (r && wr) ? O_RDWR : wr ? O_WRONLY : O_RDONLY;
     if (fdflags & FDFLAGS_APPEND) flags |= O_APPEND;
     if (oflags & OFLAGS_CREAT) flags |= O_CREAT;
@@ -756,12 +806,17 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
 #ifdef _WIN32
     int mode = 0666;
 #else
-    int mode = oflags & OFLAGS_EXCL ? 0600 : 0666;
+    /* `openLike` in std/runtime: the new file gets the mode of an open one. */
+    struct desc* like = desc_of((uint32_t)rights_inheriting);
+    struct stat st;
+    int mode = oflags & OFLAGS_EXCL ? 0600
+             : like && like->kind == 1 && fstat(like->fd, &st) == 0 ? (int)(st.st_mode & 0777)
+                                                                    : 0666;
 #endif
     int fd = vh_open(name, flags | VH_BINARY, mode);
     int failed = fd < 0 ? wasi_errno(errno) : E_SUCCESS;
 #ifndef _WIN32
-    if (fd >= 0 && (oflags & OFLAGS_EXCL) && !temp_new(name)) {
+    if (fd >= 0 && (oflags & OFLAGS_EXCL) && !temp_new(name, fd)) {
         vh_close(fd);
         failed = E_IO;
     }
@@ -784,7 +839,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
     char* to = path_at(new_, new_len);
     int rc;
     if (!from || !to) {
-        rc = E_NOENT;
+        rc = E_BADF;
     } else if (!under_root(from, old_len) || !under_root(to, new_len)) {
         rc = E_NOTCAPABLE;
     } else {
@@ -799,9 +854,10 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
                                                                         : E_IO;
         }
 #else
-        rc = temp_take(from) && temp_mode(from, to) != 0 ? wasi_errno(errno)
-           : rename(from, to) == 0                       ? E_SUCCESS
-                                                         : wasi_errno(errno);
+        int temp = temp_take(from);
+        int bad = temp >= 0 && temp_mode(temp, to) != 0;
+        rc = bad || rename(from, to) != 0 ? wasi_errno(errno) : E_SUCCESS;
+        if (temp >= 0) close(temp);
 #endif
     }
     free(from);
@@ -850,9 +906,19 @@ uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot
     uint32_t rc;
     char* name = named(fd, path, len, &rc);
     if (!name) return rc;
+#ifndef _WIN32
+    int temp = temp_take(name);
+    if (temp >= 0) close(temp);
+#endif
     rc = vh_unlink(name) == 0 ? E_SUCCESS : wasi_errno(errno);
     free(name);
     return rc;
+}
+
+/* A time of a file in nanoseconds since 1970, which WASI counts without a sign: an
+   earlier one is 0, as the wasm engine's host answers. */
+static uint64_t nanos(int64_t seconds, int64_t rest) {
+    return seconds < 0 ? 0 : (uint64_t)seconds * 1000000000ull + (uint64_t)rest;
 }
 
 uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapshot__preview1* w,
@@ -869,26 +935,18 @@ uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapsho
     free(name);
     if (bad) return rc;
 #ifdef _WIN32
-    uint64_t atim = (uint64_t)st.st_atime * 1000000000ull;
-    uint64_t mtim = (uint64_t)st.st_mtime * 1000000000ull;
+    uint64_t atim = nanos(st.st_atime, 0), mtim = nanos(st.st_mtime, 0);
 #elif defined(__APPLE__)
-    uint64_t atim = (uint64_t)st.st_atimespec.tv_sec * 1000000000ull + (uint64_t)st.st_atimespec.tv_nsec;
-    uint64_t mtim = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec;
+    uint64_t atim = nanos(st.st_atimespec.tv_sec, st.st_atimespec.tv_nsec);
+    uint64_t mtim = nanos(st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec);
 #else
-    uint64_t atim = (uint64_t)st.st_atim.tv_sec * 1000000000ull + (uint64_t)st.st_atim.tv_nsec;
-    uint64_t mtim = (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec;
+    uint64_t atim = nanos(st.st_atim.tv_sec, st.st_atim.tv_nsec);
+    uint64_t mtim = nanos(st.st_mtim.tv_sec, st.st_mtim.tv_nsec);
 #endif
-    unsigned mode = st.st_mode & S_IFMT;
-    uint64_t kind = mode == S_IFDIR   ? FILETYPE_DIRECTORY
-                    : mode == S_IFREG ? FILETYPE_REGULAR_FILE
-#ifdef S_IFLNK
-                    : mode == S_IFLNK ? FILETYPE_SYMBOLIC_LINK
-#endif
-                                      : FILETYPE_UNKNOWN;
     /* filestat { dev, ino, filetype, nlink, size, atim, mtim, ctim }, eight
        bytes each. The device, the inode and the change time are 0, as the wasm
        engine's host answers. */
-    uint64_t words[8] = {0, 0, kind, 1, (uint64_t)st.st_size, atim, mtim, 0};
+    uint64_t words[8] = {0, 0, filetype(st.st_mode), 1, (uint64_t)st.st_size, atim, mtim, 0};
     void* p = mem_at(out, sizeof words);
     if (!p) return E_BADF;
     memcpy(p, words, sizeof words);
@@ -1856,7 +1914,14 @@ int main(int argc, char** argv) {
     g_argv = utf8_all(argv);
     g_environ = utf8_all(variables);
 #else
+    for (int i = 0; i < argc; i++) argv[i] = utf8_name(argv[i]);
     g_argv = argv;
+    /* The first file a program opens takes the number of a standard stream that is
+       closed, and with it what the program prints. */
+    int fd;
+    do fd = open("/dev/null", O_RDWR);
+    while (fd >= 0 && fd < 3);
+    if (fd >= 0) close(fd);
 #endif
 #ifdef _WIN32
     /* The overflow trap runs on the overflowed stack. Windows writes the

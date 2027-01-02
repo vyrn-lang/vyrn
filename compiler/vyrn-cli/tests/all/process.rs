@@ -191,3 +191,154 @@ fn a_stop_signal_wakes_the_tasks_that_wait_for_it() {
         assert_eq!(child.wait().expect("its end").signal(), Some(15));
     }
 }
+
+/// A request to stop that comes while a job races with `stopSignal` and keeps the processor
+/// until it wins is not lost: the next wait gets it.
+#[cfg(unix)]
+#[test]
+fn a_stop_signal_for_a_cancelled_wait_reaches_the_next_one() {
+    let _end = deadline("a_stop_signal_for_a_cancelled_wait", 120);
+    let dir = scratch("stopsjobs");
+    let src = r#"import { print } from "std/io"
+import { stopSignal } from "std/process"
+import { First, Second, race, sleep } from "std/task"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
+
+fn job() {
+    // A sleep counts from the wake before it, so this one is longer than the work below.
+    await sleep(Duration.millis(600))
+    print("busy")
+    let from = monotonic()
+    while monotonic() - from < Duration.millis(300) {}
+}
+
+fn main() -> Int64 {
+    for done in 0..4 {
+        match await race(fork job(), fork stopSignal()) {
+            First(_) => print("done"),
+            Second(_) => {
+                print("asked to stop")
+                return 0
+            }
+        }
+    }
+    return 1
+}
+"#;
+    std::fs::write(dir.join("jobs.vyrn"), src).expect("write the program");
+    for mut c in hosts(&dir, "jobs.vyrn", &dir.join("jobs.exe")) {
+        let mut child = c.stdout(Stdio::piped()).spawn().expect("start it");
+        let mut lines = BufReader::new(child.stdout.take().expect("its output")).lines();
+        assert_eq!(lines.next().expect("a line").expect("text"), "busy");
+        let id = child.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        assert!(sent.expect("run kill").success());
+        let rest: Vec<String> = lines.map_while(Result::ok).collect();
+        // The second job begins before its race sees the request, or not at all.
+        assert_eq!(rest.last().map(String::as_str), Some("asked to stop"));
+        assert!(rest.len() <= 4, "{rest:?}");
+        assert_eq!(child.wait().expect("its end").code(), Some(0));
+    }
+}
+
+/// A folder on `PATH` that starts from this program's folder names the same program when the
+/// child starts in another folder, which may hold a stranger's files.
+#[cfg(unix)]
+#[test]
+fn a_relative_folder_on_path_starts_from_this_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let _end = deadline("a_relative_folder_on_path", 120);
+    let dir = scratch("relpath");
+    for (at, says) in [("bin", "ours"), ("upload/bin", "theirs")] {
+        std::fs::create_dir_all(dir.join(at)).expect("make a folder");
+        let tool = dir.join(at).join("tool");
+        std::fs::write(&tool, format!("#!/bin/sh\necho {says}\n")).expect("write a tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+    }
+    let src = r#"import { print } from "std/io"
+import { Command, runCommand } from "std/process"
+
+fn main() -> Int64 {
+    let mut c = Command.of("tool", [])
+    c.folder = Some("upload")
+    match await runCommand(c) {
+        Ok(done) => print(done.text()),
+        Err(e) => print(e.reason()),
+    }
+    return 0
+}
+"#;
+    std::fs::write(dir.join("tools.vyrn"), src).expect("write the program");
+    let path = format!("bin:{}", std::env::var("PATH").unwrap_or_default());
+    for mut c in hosts(&dir, "tools.vyrn", &dir.join("tools.exe")) {
+        let out = c.current_dir(&dir).env("PATH", &path).output();
+        assert_eq!(norm(&out.expect("run it").stdout), "ours\n");
+    }
+}
+
+/// Commands that the system has no thread for wait for one that is free; the program goes on.
+/// The limits leave room for about twenty threads of a native program.
+#[cfg(target_os = "linux")]
+#[test]
+fn more_commands_than_threads_end_no_program() {
+    let _end = deadline("more_commands_than_threads", 120);
+    let dir = scratch("manycommands");
+    let src = r#"import { print } from "std/io"
+import { Command, CommandError, CommandOutput, runCommand } from "std/process"
+import { joinAll } from "std/task"
+
+fn main() -> Int64 {
+    let mut all: Array<Task<Result<CommandOutput, CommandError>>> = []
+    for i in 0..100 {
+        all.push(fork runCommand(Command.of("sleep", ["0.1"])))
+    }
+    let got = await joinAll(all)
+    print("\{got.length}")
+    return 0
+}
+"#;
+    std::fs::write(dir.join("many.vyrn"), src).expect("write the program");
+    let exe = dir.join("many.exe");
+    hosts(&dir, "many.vyrn", &exe);
+    let out = Command::new("sh")
+        .args(["-c", "ulimit -s 2000000; ulimit -v 60000000; exec \"$0\""])
+        .arg(&exe)
+        .output()
+        .expect("run it");
+    assert_eq!(
+        (norm(&out.stdout), norm(&out.stderr)),
+        ("100\n".into(), String::new())
+    );
+}
+
+/// Where the system has no file left to listen for signals with, nobody asked the program to
+/// stop: the wait goes on.
+#[cfg(unix)]
+#[test]
+fn no_file_to_hear_a_stop_signal_with_is_no_signal() {
+    let _end = deadline("no_file_to_hear_a_stop_signal", 120);
+    let dir = scratch("nosignal");
+    let src = r#"import { print } from "std/io"
+import { stopSignal } from "std/process"
+import { timeout } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn main() -> Int64 {
+    print(match await timeout(Duration.millis(200), fork stopSignal()) {
+        Some(_) => "asked to stop",
+        None => "nobody asked",
+    })
+    return 0
+}
+"#;
+    std::fs::write(dir.join("waits.vyrn"), src).expect("write the program");
+    let exe = dir.join("waits.exe");
+    hosts(&dir, "waits.vyrn", &exe);
+    let out = Command::new("sh")
+        .args(["-c", "ulimit -n 4; exec \"$0\""])
+        .arg(&exe)
+        .output()
+        .expect("run it");
+    assert_eq!(norm(&out.stdout), "nobody asked\n");
+}

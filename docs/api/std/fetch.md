@@ -41,6 +41,11 @@ type FetchRequest = { method: String, url: String, headers: Array<Header>, body:
 
 An outbound request. `url` is absolute, `http://` or `https://`.
 
+The client alone writes the lines that say where a request goes and where it ends.
+It leaves these names out of `headers`, in any case: `Host`, `Connection`,
+`Content-Length`, `Transfer-Encoding`, `Keep-Alive`, `Upgrade`, `TE`, `Trailer` and
+`Expect`. `Host` is always the host of `url`.
+
 ## BadUrl
 
 ```vyrn
@@ -109,7 +114,9 @@ alone. In a page the browser keeps the cookies and does not show them.
 A redirect is followed as the Fetch standard states: 303, and 301 or 302
 after a `POST`, go on as a `GET` with no body, and 307 and 308 send the
 request again as it was. A redirect to another origin leaves out
-`Authorization`, `Cookie` and `Proxy-Authorization`. In a page the browser
+`Authorization`, `Cookie` and `Proxy-Authorization`. Every other header goes there
+too, such as an `X-Api-Key`, and so does the body after a 307 or a 308: send a
+secret of that kind with `fetchOnce`. In a page the browser
 follows them itself, and answers one too many with `Unreachable`.
 
 `most` is the limit in bytes of each response's body. A page's browser has the

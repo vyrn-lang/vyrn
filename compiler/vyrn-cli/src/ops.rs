@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::poll::{poll, For, Waker, Watch};
@@ -20,6 +20,7 @@ pub struct Net {
     /// Each operation in flight by its id, which counts up, so in start order:
     /// what reaches its thread, for one that has a thread.
     flying: BTreeMap<i64, Option<Arc<Abort>>>,
+    todo: Arc<Mutex<Todo>>,
     /// The operations that wait for a socket. Row `k + 1` of `watched` is what
     /// the operation at `k` waits for; row 0 is the waker's.
     parked: Vec<Parked>,
@@ -35,8 +36,9 @@ pub struct Net {
     tls: Clients,
     /// The TLS sessions the module holds.
     sessions: Sessions,
-    /// The threads that run a foreign library's work, which may use the module's memory.
-    libraries: Vec<std::thread::JoinHandle<()>>,
+    /// How many foreign libraries work, which may use the module's memory, and what says
+    /// that one ended.
+    libraries: Arc<(Mutex<usize>, Condvar)>,
 }
 
 /// An operation that waits for its socket, or until a time.
@@ -119,6 +121,24 @@ impl Bell {
 /// An operation that blocks, to run on a thread of its own.
 pub type Job = Box<dyn FnOnce(&Abort) -> Vec<u8> + Send>;
 
+/// The work of one library, which [`Net::join_libraries`] waits for. A panic ends it too.
+struct Works(Arc<(Mutex<usize>, Condvar)>);
+
+impl Drop for Works {
+    fn drop(&mut self) {
+        *vyrn_frontend::session::locked(&self.0 .0) -= 1;
+        self.0 .1.notify_all();
+    }
+}
+
+/// The operations that block and that no thread took yet, and how many threads will look
+/// for one: a thread ends only where it finds none.
+#[derive(Default)]
+struct Todo {
+    jobs: VecDeque<(i64, Arc<Abort>, Job)>,
+    threads: usize,
+}
+
 impl Net {
     /// How many replies are delivered, beside those the last look at the sockets
     /// found, before the next one while more replies are there: operations that
@@ -137,6 +157,7 @@ impl Net {
             post,
             rx,
             flying: BTreeMap::new(),
+            todo: Arc::default(),
             parked: Vec::new(),
             watched: Vec::new(),
             held: VecDeque::new(),
@@ -144,7 +165,7 @@ impl Net {
             rung: false,
             tls: Clients::new(test_roots),
             sessions: Sessions::default(),
-            libraries: Vec::new(),
+            libraries: Arc::default(),
         }
     }
 
@@ -177,21 +198,22 @@ impl Net {
 
     /// Waits for the work of a foreign library that `request` names as operation `id`.
     pub fn foreign(&mut self, id: i64, request: Vec<u8>) {
-        let thread = self.run(
+        *vyrn_frontend::session::locked(&self.libraries.0) += 1;
+        let works = Works(Arc::clone(&self.libraries));
+        self.run(
             id,
             Box::new(move |_| {
+                let _works = works;
                 crate::foreign::wait(&request);
                 Vec::new()
             }),
         );
-        self.libraries.retain(|t| !t.is_finished());
-        self.libraries.push(thread);
     }
 
     /// Operation `id` began and came to `step`.
     fn begin(&mut self, id: i64, step: Step) {
         match step {
-            Step::Runs(job) => drop(self.run(id, job)),
+            Step::Runs(job) => self.run(id, job),
             step => {
                 self.flying.insert(id, None);
                 self.step(id, step);
@@ -242,23 +264,44 @@ impl Net {
     /// Waits until no library works for the module. Nothing can stop one, so its work ends before
     /// the module's memory does.
     pub fn join_libraries(&mut self) {
-        for t in self.libraries.drain(..) {
-            // A panic of one ended nothing else.
-            let _ = t.join();
+        let (working, ended) = &*self.libraries;
+        let mut n = vyrn_frontend::session::locked(working);
+        while *n > 0 {
+            n = ended.wait(n).unwrap_or_else(PoisonError::into_inner);
         }
     }
 
-    /// Runs `job` as operation `id` on a thread of its own.
-    fn run(&mut self, id: i64, job: Job) -> std::thread::JoinHandle<()> {
+    /// Runs `job` as operation `id` on a new thread, or on the next one that is free where
+    /// the system gives no more.
+    fn run(&mut self, id: i64, job: Job) {
         let abort = Arc::new(Abort::default());
         self.flying.insert(id, Some(Arc::clone(&abort)));
-        let post = self.post.clone();
-        std::thread::spawn(move || {
+        {
+            let mut all = vyrn_frontend::session::locked(&self.todo);
+            all.jobs.push_back((id, abort, job));
+            all.threads += 1;
+        }
+        let (post, todo) = (self.post.clone(), Arc::clone(&self.todo));
+        let work = move || loop {
+            let next = {
+                let mut all = vyrn_frontend::session::locked(&todo);
+                let next = all.jobs.pop_front();
+                if next.is_none() {
+                    all.threads -= 1;
+                }
+                next
+            };
+            let Some((id, abort, job)) = next else { return };
             let reply = job(&abort);
             if !abort.cancelled() {
                 post.send(id, reply);
             }
-        })
+        };
+        if let Err(e) = std::thread::Builder::new().spawn(work) {
+            let mut all = vyrn_frontend::session::locked(&self.todo);
+            all.threads -= 1;
+            assert!(all.threads > 0, "no thread for an operation: {e}");
+        }
     }
 
     /// Whether an operation waits for a socket.

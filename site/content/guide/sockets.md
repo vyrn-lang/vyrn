@@ -45,7 +45,7 @@ One `write` can arrive in several pieces. These methods wait for the right amoun
 
 Some protocols begin without encryption. `TlsConnection.over(connection, host, roots)` continues on a connection that is already open.
 
-The check of the certificate cannot be turned off. For a server with a certificate of your own, pass the certificate as `roots`.
+The check of the certificate cannot be turned off. For a server whose certificate your own authority signed, pass the PEM text of that authority's certificate as `Some(pem)`.
 
 ## Send single messages over UDP {#udp}
 

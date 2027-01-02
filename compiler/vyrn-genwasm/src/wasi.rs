@@ -87,9 +87,10 @@ pub struct Wasi {
     /// them. The cookie is an index into it.
     dirs: QuickMap<i32, Vec<(Vec<u8>, u8)>>,
     /// The files `path_open` created with [`OFLAGS_EXCL`], which WASI gives no mode: each is a
-    /// temp that only its owner reads. `path_rename` gives it the mode of the file it replaces,
-    /// or the usual one. The twin is `g_temps` in `wasi_host.c`.
-    temps: Vec<PathBuf>,
+    /// temp that only its owner reads. `path_rename` gives it the owner and the mode of the
+    /// file it replaces, or the usual mode, through the open file: the name may be another
+    /// file by then. The twin is `g_temps` in `wasi_host.c`.
+    temps: Vec<(PathBuf, std::fs::File)>,
     next_fd: i32,
     started: std::time::Instant,
     /// Set by [`instantiate`] before `_start` runs.
@@ -144,6 +145,12 @@ impl Wasi {
             started: std::time::Instant::now(),
             mem: None,
         }
+    }
+
+    /// The temp at `path`, which is no temp after this.
+    fn take_temp(&mut self, path: &Path) -> Option<std::fs::File> {
+        let i = self.temps.iter().position(|(t, _)| t == path)?;
+        Some(self.temps.swap_remove(i).1)
     }
 
     /// Appends to standard error, or writes it through.
@@ -487,10 +494,31 @@ fn os_random(buf: &mut [u8]) -> bool {
     }
 }
 
-/// Gives the temp `from` the mode it has to have at `to`.
+/// Closes `f`, which its drop does without a word. A disk of the network may say only here
+/// that it is full.
 #[cfg(unix)]
-fn temp_mode(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+fn close(f: std::fs::File) -> std::io::Result<()> {
+    extern "C" {
+        fn close(fd: i32) -> i32;
+    }
+    // SAFETY: `f` gives its descriptor away, so nothing else closes it.
+    match unsafe { close(std::os::fd::IntoRawFd::into_raw_fd(f)) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// The library of Rust has no close that answers, and Windows writes before it.
+#[cfg(not(unix))]
+fn close(f: std::fs::File) -> std::io::Result<()> {
+    drop(f);
+    Ok(())
+}
+
+/// Gives `temp` what it has to have at `to`.
+#[cfg(unix)]
+fn temp_mode(temp: &std::fs::File, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{fchown, MetadataExt, PermissionsExt};
     extern "C" {
         #[cfg(target_os = "macos")]
         fn umask(mask: u16) -> u16;
@@ -498,7 +526,14 @@ fn temp_mode(from: &Path, to: &Path) -> std::io::Result<()> {
         fn umask(mask: u32) -> u32;
     }
     let mode = match std::fs::metadata(to) {
-        Ok(there) => there.permissions().mode() & 0o777,
+        Ok(there) => {
+            let (owner, group) = (there.uid(), Some(there.gid()));
+            let given = fchown(temp, Some(owner), group).or_else(|_| fchown(temp, None, group));
+            // Only root gives a file away. Without the group of the old file, what that group
+            // may do is not for the group this one has.
+            let mask = if given.is_ok() { 0o777 } else { 0o707 };
+            there.permissions().mode() & mask
+        }
         // The mask can only be read by a write. 077 in between takes rights from a file
         // another thread creates, and gives none.
         Err(_) => unsafe {
@@ -507,12 +542,12 @@ fn temp_mode(from: &Path, to: &Path) -> std::io::Result<()> {
             0o666 & !u32::from(mask)
         },
     };
-    std::fs::set_permissions(from, std::fs::Permissions::from_mode(mode))
+    temp.set_permissions(std::fs::Permissions::from_mode(mode))
 }
 
 /// A new file on Windows has the rights of its directory, and a temp too.
 #[cfg(not(unix))]
-fn temp_mode(_from: &Path, _to: &Path) -> std::io::Result<()> {
+fn temp_mode(_temp: &std::fs::File, _to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -604,6 +639,7 @@ fn link<X: 'static, A: Address>(
             let host = &mut caller.data_mut().wasi;
             match (host.files.remove(&fd), host.dirs.remove(&fd)) {
                 (None, None) => BADF,
+                (Some(f), _) => close(f).map_or_else(|e| errno(&e), |()| SUCCESS),
                 _ => SUCCESS,
             }
         },
@@ -736,12 +772,14 @@ fn link<X: 'static, A: Address>(
     linker.func_wrap(
         wasi,
         "fd_sync",
-        |mut caller: Caller<'_, Guest<X>>, fd: i32| -> i32 {
-            match caller.data_mut().wasi.files.get(&fd) {
+        |caller: Caller<'_, Guest<X>>, fd: i32| -> i32 {
+            let host = &caller.data().wasi;
+            match host.files.get(&fd) {
                 Some(f) => match f.sync_all() {
                     Ok(()) => SUCCESS,
                     Err(e) => errno(&e),
                 },
+                None if host.dirs.contains_key(&fd) => SUCCESS,
                 None => BADF,
             }
         },
@@ -758,7 +796,7 @@ fn link<X: 'static, A: Address>(
               path_len: i32,
               oflags: i32,
               rights: i64,
-              _rights_inheriting: i64,
+              like: i64,
               fdflags: i32,
               out: A|
               -> i32 {
@@ -776,7 +814,11 @@ fn link<X: 'static, A: Address>(
                     (b".".to_vec(), FILETYPE_DIRECTORY),
                     (b"..".to_vec(), FILETYPE_DIRECTORY),
                 ];
-                for e in entries.flatten() {
+                for e in entries {
+                    let e = match e {
+                        Ok(e) => e,
+                        Err(e) => return errno(&e),
+                    };
                     let kind = e.file_type().map_or(FILETYPE_UNKNOWN, filetype);
                     listed.push((
                         e.file_name().to_string_lossy().into_owned().into_bytes(),
@@ -791,8 +833,19 @@ fn link<X: 'static, A: Address>(
                     None => BADF,
                 };
             }
+            // A directory opens to be flushed alone. Windows has no flush of one.
+            let flushed = rights & (RIGHT_FD_READ | RIGHT_FD_WRITE) == 0;
+            if cfg!(windows) && flushed && full.is_dir() {
+                let fd = host.next_fd;
+                host.next_fd += 1;
+                host.dirs.insert(fd, Vec::new());
+                return match wr32(data, out.at(), fd as u32) {
+                    Some(()) => SUCCESS,
+                    None => BADF,
+                };
+            }
             let mut opts = std::fs::OpenOptions::new();
-            opts.read(rights & RIGHT_FD_READ != 0)
+            opts.read(flushed || rights & RIGHT_FD_READ != 0)
                 .write(rights & RIGHT_FD_WRITE != 0)
                 .append(fdflags & FDFLAGS_APPEND != 0)
                 .create(oflags & OFLAGS_CREAT != 0)
@@ -800,17 +853,26 @@ fn link<X: 'static, A: Address>(
                 .truncate(oflags & OFLAGS_TRUNC != 0);
             let temp = oflags & OFLAGS_EXCL != 0;
             #[cfg(unix)]
-            if temp {
-                std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+            {
+                use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+                // `openLike` in std/runtime: the new file gets the mode of an open one.
+                let like = (host.files.get(&(like as i32))).and_then(|f| f.metadata().ok());
+                let usual = like.map_or(0o666, |m| m.permissions().mode() & 0o777);
+                opts.mode(if temp { 0o600 } else { usual });
             }
+            #[cfg(not(unix))]
+            let _ = like;
             match opts.open(&full) {
                 Ok(f) => {
                     if temp {
-                        host.temps.push(full.clone());
+                        match f.try_clone() {
+                            Ok(own) => host.temps.push((full.clone(), own)),
+                            Err(e) => return errno(&e),
+                        }
                     }
                     // A directory opens as a file on some hosts; the `wasmtime`
                     // CLI refuses it with EISDIR.
-                    if f.metadata().map(|m| m.is_dir()).unwrap_or(false) {
+                    if !flushed && f.metadata().map(|m| m.is_dir()).unwrap_or(false) {
                         return ISDIR;
                     }
                     if let Some(opened) = &mut host.opened {
@@ -846,8 +908,7 @@ fn link<X: 'static, A: Address>(
             let to = at_path(data, &rename_root, new_fd, new, new_len);
             match (from, to) {
                 (Ok(from), Ok(to)) => {
-                    let temp = host.temps.iter().position(|t| *t == from);
-                    let ready = match temp.map(|i| host.temps.swap_remove(i)) {
+                    let ready = match host.take_temp(&from) {
                         Some(temp) => temp_mode(&temp, &to),
                         None => Ok(()),
                     };
@@ -875,8 +936,13 @@ fn link<X: 'static, A: Address>(
             wasi,
             name,
             move |mut caller: Caller<'_, Guest<X>>, fd: i32, path: A, len: i32| -> i32 {
-                let (data, _) = guest(&mut caller);
-                match at_path(data, &root, fd, path, len).map(|p| call(&p)) {
+                let (data, host) = guest(&mut caller);
+                let at = at_path(data, &root, fd, path, len);
+                let done = at.map(|p| {
+                    drop(host.take_temp(&p));
+                    call(&p)
+                });
+                match done {
                     Ok(Ok(())) => SUCCESS,
                     Ok(Err(e)) => errno(&e),
                     Err(e) => e,

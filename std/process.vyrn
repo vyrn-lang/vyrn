@@ -127,6 +127,10 @@ impl CommandError {
 /// 256 MiB to one of its outputs, which is killed. A `race` or `timeout`
 /// that cancels the wait kills the program. It kills that one alone: a program
 /// it started runs on, and nobody reads what that one writes.
+///
+/// The wait also lasts until no program holds the two outputs. So a program left in
+/// the background holds it up, unless its own outputs lead elsewhere:
+/// `server > log 2>&1 &`.
 export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
     let mut head = field("run") + field(c.program) + field(c.folder ?? "")
     let mut input: Array<UInt8> = []
@@ -187,12 +191,20 @@ export type Terminate = {}
 /// Which way the program was asked to stop.
 export type StopSignal = Interrupt | Terminate
 
+/// The number of the last stop signal a task got. The host counts them.
+let mut heard = 0
+
 /// Waits until the program is asked to stop, and answers how. While a task
 /// waits here, the request does not end the program; the next one does, unless
 /// a task waits again. So a program may finish its work after the first Ctrl+C,
-/// and a second one still ends it.
+/// and a second one still ends it. A request that came for a wait that was
+/// cancelled goes to the next call.
 export fn stopSignal() -> StopSignal {
-    let f = replied(await hostProcess(bytes(field("signal"))))
+    let f = replied(await hostProcess(bytes(field("signal") + field(heard.toString()))))
+    let number = Int64.parse(fieldText(f, 1)) ?? 0
+    if number > heard {
+        heard = number
+    }
     if fieldText(f, 0) == "interrupt" {
         return Interrupt
     }

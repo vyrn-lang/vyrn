@@ -23,6 +23,9 @@ struct sockaddr_un {
 #define LINGER 2000
 #define SILENCE 500
 #define PAUSE 10
+/* How many pieces of 4 KiB a closed connection reads before the others get their
+   turn: a client that sends faster than that ends no such loop. */
+#define GULPS 16
 /* The most bytes one send takes. Windows takes all it is given while there is any
    room, and a write then shows nothing of how the other side reads. */
 #ifdef _WIN32
@@ -47,7 +50,7 @@ struct held {
        on, so the bytes of two never mix. */
     struct op* writes;
     /* What came for a cancelled operation: a connection's bytes, or a listener's
-       connections, each its number. */
+       connections, each a field that holds the reply of its accept. */
     struct buf back;
     size_t patience; /* how long a write may move no byte in milliseconds, 0 for ever */
     int last; /* whether the module takes no more input of it */
@@ -203,19 +206,24 @@ union address {
 };
 
 /* The address of the fields `f`, a host as digits and a port or a path and no
-   port. Returns its length, 0 with the refusal in `q` where it is none. */
+   port. Returns its length, 0 with the refusal in `q` where it is none. The C library
+   takes more: it reads port 65616 as 80 and the host `2130706433` as 127.0.0.1. */
 static socklen_t address(struct op* q, struct span host, struct span port, union address* a) {
     memset(a, 0, sizeof *a);
     if (!port.n) {
-        if (!text(host, a->un.sun_path, sizeof a->un.sun_path)) return refuse(q, "other", "the path is too long"), 0;
+        /* Linux listens at an empty path too, where no file says who may connect. */
+        if (!host.n || !text(host, a->un.sun_path, sizeof a->un.sun_path))
+            return refuse(q, "other", "a socket's path is not empty, short and without NUL"), 0;
         a->un.sun_family = AF_UNIX;
         return sizeof a->un;
     }
     char h[80], p[8];
+    struct in_addr four;
     struct addrinfo hints = {0}, *ai = NULL;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
-    if (!text(host, h, sizeof h) || !text(port, p, sizeof p) || getaddrinfo(h, p, &hints, &ai) || !ai)
+    if (!text(host, h, sizeof h) || !text(port, p, sizeof p) || number(port) > 65535 ||
+        (!strchr(h, ':') && inet_pton(AF_INET, h, &four) != 1) || getaddrinfo(h, p, &hints, &ai) || !ai)
         return refuse(q, "other", "that is no address"), 0;
     socklen_t n = (socklen_t)ai->ai_addrlen;
     memcpy(a, ai->ai_addr, n);
@@ -223,9 +231,10 @@ static socklen_t address(struct op* q, struct span host, struct span port, union
     return n;
 }
 
-/* `a` as its host and its port in the reply. The two are empty for a Unix
-   socket's. An IPv4 address that an IPv6 socket wrote as its own is IPv4. */
-static void named(struct op* q, union address* a, socklen_t n) {
+/* `a` as its host and its port in the reply, or its host alone where `q` looks up
+   a name. The two are empty for a Unix socket's. An IPv4 address that is written as
+   an IPv6 one is IPv4. */
+static void named(struct op* q, union address* a, socklen_t n, int alone) {
     char h[80] = "", p[8] = "";
     if (a->any.sa_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a->v6.sin6_addr)) {
         struct sockaddr_in v4 = {0};
@@ -238,13 +247,13 @@ static void named(struct op* q, union address* a, socklen_t n) {
     if (a->any.sa_family == AF_INET || a->any.sa_family == AF_INET6)
         getnameinfo(&a->any, n, h, sizeof h, p, sizeof p, NI_NUMERICHOST | NI_NUMERICSERV);
     answer(q, h);
-    answer(q, p);
+    if (!alone) answer(q, p);
 }
 
-/* The number in field 1 of `q`'s reply. */
-static size_t opened(struct op* q) {
+/* The number in field 1 of a reply. */
+static size_t opened(const uint8_t* reply, size_t n) {
     struct span* f;
-    size_t id = fields(q->reply.p, q->reply.n, &f) > 1 ? number(f[1]) : 0;
+    size_t id = fields(reply, n, &f) > 1 ? number(f[1]) : 0;
     free(f);
     return id;
 }
@@ -274,15 +283,14 @@ static void close_number(size_t id) {
 }
 
 static void undo_open(struct op* q) {
-    close_number(opened(q));
+    close_number(opened(q->reply.p, q->reply.n));
 }
 
 /* The next accept takes the connection. */
 static void undo_accept(struct op* q) {
     struct held* l = find(q->of, LISTENER);
-    size_t id = opened(q);
-    if (!l) close_number(id);
-    else if (find(id, STREAM)) put(&l->back, &id, sizeof id);
+    if (l) field(&l->back, q->reply.p, q->reply.n);
+    else undo_open(q);
 }
 
 /* The bytes go back to their connection. */
@@ -307,6 +315,15 @@ static void close_held(intptr_t s) {
 static void no_delay(sock_t s) {
     int on = 1;
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
+}
+
+/* Whether `s` is connected to itself: the system gave it the port it asked for,
+   where nothing listens, as its own. */
+static int to_itself(sock_t s) {
+    union address own = {0}, peer = {0};
+    socklen_t n = sizeof own, m = sizeof peer;
+    return !getsockname(s, &own.any, &n) && !getpeername(s, &peer.any, &m) && own.any.sa_family != AF_UNIX &&
+           n == m && !memcmp(&own, &peer, n);
 }
 
 static int op_connect(struct op* q, struct span* f) {
@@ -345,6 +362,7 @@ static int op_connect(struct op* q, struct span* f) {
         if (goes_on) return wait_for(q, s, POLLOUT);
         if (!done) return failed_as(q, e);
     }
+    if (to_itself(s)) return refuse(q, "refused", "nothing listens there");
     q->end = NULL;
     q->undo = undo_open;
     if (a.any.sa_family != AF_UNIX) no_delay(s);
@@ -390,29 +408,23 @@ static int op_open(struct op* q, struct span* f, enum kind kind) {
     return OP_DONE;
 }
 
-static int accepted(struct op* q, size_t id, union address* a, socklen_t n) {
-    q->undo = undo_accept;
-    ok(q);
-    answer_number(q, id);
-    named(q, a, n);
-    return OP_DONE;
-}
-
 static int op_accept(struct op* q, size_t patience) {
     if (q->sent) return failed_as(q, (int)q->sent);
     struct held* h = find(q->of, LISTENER);
     if (!h) return gone(q);
+    struct span* back;
+    if (fields(h->back.p, h->back.n, &back)) {
+        const uint8_t* rest = back[0].p + back[0].n;
+        put(&q->reply, back[0].p, back[0].n);
+        h->back.n -= (size_t)(rest - h->back.p);
+        memmove(h->back.p, rest, h->back.n);
+        free(back);
+        q->undo = undo_accept;
+        return OP_DONE;
+    }
     union address a;
     memset(&a, 0, sizeof a);
     socklen_t n = sizeof a;
-    if (h->back.n) {
-        size_t id;
-        memcpy(&id, h->back.p, sizeof id);
-        h->back.n -= sizeof id;
-        memmove(h->back.p, h->back.p + sizeof id, h->back.n);
-        getpeername(find(id, STREAM)->s, &a.any, &n);
-        return accepted(q, id, &a, n);
-    }
     sock_t s = accept(h->s, &a.any, &n);
     if (s == NO_SOCK) {
         int e = sock_error();
@@ -432,7 +444,11 @@ static int op_accept(struct op* q, size_t patience) {
     if (a.any.sa_family == AF_INET || a.any.sa_family == AF_INET6) no_delay(s);
     size_t id = hold(STREAM, s);
     find(id, STREAM)->patience = patience;
-    return accepted(q, id, &a, n);
+    q->undo = undo_accept;
+    ok(q);
+    answer_number(q, id);
+    named(q, &a, n, 0);
+    return OP_DONE;
 }
 
 /* `g_buffer`, for a read of at most `most` bytes. */
@@ -526,6 +542,13 @@ static int op_write(struct op* q, struct span b) {
     return wait_for(q, h->s, POLLOUT);
 }
 
+/* Says that no more bytes follow, once the writes that wait are out. */
+static int op_finish(struct op* q) {
+    int how = op_write(q, (struct span){(const uint8_t*)"", 0});
+    struct held* h = find(q->of, STREAM);
+    return how == OP_WAITS || !h || !shutdown(h->s, SHUT_SEND) ? how : (q->reply.n = 0, failed(q));
+}
+
 /* Sends the bytes of `b`, then reads what the other side says to them, or `late`
    after `ms` without a byte. The read counts from the last byte sent. */
 static int op_exchange(struct op* q, size_t ms, struct span b) {
@@ -580,7 +603,7 @@ static int op_receive(struct op* q) {
 #endif
     if (n < 0) return vyrn_sock_waits() ? wait_for(q, h->s, POLLIN) : failed(q);
     ok(q);
-    named(q, &a, size);
+    named(q, &a, size, 0);
     field(&q->reply, b, (size_t)n);
     return OP_DONE;
 }
@@ -605,8 +628,9 @@ static int linger(struct op* q) {
     uint64_t now = vyrn_ms();
     int came = !q->began, n = 1;
     if (came) q->deadline = now + LINGER;
-    while (now < q->deadline && (n = (int)recv(s, b, sizeof b, 0)) > 0) came = 1;
-    if (now >= q->deadline || !n || !came || !vyrn_sock_waits()) return ok(q);
+    if (now >= q->deadline) return ok(q);
+    for (int k = 0; k < GULPS && (n = (int)recv(s, b, sizeof b, 0)) > 0; k++) came = 1;
+    if (!n || !came || (n < 0 && !vyrn_sock_waits())) return ok(q);
     q->until = now + SILENCE < q->deadline ? now + SILENCE : q->deadline;
     return wait_for(q, s, POLLIN);
 }
@@ -619,12 +643,12 @@ static int op_close(struct op* q) {
     struct held was = *h;
     h->back = (struct buf){0};
     let_go(h);
-    if (was.kind == LISTENER)
-        for (size_t k = 0; k < was.back.n; k += sizeof(size_t)) {
-            size_t id;
-            memcpy(&id, was.back.p + k, sizeof id);
-            close_number(id);
-        }
+    if (was.kind == LISTENER) {
+        struct span* back;
+        size_t n = fields(was.back.p, was.back.n, &back);
+        for (size_t k = 0; k < n; k++) close_number(opened(back[k].p, back[k].n));
+        free(back);
+    }
     free(was.back.p);
     vyrn_ops_again(q->of);
     if (was.kind == STREAM) {
@@ -645,7 +669,7 @@ static int op_close(struct op* q) {
 
 /* Adds the addresses of the host in `f` to the reply, in the system's order. */
 static void lookup(struct op* q, struct span* f) {
-    char host[256];
+    char host[256] = "";
     struct addrinfo hints = {0}, *ai = NULL;
     hints.ai_socktype = SOCK_STREAM;
     int e = text(f[1], host, sizeof host) ? getaddrinfo(host, NULL, &hints, &ai) : EAI_NONAME;
@@ -660,8 +684,10 @@ static void lookup(struct op* q, struct span* f) {
         int twice = 0;
         for (struct addrinfo* b = ai; b != a; b = b->ai_next)
             twice |= b->ai_addrlen == a->ai_addrlen && !memcmp(b->ai_addr, a->ai_addr, a->ai_addrlen);
-        char h[80];
-        if (!twice && !getnameinfo(a->ai_addr, (socklen_t)a->ai_addrlen, h, sizeof h, NULL, 0, NI_NUMERICHOST)) answer(q, h);
+        if (twice) continue;
+        union address one = {0};
+        memcpy(&one, a->ai_addr, a->ai_addrlen);
+        named(q, &one, (socklen_t)a->ai_addrlen, 1);
     }
     freeaddrinfo(ai);
 }
@@ -670,12 +696,13 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
     if (nf == 2 && is(f[0], "lookup")) {
         /* An address is its own: only a name may block. */
         union address a;
-        if (!address(q, f[1], (struct span){(const uint8_t*)"0", 1}, &a)) {
+        socklen_t n = address(q, f[1], (struct span){(const uint8_t*)"0", 1}, &a);
+        if (!n) {
             q->reply.n = 0;
             return OP_BLOCKS;
         }
         ok(q);
-        field(&q->reply, f[1].p, f[1].n);
+        named(q, &a, n, 1);
         return OP_DONE;
     }
     if (nf == 3 && is(f[0], "connect")) return op_connect(q, f);
@@ -705,11 +732,7 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
     if (is(f[0], "receive")) return op_receive(q);
     if (nf > 4 && is(f[0], "send")) return op_send(q, f);
     if (is(f[0], "close")) return op_close(q);
-    if (is(f[0], "finish")) {
-        struct held* h = find(q->of, STREAM);
-        if (!h) return gone(q);
-        return shutdown(h->s, SHUT_SEND) ? failed(q) : ok(q);
-    }
+    if (is(f[0], "finish")) return op_finish(q);
     return refuse(q, "other", "no such operation");
 }
 

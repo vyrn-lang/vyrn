@@ -302,10 +302,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       const view = new DataView(memory.buffer);
       let ns;
       if (clockId === 0) {
-        ns =
-          typeof hooks.fixedTime === "number" || typeof hooks.fixedTime === "bigint"
-            ? BigInt(hooks.fixedTime) * 1000000n // ms -> ns
-            : BigInt(Math.round(Date.now() * 1e6));
+        // ms -> ns as a BigInt: above 2^53 a Number rounds into the millisecond before.
+        const fixed = typeof hooks.fixedTime === "number" || typeof hooks.fixedTime === "bigint";
+        ns = BigInt(fixed ? hooks.fixedTime : Date.now()) * 1000000n;
       } else {
         ns = BigInt(Math.round(performance.now() * 1e6));
       }

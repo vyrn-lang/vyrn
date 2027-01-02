@@ -14,7 +14,7 @@ two
 data/ops/deep/log.txt: 14 bytes, true
 data/ops: a directory, true
 cannot find `data/ops/none`
-a directory under a file: cannot create the directory `data/ops/deep/log.txt`
+a directory under a file: cannot create the directory `data/ops/deep/log.txt/x`
 a directory where a file is: cannot create the directory `data/ops/deep/log.txt`
 a file where a directory is: cannot remove `data/ops/deep`
 a directory that is not empty: cannot remove `data/ops/deep`
@@ -22,13 +22,13 @@ append to a directory: cannot write `data/ops/deep`
 write a directory: cannot write `data/ops/deep`
 copy a directory: cannot read `data/ops/deep`
 copy to a directory: cannot write `data/ops/deep`
-flush a directory: cannot write `data/ops/deep`
+flush a directory: true
 a file in place of a directory: cannot write `data/ops/deep`
 read a directory: cannot read `data/ops/deep`
 list a file: cannot list `data/ops/deep/log.txt`
 list nothing: cannot find `data/ops/none`
 copy nothing: cannot find `data/ops/none`
-outside: access to `..` is denied
+outside: access to `../../../../../../../ops` is denied
 remove: true
 remove again: false
 remove: true

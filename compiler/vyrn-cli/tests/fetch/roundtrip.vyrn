@@ -2,7 +2,10 @@
 // `upstream` and gives `closed` a port nothing listens on; the ports here are
 // placeholders it replaces.
 import { Duration } from "std/time/duration"
-import { fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse, TooManyRedirects, BodyTooLarge } from "std/fetch"
+import {
+    fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse,
+    TooManyRedirects, BodyTooLarge,
+} from "std/fetch"
 import { timeout } from "std/task"
 import { Header } from "std/http"
 
@@ -32,7 +35,12 @@ fn slow() -> Result<String, FetchError> {
 }
 
 fn main() -> Int64 {
-    let req = FetchRequest { method: "POST", url: upstream + "/echo?q=1", headers: [Header { name: "x-echo", value: "seven" }], body: bytes("payload") }
+    let req = FetchRequest {
+        method: "POST",
+        url: upstream + "/echo?q=1",
+        headers: [Header { name: "x-echo", value: "seven" }],
+        body: bytes("payload"),
+    }
     match await fetch(req) {
         Ok(r) => {
             print("\{r.status} \{r.contentType} vary=\{r.header("vary") ?? ""}")
@@ -45,11 +53,21 @@ fn main() -> Int64 {
     }
     show(await fetchText(upstream + "/chunked"))
     show(await fetchText(upstream + "/latin"))
-    match await fetch(FetchRequest { method: "GET", url: upstream + "/latin", headers: [], body: [] }) {
+    match await fetch(FetchRequest {
+        method: "GET",
+        url: upstream + "/latin",
+        headers: [],
+        body: [],
+    }) {
         Ok(r) => print("\{r.body.length} bytes, \{r.bodyText() ?? "not text"}"),
         Err(e) => print("error: \{why(e)}"),
     }
-    let hop = FetchRequest { method: "POST", url: upstream + "/a/hop", headers: [Header { name: "x-echo", value: "hop" }], body: bytes("payload") }
+    let hop = FetchRequest {
+        method: "POST",
+        url: upstream + "/a/hop",
+        headers: [Header { name: "x-echo", value: "hop" }],
+        body: bytes("payload"),
+    }
     match await fetch(hop) {
         Ok(r) => print("\{r.status} \{r.bodyText() ?? ""}"),
         Err(e) => print("error: \{why(e)}"),
@@ -62,4 +80,5 @@ fn main() -> Int64 {
     }
     return 0
 }
+
 import { print } from "std/io"

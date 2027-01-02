@@ -42,7 +42,7 @@ its function one whose queries belong to the transaction.
 ## MySql.at
 
 ```vyrn
-fn MySql.at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> MySql
+fn MySql.at(address: String, most: Int64 where value >= 1 = 10, roots: Option<String> = None) -> MySql
 ```
 
 The database at `address`, such as

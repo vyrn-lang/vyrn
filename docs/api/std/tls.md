@@ -52,9 +52,11 @@ certificate has to name `host` and lead to a public authority's root.
 ## TlsConnection.over
 
 ```vyrn
-fn TlsConnection.over(c: consume Connection, host: String, roots: String) -> Result<TlsConnection, NetError>
+fn TlsConnection.over(c: consume Connection, host: String, roots: Option<String> = None) -> Result<TlsConnection, NetError>
 ```
 
 Speaks TLS on `c` from here. The certificate has to name `host` and lead
 to one of the PEM certificates `roots`, or to a public authority's root
-if `roots` is "". `NotTrusted` if it does not.
+if there are no `roots`. `NotTrusted` if it does not, or if `roots` holds
+no certificate. A server's certificate that signed itself is refused as
+its own root: sign it with an authority of your own, and pass that one's.

@@ -2135,6 +2135,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("writeStdout", "runtime$writeStdoutV", None),
             routed("printError", "runtime$printErrorV", None),
             routed("fs$writeBytes", "runtime$writeFileBytesV", None),
+            routed("fs$copyAt", "runtime$copyFileV", None),
             routed("fs$makeDir", "runtime$makeDirV", None),
             routed("fs$removeDirAt", "runtime$removeDirV", None),
             routed("fs$removeFileAt", "runtime$removeFileV", None),

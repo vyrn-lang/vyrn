@@ -34,6 +34,8 @@
 /// - A refinement type is validated by construction: `--port 99999` reaches
 ///   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's
 ///   `Schema`, so the parser and the program run one check.
+/// - A `where` on the record or on one of its fields is checked by `validate` once
+///   every option is read, and its `Issue` is the one `validate` gives.
 /// - An option's help text is the `///` on its field, or without one the `///`
 ///   above its named type.
 /// - `--help` is a question about argv, not a value in the record: ask it with
@@ -44,6 +46,7 @@
 import { join } from "std/generator/code"
 import { panic, assert, assertEq } from "std/assert"
 import { Parse } from "std/parse"
+import { oneLine } from "std/text/escapes"
 import { issue } from "std/validation"
 
 /// One declared option, as the generated spec describes it to the walk.
@@ -112,7 +115,7 @@ export to "./cli" fn readArgv(opts: Array<CliOpt>, argv: Array<String>) -> CliRe
             }
             let at = cliOptAt(opts, name)
             if at < 0 {
-                iss.push(issue("", "cli.unknown", "unknown option `" + name + "`"))
+                iss.push(issue("", "cli.unknown", "unknown option `" + oneLine(name) + "`"))
             } else if opts[at].takesValue {
                 if inlined {
                     hits.push(CliHit { field: opts[at].field.copy(), value: inlineValue.copy() })
@@ -230,7 +233,11 @@ export to "./cli" fn cliFree<T: Parse>(
 
 /// A positional its type refused.
 export to "./cli" fn cliRefusedFree(field: String, text: String, want: String) -> Issue {
-    return issue(field, "cli.invalid", "argument `" + text + "` is refused: expects " + want)
+    return issue(
+        field,
+        "cli.invalid",
+        "argument `" + oneLine(text.copy()) + "` is refused: expects " + want,
+    )
 }
 
 /// A value the field's own type refused. `want` is that type's rule, worded from
@@ -241,7 +248,7 @@ export to "./cli" fn cliRefused(field: String, long: String, want: String) -> Is
 
 /// A free argument in a command that declares no positionals.
 export to "./cli" fn cliUnexpected(value: String) -> Issue {
-    return issue("", "cli.unexpected", "unexpected argument `" + value + "`")
+    return issue("", "cli.unexpected", "unexpected argument `" + oneLine(value.copy()) + "`")
 }
 
 /// One option, fully decided: what it is called, what it holds, and what its
@@ -465,10 +472,20 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
                     used.push(letter.copy())
                 }
             }
+            let long = "--" + cliKebab(f.name)
+            for p in out {
+                if p.long == long {
+                    panic(
+                        "std/cli: fields `" + p.field + "` and `" + f.name + "` of `" + t.name
+                            + "` are both `" + long
+                            + "`, so no one can set the second. Rename one.",
+                    )
+                }
+            }
             out.push(
                 CliPlan {
                     field: f.name.copy(),
-                    long: "--" + cliKebab(f.name),
+                    long: long,
                     short: short,
                     kind: if flag { "flag" } else { "value" },
                     optional: optional,
@@ -488,7 +505,7 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
 /// `--help`.
 fn cliDeclaresHelp(plans: Array<CliPlan>) -> Bool {
     for p in plans {
-        if p.field == "help" {
+        if p.long == "--help" {
             return true
         }
     }
@@ -535,8 +552,9 @@ fn cliHelpText(t: TypeInfo, plans: Array<CliPlan>) -> String {
     }
     let mut width = 0
     for l in lefts {
-        if l.byteLength > width {
-            width = l.byteLength
+        let chars = l.chars().length
+        if chars > width {
+            width = chars
         }
     }
     let mut usage = "Usage: " + cliKebab(t.name) + " [options]"
@@ -558,7 +576,7 @@ fn cliHelpText(t: TypeInfo, plans: Array<CliPlan>) -> String {
         if rights[i] == "" {
             out.push(lefts[i].copy())
         } else {
-            out.push(lefts[i].padEnd(width + 2, " ") + rights[i])
+            out.push(lefts[i] + " ".repeat(width + 2 - lefts[i].chars().length) + rights[i])
         }
         i = i + 1
     }
@@ -606,13 +624,44 @@ gen fn cliLocal(p: CliPlan) -> Name {
     return name("v" + p.field)
 }
 
+/// The type the text of `p` is read as. A `where` written on the field itself is
+/// left for `validate`.
+gen fn cliRaw(p: CliPlan, t: TypeCode) -> Code {
+    let node = t.info.shape[p.ty]
+    return if node.predicate == "" { t.nodes[p.ty].code } else { vyrn"\{name(node.kind)}" }
+}
+
+/// The type of the field `p` in the record without rules of its own.
+gen fn cliDraft(p: CliPlan, t: TypeCode) -> Code {
+    let raw = cliRaw(p, t)
+    return if p.kind == "free" {
+        vyrn"Array<\{raw}>"
+    } else if p.optional {
+        vyrn"Option<\{raw}>"
+    } else {
+        raw
+    }
+}
+
+/// Whether the record or a field of it has a `where` of its own.
+gen fn cliRuled(t: TypeInfo, plans: Array<CliPlan>) -> Bool {
+    let mut ruled = t.shape[0].predicate != ""
+    for f in t.shape[0].members {
+        ruled = ruled || t.shape[f.args[0]].predicate != ""
+    }
+    for p in plans {
+        ruled = ruled || t.shape[p.ty].predicate != ""
+    }
+    return ruled
+}
+
 /// One field's contribution to the parse: its local, and the reason it may fail.
 gen fn cliEmitField(p: CliPlan, t: TypeCode) -> Code {
     let v = cliLocal(p)
     if p.kind == "flag" {
         return vyrn"let \{v} = cliFlag(r, \{p.field})"
     }
-    let ty = t.nodes[p.ty].code
+    let ty = cliRaw(p, t)
     let free = p.kind == "free"
     let required = !p.optional
     let Some(base) = p.base else {
@@ -670,6 +719,7 @@ gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
     }
     let mut fields: Array<Code> = []
     let mut given: Array<Code> = []
+    let mut drafts: Array<Code> = []
     for p in plans {
         steps.push(cliEmitField(p, code))
         if p.kind == "value" && !p.optional {
@@ -677,9 +727,21 @@ gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
             given.push(vyrn"let Some(\{v}) = \{v} else { return Invalid(iss) }")
         }
         fields.push(vyrn"\{name(p.field)}: \{cliLocal(p)}")
+        drafts.push(vyrn"\{name(p.field)}: \{cliDraft(p, code)}")
     }
+    // A literal of a record with a rule ends the program where the rule fails.
+    let ruled = cliRuled(t, plans)
+    let draft = name("CliDraft" + t.name)
+    let values = join(fields, vyrn", ")
+    let answer = if ruled {
+        vyrn"validate<\{n}>(\{draft} { \{values} })"
+    } else {
+        vyrn"Valid(\{n} { \{values} })"
+    }
+    let record = if ruled { vyrn"type \{draft} = { \{join(drafts, vyrn", ")} }" } else { vyrn"" }
     return vyrn"""
         \{cliEmitSpec(n, plans)}
+        \{record}
         fn parse\{n}(argv: Array<String>) -> Validation<\{n}> {
             let r = readArgv(cliSpec\{n}(), argv)
             let mut iss: Array<Issue> = cliIssues(r)
@@ -688,7 +750,7 @@ gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
                 return Invalid(iss)
             }
             \{join(given, vyrn"\n")}
-            return Valid(\{n} { \{join(fields, vyrn", ")} })
+            return \{answer}
         }
         \{cliEmitHelp(n, cliHelpText(t, plans))}
         """
@@ -760,6 +822,19 @@ test "a value with no value, and a flag with one" {
     let b = readArgv(twoOpts(), ["--verbose=1"])
     assertEq(b.issues.length, 1)
     assertEq(b.issues[0].message(), "option `--verbose` takes no value")
+}
+
+test "an argument cannot act on the terminal that its refusal is written to" {
+    let text = "--a\u{1b}[31m\n"
+    let shown = "`--a\\x1b[31m\\n`"
+    for i in readArgv(twoOpts(), [text.copy()]).issues {
+        assertEq(i.message(), "unknown option " + shown)
+    }
+    assertEq(cliUnexpected(text).message(), "unexpected argument " + shown)
+    assertEq(
+        cliRefusedFree("n", text, "text").message(),
+        "argument " + shown + " is refused: expects text",
+    )
 }
 
 test "the terminator ends option parsing" {
