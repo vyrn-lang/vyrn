@@ -1269,8 +1269,8 @@ rules! {
         also has {over}{why}"
         fix "do that work before or after the loop";
     LaneOutside { name, why }
-        "{name} reads what a device holds, and only a kernel may{why}"
-        fix "read it in a function or loop the device runs, or with a call that waits, such as \
+        "{name} reads or writes what a device holds, and only a kernel may{why}"
+        fix "do it in a function or loop the device runs, or read with a call that waits, such as \
         `await a.get(i)`";
     ElseLeaves { what }
         "`{what}` may not leave a region with an `else`: what the region changed is kept only where \

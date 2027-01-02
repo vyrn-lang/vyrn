@@ -2371,9 +2371,9 @@ the turns of this `parallel` loop run at once, so their effects are at most {mos
 
 ## LaneOutside
 
-{name} reads what a device holds, and only a kernel may{why}
+{name} reads or writes what a device holds, and only a kernel may{why}
 
-- Fix: read it in a function or loop the device runs, or with a call that waits, such as `await a.get(i)`
+- Fix: do it in a function or loop the device runs, or read with a call that waits, such as `await a.get(i)`
 
 [Example](../compiler/vyrn-cli/tests/refusals/r417_a_kept_array_read_outside_a_kernel.vyrn)
 
