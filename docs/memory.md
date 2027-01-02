@@ -328,9 +328,12 @@ caller's to release.
 A region that holds an `await` has an arena of its own, so other tasks and
 fork branches never bump or free it. A suspension inside it makes the arena
 outside current again, and the resume swaps the region's back. Its closing
-brace, a `break`, a `continue` and a cancellation free its arena; a `return`
-hands its chunks to the arena outside, as a `return` out of any region carries
-its blocks out.
+brace, a `break`, a `continue` and a cancellation free its arena.
+
+A `return` or a `?` out of a region frees the arena too if the value it returns
+holds no heap, such as an `Int64`. Otherwise the value may point into the arena,
+so the arena's blocks go to the region outside, and without one they stay until
+the program ends.
 
 ## A region can use your own allocator
 
