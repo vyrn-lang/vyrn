@@ -3892,6 +3892,10 @@ struct Walk<'a> {
     /// A loop's exit state by its rows' address and its entry state, for the
     /// walks that write no verdict.
     memo: QuickMap<(usize, State), State>,
+    /// Per loop inside the outermost one being settled, by its rows' address, the
+    /// candidates a turn broke. Each round of the loops around it knows at most
+    /// what the round before did, so a turn breaks them again.
+    broken_by_turn: QuickMap<usize, Dropped>,
     /// Per name, what the walk keeps about it ([`relevant`]).
     slot: Vec<Slot>,
     /// The records a store into a field has left unchecked: from the store to
@@ -3945,6 +3949,14 @@ struct Walk<'a> {
     line: u32,
     /// In a traced walk ([`proofs`]): the proofs of the checks removed so far.
     proofs: Option<Vec<Proof>>,
+}
+
+/// Candidates of a loop's head that a turn does not keep, facts and element
+/// templates.
+#[derive(Default)]
+struct Dropped {
+    facts: BTreeSet<Lin>,
+    temps: BTreeSet<(Name, Lin)>,
 }
 
 /// What the walk keeps about one name.
@@ -4297,6 +4309,7 @@ impl<'a> Walk<'a> {
             record: true,
             heads: Vec::new(),
             memo: QuickMap::default(),
+            broken_by_turn: QuickMap::default(),
             open: BTreeSet::new(),
             refuted: Vec::new(),
             obliging: false,
@@ -7398,6 +7411,12 @@ impl<'a> Walk<'a> {
             cands.extend(d.as_ref().and_then(|d| d.plus(-1)));
             cands.extend(d);
         }
+        if self.loops.is_empty() {
+            self.broken_by_turn.clear();
+        }
+        let at = body.as_ptr() as usize;
+        let mut dropped = self.broken_by_turn.remove(&at).unwrap_or_default();
+        cands.retain(|c| !dropped.facts.contains(c));
         if !cands.is_empty() {
             let at_entry = entry.prover();
             cands.retain(|c| at_entry.proves(c));
@@ -7417,6 +7436,7 @@ impl<'a> Walk<'a> {
         head.elems = Default::default();
         let mut temps: Vec<(Name, Lin)> = (entry.elems.iter())
             .flat_map(|(a, ts)| ts.iter().map(move |t| (*a, t.clone())))
+            .filter(|t| !dropped.temps.contains(t))
             .collect();
         let held = |h: &mut State, temps: &[(Name, Lin)]| {
             for (a, t) in temps {
@@ -7439,18 +7459,26 @@ impl<'a> Walk<'a> {
             }
             let before = (cands.len(), temps.len());
             let provers: Vec<_> = ends.iter().map(|s| s.prover()).collect();
-            cands.retain(|c| provers.iter().all(|p| p.proves(c)));
+            let (keeps, breaks) = (std::mem::take(&mut cands).into_iter())
+                .partition(|c| provers.iter().all(|p| p.proves(c)));
+            cands = keeps;
+            let mut breaks: BTreeSet<Lin> = breaks;
+            dropped.facts.append(&mut breaks);
             let live = ends.iter().filter(|e| !e.dead);
             let kept = |(a, t): &(Name, Lin)| {
                 live.clone()
                     .all(|e| e.elems.get(a).is_some_and(|x| x.contains(t)))
             };
-            temps.retain(kept);
+            let (keeps, breaks) = std::mem::take(&mut temps).into_iter().partition(kept);
+            temps = keeps;
+            let breaks: Vec<(Name, Lin)> = breaks;
+            dropped.temps.extend(breaks);
             if (cands.len(), temps.len()) == before {
                 break;
             }
         }
         self.record = record;
+        self.broken_by_turn.insert(at, dropped);
         if record {
             let mut facts = Vec::new();
             let kept = cands.iter().chain(temps.iter().map(|(_, t)| t));
