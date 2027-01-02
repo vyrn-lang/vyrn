@@ -107,3 +107,46 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn a_page_of_text_and_marks() {
+    grows_with_its_text(
+        "hostile-html",
+        r#"import { A, El, Text, toHtmlString } from "std/html"
+import { htmlJson } from "std/html/json""#,
+        &[
+            ("marks", r#""<&\"".repeat(n / 3)"#),
+            ("line breaks", r#""\r\n".repeat(n / 2)"#),
+        ],
+        r#"toHtmlString(El("pre", [A("title", text.copy())], [Text(text.copy())])).byteLength
+            + htmlJson(Text(text.copy())).byteLength"#,
+    );
+}
+
+#[test]
+fn a_sent_form_of_many_controls() {
+    grows_with_its_text(
+        "hostile-form",
+        r#"import { fieldOf, onSubmit, runHandler } from "std/html/events"
+
+fn read(report: String) -> Int64 {
+    runHandler(onSubmit(e -> {
+        if let Some(_) = fieldOf(e, "none") {
+            print("a control nobody sent")
+        }
+    }), report.split("&"))
+    return report.byteLength
+}"#,
+        &[
+            (
+                "controls",
+                r#""field=name%3Da%26value%3Db&".repeat(n / 26)"#,
+            ),
+            (
+                "parts of a control",
+                r#""field=" + "%26a%3D".repeat(n / 7)"#,
+            ),
+        ],
+        "read(text)",
+    );
+}
