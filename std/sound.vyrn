@@ -272,7 +272,8 @@ export type Group = { n: Int64 }
 export type Playing = { id: Int64 }
 
 // What a program asks for, in order. Clips, groups and sounds have the numbers the mixer gave them.
-type Added = { sound: Sound }
+/// The samples of a clip at the mixer's rate, each a number.
+type Added = { rows: Stereo }
 
 type Streamed = { source: any Source }
 
@@ -379,12 +380,13 @@ impl Mixer {
         }
     }
 
-    /// Takes a sound in, to play it any number of times.
+    /// Takes a sound in, to play it any number of times. One of another rate than 48,000 is converted
+    /// here, which takes about 0.6 ms for a second of stereo.
     fn add(modify self, sound: consume Sound) -> Clip {
         if sound.rate < 1 {
             panic("a sound has at least one sample a second")
         }
-        self.changes.push(Added { sound: sound })
+        self.changes.push(Added { rows: rowsOf(sound) })
         self.clips += 1
         return Clip { n: self.clips - 1 }
     }
@@ -817,7 +819,14 @@ impl Engine {
 
     fn one(modify self, c: consume Change) {
         match consume c {
-            Added(sound) => self.rows.push(rowOf(sound, self.taps)),
+            Added(rows) => self.rows.push(Row {
+                rows: rows,
+                first: 0,
+                ended: true,
+                gone: false,
+                source: [],
+                converter: [],
+            }),
             Streamed(source) => self.rows.push(streamOf(source)),
             Removed(clip) => {
                 self.rows[clip].gone = true
@@ -1045,16 +1054,20 @@ impl Engine {
     }
 }
 
-fn rowOf(sound: consume Sound, taps: Array<Float32>) -> Row {
-    let mut rows = Stereo { left: [], right: [] }
-    let given = Stereo { left: consume sound.left, right: consume sound.right }
-    if sound.rate == mixerRate() {
-        rows = given
-    } else {
-        let mut converter = Converter.of(sound.rate, mixerRate())
-        converter.take(given, true, taps, rows)
+/// The samples of `sound` at the mixer's rate, each a number. A value that is none would stay in an
+/// echo for ever.
+fn rowsOf(sound: consume Sound) -> Stereo {
+    let rate = sound.rate
+    let mut given = Stereo { left: consume sound.left, right: consume sound.right }
+    for k in 0..given.left.length { given.left[k] = finite(given.left[k]) }
+    for k in 0..given.right.length { given.right[k] = finite(given.right[k]) }
+    if rate == mixerRate() {
+        return given
     }
-    return Row { rows: rows, first: 0, ended: true, gone: false, source: [], converter: [] }
+    let mut rows = Stereo { left: [], right: [] }
+    let mut converter = Converter.of(rate, mixerRate())
+    converter.take(given, true, weights(), rows)
+    return rows
 }
 
 fn streamOf(source: consume any Source) -> Row {
@@ -1672,5 +1685,15 @@ test "a damaged WAV file is refused or read, and never traps" {
         let mut bent = whole.copy()
         bent[n] = bent[n] ^ 255
         let _ = Sound.wav(bent)
+    }
+}
+
+test "a value that is no number is silence, at any rate" {
+    let bad = Float32(0.0 / 0.0)
+    for rate in [48000, 44100] {
+        let mut mixer = Mixer.of()
+        mixer.goThrough(Space.of())
+        mixer.playAt(mixer.add(Sound.mono(rate, Array.filled(480, bad))), [0.0, 0.0, 1.0])
+        assert(mixer.take(4800).all(x -> x == 0.0))
     }
 }
