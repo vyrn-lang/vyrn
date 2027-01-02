@@ -12,7 +12,7 @@ for line in await integerKernels(dev) { print(line) }
 ## integerKernels
 
 ```vyrn
-fn integerKernels<D>(dev: D) -> Array<String>
+fn integerKernels<D: Kernels>(dev: D) -> Array<String>
 ```
 
 The kernels with no `Float32` whose results on `dev` are not the CPU's, each with its first
@@ -21,7 +21,7 @@ wrong lane. Empty if `dev` is right.
 ## floatKernels
 
 ```vyrn
-fn floatKernels<D>(dev: D) -> Array<String>
+fn floatKernels<D: Kernels>(dev: D) -> Array<String>
 ```
 
 The kernels of `Float32` whose results on `dev` are not the CPU's, each with its first wrong
@@ -30,7 +30,7 @@ lane. Subnormals are apart, in [`subnormalKernels`](#subnormalkernels).
 ## subnormalKernels
 
 ```vyrn
-fn subnormalKernels<D>(dev: D) -> Array<String>
+fn subnormalKernels<D: Kernels>(dev: D) -> Array<String>
 ```
 
 The kernels of `Float32` that read or make a subnormal and whose results on `dev` are not

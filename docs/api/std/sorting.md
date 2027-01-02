@@ -52,7 +52,7 @@ The bound of a type parameter that stands for an order. `Asc`, `Desc` and
 ## before
 
 ```vyrn
-fn before<O>(a: Elem<O>, b: Elem<O>) -> Bool
+fn before<O: Order>(a: Elem<O>, b: Elem<O>) -> Bool
 ```
 
 Whether `a` is strictly before `b` under `O`. Two values tie under `O`
@@ -61,7 +61,7 @@ when neither is before the other.
 ## sorted
 
 ```vyrn
-fn sorted<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) where !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
+fn sorted<O: Order>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, !before<O>(xs[k], xs[k - 1])) where !value ==> any(k in 1..xs.length, before<O>(xs[k], xs[k - 1]))
 ```
 
 Whether no value of `xs` is before the one ahead of it under `O`. In a
@@ -70,7 +70,7 @@ clause it states a fact the prover tracks and nothing checks at run time.
 ## strict
 
 ```vyrn
-fn strict<O>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])) where !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
+fn strict<O: Order>(xs: Array<Elem<O>>) -> Bool where value ==> all(k in 1..xs.length, before<O>(xs[k - 1], xs[k])) where !value ==> any(k in 1..xs.length, !before<O>(xs[k - 1], xs[k]))
 ```
 
 Whether each value of `xs` is before the next under `O`: sorted, with no
@@ -79,7 +79,7 @@ two values that tie.
 ## sort
 
 ```vyrn
-fn sort<O>(xs: consume Array<Elem<O>>) -> Array<Elem<O>> where sorted<O>(value)
+fn sort<O: Order>(xs: consume Array<Elem<O>>) -> Array<Elem<O>> where sorted<O>(value)
 ```
 
 `xs` sorted by `O`, stably: values that tie keep their order. A merge
@@ -88,7 +88,7 @@ sort: about `n log2 n` comparisons, and `n - 1` if `xs` is sorted.
 ## insertSorted
 
 ```vyrn
-fn insertSorted<O>(xs: consume Array<Elem<O>> where sorted<O>(value), v: consume Elem<O>) -> Array<Elem<O>> where sorted<O>(value)
+fn insertSorted<O: Order>(xs: consume Array<Elem<O>> where sorted<O>(value), v: consume Elem<O>) -> Array<Elem<O>> where sorted<O>(value)
 ```
 
 The sorted `xs` with `v` inserted after every value it is not before.
@@ -96,7 +96,7 @@ The sorted `xs` with `v` inserted after every value it is not before.
 ## mergeSorted
 
 ```vyrn
-fn mergeSorted<O>(a: consume Array<Elem<O>> where sorted<O>(value), b: consume Array<Elem<O>> where sorted<O>(value)) -> Array<Elem<O>> where sorted<O>(value)
+fn mergeSorted<O: Order>(a: consume Array<Elem<O>> where sorted<O>(value), b: consume Array<Elem<O>> where sorted<O>(value)) -> Array<Elem<O>> where sorted<O>(value)
 ```
 
 The sorted `a` and `b` as one sorted array. Of two values that tie, `a`'s
@@ -105,7 +105,7 @@ comes first.
 ## dedupSorted
 
 ```vyrn
-fn dedupSorted<O>(xs: consume Array<Elem<O>> where sorted<O>(value)) -> Array<Elem<O>> where strict<O>(value)
+fn dedupSorted<O: Order>(xs: consume Array<Elem<O>> where sorted<O>(value)) -> Array<Elem<O>> where strict<O>(value)
 ```
 
 The sorted `xs` with each run of values that tie under `O` cut to its
@@ -114,7 +114,7 @@ first.
 ## lowerBound
 
 ```vyrn
-fn lowerBound<O>(xs: Array<Elem<O>> where sorted<O>(value), v: Elem<O>) -> Int64 where 0 <= value && value <= xs.length
+fn lowerBound<O: Order>(xs: Array<Elem<O>> where sorted<O>(value), v: Elem<O>) -> Int64 where 0 <= value && value <= xs.length
 ```
 
 The first position in the sorted `xs` whose value `v` is not after: the

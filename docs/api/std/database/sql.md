@@ -146,7 +146,7 @@ The value of the row that `r` stands at.
 ## Database
 
 ```vyrn
-protocol Database { fn query(self, q: SqlQuery) -> Result<Rows, SqlError>; fn transaction(self, work: fn(Self) -> Result<T, SqlError>) -> Result<T, SqlError> }
+protocol Database { fn query(self, q: SqlQuery) -> Result<Rows, SqlError>; fn transaction<T>(self, work: fn(Self) -> Result<T, SqlError>) -> Result<T, SqlError> }
 ```
 
 A database that answers SQL: `Sqlite`, `Postgres`, `MySql`, or a type of your
@@ -169,7 +169,7 @@ fn move<D: Database>(db: D, from: Int64, to: Int64, n: Int64) -> Result<Int64, S
 Runs one statement. Each value is a hole: a place that the text writes
 itself, and a second statement, are refused.
 
-### `fn transaction(self, work: fn(Self) -> Result<T, SqlError>) -> Result<T, SqlError>`
+### `fn transaction<T>(self, work: fn(Self) -> Result<T, SqlError>) -> Result<T, SqlError>`
 
 Runs `work` as one change: every query it runs on the database it is given
 holds, or none does if it answers `Err`. A transaction in a transaction is a
@@ -197,7 +197,7 @@ fn adults(city: Option<String>) -> SqlQuery {
 ## SqlQuery.hole
 
 ```vyrn
-fn SqlQuery.hole<T>(x: T) -> SqlQuery
+fn SqlQuery.hole<T: ToSql>(x: T) -> SqlQuery
 ```
 
 What the hole of a `sql` literal makes of `x`.
@@ -222,7 +222,7 @@ number from 1 if `numbered`.
 ## listed
 
 ```vyrn
-fn listed<T>(items: Array<T>) -> SqlQuery
+fn listed<T: ToSql>(items: Array<T>) -> SqlQuery
 ```
 
 `items` with a comma between each two, for `IN (\{listed(ids)})` or a list
@@ -248,7 +248,7 @@ What a query answered. `changed` is how many rows it wrote.
 ## Rows.records
 
 ```vyrn
-fn Rows.records<T>(consume self: Rows) -> Result<Array<T>, SqlError>
+fn Rows.records<T: FromRow>(consume self: Rows) -> Result<Array<T>, SqlError>
 ```
 
 Each row as a `T`. The query names the columns that `T` reads, in any
@@ -257,7 +257,7 @@ order, and may answer more.
 ## Rows.first
 
 ```vyrn
-fn Rows.first<T>(consume self: Rows) -> Result<Option<T>, SqlError>
+fn Rows.first<T: FromRow>(consume self: Rows) -> Result<Option<T>, SqlError>
 ```
 
 The first row as a `T`, or `None` if the query found none.
@@ -265,7 +265,7 @@ The first row as a `T`, or `None` if the query found none.
 ## Rows.values
 
 ```vyrn
-fn Rows.values<T>(consume self: Rows) -> Result<Array<T>, SqlError>
+fn Rows.values<T: FromSql>(consume self: Rows) -> Result<Array<T>, SqlError>
 ```
 
 The values of the only column.
@@ -273,7 +273,7 @@ The values of the only column.
 ## Rows.value
 
 ```vyrn
-fn Rows.value<T>(consume self: Rows) -> Result<T, SqlError>
+fn Rows.value<T: FromSql>(consume self: Rows) -> Result<T, SqlError>
 ```
 
 The only value of the only row, as `SELECT count(*)` answers.
@@ -290,7 +290,7 @@ order `FromRow.columns` lists them.
 ## RowReader.take
 
 ```vyrn
-fn RowReader.take<T>(modify self: RowReader) -> Result<T, SqlError>
+fn RowReader.take<T: FromSql>(modify self: RowReader) -> Result<T, SqlError>
 ```
 
 The next column's value.

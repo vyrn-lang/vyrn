@@ -341,6 +341,21 @@ fn every_page_stays_in_the_docs_and_beside_the_index() {
     assert!(doc_in(&app, &["index.vyrn", "--verify"]).status.success());
 }
 
+#[test]
+fn a_signature_shows_the_bounds_of_its_parameters() {
+    let dir = scratch("doc-bounds");
+    let source = "export type Box<T: Ord> = { export v: T }\n\n\
+        export fn low<K: Hashable + Ord, V: Mul<Other = K>>(k: K, v: V) -> K { return k }\n";
+    std::fs::write(dir.join("a.vyrn"), source).unwrap();
+    assert!(doc_in(&dir, &["a.vyrn"]).status.success());
+    let page = std::fs::read_to_string(dir.join("docs/api/a.md")).unwrap();
+    assert!(page.contains("type Box<T: Ord> = "), "{page}");
+    assert!(
+        page.contains("fn low<K: Hashable + Ord, V: Mul<Other = K>>(k: K, v: V) -> K"),
+        "{page}"
+    );
+}
+
 /// The faults of the code blocks in the doc comments of `source`, each with its line: a
 /// block without a language, one that is only indented, and Vyrn or JSON that does not
 /// parse. A block of Vyrn is a module or the statements of a body.

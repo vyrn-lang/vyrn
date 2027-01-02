@@ -254,7 +254,7 @@ Writes `m` at the error level.
 ## Logger.with
 
 ```vyrn
-fn Logger.with<V>(self: Logger, key: consume String, value: V) -> Logger
+fn Logger.with<V: LogValue>(self: Logger, key: consume String, value: V) -> Logger
 ```
 
 This logger with one more field on each line:

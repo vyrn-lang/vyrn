@@ -504,7 +504,7 @@ The options that an open list shows, and where each stands.
 ## AppPage.paint
 
 ```vyrn
-fn AppPage.paint<D>(modify self: AppPage, dev: D) -> Array<UInt32>
+fn AppPage.paint<D: Kernels>(modify self: AppPage, dev: D) -> Array<UInt32>
 ```
 
 The pixels of the page, each `0xRRGGBB`, in rows of `wide`.

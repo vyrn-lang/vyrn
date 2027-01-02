@@ -175,7 +175,7 @@ The bytes that `key` holds, or `None`.
 ## Redis.set
 
 ```vyrn
-fn Redis.set<B>(self: Redis, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError>
+fn Redis.set<B: Bytes>(self: Redis, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError>
 ```
 
 Keeps `value`, text or bytes, under `key`, for `time` if it is given.
