@@ -388,29 +388,53 @@ function hardNav(url) {
   window.location.assign(url);
 }
 
-// Persist the current scroll offset into this history entry so back/forward can
-// restore it. Throttled to once per frame.
-let scrollScheduled = false;
+// Where each history entry was scrolled to, by the id its state carries. The offsets stay
+// out of the history: a browser refuses every change of it after about 200 in 10 seconds,
+// so a write per scrolled frame left no link working.
+const offsets = new Map();
+const storedOffset = (id) => `vyrn.scroll.${id}`;
+const newEntryState = () => ({ vyrnEntry: Math.random().toString(36).slice(2) });
+
+// The id of the entry on screen. An entry without one (a new document, a fragment the
+// browser moved to, a page script's `replaceState(null, ..)`) gets it here, once.
+function entryId() {
+  const id = history.state?.vyrnEntry;
+  if (id) return id;
+  const made = newEntryState();
+  history.replaceState({ ...history.state, ...made }, "");
+  return made.vyrnEntry;
+}
+
 function saveScroll() {
-  if (scrollScheduled) return;
-  scrollScheduled = true;
-  requestAnimationFrame(() => {
-    scrollScheduled = false;
-    const st = Object.assign({}, history.state, { vyrnNav: true, scrollY: window.scrollY });
-    try {
-      history.replaceState(st, "");
-    } catch (e) {
-      /* ignore */
-    }
-  });
+  try {
+    offsets.set(entryId(), window.scrollY);
+  } catch (_) {
+    /* the browser refuses the id for now: a later scroll asks again */
+  }
+}
+
+// A later document of this tab reads the offsets that this one leaves behind.
+function storeOffsets() {
+  if (document.visibilityState !== "hidden") return;
+  try {
+    for (const [id, y] of offsets) sessionStorage.setItem(storedOffset(id), y);
+  } catch (_) {
+    /* storage is off or full: an entry of another document starts at the top */
+  }
+}
+
+function savedScroll(id) {
+  if (offsets.has(id)) return offsets.get(id);
+  try {
+    return Number(sessionStorage.getItem(storedOffset(id)));
+  } catch (_) {
+    return 0;
+  }
 }
 
 function pushEntry(url) {
-  // Synchronously stamp the leaving entry with its scroll offset BEFORE pushing
-  // the new one (the throttled scroll listener may not have run yet, and a late
-  // frame must never write this offset into the new entry).
-  history.replaceState(Object.assign({}, history.state, { vyrnNav: true, scrollY: window.scrollY }), "");
-  history.pushState({ vyrnNav: true, scrollY: 0 }, "", url);
+  saveScroll(); // the last scroll event of the leaving entry may not have run yet
+  history.pushState(newEntryState(), "", url);
 }
 
 let pendingPopScroll = 0;
@@ -419,7 +443,7 @@ let pendingPopScroll = 0;
 // after the swap, clamping the scroll; re-applying for ~½s lets the target stick
 // once the content grows back. Harmless once the page is tall enough.
 function restorePopScroll() {
-  const target = pendingPopScroll || 0;
+  const target = pendingPopScroll;
   const delays = [0, 60, 160, 320, 520];
   let i = 0;
   const apply = () => {
@@ -786,9 +810,9 @@ const withoutFragment = (url) => url.split("#")[0];
 // page script's `replaceState(null, ..)`) is left to the browser only while it
 // names the page on screen; any other page is fetched, as a stamped one is.
 function onPopState(e) {
-  const ours = Boolean(e.state && e.state.vyrnNav);
+  const ours = Boolean(e.state && e.state.vyrnEntry);
   if (!ours && withoutFragment(location.href) === withoutFragment(shownUrl)) return;
-  pendingPopScroll = (ours && e.state.scrollY) || 0;
+  pendingPopScroll = ours ? savedScroll(e.state.vyrnEntry) : 0;
   navigate(location.href, { push: false });
 }
 
@@ -892,8 +916,10 @@ export function start() {
   started = true;
 
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-  // Seed the initial entry so back/forward to it is recognized as ours.
-  history.replaceState(Object.assign({}, history.state, { vyrnNav: true, scrollY: window.scrollY }), "");
+  // A reload, or Back from another site, returns to an entry that has its offset. A reader
+  // who scrolled before this module loaded stays there.
+  pendingPopScroll = savedScroll(entryId());
+  if (window.scrollY === 0) restorePopScroll();
 
   document.addEventListener("click", onClick);
   window.addEventListener("popstate", onPopState);
@@ -901,6 +927,7 @@ export function start() {
   pinLinks(document, shownUrl);
   Array.from(document.head.children).filter(isKeptAsset).forEach(assetKey);
   window.addEventListener("scroll", saveScroll, { passive: true });
+  document.addEventListener("visibilitychange", storeOffsets);
 
   if (CONFIG.progress) installProgressBar();
 }
