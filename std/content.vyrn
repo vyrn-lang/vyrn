@@ -404,11 +404,12 @@ fn blocksFrom(lines: Array<String>, from: Int64) -> Array<Line> {
     let mut start = 0
     let mut fence = ""
     for at in from..lines.length {
-        let line = lines[at].trimEnd()
+        // The blanks at a line's end stay: two of them break the line.
+        let line = lines[at].copy()
         let blank = line.trim() == ""
         let heading = fence == "" && line.startsWith("## ")
         if (heading || blank && fence == "") && held.length > 0 {
-            out.push(Line { line: start, text: String.join(held, "\n") })
+            out.push(Line { line: start, text: String.join(held, "\n").trimEnd() })
             held = []
         }
         if heading {
@@ -426,7 +427,7 @@ fn blocksFrom(lines: Array<String>, from: Int64) -> Array<Line> {
         }
     }
     if held.length > 0 {
-        out.push(Line { line: start, text: String.join(held, "\n") })
+        out.push(Line { line: start, text: String.join(held, "\n").trimEnd() })
     }
     return out
 }
@@ -509,6 +510,13 @@ test "a block is a run of lines, a heading, or a whole fence" {
     assertEq(found[1].text, "```\n## c\n\nd\n```")
     assertEq(found[2].text, "## e")
     assertEq(found[3].line, 10)
+}
+
+test "two blanks at a line's end stay, and those at a block's end go" {
+    let found = blocksFrom("a  \nb  \n \t\n[c](d.vyrn)  \n".lines(), 0)
+    assertEq(found.length, 2)
+    assertEq(found[0].text, "a  \nb")
+    assertEq(found[1].text, "[c](d.vyrn)")
 }
 
 test "a fence ends at as many of its own marks" {
