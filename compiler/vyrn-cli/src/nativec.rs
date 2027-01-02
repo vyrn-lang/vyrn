@@ -188,26 +188,12 @@ impl Native {
 
     /// Returns the objects of `module`, the program's wasm: its own code and
     /// the WASI host written for it.
-    /// `foreign` are the C functions it calls. Under `own`, `vyrn-x64` writes the
-    /// program's own code where it can.
+    /// `foreign` are the C functions it calls.
     pub fn program(
         &self,
         module: &[u8],
         foreign: &[vyrn_codegen::foreign::Row],
-        own: bool,
     ) -> Result<Objects, ()> {
-        if own {
-            let written = match vyrn_x64::target::Arch::HERE {
-                Some(arch) if cfg!(target_os = "linux") => {
-                    vyrn_x64::object::compile(arch, module, vyrn_frontend::par::threads())
-                }
-                _ => Err("Vyrn writes machine code only for x86-64, and for ARM on Linux, and on Windows only for programs without libraries of other languages".to_string()),
-            };
-            match written {
-                Ok(object) => return self.linked_to(object, foreign),
-                Err(e) => eprintln!("note: clang builds this program, since {e}"),
-            }
-        }
         let pch = self.pch()?;
         // Headers that cannot be listed get a key no other build has.
         let deps = self.dir.join("pre.h.d");
@@ -248,28 +234,6 @@ impl Native {
     fn host(&self, headers: &[u8], text: &str) -> Result<PathBuf, ()> {
         let stem = named("host", &[headers, text.as_bytes()]);
         self.compiled(&stem, text, &[])
-    }
-
-    /// The objects of a program whose own code is `object`: that file, the memory's C and
-    /// the host's.
-    fn linked_to(
-        &self,
-        object: vyrn_x64::object::Object,
-        foreign: &[vyrn_codegen::foreign::Row],
-    ) -> Result<Objects, ()> {
-        // Writing it costs less than checking a copy an earlier build left.
-        let own = self.dir.join(named("x64", &[&object.elf]) + ".o");
-        place_file(&own, &object.elf)?;
-        let host = vyrn_codegen::toolchain::wasi_host_c(&object.header, foreign);
-        let paths = vec![
-            own,
-            self.host_part("reserve", vyrn_x64::MEMORY_C)?,
-            self.host(b"", &host)?,
-        ];
-        prune(&self.dir, PROGRAMS_CAP, IN_USE);
-        let ops = vyrn_codegen::toolchain::host_ops(&object.header);
-        let uses = Uses { ops, throws: false };
-        Ok(Objects { paths, uses })
     }
 
     /// The objects the list `name` holds, while every one of them is whole.
@@ -609,26 +573,75 @@ const TLS_LIB: &[u8] = include_bytes!(env!("VYRN_TLS_LIB"));
 const TLS_H: &str = include_str!(env!("VYRN_TLS_H"));
 const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
 
-/// The program of `module` as a finished executable, with no C and no linker, or why it
-/// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
-/// calls: a linker has to add those of a project's own libraries.
-pub fn ready(module: &[u8], foreign: &[vyrn_codegen::foreign::Row]) -> Result<Vec<u8>, String> {
+/// The objects of the host as `build.rs` made them: whether a host has each one (`all`, or `full`
+/// for one with TLS and the GPU, and `plain` for any other), its name and its bytes.
+const PARTS: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/host-parts.rs"));
+
+/// The program of `module` as a finished executable, with no C compiled, or why it is none:
+/// `build.rs` made the host with this compiler. `foreign` are the C functions it calls. If they
+/// are of `libraries` that no host holds, a linker joins a host's objects with them. The next
+/// build of the program takes that host as it is.
+pub fn ready(
+    module: &[u8],
+    foreign: &[vyrn_codegen::foreign::Row],
+    libraries: &[vyrn_codegen::foreign::Built],
+) -> Result<Vec<u8>, Unready> {
     const HOSTS: [&[u8]; 2] = [
         include_bytes!(env!("VYRN_READY_HOST")),
         include_bytes!(env!("VYRN_READY_FULL")),
     ];
-    if let Some(library) = vyrn_cli::foreign::to_link(foreign) {
-        return Err(format!("the library `{library}`"));
-    }
     // The host holds the Mozilla roots alone. A name in the module follows its length.
-    let sends = || module.windows(14).any(|w| w == b"\x09vyrn_wait\x03tls");
-    if std::env::var_os("VYRN_TEST_TLS_ROOT").is_some() && sends() {
-        return Err("a TLS root of its own".into());
+    let has = |name: &[u8]| module.windows(name.len()).any(|w| w == name);
+    let sends = has(b"\x09vyrn_wait\x03tls");
+    if std::env::var_os("VYRN_TEST_TLS_ROOT").is_some() && sends {
+        return Err(Unready::Clang("a TLS root of its own".into()));
     }
+    let library = |import: &str| vyrn_cli::foreign::linked_symbol(foreign, import);
+    let linked = match vyrn_cli::foreign::to_link(foreign) {
+        None => None,
+        Some(of) => {
+            let full = sends || foreign.iter().any(|r| r.library == "gpu");
+            let set = if full { "full" } else { "plain" };
+            let mut parts: Vec<(String, &[u8])> = (PARTS.iter())
+                .filter(|(of, ..)| *of == "all" || *of == set)
+                .map(|(_, name, bytes)| (format!("{name}-{}.o", sha256_hex(bytes)), *bytes))
+                .collect();
+            if !parts.iter().any(|(name, _)| name.starts_with("host-")) {
+                return Err(Unready::Clang(format!("the library `{of}`")));
+            }
+            let mut system: Vec<String> = Vec::new();
+            if full {
+                let ext = if cfg!(windows) { "lib" } else { "a" };
+                parts.push((format!("rustls-{}.{ext}", env!("VYRN_TLS_KEY")), TLS_LIB));
+                system.extend(crate::TLS_SYSTEM_LIBS.iter().map(|l| l.to_string()));
+            }
+            if cfg!(windows) {
+                system.extend(["-lbcrypt".into(), "-lws2_32".into()]);
+            }
+            let calls = vyrn_x64::program::calls(module, library).map_err(Unready::Clang)?;
+            Some(
+                vyrn_cli::foreign::host(&parts, system, libraries, calls)
+                    .map_err(Unready::Library)?,
+            )
+        }
+    };
+    let hosts: Vec<&[u8]> = match &linked {
+        Some(host) => vec![host],
+        None => HOSTS.to_vec(),
+    };
     let threads = vyrn_frontend::par::threads();
     let stack = vyrn_frontend::trap::RUN_STACK_BYTES as u64;
     let missing = vyrn_frontend::trap::extern_unavailable;
-    vyrn_x64::program::finish(HOSTS, module, threads, stack, missing)
+    vyrn_x64::program::finish(&hosts, module, threads, stack, library, missing)
+        .map_err(Unready::Clang)
+}
+
+/// Why [`ready`] gives no program.
+pub enum Unready {
+    /// What clang has to build it for.
+    Clang(String),
+    /// What is wrong with one of its libraries.
+    Library(String),
 }
 
 /// Writes `bytes` to `path` whole, through a temporary and a rename, so a concurrent build

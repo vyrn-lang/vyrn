@@ -2489,7 +2489,7 @@ impl<T: Target> Gen<'_, '_, T> {
     }
 }
 
-/// Where the instance holds the memory's size in pages (`object.rs` lays it out).
+/// Where the instance holds the memory's size in pages (`host/program.h` lays it out).
 pub const PAGES: i32 = 24;
 /// Where its first global is, each 8 bytes.
 pub const GLOBALS: i32 = 56;

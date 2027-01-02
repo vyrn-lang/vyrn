@@ -8,12 +8,14 @@
 //! [`pe`] and [`macho`] are the three forms of the file.
 
 use crate::a64::asm::Asm as A64;
-use crate::func::{Code, Helper};
-use crate::module::Module;
-use crate::target::{helper, Abi, Arch, Target};
+use crate::func::{self, Code, Helper};
+use crate::module::{Import, Module};
+use crate::target::{helper, Abi, Arch, First, Target};
 use crate::x64::asm::Asm as X64;
-use crate::{elf, macho, object, pe};
+use crate::{elf, macho, pe};
 use std::collections::HashMap;
+use std::fmt::Write as _;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use wasmparser::ExternalKind;
 
 /// What the host calls, in the order of `program.h`.
@@ -33,6 +35,23 @@ const ENTRIES: [&str; 9] = [
 const WORDS: usize = 8;
 const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len();
 
+/// The functions of the host that the code calls.
+const TRAP: &str = "wasm_rt_trap";
+const GROW: &str = "vyrn_x64_grow";
+
+/// What an executable has to hold by name to be the host of the module `wasm`.
+///
+/// # Errors
+///
+/// As [`finish`].
+pub fn calls(wasm: &[u8], library: impl Fn(&str) -> Option<String>) -> Result<Vec<String>, String> {
+    let m = Module::read(wasm)?;
+    let own = m.imports.iter().filter(|i| i.space != PAGE);
+    let fixed = [TRAP, GROW, "vyrn_x64_program", "vyrn_x64_missing"];
+    let names = own.map(|i| behind(i, &library).0);
+    Ok(names.chain(fixed.map(str::to_string)).collect())
+}
+
 /// The namespace whose functions only a browser page has.
 const PAGE: &str = "vyrn";
 
@@ -47,46 +66,60 @@ fn symbol(space: &str, name: &str) -> String {
     if space == FOREIGN {
         format!("vyrn_x64_c_{}", name.strip_suffix(RAW).unwrap_or(name))
     } else {
-        object::import_name(space, name)
+        import_name(space, name)
+    }
+}
+
+/// The function that the import `i` calls, and its first argument. `library` is that of [`finish`].
+fn behind(i: &Import, library: &impl Fn(&str) -> Option<String>) -> (String, First) {
+    match library(i.name).filter(|_| i.space == FOREIGN) {
+        Some(name) => (name, First::Memory),
+        None => (symbol(i.space, i.name), First::Instance),
     }
 }
 
 /// Returns the program of the module `wasm` as an executable: a host with the module's
 /// code behind it, made on up to `threads` threads. The bytes do not depend on that number.
-/// The first of `hosts` serves most programs, and the second those that call what it lacks.
-/// Both are for addresses of 64 bits. `stack` is what a worker's stack holds, and `missing`
+/// Of `hosts`, the first that has all the program calls serves it, or the last.
+/// `library` names the function of a library behind an import
+/// of C, if the host does not hold it under its own name. `stack` is what a worker's stack holds, and `missing`
 /// words the end of a program that calls a function only a browser page has.
 ///
 /// # Errors
 ///
 /// What in the module the generator, or this host, does not take.
 pub fn finish(
-    hosts: [&[u8]; 2],
+    hosts: &[&[u8]],
     wasm: &[u8],
     threads: usize,
     stack: u64,
+    library: impl Fn(&str) -> Option<String>,
     missing: impl Fn(&str) -> String,
 ) -> Result<Vec<u8>, String> {
     let m = Module::read(wasm)?;
-    if !m.wide {
-        return Err("addresses of 32 bits".into());
+    // What an import calls.
+    let of: Vec<(String, First)> = (m.imports.iter()).map(|i| behind(i, &library)).collect();
+    let mut host = Err("no host".to_string());
+    for file in hosts {
+        let h = Host::read(file)?;
+        let all = (m.imports.iter().zip(&of))
+            .all(|(i, (name, _))| i.space == PAGE || h.symbols.contains_key(name.as_str()));
+        host = Ok(h);
+        if all {
+            break;
+        }
     }
-    let mut host = Host::read(hosts[0])?;
-    let lacks = |i: &crate::module::Import| {
-        i.space != PAGE && !host.symbols.contains_key(symbol(i.space, i.name).as_str())
-    };
-    if m.imports.iter().any(lacks) {
-        host = Host::read(hosts[1])?;
-    }
+    let host = host?;
     match host.arch {
-        Arch::X64 => finish_for::<X64>(&host, &m, threads, stack, missing),
-        Arch::A64 => finish_for::<A64>(&host, &m, threads, stack, missing),
+        Arch::X64 => finish_for::<X64>(&host, &m, &of, threads, stack, missing),
+        Arch::A64 => finish_for::<A64>(&host, &m, &of, threads, stack, missing),
     }
 }
 
 fn finish_for<T: Target>(
     host: &Host,
     m: &Module,
+    of: &[(String, First)],
     threads: usize,
     stack: u64,
     missing: impl Fn(&str) -> String,
@@ -95,10 +128,10 @@ fn finish_for<T: Target>(
     if m.globals.len() > WORDS {
         return Err(format!("{} globals", m.globals.len()));
     }
-    let bodies = object::bodies::<T>(m, threads)?;
-    let mut data = object::data(m);
+    let bodies = bodies::<T>(m, threads)?;
+    let mut data = data(m);
 
-    // The symbols, as in `object::compile`: the module's functions, the helpers, and
+    // The symbols: the module's functions, the helpers, and
     // from `first_c` the host's.
     let first_c = (m.imports.len() + bodies.len() + Helper::ALL.len()) as u32;
     let mut outside: Vec<u64> = Vec::new();
@@ -117,14 +150,13 @@ fn finish_for<T: Target>(
             data.push(0);
             T::end(i64::from(place), find("vyrn_x64_missing")?, abi)
         } else {
-            let symbol = find(&symbol(i.space, i.name))?;
-            // The host's functions do not read their first argument.
-            let stub = T::to_c(m.func_type(k as u32), symbol, None, abi);
+            let (name, first) = &of[k];
+            let stub = T::to_c(m.func_type(k as u32), find(name)?, *first, abi);
             stub.map_err(|e| format!("`{}.{}`: {e}", i.space, i.name))?
         });
     }
     code.extend(bodies);
-    let (trap, grow) = (find(object::TRAP)?, find(object::GROW)?);
+    let (trap, grow) = (find(TRAP)?, find(GROW)?);
     for h in Helper::ALL {
         code.push(helper::<T>(h, m.wide, trap, grow, abi));
     }
@@ -290,5 +322,69 @@ fn head(
     for e in 0..ENTRIES.len() {
         out.extend(entry(e).to_le_bytes());
     }
+    out
+}
+
+/// The code of each function of `m`, made on up to `threads` threads.
+fn bodies<T: Target>(m: &Module, threads: usize) -> Result<Vec<Code>, String> {
+    let own = m.funcs.len();
+    let next = AtomicUsize::new(0);
+    // One thread takes a few functions at a time, since their sizes differ widely.
+    const STEP: usize = 16;
+    let work = || {
+        let mut done: Vec<(usize, Result<Code, String>)> = Vec::new();
+        loop {
+            let k = next.fetch_add(STEP, Ordering::Relaxed);
+            if k >= own {
+                return done;
+            }
+            for k in k..(k + STEP).min(own) {
+                done.push((k, func::compile::<T>(m, k)));
+            }
+        }
+    };
+    let mut bodies: Vec<(usize, Result<Code, String>)> = std::thread::scope(|s| {
+        let others: Vec<_> = (1..threads.max(1)).map(|_| s.spawn(work)).collect();
+        let mut all = work();
+        for t in others {
+            all.extend(t.join().expect("a thread of the generator"));
+        }
+        all
+    });
+    bodies.sort_by_key(|b| b.0);
+    (bodies.into_iter())
+        .map(|(k, c)| c.map_err(|e| format!("function {}: {e}", m.imports.len() + k)))
+        .collect()
+}
+
+/// A name as `wasm2c` writes it: a byte C does not take, and a first `_`, as `0x` and
+/// two digits. A namespace doubles its `_`.
+fn mangle(name: &str, space: bool) -> String {
+    let mut out = String::new();
+    for (k, b) in name.bytes().enumerate() {
+        match b {
+            b'_' if space && k > 0 => out.push_str("__"),
+            b'_' if k > 0 => out.push('_'),
+            b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' => out.push(b as char),
+            _ => write!(out, "0x{b:02X}").expect("a string takes text"),
+        }
+    }
+    out
+}
+
+fn import_name(space: &str, name: &str) -> String {
+    format!("w2c_{}_{}", mangle(space, true), mangle(name, false))
+}
+
+/// The data of the module: for each piece its address, its length and its bytes, and
+/// an address of all ones at the end.
+fn data(m: &Module) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (at, bytes) in &m.data {
+        out.extend(at.to_le_bytes());
+        out.extend((bytes.len() as u64).to_le_bytes());
+        out.extend(*bytes);
+    }
+    out.extend(u64::MAX.to_le_bytes());
     out
 }

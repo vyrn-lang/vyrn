@@ -387,8 +387,9 @@ Clang compiles the program in these cases:
 - The program uses something that `vyrn-x64` does not know yet, or the machine is another
   one. The build then says why.
 
-If a project has libraries of its own in another language, clang links them. On Linux the
-program's own code comes from `vyrn-x64` even then.
+If a project has libraries of its own in another language, clang links them with the host,
+or `cc` if the machine has no clang. The program's own code comes from `vyrn-x64` even then,
+and that link is kept for the next build.
 
 With `--quick`, every runtime check stays, so no time goes into proving that one can go.
 The build takes less time, and the program runs a little slower. Theorems and contracts

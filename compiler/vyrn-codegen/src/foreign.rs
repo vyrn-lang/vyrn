@@ -1,11 +1,10 @@
 //! What a module says of the functions of other languages it calls, one [`Row`] per
 //! `extern "library" fn` ([`vyrn_frontend::foreign`]), and the steps that build their libraries.
 //!
-//! Each function has one shape whatever it calls, `const char* f(unsigned char*
-//! memory, uint64_t* slots)`: the module's arguments in, the result in slot 0,
-//! and NULL or why the call cannot be made. So a native binary and `vyrn run`,
-//! which loads the same code as a shared library, need no second reading of a
-//! signature.
+//! `vyrn run` loads the code as a shared library and calls each function in one shape,
+//! `const char* f(unsigned char* memory, uint64_t* slots)`: the module's arguments in, the
+//! result in slot 0, and NULL or why the call cannot be made. A native program is linked with
+//! one that takes the memory and then the import's own arguments, each whole one as 64 bits.
 //!
 //! The emitter writes the rows into the custom section [`SECTION`], because it
 //! alone knows the names its imports end with. `vyrn` hands them to the module
@@ -371,12 +370,13 @@ pub fn rows(payload: &str) -> Option<Vec<Row>> {
 
 /// The `ForeignLibrary` of `std/foreign` for `lib` and the functions of it in `calls`, each with
 /// its place in the module's rows. `root` is the program's root file, and `project` the folder of
-/// its project.
+/// its project. `loaded` says that `vyrn run` loads the library.
 pub fn library_expr(
     lib: &Library,
     calls: &[(usize, &Row)],
     records: &[Vec<String>],
     (root, project): (&str, &str),
+    loaded: bool,
 ) -> Expr {
     let text = |s: &str| Expr::Str(s.into(), Id::NEW);
     let settings = lib.settings.iter().map(|s| {
@@ -409,6 +409,7 @@ pub fn library_expr(
             ("name", text(&lib.name)),
             ("host", text(std::env::consts::OS)),
             ("project", text(project)),
+            ("loaded", Expr::Bool(loaded, Id::NEW)),
             ("settings", list(settings)),
             ("records", list(records.iter().map(|r| shape_expr(r, root)))),
             ("calls", list(calls)),

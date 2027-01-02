@@ -70,6 +70,18 @@ pub fn guard(name: &str, line: &str, call: impl FnOnce()) -> *const c_char {
     }
 }
 
+unsafe extern "C" {
+    fn vyrn_stop(why: *const c_char);
+}
+
+/// Ends the program if `why` says that the call could not be made.
+#[inline(always)]
+pub unsafe fn made(why: *const c_char) {
+    if !why.is_null() {
+        unsafe { vyrn_stop(why) }
+    }
+}
+
 /// Keeps quiet about a panic of this thread, which [`ended`] tells. One of a thread that the crate
 /// started is told as before.
 #[cold]

@@ -43,6 +43,16 @@ VYRN_UNUSED static void vyrn_drop_text(const char** p) {
     if (*p && (*p)[-1]) free((char*)*p - 1);
 }
 
+void vyrn_stop(const char* why);
+
+/* Ends the program if `why` says that the call could not be made. */
+VYRN_UNUSED static inline void vyrn_made(const char* why) {
+    if (__builtin_expect(why != 0, 0)) {
+        vyrn_stop(why);
+        __builtin_unreachable();
+    }
+}
+
 VYRN_UNUSED static void vyrn_free(void* p, uint64_t count, uint64_t number) {
     (void)count;
     (void)number;

@@ -37,24 +37,36 @@ pub fn built(bytes: &[u8]) -> Result<Vec<Built>, String> {
     read(bytes, section::BUILT, section::built)
 }
 
+/// What the libraries of a module are built for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    /// `vyrn run`, which loads them.
+    Load,
+    /// A program behind a host of `vyrn`'s, which has what `vyrn` holds itself.
+    Link,
+    /// A program that clang builds, with every library.
+    Clang,
+}
+
 /// The module `bytes` of the program with the root file `root`, with a section that says how each
-/// library it calls is built. `program` is what it was compiled from. `own` are the libraries of its project, in the folder `project`, and `ask` runs the module
-/// that builds one. Without `all`, a module that calls only what `vyrn` holds stays as it is.
+/// library it calls is built. `program` is what it was compiled from. `own` are the libraries of
+/// its project, in the folder `project`, and `ask` runs the module that builds one.
 pub fn with_built(
     mut bytes: Vec<u8>,
     program: &Program,
     (root, project, own): (&str, &str, &[Library]),
-    all: bool,
+    use_: Use,
     ask: impl Fn(&Library, &Expr) -> Result<String, String>,
 ) -> Result<Vec<u8>, String> {
     let rows = rows(&bytes)?;
-    if rows.iter().all(|r| !all && is_built_in(r)) || !built(&bytes)?.is_empty() {
+    let wanted = |r: &&Row| use_ == Use::Clang || !is_built_in(r);
+    if !rows.iter().any(|r| wanted(&r)) || !built(&bytes)?.is_empty() {
         return Ok(bytes);
     }
     let std = manifest::std_libraries()?;
     // std's library and the project's may have one name, so each is built for its own rows.
     let of = |r: &'_ Row| (r.library.clone(), of_std(&r.module));
-    let mut names: Vec<(String, bool)> = rows.iter().map(of).collect();
+    let mut names: Vec<(String, bool)> = rows.iter().filter(wanted).map(of).collect();
     names.sort_unstable();
     names.dedup();
     let mut payload = String::new();
@@ -67,11 +79,11 @@ pub fn with_built(
             .find(|l| l.name == name)
             .ok_or_else(|| format!("vyrn.json names no library `{name}`"))?;
         let calls: Vec<(usize, &Row)> = (rows.iter().enumerate())
-            .filter(|(_, r)| of(r) == key)
+            .filter(|(_, r)| wanted(r) && of(r) == key)
             .collect();
         let refused = |why| format!("library `{name}`: {why}");
         let records = section::records(&lib.name, program, |module| of_std(module) == key.1);
-        let lit = &section::library_expr(lib, &calls, &records, (root, project));
+        let lit = &section::library_expr(lib, &calls, &records, (root, project), use_ == Use::Load);
         let answer = ask(lib, lit).map_err(refused)?;
         payload.push_str(&section::built_part(name, &answer).map_err(refused)?);
     }
@@ -120,8 +132,8 @@ struct Tool {
 
 impl Tool {
     fn find(name: &str) -> Result<Tool, String> {
-        // clang is the one `vyrn build` runs.
         let (exe, version) = match name {
+            // clang is the one `vyrn build` runs.
             "clang" => match vyrn_codegen::toolchain::clang_from() {
                 Some((exe, version, _)) => (exe, version),
                 None => {
@@ -135,6 +147,29 @@ impl Tool {
             },
             name => (PathBuf::from(name), name.to_string()),
         };
+        Tool::at(exe, &version)
+    }
+
+    /// What links a program's libraries: clang, or the machine's own compiler of C, which every
+    /// Rust has too.
+    fn linker() -> Result<Tool, String> {
+        if let Some((exe, version, _)) = vyrn_codegen::toolchain::clang_from() {
+            return Tool::at(exe, &version);
+        }
+        for name in ["cc", "gcc"] {
+            if let Ok(out) = Command::new(name).arg("--version").output() {
+                return Tool::at(name.into(), &String::from_utf8_lossy(&out.stdout));
+            }
+        }
+        Err(
+            "could not find `clang` or `cc`, which links a program with a library of another \
+             language. Install LLVM and put clang on PATH, or set the CLANG environment variable \
+             to its full path."
+                .to_string(),
+        )
+    }
+
+    fn at(exe: PathBuf, version: &str) -> Result<Tool, String> {
         let root = manifest::cache_dir().join("foreign");
         let dir = manifest::marked_dir(&root, &sha256_hex(version.as_bytes()));
         std::fs::create_dir_all(&dir)
@@ -240,9 +275,20 @@ impl Tool {
         Ok(object)
     }
 
-    /// The shared library of `objects` with the functions `names`, which this tool, clang, links.
-    fn shared(&self, objects: &Objects, names: &[String]) -> Result<PathBuf, String> {
+    /// The file that `first` and `objects` link as, in which the functions `names` have their
+    /// names: a library to load if `shared`, and otherwise an executable.
+    fn linked(
+        &self,
+        first: &[PathBuf],
+        objects: &Objects,
+        names: &[String],
+        shared: bool,
+    ) -> Result<PathBuf, String> {
         let mut key = objects.link.join("\n");
+        // The name of one of `first` tells its content.
+        for o in first {
+            key.push_str(&o.to_string_lossy());
+        }
         for o in &objects.paths {
             let bytes =
                 std::fs::read(o).map_err(|e| format!("cannot read {}: {e}", o.display()))?;
@@ -250,10 +296,14 @@ impl Tool {
         }
         // A function of the library is its own, also if it has the name of one that `vyrn`
         // links, such as libc's `times`.
-        let flags: &[&str] = match () {
-            _ if cfg!(windows) => &["-shared"],
-            _ if cfg!(target_os = "macos") => &["-shared", "-pthread"],
-            _ => &["-shared", "-pthread", "-Wl,-Bsymbolic"],
+        let flags: &[&str] = match shared {
+            true if cfg!(windows) => &["-shared"],
+            true if cfg!(target_os = "macos") => &["-shared", "-pthread"],
+            true => &["-shared", "-pthread", "-Wl,-Bsymbolic"],
+            false if cfg!(windows) => &["-Wl,/Brepro", "-Wl,/NOIMPLIB"],
+            false if cfg!(target_os = "macos") => &["-pthread"],
+            // The program behind it finds each function by its name.
+            false => &["-pie", "-pthread", "-Wl,--strip-debug"],
         };
         // A static library gives only what is asked of it.
         let asked = |f: &String| match () {
@@ -264,10 +314,11 @@ impl Tool {
         let mut args: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
         args.extend(names.iter().map(asked));
         key.push_str(&args.concat());
-        let ext = match () {
-            _ if cfg!(windows) => "dll",
-            _ if cfg!(target_os = "macos") => "dylib",
-            _ => "so",
+        let ext = match shared {
+            false => "host",
+            true if cfg!(windows) => "dll",
+            true if cfg!(target_os = "macos") => "dylib",
+            true => "so",
         };
         let path = (self.dir).join(format!("{}.{ext}", sha256_hex(key.as_bytes())));
         if path.exists() {
@@ -275,7 +326,7 @@ impl Tool {
         }
         let fresh = manifest::stage_beside(&path);
         let text = |p: &PathBuf| p.to_string_lossy().into_owned();
-        args.extend(objects.paths.iter().map(text));
+        args.extend(first.iter().chain(&objects.paths).map(text));
         args.extend(objects.link.iter().cloned());
         args.extend(["-o".into(), text(&fresh)]);
         self.run(&args, "the program's libraries", None, &[])?;
@@ -286,6 +337,38 @@ impl Tool {
             Err(e) => Err(format!("cannot write {}: {e}", path.display())),
         }
     }
+}
+
+/// The name of the function that a native program calls for row `k` of `rows`; `None` if its host
+/// holds the function.
+pub fn linked_symbol(rows: &[Row], import: &str) -> Option<String> {
+    let k = rows.iter().position(|r| r.import == import)?;
+    (!is_built_in(&rows[k])).then(|| section::symbol(k))
+}
+
+/// The host of a program with the `libraries` in it. Its own objects are
+/// `parts`, each a name that tells its content and the bytes, and `system` is what they link.
+/// `calls` are the functions in it that the program calls.
+pub fn host(
+    parts: &[(String, &[u8])],
+    system: Vec<String>,
+    libraries: &[Built],
+    calls: Vec<String>,
+) -> Result<Vec<u8>, String> {
+    let linker = Tool::linker()?;
+    let mut first = Vec::new();
+    for (name, bytes) in parts {
+        let path = linker.dir.join(name);
+        if std::fs::metadata(&path).map_or(true, |m| m.len() != bytes.len() as u64) {
+            (manifest::write_whole(&path, bytes))
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        }
+        first.push(path);
+    }
+    let mut all = build(libraries)?;
+    all.link.extend(system);
+    let path = linker.linked(&first, &all, &calls, false)?;
+    std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 /// What starts a line of a written file that says which line of the program the lines after it
@@ -357,7 +440,27 @@ extern "C" {
 
 /// The functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
 /// native build compiles. A program that calls no other runs with no other tool.
-const BUILT_IN: &[(&str, &str, Call)] = &[("gpu", "vyrn_gpu_work", work)];
+const BUILT_IN: &[(&str, &str, Call)] =
+    &[("gpu", "vyrn_gpu_work", work), ("vyrn", "vyrn_take", take)];
+
+/// `vyrn_take` of `std/c/kept.h` in that shape.
+unsafe extern "C" fn take(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: a library said where its text or array stands and what gives it back, and the
+    // emitter passed the address and the length of an array of `memory`.
+    unsafe {
+        let [at, count, release, number, to, n] = *slots.cast::<[u64; 6]>();
+        let at = at as usize as *mut u8;
+        if n != 0 {
+            std::ptr::copy_nonoverlapping(at, memory.add(to as usize), n as usize);
+        }
+        if release != 0 {
+            let release = release as usize as *const ();
+            let release: unsafe extern "C" fn(*mut u8, u64, u64) = std::mem::transmute(release);
+            release(at, count, number);
+        }
+    }
+    std::ptr::null()
+}
 
 /// `vyrn_gpu_work` in that shape.
 unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
@@ -433,7 +536,7 @@ impl Loaded {
         }
         let names = (held.iter().enumerate()).filter(|(_, h)| h.is_none());
         let names: Vec<String> = names.map(|(k, _)| section::symbol(k)).collect();
-        let path = Tool::find("clang")?.shared(&build(libraries)?, &names)?;
+        let path = Tool::linker()?.linked(&[], &build(libraries)?, &names, true)?;
         let _one = one();
         let lib = system::open(&path)?;
         let calls = (held.into_iter().enumerate())

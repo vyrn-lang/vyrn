@@ -107,10 +107,15 @@ static void instantiate(w2c_prog* i) {
 #define VYRN_STOPS 1
 static void stop(const char* why);
 #ifdef VYRN_FULL
+#define VYRN_LIBS 1
 #define VYRN_OPS(OP) OP(socket) OP(process) OP(tls) OP(foreign)
-#define VYRN_FOREIGN 1
+#elif defined(VYRN_LIBS)
+#define VYRN_OPS(OP) OP(socket) OP(process) OP(foreign)
 #else
 #define VYRN_OPS(OP) OP(socket) OP(process)
+#endif
+#ifdef VYRN_LIBS
+#define VYRN_FOREIGN 1
 #endif
 #define VYRN_SOCKET 1
 #define VYRN_PAR 1

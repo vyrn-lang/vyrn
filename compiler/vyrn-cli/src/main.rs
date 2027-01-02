@@ -847,7 +847,13 @@ fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
                 ExitCode::FAILURE
             })?;
             match calls {
-                true => passed(p.emit(path, &program, world).map(drop)),
+                true => passed(
+                    p.emit(path, &program, world)
+                        .and_then(|b| {
+                            p.with_libraries(path, &program, b, vyrn_cli::foreign::Use::Load)
+                        })
+                        .map(drop),
+                ),
                 false => Ok(()),
             }
         })?;
@@ -1022,6 +1028,17 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
+        let bytes = self.bare(root, program, world)?;
+        self.with_libraries(root, program, bytes, vyrn_cli::foreign::Use::Load)
+    }
+
+    /// [`Project::compile`], without how the program's libraries are built.
+    fn bare(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+    ) -> Result<Vec<u8>, String> {
         self.settle(root, program, &world).map_err(|refused| {
             let root = dos_to_slash(root);
             let said = |d: &Diagnostic| {
@@ -1033,7 +1050,7 @@ impl Project {
         self.emit(root, program, world)
     }
 
-    /// [`Project::compile`], for a program whose `where` clauses about a function are settled.
+    /// [`Project::bare`], for a program whose `where` clauses about a function are settled.
     fn emit(
         &self,
         root: &str,
@@ -1044,8 +1061,7 @@ impl Project {
             true => vyrn_codegen::direct::compile,
             false => vyrn_codegen::direct::compile_to_run,
         };
-        let bytes = self.translating(root, program, |t| compile(program, world, t))?;
-        self.with_libraries(root, program, bytes, false)
+        self.translating(root, program, |t| compile(program, world, t))
     }
 
     /// The module `bytes` of `program`, which this project loaded from `root`, with how each
@@ -1055,7 +1071,7 @@ impl Project {
         root: &str,
         program: &vyrn_frontend::ast::Program,
         bytes: Vec<u8>,
-        all: bool,
+        use_: vyrn_cli::foreign::Use,
     ) -> Result<Vec<u8>, String> {
         // A page has the functions in JavaScript.
         if self.opts.runs == Runs::Page {
@@ -1069,7 +1085,7 @@ impl Project {
         let here = dir.unwrap_or(Path::new(".")).to_string_lossy();
         let project = (self.manifest.as_ref()).map_or(&*here, |m| m.dir.as_str());
         let from = (root, project, own);
-        vyrn_cli::foreign::with_built(bytes, program, from, all, |lib, lit| {
+        vyrn_cli::foreign::with_built(bytes, program, from, use_, |lib, lit| {
             let linker = (file.as_str(), &self.opts, &self.resolver as _);
             let by = (lib.by.0.as_str(), &*format!("{}/vyrn.json", lib.by.1));
             vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
@@ -5583,7 +5599,7 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
     }))
     .map_err(said)?;
     let bytes = p
-        .with_libraries(&path, &program, bytes, false)
+        .with_libraries(&path, &program, bytes, vyrn_cli::foreign::Use::Load)
         .map_err(said)?;
     let file = |f: &vyrn_frontend::ast::Function| f.module.as_ref().map(|m| m.to_string());
     Ok(debugger::Loaded {
@@ -6089,7 +6105,7 @@ fn build_wasm2c(
         false => Ok(tools.found(&start)?),
     };
 
-    let mut bytes = match p.compile(path, program, world) {
+    let mut bytes = match p.bare(path, program, world) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");
@@ -6105,24 +6121,32 @@ fn build_wasm2c(
         bytes = std::fs::read(&wasm_path)
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    let foreign = vyrn_cli::foreign::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
+    let said = |e: String| eprintln!("error: {e}");
+    let foreign = vyrn_cli::foreign::rows(&bytes).map_err(said)?;
     if own {
-        match nativec::ready(&bytes, &foreign) {
+        let whole = p.with_libraries(path, program, bytes.clone(), vyrn_cli::foreign::Use::Link);
+        let whole = whole.map_err(said)?;
+        let libraries = vyrn_cli::foreign::built(&whole).map_err(said)?;
+        match nativec::ready(&bytes, &foreign, &libraries) {
             Ok(program) => {
                 let stage = vyrn_frontend::manifest::stage_beside(&out);
                 return place_built(&stage, &out, write_program(&stage, &program));
             }
-            Err(why) => eprintln!("note: clang builds this program, because of {why}"),
+            Err(nativec::Unready::Library(why)) => return Err(said(why)),
+            Err(nativec::Unready::Clang(why)) => {
+                eprintln!("note: clang builds this program, because of {why}")
+            }
         }
     }
     let (w2c, simde, clang) = tools.or_else(|t| t.found(&start))?;
     let native = nativec::Native::open(&clang, &w2c, &simde, target)?;
-    let said = |e: String| eprintln!("error: {e}");
-    let bytes = p.with_libraries(path, program, bytes, true).map_err(said)?;
+    let bytes = p
+        .with_libraries(path, program, bytes, vyrn_cli::foreign::Use::Clang)
+        .map_err(said)?;
     let c = (vyrn_cli::foreign::built(&bytes))
         .and_then(|libraries| vyrn_cli::foreign::build(&libraries))
         .map_err(said)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, own)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();

@@ -5,7 +5,9 @@ use super::asm::Asm;
 use super::enter;
 use crate::func::{size, Code, Step};
 use crate::homes::is_float;
-use crate::target::{Abi, Alu, Cond, Lane, Mem, Narrow, Reg, Reloc, Shift, Size, Target, Xmm};
+use crate::target::{
+    Abi, Alu, Cond, First, Lane, Mem, Narrow, Reg, Reloc, Shift, Size, Target, Xmm,
+};
 use wasmparser::{FuncType, ValType};
 
 impl Abi {
@@ -72,27 +74,58 @@ fn aligned(room: i32, pushed: usize) -> i32 {
     room + (8 + 16 - (room + 8 * pushed as i32) % 16) % 16
 }
 
-/// Calls the C function `symbol` with the word at `first` of the instance, or the
-/// instance itself, and then the arguments of `ty`.
-pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String> {
-    let ints = ty.params().iter().filter(|t| !is_float(**t)).count();
-    if abi == Abi::Windows && ints != ty.params().len() {
-        return Err("an import that takes a float".into());
-    }
+/// See [`Target::to_c`].
+pub fn to_c(ty: &FuncType, symbol: u32, first: First, abi: Abi) -> Result<Code, String> {
     let (lost, lost_floats) = abi.lost();
-    // The first of C's registers is the word's.
-    let regs = &abi.args()[1..];
-    let on_stack = ints.saturating_sub(regs.len()) as i32;
+    let regs = abi.args();
+    // Each argument: its type, which of the module's whole or other arguments it is, and its
+    // place in C's. Windows counts the two together, and no other system does.
+    let (mut ints, mut floats, mut on_stack) = (0, 0, 0);
+    let mut args: Vec<(ValType, usize, Result<usize, i32>)> = Vec::new();
+    for t in ty.params() {
+        let (own, most) = match is_float(*t) {
+            true => (&mut floats, 8),
+            false => (&mut ints, regs.len()),
+        };
+        let k = *own;
+        *own += 1;
+        let place = match abi {
+            Abi::Windows => args.len() + 1,
+            _ if is_float(*t) => k,
+            _ => k + 1,
+        };
+        let most = if abi == Abi::Windows {
+            regs.len()
+        } else {
+            most
+        };
+        args.push((
+            *t,
+            k,
+            if place < most {
+                Ok(place)
+            } else {
+                Err(on_stack)
+            },
+        ));
+        on_stack += i32::from(place >= most);
+    }
     let kept = abi.shadow() + 8 * on_stack;
-    let floats = lost_floats.len() as i32;
-    let frame = aligned(kept + 16 * floats + 8 * lost.len() as i32, 0);
+    let saved = lost_floats.len() as i32;
+    let frame = aligned(kept + 16 * saved + 8 * lost.len() as i32, 0);
     let float = |k: usize| at(Reg::Rsp, kept + 16 * k as i32);
-    let int = |k: usize| at(Reg::Rsp, kept + 16 * floats + 8 * k as i32);
+    let int = |k: usize| at(Reg::Rsp, kept + 16 * saved + 8 * k as i32);
     let mut a = Asm::new();
     let steps = enter(&mut a, &[], frame);
     // Those on the stack first, since the moves behind them take their registers.
-    for k in regs.len()..ints {
-        let r = match ARGS.get(k) {
+    for (t, k, place) in &args {
+        let Err(n) = place else { continue };
+        let to = at(Reg::Rsp, abi.shadow() + 8 * n);
+        if is_float(*t) {
+            a.fstore(crate::target::Float::F64, to, Xmm(*k as u8));
+            continue;
+        }
+        let r = match ARGS.get(*k) {
             Some(r) => *r,
             None => {
                 let up = frame + 8 + 8 * (k - ARGS.len()) as i32;
@@ -100,8 +133,10 @@ pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<
                 Reg::R11
             }
         };
-        let to = abi.shadow() + 8 * (k - regs.len()) as i32;
-        a.store(Size::B8, at(Reg::Rsp, to), r);
+        if first == First::Memory {
+            a.mov(size(*t), r, r);
+        }
+        a.store(Size::B8, to, r);
     }
     for (k, x) in lost_floats.clone().enumerate() {
         a.vstore(float(k), Xmm(x));
@@ -110,16 +145,22 @@ pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<
         a.store(Size::B8, int(k), *r);
     }
     // From the last on: C's register for an argument is the module's for a later one.
-    for (to, from) in regs.iter().zip(ARGS.iter().copied()).take(ints).rev() {
-        if *to != from {
-            a.mov(Size::B8, *to, from);
+    for (t, k, place) in args.iter().rev() {
+        let Ok(place) = *place else { continue };
+        if is_float(*t) {
+            if place != *k {
+                a.fmov(Xmm(place as u8), Xmm(*k as u8));
+            }
+        } else if regs[place] != ARGS[*k] || first == First::Memory {
+            let whole = if first == First::Memory {
+                size(*t)
+            } else {
+                Size::B8
+            };
+            a.mov(whole, regs[place], ARGS[*k]);
         }
     }
-    let word = abi.args()[0];
-    match first {
-        Some(at_word) => a.load(Size::B8, word, at(INSTANCE, at_word)),
-        None => a.mov(Size::B8, word, INSTANCE),
-    }
+    a.mov(Size::B8, regs[0], first.register(INSTANCE, MEMORY));
     a.call(symbol);
     for (k, x) in lost_floats.enumerate() {
         a.vload(Xmm(x), float(k));

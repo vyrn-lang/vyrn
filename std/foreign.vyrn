@@ -14,11 +14,17 @@
 /// }
 /// ```
 ///
-/// Each call becomes one function with the name `ForeignCall.entry` and the C signature
-/// `const char* entry(unsigned char* memory, uint64_t* slots)`. `slots` holds the arguments, as
-/// many as `slots` of this module says, and after them the addresses that `Answer` asks for. An
-/// address in a slot counts from `memory`, except that of a `ForeignPointer`. The function answers
-/// NULL, or why the call cannot be made, which ends the program.
+/// Each call becomes one function with the name `ForeignCall.entry`. A native program is linked
+/// with it, and then it takes the program's `unsigned char* memory` and the arguments after it,
+/// each in as many numbers as `slots` of this module says, and then the addresses that `Answer`
+/// asks for. Each number is a `uint64_t`, or the float that `passed` says. It returns what `Answer`
+/// puts in slot 0, as `answered` says. An address counts from `memory`, except that of a
+/// `ForeignPointer`. If the call cannot be made, it calls `void vyrn_stop(const char* why)`, which
+/// the program has and which does not come back.
+///
+/// `vyrn run` loads the library instead, where `ForeignLibrary.loaded` is set. The function is then
+/// `const char* entry(unsigned char* memory, uint64_t* slots)`, with the same numbers in `slots`, a
+/// float as its bits. It writes slot 0 and returns NULL, or why the call cannot be made.
 
 import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
 
@@ -166,10 +172,12 @@ export type Setting = {
 /// A library and the functions of it that the program calls. A record stands after those that its
 /// fields hold. `host` is the system the program is
 /// built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
+/// `loaded` says that `vyrn run` loads the library, and not that a program is linked with it.
 export type ForeignLibrary = {
     export name: String,
     export host: String,
     export project: String,
+    export loaded: Bool,
     export settings: Array<Setting>,
     export records: Array<Shape>,
     export calls: Array<ForeignCall>,
@@ -233,6 +241,52 @@ export fn slots(a: Argument) -> Int64 {
         Whole(_) => 1,
         PointerPlace(_, _) => 1,
     }
+}
+
+/// The bits of the float that each slot of `c` holds, which the function `entry` takes as a
+/// `float` or a `double`, or 0 for a slot that it takes as a `uint64_t`.
+export fn passed(c: ForeignCall) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for a in c.args {
+        for _ in 1..slots(a) { out.push(0) }
+        let mut bits = 0
+        if let Scalar(kind) = a { bits = floatBits(kind) }
+        if let MaybeScalar(kind) = a { bits = floatBits(kind) }
+        out.push(bits)
+    }
+    let places = match c.result {
+        Always(of) => if returnsIt(of) { 0 } else { place(of) },
+        Maybe(of) => place(of),
+        Either(ok, err) => place(ok) + place(err),
+    }
+    for _ in 0..places { out.push(0) }
+    return out
+}
+
+/// The bits of the float that the function `entry` of `c` returns, or 0 if it returns a
+/// `uint64_t`, which is also what it does for a function with no result.
+export fn answered(c: ForeignCall) -> Int64 {
+    if let Always(of) = c.result {
+        if let Scalar(kind) = of { return floatBits(kind) }
+    }
+    return 0
+}
+
+/// Whether slot 0 takes `r` if it is the whole result.
+fn returnsIt(r: Returned) -> Bool {
+    if let Scalar(_) = r { return true }
+    if let ReturnedPointer(_, _) = r { return true }
+    return false
+}
+
+fn place(r: Returned) -> Int64 {
+    if let Nothing = r { return 0 }
+    return 1
+}
+
+fn floatBits(kind: ScalarKind) -> Int64 {
+    if let FloatKind(bits) = kind { return bits }
+    return 0
 }
 
 /// The path `path` of a setting whose folder is `folder`.

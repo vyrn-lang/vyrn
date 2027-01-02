@@ -9,6 +9,7 @@
 import { readFile } from "std/files"
 import {
     Always,
+    answered,
     Argument,
     BuildStep,
     built,
@@ -32,6 +33,7 @@ import {
     named,
     Nothing,
     outputFile,
+    passed,
     Place,
     PlaceKind,
     PointerPlace,
@@ -186,7 +188,7 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         use crate::*;
         const _: () = {
         \{p.uses}\{p.named}
-        \{String.join(lib.records.map(checked))}\{String.join(lib.calls.map(written))}
+        \{String.join(lib.records.map(checked))}\{String.join(lib.calls.map(c -> written(c, lib.loaded)))}
         };
         };
 
@@ -334,7 +336,7 @@ fn checked(r: Shape) -> String {
 type Body = { before: String, args: Array<String> }
 
 /// The function of the call `c`.
-fn written(c: ForeignCall) -> String {
+fn written(c: ForeignCall, loaded: Bool) -> String {
     let mut b = Body { before: "", args: [] }
     let mut slot = 0
     for a in c.args {
@@ -349,16 +351,38 @@ fn written(c: ForeignCall) -> String {
     }
     return """
         //@ \{c.file}:\{c.line}
-        #[unsafe(no_mangle)] pub unsafe extern "C" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}, || unsafe { let call = crate::vyrn::Call;
-        \{b.before}\{answered(c, call, slot)}
+        #[inline(always)] unsafe fn \{c.entry}_call(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}, || unsafe { let call = crate::vyrn::Call;
+        \{b.before}\{made(c, call, slot)}
         }) }
+        \{entry(c, loaded)}
 
         """
 }
 
+/// The function of `c` that the program calls, which has the shape `std/foreign` says.
+fn entry(c: ForeignCall, loaded: Bool) -> String {
+    if loaded {
+        return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { \{c.entry}_call(m, s) }"
+    }
+    let mut params = ""
+    let mut slots: Array<String> = []
+    let all = passed(c)
+    for i in 0..all.length {
+        let of = all[i]
+        params = "\{params}, a\{i}: \{if of == 0 { "u64" } else { "f\{of}" }}"
+        slots.push(if of == 0 { "a\{i}" } else { "a\{i}.to_bits() as u64" })
+    }
+    if slots.length == 0 { slots.push("0u64") }
+    let of = answered(c)
+    let (ty, back) = if of == 0 { ("u64", "s[0]") } else {
+        ("f\{of}", "f\{of}::from_bits(s[0] as u\{of})")
+    }
+    return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8\{params}) -> \{ty} { let mut s = [\{String.join(slots, ", ")}]; crate::vyrn::made(\{c.entry}_call(m, s.as_mut_ptr())); \{back} }"
+}
+
 /// The statements that make the `call` of `c` and hand its result back. `slot` follows those of
 /// the arguments.
-fn answered(c: ForeignCall, call: String, slot: Int64) -> String {
+fn made(c: ForeignCall, call: String, slot: Int64) -> String {
     return match c.result {
         Always(of) => match of {
             Scalar(kind) => "let r: \{spelled(kind)} = crate::vyrn::Fits::fit(\{call}); *s = \{bits(kind, "r")};",

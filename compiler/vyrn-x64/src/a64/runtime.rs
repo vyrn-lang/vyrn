@@ -4,7 +4,7 @@
 use super::asm::{Asm, LINK, SP};
 use crate::func::Code;
 use crate::homes::is_float;
-use crate::target::{Abi, Alu, Cond, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
+use crate::target::{Abi, Alu, Cond, First, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
 use wasmparser::{FuncType, ValType};
 
 const INSTANCE: Reg = Asm::INSTANCE;
@@ -32,7 +32,7 @@ fn arguments(ty: &FuncType) -> Result<(Vec<ValType>, usize), String> {
 }
 
 /// See [`Target::to_c`].
-pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String> {
+pub fn to_c(ty: &FuncType, symbol: u32, first: First, abi: Abi) -> Result<Code, String> {
     let (ints, on_stack) = arguments(ty)?;
     let mut a = Asm::new();
     // C keeps only the low half of these, and a function of the module all of each.
@@ -51,18 +51,26 @@ pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<
         .zip((size..).step_by(8))
     {
         let (room, bytes) = match (abi, t) {
-            (Abi::Apple, ValType::I32) => (Size::B4, 4),
+            (Abi::Apple, ValType::I32) if first == First::Instance => (Size::B4, 4),
             _ => (Size::B8, 8),
         };
         to = (to + bytes - 1) & -bytes;
-        a.load(room, FIRST, Mem::at(SP, from));
+        a.load(
+            if *t == ValType::I32 { Size::B4 } else { room },
+            FIRST,
+            Mem::at(SP, from),
+        );
         a.store(room, Mem::at(SP, to), FIRST);
         to += bytes;
     }
-    match first {
-        Some(at) => a.load(Size::B8, FIRST, Mem::at(INSTANCE, at)),
-        None => a.mov(Size::B8, FIRST, INSTANCE),
+    if first == First::Memory {
+        for (t, r) in ints.iter().zip(Asm::ARGS) {
+            if *t == ValType::I32 {
+                a.mov(Size::B4, *r, *r);
+            }
+        }
     }
+    a.mov(Size::B8, FIRST, first.register(INSTANCE, MEMORY));
     a.call(symbol);
     for ((x, y), at) in KEPT.iter().zip((floats..).step_by(32)) {
         a.pair(true, true, *x, *y, SP, at);

@@ -1,14 +1,14 @@
 //! Each instruction of a module on the values where one goes wrong, in each place an
 //! operand can be, against wasmtime.
 //!
-//! One module exports a function per case. A program of C calls every one on every
+//! One module exports a function per case, and one that calls the case of a number. A program of C calls every one on every
 //! pair of values and prints what it gives; wasmtime does the same here.
 #![cfg(target_os = "linux")]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use vyrn_x64::target::Arch;
+use vyrn_x64::program;
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, DataSection, ExportKind, ExportSection, Function,
     FunctionSection, GlobalSection, GlobalType, ImportSection, Instruction as I, MemArg,
@@ -1101,6 +1101,7 @@ fn module() -> Cases {
     nine.insert(5, F64);
     types.ty().function(nine, [I64, I64]);
     types.ty().function([I32], []);
+    types.ty().function([I64, I32, I64], [I64]);
     let mut imports = ImportSection::new();
     imports.import(
         "wasi_snapshot_preview1",
@@ -1207,6 +1208,25 @@ fn module() -> Cases {
     for (name, f) in wholes().into_iter().chain(choices()) {
         add(name, f);
     }
+    // The entry: the case of its second argument, of the other two. It asks a function that
+    // knows some of them, as the generator takes long for one with a call of each.
+    const SOME: u32 = 64;
+    let count = names.len() as u32;
+    let some = count.div_ceil(SOME);
+    for k in 0..some {
+        let of = 2 + k * SOME..2 + ((k + 1) * SOME).min(count);
+        funcs.function(3);
+        code.function(&picks(of, &[0, 2], |f| {
+            f.instruction(&I::I32Const(SOME as i32))
+                .instruction(&I::I32RemU)
+        }));
+    }
+    exports.export("__vyrn_wake", ExportKind::Func, 2 + count + some);
+    funcs.function(3);
+    code.function(&picks(2 + count..2 + count + some, &[0, 1, 2], |f| {
+        f.instruction(&I::I32Const(SOME as i32))
+            .instruction(&I::I32DivU)
+    }));
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
         minimum: 2,
@@ -1240,6 +1260,32 @@ fn module() -> Cases {
         wasm: m.finish(),
         names,
     }
+}
+
+/// Calls the function of `all` whose place `place` makes of the second argument, with `args`.
+fn picks(
+    all: std::ops::Range<u32>,
+    args: &[u32],
+    place: impl Fn(&mut Function) -> &mut Function,
+) -> Function {
+    let mut f = Function::new([]);
+    let count = all.len() as u32;
+    for _ in 0..=count {
+        f.instruction(&I::Block(BlockType::Empty));
+    }
+    place(f.instruction(&I::LocalGet(1)))
+        .instruction(&I::BrTable((0..count).collect(), count))
+        .instruction(&I::End);
+    for k in all {
+        for x in args {
+            f.instruction(&I::LocalGet(*x));
+        }
+        f.instruction(&I::Call(k))
+            .instruction(&I::Return)
+            .instruction(&I::End);
+    }
+    f.instruction(&I::Unreachable).instruction(&I::End);
+    f
 }
 
 /// A function that no call has in its place, and that is short if the first argument is
@@ -1360,30 +1406,29 @@ fn expected(c: &Cases) -> String {
     out
 }
 
-/// The C that calls every case. Its trap handler is wasm-rt's name.
-fn caller(c: &Cases, header: &str) -> String {
-    let mut out = String::from("#include <setjmp.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
-    out += header;
-    out += "static jmp_buf back;\n\
-            void wasm_rt_trap(wasm_rt_trap_t t) { longjmp(back, 1); }\n\
-            void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1* w, u32 c) {}\n";
-    writeln!(out, "static u64 (*const all[])(w2c_prog*, u64, u64) = {{").unwrap();
-    for k in 0..c.names.len() {
-        writeln!(out, "  w2c_prog_f{k},").unwrap();
-    }
-    out += "};\nstatic const u64 values[] = {";
+/// The host: C that calls every case through the module's one entry. Its trap handler is
+/// wasm-rt's name.
+fn caller(c: &Cases) -> String {
+    let mut out = String::from(
+        "#include <setjmp.h>\n#include <stdint.h>\n#include <stdio.h>\n#include \"wasm-rt.h\"\n\
+         #include \"program.h\"\n\
+         static jmp_buf back;\n\
+         void wasm_rt_trap(wasm_rt_trap_t t) { longjmp(back, 1); }\n\
+         void w2c_wasi__snapshot__preview1_proc_exit(void* w, u32 c) {}\n\
+         static const u64 values[] = {",
+    );
     for v in VALUES {
         write!(out, "{v}ull,").unwrap();
     }
     write!(
         out,
-        "}};\nint main(void) {{\n  static w2c_prog p;\n  wasm2c_prog_instantiate(&p, 0);\n\
+        "}};\nint main(void) {{\n  static w2c_prog p;\n  instantiate(&p);\n\
          \x20 for (volatile int k = 0; k < {}; k++)\n\
          \x20   for (volatile int a = 0; a < {n}; a++)\n\
          \x20     for (volatile int b = 0; b < {n}; b++) {{\n\
          \x20       printf(\"%d %llx %llx \", k, (unsigned long long)values[a], (unsigned long long)values[b]);\n\
          \x20       if (setjmp(back)) puts(\"trap\");\n\
-         \x20       else printf(\"%llx\\n\", (unsigned long long)all[k](&p, values[a], values[b]));\n\
+         \x20       else printf(\"%llx\\n\", (unsigned long long)CALL(WAKE, u64 (*)(w2c_prog*, u64, u32, u64))(&p, values[a], k, values[b]));\n\
          \x20     }}\n  return 0;\n}}\n",
         c.names.len(),
         n = VALUES.len()
@@ -1392,53 +1437,46 @@ fn caller(c: &Cases, header: &str) -> String {
     out
 }
 
-/// wabt's headers, beside the `wasm2c` that `VYRN_WASM2C` names.
-fn wabt_include() -> PathBuf {
-    let w = std::env::var_os("VYRN_WASM2C").expect("VYRN_WASM2C names wabt's wasm2c");
-    Path::new(&w)
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("include")
-}
-
-/// Needs clang and wabt's headers.
+/// Needs clang.
 #[test]
 #[cfg(target_arch = "x86_64")]
-#[ignore = "needs clang and wabt"]
+#[ignore = "needs clang"]
 fn each_instruction_gives_what_wasmtime_gives() {
     let clang = std::env::var_os("CLANG").unwrap_or("clang".into());
-    compare(Arch::X64, Path::new(&clang), &[]);
+    compare(Path::new(&clang), &[]);
 }
 
-/// Needs `aarch64-linux-gnu-gcc` and `qemu-aarch64`, and wabt's headers.
+/// Needs `aarch64-linux-gnu-gcc` and `qemu-aarch64`.
 #[test]
-#[ignore = "needs a compiler for AArch64, qemu and wabt"]
+#[ignore = "needs a compiler for AArch64 and qemu"]
 fn each_instruction_gives_what_wasmtime_gives_on_aarch64() {
     let run = ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"];
-    compare(Arch::A64, Path::new("aarch64-linux-gnu-gcc"), &run);
+    compare(Path::new("aarch64-linux-gnu-gcc"), &run);
 }
 
-/// Builds the module's program for `arch` with `cc`, runs it behind `run`, and compares.
-fn compare(arch: Arch, cc: &Path, run: &[&str]) {
+/// Builds a host with `cc`, puts the module's program behind it, runs it behind `run`, and compares.
+fn compare(cc: &Path, run: &[&str]) {
     let c = module();
-    let made = vyrn_x64::object::compile(arch, &c.wasm, 4).unwrap();
-    let dir = std::env::temp_dir().join(format!("vyrn-{arch:?}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("vyrn-cases-{}-{}", run.len(), std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let at = |n: &str| dir.join(n);
-    std::fs::write(at("p.o"), &made.elf).unwrap();
-    std::fs::write(at("main.c"), caller(&c, &made.header)).unwrap();
+    std::fs::write(at("main.c"), caller(&c)).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let built = Command::new(cc)
-        .args(["-O1", "-w", "-I"])
-        .arg(wabt_include())
-        .args([at("main.c"), at("p.o")])
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/src/memory.c"))
+        .args(["-O1", "-w", "-fPIE", "-pie", "-I"])
+        .arg(src.join("host"))
+        .args([at("main.c"), src.join("memory.c")])
         .arg("-o")
-        .arg(at("p"))
+        .arg(at("host"))
         .status()
         .unwrap();
     assert!(built.success(), "built {}", dir.display());
+    let host = std::fs::read(at("host")).unwrap();
+    let none = |_: &str| None;
+    let made = program::finish(&[&host], &c.wasm, 4, 1 << 20, none, str::to_string).unwrap();
+    // The copy is as executable as the host.
+    std::fs::copy(at("host"), at("p")).unwrap();
+    std::fs::write(at("p"), made).unwrap();
     let (want, got) = std::thread::scope(|s| {
         let want = s.spawn(|| expected(&c));
         let line: Vec<PathBuf> = run.iter().map(PathBuf::from).chain([at("p")]).collect();

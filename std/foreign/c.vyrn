@@ -11,9 +11,10 @@ import { readFile } from "std/files"
 import {
     Always,
     Answer,
+    answered,
     Argument,
-    built,
     BuildStep,
+    built,
     Either,
     Elements,
     FloatKind,
@@ -32,14 +33,15 @@ import {
     named,
     Nothing,
     outputFile,
+    passed,
     Place,
     PlaceKind,
     PointerPlace,
     RecordKind,
     refusedAt,
     refusedLibrary,
-    ReturnedPointer,
     Returned,
+    ReturnedPointer,
     Scalar,
     ScalarKind,
     Setting,
@@ -123,7 +125,7 @@ fn steps(
             return refusedAt(c.file, c.line, why)
         }
     }
-    let calls = String.join(lib.records.map(checked)) + String.join(lib.calls.map(written))
+    let calls = String.join(lib.records.map(checked)) + String.join(lib.calls.map(c -> written(c, lib.loaded)))
     let mut each = [
         compiled(lib.host, joined(search, strict()), inputFolder() + "/calls.c", "\{head}\{calls}"),
     ]
@@ -255,7 +257,7 @@ type Body = { name: String, before: String, args: Array<String>, after: String }
 
 /// The function of the call `c`, with the call itself at the declaration's line. `VYRN_AT` ends
 /// what it says with the declaration's place.
-fn written(c: ForeignCall) -> String {
+fn written(c: ForeignCall, loaded: Bool) -> String {
     let mut b = Body { name: named(c.callee), before: "", args: [], after: "" }
     let mut slot = 0
     let mut copied = false
@@ -266,25 +268,50 @@ fn written(c: ForeignCall) -> String {
         slot = slot + slots(a)
     }
     let call = "\{b.name}(\{String.join(b.args, ", ")})"
-    let (value, check, result) = answered(c, call, copied, slot)
+    let (value, check, result) = made(c, call, copied, slot)
     return """
         #undef VYRN_AT
         #define VYRN_AT \{quoted(" (\{c.file}:\{c.line})")}
-        VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) {
+        VYRN_UNUSED static inline const char* \{c.entry}_call(unsigned char* m, uint64_t* s) {
         (void)m;
         (void)s;
         \{b.before}#line \{c.line} \{quoted(c.file)}
         \{value};
         \{check}\{b.after}\{result}return 0;
         }
+        \{entry(c, loaded)}
 
         """
+}
+
+/// The function of `c` that the program calls, which has the shape `std/foreign` says.
+fn entry(c: ForeignCall, loaded: Bool) -> String {
+    if loaded {
+        return "VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) { return \{c.entry}_call(m, s); }"
+    }
+    let mut params = ""
+    let mut slots: Array<String> = []
+    let all = passed(c)
+    for i in 0..all.length {
+        let bits = all[i]
+        let (ty, slot) = if bits == 0 { ("uint64_t", "a\{i}") } else {
+            (spelled(FloatKind { bits: bits }), "vyrn_bits\{bits}(a\{i})")
+        }
+        params = "\{params}, \{ty} a\{i}"
+        slots.push(slot)
+    }
+    if slots.length == 0 { slots.push("0") }
+    let bits = answered(c)
+    let (ty, back) = if bits == 0 { ("uint64_t", "s[0]") } else {
+        (spelled(FloatKind { bits: bits }), "vyrn_float\{bits}(s[0])")
+    }
+    return "\{ty} \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; vyrn_made(\{c.entry}_call(m, s)); return \{back}; }"
 }
 
 /// The statement that makes the `call` of `c`, what checks its type, and what hands its result
 /// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot`
 /// follows those of the arguments.
-fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
+fn made(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
     let name = named(c.callee)
     let (back, maybe) = returned(c.result)
     let missing = "if (!r) return \"\{name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
