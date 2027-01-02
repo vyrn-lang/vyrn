@@ -6,7 +6,7 @@ export module to "std/database/mysql", "std/database/pool", "std/database/postgr
 import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 import { urlDecode } from "std/encoding"
-import { Connection, NetError, NetworkFault, Socket } from "std/sockets"
+import { Connection, Listener, NetError, NetworkFault, Socket } from "std/sockets"
 import { Permit, Permits, permits, takeWithin } from "std/task/permits"
 import { join, timeout } from "std/task"
 import { monotonic } from "std/time"
@@ -54,15 +54,17 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     return Ok(c?)
 }
 
-/// What a server sent: `bytes` holds it, read up to `at`.
+/// What a server sent: `bytes` holds it, read up to `at`. If nothing comes within `limit`,
+/// the connection counts as lost.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Inbox = {
     export bytes: Array<UInt8>,
     export at: Int64,
+    limit: Option<Duration>,
 }
 
 impl Inbox {
     fn empty() -> Inbox {
-        return Inbox { bytes: [], at: 0 }
+        return Inbox { bytes: [], at: 0, limit: None }
     }
 
     /// Waits until `n` bytes past `at` are there. What was read leaves the
@@ -73,7 +75,10 @@ impl Inbox {
                 self.bytes = self.bytes.slice(self.at)
                 self.at = 0
             }
-            let more = await wire.read(65536)?
+            let more = match self.limit {
+                None => await wire.read(65536)?,
+                Some(l) => (await wire.readWithin(l, 65536)?) ?? [],
+            }
             if more.length == 0 {
                 return Err(NetworkFault("the server closed the connection"))
             }
@@ -295,6 +300,12 @@ fn restLimit() -> Duration {
     return Duration.seconds(1)
 }
 
+/// How long a server may take to say that a connection works. A router that forgot
+/// the connection drops what is sent, and answers nothing.
+fn proofLimit() -> Duration {
+    return Duration.seconds(5)
+}
+
 /// Takes a connection of `db` that works, or makes one. The caller holds a
 /// permit. `me` is `db`, for the task that connects.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn lineOf<S: Speaks>(
@@ -302,17 +313,18 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     me: consume S,
 ) -> Result<Line, Fault> {
     let pool = db.pool()
-    while pools[pool].idle.length > 0 {
-        let Some(l) = pools[pool].idle.pop() else {
-            break
-        }
+    if let Some(l) = pools[pool].idle.pop() {
         let mut line = l
         if monotonic() - line.used < restLimit() {
             return Ok(line)
         }
+        line.came.limit = Some(proofLimit())
         if await db.works(line) {
+            line.came.limit = None
             return Ok(line)
         }
+        // The others were used before it.
+        pools[pool].idle.clear()
     }
     return await enterApart(db, me)
 }
@@ -410,4 +422,16 @@ test "a task that waits for a connection when the database closes is refused" {
         Ok(_) => false,
         Err(f) => f.why == "the database was closed",
     })
+}
+
+test "a server that says nothing within the limit counts as lost" {
+    let Ok(door) = await Listener.open("127.0.0.1", 0) else {
+        return
+    }
+    let Ok(wire) = await openWire("127.0.0.1", door.port) else {
+        return
+    }
+    let mut came = Inbox.empty()
+    came.limit = Some(Duration.millis(2))
+    assert(!(await came.need(wire, 1)).isSuccess())
 }
