@@ -435,6 +435,30 @@ pub fn declared_or<'a>(declared: &'a [ProtocolDecl], name: &str) -> Option<&'a P
         .or_else(|| protocol_named(declared, name).map(|i| -> &'a ProtocolDecl { protocol(i) }))
 }
 
+/// The bounds that the prelude's protocol members called `name` put on their own type
+/// parameters: `Zip` for `traverse<G<_>: Zip, A, B>`.
+pub fn member_bounds(name: &str) -> impl Iterator<Item = &'static str> + '_ {
+    (PROTOCOLS.iter())
+        .flat_map(|p| p.members)
+        .filter(move |m| m.name == name)
+        .flat_map(|m| m.binder)
+        .flat_map(|(_, _, bounds)| *bounds)
+        .copied()
+}
+
+/// The [`TYPE_HOMES`] types that implement the prelude's constructor protocol `name`:
+/// those whose home has each of its members that takes a receiver.
+pub fn implementers(name: &str) -> impl Iterator<Item = &'static str> + '_ {
+    let members = (PROTOCOLS.iter())
+        .find(|p| p.ctor && p.name == name)
+        .map(|p| p.members);
+    let has = |t: &'static str| {
+        move |m: &Member| m.recv.is_none() || TYPE_HOME_FNS.binary_search(&(t, m.name)).is_ok()
+    };
+    let types = TYPE_HOMES.iter().map(|(t, _)| *t);
+    types.filter(move |t| members.is_some_and(|ms| ms.iter().all(has(t))))
+}
+
 /// Whether a prelude protocol `declared` does not replace declares the method
 /// `name`, a member that is not a projection.
 pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
