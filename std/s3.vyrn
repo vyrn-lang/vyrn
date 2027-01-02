@@ -27,17 +27,24 @@ import { assert, assertEq, panic } from "std/assert"
 import { hexEncode, urlDecode, urlEncode } from "std/encoding"
 import { Hmac, Sha256, hmac, sha256 } from "std/crypto"
 import {
-    BadResponse, BadUrl, FetchError, FetchRequest, TooManyRedirects, Unreachable, Untrusted,
-    fetchOnce,
+    BadResponse, BadUrl, BodyTooLarge, FetchError, FetchRequest, TooManyRedirects, Unreachable,
+    Untrusted, fetchOnce,
 } from "std/fetch"
 import { Header, HeaderValue, Response, headerOf } from "std/http"
 import { Listener, NetError } from "std/sockets"
 import { join, sleep } from "std/task"
 import { stringFromBytes } from "std/text"
-import { Instant, formatIso, fromMillis, now } from "std/time"
+import { Instant, formatIso, fromMillis, now, toMillis } from "std/time"
 
 /// Who asks: an access key's id and its secret.
 export type S3Keys = { export id: String, export secret: String }
+
+/// Shows the id alone, so a log of the keys holds no secret.
+impl Show for S3Keys {
+    fn toString(self) -> String {
+        return "S3Keys(\{self.id})"
+    }
+}
 
 /// The store cannot be reached.
 export type S3Offline = { export why: String }
@@ -129,8 +136,10 @@ fn dayOf(stamp: String) -> String {
     return stamp.substring(0, 8)
 }
 
+/// The time `t` as a signature holds it. A store refuses a part of a second.
 fn stampOf(t: Instant) -> String {
-    return formatIso(t).replace("-", "").replace(":", "")
+    let second = fromMillis(toMillis(t) / 1000 * 1000)
+    return formatIso(second).replace("-", "").replace(":", "")
 }
 
 impl S3 {
@@ -203,6 +212,16 @@ impl S3 {
         return "\{self.base}/\{pathOf(key)}"
     }
 
+    /// The request of `method` for the file `key`. An empty key is refused,
+    /// because its path names the whole bucket: a `GET` lists it and a `DELETE`
+    /// removes it.
+    fn about(self, method: String, key: String) -> Result<Wanted, S3Error> {
+        if key == "" {
+            return Err(S3Refused { status: 0, code: "", why: "the key of a file is empty" })
+        }
+        return Ok(wanted(method, self.place(key), ""))
+    }
+
     /// The request signed for the time `at`. An empty `kind` writes no content
     /// type.
     fn request(self, a: Wanted, at: Instant) -> Result<FetchRequest, S3Error> {
@@ -242,7 +261,8 @@ impl S3 {
             if turn > 0 {
                 await sleep(Duration.millis(100 << turn))
             }
-            match await fetchOnce(self.request(a, now())?) {
+            // A file is as large as the program stored it, and 4 GiB is all its memory.
+            match await fetchOnce(self.request(a, now())?, most: 1 << 32) {
                 Ok(r) => {
                     if !isBusy(r.status) || turn == 2 {
                         return Ok(r)
@@ -261,6 +281,9 @@ impl S3 {
                         }
                         BadResponse | TooManyRedirects => {
                             return Err(S3Offline("\{self.host} does not speak HTTP"))
+                        }
+                        BodyTooLarge => {
+                            return Err(S3Offline("the answer of \{self.host} is above 4 GiB"))
                         }
                     }
                 }
@@ -286,7 +309,7 @@ impl S3 {
 
     /// The bytes of the file `key`, or `None` if there is no such file.
     fn getBytes(self, key: String) -> Result<Option<Array<UInt8>>, S3Error> {
-        let mut r = await self.sent(wanted("GET", self.place(key), ""))?
+        let mut r = await self.sent(self.about("GET", key)?)?
         if r.status == 200 {
             return Ok(Some(consume r.body))
         }
@@ -302,7 +325,7 @@ impl S3 {
         data: B,
         kind: String = "application/octet-stream"
     ) -> Result<Bool, S3Error> {
-        let mut a = wanted("PUT", self.place(key), "")
+        let mut a = self.about("PUT", key)?
         a.kind = kind.copy()
         a.body = data.bytes()
         return done(await self.sent(a))
@@ -311,7 +334,7 @@ impl S3 {
     /// What the store knows of the file `key`, or `None` if there is no such
     /// file.
     fn info(self, key: String) -> Result<Option<S3Info>, S3Error> {
-        let r = await self.sent(wanted("HEAD", self.place(key), ""))?
+        let r = await self.sent(self.about("HEAD", key)?)?
         if r.status == 404 {
             return Ok(None)
         }
@@ -328,7 +351,7 @@ impl S3 {
 
     /// Deletes the file `key`. A store does not say whether there was one.
     fn delete(self, key: String) -> Result<Bool, S3Error> {
-        return done(await self.sent(wanted("DELETE", self.place(key), "")))
+        return done(await self.sent(self.about("DELETE", key)?))
     }
 
     /// The files whose keys start with `prefix`, in the order of their keys, up
@@ -371,8 +394,14 @@ impl S3 {
 
     /// An address where anyone reads the file `key` for the next `time`,
     /// a second to a week, with no key of their own. With `PUT` as the `method` they
-    /// write it.
-    fn link(self, key: String, time: Duration, method: String = "GET") -> String {
+    /// write it. The program stops if `key` is empty, because that address would
+    /// list the whole bucket.
+    fn link(
+        self,
+        key: String where value.byteLength > 0,
+        time: Duration,
+        method: String = "GET"
+    ) -> String {
         return self.linkAt(key, time, method, now())
     }
 
@@ -613,4 +642,27 @@ test "a listing and a refusal are read" {
     )
     let wrong: S3Error = refusal(w)
     assertEq(wrong.toString(), "\{elsewhere} (400 AuthorizationHeaderMalformed)")
+}
+
+test "the time of a signature has no part of a second" {
+    assertEq(stampOf(fromMillis(1369353600000)), "20130524T000000Z")
+    assertEq(stampOf(fromMillis(1369353600740)), "20130524T000000Z")
+}
+
+test "an empty key is refused before a request is sent" {
+    let bucket = example()
+    for method in ["GET", "PUT", "HEAD", "DELETE"] {
+        assert(match bucket.about(method, "") {
+            Ok(_) => false,
+            Err(_) => true,
+        })
+    }
+    let Ok(a) = bucket.about("GET", "a.txt") else {
+        panic("no request")
+    }
+    assertEq(a.path, "/a.txt")
+}
+
+test "printed keys hold no secret" {
+    assertEq("\{S3Keys { id: "AK", secret: "hunter2" }}", "S3Keys(AK)")
 }

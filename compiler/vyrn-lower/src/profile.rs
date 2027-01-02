@@ -9,10 +9,10 @@
 //! and every module it imports, so an edit to any of them makes the run stale. A run that counts
 //! and a run that samples the same source with the same arguments share the file ([`merge`]).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use vyrn_frontend::codec::escape_into;
-use vyrn_frontend::hash::sha256_hex;
+use vyrn_frontend::hash::{sha256_hex, QuickMap};
 use vyrn_frontend::schema::{parse_json, Json};
 
 /// What a run can measure: the name, the unit ([`Unit::of`] reads it) and the gloss.
@@ -283,7 +283,7 @@ impl Profile {
             }
         };
         let funcs: Vec<usize> = old.funcs.into_iter().map(|f| self.func(f)).collect();
-        let mut at: HashMap<(Option<usize>, usize), usize> = (self.nodes.iter().enumerate())
+        let mut at: QuickMap<(Option<usize>, usize), usize> = (self.nodes.iter().enumerate())
             .map(|(k, n)| ((n.caller, n.func), k))
             .collect();
         let mut placed = Vec::with_capacity(old.nodes.len());

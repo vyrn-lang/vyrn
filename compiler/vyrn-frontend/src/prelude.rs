@@ -436,6 +436,30 @@ pub fn declared_or<'a>(declared: &'a [ProtocolDecl], name: &str) -> Option<&'a P
         .or_else(|| protocol_named(declared, name).map(|i| -> &'a ProtocolDecl { protocol(i) }))
 }
 
+/// The bounds that the prelude's protocol members called `name` put on their own type
+/// parameters: `Zip` for `traverse<G<_>: Zip, A, B>`.
+pub fn member_bounds(name: &str) -> impl Iterator<Item = &'static str> + '_ {
+    (PROTOCOLS.iter())
+        .flat_map(|p| p.members)
+        .filter(move |m| m.name == name)
+        .flat_map(|m| m.binder)
+        .flat_map(|(_, _, bounds)| *bounds)
+        .copied()
+}
+
+/// The [`TYPE_HOMES`] types that implement the prelude's constructor protocol `name`:
+/// those whose home has each of its members that takes a receiver.
+pub fn implementers(name: &str) -> impl Iterator<Item = &'static str> + '_ {
+    let members = (PROTOCOLS.iter())
+        .find(|p| p.ctor && p.name == name)
+        .map(|p| p.members);
+    let has = |t: &'static str| {
+        move |m: &Member| m.recv.is_none() || TYPE_HOME_FNS.binary_search(&(t, m.name)).is_ok()
+    };
+    let types = TYPE_HOMES.iter().map(|(t, _)| *t);
+    types.filter(move |t| members.is_some_and(|ms| ms.iter().all(has(t))))
+}
+
 /// Whether a prelude protocol `declared` does not replace declares the method
 /// `name`, a member that is not a projection.
 pub fn protocol_declares(declared: &[ProtocolDecl], name: &str) -> bool {
@@ -819,6 +843,20 @@ pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/typ
 /// Each [`TYPE_HOMES`] type its home declares `export type`, sorted.
 static TYPE_HOME_NAMED: &[&str] = include!(concat!(env!("OUT_DIR"), "/type_home_named.rs"));
 
+/// The type of the elements of the column `field` of the built-in type `ty`, which its
+/// layout states as `field: Addr<V>` ([`layouts::COLUMNS`]). Only the type's home names one,
+/// as `self.field.nth(i)`, and no test guards the position.
+pub fn column<'a>(ty: &'a Type, field: &str) -> Option<&'a Type> {
+    let Type::App(Head::Intrinsic(head), args) = ty else {
+        return None;
+    };
+    let (.., arg) = (layouts::COLUMNS.iter()).find(|(t, f, _)| *t == head.name() && *f == field)?;
+    match args.get(*arg)? {
+        crate::ast::Arg::Type(t) => Some(t),
+        _ => None,
+    }
+}
+
 /// Whether a mention links the home of the [`TYPE_HOMES`] type `t`: a program
 /// may hold a value of it with no import. An import names any other declared
 /// type (`Response`), so its home is loaded wherever a value of it is, and a
@@ -970,6 +1008,9 @@ pub struct Builtin {
     /// The operand whose elements a call changes in place, for a row with no signature to
     /// say it. Its length stays.
     pub changes: Option<usize>,
+    /// The operand whose block the whole result is a copy of, byte for byte, at another
+    /// type: a caller that only reads the result may read the operand.
+    pub views: Option<usize>,
 }
 
 /// What the editor says of a builtin.
@@ -1000,7 +1041,7 @@ type RefuseType = fn(&str, usize, &Type, &Type) -> Rule;
 
 /// The operand counts a row admits and the refusal of any other.
 pub struct Arity {
-    pub counts: Vec<usize>,
+    pub counts: &'static [usize],
     /// The refusal of another count, from the row's name, the first admitted
     /// count and the count found.
     pub refuse: fn(&str, usize, usize) -> Rule,
@@ -1115,8 +1156,7 @@ impl Builtin {
             ..self
         }
     }
-    fn takes(self, counts: &[usize], refuse: fn(&str, usize, usize) -> Rule) -> Self {
-        let counts = counts.to_vec();
+    fn takes(self, counts: &'static [usize], refuse: fn(&str, usize, usize) -> Rule) -> Self {
         Builtin {
             arity: Some(Arity { counts, refuse }),
             ..self
@@ -1187,6 +1227,13 @@ impl Builtin {
             ..self
         }
     }
+    fn views(self, at: usize) -> Self {
+        Builtin {
+            views: Some(at),
+            ..self
+        }
+    }
+
     fn indexes(self, indexes: Indexes) -> Self {
         Builtin {
             indexes: Some(indexes),
@@ -1457,6 +1504,7 @@ fn table() -> Vec<Builtin> {
                 }),
             )
             .stops(1)
+            .views(0)
             .indexes(Indexes::Bytes),
         // The stamped form: the site is a literal the loader wrote, which no
         // user can spell because `@panicAt` does not lex. A desugar writes it
@@ -1468,7 +1516,7 @@ fn table() -> Vec<Builtin> {
             .typed(vec![str_(), str_()], Type::Never, Some(panic_type)),
         b("blackBox").takes(&[1], takes_one).spec(Spec::Barrier),
         b("@pull").spec(Spec::Pulls),
-        b("@strAppend").spec(Spec::Rebuilds),
+        b("@strAppend").spec(Spec::Joins),
         // The copy of a value that holds a type with an `impl Copy`, which the core
         // writes for `@copy`. It states no clause, because that `impl` answers what it
         // likes.
@@ -1527,6 +1575,10 @@ fn table() -> Vec<Builtin> {
             .typed_as_declared(None),
         b("codeRuns")
             .spec(Spec::Routes(crate::checker::GEN_ENTRY_CODE_RUNS))
+            .takes(&[1], takes_one)
+            .typed_as_declared(None),
+        b("valueChains")
+            .spec(Spec::Routes(crate::checker::GEN_ENTRY_VALUE_CHAINS))
             .takes(&[1], takes_one)
             .typed_as_declared(None),
         // The parser a grammar writes, or the report of why it writes none.
@@ -1911,6 +1963,12 @@ pub fn flows(internal: &str) -> &'static [Flow] {
         .map_or(&[], |(.., f)| *f)
 }
 
+/// The operand that the builtin `internal`, called with its `n` operands, answers a copy
+/// of at another type ([`Builtin::views`]). More operands than its first name a part.
+pub fn views(internal: &str, n: usize) -> Option<usize> {
+    builtin(internal)?.views.filter(|_| n == 1)
+}
+
 /// The parameter whose items, in the order a walk meets them, the builtin
 /// `internal` answers a copy of, as its clause states ([`Flow::Items`]). The
 /// facts of such a clause are judged where it is called, so no flow is listed.
@@ -1960,6 +2018,11 @@ impl IntrinsicOp {
         self.gen_route.filter(|_| gen_host).or(run)
     }
 }
+
+/// The operations whose result is a position in the first argument, which holds until that
+/// argument changes: `std/map`'s `find` and `insert`. The ownership judgment reads such a
+/// result as a borrow.
+pub const POSITIONS: [&str; 2] = ["find", "insert"];
 
 /// The machine operation of each `intrinsic fn`, by its linked name: the
 /// emitter's one table of them (`vyrn_lower::core::builtin_rows`). The std
@@ -2039,6 +2102,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("runLanes", Spec::Kernels),
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
+            op("find", Spec::Finds),
+            op("insert", Spec::Removes),
             op("arraySend", Spec::Away(Away::Send)),
             op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
@@ -2070,7 +2135,6 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("writeStdout", "runtime$writeStdoutV", None),
             routed("printError", "runtime$printErrorV", None),
             routed("fs$writeBytes", "runtime$writeFileBytesV", None),
-            routed("fs$appendBytes", "runtime$appendFileBytesV", None),
             routed("fs$makeDir", "runtime$makeDirV", None),
             routed("fs$removeDirAt", "runtime$removeDirV", None),
             routed("fs$removeFileAt", "runtime$removeFileV", None),
@@ -2301,11 +2365,8 @@ pub enum Spec {
     /// call puts the result back into the name.
     ///
     /// An array receiver takes at most one operand at its name's type; the
-    /// result is the receiver's own storage. `@strAppend`'s receiver is a
-    /// String accumulator (`NameInfo::grows`): the runtime grows the buffer
-    /// when the ownership word says this path allocated it, and copies it
-    /// otherwise. `@tally` takes a map, a key at its key type and an `Int64`
-    /// count; it reads the key and never takes it (a miss stores a copy), so
+    /// result is the receiver's own storage. `@tally` takes a map, a key at
+    /// its key type and an `Int64` count; it reads the key and never takes it (a miss stores a copy), so
     /// the caller releases its key on both paths. `@tallyBytes` reads bytes
     /// instead, and a miss stores a String built from them.
     Rebuilds,
@@ -2383,7 +2444,10 @@ pub enum Spec {
     /// has no code.
     Claims,
     /// An interpolation's join: two or more operands at `String`, read and
-    /// copied in order into one fresh `String`, allocated once.
+    /// copied in order into one fresh `String`, allocated once. `@strAppend`
+    /// joins too, and the store after it puts the result where its first
+    /// operand came from: if that store releases what the place held, the
+    /// runtime grows that buffer instead.
     Joins,
 }
 
@@ -2508,7 +2572,7 @@ mod tests {
         let keyed = |f: &Function| {
             use crate::core::check::{carries, frames};
             let (decls, orders) = (
-                std::collections::HashMap::new(),
+                crate::hash::QuickMap::default(),
                 crate::order::Names::default(),
             );
             frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
@@ -2563,7 +2627,7 @@ mod tests {
         for f in clauses().cloned().chain(members) {
             let f = &f;
             let row = declared_row(&f.name).expect("a builtin's row");
-            let decls = std::collections::HashMap::new();
+            let decls = crate::hash::QuickMap::default();
             let orders = crate::order::Names::default();
             let e = crate::core::check::Ensures::of(f, &decls, &orders, &f.name);
             let e = e.expect("a clause the prover reads");
@@ -2609,7 +2673,7 @@ mod tests {
         fresh += "];\n\n#[rustfmt::skip]\npub static ITEMS: &[(&str, usize, &[&str])] = &[\n";
         for f in methods() {
             let (decls, orders) = (
-                std::collections::HashMap::new(),
+                crate::hash::QuickMap::default(),
                 crate::order::Names::default(),
             );
             for flow in crate::core::check::flows(f, &decls, &orders) {
@@ -2977,7 +3041,8 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     /// read from source because the parser skips them.
     #[test]
     fn the_layouts_are_fresh() {
-        let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        type Declared = (String, Vec<String>, Vec<(String, String)>);
+        let mut types: Vec<Declared> = Vec::new();
         for (_, src) in std_files() {
             // Without the comment lines, so a field may have a note of its own.
             let code: Vec<&str> = (src.lines())
@@ -3003,13 +3068,26 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                     .map(|f| f.split_once(':').expect("a field `name: Type`"))
                     .map(|(n, ty)| (n.trim().to_string(), ty.trim().to_string()))
                     .collect();
-                types.push((name, fields));
+                let params = (head.split_once('<').map_or("", |(_, p)| p))
+                    .split([',', '>'])
+                    .map(|p| p.split(':').next().unwrap_or(p).trim().to_string())
+                    .collect();
+                types.push((name, params, fields));
             }
         }
         types.sort();
         let mut out = String::from(LAYOUTS_HEADER);
         let mut named = String::new();
-        for (name, fields) in types {
+        let mut columns = String::new();
+        for (name, params, fields) in types {
+            for (f, ty) in &fields {
+                let of = (ty.strip_prefix("Addr<")).and_then(|t| t.strip_suffix('>'));
+                if let Some(of) = of {
+                    let arg = params.iter().position(|p| p == of);
+                    let arg = arg.expect("a column holds a type parameter");
+                    columns.push_str(&format!("    (\"{name}\", \"{f}\", {arg}),\n"));
+                }
+            }
             let snake: String = (name.chars().enumerate())
                 .flat_map(|(i, c)| {
                     let cut = (i > 0 && c.is_ascii_uppercase()).then_some('_');
@@ -3030,7 +3108,9 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                         .and_then(|r| r.strip_suffix('>')?.split_once(", "))
                         .map(|(of, n)| (of, leaf(of), n));
                     match (leaf(ty), run) {
-                        _ if ty == "Addr" => "LayoutPart::Addr".to_string(),
+                        _ if ty == "Addr" || ty.starts_with("Addr<") => {
+                            "LayoutPart::Addr".to_string()
+                        }
                         (_, Some(("Addr", _, n))) => format!("LayoutPart::Addrs({n})"),
                         (Some(l), _) => format!("LayoutPart::One({l})"),
                         (_, Some((_, Some(l), n))) => format!("LayoutPart::Many({l}, {n})"),
@@ -3068,6 +3148,13 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
         );
         out.push_str("pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[\n");
         out.push_str(&named);
+        out.push_str("];\n");
+        out.push_str(
+            "\n/// Each field that holds the address of a column, `vals: Addr<V>`: the type, the\n\
+             /// field, and which type argument the column's elements have.\n",
+        );
+        out.push_str("pub const COLUMNS: &[(&str, &str, usize)] = &[\n");
+        out.push_str(&columns);
         out.push_str("];\n");
         pin_table("src/prelude/layouts.rs", &out);
     }
@@ -3194,7 +3281,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Foldable",
                 "Zip",
                 "Chain",
-                "Traverse"
+                "Traverse",
+                "GetOrInsert",
             ]
         );
         let p = prelude();
@@ -3464,7 +3552,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
     fn every_typed_row_counts_within_its_parameters() {
         for b in builtins() {
             let Some(t) = &b.typed else { continue };
-            let counts = b.arity.as_ref().map(|a| a.counts.as_slice());
+            let counts = b.arity.as_ref().map(|a| a.counts);
             let fits = counts.is_some_and(|c| c.iter().all(|&k| k <= t.params.len()));
             assert!(
                 fits && t.stops <= t.params.len(),

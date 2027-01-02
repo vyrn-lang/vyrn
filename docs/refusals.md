@@ -1221,7 +1221,7 @@ arithmetic needs matching numeric operands, found {l} and {r}
 
 arithmetic needs matching numeric operands, found {l} and {r}
 
-- Fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map
+- Fix: give a value to use in place of `None`: `(a ?? 0) + b`, or `m.getOrInsert(k, 0) += b` for an entry of a map
 
 [Example](../compiler/vyrn-cli/tests/check/arithmetic_on_an_entry_that_may_be_missing_names_the_default.vyrn)
 
@@ -1575,7 +1575,7 @@ a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
 
 `push` needs an Array, and `{place}[..]` is {other}, because the key may be missing
 
-- Fix: `({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing
+- Fix: `{place}.getOrInsert(.., []).push(..)` adds the key with an empty array if it is missing
 
 [Example](../compiler/vyrn-cli/tests/check/a_push_into_an_entry_that_may_be_missing_names_the_default.vyrn)
 
@@ -2473,6 +2473,34 @@ a module-state initializer cannot wait, and `{callee}` waits: state is set befor
 
 [Example](../compiler/vyrn-cli/tests/check/a_module_state_initializer_cannot_wait.vyrn)
 
+## MemberGivesValue
+
+`{member}` gives a value, so a change of it would be lost: only a member with `-> modify T` gives a place to change
+
+- Fix: give `{member}` a result `-> modify T`, or change a copy and store it
+
+[Example](../compiler/vyrn-cli/tests/check/only_a_member_that_gives_a_place_may_be_changed_through.vyrn)
+
+## MemberOfGivenPlace
+
+`{member}` may not change what `{first}` gives in the same statement: pass what `{first}` gives to a function with a `modify` parameter, and call `{member}` there
+
+[Example](../compiler/vyrn-cli/tests/check/only_a_member_that_gives_a_place_may_be_changed_through.vyrn)
+
+## GivenPlaceHolds
+
+the place that `{member}` gives holds {want}, and the value is {got}
+
+[Example](../compiler/vyrn-cli/tests/check/what_a_statement_writes_reads_as_the_writers_own.vyrn)
+
+## GivenPlaceChanged
+
+`{place}` is changed here while this statement holds one of its entries, which may be gone after the change
+
+- Fix: compute the value in a `let` before this statement
+
+[Example](../compiler/vyrn-cli/tests/check/an_entry_may_not_go_while_a_statement_changes_it.vyrn)
+
 ## ModifyNotMut
 
 `{fname}` argument {arg} is `modify`, so `{vn}` must be declared `mut`
@@ -3051,9 +3079,17 @@ the left side of `[i].field = ..` must be an array variable, a record field, or 
 
 ## PushNoPlace
 
-this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. An entry of a map takes a default: `(m[k] ?? []).push(v)`.
+this `push` has no place to write back to, so it would silently do nothing. Its receiver must be an assignable place: a variable (`xs.push(v)`), or a record field or an array element of one (`r.xs.push(v)`, `a[i].xs.push(v)`), not a temporary. `m.getOrInsert(k, []).push(v)` changes an entry of a map.
 
 [Example](../compiler/vyrn-cli/tests/check/push_on_a_temporary_is_rejected_not_silently_dropped.vyrn)
+
+## DefaultNoPlace
+
+`a ?? b` is a value, so a change of it would be lost
+
+- Fix: `m.getOrInsert(k, b)` gives the entry of a map to change, and adds `b` if the key is missing
+
+[Example](../compiler/vyrn-cli/tests/check/a_change_of_a_value_or_its_default_is_refused.vyrn)
 
 ## PatRangeEnd
 
@@ -3307,13 +3343,19 @@ an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 ## ForeignExport
 
-a declaration of another language cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it
+a declaration of another language cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it, or give a type an `extern "name" impl`, which says that the library ends its values
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_export.vyrn)
 
+## ForeignImpl
+
+`extern impl` of `{of}`, which is no type of a library: declare `extern "name" type {of}` in this module
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
+
 ## ForeignParamType
 
-foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module and an Array of one)
+foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module, an Array of one, and a function that takes these, an Option only of a foreign type, and returns a number, a Bool, a String or nothing)
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
 
@@ -3331,9 +3373,21 @@ the field `{field}` of `{record}` has a rule, and a record of another language c
 
 ## ForeignReturnType
 
-foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an Option of the last three, a foreign record of this module, and nothing)
+foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of this module, a foreign record of this module, an Array of one, an Option or a Result of these, and nothing)
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+
+## ForeignEffects
+
+foreign function `{func}` has an `effects` clause other than `effects waits`, which makes the call on another thread: what else a library does, nothing can check
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_waits.vyrn)
+
+## ForeignWaitsFunction
+
+foreign function `{func}` has `effects waits`, so another thread makes its call, and no other thread may run the function that `{param}` lends. Leave out the clause, or the parameter
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_waits.vyrn)
 
 ## ForeignModify
 
@@ -4306,7 +4360,7 @@ String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode 
 
 cannot access field `{field}` on non-record type {other}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/what_a_statement_writes_reads_as_the_writers_own.vyrn)
 
 ## FieldOnSum
 

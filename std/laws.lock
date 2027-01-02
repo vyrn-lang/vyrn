@@ -135,6 +135,7 @@ encoding	base64UrlEncode
 encoding	base64UrlDecode
 encoding	urlEncode
 encoding	urlDecode
+encoding	urlPath
 env	env
 env	args
 fetch	fetch
@@ -147,7 +148,6 @@ files/safe-writes	writeAtomic
 files	textAt
 files	bytesAt
 files	writeBytes
-files	appendBytes
 files	renameAt
 files	fsyncAt
 files	removeFileAt
@@ -158,6 +158,7 @@ files	namesAt
 files	readFile
 files	readFileBytes
 files	writeFile
+files	createPrivate
 files	appendFile
 files	copyFile
 files	renameFile
@@ -168,6 +169,20 @@ files	createDir
 files	fileInfo
 files	exists
 files	listDir
+foreign/c	library
+foreign/rust	library
+foreign	outputFile
+foreign	inputFolder
+foreign	usedFiles
+foreign	sharedFolder
+foreign	slots
+foreign	passed
+foreign	answered
+foreign	under
+foreign	named
+foreign	built
+foreign	refusedLibrary
+foreign	refusedAt
 generator/checked-code	translated
 generator/checked-code	translates
 generator/checked-code	translation
@@ -192,6 +207,7 @@ generator/grammar	grammarWordStart
 generator/grammar	grammarTarget
 generator/hint-levels	noPolicy
 generator/hint-levels	policyOf
+generator/hint-levels	policyIn
 generator/hint-levels	levelOf
 generator/hint-levels	earned
 generator/hint-levels	reports
@@ -207,13 +223,13 @@ generator/symbol-map	symbolMapFn
 generator/syntax-report	syntaxSentence
 generator/syntax	syntax
 generator/syntax	syntaxReport
+generator/vyrn-hints	vyrnHints
 gpu/device-table	textEnd
 gpu/device-table	textOf
 gpu/device-table	saysCheck
 gpu/device-table	arrayAsk
 gpu/device-table	askHost
 gpu/device-table	askElement
-gpu/device-table	hostForeign
 gpu/device-table	stepped
 gpu/kernel-tests	integerKernels
 gpu/kernel-tests	floatKernels
@@ -251,6 +267,7 @@ gpu	laneTurns
 gpu	arraySend
 gpu	askDevice
 gpu	sharedDevice
+graph	findPath
 graphics/png	readPng	most: value >= 0
 graphics/png	png	across: value > 0
 graphics/scene	runLanes
@@ -391,6 +408,7 @@ json/decoder	pushLength
 json/decoder	pushMissing
 json/decoder	indexPath
 json/decoder	pathAt
+json/decoder	full
 json/decoder	openDoc
 json/decoder	closeDoc
 json/decoder	kindAt
@@ -410,6 +428,7 @@ json/decoder	member
 json/decoder	mapMember
 json/decoder	skipMember
 json/decoder	tagAt
+json/decoder	pushTag
 json/decoder	takeIssues
 json/decoder	putIssues
 json/decoder	dString
@@ -441,7 +460,9 @@ json/reader	readJsonColon
 json/reader	nextJsonMember
 json/reader	nextJsonItem
 json/reader	jsonKeySet
+json/reader	addJsonKey
 json/reader	admitJsonKey
+json/reader	duplicateJsonKey
 json/reader	refuseJsonDuplicate
 json/reader	skipJsonValue
 json/reader	parseJson
@@ -500,6 +521,8 @@ logic/map-model	inList
 logic/permutations	perm
 logic	append
 logic	reverse
+map	find
+map	insert
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
 map	Map.keys	-> value.length == self.length	-> all(i in 0..value.length, value[i] == nth(self, i))	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
@@ -591,11 +614,13 @@ parallel	runTurns
 parallel	blockMoved
 parallel	setAside
 parallel	putBack
+parallel	openImage
+parallel	sendImage
+parallel	closeImage
 parallel	blockEnd
 parallel	parRoom
 parallel	parRun
 parallel	parEnd
-parallel	sendImage
 parallel	waitFor
 parallel	landing
 parallel	workers
@@ -617,13 +642,19 @@ process	stopSignal
 random	hostRandomSeed
 random	randomSeed
 regex	matchesWhole
-runtime/c	textForC
-runtime/c	bytesForC
-runtime/c	bytesFromC
-runtime/c	textFromC
-runtime/c	needPointer
-runtime/c	needBytesFromC
-runtime/c	needTextFromC
+runtime/foreign-work	hostForeign
+runtime/foreign-work	calledAside
+runtime/foreign-work	begin
+runtime/foreign-work	worked
+runtime/foreign-work	still
+runtime/foreign-work	ended
+runtime/foreign	blockPut
+runtime/foreign	nothingKept
+runtime/foreign	taken
+runtime/foreign	takenText
+runtime/foreign	lent
+runtime/foreign	lentText
+runtime/foreign	givenText
 runtime/host-fields	field
 runtime/host-fields	packed
 runtime/host-fields	unpacked
@@ -664,6 +695,8 @@ runtime/memory	store32At
 runtime/memory	store64At
 runtime/memory	storeAddrAt
 runtime/memory	utf8Table
+runtime/memory	hashSecret
+runtime/memory	hashFactor
 runtime/memory	trap
 runtime/memory	fdWrite
 runtime/memory	fdRead
@@ -687,6 +720,7 @@ runtime/memory	fdReaddir
 runtime/memory	genRead
 runtime/memory	genFetch
 runtime	strLen
+runtime	strSame
 runtime	strCmp
 runtime	starts
 runtime	intStr
@@ -704,11 +738,13 @@ runtime	strNew
 runtime	strConcat
 runtime	strAppend
 runtime	strFromBytes
+runtime	drawSecret
 runtime	hashInt64V
 runtime	hashBoolV
 runtime	hashStringV
 runtime	mapProbe
 runtime	mapFind
+runtime	mapOwnHash
 runtime	mapAppend
 runtime	mapRemoveAt
 runtime	mapNth
@@ -737,7 +773,6 @@ runtime	argsV
 runtime	readLineV
 runtime	openAt
 runtime	writeFileBytesV
-runtime	appendFileBytesV
 runtime	writeStdoutV
 runtime	readFileV
 runtime	readFileGenV
@@ -817,6 +852,8 @@ task	both
 task	race
 task	timeout
 task	joinAll
+task	holdOn
+task	letGo
 test/benchmark	minOf
 test/benchmark	mean
 test/benchmark	median
@@ -1040,7 +1077,8 @@ web/http-messages	messageFrames
 web/http-messages	part
 web/http-messages	messageLimit
 web/http-messages	inbound
-web/http-messages	foreign
+web/http-messages	misnamed
+web/http-messages	fromElsewhere
 web/live-routes	sse
 web/live-routes	ws
 web/openapi	openapi
@@ -1074,6 +1112,7 @@ web/pages	uiErrorPayload
 web/pages	uiDataResponse
 web/pages	uiDataMiss
 web/pages	uiErrorResponseOf
+web/pages	uiSegments
 web/pages	uiParam
 web/pages	pagesStatic
 web/pages	pages
@@ -1100,6 +1139,7 @@ web/rpc	rpcServer
 web/rpc	rpcClient
 web/rpc	rpcInProcess
 web/rpc	rpc
+web/rpc	rpcMounted
 web/rpc	client
 web/rpc	clientInProcess
 web/server	usualLimits

@@ -5,7 +5,7 @@
 //! `vyrn-frontend`, so a unit test reaching for them links a second copy of the crate with
 //! a distinct `Program` type. Tests of the loader's internals stay in `src/loader.rs`.
 
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::loader::*;
 use vyrn_genwasm::engine;
 
@@ -736,7 +736,17 @@ fn main() -> Int64 {
             f.params.iter().for_each(|p| add(&p.ty));
             add(&f.ret);
         }
-        names.extend(["Code", "Name", "Token", "VyrnNode", "AnnotationInfo"].map(String::from));
+        names.extend(
+            [
+                "Code",
+                "Name",
+                "Token",
+                "VyrnNode",
+                "ValueChain",
+                "AnnotationInfo",
+            ]
+            .map(String::from),
+        );
         for n in names.iter().filter(|n| prelude::ambient_type(n).is_none()) {
             let own = format!(
                 "type {n} = {{ q: Int64 }} \n\
@@ -1558,8 +1568,8 @@ mod gen_tests {
     /// An in-memory resolver that also keeps the generator cache in memory, so a second
     /// load in the same test observes cache hits.
     struct CachingResolver {
-        files: HashMap<String, String>,
-        cache: RefCell<HashMap<String, String>>,
+        files: QuickMap<String, String>,
+        cache: RefCell<QuickMap<String, String>>,
     }
     impl CachingResolver {
         fn new(entries: &[(&str, &str)]) -> CachingResolver {
@@ -1569,7 +1579,7 @@ mod gen_tests {
                     .chain(RT_FILES.iter())
                     .map(|(k, v)| (k.to_string(), v.to_string()))
                     .collect(),
-                cache: RefCell::new(HashMap::new()),
+                cache: RefCell::new(QuickMap::default()),
             }
         }
 
@@ -2174,7 +2184,7 @@ fn main() -> Int64 { return shape().byteLength }"#;
             &json[..end],
             &json[end + "    return out\n}".len()..]
         );
-        let mut files: HashMap<String, String> = (RT_FILES.iter())
+        let mut files: QuickMap<String, String> = (RT_FILES.iter())
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         files.insert("std/json.vyrn".to_string(), wrote);

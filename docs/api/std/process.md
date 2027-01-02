@@ -119,8 +119,8 @@ type CommandFailed = { why: String }
 type CommandError = CommandMissing | CommandDenied | CommandFailed
 ```
 
-Why a program did not start. `CommandMissing`: there is no program of that name.
-`CommandDenied`: this program may not run it. `CommandFailed`: any other
+Why a program did not start or was stopped. `CommandMissing`: there is no
+program of that name. `CommandDenied`: this program may not run it. `CommandFailed`: any other
 reason, in words.
 
 ## CommandError.reason
@@ -138,7 +138,8 @@ fn runCommand(c: Command) -> Result<CommandOutput, CommandError>
 ```
 
 Starts `c` and waits until it ends. An exit code other than 0 is an `Ok`
-too: only a program that did not start is an `Err`. A `race` or `timeout`
+too: only a program that did not start is an `Err`, and one that wrote more than
+256 MiB to one of its outputs, which is killed. A `race` or `timeout`
 that cancels the wait kills the program. It kills that one alone: a program
 it started runs on, and nobody reads what that one writes.
 

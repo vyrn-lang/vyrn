@@ -390,8 +390,9 @@ Clang compiles the program in these cases:
 - The program uses something that `vyrn-x64` does not know yet, or the machine is another
   one. The build then says why.
 
-If a project has libraries of its own in another language, clang links them. On Linux the
-program's own code comes from `vyrn-x64` even then.
+If a project has libraries of its own in another language, clang links them with the host,
+or `cc` if the machine has no clang. The program's own code comes from `vyrn-x64` even then,
+and that link is kept for the next build.
 
 With `--quick`, every runtime check stays, so no time goes into proving that one can go.
 The build takes less time, and the program runs a little slower. Theorems and contracts
@@ -545,9 +546,17 @@ sockets. So these answer alike:
   or `return await serveArgs(handle)`, which reads `--port`, `--host` and
   `--max-body` and refuses any other argument (`std/web/server`).
 
-On a loopback address the server refuses a request whose `Host` or `Origin`
-names another site (403), so no page elsewhere reaches a server on this
-machine. On any other address it answers every `Host`.
+The server answers 403 to a request that a browser sends for a page of another
+origin, if its method is not `GET`, `HEAD` or `OPTIONS` or if it opens a
+WebSocket. `Sec-Fetch-Site` decides, and `Origin` against `Host` where that is
+missing; a client that sends neither header is no browser and passes. A program
+that other sites may call starts its server in a `main` and names them:
+`serveArgs(handle, (req, origin) -> origin == "https://shop.example")`.
+
+On a loopback address the server also refuses a request whose `Host` is another
+name, and a `GET` whose `Origin` is another site's. So no page elsewhere changes
+or reads anything on a server of this machine, though a link may still run its
+handler. On any other address the server answers every `Host`.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end
@@ -879,7 +888,7 @@ policy.
 | `audience` | which directory segments are server, client or universal code |
 | `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |
 | `roles` | directory to module contract, for example `"routes": "std/web/pages:Page"` |
-| `hints` | per-rule severity for the hint libraries (`std/generator/hint-levels`, `std/vyx/hints`) |
+| `hints` | per-rule severity for the hint libraries (`std/generator/hint-levels`, `std/generator/vyrn-hints`, `std/vyx/hints`) |
 | `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
 | `inputs` | globs naming the generator inputs the editor sends the language server, beside the `.vyx` files the VS Code extension sends |
 | `languages` | an array of `{ "files": glob, "module": specifier }`, read in order: the last entry whose glob names a file decides which module reads it (`[{ "files": "*.calc", "module": "./calc" }]`). The toolchain's defaults, `**/*.syntax` to `std/generator/grammar`, are entries before the project's, so a project's entry overrides one. `"module": null` leaves the files it matches plain text, served by no module. An entry may name `"icon"`, the path of an svg relative to the manifest, which the playground shows on the files it reads (see The playground). A relative module or an icon that does not exist is refused at its entry. `vyrn check` and the editor warn of an entry that reads no file because later entries take every file it matches, naming both by index and glob |
@@ -947,7 +956,7 @@ Building a library runs the commands its module answers, so name only a package 
 
 `page` is `true` if a web page gives the library's functions in JavaScript. A module for
 a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
-takes the functions from its option `libraries`.
+takes the functions from its option `libraries`. None of them may have `effects waits`.
 
 `on` holds what differs by host: an object of these keys under `linux`,
 `macos` or `windows`. A key there replaces the library's own on that host.

@@ -24,7 +24,6 @@ mod turns;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::sync::Arc;
 use vyrn_frontend::hash::QuickMap;
 
@@ -45,7 +44,6 @@ use vyrn_frontend::loader::{
 };
 use vyrn_frontend::own::DropKind;
 /// Shared with `vyrn-lower` and the other engines, so exits compare without a translation.
-use vyrn_frontend::own::Exit as ExitKind;
 use vyrn_frontend::types as ftypes;
 use vyrn_frontend::types::INT32;
 use vyrn_lower::core::Spec;
@@ -171,7 +169,7 @@ struct Gen {
 }
 
 fn gen_imports(m: &mut Imports, w: Width) -> Gen {
-    let mut at: HashMap<&str, u32> = HashMap::new();
+    let mut at: QuickMap<&str, u32> = QuickMap::default();
     for (name, params, results) in crate::CODE_IMPORTS {
         let (params, results) = (wasm_types(params, w), wasm_types(results, w));
         at.insert(name, m.import("vyrn_gen", name, &params, &results));
@@ -346,7 +344,7 @@ pub fn wat(
 pub fn gen_reach(
     program: &Program,
     world: &vyrn_lower::World,
-) -> std::collections::HashSet<String> {
+) -> vyrn_frontend::hash::QuickSet<String> {
     let id = |f: &vyrn_frontend::ast::Function| world.fn_id(&f.name);
     let gens = program.functions.iter().filter(|f| f.is_gen);
     let reach = world.callers_closure(gens.filter_map(|f| id(f)));
@@ -435,7 +433,8 @@ fn compile_linked(
     // Every `extern fn` is one import from the `vyrn` namespace, which `web/wasi-min.js` fills
     // from the page's hooks. This is not a pre-scan: an `extern fn` is its import, one for one,
     // and `Module::sweep` drops the ones a program never calls.
-    let mut externs: HashMap<String, Ext> = HashMap::new();
+    let mut externs: QuickMap<String, Ext> = QuickMap::default();
+    let callbacks = crate::foreign::callbacks(program);
     for f in program.functions.iter().filter(|f| f.is_extern) {
         let (params, results) = extern_abi_sig(f, types);
         let from = match f.foreign {
@@ -444,7 +443,11 @@ fn compile_linked(
         };
         let index = imports.import(from, &f.name, &params, &results);
         if let Some(c) = &f.foreign {
-            imports.describe(index, crate::foreign::SECTION, crate::foreign::row(f, c));
+            imports.describe(
+                index,
+                crate::foreign::SECTION,
+                crate::foreign::row(f, c, &callbacks),
+            );
         }
         externs.insert(
             f.name.to_string(),
@@ -507,7 +510,7 @@ fn compile_linked(
     let mut m = Made {
         module,
         translate,
-        translated: HashMap::new(),
+        translated: QuickMap::default(),
     };
     // The root dispatcher of a program that waits; its body waits for every other.
     let waits = waits.map(|w| w(m.reserve_func(&[ValType::I32, width.val()], &[width.val()])));
@@ -529,10 +532,10 @@ fn compile_linked(
     // Three kinds of function define nothing and are skipped: lowering an unspecializable shell
     // would fail the build over a function nothing calls. The fourth kind is [`gen_reach`]'s.
     let gen_reach = gen_reach(program, &world);
-    let mut generics: HashMap<vyrn_frontend::ast::Name, &Function> = HashMap::new();
-    let mut higher_order: HashMap<vyrn_frontend::ast::Name, &Function> = HashMap::new();
+    let mut generics: QuickMap<vyrn_frontend::ast::Name, &Function> = QuickMap::default();
+    let mut higher_order: QuickMap<vyrn_frontend::ast::Name, &Function> = QuickMap::default();
     let mut user: Vec<&Function> = Vec::new();
-    let mut skipped = std::collections::HashSet::new();
+    let mut skipped = vyrn_frontend::hash::QuickSet::default();
     // An intrinsic with no row in [`vyrn_frontend::prelude::intrinsic_ops`] is its
     // instructions, never a call: [`mem_ins`] lowers each, by the name its declaration spells.
     let mem = (program.intrinsics().iter())
@@ -578,7 +581,7 @@ fn compile_linked(
         types: analysis.ownership.proto.types(),
         width,
         oracle,
-        sigs: HashMap::new(),
+        sigs: QuickMap::default(),
         turns_run: None,
         devices: Default::default(),
         device_state: Default::default(),
@@ -593,9 +596,8 @@ fn compile_linked(
         fnval_copy: 0,
         fnval_move: 0,
         fnval_free: 0,
-        globals: HashMap::new(),
-        aliasing: std::collections::HashSet::new(),
-        gappend: HashMap::new(),
+        globals: QuickMap::default(),
+        aliasing: vyrn_frontend::hash::QuickSet::default(),
         externs,
         world,
         erased: Default::default(),
@@ -629,7 +631,7 @@ fn compile_linked(
     // Every function is indexed before any body exists, so a call can name a callee not yet
     // emitted (recursion, forward references). The encoder hands out the index and the body is
     // filled whenever it exists, so emission order does not decide numbering.
-    let mut sigs = HashMap::new();
+    let mut sigs = QuickMap::default();
     for f in user.iter() {
         let s = cx.signature(f, &f.name)?;
         let (wp, wr) = cx.wasm_sig(&s, f.line)?;
@@ -645,7 +647,7 @@ fn compile_linked(
     // Module state: each top-level `let` gets one fixed zeroed address, and every
     // access resolves to it through `Fn_::lookup`'s fallback. Reserved before any body, which may
     // read one, and after the signatures, because an unannotated initializer may be a call.
-    let mut globals = HashMap::new();
+    let mut globals = QuickMap::default();
     for g in &program.globals {
         let ty = match &g.ty {
             Some(t) => t.clone(),
@@ -676,18 +678,8 @@ fn compile_linked(
         .map(|(g, _)| g.clone())
         .collect();
 
-    // One ownership word per module-state accumulator, in static memory because the helper writes
-    // it back and wasm has no pass-by-reference. Reserved zeroed; the initializer sets it.
-    //
-    // A reservation moves every reservation after it, so the accumulators are an ordered set.
-    let mut gappend = HashMap::new();
-    for name in &cx.world.ownership.accumulators {
-        if (globals.get(name)).is_some_and(|(_, ty)| cx.resolve(ty).is_string()) {
-            gappend.insert(name.clone(), m.reserve(4, 4));
-        }
-    }
     base.seed = cx.caches.into_inner();
-    (base.sigs, base.globals, base.aliasing, base.gappend) = (sigs, globals, aliasing, gappend);
+    (base.sigs, base.globals, base.aliasing) = (sigs, globals, aliasing);
     // Every allocation and release a lowering writes goes where `std/allocators` sends it
     // ([`Fn_::placed_sig`]).
     if let [Some(new), Some(free)] = [PLACES_ALLOCATE, PLACES_RELEASE].map(|f| base.sigs.get(f)) {
@@ -781,6 +773,8 @@ fn compile_linked(
     // Drain the instances the bodies discovered, then the shapes, then the dispatchers, until
     // none is left. One body may discover more of any kind, so each turn rereads the lists.
     let mut derived = false;
+    // The function values lent to libraries whose callers are written.
+    let mut lent = 0;
     loop {
         let p = {
             let reg = cx.reg.borrow();
@@ -805,7 +799,7 @@ fn compile_linked(
                 let body = body.as_ref().map(|o| &o.body);
                 lower_body(log, &p.f, (&p.core_key, body), &p.sig, &cx, p.binds.clone())
             });
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             cx.reg.borrow_mut().mono.done += 1;
             fill_named(&mut m, p.sig.index, body?, &p.f.name)?;
             continue;
@@ -818,7 +812,7 @@ fn compile_linked(
             reg.forks.roots.get(k).cloned().map(|r| (k, r))
         };
         if let Some((k, r)) = fr {
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             let body = emit_here(&mut m, &cx, |log| lower_fork_root(log, &cx, &r, k))?;
             fill_named(&mut m, r.index, body, "fork")?;
             cx.reg.borrow_mut().forks.done += 1;
@@ -831,7 +825,7 @@ fn compile_linked(
             reg.turns.loops.get(k).cloned().map(|t| (k, t))
         };
         if let Some((k, t)) = t {
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             let body = emit_here(&mut m, &cx, |log| turns::lower_turns(log, &cx, &t, k))?;
             fill_named(&mut m, t.index, body, "share turns")?;
             let job = m.reserve_func([cx.width.val(); 2], [cx.width.val()]);
@@ -854,7 +848,7 @@ fn compile_linked(
             reg.shapes.todo.get(reg.shapes.done).cloned()
         };
         if let Some((index, (walk, ty, holes), line)) = sh {
-            cx.subst = HashMap::new();
+            cx.subst = QuickMap::default();
             let body = emit_here(&mut m, &cx, |log| {
                 lower_shape(log, &cx, walk, &ty, &holes, line)
             })?;
@@ -889,6 +883,21 @@ fn compile_linked(
                 &name,
             )?;
             cx.reg.borrow_mut().dispatch.done += 1;
+            continue;
+        }
+        // A library calls one from inside its own call, where nothing can wait, so its caller is
+        // no dispatcher.
+        if let Some(ty) = callbacks.get(lent) {
+            let sig_ty = crate::normalize_fn_sig(ty, &cx.types);
+            if cx.reg.borrow().fnvals.iter().any(|v| v.sig == sig_ty) {
+                let sig = top_level(&cx).caller(&sig_ty, false, 0)?;
+                let (params, results) = cx.wasm_sig(&sig, 0)?;
+                let index = m.reserve_func(params, results);
+                let body = emit_here(&mut m, &cx, |log| lower_dispatcher(log, &cx, &sig_ty, &sig))?;
+                fill_named(&mut m, index, body, format_args!("call back {sig_ty}"))?;
+                m.export(&crate::foreign::callback_export(lent), index);
+            }
+            lent += 1;
             continue;
         }
         // The registry closes once every body is walked, so the two derived walks over it are
@@ -1118,6 +1127,16 @@ fn compile_linked(
             ended(b);
         })
     });
+    // The secret every hash of a key reads, in a program that hashes one: a `parallel` turn
+    // may hash, and calls no host.
+    let keyed: Vec<u32> = (vyrn_frontend::loader::hashers())
+        .filter_map(|n| cx.sigs.get(n).map(|s| s.index))
+        .chain([cx.rt.map_find])
+        .collect();
+    let draws = Some(cx.rt.draw_secret).filter(|&f| m.is_filled(f));
+    if let Some(draw) = draws {
+        m.only_with(draw, keyed);
+    }
     let start = m.func(&[], &[], &[], 0, |b| {
         // First, so the instrument marks every block: `auditInit` allocates its own state and
         // then arms.
@@ -1129,6 +1148,9 @@ fn compile_linked(
             b.addr(table);
             b.ins(&Instruction::Call(init));
             b.instrument_since(at);
+        }
+        if let Some(draw) = draws {
+            b.ins(&Instruction::Call(draw));
         }
         if has_globals {
             b.ins(&Instruction::Call(init_index));
@@ -1548,7 +1570,7 @@ const MAP_INDEX_BYTES: i32 = 16;
 
 /// Which key family a `Map` runs on: 64-bit integers, and any other key that is its
 /// bytes, which the runtime hashes inline; pointers to byte blocks, whose `Hashable`
-/// impl is the runtime's FNV lane; or any other key, hashed and compared
+/// impl is the runtime's text lane; or any other key, hashed and compared
 /// through its type's `Hashable` and `Eq` impls, holding its element stride.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum MapKey {
@@ -1739,9 +1761,9 @@ struct Pending {
     sig: Sig,
     /// The monomorphization the body is lowered under; empty for a lifted lambda
     /// outside any generic.
-    subst: HashMap<String, Bound>,
+    subst: QuickMap<String, Bound>,
     /// The target each `fn`-typed parameter is bound to, by name.
-    binds: HashMap<String, FnBinding>,
+    binds: QuickMap<String, FnBinding>,
     /// The name the core built this body under ([`vyrn_lower::World::body_of`]).
     core_key: String,
 }
@@ -1875,7 +1897,7 @@ struct Oracle {
 #[derive(Clone, Default)]
 struct Sites {
     rows: Vec<SiteKey>,
-    ids: HashMap<SiteKey, u32>,
+    ids: QuickMap<SiteKey, u32>,
 }
 
 type SiteKey = (String, u32, String);
@@ -2305,11 +2327,11 @@ struct Base<'a> {
     /// The width of an address, as `std/runtime/address` declares it.
     width: Width,
     program: &'a Program,
-    types: &'a HashMap<String, TypeDecl>,
+    types: &'a QuickMap<String, TypeDecl>,
     /// The check oracle's host imports and its row labels, under
     /// [`vyrn_lower::check::Mode::Count`]; `None` in every other build.
     oracle: Option<Oracle>,
-    sigs: HashMap<String, Sig>,
+    sigs: QuickMap<String, Sig>,
     /// The function `std/parallel`'s `runTurns` calls ([`turns::lower_jobs`]), in a program that links
     /// `std/parallel/turns`.
     turns_run: Option<u32>,
@@ -2327,10 +2349,10 @@ struct Base<'a> {
     gen: Option<Gen>,
     /// Generic functions by name. They have no index and no body of their own -
     /// only specializations do - so a call to one is a discovery.
-    generics: HashMap<vyrn_frontend::ast::Name, &'a Function>,
+    generics: QuickMap<vyrn_frontend::ast::Name, &'a Function>,
     /// Functions with a `fn`-typed parameter. Like a generic, a call to one is a
     /// discovery.
-    higher_order: HashMap<vyrn_frontend::ast::Name, &'a Function>,
+    higher_order: QuickMap<vyrn_frontend::ast::Name, &'a Function>,
     /// The module's one derived copy over [`Reg::fnvals`]: `(tag, block) -> block`. Filled after
     /// the drain loop, like a dispatcher, because capture layouts are complete only then.
     fnval_copy: u32,
@@ -2338,32 +2360,27 @@ struct Base<'a> {
     fnval_move: u32,
     /// The index of each host import a linked module declares ([`PAR_HOST`]), by the
     /// declaration's name.
-    host: HashMap<&'static str, u32>,
+    host: QuickMap<&'static str, u32>,
     /// The module's one derived RELEASE over that registry: `(tag, block) -> ()`.
     /// The twin of [`Cx::fnval_copy`], reserved and filled beside it.
     fnval_free: u32,
     /// Module state: name -> its fixed address and declared type. Every body sees all
     /// of them; the checker forbids an initializer reading a later global.
-    globals: HashMap<String, (Place, Type)>,
+    globals: QuickMap<String, (Place, Type)>,
     /// The module state that may hold a `read` aggregate argument: each binding that is an
     /// aggregate or owns heap other than a `String`'s bytes. No other storage can: the checker
     /// refuses a `modify` argument that overlaps another, and nothing else names the caller's
     /// storage during the call. [`lower_body`] reads it.
-    aliasing: std::collections::HashSet<String>,
-    /// Module-state `String` accumulators: name -> the address of its ownership word. Present only
-    /// for a global [`vyrn_frontend::own::Ownership::accumulators`] holds, so `g = g + ...`
-    /// grows in place. The local twin is [`Fn_::str_append`]; a global has no local, so its word
-    /// is static.
-    gappend: HashMap<String, u32>,
+    aliasing: vyrn_frontend::hash::QuickSet<String>,
     /// `extern fn` declarations by name: the import's index and the signature the ABI
     /// is read off. A call is the only thing that crosses.
-    externs: HashMap<String, Ext>,
+    externs: QuickMap<String, Ext>,
     /// The functions [`gen_reach`] leaves out of the module. A call to one
     /// refuses at its own site, naming it.
-    skipped: std::collections::HashSet<String>,
+    skipped: vyrn_frontend::hash::QuickSet<String>,
     /// The `std/runtime/memory` intrinsics by linked name: the primitive [`mem_ins`] lowers, and the
     /// declaration that states its types.
-    mem: HashMap<&'a str, (&'a str, &'a Function)>,
+    mem: QuickMap<&'a str, (&'a str, &'a Function)>,
     /// The program's analysis: the release steps placed per function, the `Owned` table they
     /// were decided with, the checker's record (a module-state initializer's type),
     /// and the core's bodies and facts, the only source of the releases this emitter emits.
@@ -2606,7 +2623,7 @@ struct Cx<'a> {
     caches: RefCell<Caches>,
     /// The monomorphization whose body is being lowered; empty for an ordinary
     /// function.
-    subst: HashMap<String, Bound>,
+    subst: QuickMap<String, Bound>,
     reg: RefCell<Reg>,
     /// The lookups [`merge`] checks, made since the last [`emit`] began.
     queries: RefCell<Vec<Query>>,
@@ -2626,7 +2643,7 @@ impl<'a> Cx<'a> {
         Cx {
             base,
             caches: RefCell::default(),
-            subst: HashMap::new(),
+            subst: QuickMap::default(),
             reg: RefCell::new(reg),
             queries: RefCell::default(),
         }
@@ -2638,7 +2655,7 @@ struct Made<'t> {
     module: Module,
     translate: Translate<'t>,
     /// Its answers, by the translator's name and the code.
-    translated: HashMap<(String, String), Arc<Vec<u8>>>,
+    translated: QuickMap<(String, String), Arc<Vec<u8>>>,
 }
 
 impl std::ops::Deref for Made<'_> {
@@ -2823,8 +2840,8 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         key: Key,
         f: Arc<Function>,
-        subst: HashMap<String, Bound>,
-        binds: HashMap<String, FnBinding>,
+        subst: QuickMap<String, Bound>,
+        binds: QuickMap<String, FnBinding>,
         core_key: String,
     ) -> Result<Sig, String> {
         if let Some(p) = (self.reg.borrow().mono.insts.iter()).find(|p| p.key == key) {
@@ -2918,7 +2935,7 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         f: &'a Function,
         type_args: Vec<Bound>,
-        subst: HashMap<String, Bound>,
+        subst: QuickMap<String, Bound>,
         targets: Vec<FnTarget>,
     ) -> Result<Sig, String> {
         let (sf, binds) = ho_shell(self, f, &subst, &targets);
@@ -2939,7 +2956,7 @@ impl<'a> Cx<'a> {
         m: &mut Log,
         f: &'a Function,
         type_args: Vec<Bound>,
-        subst: HashMap<String, Bound>,
+        subst: QuickMap<String, Bound>,
     ) -> Result<Sig, String> {
         let core_key = vyrn_lower::spell(&f.name, &type_args);
         self.enqueue(
@@ -2947,7 +2964,7 @@ impl<'a> Cx<'a> {
             Key::Generic(f.name.to_string(), type_args),
             Arc::new(instance_shell(f, &subst)),
             subst,
-            HashMap::new(),
+            QuickMap::default(),
             core_key,
         )
     }
@@ -3370,6 +3387,8 @@ fn mem_ins(
         "site" if cx.profile => return Some(crate::paths::made(SITE, w)),
         "site" => return Some((vec![], vec![I::Drop, I::I32Const(0)])),
         "utf8Table" => w.konst(rt.utf8d as u32),
+        "hashSecret" => return Some(heap_word(w, "Heap.secret")),
+        "hashFactor" => return Some(heap_word(w, "Heap.factor")),
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
         // `VYRN_FIXED_SEED`; each reader takes the interned key of its fixing variable.
         "hostNowMillis" => return clock(rt.fixed_time, rt.now_millis),
@@ -3546,10 +3565,7 @@ struct Fn_<'a, 'p> {
     /// Reusable scratch, taken on first use. Every use is a set immediately
     /// followed by the reads that consume it, so one pair suffices however
     /// deeply expressions nest.
-    scratch: HashMap<(ValType, u8), u32>,
-    /// The release steps placed at every exit of this body, keyed by the node the exit is at.
-    /// Read, never derived.
-    placed: HashMap<(ExitKind, NodeId), Vec<(NodeId, Option<Vec<String>>)>>,
+    scratch: QuickMap<(ValType, u8), u32>,
     /// Each `region` open in this body, outermost first, so an exit edge knows the arena
     /// scopes it leaves. The runtime counter is dynamic; this is the part this body's own `br`s
     /// unwind past.
@@ -3561,12 +3577,7 @@ struct Fn_<'a, 'p> {
     dup: Dup,
     /// Inside a specialization, each `fn`-typed parameter's direct-call target. Empty in
     /// an ordinary function, so no function table exists.
-    fn_binds: HashMap<String, FnBinding>,
-    /// wasm local holding the accumulator's pointer -> the frame slot holding its
-    /// ownership flag. Keyed by local index rather than by name because the
-    /// local IS the binding: two `let out`s in one body are two accumulators, and
-    /// a global (a `Place::Static`) never gets an entry at all.
-    str_append: HashMap<u32, u32>,
+    fn_binds: QuickMap<String, FnBinding>,
     dest_used: bool,
     /// Set right before a call whose [`Ret::Words`] result the caller takes off the operand
     /// stack; [`Fn_::out_ptr`] clears it.
@@ -3669,13 +3680,11 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
         words: None,
         entry: 0,
         blocks: Vec::new(),
-        scratch: HashMap::new(),
-        placed: HashMap::new(),
+        scratch: QuickMap::default(),
         regions: Vec::new(),
         rel_holes: Vec::new(),
         dup: Dup::Fresh,
-        fn_binds: HashMap::new(),
-        str_append: HashMap::new(),
+        fn_binds: QuickMap::default(),
         dest_used: false,
         words_wanted: false,
         owner: String::new(),
@@ -3711,32 +3720,7 @@ fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Fra
             }
         }
     }
-    // The accumulator owns its buffer unless its initializer's row stores a static value: a
-    // literal, or a checked one, which lives in the data segment.
-    let stores_static = |g: &str| {
-        from_core.is_some_and(|c| {
-            c.stmts.iter().any(|s| match s {
-                St::Store {
-                    place: vyrn_frontend::core::Place::Global(n),
-                    value,
-                    ..
-                } if n == g => match value {
-                    Val::Lit(l) => matches!(l, Lit::Str(_)),
-                    Val::Name(t) => matches!(c.names[t.index()].not_owned, Some(NotOwned::Static)),
-                },
-                _ => false,
-            })
-        })
-    };
     for g in &program.globals {
-        if let Some(&at) = cx.gappend.get(&g.name) {
-            // A kept accumulator's buffer is copied by the first append: what its entry
-            // knew of the buffer is not kept.
-            let owns = g.held.is_none() && !stores_static(&g.name);
-            b.addr(at)
-                .ins(&Instruction::I32Const(owns as i32))
-                .ins(&Instruction::I32Store(word()));
-        }
         // One frame holds every initializer's temporaries; checking per global names the one
         // that crossed the bound.
         frame_fits(&b, &g.name, g.line)?;
@@ -3777,7 +3761,7 @@ fn lower_globals_teardown(
 /// Lowers the declared function `f`, which [`Cx::sigs`] holds.
 fn lower_fn(m: &mut Log, f: &Function, cx: &Cx<'_>) -> Result<Frame, String> {
     let sig = &cx.sigs[f.name.as_str()];
-    lower_body(m, f, (&f.name, None), sig, cx, HashMap::new())
+    lower_body(m, f, (&f.name, None), sig, cx, QuickMap::default())
 }
 
 /// Fills function `index` with `body` and, in a named build
@@ -3929,7 +3913,7 @@ fn lower_body(
     (key, body): (&str, Option<&vyrn_frontend::core::Body>),
     sig: &Sig,
     cx: &Cx<'_>,
-    binds: HashMap<String, FnBinding>,
+    binds: QuickMap<String, FnBinding>,
 ) -> Result<Frame, String> {
     let sig = sig.clone();
     let (params, results) = cx.wasm_sig(&sig, f.line)?;
@@ -3980,11 +3964,6 @@ fn lower_body(
         dest,
         words,
         entry: params.len() as u32,
-        // The release order, decided in `own::place_body`.
-        placed: (cx.world.fn_id(&owner))
-            .and_then(|id| cx.world.ownership.releases.get(&id))
-            .map(|steps| vyrn_frontend::own::placed(steps))
-            .unwrap_or_default(),
         fn_binds: binds,
         owner,
         core_key: key.to_string(),
@@ -4008,7 +3987,8 @@ fn lower_body(
     // host and a generator's driver pass their own out-pointer, so an `export` or `gen` function
     // with an aggregate result copies it. Otherwise
     // the prologue copies the parameter into a slot of its own. A `modify` parameter that is one
-    // word is loaded into a local here and stored back at the epilogue.
+    // word is loaded into a local here. One that owns heap is stored back at each write
+    // ([`Frame::mirror`]), any other at the epilogue.
     let stores = match core.as_ref().and_then(|c| cx.world.state_use(c.id?)) {
         _ if cx.aliasing.is_empty() => false,
         // A frame the effect judgment did not answer for may do anything.
@@ -4051,7 +4031,12 @@ fn lower_body(
             b.ins(&Instruction::LocalGet(local));
             b.ins(&cx.load(&p.ty, 0));
             b.ins(&Instruction::LocalSet(own));
-            copy_out.push((local, own, p.ty.clone()));
+            // A program that serves runs on after a trap. An array or map whose block moved must
+            // not leave its old block in the caller's place then.
+            match cx_fn.owns_heap(&p.ty) {
+                true => b.mirror(own, local, cx.store(&p.ty, 0)),
+                false => copy_out.push((local, own, p.ty.clone())),
+            }
             Place::Local(own)
         } else {
             match &r {
@@ -4211,7 +4196,7 @@ fn core_target_of(cx: &Cx<'_>, b: &FnBinding) -> Option<Target> {
 fn core_body<'c>(
     key: &str,
     f: &Function,
-    binds: &HashMap<String, FnBinding>,
+    binds: &QuickMap<String, FnBinding>,
     cx: &'c Cx<'_>,
 ) -> Option<Cow<'c, vyrn_frontend::core::Body>> {
     let body = cx.world.emitted_of(key)?;
@@ -4660,7 +4645,7 @@ fn lower_dispatcher(m: &mut Log, cx: &Cx<'_>, sig_ty: &Type, dsig: &Sig) -> Resu
 
     let variants: Vec<(usize, FnVal)> = (cx.reg.borrow().fnvals.iter())
         .enumerate()
-        .filter(|(_, v)| v.sig == *sig_ty)
+        .filter(|(_, v)| v.sig == *sig_ty && (dsig.waits || !v.target.sig.waits))
         .map(|(i, v)| (i, v.clone()))
         .collect();
     let arm_ty = match (&dsig.ret, wait) {
@@ -5978,103 +5963,6 @@ impl<'p> Fn_<'_, 'p> {
         })
     }
 
-    /// Writes the ownership word of the accumulator in wasm local `l` to the frame slot at `at`.
-    /// The core walk calls it at the accumulator's `let`, keyed by its node `site`.
-    ///
-    /// The word says whether this path allocated the buffer. `0` means no (a data-segment
-    /// literal, a `concat` or call result), so the buffer may be aliased and is not grown in
-    /// place. It lives in the frame because the runtime helper writes it back and a wasm local
-    /// has no address. Emitting it at the `let` resets it on every trip through a loop.
-    ///
-    /// It starts owned only when this `let` owns its initializer: `let mut s = r.name` is a
-    /// borrow, and a `literal` initializer is a data-segment address that must not grow.
-    fn str_append_shadow(&mut self, b: &mut Frame, l: u32, at: u32, site: NodeId, literal: bool) {
-        let owns = !literal && self.releases_whole(site);
-        self.str_append.insert(l, at);
-        b.ins(&Instruction::LocalGet(b.base()))
-            .ins(&Instruction::I32Const(owns as i32))
-            .ins(&Instruction::I32Store(word_at(at)));
-    }
-
-    /// Grows `s = s + a + b` in place: one runtime `strAppend` per part into `place`, whose
-    /// ownership word is at `own`. `parts` are the operands.
-    ///
-    /// If the word is 0, the first append copies out of the buffer and abandons it. A general
-    /// store resets the word, so an owned buffer would leak. Where `owned_here`, the word and the
-    /// old pointer are saved first, and the old buffer is freed afterwards if the word was 0;
-    /// `free` refuses an interned literal by its class word.
-    ///
-    /// The helper returns the pointer to store, because a wasm local has no address. A global's
-    /// fixed address is pushed before the call so the result lands on top of it.
-    #[allow(clippy::too_many_arguments)]
-    fn append_in_place(
-        &mut self,
-        m: &mut Log,
-        b: &mut Frame,
-        place: Place,
-        own: Place,
-        owned_here: bool,
-        parts: &[(Val, Capability)],
-        line: usize,
-    ) -> Result<(), String> {
-        let taken = if owned_here {
-            let f0 = b.local(ValType::I32);
-            let op = b.addr_local();
-            own.addr(b, 0)
-                .ok_or_else(|| defect("an append flag with no address", line))?;
-            b.ins(&Instruction::I32Load(word()))
-                .ins(&Instruction::LocalSet(f0));
-            match place {
-                Place::Local(l) => {
-                    b.ins(&Instruction::LocalGet(l));
-                }
-                Place::Static(at) => {
-                    b.addr(at).load_addr(0);
-                }
-                Place::Slot(_) | Place::Words(_) => {
-                    return unsupported("an in-place append into a slot", line)
-                }
-            }
-            b.ins(&Instruction::LocalSet(op));
-            Some((f0, op))
-        } else {
-            None
-        };
-        for (v, _) in parts {
-            match place {
-                Place::Local(l) => {
-                    own.addr(b, 0)
-                        .ok_or_else(|| defect("an append flag with no address", line))?;
-                    b.ins(&Instruction::LocalGet(l));
-                    self.core_val(m, b, v, &Type::string(), line)?;
-                    b.ins(&Instruction::Call(self.cx.rt.str_append));
-                    b.ins(&Instruction::LocalSet(l));
-                }
-                Place::Static(at) => {
-                    b.addr(at);
-                    own.addr(b, 0)
-                        .ok_or_else(|| defect("an append flag with no address", line))?;
-                    b.addr(at).load_addr(0);
-                    self.core_val(m, b, v, &Type::string(), line)?;
-                    b.ins(&Instruction::Call(self.cx.rt.str_append));
-                    b.store_addr(0);
-                }
-                Place::Slot(_) | Place::Words(_) => {
-                    return unsupported("an in-place append into a slot", line)
-                }
-            }
-        }
-        if let Some((f0, op)) = taken {
-            b.ins(&Instruction::LocalGet(f0))
-                .ins(&Instruction::I32Eqz)
-                .ins(&Instruction::If(BlockType::Empty))
-                .ins(&Instruction::LocalGet(op))
-                .ins(&Instruction::Call(self.cx.rt.free))
-                .ins(&Instruction::End);
-        }
-        Ok(())
-    }
-
     fn field_of(&self, ty: &Type, field: &str, line: usize) -> Result<(u32, Type), String> {
         // The case of a union and its words, and an element of a fixed array, as a caller that
         // copies a value cell by cell names them
@@ -6490,7 +6378,7 @@ impl<'p> Fn_<'_, 'p> {
 
     /// The signature of `decl`'s generated function `name` at the instance `ty` is.
     fn rule_sig(&self, m: &mut Log, decl: &TypeDecl, ty: &Type, name: &str) -> Option<Sig> {
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         if !decl.type_params.is_empty() {
             let args = decl.type_params.iter().filter_map(|p| p.bound().arg());
             let own = Type::App(Head::Decl(decl.name.as_str().into()), args.collect());
@@ -6549,7 +6437,8 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// A String operator on two stacked operands: `+` concatenates into the `region`'s arena,
-    /// and a comparison tests the sign of a byte compare.
+    /// `==` and `!=` ask whether the bytes are the same, and an order tests the sign of a byte
+    /// compare.
     fn str_bin(&mut self, b: &mut Frame, op: BinOp, line: usize) -> Result<Type, String> {
         if op == BinOp::Add {
             self.arena_route(b, true);
@@ -6557,10 +6446,75 @@ impl<'p> Fn_<'_, 'p> {
             self.arena_route(b, false);
             return Ok(Type::string());
         }
+        if let BinOp::Eq | BinOp::NotEq = op {
+            b.ins(&Instruction::Call(self.cx.rt.str_same));
+            if op == BinOp::NotEq {
+                b.ins(&Instruction::I32Eqz);
+            }
+            return Ok(Type::Bool);
+        }
         b.ins(&Instruction::Call(self.cx.rt.strcmp));
         b.ins(&Instruction::I32Const(0));
         b.ins(&cmp_i32(op).ok_or_else(|| gap(&format!("`{op:?}` on strings"), line))?);
         Ok(Type::Bool)
+    }
+
+    /// `s + a + b` put back into `s` ([`Fn_::core_appends`]): one runtime call per part, each
+    /// on the buffer the last one left. A later part that may be `s` itself would read the
+    /// buffer after it grew, so the parts are then joined first.
+    fn str_append(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        args: &[(Val, Capability)],
+        line: usize,
+    ) -> Result<Type, String> {
+        let [(to, _), parts @ ..] = args else {
+            return internal("an append to nothing", line);
+        };
+        let apart = parts.iter().skip(1).all(|(v, _)| self.text_apart(v, to));
+        self.core_val(m, b, to, &Type::string(), line)?;
+        if apart {
+            for (v, _) in parts {
+                self.core_val(m, b, v, &Type::string(), line)?;
+                b.ins(&Instruction::Call(self.cx.rt.str_append));
+            }
+            return Ok(Type::string());
+        }
+        self.str_join(m, b, parts, line)?;
+        let joined = self.scratch(b, self.cx.width.val(), 3);
+        b.ins(&Instruction::LocalTee(joined))
+            .ins(&Instruction::Call(self.cx.rt.str_append))
+            .ins(&Instruction::LocalGet(joined))
+            .ins(&Instruction::Call(self.cx.rt.free));
+        Ok(Type::string())
+    }
+
+    /// Whether the text `v` is certainly another one than the text `to`: a literal, a text this
+    /// body made, or one read out of another name of this body.
+    fn text_apart(&self, v: &Val, to: &Val) -> bool {
+        let (Val::Name(v), Val::Name(to)) = (v, to) else {
+            return true;
+        };
+        let info = &self.body().names[v.index()];
+        let made = matches!(self.one_let(*v), Some(Rhs::Call { .. } | Rhs::Prim(..)));
+        if made && !matches!(info.not_owned, Some(NotOwned::Borrow(_))) {
+            return true;
+        }
+        matches!((self.text_root(*v), self.text_root(*to)), (Some(a), Some(b)) if a != b)
+    }
+
+    /// The name of this body a text is read out of, a parameter or a value made here. `None`
+    /// for module state, which a parameter may be too, and for what no row tells.
+    fn text_root(&self, mut n: Name) -> Option<Name> {
+        loop {
+            n = match self.one_let(n) {
+                Some(Rhs::Read(p)) => p.root()?,
+                Some(Rhs::Val(Val::Name(v))) => *v,
+                Some(_) => return Some(n),
+                None => return self.body().params.contains(&n).then_some(n),
+            };
+        }
     }
 
     /// An interpolation's pieces, each a `String`, joined into one fresh `String` in the
@@ -7382,18 +7336,23 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Spills the scalar in local `l` to a slot and pushes its address for a `modify`
-    /// parameter. [`reload`] writes it back into `l` after the call.
+    /// parameter. [`reload`] writes it back into `l` after the call. A `modify` parameter of this
+    /// body whose place holds the same value passes that place on.
     fn spill(&self, b: &mut Frame, l: u32, ty: &Type, line: usize) -> Result<Spill, String> {
         let Repr::Scalar(_) = self.cx.repr(ty, line)? else {
             return unsupported("a `modify` argument in a local", line);
         };
+        if let Some(at) = b.mirrored(l) {
+            b.ins(&Instruction::LocalGet(at));
+            return Ok((l, at, self.cx.load(ty, 0)));
+        }
         let l2 = self.cx.layout(ty, line)?;
         let off = b.alloc(l2.size, l2.align);
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(l));
         b.ins(&self.cx.store(ty, off));
         b.slot(off);
-        Ok((l, self.cx.load(ty, off)))
+        Ok((l, b.base(), self.cx.load(ty, off)))
     }
 
     /// The line of this body's lambda literal under a closure row's key
@@ -7478,7 +7437,7 @@ impl<'p> Fn_<'_, 'p> {
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
         under.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut binds = HashMap::new();
+        let mut binds = QuickMap::default();
         for (source, t) in fns {
             let Some(target) = self.core_target(t) else {
                 return internal("a captured function with no target", line);
@@ -7576,17 +7535,7 @@ impl<'p> Fn_<'_, 'p> {
                         }
                         b.ins(&self.cx.store(ty, k));
                     }
-                    Repr::Agg(fl) => {
-                        at.addr(b, 0);
-                        self.part(m, b, caps, i, ty, line)?;
-                        b.copy_of(&fl);
-                        if dup {
-                            let a = b.addr_local();
-                            at.addr(b, 0);
-                            b.ins(&Instruction::LocalSet(a));
-                            self.copy_at(m, b, a, ty, line)?;
-                        }
-                    }
+                    Repr::Agg(fl) => self.own_part(m, b, at, caps, i, ty, &fl, line)?,
                     Repr::Unit => return unsupported("a captured Unit value", line),
                 }
             }
@@ -7607,6 +7556,43 @@ impl<'p> Fn_<'_, 'p> {
         }
         b.ins(&Instruction::I64Store(at(0)));
         Ok(())
+    }
+
+    /// Writes the aggregate part `i`, laid out as `l`, into `to`, which then owns it.
+    #[allow(clippy::too_many_arguments)]
+    fn own_part(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        to: Dest,
+        parts: &[Val],
+        i: usize,
+        ty: &Type,
+        l: &Layout,
+        line: usize,
+    ) -> Result<(), String> {
+        to.addr(b, 0);
+        self.part(m, b, parts, i, ty, line)?;
+        b.copy_of(l);
+        if self.dups(ty) {
+            let a = b.addr_local();
+            to.addr(b, 0);
+            b.ins(&Instruction::LocalSet(a));
+            self.copy_at(m, b, a, ty, line)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the lambda `key` only calls the function of type `sig_ty` it captures
+    /// ([`vyrn_frontend::core::Body::forwards`]), so the captured value stands for it.
+    fn forwards(&self, key: &str, sig_ty: &Type) -> bool {
+        let Some(body) = self.cx.world.emitted_of(key) else {
+            return false;
+        };
+        body.forwards().is_some_and(|f| {
+            let ty = self.cx.sub(&body.names[f.index()].ty);
+            crate::normalize_fn_sig(&ty, &self.cx.types) == *sig_ty
+        })
     }
 
     /// Returns the target a stored lambda calls.
@@ -7631,20 +7617,7 @@ impl<'p> Fn_<'_, 'p> {
         {
             return Ok(s.clone());
         }
-        let Type::Fn(ptys, ret) = sig_ty else {
-            return internal("a dispatcher for a non-function type", line);
-        };
-        let mut params = vec![sig_ty.clone()];
-        params.extend(ptys.iter().cloned());
-        let s = Sig {
-            index: 0,
-            modify: vec![false; params.len()],
-            params,
-            ret: self.cx.ret(ret, line)?,
-            ret_ty: (**ret).clone(),
-            in_place: None,
-            waits: self.cx.world.waits_through(sig_ty),
-        };
+        let s = self.caller(sig_ty, self.cx.world.waits_through(sig_ty), line)?;
         let (wp, wr) = self.cx.wasm_sig(&s, line)?;
         let sig = Sig {
             index: m.func(Owner::Dispatch(wp, wr)),
@@ -7652,6 +7625,23 @@ impl<'p> Fn_<'_, 'p> {
         };
         (self.cx.reg.borrow_mut().dispatch.sigs).push((sig_ty.clone(), sig.clone()));
         Ok(sig)
+    }
+
+    /// The signature of what calls a function value of `sig_ty`: the value, then its arguments.
+    fn caller(&self, sig_ty: &Type, waits: bool, line: usize) -> Result<Sig, String> {
+        let Type::Fn(ptys, ret) = sig_ty else {
+            return internal("a dispatcher for a non-function type", line);
+        };
+        let params: Vec<Type> = [sig_ty].into_iter().chain(ptys).cloned().collect();
+        Ok(Sig {
+            index: 0,
+            modify: vec![false; params.len()],
+            params,
+            ret: self.cx.ret(ret, line)?,
+            ret_ty: (**ret).clone(),
+            in_place: None,
+            waits,
+        })
     }
 
     /// Emits `.length` or `.byteLength`, consuming the receiver already on the stack.
@@ -10844,16 +10834,6 @@ impl<'p> Fn_<'_, 'p> {
             }
         })
     }
-
-    /// Whether a placed row releases the value at `key` whole. The type's release table says
-    /// a release exists; only a row says one runs here. A construct that took its scrutinee
-    /// has no row, so it frees the boxes its binders came out of (`releaseacrossexit`'s
-    /// `overIfLet`).
-    fn releases_whole(&self, key: NodeId) -> bool {
-        self.placed
-            .values()
-            .any(|rows| rows.iter().any(|(binding, _)| *binding == key))
-    }
 }
 
 /// A Map is two parallel growable buffers in first-insertion order, plus a hash index
@@ -11045,6 +11025,55 @@ impl<'p> Fn_<'_, 'p> {
         Ok(mty.clone())
     }
 
+    /// `insert(m, miss, k, v)` of `std/map`: an entry for the key `k`, which the map at `hdr`
+    /// does not hold, with a copy of the key and the value `v`. `miss` is what `find` answered.
+    /// Pushes the position.
+    #[allow(clippy::too_many_arguments)]
+    fn map_insert(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        hdr: u32,
+        mty: &Type,
+        miss: &Val,
+        key: &Val,
+        value: &Val,
+        line: usize,
+    ) -> Result<Type, String> {
+        let Some((key_t, val)) = self.cx.resolve(mty).into_map() else {
+            return unsupported(&format!("`insert` on `{mty}`"), line);
+        };
+        let (k, l, mk) = self.map_key_local(m, b, mty, key, line)?;
+        let r = self.cx.repr(&val, line)?;
+        let Some(v) = r.val(self.cx.width) else {
+            return unsupported("a Map of Unit", line);
+        };
+        let v = b.local(v);
+        self.core_val(m, b, value, &val, line)?;
+        b.ins(&Instruction::LocalSet(v));
+        let idx = b.local(ValType::I32);
+        self.core_val(m, b, miss, &Type::Int, line)?;
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::LocalSet(idx));
+        let esz = self.stride(&val, line)? as i32;
+        self.map_append(b, hdr, &l, idx, mk, esz);
+        self.map_store_key(m, b, k, mk, &key_t, true, line)?;
+        self.map_val_addr(b, hdr, &l, idx, esz);
+        b.ins(&Instruction::LocalGet(v));
+        match &r {
+            Repr::Scalar(_) => {
+                b.ins(&self.cx.store(&val, 0));
+            }
+            Repr::Agg(vl) => {
+                b.copy(vl.size);
+            }
+            Repr::Unit => return unsupported("a Map of Unit", line),
+        }
+        b.ins(&Instruction::LocalGet(idx));
+        b.ins(&Instruction::I64ExtendI32S);
+        Ok(Type::Int)
+    }
+
     /// `m[k] = v`: update in place on a hit, append on a miss. `hdr` holds the header address.
     /// The caller decides `drop_old`, whether the store may release the old value, because a
     /// value that names the map could name the bytes this frees.
@@ -11194,10 +11223,7 @@ impl<'p> Fn_<'_, 'p> {
         let ks = mk.stride(self.cx.width);
         let (s, ent, cand) = (b.local(ValType::I32), b.local(ValType::I32), b.addr_local());
         self.call_key_impl(m, b, prelude::Role::Hashable, key_t, &[k], line)?;
-        // As `std/runtime`'s `mapStored` makes it.
-        b.ins(&Instruction::I32WrapI64);
-        b.ins(&Instruction::I32Const(i32::MIN));
-        b.ins(&Instruction::I32Or);
+        b.ins(&Instruction::Call(self.cx.rt.map_own_hash));
         b.ins(&Instruction::LocalTee(idx));
         b.ins(&Instruction::LocalSet(s));
         // A map that never grew has no index to probe.
@@ -11520,9 +11546,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok((k, l, mk))
     }
 
-    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack. Where the
-    /// row `takes` the entry, its owner frees the box of a value wider than a word, so
-    /// the box is one of its own.
+    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack.
     fn map_at(
         &mut self,
         m: &mut Log,
@@ -11530,7 +11554,6 @@ impl<'p> Fn_<'_, 'p> {
         mty: &Type,
         val: &Type,
         key: &Val,
-        takes: bool,
         line: usize,
     ) -> Result<Type, String> {
         let esz = self.stride(val, line)? as i32;
@@ -11571,17 +11594,7 @@ impl<'p> Fn_<'_, 'p> {
             Word::Boxed => {
                 b.ins(&Instruction::LocalGet(b.base()));
                 self.map_val_addr(b, hdr, &l, idx, esz);
-                match takes {
-                    true => {
-                        if !matches!(self.cx.repr(val, line)?, Repr::Agg(_)) {
-                            b.ins(&self.cx.load(val, 0));
-                        }
-                        self.box_value(b, val, line)?;
-                    }
-                    false => {
-                        b.i64_of_addr();
-                    }
-                }
+                b.i64_of_addr();
                 b.ins(&Instruction::I64Store(at(off + ol.fields[1])));
             }
             _ => {
@@ -12617,14 +12630,14 @@ fn cmp_i32(op: BinOp) -> Option<Instruction<'static>> {
     )
 }
 
-/// A scalar spilled for a `modify` call: its local and the load of its slot from the frame
-/// base ([`Fn_::spill`]).
-type Spill = (u32, Instruction<'static>);
+/// A scalar spilled for a `modify` call: its local, the local of an address and the load of its
+/// slot from there ([`Fn_::spill`]).
+type Spill = (u32, u32, Instruction<'static>);
 
 /// Write each spilled scalar back into its local after the call.
 fn reload(b: &mut Frame, spilled: &[Spill]) {
-    for (l, load) in spilled {
-        b.ins(&Instruction::LocalGet(b.base()));
+    for (l, at, load) in spilled {
+        b.ins(&Instruction::LocalGet(*at));
         b.ins(load);
         b.ins(&Instruction::LocalSet(*l));
     }
@@ -12644,8 +12657,8 @@ fn wasm_types(ws: &[RtWord], w: Width) -> Vec<ValType> {
 }
 
 struct VyrnRt {
-    index: HashMap<&'static str, u32>,
-    filled: std::collections::HashSet<&'static str>,
+    index: QuickMap<&'static str, u32>,
+    filled: vyrn_frontend::hash::QuickSet<&'static str>,
 }
 
 impl VyrnRt {
@@ -12792,6 +12805,22 @@ fn arena_on(w: Width) -> u32 {
 /// names ([`Dup::Moved`]).
 fn moved_by(w: Width) -> u32 {
     part("Heap.moved", w)
+}
+
+/// Where a module of this backend keeps the word that says its hashes have a secret, and a value
+/// for it: `std/runtime`'s `drawSecret` then draws none, so each run counts the same.
+pub fn known_secret(w: Width) -> (usize, [u8; 8]) {
+    let word = 0x1319_8a2e_0370_7345_u64;
+    (
+        (STATICS_LIMIT + part("Heap.factor", w)) as usize,
+        word.to_le_bytes(),
+    )
+}
+
+/// What [`mem_ins`] gives for the read of an `Int64` word of the heap's.
+fn heap_word(w: Width, path: &str) -> (Vec<Instruction<'static>>, Vec<Instruction<'static>>) {
+    let at = w.konst(STATICS_LIMIT + part(path, w));
+    (vec![at], vec![Instruction::I64Load(mem_arg(0, 3))])
 }
 
 /// Offset from `heapBase()` of whether the program ends (`std/runtime`'s `exited`).
@@ -12963,31 +12992,6 @@ fn core_lane(args: &[(Val, vyrn_frontend::ast::Capability)], i: usize, lanes: i6
     }
 }
 
-/// The module-state binding a receiver reads, where `n` is a read of one that a `@strAppend`
-/// row grows ([`NameInfo::grows`]).
-fn core_global(body: &vyrn_frontend::core::Body, n: Name) -> Option<&str> {
-    if !body.names[n.index()].grows {
-        return None;
-    }
-    let mut lets = Vec::new();
-    for s in &body.stmts {
-        core_lets(s, &mut lets);
-    }
-    lets.iter().find_map(|(m, rhs)| match rhs {
-        Rhs::Read(vyrn_frontend::core::Place::Global(g)) if *m == n => Some(g.as_str()),
-        _ => None,
-    })
-}
-
-/// Clears an accumulator's ownership word at `own`: the place holds a
-/// pointer a store put there, which this path did not allocate, so the next
-/// append copies rather than grows ([`Fn_::append_in_place`]).
-fn disown(b: &mut Frame, own: Place) {
-    own.addr(b, 0);
-    b.ins(&Instruction::I32Const(0))
-        .ins(&Instruction::I32Store(word()));
-}
-
 /// The specification row of the builtin a call row names, or `None` where the row names a
 /// function this program declares or a callee with no row.
 fn core_builtin(cx: &Cx, callee: &str, kind: Callee) -> Option<&'static Spec> {
@@ -13043,6 +13047,8 @@ struct Walked {
     /// The check rows walked so far, in row order, and whether a construct ran each
     /// ([`core_check`]).
     checks: Vec<(Check, bool)>,
+    /// How many of the first of them have all run.
+    ran: usize,
     /// Whether each name lives in wasm locals ([`Fn_::core_flats`]).
     flat: Vec<bool>,
     /// The name built in the caller's storage ([`Fn_::core_home`]).
@@ -13052,6 +13058,8 @@ struct Walked {
     back: Option<vyrn_frontend::core::Place>,
     /// Whether a push wrote its field, for the store after it.
     pushed: bool,
+    /// Whether the append being written grows its receiver ([`Fn_::core_appends`]).
+    append: bool,
 }
 
 mod slots {
@@ -13370,10 +13378,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             picks: Vec::new(),
             pulled: vec![None; core.names.len()],
             checks: Vec::new(),
+            ran: 0,
             flat: Vec::new(),
             home: None,
             back: None,
             pushed: false,
+            append: false,
         };
         self.core_w.flat = self.core_flats();
         self.core_w.home = self.core_home();
@@ -13723,6 +13733,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.core_join_slot(b, *n, *line)?;
                 }
             }
+            self.core_w.append = self.core_appends(ss, i);
+            // An append that grew the place's own buffer left nothing to release.
+            let grown = matches!(s, St::Store { .. }) && self.core_appended(ss, i);
             match s {
                 // A receiver rebuilt in place: the result is the receiver's
                 // own storage, so the name takes the receiver's place.
@@ -13734,40 +13747,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 ) if self.core_rebuild(rhs) => {
                     let line = body.names[n.index()].line;
                     self.core_w.back = self.core_back_field(ss, i);
-                    let Some(((Arg::Val(Val::Name(x)), _), rest)) = args.split_first() else {
+                    let Some((Arg::Val(Val::Name(x)), _)) = args.first() else {
                         return internal("a rebuild of no named receiver", line);
                     };
-                    let Some(rest) = arg_vals(rest) else {
-                        return internal("a rebuild with a place argument", line);
-                    };
-                    if body.names[x.index()].grows {
-                        // `@strAppend`: the store after it states whether the
-                        // buffer the accumulator held is this path's to free.
-                        let Some(St::Store { releases, .. }) =
-                            ss.get(i + 1 + drops_ahead(ss[i + 1..].iter()))
-                        else {
-                            return internal("an append with no store", line);
-                        };
-                        // Module state grows at its fixed address, with the
-                        // word the module reserved for it.
-                        let (place, own) = match core_global(body, *x) {
-                            Some(g) => match (self.global(g, line)?.0, self.cx.gappend.get(g)) {
-                                (at @ Place::Static(_), Some(&word)) => (at, Place::Static(word)),
-                                _ => return internal("an append with no ownership word", line),
-                            },
-                            None => {
-                                let Some((Place::Local(l), _)) = self.core_place(*x) else {
-                                    return internal("an append into a place with no local", line);
-                                };
-                                let Some(&at) = self.str_append.get(&l) else {
-                                    return internal("an append with no ownership word", line);
-                                };
-                                (Place::Local(l), Place::Slot(at))
-                            }
-                        };
-                        self.append_in_place(m, b, place, own, *releases, &rest, line)?;
-                        self.core_w.at[n.index()] = self.core_place(*x);
-                    } else {
+                    {
                         let ty =
                             self.core_call(m, b, callee, *kind, &[], &[], args, None, None, line)?;
                         let back = self.core_rebuilt(ss, i + 1 + drops_ahead(ss[i + 1..].iter()));
@@ -13852,7 +13835,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 St::Store { .. } if self.core_rebuilt(ss, i).is_some() => {}
                 // A module-state receiver is read at its address by the
                 // append, and by nothing else.
-                St::Let(n, _) if core_global(body, *n).is_some() => {}
                 St::Let(n, rhs @ Rhs::Val(_)) if self.core_flat(n) => {
                     self.core_call_words(m, b, *n, rhs, body.names[n.index()].line)?;
                 }
@@ -14056,8 +14038,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     n,
                     rhs @ (Rhs::Call { .. }
                     | Rhs::Prim(..)
-                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))
-                    | Rhs::Take(vyrn_frontend::core::Place::Key(..))),
+                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))),
                 ) if self.core_agg_call(rhs) => {
                     let line = body.names[n.index()].line;
                     if self.core_flat(n) {
@@ -14130,8 +14111,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 line,
                             )?;
                         }
-                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
-                        | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
+                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
                             let (mty, off) = self.core_addr(m, b, base, line)?;
                             self.core_step(b, off);
                             let mty = self.cx.resolve(&mty);
@@ -14139,8 +14119,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 return internal("a key read of no map", line);
                             };
                             let val = val.clone();
-                            let takes = matches!(rhs, Rhs::Take(_));
-                            self.map_at(m, b, &mty, &val, k, takes, line)?;
+                            self.map_at(m, b, &mty, &val, k, line)?;
                         }
                         Rhs::Prim(op, vs, _) => _ = self.core_prim(m, b, op, vs, line)?,
                         _ => return internal("an aggregate row that is no call", line),
@@ -14206,10 +14185,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     };
                     b.ins(&Instruction::LocalSet(l));
                     self.core_bind(b, *n, place, info.ty.clone());
-                    if let (true, Some(site)) = (info.grows, info.binding) {
-                        let literal = matches!(rhs, Rhs::Val(Val::Lit(Lit::Str(_))));
-                        self.core_word(b, *n, l, site, literal);
-                    }
                 }
                 St::Store {
                     place: vyrn_frontend::core::Place::Name(n),
@@ -14256,7 +14231,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     // The store releases what the name held where the row says
                     // so: the old value aside, the new one in, the old one
                     // freed.
-                    let snap = match (*releases, self.cx.repr(&ty, *line)?) {
+                    let snap = match (*releases && !grown, self.cx.repr(&ty, *line)?) {
                         (false, _) => None,
                         (true, Repr::Scalar(v)) => self.snap_word(b, l, v, &ty, *line)?,
                         (true, _) => {
@@ -14266,9 +14241,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     self.core_val(m, b, value, &ty, *line)?;
                     b.ins(&Instruction::LocalSet(l));
                     self.free_snap(m, b, snap, *line)?;
-                    if let Some(&at) = self.str_append.get(&l) {
-                        disown(b, Place::Slot(at));
-                    }
                 }
                 // A map entry: the insert or update the arm and a map literal
                 // make ([`Fn_::map_set`]), which releases the value it
@@ -14326,8 +14298,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 // A place with an address, for `x = v`, `r.f = v` and `a[i] = v`: the address,
                 // the old value kept aside where the row releases it, the value landed, the old
-                // value freed. A layout lands as a byte copy. A module-state String has its
-                // ownership word cleared.
+                // value freed. A layout lands as a byte copy.
                 St::Store {
                     place,
                     value,
@@ -14346,7 +14317,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             0
                         }
                     };
-                    let snap = if *releases {
+                    let snap = if *releases && !grown {
                         let a = b.addr_local();
                         b.ins(&Instruction::LocalTee(a));
                         self.snap_at(b, a, k, &ty, *line)?
@@ -14371,11 +14342,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         }
                     }
                     self.free_snap(m, b, snap, *line)?;
-                    if let vyrn_frontend::core::Place::Global(g) = place {
-                        if let Some(&word) = self.cx.gappend.get(g) {
-                            disown(b, Place::Static(word));
-                        }
-                    }
                 }
                 St::Loop {
                     body: inner, lanes, ..
@@ -14601,7 +14567,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// `results` and a status on the stack: a status of 2 or more waits, so the frame suspends
     /// at `k`; a resume at `k` runs `poll`, which pushes the same, until the status is 0 (the
     /// results go on) or 1 (the cancellation edge runs and the frame exits). `poll` gets the
-    /// status local, which holds the callee's frame while it waits.
+    /// status local, which holds the callee's frame while it waits. The edge releases what the
+    /// callee left in `spilled`: it may have moved a `modify` argument before it was cancelled.
     #[allow(clippy::too_many_arguments)]
     fn await_close(
         &mut self,
@@ -14611,6 +14578,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         k: u32,
         cancel: &'a Await,
         results: &[ValType],
+        spilled: &[Spill],
         poll: impl FnOnce(&mut Frame, u32),
     ) -> Result<(), String> {
         let st = b.addr_local();
@@ -14644,6 +14612,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .addr_eq()
             .ins(&Instruction::If(BlockType::Empty));
         self.depth += 1;
+        reload(b, spilled);
         self.cancel_exit(m, b, r, &cancel.rows)?;
         self.depth -= 1;
         b.ins(&Instruction::End);
@@ -14751,7 +14720,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             &[]
         };
         let payload = self.cx.task("payloadOf", line)?;
-        self.await_close(m, b, r, k, cancel, results, |b, _| {
+        self.await_close(m, b, r, k, cancel, results, &[], |b, _| {
             if ret.is_bytes() {
                 b.ins(&Instruction::LocalGet(id))
                     .ins(&Instruction::Call(payload))
@@ -14772,15 +14741,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         self.core_w.slot.set(n, Some((from, b.mark())));
         Ok(off)
-    }
-
-    /// Holds a slot for the ownership word of accumulator `n` (in local `l`) for `n`'s
-    /// extent, as [`Fn_::core_slot`] does for a layout.
-    fn core_word(&mut self, b: &mut Frame, n: Name, l: u32, site: NodeId, literal: bool) {
-        let from = b.mark();
-        let at = b.alloc(4, 4);
-        self.core_w.slot.set(n, Some((from, b.mark())));
-        self.str_append_shadow(b, l, at, site, literal);
     }
 
     /// Hands the slot of `x` to `n`, which takes its place. A name that a row outside this list
@@ -14944,6 +14904,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Removes) => at
                     .clone()
                     .ok_or_else(|| defect("a removal the checker did not type", line)),
+                Some(Spec::Finds) if callee == "find" => Ok(Type::Int),
                 Some(Spec::Finds) => Ok(Type::Bool),
                 Some(Spec::Barrier) => at
                     .clone()
@@ -15578,7 +15539,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
             }
         }
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = vyrn_frontend::hash::QuickSet::default();
         while let Some(t) = inside.pop() {
             let t = cx.resolve(&t);
             if t.array_of().is_some_and(|of| cx.resolve(of) == elem) {
@@ -16255,6 +16216,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalSet(hdr));
                 let (idx, ..) = self.map_find(m, b, hdr, &mty, kv, line)?;
                 b.ins(&Instruction::LocalGet(idx));
+                // `std/map`'s `find` answers the position, or the hash a miss stored.
+                if callee == "find" {
+                    b.ins(&Instruction::I64ExtendI32S);
+                    return Ok(Type::Int);
+                }
                 b.ins(&Instruction::I32Const(0));
                 b.ins(&Instruction::I32GeS);
                 return Ok(Type::Bool);
@@ -16355,6 +16321,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             Some(Spec::Away(op)) => return self.away_op(m, b, *op, targets, args, hint, line),
             Some(Spec::Claims) => return Ok(Type::Unit),
+            Some(Spec::Joins) if std::mem::take(&mut self.core_w.append) => {
+                return self.str_append(m, b, args, line);
+            }
             Some(Spec::Joins) => return self.str_join(m, b, args, line),
             // The step of a task the run queue resumes: a call of the root dispatcher.
             Some(Spec::Resumes) => {
@@ -16565,7 +16534,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 results.pop();
                 let index = sig.index;
                 b.addr(0).ins(&Instruction::Call(index));
-                self.await_close(m, b, r, k, cancel, &results, |b, st| {
+                self.await_close(m, b, r, k, cancel, &results, &spilled, |b, st| {
                     for t in &params[..params.len() - 1] {
                         b.ins(&zero(*t));
                     }
@@ -16673,6 +16642,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.replace_at(m, b, slot, aty, row, i, v, line)
             }
             ("@remove", [(k, _)]) => self.map_remove(m, b, slot, aty, k, line),
+            ("insert", [(miss, _), (k, _), (v, _)]) => {
+                self.map_insert(m, b, slot, aty, miss, k, v, line)
+            }
             _ => internal(&format!("`{callee}` at this arity"), line),
         }
     }
@@ -16726,12 +16698,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // hands a `for` the byte widened.
             At::Elem(base, i) => {
                 let walk = self.core_seq(m, b, base, line)?;
-                let row = core_check(
-                    &mut self.core_w,
-                    line,
-                    |g| matches!(g, Guard::Index(p, v) if p == &**base && v == i),
-                )?;
-                let row = self.row(m, b, row);
+                let column = match &**base {
+                    At::Field(of, f) => self.core_column(of, f, line)?.is_some(),
+                    _ => false,
+                };
+                let row = match column {
+                    true => None,
+                    false => {
+                        let row = core_check(
+                            &mut self.core_w,
+                            line,
+                            |g| matches!(g, Guard::Index(p, v) if p == &**base && v == i),
+                        )?;
+                        self.row(m, b, row)
+                    }
+                };
                 self.core_val(m, b, i, &Type::Int, line)?;
                 let ix = b.local(ValType::I64);
                 b.ins(&Instruction::LocalSet(ix));
@@ -16764,6 +16745,25 @@ impl<'a, 'p> Fn_<'a, 'p> {
         if let Some(walk) = core_header(&self.core_w, base) {
             return Ok(walk);
         }
+        // A column of a built-in type: its elements, with no header before them. Only the
+        // type's home names one, at a position it knows, so no test reads the length.
+        if let vyrn_frontend::core::Place::Field(of, f) = base {
+            if let Some((elem, field)) = self.core_column(of, f, line)? {
+                let (_, off) = self.core_addr(m, b, of, line)?;
+                let data = b.addr_local();
+                b.load_addr(off.unwrap_or(0) + field);
+                b.ins(&Instruction::LocalSet(data));
+                return Ok(Walk {
+                    data,
+                    skip: 0,
+                    len: b.local(ValType::I64),
+                    stride: self.stride(&elem, line)?,
+                    elem,
+                    byte: false,
+                    holes: None,
+                });
+            }
+        }
         let ty = match self.core_place_ty(base) {
             Some(t) if self.cx.represented(&t).array_of().is_some() => {
                 self.core_read(m, b, base, line)?
@@ -16775,6 +16775,29 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
         };
         self.walk(b, &ty, line)
+    }
+
+    /// The type of the elements of the column `f` of the value at `of`
+    /// ([`vyrn_frontend::prelude::column`]), and the offset of the field that holds its
+    /// address.
+    fn core_column(
+        &self,
+        of: &vyrn_frontend::core::Place,
+        f: &str,
+        line: usize,
+    ) -> Result<Option<(Type, u32)>, String> {
+        let Some(ty) = self.core_place_ty(of) else {
+            return Ok(None);
+        };
+        let ty = self.cx.resolved(&ty);
+        let Some(elem) = vyrn_frontend::prelude::column(&ty, f) else {
+            return Ok(None);
+        };
+        let (_, names, _) = (vyrn_frontend::prelude::layouts::NAMED.iter())
+            .find(|(t, ..)| matches!(&*ty, Type::App(Head::Intrinsic(h), _) if h.name() == *t))
+            .ok_or_else(|| defect("a column of a type with no layout", line))?;
+        let at = names.iter().position(|n| *n == f).unwrap_or(0);
+        Ok(Some((elem.clone(), self.cx.layout(&ty, line)?.fields[at])))
     }
 
     /// Adds a field step's offset to the address on the stack. An aggregate field needs
@@ -16798,6 +16821,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             At::Field(base, f) => {
                 let bty = self.core_place_ty(base)?;
+                if let Some(t) = vyrn_frontend::prelude::column(&self.cx.resolved(&bty), f) {
+                    return Some(Type::array(t.clone()));
+                }
                 if let Some(t) = length_ty(f, &self.cx.resolved(&bty)) {
                     return Some(t);
                 }
@@ -17973,7 +17999,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
             _ => self.core_vector_row(rhs) == Some(true),
         };
         (made || handed || vector)
-            && core_global(body, *n).is_none()
             && !self.core_lists().iter().any(|(l, a)| l == n || a == n)
             && self.core_part_at(ss, i).is_none()
     }
@@ -18199,6 +18224,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let Some(at) = self.literal(key) else {
                 return internal("a lambda this walk does not find", line);
             };
+            if self.forwards(key, &sig_ty) && vs.len() == 1 {
+                let Repr::Agg(l) = self.cx.repr(&sig_ty, line)? else {
+                    return internal("a function value that is not an aggregate", line);
+                };
+                return self.own_part(m, b, dest, vs, 0, &sig_ty, &l, line);
+            }
             let target = self.lift_stored(m, key, at, &sig_ty)?;
             return self.fnval_into(m, b, dest, &sig_ty, target, vs, line);
         }
@@ -19152,7 +19183,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         callee: &str,
         kind: Callee,
         solved: &[(String, Bound)],
-    ) -> Option<(&'p Function, Vec<Bound>, HashMap<String, Bound>)> {
+    ) -> Option<(&'p Function, Vec<Bound>, QuickMap<String, Bound>)> {
         let f = (self.cx.generics.get(callee).copied()).filter(|_| kind.direct())?;
         let (targs, subst) = solved_instance(f, solved)?;
         Some((f, targs, subst))
@@ -19171,7 +19202,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ) -> Option<(
         &'p Function,
         Vec<Bound>,
-        HashMap<String, Bound>,
+        QuickMap<String, Bound>,
         Vec<FnTarget>,
     )> {
         let f = (self.cx.higher_order.get(callee).copied()).filter(|_| kind.direct())?;
@@ -19661,33 +19692,23 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // ([`Fn_::core_lands`]).
             St::Let(n, rhs)
                 if matches!(rhs, Rhs::Make(..) | Rhs::Prim(Op::Closure(_), ..))
-                    || self.core_ctor( rhs) =>
+                    || self.core_ctor(rhs) =>
             {
-                let part = self.core_part_at( ss, i);
-                let made = self.core_made_ty( *n);
+                let part = self.core_part_at(ss, i);
+                let made = self.core_made_ty(*n);
                 let ty = match &part {
                     Some(at) => &at.ty,
-                    None if self.core_lands( ss, i, reads) => &self.ret_ty,
+                    None if self.core_lands(ss, i, reads) => &self.ret_ty,
                     None => &made,
                 };
-                self.core_built( ss, i, ty, rhs)
+                self.core_built(ss, i, ty, rhs)
             }
             // An aggregate call result has its own slot: one the `let` takes before the call,
             // the storage the call wrote, or the caller's storage.
-            St::Let(_, rhs) if self.core_agg_call( rhs) => true,
-            St::Let(_, Rhs::Take(_)) if self.core_part_at( ss, i).is_some() => {
-                true
-            }
-            // An accumulator's append is read with the store after it.
-            St::Let(_, rhs @ Rhs::Call { args, .. }) if self.core_rebuild( rhs) => {
-                !matches!(args.first(), Some((Arg::Val(Val::Name(x)), _)) if body.names[x.index()].grows)
-                    || self
-                        .core_rebuilt( ss, i + 1 + drops_ahead(ss[i + 1..].iter()))
-                        .is_some()
-            }
-            St::Let(n, Rhs::Read(p)) if self.core_walked( *n) => {
-                self.core_place_ty( p).is_some()
-            }
+            St::Let(_, rhs) if self.core_agg_call(rhs) => true,
+            St::Let(_, Rhs::Take(_)) if self.core_part_at(ss, i).is_some() => true,
+            St::Let(_, rhs) if self.core_rebuild(rhs) => true,
+            St::Let(n, Rhs::Read(p)) if self.core_walked(*n) => self.core_place_ty(p).is_some(),
             // The head of a `for` over a stream: the element goes into a
             // place of its own, a local or a slot ([`Spec::Pulls`]).
             St::Let(
@@ -19699,45 +19720,39 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 matches!(args.as_slice(), [(Arg::Val(Val::Name(s)), _)]
                     if self.core_stream_elem( *s).is_some())
             }
-            St::Let(_, Rhs::Read(vyrn_frontend::core::Place::Elem(s, _)))
-                if self.core_pulls( s) =>
-            {
+            St::Let(_, Rhs::Read(vyrn_frontend::core::Place::Elem(s, _))) if self.core_pulls(s) => {
                 true
             }
             St::Let(n, _)
                 if self.core_alias(*n).is_some()
-                    || self.core_copies( *n).is_some()
-                    || self.core_renames( *n).is_some()
+                    || self.core_copies(*n).is_some()
+                    || self.core_renames(*n).is_some()
                     || self.core_lists().iter().any(|(_, a)| a == n) =>
             {
                 true
             }
-            St::Let(_, rhs) => self.core_rhs_readable( rhs),
-            St::Store { .. } if self.core_rebuilt( ss, i).is_some() => true,
+            St::Let(_, rhs) => self.core_rhs_readable(rhs),
+            St::Store { .. } if self.core_rebuilt(ss, i).is_some() => true,
             // A store into a place with an address, a name's slot or module state's static one.
             // A layout's value is a name of its type, whose bytes are copied.
             St::Store { place, value, .. } => {
                 use vyrn_frontend::core::Place as At;
                 let ty = match place {
                     At::Name(n) => Some(body.names[n.index()].ty.clone()),
-                    At::Key(_, k)
-                        if !self.core_val_readable( k) && !self.core_layout_name( k) =>
-                    {
+                    At::Key(_, k) if !self.core_val_readable(k) && !self.core_layout_name(k) => {
                         None
                     }
-                    At::Key(m, _) => {
-                        match self.core_place_ty( m).map(|t| self.cx.resolve(&t)) {
-                            Some(t) => t.into_map().map(|(_, v)| v),
-                            _ => None,
-                        }
-                    }
-                    p => self.core_place_ty( p),
+                    At::Key(m, _) => match self.core_place_ty(m).map(|t| self.cx.resolve(&t)) {
+                        Some(t) => t.into_map().map(|(_, v)| v),
+                        _ => None,
+                    },
+                    p => self.core_place_ty(p),
                 };
                 // A value of the place's own validated type crosses nothing;
                 // any other one is a check the row does not state.
                 ty.is_some_and(|t| {
                     let fits = match self.cx.repr(&t, 0) {
-                        Ok(Repr::Unit | Repr::Scalar(_)) => self.core_val_readable( value),
+                        Ok(Repr::Unit | Repr::Scalar(_)) => self.core_val_readable(value),
                         Ok(Repr::Agg(_)) => {
                             matches!(value, Val::Name(v)
                                     if self.core_as_is(&body.names[v.index()].ty, &t))
@@ -19753,12 +19768,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             St::If {
                 cond, then, els, ..
             } => {
-                self.core_val_readable( cond)
-                    && self.core_readable( then, reads, &path(i))
-                    && self.core_readable( els, reads, &path(i))
+                self.core_val_readable(cond)
+                    && self.core_readable(then, reads, &path(i))
+                    && self.core_readable(els, reads, &path(i))
             }
-            St::Block { body: inner, .. } => self.core_readable( inner, reads, &path(i)),
-            St::Loop { body: inner, .. } => self.core_readable( inner, reads, &path(i)),
+            St::Block { body: inner, .. } => self.core_readable(inner, reads, &path(i)),
+            St::Loop { body: inner, .. } => self.core_readable(inner, reads, &path(i)),
             St::Break { .. } | St::Continue { .. } => true,
             // [`Fn_::core_switch`] needs a scrutinee this walk can take the address of, a tag
             // on every arm, and a place for every payload binder ([`Fn_::core_payload`]).
@@ -19770,10 +19785,10 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 // payload binder) or the scope's.
                 let path = path(i);
                 let placed = path.contains(n)
-                    || self.core_place( *n).is_some()
+                    || self.core_place(*n).is_some()
                     || self.core_alias(*n).is_some()
-                    || self.core_copies( *n).is_some()
-                    || self.core_renames( *n).is_some();
+                    || self.core_copies(*n).is_some()
+                    || self.core_renames(*n).is_some();
                 placed
                     && self.sum_of(&body.names[n.index()].ty).is_some()
                     && arms.iter().all(|a| {
@@ -19786,7 +19801,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             && self.core_readable(
                                 &a.body[a.reads(on).len()..],
                                 reads,
-                                &[&path[..], &a.binds[..]].concat(),)
+                                &[&path[..], &a.binds[..]].concat(),
+                            )
                     })
             }
             // A release is the row's, at every exit, and the walk emits it
@@ -19799,19 +19815,19 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Val::Name(n)) if self.ret.layout().is_some() => {
                     self.core_as_is(&body.names[n.index()].ty, &self.ret_ty)
                 }
-                Some(v) => self.core_val_readable( v),
+                Some(v) => self.core_val_readable(v),
             },
             // A discarded read drops its place's value, or a layout's address.
             St::Do {
                 rhs: Rhs::Read(p), ..
-            } => self.core_place_ty( core_discarded(p)).is_some(),
+            } => self.core_place_ty(core_discarded(p)).is_some(),
             // Any other discarded value drops at the type its call row states
             // ([`Fn_::core_rhs_ty`]). A discarded layout is a slot of the row's own, given
             // back at the row's end.
             St::Do { rhs, line, .. } => {
-                self.core_checks_made( rhs).is_some()
-                    || (self.core_rhs_readable( rhs) || self.core_agg_call( rhs))
-                        && self.core_rhs_ty( rhs, *line).is_ok()
+                self.core_checks_made(rhs).is_some()
+                    || (self.core_rhs_readable(rhs) || self.core_agg_call(rhs))
+                        && self.core_rhs_ty(rhs, *line).is_ok()
             }
             // A release ([`Fn_::core_drop`]) needs the name's place, which
             // [`Fn_::core_walkable`]'s name clause has already asked about.
@@ -19913,8 +19929,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 s.params.len() == args.len() && s.ret.layout().is_some()
                             }))
             }
-            Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
-            | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
+            Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
                 (self.core_val_readable(k) || self.core_layout_name(k))
                     && matches!(
                         self.core_place_ty(base).map(|t| self.cx.resolve(&t)),
@@ -19925,8 +19940,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
     }
 
-    /// Whether a row rebuilds a named `Array` or `Map` receiver, a
-    /// `BoundedArray` one it pushes to, or a String accumulator in place
+    /// Whether a row rebuilds a named `Array` or `Map` receiver,
+    /// or a `BoundedArray` one it pushes to, in place
     /// ([`Spec::Rebuilds`]), with operands this walk writes.
     fn core_rebuild(&self, rhs: &Rhs) -> bool {
         let body = self.body();
@@ -19938,14 +19953,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         matches!(core_builtin(self.cx, callee, *kind), Some(Spec::Rebuilds))
             && matches!(args.split_first(), Some(((Arg::Val(Val::Name(x)), _), rest))
-                if (body.names[x.index()].grows
-                    || matches!(
+                if matches!(
                         (callee.as_str(), &*self.cx.resolved(&body.names[x.index()].ty)),
                         (_, Type::App(Head::Intrinsic(Intrinsic::Array), _))
                             | ("@push", Type::App(Head::Intrinsic(Intrinsic::BoundedArray), _))
                             | ("@tally" | "@tallyBytes", Type::App(Head::Intrinsic(Intrinsic::Map), _))
-                    ))
-                    && core_global(body, *x).is_none_or(|g| self.cx.gappend.contains_key(g))
+                    )
                     && self.core_args_readable( rest))
     }
 
@@ -19986,7 +19999,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Arg::Val(Val::Lit(_)) => return None,
         };
         let agg = match (callee, &*self.cx.resolved(&ty)) {
-            ("@remove", Type::App(Head::Intrinsic(Intrinsic::Map), _)) => false,
+            ("@remove" | "insert", Type::App(Head::Intrinsic(Intrinsic::Map), _)) => false,
             (
                 "@pop",
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
@@ -19998,7 +20011,46 @@ impl<'a, 'p> Fn_<'a, 'p> {
             _ => return None,
         };
         let arity = vyrn_frontend::prelude::signature(callee).map(|f| f.params.len());
-        (readable && self.core_args_readable(rest) && arity == Some(args.len())).then_some(agg)
+        let fits = arity.is_none_or(|n| n == args.len());
+        (readable && self.core_args_readable(rest) && fits).then_some(agg)
+    }
+
+    /// Whether `ss[i]` is an append ([`vyrn_lower::core::APPEND`]) whose result the store after
+    /// it puts back into the place the receiver was read from, and that store releases what the
+    /// place held. Nothing reads the old buffer after the two rows, so the append may grow it
+    /// and the store then has nothing to release. A map's entry is no place a store writes
+    /// without a lookup of its own.
+    fn core_appends(&self, ss: &[St], i: usize) -> bool {
+        use vyrn_frontend::core::Place as P;
+        let Some(St::Let(t, Rhs::Call { callee, args, .. })) = ss.get(i) else {
+            return false;
+        };
+        let Some((Arg::Val(Val::Name(r)), _)) = args.first() else {
+            return false;
+        };
+        let Some(St::Store {
+            place,
+            value: Val::Name(v),
+            releases: true,
+            ..
+        }) = ss.get(i + 1 + drops_ahead(ss[i + 1..].iter()))
+        else {
+            return false;
+        };
+        let same = match place {
+            P::Name(x) if x == r => true,
+            P::Key(..) => false,
+            p => matches!(self.one_let(*r), Some(Rhs::Read(q)) if q == p),
+        };
+        callee == vyrn_lower::core::APPEND && v == t && same
+    }
+
+    /// Whether the append before the store `ss[i]` grew what the place holds
+    /// ([`Fn_::core_appends`]).
+    fn core_appended(&self, ss: &[St], i: usize) -> bool {
+        let k = drops_ahead(ss[..i].iter().rev());
+        i.checked_sub(k + 1)
+            .is_some_and(|j| self.core_appends(ss, j))
     }
 
     /// The receiver and result of the rebuild before `ss[i]`, when `ss[i]` stores the result back
@@ -20023,9 +20075,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
         };
         let back = match place {
             vyrn_frontend::core::Place::Name(x) => x == r,
-            vyrn_frontend::core::Place::Global(g) if core_global(body, *r) == Some(g.as_str()) => {
-                true
-            }
             // An `Array` taken out of a field is a copy of its word in a local, which the
             // store puts back.
             p => {
@@ -20705,7 +20754,7 @@ fn core_extent<'r>(ss: &'r [St], n: Name, occurs: &[u32]) -> Option<&'r [St]> {
 
 /// The signature of one instance of the generic `f`: its parameters and its
 /// result under `subst`, with no type parameters and no body.
-fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
+fn instance_shell(f: &Function, subst: &QuickMap<String, Bound>) -> Function {
     let mut sf = shell_of(f);
     for p in &f.params {
         sf.params.push(Param {
@@ -20740,7 +20789,7 @@ fn instance_shell(f: &Function, subst: &HashMap<String, Bound>) -> Function {
 }
 
 /// Whether `subst` leaves the const parameter `tp` open, as a shared one is.
-fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, Bound>) -> bool {
+fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &QuickMap<String, Bound>) -> bool {
     subst
         .get(&tp.name)
         .and_then(Bound::norm)
@@ -20755,8 +20804,8 @@ fn open_const(tp: &vyrn_frontend::ast::TypeParam, subst: &HashMap<String, Bound>
 fn solved_instance(
     f: &Function,
     solved: &[(String, Bound)],
-) -> Option<(Vec<Bound>, HashMap<String, Bound>)> {
-    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
+) -> Option<(Vec<Bound>, QuickMap<String, Bound>)> {
+    let subst: QuickMap<String, Bound> = solved.iter().cloned().collect();
     let targs: Vec<Bound> = (f.type_params.iter())
         .map(|p| subst.get(&p.name).cloned())
         .collect::<Option<_>>()?;
@@ -20772,11 +20821,11 @@ fn solved_instance(
 fn ho_shell(
     cx: &Cx<'_>,
     f: &Function,
-    subst: &HashMap<String, Bound>,
+    subst: &QuickMap<String, Bound>,
     targets: &[FnTarget],
-) -> (Function, HashMap<String, FnBinding>) {
+) -> (Function, QuickMap<String, FnBinding>) {
     let mut sf = shell_of(f);
-    let mut binds = HashMap::new();
+    let mut binds = QuickMap::default();
     let mut bound = targets.iter();
     for p in &f.params {
         if !matches!(p.ty, Type::Fn(..)) {
@@ -20933,15 +20982,21 @@ fn next_row(ss: &[St], i: usize) -> Option<&St> {
 /// The latest check row walked whose guard `hit` accepts: the row a check the
 /// emitter is about to run stands for ([`Fn_::row`] says whether it runs). A row
 /// stands before the row it guards, and a store that puts a taken element back
-/// follows the take's row.
+/// follows the take's row. One row may hold the same guard twice, as a call does that
+/// lends two fields of `xs[0]`: the first place evaluated takes the first of them, since
+/// what holds of a later one may rest on it.
 fn core_check(w: &mut Walked, line: usize, hit: impl Fn(&Guard) -> bool) -> Result<Check, String> {
-    match w.checks.iter_mut().rev().find(|(c, _)| hit(&c.guard)) {
-        Some((c, ran)) => {
-            *ran = true;
-            Ok(c.clone())
-        }
-        None => internal("a runtime check the core did not state", line),
-    }
+    let Some(last) = w.checks.iter().rposition(|(c, _)| hit(&c.guard)) else {
+        return internal("a runtime check the core did not state", line);
+    };
+    w.ran += w.checks[w.ran..].iter().take_while(|(_, ran)| *ran).count();
+    let waits = w.checks[w.ran..]
+        .iter()
+        .position(|(c, ran)| !ran && c.guard == w.checks[last].0.guard);
+    let k = waits.map_or(last, |k| w.ran + k);
+    let (c, ran) = &mut w.checks[k];
+    *ran = true;
+    Ok(c.clone())
 }
 
 fn core_scalar(t: &Type) -> bool {
@@ -21059,7 +21114,7 @@ mod tests {
     /// row has no body.
     #[test]
     fn every_runtime_helper_is_declared_once() {
-        let names: std::collections::HashSet<&str> =
+        let names: vyrn_frontend::hash::QuickSet<&str> =
             RUNTIME_CALLS.iter().map(|(n, ..)| *n).collect();
         assert_eq!(
             names.len(),
@@ -21080,24 +21135,23 @@ mod tests {
             width: Width::W32,
             debug: false,
             entry: 0,
-            sigs: HashMap::new(),
+            sigs: QuickMap::default(),
             turns_run: None,
             devices: Default::default(),
             device_state: Default::default(),
             device_code: true,
             gen: None,
-            generics: HashMap::new(),
-            higher_order: HashMap::new(),
-            skipped: std::collections::HashSet::new(),
-            mem: HashMap::new(),
-            host: HashMap::new(),
+            generics: QuickMap::default(),
+            higher_order: QuickMap::default(),
+            skipped: vyrn_frontend::hash::QuickSet::default(),
+            mem: QuickMap::default(),
+            host: QuickMap::default(),
             fnval_copy: 0,
             fnval_move: 0,
             fnval_free: 0,
-            globals: HashMap::new(),
-            aliasing: std::collections::HashSet::new(),
-            gappend: HashMap::new(),
-            externs: HashMap::new(),
+            globals: QuickMap::default(),
+            aliasing: vyrn_frontend::hash::QuickSet::default(),
+            externs: QuickMap::default(),
             // `Program`'s defaults: nothing here logs.
             audit: false,
             profile: false,

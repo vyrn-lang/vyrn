@@ -65,4 +65,5 @@ comptime code cannot call it.
 
 The temp is `<path>.tmp.<seed>` with a per-call seed, so concurrent writers
 never share a temp; the last rename wins. A failure removes the temp; a
-crash can leave one behind.
+crash can leave one behind. Only the owner can read the temp. The file keeps
+the permissions it had, and a new one gets the usual ones.

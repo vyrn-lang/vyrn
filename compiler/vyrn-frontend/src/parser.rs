@@ -12,12 +12,12 @@
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
+use crate::hash::QuickSet;
 use crate::lexer::{Hole, Spelling, Tok, Token};
 use crate::patterns::{self, Pat, Written};
 use crate::recognizer::{self, Cx, Event, HoleRun, Kind, Run, View};
 use crate::rules::{rule, Rule};
 use crate::vector;
-use std::collections::HashSet;
 
 /// Whether `name` in a contract member's type is an implicit type parameter:
 /// one uppercase ASCII letter, optionally followed by digits (`T`,
@@ -60,7 +60,7 @@ fn stand_for(tps: &mut [TypeParam], ty: &Type) {
 /// `impl` flattening. [`crate::prelude::type_decls`] parses `prelude.vyrn` through
 /// this, because the prelude is what [`parse_accum`] adds.
 pub(crate) fn parse_bare(mut tokens: Vec<Token>) -> (Program, Vec<Diagnostic>) {
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     let mut run = recognizer::file(&tokens, Cx::plain(&answers));
     let (program, _) = build(&mut tokens, &mut run, &answers, false);
     (program, run.errors)
@@ -105,7 +105,7 @@ pub struct Skimmed {
     /// column of the function's name.
     bodies: Vec<SkimmedBody>,
     /// The method-form names the module answers to, which a body's parse reads.
-    answers: HashSet<String>,
+    answers: QuickSet<String>,
 }
 
 impl Skimmed {
@@ -171,9 +171,9 @@ impl Skimmed {
     /// call, so it is no `.f`. Where the receiver's spelling fixes its type `T`
     /// and `T`'s own `impl` declares `f`, it is `T.f`: `T` itself, and `self`
     /// in an `impl` of `T`.
-    pub fn idents(&self) -> HashSet<String> {
+    pub fn idents(&self) -> QuickSet<String> {
         let home_fn = |s: &str| (crate::prelude::TYPE_HOME_FNS.iter()).any(|(_, f)| *f == s);
-        let mut out = HashSet::new();
+        let mut out = QuickSet::default();
         let mut buf = String::new();
         for (_, _, range, head) in &self.bodies {
             let tokens = &self.tokens[range.clone()];
@@ -227,7 +227,7 @@ impl Skimmed {
     }
 
     /// The method-form names the module answers to, which [`body`] reads.
-    pub fn into_answers(self) -> HashSet<String> {
+    pub fn into_answers(self) -> QuickSet<String> {
         self.answers
     }
 }
@@ -238,7 +238,7 @@ impl Skimmed {
 /// function's.
 pub fn body(
     mut tokens: Vec<Token>,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     type_params: &[TypeParam],
 ) -> Result<Block, Vec<Diagnostic>> {
     let scope: Vec<&str> = type_params.iter().map(|tp| tp.name.as_str()).collect();
@@ -260,7 +260,7 @@ fn parse_with(
     // A declaration can follow its use, so the names a module answers to are known
     // only after one run. A module that answers to a method-form name runs again, and
     // each `recv.m(..)` and the statement desugar around it are decided once.
-    let mut answers = HashSet::new();
+    let mut answers = QuickSet::default();
     let cx = Cx {
         answers: &answers,
         imported,
@@ -280,7 +280,7 @@ fn parse_with(
     // Before `finish`, which takes the tokens' payloads.
     let only = match imported {
         true => test_only_imports(&tokens),
-        false => HashSet::new(),
+        false => QuickSet::default(),
     };
     let (mut program, errors, bodies) = finish(&mut tokens, run, &answers, imported);
     program.imports.retain(|i| !only.contains(&(i.line, i.col)));
@@ -404,13 +404,13 @@ fn plan_of(marks: Vec<Annotation>, line: usize) -> Stmt {
 /// The scan counts identifier spellings: a name spelled as a field or a method
 /// outside the blocks counts as a use, so a miscount keeps an import and never
 /// drops one.
-pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
+pub fn test_only_imports(tokens: &[Token]) -> QuickSet<(usize, usize)> {
     let tok = |i: usize| tokens.get(i).map(|t| &t.tok);
-    let (mut tests, mut other) = (HashSet::new(), HashSet::new());
+    let (mut tests, mut other) = (QuickSet::default(), QuickSet::default());
     let mut imports: Vec<((usize, usize), Vec<&str>)> = Vec::new();
     let (mut depth, mut in_test, mut i) = (0usize, false, 0);
     // The names of the annotations before a declaration, which are the declaration's.
-    let mut marks: Option<HashSet<&str>> = None;
+    let mut marks: Option<QuickSet<&str>> = None;
     while let Some(t) = tokens.get(i) {
         i += 1;
         if depth == 0 {
@@ -495,7 +495,7 @@ pub fn test_only_imports(tokens: &[Token]) -> HashSet<(usize, usize)> {
 /// an empty block.
 pub fn parse_answered(
     mut tokens: Vec<Token>,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     skim: bool,
 ) -> (Program, Vec<Diagnostic>) {
     let cx = Cx {
@@ -513,7 +513,7 @@ pub fn parse_answered(
 fn finish(
     tokens: &mut [Token],
     mut run: recognizer::Run,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     imported: bool,
 ) -> (Program, Vec<Diagnostic>, Vec<SkimmedBody>) {
     let (mut program, bodies) = build(tokens, &mut run, answers, imported);
@@ -540,7 +540,7 @@ fn finish(
     // from the renamed ones, because the checker mangles the names it sees
     // (`Copy$json$Json$copy`, not `json$Copy$Json$copy`).
     let mut flat = Vec::new();
-    let mut seen: HashSet<String> = Default::default();
+    let mut seen: QuickSet<String> = Default::default();
     for imp in program.impls.iter().filter(|i| !i.is_built_in()) {
         for m in &imp.methods {
             let Some(name) = imp.member(&m.name).filter(|n| !seen.contains(n)) else {
@@ -712,7 +712,7 @@ fn comment_start(line: &str) -> Option<usize> {
 pub(crate) fn skeleton_refusal(
     parts: &[String],
     (line, col): (usize, usize),
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
 ) -> Option<(Rule, (usize, usize))> {
     let parts: Vec<String> = parts.iter().map(|p| p.replace('\0', "\\u{0}")).collect();
     let Ok(tokens) = crate::lexer::lex_quote(&parts.join("\0")) else {
@@ -769,14 +769,19 @@ pub fn place_steps(e: &Expr) -> Option<(Id, &str, Vec<At<'_>>)> {
             path.push(At::Index(&args[1]));
             Some((id, name, path))
         }
+        // `t.entry(k)`, where a member may give a place.
+        Expr::Call {
+            name: member,
+            args,
+            form: crate::ast::CallForm::Method,
+            ..
+        } if !member.starts_with('@') => {
+            let (id, name, mut path) = place_steps(args.first()?)?;
+            path.push(At::Member(e));
+            Some((id, name, path))
+        }
         _ => None,
     }
-}
-
-/// The place `a[k]` of `a[k] ?? d`, where a statement that reads the value and
-/// writes another stores it: `(a[k] ?? d) += v` is `a[k] = (a[k] ?? d) + v`.
-fn or_default(e: &Expr) -> Option<&Expr> {
-    (e.as_or_default()).filter(|e| matches!(store_target(e), Some((.., Step::Index(_)))))
 }
 
 /// What an expression before a `=` is to a statement.
@@ -787,6 +792,8 @@ pub(crate) enum StoreShape {
     OverIndex,
     /// `f()[0].x = v`: a field of such an element.
     OverField,
+    /// `(a ?? b) += v`: a value that `??` answered.
+    Default,
     /// Anything else: the statement ends before the `=`.
     Value,
 }
@@ -794,19 +801,8 @@ pub(crate) enum StoreShape {
 /// Reads the expression at event `open` and returns its [`StoreShape`]. The shape
 /// is read before the value parses, so an unreachable target gets its own refusal,
 /// not an error from the right side.
-///
-/// `applies` says that the token is an operator's, `+=`, whose target may be
-/// `a[k] ?? d` ([`or_default`]).
-pub(crate) fn store_shape(
-    view: View<'_>,
-    open: usize,
-    applies: bool,
-    answers: &HashSet<String>,
-) -> StoreShape {
+pub(crate) fn store_shape(view: View<'_>, open: usize, answers: &QuickSet<String>) -> StoreShape {
     let e = Build::read(view, open, answers).expr();
-    if applies && or_default(&e).is_some() {
-        return StoreShape::Place;
-    }
     let (mut under, mut fields) = (&e, 0);
     while let Expr::Field { expr, .. } = under {
         (under, fields) = (expr, fields + 1);
@@ -817,13 +813,14 @@ pub(crate) fn store_shape(
         (true, ..) => StoreShape::Place,
         (false, true, 0) => StoreShape::OverIndex,
         (false, true, _) => StoreShape::OverField,
+        (false, false, _) if under.is_or_default() => StoreShape::Default,
         (false, false, _) => StoreShape::Value,
     }
 }
 
 /// Whether the call a statement names by `name` could write its array back. The
 /// recognizer asks before it builds the statement's tree.
-pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
+pub(crate) fn may_rebuild(name: &str, answers: &QuickSet<String>) -> bool {
     crate::prelude::rebuilds(name)
         || (!answers.contains(name)
             && crate::prelude::method_builtin(name).is_some_and(crate::prelude::rebuilds))
@@ -832,7 +829,7 @@ pub(crate) fn may_rebuild(name: &str, answers: &HashSet<String>) -> bool {
 /// Whether a statement's call `e` has a place to write its array back to, or
 /// needs none ([`write_back`]). Any other receiver, a temporary, is a refusal,
 /// not a silent write to a copy.
-pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
+pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &QuickSet<String>) -> bool {
     let mut e = Build::read(view, open, answers).expr();
     !matches!(&e, Expr::Call { name, .. } if crate::prelude::rebuilds(name))
         || write_back(&mut e).is_some()
@@ -842,8 +839,7 @@ pub(crate) fn push_has_place(view: View<'_>, open: usize, answers: &HashSet<Stri
 /// is discarded, or the push lands on a copy. `sq.push(v)` is
 /// `sq = @push(sq, v)`, `r.f.push(v)` is `r.f = @push(r.f, v)`,
 /// `a[i].f.push(v)` is `a[i].f = @push(a[i].f, v)`; [`hoist_operands`] keeps an
-/// index that calls to one evaluation. `(a[k] ?? d).push(v)` is
-/// `a[k] = @push(a[k] ?? d, v)` ([`or_default`]). `pop`, `swapRemove` and `remove` return
+/// index that calls to one evaluation. `pop`, `swapRemove` and `remove` return
 /// a value and mutate, so they stay calls over their place. `None` where `e` is
 /// no rebuild call over a variable, a field or an element of one.
 fn write_back(e: &mut Expr) -> Option<&mut Expr> {
@@ -851,19 +847,18 @@ fn write_back(e: &mut Expr) -> Option<&mut Expr> {
         match e {
             Expr::Var { .. } => true,
             Expr::Field { expr, .. } => has_root(expr),
-            Expr::Call { name, args, .. } => {
-                name == crate::project::AT && args.len() == 2 && has_root(&args[0])
+            Expr::Call {
+                name, args, form, ..
+            } => {
+                let member = *form == crate::ast::CallForm::Method && !name.starts_with('@');
+                (member || name == crate::project::AT && args.len() == 2) && has_root(&args[0])
             }
             _ => false,
         }
     }
     match e {
         Expr::Call { name, args, .. } if crate::prelude::rebuilds(name) => {
-            let recv = args.first_mut()?;
-            if or_default(recv).is_some() {
-                return recv.as_or_default_mut();
-            }
-            Some(recv).filter(|place| has_root(place))
+            args.first_mut().filter(|place| has_root(place))
         }
         _ => None,
     }
@@ -936,7 +931,7 @@ fn hoist_operands(e: &mut Expr, later: bool, line: usize, once: &mut Vec<Stmt>) 
     }
     match e {
         Expr::Field { expr, .. } => hoist_operands(expr, later, line, once),
-        Expr::Call { args, .. } => {
+        Expr::Call { name, args, .. } if name == crate::project::AT => {
             let [root, index] = &mut args[..] else { return };
             let later_or_here = later || !still(index);
             hoist_operands(root, later_or_here, line, once);
@@ -951,6 +946,18 @@ fn hoist_operands(e: &mut Expr, later: bool, line: usize, once: &mut Vec<Stmt>) 
     }
 }
 
+/// Makes `e`, the place a statement reads and then stores into, read through
+/// the name of the place its last member gives ([`crate::project::GIVEN`]), so
+/// `t.entry(k).n += 1` asks the member once.
+pub(crate) fn once_given(e: &mut Expr) {
+    match e {
+        Expr::Field { expr, .. } => once_given(expr),
+        Expr::Call { name, args, .. } if name == crate::project::AT => once_given(&mut args[0]),
+        Expr::Call { line, .. } => *e = Expr::var(crate::project::GIVEN, *line),
+        _ => {}
+    }
+}
+
 /// The store of the [`write_back`] call `e`, which it moves out of `e`, after
 /// the `let`s of [`hoist_operands`] it pushes to `once`; `None`, with `e`
 /// untouched, where `e` is no such call.
@@ -958,11 +965,11 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
     let place = write_back(e)?;
     hoist_operands(place, false, line, once);
     let step = store_target(place);
+    once_given(place);
     let root = match place {
         Expr::Var { name, id, .. } => Some((name.clone(), Id::at(id.col()))),
         _ => None,
     };
-    take_or_default(e);
     let value = std::mem::replace(e, Expr::Bool(false, Id::NEW));
     Some(match (step, root) {
         (Some((id, name, base, leaf)), _) => Stmt::Store {
@@ -985,26 +992,9 @@ fn stored(e: &mut Expr, line: usize, once: &mut Vec<Stmt>) -> Option<Stmt> {
     })
 }
 
-/// Makes the receiver `a[k] ?? d` of the [`write_back`] call `e` take the entry
-/// out of its place, which the store of the call's result fills.
-fn take_or_default(e: &mut Expr) {
-    let Expr::Call { args, .. } = e else { return };
-    let Some(place) = args.first_mut().and_then(Expr::as_or_default_mut) else {
-        return;
-    };
-    let line = place.line();
-    let entry = Box::new(std::mem::replace(place, Expr::Bool(false, Id::NEW)));
-    let id = Id::NEW;
-    *place = Expr::Consume {
-        place: entry,
-        line,
-        id,
-    };
-}
-
 /// Whether `await` and the postfix chain at event `open` mark a call, under any
 /// `?` after it.
-pub(crate) fn await_marks(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
+pub(crate) fn await_marks(view: View<'_>, open: usize, answers: &QuickSet<String>) -> bool {
     let mut b = Build::read(view, open, answers);
     b.at += 1;
     let e = b.postfix();
@@ -1016,7 +1006,7 @@ pub(crate) fn await_marks(view: View<'_>, open: usize, answers: &HashSet<String>
 }
 
 /// Whether the `fork` at event `open` stands before a call.
-pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &HashSet<String>) -> bool {
+pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &QuickSet<String>) -> bool {
     let mut b = Build::read(view, open, answers);
     b.at += 1;
     matches!(b.postfix(), Expr::Call { .. })
@@ -1027,13 +1017,13 @@ pub(crate) fn fork_marks(view: View<'_>, open: usize, answers: &HashSet<String>)
 pub(crate) fn ref_let_parts(
     view: View<'_>,
     open: usize,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
 ) -> (Written, Expr, bool) {
     Build::read(view, open, answers).ref_let_parts()
 }
 
 /// The type `tokens` spell, as a refusal prints it.
-pub(crate) fn type_text(tokens: &[Token], answers: &HashSet<String>) -> String {
+pub(crate) fn type_text(tokens: &[Token], answers: &QuickSet<String>) -> String {
     let mut toks = tokens.to_vec();
     toks.push(Token {
         tok: Tok::Eof,
@@ -1054,7 +1044,7 @@ pub(crate) fn type_text(tokens: &[Token], answers: &HashSet<String>) -> String {
 pub(crate) fn inline_where_outside_record(
     view: View<'_>,
     open: usize,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
 ) -> Option<String> {
     let t = Build::read(view, open, answers).type_decl_parts();
     (!t.preds.is_empty() && !matches!(t.base, Type::Record(_))).then_some(t.name)
@@ -1066,7 +1056,7 @@ pub(crate) fn inline_where_outside_record(
 fn build(
     tokens: &mut [Token],
     run: &mut Run,
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     imported: bool,
 ) -> (Program, Vec<SkimmedBody>) {
     let mut program = Program {
@@ -1188,11 +1178,11 @@ struct Build<'a> {
     src: Src<'a>,
     events: &'a [Event],
     at: usize,
-    answers: &'a HashSet<String>,
+    answers: &'a QuickSet<String>,
     /// What an `impl` body's `type Output = ..` bound. Resolving here means an impl
     /// method leaves the builder as an ordinary generic function. The cost: a `type`
     /// member must precede the methods that name it.
-    aliases: std::collections::HashMap<String, Type>,
+    aliases: crate::hash::QuickMap<String, Type>,
     /// Inline `field: T where pred` refinements collected in a `type` declaration's
     /// record, drained into synthetic validated types named `Decl.field`. `None`
     /// outside a type declaration.
@@ -1398,7 +1388,7 @@ impl<'a> Build<'a> {
         toks: &'a mut [Token],
         holes: &'a mut [HoleRun],
         events: &'a [Event],
-        answers: &'a HashSet<String>,
+        answers: &'a QuickSet<String>,
     ) -> Build<'a> {
         Build {
             src: Src::Take(toks, holes),
@@ -1425,7 +1415,7 @@ impl<'a> Build<'a> {
     }
 
     /// A read of `view` from event `at`, for a check during the run.
-    fn read(view: View<'a>, at: usize, answers: &'a HashSet<String>) -> Build<'a> {
+    fn read(view: View<'a>, at: usize, answers: &'a QuickSet<String>) -> Build<'a> {
         Build {
             src: Src::Read(view.toks, view.holes),
             events: view.events,
@@ -4472,16 +4462,12 @@ impl<'a> Build<'a> {
             let op = self.store_op();
             let mut once = Vec::new();
             if op.is_some() {
-                let place = match or_default(&e).is_some() {
-                    true => e.as_or_default_mut().expect("read just above"),
-                    false => &mut e,
-                };
-                hoist_operands(place, false, line, &mut once);
+                hoist_operands(&mut e, false, line, &mut once);
             }
-            let place = or_default(&e).unwrap_or(&e);
-            let Some((id, name, base, leaf)) = store_target(place) else {
+            let Some((id, name, base, leaf)) = store_target(&e) else {
                 unreachable!("the recognizer lets a store through after a place")
             };
+            once_given(&mut e);
             let value = self.expr();
             self.eat_semi();
             let value = match op {
@@ -5026,7 +5012,11 @@ impl<'a> Build<'a> {
             Tok::Byte(v) => Expr::Byte(v, Id::NEW),
             Tok::Float(v) => Expr::Float(v, Id::NEW),
             Tok::Str(s) => Expr::str(s),
-            Tok::Vself => Expr::var("self", line),
+            Tok::Vself => Expr::Var {
+                name: "self".to_string(),
+                line,
+                id: spelled,
+            },
             Tok::TemplateStr { parts, exprs } => self.template(parts, &exprs, line),
             Tok::True => Expr::Bool(true, Id::NEW),
             Tok::False => Expr::Bool(false, Id::NEW),
@@ -5614,7 +5604,7 @@ mod tests {
 
     fn quote_refused(parts: &[&str]) -> bool {
         let parts: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
-        skeleton_refusal(&parts, (1, 1), &HashSet::new()).is_some()
+        skeleton_refusal(&parts, (1, 1), &QuickSet::default()).is_some()
     }
 
     #[test]
@@ -5625,7 +5615,7 @@ mod tests {
                    fn f() { panic(\"x\") }\n\
                    test \"t\" { assertEq(1, 1)\n assert(true) }\n";
         let only = test_only_imports(&lex(src).unwrap());
-        assert_eq!(only, HashSet::from([(2, 1)]));
+        assert_eq!(only, QuickSet::from_iter([(2, 1)]));
     }
 
     #[test]
@@ -5633,7 +5623,7 @@ mod tests {
         let src = "import { Retry } from \"std/test\"\nimport { cli } from \"std/cli\"\n\
                    @Retry { times: 2 }\ntest \"a\" {}\n@cli type C = { a: Int64 }\n";
         let only = test_only_imports(&lex(src).unwrap());
-        assert_eq!(only, HashSet::from([(1, 1)]));
+        assert_eq!(only, QuickSet::from_iter([(1, 1)]));
     }
 
     #[test]
@@ -5664,6 +5654,8 @@ mod tests {
             &["fn(Int64) -> Bool"],
             &["port: 1, host: h"],
             &["n: Array<Int64>, m: read T"],
+            &["n: Int64 = 3"],
+            &["n: Int64, at: Place = here()"],
             &["Some(x) => x"],
             &["A => 1, B => { 2 }"],
         ];
@@ -5700,6 +5692,7 @@ mod tests {
             &["import * as a from ", "(1)"],
             &["Array<", ">"],
             &["", ": ", ""],
+            &["", ": ", " = ", ""],
             &["", " => ", ""],
             &["// ", "\nfn f() {}"],
             &["\"\\{", "}\""],
@@ -5762,7 +5755,7 @@ fn main() -> Int64 {
   return 0
 }"#,
         );
-        let mut units: std::collections::HashMap<u32, Vec<u32>> = Default::default();
+        let mut units: crate::hash::QuickMap<u32, Vec<u32>> = Default::default();
         for (unit, local) in ids(&format!("{p:#?}")) {
             assert!(unit < p.units, "unit {unit} of {}", p.units);
             units.entry(unit).or_default().push(local);
@@ -6847,6 +6840,7 @@ test \"t\" {{ assert(c(1) == 1) }}"
         let step = |s: &Step| match s {
             Step::Field(f, _) => format!(".{f}"),
             Step::Index(_) => "[]".to_string(),
+            Step::Member(_) => "()".to_string(),
         };
         (name.clone(), base.iter().map(step).collect(), step(leaf))
     }

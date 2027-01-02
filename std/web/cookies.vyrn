@@ -154,6 +154,7 @@ test "the first cookie of a name stands" {
     let req = Request {
         method: "GET",
         path: "/",
+        query: "",
         headers: ["cookie": "a=1; b=x=y; a=2; c"],
         body: [],
     }

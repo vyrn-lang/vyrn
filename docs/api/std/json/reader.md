@@ -164,19 +164,28 @@ follows, the cursor on it.
 ## JsonKeySet
 
 ```vyrn
-type JsonKeySet = { keys: Array<String>, slots: Array<Int64>, mask: Int64 }
+type JsonKeySet = { few: Array<String>, keys: Map<String, Bool> }
 ```
 
-The keys one object has shown: linear probing over FNV-1a-64, capacity a
-power of two (`mask = cap - 1`), grown at 70% load. A scan per member would
-make an N-key object O(N^2), which one wide untrusted body could exploit.
-Empty, it holds no slots, so a set no key reaches allocates nothing.
+The keys one object has shown. A scan per member would make an N-key object
+O(N^2), and a stranger picks the keys, so the set is a `Map`: a defence
+against keys made to collide has its one home there. The first few keys are
+compared one by one in `few`, which costs less than a `Map` of its own for
+each small object. Empty, the set allocates nothing.
 
 ## jsonKeySet
 
 ```vyrn
 fn jsonKeySet() -> JsonKeySet
 ```
+
+## addJsonKey
+
+```vyrn
+fn addJsonKey(seen: modify JsonKeySet, key: String) -> Bool
+```
+
+Records `key` in `seen` and answers whether it was not there before.
 
 ## admitJsonKey
 
@@ -186,6 +195,14 @@ fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: String) -> B
 
 Records `key` in `seen` and answers `true`, or refuses it as a duplicate
 and answers `false`.
+
+## duplicateJsonKey
+
+```vyrn
+fn duplicateJsonKey(key: String) -> String
+```
+
+The sentence that refuses `key` as a repeat.
 
 ## refuseJsonDuplicate
 
@@ -201,7 +218,9 @@ Refuses `key` as a repeat of a key its object already holds.
 fn skipJsonValue(p: modify JsonReader) -> Unit
 ```
 
-Reads and drops one value, refusing what `parseJson` refuses.
+Reads and drops one value, refusing what `parseJson` refuses. A value that was
+read ahead is not read again. Without that, the decoder of a union in a union
+reads the innermost one once for each level around it.
 
 ## parseJson
 

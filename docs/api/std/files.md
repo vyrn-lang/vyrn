@@ -202,4 +202,5 @@ directory itself.
 fn listDir(p: String) -> Result<Array<DirEntry>, FileError>
 ```
 
-What is directly under the directory `p`, by name, without `.` and `..`.
+What is directly under the directory `p`, by name, without `.` and `..`. A name
+that is not UTF-8 holds U+FFFD in place of each wrong byte, and then names no file.

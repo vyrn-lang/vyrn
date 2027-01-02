@@ -14,7 +14,7 @@
 
 use std::fmt::Write;
 
-use crate::ast::{Capability, Field, Function, ImplBlock, Param, Program, Type, TypeDecl};
+use crate::ast::{Capability, Field, Function, ImplBlock, Param, Program, Stmt, Type, TypeDecl};
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, Spelling, Tok};
 use crate::prelude::Role;
@@ -30,12 +30,23 @@ pub const HOST: &str = "vyrn";
 /// The module the functions [`expand`] writes call.
 pub const SPEC: &str = "std/runtime/foreign";
 
+/// The module of those around a function with `effects waits`, and the ones it has.
+const WORK: (&str, [&str; 4]) = (
+    "std/runtime/foreign-work",
+    ["begin", "worked", "still", "ended"],
+);
+
 /// The type of [`SPEC`] that says where a text or an array of a library stands.
 const KEPT: &str = "Handed";
 
 /// What ends the name of the function that crosses. The one around it has the
 /// name the program wrote.
 const RAW: &str = "$c";
+
+/// Whether `name` is of a function that crosses.
+pub fn is_crossing(name: &str) -> bool {
+    name.ends_with(RAW)
+}
 
 /// `name` as the program wrote it.
 pub fn spoken(name: &str) -> &str {
@@ -52,6 +63,9 @@ pub struct Foreign {
     /// What each parameter stands for.
     pub args: Vec<Form>,
     pub ret: Answer,
+    /// With `effects waits`, what the call answers. The function that crosses then answers the
+    /// address of the work, which another thread does.
+    pub waits: Option<Type>,
 }
 
 /// What a call of a library reaches.
@@ -90,6 +104,14 @@ pub enum Form {
     Pointer(Pointer),
     /// An array of one pointer to this foreign type: its address. With `maybe`, it may be NULL.
     PointerOut { of: String, maybe: bool },
+    /// A function of the program, which the library may call until its own call ends: an array of
+    /// one function value, whose address crosses. The value takes numbers alone ([`Form::Value`]
+    /// one, a text its address and its length, an array and a record their address, the count
+    /// and the bytes, and a pointer itself) and answers one: a text as `givenText` of [`SPEC`] does.
+    Callback {
+        args: Vec<(Type, Form)>,
+        ret: (Type, Back),
+    },
 }
 
 /// A pointer to the foreign type `of` that a program hands over.
@@ -162,6 +184,7 @@ impl Foreign {
             callee,
             args: Vec::new(),
             ret: Answer::Always(Back::Nothing),
+            waits: None,
         }
     }
 }
@@ -258,6 +281,8 @@ enum Shape {
     Elements(Option<String>),
     Pointer(String),
     Record(String),
+    /// A function of these parameters and this result.
+    Function(Vec<Type>, Type),
 }
 
 /// The types a module declares of its libraries, by name.
@@ -332,6 +357,16 @@ fn fixed(ty: &Type) -> Option<(&Type, usize)> {
     }
 }
 
+/// How many bytes the scalar `ty` takes.
+fn bytes(ty: &Type) -> u32 {
+    match ty {
+        Type::Bool => 1,
+        Type::IntN { bits, .. } => u32::from(*bits) / 8,
+        Type::Float32 => 4,
+        _ => 8,
+    }
+}
+
 fn scalar_zero(ty: &Type) -> &'static str {
     match ty {
         Type::Bool => "false",
@@ -354,6 +389,7 @@ fn shape(ty: &Type, types: &Declared) -> Option<Shape> {
     Some(match ty {
         t if t.is_string() => Shape::Text,
         t if t.is_scalar() => Shape::Scalar,
+        Type::Fn(args, ret) => Shape::Function(args.clone(), (**ret).clone()),
         Type::Named(n) if types.pointers.iter().any(|p| *p == **n) => Shape::Pointer(n.to_string()),
         Type::Named(n) if types.record(ty).is_some() => Shape::Record(n.to_string()),
         t => {
@@ -411,14 +447,18 @@ pub fn expand(program: &mut Program) -> Vec<Diagnostic> {
         program.functions.push(raw);
     }
     program.functions.extend(around);
-    if !used.is_empty() {
-        program.imports.push(import(&used));
+    let (work, spec): (Vec<_>, Vec<_>) =
+        used.into_iter().partition(|u| WORK.1.contains(&u.as_str()));
+    for (names, module) in [(spec, SPEC), (work, WORK.0)] {
+        if !names.is_empty() {
+            program.imports.push(import(&names, module));
+        }
     }
     errors
 }
 
-/// The import of `names` of [`SPEC`], each under a name no source spells.
-fn import(names: &[String]) -> crate::ast::ImportDecl {
+/// The import of `names` of `module`, each under a name no source spells.
+fn import(names: &[String], module: &str) -> crate::ast::ImportDecl {
     crate::ast::ImportDecl {
         names: (names.iter())
             .map(|n| crate::ast::ImportName {
@@ -428,7 +468,7 @@ fn import(names: &[String]) -> crate::ast::ImportDecl {
             })
             .collect(),
         namespace: None,
-        source: crate::ast::ImportSource::Path(SPEC.to_string()),
+        source: crate::ast::ImportSource::Path(module.to_string()),
         line: 0,
         col: 0,
         source_at: (0, 0),
@@ -455,6 +495,28 @@ struct Around {
 impl Around {
     fn of(f: &Function, types: &Declared) -> Result<Around, Diagnostic> {
         let mut a = Around::default();
+        if !f.effects.is_empty() {
+            if f.effects != ["waits"] {
+                return Err(refuse!(
+                    "check",
+                    f.line,
+                    f.col,
+                    ForeignEffects,
+                    func = f.name
+                ));
+            }
+            let lends = |p: &&Param| matches!(p.ty, Type::Fn(..));
+            if let Some(p) = f.params.iter().find(lends) {
+                return Err(refuse!(
+                    "check",
+                    p.line,
+                    p.col,
+                    ForeignWaitsFunction,
+                    func = f.name,
+                    param = p.name
+                ));
+            }
+        }
         for (i, p) in f.params.iter().enumerate() {
             a.param(f, i, p, types)?;
         }
@@ -559,6 +621,11 @@ impl Around {
             (Shape::Scalar, true, true)
             | (Shape::Elements(_), true, _)
             | (Shape::Record(_), true, _) => return Err(no_form()),
+            (Shape::Function(args, ret), false, false) => {
+                self.callback(i, word, &args, &ret, types)
+                    .ok_or_else(no_form)?;
+            }
+            (Shape::Function(..), ..) => return Err(no_form()),
             (Shape::Scalar, false, false) => self.as_is(p, Form::Value),
             (Shape::Scalar, false, true) => {
                 self.local(i, one(&p.ty), true, &format!("[{word}]"), Form::Out(None));
@@ -639,6 +706,129 @@ impl Around {
         Ok(())
     }
 
+    /// The function `word`, the parameter `i`, crosses in a function that takes and answers
+    /// numbers ([`Form::Callback`]). `None` if one of its types does not cross so.
+    fn callback(
+        &mut self,
+        i: usize,
+        word: &str,
+        args: &[Type],
+        ret: &Type,
+        types: &Declared,
+    ) -> Option<()> {
+        let (mut takes, mut names, mut given) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut forms, mut before, mut after) = (Vec::new(), String::new(), String::new());
+        for (k, ty) in args.iter().enumerate() {
+            let mut number = |ty: &Type, of: &str| {
+                takes.push(ty.clone());
+                names.push(format!("c_{of}{k}"));
+                format!("c_{of}{k}")
+            };
+            let value = format!("c_v{k}");
+            let (ty, maybe) = optional(ty);
+            let shape = shape(ty, types)?;
+            if maybe && !matches!(shape, Shape::Pointer(_)) {
+                return None;
+            }
+            match shape {
+                Shape::Scalar => {
+                    given.push(number(ty, "n"));
+                    forms.push((ty.clone(), Form::Value));
+                }
+                Shape::Text => {
+                    let (at, n) = (number(&Type::Int, "n"), number(&Type::Int, "m"));
+                    let _ = writeln!(before, "let {value} = c_lentText({at}, {n})");
+                    given.push(value);
+                    forms.push((ty.clone(), Form::Text));
+                }
+                Shape::Elements(of) => {
+                    let at = number(&Type::Int, "n");
+                    let (n, size) = (number(&Type::Int, "m"), number(&Type::Int, "k"));
+                    let e = match &of {
+                        Some(r) => self.word(r),
+                        None => ty.array_of()?.to_string(),
+                    };
+                    let _ = writeln!(
+                        before,
+                        "let {value}: Array<{e}> = c_lent({at}, {n}, {size})"
+                    );
+                    given.push(value);
+                    forms.push((ty.clone(), Form::Elements { writes: false, of }));
+                }
+                Shape::Record(r) => {
+                    let at = number(&Type::Int, "n");
+                    let (n, size) = (number(&Type::Int, "m"), number(&Type::Int, "k"));
+                    let of = self.word(&ty.to_string());
+                    let _ = writeln!(
+                        before,
+                        "let {value}: Array<{of}> = c_lent({at}, {n}, {size})"
+                    );
+                    given.push(format!("{value}[0]"));
+                    forms.push((ty.clone(), Form::Record(r)));
+                }
+                Shape::Pointer(t) => {
+                    let at = number(&Type::Int, "n");
+                    let made = self.made(&t, maybe, &at);
+                    let of = self.word(&t);
+                    let _ = match maybe {
+                        true => writeln!(before, "let {value}: Option<{of}> = {made}"),
+                        false => writeln!(before, "let mut {value} = {made}"),
+                    };
+                    // The library ends the value, so its release here does nothing.
+                    if types.owned.contains(&t) {
+                        let _ = match maybe {
+                            true => writeln!(
+                                after,
+                                "if let Some(c_w) = {value} {{\nlet mut c_z = c_w\nc_z.c_address = 0\n}}"
+                            ),
+                            false => writeln!(after, "{value}.c_address = 0"),
+                        };
+                    }
+                    given.push(value);
+                    let to = Pointer {
+                        maybe,
+                        ..Pointer::to(&t)
+                    };
+                    forms.push((ty.clone(), Form::Pointer(to)));
+                }
+                Shape::Function(..) => return None,
+            }
+        }
+        let call = format!("{word}({})", given.join(", "));
+        let (back, raw, first, last) = match (ret, shape(ret, types)) {
+            (Type::Unit, _) => (Back::Nothing, Type::Unit, call, ""),
+            (_, Some(Shape::Scalar)) => (
+                Back::Value,
+                ret.clone(),
+                format!("let c_r = {call}"),
+                "return c_r",
+            ),
+            (_, Some(Shape::Text)) => (
+                Back::Text,
+                Type::Int,
+                format!("let c_r = {call}"),
+                "return c_givenText(c_r)",
+            ),
+            _ => return None,
+        };
+        let ty = one(&Type::Fn(takes, Box::new(raw)));
+        let value = format!(
+            "[({}) -> {{\n{before}{first}\n{after}{last}\n}}]",
+            names.join(", ")
+        );
+        self.local(
+            i,
+            ty,
+            false,
+            &value,
+            Form::Callback {
+                args: forms,
+                ret: (ret.clone(), back),
+            },
+        );
+        Some(())
+    }
+
     /// The source of a value of `ty`, a type [`Declared::holds`], that is all zeros.
     fn zero(&mut self, ty: &Type, types: &Declared) -> String {
         if let Some((e, n)) = fixed(ty) {
@@ -700,6 +890,16 @@ impl Around {
             (_, Some(Shape::Record(r))) => {
                 (Back::Record(r), ty.clone(), self.zero(ty, types), there)
             }
+            (_, Some(Shape::Function(..))) => {
+                return Err(refuse!(
+                    "check",
+                    f.line,
+                    f.col,
+                    ForeignReturnType,
+                    func = f.name,
+                    ty = f.ret
+                ))
+            }
             (_, Some(Shape::Text)) => {
                 let value = format!("c_takenText({there}, \"{}\")", f.name);
                 (Back::Text, kept(byte()), "c_nothingKept()".into(), value)
@@ -746,7 +946,7 @@ impl Around {
             }
         };
         if f.ret != Type::Unit {
-            self.result = format!("return {result}");
+            self.result = result;
         }
         (self.ret, self.answer) = (Some(ret), Some(answer));
         Ok(())
@@ -759,23 +959,57 @@ impl Around {
         if let Some(c) = &mut f.foreign {
             c.args = self.args;
             c.ret = self.answer.unwrap_or(Answer::Always(Back::Nothing));
+            c.waits = (!f.effects.is_empty()).then(|| ret.clone());
         }
         let raw = match &f.foreign.as_ref().map(|c| &c.callee) {
             Some(Callee::Member { of, name }) => format!("{of}${name}{RAW}"),
             Some(Callee::Release(of)) => format!("{of}$release{RAW}"),
             _ => format!("{}{RAW}", f.name),
         };
+        let waits = !std::mem::take(&mut f.effects).is_empty();
+        let mut text = String::from("{\n");
+        if waits {
+            text.push_str("await c_begin()\n");
+        }
+        text.push_str(&self.before);
         let call = format!("c_call({})", self.call.join(", "));
-        let first = match ret {
-            Type::Unit => call,
-            _ => format!("let c_r = {call}"),
+        let _ = match (&ret, waits) {
+            (ty, true) => {
+                let (ty, size) = match ty {
+                    Type::Unit => (&Type::Int, 8),
+                    ty => (ty, bytes(ty)),
+                };
+                writeln!(
+                    text,
+                    "let c_j = {call}\nlet c_r: {ty} = await c_worked(c_j, {size})"
+                )
+            }
+            (Type::Unit, _) => writeln!(text, "{call}"),
+            _ => writeln!(text, "let c_r = {call}"),
         };
-        let text = format!(
-            "{{\n{}{first}\n{}{}\n}}",
-            self.before, self.after, self.result
-        );
+        text.push_str(&self.after);
+        if waits {
+            // What is lent stays until the library is done.
+            for x in &self.call {
+                let _ = writeln!(text, "c_still({x})");
+            }
+        }
+        let _ = match (self.result.as_str(), waits) {
+            ("", true) => writeln!(text, "await c_ended()"),
+            ("", false) => Ok(()),
+            (r, true) => writeln!(text, "let c_v = {r}\nawait c_ended()\nreturn c_v"),
+            (r, false) => writeln!(text, "return {r}"),
+        };
+        text.push('}');
         let name = std::mem::replace(&mut f.name, raw.as_str().into());
-        let body = block(&text, f.line, &raw, &self.words, used);
+        let mut body = block(&text, f.line, &raw, &self.words, used);
+        // `c_v` has the type as the program wrote it, which the text can't spell.
+        for s in &mut body.stmts {
+            match s {
+                Stmt::Let { name, ty, .. } if name == "c$v" => *ty = Some(f.ret.clone()),
+                _ => {}
+            }
+        }
         let written = Function {
             foreign: None,
             is_extern: false,
@@ -784,7 +1018,7 @@ impl Around {
             ..f.clone()
         };
         f.params = self.params;
-        f.ret = ret;
+        f.ret = if waits { Type::Int } else { ret };
         f.doc = None;
         f.col = 0;
         written

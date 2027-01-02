@@ -1,0 +1,15 @@
+import { print } from "std/io"
+
+type Playlog = { titles: Array<String>, hidden: Int64 }
+
+impl Length for Playlog {
+    fn length(self) -> Int64 {
+        return self.titles.length - self.hidden
+    }
+}
+
+fn main() -> Int64 {
+    let log = Playlog { titles: ["Naima", "So What", "Nutville"], hidden: 1 }
+    print(log.length)
+    return 0
+}

@@ -28,12 +28,7 @@ const FORM_COLUMNS: &[(&str, &[&str])] = &[
     ),
     (
         "lower",
-        &[
-            "vyrn-lower/src/lib.rs",
-            "vyrn-lower/src/core.rs",
-            // The String accumulator whitelist the builder and the emitter ask.
-            "vyrn-lower/src/append.rs",
-        ],
+        &["vyrn-lower/src/lib.rs", "vyrn-lower/src/core.rs"],
     ),
     ("shared", &["vyrn-codegen/src/lib.rs"]),
     ("wasm", &["vyrn-codegen/src/direct.rs"]),
@@ -450,14 +445,14 @@ impl Counter<'_> {
 }
 
 impl<'a> FormUse<'a> for Counter<'_> {
-    fn stmt(&mut self, s: &'a vyrn_frontend::ast::Stmt, _: &std::collections::HashSet<String>) {
+    fn stmt(&mut self, s: &'a vyrn_frontend::ast::Stmt, _: &vyrn_frontend::hash::QuickSet<String>) {
         self.bump("Stmt", s);
     }
 
     fn expr(
         &mut self,
         e: &'a vyrn_frontend::ast::Expr,
-        _: &std::collections::HashSet<String>,
+        _: &vyrn_frontend::hash::QuickSet<String>,
     ) -> bool {
         self.bump("Expr", e);
         true
@@ -467,7 +462,7 @@ impl<'a> FormUse<'a> for Counter<'_> {
         &mut self,
         a: &'a vyrn_frontend::ast::MatchArm,
         _: usize,
-        _: &std::collections::HashSet<String>,
+        _: &vyrn_frontend::hash::QuickSet<String>,
     ) {
         self.bump("Pattern", &a.pattern);
     }
@@ -584,7 +579,7 @@ fn count_source(src: &str, into: &mut Uses) -> bool {
         }
     }
     let mut c = Counter(into);
-    let mut locals = std::collections::HashSet::new();
+    let mut locals = vyrn_frontend::hash::QuickSet::default();
     for f in &program.functions {
         form_block(f.block(), &mut locals, &mut c);
     }

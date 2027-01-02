@@ -178,7 +178,7 @@ fn a_page_shadowed_by_an_earlier_group_is_a_startup_error() {
          import { mount, surface } from \"std/web/routes\"\n\
          fn under(req: Request) -> Option<Response> { return None }\n\
          fn main() -> Int64 {\n\
-         \x20   let req = Request { method: \"GET\", path: \"/\", headers: [:], body: [] }\n\
+         \x20   let req = Request { method: \"GET\", path: \"/\", query: \"\", headers: [:], body: [] }\n\
          \x20   match mount(req, [[surface(\"/users\", under)], site.routes()], [], []) {\n\
          \x20       Some(r) => print(\"answered\"),\n\
          \x20       None => print(\"none\"),\n\
@@ -365,7 +365,7 @@ import { Level, Port } from "./shared/level"
 import { print } from "std/io"
 import { Request, Response } from "std/http"
 fn h(path: String) {
-    let r = route(Request { method: "GET", path: path.copy(), headers: [:], body: [] })
+    let r = route(Request { method: "GET", path: path.copy(), query: "", headers: [:], body: [] })
     let b = r.bodyText() ?? ""
     let from = b.indexOf("<main>") ?? 0
     let body = b.substring(from + 6, b.byteLength)
@@ -416,7 +416,7 @@ fn string_segment_and_respond_route_end_to_end() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./pages\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/p/deadbeef\")\n\
          print(\"P:\\{a.status}:\\{a.body.length}\")\n\
@@ -466,7 +466,7 @@ fn a_string_segment_round_trips_through_the_url_boundary() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/web/pages\"\n\
          import { route, hrefTV } from pages(\"./pages\")\n\
-         fn hitAt(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
+         fn hitAt(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] }) }\n\
          fn trip(label: String, v: String) {\n\
          let h = hrefTV(v)\n\
          let r = hitAt(h.copy())\n\
@@ -557,7 +557,7 @@ fn vyx_page_with_loader_routes_through_pages_themed() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./pages\", \"\", \".\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
          print(\"home:\\{a.status}\")\n\
@@ -657,7 +657,7 @@ fn imported_params_type_works_via_the_closure() {
         "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./pages\")\n\
          fn main() -> Int64 {\n\
-             let r = route(Request { method: \"GET\", path: \"/users/7\", headers: [:], body: [] })\n\
+             let r = route(Request { method: \"GET\", path: \"/users/7\", query: \"\", headers: [:], body: [] })\n\
              print(\"\\{r.status}\")\n\
              return 0\n\
          }\nimport { print } from \"std/io\"\n\
@@ -759,7 +759,7 @@ fn layout_head_and_error_pages_route_end_to_end() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./pages\", \"\", \".\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
          print(\"home:\\{a.status}:\\{(a.bodyText() ?? \"\").contains(\"class=\\\"shell\\\"\")}:\\{(a.bodyText() ?? \"\").contains(\"/style.css\")}\")\n\
@@ -857,7 +857,7 @@ fn the_page_contract_members_route_end_to_end() {
         &dir.join("app.vyrn"),
         "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"./pages\")\n\
-         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
+         fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] }) }\n\
          fn main() -> Int64 {\n\
          let a = h(\"/\")\n\
          print(\"new:\\{a.status}:\\{(a.bodyText() ?? \"\").contains(\"<title>Home</title>\")}:\\{(a.bodyText() ?? \"\").contains(\"/style.css\")}:\\{(a.bodyText() ?? \"\").contains(\"<h1>2</h1>\")}\")\n\
@@ -1248,7 +1248,7 @@ fn a_static_tree_lists_every_path() {
          import { pagePaths, route } from pagesStatic(\"./pages\")\n\
          fn main() -> Int64 {\n\
          for path in pagePaths() {\n\
-         print(path + \" \" + route(Request { method: \"GET\", path: path, headers: [:], body: [] }).status.toString())\n}\n\
+         print(path + \" \" + route(Request { method: \"GET\", path: path, query: \"\", headers: [:], body: [] }).status.toString())\n}\n\
          return 0\n}\n",
     );
     let run = || {
@@ -1353,8 +1353,8 @@ fn a_layout_reads_the_page_it_wraps() {
          import { route } from pages(\"./pages\")\n\
          fn main() -> Int64 {\n\
          for path in [\"/\", \"/p/a%20b\", \"/p/plain\", \"/p/bad\"] {\n\
-         print((route(Request { method: \"GET\", path: path, headers: [:], body: [] }).bodyText() ?? \"\").replace(\"\\n\", \"\"))\n}\n\
-         print(route(Request { method: \"GET\", path: \"/p/plain\", headers: [\"accept\": \"application/json\"], body: [] }).bodyText() ?? \"\")\n\
+         print((route(Request { method: \"GET\", path: path, query: \"\", headers: [:], body: [] }).bodyText() ?? \"\").replace(\"\\n\", \"\"))\n}\n\
+         print(route(Request { method: \"GET\", path: \"/p/plain\", query: \"\", headers: [\"accept\": \"application/json\"], body: [] }).bodyText() ?? \"\")\n\
          return 0\n}\n",
     );
     let out = vyrn()
@@ -1532,7 +1532,7 @@ fn two_slugs_reaching_one_helper_name_are_a_diagnostic() {
 /// The app that prints what the router answers for `/` and `/vyx.css`.
 const SHEET_APP: &str = "import { pages } from \"std/web/pages\"\n\
      import { route } from pages(\"./pages\")\n\
-     fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), headers: [:], body: [] }) }\n\
+     fn h(path: String) -> Response { return route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] }) }\n\
      fn main() -> Int64 {\n\
      print(h(\"/\").bodyText() ?? \"\")\n\
      let css = h(\"/vyx.css\")\n\

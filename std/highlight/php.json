@@ -26,6 +26,9 @@
         { "text": "/*", "to": "text/block" },
         { "text": "\"", "to": "string" },
         { "text": "'", "to": "text/quoted" },
+        { "text": "<<<", "tag": "name", "to": "here" },
+        { "text": "<<<'", "tag": "name", "then": "'", "to": "here" },
+        { "text": "<<<\"", "tag": "name", "then": "\"", "to": "here" },
         { "text": "#", "to": "text/line" },
         { "text": "#[", "paint": "mark" },
         { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
@@ -43,6 +46,7 @@
         { "text": "{$", "paint": "mark", "to": "hole" }
       ]
     },
+    "here": { "paint": "string", "rules": [{"text": "", "same": true, "when": "first word", "back": true}] },
     "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] }
   }
 }

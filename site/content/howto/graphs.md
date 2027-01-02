@@ -1,23 +1,66 @@
 ---
 title: "Graphs and linked data"
-description: "Find the shortest path in a graph, and store values that refer to each other."
+description: "Find the shortest path through a graph or a maze, put tasks in order, and store values that refer to each other."
 group: "Text and data"
 order: 4
 ---
 
-## The shortest way {#shortest}
+## The shortest path {#shortest}
 
-The search visits places in the order of their distance from the start. The first way it finds is the one with the fewest steps.
+A `Graph` holds places and the links between them. A link leads both ways:
 
-[howgraph](../../guide/howgraph.vyrn)
+[howpath](../../guide/howpath.vyrn)
 
-1. `let mut cameFrom` From where each place was reached first.
-2. `let mut queue` The places to visit, in order.
-3. `let here = queue[next].copy()` The next place in the queue.
-4. `if !cameFrom.has(there)` A place that was reached before is not added again.
-5. `at = match cameFrom[at]` `path` goes back from the goal, one step at a time.
+1. `Graph<String>` A place can be of any type that a map takes as a key.
+2. `roads.connect("Kyiv", "Lviv"` Adds a link and its cost, and each place that is new.
+3. `roads.shortestPath(` The path with the lowest sum of costs, or `None` if no links lead there.
 
-Roads of different lengths need another algorithm.
+The cost of a link is 1.0 if the call leaves it out. The shortest path is then the one with the fewest links.
+
+`roads.distances("Odesa")` is a map with the cost to each place that can be reached.
+
+`roads.connectedGroups()` and `roads.minimumSpanningTree()` answer questions about the whole graph.
+
+## Search with a condition {#condition}
+
+`nearest` goes to the closest place that meets a condition.
+
+`filterLinks` and `filterPlaces` give a smaller graph, and every search works on it:
+
+[hownearest](../../guide/hownearest.vyrn)
+
+1. `roads.nearest(` The path to the closest city that has a port.
+2. `roads.filterLinks(` A graph with the short roads only.
+3. `roads.filterPlaces(` A graph without Lviv and its roads.
+
+## What comes first {#order}
+
+The links of a `DirectedGraph` lead one way. `acyclic` checks that no places lead to each other in a circle, and only such a graph has an order:
+
+[howorder](../../guide/howorder.vyrn)
+
+1. `tasks.connect("plan", "walls", 2.0)` Walls come after the plan, which takes 2 days.
+2. `tasks.acyclic()` An `AcyclicGraph`, or one circle, such as `a -> b -> a`.
+3. `plan.topologicalOrder()` Each place before the places it leads to.
+4. `plan.longestPath(` The tasks that decide how long the whole work takes.
+
+## A board or a maze {#board}
+
+`findPath` takes a function in place of a graph. It calls the function for each place it comes to:
+
+[howboard](../../guide/howboard.vyrn)
+
+1. `type Spot` The record is the place.
+2. `fn steps(` The free spots beside a spot, each with the cost to go there.
+3. `at -> at == goal` The search ends at the first place where this holds.
+
+A fourth argument guesses the cost that is left, here with `abs` of `std/math`. The search then looks in the direction of the goal first:
+
+```vyrn
+findPath(start, steps, at -> at == goal, at -> Float64(abs(goal.x - at.x) + abs(goal.y - at.y)))
+```
+
+The guess must not be above the true cost. Otherwise the path can be longer than the shortest one.
 
 ## Values that point at each other {#slots}
 

@@ -95,7 +95,7 @@ If all the types are known, use a union. `any Widget` has limits that a union do
 | `toJson`, `fromJson` | refused |
 | an `Array<Button>` as an `Array<any Widget>` | refused; put the values into a new array one at a time |
 
-Each member of the protocol has to take `self`. The [reference](https://github.com/vyrn-lang/vyrn/blob/main/docs/language.md#values-of-any-type-behind-a-protocol) has the full list.
+Each member of the protocol has to take `self`. The [reference](/language/unions.html#any-limits) has the full list.
 
 ## The cost of any Widget {#any-storage}
 

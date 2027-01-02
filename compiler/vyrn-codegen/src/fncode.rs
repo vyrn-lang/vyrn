@@ -7,7 +7,7 @@
 //! there.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::{
     BinOp, Capability, EnumVariant, Expr, FnId, Function, Id, Program, Type, TypeDecl, UnOp,
@@ -196,7 +196,7 @@ pub struct Code {
 /// # Errors
 ///
 /// The refusal of a type that has no reflection.
-pub fn given(ty: Option<&Type>, types: &HashMap<String, TypeDecl>) -> Result<Expr, String> {
+pub fn given(ty: Option<&Type>, types: &QuickMap<String, TypeDecl>) -> Result<Expr, String> {
     let Some(ty) = ty else {
         return Ok(list([].into_iter()));
     };
@@ -375,7 +375,7 @@ pub fn turns(
     let code = Code {
         fns: w.out,
         answer: None,
-        given: self::given(None, &HashMap::new())?,
+        given: self::given(None, &QuickMap::default())?,
         what,
     };
     Ok((code, captures))
@@ -625,7 +625,7 @@ struct Writer<'p> {
     world: &'p World,
     erased: &'p Erased,
     /// The result of each lambda, which no declaration states.
-    returns: HashMap<FnId, Type>,
+    returns: QuickMap<FnId, Type>,
     /// The functions being read, the outermost first.
     path: Vec<Reading>,
     made: Vec<(Made, usize)>,
@@ -646,7 +646,7 @@ impl<'p> Writer<'p> {
             program,
             world,
             erased,
-            returns: HashMap::new(),
+            returns: QuickMap::default(),
             path: Vec::new(),
             made: Vec::new(),
             out: Vec::new(),

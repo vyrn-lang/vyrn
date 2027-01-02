@@ -172,6 +172,9 @@ pub struct Extra {
     /// The library, a row of [`Compiled::foreign`], of the last foreign function the module called:
     /// the module may hold an address of its memory.
     outside: Option<usize>,
+    /// Whether a function that the program lent to a library ended by a trap. The library's own
+    /// functions ended with it, so the library may not go on.
+    jumped: bool,
     /// Whether the instance outlives a trap ([`Resident`], [`entries::Entries`]).
     resident: bool,
     /// Whether a debugger may stop the module ([`enter`]).
@@ -216,7 +219,15 @@ struct Waits {
     /// Each end of a task this host started, as `vyrn_wait.done` reported it, until read.
     ended: Vec<Ended>,
     limit: Option<Limit>,
+    /// How many replies came while a timer was due ([`LATE`]).
+    late: u32,
 }
+
+/// How many replies may come before a timer that is due. They come first, because a reply that
+/// arrived in time is no timeout. But one client that sends without a stop would hold up every
+/// timer. After as many, replies and overdue timers take turns. The twin is `LATE` in
+/// `wasi_host.c`.
+const LATE: u32 = 128;
 
 /// How long the call that runs may take, in real time.
 #[derive(Clone, Copy)]
@@ -261,6 +272,7 @@ impl Waits {
             delivered: Vec::new(),
             ended: Vec::new(),
             limit: None,
+            late: 0,
         }
     }
 
@@ -345,14 +357,23 @@ impl Waits {
                 .filter(|_| real)
                 .map(|i| std::time::Duration::from_millis(self.due[i].0.saturating_sub(from)));
             let short = limit.filter(|l| left.is_none_or(|t| *l < t));
-            if let Some((id, reply)) = self.net.next(short.or(left), !real) {
+            let overdue = left.is_some_and(|l| l.is_zero());
+            let turn = overdue && self.late == LATE;
+            self.late = match (overdue, turn) {
+                (false, _) => 0,
+                (true, true) => LATE - 1,
+                (true, false) => self.late,
+            };
+            let got = (!turn).then(|| self.net.next(short.or(left), !real));
+            if let Some((id, reply)) = got.flatten() {
                 self.fetches.remove(&id);
+                self.late += u32::from(overdue);
                 if real {
                     self.now = from + began.elapsed().as_millis() as u64;
                 }
                 return Ok(Next::Wake(self.deliver(id, 0, Some(reply))));
             }
-            if self.net.rang() || short.is_some() {
+            if !turn && (self.net.rang() || short.is_some()) {
                 self.limit.map(|l| l.left()).transpose()?;
                 return Ok(Next::Paused);
             }
@@ -441,7 +462,8 @@ fn record(store: &mut Store<Host>, inst: &wasmtime::Instance) -> Option<std::tim
 /// `__vyrn_wake` waits for nothing. The error is the wake's, a `proc_exit` included.
 ///
 /// Once the module listens, a trap ends the task it came in: the module has printed why, or
-/// this does, and the rest run on. One in `main`'s task, or in the last, is the error.
+/// this does, and the rest run on. One in `main`'s task, or in the last, is the error, and so is one
+/// in a function that a library calls.
 fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime::Result<()> {
     let Some(wake) = inst.get_func(&mut *store, WAKE) else {
         return Ok(());
@@ -469,7 +491,7 @@ fn settle_waits(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime:
             from_host(store, inst);
             enter(&mut *store, wake, &args, &mut out)?;
         } else if let Err((e, task)) = guarded(store, inst, entry, wake, &args, &mut out) {
-            if task < 0 {
+            if task < 0 || store.data().x.jumped {
                 return Err(e);
             }
             if let Some(why) = engine_trap(&e) {
@@ -833,6 +855,57 @@ pub fn run(bytes: &[u8], run: Run) -> Result<Outcome, String> {
     })
 }
 
+/// The store of an instance. Before its memory goes, every library is done with it.
+struct Opened(Option<Store<Host>>);
+
+impl Opened {
+    fn new(store: Store<Host>) -> Self {
+        Opened(Some(store))
+    }
+
+    fn close(&mut self) -> Option<Host> {
+        let mut store = self.0.take()?;
+        store.data_mut().x.waits.net.join_libraries();
+        Some(store.into_data())
+    }
+
+    fn into_data(mut self) -> Host {
+        self.close().expect("an open store")
+    }
+}
+
+impl Drop for Opened {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+impl std::ops::Deref for Opened {
+    type Target = Store<Host>;
+    fn deref(&self) -> &Store<Host> {
+        self.0.as_ref().expect("an open store")
+    }
+}
+
+impl std::ops::DerefMut for Opened {
+    fn deref_mut(&mut self) -> &mut Store<Host> {
+        self.0.as_mut().expect("an open store")
+    }
+}
+
+impl wasmtime::AsContext for Opened {
+    type Data = Host;
+    fn as_context(&self) -> wasmtime::StoreContext<'_, Host> {
+        (**self).as_context()
+    }
+}
+
+impl wasmtime::AsContextMut for Opened {
+    fn as_context_mut(&mut self) -> wasmtime::StoreContextMut<'_, Host> {
+        (**self).as_context_mut()
+    }
+}
+
 /// Instantiates `module` under this process's environment and working
 /// directory: everything before `_start`. Separate from [`run`] because a
 /// [`Resident`] instance outlives `_start`.
@@ -841,7 +914,7 @@ fn open(
     run: &Run,
     gen: Option<vyrn_genwasm::GenState>,
     crew: Option<Crew>,
-) -> Result<(Store<Host>, wasmtime::Instance), String> {
+) -> Result<(Opened, wasmtime::Instance), String> {
     let foreign = module.foreign()?;
     let policy = policy(run, module.gauge)?;
     let extra = Extra {
@@ -859,6 +932,7 @@ fn open(
         crew,
         halts: None,
         outside: None,
+        jumped: false,
         resident: false,
         debugged: run.debugger.is_some(),
         stops: false,
@@ -895,6 +969,21 @@ fn open(
         },
     )?;
     store.data_mut().x.limiter = limiter;
+    if module.gauge == Gauge::Fuel || module.info.sites.is_some() {
+        let width = match wasi::wide(&module.module) {
+            true => vyrn_frontend::layout::Width::W64,
+            false => vyrn_frontend::layout::Width::W32,
+        };
+        let (at, word) = vyrn_codegen::direct::known_secret(width);
+        let memory = store
+            .data()
+            .wasi
+            .mem
+            .ok_or("the module exports no memory")?;
+        memory
+            .write(&mut store, at, &word)
+            .map_err(|e| format!("the module's memory ends before its heap: {e}"))?;
+    }
     if let Some(session) = &run.debugger {
         store.set_debug_handler(session.clone());
         store.epoch_deadline_async_yield_and_update(1);
@@ -903,7 +992,7 @@ fn open(
         interrupt();
     }
     store.data_mut().x.sampler = ticker.map(|t| (Sampler::new(), t));
-    Ok((store, inst))
+    Ok((Opened::new(store), inst))
 }
 
 /// What a program sees of this process: its environment and working directory.
@@ -1025,6 +1114,89 @@ fn link_host<A: Address>(
     Ok(())
 }
 
+thread_local! {
+    /// The program that is in a library on this thread, and why a function it lent ended it.
+    static LENT: std::cell::Cell<Option<(*mut std::ffi::c_void, Option<wasmtime::Error>)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// [`crate::foreign::Back`] of the program in [`LENT`].
+unsafe extern "C" fn call_back(number: u64, slots: *mut u64) -> std::ffi::c_int {
+    let held = LENT.take();
+    if number == u64::MAX {
+        // SAFETY: slot 0 holds the address of a text that ends in a NUL, and the caller is as below.
+        unsafe {
+            let why = std::ffi::CStr::from_ptr(*slots as usize as *const std::ffi::c_char);
+            match held {
+                Some((caller, None)) => {
+                    drop(stop(
+                        &mut *caller.cast::<Caller<'_, Host>>(),
+                        &why.to_string_lossy(),
+                    ));
+                }
+                _ => eprint!("{}", trap::line(&why.to_string_lossy())),
+            }
+        }
+        std::process::exit(1);
+    }
+    let Some((caller, None)) = held else {
+        return 1;
+    };
+    // SAFETY: the call of the library that set `LENT` is still running, and uses the caller again
+    // only when the library has returned. The library passes a slot for each argument.
+    let ran = unsafe {
+        let c = &mut *caller.cast::<Caller<'_, Host>>();
+        lent(c, number as usize, slots)
+    };
+    let ended = ran.err();
+    let failed = ended.is_some();
+    LENT.set(Some((caller, ended)));
+    failed.into()
+}
+
+/// Calls the function `number` of those the program lends, with `slots`.
+///
+/// # Safety
+///
+/// `slots` holds a slot for each of its arguments, and one at least.
+unsafe fn lent(c: &mut Caller<'_, Host>, number: usize, slots: *mut u64) -> wasmtime::Result<()> {
+    let name = vyrn_codegen::foreign::callback_export(number);
+    let f = c.get_export(&name).and_then(|e| e.into_func());
+    let f = f.ok_or_else(|| wasmtime::Error::msg(format!("the module exports no {name}")))?;
+    let ty = f.ty(&*c);
+    let args: Vec<Val> = (ty.params().enumerate())
+        .map(|(k, ty)| value(&ty, unsafe { *slots.add(k) }))
+        .collect();
+    let mut out = vec![Val::I64(0); ty.results().len()];
+    enter(&mut *c, f, &args, &mut out)?;
+    if let Some(v) = out.first() {
+        unsafe { *slots = slot(v) };
+    }
+    Ok(())
+}
+
+/// A number of the program as a library takes it.
+fn slot(v: &Val) -> u64 {
+    match *v {
+        Val::I32(n) => u64::from(n as u32),
+        Val::I64(n) => n as u64,
+        Val::F32(n) => u64::from(n),
+        Val::F64(n) => n,
+        _ => 0,
+    }
+}
+
+/// The number of type `ty` in a slot of a library.
+fn value(ty: &wasmtime::ValType, slot: u64) -> Val {
+    use wasmtime::ValType;
+    match ty {
+        ValType::I32 => Val::I32(slot as i32),
+        ValType::F32 => Val::F32(slot as u32),
+        ValType::F64 => Val::F64(slot),
+        _ => Val::I64(slot as i64),
+    }
+}
+
 /// The imports of the C functions `module` calls, over `loaded`.
 fn link_foreign(
     linker: &mut wasmtime::Linker<Host>,
@@ -1045,30 +1217,24 @@ fn link_foreign(
         let loaded = loaded.clone();
         let ret = ty.results().next();
         linker.func_new(imp.module(), imp.name(), ty, move |mut c, args, out| {
-            use wasmtime::{Val, ValType};
-            // One slot at least, for the result.
-            let mut slots: Vec<u64> = (args.iter())
-                .map(|v| match *v {
-                    Val::I32(n) => u64::from(n as u32),
-                    Val::I64(n) => n as u64,
-                    Val::F32(n) => u64::from(n),
-                    Val::F64(n) => n,
-                    _ => 0,
-                })
-                .chain([0])
-                .collect();
+            let slots: Vec<u64> = args.iter().map(slot).collect();
             c.data_mut().x.outside = Some(k);
             let mem = (c.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
-            if let Err(why) = loaded.call(k, mem.data_mut(&mut c), &mut slots) {
-                return Err(stop(&mut c, &why));
+            let memory = mem.data_ptr(&c);
+            let caller: *mut Caller<'_, Host> = &mut c;
+            let before = LENT.replace(Some((caller.cast(), None)));
+            let said = loaded.call(k, memory, &slots, call_back);
+            let ended = LENT.replace(before).and_then(|(_, ended)| ended);
+            if let Some(ended) = ended {
+                c.data_mut().x.jumped = true;
+                return Err(ended);
             }
-            if let Some(o) = out.first_mut() {
-                *o = match ret {
-                    Some(ValType::I32) => Val::I32(slots[0] as i32),
-                    Some(ValType::F32) => Val::F32(slots[0] as u32),
-                    Some(ValType::F64) => Val::F64(slots[0]),
-                    _ => Val::I64(slots[0] as i64),
-                };
+            let said = match said {
+                Ok(said) => said,
+                Err(why) => return Err(stop(&mut c, &why)),
+            };
+            if let (Some(o), Some(ty)) = (out.first_mut(), &ret) {
+                *o = value(ty, said);
             }
             Ok(())
         })?;
@@ -1295,7 +1461,7 @@ fn lane_hand<A: Address>(module: &Compiled) -> Option<lanes::Hand> {
 
 /// One worker's instance of `module`, made when its first job comes and again after a trap.
 fn hand(module: Arc<Compiled>) -> Hand {
-    let mut held: Option<(Store<Host>, wasmtime::Instance)> = None;
+    let mut held: Option<(Opened, wasmtime::Instance)> = None;
     // A trap's message is the program's to print, when it runs the job itself.
     let quiet = Run {
         capture_stdout: true,
@@ -1378,7 +1544,7 @@ pub struct Compiled {
         std::sync::OnceLock<Arc<crate::foreign::Loaded>>,
     )>,
     /// Each export that waits, by name, with its declared result kind ([`waiting_exports`]).
-    waiting: Arc<std::collections::HashMap<String, String>>,
+    waiting: Arc<vyrn_frontend::hash::QuickMap<String, String>>,
     /// Its code on the engine whose memories [`Aimed`] makes, once a thread asked for it.
     aimed: Arc<std::sync::OnceLock<Option<Module>>>,
 }
@@ -1499,15 +1665,15 @@ pub fn compile(bytes: &[u8], gauge: Gauge) -> Result<Compiled, String> {
 /// and the UTF-8 bytes, and a returned String is the caller's to `__vyrn_free`. `web/wasi-min.js` does
 /// the same marshalling.
 pub struct Resident {
-    store: Store<Host>,
+    store: Opened,
     inst: wasmtime::Instance,
     entry: Entry,
     info: Arc<Info>,
-    waiting: Arc<std::collections::HashMap<String, String>>,
+    waiting: Arc<vyrn_frontend::hash::QuickMap<String, String>>,
     /// The id the next call this host begins takes.
     next: i64,
     /// Each task begun and not ended, by its id, with its export's declared result kind.
-    open: std::collections::HashMap<i64, String>,
+    open: vyrn_frontend::hash::QuickMap<i64, String>,
     /// Each end not yet taken, in the order it came ([`Resident::ended`]).
     ends: Vec<(i64, wasmtime::Result<Option<Val>>)>,
 }
@@ -1560,7 +1726,7 @@ pub fn instantiate(
         info: module.info.clone(),
         waiting: module.waiting.clone(),
         next: 1,
-        open: std::collections::HashMap::new(),
+        open: vyrn_frontend::hash::QuickMap::default(),
         ends: Vec::new(),
     })
 }
@@ -2008,8 +2174,8 @@ fn section<'b>(bytes: &'b [u8], name: &str) -> Option<&'b [u8]> {
 
 /// Each export the `vyrn:exports` section (`vyrn_codegen::direct::abi_section`) flags as
 /// waiting, by name, with its declared result kind. Empty for a module without the section.
-fn waiting_exports(bytes: &[u8]) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
+fn waiting_exports(bytes: &[u8]) -> vyrn_frontend::hash::QuickMap<String, String> {
+    let mut out = vyrn_frontend::hash::QuickMap::default();
     let Some(b) = section(bytes, "vyrn:exports") else {
         return out;
     };
@@ -2055,9 +2221,9 @@ struct Info {
     /// The `vyrn:sites` section: the counter table's address, then a row per site.
     sites: Option<String>,
     /// The function names by index, in a module that names its functions.
-    names: std::collections::HashMap<u32, String>,
+    names: vyrn_frontend::hash::QuickMap<u32, String>,
     /// The `vyrn:lines` section: per function, where each line's code begins.
-    lines: std::collections::HashMap<u32, Vec<(usize, u32)>>,
+    lines: vyrn_frontend::hash::QuickMap<u32, Vec<(usize, u32)>>,
 }
 
 impl Info {

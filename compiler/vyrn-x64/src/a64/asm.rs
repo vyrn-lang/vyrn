@@ -1024,7 +1024,12 @@ impl Target for Asm {
         g.vector_op(op)
     }
 
-    fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String> {
+    fn to_c(
+        ty: &FuncType,
+        symbol: u32,
+        first: crate::target::First,
+        abi: Abi,
+    ) -> Result<Code, String> {
         runtime::to_c(ty, symbol, first, abi)
     }
 

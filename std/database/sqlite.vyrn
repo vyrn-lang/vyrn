@@ -115,6 +115,9 @@ fn failed(db: sqlite3, code: Int32) -> SqlError {
 }
 
 fn opened(path: String, flags: Int32) -> Result<Sqlite, SqlError> {
+    if path.contains("\u{0}") {
+        return Err(SqlOffline("the path of a database holds no NUL"))
+    }
     let mut at: Option<sqlite3> = None
     let code = vyrn_sqlite_open(path, flags, at)
     let Some(p) = at else {
@@ -277,8 +280,8 @@ impl Database for Sqlite {
     /// Runs one statement. Each value is a hole: a `?` that the text writes itself,
     /// and a second statement, are refused. SQLite keeps no truth value, so a `Bool` is 1 or 0.
     fn query(self, q: SqlQuery) -> Result<Rows, SqlError> {
-        let text = bytes(q.marked("?", false))
-        let found = single(self.at, text)?
+        let text = q.marked("?", false)
+        let found = single(self.at, bytes(text))?
         let Some(st) = found else {
             return Ok(answered([], [], 0))
         }
@@ -506,4 +509,11 @@ test "a query is one statement, and its holes are its only values" {
     assertEq(said[7], "1 rows")
     assertEq(said[8], "0 rows")
     assertEq(said[9], "near \"SELEC\": syntax error (1)")
+}
+
+test "a path that holds a NUL is refused" {
+    assert(match Sqlite.open("a\u{0}b.db") {
+        Ok(_) => false,
+        Err(_) => true,
+    })
 }

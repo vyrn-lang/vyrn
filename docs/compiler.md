@@ -51,7 +51,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/generator/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/generator/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
-| `vyrn-x64` | the native generator of `vyrn build`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
+| `vyrn-x64` | the native generator of `vyrn build`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler, or linked with the program's libraries (`program`) | |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -927,10 +927,12 @@ The module's shape:
   and travels as its `i32` address; an aggregate result goes through a hidden
   leading address (`Ret::Out`), except a flat one. A `read` parameter is used at the caller's address unless
   the callee may store into module state that is an aggregate or owns heap
-  other than a `String`'s (`Cx::aliasing`), and a `modify` one unless the
-  callee may also read any module state, as the effect judgment answers per
-  frame (`World::state_use`). Otherwise the callee copies it in at entry,
-  and a `modify` one back out at the one exit. A `consume` parameter is
+  other than a `String`'s (`Cx::aliasing`), as the effect judgment answers per
+  frame (`World::state_use`). Otherwise the callee copies it in at entry. An
+  aggregate `modify` parameter is used at the caller's address. A scalar one is
+  loaded into a local at entry and stored back at the one exit, or at each write
+  if it owns heap (`Frame::mirror`), because a server runs on after a trap and
+  its module state must not name a freed block. A `consume` parameter is
   used at the caller's address, except in an `export` or `gen` function with an
   aggregate result. Every call's destination is proved apart from its
   `consume` arguments (`Fn_::dest_apart`), or the call writes a fresh slot
@@ -1372,11 +1374,32 @@ taken for a generated one.
 The emitter imports the bodiless one from `vyrn_foreign`, and writes a row into the
 custom section `vyrn:foreign` for each import the sweep keeps
 (`vyrn_codegen::foreign`): the library, the declaration's place and how each value
-crosses. Every function has one shape: the module's memory and an array of 64-bit
-slots in, and an error text or `NULL` out. A number or a pointer comes back in slot 0. An
+crosses. `ForeignLibrary.loaded` tells the library's module which of two shapes to write. A
+function that is linked takes the module's memory and each number in a register, and ends the
+program through `vyrn_stop`. One that `vyrn run` loads takes the memory and an array of 64-bit
+slots, and returns an error text or `NULL`. A number or a pointer comes back in slot 0. An
 `Option` or a `Result` has its case there. Every other value goes to a place whose address is in a
 slot after the arguments. A text or an array comes back as its address, its length and the
 function that frees it: `std/runtime/foreign` allocates, copies and then calls that function.
+
+A function that the program lends crosses as the address of its value. `Around::callback` first
+makes a lambda around it that takes and returns only numbers. So the effects, the borrows and
+the waiting rules judge a lent function as one the caller runs itself. The module exports a dispatcher
+`__vyrn_callback_<n>` for each type of such a value, and `vyrn_callback(n, ..)` of the host
+gives the library its machine code. If the lambda only passes its numbers on, the emitter
+stores the program's function itself (`Body::forwards`). A trap jumps over the library, so the host
+counts the calls of each thread that lend (`vyrn_lent`), and one inside them ends the process. The memory never moves (`vyrn-x64/src/memory.c`),
+so what a library borrows stays where it is when such a function allocates.
+
+A function with `effects waits` crosses as two calls. The first, made at once, gives the
+address of a *job* in the library's memory (`std/foreign.vyrn`, `ForeignCall`): the arguments, and
+two functions. `hostForeign` has the host run the first one on a thread, as it does for a kernel
+of a GPU, and the wake ends the wait. Then `worked` of `std/runtime/foreign-work` reads the result
+from the job and calls the second, which frees it. `Around::finish` names each argument again after the
+wait, so the borrow rules keep what is lent until then, and refuse module state. `holdOn` of
+`std/task` makes a cancellation wait for the call, because the library still reads the frame.
+`vyrn run` joins those threads before the memory goes (`wasmrun::Opened`). A native program leaves
+its memory in place, and the system ends the threads with it.
 
 `extern "x" impl T` is an impl whose methods are bodiless, and `foreign::release` adds an `impl
 Owned` beside it, whose `release` is one more call to the library. An argument given away with
@@ -1394,15 +1417,16 @@ the lines after it are for, and `vyrn` puts that place in front of rustc's messa
 The library of TLS is Rust too. `build.rs` gives the names that every Rust library has, such as
 `rust_eh_personality`, another last letter in it, so that a program can hold both.
 
-`foreign::build` runs those commands. A native build links the objects, and
-`wasi_host_c` writes each import's call; `vyrn run` links them into a shared library
+`foreign::build` runs those commands. A native build links the objects with the host's own
+into a new host, which the cache keeps, and `vyrn-x64` calls each function directly. For
+`--clang`, `wasi_host_c` writes each call. `vyrn run` links the objects into a shared library
 and calls it through `dlopen`, one call at a time.
 
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
 `Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/web/http-client.page`),
-`hostSocket` (`std/sockets`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/gpu/kernels`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`hostSocket` (`std/sockets`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/runtime/foreign-work`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
 is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is

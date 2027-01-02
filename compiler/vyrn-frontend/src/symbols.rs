@@ -5,7 +5,7 @@
 //! index and the identifier tokens; the LSP serves hover, go-to-definition and
 //! completion from that [`Analysis`].
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use std::borrow::Cow;
 
@@ -92,15 +92,15 @@ pub struct Analysis {
     /// What each identifier occurrence the check resolved names, by its
     /// `(line, col)`: the index in [`Self::locals`] of its binding, or `None`
     /// for a name past the locals. A binder names itself. [`local_at`] reads it.
-    pub names: HashMap<(usize, usize), Option<usize>>,
+    pub names: QuickMap<(usize, usize), Option<usize>>,
     /// What the check read each member on, by position.
     pub members: crate::checker::Members,
     /// The local name of each import that writes `original as local`, by the
     /// `(line, col)` of `original`.
-    pub aliased: HashMap<(usize, usize), String>,
+    pub aliased: QuickMap<(usize, usize), String>,
     /// The record and the field each name of a record literal or pattern
     /// stands for beside its binding (`n` of `Line { n }`), by position.
-    pub short_fields: HashMap<(usize, usize), (String, String)>,
+    pub short_fields: QuickMap<(usize, usize), (String, String)>,
     /// [`crate::ast::Program::words`].
     pub words: Vec<(usize, usize)>,
     /// Sorted top-level declaration lines (functions, types, protocols, impls),
@@ -132,7 +132,7 @@ pub struct Analysis {
     pub record_fields: Vec<RecordField>,
     /// The base of each declared type that is no record or union of its own: its values
     /// have the base's members too.
-    pub bases: HashMap<String, Type>,
+    pub bases: QuickMap<String, Type>,
     /// Every finite validated string type with its enumerated language, up to a
     /// cap, for string-literal completion: `t("` offers every
     /// `TransKey`. A type past the cap, infinite or not a regex is absent.
@@ -593,7 +593,7 @@ pub struct Judged {
     pub binders: crate::checker::Binders,
     /// Per function, the placer's memory rows ([`crate::own::Ownership::memory`]);
     /// empty for a program the kernel did not judge.
-    pub memory: HashMap<crate::ast::FnId, Vec<crate::own::MemoryRow>>,
+    pub memory: QuickMap<crate::ast::FnId, Vec<crate::own::MemoryRow>>,
     /// The cost of each function of the root file; empty for a program the kernel did not judge.
     pub cost: Vec<FnCost>,
     /// The inferred contracts of the root file's functions and record types,
@@ -724,10 +724,8 @@ fn analyze_inner(
     // First column of each keyword or operator token, per line, captured before
     // the parser takes `tokens`. [`pin_diagnostics`] pins a line-only diagnostic
     // to the keyword it is about.
-    let mut kw_cols: std::collections::HashMap<
-        usize,
-        std::collections::HashMap<String, (usize, usize)>,
-    > = std::collections::HashMap::new();
+    let mut kw_cols: crate::hash::QuickMap<usize, crate::hash::QuickMap<String, (usize, usize)>> =
+        crate::hash::QuickMap::default();
     for t in tokens.iter() {
         if let Some(text) = keyword_text(&t.tok) {
             let width = text.chars().count();
@@ -800,7 +798,7 @@ fn analyze_inner(
     };
     // The check returns the diagnostics and every binding it made in the root
     // module, typed, so an unannotated `let x = 5` hovers as `let x: Int64`.
-    let mut memory = HashMap::new();
+    let mut memory = QuickMap::default();
     let mut cost = Vec::new();
     let mut contracts = Vec::new();
     let mut waits = Vec::new();
@@ -906,7 +904,7 @@ fn analyze_inner(
     let member_src = checked.as_ref().unwrap_or(&program);
     // Each declaring module is lexed once, for its members' name tokens: the root's
     // text, a generated module's, or what the resolver reads.
-    let mut lexed: HashMap<Option<&str>, Vec<lexer::Token>> = HashMap::new();
+    let mut lexed: QuickMap<Option<&str>, Vec<lexer::Token>> = QuickMap::default();
     let gen_of = |module: Option<&str>| module.and_then(|m| generated_text(&graph, m));
     let lex_module = |module: Option<&str>| {
         let text = match (module, &linker) {
@@ -1189,11 +1187,11 @@ fn analyze_inner(
 fn name_index(
     locals: &[LocalBinding],
     uses: checker::Uses,
-) -> HashMap<(usize, usize), Option<usize>> {
-    let at: HashMap<(usize, usize), usize> = (locals.iter().enumerate())
+) -> QuickMap<(usize, usize), Option<usize>> {
+    let at: QuickMap<(usize, usize), usize> = (locals.iter().enumerate())
         .map(|(i, b)| ((b.line, b.col), i))
         .collect();
-    let mut out: HashMap<_, _> = (uses.into_iter())
+    let mut out: QuickMap<_, _> = (uses.into_iter())
         .filter_map(|(k, to)| match to {
             Some(p) => Some((k, Some(*at.get(&p)?))),
             None => Some((k, None)),
@@ -1205,9 +1203,9 @@ fn name_index(
 
 /// Each name of `tokens` that stands alone between commas in braces, by
 /// position: the ones a record literal or pattern gives as `{ n }`.
-fn braced_names(tokens: &[lexer::Token]) -> HashMap<(usize, usize), String> {
+fn braced_names(tokens: &[lexer::Token]) -> QuickMap<(usize, usize), String> {
     let mut open = Vec::new();
-    let mut out = HashMap::new();
+    let mut out = QuickMap::default();
     for (i, t) in tokens.iter().enumerate() {
         match &t.tok {
             Tok::LBrace | Tok::LParen | Tok::LBracket => open.push(t.tok == Tok::LBrace),
@@ -1232,13 +1230,13 @@ fn braced_names(tokens: &[lexer::Token]) -> HashMap<(usize, usize), String> {
 /// the value or the binder, where it spells the field. A field that stands
 /// for itself (`Line { n }`) or that a pattern takes by place has none.
 fn field_labels(
-    fields: HashMap<(usize, usize), (String, String)>,
+    fields: QuickMap<(usize, usize), (String, String)>,
     tokens: &[TokenInfo],
-) -> HashMap<(usize, usize), (String, String)> {
+) -> QuickMap<(usize, usize), (String, String)> {
     let mut starts: Vec<_> = fields.into_iter().collect();
     starts.sort();
     let mut before = 0;
-    let mut out = HashMap::new();
+    let mut out = QuickMap::default();
     let mut ordered: Vec<&TokenInfo> = tokens.iter().collect();
     ordered.sort_by_key(|t| (t.line, t.col));
     for (at, field) in starts {
@@ -1258,7 +1256,7 @@ fn field_labels(
 /// the hover reads.
 fn memory_notes(
     program: &crate::ast::Program,
-    memory: &HashMap<crate::ast::FnId, Vec<crate::own::MemoryRow>>,
+    memory: &QuickMap<crate::ast::FnId, Vec<crate::own::MemoryRow>>,
 ) -> Vec<MemoryNote> {
     let mut out = Vec::new();
     for (i, f) in program.functions.iter().enumerate() {
@@ -1293,20 +1291,20 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         symbols: Vec::new(),
         tokens: Vec::new(),
         locals: Vec::new(),
-        names: HashMap::new(),
+        names: QuickMap::default(),
         decl_lines: Vec::new(),
         fn_lines: Vec::new(),
         claims: false,
         members: Default::default(),
-        aliased: HashMap::new(),
-        short_fields: HashMap::new(),
+        aliased: QuickMap::default(),
+        short_fields: QuickMap::default(),
         words: Vec::new(),
         impl_members: Vec::new(),
         protocol_members: Vec::new(),
         protocols_read: Vec::new(),
         type_param_bounds: Vec::new(),
         record_fields: Vec::new(),
-        bases: HashMap::new(),
+        bases: QuickMap::default(),
         finite_string_types: Vec::new(),
         fn_param_types: Vec::new(),
         sequence_string_types: Vec::new(),
@@ -1369,7 +1367,7 @@ fn backtick_tokens(msg: &str) -> Vec<&str> {
 /// positions change, never message text.
 fn pin_diagnostics(
     diags: &mut [Diagnostic],
-    kw_cols: &std::collections::HashMap<usize, std::collections::HashMap<String, (usize, usize)>>,
+    kw_cols: &crate::hash::QuickMap<usize, crate::hash::QuickMap<String, (usize, usize)>>,
     tok_info: &[TokenInfo],
 ) {
     for d in diags.iter_mut() {
@@ -2024,7 +2022,7 @@ pub fn scope_completions(analysis: &Analysis, line: usize) -> Vec<Completion> {
     let Some(fn_line) = enclosing_fn_line(analysis, line) else {
         return out;
     };
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::hash::QuickSet::default();
     for b in analysis.locals.iter().rev() {
         if b.fn_line == fn_line && b.line <= line && seen.insert(b.name.as_str()) {
             out.push(Completion {
@@ -2157,7 +2155,7 @@ pub fn member_completions(analysis: &Analysis, line: usize, col: usize) -> Vec<C
     let mut out = members_of(analysis, &ty, line);
     // A type without a member of its own answers with its base's.
     if let Some(base) = declared_name(&ty).and_then(|n| analysis.bases.get(n)) {
-        let own: std::collections::HashSet<String> = out.iter().map(|c| c.label.clone()).collect();
+        let own: crate::hash::QuickSet<String> = out.iter().map(|c| c.label.clone()).collect();
         let of_base = members_of(analysis, base, line).into_iter();
         out.extend(of_base.filter(|c| !own.contains(&c.label)));
     }
@@ -2228,7 +2226,7 @@ fn members_of(analysis: &Analysis, ty: &Type, line: usize) -> Vec<Completion> {
     }
     let methods = impl_members_of(analysis, ty).chain(bound_members(analysis, ty, line));
     // An `any P` has `P`'s members, and an impl of `P` that repeats them.
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::hash::QuickSet::default();
     out.extend(
         methods
             .filter(|m| seen.insert((&m.protocol, &m.completion.label)))
@@ -2606,7 +2604,7 @@ fn receiver_protocols(analysis: &Analysis, recv: &TokenInfo, line: usize) -> Vec
             }
         }
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = crate::hash::QuickSet::default();
     names.retain(|n| seen.insert(*n));
     (names.into_iter())
         .filter_map(|n| top_symbol(analysis, n).filter(|s| s.kind == SymbolKind::Type))
@@ -2995,8 +2993,7 @@ fn index_imported_symbols(
     // alias, or the original). A symbol is keyed by the local name, to line up
     // with the root's tokens, and an alias notes its original in hover.
     let mut out = Vec::new();
-    let mut original_of: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
+    let mut original_of: crate::hash::QuickMap<String, String> = crate::hash::QuickMap::default();
     for (imp, target) in root.imports.iter().zip(targets) {
         if imp.names.is_empty() {
             continue;
@@ -3126,7 +3123,7 @@ fn index_homes(
                 false,
             )
         });
-    let mut read: HashMap<String, Vec<Symbol>> = HashMap::new();
+    let mut read: QuickMap<String, Vec<Symbol>> = QuickMap::default();
     let mut out = Vec::new();
     for (name, key, intrinsic) in primitive.chain(declared) {
         let all = read.entry(key.clone()).or_insert_with(|| {
@@ -3171,7 +3168,7 @@ fn namespace_members(
         return Vec::new();
     };
     let file = gen_source.is_none().then(|| target.to_string());
-    let mut real_paths = std::collections::HashMap::new();
+    let mut real_paths = crate::hash::QuickMap::default();
     let qualified = (program
         .functions
         .iter()
@@ -3189,7 +3186,7 @@ fn namespace_members(
             .map(|t| (t.name.as_str(), &t.export_to)),
     );
     let judged = || crate::loader::Judged::document(importer);
-    let shut_out: std::collections::HashSet<&str> = qualified
+    let shut_out: crate::hash::QuickSet<&str> = qualified
         .filter(|(_, to)| !crate::loader::admits(to, target, judged(), opts, &mut real_paths))
         .map(|(name, _)| name)
         .collect();
@@ -3298,9 +3295,9 @@ fn generated_text<'a>(graph: &'a crate::loader::ModuleGraph, key: &str) -> Optio
 #[derive(Default)]
 pub(crate) struct OriginIndex {
     /// Generated module banner to its mapped symbols, by generated name.
-    maps: std::collections::HashMap<String, std::collections::HashMap<String, MappedSymbol>>,
+    maps: crate::hash::QuickMap<String, crate::hash::QuickMap<String, MappedSymbol>>,
     /// `(origin file, declaration name)` to its `///`.
-    docs: std::collections::HashMap<(String, String), String>,
+    docs: crate::hash::QuickMap<(String, String), String>,
     /// Every mapped symbol, flattened, as [`Analysis::symbol_maps`] exposes it.
     all: Vec<MappedSymbol>,
 }
@@ -3317,7 +3314,7 @@ impl OriginIndex {
             if syms.is_empty() {
                 continue;
             }
-            let mut by_name = std::collections::HashMap::new();
+            let mut by_name = crate::hash::QuickMap::default();
             for s in syms {
                 out.all.push(s.clone());
                 by_name.insert(s.name.clone(), s);
@@ -4928,7 +4925,7 @@ mod tests {
         // An aliased import is indexed under the local name, hover notes its
         // original, and go-to-def points at the foreign decl.
         use crate::loader::{LoadOptions, MapResolver};
-        let files: std::collections::HashMap<String, String> = [(
+        let files: crate::hash::QuickMap<String, String> = [(
             "api.vyrn".to_string(),
             "export fn getUser(id: Int64) -> Int64 { return id }".to_string(),
         )]
@@ -5034,7 +5031,11 @@ mod tests {
                    return stray\n\
                    }\n\
                    }";
-        let resolver = MapResolver([("api.vyrn".to_string(), api.to_string())].into());
+        let resolver = MapResolver(
+            [("api.vyrn".to_string(), api.to_string())]
+                .into_iter()
+                .collect(),
+        );
         let root = "import { Box } from \"./api\"\nfn main() -> Int64 { return 0 }";
         let a = analyze_linked(root, "main.vyrn", &LoadOptions::default(), &resolver, None);
         assert!(a.diagnostics.is_empty(), "diags: {:?}", a.diagnostics);
@@ -5052,7 +5053,11 @@ mod tests {
                    impl Box {\n\
                    fn area(self) -> Int64 { return self.n }\n\
                    }";
-        let resolver = MapResolver([("api.vyrn".to_string(), api.to_string())].into());
+        let resolver = MapResolver(
+            [("api.vyrn".to_string(), api.to_string())]
+                .into_iter()
+                .collect(),
+        );
         let root = "import { Box } from \"./api\"\n\
                     fn main() -> Int64 {\n\
                     \x20   let b = Box { n: 1 }\n\
@@ -5106,7 +5111,11 @@ mod tests {
         use crate::loader::{LoadOptions, MapResolver};
         let api = "export to \"./friend\" fn inner() -> Int64 { return 1 }\n\
                    export fn outer() -> Int64 { return 2 }";
-        let resolver = MapResolver([("api.vyrn".to_string(), api.to_string())].into());
+        let resolver = MapResolver(
+            [("api.vyrn".to_string(), api.to_string())]
+                .into_iter()
+                .collect(),
+        );
         let root = "import * as api from \"./api\"\nfn main() -> Int64 { return api.outer() }";
         let members = |path: &str| {
             let a = analyze_linked(root, path, &LoadOptions::default(), &resolver, None);
@@ -5126,7 +5135,7 @@ mod tests {
         // `import * as ns` indexes the module's exports for `ns.` completion and
         // `ns.member` hover and go-to-definition.
         use crate::loader::{LoadOptions, MapResolver};
-        let files: std::collections::HashMap<String, String> = [(
+        let files: crate::hash::QuickMap<String, String> = [(
             "api.vyrn".to_string(),
             "export type User = { export id: Int64 }\n\
              export fn getUser(id: Int64) -> User { return User { id: id } }"

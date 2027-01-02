@@ -13,9 +13,10 @@
 //! own directory, so neither another program's file nor another compiler's
 //! answer is one.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::{hash, loader, manifest};
 
@@ -38,7 +39,7 @@ pub enum Found {
 const STD: &str = include_str!("../../../std/proofs.lock");
 
 /// The answers this process has, `None` while a thread is finding one.
-static KNOWN: Mutex<Option<HashMap<String, Option<Found>>>> = Mutex::new(None);
+static KNOWN: Mutex<Option<QuickMap<String, Option<Found>>>> = Mutex::new(None);
 
 /// Told of each answer a thread finds.
 static FOUND: Condvar = Condvar::new();
@@ -50,7 +51,7 @@ static RECORDS: AtomicBool = AtomicBool::new(false);
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
 struct Kept {
-    keys: HashSet<String>,
+    keys: QuickSet<String>,
     /// std's directory, where the roots are programs that use std: only the
     /// claims of a function a file there declares are std's.
     std: Option<String>,
@@ -112,7 +113,7 @@ fn most(share: Share, recorded: bool) -> usize {
     }
 }
 
-fn known() -> MutexGuard<'static, Option<HashMap<String, Option<Found>>>> {
+fn known() -> MutexGuard<'static, Option<QuickMap<String, Option<Found>>>> {
     KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -190,7 +191,7 @@ pub fn record(modules: impl FnOnce(), std: &str, uses: impl FnOnce()) -> String 
     };
     RECORDS.store(true, Ordering::Relaxed);
     known().take();
-    keep(None, HashSet::new());
+    keep(None, QuickSet::default());
     modules();
     let own = take();
     keep(Some(format!("{std}/")), own);

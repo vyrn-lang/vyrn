@@ -8,9 +8,9 @@
 //! checks the two agree); a generator sees nothing ([`Policy::generator`]).
 //! Enter through [`instantiate`]; read the outcome with [`exit_code`].
 
-use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use vyrn_frontend::hash::QuickMap;
 use wasmtime::{Caller, Instance, InstancePre, Linker, Memory, Module, Store};
 
 use crate::GenState;
@@ -22,9 +22,9 @@ pub type Console = std::sync::Arc<dyn Fn(i32, &[u8]) + Send + Sync>;
 pub struct Policy {
     /// This process, as `wasmtime run --dir <root> --env ..` shows it: its
     /// environment, `<root>` preopened as fd 3, stdin, the clocks and the random
-    /// source. `None` shows none of it: the environment is empty, and the file,
-    /// stdin, clock and random calls are not linked, so a guest that reaches
-    /// one traps.
+    /// source. `None` shows none of it: the environment is empty, the random call
+    /// fails, and the file, stdin and clock calls are not linked, so a guest that
+    /// reaches one traps.
     pub ambient: Option<PathBuf>,
     /// Keeps standard output in [`Wasi::stdout`] instead of writing it through.
     pub capture_stdout: bool,
@@ -81,11 +81,15 @@ pub struct Wasi {
     /// Each file opened under [`Policy::log_opens`], and whether to write.
     pub opened: Option<Vec<(PathBuf, bool)>>,
     console: Option<Console>,
-    files: HashMap<i32, std::fs::File>,
+    files: QuickMap<i32, std::fs::File>,
     /// A directory opened for `fd_readdir`: its entries as `(name, filetype)`,
     /// read once at the open, `.` and `..` first as the `wasmtime` CLI reports
     /// them. The cookie is an index into it.
-    dirs: HashMap<i32, Vec<(Vec<u8>, u8)>>,
+    dirs: QuickMap<i32, Vec<(Vec<u8>, u8)>>,
+    /// The files `path_open` created with [`OFLAGS_EXCL`], which WASI gives no mode: each is a
+    /// temp that only its owner reads. `path_rename` gives it the mode of the file it replaces,
+    /// or the usual one. The twin is `g_temps` in `wasi_host.c`.
+    temps: Vec<PathBuf>,
     next_fd: i32,
     started: std::time::Instant,
     /// Set by [`instantiate`] before `_start` runs.
@@ -133,8 +137,9 @@ impl Wasi {
             stderr: policy.capture_stderr.then(Vec::new),
             opened: policy.log_opens.then(Vec::new),
             console: policy.console.clone(),
-            files: HashMap::new(),
-            dirs: HashMap::new(),
+            files: QuickMap::default(),
+            dirs: QuickMap::default(),
+            temps: Vec::new(),
             next_fd: PREOPEN_FD + 1,
             started: std::time::Instant::now(),
             mem: None,
@@ -443,7 +448,7 @@ fn under_root(root: &Path, guest: &str) -> Option<PathBuf> {
     Some(root.join(guest))
 }
 
-/// Fills `buf` from the OS random source (`/dev/urandom`, or `BCryptGenRandom`
+/// Fills `buf` from the OS random source (`getentropy`, or `BCryptGenRandom`
 /// on Windows), as the `wasmtime` CLI does. Seeds `randomSeed()` when no
 /// `VYRN_FIXED_SEED` is set.
 fn os_random(buf: &mut [u8]) -> bool {
@@ -474,10 +479,41 @@ fn os_random(buf: &mut [u8]) -> bool {
     }
     #[cfg(not(windows))]
     {
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(buf))
-            .is_ok()
+        extern "C" {
+            fn getentropy(buffer: *mut u8, length: usize) -> i32;
+        }
+        // No file is opened, so a program that has no descriptor left gets bytes too.
+        (buf.chunks_mut(256)).all(|b| unsafe { getentropy(b.as_mut_ptr(), b.len()) == 0 })
     }
+}
+
+/// Gives the temp `from` the mode it has to have at `to`.
+#[cfg(unix)]
+fn temp_mode(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    extern "C" {
+        #[cfg(target_os = "macos")]
+        fn umask(mask: u16) -> u16;
+        #[cfg(not(target_os = "macos"))]
+        fn umask(mask: u32) -> u32;
+    }
+    let mode = match std::fs::metadata(to) {
+        Ok(there) => there.permissions().mode() & 0o777,
+        // The mask can only be read by a write. 077 in between takes rights from a file
+        // another thread creates, and gives none.
+        Err(_) => unsafe {
+            let mask = umask(0o077);
+            umask(mask);
+            0o666 & !u32::from(mask)
+        },
+    };
+    std::fs::set_permissions(from, std::fs::Permissions::from_mode(mode))
+}
+
+/// A new file on Windows has the rights of its directory, and a temp too.
+#[cfg(not(unix))]
+fn temp_mode(_from: &Path, _to: &Path) -> std::io::Result<()> {
+    Ok(())
 }
 
 /// The path of `len` bytes at `path`, under the preopen `fd` that shows `root`,
@@ -611,6 +647,8 @@ fn link<X: 'static, A: Address>(
     )?;
 
     let Some(root) = policy.ambient.clone() else {
+        // `std/runtime` then hashes a map's keys from fixed words.
+        linker.func_wrap(wasi, "random_get", |_: A, _: i32| -> i32 { IO })?;
         return Ok(());
     };
 
@@ -760,8 +798,16 @@ fn link<X: 'static, A: Address>(
                 .create(oflags & OFLAGS_CREAT != 0)
                 .create_new(oflags & OFLAGS_EXCL != 0)
                 .truncate(oflags & OFLAGS_TRUNC != 0);
+            let temp = oflags & OFLAGS_EXCL != 0;
+            #[cfg(unix)]
+            if temp {
+                std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+            }
             match opts.open(&full) {
                 Ok(f) => {
+                    if temp {
+                        host.temps.push(full.clone());
+                    }
                     // A directory opens as a file on some hosts; the `wasmtime`
                     // CLI refuses it with EISDIR.
                     if f.metadata().map(|m| m.is_dir()).unwrap_or(false) {
@@ -795,14 +841,21 @@ fn link<X: 'static, A: Address>(
               new: A,
               new_len: i32|
               -> i32 {
-            let (data, _) = guest(&mut caller);
+            let (data, host) = guest(&mut caller);
             let from = at_path(data, &rename_root, old_fd, old, old_len);
             let to = at_path(data, &rename_root, new_fd, new, new_len);
             match (from, to) {
-                (Ok(from), Ok(to)) => match std::fs::rename(from, to) {
-                    Ok(()) => SUCCESS,
-                    Err(e) => errno(&e),
-                },
+                (Ok(from), Ok(to)) => {
+                    let temp = host.temps.iter().position(|t| *t == from);
+                    let ready = match temp.map(|i| host.temps.swap_remove(i)) {
+                        Some(temp) => temp_mode(&temp, &to),
+                        None => Ok(()),
+                    };
+                    match ready.and_then(|()| std::fs::rename(from, to)) {
+                        Ok(()) => SUCCESS,
+                        Err(e) => errno(&e),
+                    }
+                }
                 (Err(e), _) | (_, Err(e)) => e,
             }
         },
@@ -1057,6 +1110,7 @@ mod tests {
             "fd_write",
             "fd_close",
             "proc_exit",
+            "random_get",
             "args_sizes_get",
             "args_get",
             "environ_sizes_get",

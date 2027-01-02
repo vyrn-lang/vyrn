@@ -1,0 +1,8 @@
+/// Writes `ready() -> String`: the text `src` in the colours of the language `lang`, as HTML.
+import { inkHtml, inksOf, languagesIn } from "std/highlight"
+import { languages } from languagesIn("std/highlight")
+
+export gen fn codePage(lang: String, src: String) -> Code {
+    let html = inkHtml(src, inksOf(languages(), lang, src))
+    return vyrn"export fn ready() -> String { return \{html} }"
+}

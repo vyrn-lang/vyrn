@@ -700,12 +700,12 @@ fn greeted(line: modify Line) -> Result<Greeting, SqlError> {
     }
     // The nonce comes in two parts, of 8 and 12 bytes.
     let first = i + 5
-    let mut nonce = b.slice(first, first + 8)
     let can = intAt(b, first + 9, 2) | intAt(b, first + 14, 2) << 16
     let second = first + 27
     if second + 12 > m.end {
         return Err(strange())
     }
+    let mut nonce = b.slice(first, first + 8)
     nonce.append(b.slice(second, second + 12))
     if can & 16777216 == 0 || can & 524288 == 0 {
         return Err(SqlOffline("the server is older than MySQL 5.7 or MariaDB 10.2"))
@@ -848,22 +848,25 @@ fn admitted(
     while true {
         let m = await next(line)?
         let kind = intAt(line.came.bytes, m.at, 1)
-        if kind == 0 {
-            line.state = 'I'
-            return Ok(true)
-        }
-        if kind == 255 {
-            return Err(refusal(line, m, 0))
-        }
-        if kind == 254 {
-            method = textAt(line.came.bytes, m.at + 1)
-            let from = m.at + 2 + method.byteLength
-            if from + 20 > m.end {
-                return Err(strange())
+        match kind {
+            0 => {
+                line.state = 'I'
+                return Ok(true)
             }
-            nonce = line.came.bytes.slice(from, from + 20)
-            await say(line, m.number, proof(method, p.password, nonce)?)?
-            continue
+            255 => {
+                return Err(refusal(line, m, 0))
+            }
+            254 => {
+                method = textAt(line.came.bytes, m.at + 1)
+                let from = m.at + 2 + method.byteLength
+                if from + 20 > m.end {
+                    return Err(strange())
+                }
+                nonce = line.came.bytes.slice(from, from + 20)
+                await say(line, m.number, proof(method, p.password, nonce)?)?
+                continue
+            }
+            _ => {},
         }
         if kind != 1 || method != "caching_sha2_password" {
             return Err(strange())

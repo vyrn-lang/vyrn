@@ -470,8 +470,8 @@ fn view_of(decl: &ContractDecl, module_spec: &str, file: &str, source: &str) -> 
 
 /// Maps `(line, identifier)` to `(col, end_col)` of the first occurrence of
 /// each identifier on each line.
-fn name_columns(source: &str) -> std::collections::HashMap<(usize, String), (usize, usize)> {
-    let mut out = std::collections::HashMap::new();
+fn name_columns(source: &str) -> crate::hash::QuickMap<(usize, String), (usize, usize)> {
+    let mut out = crate::hash::QuickMap::default();
     let Ok(tokens) = crate::lexer::lex(source) else {
         return out;
     };

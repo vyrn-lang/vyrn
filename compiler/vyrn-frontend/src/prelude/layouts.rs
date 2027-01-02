@@ -47,7 +47,7 @@ pub mod chunk {
 /// `Heap`.
 pub mod heap {
     use super::{LayoutPart, Leaf};
-    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addrs(113), LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I8), LayoutPart::One(Leaf::I8), LayoutPart::Many(Leaf::I64, 4), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 28), LayoutPart::Many(Leaf::I64, 0)];
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addrs(113), LayoutPart::Addr, LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 4096), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I32), LayoutPart::One(Leaf::I8), LayoutPart::One(Leaf::I8), LayoutPart::Many(Leaf::I64, 4), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I64), LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I8, 28), LayoutPart::Many(Leaf::I64, 0)];
     pub const AUDIT: usize = 0;
     pub const ENV: usize = 1;
     pub const ENVS: usize = 2;
@@ -67,9 +67,21 @@ pub mod heap {
     pub const EXITING: usize = 16;
     pub const SCRATCH: usize = 17;
     pub const TICKS: usize = 18;
-    pub const MEMORY: usize = 19;
-    pub const DIGITS: usize = 20;
-    pub const BLOCKS: usize = 21;
+    pub const SECRET: usize = 19;
+    pub const FACTOR: usize = 20;
+    pub const MEMORY: usize = 21;
+    pub const DIGITS: usize = 22;
+    pub const BLOCKS: usize = 23;
+}
+
+/// `Image`.
+pub mod image {
+    use super::{LayoutPart, Leaf};
+    pub const PARTS: &[LayoutPart] = &[LayoutPart::Addr, LayoutPart::Addr, LayoutPart::One(Leaf::I32), LayoutPart::Many(Leaf::I64, 2)];
+    pub const SAVED: usize = 0;
+    pub const ROOT: usize = 1;
+    pub const TURNS: usize = 2;
+    pub const SECRET: usize = 3;
 }
 
 /// `Map`.
@@ -140,11 +152,18 @@ pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[
     ("Audit", &["live", "bytes", "pre", "mid", "post", "twice", "table"], audit::PARTS),
     ("BoundedArray", &["len", "inline"], bounded_array::PARTS),
     ("Chunk", &["older", "end"], chunk::PARTS),
-    ("Heap", &["audit", "env", "envs", "heads", "top", "chunk", "next", "routed", "out", "outLen", "input", "inLen", "inPos", "slurped", "moved", "newline", "exiting", "scratch", "ticks", "memory", "digits", "blocks"], heap::PARTS),
+    ("Heap", &["audit", "env", "envs", "heads", "top", "chunk", "next", "routed", "out", "outLen", "input", "inLen", "inPos", "slurped", "moved", "newline", "exiting", "scratch", "ticks", "secret", "factor", "memory", "digits", "blocks"], heap::PARTS),
+    ("Image", &["saved", "root", "turns", "secret"], image::PARTS),
     ("Map", &["keys", "vals", "len", "cap", "idx", "used"], map::PARTS),
     ("Region", &["outer", "of", "ask", "room", "high", "blocks", "open", "units", "block", "orElse", "end"], region::PARTS),
     ("Sizes", &["count", "bytes"], sizes::PARTS),
     ("Transfer", &["at", "len", "done"], transfer::PARTS),
     ("Unit", &["of", "count"], unit::PARTS),
     ("Wording", &["before", "after"], wording::PARTS),
+];
+
+/// Each field that holds the address of a column, `vals: Addr<V>`: the type, the
+/// field, and which type argument the column's elements have.
+pub const COLUMNS: &[(&str, &str, usize)] = &[
+    ("Map", "vals", 1),
 ];

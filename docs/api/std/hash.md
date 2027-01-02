@@ -6,7 +6,7 @@ For a digest or a secret, use `std/crypto`.
 
 FNV-1a-64 mixes in `UInt64` with wrapping multiply and xor, so every engine
 agrees bit for bit. It is not collision-resistant against an adversary: use
-it for hash tables, content-addressed ids and checksums, not for security.
+it for ids and checksums, not for security. A `Map` hashes its keys itself, with a secret.
 
 ## fnv1a
 

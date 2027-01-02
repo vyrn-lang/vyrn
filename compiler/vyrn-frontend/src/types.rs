@@ -4,8 +4,8 @@
 //! lookups, `where`-predicate reflection (`schemaOf`, `jsonSchema`), and the
 //! monomorphization bounds.
 
+use crate::hash::QuickMap;
 use std::borrow::Cow;
-use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::codec::Wire;
@@ -250,7 +250,7 @@ pub fn impl_method_key<'a>(name: &'a str, protocol: &str, method: &str) -> Optio
 pub struct Impls {
     blocks: Vec<ImplBlock>,
     /// Type key to the positions of its impls in `blocks`, ascending.
-    by_key: std::sync::OnceLock<HashMap<String, Vec<usize>>>,
+    by_key: std::sync::OnceLock<QuickMap<String, Vec<usize>>>,
 }
 
 impl Impls {
@@ -258,7 +258,7 @@ impl Impls {
     /// Every question about a type's impls asks this.
     pub fn of_key(&self, key: &str) -> impl Iterator<Item = &ImplBlock> {
         let by_key = self.by_key.get_or_init(|| {
-            let mut by_key: HashMap<String, Vec<usize>> = HashMap::new();
+            let mut by_key: QuickMap<String, Vec<usize>> = QuickMap::default();
             for (i, b) in self.blocks.iter().enumerate() {
                 for k in served_keys(&b.ty) {
                     by_key.entry(k.into_owned()).or_default().push(i);
@@ -465,14 +465,14 @@ impl Impls {
         b: &Bound,
         name: &str,
         decls: &dyn Decls,
-    ) -> Option<(String, HashMap<String, Bound>)> {
+    ) -> Option<(String, QuickMap<String, Bound>)> {
         let on = match b {
             Bound::Type(ty) => self.read_as(ty, decls, name, None)?,
             Bound::Ctor(c) => Cow::Owned(Type::App(c.head.clone(), crate::ast::Args::NONE)),
             _ => return None,
         };
         let imp = self.statics(&type_key(&on)?, name).next()?;
-        let mut fixed = HashMap::new();
+        let mut fixed = QuickMap::default();
         if let Bound::Type(_) = b {
             solve_param(&imp.ty, &on, &mut fixed);
         }
@@ -511,9 +511,6 @@ impl Impls {
     }
 
     fn in_places(&self, ty: &Type, name: &str, part: bool) -> Option<(&ImplBlock, &Function)> {
-        if crate::project::is_builtin_container(ty) {
-            return None;
-        }
         let key = type_key(ty)?;
         let of = |own: bool| {
             (self
@@ -694,9 +691,9 @@ pub(crate) fn first_reading<T>(
 /// What `imp` fixes each associated type of its protocol `p` to: the type it
 /// binds, else the type the first position of its members naming one holds,
 /// else the protocol's default.
-pub fn assoc_of(p: &crate::ast::ProtocolDecl, imp: &ImplBlock) -> HashMap<String, Bound> {
+pub fn assoc_of(p: &crate::ast::ProtocolDecl, imp: &ImplBlock) -> QuickMap<String, Bound> {
     let declared = |n: &String| p.assoc.iter().any(|(a, _)| a == n);
-    let mut fixed: HashMap<String, Bound> = (imp.assoc.iter())
+    let mut fixed: QuickMap<String, Bound> = (imp.assoc.iter())
         .filter(|(a, _)| declared(a))
         .map(|(a, t)| (a.clone(), t.clone().into()))
         .collect();
@@ -733,14 +730,14 @@ pub fn assoc_of(p: &crate::ast::ProtocolDecl, imp: &ImplBlock) -> HashMap<String
 /// receiver `recv`: `impl<T> .. for Slots<T>` against `Slots<Person>` makes
 /// `T` `Person`. A parameter the receiver does not bind stays a parameter.
 pub fn under_head(imp: &ImplBlock, recv: &Type, ty: &Type) -> Type {
-    let mut subst = HashMap::new();
+    let mut subst = QuickMap::default();
     solve_param(&imp.ty, recv, &mut subst);
     substitute(ty, &subst)
 }
 
 /// [`under_head`] of a constant.
 pub fn const_under_head(imp: &ImplBlock, recv: &Type, n: &Norm) -> Norm {
-    let mut subst = HashMap::new();
+    let mut subst = QuickMap::default();
     solve_param(&imp.ty, recv, &mut subst);
     match substitute_arg(&Arg::Const(n.clone()), &subst) {
         Arg::Const(n) => n,
@@ -2051,7 +2048,7 @@ pub trait Solution {
     fn bound(&self, name: &str) -> Option<Cow<'_, Bound>>;
 }
 
-impl Solution for HashMap<String, Bound> {
+impl Solution for QuickMap<String, Bound> {
     fn bound(&self, name: &str) -> Option<Cow<'_, Bound>> {
         self.get(name).map(Cow::Borrowed)
     }
@@ -2183,7 +2180,7 @@ pub fn assoc_takes(
 pub fn assoc_value(name: &str, ty: &Type, e: &Expr) -> Result<i128, crate::rules::Rule> {
     use crate::rules::rule;
     let kind = crate::ast::Kind::of_type(ty);
-    let folded = match crate::consteval::eval(e, &HashMap::new()) {
+    let folded = match crate::consteval::eval(e, &QuickMap::default()) {
         Some(crate::consteval::ConstVal::Int(v)) if kind.int_type().is_some() => i128::from(v),
         _ => return Err(rule!(AssocConstNotInteger, name, ty)),
     };
@@ -2200,7 +2197,7 @@ pub fn assoc_value(name: &str, ty: &Type, e: &Expr) -> Result<i128, crate::rules
 
 /// [`substitute`] over a binding. A constructor parameter bound in `subst`
 /// is that binding; it takes one argument, so it has no `before` or `after`.
-pub fn substitute_bound(b: &Bound, subst: &HashMap<String, Bound>) -> Bound {
+pub fn substitute_bound(b: &Bound, subst: &QuickMap<String, Bound>) -> Bound {
     match b {
         Bound::Type(t) => Bound::Type(substitute(t, subst)),
         Bound::Ctor(c) => match &c.head {
@@ -2246,7 +2243,7 @@ fn clause_fault(c: i128, d: &TypeDecl) -> Option<crate::rules::Rule> {
     use crate::rules::rule;
     let pred = d.predicate.as_ref()?;
     let cv = ConstVal::Int(i64::try_from(c).ok()?);
-    let env = HashMap::from([("value".to_string(), cv.clone())]);
+    let env = QuickMap::from_iter([("value".to_string(), cv.clone())]);
     let (name, said) = (&d.name, crate::checker::pred_summary(pred));
     match crate::consteval::eval(pred, &env).and_then(ConstVal::as_bool) {
         Some(true) => None,
@@ -2289,7 +2286,7 @@ pub fn use_fault(t: &Type, types: &dyn Decls) -> Option<crate::rules::Rule> {
 /// `ty` with every renamed-apart parameter (`T'n`) back to its written name
 /// ([`crate::ast::written_param`]), or `None` when it holds none.
 pub fn written_params(ty: &Type) -> Option<Type> {
-    let mut back: HashMap<String, Bound> = HashMap::new();
+    let mut back: QuickMap<String, Bound> = QuickMap::default();
     let mut note = |n: &str, bound: fn(String) -> Bound| {
         let w = crate::ast::written_param(n);
         if w.len() < n.len() {
@@ -2347,7 +2344,7 @@ pub trait Decls {
     }
 }
 
-impl Decls for HashMap<String, TypeDecl> {
+impl Decls for QuickMap<String, TypeDecl> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
         self.get(name)
     }
@@ -2370,7 +2367,7 @@ impl Decls for Vec<TypeDecl> {
 
 /// Declarations by name, borrowed, for a caller that reads them as written and
 /// builds nothing of its own ([`decl_index`]).
-pub struct Index<'a>(HashMap<&'a str, &'a TypeDecl>);
+pub struct Index<'a>(QuickMap<&'a str, &'a TypeDecl>);
 
 impl Decls for Index<'_> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
@@ -2572,9 +2569,9 @@ pub fn contains_task(ty: &Type, types: &dyn Decls) -> bool {
 
 /// A program's type declarations by name, cloned. A pass that has an
 /// [`crate::declared::Owned`] should use its copy.
-pub fn decl_map(p: &crate::ast::Program) -> HashMap<String, TypeDecl> {
+pub fn decl_map(p: &crate::ast::Program) -> QuickMap<String, TypeDecl> {
     let _pp = crate::prof::phase("types::decl_map");
-    let mut table: HashMap<String, TypeDecl> = (p.type_decls.iter())
+    let mut table: QuickMap<String, TypeDecl> = (p.type_decls.iter())
         .map(|t| (t.name.clone(), t.clone()))
         .collect();
     if p.type_decls
@@ -2674,7 +2671,7 @@ pub fn based(ty: &Type, types: &dyn Decls, wanted: impl Fn(&Type) -> bool) -> Op
 }
 
 /// The parameters of `d` at `args`.
-fn solved(d: &TypeDecl, args: &[Arg]) -> HashMap<String, Bound> {
+fn solved(d: &TypeDecl, args: &[Arg]) -> QuickMap<String, Bound> {
     (d.type_params.iter())
         .map(|tp| tp.name.clone())
         .zip(args.iter().cloned().map(Bound::from))
@@ -2843,7 +2840,7 @@ pub fn one_union<'t>(
         let Some(member) = case_named(u, name, decls) else {
             continue;
         };
-        let mut subst = HashMap::new();
+        let mut subst = QuickMap::default();
         solve_param(&member, recv, &mut subst);
         let u = substitute(u, &subst);
         if case_named(&u, name, decls).as_ref() != Some(recv) || mentions_param(&u) {
@@ -2874,6 +2871,10 @@ pub fn only_value(ty: &Type, types: &dyn Decls) -> Option<Literal> {
         Type::Literal(l) => return Some((**l).clone()),
         Type::Named(n) => {
             let d = types.decl(n)?;
+            // A generator sees the declaration before the literal is a rule over its base.
+            if let Type::Literal(l) = &d.base {
+                return Some((**l).clone());
+            }
             predicate_literals(d.predicate.as_ref()?, &d.base)?
         }
         _ => return None,
@@ -2885,14 +2886,10 @@ pub fn only_value(ty: &Type, types: &dyn Decls) -> Option<Literal> {
 /// at a literal type of one base, and no two hold the same literal. The first
 /// such field, as the first member declares them.
 pub fn tag_field(ms: &[Type], types: &dyn Decls) -> Option<String> {
-    let value = |m: &Type, name: &str| {
-        let fs = record_fields(m, types)?;
-        only_value(&fs.iter().find(|f| f.name == name)?.ty, types)
-    };
     let tells = |name: &str| {
         let Some(ls) = ms
             .iter()
-            .map(|m| value(m, name))
+            .map(|m| tag_value(m, name, types))
             .collect::<Option<Vec<_>>>()
         else {
             return false;
@@ -2901,6 +2898,12 @@ pub fn tag_field(ms: &[Type], types: &dyn Decls) -> Option<String> {
     };
     let first = record_fields(ms.first()?, types)?;
     (first.iter().map(|f| &f.name)).find(|n| tells(n)).cloned()
+}
+
+/// The one value that the field `name` of the record `m` has, if its type is a literal.
+pub fn tag_value(m: &Type, name: &str, types: &dyn Decls) -> Option<Literal> {
+    let fs = record_fields(m, types)?;
+    only_value(&fs.iter().find(|f| f.name == name)?.ty, types)
 }
 
 /// The fields a value of the union member `m` stores, in order: each whose
@@ -3263,14 +3266,14 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
 ///
 /// A type that refers to itself is written out once, and its name stands where it
 /// comes again.
-pub fn normalize_fn_sig(t: &Type, types: &HashMap<String, TypeDecl>) -> Type {
+pub fn normalize_fn_sig(t: &Type, types: &QuickMap<String, TypeDecl>) -> Type {
     normalize_in(t, types, None)
 }
 
 /// The declared types [`normalize_in`] is inside, as they resolve, innermost first.
 struct Inside<'a>(&'a Type, Option<&'a Inside<'a>>);
 
-fn normalize_in(t: &Type, types: &HashMap<String, TypeDecl>, inside: Option<&Inside<'_>>) -> Type {
+fn normalize_in(t: &Type, types: &QuickMap<String, TypeDecl>, inside: Option<&Inside<'_>>) -> Type {
     // An `any P` has one spelling, and a value enters it by its name.
     if crate::any::of(t).is_some() {
         return t.clone();
@@ -3824,7 +3827,7 @@ mod struct_key_tests {
             }
         }
 
-        let mut seen: HashMap<String, Type> = HashMap::new();
+        let mut seen: QuickMap<String, Type> = QuickMap::default();
         for ty in &seeds {
             let k = struct_key(ty);
             if let Some(prev) = seen.insert(k.clone(), ty.clone()) {
@@ -3865,7 +3868,7 @@ mod json_schema_tests {
     fn schema_of(src: &str, name: &str) -> String {
         let toks = crate::lexer::lex(src).expect("lex");
         let prog = crate::parser::parse(toks).expect("parse");
-        let types: HashMap<String, TypeDecl> = prog
+        let types: QuickMap<String, TypeDecl> = prog
             .type_decls
             .iter()
             .map(|t| (t.name.clone(), t.clone()))
@@ -4143,7 +4146,7 @@ pub fn taken_as<'t>(pty: &Type, aty: &'t Type, decls: &'t dyn Decls) -> Cow<'t, 
 /// argument type, as the checker's `unify` does without its errors: the same
 /// constructor recurses, a different one binds nothing. The outer match has no
 /// `_` arm, so a new [`Type`] variant must answer.
-pub fn solve_param(pty: &Type, aty: &Type, subst: &mut HashMap<String, Bound>) {
+pub fn solve_param(pty: &Type, aty: &Type, subst: &mut QuickMap<String, Bound>) {
     match pty {
         Type::Param(t) => {
             subst
@@ -4294,7 +4297,7 @@ mod sum_alias_tests {
 
     #[test]
     fn a_sum_spelled_as_its_variant_list_is_a_sum() {
-        let types = HashMap::new();
+        let types = QuickMap::default();
         for ty in [
             Type::option(Type::Int),
             Type::result(Type::Bool, Type::string()),

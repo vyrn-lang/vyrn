@@ -11,7 +11,7 @@
 //! by [`Order::asc`], [`Order::desc`] and [`Order::then`], so no other type
 //! is an order.
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use crate::ast::{Arg, Head, Program, Type};
 use crate::rules::{rule, Rule};
@@ -558,7 +558,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     // Each alias's parameters, empty for a plain alias, and the order it
     // names: a generic alias, `type Lex<A, B> = Then<A, B>`, is an order of
     // its parameters, which each use instantiates.
-    let mut aliases: HashMap<String, (Vec<String>, Type)> = HashMap::new();
+    let mut aliases: QuickMap<String, (Vec<String>, Type)> = QuickMap::default();
     let mut refused = Vec::new();
     // An alias may name another alias, so each round settles one more level;
     // the decls bound the rounds.
@@ -606,7 +606,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     };
     // A function's own `Order` parameters are orders in its signature,
     // clauses and body.
-    let mut param_orders = HashMap::new();
+    let mut param_orders = QuickMap::default();
     for f in (program.functions.iter_mut()).chain(program.intrinsics.iter_mut().flatten()) {
         let b = f.type_bounds.clone();
         let mut written: Vec<Order> = Vec::new();
@@ -624,7 +624,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
     }
     // So are those of a protocol's member, in its signature and in each impl's.
     // An operand's type is part of the member's name ([`ImplBlock::member`]).
-    let mut renamed: HashMap<String, String> = HashMap::new();
+    let mut renamed: QuickMap<String, String> = QuickMap::default();
     for i in program.impls.iter_mut() {
         let named = |i: &crate::ast::ImplBlock| -> Vec<Option<String>> {
             i.methods.iter().map(|m| i.member(&m.name)).collect()
@@ -661,7 +661,7 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
 fn convert(
     t: &Type,
     names: &Names,
-    aliases: &HashMap<String, (Vec<String>, Type)>,
+    aliases: &QuickMap<String, (Vec<String>, Type)>,
     decls: &dyn Decls,
     params: &dyn Fn(&str) -> bool,
 ) -> Result<Option<Type>, Rule> {

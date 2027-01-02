@@ -112,6 +112,7 @@ row LetEmptyVariant
 row IndexAssignTarget
 row FieldAssignTarget
 row PushNoPlace
+row DefaultNoPlace
 row SkeletonDetail
 row SkeletonUnparsable
 
@@ -290,11 +291,11 @@ Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
 // A function or a type of the library `vyrn.json` names so: a type the program holds by
 // pointer, or a record. `impl` declares the functions of such a type.
 Foreign = &('extern' plainStr ('fn' / 'type' / 'impl')) 'extern' plainStr
-          ( 'type' DeclName ('=' +collect(RecordType))? ';'? / 'fn' DeclName Params ('->' Type)? ( &'{' ^ExternBody / ';'? )
+          ( 'type' DeclName ('=' +collect(RecordType))? ';'? / 'fn' DeclName Params ('->' Type)? Effects? ( &'{' ^ExternBody / ';'? )
           / 'impl' Ident '{' (Alone / many ForeignItem until '}') '}' )
 ForeignItem = doc* (&'}' / &'@' ^AnnotationTarget / ForeignFn)
 ForeignFn = 'fn' name:Ident '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')' ('->' Type)?
-            ( &'{' ^ExternBody / ';'? )
+            Effects? ( &'{' ^ExternBody / ';'? )
 // A function the machine supplies: a signature, a doc, the clause a call assumes and the
 // effects a call has. Its name is no PName, so it answers to no method spelling: the
 // module that declares a builtin's method (std/arrays) still calls the builtin.
@@ -568,7 +569,7 @@ IfBranch = b:'{' ( &('let' / 'return' / 'while' / 'for' / 'region' / 'drop' / 'b
 // list come first, because a statement cannot read each of them. No other text
 // reaches this rule, so no other parse sets `quote`.
 Quote = +quote( @(Type eof) / @(Expr eof)
-              / @(list SField sep ',' until eof eof) / @(list Param sep ',' until eof eof) / @(many Arm until eof)
+              / @(list SField sep ',' until eof eof) / @(list +defaults(Param) sep ',' until eof eof) / @(many Arm until eof)
               / many Lead until !LeadStart (&DeclStart Module / many BItem until eof recover stmt) )
 // A list of declarations and a list of statements both hold these, so the first
 // item past them says which list the text is.

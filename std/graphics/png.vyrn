@@ -5,6 +5,8 @@
 /// 8 stay. Profiles of color, times and texts are skipped.
 
 import { assert, assertEq } from "std/assert"
+import { Big, ByteWriter } from "std/binary"
+import { readUIntBig } from "std/bytes"
 import { Damaged, TooLarge, crc32, deflate, inflate } from "std/compression/deflate"
 import { Image, ImageError } from "std/graphics/image"
 
@@ -12,10 +14,7 @@ fn signature() -> Array<UInt8> { return [137, 80, 78, 71, 13, 10, 26, 10] }
 
 /// The number in the four bytes at `at`, which the caller checked are there.
 fn wordAt(data: Array<UInt8>, at: Int64) -> Int64 {
-    return Int64(data[at]) << 24
-        | Int64(data[at + 1]) << 16
-        | Int64(data[at + 2]) << 8
-        | Int64(data[at + 3])
+    return Int64(readUIntBig<32>(data, at))
 }
 
 /// What the first chunk states.
@@ -302,31 +301,23 @@ fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Image, Image
     return Ok(Image { wide: head.wide, high: head.high, pixels: pixels })
 }
 
-/// Adds the four bytes of `n` to `out`.
-fn putWord(out: modify Array<UInt8>, n: Int64) {
-    for shift in [24, 16, 8, 0] {
-        out.push(UInt8(n >> shift & 255))
-    }
-}
-
-fn putChunk(out: modify Array<UInt8>, name: Int64, body: consume Array<UInt8>) {
-    putWord(out, body.length)
-    let mut named: Array<UInt8> = []
-    putWord(named, name)
-    named.append(body)
-    let sum = Int64(crc32(named))
-    out.append(named)
-    putWord(out, sum)
+fn writeChunk(out: modify ByteWriter, name: UInt32, body: Array<UInt8>) {
+    out.write(UInt32(body.length))
+    let mut named = ByteWriter.of(Big)
+    named.write(name)
+    named.writeBytes(body)
+    out.writeBytes(named.bytes)
+    out.write(crc32(named.bytes))
 }
 
 /// The bytes of a PNG file of the pixels `0xAARRGGBB` in rows of `across`. What is left after the
 /// last whole row is not in it.
 export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UInt8> {
     let high = pixels.length / across
-    let mut head: Array<UInt8> = []
-    putWord(head, across)
-    putWord(head, high)
-    head.append([8, 6, 0, 0, 0])
+    let mut head = ByteWriter.of(Big)
+    head.write(UInt32(across))
+    head.write(UInt32(high))
+    head.writeBytes([8, 6, 0, 0, 0])
     // Each part as its difference to the pixel on the left, which packs well.
     let mut raw: Array<UInt8> = []
     let mut a = 1
@@ -348,14 +339,16 @@ export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UIn
         a = (a + Int64(v)) % 65521
         b = (b + a) % 65521
     }
-    let mut packed: Array<UInt8> = [0x78, 0x01]
-    packed.append(deflate(raw))
-    putWord(packed, b << 16 | a)
-    let mut out = signature()
-    putChunk(out, 0x4948_4452, head)
-    putChunk(out, 0x4944_4154, packed)
-    putChunk(out, 0x4945_4e44, [])
-    return out
+    let mut packed = ByteWriter.of(Big)
+    packed.writeBytes([0x78, 0x01])
+    packed.writeBytes(deflate(raw))
+    packed.write(UInt32(b << 16 | a))
+    let mut out = ByteWriter.of(Big)
+    out.writeBytes(signature())
+    writeChunk(out, 0x4948_4452, head.bytes)
+    writeChunk(out, 0x4944_4154, packed.bytes)
+    writeChunk(out, 0x4945_4e44, [])
+    return consume out.bytes
 }
 
 test "a picture comes back as it was written" {

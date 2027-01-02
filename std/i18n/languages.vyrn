@@ -6,6 +6,7 @@
 
 import { join } from "std/generator/code"
 import { assert, assertEq } from "std/assert"
+import { isSome } from "std/option"
 import { readFile } from "std/files"
 import { Json, JsonField, JArr, JBool, JNull, JNum, JObj, JStr } from "std/json"
 import { parseJson } from "std/json/reader"
@@ -249,12 +250,17 @@ gen fn ruleCode(rule: String) -> Option<Code> {
     return Some(join(any, vyrn" || "))
 }
 
-/// The plural categories of `l` a message may name, in CLDR's order, `other` last.
-/// `section` is `plural` or `ordinal`.
-export to "std/i18n" gen fn categories(l: Language, section: String) -> Array<String> {
+/// The plural categories that a number has in `l`, in CLDR's order, `other` last, or none
+/// under `exact`. `select` is the option's value, `plural`, `ordinal` or `exact`.
+export to "std/i18n" gen fn categories(l: Language, select: String) -> Array<String> {
     let mut out: Array<String> = []
-    for r in table(l, section) {
-        out.push(r.name.copy())
+    if select == "exact" {
+        return out
+    }
+    for r in table(l, select) {
+        if isSome(ruleCode(r.value)) {
+            out.push(r.name.copy())
+        }
     }
     out.push("other")
     return out
@@ -284,7 +290,7 @@ export to "std/i18n" gen fn categoryFn(
     if decls.length < keys.length {
         decls.push(vyrn"""
             fn \{f}(x: String) -> String {
-                let o = __num.operands(\{value})
+                let Some(o) = __num.operands(\{value}) else { return "other" }
                 \{join(tests, vyrn"\n")}
                 return "other"
             }
@@ -729,42 +735,45 @@ gen fn fieldCode(l: Language, letters: String) -> Code {
     let digits = said(l, "number", "digits")
     let width = letters.byteLength
     let c = letters.substring(0, 1)
-    if c == "y" {
-        return if width == 2 {
-            vyrn"__day.shortYear(day.year, \{digits})"
-        } else {
-            vyrn"__num.counted(day.year, 1, \{digits})"
+    match c {
+        "y" => {
+            return if width == 2 {
+                vyrn"__day.shortYear(day.year, \{digits})"
+            } else {
+                vyrn"__num.counted(day.year, 1, \{digits})"
+            }
         }
-    }
-    if c == "d" {
-        return vyrn"__num.counted(day.day, \{width}, \{digits})"
-    }
-    if c == "M" || c == "L" {
-        if width <= 2 {
-            return vyrn"__num.counted(day.month, \{width}, \{digits})"
+        "d" => {
+            return vyrn"__num.counted(day.day, \{width}, \{digits})"
         }
-        return vyrn"__day.named(\{namesCode(l, letters)}, day.month - 1)"
-    }
-    if c == "E" || c == "c" {
-        return vyrn"__day.named(\{namesCode(l, letters)}, __day.dayOf(day))"
-    }
-    if c == "a" {
-        return vyrn"__day.named(\{namesCode(l, letters)}, at.hour / 12)"
-    }
-    if c == "B" {
-        return vyrn"__day.named(\{namesCode(l, letters)}, at.hour)"
-    }
-    if c == "H" {
-        return vyrn"__num.counted(at.hour, \{width}, \{digits})"
-    }
-    if c == "h" {
-        return vyrn"__num.counted(__day.twelve(at.hour), \{width}, \{digits})"
-    }
-    if c == "K" {
-        return vyrn"__num.counted(at.hour % 12, \{width}, \{digits})"
-    }
-    if c == "m" {
-        return vyrn"__num.counted(at.minute, \{width}, \{digits})"
+        "M" | "L" => {
+            if width <= 2 {
+                return vyrn"__num.counted(day.month, \{width}, \{digits})"
+            }
+            return vyrn"__day.named(\{namesCode(l, letters)}, day.month - 1)"
+        }
+        "E" | "c" => {
+            return vyrn"__day.named(\{namesCode(l, letters)}, __day.dayOf(day))"
+        }
+        "a" => {
+            return vyrn"__day.named(\{namesCode(l, letters)}, at.hour / 12)"
+        }
+        "B" => {
+            return vyrn"__day.named(\{namesCode(l, letters)}, at.hour)"
+        }
+        "H" => {
+            return vyrn"__num.counted(at.hour, \{width}, \{digits})"
+        }
+        "h" => {
+            return vyrn"__num.counted(__day.twelve(at.hour), \{width}, \{digits})"
+        }
+        "K" => {
+            return vyrn"__num.counted(at.hour % 12, \{width}, \{digits})"
+        }
+        "m" => {
+            return vyrn"__num.counted(at.minute, \{width}, \{digits})"
+        }
+        _ => {},
     }
     return vyrn"__num.counted(at.second, \{width}, \{digits})"
 }
@@ -848,6 +857,21 @@ gen fn between(l: Language, place: String) -> String {
     return said(l, "list", place).replace("{0}", "").replace("{1}", "")
 }
 
+/// What stands before the last item of a list, `items[i]`, as an expression. UTS 35 names
+/// two languages in which it depends on that item: the Spanish `y` is `e` before the sound
+/// of an i, and the Hebrew "and" takes a dash before another script.
+gen fn beforeLast(l: Language, place: String) -> Code {
+    let text = between(l, place)
+    let base = canonical(l.tag).split("-")[0].copy()
+    if base == "es" && text == " y " {
+        return vyrn"(if [\"i\", \"hi\"].any(s -> items[i].toAsciiLower().startsWith(s)) && ![\"hia\", \"hie\"].any(s -> items[i].toAsciiLower().startsWith(s)) { \" e \" } else { \" y \" })"
+    }
+    if base == "he" {
+        return vyrn"(if items[i] == \"\" || items[i] >= \{"\u{591}"} && items[i] < \{"\u{600}"} || items[i] >= \{"\u{fb1d}"} && items[i] < \{"\u{fb50}"} { \{text} } else { \{text + "-"} })"
+    }
+    return vyrn"\{text}"
+}
+
 /// The name of a function that joins a list as `l` does.
 export to "std/i18n" gen fn listFn(
     keys: modify Array<String>,
@@ -863,7 +887,7 @@ export to "std/i18n" gen fn listFn(
                 let n = items.length
                 while i < n {
                     if i > 0 {
-                        out = out + (if n == 2 { \{between(l, "2")} } else if i == n - 1 { \{between(l, "end")} } else { \{between(l, "middle")} })
+                        out = out + (if n == 2 { \{beforeLast(l, "2")} } else if i == n - 1 { \{beforeLast(l, "end")} } else { \{between(l, "middle")} })
                     }
                     out = out + items[i]
                     i = i + 1
@@ -953,14 +977,11 @@ gen fn written(func: String, opts: Array<Opt>) -> String {
     )
     let mut keys: Array<String> = []
     let mut decls: Array<Code> = []
-    let _ = if func == "currency" {
-        currencyFn(keys, decls, l, opts)
-    } else if func == "date" {
-        dateFn(keys, decls, l, func, opts)
-    } else if func == "category" {
-        categoryFn(keys, decls, l, "number", opts)
-    } else {
-        numberFn(keys, decls, l, func, opts)
+    let _ = match func {
+        "currency" => currencyFn(keys, decls, l, opts),
+        "date" => dateFn(keys, decls, l, func, opts),
+        "category" => categoryFn(keys, decls, l, "number", opts),
+        _ => numberFn(keys, decls, l, func, opts),
     }
     return render(join(decls, vyrn"\n"))
 }

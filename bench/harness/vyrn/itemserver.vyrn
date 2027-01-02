@@ -1,0 +1,17 @@
+// Answers each `GET /items/<id>` with that item as JSON.
+
+import { Request, Response } from "std/http"
+
+type Item = { id: Int64, name: String, cents: Int64, tags: Array<String> }
+
+fn handle(req: Request) -> Response {
+    let path: String = req.path
+    if !path.startsWith("/items/") {
+        return Response.text(404, "text/plain", "not found")
+    }
+    let Some(id) = Int64.parse(path.substring(7, path.byteLength)) else {
+        return Response.text(404, "text/plain", "not found")
+    }
+    let item = Item { id: id, name: "Item \{id}", cents: id * 31 % 10007, tags: ["new", "blue"] }
+    return Response.text(200, "application/json", toJson(item))
+}

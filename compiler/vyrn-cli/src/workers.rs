@@ -3,8 +3,9 @@
 //! bytes `std/parallel` lays out, so no two threads share a memory. A thread of `beside` has an
 //! instance too, and a [`Line`] to the one that started it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use vyrn_frontend::hash::QuickMap;
 
 /// A span of one instance's memory: the address it had there, and its bytes.
 pub struct Image {
@@ -28,11 +29,11 @@ struct Board {
     /// The id of the last job.
     last: i32,
     /// The lines by number: the ends of line `k` are `2 * k` and `2 * k + 1`.
-    lines: HashMap<i32, Line>,
+    lines: QuickMap<i32, Line>,
     /// The number of the last line.
     line: i32,
     queue: VecDeque<(i32, Image)>,
-    ends: HashMap<i32, Option<Image>>,
+    ends: QuickMap<i32, Option<Image>>,
     /// Set when the program's instance is gone: a worker stops at its next look.
     closed: bool,
 }

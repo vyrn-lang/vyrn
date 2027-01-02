@@ -20,3 +20,8 @@ impl Point {
         self.y *= by;
     }
 }
+
+pub fn corner(points: &[Point], better: impl Fn(Point, &Point) -> bool) -> Point {
+    let best = |a: Point, b: &Point| if better(a, b) { a } else { *b };
+    points[1..].iter().fold(points[0], best)
+}

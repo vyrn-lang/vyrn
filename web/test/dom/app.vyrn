@@ -8,15 +8,19 @@ import {
     Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo,
 } from "std/web/dom"
 import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/html/events"
-import { EventHandler, Attr, el, empty, on, text, Html, A, Key, Empty } from "std/html"
+import {
+    EventHandler, Attr, el, empty, on, text, Html, A, Key, Empty, Raw, TrustedMarkup,
+} from "std/html"
 import { heard, note } from "./log"
 
 type Words = { value: String }
 
+type Written = { markup: String }
+
 type Tag = { name: String, attrs: Array<At>, kids: Array<Node> }
 
 /// What JSON can say of a view: an event has its name and what its handler notes.
-type Node = Words | Tag
+type Node = Words | Written | Tag
 
 type Named = { name: String, value: String }
 
@@ -44,6 +48,7 @@ export extern fn show(arg: String) {
 fn built(n: Node) -> Html {
     return match n {
         Words(s) => text(s.copy()),
+        Written(s) => Raw(TrustedMarkup(s.copy())),
         Tag(tag, attrs, kids) => el(tag.copy(), attrsOf(attrs), kidsOf(kids)),
     }
 }

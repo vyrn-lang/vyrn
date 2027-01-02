@@ -7,9 +7,9 @@
 //! The file argument is optional when a `vyrn.json` found by walking up from
 //! the current directory declares a `"main"`.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::movecheck::Host;
 use vyrn_frontend::project::Expansions;
 use vyrn_genwasm::engine;
@@ -847,7 +847,13 @@ fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
                 ExitCode::FAILURE
             })?;
             match calls {
-                true => passed(p.emit(path, &program, world).map(drop)),
+                true => passed(
+                    p.emit(path, &program, world)
+                        .and_then(|b| {
+                            p.with_libraries(path, &program, b, vyrn_cli::foreign::Use::Load)
+                        })
+                        .map(drop),
+                ),
                 false => Ok(()),
             }
         })?;
@@ -1022,6 +1028,17 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
+        let bytes = self.bare(root, program, world)?;
+        self.with_libraries(root, program, bytes, vyrn_cli::foreign::Use::Load)
+    }
+
+    /// [`Project::compile`], without how the program's libraries are built.
+    fn bare(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+    ) -> Result<Vec<u8>, String> {
         self.settle(root, program, &world).map_err(|refused| {
             let root = dos_to_slash(root);
             let said = |d: &Diagnostic| {
@@ -1033,7 +1050,7 @@ impl Project {
         self.emit(root, program, world)
     }
 
-    /// [`Project::compile`], for a program whose `where` clauses about a function are settled.
+    /// [`Project::bare`], for a program whose `where` clauses about a function are settled.
     fn emit(
         &self,
         root: &str,
@@ -1044,8 +1061,7 @@ impl Project {
             true => vyrn_codegen::direct::compile,
             false => vyrn_codegen::direct::compile_to_run,
         };
-        let bytes = self.translating(root, program, |t| compile(program, world, t))?;
-        self.with_libraries(root, program, bytes, false)
+        self.translating(root, program, |t| compile(program, world, t))
     }
 
     /// The module `bytes` of `program`, which this project loaded from `root`, with how each
@@ -1055,7 +1071,7 @@ impl Project {
         root: &str,
         program: &vyrn_frontend::ast::Program,
         bytes: Vec<u8>,
-        all: bool,
+        use_: vyrn_cli::foreign::Use,
     ) -> Result<Vec<u8>, String> {
         // A page has the functions in JavaScript.
         if self.opts.runs == Runs::Page {
@@ -1069,7 +1085,7 @@ impl Project {
         let here = dir.unwrap_or(Path::new(".")).to_string_lossy();
         let project = (self.manifest.as_ref()).map_or(&*here, |m| m.dir.as_str());
         let from = (root, project, own);
-        vyrn_cli::foreign::with_built(bytes, program, from, all, |lib, lit| {
+        vyrn_cli::foreign::with_built(bytes, program, from, use_, |lib, lit| {
             let linker = (file.as_str(), &self.opts, &self.resolver as _);
             let by = (lib.by.0.as_str(), &*format!("{}/vyrn.json", lib.by.1));
             vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
@@ -3101,7 +3117,7 @@ enum Formatting {
 }
 
 /// The `format` rules of a directory's manifest, and that manifest's directory.
-type Styles = HashMap<PathBuf, Result<(vyrn_frontend::fmt::Style, PathBuf), String>>;
+type Styles = QuickMap<PathBuf, Result<(vyrn_frontend::fmt::Style, PathBuf), String>>;
 
 /// Formats the file at `path` by the rules of its project, which `styles` keeps for the next
 /// file of the directory. Writes nothing.
@@ -3183,13 +3199,13 @@ fn fmt_cmd(call: &Call) -> Outcome {
     }
 
     // A file named twice is one file.
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     targets.retain(|t| seen.insert(t.clone()));
     // Each file is read and formatted on its own, and reported in order.
     let done = vyrn_frontend::par::in_parallel(
         &targets,
         |path| std::fs::metadata(path).map_or(0, |m| (m.len() / FMT_BYTES) as usize),
-        HashMap::new,
+        QuickMap::default,
         |styles, path| fmt_file(path, styles),
     );
     let mut would_change: Vec<&String> = Vec::new();
@@ -3435,7 +3451,7 @@ fn closure_doc_modules(
     };
     let graph = p.graph(&root_key, &source)?;
 
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     let mut out = Vec::new();
     for (key, _imports, gen_source) in graph {
         if gen_source.is_some() || vyrn_frontend::loader::is_remote(&key) {
@@ -3547,7 +3563,8 @@ fn render_doc_page(name: &str, doc: &vyrn_frontend::ModuleDoc) -> String {
 /// Writes `files` under `out_dir`, then deletes every other `.md` there, so a
 /// regenerate converges with `--verify`.
 fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
-    let wanted: std::collections::HashSet<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    let wanted: vyrn_frontend::hash::QuickSet<String> =
+        files.iter().map(|(p, _)| p.clone()).collect();
     for (rel, content) in files {
         let path = Path::new(out_dir).join(rel);
         if let Some(dir) = path.parent() {
@@ -3577,8 +3594,9 @@ fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
 /// `--verify`: exit 1 if `out_dir`'s `.md` files differ from `files` (missing,
 /// extra, or content).
 fn verify_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
-    let wanted: std::collections::HashSet<String> = files.iter().map(|(p, _)| p.clone()).collect();
-    let existing: std::collections::HashSet<String> =
+    let wanted: vyrn_frontend::hash::QuickSet<String> =
+        files.iter().map(|(p, _)| p.clone()).collect();
+    let existing: vyrn_frontend::hash::QuickSet<String> =
         existing_md_files(out_dir).into_iter().collect();
     let mut extra: Vec<String> = existing.difference(&wanted).cloned().collect();
     extra.sort();
@@ -5226,11 +5244,11 @@ impl Watch {
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
                     let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
-                    vyrn_lower::sends::place_in_page(
-                        &mut program,
-                        &p.page_libraries().map_err(said)?,
-                    );
-                    p.compile(&self.client, &program, world).map_err(said)
+                    let given = p.page_libraries().map_err(said)?;
+                    vyrn_lower::sends::place_in_page(&mut program, &given);
+                    let bytes = p.compile(&self.client, &program, world).map_err(said)?;
+                    let only = calls_only(&bytes, &given).map(|()| bytes);
+                    only.map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
@@ -5583,7 +5601,7 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
     }))
     .map_err(said)?;
     let bytes = p
-        .with_libraries(&path, &program, bytes, false)
+        .with_libraries(&path, &program, bytes, vyrn_cli::foreign::Use::Load)
         .map_err(said)?;
     let file = |f: &vyrn_frontend::ast::Function| f.module.as_ref().map(|m| m.to_string());
     Ok(debugger::Loaded {
@@ -5722,7 +5740,7 @@ fn place_profile(
     let path = measured.root.clone();
     // A command may run a root with more after it, which is in no file.
     let end = std::fs::read_to_string(&path).map_or(usize::MAX, |s| s.lines().count());
-    let declared: HashMap<&str, &vyrn_frontend::ast::Function> =
+    let declared: QuickMap<&str, &vyrn_frontend::ast::Function> =
         (program.functions.iter()).map(|f| (&*f.name, f)).collect();
     for f in &mut measured.funcs {
         let Some(d) = declared
@@ -5738,8 +5756,8 @@ fn place_profile(
         );
         f.line = d.line as u32;
     }
-    let mut sources: HashMap<String, Vec<String>> = HashMap::new();
-    let rows: HashMap<&str, _> = (table.iter())
+    let mut sources: QuickMap<String, Vec<String>> = QuickMap::default();
+    let rows: QuickMap<&str, _> = (table.iter())
         .map(|(id, rows)| (&*program.functions[id.index()].name, rows))
         .collect();
     for l in &mut measured.lines {
@@ -5880,21 +5898,32 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
         let bytes = failed(p.compile(path, &program, world))?;
-        let c = failed(vyrn_cli::foreign::rows(&bytes))?;
-        if let Some(r) = (c.iter())
-            .find(|r| r.library != vyrn_frontend::foreign::HOST && !given.contains(&r.library))
-        {
-            return failed(Err(format!(
-                "`{}` calls the library `{}`, and a wasm module has none: build it without \
-                 `--target`, or run it with `vyrn run`",
-                vyrn_frontend::foreign::spoken(&r.import),
-                r.library
-            )));
-        }
+        failed(calls_only(&bytes, &given))?;
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Refuses a wasm module that calls a library its host has not, or has not in this form. `given` are
+/// the libraries of a page.
+fn calls_only(bytes: &[u8], given: &[String]) -> Result<(), String> {
+    for r in vyrn_cli::foreign::rows(bytes)? {
+        let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
+        if library != vyrn_frontend::foreign::HOST && !given.contains(library) {
+            return Err(format!(
+                "`{name}` calls the library `{library}`, and a wasm module has none: build it \
+                 without `--target`, or run it with `vyrn run`"
+            ));
+        }
+        if r.waits {
+            return Err(format!(
+                "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
+                 another thread, and a page has none for it: leave the clause out"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Writes the wasm `bytes` built from `path` to `out` through a stage beside
@@ -6089,7 +6118,7 @@ fn build_wasm2c(
         false => Ok(tools.found(&start)?),
     };
 
-    let mut bytes = match p.compile(path, program, world) {
+    let mut bytes = match p.bare(path, program, world) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");
@@ -6105,30 +6134,38 @@ fn build_wasm2c(
         bytes = std::fs::read(&wasm_path)
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    let foreign = vyrn_cli::foreign::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
+    let said = |e: String| eprintln!("error: {e}");
+    let foreign = vyrn_cli::foreign::rows(&bytes).map_err(said)?;
     if own {
-        match nativec::ready(&bytes, &foreign) {
+        let whole = p.with_libraries(path, program, bytes.clone(), vyrn_cli::foreign::Use::Link);
+        let whole = whole.map_err(said)?;
+        let libraries = vyrn_cli::foreign::built(&whole).map_err(said)?;
+        match nativec::ready(&bytes, &foreign, &libraries) {
             Ok(program) => {
                 let stage = vyrn_frontend::manifest::stage_beside(&out);
                 return place_built(&stage, &out, write_program(&stage, &program));
             }
-            Err(why) => eprintln!("note: clang builds this program, because of {why}"),
+            Err(nativec::Unready::Library(why)) => return Err(said(why)),
+            Err(nativec::Unready::Clang(why)) => {
+                eprintln!("note: clang builds this program, because of {why}")
+            }
         }
     }
     let (w2c, simde, clang) = tools.or_else(|t| t.found(&start))?;
     let native = nativec::Native::open(&clang, &w2c, &simde, target)?;
-    let said = |e: String| eprintln!("error: {e}");
-    let bytes = p.with_libraries(path, program, bytes, true).map_err(said)?;
+    let bytes = p
+        .with_libraries(path, program, bytes, vyrn_cli::foreign::Use::Clang)
+        .map_err(said)?;
     let c = (vyrn_cli::foreign::built(&bytes))
         .and_then(|libraries| vyrn_cli::foreign::build(&libraries))
         .map_err(said)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, own)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
-        .arg(native.runtime("wasm-rt-mem-impl")?);
+        .arg(native.host_part("memory", vyrn_x64::WASM2C_MEMORY_C)?);
     if uses.throws {
         cmd.arg(native.runtime("wasm-rt-exceptions-impl")?);
     }

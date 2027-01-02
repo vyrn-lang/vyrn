@@ -101,12 +101,6 @@ pub struct NameInfo {
     /// at the call site, so its free stands there; the `@`-spelled producers
     /// (`@concat`, `@str`, `@copy`) use the arena and stay region-gated.
     pub receiver_malloc: bool,
-    /// A String accumulator `vyrn_lower::append::append_candidates` admits:
-    /// `s = s + e` on it is one `@strAppend` row ([`crate::prelude::Spec::Rebuilds`]). A read
-    /// of a module-state accumulator
-    /// (`vyrn_lower::append::global_append_candidates`) is that row's receiver
-    /// for `g = g + e`.
-    pub grows: bool,
     /// For a temporary holding a place read: the path the reader wrote
     /// (`p.name`, `xs[i]`), which a refusal about the temporary quotes. `None`
     /// for a name the program spells, whose `source` is the reader's.
@@ -212,7 +206,6 @@ impl NameInfo {
             payload: None,
             lent: None,
             receiver_malloc: false,
-            grows: false,
             path: None,
             for_consume: false,
             owns_part: false,
@@ -410,7 +403,7 @@ pub enum Lit {
 
 impl Lit {
     /// The literal with the constants of `subst` in place of its parameters.
-    pub fn closed(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+    pub fn closed(&mut self, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
         let Lit::Const(n) = self else { return };
         let of = |p: &str| subst.get(p).and_then(|b| b.norm().cloned());
         let n = n.substitute(&of);
@@ -1629,15 +1622,15 @@ pub struct Body {
     /// refuses. A name read out of a place is the temporary that read made. A
     /// `let` that binds a name to a place read keys that read by the bound
     /// name.
-    pub ends: std::collections::HashMap<(NodeId, Name), Spelled>,
+    pub ends: crate::hash::QuickMap<(NodeId, Name), Spelled>,
     /// The edits that turn a prefix `consume` of a place into a copy, keyed by
     /// the statement, the root name and the hole path the take leaves: empty
     /// where the reader's text does not place the take on one line.
-    pub consumes: std::collections::HashMap<(NodeId, Name, String), Vec<crate::diagnostics::Fix>>,
+    pub consumes: crate::hash::QuickMap<(NodeId, Name, String), Vec<crate::diagnostics::Fix>>,
     /// Where the reader spelled a name a prefix `consume` takes whole, keyed
     /// like [`Body::ends`], which does not hold it: its copy also deletes the
     /// keyword.
-    pub consumed: std::collections::HashMap<(NodeId, Name), Spelled>,
+    pub consumed: crate::hash::QuickMap<(NodeId, Name), Spelled>,
 }
 
 /// The result clause of a declared function at the type arguments of a call
@@ -1668,6 +1661,38 @@ pub enum Cand {
 }
 
 impl Body {
+    /// The function value that the body only passes its own parameters on to, in their order, as
+    /// `(x) -> f(x)` does. Such a lambda runs as `f` itself.
+    pub fn forwards(&self) -> Option<Name> {
+        let mut stmts = self.stmts.as_slice();
+        while let [St::Block { body, .. }] = stmts {
+            stmts = body;
+        }
+        let call = match stmts {
+            [St::Let(r, call), St::Return { value, .. }] if matches!(value, Some(Val::Name(v)) if v == r) => {
+                call
+            }
+            [St::Do { rhs, .. }] | [St::Do { rhs, .. }, St::Return { value: None, .. }] => rhs,
+            _ => return None,
+        };
+        let Rhs::Call {
+            kind: Callee::Value(f),
+            args,
+            awaits: None,
+            ..
+        } = call
+        else {
+            return None;
+        };
+        let captured = |n: &Name| self.names[n.index()].borrow_kind == Some(BorrowKind::Capture);
+        let own = self.params.iter().filter(|n| !captured(n));
+        let passed = args.iter().map(|(a, _)| match a {
+            Arg::Val(Val::Name(n)) => Some(n),
+            _ => None,
+        });
+        (self.params.contains(f) && captured(f) && passed.eq(own.map(Some))).then_some(*f)
+    }
+
     /// The check rows of this body and of its lambdas that a pass removed.
     pub fn checks_removed(&self) -> usize {
         let own = rows(&self.stmts)
@@ -2082,8 +2107,7 @@ pub struct Facts {
     /// `(match, arm) -> [(binder, holes, kind)]`: the payload binders the
     /// arm's body releases at its end. The kind is the binder type's release
     /// rule, which the interpreter needs; the compiled backends read the type.
-    pub arms:
-        std::collections::HashMap<(NodeId, u32), Vec<(String, Vec<String>, Option<DropKind>)>>,
+    pub arms: crate::hash::QuickMap<(NodeId, u32), Vec<(String, Vec<String>, Option<DropKind>)>>,
     /// The store statements and whether each releases its old value: a
     /// `St::Store`'s `releases` at a [`Site::Node`]. An absent site has no
     /// answer here, and a reader falls back to the plan.

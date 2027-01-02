@@ -166,10 +166,14 @@ impl Histogram {
     }
 }
 
-/// `labels` as `a="1",b="2"`, by name.
+/// `labels` as `a="1",b="2"`, by name. A name that Prometheus does not take traps,
+/// because one such name makes the whole page unreadable.
 fn labelText(labels: Labels) -> String {
     let mut out: Array<String> = []
     for name in sort<Asc<String>>(labels.keys()) {
+        if !(name =~ "[a-zA-Z_][a-zA-Z0-9_]*") {
+            panic("`\{name}` is no name of a label")
+        }
         let v = (labels[name] ?? "")
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")

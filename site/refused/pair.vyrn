@@ -1,0 +1,4 @@
+import { syntax } from "std/generator/syntax"
+import { parsePair } from syntax("./pair.syntax")
+
+fn main() -> Int64 { return 0 }

@@ -178,12 +178,14 @@ impl LogSink for Stdout {
 }
 
 /// The end of a file, which the first line creates. A line that cannot be
-/// written is lost.
+/// written there goes to standard error with the reason.
 export type LogFile = { export path: String }
 
 impl LogSink for LogFile {
     fn write(self, line: LogLine) {
-        let written = appendFile(self.path, line.text() + "\n")
+        if let Err(why) = appendFile(self.path, line.text() + "\n") {
+            printError("\{line.text()} (\{why})")
+        }
     }
 }
 
@@ -287,16 +289,34 @@ fn fieldText(value: LogData) -> String {
     }
 }
 
-fn isControl(b: UInt8) -> Bool {
-    return b < ' ' || b == 127
+/// How many bytes the character at `i` of `b` has if it can change how a
+/// terminal or an editor shows the line, and otherwise 0. That is a control character,
+/// U+0080 to U+009F included, a separator of lines or paragraphs, and a mark
+/// that turns the direction of text.
+fn controlAt(b: Array<UInt8>, i: Int64) -> Int64 {
+    return match byteAt(b, i) {
+        0..=31 | 127 => 1,
+        0xC2 => if byteAt(b, i + 1) < 0xA0 { 2 } else { 0 },
+        0xE2 => match byteAt(b, i + 1) {
+            0x80 => if 0xA8 <= byteAt(b, i + 2) <= 0xAE { 3 } else { 0 },
+            0x81 => if 0xA6 <= byteAt(b, i + 2) <= 0xA9 { 3 } else { 0 },
+            _ => 0,
+        },
+        _ => 0,
+    }
+}
+
+fn byteAt(b: Array<UInt8>, i: Int64) -> UInt8 {
+    return if 0 <= i < b.length { b[i] } else { ' ' }
 }
 
 /// `text`, in quotes if it is empty or holds a space, a quote, `=` or a control
 /// character.
 fn bareOrQuoted(text: String) -> String {
     let mut bare = text != ""
-    for b in text.bytes() {
-        bare = bare && !isControl(b) && b != ' ' && b != '"' && b != '='
+    let b = text.bytes()
+    for i in 0..b.length {
+        bare = bare && controlAt(b, i) == 0 && b[i] != ' ' && b[i] != '"' && b[i] != '='
     }
     if bare {
         return text.copy()
@@ -306,21 +326,31 @@ fn bareOrQuoted(text: String) -> String {
 
 /// `text` without a line break of its own.
 fn oneLine(text: consume String) -> String {
-    for b in text.bytes() {
-        if isControl(b) {
+    let b = text.bytes()
+    for i in 0..b.length {
+        if controlAt(b, i) != 0 {
             return escaped(text, false)
         }
     }
     return text
 }
 
-/// `text` with a line break as `\n` and any other control character as `\x1b`,
-/// and for a text in `quotes` a backslash before `"` and `\`.
+/// `text` with a line break as `\n` and each byte of any other character that
+/// `controlAt` finds as `\x1b`, and for a text in `quotes` a backslash before `"`
+/// and `\`.
 fn escaped(text: String, quotes: Bool) -> String {
     let hex = "0123456789abcdef"
     let mut out: Array<UInt8> = []
-    for b in text.bytes() {
-        let control = isControl(b)
+    let all = text.bytes()
+    // Where the control character that is being written ends.
+    let mut until = 0
+    for i in 0..all.length {
+        let b = all[i]
+        let more = controlAt(all, i)
+        if more != 0 {
+            until = i + more
+        }
+        let control = i < until
         if control || quotes && (b == '"' || b == '\\') {
             out.push('\\')
         }
@@ -392,4 +422,16 @@ test "a field keeps its kind, and its text cannot forge a field or a line" {
     assert(line.fields[0].value == LogNumber { digits: "-42" })
     assert(line.fields[1].value == LogFlag { value: true })
     assert(line.fields[3].value == LogText { value: "inf" })
+}
+
+test "no character that a terminal or an editor acts on is written" {
+    for text in ["\u{9b}31m", "\u{85}", "\u{2028}", "\u{202e}", "\u{2066}", "\u{7f}"] {
+        assert(!oneLine("a" + text + "b").contains(text))
+        assert(!bareOrQuoted("a" + text + "b").contains(text))
+    }
+    assertEq(oneLine("\u{9b}31m"), "\\xc2\\x9b31m")
+    // Letters whose first bytes are the same stay as they are.
+    for text in ["\u{a0}\u{e9}", "\u{2026}", "\u{2070}", "\u{20ac}"] {
+        assertEq(oneLine(text.copy()), text)
+    }
 }

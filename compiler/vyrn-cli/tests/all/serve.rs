@@ -10,7 +10,7 @@ use crate::serving;
 use vyrn_cli::wasmrun::custom_section;
 use vyrn_lower::profile::Profile;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -99,6 +99,19 @@ fn start_server_on(src: &str, extra: &[&str]) -> Serve {
 /// The two hosts of a program whose root has a `handle` and no `main`: `vyrn serve`, and
 /// the native binary `vyrn build` makes of it.
 fn servers(src: &str) -> [Serve; 2] {
+    [start_server_on(src, &[]), native(src, &[])]
+}
+
+/// The two hosts of a program whose `main` serves: `vyrn run`, and its native binary.
+fn programs(src: &str) -> [Serve; 2] {
+    let file = write_temp_source(src);
+    let mut run = common::vyrn();
+    run.arg("run").arg(&file.path);
+    [listening(&mut run, vec![file]), native(src, &[])]
+}
+
+/// The native binary of `src`, started with `args`.
+fn native(src: &str, args: &[&str]) -> Serve {
     let file = write_temp_source(src);
     let exe = TempFile {
         path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
@@ -112,11 +125,7 @@ fn servers(src: &str) -> [Serve; 2] {
         .expect("run vyrn build");
     let said = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{said}");
-    let mut native = Command::new(&exe.path);
-    [
-        start_server_on(src, &[]),
-        listening(&mut native, vec![file, exe]),
-    ]
+    listening(Command::new(&exe.path).args(args), vec![file, exe])
 }
 
 /// Starts `cmd` on a free port and waits until it listens.
@@ -165,6 +174,80 @@ fn get(port: u16, path: &str) -> (String, String) {
         port,
         &format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
     )
+}
+
+/// A guard in front of a page router: no spelling of a path passes the guard and
+/// still reaches the page behind it. The access line names the target as it came.
+#[test]
+fn no_spelling_of_a_path_passes_a_guard_and_reaches_its_page() {
+    let dir = common::scratch("serve-guard");
+    let page = |text: &str| {
+        format!(
+            "import {{ text, Html }} from \"std/html\"\n\
+             export fn page() -> Html {{\n    return text(\"{text}\")\n}}\n"
+        )
+    };
+    std::fs::create_dir_all(dir.join("pages/admin")).unwrap();
+    std::fs::create_dir_all(dir.join("pages/area")).unwrap();
+    for (name, text) in [
+        ("pages/index.vyrn", page("open page")),
+        ("pages/admin/index.vyrn", page("SECRET")),
+        ("pages/admin/secrets.vyrn", page("SECRET")),
+        ("pages/area/secrets.vyrn", page("SECRET")),
+        (
+            "server.vyrn",
+            r#"import { pages } from "std/web/pages"
+import { route } from pages("./pages")
+import { Request, Response } from "std/http"
+
+fn handle(req: Request) -> Response {
+    if req.path == "/admin" || req.path == "/admin/secrets" || req.path =~ "/area.*" {
+        return Response.text(403, "text/plain", "\{req.path} \{req.query}")
+    }
+    return route(req)
+}
+"#
+            .to_string(),
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let mut cmd = common::vyrn();
+    cmd.arg("serve").arg(dir.join("server.vyrn"));
+    let s = listening(&mut cmd, Vec::new());
+    let asked = [
+        ("/", 200),
+        ("/?q=1", 200),
+        ("/admin", 403),
+        ("/admin?", 403),
+        ("/admin?a=b", 403),
+        ("/%61dmin", 403),
+        ("/%61dmi%6E?x", 403),
+        ("/admin/secrets?x", 403),
+        ("/area/secrets", 403),
+        ("/%61rea/secrets", 403),
+        ("/admin/", 404),
+        ("//admin", 404),
+        ("/admin//secrets", 404),
+        ("//admin/secrets", 404),
+        ("//area/secrets", 404),
+        ("/%2561dmin", 404),
+        ("admin", 404),
+    ];
+    let mut wrong = String::new();
+    for (target, status) in asked {
+        let (line, body) = get(s.server.port, target);
+        if !line.contains(&format!(" {status} ")) || body.contains("SECRET") {
+            wrong += &format!("{target}: {line}, not {status}\n");
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong}");
+    for (target, status) in asked {
+        let line = format!("GET {target} -> {status}\n");
+        wait_for(&s.stderr, &line, Duration::from_secs(10));
+    }
+    let (_, body) = get(s.server.port, "/%61dmin?a=b?c");
+    assert_eq!(body, "/admin a=b?c");
 }
 
 /// A server that answers a request's bytes reversed, and its cookies apart.
@@ -275,6 +358,221 @@ import { Request, Response } from "std/http"
     }
 }
 
+/// Requests that come together cost what they do apart: what is left of a packet is
+/// not moved for each. The margin is for a busy machine, and a cost that grows with
+/// the square of their number is 10 times over.
+#[test]
+fn requests_that_come_together_cost_what_they_do_apart() {
+    let s = start_server();
+    let takes = |connections: usize, each: usize| {
+        let from = Instant::now();
+        for _ in 0..connections {
+            let c = TcpStream::connect(("127.0.0.1", s.server.port)).expect("connect");
+            let asks = "GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n".repeat(each - 1)
+                + "GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            let mut answers = String::new();
+            std::thread::scope(|t| {
+                t.spawn(|| (&c).write_all(asks.as_bytes()).expect("write"));
+                (&c).read_to_string(&mut answers).expect("read to the end");
+            });
+            assert_eq!(answers.matches("HTTP/1.1 200 ").count(), each);
+        }
+        from.elapsed()
+    };
+    let apart = takes(32, 1000);
+    let together = takes(1, 32000);
+    assert!(together < 5 * apart, "{together:?} against {apart:?}");
+}
+
+/// A page of another origin sends a server no change and opens no WebSocket, on a public
+/// address as on the loopback one, unless `trusts` names it.
+#[test]
+fn a_page_of_another_origin_changes_nothing_and_opens_no_socket() {
+    let src = r#"
+import { Request, Response } from "std/http"
+import { SocketRoute, mount } from "std/web/routes"
+import { ws } from "std/web/live-routes"
+import { WebSocket } from "std/web/websocket"
+import { serveArgs } from "std/web/server"
+
+fn talk(client: WebSocket, req: Request, ps: Map<String, String>) {}
+
+fn sockets() -> Array<SocketRoute> {
+    return [ws("/talk", talk)]
+}
+
+fn handle(req: Request) -> Response {
+    return mount(req, [], [], sockets()) ?? Response.text(200, "text/plain", "changed")
+}
+
+fn main() -> Int64 {
+    return await serveArgs(
+        handle,
+        (req, origin) -> origin == "https://login.example" && req.path == "/login",
+    )
+}
+"#;
+    let form = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let text = "Content-Type: text/plain\r\n";
+    let upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\n\
+                   Sec-WebSocket-Version: 13\r\n\
+                   Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    let evil = "Origin: https://evil.example\r\n";
+    let sibling = "Origin: http://localhost:1\r\n";
+    let login = "Origin: https://login.example\r\n";
+    let own = "Origin: http://{host}\r\n";
+    let cross = "Sec-Fetch-Site: cross-site\r\n";
+    let same = "Sec-Fetch-Site: same-origin\r\n";
+    let asked: [(&str, &str, &[&str], u16); 15] = [
+        (
+            "a form of another site",
+            "POST /",
+            &[form, evil, cross],
+            403,
+        ),
+        ("text of another site", "POST /", &[text, evil, cross], 403),
+        (
+            "a browser that names no origin",
+            "POST /",
+            &[form, cross],
+            403,
+        ),
+        ("another site without HTTPS here", "DELETE /", &[evil], 403),
+        (
+            "a page without an origin",
+            "POST /",
+            &[form, "Origin: null\r\n"],
+            403,
+        ),
+        (
+            "a sibling",
+            "POST /",
+            &[form, sibling, "Sec-Fetch-Site: same-site\r\n"],
+            403,
+        ),
+        ("a link of another site", "GET /", &[cross], 200),
+        ("the own page", "POST /", &[form, own, same], 200),
+        ("the own page without HTTPS", "POST /", &[form, own], 200),
+        ("no browser", "POST /", &[form], 200),
+        ("a trusted site", "POST /login", &[form, login, cross], 200),
+        (
+            "a trusted site elsewhere",
+            "POST /",
+            &[form, login, cross],
+            403,
+        ),
+        (
+            "a socket of another site",
+            "GET /talk",
+            &[upgrade, evil],
+            403,
+        ),
+        (
+            "a socket of the own page",
+            "GET /talk",
+            &[upgrade, own],
+            101,
+        ),
+        ("a socket of no browser", "GET /talk", &[upgrade], 101),
+    ];
+    let mut wrong = String::new();
+    for address in ["127.0.0.1", "0.0.0.0"] {
+        let file = write_temp_source(src);
+        let mut run = common::vyrn();
+        run.arg("run").arg(&file.path).args(["--host", address]);
+        let s = listening(&mut run, vec![file]);
+        let port = s.server.port;
+        for (who, line, headers, want) in asked {
+            let host = format!("localhost:{port}");
+            let headers = headers.concat().replace("{host}", &host);
+            let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            write!(client, "{line} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n").expect("ask");
+            let mut status = String::new();
+            BufReader::new(client)
+                .read_line(&mut status)
+                .expect("read the answer");
+            let status = status.trim_end();
+            if !status.starts_with(&format!("HTTP/1.1 {want} ")) {
+                wrong += &format!("{address}, {who}: {status}, not {want}\n");
+            }
+        }
+    }
+    assert_eq!(wrong, "");
+}
+
+/// A program may run two servers, and each answers with its own handler.
+#[test]
+fn two_servers_answer_each_with_its_own_handler() {
+    let src = r#"
+fn open(req: Request) -> Response {
+    return Response.text(200, "text/plain", "open")
+}
+fn inner(req: Request) -> Response {
+    return Response.text(200, "text/plain", "inner")
+}
+fn first() -> Int64 {
+    return await serve(open, Listen { host: "127.0.0.1", port: 0 })
+}
+fn second() -> Int64 {
+    return await serve(inner, Listen { host: "127.0.0.1", port: 0 })
+}
+fn main() -> Int64 {
+    let ended = await both(fork first(), fork second())
+    return ended.first + ended.second
+}
+import { Request, Response } from "std/http"
+import { both } from "std/task"
+import { Listen, serve } from "std/web/server"
+"#;
+    for s in programs(src) {
+        let ports = || {
+            let said = s.stderr.lock().unwrap();
+            let whole = said.rsplit_once('\n').map_or("", |(lines, _)| lines);
+            let ports = whole
+                .lines()
+                .filter_map(|l| l.rsplit_once(':')?.1.parse().ok());
+            ports.collect::<Vec<u16>>()
+        };
+        let from = Instant::now();
+        while ports().len() < 2 {
+            assert!(from.elapsed() < Duration::from_secs(20), "one listens");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut said: Vec<String> = ports().iter().map(|p| get(*p, "/").1).collect();
+        said.sort();
+        assert_eq!(said, ["inner", "open"]);
+    }
+}
+
+/// `vyrn serve` keeps its port for the root's `handle`: a server that the program
+/// starts later listens at its own.
+#[test]
+fn a_second_server_does_not_share_the_port_of_the_command() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/start" {
+        let t = fork second()
+        drop t
+    }
+    return Response.text(200, "text/plain", "open")
+}
+fn inner(req: Request) -> Response {
+    return Response.text(200, "text/plain", "inner")
+}
+fn second() -> Int64 {
+    return await serve(inner, Listen { host: "127.0.0.1", port: 0 })
+}
+import { Request, Response } from "std/http"
+import { Listen, serve } from "std/web/server"
+"#;
+    let s = start_server_on(src, &[]);
+    get(s.server.port, "/start");
+    wait_for(&s.stderr, "listening on", Duration::from_secs(20));
+    for _ in 0..4 {
+        assert_eq!(get(s.server.port, "/").1, "open");
+    }
+}
+
 /// The system tells a native server once that a connection has news. Bytes that came while
 /// the handler waited, room after an answer larger than the connection takes at once, and
 /// an end that came with the last bytes are all met without being told again.
@@ -343,7 +641,7 @@ fn main() -> Int64 {
     }
     print(monotonic() - start >= Duration.millis(90))
     let usual = usualLimits()
-    let none = Limits { body: 1, request: Duration.nanos(0), idle: usual.idle.copy(), stop: usual.stop.copy() }
+    let none = Limits { body: 1, request: Duration.nanos(0), idle: usual.idle.copy(), stop: usual.stop.copy(), write: usual.write.copy() }
     print(await serveWithin(req -> Response.text(200, "text/plain", ""), Listen { host: "127.0.0.1", port: 0 }, none))
     print(Duration.days(106751) + Duration.days(106751))
     return 0
@@ -359,7 +657,7 @@ fn main() -> Int64 {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "true\n1\n", "{err}");
     assert!(
-        err.contains("`request` and `idle` must be longer than 0 s"),
+        err.contains("`request`, `idle` and `write` must be longer than 0 s"),
         "{err}"
     );
     assert!(err.contains("a duration is at most 292 years"), "{err}");
@@ -412,20 +710,7 @@ fn handle(req: Request) -> Response {
 import { formOf } from "std/web/forms"
 import { Request, Response } from "std/http"
 "#;
-    let file = write_temp_source(src);
-    let exe = TempFile {
-        path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
-    };
-    let built = (common::vyrn().arg("build").arg(&file.path))
-        .arg("-o")
-        .arg(&exe.path)
-        .output()
-        .expect("run vyrn build");
-    let said = String::from_utf8_lossy(&built.stderr);
-    assert!(built.status.success(), "{said}");
-    let mut native = Command::new(&exe.path);
-    native.args(["--max-body", "10000000"]);
-    let s = listening(&mut native, vec![file, exe]);
+    let s = native(src, &["--max-body", "10000000"]);
     let upload = |size: usize| {
         let mut body = b"--x\r\nContent-Disposition: form-data; name=\"photo\"; \
             filename=\"a.png\"\r\n\r\n"
@@ -448,6 +733,67 @@ import { Request, Response } from "std/http"
     assert!(took.ends_with("\r\n\r\na.png 9000000 255"), "{took}");
     let refused = upload(10_000_000);
     assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+}
+
+/// A client that takes no byte of its answer for as long as `Limits.write` says loses
+/// its connection. One that takes longer for the whole, a little at a time, gets it all.
+#[test]
+fn a_client_that_takes_nothing_is_cut_and_a_slow_one_is_not() {
+    const BODY: usize = 24 << 20;
+    let src = r#"
+fn answer(req: Request) -> Response {
+    if req.path == "/open" {
+        return Response.text(200, "text/plain", serverStats().connections.toString())
+    }
+    return Response.text(200, "text/plain", "a".repeat(25165824))
+}
+fn main() -> Int64 {
+    let usual = usualLimits()
+    return await serveWithin(
+        answer,
+        Listen { host: "127.0.0.1", port: 0 },
+        Limits {
+            body: usual.body,
+            request: usual.request.copy(),
+            idle: usual.idle.copy(),
+            stop: usual.stop.copy(),
+            write: Duration.seconds(1),
+        },
+    )
+}
+import { Duration } from "std/time/duration"
+import { Request, Response } from "std/http"
+import { Limits, Listen, serveWithin, serverStats, usualLimits } from "std/web/server"
+"#;
+    for s in programs(src) {
+        let port = s.server.port;
+        let ask = || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            write!(
+                c,
+                "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            )
+            .expect("write");
+            c
+        };
+        let deaf = ask();
+        let mut slow = ask();
+        let (mut got, mut piece) = (0, vec![0; 1 << 20]);
+        loop {
+            match slow.read(&mut piece).expect("its next bytes") {
+                0 => break,
+                n => got += n,
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        assert!(got > BODY, "{got} bytes");
+        let from = Instant::now();
+        while get(port, "/open").1 != "1" {
+            assert!(from.elapsed() < Duration::from_secs(20), "it is held");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop(deaf);
+    }
 }
 
 /// A page of metrics counts what the server answered, with the program's own.
@@ -638,6 +984,89 @@ import { Request, Response } from "std/http"
         );
         assert_eq!(status, "HTTP/1.1 200 OK", "stderr:\n{err}");
         assert_eq!(body, "300");
+    }
+}
+
+/// A server keeps its instance after a trap. A function that had module state as a `modify`
+/// argument and moved its block leaves the new block there, so the next request reads what the
+/// failed one wrote, not freed memory.
+#[test]
+fn a_trap_in_a_function_that_grows_module_state_leaves_it_whole() {
+    let src = r#"
+type Box = { items: Array<Int64>, n: Int64 }
+
+let mut xs: Array<Int64> = []
+let mut box: Box = Box { items: [], n: 0 }
+let mut names: Map<String, Int64> = [:]
+let mut rows: Array<Array<Int64>> = []
+
+fn checked(n: Int64) -> Int64 {
+    if n == 13 { panic("thirteen") }
+    return n
+}
+
+fn grow(v: modify Array<Int64>) {
+    for i in 0..30 { v.push(checked(i)) }
+}
+
+fn pass(v: modify Array<Int64>) { grow(v) }
+
+fn growMap(m: modify Map<String, Int64>) {
+    for i in 0..30 { m["key \{i}"] = checked(i) }
+}
+
+fn sum(v: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in v { s += x }
+    return s
+}
+
+fn handle(req: Request) -> Response {
+    match req.path {
+        "/fill" => {
+            xs = [100, 200]
+            box = Box { items: [100, 200], n: 0 }
+            names = ["a": 100, "b": 200]
+            rows = [[1], [100, 200]]
+        }
+        "/array" => { grow(xs) }
+        "/passed" => { pass(xs) }
+        "/field" => { pass(box.items) }
+        "/element" => { pass(rows[1]) }
+        "/map" => { growMap(names) }
+        _ => {
+            // Blocks of every size a freed one could have, so a stale pointer reads these.
+            let mut all: Array<Array<Int64>> = []
+            for i in 0..60 {
+                let mut a: Array<Int64> = []
+                for j in 0..i { a.push(7777) }
+                all.push(a)
+            }
+        }
+    }
+    let mut m = 0
+    for k in names { m += names[k] ?? 0 }
+    let arrays = "\{sum(xs)} \{sum(box.items)} \{sum(rows[1])}"
+    return Response.text(200, "text/plain", "\{arrays} \{m}")
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/http"
+"#;
+    for s in servers(src) {
+        for (path, left) in [
+            ("/array", "378 300 300 300"),
+            ("/passed", "378 300 300 300"),
+            ("/field", "300 378 300 300"),
+            ("/element", "300 300 378 300"),
+            ("/map", "300 300 300 378"),
+        ] {
+            assert_eq!(get(s.server.port, "/fill").1, "300 300 300 300");
+            let (status, _) = get(s.server.port, path);
+            assert_eq!(status, "HTTP/1.1 500 Internal Server Error", "{path}");
+            for _ in 0..3 {
+                assert_eq!(get(s.server.port, "/state").1, left, "{path}");
+            }
+        }
     }
 }
 
@@ -1044,8 +1473,9 @@ fn request_raw(port: u16, raw: &str) -> (String, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream.write_all(raw.as_bytes()).expect("write request");
     stream.flush().ok();
-    let mut resp = String::new();
-    stream.read_to_string(&mut resp).expect("read response");
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).expect("read response");
+    let resp = String::from_utf8_lossy(&resp).into_owned();
     let status = resp.lines().next().unwrap_or("").to_string();
     (status, resp)
 }
@@ -1871,6 +2301,41 @@ fn dev_serves_the_request_after_an_edit_from_the_new_build() {
     let (status, body) = get(d.server.port, "/");
     assert_eq!(status, "HTTP/1.1 200 OK");
     assert!(body.starts_with("<p>two</p>"), "{body}");
+}
+
+/// The page that `dev` shows has its reload script after the body and no coding, though the
+/// browser takes one. A body that a handler codes unasked goes out as it is.
+#[test]
+fn dev_reloads_a_page_that_the_program_compresses() {
+    let d = start_dev_on(
+        r#"import { Request, Response } from "std/http"
+import { compressed } from "std/web/compressed"
+
+fn handle(req: Request) -> Response {
+    let page = Response.text(200, "text/html", "<p>".repeat(1000))
+    if req.path == "/coded" {
+        return page.with("Content-Encoding", "br")
+    }
+    return compressed(req, page)
+}
+"#,
+    );
+    let ask = |path: &str| {
+        let (_, raw) = request_raw(
+            d.server.port,
+            &format!(
+                "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+                 Accept-Encoding: gzip, br\r\n\r\n"
+            ),
+        );
+        raw
+    };
+    let page = ask("/");
+    assert!(!page.contains("Content-Encoding"), "{page}");
+    assert!(page.contains("<p><script>"), "{page}");
+    let coded = ask("/coded");
+    assert!(coded.contains("Content-Encoding: br"), "{coded}");
+    assert!(coded.ends_with("<p>"), "{coded}");
 }
 
 #[test]

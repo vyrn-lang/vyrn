@@ -12,8 +12,9 @@
 //! the instance counts as unlowered.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 use std::sync::Arc;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use crate::effects::Waiting;
 use vyrn_frontend::ast::Bound;
@@ -26,7 +27,6 @@ use vyrn_frontend::ast::{
 use vyrn_frontend::declared::{CapsOf, NameMemo, Owned};
 use vyrn_frontend::diagnostics::{Diagnostic, Fix};
 use vyrn_frontend::effects::Walked;
-use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::layout::{self, Leaf, Width};
 use vyrn_frontend::movecheck::{Judgment, JudgmentKey, Refusal};
 use vyrn_frontend::own::{Bucket, DropKind, EdgeRow, Exit, Linear, MemoryRow, Ownership, Release};
@@ -323,7 +323,7 @@ fn reads_a_part(e: &Expr) -> bool {
 /// heapless types too.
 fn take_names_a_place(
     e: &Expr,
-    places: &HashSet<String>,
+    places: &QuickSet<String>,
     line: usize,
     by_loop: bool,
 ) -> Result<(), Gap> {
@@ -440,9 +440,6 @@ fn put_back<'s>(
         return None;
     };
     let (recv, more) = args.split_first().filter(|_| rebuilds(value))?;
-    if let Some(Expr::Consume { place, .. }) = recv.as_or_default() {
-        return is_place(place, name, steps).then(|| recv.id());
-    }
     if !rebuilds(recv) {
         return is_place(recv, name, steps).then(|| recv.id());
     }
@@ -458,6 +455,38 @@ fn put_back<'s>(
         });
     }
     put_back(recv, name, steps).filter(|_| !reads)
+}
+
+/// The `+` that is `value`, where a store into `name` and its `steps` puts its
+/// result back where its first operand came from: `p.s + a + b` in
+/// `p.s = p.s + a + b`. `None` where the call in `p.s + a + f()` may write `name`,
+/// as any call may where `name` is module `state`: the sum before it is made first.
+fn appends_to<'s>(
+    value: &Expr,
+    name: &str,
+    state: bool,
+    steps: impl DoubleEndedIterator<Item = &'s Step>,
+) -> Option<NodeId> {
+    let writes = |e: &Expr| {
+        vyrn_frontend::ast::calls_with(e, &|args| {
+            state || (args.iter()).any(|a| vyrn_frontend::ast::mentions_place(a, name))
+        })
+    };
+    let mut first = value;
+    while let Expr::Binary {
+        op: BinOp::Add,
+        lhs,
+        rhs,
+        ..
+    } = first
+    {
+        let joined = matches!(&**lhs, Expr::Binary { op: BinOp::Add, .. });
+        if joined && writes(rhs) {
+            return None;
+        }
+        first = lhs;
+    }
+    (!std::ptr::eq(first, value) && is_place(first, name, steps)).then(|| value.id())
 }
 
 /// Whether `e` is the place `steps` reach from `name`.
@@ -852,6 +881,9 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
 /// The callee an operator's operands are arguments of: a String `+` is
 /// `@concat`, and every other operator reads its operands the same way.
 const OPERANDS: &str = "@concat";
+/// The reserved callee of a `+` stored back where its first operand came from
+/// ([`Builder::str_append`]).
+pub const APPEND: &str = "@strAppend";
 /// The reserved callee of a structural copy.
 pub const COPY: &str = "@copy";
 
@@ -917,7 +949,7 @@ pub fn gaps(body: &Body) -> Vec<String> {
             }
         });
     }
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     out.retain(|t| seen.insert(t.clone()));
     out
 }
@@ -982,11 +1014,11 @@ fn holds_return(s: &Stmt) -> bool {
     impl ReturnVisit<'_> for Seen {
         const SCOPED: bool = false;
 
-        fn stmt(&mut self, s: &Stmt, _: &std::collections::HashSet<String>) {
+        fn stmt(&mut self, s: &Stmt, _: &vyrn_frontend::hash::QuickSet<String>) {
             self.0 |= matches!(s, Stmt::Return { .. });
         }
 
-        fn expr(&mut self, e: &Expr, _: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &Expr, _: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             !matches!(e, Expr::Lambda { .. })
         }
     }
@@ -1006,6 +1038,8 @@ fn falls_through(body: &mut Body, owes: &Type, said: impl FnOnce(String) -> Said
 /// The tags of a right-hand side the emitter has no reader for.
 fn gaps_rhs(body: &Body, r: &Rhs, out: &mut Vec<String>) {
     match r {
+        // A take of a key has no reader; every other place read or take has.
+        Rhs::Take(Place::Key(..)) => out.push("Take:Key".into()),
         Rhs::Call { callee, kind, .. } => {
             // The emitter reads a declared function, a constructor, a builtin
             // with a row, and a call through a stored value (one call to its
@@ -1169,7 +1203,7 @@ fn build_from<'a>(
 /// together, because it alone decides which slots share bytes.
 fn frame_holds(
     body: &Body,
-    types: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     fname: &str,
     folded: Option<String>,
 ) -> Result<(), Gap> {
@@ -1287,7 +1321,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 _ => 64,
             };
             let Some(vyrn_frontend::consteval::ConstVal::Int(amt)) =
-                vyrn_frontend::consteval::eval(rhs, &HashMap::new())
+                vyrn_frontend::consteval::eval(rhs, &QuickMap::default())
             else {
                 return None;
             };
@@ -1504,7 +1538,7 @@ fn unbound(facts: &NodeTypes<'_>, own: &Ownership, program: &Program, sp: &Speec
 
 /// The fields of a record type, by name and type, in declaration order;
 /// `None` for any other type.
-fn fields_of(t: &Type, decls: &HashMap<String, TypeDecl>) -> Option<Vec<(String, Type)>> {
+fn fields_of(t: &Type, decls: &QuickMap<String, TypeDecl>) -> Option<Vec<(String, Type)>> {
     let fs = vyrn_frontend::types::record_fields(t, decls)?;
     Some(fs.iter().map(|f| (f.name.clone(), f.ty.clone())).collect())
 }
@@ -1516,7 +1550,7 @@ fn fields_of(t: &Type, decls: &HashMap<String, TypeDecl>) -> Option<Vec<(String,
 /// the top of a value only, so no field of either needs a rebuild. A record
 /// with a rule is one its literal checked, so any other record is rebuilt as
 /// that literal.
-fn wider(from: &Type, to: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
+fn wider(from: &Type, to: &Type, decls: &QuickMap<String, TypeDecl>) -> bool {
     use vyrn_frontend::types::record_fields;
     if from == to {
         return false;
@@ -1592,7 +1626,7 @@ fn fn_slot(
     line: usize,
     solved: &[(String, Bound)],
     types: &NodeMap<Type>,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     bound: &dyn Fn(&str) -> bool,
     sp: &Speech,
 ) -> Option<Said> {
@@ -1600,7 +1634,7 @@ fn fn_slot(
     let recorded = |e: &Expr| types.get(&e.id()).filter(|t| **t != Type::Err);
     let (_, f) = fns.declared(program, target)?;
     let ([], [callee]) = sp.say([], [prelude::method_surface(name).trim_start_matches('@')]);
-    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
+    let subst: QuickMap<String, Bound> = solved.iter().cloned().collect();
     let mut slots = f.params.iter().zip(args).enumerate();
     slots.find_map(|(i, (p, arg))| {
         let slot = substitute(&p.ty, &subst);
@@ -1701,7 +1735,7 @@ fn stored_slot(
     lambda: Option<&Type>,
     f: Option<&Function>,
     exp: &Type,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sp: &Speech,
 ) -> Option<Rule> {
     let says = match (lambda, f) {
@@ -1764,7 +1798,7 @@ fn seeded<'a>(
             // `map<Int64, Int64>`'s `f` is `fn(Int64) -> Int64`, the shape
             // stored sources are keyed by. Every other type comes substituted
             // in the rows.
-            let subst: HashMap<String, Bound> = inst.subst.clone().into_iter().collect();
+            let subst: QuickMap<String, Bound> = inst.subst.clone().into_iter().collect();
             b.frame.ret = Some(vyrn_frontend::types::substitute(&f.ret, &subst));
             // A declared release (`impl Owned for T { fn release(consume self) }`)
             // owns what `self` holds, under the type `T` stands for: the end of
@@ -1938,7 +1972,6 @@ fn seeded<'a>(
                 .body
                 .written()
                 .unwrap_or_else(|| panic!("`{}` is given and built", f.name));
-            b.frame.appends = crate::append::append_candidates(body);
             rebound(body, &mut b.frame.rebound);
             b.block(body, &mut out)?;
             cut(&mut out);
@@ -2023,7 +2056,6 @@ fn seeded<'a>(
         }
         Source::Block(ob) => {
             b.frame.ret = Some(Type::Unit);
-            b.frame.appends = crate::append::append_candidates(ob.block);
             rebound(ob.block, &mut b.frame.rebound);
             b.block(ob.block, &mut out)?;
             cut(&mut out);
@@ -2186,9 +2218,9 @@ struct Builder<'a> {
     /// coercion (see [`Rhs`]); `types` holds what the value must end up as.
     produced: &'a NodeMap<Type>,
     solved: &'a NodeMap<Vec<(String, Bound)>>,
-    placed: HashMap<(Exit, NodeId), Vec<&'a Release>>,
+    placed: QuickMap<(Exit, NodeId), Vec<&'a Release>>,
     /// The instance's const parameters, by name, each read as its constant.
-    consts: HashMap<String, Bound>,
+    consts: QuickMap<String, Bound>,
     /// The instance's solution, by parameter name: `T.unit()` calls the impl
     /// member of the type or constructor it fixes `T` to.
     statics: Option<&'a BTreeMap<String, Bound>>,
@@ -2260,10 +2292,11 @@ struct Frame<'a> {
     /// The arm the call being built takes of each place an `if` picks, by the
     /// `if` ([`Builder::branches`]).
     picked: NodeMap<&'a Expr>,
-    /// The body's String accumulators ([`crate::append::append_candidates`]).
-    appends: std::collections::HashSet<String>,
+    /// The `s + a + b` being built that its statement stores back into `s`
+    /// ([`appends_to`]).
+    appends: Option<NodeId>,
     /// The names the body stores into whole ([`rebound`]).
-    rebound: std::collections::HashSet<String>,
+    rebound: vyrn_frontend::hash::QuickSet<String>,
     scope: Vec<(String, Name)>,
     /// The statement being built ([`NameInfo::stmt`]).
     stmt: NodeId,
@@ -2281,9 +2314,6 @@ struct Frame<'a> {
     /// The place of [`Frame::puts_back`] where such an arm knows it: reading
     /// the receiver again would pick again.
     back_at: Option<Place>,
-    /// The map entry [`Builder::scrutinee_val`] took for the construct being built,
-    /// which the construct's store puts back.
-    entry: Option<Place>,
     /// How many non-lending calls and operators enclose the expression being
     /// built. The compiled backends drain argument temporaries at each, so a
     /// receiver borrowed under one can be freed there.
@@ -2329,7 +2359,7 @@ struct Frame<'a> {
     /// A join's result, and the name an arm handed out of it from outside the
     /// enclosing loop. [`Builder::loop_alias`] refuses where something owns
     /// the result and releases it once per turn.
-    loop_aliased: HashMap<Name, (String, Option<Spelled>)>,
+    loop_aliased: QuickMap<Name, (String, Option<Spelled>)>,
     /// Whether the value being lowered is a rebind's. The slot is released by
     /// its final value, so the temporary the value passes through owns
     /// nothing and the back edge repeats no release (`std/html.vyrn`'s
@@ -2428,7 +2458,7 @@ impl<'a> Builder<'a> {
         // The plan's own rows, not the instance's copy: the copy predates the
         // rows [`augment`] places. The copy adds only the substituted type a
         // `Deep` walks, and nothing below reads a kind.
-        let mut placed: HashMap<(Exit, NodeId), Vec<&Release>> = HashMap::new();
+        let mut placed: QuickMap<(Exit, NodeId), Vec<&Release>> = QuickMap::default();
         for r in rows
             .and_then(|id| own.releases.get(&id))
             .into_iter()
@@ -2451,7 +2481,7 @@ impl<'a> Builder<'a> {
                 })
                 .map(|(p, a)| (p.clone(), a.clone()))
                 .collect(),
-            _ => HashMap::new(),
+            _ => QuickMap::default(),
         };
         let statics = match source {
             Source::Instance(inst) => Some(&inst.subst),
@@ -2506,9 +2536,9 @@ impl<'a> Builder<'a> {
                 unbound_drops: Vec::new(),
                 refused,
                 mistyped,
-                ends: HashMap::new(),
-                consumes: HashMap::new(),
-                consumed: HashMap::new(),
+                ends: QuickMap::default(),
+                consumes: QuickMap::default(),
+                consumed: QuickMap::default(),
             },
             frame: Frame::default(),
             temps: 0,
@@ -3966,7 +3996,7 @@ impl<'a> Builder<'a> {
     }
 
     /// The type arguments of the instance the body is, where it is one.
-    fn subst(&self) -> Option<HashMap<String, Bound>> {
+    fn subst(&self) -> Option<QuickMap<String, Bound>> {
         let given = self.statics.filter(|s| !s.is_empty())?;
         Some(given.iter().map(|(p, b)| (p.clone(), b.clone())).collect())
     }
@@ -4751,6 +4781,7 @@ impl<'a> Builder<'a> {
             Step::Index(index) => self.index_set(
                 at, name, &quoted, index, value, sid, nested, whole, line, col, out,
             ),
+            Step::Member(_) => gap("a store through a member with no expansion", line),
         }
     }
 
@@ -4808,6 +4839,7 @@ impl<'a> Builder<'a> {
                         false => Place::Elem(Box::new(place), at),
                     };
                 }
+                At::Member(_) => return gap("a member with no expansion as a place", line),
             }
             ty = next;
         }
@@ -4910,6 +4942,7 @@ impl<'a> Builder<'a> {
                     false => next,
                 })
             }
+            At::Member(_) => gap("a member with no expansion as a place", line),
         }
     }
 
@@ -5056,7 +5089,6 @@ impl<'a> Builder<'a> {
             out.push(St::Let(n, rhs));
             self.release_receiver(read, out, true);
             self.drop_since(mark, out);
-            self.grows(n, name);
             self.enter(name.to_string(), n);
             self.keyed_binding(n, s, value);
             return Ok(());
@@ -5137,7 +5169,6 @@ impl<'a> Builder<'a> {
             self.release_receiver(value, out, false);
         }
         self.ends_kept(&Val::Name(n), start, out);
-        self.grows(n, name);
         self.enter(name.to_string(), n);
         self.keyed_binding(n, s, value);
         Ok(())
@@ -5225,57 +5256,26 @@ impl<'a> Builder<'a> {
                     Some(to) => self.checked(&*self.ty_of(value)?, to, value),
                     None => None,
                 };
-                let grown = match (n, &check) {
-                    (Some(n), None)
-                        if self.frame.region == 0 && self.body.names[n.index()].grows =>
-                    {
-                        crate::append::self_append_spine(name, value).map(|parts| (n, parts))
-                    }
-                    // Module state grows through a read of it, which the row
-                    // names as its receiver.
-                    (None, None)
-                        if self.frame.region == 0
-                            && self.own.accumulators.contains(name)
-                            && vyrn_frontend::types::resolved(
-                                &*self.ty_of(value)?,
-                                self.proto.types(),
-                            )
-                            .is_string() =>
-                    {
-                        match crate::append::self_append_spine(name, value) {
-                            Some(parts) => {
-                                let mut root = value;
-                                while let Expr::Binary { lhs, .. } = root {
-                                    root = lhs;
-                                }
-                                let Val::Name(g) = self.global_read(root, name, *line, out)? else {
-                                    return gap("a module-state read that names no value", *line);
-                                };
-                                self.body.names[g.index()].grows = true;
-                                Some((g, parts))
-                            }
-                            None => None,
-                        }
-                    }
-                    _ => None,
-                };
-                if let (Some(n), None, None) = (n, &check, &grown) {
+                if let (Some(n), None) = (n, &check) {
                     if self.accumulates(n, name, value, sid, out)? {
                         return Ok(());
                     }
                 }
-                self.frame.rebinding = grown.is_none();
+                self.frame.rebinding = true;
                 let outer =
                     std::mem::replace(&mut self.frame.puts_back, put_back(value, name, [].iter()));
-                let v = match (check, grown) {
-                    (_, Some((n, parts))) => self.str_append(n, value, &parts, *line, out),
-                    (Some(to), None) => self.checked_temp(&to, value, *line, out).map(Val::Name),
-                    _ => self
+                self.frame.appends = (check.is_none() && self.frame.region == 0)
+                    .then(|| appends_to(value, name, self.lookup(name).is_none(), [].iter()))
+                    .flatten();
+                let v = match check {
+                    Some(to) => self.checked_temp(&to, value, *line, out).map(Val::Name),
+                    None => self
                         .val(value, out)
                         .and_then(|v| self.fit(v, to.as_ref(), *line, out)),
                 };
                 self.frame.rebinding = false;
                 self.frame.puts_back = outer;
+                self.frame.appends = None;
                 let mut v = v?;
                 // `to` is the type of `n`'s slot, where `n` is a name.
                 let ty = match (n, to) {
@@ -5345,11 +5345,6 @@ impl<'a> Builder<'a> {
                         Vec::new()
                     },
                 });
-                // [`Builder::str_append`] queues its operand temporaries so the
-                // store stays next to its row.
-                for t in std::mem::take(&mut self.frame.after_of_rhs) {
-                    out.push(St::Drop(t, Site::None, 0, None));
-                }
             }
             Stmt::Store {
                 name,
@@ -5359,11 +5354,21 @@ impl<'a> Builder<'a> {
                 line,
                 id,
             } => {
+                let given = base.iter().chain([leaf]).find_map(|s| match s {
+                    Step::Member(at) => Some(at),
+                    _ => None,
+                });
+                if let Some(at) = given {
+                    let Some(run) = self.program.expansions.stored(at) else {
+                        return gap("a store through a member the checker did not expand", *line);
+                    };
+                    return run.stmts.iter().try_for_each(|s| self.stmt(s, out));
+                }
                 let known = match base.first().unwrap_or(leaf) {
                     Step::Field(..) => {
                         self.known(name, *line, |name| rule!(FieldAssignUnknown, name))
                     }
-                    Step::Index(_) => {
+                    Step::Index(_) | Step::Member(_) => {
                         self.known(name, *line, |name| rule!(IndexAssignUnknown, name))
                     }
                 };
@@ -5371,10 +5376,14 @@ impl<'a> Builder<'a> {
                     return Ok(());
                 }
                 let steps = base.iter().chain([leaf]);
+                self.frame.appends = (self.frame.region == 0)
+                    .then(|| appends_to(value, name, self.lookup(name).is_none(), steps.clone()))
+                    .flatten();
                 let outer =
                     std::mem::replace(&mut self.frame.puts_back, put_back(value, name, steps));
                 self.store(sid, name, base, leaf, value, *line, id.col(), out)?;
                 self.frame.puts_back = outer;
+                self.frame.appends = None;
             }
             Stmt::Return { value, line, id: _ } => {
                 let vty = match value {
@@ -5968,14 +5977,6 @@ impl<'a> Builder<'a> {
             || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
     }
 
-    /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
-    /// the whitelist admits the name.
-    fn grows(&mut self, n: Name, name: &str) {
-        let info = &mut self.body.names[n.index()];
-        info.grows = self.frame.appends.contains(name)
-            && vyrn_frontend::types::resolved(&info.ty, self.proto.types()).is_string();
-    }
-
     /// An interpolation `e`: one `@concat` row ([`Spec::Joins`]) that reads
     /// its pieces in written order. A hole that renders a `String` is that
     /// String, read and not copied. Every piece keys its release at
@@ -6015,52 +6016,37 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `s = s + a + b` on an accumulator: one `@strAppend` row that reads `s`
-    /// and each part in written order; the store after it puts the result
-    /// back into `s`. The parts' temporaries stay queued until the caller has
-    /// pushed the store.
-    fn str_append(
-        &mut self,
-        s: Name,
-        value: &'a Expr,
-        parts: &[&'a Expr],
-        line: usize,
-        out: &mut Vec<St>,
-    ) -> Result<Val, Gap> {
-        let outer = std::mem::take(&mut self.frame.after);
-        self.frame.drain += 1;
-        let mut args = vec![(Arg::Val(Val::Name(s)), Capability::Read)];
-        let from = self.frame.operands.len();
-        let mut first = value;
-        while let Expr::Binary { lhs, .. } = first {
+    /// `s + a + b` on Strings that the statement stores back into `s`, a name or
+    /// any other place: one `@strAppend` row that reads `s` and each part in
+    /// written order. The store after it releases what `s` held, so the emitter
+    /// may grow that buffer instead.
+    fn str_append(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Rhs, Gap> {
+        let (mut pieces, mut first) = (Vec::new(), e);
+        while let Expr::Binary { lhs, rhs, .. } = first {
+            pieces.push(&**rhs);
             first = lhs;
         }
-        self.operand((0, 0), first, &Val::Name(s), false, out.len());
-        let read = parts.iter().try_for_each(|p| {
-            let v = self.read_arg(p, out, OPERANDS, 1)?;
+        pieces.push(first);
+        self.frame.drain += 1;
+        let mut args = Vec::with_capacity(pieces.len());
+        let from = self.frame.operands.len();
+        for p in pieces.into_iter().rev() {
+            let v = self.read_arg(p, out, OPERANDS, usize::from(!args.is_empty()))?;
             self.operand((0, args.len()), p, &v, false, out.len());
             args.push((Arg::Val(v), Capability::Read));
-            Ok(())
-        });
+        }
         self.in_order(from, [&mut args], out);
         self.frame.drain -= 1;
-        self.frame.after_of_rhs = std::mem::replace(&mut self.frame.after, outer);
-        read?;
-        let t = self.temp(Type::string(), line);
-        out.push(St::Let(
-            t,
-            Rhs::Call {
-                callee: "@strAppend".into(),
-                args,
-                write_back: false,
-                kind: Callee::Reserved,
-                ret: Some(Type::string()),
-                solved: Vec::new(),
-                targets: Vec::new(),
-                awaits: None,
-            },
-        ));
-        Ok(Val::Name(t))
+        Ok(Rhs::Call {
+            callee: APPEND.into(),
+            args,
+            write_back: false,
+            kind: Callee::Reserved,
+            ret: Some(Type::string()),
+            solved: Vec::new(),
+            targets: Vec::new(),
+            awaits: None,
+        })
     }
 
     /// Whether the store value is a String concatenation, which builds a fresh
@@ -6779,7 +6765,7 @@ impl<'a> Builder<'a> {
         }
         take_rows(l, &mut |s| t.takes(s));
         // An `if` reads the one test; any other row keeps its own name for it.
-        let mut read = HashSet::new();
+        let mut read = QuickSet::default();
         each_row_mut(l, &mut |s| match s {
             St::If {
                 cond: Val::Name(c), ..
@@ -7124,7 +7110,7 @@ impl<'a> Builder<'a> {
         args: impl IntoIterator<Item = Option<Cow<'t, Type>>>,
         ret: Option<&Type>,
         checked: &[(String, Bound)],
-        on: Option<&HashMap<String, Bound>>,
+        on: Option<&QuickMap<String, Bound>>,
     ) -> Option<Vec<(String, Bound)>> {
         let (_, g) = self.declared(f)?;
         if g.type_params.is_empty() {
@@ -7169,6 +7155,7 @@ impl<'a> Builder<'a> {
                     line,
                     rule: None,
                 }),
+            t if let Some(of) = prelude::column(t, field) => Ok(Type::array(of.clone())),
             _ => gap("a field of a non-record", line),
         }
     }
@@ -7305,17 +7292,6 @@ impl<'a> Builder<'a> {
                 self.named_as(t, Some(n));
                 self.keyed(t, construct);
                 Ok((Val::Name(t), true))
-            }
-            // The entry a store puts back ([`put_back`]), which no source writes.
-            Expr::Consume { place, line, .. } if self.frame.puts_back == Some(construct) => {
-                let ty = self.ty_of(place)?.into_owned();
-                let at = self.place(place, out)?;
-                self.frame.pending_receiver = None;
-                let t = self.temp(ty, *line);
-                self.frame.entry = Some(at.clone());
-                out.push(St::Let(t, Rhs::Take(at)));
-                self.keyed(t, construct);
-                Ok((Val::Name(t), self.taken_by(t, construct)))
             }
             Expr::Consume { place, line, id } => match &**place {
                 Expr::Var { name, .. } => {
@@ -9613,19 +9589,17 @@ impl<'a> Builder<'a> {
                 unbound_drops: Vec::new(),
                 refused: Vec::new(),
                 mistyped: Vec::new(),
-                ends: HashMap::new(),
-                consumes: HashMap::new(),
-                consumed: HashMap::new(),
+                ends: QuickMap::default(),
+                consumes: QuickMap::default(),
+                consumed: QuickMap::default(),
             },
         );
         self.body.name = key;
         self.body.id = self.fns.id(&self.body.name);
-        let mut rebound_names = std::collections::HashSet::new();
+        let mut rebound_names = vyrn_frontend::hash::QuickSet::default();
         if let LambdaBody::Block(b) = body {
             rebound(b, &mut rebound_names);
         }
-        // `appends` stays empty: no store in a lambda body is an append
-        // target ([`crate::append::append_candidates`]).
         let outer_frame = std::mem::replace(
             &mut self.frame,
             Frame {
@@ -10671,6 +10645,10 @@ impl<'a> Builder<'a> {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
                         prelude::built_in(Role::Add.name(), &t) && !t.is_numeric()
                     });
+                if concat && self.frame.appends.take_if(|a| *a == e.id()).is_some() {
+                    self.frame.drain -= 1;
+                    return self.str_append(e, out);
+                }
                 let sign = Sign::Bin(*op);
                 let by = self.operator_impl(prelude::operator(sign), lhs, rhs);
                 let compares = op.compare().is_some() || by.is_some();
@@ -10940,7 +10918,7 @@ impl<'a> Builder<'a> {
                             passed.push((Arg::Val(v), Capability::Read));
                         }
                     }
-                    let subst: HashMap<String, Bound> = solved.iter().cloned().collect();
+                    let subst: QuickMap<String, Bound> = solved.iter().cloned().collect();
                     for t in targets.iter_mut() {
                         if let Target::Lambda(_, _, slot, _) = t {
                             *slot = vyrn_frontend::types::substitute(slot, &subst);
@@ -11164,7 +11142,6 @@ impl<'a> Builder<'a> {
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let entry = self.frame.entry.take();
                 let owns = self.owns_boxes(scrutinee, mid, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
@@ -11200,15 +11177,6 @@ impl<'a> Builder<'a> {
                                 self.frame.loop_aliased.insert(res, a);
                             }
                             yields.push(v.clone());
-                            // A default that calls may itself fill the missing entry,
-                            // which the store after it writes over.
-                            if let (Some(at), Pattern::Failure(_)) = (&entry, &arm.pattern) {
-                                if vyrn_frontend::ast::calls_with(ae, &|_| true) {
-                                    let t = self.temp(sty.clone().into_owned(), *line);
-                                    body.push(St::Let(t, Rhs::Take(at.clone())));
-                                    body.push(St::Drop(t, Site::None, 0, None));
-                                }
-                            }
                             body.push(St::Store {
                                 place: Place::Name(res),
                                 value: v,
@@ -11775,6 +11743,14 @@ impl<'a> Builder<'a> {
                 self.indexes(&of, recv, line);
             }
         }
+        // The place a projection returns, `self.vals.nth(i)`, read where it lies.
+        if let (vyrn_frontend::project::ELEM, [recv, i]) = (name, args) {
+            let mut base = self.place(recv, out)?;
+            let at = out.len();
+            let i = self.read_val(i, out)?;
+            self.pin(&mut base, at, recv, out);
+            return Ok(Rhs::Read(Place::Elem(Box::new(base), i)));
+        }
         if name == vyrn_frontend::order::BEFORE_BUILTIN {
             let order = (dest
                 .and_then(|e| self.solved.get(&e.id()))
@@ -12070,9 +12046,6 @@ impl<'a> Builder<'a> {
         // The place the write-back form's receiver leaves, with the end of the
         // statements that state it.
         let mut left = None;
-        // The receiver `consume a[k] ?? d`, built after the other arguments
-        // for the same reason.
-        let mut entry = None;
         // [`Rhs::Call`]'s `write_back`.
         let back = args
             .first()
@@ -12173,7 +12146,7 @@ impl<'a> Builder<'a> {
                 return None;
             };
             b.crosses(&b.body.names[n.index()].ty, to).then(|| {
-                let solved: HashMap<String, Bound> = at_call.iter().cloned().collect();
+                let solved: QuickMap<String, Bound> = at_call.iter().cloned().collect();
                 vyrn_frontend::types::substitute(to, &solved)
             })
         };
@@ -12258,10 +12231,6 @@ impl<'a> Builder<'a> {
                 // the call fills it. A field of a value the body owns leaves
                 // with no store too, and the kernel keeps the hole. Any other
                 // place keeps its value, so a take of it is refused.
-                if k == 0 && back && a.as_or_default().is_some() {
-                    entry = Some((a, out.len()));
-                    continue;
-                }
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
@@ -12361,37 +12330,6 @@ impl<'a> Builder<'a> {
             self.hold(t);
             vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
         }
-        if let Some((a, at)) = entry {
-            // Its key was written before the arguments that may write it.
-            let scope = self.frame.scope.len();
-            let names = match crate::kernel::lends(&out[at..]) {
-                true => self.clause_names(a),
-                false => Vec::new(),
-            };
-            for (name, n) in names {
-                let (slot, takes, mut v) = ((0, 0), false, Val::Name(n));
-                if !self.owns(&self.body.names[n.index()].ty) {
-                    self.settle(
-                        &mut v,
-                        Operand {
-                            slot,
-                            at,
-                            e: a,
-                            takes,
-                        },
-                        out,
-                    );
-                }
-                if let Val::Name(t) = v {
-                    if t != n {
-                        self.enter(name, t);
-                    }
-                }
-            }
-            let v = self.val(a, out)?;
-            self.frame.scope.truncate(scope);
-            vs.insert(0, (Arg::Val(v), Capability::Consume));
-        }
         // The caller's line, which the call does not write
         // ([`vyrn_frontend::ast::Function::caller_line`]).
         if let Callee::Fn(id) = kind {
@@ -12483,7 +12421,7 @@ impl<'a> Builder<'a> {
             record_fields(&self.body.names[n.index()].ty, decls)?;
         }
         let sig = prelude::signature(name)?;
-        let mut subst = HashMap::new();
+        let mut subst = QuickMap::default();
         vyrn_frontend::types::solve_param(&sig.params.first()?.ty, &recv, &mut subst);
         Some(vyrn_frontend::types::substitute(
             &sig.params.get(k)?.ty,
@@ -12568,7 +12506,7 @@ impl<'a> Builder<'a> {
 
     /// The impl member `f.name(..)` calls in this instance: the static
     /// member `name` of the impl of the constructor `f` is bound to.
-    fn static_member(&self, f: &str, name: &str) -> Option<(String, HashMap<String, Bound>)> {
+    fn static_member(&self, f: &str, name: &str) -> Option<(String, QuickMap<String, Bound>)> {
         let b = self.statics?.get(f)?;
         (self.program.impls).static_member(b, name, self.proto.types())
     }
@@ -12711,17 +12649,17 @@ fn reads_place(vars: &[&Expr], base: &str) -> bool {
 /// its first parameters in it.
 fn lambda_captures(
     body: &LambdaBody,
-    locals: std::collections::HashSet<String>,
+    locals: vyrn_frontend::hash::QuickSet<String>,
     is_local: &dyn Fn(&str) -> bool,
 ) -> Vec<String> {
     struct CapturesOf<'a> {
         out: Vec<String>,
-        seen: std::collections::HashSet<String>,
+        seen: vyrn_frontend::hash::QuickSet<String>,
         is_local: &'a dyn Fn(&str) -> bool,
     }
 
     impl CapturesOf<'_> {
-        fn take(&mut self, n: &str, locals: &std::collections::HashSet<String>) {
+        fn take(&mut self, n: &str, locals: &vyrn_frontend::hash::QuickSet<String>) {
             if locals.contains(n) || self.seen.contains(n) {
                 return;
             }
@@ -12734,7 +12672,7 @@ fn lambda_captures(
     }
 
     impl BodyVisit<'_> for CapturesOf<'_> {
-        fn expr(&mut self, e: &Expr, locals: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &Expr, locals: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             match e {
                 Expr::Var { name, .. } => self.take(place_base(name), locals),
                 // A call captures a callee that names an enclosing local:
@@ -12751,7 +12689,7 @@ fn lambda_captures(
 
     let mut v = CapturesOf {
         out: Vec::new(),
-        seen: std::collections::HashSet::new(),
+        seen: vyrn_frontend::hash::QuickSet::default(),
         is_local,
     };
     let mut locals = locals;
@@ -12767,17 +12705,17 @@ fn lambda_captures(
 /// for a local and one read of a field of it whether the closure may hold that field.
 fn field_reads<'e>(
     body: &'e LambdaBody,
-    locals: std::collections::HashSet<String>,
+    locals: vyrn_frontend::hash::QuickSet<String>,
     keeps: &dyn Fn(&str, &Expr) -> bool,
 ) -> Vec<(String, String, &'e Expr)> {
     struct Reads<'e, 'k> {
         fields: Vec<(String, String, &'e Expr)>,
-        whole: std::collections::HashSet<String>,
+        whole: vyrn_frontend::hash::QuickSet<String>,
         keeps: &'k dyn Fn(&str, &Expr) -> bool,
     }
 
     impl<'e> BodyVisit<'e> for Reads<'e, '_> {
-        fn expr(&mut self, e: &'e Expr, locals: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &'e Expr, locals: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             match e {
                 Expr::Field { .. } => {
                     let Some((root, path)) = vyrn_frontend::ast::place_path(e) else {
@@ -12805,7 +12743,7 @@ fn field_reads<'e>(
 
     let mut v = Reads {
         fields: Vec::new(),
-        whole: std::collections::HashSet::new(),
+        whole: vyrn_frontend::hash::QuickSet::default(),
         keeps,
     };
     let mut locals = locals;
@@ -12827,7 +12765,7 @@ fn mentions_in_lambda(body: &LambdaBody) -> Vec<&Expr> {
     struct Mentions<'e>(Vec<&'e Expr>);
 
     impl<'e> BodyVisit<'e> for Mentions<'e> {
-        fn expr(&mut self, e: &'e Expr, locals: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &'e Expr, locals: &vyrn_frontend::hash::QuickSet<String>) -> bool {
             if let Expr::Var { name, .. } = e {
                 if !locals.contains(place_base(name)) {
                     self.0.push(e);
@@ -12838,7 +12776,7 @@ fn mentions_in_lambda(body: &LambdaBody) -> Vec<&Expr> {
     }
 
     let mut v = Mentions(Vec::new());
-    let mut locals = std::collections::HashSet::new();
+    let mut locals = vyrn_frontend::hash::QuickSet::default();
     match body {
         LambdaBody::Expr(e) => body_expr(e, &locals, &mut v),
         LambdaBody::Block(b) => body_block(b, &mut locals, &mut v),
@@ -13406,7 +13344,7 @@ pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
 /// another result keeps its own. The emitter passes a `consume` parameter
 /// this names in the caller's storage (`docs/memory.md`).
 pub fn returned_param(body: &Body) -> Option<Name> {
-    let from: HashMap<Name, Name> = rows(&body.stmts)
+    let from: QuickMap<Name, Name> = rows(&body.stmts)
         .filter_map(|(r, _)| match r {
             St::Let(n, Rhs::Val(Val::Name(x))) => Some((*n, *x)),
             _ => None,
@@ -13482,15 +13420,15 @@ fn header_reads(ss: &mut [St], rebase: Option<(&Place, Name)>, out: &mut Vec<Pla
 #[derive(Default)]
 struct Tests {
     /// A header the loop rebinds, by the one it is a borrow of.
-    headers: HashMap<Name, Name>,
+    headers: QuickMap<Name, Name>,
     /// The held header each length is read of, not moved until a test needs it.
-    lengths: HashMap<Name, Name>,
+    lengths: QuickMap<Name, Name>,
     /// The names whose rows move, and the joins of the `if`s that do.
-    held: HashSet<Name>,
+    held: QuickSet<Name>,
     /// A test that an earlier one answers, by that one's name.
-    same: HashMap<Name, Name>,
+    same: QuickMap<Name, Name>,
     /// How many rows of the loop store into each name, counted at the first pick.
-    stores: Option<HashMap<Name, usize>>,
+    stores: Option<QuickMap<Name, usize>>,
     /// The rows to put before the loop, in order.
     moved: Vec<St>,
 }
@@ -13546,7 +13484,7 @@ impl Tests {
                     return;
                 };
                 let stores = self.stores.get_or_insert_with(|| {
-                    let mut n = HashMap::new();
+                    let mut n = QuickMap::default();
                     for (s, _) in of.iter().flat_map(St::rows) {
                         if let St::Store {
                             place: Place::Name(j),
@@ -13721,7 +13659,7 @@ pub fn names_bound(s: &St, out: &mut Vec<Name>) {
 /// blocks and statement-position `match` arms too. A rebuild's write-back
 /// (`xs.push(v)`, `xs = push(xs, v)`) is no such store: it hands the receiver
 /// back, and the kernel refuses it on a borrow.
-fn rebound(b: &Block, out: &mut std::collections::HashSet<String>) {
+fn rebound(b: &Block, out: &mut vyrn_frontend::hash::QuickSet<String>) {
     for s in &b.stmts {
         match s {
             Stmt::Assign {
@@ -13915,7 +13853,7 @@ fn implied_fns(
 /// The laws `body` calls ([`vyrn_frontend::core::Law`]).
 fn laws(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<vyrn_frontend::core::Law> {
     let mut out: Vec<vyrn_frontend::core::Law> = Vec::new();
@@ -13990,7 +13928,7 @@ pub(crate) fn law_step(f: &vyrn_frontend::ast::Function) -> Option<vyrn_frontend
 /// parameters, where it requires one ([`Body::requires`]).
 fn requires(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<(FnId, Vec<vyrn_frontend::core::check::Stated>)> {
     let mut out: Vec<(FnId, Vec<_>)> = Vec::new();
@@ -14055,7 +13993,7 @@ fn solve_atoms<'a>(
         let Some(f) = f.filter(|f| ts.is_empty() && f.ret == Type::PROP) else {
             continue;
         };
-        let mut sub = HashMap::new();
+        let mut sub = QuickMap::default();
         for (p, a) in f.params.iter().zip(&st.atom.args) {
             let Term::Side(s) = a else { continue };
             let of = s
@@ -14084,7 +14022,7 @@ fn solve_atoms<'a>(
 /// arguments.
 fn quantified(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     f: &vyrn_frontend::ast::Function,
 ) -> Vec<vyrn_frontend::core::check::Bounded> {
     let mut post = vyrn_frontend::core::check::Ensures::bounded(f, decls, &program.orders);
@@ -14102,7 +14040,7 @@ fn quantified(
 /// one ([`Body::called`]).
 fn called_posts(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<(FnId, Vec<vyrn_frontend::core::check::Bounded>)> {
     let mut out: Vec<(FnId, Vec<_>)> = Vec::new();
@@ -14162,7 +14100,7 @@ fn called_posts(
 /// type arguments ([`Body::ensured`]).
 fn ensured(
     program: &Program,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     body: &Body,
 ) -> Vec<vyrn_frontend::core::Ensured> {
     let mut out: Vec<vyrn_frontend::core::Ensured> = Vec::new();
@@ -14223,13 +14161,13 @@ fn fold_frames(
     own: &Ownership,
     out: &mut Facts,
     fns: &mut Fns,
-    bodies: &mut HashMap<FnId, Option<Stated>>,
+    bodies: &mut QuickMap<FnId, Option<Stated>>,
 ) {
     let ids: Vec<Vec<FnId>> = tops.iter_mut().map(|top| fns.number(top)).collect();
     let frames: Vec<(&Body, FnId)> = (tops.iter().zip(ids))
         .flat_map(|(top, ids)| top.frames().into_iter().zip(ids))
         .collect();
-    let mut folds: HashMap<FnId, usize> = HashMap::new();
+    let mut folds: QuickMap<FnId, usize> = QuickMap::default();
     for (_, id) in &frames {
         *folds.entry(*id).or_default() += 1;
     }
@@ -14267,7 +14205,7 @@ fn fold_frame(body: &Body, own: &Ownership, out: &mut Facts) {
     fold_facts(body, proto, out);
     out.loop_buffer_only
         .extend(body.loop_buffers.iter().copied());
-    let released: std::collections::HashSet<Name> = (rows(&body.stmts))
+    let released: vyrn_frontend::hash::QuickSet<Name> = (rows(&body.stmts))
         .filter_map(|(s, _)| match s {
             St::Drop(n, ..) => Some(*n),
             _ => None,
@@ -14356,7 +14294,7 @@ pub(crate) fn std_modules(program: &Program) -> impl Iterator<Item = &str> {
 }
 
 /// [`std_modules`], for a reader that asks for many.
-pub(crate) fn std_keys(program: &Program) -> HashSet<&str> {
+pub(crate) fn std_keys(program: &Program) -> QuickSet<&str> {
     std_modules(program).collect()
 }
 
@@ -14702,14 +14640,14 @@ fn refuse_gap(g: Gap, file: &Option<vyrn_frontend::ast::Name>, body: &str, r: &m
 struct Refused<'p> {
     kernel: Vec<Refusal>,
     /// What [`World::passed`] holds.
-    passed: HashMap<FnId, Vec<String>>,
+    passed: QuickMap<FnId, Vec<String>>,
     typed: Vec<Diagnostic>,
     /// The statements the typed judgment refused.
     seen: NodeSet,
     /// The declared types only a proof holds a value of.
     logic: vyrn_frontend::ast::LogicTypes<'p>,
     /// [`std_keys`].
-    std: HashSet<&'p str>,
+    std: QuickSet<&'p str>,
 }
 
 /// Places the releases the plan did not place. For every body the core can
@@ -14757,8 +14695,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // pass wrote a row for. A row's node belongs to one function, so only
     // those need a rebuild.
     let mut built: Vec<Option<Body>> = Vec::with_capacity(lowered.instances.len());
-    let mut touched: std::collections::HashSet<FnId> = Default::default();
-    own.accumulators = crate::append::global_append_candidates(program);
+    let mut touched: vyrn_frontend::hash::QuickSet<FnId> = Default::default();
     let mut names = NameMemo::default();
     // Every body is built before any is placed: the kernel asks the effect
     // judgment, which joins every body, whether a callee writes module state.
@@ -14811,7 +14748,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // The call relation, from the first build of every body, in job order;
     // the writes below add the bodies built for the judgment alone.
     let by_name = crate::by_name(program);
-    let mut calls: HashMap<FnId, Vec<FnId>> = HashMap::new();
+    let mut calls: QuickMap<FnId, Vec<FnId>> = QuickMap::default();
     for s in &states {
         if let Made::Built(_, Ok(top)) = &s.made {
             crate::world::add_callees(top, &by_name, calls.entry(s.job.id()).or_default());
@@ -14916,7 +14853,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .zip(served_at)
                 .filter(|(_, at)| does_nothing(**at))
                 .map(|(s, _)| s.job.id());
-            let quiet: HashSet<FnId> = (refs.iter().enumerate())
+            let quiet: QuickSet<FnId> = (refs.iter().enumerate())
                 .filter(|(at, _)| does_nothing(*at))
                 .filter_map(|(_, b)| b.id)
                 .chain(served_quiet)
@@ -14927,8 +14864,8 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 .zip(served_at)
                 .filter(|(_, at)| allocs(**at))
                 .filter_map(|(s, _)| Some((s.job.id(), s.job.module().as_deref()?)));
-            let mut files: HashMap<&str, Arc<str>> = HashMap::new();
-            let allocating: HashMap<FnId, Arc<str>> = (refs.iter().enumerate())
+            let mut files: QuickMap<&str, Arc<str>> = QuickMap::default();
+            let allocating: QuickMap<FnId, Arc<str>> = (refs.iter().enumerate())
                 .filter(|(at, _)| allocs(*at))
                 .filter_map(|(_, b)| Some((b.id?, b.file.as_deref()?)))
                 .chain(served_files)
@@ -14956,6 +14893,18 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 foreign: &foreign,
                 decls: own.proto.types(),
             };
+            // Per frame, whether no `await` of the root's can stand in it: the function around a
+            // call of another language is the compiler's.
+            let mut closed = foreign.clone();
+            for (i, frame) in judged.frames.iter().enumerate() {
+                let crosses = |c: &vyrn_frontend::effects::Call| {
+                    vyrn_frontend::foreign::is_crossing(&c.callee)
+                };
+                if frame.calls.iter().any(crosses) {
+                    closed[i] = true;
+                    frame.lambdas.iter().for_each(|k| closed[i + k] = true);
+                }
+            }
             // The waiting rules and the bounds of `effects` clauses over every frame, built,
             // served or alone. The memo keeps none of their refusals, because they read the
             // judgment.
@@ -14980,7 +14929,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                 };
             let mut rules =
                 |i: usize, at: Waiting, f: &Option<vyrn_frontend::ast::Name>, body: &str| {
-                    for (line, rule) in judged.wait_rules(i, at, &foreign) {
+                    for (line, rule) in judged.wait_rules(i, at, &closed) {
                         inside |= !foreign[i] && matches!(rule, Rule::AwaitInside { .. });
                         say(&mut waiting, file(f, body), (line, 0), rule);
                     }
@@ -15014,7 +14963,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             }
             // Each function that states its own effects, at its declaration: a generic
             // one once, by its first instance that does more.
-            let mut told: HashSet<&str> = HashSet::new();
+            let mut told: QuickSet<&str> = QuickSet::default();
             // The protocol's member whose clause `f` has.
             let member = |f: &Function| {
                 program.impls.iter().find_map(|i| {
@@ -15373,7 +15322,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // worklist follows ([`crate::dispatched`]) only once the row is in the
     // plan, so a program whose rows name an instance it does not hold is
     // lowered again below. The instances it holds had their callees followed.
-    let mut had: HashSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
+    let mut had: QuickSet<Cow<str>> = lowered.instances.iter().map(Instance::spelling).collect();
     as_declared(program, own, &w.fns, &mut names, &mut added, &owing);
     drop(owing);
     let placed: Vec<Release> = added.iter().flat_map(|(_, rows)| rows).cloned().collect();
@@ -15834,7 +15783,7 @@ fn report(
     // "reclaimed at block exit". A whole-value row counts whichever table
     // `place_frames` files it under (exit, edge, arm binder); a returned
     // `match` holds a value at one edge row per arm.
-    let mut exits: HashMap<Name, Vec<String>> = HashMap::new();
+    let mut exits: QuickMap<Name, Vec<String>> = QuickMap::default();
     for m in missing {
         match m.kind {
             crate::kernel::MissingKind::Exit
@@ -16103,7 +16052,7 @@ fn place_frames(
     owner: FnId,
     own: &mut Ownership,
     added: &mut Added,
-    touched: &mut std::collections::HashSet<FnId>,
+    touched: &mut vyrn_frontend::hash::QuickSet<FnId>,
     refusals: &mut Vec<Refusal>,
     trace: bool,
 ) {

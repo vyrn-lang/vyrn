@@ -39,6 +39,9 @@
 #define VH_BINARY _O_BINARY
 #else
 #include <dirent.h>
+#ifdef __APPLE__
+#include <sys/random.h>
+#endif
 #include <unistd.h>
 #define vh_open open
 #define vh_read read
@@ -135,11 +138,20 @@ struct desc {
 static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
-/* The module's libraries, `vyrn_foreign`: a call per function it imports, between these two. The
-   first waits until no other thread is in library `k` and gives the calling instance's memory. */
+/* The module's libraries, `vyrn_foreign`: a call per function it imports, on the memory of the
+   instance that calls, `caller`. */
 #ifdef VYRN_FOREIGN
-static unsigned char* enter_c(int k);
-static void leave_c(int k);
+static w2c_prog* caller(void);
+/* How many calls of this thread run that lent a function of the program to a library. A trap then
+   jumps over the library's own functions, which may not go on after it, so it ends the whole
+   program. */
+static WASM_RT_THREAD_LOCAL uint32_t t_lent;
+uint32_t* vyrn_lent(void) { return &t_lent; }
+#define LENT t_lent
+/* Whether a thread of `beside` was started, which may call a library too. */
+uint32_t vyrn_beside;
+#else
+#define LENT 0
 #endif
 /*@VYRN_FOREIGN_CALLS@*/
 static char** g_argv;
@@ -414,10 +426,40 @@ static int is_dir(const char* path) {
     return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
 }
 
+/* The bytes of the UTF-8 character at `s`, or 0 if there is none. */
+static size_t utf8_len(const uint8_t* s) {
+    if (s[0] < 0x80) return 1;
+    size_t n = s[0] >= 0xC2 && s[0] < 0xE0 ? 2 : (s[0] & 0xF0) == 0xE0 ? 3
+             : s[0] >= 0xF0 && s[0] < 0xF5 ? 4 : 0;
+    for (size_t i = 1; i < n; i++)
+        if ((s[i] & 0xC0) != 0x80) return 0;
+    /* Too long a form, a surrogate, or past U+10FFFF. */
+    if ((s[0] == 0xE0 && s[1] < 0xA0) || (s[0] == 0xED && s[1] > 0x9F) ||
+        (s[0] == 0xF0 && s[1] < 0x90) || (s[0] == 0xF4 && s[1] > 0x8F))
+        return 0;
+    return n;
+}
+
+/* A copy of `name` with U+FFFD for each byte that is not UTF-8, because the guest's
+   Strings are UTF-8 and a system's names need not be. */
+static char* utf8_name(const char* name) {
+    char* out = malloc(3 * strlen(name) + 1);
+    if (!out) exit(1);
+    char* to = out;
+    for (const char* at = name; *at;) {
+        size_t n = utf8_len((const uint8_t*)at);
+        memcpy(to, n ? at : "\xEF\xBF\xBD", n ? n : 3);
+        to += n ? n : 3;
+        at += n ? n : 1;
+    }
+    *to = 0;
+    return out;
+}
+
 static void push_ent(struct desc* d, const char* name, uint8_t kind) {
     d->ents = realloc(d->ents, (d->nents + 1) * sizeof *d->ents);
     if (!d->ents) exit(1);
-    d->ents[d->nents].name = strdup(name);
+    d->ents[d->nents].name = utf8_name(name);
     d->ents[d->nents].kind = kind;
     d->nents++;
 }
@@ -610,7 +652,7 @@ static void leave(uint32_t code) {
     if (t_said) t_said->code = code;
     if (t_worker || t_said) wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE);
 #ifdef VYRN_SOCKET
-    if (g_guarded) {
+    if (g_guarded && !LENT) {
         g_exit = (int)code;
         WASM_RT_LONGJMP(g_wasm_rt_jmp_buf, EXITED);
     }
@@ -623,6 +665,53 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
     (void)w;
     leave(code);
 }
+
+#ifndef _WIN32
+/* The files `path_open` created with OFLAGS_EXCL, which WASI gives no mode: each
+   is a temp that only its owner reads. `path_rename` gives it the mode of the
+   file it replaces, or the usual one. The twin is `Wasi::temps` in `wasi.rs`.
+   A new file on Windows has the rights of its directory, and a temp too. */
+static char** g_temps;
+static size_t g_ntemps;
+
+static int temp_new(const char* name) {
+    char** all = realloc(g_temps, (g_ntemps + 1) * sizeof *g_temps);
+    if (!all) return 0;
+    g_temps = all;
+    char* own = malloc(strlen(name) + 1);
+    if (!own) return 0;
+    strcpy(own, name);
+    g_temps[g_ntemps++] = own;
+    return 1;
+}
+
+/* Whether `name` is a temp, which it is no longer after this. */
+static int temp_take(const char* name) {
+    for (size_t i = 0; i < g_ntemps; i++) {
+        if (strcmp(g_temps[i], name) != 0) continue;
+        free(g_temps[i]);
+        g_temps[i] = g_temps[--g_ntemps];
+        return 1;
+    }
+    return 0;
+}
+
+/* Gives the temp `from` the mode it has to have at `to`. */
+static int temp_mode(const char* from, const char* to) {
+    struct stat st;
+    mode_t mode;
+    if (stat(to, &st) == 0) {
+        mode = st.st_mode & 0777;
+    } else {
+        /* The mask can only be read by a write. 077 in between takes rights from
+           a file another thread creates, and gives none. */
+        mode_t mask = umask(077);
+        umask(mask);
+        mode = 0666 & ~mask;
+    }
+    return chmod(from, mode);
+}
+#endif
 
 uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__preview1* w,
                                                 uint32_t dirfd, uint32_t dirflags,
@@ -664,9 +753,21 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
     if (oflags & OFLAGS_CREAT) flags |= O_CREAT;
     if (oflags & OFLAGS_EXCL) flags |= O_CREAT | O_EXCL;
     if (oflags & OFLAGS_TRUNC) flags |= O_TRUNC;
-    int fd = vh_open(name, flags | VH_BINARY, 0666);
+#ifdef _WIN32
+    int mode = 0666;
+#else
+    int mode = oflags & OFLAGS_EXCL ? 0600 : 0666;
+#endif
+    int fd = vh_open(name, flags | VH_BINARY, mode);
+    int failed = fd < 0 ? wasi_errno(errno) : E_SUCCESS;
+#ifndef _WIN32
+    if (fd >= 0 && (oflags & OFLAGS_EXCL) && !temp_new(name)) {
+        vh_close(fd);
+        failed = E_IO;
+    }
+#endif
     free(name);
-    if (fd < 0) return wasi_errno(errno);
+    if (failed) return failed;
     uint32_t g = desc_new();
     g_desc[g - (PREOPEN_FD + 1)].kind = 1;
     g_desc[g - (PREOPEN_FD + 1)].fd = fd;
@@ -698,7 +799,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
                                                                         : E_IO;
         }
 #else
-        rc = rename(from, to) == 0 ? E_SUCCESS : wasi_errno(errno);
+        rc = temp_take(from) && temp_mode(from, to) != 0 ? wasi_errno(errno)
+           : rename(from, to) == 0                       ? E_SUCCESS
+                                                         : wasi_errno(errno);
 #endif
     }
     free(from);
@@ -879,16 +982,12 @@ uint32_t w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__prev
 #ifdef _WIN32
     return BCryptGenRandom(NULL, p, len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0 ? E_SUCCESS : E_IO;
 #else
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) return E_IO;
-    size_t got = 0;
-    while (got < len) {
-        int n = read(fd, p + got, len - got);
-        if (n <= 0) break;
-        got += (size_t)n;
+    /* No file is opened, so a program that has no descriptor left gets bytes too. */
+    for (size_t got = 0; got < len; got += 256) {
+        size_t n = len - got < 256 ? len - got : 256;
+        if (getentropy(p + got, n) != 0) return E_IO;
     }
-    close(fd);
-    return got == len ? E_SUCCESS : E_IO;
+    return E_SUCCESS;
 #endif
 }
 
@@ -926,6 +1025,13 @@ static void wake(int64_t id, u64 payload) {
 #endif
 
 #ifdef VYRN_OPS
+/* How many replies may come before a timer that is due. They come first, because
+   a reply that arrived in time is no timeout. But one client that sends without
+   a stop would hold up every timer. After as many, replies and overdue timers
+   take turns. The twin is `LATE` in `wasmrun.rs`. */
+#define LATE 128
+static uint32_t g_late;
+
 /* Waits for the first reply until the earliest timer is due; with one, `now`
    becomes its arrival and the module gets it as a String it owns. Returns 0
    when the timer came first. */
@@ -937,11 +1043,18 @@ static int deliver_reply(void) {
             if (g_due[i].at < at) at = g_due[i].at;
         ms = at > real ? (int64_t)(at - real) : 0;
     }
+    if (ms != 0) {
+        g_late = 0;
+    } else if (g_late == LATE) {
+        g_late--;
+        return 0;
+    }
     int64_t id;
     uint8_t* reply;
     size_t len;
     if (!vyrn_op_wait(ms, &id, &reply, &len)) return 0;
     g_ops--;
+    if (ms == 0) g_late++;
     g_now = real_ms();
     /* A String is an `Array<UInt8>` block: `len` and `cap`, then the bytes. */
     guest base = w2c_prog_0x5F_vyrn_malloc(&g_inst, (u64)len + 16);
@@ -1007,6 +1120,7 @@ static void guarded_turns(void) {
             fprintf(stderr, "error: %s\n", wasm_rt_strerror((wasm_rt_trap_t)trap));
             g_exit = 1;
         }
+        if (LENT) exit(1);
         *sp = g_top;
         *(u32*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4) = g_depth;
         /* A trap in this call would jump into the setjmp above, again and again. */
@@ -1018,11 +1132,9 @@ static void guarded_turns(void) {
 #endif
 
 #if defined VYRN_FOREIGN && !defined VYRN_PAR
-static unsigned char* enter_c(int k) {
-    (void)k;
-    return g_inst.w2c_memory.data;
-}
-static void leave_c(int k) { (void)k; }
+static w2c_prog* caller(void) { return &g_inst; }
+void vyrn_wait(uint32_t* busy) { *busy = 1; }
+void vyrn_wake(uint32_t* busy) { *busy = 0; }
 #endif
 
 #ifdef VYRN_PAR
@@ -1035,6 +1147,9 @@ static SRWLOCK g_board = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_queued = CONDITION_VARIABLE_INIT;
 static CONDITION_VARIABLE g_ended = CONDITION_VARIABLE_INIT;
 static CONDITION_VARIABLE g_told = CONDITION_VARIABLE_INIT;
+#ifdef VYRN_FOREIGN
+static CONDITION_VARIABLE g_left = CONDITION_VARIABLE_INIT;
+#endif
 #define LOCK() AcquireSRWLockExclusive(&g_board)
 #define UNLOCK() ReleaseSRWLockExclusive(&g_board)
 #define WAIT(c) SleepConditionVariableSRW(&(c), &g_board, INFINITE, 0)
@@ -1046,6 +1161,9 @@ static pthread_mutex_t g_board = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_queued = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_ended = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_told = PTHREAD_COND_INITIALIZER;
+#ifdef VYRN_FOREIGN
+static pthread_cond_t g_left = PTHREAD_COND_INITIALIZER;
+#endif
 #define LOCK() pthread_mutex_lock(&g_board)
 #define UNLOCK() pthread_mutex_unlock(&g_board)
 #define WAIT(c) pthread_cond_wait(&(c), &g_board)
@@ -1177,38 +1295,41 @@ static void forget(struct job** at) {
 static WASM_RT_THREAD_LOCAL int t_made;
 
 #ifdef VYRN_FOREIGN
-#ifdef _WIN32
-static SRWLOCK g_library[] = {[0 ... VYRN_FOREIGN - 1] = SRWLOCK_INIT};
-#else
-static pthread_mutex_t g_library[] = {[0 ... VYRN_FOREIGN - 1] = PTHREAD_MUTEX_INITIALIZER};
-#endif
+static w2c_prog* caller(void) { return t_worker ? &t_inst : &g_inst; }
 
-static unsigned char* enter_c(int k) {
-#ifdef _WIN32
-    AcquireSRWLockExclusive(&g_library[k]);
-#else
-    pthread_mutex_lock(&g_library[k]);
-#endif
-    return t_worker ? t_inst.w2c_memory.data : g_inst.w2c_memory.data;
+/* Waits until no thread is in the library whose word is `busy`, and takes it for this one
+   (`std/foreign/c.h`). */
+void vyrn_wait(uint32_t* busy) {
+    LOCK();
+    while (*busy) WAIT(g_left);
+    *busy = 1;
+    UNLOCK();
 }
 
-static void leave_c(int k) {
-#ifdef _WIN32
-    ReleaseSRWLockExclusive(&g_library[k]);
-#else
-    pthread_mutex_unlock(&g_library[k]);
-#endif
+/* This thread left the library whose word is `busy`. */
+void vyrn_wake(uint32_t* busy) {
+    LOCK();
+    *busy = 0;
+    WAKE_ALL(g_left);
+    UNLOCK();
 }
 #endif
+
+/* Whether the instance of a worker could be made. wasm2c's says nothing of it. */
+#ifndef VYRN_INSTANTIATE_WORKER
+#define VYRN_INSTANTIATE_WORKER(inst) (VYRN_INSTANTIATE(inst), 1)
+#endif
+
+/* Makes this thread's instance. Returns 0 where the machine has no memory for one. */
+static int make_instance(void) {
+    if ((wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf) != WASM_RT_TRAP_NONE) return 0;
+    return t_made = VYRN_INSTANTIATE_WORKER(&t_inst);
+}
 
 /* Runs `j` on this thread's instance and puts its result in the job's place.
    Returns 0 for a trap. */
 static int run_job(struct job* j) {
     if ((wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf) != WASM_RT_TRAP_NONE) return 0;
-    if (!t_made) {
-        VYRN_INSTANTIATE(&t_inst);
-        t_made = 1;
-    }
     guest at = w2c_prog_parRoom(&t_inst, j->len);
     memcpy(t_inst.w2c_memory.data + at, j->bytes, j->len);
     const guest from = w2c_prog_parRun(&t_inst, at, at - j->at);
@@ -1247,11 +1368,21 @@ static void* work(void* unused) {
             WAIT(g_queued);
             continue;
         }
+        if (!t_made) {
+            UNLOCK();
+            WASM_RT_SAVE_STACK_DEPTH();
+            const int made = make_instance();
+            LOCK();
+            if (made) continue;
+            /* One worker fewer: another may take the job, else `join` hands it back. */
+            WAKE_ONE(g_queued);
+            break;
+        }
         j->state = RUNNING;
         UNLOCK();
         WASM_RT_SAVE_STACK_DEPTH();
         int done = run_job(j);
-        if (!done && t_made) {
+        if (!done) {
             wasm2c_prog_free(&t_inst);
             t_made = 0;
         }
@@ -1259,6 +1390,7 @@ static void* work(void* unused) {
         j->state = done ? DONE : FAILED;
         WAKE_ALL(g_ended);
     }
+    UNLOCK();
     return 0;
 }
 
@@ -1536,6 +1668,10 @@ static void* stay(void* of) {
         said.text = malloc(said.len + 1);
         if (said.text) snprintf(said.text, said.len + 1, "error: %s\n", why);
     }
+    if (trap != WASM_RT_TRAP_NONE && LENT) {
+        if (said.text) fwrite(said.text, 1, said.len, stderr);
+        exit(said.code ? (int)said.code : 1);
+    }
     forget(&j);
     LOCK();
     if (trap != WASM_RT_TRAP_NONE && (l = line_of(t_line)) && (j = calloc(1, sizeof *j))) {
@@ -1570,6 +1706,9 @@ uint32_t w2c_vyrn__par_hostBeside(struct w2c_vyrn__par* w, guest at, guest end) 
     l->next = g_lines;
     g_lines = l;
     const uint32_t mine = l->k * 2;
+#ifdef VYRN_FOREIGN
+    vyrn_beside = 1;
+#endif
     if (!begin(stay, l)) {
         g_lines = l->next;
         forget(&j);

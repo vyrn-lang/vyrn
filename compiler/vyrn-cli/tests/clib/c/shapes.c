@@ -1,5 +1,6 @@
 #include "shapes.h"
 
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -68,3 +69,61 @@ int reds(const color* cs, int n) {
     for (int i = 0; i < n; i++) t += cs[i].r;
     return t;
 }
+
+int64_t fold(int64_t n, int64_t (*by)(int64_t, int32_t)) {
+    int64_t t = 0;
+    for (int32_t i = 0; i < n; i++) t = by(t, i);
+    return t;
+}
+double mixed_by(mixed m, double (*by)(float, double, int8_t)) { return by(m.s, m.m, m.tag); }
+bool any(const color* cs, int n, bool (*is)(color)) {
+    for (int i = 0; i < n; i++)
+        if (is(cs[i])) return true;
+    return false;
+}
+void each_word(const char* text, void (*see)(const char*)) {
+    char word[16];
+    while (*text) {
+        size_t n = strcspn(text, " ");
+        memcpy(word, text, n);
+        word[n] = 0;
+        see(word);
+        text += n + (text[n] == ' ');
+    }
+}
+void counter_visit(counter* c, void* data, void (*see)(counter*, void*)) {
+    see(c, data);
+    see(NULL, c);
+}
+static atomic_bool gate;
+void open_gate(void) { atomic_store(&gate, true); }
+double gate_total(const double* xs, size_t n) {
+    while (!atomic_load(&gate)) {
+    }
+    atomic_store(&gate, false);
+    return total(xs, n);
+}
+static int64_t (*held)(int64_t);
+void keep(int64_t (*by)(int64_t)) { held = by; }
+int64_t kept(int64_t n) { return held(n); }
+#ifdef _WIN32
+#include <windows.h>
+static DWORD WINAPI on_thread(void* by) { return (DWORD)(*(int64_t (**)(int64_t))by)(1); }
+int64_t apart(int64_t (*by)(int64_t)) {
+    HANDLE t = CreateThread(NULL, 0, on_thread, &by, 0, NULL);
+    WaitForSingleObject(t, INFINITE);
+    return 0;
+}
+#else
+#include <pthread.h>
+static void* on_thread(void* by) {
+    (*(int64_t (**)(int64_t))by)(1);
+    return NULL;
+}
+int64_t apart(int64_t (*by)(int64_t)) {
+    pthread_t t;
+    pthread_create(&t, NULL, on_thread, &by);
+    pthread_join(t, NULL);
+    return 0;
+}
+#endif

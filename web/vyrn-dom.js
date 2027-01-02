@@ -44,8 +44,12 @@ const VOID = new Set([
 // at 0x0 and paints nothing, so every chart on a page would be invisible.
 const SVG_NS = "http://www.w3.org/2000/svg";
 
+/// The namespace of what stands in an element `tag` of the namespace `ns`, null for
+/// HTML's: `<foreignObject>` holds HTML in a drawing.
+const nsInside = (tag, ns) => (ns === SVG_NS && tag !== "foreignObject" ? SVG_NS : null);
+
 /// The `ns` a child of `parent` is parsed in.
-const nsOf = (parent) => (parent.namespaceURI === SVG_NS ? SVG_NS : null);
+const nsOf = (parent) => nsInside(parent.localName, parent.namespaceURI);
 
 /// Create an element in `ns`, or in the document's default namespace when null.
 function createEl(tag, ns) {
@@ -66,15 +70,13 @@ function parseHtml(j, ns) {
   if (j === "Empty") return { kind: "empty", key: null };
   if (j && typeof j === "object") {
     if ("Text" in j) return { kind: "text", text: String(j.Text), key: null };
-    if ("Raw" in j) return { kind: "raw", html: String(j.Raw), key: null };
+    if ("Raw" in j) return { kind: "raw", html: String(j.Raw), ns: ns || null, key: null };
     if ("El" in j) {
       const [tag, attrsJson, kidsJson] = j.El;
       const { attrs, events, key } = parseAttrs(attrsJson || []);
       // An `<svg>` opens the SVG namespace for itself and everything under it.
       // The namespace is recorded on the vnode at PARSE time, so every builder
       // and every rebuild during a patch reads it without threading a parameter.
-      // ponytail: `<foreignObject>` does not switch back to XHTML; add the
-      // exception when a widget actually needs HTML inside a chart.
       const tagName = String(tag);
       const elNs = tagName === "svg" ? SVG_NS : ns || null;
       return {
@@ -84,7 +86,7 @@ function parseHtml(j, ns) {
         attrs,
         events,
         key,
-        kids: (kidsJson || []).map((k) => parseHtml(k, elNs)),
+        kids: (kidsJson || []).map((k) => parseHtml(k, nsInside(tagName, elNs))),
       };
     }
   }
@@ -125,8 +127,9 @@ function build(v, onEvent) {
     dom = document.createTextNode(v.text);
   } else if (v.kind === "raw") {
     // A single wrapper (display:contents, invisible to layout) keeps the
-    // vnode↔DOM mapping 1:1, so a path indexes `childNodes`.
-    dom = document.createElement("span");
+    // vnode↔DOM mapping 1:1, so a path indexes `childNodes`. Its namespace is the
+    // one `innerHTML` reads the markup in.
+    dom = createEl(v.ns ? "g" : "span", v.ns);
     dom.style.display = "contents";
     dom.setAttribute("data-vyrn-raw", "");
     dom.innerHTML = v.html;

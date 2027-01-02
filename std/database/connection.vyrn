@@ -84,19 +84,27 @@ impl Inbox {
 }
 
 /// The bytes of `b` from `from` to `to` as text, or "" if the bytes are not UTF-8.
+/// The server says where a text stands, so one past the end of `b` is cut there.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn textOf(
     b: Array<UInt8>,
     from: Int64,
     to: Int64,
 ) -> String {
-    return String.fromBytesOr(b.slice(from, to), "")
+    let end = if to < b.length { to } else { b.length }
+    if from < 0 || end < from {
+        return ""
+    }
+    return String.fromBytesOr(b.slice(from, end), "")
 }
 
 /// Whether `host` is this machine, or the path of a Unix socket.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn isLocal(
     host: String,
 ) -> Bool {
-    return host == "localhost" || host == "::1" || host.startsWith("127.") || host.startsWith("/")
+    return host == "localhost"
+        || host == "::1"
+        || host =~ "127[.][0-9]+[.][0-9]+[.][0-9]+"
+        || host.startsWith("/")
 }
 
 /// The parts of `scheme://user:password@host:port/path?name=value`. `port` is 0
@@ -338,6 +346,13 @@ fn shown(address: String) -> String {
     }
 }
 
+test "a text of a message that is cut short ends with it" {
+    let b = bytes("abc")
+    assertEq(textOf(b, 1, 9), "bc")
+    assertEq(textOf(b, 9, 12), "")
+    assertEq(textOf(b, 2, 1), "")
+}
+
 test "an address is read part by part" {
     assertEq(
         shown("db://ada:p%40ss:w@db.example:6000/app?y&x=1%2F2"),
@@ -350,4 +365,6 @@ test "an address is read part by part" {
     assertEq(shown("db://h%zz"), "the address has a `%` that no two hexadecimal digits follow")
     assertEq(shown("http://h"), "the address does not start with `db://`")
     assert(isLocal("127.0.0.1") && isLocal("/run/x") && !isLocal("db.example"))
+    // A name that only starts as an address of this machine.
+    assert(!isLocal("127.evil.example") && !isLocal("127.0.0.1.evil.example"))
 }

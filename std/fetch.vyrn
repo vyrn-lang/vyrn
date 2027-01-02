@@ -6,8 +6,20 @@
 /// `std/web/http-client` speaks HTTP/1.1 and keeps each connection for the next
 /// request to its origin; in a page the browser sends the request.
 ///
-/// A request waits as long as the server takes, and the whole body is held in
-/// memory, whatever its size. `timeout` sets a limit for both:
+/// The whole body is held in memory, so a request takes at most 64 MiB of one, or the
+/// `most` bytes that the call states, and answers `BodyTooLarge` past it:
+///
+/// ```vyrn
+/// import { FetchError, FetchRequest, fetch } from "std/fetch"
+/// import { Response } from "std/http"
+///
+/// fn archive(url: String) -> Result<Response, FetchError> {
+///     let req = FetchRequest { method: "GET", url: url.copy(), headers: [], body: [] }
+///     return await fetch(req, most: 1 << 30)
+/// }
+/// ```
+///
+/// A request waits as long as the server takes. `timeout` sets a limit:
 ///
 /// ```vyrn
 /// import { FetchError, fetchText } from "std/fetch"
@@ -42,6 +54,8 @@ export type BadResponse = {}
 
 export type TooManyRedirects = {}
 
+export type BodyTooLarge = {}
+
 /// Why a request has no response.
 ///
 /// `BadUrl`: the URL is not `http://` or `https://` with a host, or its port
@@ -50,7 +64,15 @@ export type TooManyRedirects = {}
 /// server's certificate does not verify. `BadResponse`: the reply is not
 /// HTTP/1.x, its length or a chunk is malformed, or a header is not a header
 /// line in UTF-8. `TooManyRedirects`: twenty redirects led to one more.
-export type FetchError = BadUrl | Unreachable | Untrusted | BadResponse | TooManyRedirects
+/// `BodyTooLarge`: the body has more bytes than the request takes.
+export type FetchError =
+    BadUrl | Unreachable | Untrusted | BadResponse | TooManyRedirects | BodyTooLarge
+
+/// The most bytes of a body that a call takes if it states no `most`: 64 MiB, far above
+/// what an API answers and far below what a machine holds.
+fn bodyLimit() -> Int64 {
+    return 64 << 20
+}
 
 /// Sends `req`, follows up to twenty redirects and waits for the whole
 /// response. Header names arrive lower-case and sorted, one line per name with
@@ -64,10 +86,13 @@ export type FetchError = BadUrl | Unreachable | Untrusted | BadResponse | TooMan
 /// request again as it was. A redirect to another origin leaves out
 /// `Authorization`, `Cookie` and `Proxy-Authorization`. In a page the browser
 /// follows them itself, and answers one too many with `Unreachable`.
-export fn fetch(req: FetchRequest) -> Result<Response, FetchError> {
+///
+/// `most` is the limit in bytes of each response's body. A page's browser has the
+/// whole body before it is counted.
+export fn fetch(req: FetchRequest, most: Int64 = bodyLimit()) -> Result<Response, FetchError> {
     let mut at = req.copy()
     for _ in 0..21 {
-        let r = await fetchOnce(at)?
+        let r = await fetchOnce(at, most)?
         let Some(next) = redirected(at, r) else { return Ok(r) }
         at = next
     }
@@ -77,8 +102,8 @@ export fn fetch(req: FetchRequest) -> Result<Response, FetchError> {
 /// Sends `req` once and waits for the whole response, a redirect as any other:
 /// for a program that reads the `location` itself. In a page the browser has
 /// followed it by then, because it shows a script no redirect.
-export fn fetchOnce(req: FetchRequest) -> Result<Response, FetchError> {
-    return match await exchange(req.method, req.url, req.headers, req.body) {
+export fn fetchOnce(req: FetchRequest, most: Int64 = bodyLimit()) -> Result<Response, FetchError> {
+    return match await exchange(req.method, req.url, req.headers, req.body, most) {
         Ok(r) => Ok(r),
         Err(why) => Err(errorOf(why)),
     }
@@ -91,6 +116,7 @@ export to "std/web/websocket-client" fn errorOf(why: NoReply) -> FetchError {
         "unreachable" => Unreachable,
         "untrusted" => Untrusted,
         "badResponse" => BadResponse,
+        "tooLarge" => BodyTooLarge,
     }
 }
 
@@ -213,8 +239,9 @@ fn undotted(p: String) -> String {
 
 /// `GET url`: the body of the response as text, whatever its status. A body
 /// that is not UTF-8 is a `BadResponse`; `fetch` answers its bytes.
-export fn fetchText(url: String) -> Result<String, FetchError> {
-    let r = await fetch(FetchRequest { method: "GET", url: url.copy(), headers: [], body: [] })?
+export fn fetchText(url: String, most: Int64 = bodyLimit()) -> Result<String, FetchError> {
+    let req = FetchRequest { method: "GET", url: url.copy(), headers: [], body: [] }
+    let r = await fetch(req, most)?
     return match r.bodyText() {
         Ok(text) => Ok(text),
         Err(_) => Err(BadResponse),

@@ -13,12 +13,13 @@
 //! ([`crate::ops::Net`]) runs it again when that came. So a read may wait while
 //! a write on the same connection does.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::io::{Error, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use vyrn_frontend::hash::QuickMap;
 
 use socket2::{Domain, SockAddr, Socket, Type};
 use vyrn_frontend::session::locked;
@@ -106,6 +107,8 @@ struct Stream {
     /// The writes that wait, in start order: the first goes on, so the bytes of
     /// two never mix.
     writes: VecDeque<u64>,
+    /// How long a write may move no byte, `None` for ever.
+    patience: Option<Duration>,
     /// Whether the module takes no more input of it.
     last: bool,
 }
@@ -161,7 +164,8 @@ pub enum Undo {
 /// An operation that began: what it still has to do.
 pub enum Act {
     Connect(Socket, SockAddr),
-    Accept(u64),
+    /// A listener, and the connection's `patience`.
+    Accept(u64, Option<Duration>),
     Read {
         conn: u64,
         most: usize,
@@ -176,6 +180,8 @@ pub enum Act {
         sent: usize,
         /// Its place in the connection's `writes`, 0 before it waited.
         ticket: u64,
+        /// When it ends if no byte moved.
+        end: Option<Instant>,
         /// The time the other side has to answer these bytes: an exchange goes on
         /// as a read.
         then: Option<Duration>,
@@ -198,7 +204,7 @@ impl Act {
     /// The number it is on.
     pub fn of(&self) -> Option<u64> {
         match self {
-            Act::Accept(n) | Act::Receive(n) => Some(*n),
+            Act::Accept(n, _) | Act::Receive(n) => Some(*n),
             Act::Read { conn, .. } | Act::Write { conn, .. } => Some(*conn),
             Act::Connect(..) | Act::Linger { .. } | Act::Answer(_) => None,
         }
@@ -226,6 +232,9 @@ const SILENCE: Duration = Duration::from_millis(500);
 /// How long an operation waits where the system can say no time: out of
 /// descriptors, or a Unix socket's queue is full.
 const PAUSE: Duration = Duration::from_millis(10);
+/// The most bytes one send takes. Windows takes all it is given while there is any
+/// room, and a write then shows nothing of how the other side reads.
+const PIECE: usize = if cfg!(windows) { 1 << 16 } else { usize::MAX };
 /// The most bytes one read answers, and the largest datagram.
 const MOST: usize = 1 << 20;
 const DATAGRAM: usize = 1 << 16;
@@ -241,7 +250,7 @@ pub struct Sockets {
     post: Post,
     next: u64,
     tickets: u64,
-    open: HashMap<u64, Handle>,
+    open: QuickMap<u64, Handle>,
     listened: bool,
     requests: u64,
     /// Whether a newer build replaced the module, which then takes none.
@@ -346,7 +355,7 @@ impl Sockets {
             post,
             next: 0,
             tickets: 0,
-            open: HashMap::new(),
+            open: QuickMap::default(),
             listened: false,
             requests: 0,
             replaced: false,
@@ -404,7 +413,10 @@ impl Sockets {
             "listen" => self.opens(|s| s.listen(&text(1), &text(2))),
             "door" => Step::done(self.door()),
             "bind" => self.opens(|s| s.bind(&text(1), &text(2))),
-            "accept" => self.go(Act::Accept(n)),
+            "accept" => {
+                let patience = text(2).parse().ok().map(Duration::from_millis);
+                self.go(Act::Accept(n, patience))
+            }
             "read" => self.go(Act::Read {
                 conn: n,
                 most: text(2).parse().unwrap_or(MOST).clamp(1, MOST),
@@ -420,6 +432,7 @@ impl Sockets {
                     bytes: f.get(4).copied().unwrap_or_default().to_vec(),
                     sent: 0,
                     ticket: 0,
+                    end: None,
                     then: Some(Duration::from_millis(text(2).parse().unwrap_or(0))),
                 })
             }
@@ -436,6 +449,7 @@ impl Sockets {
                 bytes: f.get(2).copied().unwrap_or_default().to_vec(),
                 sent: 0,
                 ticket: 0,
+                end: None,
                 then: None,
             }),
             "receive" => self.go(Act::Receive(n)),
@@ -499,13 +513,14 @@ impl Sockets {
                             request: Request::Answered,
                             back: Vec::new(),
                             writes: VecDeque::new(),
+                            patience: None,
                             last: false,
                         }));
                         Step::Done(reply(&[b"ok", id.as_bytes()]), Undo::Open(self.next))
                     }
                 }
             }
-            Act::Accept(n) => {
+            Act::Accept(n, patience) => {
                 let l = match self.open.get_mut(&n) {
                     Some(Handle::Listener(l)) if !self.replaced => l,
                     _ => return Step::done(closed()),
@@ -521,7 +536,7 @@ impl Sockets {
                     Ok(came) => came,
                     // The client left already.
                     Err(e) if waits(&e) || e.kind() == ErrorKind::ConnectionAborted => {
-                        return wait(on, For::Input, Act::Accept(n))
+                        return wait(on, For::Input, Act::Accept(n, patience))
                     }
                     Err(e) => return pause(Act::Answer(failed(&e))),
                 };
@@ -537,6 +552,7 @@ impl Sockets {
                     request: Request::Unread,
                     back: Vec::new(),
                     writes: VecDeque::new(),
+                    patience,
                     last: false,
                 }));
                 let r = reply(&[b"ok", id.as_bytes(), host.as_bytes(), port.as_bytes()]);
@@ -596,6 +612,7 @@ impl Sockets {
                 bytes,
                 mut sent,
                 mut ticket,
+                mut end,
                 then,
             } => {
                 let Some(Handle::Stream(s)) = self.open.get_mut(&conn) else {
@@ -606,8 +623,10 @@ impl Sockets {
                 }
                 let first = s.writes.front().is_none_or(|t| *t == ticket);
                 let mut said = first.then(ok);
+                let before = sent;
                 while said.is_some() && sent < bytes.len() {
-                    match (&s.socket).write(&bytes[sent..]) {
+                    let to = bytes.len().min(sent.saturating_add(PIECE));
+                    match (&s.socket).write(&bytes[sent..to]) {
                         Ok(k) => sent += k,
                         Err(e) if waits(&e) => said = None,
                         Err(e) => {
@@ -615,6 +634,14 @@ impl Sockets {
                             break;
                         }
                     }
+                }
+                if let (None, true, Some(limit)) = (&said, first, s.patience) {
+                    let now = Instant::now();
+                    let due = end.filter(|_| sent == before).unwrap_or(now + limit);
+                    if due <= now {
+                        said = Some(refusal("closed", "the other side takes no more bytes"));
+                    }
+                    end = Some(due);
                 }
                 if let Some(said) = said {
                     s.writes.retain(|t| *t != ticket);
@@ -641,12 +668,13 @@ impl Sockets {
                 // watch for the same.
                 Step::Waits(Wait {
                     on: first.then(|| (fd(&s.socket), For::Room)),
-                    until: None,
+                    until: end,
                     act: Act::Write {
                         conn,
                         bytes,
                         sent,
                         ticket,
+                        end,
                         then,
                     },
                 })

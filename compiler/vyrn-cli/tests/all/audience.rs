@@ -375,7 +375,7 @@ fn a_pages_ssr_half_may_load_from_the_server_that_mounts_it() {
         r#"import { pages } from "std/web/pages"
 import { route } from pages("./app/routes")
 fn main() -> Int64 {
-    let r = route(Request { method: "GET", path: "/", headers: [:], body: [] })
+    let r = route(Request { method: "GET", path: "/", query: "", headers: [:], body: [] })
     print("\{r.status} \{r.bodyText() ?? ""}")
     return 0
 }
@@ -442,7 +442,7 @@ fn a_server_page_mounted_by_the_client_root_is_refused() {
         "import { pages } from \"std/web/pages\"\n\
          import { route } from pages(\"../server/pages\")\n\
          fn main() -> Int64 {\n    \
-         let r = route(Request { method: \"GET\", path: \"/leak\", headers: [:], body: [] })\n    \
+         let r = route(Request { method: \"GET\", path: \"/leak\", query: \"\", headers: [:], body: [] })\n    \
          print(r.bodyText() ?? \"\")\n    return 0\n}\nimport { print } from \"std/io\"\n\
         import { Request } from \"std/http\"\n",
     );

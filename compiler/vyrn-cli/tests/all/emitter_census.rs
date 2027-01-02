@@ -131,6 +131,7 @@ fn sections() -> Vec<Section> {
         sec("fn emit_validation", Mapping, Neither),
         sec("fn regex_dfa", Builtin, Neither),
         sec("fn str_bin", Mapping, Neither),
+        sec("fn str_append", Mapping, Core),
         sec("fn host", Builtin, Core),
         sec("fn is_extern", Mapping, Neither),
         sec("fn print_value", Builtin, Neither),

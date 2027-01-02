@@ -204,8 +204,9 @@ fn serve(
                 // a changed listing or kind misses.
                 names.sort();
                 let joined = names.join("\n").into_bytes();
-                reads.push((format!("{resolved}/"), Some(joined.clone())));
-                Ok(Served::Bytes(0, joined))
+                reads.push((format!("{resolved}/"), Some(joined)));
+                // `splitNames` of `std/runtime` reads it: no name holds a NUL.
+                Ok(Served::Bytes(0, names.join("\0").into_bytes()))
             }
             Err(_) => {
                 // Recorded as absent, so the entry misses when it appears.
@@ -720,60 +721,52 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
             &mut dec,
         )?;
     }
-    // `lex` is shadowable: a user function of that name wins, and emitting no
+    // Each is shadowable: a user function of that name wins, and emitting no
     // entry leaves that call site alone.
-    if reaches("lex") && !p.functions.iter().any(|f| f.name == "lex") {
-        entry(
-            vyrn_codegen::GEN_ENTRY_LEX.to_string(),
-            vec![str_param("src")],
+    let nodes = || Type::array(named("VyrnNode"));
+    for (builtin, entry_name, answer, kind) in [
+        (
+            "lex",
+            vyrn_codegen::GEN_ENTRY_LEX,
             Type::array(named("Token")),
             vyrn_codegen::REFLECT_LEX,
-            Expr::var("src", 0),
-            &mut dec,
-        )?;
-    }
-    for (builtin, entry_name, kind) in [
+        ),
         (
             "vyrnModule",
             vyrn_codegen::GEN_ENTRY_VYRN_MODULE,
+            nodes(),
             vyrn_codegen::REFLECT_VYRN_MODULE,
         ),
         (
             "vyrnType",
             vyrn_codegen::GEN_ENTRY_VYRN_TYPE,
+            nodes(),
             vyrn_codegen::REFLECT_VYRN_TYPE,
+        ),
+        (
+            "testImports",
+            vyrn_codegen::GEN_ENTRY_TEST_IMPORTS,
+            Type::array(Type::Int),
+            vyrn_codegen::REFLECT_TEST_IMPORTS,
+        ),
+        (
+            "codeRuns",
+            vyrn_codegen::GEN_ENTRY_CODE_RUNS,
+            Type::array(named("CodeRun")),
+            vyrn_codegen::REFLECT_CODE_RUNS,
+        ),
+        (
+            "valueChains",
+            vyrn_codegen::GEN_ENTRY_VALUE_CHAINS,
+            Type::array(named("ValueChain")),
+            vyrn_codegen::REFLECT_VALUE_CHAINS,
         ),
     ] {
         if reaches(builtin) && !p.functions.iter().any(|f| f.name == builtin) {
-            entry(
-                entry_name.to_string(),
-                vec![str_param("src")],
-                Type::array(named("VyrnNode")),
-                kind,
-                Expr::var("src", 0),
-                &mut dec,
-            )?;
+            let params = vec![str_param("src")];
+            let src = Expr::var("src", 0);
+            entry(entry_name.to_string(), params, answer, kind, src, &mut dec)?;
         }
-    }
-    if reaches("testImports") && !p.functions.iter().any(|f| f.name == "testImports") {
-        entry(
-            vyrn_codegen::GEN_ENTRY_TEST_IMPORTS.to_string(),
-            vec![str_param("src")],
-            Type::array(Type::Int),
-            vyrn_codegen::REFLECT_TEST_IMPORTS,
-            Expr::var("src", 0),
-            &mut dec,
-        )?;
-    }
-    if reaches("codeRuns") && !p.functions.iter().any(|f| f.name == "codeRuns") {
-        entry(
-            vyrn_codegen::GEN_ENTRY_CODE_RUNS.to_string(),
-            vec![str_param("src")],
-            Type::array(named("CodeRun")),
-            vyrn_codegen::REFLECT_CODE_RUNS,
-            Expr::var("src", 0),
-            &mut dec,
-        )?;
     }
     // One nullary entry per declared contract: a contract name is a
     // declaration, not a value, and there are few per module closure.
@@ -802,9 +795,9 @@ fn reflect_entries(p: &mut Program) -> Option<()> {
 
 /// The synthesized decoders, one per composite type, memoized by name.
 struct Decoders {
-    types: std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     fns: Vec<Function>,
-    made: std::collections::HashSet<String>,
+    made: vyrn_frontend::hash::QuickSet<String>,
 }
 
 impl Decoders {
@@ -816,7 +809,7 @@ impl Decoders {
                 .map(|t| (t.name.clone(), t.clone()))
                 .collect(),
             fns: Vec::new(),
-            made: std::collections::HashSet::new(),
+            made: vyrn_frontend::hash::QuickSet::default(),
         }
     }
 
@@ -1144,7 +1137,7 @@ pub struct GenState {
     cursor: usize,
     /// The generator's declarations, so `contractOf` and `lex` are answered on
     /// this thread without the resolver.
-    types: std::sync::Arc<std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>>,
+    types: std::sync::Arc<vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>>,
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
     /// What the generator's reflected parameters receive, in order.
     reflected: Vec<Expr>,
@@ -1424,7 +1417,7 @@ impl GenState {
 pub fn encode(
     ty: &Type,
     lit: &Expr,
-    types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     out: &mut Vec<Atom>,
 ) -> Result<(), String> {
     let mut shapes = Shapes::new(types);
@@ -1436,7 +1429,7 @@ pub fn encode(
 /// by name, as [`encode`] takes one from a literal.
 fn encode_rows(
     rows: Rows,
-    types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     out: &mut Vec<Atom>,
 ) -> Result<(), String> {
     let ty = Type::Named(rows.of.into());
@@ -1493,14 +1486,14 @@ struct Case {
 /// The shapes of the types one [`encode`] meets, each resolved once however many
 /// values it has.
 struct Shapes<'a> {
-    types: &'a std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
-    at: std::collections::HashMap<Type, usize>,
+    types: &'a vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
+    at: vyrn_frontend::hash::QuickMap<Type, usize>,
     all: Vec<(Type, Shape)>,
 }
 
 impl<'a> Shapes<'a> {
     fn new(
-        types: &'a std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+        types: &'a vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     ) -> Shapes<'a> {
         Shapes {
             types,
@@ -1918,6 +1911,9 @@ fn link<X: 'static, A: wasi::Address>(
                 vyrn_codegen::REFLECT_CODE_RUNS => {
                     streams.stream_rows(vyrn_frontend::gen::gen_code_runs(&arg))
                 }
+                vyrn_codegen::REFLECT_VALUE_CHAINS => {
+                    streams.stream_rows(vyrn_frontend::gen::gen_value_chains(&arg))
+                }
                 vyrn_codegen::REFLECT_TEST_IMPORTS => {
                     let lit = vyrn_frontend::gen::gen_test_imports_lit(&arg);
                     streams.stream(&Type::array(Type::Int), &lit)
@@ -2089,10 +2085,10 @@ fn wasm_engine() -> &'static wasmtime::Engine {
 }
 
 #[cfg(feature = "host")]
-fn module_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String, wasmtime::Module>>
-{
+fn module_cache(
+) -> &'static std::sync::Mutex<vyrn_frontend::hash::QuickMap<String, wasmtime::Module>> {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<String, wasmtime::Module>>,
+        std::sync::Mutex<vyrn_frontend::hash::QuickMap<String, wasmtime::Module>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(Default::default)
 }
@@ -2150,7 +2146,7 @@ fn run_module(
 }
 
 /// A program's type declarations by name, which reflection resolves against.
-fn type_map(p: &Program) -> std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl> {
+fn type_map(p: &Program) -> vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl> {
     (p.type_decls.iter())
         .map(|t| (t.name.clone(), t.clone()))
         .collect()
@@ -2161,7 +2157,7 @@ fn type_map(p: &Program) -> std::collections::HashMap<String, vyrn_frontend::ast
 #[cfg(feature = "host")]
 struct Prepared {
     pre: wasmtime::InstancePre<wasi::Guest<()>>,
-    types: std::sync::Arc<std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>>,
+    types: std::sync::Arc<vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>>,
     contracts: std::sync::Arc<Vec<vyrn_frontend::ast::ContractDecl>>,
 }
 
@@ -2182,7 +2178,7 @@ fn prepared(
     module: &wasmtime::Module,
     program: &Program,
 ) -> Result<std::sync::Arc<Prepared>, EngineError> {
-    type Cache = std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<Prepared>>>;
+    type Cache = std::sync::Mutex<vyrn_frontend::hash::QuickMap<String, std::sync::Arc<Prepared>>>;
     static CACHE: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     if let Some(p) = cache.lock().ok().and_then(|c| c.get(key).cloned()) {

@@ -760,9 +760,23 @@ fn uiSegRegex(spelling: String) -> String {
     return "([A-Za-z0-9._~-]|%[0-9A-Fa-f][0-9A-Fa-f])+"
 }
 
+/// The segments of a request's path, which the server's router and the browser's
+/// match one by one: none for `/`. No page matches an empty segment, so `/a/`,
+/// `//a` and a path that does not start with `/` are 404s, and a guard that
+/// compares `req.path` sees each page under one path.
+export to "./pages" fn uiSegments(path: String) -> Array<String> {
+    if path == "/" {
+        return []
+    }
+    return if path.startsWith("/") { path.substring(1, path.byteLength).split("/") } else { [""] }
+}
+
 /// The value a URL segment writes, or `None`, a 404. The text must be the one the
 /// value writes back, so a page has one address: `/users/7` and not `/users/07`.
 export to "./pages" fn uiParam<T: Parse + Show>(seg: String) -> Option<T> {
+    if seg == "" {
+        return None
+    }
     let Some(text) = urlDecode(seg) else { return None }
     let Some(v) = T.parse(text) else { return None }
     return if v.toString() == text { Some(v) } else { None }
@@ -1467,50 +1481,7 @@ gen fn uiHelperCollisions(pages: Array<UiPageInfo>) -> Array<UiErr> {
 /// it clear of page and app names.
 gen fn uiFixedRuntime() -> Code {
     // A code quote, so this Vyrn is checked when std/web/pages compiles.
-    // `uiRouteSegments` strips the query and collapses slashes; percent-decoding
-    // is `urlDecode`, in the emitted try fns.
-    return vyrn"""fn uiRouteSlice(ba: Array<UInt8>, s: Int64, e: Int64) -> String {
-    let mut acc: Array<UInt8> = []
-    let mut i = s
-    while i < e {
-        acc.push(ba[i])
-        i = i + 1
-    }
-    return match stringFromBytes(acc) {
-        Ok(v) => v,
-        Err(err) => "",
-    }
-}
-fn uiRouteSegments(path: String) -> Array<String> {
-    let ba = bytes(path)
-    let mut segs: Array<String> = []
-    let mut start = 0
-    let mut i = 0
-    let mut stop = ba.length
-    while i < ba.length {
-        if ba[i] == '?' {
-            stop = i
-            i = ba.length
-        } else {
-            i = i + 1
-        }
-    }
-    i = 0
-    while i < stop {
-        if ba[i] == '/' {
-            if i > start {
-                segs.push(uiRouteSlice(ba, start, i))
-            }
-            start = i + 1
-        }
-        i = i + 1
-    }
-    if stop > start {
-        segs.push(uiRouteSlice(ba, start, stop))
-    }
-    return segs
-}
-fn uiRouteNone(o: Option<Response>) -> Bool {
+    return vyrn"""fn uiRouteNone(o: Option<Response>) -> Bool {
     return match o {
         Some(r) => false,
         None => true,
@@ -2133,10 +2104,9 @@ gen fn uiBuildModule(
 ) -> Code {
     let mut out = vyrn"""
         import { el, text, empty, toHtmlString, Html, Attr } from "std/html"
-        import { noHead, uiDocument } from "std/web/pages"
+        import { noHead, uiDocument, uiSegments } from "std/web/pages"
         import { Route, httpRoute, GET } from "std/web/routes"
         import { Request, Response } from "std/http"
-        import { stringFromBytes } from "std/text"
 
         """
     out = out + uiVyxGenImports(pages, layouts, errors)
@@ -2395,7 +2365,7 @@ gen fn uiEmitRouteFn(pages: Array<UiPageInfo>, anyClientPage: Bool, sheet: Bool)
         """
     return vyrn"""
         export fn route(req: Request) -> Response {
-            let segs = uiRouteSegments(req.path)
+            let segs = uiSegments(req.path)
             let mut hit: Option<Response> = None
             \{body + miss}
         }
@@ -2626,47 +2596,6 @@ fn uiClientStr(j: Json, key: String) -> String {
         JObj(uiO) => "",
     }
 }
-fn uiClientSlice(ba: Array<UInt8>, s: Int64, e: Int64) -> String {
-    let mut acc: Array<UInt8> = []
-    let mut i = s
-    while i < e {
-        acc.push(ba[i])
-        i = i + 1
-    }
-    return match stringFromBytes(acc) {
-        Ok(v) => v,
-        Err(err) => "",
-    }
-}
-fn uiClientSegments(path: String) -> Array<String> {
-    let ba = bytes(path)
-    let mut segs: Array<String> = []
-    let mut start = 0
-    let mut i = 0
-    let mut stop = ba.length
-    while i < ba.length {
-        if ba[i] == '?' {
-            stop = i
-            i = ba.length
-        } else {
-            i = i + 1
-        }
-    }
-    i = 0
-    while i < stop {
-        if ba[i] == '/' {
-            if i > start {
-                segs.push(uiClientSlice(ba, start, i))
-            }
-            start = i + 1
-        }
-        i = i + 1
-    }
-    if stop > start {
-        segs.push(uiClientSlice(ba, start, stop))
-    }
-    return segs
-}
 type UiResolved = { found: Bool, hasData: Bool, lazy: Bool, page: String, title: String }
 fn uiResolveHit(hasData: Bool, lazy: Bool, page: String, title: String) -> String {
     return toJson(UiResolved { found: true, hasData: hasData, lazy: lazy, page: page.copy(), title: title.copy() })
@@ -2691,7 +2620,7 @@ fn uiClientIsLoading(uiJ: Json) -> Bool {
 }
 
 /// `uiClientMatch<n>(segs) -> Bool`: the segment count and every literal.
-/// A dynamic segment accepts any value: a data page's fetch re-runs the
+/// A dynamic segment accepts any value but an empty one: a data page's fetch re-runs the
 /// server's typed routing, and a dataless page has nothing to disagree on.
 gen fn uiClientMatchFn(p: UiPageInfo, n: Int64) -> Code {
     let mut checks = vyrn""
@@ -2700,6 +2629,13 @@ gen fn uiClientMatchFn(p: UiPageInfo, n: Int64) -> Code {
         if uiIsDynSeg(s) == false {
             checks = checks + vyrn"""
                 if segs[\{i}] != \{s} {
+                    return false
+                }
+
+                """
+        } else {
+            checks = checks + vyrn"""
+                if segs[\{i}] == "" {
                     return false
                 }
 
@@ -2729,7 +2665,7 @@ gen fn uiResolveTitleExpr(p: UiPageInfo, ns: Name) -> Code {
 }
 
 /// `resolvePage(path) -> String`: `{found, hasData, lazy, page, title}` JSON
-/// without a round trip. A dataless page renders at once, a data page
+/// without a round trip, for a path without its query. A dataless page renders at once, a data page
 /// fetches, and a miss falls back to the HTML swap.
 gen fn uiEmitResolvePage(pages: Array<UiPageInfo>) -> Code {
     let mut out = vyrn""
@@ -2758,7 +2694,7 @@ gen fn uiEmitResolvePage(pages: Array<UiPageInfo>) -> Code {
     }
     return out + vyrn"""
         export fn resolvePage(path: String) -> String {
-            let segs = uiClientSegments(path)
+            let segs = uiSegments(path)
             \{hits + vyrn"return uiResolveMiss()"}
         }
 
@@ -2770,7 +2706,7 @@ gen fn uiBuildClientModule(pages: Array<UiPageInfo>, errors: Array<UiChrome>, ki
     let mut out = vyrn"""
         import { emit, Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
         import { parseJson } from "std/json/reader"
-        import { stringFromBytes } from "std/text"
+        import { uiSegments } from "std/web/pages"
         import { vyxPageClient } from "std/vyx"
 
         """
@@ -2909,6 +2845,17 @@ test "a segment is the one text its value writes" {
     assert(uiParam<Int64>("07") == None)
     assert(uiParam<UInt8>("256") == None)
     assert(uiParam<String>("%zz") == None)
+    assert(uiParam<String>("") == None)
+}
+
+test "a path is the segments between its slashes" {
+    assertEq(uiSegments("/"), [])
+    assertEq(uiSegments("/admin/users"), ["admin", "users"])
+    assertEq(uiSegments("/admin/"), ["admin", ""])
+    assertEq(uiSegments("//admin"), ["", "admin"])
+    assertEq(uiSegments("/admin?x"), ["admin?x"])
+    assertEq(uiSegments("admin"), [""])
+    assertEq(uiSegments(""), [""])
 }
 
 test "typed-URL helper names and bodies" {
@@ -3041,5 +2988,3 @@ test "a static segment with reserved bytes is matched decoded, a plain one raw" 
         None => false,
     })
 }
-
-import { stringFromBytes } from "std/text"

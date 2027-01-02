@@ -165,7 +165,7 @@ pub fn check_and_synthesize(
     linker: Option<symbols::Linker<'_>>,
 ) -> (
     Vec<diagnostics::Diagnostic>,
-    Option<std::collections::HashSet<String>>,
+    Option<crate::hash::QuickSet<String>>,
     checker::Binders,
     Option<checker::Recorded>,
 ) {
@@ -228,7 +228,7 @@ pub fn check_and_synthesize(
     let from = program.functions.len();
     if diags.is_empty() {
         // One constructor per `where` type, unless the generated join added it.
-        let have: std::collections::HashSet<&str> =
+        let have: crate::hash::QuickSet<&str> =
             program.functions.iter().map(|f| f.name.as_str()).collect();
         let fresh: Vec<_> = ctor::constructors(&program.type_decls, &Default::default())
             .into_iter()

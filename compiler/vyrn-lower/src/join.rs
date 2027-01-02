@@ -20,7 +20,7 @@
 //! judges the joined body, and one it refuses is built as written.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use vyrn_frontend::hash::QuickSet;
 
 use vyrn_frontend::ast::{BinOp, Capability, NodeId, Type};
 use vyrn_frontend::core::check::Flow;
@@ -336,12 +336,10 @@ fn with_bodies(
     };
     let (last, between) = list[1..].split_last()?;
     whole.extend_from_slice(between);
-    let mut grows = None;
     match last {
         St::Let(to, call @ Rhs::Call { .. }) => {
             let new = place(call, *to, Some(out), body)?;
             whole.extend(new.rows);
-            grows = new.grows.map(|b| (*to, b));
         }
         s => match counted::length(s, out) {
             Some(n) => whole.extend(counted::loops(n, out, body)),
@@ -349,11 +347,6 @@ fn with_bodies(
         },
     }
     let joined = pair([before, tail], &whole, made, out, body, pass)?;
-    if let Some((to, binding)) = grows {
-        let to = &mut body.names[to.index()];
-        to.grows = true;
-        to.binding.get_or_insert(binding);
-    }
     *left = after;
     Some(joined)
 }
@@ -631,7 +624,7 @@ fn another(like: Name, body: &mut Body) -> Name {
 /// Turns each `return` of the reader `r` into a `break` that keeps its answer. For each, the
 /// row after the loops that returns the answer if a flag of its own is set.
 fn keep(r: &mut Reader, exits: &mut Exits, body: &mut Body) -> Option<Vec<St>> {
-    let mut own: HashSet<Name> = rows(&r.turn).filter_map(|(s, _)| bound(s)).collect();
+    let mut own: QuickSet<Name> = rows(&r.turn).filter_map(|(s, _)| bound(s)).collect();
     own.insert(r.x);
     let mut after = Vec::new();
     waits(r.turn.to_mut(), &own, &mut after, r.test, body)?;
@@ -648,7 +641,7 @@ fn keep(r: &mut Reader, exits: &mut Exits, body: &mut Body) -> Option<Vec<St>> {
 /// that keeps none. `None` too for a `return` in a loop inside.
 fn waits(
     ss: &mut Vec<St>,
-    own: &HashSet<Name>,
+    own: &QuickSet<Name>,
     after: &mut Vec<(Name, Vec<St>)>,
     test: Name,
     body: &mut Body,
@@ -816,7 +809,7 @@ fn released(s: &St) -> Option<Name> {
 
 /// The releases that the rows `ss` run on each path, of what they do not bind.
 fn outside(ss: &[St]) -> Vec<St> {
-    let bound: HashSet<Name> = ss.iter().filter_map(bound).collect();
+    let bound: QuickSet<Name> = ss.iter().filter_map(bound).collect();
     let mut all = Vec::new();
     for s in ss {
         match s {
@@ -1099,19 +1092,19 @@ fn bound(s: &St) -> Option<Name> {
 /// The names one of the two loops uses.
 struct Side {
     /// Bound by its own rows.
-    bound: HashSet<Name>,
+    bound: QuickSet<Name>,
     /// Bound outside, and named by a row.
-    outer: HashSet<Name>,
+    outer: QuickSet<Name>,
     /// Of those, the ones a row may change: a store, a release, and a value
     /// handed on or lent to be written.
-    stores: HashSet<Name>,
+    stores: QuickSet<Name>,
 }
 
 impl Side {
     fn of(ss: &[St], body: &Body) -> Side {
-        let mut bound = HashSet::new();
-        let mut all = HashSet::new();
-        let mut stores = HashSet::new();
+        let mut bound = QuickSet::default();
+        let mut all = QuickSet::default();
+        let mut stores = QuickSet::default();
         for (s, _) in rows(ss) {
             bound.extend(self::bound(s));
             if let St::Switch { arms, .. } = s {
@@ -1126,7 +1119,7 @@ impl Side {
             }
         }
         // A borrow reads through what it was bound to, which `all` holds too.
-        let outer: HashSet<Name> = all.difference(&bound).copied().collect();
+        let outer: QuickSet<Name> = all.difference(&bound).copied().collect();
         stores.retain(|n| outer.contains(n));
         Side {
             bound,

@@ -1,0 +1,24 @@
+import { print } from "std/io"
+
+type Index<xs: Array<T>> = Int64 where 0 <= value < xs.length
+
+fn find(names: Array<String>, name: String) -> Option<Index<names>> {
+    for i in 0..names.length {
+        if names[i] == name {
+            return Some(i)
+        }
+    }
+    return None
+}
+
+fn nameAt(names: Array<String>, i: Index<names>) -> String {
+    return names[i].copy()
+}
+
+fn main() -> Int64 {
+    let names = ["Ada", "Grace"]
+    if let Some(i) = find(names, "Grace") {
+        print(nameAt(names, i))
+    }
+    return 0
+}

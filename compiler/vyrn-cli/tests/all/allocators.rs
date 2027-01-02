@@ -25,7 +25,7 @@ fn run(file: &Path) -> (Option<i32>, String, String) {
 
 #[test]
 fn a_value_keeps_its_memory_after_its_region() {
-    let want = "page of 10 row 9-0-1-2-3 9\npage of 2 row 1-0-1-2-3\npage of 3! none\nrow 4-0-1-2-3\n8 279\n";
+    let want = "page of 10 row 9-0-1-2-3 9\npage of 2 row 1-0-1-2-3\npage of 3! none\nrow 4-0-1-2-3\n8 237\n";
     let got = run(&program("ways_out.vyrn"));
     assert_eq!(got, (Some(0), want.to_string(), String::new()));
     let hosts = on_every_host(&program(""), "ways_out.vyrn");

@@ -1,0 +1,24 @@
+import { print } from "std/io"
+
+type Board = { width: Int64, cells: Array<Int64> }
+
+impl Index for Board {
+    fn at(self, p: (Int64, Int64)) -> read Int64 {
+        return self.cells[p.1 * self.width + p.0]
+    }
+}
+
+impl IndexStore for Board {
+    fn atSet(modify self, p: (Int64, Int64)) -> modify Int64 {
+        return self.cells[p.1 * self.width + p.0]
+    }
+}
+
+fn main() -> Int64 {
+    let mut board = Board { width: 3, cells: [0, 0, 0, 0, 0, 0] }
+    board[(2, 1)] = 7
+    board[(2, 1)] += 1
+    print(board[(2, 1)])
+    print(board.cells)
+    return 0
+}

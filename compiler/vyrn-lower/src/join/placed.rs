@@ -2,7 +2,7 @@
 //! names.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::{Capability, NodeId, Type};
 use vyrn_frontend::core::check::{Check, Guard, Raises, Why};
@@ -17,9 +17,6 @@ pub(super) struct Placed {
     pub(super) rows: Vec<St>,
     /// The row that makes the answer an empty array, if one does.
     pub(super) made: Option<usize>,
-    /// If the answer is a text its rows append to in place ([`NameInfo::grows`]), the
-    /// binding the emitter keeps the text's ownership word by.
-    pub(super) grows: Option<NodeId>,
 }
 
 /// The rows of the function the call `rhs` runs, which end with its answer in `to`.
@@ -123,11 +120,9 @@ fn put(called: &Called, to: Name, gone: Option<Name>, body: &mut Body) -> Option
     let made =
         |s: &St| matches!(s, St::Let(n, Rhs::Make(Ctor::Array, vs)) if *n == to && vs.is_empty());
     let at = stmts.iter().position(made);
-    let answer = of.names.get(out.index());
     Some(Placed {
         rows: stmts,
         made: at,
-        grows: answer.filter(|a| a.grows).and_then(|a| a.binding),
     })
 }
 
@@ -386,14 +381,14 @@ fn binds(ss: &[St]) -> Vec<Name> {
 
 /// Names for a copy of rows, each new in the body.
 pub(super) struct Fresh<'a> {
-    to: HashMap<Name, Name>,
+    to: QuickMap<Name, Name>,
     names: &'a mut Vec<NameInfo>,
 }
 
 impl<'a> Fresh<'a> {
     fn of(names: &'a mut Vec<NameInfo>) -> Self {
         Fresh {
-            to: HashMap::new(),
+            to: QuickMap::default(),
             names,
         }
     }

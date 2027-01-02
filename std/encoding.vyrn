@@ -99,6 +99,7 @@ fn b64Alphabet() -> Array<UInt8> {
 
 /// The value of a base64 digit, or `-1`. Arithmetic, since a reverse table would be built on every call.
 fn b64Val(c: UInt8) -> Int64 {
+    // vyrn-ignore style/if-chain: a `match` on ranges takes more steps per byte
     if c >= 'A' && c <= 'Z' {
         return Int64(c) - 65
     }
@@ -236,6 +237,7 @@ export fn base64UrlDecode(s: String) -> Option<Array<UInt8>> {
 
 /// The unreserved set (RFC 3986 section 2.3). `+` is not a space in either direction.
 fn urlUnreserved(c: UInt8) -> Bool {
+    // vyrn-ignore style/if-chain: a `match` on ranges takes more steps per byte
     if c >= 'a' && c <= 'z' {
         return true
     }
@@ -290,6 +292,65 @@ export fn urlDecode(s: String) -> Option<String> {
         }
     }
     return decoded(out)
+}
+
+/// The path `s` of a request as `Request.path` spells it: an escape of an
+/// unreserved character is that character, any other escape has upper-case digits,
+/// and a byte above ASCII is its escape (RFC 3986, section 6.2.2). A path with a
+/// `%` that starts no escape stays as it is: decoding the `%36` of `%%361` would
+/// make the escape `%61`.
+export to "std/web/http-messages" fn urlPath(s: String) -> String {
+    let b = bytes(s)
+    if !b.any(c -> c == '%' || c > 127) {
+        return s.copy()
+    }
+    let mut out: Array<UInt8> = []
+    let mut i = 0
+    while i < b.length {
+        let mut c = b[i]
+        let escaped = c == '%'
+        if escaped {
+            let hi = if i + 2 < b.length { hexVal(b[i + 1]) } else { -1 }
+            let lo = if i + 2 < b.length { hexVal(b[i + 2]) } else { -1 }
+            if hi < 0 || lo < 0 {
+                return s.copy()
+            }
+            c = UInt8(hi * 16 + lo)
+            i = i + 2
+        }
+        if escaped && !urlUnreserved(c) || c > 127 {
+            out.push('%')
+            out.push(hexDigitUpper(c >> 4))
+            out.push(hexDigitUpper(c & 15))
+        } else {
+            out.push(c)
+        }
+        i = i + 1
+    }
+    return ascii(out)
+}
+
+test "a path has one spelling" {
+    let rows = [
+        ["", ""],
+        ["/", "/"],
+        ["/admin", "/admin"],
+        ["/%61dmin", "/admin"],
+        ["/%41%7A%30%2d%2E%5f%7e", "/Az0-._~"],
+        ["/a%2fb%2Fc", "/a%2Fb%2Fc"],
+        ["/caf%c3%a9", "/caf%C3%A9"],
+        ["/caf\u{e9}", "/caf%C3%A9"],
+        ["/%2561", "/%2561"],
+        ["/%", "/%"],
+        ["/%6", "/%6"],
+        ["/%zz%61", "/%zz%61"],
+        ["/%%361", "/%%361"],
+        ["//a/?+%2B", "//a/?+%2B"],
+    ]
+    for r in rows {
+        assertEq(urlPath(r[0]), r[1])
+        assertEq(urlPath(r[1]), r[1])
+    }
 }
 
 test "hex is two lowercase digits a byte, and reads either case back" {

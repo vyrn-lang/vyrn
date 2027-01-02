@@ -1,0 +1,22 @@
+import { print } from "std/io"
+import { Set } from "std/collections/set"
+import { Graph } from "std/graph"
+
+fn main() -> Int64 {
+    let mut roads: Graph<String> = Graph.new()
+    roads.connect("Kyiv", "Lviv", 540.0)
+    roads.connect("Kyiv", "Odesa", 475.0)
+    roads.connect("Lviv", "Krakow", 330.0)
+    roads.connect("Lviv", "Odesa", 795.0)
+    let ports: Set<String> = ["Odesa", "Gdansk"]
+    if let Some(path) = roads.nearest("Krakow", city -> ports.has(city)) {
+        print(String.join(path.places, " > "))
+    }
+    let short = roads.filterLinks(road -> road.cost < 600.0)
+    if let Some(path) = short.shortestPath("Odesa", "Krakow") {
+        print(String.join(path.places, " > "))
+    }
+    let around = roads.filterPlaces(city -> city != "Lviv")
+    print(String.join(around.breadthFirst("Odesa"), " > "))
+    return 0
+}

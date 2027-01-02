@@ -5,12 +5,15 @@
 - [std/arrays/fixed](std/arrays/fixed.md) — Fixed-length inline arrays built from shorter ones, apart from `std/arrays` so
 - [std/assert](std/assert.md) — `panic`, which ends the program, and the checks a `test` block runs.
 - [std/bigint](std/bigint.md) — `BigInt`, an integer of any size: its arithmetic never wraps, traps on
+- [std/binary](std/binary.md) — A reader and a writer for binary files and messages: each keeps its position, so a format is
 - [std/bytes](std/bytes.md) — Whole numbers in an array of bytes, at any offset and in either byte order.
 - [std/cli](std/cli.md) — The command line is a record type, and `@cli` writes its parser and help.
 - [std/codekit](std/codekit.md) — What the components in `std/codekit` share, and the folder itself: code, a diff, Markdown and
+- [std/collections/bit-set](std/collections/bit-set.md) — `BitSet`, a set of whole numbers from 0 up that takes one bit for each number.
 - [std/collections/columns](std/collections/columns.md) — A record type laid out as one array per field.
 - [std/collections/deque](std/collections/deque.md) — `Deque<T>`, a queue with two ends: values go in and come out at the front or at the back.
 - [std/collections/heap](std/collections/heap.md) — `Heap<T>`, a priority queue: the smallest value is always the next one out.
+- [std/collections/ring](std/collections/ring.md) — `Ring<T>`, the last values of a stream: at a fixed size, each new value replaces the oldest.
 - [std/collections/set](std/collections/set.md) — `Set<K>`, a collection that holds each value once and keeps the order in
 - [std/collections/slots](std/collections/slots.md) — A generational slab over `Array`, in Vyrn.
 - [std/collections/small-array](std/collections/small-array.md) — `SmallArray<T, N>`, an array that keeps its first `N` elements in the value
@@ -51,6 +54,7 @@
 - [std/generator/text-scanner](std/generator/text-scanner.md) — One comment- and string-aware cursor over foreign text (CSS, ICU
 - [std/geometry](std/geometry.md) — Shapes in a plane and in space: the nearest place of one to a point, where a ray meets it, and the box around it.
 - [std/geometry/nearby](std/geometry/nearby.md) — Finds which of many shapes are near a place, within a box or first on a ray, without looking at each.
+- [std/generator/vyrn-hints](std/generator/vyrn-hints.md) — A rule for Vyrn code that `vyrn check` reports only where a project asks for it.
 - [std/gpu](std/gpu.md) — The machine's GPU as a device, with the results the CPU gives.
 - [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
@@ -58,6 +62,7 @@
 - [std/gpu/rearrange](std/gpu/rearrange.md) — Running folds, filters and sorts of arrays on a device, which stay there. Each is a `parallel`
 - [std/gpu/spirv](std/gpu/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
+- [std/graph](std/graph.md) — Graphs: places with links between them, the order they depend on each other, and the shortest
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.
 - [std/graphics/font](std/graphics/font.md) — Reads TrueType and OpenType fonts and draws their glyphs.
 - [std/graphics/gltf](std/graphics/gltf.md) — Reads 3D models from glTF 2.0 files, the open standard for finished models: their triangles, materials
@@ -164,7 +169,7 @@
 - [std/web/forms](std/web/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/web/graphql](std/web/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/web/live-routes](std/web/live-routes.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
-- [std/web/openapi](std/web/openapi.md) — The contract as an OpenAPI 3.1 document, built from
+- [std/web/openapi](std/web/openapi.md) — The procedures that `std/web/rpc` mounts as an OpenAPI 3.1 document.
 - [std/web/pages](std/web/pages.md) — File-based routing as a generator: `pages(dir)` scans a
 - [std/web/routes](std/web/routes.md) — The REST projection: hand-written routes over the same
 - [std/web/rpc](std/web/rpc.md) — Typed RPC as a library, built on generator imports.

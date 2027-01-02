@@ -182,7 +182,7 @@ impl Implied<'_> {
     /// Whether the arguments `ty` gives the parameters of `imp` meet their
     /// bounds.
     fn fits(&self, imp: &ImplBlock, ty: &Type, here: &Option<Name>, asks: &mut Vec<Ask>) -> bool {
-        let mut solved = std::collections::HashMap::new();
+        let mut solved = crate::hash::QuickMap::default();
         crate::types::solve_param(&imp.ty, ty, &mut solved);
         imp.type_bounds
             .iter()

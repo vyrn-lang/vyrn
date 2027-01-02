@@ -10,9 +10,9 @@ use crate::ast::{
     Arg, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, NodeMap, Numbering, Program, Step,
     Stmt, Type, TypeDecl,
 };
+use crate::hash::{QuickMap, QuickSet};
 use crate::types::{Bound, Impls};
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
 
 /// The element-place primitive `@slot(container, index)`: the element or the
 /// key a built-in container's `nth` reads, in place. Unspellable; a projection
@@ -41,6 +41,10 @@ pub fn is_place_read(e: &Expr) -> bool {
 /// or an argument of an inlined projection. Such a `let` reads the name or the
 /// place it is given, as a call's `read` parameter does.
 pub const OPERAND: &str = "@p";
+
+/// What the name of a temporary for a `consume` argument of an inlined projection
+/// starts with.
+const TAKEN: &str = "@c";
 
 /// One access site's lowering: statements to run first, then the place.
 #[derive(Debug, Clone)]
@@ -73,13 +77,6 @@ pub fn arms(e: &Expr) -> Vec<&Expr> {
         Some((_, [a, b])) => [arms(a), arms(b)].concat(),
         None => vec![e],
     }
-}
-
-/// Whether `ty` indexes through the seeded row rather than a user `impl`:
-/// std/types/builtins implements `Index` for it. It allocates nothing, because
-/// every `a[i]` asks it.
-pub fn is_builtin_container(ty: &Type) -> bool {
-    *ty == Type::Err || crate::prelude::keyed(crate::prelude::Role::Index, ty).is_some()
 }
 
 /// The projection expansions of one compile: one tree per access site, which
@@ -194,8 +191,8 @@ type Key = (NodeId, String, String);
 
 #[derive(Default)]
 struct Tables {
-    sites: HashMap<Key, &'static Projection>,
-    optional: HashMap<Key, &'static OptionalProjection>,
+    sites: QuickMap<Key, &'static Projection>,
+    optional: QuickMap<Key, &'static OptionalProjection>,
     /// Store expansions, keyed by the index node: `a[i] = v` has no receiver
     /// node, only the temporary [`Expansions::store_index`] synthesizes.
     stores: NodeMap<&'static Block>,
@@ -206,7 +203,7 @@ struct Tables {
     /// for, one per type it was expected as. See [`Expansions::from_items`].
     arrays: NodeMap<Vec<(Type, &'static Expr)>>,
     /// How many nodes each expansion unit holds.
-    used: HashMap<u32, u32>,
+    used: QuickMap<u32, u32>,
     /// Whether [`Expansions::seal`] holds the table: no tree may be made.
     sealed: bool,
 }
@@ -246,8 +243,8 @@ impl Tables {
 /// through [`Tables::expand`] and keeps it when `ex` is shared.
 fn memo<T>(
     ex: &Expansions,
-    get: fn(&Tables) -> &HashMap<Key, &'static T>,
-    get_mut: fn(&mut Tables) -> &mut HashMap<Key, &'static T>,
+    get: fn(&Tables) -> &QuickMap<Key, &'static T>,
+    get_mut: fn(&mut Tables) -> &mut QuickMap<Key, &'static T>,
     key: Key,
     line: usize,
     build: impl FnOnce(&str) -> Result<T, String>,
@@ -269,25 +266,46 @@ fn memo<T>(
     Ok(tree)
 }
 
-/// The place `e` is a field or an element of.
+/// The place `e` is a field, an element or a given place of.
 fn inner(e: &Expr) -> Option<&Expr> {
     match e {
         Expr::Field { expr, .. } => Some(expr),
         Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
             args.first()
         }
+        _ => member_call(e).and_then(|(_, args)| args.first()),
+    }
+}
+
+/// The member and the operands of each step of the place `recv` a program wrote
+/// that a projection may give, `x[i]` or `x.entry(k)`, the last step first, with
+/// the number of steps after it.
+fn given(recv: &Expr) -> impl Iterator<Item = (usize, &str, &[Expr])> {
+    (std::iter::successors(Some(recv), |e| inner(e)).enumerate()).filter_map(|(after, e)| match e {
+        Expr::Call { name, args, .. } if name == AT && args.len() == 2 => {
+            Some((after, "atSet", &args[..]))
+        }
+        _ => member_call(e).map(|(name, args)| (after, name, args)),
+    })
+}
+
+/// The member and the operands of `e`, where it is the call `x.entry(k)` of a
+/// member that may give a place.
+pub fn member_call(e: &Expr) -> Option<(&str, &[Expr])> {
+    match e {
+        Expr::Call {
+            name,
+            args,
+            form: crate::ast::CallForm::Method,
+            ..
+        } if !name.starts_with('@') && !args.is_empty() => Some((name, args)),
         _ => None,
     }
 }
 
-/// The operands of each `x[i]` step of the place `recv` a program wrote, the
-/// last step first, with the number of steps after it.
-fn indexed(recv: &Expr) -> impl Iterator<Item = (usize, &[Expr])> {
-    (std::iter::successors(Some(recv), |e| inner(e)).enumerate()).filter_map(|(after, e)| match e {
-        Expr::Call { name, args, .. } if name == AT && args.len() == 2 => Some((after, &args[..])),
-        _ => None,
-    })
-}
+/// The name a statement's value reads the place its member gives by, in
+/// [`Step::Member`]'s store.
+pub const GIVEN: &str = "@given";
 
 impl Expansions {
     /// Returns the expansion an access site lowers through. `None` means the site keeps its
@@ -430,7 +448,7 @@ impl Expansions {
     /// trees here. The nodes keep their ids.
     pub(crate) fn rewrite(
         &self,
-        units: &std::collections::HashSet<u32>,
+        units: &crate::hash::QuickSet<u32>,
         mut f: impl FnMut(&mut Block),
     ) {
         fn put<T: Clone>(at: &mut &'static T, write: impl FnOnce(&mut T)) {
@@ -578,6 +596,7 @@ impl Expansions {
                     temps.push(Stmt::let_(tmp.clone(), i.clone(), line));
                     Expr::call(AT, vec![e, Expr::var(tmp, line)], line)
                 }
+                Step::Member(_) => unreachable!("a store through a member is [`store_member`]'s"),
             });
         let m = member(impls, Some(aty), "atSet");
         let args = std::slice::from_ref(index);
@@ -628,6 +647,71 @@ impl Expansions {
         Ok(Some(blk))
     }
 
+    /// Returns the statements a store into the place the member call `at` gives
+    /// runs as: what the member does first, then the store of `value` at the
+    /// steps `rest` below that place. `value` reads the place as [`GIVEN`].
+    /// `None` where no member of the receiver's type `ty` gives a place to write.
+    pub fn store_member(
+        &self,
+        impls: &Impls,
+        at: &Expr,
+        rest: &[Step],
+        value: &Expr,
+        ty: &Type,
+    ) -> Result<Option<&'static Block>, String> {
+        if let Some(b) = self.stored(at) {
+            return Ok(Some(b));
+        }
+        let Some((name, args)) = member_call(at) else {
+            return Ok(None);
+        };
+        let writes = |m: &Member| {
+            (m.f.params.first()).is_some_and(|p| p.capability == crate::ast::Capability::Modify)
+        };
+        let Some(m) = member(impls, Some(ty), name).filter(|(_, m)| writes(m)) else {
+            return Ok(None);
+        };
+        let line = at.line();
+        let site = self.site_at(at.id(), Some(m), name, &args[0], &args[1..], line)?;
+        let Some(p) = site else {
+            return Ok(None);
+        };
+        // A member that gives what another member gives stores through that one, and
+        // `value` reads the place by what the last of them gives.
+        let inner = (crate::parser::place_steps(&p.place))
+            .is_some_and(|(_, _, steps)| steps.iter().any(|s| matches!(s, At::Member(_))));
+        let (mut to, mut below) = (Expr::var(GIVEN, line), p.place.clone());
+        if inner {
+            to = p.place.clone();
+            crate::parser::once_given(&mut below);
+        }
+        let Some(store) = stored_at(&to, rest, value, line) else {
+            return Ok(None);
+        };
+        let mut last = Block {
+            id: Id::NEW,
+            stmts: vec![store],
+        };
+        subst_block(
+            &mut last,
+            &QuickMap::from_iter([(GIVEN.to_string(), below)]),
+        );
+        let mut stmts = p.prologue.clone();
+        stmts.append(&mut last.stmts);
+        let mut t = self.write();
+        let id = Id::NEW;
+        let blk = t.expand(
+            at.id(),
+            line,
+            |_| Ok(Block { id, stmts }),
+            |b, n| n.block(b),
+        )?;
+        if self.shared {
+            t.stores.insert(at.id(), blk);
+        }
+        Ok(Some(blk))
+    }
+
     /// Returns the `atSet` expansion a removal's receiver `recv` lowers through, and
     /// the number of path steps after the projected one. The projected step is the
     /// last one that indexes a user container; the expansion's place, with those
@@ -640,9 +724,9 @@ impl Expansions {
         ty: impl Fn(&Expr) -> Option<Type>,
         line: usize,
     ) -> Result<Option<(usize, &'static Projection)>, String> {
-        for (after, args) in indexed(recv) {
+        for (after, member, args) in given(recv) {
             if let Some(t) = ty(&args[0]) {
-                let site = self.site(impls, Some(&t), "atSet", &args[0], &args[1..], line)?;
+                let site = self.site(impls, Some(&t), member, &args[0], &args[1..], line)?;
                 if let Some(p) = site {
                     return Ok(Some((after, p)));
                 }
@@ -660,9 +744,9 @@ impl Expansions {
         recv: &Expr,
         ty: impl Fn(&Expr) -> Option<Type>,
     ) -> Option<&'static Projection> {
-        indexed(recv).find_map(|(_, args)| {
-            let (key, _) = member(impls, Some(&ty(&args[0])?), "atSet")?;
-            let at = (args[0].id(), key, "atSet".to_string());
+        given(recv).find_map(|(_, name, args)| {
+            let (key, _) = member(impls, Some(&ty(&args[0])?), name)?;
+            let at = (args[0].id(), key, name.to_string());
             self.read().sites.get(&at).copied()
         })
     }
@@ -681,7 +765,7 @@ impl Expansions {
             .chain([leaf])
             .enumerate()
             .find_map(|(k, s)| match s {
-                Step::Index(i) => self.stored(i).map(|b| (k, b)),
+                Step::Index(i) | Step::Member(i) => self.stored(i).map(|b| (k, b)),
                 Step::Field(..) => None,
             })
     }
@@ -716,7 +800,7 @@ impl Expansions {
 
 /// The store of `value` at the steps `rest` below `place`. Where an `if` picks
 /// the place, each arm stores into its own. `None` where a place has no address.
-fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
+pub(crate) fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
     if let Some((cond, [a, b])) = choice(place) {
         let arm = |p| {
             Some(Block {
@@ -796,19 +880,30 @@ impl Member<'_> {
     /// The type of the place it yields at the receiver.
     fn gives(&self) -> Option<Type> {
         let (imp, recv) = self.of.as_ref()?;
-        let mut solved: HashMap<String, Bound> = HashMap::new();
+        let mut solved: QuickMap<String, Bound> = QuickMap::default();
         crate::types::solve_param(&imp.ty, recv, &mut solved);
         Some(crate::types::substitute(&self.f.ret, &solved))
+    }
+
+    /// The type of a parameter declared as `ty`, where the receiver's type fixes it: an
+    /// argument bound before the body is checked against it, as at a call.
+    fn takes(&self, ty: &Type) -> Option<Type> {
+        let (imp, recv) = self.of.as_ref()?;
+        let mut solved: QuickMap<String, Bound> = QuickMap::default();
+        crate::types::solve_param(&imp.ty, recv, &mut solved);
+        let mut open = false;
+        crate::types::each_param(ty, &mut |n| open |= !solved.contains_key(n));
+        (!open).then(|| crate::types::substitute(ty, &solved))
     }
 
     /// Writes the impl's type parameters in `body` as what the receiver's type
     /// fixes them to, and gives `map` the value of each const parameter: the
     /// caller's names do not include them.
-    fn fix(&self, body: &mut Block, map: &mut HashMap<String, Expr>, line: usize) {
+    fn fix(&self, body: &mut Block, map: &mut QuickMap<String, Expr>, line: usize) {
         let Some((imp, recv)) = self.of.as_ref().filter(|(i, _)| !i.type_params.is_empty()) else {
             return;
         };
-        let mut solved: HashMap<String, Bound> = HashMap::new();
+        let mut solved: QuickMap<String, Bound> = QuickMap::default();
         crate::types::solve_param(&imp.ty, recv, &mut solved);
         for p in &imp.type_params {
             let value = match solved.get(&p.name) {
@@ -895,19 +990,23 @@ fn substituted(
         ));
     }
     let mut body = f.body.written().expect("a projection is written").clone();
+    // Another module's lines are none of the caller's file.
+    if f.module.is_some() {
+        moved_to(&mut body, line);
+    }
     // One tag per inline: the prologue lands in the caller's block, so
     // `s[j] = s[k]` would otherwise bind one name twice and read the wrong
     // element.
     // A `let n` inside a projection must not capture a caller's `n`, or be
     // captured by it.
-    let mut rename: HashMap<String, String> = HashMap::new();
+    let mut rename: QuickMap<String, String> = QuickMap::default();
     collect_bindings(&body, tag, &mut rename);
     if !rename.is_empty() {
         rename_uses(&mut body, &rename);
         rename_bindings(&mut body, &rename);
     }
 
-    let mut map: HashMap<String, Expr> = HashMap::new();
+    let mut map: QuickMap<String, Expr> = QuickMap::default();
     m.fix(&mut body, &mut map, line);
 
     // A use under a lambda or a loop runs once per call or turn, so only an
@@ -927,11 +1026,23 @@ fn substituted(
     }
     map.insert("self".to_string(), place);
     for (i, (p, a)) in f.params[1..].iter().zip(args).enumerate() {
-        if once(&p.name) && !args[i..].iter().any(calls) {
+        let ty = m.takes(&p.ty);
+        // A declared type may have a rule, which the binding checks as a call does.
+        let ruled = matches!(ty, Some(Type::Named(_)));
+        if once(&p.name) && !ruled && !args[i..].iter().any(calls) {
             map.insert(p.name.to_string(), a.clone());
         } else {
-            let tmp = format!("{OPERAND}{tag}.{}", p.name);
-            prologue.push(Stmt::let_(tmp.clone(), a.clone(), line));
+            // The body takes a `consume` argument over, as a `let` does.
+            let kind = match p.capability {
+                crate::ast::Capability::Consume => TAKEN,
+                _ => OPERAND,
+            };
+            let tmp = format!("{kind}{tag}.{}", p.name);
+            let mut held = Stmt::let_(tmp.clone(), a.clone(), line);
+            if let Stmt::Let { ty: t, .. } = &mut held {
+                *t = ty;
+            }
+            prologue.push(held);
             map.insert(p.name.to_string(), Expr::var(tmp, line));
         }
     }
@@ -1073,7 +1184,7 @@ pub const FOR_INDEX: &str = "@i.i";
 /// Maps every binding a projection body introduces to an unspellable name.
 /// Lambda parameters and pattern binders count: [`subst_block`] walks through
 /// lambdas, so an unrenamed `|i| i + 1` would have its `i` substituted.
-fn collect_bindings(b: &Block, tag: &str, out: &mut HashMap<String, String>) {
+fn collect_bindings(b: &Block, tag: &str, out: &mut QuickMap<String, String>) {
     crate::ast::each_binding(b, &mut |n| {
         out.insert(n.to_string(), format!("@b{tag}.{n}"));
     });
@@ -1082,13 +1193,13 @@ fn collect_bindings(b: &Block, tag: &str, out: &mut HashMap<String, String>) {
 /// Renames each read and store of a name through `map` where a binding of the
 /// body holds the name, so a parameter of the same spelling keeps its name.
 /// Runs before [`rename_bindings`], whose scopes it reads by the old names.
-fn rename_uses(b: &mut Block, map: &HashMap<String, String>) {
+fn rename_uses(b: &mut Block, map: &QuickMap<String, String>) {
     crate::body_scope_descent!(UseVisit, use_block, use_stmt, use_expr, mut);
 
-    struct Uses<'a>(&'a HashMap<String, String>);
+    struct Uses<'a>(&'a QuickMap<String, String>);
 
     impl Uses<'_> {
-        fn put(&self, n: &mut String, locals: &std::collections::HashSet<String>) {
+        fn put(&self, n: &mut String, locals: &crate::hash::QuickSet<String>) {
             if !locals.contains(n.as_str()) {
                 return;
             }
@@ -1099,7 +1210,7 @@ fn rename_uses(b: &mut Block, map: &HashMap<String, String>) {
     }
 
     impl UseVisit for Uses<'_> {
-        fn stmt(&mut self, s: &mut Stmt, locals: &std::collections::HashSet<String>) {
+        fn stmt(&mut self, s: &mut Stmt, locals: &crate::hash::QuickSet<String>) {
             match s {
                 Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } => {
                     self.put(name, locals)
@@ -1108,7 +1219,7 @@ fn rename_uses(b: &mut Block, map: &HashMap<String, String>) {
             }
         }
 
-        fn expr(&mut self, e: &mut Expr, locals: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &mut Expr, locals: &crate::hash::QuickSet<String>) -> bool {
             if let Expr::Var { name, .. } = e {
                 self.put(name, locals);
             }
@@ -1116,16 +1227,16 @@ fn rename_uses(b: &mut Block, map: &HashMap<String, String>) {
         }
     }
 
-    use_block(b, &mut std::collections::HashSet::new(), &mut Uses(map));
+    use_block(b, &mut crate::hash::QuickSet::default(), &mut Uses(map));
 }
 
 /// Renames the declaration side of each binding through `map`; [`rename_uses`]
 /// renames the uses.
-fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
+fn rename_bindings(b: &mut Block, map: &QuickMap<String, String>) {
     crate::body_scope_descent!(RenameVisit, ren_block, ren_stmt, ren_expr, mut);
 
     /// A name the map does not hold (module state) is left alone.
-    struct Rename<'a>(&'a HashMap<String, String>);
+    struct Rename<'a>(&'a QuickMap<String, String>);
 
     impl Rename<'_> {
         fn put(&self, n: &mut String) {
@@ -1139,7 +1250,7 @@ fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
         // `collect_bindings` already tagged every name, so no scope is needed.
         const SCOPED: bool = false;
 
-        fn stmt(&mut self, s: &mut Stmt, _: &std::collections::HashSet<String>) {
+        fn stmt(&mut self, s: &mut Stmt, _: &crate::hash::QuickSet<String>) {
             match s {
                 Stmt::Let { name, .. } => self.put(name),
                 Stmt::ForIn { var, .. } => self.put(var),
@@ -1147,7 +1258,7 @@ fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
             }
         }
 
-        fn expr(&mut self, e: &mut Expr, _: &std::collections::HashSet<String>) -> bool {
+        fn expr(&mut self, e: &mut Expr, _: &crate::hash::QuickSet<String>) -> bool {
             if let Expr::Lambda { params, .. } = e {
                 for p in params.iter_mut() {
                     self.put(&mut p.binder.name);
@@ -1160,7 +1271,7 @@ fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
             &mut self,
             a: &mut crate::ast::MatchArm,
             _: usize,
-            _: &std::collections::HashSet<String>,
+            _: &crate::hash::QuickSet<String>,
         ) {
             for (b, of) in &mut a.alias {
                 self.put(&mut b.name);
@@ -1172,7 +1283,7 @@ fn rename_bindings(b: &mut Block, map: &HashMap<String, String>) {
         }
     }
 
-    ren_block(b, &mut std::collections::HashSet::new(), &mut Rename(map));
+    ren_block(b, &mut crate::hash::QuickSet::default(), &mut Rename(map));
 }
 
 /// How many times `name` is read in `b`; a read in a lambda body counts only
@@ -1200,7 +1311,7 @@ fn is_under_loop(b: &Block, name: &str) -> bool {
     })
 }
 
-fn subst_block(b: &mut Block, map: &HashMap<String, Expr>) {
+fn subst_block(b: &mut Block, map: &QuickMap<String, Expr>) {
     let mut f = |e: &mut Expr| {
         if let Expr::Var { name, .. } = e {
             if let Some(r) = map.get(name) {
@@ -1212,11 +1323,11 @@ fn subst_block(b: &mut Block, map: &HashMap<String, Expr>) {
     crate::body_scope_descent!(StoreVisit, into_block, into_stmt, into_expr, mut);
 
     /// A store's root is a name of the statement, not an expression.
-    struct Into<'a>(&'a HashMap<String, Expr>);
+    struct Into<'a>(&'a QuickMap<String, Expr>);
 
     impl StoreVisit for Into<'_> {
         const SCOPED: bool = false;
-        fn stmt(&mut self, s: &mut Stmt, _: &std::collections::HashSet<String>) {
+        fn stmt(&mut self, s: &mut Stmt, _: &crate::hash::QuickSet<String>) {
             if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } = s {
                 if let Some((_, root, steps)) =
                     (self.0.get(name)).and_then(crate::parser::place_steps)
@@ -1227,7 +1338,7 @@ fn subst_block(b: &mut Block, map: &HashMap<String, Expr>) {
         }
     }
 
-    into_block(b, &mut std::collections::HashSet::new(), &mut Into(map));
+    into_block(b, &mut crate::hash::QuickSet::default(), &mut Into(map));
 }
 
 /// Makes the store `s` write below the place `steps` name from `root`.
@@ -1269,12 +1380,37 @@ pub fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Expr)) {
 
     impl<F: FnMut(&mut Expr)> ExprVisit for Innermost<'_, F> {
         const SCOPED: bool = false;
-        fn after_expr(&mut self, e: &mut Expr, _: &std::collections::HashSet<String>) {
+        fn after_expr(&mut self, e: &mut Expr, _: &crate::hash::QuickSet<String>) {
             (self.0)(e)
         }
     }
 
-    expr_block(b, &mut std::collections::HashSet::new(), &mut Innermost(f));
+    expr_block(b, &mut crate::hash::QuickSet::default(), &mut Innermost(f));
+}
+
+/// Moves every statement and expression of `b` to `line`, so a refusal of a body that
+/// stands at a site names the site. A `panic` keeps its line, as it carries the file it
+/// was written in.
+fn moved_to(b: &mut Block, line: usize) {
+    crate::body_scope_descent!(MoveVisit, move_block, move_stmt, move_expr, mut);
+
+    struct To(usize);
+
+    impl MoveVisit for To {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &QuickSet<String>) {
+            s.move_to(self.0);
+        }
+        fn after_expr(&mut self, e: &mut Expr, _: &QuickSet<String>) {
+            let to = match e {
+                Expr::Call { name, line, .. } if name == crate::ast::PANIC_AT => *line,
+                _ => self.0,
+            };
+            e.move_to(to);
+        }
+    }
+
+    move_block(b, &mut QuickSet::default(), &mut To(line));
 }
 
 /// [`walk_block`] over every expression a program holds: functions, impl
@@ -1366,7 +1502,8 @@ pub fn place_root(e: &Expr) -> Option<String> {
         Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
             place_root(&args[0])
         }
-        _ => None,
+        // What another member gives of a place below the root.
+        _ => member_call(e).and_then(|(_, args)| place_root(&args[0])),
     }
 }
 
@@ -1397,14 +1534,14 @@ pub fn all(p: &Program) -> impl Iterator<Item = (&ImplBlock, &Function)> {
 /// ([`crate::own::Ownership::place_names`]): an element read either way. A
 /// name is an element read at every site, whatever the receiver: that only
 /// widens a borrow verdict.
-pub fn projection_call(name: &str, places: &HashSet<String>) -> bool {
+pub fn projection_call(name: &str, places: &QuickSet<String>) -> bool {
     name == AT || places.contains(name)
 }
 
 /// Returns the place an element read looks into, as `(root name, quoted
 /// path)`: `xs[i].key` is `("xs", "xs[i].key")`. [`crate::ast::place_path`]
 /// answers `None` for these, because `xs[i]` is a call to `@at`.
-pub fn element_path(e: &Expr, places: &HashSet<String>) -> Option<(String, String)> {
+pub fn element_path(e: &Expr, places: &QuickSet<String>) -> Option<(String, String)> {
     match e {
         Expr::Call { name, args, .. } if projection_call(name, places) => {
             let a = args.first()?;
@@ -1433,6 +1570,9 @@ pub fn path_text(root: &str, steps: &[Step]) -> String {
         match step {
             Step::Field(f, _) => text.push_str(&format!(".{f}")),
             Step::Index(i) => text.push_str(&format!("[{}]", index_text(Some(i)))),
+            Step::Member(at) => {
+                text.extend(member_call(at).map(|(name, _)| format!(".{name}(..)")));
+            }
         }
     }
     text
@@ -1458,8 +1598,8 @@ fn index_text(e: Option<&Expr>) -> String {
 /// Returns the names a call can read as a user projection: `program`'s
 /// projection names that no function has. The checker types `x.f(..)` as an
 /// access only where no function is named `f`, so a function always wins.
-pub fn place_names(program: &Program) -> HashSet<String> {
-    let fns: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+pub fn place_names(program: &Program) -> QuickSet<String> {
+    let fns: QuickSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
     (all(program).map(|(_, f)| &f.name))
         .filter(|n| !fns.contains(n.as_str()))
         .map(Name::to_string)

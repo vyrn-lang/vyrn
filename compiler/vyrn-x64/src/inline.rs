@@ -1,15 +1,17 @@
 //! A small function's body in place of a call to it.
 //!
-//! The rule reads the callee alone: at most [`MOST`] operations and one result. So an
-//! edit of a function changes its own code and, if it is small, its callers' code.
+//! The rule reads the callee, and whether the module calls it from one place only. A small
+//! one stands in each of its callers, a longer one in its only caller. So an edit of a
+//! function changes its own code and that of the callers it stands in, and a second call
+//! of a function changes the code of the first caller too.
 
 use crate::choose::start;
 use crate::module::Module;
-use crate::once::once;
+use crate::once::{once, writes};
 use crate::tidy::tidy;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
-use wasmparser::{BlockType, FunctionBody, Operator, ValType};
+use wasmparser::{BlockType, ExternalKind, FunctionBody, Operator, ValType};
 
 /// The most operations of a function that stands in its caller, once [`once`]
 /// and [`tidy`] took out what it does not need.
@@ -19,6 +21,9 @@ const MOST: usize = 40;
 const LAST: usize = 56;
 /// The most operations it is read with.
 const READ: usize = 3 * MOST;
+/// The most operations of a function that stands in its only caller, as they are read: no
+/// other copy of it is left, so the program does not grow.
+const ONLY: usize = 400;
 /// How deep small functions stand in one another.
 const DEPTH: usize = 4;
 
@@ -76,28 +81,29 @@ fn local<'o>(op: &'o mut Operator<'_>) -> Option<(&'o mut u32, bool)> {
 }
 
 impl<'a> Small<'a> {
-    /// The function `k` of the module, if it is small.
-    pub fn of(m: &Module<'a>, k: usize) -> Result<Option<Small<'a>>, String> {
+    /// The function `k` of the module, if it is small, or if it is called from one place
+    /// (`only`) and not long.
+    pub fn of(m: &Module<'a>, k: usize, only: bool) -> Result<Option<Small<'a>>, String> {
         let ty = &m.types[m.funcs[k] as usize];
         let result = match ty.results() {
             [] => BlockType::Empty,
             [t] => BlockType::Type(*t),
             _ => return Ok(None),
         };
-        let Some((locals, mut ops)) = short(m, k, &Vec::new(), READ)? else {
+        let most = if only { ONLY } else { READ };
+        let Some((locals, mut ops)) = short(m, k, &Vec::new(), most)? else {
             return Ok(None);
         };
         let params = ty.params().len();
         let calls = ops.windows(2).any(|w| {
             matches!(w[0], Operator::Call { .. }) && !matches!(w[1], Operator::Unreachable)
         });
-        if ops.len()
-            > if calls || ty.results().is_empty() {
-                MOST
-            } else {
-                LAST
-            }
-        {
+        let most = if calls || ty.results().is_empty() {
+            MOST
+        } else {
+            LAST
+        };
+        if !only && ops.len() > most {
             return Ok(None);
         }
         let mut leaves = false;
@@ -174,7 +180,7 @@ fn short<'a>(
     }
     let mut locals = locals(ty.params(), body)?;
     let params = ty.params().len();
-    let ops = once(ops, &mut locals, params);
+    let ops = once(ops, &mut locals, params, |f| m.reads(f));
     let ops = tidy(ops, locals.len(), params);
     Ok(Some((locals, ops)))
 }
@@ -411,4 +417,70 @@ fn put<'a>(
     if small.leaves {
         ops.push(Operator::End);
     }
+}
+
+/// Whether each function is called from one place of the module, and by no host.
+pub fn called_once(m: &Module) -> Result<Vec<bool>, String> {
+    let bad = |e: wasmparser::BinaryReaderError| e.to_string();
+    let own = |index: u32| (index as usize).checked_sub(m.imports.len());
+    let mut calls = vec![0u32; m.bodies.len()];
+    for body in &m.bodies {
+        for op in body.get_operators_reader().map_err(bad)? {
+            if let Operator::Call { function_index } = op.map_err(bad)? {
+                if let Some(k) = own(function_index) {
+                    calls[k] += 1;
+                }
+            }
+        }
+    }
+    let mut once: Vec<bool> = calls.into_iter().map(|n| n == 1).collect();
+    for (_, kind, index) in &m.exports {
+        if let (ExternalKind::Func, Some(k)) = (kind, own(*index)) {
+            once[k] = false;
+        }
+    }
+    Ok(once)
+}
+
+/// For each function whether it only reads: it changes no memory and no global, and calls
+/// only such functions, unless to end the program.
+pub fn readers(m: &Module) -> Result<Vec<bool>, String> {
+    let bad = |e: wasmparser::BinaryReaderError| e.to_string();
+    let own = |index: u32| (index as usize).checked_sub(m.imports.len());
+    let mut all = Vec::new();
+    // For each function, who calls it.
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); m.bodies.len()];
+    for (k, body) in m.bodies.iter().enumerate() {
+        let ty = &m.types[m.funcs[k] as usize];
+        let mut reads = ty.params().len() <= 2 && ty.results().len() == 1;
+        let mut ops = body
+            .get_operators_reader()
+            .map_err(bad)?
+            .into_iter()
+            .peekable();
+        while let Some(op) = ops.next().filter(|_| reads) {
+            let op = op.map_err(bad)?;
+            if let Operator::Call { function_index } = op {
+                if matches!(ops.peek(), Some(Ok(Operator::Unreachable))) {
+                    continue;
+                }
+                match own(function_index) {
+                    Some(f) => callers[f].push(k),
+                    None => reads = false,
+                }
+            } else if writes(&op) {
+                reads = false;
+            }
+        }
+        all.push(reads);
+    }
+    let mut wrong: Vec<usize> = (0..all.len()).filter(|k| !all[*k]).collect();
+    while let Some(f) = wrong.pop() {
+        for k in std::mem::take(&mut callers[f]) {
+            if std::mem::take(&mut all[k]) {
+                wrong.push(k);
+            }
+        }
+    }
+    Ok(all)
 }

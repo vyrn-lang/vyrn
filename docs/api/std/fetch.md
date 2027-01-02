@@ -8,8 +8,20 @@ A `race` or `timeout` that cancels a fetch aborts its request on the host.
 `std/web/http-client` speaks HTTP/1.1 and keeps each connection for the next
 request to its origin; in a page the browser sends the request.
 
-A request waits as long as the server takes, and the whole body is held in
-memory, whatever its size. `timeout` sets a limit for both:
+The whole body is held in memory, so a request takes at most 64 MiB of one, or the
+`most` bytes that the call states, and answers `BodyTooLarge` past it:
+
+```vyrn
+import { FetchError, FetchRequest, fetch } from "std/fetch"
+import { Response } from "std/http"
+
+fn archive(url: String) -> Result<Response, FetchError> {
+    let req = FetchRequest { method: "GET", url: url.copy(), headers: [], body: [] }
+    return await fetch(req, most: 1 << 30)
+}
+```
+
+A request waits as long as the server takes. `timeout` sets a limit:
 
 ```vyrn
 import { FetchError, fetchText } from "std/fetch"
@@ -59,10 +71,16 @@ type BadResponse = {  }
 type TooManyRedirects = {  }
 ```
 
+## BodyTooLarge
+
+```vyrn
+type BodyTooLarge = {  }
+```
+
 ## FetchError
 
 ```vyrn
-type FetchError = BadUrl | Unreachable | Untrusted | BadResponse | TooManyRedirects
+type FetchError = BadUrl | Unreachable | Untrusted | BadResponse | TooManyRedirects | BodyTooLarge
 ```
 
 Why a request has no response.
@@ -73,11 +91,12 @@ connection, or closes it before the response ends. `Untrusted`: the
 server's certificate does not verify. `BadResponse`: the reply is not
 HTTP/1.x, its length or a chunk is malformed, or a header is not a header
 line in UTF-8. `TooManyRedirects`: twenty redirects led to one more.
+`BodyTooLarge`: the body has more bytes than the request takes.
 
 ## fetch
 
 ```vyrn
-fn fetch(req: FetchRequest) -> Result<Response, FetchError>
+fn fetch(req: FetchRequest, most: Int64 = bodyLimit(..)) -> Result<Response, FetchError>
 ```
 
 Sends `req`, follows up to twenty redirects and waits for the whole
@@ -93,10 +112,13 @@ request again as it was. A redirect to another origin leaves out
 `Authorization`, `Cookie` and `Proxy-Authorization`. In a page the browser
 follows them itself, and answers one too many with `Unreachable`.
 
+`most` is the limit in bytes of each response's body. A page's browser has the
+whole body before it is counted.
+
 ## fetchOnce
 
 ```vyrn
-fn fetchOnce(req: FetchRequest) -> Result<Response, FetchError>
+fn fetchOnce(req: FetchRequest, most: Int64 = bodyLimit(..)) -> Result<Response, FetchError>
 ```
 
 Sends `req` once and waits for the whole response, a redirect as any other:
@@ -106,7 +128,7 @@ followed it by then, because it shows a script no redirect.
 ## fetchText
 
 ```vyrn
-fn fetchText(url: String) -> Result<String, FetchError>
+fn fetchText(url: String, most: Int64 = bodyLimit(..)) -> Result<String, FetchError>
 ```
 
 `GET url`: the body of the response as text, whatever its status. A body

@@ -4,9 +4,8 @@
 //! raw base value where the validated type is expected.
 
 use crate::ast::{NodeMap, NodeSet};
+use crate::hash::{QuickMap, QuickSet};
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::collections::HashSet;
 
 use crate::ast::*;
 use crate::consteval;
@@ -171,6 +170,7 @@ pub const GEN_ENTRY_MODULE_CODE: &str = "__vyrnGenModuleCode";
 pub const GEN_ENTRY_LEX: &str = "__vyrnGenLex";
 pub const GEN_ENTRY_CODE_RUNS: &str = "__vyrnGenCodeRuns";
 pub const GEN_ENTRY_TEST_IMPORTS: &str = "__vyrnGenTestImports";
+pub const GEN_ENTRY_VALUE_CHAINS: &str = "__vyrnGenValueChains";
 pub const GEN_ENTRY_VYRN_MODULE: &str = "__vyrnGenVyrnModule";
 pub const GEN_ENTRY_VYRN_TYPE: &str = "__vyrnGenVyrnType";
 pub const GEN_ENTRY_TYPE_ARG: &str = "__vyrnGenTypeArg";
@@ -238,12 +238,12 @@ pub struct Members {
     /// The type a member is read on, by the `(line, col)` of the name after
     /// the dot: `x` of `p.x`, `area` of `s.area()`. A method of a type's base
     /// is read on the base.
-    pub on: HashMap<(usize, usize), Type>,
+    pub on: QuickMap<(usize, usize), Type>,
     /// The record and the field each value of a record literal and each binder
     /// of a record pattern stands for, by where the value or the binder starts.
-    pub fields: HashMap<(usize, usize), (String, String)>,
+    pub fields: QuickMap<(usize, usize), (String, String)>,
     /// The parameter each argument name of a call names, by where the name starts.
-    pub args: HashMap<(usize, usize), Argument>,
+    pub args: QuickMap<(usize, usize), Argument>,
 }
 
 /// A parameter, as the name before an argument names it.
@@ -281,14 +281,14 @@ impl Members {
 }
 
 /// Occurrence position to binder position ([`Binders::uses`]).
-pub type Uses = HashMap<(usize, usize), Option<(usize, usize)>>;
+pub type Uses = QuickMap<(usize, usize), Option<(usize, usize)>>;
 
 crate::body_scope_descent!(BinderIndex, index_block, index_stmt, index_expr);
 
 /// The editor's local index for one function body. A binder's position is
 /// the whole answer, so the scope stack is off.
 struct LocalIndex<'a> {
-    types: &'a HashMap<(usize, usize), Type>,
+    types: &'a QuickMap<(usize, usize), Type>,
     fn_line: usize,
     out: &'a mut Vec<LocalBinding>,
 }
@@ -348,7 +348,7 @@ impl BinderIndex<'_> for LocalIndex<'_> {
 /// not scope a cursor to them.
 pub(crate) fn local_index(
     program: &Program,
-    types: &HashMap<(usize, usize), Type>,
+    types: &QuickMap<(usize, usize), Type>,
 ) -> Vec<LocalBinding> {
     let mut out = Vec::new();
     let methods = program.impls.iter().flat_map(|i| i.methods.iter());
@@ -366,7 +366,7 @@ pub(crate) fn local_index(
             v.row(&p.name, LocalKind::Param, p.line, p.col, Some(&p.ty));
         }
         if let Some(b) = f.body.written() {
-            index_block(b, &mut HashSet::new(), &mut v);
+            index_block(b, &mut QuickSet::default(), &mut v);
         }
     }
     // A refinement's `value` has no binder token, so its row sits at column 0
@@ -500,7 +500,7 @@ pub fn check_appended(
 pub type Appended = (
     Vec<Diagnostic>,
     Vec<crate::gen::Site>,
-    Option<HashSet<String>>,
+    Option<QuickSet<String>>,
 );
 
 /// The growable array an array literal is where it meets no element count:
@@ -573,7 +573,7 @@ fn may_grow(body: &Block) -> bool {
     }
     impl<'a> Uses<'a> for Lets<'a> {
         const SCOPED: bool = false;
-        fn stmt(&mut self, s: &'a Stmt, _: &HashSet<String>) {
+        fn stmt(&mut self, s: &'a Stmt, _: &QuickSet<String>) {
             match s {
                 Stmt::Let {
                     name,
@@ -587,7 +587,7 @@ fn may_grow(body: &Block) -> bool {
                 _ => {}
             }
         }
-        fn expr(&mut self, e: &'a Expr, _: &HashSet<String>) -> bool {
+        fn expr(&mut self, e: &'a Expr, _: &QuickSet<String>) -> bool {
             match e {
                 Expr::Var { name, .. } => self.count(name, 1),
                 Expr::Field { expr, field, .. } if field == "length" => self.read(expr),
@@ -598,14 +598,14 @@ fn may_grow(body: &Block) -> bool {
         }
     }
     let mut lets = Lets(Vec::new());
-    uses_block(body, &mut HashSet::new(), &mut lets);
+    uses_block(body, &mut QuickSet::default(), &mut lets);
     lets.0.iter().any(|(_, n)| *n > 0)
 }
 
 /// Whether an impl for `ty` can dispatch: a value of `ty` carries the name
 /// the impl is keyed by. A validated scalar erases to its base, so it carries
 /// none.
-fn dispatches_on(ty: &Type, types: &HashMap<&str, (DeclId, &TypeDecl)>) -> bool {
+fn dispatches_on(ty: &Type, types: &QuickMap<&str, (DeclId, &TypeDecl)>) -> bool {
     match ty {
         Type::Bool => true,
         t if t.is_string() || t.is_numeric() => true,
@@ -677,7 +677,7 @@ fn told_apart(p: &ProtocolDecl, a: &ImplBlock, b: &ImplBlock) -> bool {
 /// protocol's default. A type neither states is left out. A protocol the bound
 /// names and one it requires share an associated type of one name, so
 /// `V: AddAssign<Other = K>` grants `Add<Other = K>`.
-fn fixed_by(fixes: &[(String, Arg)], p: &ProtocolDecl, me: &Type) -> HashMap<String, Bound> {
+fn fixed_by(fixes: &[(String, Arg)], p: &ProtocolDecl, me: &Type) -> QuickMap<String, Bound> {
     (p.assoc.iter())
         .filter_map(|(a, d)| {
             let written = fixes.iter().find(|(f, _)| f == a).map(|(_, t)| t.clone());
@@ -767,19 +767,19 @@ fn check_accum_inner(
     Binders,
     StoredFnEffects,
     Vec<crate::gen::Site>,
-    Option<HashSet<String>>,
+    Option<QuickSet<String>>,
     Option<Recorded>,
 ) {
     let mut out = Vec::new();
     // The functions and module state with a refusal, and how many diagnostics
     // they gave: when that is every diagnostic, every other body is typed.
-    let mut refused: HashSet<String> = HashSet::new();
+    let mut refused: QuickSet<String> = QuickSet::default();
     let mut in_bodies = 0usize;
 
     let mut required_asks = Vec::new();
 
     // 1. Collect and validate type declarations.
-    let mut types: HashMap<&str, (DeclId, &TypeDecl)> = HashMap::new();
+    let mut types: QuickMap<&str, (DeclId, &TypeDecl)> = QuickMap::default();
     for (i, t) in program.type_decls.iter().enumerate() {
         let name = DeclName(&t.name);
         // A declared type keys its impls by its name (`types::type_key`), and
@@ -829,7 +829,7 @@ fn check_accum_inner(
     // 2. Collect function signatures (forward references allowed). A call
     // writes no caller's line ([`Function::caller_line`]).
     let sigs = Sigs::of(&program.functions);
-    let mut fn_decls: HashMap<&str, DeclId> = HashMap::new();
+    let mut fn_decls: QuickMap<&str, DeclId> = QuickMap::default();
     for (i, f) in program.functions.iter().enumerate() {
         let name = &f.name;
         // A refused declaration still leaves every other body to the typed
@@ -889,7 +889,7 @@ fn check_accum_inner(
     }
     // A type's own functions live in the module that declares it, and a
     // method takes no field's name.
-    let mut away: HashSet<(&Option<Name>, String)> = HashSet::new();
+    let mut away: QuickSet<(&Option<Name>, String)> = QuickSet::default();
     // The constructor of a field's own rule, `where$pListen.port`, in a program checked
     // before: no type owns it.
     let functions = (program.functions.iter())
@@ -904,7 +904,7 @@ fn check_accum_inner(
         (i.places.iter())
             .filter_map(move |f| Some((f, ty.clone()?.into(), f.name.as_str(), Some(i))))
     });
-    let mut placed: HashSet<(&Option<Name>, String)> = HashSet::new();
+    let mut placed: QuickSet<(&Option<Name>, String)> = QuickSet::default();
     for (f, ty, name, place) in functions.chain(places) {
         let ty = &*ty;
         // Two modules may each declare a type written `ty`: the function's own
@@ -966,7 +966,7 @@ fn check_accum_inner(
                 .in_file(f.module.clone()),
         );
     }
-    let all_bounds: HashMap<&str, &crate::ast::Bounds> = program
+    let all_bounds: QuickMap<&str, &crate::ast::Bounds> = program
         .functions
         .iter()
         .map(|f| (f.name.as_str(), &f.type_bounds))
@@ -974,7 +974,7 @@ fn check_accum_inner(
     let protocol_methods = ProtocolMethods::new(&program.protocols);
     // Projection names protocols declare, for refusing one on a bounded
     // receiver: a projection inlines, and a type variable has no body.
-    let protocol_places: std::collections::HashSet<String> = program
+    let protocol_places: crate::hash::QuickSet<String> = program
         .protocols
         .iter()
         .flat_map(|p| p.methods.iter())
@@ -1438,6 +1438,11 @@ fn check_accum_inner(
             }
         }
         let tuple = matches!(imp.ty, Type::Record(_));
+        // `impl P for Option` leaves the type's argument out.
+        let bare = match &imp.ty {
+            Type::Named(n) => crate::spelled::misapplied(n, &[]),
+            _ => None,
+        };
         match crate::types::type_key(&imp.ty) {
             Some(key) if dispatches_on(&imp.ty, &types) && (imp.implied || !tuple) => {
                 // A second impl for one (protocol, type constructor) key is
@@ -1473,6 +1478,10 @@ fn check_accum_inner(
             // An impl that only proves theorems dispatches nothing, so any
             // type the logic reads takes one: `impl LawfulEq for UInt8`.
             _ if imp.methods.is_empty() && imp.places.is_empty() && !imp.proofs.is_empty() => {}
+            _ if bare.is_some() => {
+                let (col, end_col) = imp.head_span();
+                out.extend(bare.map(|rule| cerr!(imp.line; rule).at(col, end_col)));
+            }
             _ => {
                 let named_scalar = match &imp.ty {
                     Type::Named(n) | Type::App(Head::Decl(n), _) => types
@@ -1525,13 +1534,13 @@ fn check_accum_inner(
     }
 
     // Neither an `extern` nor a `gen fn` may become a stored function value.
-    let extern_fns: std::collections::HashSet<String> = program
+    let extern_fns: crate::hash::QuickSet<String> = program
         .functions
         .iter()
         .filter(|f| f.is_extern)
         .map(|f| f.name.to_string())
         .collect();
-    let gen_fns: std::collections::HashSet<String> = program
+    let gen_fns: crate::hash::QuickSet<String> = program
         .functions
         .iter()
         .filter(|f| f.is_gen)
@@ -1540,7 +1549,7 @@ fn check_accum_inner(
 
     // Contracts are comptime-only: the checker validates their
     // member types and types `contractOf(Name)`.
-    let contracts: HashMap<String, ContractDecl> = program
+    let contracts: QuickMap<String, ContractDecl> = program
         .contracts
         .iter()
         .map(|c| (c.name.clone(), c.clone()))
@@ -1758,7 +1767,7 @@ fn check_accum_inner(
         members: acc.members,
     };
     let typed = (in_bodies == out.len()).then_some(refused);
-    let mut seen = HashSet::new();
+    let mut seen = QuickSet::default();
     let mut reads = acc.reads;
     reads.retain(|r| seen.insert(r.clone()));
     let record = acc.record.map(|r| Recorded {
@@ -1786,7 +1795,7 @@ struct Typed {
     reads: Vec<(SourceBody, Key)>,
     /// The type of every root-module binding, keyed by binder position, for
     /// editor hover. A binding in a statement that did not type has no row.
-    binders: HashMap<(usize, usize), Type>,
+    binders: QuickMap<(usize, usize), Type>,
     /// What each root-module name occurrence names ([`Binders::uses`]), first answer kept.
     uses: Uses,
     /// As [`Binders::members`].
@@ -1838,14 +1847,14 @@ fn weight(f: &Function) -> usize {
     impl Count<'_> for N {
         const SCOPED: bool = false;
 
-        fn expr(&mut self, _: &Expr, _: &HashSet<String>) -> bool {
+        fn expr(&mut self, _: &Expr, _: &QuickSet<String>) -> bool {
             self.0 += 1;
             true
         }
     }
     let mut n = N(0);
     if let Some(b) = f.body.written() {
-        count_block(b, &mut HashSet::new(), &mut n);
+        count_block(b, &mut QuickSet::default(), &mut n);
     }
     n.0
 }
@@ -2034,7 +2043,7 @@ fn rooted_where_the_site_owns<'s>(
     sp: &Spellings,
     push: &mut impl FnMut(Diagnostic),
 ) {
-    let mut roots: std::collections::HashSet<String> =
+    let mut roots: crate::hash::QuickSet<String> =
         f.params.iter().map(|p| p.name.to_string()).collect();
     // A `let` that borrows from no root shadows a root of its name.
     for s in prologue {
@@ -2063,7 +2072,7 @@ fn rooted_where_the_site_owns<'s>(
 /// Whether a `let`'s initializer borrows from one of `roots`: a
 /// place rooted there, or the refutable-`let` desugar's `match` on a root
 /// whose every arm panics or yields a binder of its own pattern.
-fn let_borrows_from(e: &Expr, roots: &std::collections::HashSet<String>) -> bool {
+fn let_borrows_from(e: &Expr, roots: &crate::hash::QuickSet<String>) -> bool {
     if let Some(r) = crate::project::place_root(e) {
         return roots.contains(&r);
     }
@@ -2118,7 +2127,7 @@ fn check_named_blocks(
     body: fn(u32) -> SourceBody,
     out: &mut Vec<Diagnostic>,
 ) {
-    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut seen: QuickMap<&str, usize> = QuickMap::default();
     for t in blocks {
         if let Some(prev) = seen.get(t.name.as_str()) {
             out.push(cerr!(t.line, DuplicateBlockName, noun, name = t.name, prev));
@@ -2322,38 +2331,38 @@ struct Cx<'a> {
     intrinsics: &'a [Function],
     /// The first function declared under each name that the checker accepts;
     /// [`Checker::resolve_fn`] reads it.
-    fn_decls: &'a HashMap<&'a str, DeclId>,
+    fn_decls: &'a QuickMap<&'a str, DeclId>,
     sigs: &'a Sigs<'a>,
     /// The type declarations by name with their ids, which the checker reads
     /// as [`crate::types::Decls`], recording each lookup.
-    types: &'a HashMap<&'a str, (DeclId, &'a TypeDecl)>,
+    types: &'a QuickMap<&'a str, (DeclId, &'a TypeDecl)>,
     /// The cases of each union declaration, built at the first ask
     /// ([`Decls::joined`]).
-    joined: HashMap<&'a str, std::sync::OnceLock<Option<Cases>>>,
-    contracts: &'a HashMap<String, ContractDecl>,
+    joined: QuickMap<&'a str, std::sync::OnceLock<Option<Cases>>>,
+    contracts: &'a QuickMap<String, ContractDecl>,
     /// Function name to (type parameter to bounds).
-    all_bounds: &'a HashMap<&'a str, &'a crate::ast::Bounds>,
+    all_bounds: &'a QuickMap<&'a str, &'a crate::ast::Bounds>,
     /// Function name to the orders it writes over its `Order` parameters.
-    param_orders: &'a HashMap<String, Vec<crate::order::Order>>,
+    param_orders: &'a QuickMap<String, Vec<crate::order::Order>>,
     /// Method name to (protocol, signature).
     protocol_methods: &'a ProtocolMethods<'a>,
     /// The declared protocols, the prelude's included.
     protocols: &'a [crate::ast::ProtocolDecl],
     spellings: &'a crate::ast::Spellings,
     /// Projection names protocols declare.
-    protocol_places: &'a std::collections::HashSet<String>,
+    protocol_places: &'a crate::hash::QuickSet<String>,
     /// Every `impl` block, by type key.
     impls: &'a crate::types::Impls,
     /// The name of each named part of a type ([`crate::ast::PARTS`]).
-    part_names: HashSet<&'a str>,
+    part_names: QuickSet<&'a str>,
     /// The program's projection expansions, which the checker makes.
     expansions: &'a crate::project::Expansions,
     /// The program's [`Host`].
     host: Host,
     /// `extern` functions, which cannot be function values.
-    extern_fns: &'a std::collections::HashSet<String>,
+    extern_fns: &'a crate::hash::QuickSet<String>,
     /// `gen fn`s, which cannot be function values.
-    gen_fns: &'a std::collections::HashSet<String>,
+    gen_fns: &'a crate::hash::QuickSet<String>,
     /// [`Program::islands`].
     islands: &'a [crate::gen::Island],
     /// `std/sorting`'s compiler-known declarations.
@@ -2379,12 +2388,12 @@ struct Cx<'a> {
 /// compile parses only the protocols its program calls through.
 struct ProtocolMethods<'a> {
     declared: &'a [crate::ast::ProtocolDecl],
-    own: HashMap<&'a str, Vec<(&'a str, &'a MethodSig)>>,
+    own: QuickMap<&'a str, Vec<(&'a str, &'a MethodSig)>>,
 }
 
 impl<'a> ProtocolMethods<'a> {
     fn new(declared: &'a [crate::ast::ProtocolDecl]) -> Self {
-        let mut own: HashMap<&str, Vec<(&str, &MethodSig)>> = HashMap::new();
+        let mut own: QuickMap<&str, Vec<(&str, &MethodSig)>> = QuickMap::default();
         for p in declared {
             for m in p.methods.iter().filter(|m| m.result_cap.is_none()) {
                 own.entry(&m.name).or_default().push((&p.name, m));
@@ -2426,7 +2435,7 @@ impl<'a> ProtocolMethods<'a> {
 struct Owned<'a> {
     /// Each one's module, written type key `T` and linked name, by the `f` a
     /// dot call spells.
-    by: HashMap<&'a str, Vec<(Option<&'a str>, &'a str, &'a str)>>,
+    by: QuickMap<&'a str, Vec<(Option<&'a str>, &'a str, &'a str)>>,
 }
 
 impl<'a> Owned<'a> {
@@ -2465,11 +2474,11 @@ struct Checker<'a> {
     /// Per name and place of a `let` that copies one of those names, the place of the `let`
     /// that binds the literal: `let ys = xs.copy()` has the type of `xs`, so what grows `ys`
     /// grows `xs`.
-    array_copies: RefCell<HashMap<(String, (usize, usize)), (usize, usize)>>,
+    array_copies: RefCell<QuickMap<(String, (usize, usize)), (usize, usize)>>,
     /// Module state, filled in declaration order before any body is checked.
     /// [`Scope`] reads it when its frames run out
     /// ([`Checker::resolve_global`]).
-    globals: RefCell<HashMap<String, (DeclId, Binding)>>,
+    globals: RefCell<QuickMap<String, (DeclId, Binding)>>,
     /// Inside a `test` body: `assert` and `assertEq` are legal.
     in_test: RefCell<bool>,
     /// Inside a `bench` body: `blackBox` is legal, as in a `test`.
@@ -2495,12 +2504,13 @@ struct Checker<'a> {
     received: RefCell<Vec<(NodeId, Type)>>,
     /// The named parts whose places are being typed, outermost first, each by its address.
     open_parts: RefCell<Vec<usize>>,
-    /// The serial [`Checker::rename_apart`] gives the next instantiation.
+    /// The serial [`Checker::rename_apart`] gives the next instantiation of the body
+    /// ([`Checker::reading`]).
     fresh: std::cell::Cell<u32>,
     /// The bounds of each renamed-apart constructor parameter of a call:
     /// inference takes an argument's hole from the impl of one of them.
-    /// Fresh names are never reused, so an entry is never stale.
-    ctor_bounds: RefCell<HashMap<String, Vec<String>>>,
+    /// A body reuses no fresh name, and the next one starts with none of these.
+    ctor_bounds: RefCell<QuickMap<String, Vec<String>>>,
     /// The per-body reuse, on the loading thread's checker when the host
     /// rechecks per function ([`Cx::record_reads`]).
     recheck: Option<recheck::Session<'a>>,
@@ -2541,7 +2551,7 @@ struct Frame {
     proof: bool,
     /// What the alternatives read so far of each arm of the `match` being
     /// checked bind, by where the arm's pattern starts.
-    alternatives: HashMap<(usize, usize), Vec<Type>>,
+    alternatives: QuickMap<(usize, usize), Vec<Type>>,
 }
 
 impl Frame {
@@ -2560,7 +2570,7 @@ impl Frame {
             consts: consts_of(&f.type_params),
             ctors: ctors_of(&f.type_params).collect(),
             proof: !f.proof.is_empty(),
-            alternatives: HashMap::new(),
+            alternatives: QuickMap::default(),
         }
     }
 }
@@ -2582,7 +2592,7 @@ fn fresh_param(tp: &TypeParam, f: &str) -> Bound {
 
 /// The solution `subst` holds for the parameter `pairs` writes `name`.
 fn solved<'s>(
-    subst: &'s HashMap<String, Bound>,
+    subst: &'s QuickMap<String, Bound>,
     pairs: &Fresh<'_>,
     name: &str,
 ) -> Option<&'s Bound> {
@@ -2693,7 +2703,7 @@ struct ArrayLet {
 /// depths.
 #[derive(Clone)]
 struct Scope {
-    frames: Vec<HashMap<String, Binding>>,
+    frames: Vec<QuickMap<String, Binding>>,
     globals: bool,
 }
 
@@ -2701,7 +2711,7 @@ impl Scope {
     /// A scope that sees module state.
     fn open() -> Self {
         Scope {
-            frames: vec![HashMap::new()],
+            frames: vec![QuickMap::default()],
             globals: true,
         }
     }
@@ -2709,14 +2719,14 @@ impl Scope {
     /// A scope that sees only what is put in it.
     fn closed() -> Self {
         Scope {
-            frames: vec![HashMap::new()],
+            frames: vec![QuickMap::default()],
             globals: false,
         }
     }
 }
 
 impl std::ops::Deref for Scope {
-    type Target = Vec<HashMap<String, Binding>>;
+    type Target = Vec<QuickMap<String, Binding>>;
     fn deref(&self) -> &Self::Target {
         &self.frames
     }
@@ -2729,7 +2739,7 @@ impl std::ops::DerefMut for Scope {
 }
 
 /// The program's declarations, read for no body.
-struct Declared<'a>(&'a HashMap<&'a str, (DeclId, &'a TypeDecl)>);
+struct Declared<'a>(&'a QuickMap<&'a str, (DeclId, &'a TypeDecl)>);
 
 impl Decls for Declared<'_> {
     fn decl(&self, name: &str) -> Option<&TypeDecl> {
@@ -2859,7 +2869,7 @@ impl<'a> Checker<'a> {
 
     /// Hands the solved type arguments to the [`Checker::expr`] wrapper,
     /// keyed by the names [`Checker::rename_apart`] gave them in `pairs`.
-    fn note_subst(&self, name: &str, subst: &HashMap<String, Bound>, pairs: &Fresh<'_>) {
+    fn note_subst(&self, name: &str, subst: &QuickMap<String, Bound>, pairs: &Fresh<'_>) {
         let args: Vec<(String, Bound)> = (pairs.iter())
             .filter_map(|(_, f)| subst.get(f).map(|t| (f.clone(), t.clone())))
             .collect();
@@ -2946,7 +2956,7 @@ impl<'a> Checker<'a> {
                 line,
             ) {
                 self.record_desugar(scope, |c, sc| {
-                    sc.push(HashMap::new());
+                    sc.push(QuickMap::default());
                     for s in &p.prologue {
                         if c.stmt(s, fn_ret, sc).is_err() {
                             return;
@@ -2977,10 +2987,6 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Option<Type>, Diagnostic> {
-        // Every `a[i]` reaches this; a builtin container leaves here.
-        if crate::project::is_builtin_container(recv) || self.impls.is_empty() {
-            return Ok(None);
-        }
         // The declared type first, because the impl is keyed by its name;
         // then the base, for a validated type.
         let found =
@@ -3011,7 +3017,7 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         fn_ret: Option<&Type>,
         line: usize,
-    ) -> Result<HashMap<String, Bound>, Diagnostic> {
+    ) -> Result<QuickMap<String, Bound>, Diagnostic> {
         if args.len() - 1 != f.params.len() - 1 {
             return Err(cerr!(
                 line,
@@ -3024,9 +3030,9 @@ impl<'a> Checker<'a> {
         // The receiver may name the caller's own `N`, which is not the impl's.
         let pairs = self.rename_apart(&imp.type_params);
         let head = crate::types::substitute(&imp.ty, pairs.as_slice());
-        let mut subst: HashMap<String, Bound> = HashMap::new();
+        let mut subst: QuickMap<String, Bound> = QuickMap::default();
         self.unify(&head, recv, &mut subst, line)?;
-        let subst: HashMap<String, Bound> = (pairs.iter())
+        let subst: QuickMap<String, Bound> = (pairs.iter())
             .filter_map(|(tp, f)| Some((tp.name.clone(), subst.remove(f)?)))
             .collect();
         for (arg, p) in args[1..].iter().zip(&f.params[1..]) {
@@ -3180,7 +3186,7 @@ impl<'a> Checker<'a> {
                     frames: scope.frames.clone(),
                     globals: scope.globals,
                 };
-                inner.push(HashMap::new());
+                inner.push(QuickMap::default());
                 self.bind(&mut inner, var, ty.clone(), false, (*line, 0));
                 self.expr(body, &inner, prop, fn_ret)?;
             }
@@ -3198,7 +3204,7 @@ impl<'a> Checker<'a> {
                     frames: scope.frames.clone(),
                     globals: scope.globals,
                 };
-                inner.push(HashMap::new());
+                inner.push(QuickMap::default());
                 self.bind(&mut inner, var, Type::Int, false, (*line, 0));
                 self.expr(body, &inner, prop, fn_ret)?;
             }
@@ -3332,7 +3338,7 @@ impl<'a> Checker<'a> {
                 .and_then(|t| self.declared_role(name, &t))
                 .and_then(|callee| self.declared(&callee));
             let want = role.or_else(|| self.declared(name)).and_then(|g| {
-                let mut solved = HashMap::new();
+                let mut solved = QuickMap::default();
                 for (p, t) in g.params.iter().zip(&tys) {
                     if let Some(t) = t {
                         crate::types::solve_param(&p.ty, t, &mut solved);
@@ -4176,7 +4182,7 @@ impl<'a> Checker<'a> {
         {
             let mut args: Vec<Arg> = Vec::new();
             for tp in tps {
-                let own: HashMap<String, Bound> = (tps.iter().zip(&args))
+                let own: QuickMap<String, Bound> = (tps.iter().zip(&args))
                     .map(|(tp, a)| (tp.name.clone(), a.clone().into()))
                     .collect();
                 args.push(match &tp.default {
@@ -4190,8 +4196,9 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Checks a type declaration with its const parameters and its bounds in
-    /// scope.
+    /// Checks a type declaration in its module, with its const parameters and
+    /// its bounds in scope. An implied impl its fields rest on reads the private
+    /// fields of that module.
     fn check_type_decl(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
         let outer = std::mem::replace(
             &mut self.frame.borrow_mut().consts,
@@ -4203,10 +4210,11 @@ impl<'a> Checker<'a> {
             }
         }
         let bounds = std::mem::replace(&mut self.frame.borrow_mut().bounds, t.type_bounds.clone());
+        let here = std::mem::replace(&mut self.frame.borrow_mut().here, t.module.clone());
         let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
         let mut frame = self.frame.borrow_mut();
-        (frame.consts, frame.bounds) = (outer, bounds);
+        (frame.consts, frame.bounds, frame.here) = (outer, bounds, here);
         r
     }
 
@@ -4222,9 +4230,9 @@ impl<'a> Checker<'a> {
         }
         // A failure names a rule by its type and name, or by its type and field.
         if let Some(rules) = &t.predicate {
-            let mut taken: HashSet<&str> = match &t.base {
+            let mut taken: QuickSet<&str> = match &t.base {
                 Type::Record(fields) => fields.iter().map(|f| f.name.as_str()).collect(),
-                _ => HashSet::new(),
+                _ => QuickSet::default(),
             };
             if let Some(name) = rules.names().find(|n| !taken.insert(n)) {
                 return Err(cerr!(t.line, RuleNameTaken, name, ty = DeclName(&t.name)));
@@ -4258,7 +4266,7 @@ impl<'a> Checker<'a> {
         // A record's `where` clause names its fields: a cross-field invariant
         // checked at construction.
         if let Type::Record(fields) = &t.base {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = crate::hash::QuickSet::default();
             for f in fields {
                 if !seen.insert(&f.name) {
                     return Err(cerr!(
@@ -4537,13 +4545,13 @@ impl<'a> Checker<'a> {
     /// What each bound of the current function's parameter `t` that grants
     /// `protocol` fixes its associated types to ([`fixed_by`]), without
     /// repeats: `V: Mul + Mul<Other = K>` holds two.
-    fn param_fixes(&self, t: &str, protocol: &str) -> Vec<HashMap<String, Bound>> {
+    fn param_fixes(&self, t: &str, protocol: &str) -> Vec<QuickMap<String, Bound>> {
         let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
             return Vec::new();
         };
         let me = Type::Param(t.into());
         let frame = self.frame.borrow();
-        let mut out: Vec<HashMap<String, Bound>> = Vec::new();
+        let mut out: Vec<QuickMap<String, Bound>> = Vec::new();
         for b in frame.bounds.get(t).into_iter().flatten() {
             if crate::prelude::grants(self.protocols, &b.protocol, protocol) {
                 let fixes = fixed_by(&b.fixes, p, &me);
@@ -4557,7 +4565,7 @@ impl<'a> Checker<'a> {
 
     /// What each impl of `protocol` for `ty` fixes its associated types to:
     /// the program's impls, and std/types/builtins' for a built-in type.
-    fn impl_fixes(&self, ty: &Type, protocol: &str) -> Vec<HashMap<String, Bound>> {
+    fn impl_fixes(&self, ty: &Type, protocol: &str) -> Vec<QuickMap<String, Bound>> {
         let Some(p) = crate::prelude::declared_or(self.protocols, protocol) else {
             return Vec::new();
         };
@@ -4574,7 +4582,7 @@ impl<'a> Checker<'a> {
                 })
                 .collect()
         };
-        let mut out: Vec<HashMap<String, Bound>> = Vec::new();
+        let mut out: Vec<QuickMap<String, Bound>> = Vec::new();
         let on = match *ty == base {
             true => vec![ty],
             false => vec![ty, &base],
@@ -4656,7 +4664,7 @@ impl<'a> Checker<'a> {
             _ if defaults => Vec::new(),
             _ => self.impl_fixes(ty, bound),
         };
-        let agrees = |has: &HashMap<String, Bound>| {
+        let agrees = |has: &QuickMap<String, Bound>| {
             wanted
                 .iter()
                 .all(|(a, t)| has.get(a).is_some_and(|h| h == t))
@@ -4837,13 +4845,13 @@ impl<'a> Checker<'a> {
         &self,
         program: &Program,
         out: &mut Vec<Diagnostic>,
-        refused: &mut HashSet<String>,
+        refused: &mut QuickSet<String>,
     ) -> usize {
         let before = out.len();
         // No initializer may call an `extern` function (the host is not ready
         // before `main`) or a protocol method. An ordinary function is legal
         // only from another module, which initializes first.
-        let mut forbidden: HashSet<String> = program
+        let mut forbidden: QuickSet<String> = program
             .functions
             .iter()
             .filter(|f| f.is_extern || f.is_export_extern)
@@ -4854,14 +4862,14 @@ impl<'a> Checker<'a> {
                 forbidden.insert(m.name.clone());
             }
         }
-        let fn_module: HashMap<&str, &Option<Name>> = program
+        let fn_module: QuickMap<&str, &Option<Name>> = program
             .functions
             .iter()
             .filter(|f| !f.is_extern && !f.is_export_extern)
             .map(|f| (f.name.as_str(), &f.module))
             .collect();
-        let all_globals: HashSet<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
-        let mut ready: HashSet<String> = HashSet::new();
+        let all_globals: QuickSet<&str> = program.globals.iter().map(|g| g.name.as_str()).collect();
+        let mut ready: QuickSet<String> = QuickSet::default();
         for (i, g) in program.globals.iter().enumerate() {
             self.reading(SourceBody::Global(i as u32));
             // The initializer reads its own module's private fields.
@@ -4984,7 +4992,9 @@ impl<'a> Checker<'a> {
             for p in &f.params {
                 // A function value cannot cross the host boundary, nor a
                 // generation-time signature.
-                if (f.is_extern || f.is_export_extern) && self.contains_fn(&p.ty) {
+                // `foreign::expand` wrote the one that a library calls.
+                let host = f.is_extern && f.foreign.is_none() || f.is_export_extern;
+                if host && self.contains_fn(&p.ty) {
                     return Err(cerr_at!(f.line, f.name_span(self.spellings), ExternTakesFn));
                 }
                 if f.is_gen && self.contains_fn(&p.ty) {
@@ -5365,7 +5375,7 @@ impl<'a> Checker<'a> {
         self.errors.borrow_mut().clear();
         // A local shadows a global of the same name.
         let mut scope = Scope::open();
-        scope.push(HashMap::new());
+        scope.push(QuickMap::default());
         for p in &f.params {
             let mutable = p.capability == Capability::Modify;
             self.bind(&mut scope, &p.name, p.ty.clone(), mutable, (p.line, p.col));
@@ -5421,7 +5431,7 @@ impl<'a> Checker<'a> {
         let role = crate::prelude::FROM_LITERAL.into_iter().find(has)?;
         let key = crate::types::type_key(ty)?;
         let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         crate::types::solve_param(&imp.ty, ty, &mut solved);
         let takes = imp.methods.iter().find(|m| m.name == role.member(0))?;
         let takes = match takes.params.first()?.ty.as_intrinsic() {
@@ -5493,7 +5503,7 @@ impl<'a> Checker<'a> {
     /// Types each statement of `block`. A statement that states a refusal no
     /// statement inside it states is trapped ([`Recorded::trapped`]).
     fn block(&self, block: &Block, ret: &Type, scope: &mut Scope) {
-        scope.push(HashMap::new());
+        scope.push(QuickMap::default());
         for stmt in &block.stmts {
             let said = self.errors.borrow().len();
             let inner = self.acc.borrow().trapped.len();
@@ -5704,6 +5714,15 @@ impl<'a> Checker<'a> {
                 if let Some(stored) = self.store_parts(stmt, &b.ty, scope, ret)? {
                     return self.stmt(&stored, ret, scope);
                 }
+                let mut steps = base.iter().chain([leaf]);
+                let member = steps.find_map(|s| match s {
+                    Step::Member(at) => Some(at),
+                    _ => None,
+                });
+                if let Some(at) = member {
+                    let rest: Vec<Step> = steps.cloned().collect();
+                    return self.store_member(at, &rest, value, ret, scope, *line);
+                }
                 // The type of the place before each step, then of the place the leaf writes into.
                 let mut tys = vec![b.ty.clone()];
                 for step in base {
@@ -5742,29 +5761,12 @@ impl<'a> Checker<'a> {
                         self.record_store(name, base, leaf, value, &tys, ret, scope);
                         Ok(())
                     }
+                    Step::Member(_) => unreachable!("typed above"),
                     // `name[index] = value`, in place.
                     Step::Index(index) => {
-                        // A builtin container is keyed as its std/types/builtins
-                        // `atSet` states, a user one by what its `atSet` takes,
-                        // looked up by the declared type, which the impl head names.
-                        let mut base_ty = self.base(&bty);
-                        let (key, elem, entry) =
-                            match crate::prelude::keyed(Role::IndexStore, &base_ty) {
-                                _ if base_ty == Type::Err => return Ok(()),
-                                Some((k, i)) => {
-                                    (k.take(&mut base_ty), i.take(&mut base_ty), k.names_entry())
-                                }
-                                None => match self.impls.place(&bty, "atSet") {
-                                    Some((imp, f)) => (
-                                        (f.params.get(1)).map_or(Type::Int, |p| {
-                                            crate::types::under_head(imp, &bty, &p.ty)
-                                        }),
-                                        crate::types::under_head(imp, &bty, &f.ret),
-                                        false,
-                                    ),
-                                    None => return Ok(()),
-                                },
-                            };
+                        let Some((key, elem, entry)) = self.stored_by_index(&bty) else {
+                            return Ok(());
+                        };
                         let i = self.expr(index, scope, Some(&key), Some(ret))?;
                         let fits = match entry {
                             true => self.key_fits(&i, &key),
@@ -5877,7 +5879,7 @@ impl<'a> Checker<'a> {
                         }
                     }
                 };
-                scope.push(HashMap::new());
+                scope.push(QuickMap::default());
                 self.bind(scope, var, elem, false, (*line, *col));
                 self.block(body, ret, scope);
                 scope.pop();
@@ -5892,7 +5894,7 @@ impl<'a> Checker<'a> {
                                 mutable: false,
                                 at: (0, 0),
                             };
-                            sc.push(HashMap::from([
+                            sc.push(QuickMap::from_iter([
                                 (crate::project::FOR_RECV.to_string(), bind(ity.clone())),
                                 (crate::project::FOR_INDEX.to_string(), bind(Type::Int)),
                             ]));
@@ -5952,7 +5954,7 @@ impl<'a> Checker<'a> {
         }
 
         impl Uses<'_> {
-            fn see(&mut self, path: &str, line: usize, locals: &HashSet<String>) {
+            fn see(&mut self, path: &str, line: usize, locals: &QuickSet<String>) {
                 let named = root_of(path) == self.name && !locals.contains(self.name);
                 if named && self.found.is_none() {
                     self.found = Some((line, false));
@@ -5961,7 +5963,7 @@ impl<'a> Checker<'a> {
         }
 
         impl BodyVisit<'_> for Uses<'_> {
-            fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+            fn stmt(&mut self, s: &Stmt, locals: &QuickSet<String>) {
                 match s {
                     Stmt::Assign { name, line, .. }
                     | Stmt::Store { name, line, .. }
@@ -5970,7 +5972,7 @@ impl<'a> Checker<'a> {
                 }
             }
 
-            fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+            fn expr(&mut self, e: &Expr, locals: &QuickSet<String>) -> bool {
                 match e {
                     Expr::Var { name, .. } => self.see(name, e.line(), locals),
                     Expr::Call {
@@ -6009,7 +6011,7 @@ impl<'a> Checker<'a> {
             }
         }
         let mut v = Uses { name, found: None };
-        body_block(body, &mut HashSet::new(), &mut v);
+        body_block(body, &mut QuickSet::default(), &mut v);
         match v.found {
             Some((line, true)) => Err(cerr!(line, AwaitInRegion)),
             Some((line, false)) => Err(cerr!(line, RegionUsesAllocator, name)),
@@ -6061,6 +6063,24 @@ impl<'a> Checker<'a> {
         }
         self.prove_coercion(index, &key, line)?;
         Ok(item.take(&mut base))
+    }
+
+    /// What `name[index] = value` takes where `name` is a `ty`: the index, the value, and
+    /// whether the index names an entry, which the store may insert. A builtin container is
+    /// keyed as its std/types/builtins `atSet` states, a user one by what its `atSet` takes,
+    /// looked up by the declared type, which the impl head names.
+    fn stored_by_index(&self, ty: &Type) -> Option<(Type, Type, bool)> {
+        let mut base = self.base(ty);
+        if base == Type::Err {
+            return None;
+        }
+        if let Some((k, i)) = crate::prelude::keyed(Role::IndexStore, &base) {
+            return Some((k.take(&mut base), i.take(&mut base), k.names_entry()));
+        }
+        let (imp, f) = self.impls.place(ty, "atSet")?;
+        let under = |t: &Type| crate::types::under_head(imp, ty, t);
+        let key = f.params.get(1).map_or(Type::Int, |p| under(&p.ty));
+        Some((key, under(&f.ret), false))
     }
 
     /// Types `y`, the place a `modify` projection returns, as a store into it takes
@@ -6212,7 +6232,7 @@ impl<'a> Checker<'a> {
                     }));
                 }
             }
-            if i < base.len() {
+            if i < base.len() && !matches!(step, Step::Member(_)) {
                 let Some(next) = self.store_step(&ty, step, scope, ret, *line)? else {
                     return Ok(None);
                 };
@@ -6221,6 +6241,8 @@ impl<'a> Checker<'a> {
             recv = match step {
                 Step::Field(f, _) => Expr::field(recv, f.as_str(), *line),
                 Step::Index(i) => Expr::call(crate::project::AT, vec![recv, i.clone()], *line),
+                // [`Checker::store_member`] stores below what the member gives.
+                Step::Member(_) => return Ok(None),
             };
         }
         Ok(None)
@@ -6251,6 +6273,12 @@ impl<'a> Checker<'a> {
                     None => self.judged().map(|_| None),
                 },
                 Type::Err => Ok(None),
+                ref t
+                    if let Some(of) = crate::prelude::column(t, field)
+                        && self.at_home(t) =>
+                {
+                    Ok(Some(Type::array(of.clone())))
+                }
                 _ => self.judged().map(|_| None),
             },
             Step::Index(index) => match self.impls.place(ty, "atSet") {
@@ -6271,6 +6299,197 @@ impl<'a> Checker<'a> {
                 }
                 None => unjudged(self.builtin_at(ty, index, scope, Some(ret), line)?),
             },
+            Step::Member(_) => unreachable!("[`Checker::store_member`] types the store"),
+        }
+    }
+
+    /// A store through the member call `at`, which gives a place, into the steps
+    /// `rest` below it: the statements it runs as
+    /// ([`crate::project::Expansions::store_member`]), typed in the source's place.
+    fn store_member(
+        &self,
+        at: &Expr,
+        rest: &[Step],
+        value: &Expr,
+        ret: &Type,
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let Some((member, args)) = crate::project::member_call(at) else {
+            unreachable!("a member step is a member call")
+        };
+        let recv = self.expr(&args[0], scope, None, Some(ret))?;
+        if self.base(&recv) == Type::Err {
+            return Ok(());
+        }
+        self.member_gives(at, &recv, scope, line)?;
+        self.place_mutable(&args[0], scope, line)?;
+        if let Some(next) = rest.iter().find_map(|s| match s {
+            Step::Member(next) => crate::project::member_call(next),
+            _ => None,
+        }) {
+            return Err(cerr!(
+                line,
+                MemberOfGivenPlace,
+                member = next.0,
+                first = member
+            ));
+        }
+        let Some(given) = self.place_result(&recv, member, args, scope, Some(ret), line)? else {
+            return Err(cerr!(line, MemberGivesValue, member));
+        };
+        let before = self.errors.borrow().len();
+        let source = self.given_store(member, &given, rest, value, ret, scope, line);
+        let said = self.errors.borrow().len();
+        let trapped = self.acc.borrow().trapped.len();
+        // The impl of a named type, or of the type it names.
+        let of = match self.impls.place(&recv, member) {
+            Some(_) => recv,
+            None => self.base(&recv),
+        };
+        match (self.expansions).store_member(self.impls, at, rest, value, &of) {
+            Ok(Some(blk)) => {
+                let outer = std::mem::replace(&mut self.frame.borrow_mut().expanding, true);
+                self.block(blk, ret, &mut scope.clone());
+                self.frame.borrow_mut().expanding = outer;
+                // The expansion repeats what the source was refused for, and the source's
+                // statement is the one that stops.
+                if said > before || source.is_err() {
+                    self.errors.borrow_mut().truncate(said);
+                    self.acc.borrow_mut().trapped.truncate(trapped);
+                }
+                source
+            }
+            _ => Err(cerr!(line, MemberGivesValue, member)),
+        }
+    }
+
+    /// Checks a store of `value` at the steps `rest` below the place of type `given` that
+    /// `member` gives, as the source writes it: what stands in the source reads as the
+    /// module that wrote it, and a refusal names the source's line. The statements of the
+    /// expansion read as the member's module.
+    #[allow(clippy::too_many_arguments)]
+    fn given_store(
+        &self,
+        member: &str,
+        given: &Type,
+        rest: &[Step],
+        value: &Expr,
+        ret: &Type,
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let place = Expr::var(crate::project::GIVEN, line);
+        let Some(store) = crate::project::stored_at(&place, rest, value, line) else {
+            unreachable!("a name is a place")
+        };
+        let mut scope = scope.clone();
+        let (ty, mutable, at) = (given.clone(), true, (line, 0));
+        scope.push(QuickMap::from_iter([(
+            crate::project::GIVEN.to_string(),
+            Binding { ty, mutable, at },
+        )]));
+        let mut of = given.clone();
+        // A named part is typed as the place it is, by the store itself.
+        let mut part = false;
+        for step in rest {
+            let Step::Field(field, _) = step else { break };
+            part = self.impls.part(&of, field).is_some();
+            if part {
+                break;
+            }
+            let found = match self.base(&of) {
+                Type::Err => return Ok(()),
+                Type::Record(fields) => fields.iter().find(|f| &f.name == field).cloned(),
+                _ => None,
+            };
+            match found {
+                Some(f) => of = crate::types::forced(&f.ty),
+                None => return Err(cerr!(line, NoField, ty = of, field)),
+            }
+        }
+        let said = self.errors.borrow().len();
+        self.stmt(&store, ret, &mut scope)?;
+        if part || self.errors.borrow().len() > said {
+            return Ok(());
+        }
+        let mut to = given.clone();
+        for (i, step) in rest.iter().enumerate() {
+            let Some(read) = self.store_step(&to, step, &scope, ret, line)? else {
+                return Ok(());
+            };
+            // The last step writes, and a map's entry reads as an `Option` of what it takes.
+            to = match step {
+                Step::Index(_) if i + 1 == rest.len() => match self.stored_by_index(&to) {
+                    Some((_, elem, _)) => elem,
+                    None => return Ok(()),
+                },
+                _ => read,
+            };
+        }
+        let got = self.expr(value, &scope, Some(&to), Some(ret))?;
+        if self.coercible(&got, &to) || self.base(&got) == Type::Err {
+            return Ok(());
+        }
+        Err(cerr!(line, GivenPlaceHolds, member, want = to, got))
+    }
+
+    /// Refuses a place `e` to change where a member call on the way gives a value.
+    fn place_given(&self, e: &Expr, scope: &Scope, line: usize) -> Result<(), Diagnostic> {
+        let mut last: Option<&str> = None;
+        let steps = crate::parser::place_steps(e).map_or(Vec::new(), |(_, _, steps)| steps);
+        for step in steps.iter().rev() {
+            let At::Member(at) = step else { continue };
+            let Some((member, args)) = crate::project::member_call(at) else {
+                continue;
+            };
+            let recv = self.expr(&args[0], scope, None, None)?;
+            self.member_gives(at, &recv, scope, line)?;
+            if let Some(after) = last.replace(member) {
+                let first = member;
+                return Err(cerr!(line, MemberOfGivenPlace, member = after, first));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the member `member` of `recv` gives a place to change.
+    fn place_writes(&self, recv: &Type, member: &str) -> bool {
+        (self.impls.place(recv, member))
+            .or_else(|| self.impls.place(&self.base(recv), member))
+            .and_then(|(_, f)| f.params.first())
+            .is_some_and(|p| p.capability == Capability::Modify)
+    }
+
+    /// Refuses a change of the place `e` where its root was declared without `mut`.
+    fn place_mutable(&self, e: &Expr, scope: &Scope, line: usize) -> Result<(), Diagnostic> {
+        match crate::parser::place_steps(e) {
+            Some((_, root, _)) if self.lookup(scope, root).is_some_and(|b| !b.mutable) => {
+                Err(cerr!(line, FieldNotMut, name = root))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuses a change of what the member call `at` on a `recv` gives, unless the member
+    /// says `-> modify T`.
+    fn member_gives(
+        &self,
+        at: &Expr,
+        recv: &Type,
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let Some((member, _)) = crate::project::member_call(at) else {
+            return Ok(());
+        };
+        match self.place_writes(recv, member) {
+            true => Ok(()),
+            // A call of no member at all has its own refusal.
+            false => match self.expr(at, scope, None, None)? {
+                Type::Err => Ok(()),
+                _ => Err(cerr!(line, MemberGivesValue, member)),
+            },
         }
     }
 
@@ -6286,7 +6505,7 @@ impl<'a> Checker<'a> {
     ) {
         let ret = fn_ret.cloned().unwrap_or(Type::Unit);
         self.record_desugar(scope, |c, sc| {
-            sc.push(HashMap::new());
+            sc.push(QuickMap::default());
             for s in &p.prologue {
                 if c.stmt(s, &ret, sc).is_err() {
                     return;
@@ -6950,6 +7169,12 @@ impl<'a> Checker<'a> {
                     {
                         Ok(Type::Int)
                     }
+                    ref t
+                        if let Some(of) = crate::prelude::column(t, field)
+                            && self.at_home(t) =>
+                    {
+                        Ok(Type::array(of.clone()))
+                    }
                     // Reading a `lazy T` field forces it and yields `T`.
                     Type::Record(rfields) => rfields
                         .iter()
@@ -7191,6 +7416,12 @@ impl<'a> Checker<'a> {
         Err(cerr!(line, FieldPrivate, field, ty, verb))
     }
 
+    /// Whether the code being checked is in the module that declares the built-in type `ty`.
+    fn at_home(&self, ty: &Type) -> bool {
+        let frame = self.frame.borrow();
+        frame.expanding || (self.home_of(ty)).is_some_and(|(_, home)| home == frame.here.as_deref())
+    }
+
     /// Whether the function being checked is a member of `imp`.
     fn owns_frame(&self, imp: &ImplBlock) -> bool {
         let frame = self.frame.borrow();
@@ -7262,8 +7493,8 @@ impl<'a> Checker<'a> {
         for (field, value) in fields {
             self.note_field(name, field, value.start());
         }
-        let mut provided = std::collections::HashSet::new();
-        let mut subst: HashMap<String, Bound> = HashMap::new();
+        let mut provided = crate::hash::QuickSet::default();
+        let mut subst: QuickMap<String, Bound> = QuickMap::default();
         // The record's parameters are renamed apart from the enclosing
         // function's, as a callee's are ([`Checker::check_declared_call`]).
         let pairs = self.rename_apart(decl.map_or(&[][..], |d| &d.type_params));
@@ -7373,7 +7604,7 @@ impl<'a> Checker<'a> {
         let built = Type::App(Head::Decl(name.into()), args.into());
         // An alias may write one parameter twice, `Square<T>` of `Pair<T, T>`.
         if let Some(applied) = applied {
-            let mut own = HashMap::new();
+            let mut own = QuickMap::default();
             crate::types::solve_param(&applied, &built, &mut own);
             if crate::types::substitute(&applied, &own) != built {
                 return Err(cerr!(line, Expected, pty = applied, aty = built));
@@ -7447,7 +7678,7 @@ impl<'a> Checker<'a> {
         let key = crate::types::type_key(ty).filter(|k| self.implements(fallible.name(), k))?;
         let fail = crate::types::impl_method_name(fallible.name(), &key, fallible.member(3));
         let f = &self.functions[self.resolve_fn(&fail)?.index()];
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         crate::types::solve_param(&f.ret, ty, &mut solved);
         Some(crate::types::substitute(&f.params.first()?.ty, &solved))
     }
@@ -7780,7 +8011,7 @@ impl<'a> Checker<'a> {
             .as_ref()
             .and_then(|m| crate::types::record_fields(m, self));
         let name = DeclName(&p.name);
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::hash::QuickSet::default();
         for (f, b) in p.fields.iter().zip(&p.binds) {
             let ((line, col), width) = match b.line {
                 0 => (p.at.start(), p.name.chars().count()),
@@ -7840,13 +8071,13 @@ impl<'a> Checker<'a> {
             let (bind, types) = of(arm)?;
             let mut inner = scope.clone();
             if !bind.is_empty() {
-                inner.push(HashMap::new());
+                inner.push(QuickMap::default());
                 for (b, ty) in bind.iter().zip(types) {
                     self.bind_payload(&mut inner, b, ty.clone())?;
                 }
             }
             if !arm.alias.is_empty() {
-                inner.push(HashMap::new());
+                inner.push(QuickMap::default());
                 for (b, of) in &arm.alias {
                     let ty = self
                         .lookup(&inner, of)
@@ -8002,7 +8233,7 @@ impl<'a> Checker<'a> {
             let Some(cs) = cases(&d.base, self) else {
                 continue;
             };
-            let mut subst = HashMap::new();
+            let mut subst = QuickMap::default();
             let of = |m: &Type| cs.iter().find(|c| decl_name(c) == decl_name(m));
             for (m, c) in ms.iter().filter_map(|m| Some((m, of(m)?))) {
                 solve_param(c, m, &mut subst);
@@ -8496,7 +8727,7 @@ impl<'a> Checker<'a> {
             ty: t.clone(),
         });
         let sig = crate::prelude::signature(name).expect("a row of the table");
-        let subst = HashMap::from([("T".to_string(), Bound::Type(t.clone()))]);
+        let subst = QuickMap::from_iter([("T".to_string(), Bound::Type(t.clone()))]);
         Ok(Some(crate::types::substitute(&sig.ret, &subst)))
     }
 
@@ -8629,7 +8860,7 @@ impl<'a> Checker<'a> {
         if !matches!(t, Type::Int | Type::Err) {
             return Err(cerr!(line, LaneIndexType, t));
         }
-        let at = crate::consteval::eval(e, &HashMap::new());
+        let at = crate::consteval::eval(e, &QuickMap::default());
         match (at, n.size()) {
             (Some(crate::consteval::ConstVal::Int(k)), Some(n))
                 if !usize::try_from(k).is_ok_and(|k| k < n) =>
@@ -9450,7 +9681,8 @@ impl<'a> Checker<'a> {
         }
         // `Self` is the type parameter `f`, or `Self<..>` applies the
         // constructor parameter `f`.
-        let selfed = HashMap::from([(SELF.to_string(), Bound::Ctor(Ctor::param(f.to_string())))]);
+        let selfed =
+            QuickMap::from_iter([(SELF.to_string(), Bound::Ctor(Ctor::param(f.to_string())))]);
         let own = Type::Param(f.into());
         let sub = |ty: &Type| crate::types::with_self(crate::types::substitute(ty, &selfed), &own);
         let params: Vec<Type> = sig.params.iter().map(sub).collect();
@@ -9641,7 +9873,7 @@ impl<'a> Checker<'a> {
                 if let (true, Some(p), Some(e)) = (held.len() > 1, sig.params.first(), args.get(1))
                 {
                     let given = self.expr(e, scope, None, fn_ret)?;
-                    let takes = |fixes: &HashMap<String, Bound>| {
+                    let takes = |fixes: &QuickMap<String, Bound>| {
                         let sub = crate::types::substitute(p, fixes);
                         let want = crate::types::with_self(sub, &recv);
                         want == given || want == self.base(&given)
@@ -9652,7 +9884,7 @@ impl<'a> Checker<'a> {
                 }
                 let defaults = held.into_iter().next().unwrap_or_else(|| {
                     let decl = crate::prelude::declared_or(self.protocols, &proto);
-                    decl.map_or_else(HashMap::new, |p| fixed_by(&[], p, &recv))
+                    decl.map_or_else(QuickMap::default, |p| fixed_by(&[], p, &recv))
                 });
                 let mut assoc = None;
                 for ty in sig.params.iter().chain(std::iter::once(&sig.ret)) {
@@ -10273,6 +10505,7 @@ impl<'a> Checker<'a> {
                 let Some((_, root, _)) = crate::parser::place_steps(&args[0]) else {
                     return Err(cerr!(line, MapRemoveReceiver));
                 };
+                self.place_given(&args[0], scope, line)?;
                 if self.lookup(scope, root).is_some_and(|b| !b.mutable) {
                     return self.judged();
                 }
@@ -10511,6 +10744,9 @@ impl<'a> Checker<'a> {
                 .any(|i| i.places.iter().any(|p| p.name == *name))
         {
             let recv = self.expr(&args[0], scope, None, fn_ret)?;
+            if self.place_writes(&recv, name) {
+                self.place_mutable(&args[0], scope, line)?;
+            }
             if let Some(t) = self.place_result(&recv, name, args, scope, fn_ret, line)? {
                 if self.recording() {
                     if let Ok(Some(p)) = self.expansions.site(
@@ -10672,7 +10908,7 @@ impl<'a> Checker<'a> {
                 .map(|p| crate::types::substitute(p, &pairs[..]))
                 .collect::<Vec<_>>();
             let ret = &crate::types::substitute(ret, &pairs[..]);
-            let mut subst: HashMap<String, Bound> = HashMap::new();
+            let mut subst: QuickMap<String, Bound> = QuickMap::default();
             // Written type arguments seed the solve in declaration order; the
             // arguments infer the rest. They are the only source for a
             // parameter only in the result, such as `fromJson<T>`'s.
@@ -10693,7 +10929,7 @@ impl<'a> Checker<'a> {
             let asked = std::cell::OnceCell::new();
             let asked_for = || {
                 let want = expected.filter(|t| !type_still_open(t))?;
-                let mut from: HashMap<String, Bound> = HashMap::new();
+                let mut from: QuickMap<String, Bound> = QuickMap::default();
                 self.unify(ret, want, &mut from, line).ok()?;
                 from.retain(|_, t| !still_open(t));
                 Some(from)
@@ -10755,7 +10991,7 @@ impl<'a> Checker<'a> {
             // Pass 2: each `fn`-typed argument, against its parameter type with
             // pass 1's solution substituted; its return type binds `U`. A lambda
             // waits if it writes no type for a parameter that is still open.
-            let open = |arg: &Expr, pty: &Type, subst: &HashMap<String, Bound>| {
+            let open = |arg: &Expr, pty: &Type, subst: &QuickMap<String, Bound>| {
                 let (Expr::Lambda { params: ps, .. }, Type::Fn(ptys, _)) = (arg, pty) else {
                     return None;
                 };
@@ -10781,7 +11017,7 @@ impl<'a> Checker<'a> {
                 // Such a lambda reads the parameter from what the call is for:
                 // `let hs: Array<Html> = made(kids -> p(kids))`.
                 if let (Some(_), Some(want)) = (open(arg, pty, &subst), expected) {
-                    let mut from: HashMap<String, Bound> = HashMap::new();
+                    let mut from: QuickMap<String, Bound> = QuickMap::default();
                     if self.unify(ret, want, &mut from, line).is_ok() {
                         from.retain(|f, t| !still_open(t) && !subst.contains_key(f));
                         subst.extend(from);
@@ -10819,7 +11055,7 @@ impl<'a> Checker<'a> {
             let default = |tp: &TypeParam| {
                 tp.default.clone().or_else(|| {
                     let tps = &of?.type_params;
-                    let own: HashMap<String, Bound> = (type_params.iter())
+                    let own: QuickMap<String, Bound> = (type_params.iter())
                         .filter_map(|p| Some((tps.get(p.of?)?.name.clone(), p.bound())))
                         .collect();
                     let d = tps.get(tp.of?)?.default.as_ref()?;
@@ -10830,7 +11066,7 @@ impl<'a> Checker<'a> {
             // is solved from the expected type, and only then.
             if pairs.iter().any(|(_, f)| !subst.contains_key(f)) {
                 if let Some(want) = expected {
-                    let mut from_ctx: HashMap<String, Bound> = HashMap::new();
+                    let mut from_ctx: QuickMap<String, Bound> = QuickMap::default();
                     if self.unify(ret, want, &mut from_ctx, line).is_ok() {
                         let mut late: Vec<&String> = Vec::new();
                         for (tp, f) in &pairs {
@@ -11099,7 +11335,7 @@ impl<'a> Checker<'a> {
                 (0, Some(r)) => r.clone(),
                 _ => {
                     if let Type::Fn(..) = pty {
-                        let mut ignored: HashMap<String, Bound> = HashMap::new();
+                        let mut ignored: QuickMap<String, Bound> = QuickMap::default();
                         if !self.check_fn_arg(
                             shown,
                             i,
@@ -11145,7 +11381,7 @@ impl<'a> Checker<'a> {
         &self,
         want: &Type,
         actual: &Type,
-        subst: &mut HashMap<String, Bound>,
+        subst: &mut QuickMap<String, Bound>,
         line: usize,
     ) -> Type {
         let _ = self.unify(want, actual, subst, line);
@@ -11165,7 +11401,7 @@ impl<'a> Checker<'a> {
         expected_fn: &Type,
         scope: &Scope,
         fn_ret: Option<&Type>,
-        subst: &mut HashMap<String, Bound>,
+        subst: &mut QuickMap<String, Bound>,
         line: usize,
     ) -> Result<bool, Diagnostic> {
         let (ptys, ret) = match expected_fn {
@@ -11178,7 +11414,7 @@ impl<'a> Checker<'a> {
         // type, so a record matches only an interchangeable one.
         let params_accept = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Bound>|
+                             subst: &mut QuickMap<String, Bound>|
          -> Result<bool, Diagnostic> {
             for (a, b) in vptys.iter().zip(&ptys) {
                 let b = &self.solve_fn_param(b, a, subst, line);
@@ -11192,7 +11428,7 @@ impl<'a> Checker<'a> {
         };
         let value_matches = |vptys: &[Type],
                              vret: &Type,
-                             subst: &mut HashMap<String, Bound>|
+                             subst: &mut QuickMap<String, Bound>|
          -> Result<bool, Diagnostic> {
             if vptys.len() != ptys.len() {
                 return Ok(false);
@@ -11220,7 +11456,7 @@ impl<'a> Checker<'a> {
                     .map(|t| crate::types::substitute(t, subst))
                     .collect();
                 let mut inner = self.lambda_scope(params, &ptys, scope)?;
-                let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+                let mut locals: QuickSet<String> = params.iter().map(|p| p.name.clone()).collect();
                 self.check_lambda_body_captures(body, scope, &mut locals, *lline)?;
                 let ret_known = !self.has_open(&ret);
                 let bare = matches!(ret, Type::Param(_) | Type::App(Head::Param(_), _));
@@ -11327,7 +11563,7 @@ impl<'a> Checker<'a> {
         scope: &Scope,
     ) -> Result<Scope, Diagnostic> {
         let mut inner = scope.clone();
-        inner.push(HashMap::new());
+        inner.push(QuickMap::default());
         for (p, pty) in params.iter().zip(ptys) {
             let mut ty = pty;
             if let Some(t) = &p.ty {
@@ -11442,7 +11678,7 @@ impl<'a> Checker<'a> {
             ));
         }
         let mut inner = self.lambda_scope(params, ptys, scope)?;
-        let mut locals: HashSet<String> = params.iter().map(|p| p.name.clone()).collect();
+        let mut locals: QuickSet<String> = params.iter().map(|p| p.name.clone()).collect();
         self.check_lambda_body_captures(body, scope, &mut locals, *line)?;
         match body {
             LambdaBody::Expr(e) => {
@@ -11566,7 +11802,7 @@ impl<'a> Checker<'a> {
         &self,
         body: &LambdaBody,
         outer: &Scope,
-        locals: &mut HashSet<String>,
+        locals: &mut QuickSet<String>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         /// A capture is a binding visible outside and not shadowed by `locals`.
@@ -11577,7 +11813,7 @@ impl<'a> Checker<'a> {
         }
 
         impl Captures<'_, '_> {
-            fn is_capture(&self, n: &str, locals: &HashSet<String>) -> bool {
+            fn is_capture(&self, n: &str, locals: &QuickSet<String>) -> bool {
                 !locals.contains(n) && self.ck.lookup(self.outer, n).is_some()
             }
 
@@ -11625,7 +11861,7 @@ impl<'a> Checker<'a> {
         }
 
         impl BodyVisit<'_> for Captures<'_, '_> {
-            fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+            fn stmt(&mut self, s: &Stmt, locals: &QuickSet<String>) {
                 match s {
                     Stmt::Assign { name, line, .. } if self.is_capture(name, locals) => {
                         self.fail(rule!(LambdaAssignsCapture, name, line));
@@ -11639,7 +11875,9 @@ impl<'a> Checker<'a> {
                     } if self.is_capture(name, locals) => {
                         self.fail(match base.first().unwrap_or(leaf) {
                             Step::Field(..) => rule!(LambdaMutatesCapture, name, line),
-                            Step::Index(_) => rule!(LambdaStoresIntoCapture, name, line),
+                            Step::Index(_) | Step::Member(_) => {
+                                rule!(LambdaStoresIntoCapture, name, line)
+                            }
                         });
                     }
                     Stmt::Drop { name, line, id: _ } if self.is_capture(name, locals) => {
@@ -11649,7 +11887,7 @@ impl<'a> Checker<'a> {
                 }
             }
 
-            fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+            fn expr(&mut self, e: &Expr, locals: &QuickSet<String>) -> bool {
                 if self.err.is_some() {
                     return false;
                 }
@@ -11731,6 +11969,7 @@ impl<'a> Checker<'a> {
             }
             None => return Err(cerr!(line, ModifyTemporary, fname, arg = i + 1)),
         }
+        self.place_given(arg, scope, line)?;
         if self.refinement_over(aty, pty).is_some() {
             return self.check_refined_handoff((key, fname.0), i, aty, pty, line);
         }
@@ -11788,7 +12027,7 @@ impl<'a> Checker<'a> {
         &self,
         bounds: Option<&crate::ast::Bounds>,
         pairs: &[(&TypeParam, String)],
-        subst: &mut HashMap<String, Bound>,
+        subst: &mut QuickMap<String, Bound>,
         line: usize,
     ) {
         let fixes = |b: &&crate::ast::Bounds| b.values().flatten().any(|b| !b.fixes.is_empty());
@@ -11847,7 +12086,7 @@ impl<'a> Checker<'a> {
         &self,
         pty: &Type,
         aty: &Type,
-        subst: &mut HashMap<String, Bound>,
+        subst: &mut QuickMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         self.unify_at(pty, aty, true, subst, line)
@@ -11860,11 +12099,11 @@ impl<'a> Checker<'a> {
         pty: &Type,
         aty: &Type,
         top: bool,
-        subst: &mut HashMap<String, Bound>,
+        subst: &mut QuickMap<String, Bound>,
         line: usize,
     ) -> Result<(), Diagnostic> {
         // The sentence names what the arguments before this one solved.
-        let expected = |subst: &HashMap<String, Bound>| {
+        let expected = |subst: &QuickMap<String, Bound>| {
             cerr!(
                 line,
                 Expected,
@@ -12152,7 +12391,7 @@ impl<'a> Checker<'a> {
         scope: &Scope,
         line: usize,
     ) -> Result<Vec<(String, Type)>, Diagnostic> {
-        let mut bound = std::collections::HashSet::new();
+        let mut bound = crate::hash::QuickSet::default();
         crate::ast::each_binding(body, &mut |n| _ = bound.insert(n.to_string()));
         let mut unbound = None;
         crate::ast::each_expr_in(e, &mut |x| {
@@ -12212,9 +12451,12 @@ impl<'a> Checker<'a> {
         None
     }
 
-    /// Makes `body` the reader of every lookup until the next call, when the
-    /// check records read rows ([`Cx::record_reads`]).
+    /// Starts on `body`: the reader of every lookup until the next call, when the
+    /// check records read rows ([`Cx::record_reads`]). Its fresh names count from
+    /// 0, so its record is the same whatever bodies this checker typed before.
     fn reading(&self, body: SourceBody) {
+        self.fresh.set(0);
+        self.ctor_bounds.borrow_mut().clear();
         self.reader.set(self.record_reads.then_some(body));
     }
 
@@ -12285,6 +12527,7 @@ impl<'a> Checker<'a> {
         let Some((_, root, _)) = crate::parser::place_steps(recv) else {
             return Err(cerr!(line, ArrayOpReceiver, op));
         };
+        self.place_given(recv, scope, line)?;
         let Some(b) = self.lookup(scope, root).filter(|b| b.mutable) else {
             return self.judged();
         };
@@ -12559,14 +12802,14 @@ fn check_comptime_purity<'a>(
     let cx = FenceCx::new(program, &fn_map, through, dispatched, owned);
     // A function's own violation and call edges depend on its body alone, so
     // they are computed once and shared by every root's search.
-    let mut facts: HashMap<String, Fenced> = HashMap::new();
+    let mut facts: QuickMap<String, Fenced> = QuickMap::default();
 
     for (g, pred) in roots {
         // Breadth-first, so the reported chain is the shortest.
         let mut queue: std::collections::VecDeque<Vec<&str>> =
             std::collections::VecDeque::from([vec![g.name.as_str()]]);
-        let mut seen: std::collections::HashSet<&str> =
-            std::collections::HashSet::from([g.name.as_str()]);
+        let mut seen: crate::hash::QuickSet<&str> =
+            crate::hash::QuickSet::from_iter([g.name.as_str()]);
         while let Some(path) = queue.pop_front() {
             let cur = *path.last().unwrap();
             let Some(f) = fn_map.get(cur) else { continue };
@@ -12624,7 +12867,7 @@ fn check_comptime_purity<'a>(
 }
 
 /// The functions of `program`, by name.
-fn by_name(program: &Program) -> HashMap<&str, &Function> {
+fn by_name(program: &Program) -> QuickMap<&str, &Function> {
     let fns = program.functions.iter();
     fns.map(|f| (f.name.as_str(), f)).collect()
 }
@@ -12632,7 +12875,7 @@ fn by_name(program: &Program) -> HashMap<&str, &Function> {
 /// What the generation fence reads of each function of `program` with a
 /// body, by name, from `record`: the row a std module's own load stores for
 /// the functions its importers take as given.
-pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
+pub fn fenced(program: &Program, record: &Recorded) -> QuickMap<String, Fenced> {
     let fns = by_name(program);
     let cx = FenceCx::new(
         program,
@@ -12652,26 +12895,26 @@ pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
 struct FenceCx<'p, 'm> {
     /// A call to a declared extern is refused by its declaration, so a
     /// function spelled like a host-boundary extern is an ordinary one.
-    extern_refusals: HashMap<&'p str, String>,
-    globals: HashSet<String>,
+    extern_refusals: QuickMap<&'p str, String>,
+    globals: QuickSet<String>,
     through: &'p NodeSet,
-    impls_called: HashMap<&'p str, Vec<Name>>,
+    impls_called: QuickMap<&'p str, Vec<Name>>,
     /// The function each dot call of a type's own function reaches
     /// ([`Recorded::owned`]). A check that keeps no record has them in
     /// `impls_called`.
     owned: Vec<&'p NodeMap<String>>,
-    fns: &'m HashMap<&'p str, &'p Function>,
+    fns: &'m QuickMap<&'p str, &'p Function>,
 }
 
 impl<'p, 'm> FenceCx<'p, 'm> {
     fn new(
         program: &'p Program,
-        fns: &'m HashMap<&'p str, &'p Function>,
+        fns: &'m QuickMap<&'p str, &'p Function>,
         through: &'p NodeSet,
         dispatched: impl Iterator<Item = &'p (String, String)>,
         owned: Vec<&'p NodeMap<String>>,
     ) -> Self {
-        let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
+        let mut impls_called: QuickMap<&str, Vec<Name>> = QuickMap::default();
         for (from, to) in dispatched {
             impls_called.entry(from).or_default().push(to.into());
         }
@@ -12833,27 +13076,27 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
 fn touches_globals(
     params: &[Param],
     body: &Block,
-    globals: &HashSet<String>,
+    globals: &QuickSet<String>,
     through: &NodeSet,
 ) -> bool {
     if globals.is_empty() {
         return false;
     }
-    let params: HashSet<String> = params.iter().map(|p| p.name.to_string()).collect();
+    let params: QuickSet<String> = params.iter().map(|p| p.name.to_string()).collect();
     global_ref_block(body, globals, through, &params)
 }
 
 /// A name a global answers to and no local shadows is a reference, whether
 /// read, written, dropped or called.
 struct GlobalRef<'a> {
-    globals: &'a HashSet<String>,
+    globals: &'a QuickSet<String>,
     /// The calls of a value of `fn` type ([`StoredFnEffects::through`]).
     through: &'a NodeSet,
     found: bool,
 }
 
 impl GlobalRef<'_> {
-    fn hit(&mut self, n: &str, locals: &HashSet<String>) {
+    fn hit(&mut self, n: &str, locals: &QuickSet<String>) {
         if self.globals.contains(n) && !locals.contains(n) {
             self.found = true;
         }
@@ -12861,7 +13104,7 @@ impl GlobalRef<'_> {
 }
 
 impl BodyVisit<'_> for GlobalRef<'_> {
-    fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+    fn stmt(&mut self, s: &Stmt, locals: &QuickSet<String>) {
         match s {
             Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } => {
                 self.hit(name, locals)
@@ -12870,7 +13113,7 @@ impl BodyVisit<'_> for GlobalRef<'_> {
         }
     }
 
-    fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, locals: &QuickSet<String>) -> bool {
         if self.found {
             return false;
         }
@@ -12895,9 +13138,9 @@ impl BodyVisit<'_> for GlobalRef<'_> {
 /// binder of the block for the scope it starts.
 fn global_ref_block(
     b: &Block,
-    globals: &std::collections::HashSet<String>,
+    globals: &crate::hash::QuickSet<String>,
     through: &NodeSet,
-    local: &std::collections::HashSet<String>,
+    local: &crate::hash::QuickSet<String>,
 ) -> bool {
     let mut locals = local.clone();
     let mut v = GlobalRef {
@@ -12911,11 +13154,11 @@ fn global_ref_block(
 
 /// Holds the first violation of [`init_restrictions`].
 struct InitRules<'a> {
-    forbidden: &'a HashSet<String>,
-    fn_module: &'a HashMap<&'a str, &'a Option<Name>>,
+    forbidden: &'a QuickSet<String>,
+    fn_module: &'a QuickMap<&'a str, &'a Option<Name>>,
     own_module: &'a Option<Name>,
-    all_globals: &'a HashSet<&'a str>,
-    ready: &'a HashSet<String>,
+    all_globals: &'a QuickSet<&'a str>,
+    ready: &'a QuickSet<String>,
     own_name: &'a str,
     line: usize,
     err: Option<Diagnostic>,
@@ -12930,7 +13173,7 @@ impl InitRules<'_> {
 }
 
 impl BodyVisit<'_> for InitRules<'_> {
-    fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, locals: &QuickSet<String>) -> bool {
         if self.err.is_some() {
             return false;
         }
@@ -12976,11 +13219,11 @@ impl BodyVisit<'_> for InitRules<'_> {
 #[allow(clippy::too_many_arguments)]
 fn init_restrictions(
     e: &Expr,
-    forbidden: &HashSet<String>,
-    fn_module: &HashMap<&str, &Option<Name>>,
+    forbidden: &QuickSet<String>,
+    fn_module: &QuickMap<&str, &Option<Name>>,
     own_module: &Option<Name>,
-    all_globals: &HashSet<&str>,
-    ready: &HashSet<String>,
+    all_globals: &QuickSet<&str>,
+    ready: &QuickSet<String>,
     own_name: &str,
     line: usize,
 ) -> Result<(), Diagnostic> {
@@ -12994,7 +13237,7 @@ fn init_restrictions(
         line,
         err: None,
     };
-    body_expr(e, &HashSet::new(), &mut v);
+    body_expr(e, &QuickSet::default(), &mut v);
     match v.err {
         Some(d) => Err(d),
         None => Ok(()),
@@ -13010,11 +13253,11 @@ crate::body_scope_descent!(BodyVisit, body_block, body_stmt, body_expr);
 /// type and no protocol, which it does not reach. A call inside a lambda counts
 /// for the enclosing function, its monomorphization site.
 struct Calls<'a> {
-    named: HashSet<Name>,
+    named: QuickSet<Name>,
     /// What `owners` says the dot calls reach, each once.
     owned: Vec<Name>,
     through: &'a NodeSet,
-    fns: &'a HashMap<&'a str, &'a Function>,
+    fns: &'a QuickMap<&'a str, &'a Function>,
     owners: &'a [&'a NodeMap<String>],
 }
 
@@ -13028,7 +13271,7 @@ impl Calls<'_> {
 impl BodyVisit<'_> for Calls<'_> {
     const SCOPED: bool = false;
 
-    fn expr(&mut self, e: &Expr, _: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, _: &QuickSet<String>) -> bool {
         match e {
             Expr::Call { .. } if self.through.contains(&e.id()) => {}
             Expr::Call { form, name, .. } => {
@@ -13056,31 +13299,31 @@ impl BodyVisit<'_> for Calls<'_> {
 fn calls(
     b: &Block,
     through: &NodeSet,
-    fns: &HashMap<&str, &Function>,
+    fns: &QuickMap<&str, &Function>,
     owners: &[&NodeMap<String>],
-) -> (HashSet<Name>, Vec<Name>) {
+) -> (QuickSet<Name>, Vec<Name>) {
     let mut out = Calls {
-        named: HashSet::new(),
+        named: QuickSet::default(),
         owned: Vec::new(),
         through,
         fns,
         owners,
     };
-    body_block(b, &mut HashSet::new(), &mut out);
+    body_block(b, &mut QuickSet::default(), &mut out);
     (out.named, out.owned)
 }
 
 /// Every function name called anywhere in `b`, by its name.
-pub fn fn_calls(b: &Block) -> HashSet<Name> {
-    calls(b, &NodeSet::default(), &HashMap::new(), &[]).0
+pub fn fn_calls(b: &Block) -> QuickSet<Name> {
+    calls(b, &NodeSet::default(), &QuickMap::default(), &[]).0
 }
 
 /// Collects what a body calls and every name it reads or assigns that is not a
 /// local: the functions and module state it reaches.
-struct Refs<'a>(&'a mut HashSet<String>);
+struct Refs<'a>(&'a mut QuickSet<String>);
 
 impl BodyVisit<'_> for Refs<'_> {
-    fn stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+    fn stmt(&mut self, s: &Stmt, locals: &QuickSet<String>) {
         if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } = s {
             if !locals.contains(name) {
                 self.0.insert(name.clone());
@@ -13088,7 +13331,7 @@ impl BodyVisit<'_> for Refs<'_> {
         }
     }
 
-    fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, locals: &QuickSet<String>) -> bool {
         match e {
             Expr::Call { name, .. } | Expr::TryConstruct { name, .. } => {
                 self.0.insert(name.clone());
@@ -13103,8 +13346,8 @@ impl BodyVisit<'_> for Refs<'_> {
 }
 
 /// Returns the functions and module state `f` reaches (see [`Refs`]).
-pub fn fn_refs(f: &Function) -> HashSet<String> {
-    let mut out = HashSet::new();
+pub fn fn_refs(f: &Function) -> QuickSet<String> {
+    let mut out = QuickSet::default();
     let mut locals = f.params.iter().map(|p| p.name.to_string()).collect();
     if let Some(b) = f.body.written() {
         body_block(b, &mut locals, &mut Refs(&mut out));
@@ -13113,9 +13356,9 @@ pub fn fn_refs(f: &Function) -> HashSet<String> {
 }
 
 /// Returns the functions and module state `e` reaches (see [`Refs`]).
-pub fn expr_refs(e: &Expr) -> HashSet<String> {
-    let mut out = HashSet::new();
-    body_expr(e, &HashSet::new(), &mut Refs(&mut out));
+pub fn expr_refs(e: &Expr) -> QuickSet<String> {
+    let mut out = QuickSet::default();
+    body_expr(e, &QuickSet::default(), &mut Refs(&mut out));
     out
 }
 
@@ -13409,6 +13652,24 @@ mod tests {
         let src = "fn id<T>(x: T) -> T { return x; } \
                    fn main() -> Int64 { print(id(\"hi\")); return id(5); }";
         assert!(check_src(src).is_ok());
+    }
+
+    /// A worker types several bodies with one checker, and which ones is up to the
+    /// scheduler.
+    #[test]
+    fn a_refusal_does_not_depend_on_the_bodies_before_it() {
+        let refused = "type G<T> = { width: fn(T) -> Int64 } \
+                       fn w(s: String) -> Int64 { return 1 } \
+                       fn main() -> Int64 { let g = G { width: w } return 0 }";
+        // The heaviest body is the first.
+        let before = "fn id<T>(x: T) -> T { return x } \
+                      fn sum() -> Int64 { return id(1) + id(2) + id(3) + id(4) + id(5) } ";
+        let rule = |src: &str| {
+            let program = parse(lex(src).unwrap()).unwrap();
+            let all = check_accum_inner(&program, false, 0, None).0;
+            format!("{:?}", all.first().map(|d| &d.rule))
+        };
+        assert_eq!(rule(refused), rule(&format!("{before}{refused}")));
     }
 
     #[test]

@@ -9,7 +9,8 @@
 //! own, and the body that builds it joins its set, because the value can run it.
 
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::BTreeSet;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{self, Capability, FnId, Type, TypeDecl};
 use vyrn_frontend::declared::{Owned, Walk as Kind};
@@ -35,12 +36,12 @@ pub(crate) type Reach = (FnId, Option<vyrn_frontend::ast::Name>, Effects);
 /// builtin row without an atom, a sum or record constructor, and a `std/runtime/memory`
 /// or `std/runtime` declaration. A resolver asks [`atom`] and its bodies first.
 pub struct PureNames<'a> {
-    decls: &'a HashMap<String, TypeDecl>,
-    variants: HashSet<&'a str>,
+    decls: &'a QuickMap<String, TypeDecl>,
+    variants: QuickSet<&'a str>,
 }
 
 impl<'a> PureNames<'a> {
-    pub fn new(decls: &'a HashMap<String, TypeDecl>) -> Self {
+    pub fn new(decls: &'a QuickMap<String, TypeDecl>) -> Self {
         let variants = decls
             .values()
             .filter_map(|d| match &d.base {
@@ -133,7 +134,7 @@ pub struct Sources<'a> {
     pub files: &'a [&'a Option<vyrn_frontend::ast::Name>],
     /// Per frame, whether it is outside the program's own modules.
     pub foreign: &'a [bool],
-    pub decls: &'a HashMap<String, TypeDecl>,
+    pub decls: &'a QuickMap<String, TypeDecl>,
 }
 
 impl Sources<'_> {
@@ -261,7 +262,7 @@ impl Judged<'_> {
     /// waits bit of a `fn` type. A type waits when a function of its closed set
     /// waits, so a function that does not wait is a value of a waiting type too,
     /// and a call through the type finishes at its start.
-    pub fn waiting_values(&self, decls: &HashMap<String, TypeDecl>) -> Vec<Type> {
+    pub fn waiting_values(&self, decls: &QuickMap<String, TypeDecl>) -> Vec<Type> {
         let mut out: Vec<Type> = Vec::new();
         for (f, ks) in self.frames.iter().zip(&self.resolved) {
             for (c, k) in f.calls.iter().zip(ks) {
@@ -277,17 +278,20 @@ impl Judged<'_> {
         out
     }
 
-    /// The parameter frame `f` calls with no `await` where every call of `f`
-    /// that waits is such a call through a function value; `None` where `f`
-    /// waits by any other call, or by none.
+    /// The parameter frame `f`, or a lambda it builds, calls with no `await` where every call
+    /// there that waits is such a call through a function value; `None` where one waits by any
+    /// other call, or none waits.
     fn waits_inside(&self, f: usize) -> Option<&str> {
-        let (calls, ks) = (&self.frames[f].calls, &self.resolved[f]);
         let mut param = None;
-        for (c, _) in calls.iter().zip(ks).filter(|(_, k)| self.waits(**k)) {
-            if c.mark != Mark::None || c.through.is_none() {
-                return None;
+        let built = self.frames[f].lambdas.iter().map(|k| f + k);
+        for f in std::iter::once(f).chain(built) {
+            let (calls, ks) = (&self.frames[f].calls, &self.resolved[f]);
+            for (c, _) in calls.iter().zip(ks).filter(|(_, k)| self.waits(**k)) {
+                if c.mark != Mark::None || c.through.is_none() {
+                    return None;
+                }
+                param.get_or_insert(c.callee.as_str());
             }
-            param.get_or_insert(c.callee.as_str());
         }
         param
     }
@@ -317,7 +321,7 @@ impl Judged<'_> {
     /// not wait, because the call finishes at its start. So is one on a member
     /// of a bound, where the type does not wait.
     ///
-    /// A frame outside the root's modules (`foreign`, per frame) that waits
+    /// A frame that holds no `await` of the root's (`closed`, per frame) and waits
     /// only by calls through a parameter with no `await` is refused at each
     /// call into it, mark or none, because no `await` there can help; its own
     /// calls are not refused.
@@ -325,10 +329,10 @@ impl Judged<'_> {
         &'s self,
         i: usize,
         at: Waiting,
-        foreign: &'s [bool],
+        closed: &'s [bool],
     ) -> impl Iterator<Item = (usize, Rule)> + 's {
         let (calls, ks) = (&self.frames[i].calls, &self.resolved[i]);
-        let inside = move |f: usize| foreign[f].then(|| self.waits_inside(f)).flatten();
+        let inside = move |f: usize| closed[f].then(|| self.waits_inside(f)).flatten();
         let copies_a_wait = move |line: usize| {
             let copies = |c: &Call| c.part.as_ref().is_some_and(|p| p.walk == Kind::Copy);
             let mut all = calls.iter().zip(ks);
@@ -703,9 +707,10 @@ impl Judged<'_> {
         self,
         refs: &[&Body],
         kept: &[vyrn_frontend::ast::Name],
-    ) -> HashMap<FnId, StateUse> {
+    ) -> QuickMap<FnId, StateUse> {
         let steps = self.state_steps(refs, kept);
-        let mut out: HashMap<FnId, StateUse> = HashMap::with_capacity(refs.len());
+        let mut out: QuickMap<FnId, StateUse> =
+            QuickMap::with_capacity_and_hasher(refs.len(), Default::default());
         for ((((b, e), Fact(_, mut writes, opens, _)), step), f) in (refs.iter().zip(&self.effects))
             .zip(self.solved)
             .zip(steps)
@@ -860,7 +865,7 @@ fn late(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<
 /// joined only when their frames are in `bodies`, and each comes after the
 /// frame that builds it, as [`Body::frames`] lists them. A call of a function in
 /// `differs` names its instance ([`Call::instance`]).
-fn walk_frames(bodies: &[&Body], own: &Owned, differs: &HashSet<&str>) -> Vec<Walked> {
+fn walk_frames(bodies: &[&Body], own: &Owned, differs: &QuickSet<&str>) -> Vec<Walked> {
     let mut out = vyrn_frontend::par::in_parallel(
         bodies,
         // A frame's walk takes about 3 us on `site/export.vyrn`; each weighs one.
@@ -868,7 +873,7 @@ fn walk_frames(bodies: &[&Body], own: &Owned, differs: &HashSet<&str>) -> Vec<Wa
         || (),
         |_, b| walk(b, own, Some(differs)).out,
     );
-    let index: HashMap<*const Body, usize> = bodies
+    let index: QuickMap<*const Body, usize> = bodies
         .iter()
         .enumerate()
         .map(|(i, b)| (*b as *const Body, i))
@@ -925,9 +930,9 @@ pub fn judge<'a>(
     let mut via = Vec::new();
     let mut resolved = Vec::with_capacity(frames.len());
     let mut callees: Vec<Callee<'a>> = Vec::new();
-    let mut named: HashMap<&str, usize> = HashMap::new();
-    let mut typed: HashMap<&Type, usize> = HashMap::new();
-    let mut holds: HashMap<(Kind, &Type), Option<Held<'a>>> = HashMap::new();
+    let mut named: QuickMap<&str, usize> = QuickMap::default();
+    let mut typed: QuickMap<&Type, usize> = QuickMap::default();
+    let mut holds: QuickMap<(Kind, &Type), Option<Held<'a>>> = QuickMap::default();
     // The frame (plus one) whose edges last took a callee's bodies: many calls
     // to one callee add them once.
     let mut taken: Vec<usize> = Vec::new();
@@ -1222,7 +1227,7 @@ pub fn first_stored(b: &Body, own: &Owned) -> Option<String> {
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
-fn walk<'a>(b: &'a Body, own: &'a Owned, differs: Option<&'a HashSet<&'a str>>) -> Walk<'a> {
+fn walk<'a>(b: &'a Body, own: &'a Owned, differs: Option<&'a QuickSet<&'a str>>) -> Walk<'a> {
     let mut w = Walk::new(b, own.types());
     w.differs = differs;
     w.out.bounds = b.bounds.clone();
@@ -1291,19 +1296,19 @@ fn walk<'a>(b: &'a Body, own: &'a Owned, differs: Option<&'a HashSet<&'a str>>) 
 struct Walk<'a> {
     body: &'a Body,
     /// The program's type declarations, which name a `fn` type an argument has.
-    decls: &'a HashMap<String, TypeDecl>,
+    decls: &'a QuickMap<String, TypeDecl>,
     /// The rows each of `out.bounded` is about.
     bounded: Vec<&'a [St]>,
     /// The line of the region with an `else` the row before opened.
     opened: Option<usize>,
     /// The generic functions whose instances may differ in effects: a bound calls
     /// the impl of each one's type, and `await` may wait or not.
-    differs: Option<&'a HashSet<&'a str>>,
+    differs: Option<&'a QuickSet<&'a str>>,
     out: Walked,
 }
 
 impl<'a> Walk<'a> {
-    fn new(body: &'a Body, decls: &'a HashMap<String, TypeDecl>) -> Walk<'a> {
+    fn new(body: &'a Body, decls: &'a QuickMap<String, TypeDecl>) -> Walk<'a> {
         Walk {
             body,
             decls,
@@ -1548,7 +1553,7 @@ impl<'a> Walk<'a> {
 /// What the release or the copy of a function value calls: the declared ones of
 /// what the functions of its type capture, by name, and the most a clause lets
 /// those of the captured parameters do.
-type Held<'a> = (HashSet<&'a str>, Effects);
+type Held<'a> = (QuickSet<&'a str>, Effects);
 
 /// Returns what `walk` calls on a value of the function type `ty`, by the
 /// captures of every function `through` says the type may hold, and of those
@@ -1830,7 +1835,7 @@ pub(crate) fn judge_built<R>(
     served: &[(&str, &[Walked])],
     outside: &[&Body],
     then: impl FnOnce(&Judged, &Judged, &[&Body], &[usize], &[usize]) -> R,
-) -> (R, HashMap<FnId, StateUse>, Ran) {
+) -> (R, QuickMap<FnId, StateUse>, Ran) {
     let mut generic: Vec<(&str, Body)> = Vec::new();
     // Nor does a generic declared `release` until the placer writes the row
     // that calls it, so it is judged as written.
@@ -1852,7 +1857,7 @@ pub(crate) fn judge_built<R>(
     // a lambda source is named.
     let mut refs: Vec<&Body> = Vec::new();
     let mut top: Vec<usize> = Vec::new();
-    let mut lambda_frames: HashMap<(&str, (usize, usize)), Vec<usize>> = HashMap::new();
+    let mut lambda_frames: QuickMap<(&str, (usize, usize)), Vec<usize>> = QuickMap::default();
     for (name, b) in tops {
         for f in b.frames() {
             if std::ptr::eq(f, *b) {
@@ -1878,7 +1883,7 @@ pub(crate) fn judge_built<R>(
         }
         refs.push(f);
     }
-    let mut place_tops: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut place_tops: QuickMap<&str, Vec<usize>> = QuickMap::default();
     // A projection has no instance but is a call by its own name in the core,
     // so it is judged too.
     let projected =
@@ -1900,14 +1905,14 @@ pub(crate) fn judge_built<R>(
     let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
         .map(|((name, _), at)| (*name, *at))
         .collect();
-    let differs: HashSet<&str> = (program.functions.iter())
+    let differs: QuickSet<&str> = (program.functions.iter())
         .filter(|f| !f.type_params.is_empty())
         .filter(|f| f.type_bounds.iter().next().is_some() || f.writes_await())
         .map(|f| f.name.as_str())
         .collect();
     let mut built = walk_frames(&refs, &own.proto, &differs);
     // A global that is no `mut` binding is never lent, so no answer reads its uses.
-    let constant: HashSet<&str> = (program.globals.iter())
+    let constant: QuickSet<&str> = (program.globals.iter())
         .filter(|g| !g.mutable)
         .map(|g| g.name.as_str())
         .collect();
@@ -1931,7 +1936,8 @@ pub(crate) fn judge_built<R>(
     frames.extend(alone.iter());
     named.sort_by_key(|n| n.0);
     let at: Vec<usize> = named.iter().map(|n| n.1).collect();
-    let mut by_name: HashMap<&str, &[usize]> = HashMap::with_capacity(named.len());
+    let mut by_name: QuickMap<&str, &[usize]> =
+        QuickMap::with_capacity_and_hasher(named.len(), Default::default());
     let mut from = 0;
     for run in named.chunk_by(|a, b| a.0 == b.0) {
         by_name.insert(run[0].0, &at[from..from + run.len()]);
@@ -1942,7 +1948,7 @@ pub(crate) fn judge_built<R>(
         let own = frames[*i].name.as_str();
         by_name.entry(own).or_insert(&at[k..=k]);
     }
-    let mut impl_methods: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut impl_methods: QuickMap<&str, Vec<usize>> = QuickMap::default();
     for im in &program.impls {
         for m in im.methods.iter().chain(im.places.iter()) {
             if let Some(mangled) = im.member(&m.name) {
@@ -1992,7 +1998,7 @@ pub(crate) fn judge_built<R>(
         Callee::Unknown
     };
     let stored = &own.record.stored;
-    let outside: HashSet<&str> = lowered.bodies.iter().map(|b| b.name.as_str()).collect();
+    let outside: QuickSet<&str> = lowered.bodies.iter().map(|b| b.name.as_str()).collect();
     let (skip, hit) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
     // Whether the lambda frame `i` takes what the `fn` type `ty` does. A generic
     // function's lambda has one signature and a frame for each instance, whose own

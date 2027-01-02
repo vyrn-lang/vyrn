@@ -29,6 +29,26 @@ none
 2.5 false true 3
 ";
 
+/// What `tests/clib/lent.vyrn` prints.
+const LENT: &str = "\
+123
+10
+-5.25
+true false
+one 3
+é 2
+two 3
+5 with nothing
+-1 with something
+";
+
+/// What `tests/clib/waits.vyrn` prints.
+const WAITS: &str = "\
+another task runs
+4.0
+[2, 4] world none
+";
+
 fn library() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/clib")
 }
@@ -63,13 +83,93 @@ fn said(tag: &str, program: &str, args: &[&str]) -> (bool, String) {
 #[test]
 fn a_run_calls_the_library() {
     let Some(()) = clang() else { return };
-    let out = (vyrn().args(["run", "main.vyrn"]))
-        .env("VYRN_LEAK_CHECK", "1")
-        .current_dir(library())
-        .output()
-        .expect("run vyrn");
-    assert_eq!(norm(&out.stderr), "");
-    assert_eq!(norm(&out.stdout), PRINTS);
+    for (program, prints) in [
+        ("main.vyrn", PRINTS),
+        ("lent.vyrn", LENT),
+        ("waits.vyrn", WAITS),
+    ] {
+        let out = (vyrn().args(["run", program]))
+            .env("VYRN_LEAK_CHECK", "1")
+            .current_dir(library())
+            .output()
+            .expect("run vyrn");
+        assert_eq!(norm(&out.stderr), "");
+        assert_eq!(norm(&out.stdout), prints);
+    }
+}
+
+/// C cannot say that it keeps a function, calls it on another thread or leaves out a pointer, so
+/// the program ends there.
+#[test]
+fn a_function_that_c_may_not_call_ends_the_program() {
+    let Some(()) = clang() else { return };
+    let after = " calls a function of the program after its own call ended, or on another thread (main.vyrn:2)\n";
+    let rows = [
+        (
+            "keep(by: fn(Int64) -> Int64)\nextern \"shapes\" fn kept(n: Int64) -> Int64",
+            "keep(x -> x)\n    kept(1)",
+            format!("error: keep{after}"),
+        ),
+        (
+            "counter_visit(c: counter, d: Option<void>, see: fn(counter, Option<void>))\n\
+             extern \"shapes\" type counter\nextern \"shapes\" type void\n\
+             extern \"shapes\" fn counter_new(start: Int64) -> counter",
+            "counter_visit(counter_new(1), None, (c, d) -> {})",
+            "error: counter_visit gives NULL to a function of the program, whose declaration has \
+             no Option (main.vyrn:2)\n"
+                .to_string(),
+        ),
+        (
+            "fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64",
+            "let xs = [1, 2]\n    print(fold(3, (sum, i) -> sum + xs[Int64(i)]))",
+            "error: array index 2 out of bounds\n".to_string(),
+        ),
+    ];
+    for (sig, call, says) in rows {
+        let program = format!(
+            "import {{ print }} from \"std/io\"\nextern \"shapes\" fn {sig}\n\
+             fn main() -> Int64 {{\n    print(\"before\")\n    {call}\n    return 0\n}}\n"
+        );
+        for said in ends(&placed("clib-stray", &program), &says) {
+            assert_eq!(said, says);
+        }
+    }
+    // The library may not go on after a trap of the function, so no task of a server does.
+    let program = r#"
+import { print } from "std/io"
+import { Listener } from "std/sockets"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "shapes" fn fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64
+
+fn work(xs: Array<Int64>) -> Int64 {
+    await sleep(Duration.millis(5))
+    return fold(3, (sum, i) -> sum + xs[Int64(i)])
+}
+
+fn main() -> Int64 {
+    if let Ok(l) = await Listener.open("127.0.0.1", 0) {
+        print("before")
+        let t = fork work([1, 2])
+        await sleep(Duration.millis(500))
+        print("after")
+    }
+    return 0
+}
+"#;
+    ends(
+        &placed("clib-serves", program),
+        "array index 2 out of bounds",
+    );
+    // What the program printed is not written from another thread.
+    let program = "extern \"shapes\" fn apart(by: fn(Int64) -> Int64) -> Int64\n\
+                   fn main() -> Int64 { return apart(x -> x) }\n";
+    let (ok, err) = said("clib-apart", program, &["run"]);
+    assert!(
+        !ok && err.starts_with("error: apart calls a function of the program after"),
+        "{err}"
+    );
 }
 
 /// What `main` got from C may be an address, which a copy of the memory does not make its own.
@@ -98,6 +198,34 @@ fn handle(req: Request) -> Response {
         !ok && err.contains("calls the library `shapes` before it serves"),
         "{err}"
     );
+}
+
+/// A library goes on when the function returns, so no `await` helps.
+#[test]
+fn a_function_lent_to_a_library_does_not_wait() {
+    let Some(()) = clang() else { return };
+    let program = r#"
+import { print } from "std/io"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "shapes" fn fold(n: Int64, by: fn(Int64, Int32) -> Int64) -> Int64
+
+fn slow(sum: Int64, i: Int32) -> Int64 {
+    await sleep(Duration.millis(1))
+    return sum
+}
+
+fn main() -> Int64 {
+    print(fold(2, slow))
+    return await fold(2, (sum, i) -> await slow(sum, i))
+}
+"#;
+    let (ok, err) = said("clib-waits", program, &["check"]);
+    let refused = err
+        .matches("`fold` waits only because it calls `by` with no `await`")
+        .count();
+    assert!(!ok && refused == 2, "{err}");
 }
 
 /// A library's C is described in the library's directory, and runs only where
@@ -202,6 +330,87 @@ fn main() -> Int64 {
     }
 }
 
+/// A project of one library that two threads call, each lending it a function that reads the
+/// thread's own array. `most` is how many calls ran at once.
+fn one_library(dir: &Path) {
+    for (name, text) in [
+        (
+            "solo.h",
+            "long long each(long long n, long long (*of)(long long));\nint most(void);\n",
+        ),
+        (
+            "solo.c",
+            r#"#include "solo.h"
+static volatile int inside, top;
+long long each(long long n, long long (*of)(long long)) {
+    long long sum = 0;
+    inside++;
+    for (long long i = 0; i < n; i++) {
+        if (inside > top) top = inside;
+        sum += of(i % 3);
+    }
+    inside--;
+    return sum;
+}
+int most(void) { return top; }
+"#,
+        ),
+        (
+            "vyrn.json",
+            r#"{"libraries":{
+"solo":{"by":"std/foreign/c","headers":["solo.h"],"include":["."],"sources":["solo.c"]}}}"#,
+        ),
+        (
+            "main.vyrn",
+            r#"import { print } from "std/io"
+import { beside } from "std/parallel"
+
+extern "solo" fn each(n: Int64, of: fn(Int64) -> Int64) -> Int64
+extern "solo" fn most() -> Int32
+
+fn sums(own: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    for _ in 0..200 {
+        sum += each(300, i -> own[i])
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let Some(line) = beside<Int64, Int64>(line -> {
+        line.send(sums([1, 2, 3]))
+    }) else {
+        return 1
+    }
+    print(sums([10, 20, 30]))
+    print(line.wait() ?? -1)
+    print(most())
+    return 0
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).expect("write a file");
+    }
+}
+
+const ONE: &str = "1200000\n120000\n1\n";
+
+#[test]
+fn two_threads_take_turns_in_one_library() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-one");
+    one_library(&dir);
+    let out = (vyrn().args(["run", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        (norm(&out.stdout), norm(&out.stderr)),
+        (ONE.into(), String::new())
+    );
+}
+
 /// One thread at a time is in a library, and a call into one holds up no other library.
 #[test]
 fn a_long_call_holds_its_own_library_alone() {
@@ -235,17 +444,26 @@ fn a_native_binary_calls_the_library() {
     let exe = dir.join("main.exe");
     let two = scratch("clib-two-native");
     two_libraries(&two);
-    for (from, prints) in [(library(), PRINTS), (two.to_path_buf(), "1\n")] {
-        let built = (vyrn().args(["build", "main.vyrn", "-o"]).arg(&exe))
-            .env("VYRN_WASM2C", &w2c)
-            .env("VYRN_SIMDE", &simde)
-            .current_dir(from)
-            .output()
-            .expect("run vyrn build");
-        assert!(built.status.success(), "{}", norm(&built.stderr));
-        let out = std::process::Command::new(&exe).output().expect("run it");
-        assert_eq!(norm(&out.stderr), "");
-        assert_eq!(norm(&out.stdout), prints);
+    let one = scratch("clib-one-native");
+    one_library(&one);
+    for by in [None, Some("--clang")] {
+        for (from, program, prints) in [
+            (library(), "main.vyrn", PRINTS),
+            (library(), "lent.vyrn", LENT),
+            (two.to_path_buf(), "main.vyrn", "1\n"),
+            (one.to_path_buf(), "main.vyrn", ONE),
+        ] {
+            let built = (vyrn().args(["build", program, "-o"]).arg(&exe).args(by))
+                .env("VYRN_WASM2C", &w2c)
+                .env("VYRN_SIMDE", &simde)
+                .current_dir(from)
+                .output()
+                .expect("run vyrn build");
+            assert!(built.status.success(), "{}", norm(&built.stderr));
+            let out = std::process::Command::new(&exe).output().expect("run it");
+            assert_eq!(norm(&out.stderr), "");
+            assert_eq!(norm(&out.stdout), prints);
+        }
     }
 }
 
@@ -491,10 +709,12 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
         return refusedLibrary("it has one key, `answer`")
     }
     let text = "const char* \{lib.calls[0].entry}(unsigned char* m, unsigned long long* s) { s[0] = \{lib.settings[0].values[0]}; return 0; }"
+    let mut args = ["-c", "-o", outputFile(), "\{inputFolder()}/a.c"]
+    if lib.host != "windows" { args.push("-fPIC") }
     return built(
         [BuildStep {
             tool: "clang",
-            args: ["-fPIC", "-c", "-o", outputFile(), "\{inputFolder()}/a.c"],
+            args: args,
             offline: [],
             files: [WrittenFile { name: "a.c", text: text }],
             kept: [],
@@ -616,5 +836,25 @@ fn a_wasm_build_that_reaches_c_is_refused() {
     assert_eq!(
         said("clib-wasm", &program(""), &build),
         (true, String::new())
+    );
+}
+
+/// A page answers a call at once, and has no thread for one that waits.
+#[test]
+fn a_page_makes_no_call_on_another_thread() {
+    let dir = scratch("clib-page");
+    let manifest = r#"{"libraries":{"sums":{"by":"std/foreign/c","page":true}}}"#;
+    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    let program = "extern \"sums\" fn half(x: Float32) -> Float32 effects waits\n\
+                   fn main() -> Int64 {\n    await half(1.0)\n    return 0\n}\n";
+    std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
+    let out = (vyrn().args(["build", "--target", "wasm", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        norm(&out.stderr),
+        "error: `half` of the library `sums` has `effects waits`, which makes its call on \
+         another thread, and a page has none for it: leave the clause out\n"
     );
 }

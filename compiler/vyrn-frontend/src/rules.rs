@@ -784,7 +784,7 @@ rules! {
     ArithMissing { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}"
-        fix "give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map";
+        fix "give a value to use in place of `None`: `(a ?? 0) + b`, or `m.getOrInsert(k, 0) += b` for an entry of a map";
     RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
@@ -908,7 +908,7 @@ rules! {
     PushReceiver { other } "`push` needs an Array as its first argument, found {other}";
     PushMissing { place, other }
         "`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing"
-        fix "`({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing";
+        fix "`{place}.getOrInsert(.., []).push(..)` adds the key with an empty array if it is missing";
     ArrayOpValue { op, v, elem } "`{op}` value is {v} but the array holds {elem}";
     MapKeyMismatch { key, k } "the map is keyed by {key}, but the key here is {k}";
     IndexReceiver { other } "indexing needs an Array or String, found {other}";
@@ -1314,6 +1314,19 @@ rules! {
     InitializerWaits { callee }
         "a module-state initializer cannot wait, and `{callee}` waits: state is set \
         before `main` runs";
+    MemberGivesValue { member }
+        "`{member}` gives a value, so a change of it would be lost: only a member with \
+        `-> modify T` gives a place to change"
+        fix "give `{member}` a result `-> modify T`, or change a copy and store it";
+    MemberOfGivenPlace { member, first }
+        "`{member}` may not change what `{first}` gives in the same statement: pass what \
+        `{first}` gives to a function with a `modify` parameter, and call `{member}` there";
+    GivenPlaceHolds { member, want, got }
+        "the place that `{member}` gives holds {want}, and the value is {got}";
+    GivenPlaceChanged { place }
+        "`{place}` is changed here while this statement holds one of its entries, which may be \
+        gone after the change"
+        fix "compute the value in a `let` before this statement";
     ModifyNotMut { fname, arg, vn }
         "`{fname}` argument {arg} is `modify`, so `{vn}` must be \
         declared `mut`";
@@ -1566,7 +1579,10 @@ rules! {
         assignable place: a variable (`xs.push(v)`), or a \
         record field or an array element of one (`r.xs.push(v)`, \
         `a[i].xs.push(v)`), not a temporary. \
-        An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
+        `m.getOrInsert(k, []).push(v)` changes an entry of a map.";
+    DefaultNoPlace {}
+        "`a ?? b` is a value, so a change of it would be lost"
+        fix "`m.getOrInsert(k, b)` gives the entry of a map to change, and adds `b` if the key is missing";
     PatRangeEnd { found }
         "a range in a pattern ends at an integer or a byte literal, found {found}";
     UnexpectedToken { found } "unexpected token in expression: {found}";
@@ -1664,7 +1680,8 @@ rules! {
         "foreign function `{func}` parameter `{param}` has type {ty}, which has no form in \
         another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an \
         Array of integers or floats, a foreign type of this module, an Option of one, a foreign \
-        record of this module and an Array of one)";
+        record of this module, an Array of one, and a function that takes these, an Option \
+        only of a foreign type, and returns a number, a Bool, a String or nothing)";
     ForeignFieldType { record, field, ty }
         "record `{record}` of another language has the field `{field}` of type {ty}, which has no \
         form there (allowed: integers, Float64, Float32, Bool, a fixed array of these such as \
@@ -1677,6 +1694,13 @@ rules! {
         integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of \
         this module, a foreign record of this module, an Array of one, an Option or a Result of \
         these, and nothing)";
+    ForeignEffects { func }
+        "foreign function `{func}` has an `effects` clause other than `effects waits`, which makes \
+        the call on another thread: what else a library does, nothing can check";
+    ForeignWaitsFunction { func, param }
+        "foreign function `{func}` has `effects waits`, so another thread makes its call, and no \
+        other thread may run the function that `{param}` lends. Leave out the clause, or the \
+        parameter";
     ForeignModify { func, param, ty }
         "foreign function `{func}` parameter `{param}` may not be `modify` of {ty}: the \
         library has no way to replace a String. Take `modify Array<UInt8>`, a buffer it fills";

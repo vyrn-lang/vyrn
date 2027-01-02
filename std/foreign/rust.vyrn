@@ -9,8 +9,10 @@
 import { readFile } from "std/files"
 import {
     Always,
+    answered,
     Argument,
     BuildStep,
+    Callback,
     built,
     Either,
     Elements,
@@ -32,6 +34,7 @@ import {
     named,
     Nothing,
     outputFile,
+    passed,
     Place,
     PlaceKind,
     PointerPlace,
@@ -102,7 +105,8 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
                         )
                     }
                     if first == "" { first = name.copy() }
-                    let folder = of.startsWith(".") || of.startsWith("/")
+                    // What `under` leaves as it is starts at a root or a drive.
+                    let folder = of.startsWith(".") || under("", of) == of
                     p.local = p.local || folder
                     let from = if folder { "path = \{quoted(under(s.folder, of))}" } else {
                         "version = \{quoted(of)}"
@@ -135,6 +139,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     for f in p.features {
         on.push(quoted(if f.contains("/") { f.copy() } else { "\{first}/\{f}" }))
     }
+    if lib.loaded { on.push(quoted("loaded")) }
     for c in lib.calls {
         if let Some(why) = refused(c) {
             return refusedAt(c.file, c.line, why)
@@ -158,6 +163,7 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         crate-type = ["staticlib"]
 
         [features]
+        loaded = []
         default = [\{on}]
 
         [dependencies]
@@ -186,7 +192,7 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         use crate::*;
         const _: () = {
         \{p.uses}\{p.named}
-        \{String.join(lib.records.map(checked))}\{String.join(lib.calls.map(written))}
+        \{String.join(lib.records.map(checked))}\{String.join(lib.calls.map(c -> written(c, lib.loaded)))}
         };
         };
 
@@ -241,16 +247,14 @@ fn names(code: String, name: String) -> Bool {
 fn system(host: String) -> Array<String> {
     return match host {
         "windows" => [
-            "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-ladvapi32", "-lbcrypt",
+            "-lkernel32", "-lntdll", "-luserenv", "-lsynchronization", "-lws2_32", "-ldbghelp",
+            "-ladvapi32", "-lbcrypt",
         ],
         "macos" => [
             "-Wl,-dead_strip",
-            "-lSystem",
             "-liconv",
-            "-framework",
-            "CoreFoundation",
-            "-framework",
-            "Security",
+            "-Wl,-framework,CoreFoundation",
+            "-Wl,-framework,Security",
         ],
         _ => ["-Wl,--gc-sections", "-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     }
@@ -334,13 +338,14 @@ fn checked(r: Shape) -> String {
 type Body = { before: String, args: Array<String> }
 
 /// The function of the call `c`.
-fn written(c: ForeignCall) -> String {
+fn written(c: ForeignCall, loaded: Bool) -> String {
     let mut b = Body { before: "", args: [] }
     let mut slot = 0
     for a in c.args {
-        b.arg(a, slot)
+        b.arg(a, slot, loaded)
         slot = slot + slots(a)
     }
+    if c.waits { b.before = crossings(c) + b.before }
     let args = String.join(b.args, ", ")
     let call = match c.callee {
         FreeFunction(name) => "\{snake(name)}(\{args})",
@@ -349,16 +354,63 @@ fn written(c: ForeignCall) -> String {
     }
     return """
         //@ \{c.file}:\{c.line}
-        #[unsafe(no_mangle)] pub unsafe extern "C" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}, || unsafe { let call = crate::vyrn::Call;
-        \{b.before}\{answered(c, call, slot)}
+        #[inline(always)] unsafe fn \{c.entry}_call(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}, || unsafe { let call = crate::vyrn::Call;
+        \{b.before}\{made(c, call, slot)}
         }) }
+        \{entry(c, loaded)}
 
         """
 }
 
+/// What compiles only if every value of the crate that `c` takes or returns may be on two threads.
+fn crossings(c: ForeignCall) -> String {
+    let mut out = ""
+    for a in c.args {
+        if let ForeignPointer(of, _, writes, given) = a {
+            out = "\{out}crate::vyrn::\{if writes || given { "sent" } else { "shared" }}::<\{of}>();\n"
+        }
+    }
+    let back = match c.result {
+        Always(of) => [of.copy(), Nothing],
+        Maybe(of) => [of.copy(), Nothing],
+        Either(ok, err) => [ok.copy(), err.copy()],
+    }
+    for r in back {
+        if let ReturnedPointer(of, _) = r { out = "\{out}crate::vyrn::sent::<\{of}>();\n" }
+    }
+    return out
+}
+
+/// The function of `c` that the program calls, which has the shape `std/foreign` says.
+fn entry(c: ForeignCall, loaded: Bool) -> String {
+    if loaded && c.waits {
+        return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { *s = crate::vyrn::later(\{c.entry}_call, m, ::core::slice::from_raw_parts(s, \{passed(c).length})); ::core::ptr::null() }"
+    }
+    if loaded {
+        return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { \{c.entry}_call(m, s) }"
+    }
+    let mut params = ""
+    let mut slots: Array<String> = []
+    let all = passed(c)
+    for i in 0..all.length {
+        let of = all[i]
+        params = "\{params}, a\{i}: \{if of == 0 { "u64" } else { "f\{of}" }}"
+        slots.push(if of == 0 { "a\{i}" } else { "a\{i}.to_bits() as u64" })
+    }
+    if slots.length == 0 { slots.push("0u64") }
+    let of = answered(c)
+    let (ty, back) = if of == 0 { ("u64", "s[0]") } else {
+        ("f\{of}", "f\{of}::from_bits(s[0] as u\{of})")
+    }
+    if c.waits {
+        return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8\{params}) -> u64 { crate::vyrn::later(\{c.entry}_call, m, &[\{String.join(slots, ", ")}]) }"
+    }
+    return "#[unsafe(no_mangle)] pub unsafe extern \"C\" fn \{c.entry}(m: *mut u8\{params}) -> \{ty} { let mut s = [\{String.join(slots, ", ")}]; crate::vyrn::made(\{c.entry}_call(m, s.as_mut_ptr())); \{back} }"
+}
+
 /// The statements that make the `call` of `c` and hand its result back. `slot` follows those of
 /// the arguments.
-fn answered(c: ForeignCall, call: String, slot: Int64) -> String {
+fn made(c: ForeignCall, call: String, slot: Int64) -> String {
     return match c.result {
         Always(of) => match of {
             Scalar(kind) => "let r: \{spelled(kind)} = crate::vyrn::Fits::fit(\{call}); *s = \{bits(kind, "r")};",
@@ -410,7 +462,7 @@ fn put(r: Returned, v: String, k: Int64, error: Bool) -> String {
 
 impl Body {
     /// Adds the argument `a`, which begins at slot `s`.
-    fn arg(modify self, a: Argument, s: Int64) {
+    fn arg(modify self, a: Argument, s: Int64, loaded: Bool) {
         let i = self.args.length
         let value = match a {
             Scalar(kind) => scalar(kind, s),
@@ -423,6 +475,7 @@ impl Body {
             ForeignPointer(of, maybe, writes, given) =>
                 pointer(of, maybe, writes, given, "crate::vyrn::slot(s, \{s})"),
             PointerPlace(_, _) => "()",
+            Callback(number, _, _) => "crate::vyrn::Lent::new(&call, s, \{s}, \{number})",
         }
         self.before = "\{self.before}let p\{i} = \{value};\n"
         self.args.push(match a {
@@ -435,7 +488,113 @@ impl Body {
             Whole(_) => "p\{i}",
             ForeignPointer(_, _, _, _) => "p\{i}",
             PointerPlace(_, _) => "p\{i}",
+            Callback(_, args, result) => calledBack("p\{i}", args, result, loaded),
         })
+    }
+}
+
+/// The closure that the crate calls for `lent`, a function of the program.
+fn calledBack(lent: String, args: Array<Argument>, result: Returned, loaded: Bool) -> String {
+    let mut params: Array<String> = []
+    let mut before = ""
+    let mut types = "*mut ::core::ffi::c_void, u64"
+    let mut given = "l.program(), l.at()"
+    let mut slots = "l.at()"
+    for i in 0..args.length {
+        let v = "v\{i}"
+        params.push("a\{i}")
+        let read = match args[i] {
+            Scalar(kind) => "\{spelled(kind)} = crate::vyrn::Fits::fit(a\{i})",
+            LentText => "&str = ::core::convert::AsRef::<str>::as_ref(&a\{i})",
+            Elements(kind, _) =>
+                "&[\{placed(kind)}] = ::core::convert::AsRef::<[\{placed(kind)}]>::as_ref(&a\{i})",
+            Whole(r) => "\{r} = crate::vyrn::Fits::fit(a\{i})",
+            ForeignPointer(t, maybe, _, _) => if maybe {
+                "*const \{t} = a\{i}.map_or(::core::ptr::null(), |a| a as *const \{t})"
+            } else {
+                "*const \{t} = a\{i}"
+            },
+            MaybeText => "() = ()",
+            MaybeScalar(_) => "() = ()",
+            Place(_) => "() = ()",
+            PointerPlace(_, _) => "() = ()",
+            Callback(_, _, _) => "() = ()",
+        }
+        before = "\{before}let \{v}: \{read}; "
+        for (ty, n) in numbersOf(args[i], v) {
+            types = "\{types}, \{ty}"
+            given = "\{given}, \{n} as \{ty}"
+            slots = if ty.startsWith("f") {
+                "\{slots}, \{n}.to_bits() as u64"
+            } else {
+                "\{slots}, \{n} as u64"
+            }
+        }
+    }
+    let (ty, back) = match result {
+        Scalar(kind) => (carried(kind), match kind {
+            BoolKind => "r != 0",
+            IntKind(_, _) => "r as \{spelled(kind)}",
+            FloatKind(bits) => if loaded { "f\{bits}::from_bits(r as u\{bits})" } else { "r" },
+        }),
+        KeptText => ("u64", "crate::vyrn::given_text(r)"),
+        Nothing => ("()", "r"),
+        ReturnedPointer(_, _) => ("()", "r"),
+        Whole(_) => ("()", "r"),
+        KeptElements(_) => ("()", "r"),
+    }
+    let value = match result {
+        Scalar(_) => "crate::vyrn::Fits::fit(\{back})",
+        KeptText => back.copy(),
+        Nothing => back.copy(),
+        ReturnedPointer(_, _) => back.copy(),
+        Whole(_) => back.copy(),
+        KeptElements(_) => back.copy(),
+    }
+    let call = if loaded {
+        "let mut n = [\{slots}]; let r = l.back(&mut n)\{if ty == "()" { "; let r = ()" } else { "" }};"
+    } else {
+        "let f: unsafe extern \"C\" fn(\{types}) -> \{ty} = unsafe { ::core::mem::transmute(l.call()) }; let r = unsafe { f(\{given}) };"
+    }
+    return "move |\{String.join(params, ", ")}| { let l = &\{lent}; \{before}\{call} \{value} }"
+}
+
+/// The numbers that the value `v` of Rust crosses as to a function of the program, each with its
+/// type.
+fn numbersOf(a: Argument, v: String) -> Array<(String, String)> {
+    let mut numbers: Array<(String, String)> = []
+    match a {
+        Scalar(kind) => { numbers.push((carried(kind), v.copy())) }
+        LentText => {
+            numbers.push(("u64", "\{v}.as_ptr() as usize"))
+            numbers.push(("u64", "\{v}.len()"))
+        }
+        Elements(_, _) => {
+            numbers.push(("u64", "\{v}.as_ptr() as usize"))
+            numbers.push(("u64", "\{v}.len()"))
+            numbers.push(("u64", "::core::mem::size_of_val(\{v})"))
+        }
+        Whole(_) => {
+            numbers.push(("u64", "&raw const \{v} as usize"))
+            numbers.push(("u64", "1"))
+            numbers.push(("u64", "::core::mem::size_of_val(&\{v})"))
+        }
+        ForeignPointer(_, _, _, _) => { numbers.push(("u64", "\{v} as usize")) }
+        MaybeText => {}
+        MaybeScalar(_) => {}
+        Place(_) => {}
+        PointerPlace(_, _) => {}
+        Callback(_, _, _) => {},
+    }
+    return numbers
+}
+
+/// The type that `kind` crosses as on the way to a function of the program and back.
+fn carried(kind: ScalarKind) -> String {
+    return match kind {
+        IntKind(bits, _) => if bits == 64 { "u64" } else { "i32" },
+        FloatKind(_) => spelled(kind),
+        BoolKind => "i32",
     }
 }
 

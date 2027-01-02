@@ -180,8 +180,11 @@ type ContractInfo = {
 // One node of a reflected type expression. `args` and each member's `args`
 // index the array the node lives in. `kind` is a scalar's spelling (`Int64`,
 // `String`, ...) or one of `record`, `union`, `array`, `option`, `result`,
-// `map`, `named`, `param`, `other`. `name` is a `named` node's declaration,
-// which `ModuleInterface.types` holds, or a `param` node's type parameter.
+// `map`, `named`, `param`, `literal`, `other`. `name` is a `named` node's declaration,
+// which `ModuleInterface.types` holds, a `param` node's type parameter, the value of a
+// `literal` node, a string without its quotes, or the field whose literal tells a
+// `union`'s records apart. JSON writes such a record without a name around it, and the
+// union's `args` are the literals, one for each member.
 // `members` are a record's fields (`args` = its type) or a union's
 // records (`args` = the record, none for one with no field), with its `///` on the declaration node 0 is; a
 // `TypeArg` holds no doc. `predicate` is the `where` written on the node.
@@ -232,6 +235,10 @@ type Token = { kind: String, text: String, line: Int64, col: Int64, start: Int64
 // `vyrnModule` and `vyrnType` return the nodes of a syntax tree: `kids` are
 // indices of this list, and `start` and `stop` are byte offsets.
 type VyrnNode = { rule: String, start: Int64, stop: Int64, kids: Array<Int64> }
+
+// One `if` chain of `valueChains`: where its first `if` stands, how many
+// branches it has, and the value they compare as source spells it.
+type ValueChain = { line: Int64, col: Int64, branches: Int64, subject: String }
 
 // One annotation of a reflected type (`TypeInfo.annotations`). `name` is its
 // declaration as written and `module` the specifier of that declaration's
@@ -346,7 +353,7 @@ protocol Show {
 protocol Hashable: Eq {
     fn hash(self) -> UInt64
 
-    // FNV-1a's offset mixed with the variant's index, and its step over
+    // FNV-1a's offset mixed with the variant's hash, and its step over
     // each field's hash.
     derive hash {
         start(name, tag) => (tag::Hashable.hash() ^ 14695981039346656037) * 1099511628211
@@ -643,4 +650,12 @@ protocol Chain {
 
 protocol Traverse {
     fn traverse<G<_>: Zip, A, B>(consume self: Self<A>, f: fn(A) -> G<B>) -> G<Self<B>>
+}
+
+protocol GetOrInsert {
+    type Key
+    type Item
+    /// The value at `k`, which the call may change in place. A key that is not there
+    /// is added first, with the value `missing`.
+    fn getOrInsert(modify self, k: Key, missing: consume Item) -> modify Item
 }

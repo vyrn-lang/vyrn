@@ -37,8 +37,9 @@
 //! only where the walk sees the name itself written.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{
     BinOp, Capability, Field, FnId, Head, Intrinsic, NodeId, Type, TypeDecl, UnOp,
@@ -63,11 +64,11 @@ use vyrn_frontend::par::in_parallel;
 
 /// Marks every check row of `body`, and of each lambda body it holds, that
 /// cannot fail [`Verdict::Proved`], with the callees' facts `sums` states.
-pub fn decide(body: &mut Body, decls: &HashMap<String, TypeDecl>, sums: &Summaries) {
+pub fn decide(body: &mut Body, decls: &QuickMap<String, TypeDecl>, sums: &Summaries) {
     decide_in(body, decls, sums.into());
 }
 
-fn decide_in(body: &mut Body, decls: &HashMap<String, TypeDecl>, sums: View<'_>) {
+fn decide_in(body: &mut Body, decls: &QuickMap<String, TypeDecl>, sums: View<'_>) {
     for l in &mut body.lambdas {
         decide_in(l, decls, sums);
     }
@@ -90,7 +91,7 @@ pub type Refuted = (Site, String, String);
 /// live path. A dead state proves every goal, so it refutes none.
 pub fn demanded(
     body: &mut Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     declared: &Summaries,
 ) -> Vec<Refuted> {
     walk(body, decls, declared.into(), None)
@@ -109,7 +110,7 @@ pub fn demanded(
 pub fn proofs(
     body: &Body,
     decided: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sums: &Summaries,
     covered: &[Site],
 ) -> Vec<Proof> {
@@ -191,7 +192,7 @@ pub struct Line {
 
 fn walk(
     body: &mut Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sums: View<'_>,
     trace: Option<&mut Vec<Proof>>,
 ) -> Vec<Refuted> {
@@ -271,20 +272,20 @@ pub struct Summary {
 /// function table, never by a name.
 #[derive(Debug, Default)]
 pub struct Summaries {
-    at: HashMap<FnId, usize>,
+    at: QuickMap<FnId, usize>,
     instances: Arc<Instances>,
     values: Vec<Summary>,
     /// Bodies [`summaries`] decided as [`decide`] decides them, each served
     /// once ([`Summaries::decided`]).
-    decided: HashMap<FnId, Mutex<Option<Body>>>,
+    decided: QuickMap<FnId, Mutex<Option<Body>>>,
     facts: RecordFacts,
     /// What a call into each frame may do to module state, by the effect
     /// judgment ([`Walk::stale`]).
-    state: Arc<HashMap<FnId, StateUse>>,
+    state: Arc<QuickMap<FnId, StateUse>>,
     /// What a call may do to each `modify` argument's lengths ([`frames`]).
     frames: Frames,
     /// The effects each declaration without a body states ([`Walk::origin_of`]).
-    pub(crate) stated_effects: Arc<HashMap<vyrn_frontend::ast::Name, Effects>>,
+    pub(crate) stated_effects: Arc<QuickMap<vyrn_frontend::ast::Name, Effects>>,
 }
 
 /// What [`invariants`] reads besides the bodies, made once per program.
@@ -310,7 +311,7 @@ impl Records {
     pub fn new<'t>(
         program: &vyrn_frontend::ast::Program,
         roots: impl IntoIterator<Item = &'t Type>,
-        decls: &'t HashMap<String, TypeDecl>,
+        decls: &'t QuickMap<String, TypeDecl>,
         coercions: &BTreeMap<String, BTreeSet<String>>,
     ) -> Records {
         let mut host = BTreeSet::new();
@@ -430,7 +431,7 @@ fn record_fact(mut parts: RecordFact) -> RecordFact {
 
 /// Whether a record with `fields` has every part of `fact`, each of its
 /// part's kind.
-fn binds(fact: &RecordFact, fields: &[Field], decls: &HashMap<String, TypeDecl>) -> bool {
+fn binds(fact: &RecordFact, fields: &[Field], decls: &QuickMap<String, TypeDecl>) -> bool {
     fact.iter().all(|(p, _)| {
         let (name, kind): (&str, fn(Kind) -> bool) = match p {
             Part::Val(f) => (f, Kind::is_int),
@@ -456,7 +457,7 @@ pub struct RecordFacts {
     /// `of` a round dropped for it.
     dead: BTreeMap<String, BTreeSet<RecordFact>>,
     /// Per record declaration, the facts of `of` it [`binds`] and keeps.
-    by_decl: HashMap<String, Vec<RecordFact>>,
+    by_decl: QuickMap<String, Vec<RecordFact>>,
     /// [`Records::params`].
     params: Arc<BTreeMap<(usize, usize), String>>,
 }
@@ -467,13 +468,13 @@ impl RecordFacts {
     fn new(
         of: BTreeSet<RecordFact>,
         dead: BTreeMap<String, BTreeSet<RecordFact>>,
-        decls: &HashMap<String, TypeDecl>,
+        decls: &QuickMap<String, TypeDecl>,
         params: &Arc<BTreeMap<(usize, usize), String>>,
     ) -> RecordFacts {
         let mut facts = RecordFacts {
             of,
             dead,
-            by_decl: HashMap::new(),
+            by_decl: QuickMap::default(),
             params: params.clone(),
         };
         if facts.of.is_empty() {
@@ -521,7 +522,7 @@ impl RecordFacts {
     }
 
     /// The facts a record of type `ty` [`binds`] and keeps.
-    fn of_type(&self, ty: &Type, decls: &HashMap<String, TypeDecl>) -> Vec<&RecordFact> {
+    fn of_type(&self, ty: &Type, decls: &QuickMap<String, TypeDecl>) -> Vec<&RecordFact> {
         if self.is_empty() {
             return Vec::new();
         }
@@ -539,7 +540,7 @@ impl RecordFacts {
         &self,
         node: &str,
         fields: &[Field],
-        decls: &HashMap<String, TypeDecl>,
+        decls: &QuickMap<String, TypeDecl>,
     ) -> Vec<&RecordFact> {
         let dead = self.dead.get(node);
         (self.of.iter())
@@ -559,7 +560,7 @@ impl Summaries {
     /// ([`Summary::pre`]) that name only values and lengths of its
     /// parameters and of their fields ([`part`]), by the body, where it has
     /// any.
-    pub fn entries(&self) -> HashMap<FnId, Vec<Lin>> {
+    pub fn entries(&self) -> QuickMap<FnId, Vec<Lin>> {
         let own = |f: &&Lin| {
             (f.terms.iter()).all(|(t, _)| part(t) && t.name().is_some_and(|n| n.index() >= 1))
         };
@@ -590,7 +591,7 @@ impl Summaries {
     /// ([`Summary::when`]), each naming only values and lengths of
     /// the result, of its parameters and of their fields ([`part`]), by the
     /// body, where it has any.
-    pub fn posts(&self) -> HashMap<FnId, (Vec<Lin>, Vec<Lin>)> {
+    pub fn posts(&self) -> QuickMap<FnId, (Vec<Lin>, Vec<Lin>)> {
         let own = |f: &&Lin| (f.terms.iter()).all(|(t, _)| part(t));
         (self.at.iter())
             .map(|(f, i)| {
@@ -607,9 +608,9 @@ impl Summaries {
     /// ([`Frame::own`]) or answers the elements of ([`Frame::result`]), and
     /// of the records it takes by `modify` ([`Frame::lists`]), by the body,
     /// where it keeps any.
-    fn keeps(&self) -> HashMap<FnId, Vec<crate::model::Keep>> {
+    fn keeps(&self) -> QuickMap<FnId, Vec<crate::model::Keep>> {
         use crate::model::Keep;
-        let mut out: HashMap<FnId, Vec<Keep>> = HashMap::new();
+        let mut out: QuickMap<FnId, Vec<Keep>> = QuickMap::default();
         let mut own: Vec<_> = (self.frames.iter())
             .filter(|(_, fr)| {
                 fr.own || fr.result || fr.fields(|m| matches!(m, Moves::Keeps | Moves::Grows)) != 0
@@ -739,7 +740,7 @@ fn part(t: &Term) -> bool {
 /// Per generic function's row, each instance's row under the type arguments
 /// that spell it, by parameter name in the function's order: the body the
 /// emitter runs for a call row whose `solved` they equal.
-pub type Instances = HashMap<FnId, Vec<Instance>>;
+pub type Instances = QuickMap<FnId, Vec<Instance>>;
 
 /// An instance's type arguments and its row.
 pub type Instance = (Vec<(String, vyrn_frontend::ast::Bound)>, FnId);
@@ -747,13 +748,13 @@ pub type Instance = (Vec<(String, vyrn_frontend::ast::Bound)>, FnId);
 /// [`Summaries`] borrowed: the solver's values while one body is walked.
 #[derive(Clone, Copy)]
 struct View<'a> {
-    at: &'a HashMap<FnId, usize>,
+    at: &'a QuickMap<FnId, usize>,
     instances: &'a Instances,
     values: &'a [Summary],
     facts: &'a RecordFacts,
-    state: &'a HashMap<FnId, StateUse>,
+    state: &'a QuickMap<FnId, StateUse>,
     frames: &'a Frames,
-    stated_effects: &'a HashMap<vyrn_frontend::ast::Name, Effects>,
+    stated_effects: &'a QuickMap<vyrn_frontend::ast::Name, Effects>,
 }
 
 impl<'a> View<'a> {
@@ -884,12 +885,12 @@ pub(crate) fn runs(instances: &Instances, rhs: &Rhs) -> Option<FnId> {
 /// then no fact holds.
 pub fn summaries<'a>(
     bodies: impl Iterator<Item = (FnId, &'a Body)>,
-    decls: &HashMap<String, TypeDecl>,
-    closed: &HashSet<FnId>,
+    decls: &QuickMap<String, TypeDecl>,
+    closed: &QuickSet<FnId>,
     records: Option<&Records>,
     instances: Arc<Instances>,
-    state: Arc<HashMap<FnId, StateUse>>,
-    stated_effects: Arc<HashMap<vyrn_frontend::ast::Name, Effects>>,
+    state: Arc<QuickMap<FnId, StateUse>>,
+    stated_effects: Arc<QuickMap<vyrn_frontend::ast::Name, Effects>>,
 ) -> Summaries {
     let mut bodies: Vec<(FnId, &Body)> = bodies.collect();
     bodies.sort_by_key(|(f, _)| f.index());
@@ -940,7 +941,7 @@ pub fn summaries<'a>(
             values[i].post.iter().any(|f| f.terms.iter().any(result))
         })
         .collect();
-    let mut at: HashMap<FnId, usize> = (0..).zip(&bodies).map(|(i, (f, _))| (*f, i)).collect();
+    let mut at: QuickMap<FnId, usize> = (0..).zip(&bodies).map(|(i, (f, _))| (*f, i)).collect();
     let scans: Option<Vec<Scan>> = scans.into_iter().collect();
     let (closed, callees) = entered(&bodies, closed);
     // The walks of [`invariants`] assume at a body's entry the facts it
@@ -1195,9 +1196,9 @@ fn names_field(f: &Lin) -> bool {
 /// renamings of the finitely many seeded facts, so the rounds are bounded.
 fn forward(
     bodies: &[(FnId, &Body)],
-    decls: &HashMap<String, TypeDecl>,
-    closed: &HashSet<FnId>,
-    at: &HashMap<FnId, usize>,
+    decls: &QuickMap<String, TypeDecl>,
+    closed: &QuickSet<FnId>,
+    at: &QuickMap<FnId, usize>,
     instances: &Instances,
     values: &mut [Summary],
 ) {
@@ -1317,7 +1318,7 @@ impl Frame {
 }
 
 /// Per body's row and parameter, its [`Frame`].
-type Frames = HashMap<(FnId, usize), Frame>;
+type Frames = QuickMap<(FnId, usize), Frame>;
 
 /// The [`Frames`] of every `modify` parameter of `bodies` that is a record,
 /// an array or a String: the least fixpoint of [`frame`] over the call
@@ -1331,10 +1332,10 @@ type Frames = HashMap<(FnId, usize), Frame>;
 /// here moves every slot.
 fn frames(
     bodies: &[(FnId, &Body)],
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     instances: &Instances,
 ) -> Frames {
-    let mut out = Frames::new();
+    let mut out = Frames::default();
     for (f, b) in bodies {
         for (k, p) in b.params.iter().enumerate() {
             let moves = vec![Moves::Keeps; slots(b, *p, decls).unwrap_or(0)];
@@ -1388,7 +1389,7 @@ fn frames(
 /// How many slots parameter `p` of `b` has when it is a `modify` parameter:
 /// one per field of a record, one for an array or String. `None` for any
 /// other parameter.
-fn slots(b: &Body, p: Name, decls: &HashMap<String, TypeDecl>) -> Option<usize> {
+fn slots(b: &Body, p: Name, decls: &QuickMap<String, TypeDecl>) -> Option<usize> {
     let info = &b.names[p.index()];
     if !info.is_modify_param() {
         return None;
@@ -1420,7 +1421,7 @@ enum Hit {
 fn frame<'o>(
     b: &Body,
     p: Name,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     callee: &dyn Fn(&Rhs, usize) -> Option<&'o [Moves]>,
     out: &mut [Moves],
 ) {
@@ -1588,7 +1589,7 @@ fn frame<'o>(
 /// ([`Frame`]) name and the result its `post` or a `result` row bounds.
 fn template_roots(
     b: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     ss: &[St],
     sums: View<'_>,
     pre: Option<&BTreeSet<Lin>>,
@@ -1665,7 +1666,7 @@ fn hole(l: &Lin, seq: impl Fn(usize) -> bool) -> Option<Name> {
 /// the argument by the array's length. A name a `let` binds to another
 /// (`let b = read a`, `let a = p`) reads as that one, and a name an element
 /// is stored into holds the element.
-fn elements_passed(b: &Body, decls: &HashMap<String, TypeDecl>, ss: &[St]) -> BTreeSet<Name> {
+fn elements_passed(b: &Body, decls: &QuickMap<String, TypeDecl>, ss: &[St]) -> BTreeSet<Name> {
     let mut alias: BTreeMap<Name, Name> = BTreeMap::new();
     let mut element: BTreeMap<Name, Name> = BTreeMap::new();
     for (s, _) in rows(ss) {
@@ -1713,7 +1714,7 @@ fn elements_passed(b: &Body, decls: &HashMap<String, TypeDecl>, ss: &[St]) -> BT
 }
 
 /// Whether some return of `b` hands back an index array ([`index_elements`]).
-fn returns_index_array(b: &Body, decls: &HashMap<String, TypeDecl>) -> bool {
+fn returns_index_array(b: &Body, decls: &QuickMap<String, TypeDecl>) -> bool {
     rows(&b.stmts).any(|(s, _)| {
         matches!(s, St::Return { value: Some(Val::Name(n)), .. }
             if index_elements(&b.names[n.index()].ty, decls))
@@ -1749,14 +1750,14 @@ fn ghost_pair(k: usize, p: Name) -> [Lin; 2] {
 /// where the walk reads them. A call that does not return claims nothing.
 fn element_rows(
     bodies: &[(FnId, &Body)],
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     instances: &Instances,
-    state: &HashMap<FnId, StateUse>,
+    state: &QuickMap<FnId, StateUse>,
     frames: &mut Frames,
 ) {
-    let (at, values, facts) = (HashMap::new(), Vec::new(), RecordFacts::default());
+    let (at, values, facts) = (QuickMap::default(), Vec::new(), RecordFacts::default());
     // These walks give no check a reason, so none asks where a value comes from.
-    let stated_effects = HashMap::new();
+    let stated_effects = QuickMap::default();
     loop {
         let live = |(f, b): &&(FnId, &Body)| {
             (0..b.params.len()).any(|k| frames.get(&(*f, k)).is_some_and(|r| r.result || r.own))
@@ -1794,7 +1795,7 @@ fn element_rows(
 /// `own` row, walking it with the ghosts and the callees' rows `sums` holds.
 fn rows_of(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sums: View<'_>,
 ) -> (Vec<bool>, Vec<bool>) {
     let mut stmts = body.stmts.clone();
@@ -1820,17 +1821,17 @@ fn constant_length(f: &Lin) -> bool {
 /// no visit reached keeps no `post`.
 fn solve(
     bodies: &[(FnId, &Body)],
-    decls: &HashMap<String, TypeDecl>,
-    at: &HashMap<FnId, usize>,
+    decls: &QuickMap<String, TypeDecl>,
+    at: &QuickMap<FnId, usize>,
     instances: &Instances,
     values: Vec<Summary>,
     start: BTreeSet<usize>,
     facts: &RecordFacts,
-    state: &HashMap<FnId, StateUse>,
+    state: &QuickMap<FnId, StateUse>,
     frames: &Frames,
 ) -> Vec<Summary> {
     // These walks give no check a reason, so none asks where a value comes from.
-    let stated_effects = HashMap::new();
+    let stated_effects = QuickMap::default();
     let mut seen = vec![false; bodies.len()];
     start.iter().for_each(|&i| seen[i] = true);
     // Per body, the bodies whose facts its facts went into: visited again
@@ -1921,10 +1922,10 @@ fn solve(
 fn invariants(
     bodies: &[(FnId, &Body)],
     scans: &[Scan<'_>],
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     records: &Records,
     lengths: View<'_>,
-    closed: &HashSet<FnId>,
+    closed: &QuickSet<FnId>,
     keep: Option<&[BTreeSet<Lin>]>,
 ) -> (RecordFacts, Vec<BTreeSet<Lin>>) {
     let host = &records.host;
@@ -2106,7 +2107,7 @@ fn invariants(
 /// when it is host-made or an anonymous record.
 fn coerced_facts(
     of: &BTreeSet<RecordFact>,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     records: &Records,
 ) -> BTreeMap<String, BTreeSet<RecordFact>> {
     let fields = |x: &str| match records.host.contains(x) {
@@ -2134,9 +2135,9 @@ fn coerced_facts(
 /// A fact on the field's elements is a template of the parameter.
 fn parameter_facts(
     (f, b): (FnId, &Body),
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     of: &BTreeSet<RecordFact>,
-    closed: &HashSet<FnId>,
+    closed: &QuickSet<FnId>,
 ) -> BTreeSet<Lin> {
     let mut out = BTreeSet::new();
     if !closed.contains(&f) {
@@ -2194,7 +2195,7 @@ struct Scan<'b> {
     elements: ElementScan<'b>,
 }
 
-fn scan<'b>(b: &'b Body, decls: &HashMap<String, TypeDecl>, needs: &[(Place, i64)]) -> Scan<'b> {
+fn scan<'b>(b: &'b Body, decls: &QuickMap<String, TypeDecl>, needs: &[(Place, i64)]) -> Scan<'b> {
     let mut checked: BTreeSet<Name> = BTreeSet::new();
     let mut divided: BTreeSet<Name> = BTreeSet::new();
     let mut indexed: Vec<&str> = Vec::new();
@@ -2310,7 +2311,7 @@ struct ElementScan<'b> {
 /// What `b` does to elements and lengths ([`ElementScan`]). A record
 /// literal is the walk's to check ([`Walk::built_elements`]), and so is a
 /// lambda, which is a body of its own.
-fn element_scan<'b>(b: &'b Body, decls: &HashMap<String, TypeDecl>) -> ElementScan<'b> {
+fn element_scan<'b>(b: &'b Body, decls: &QuickMap<String, TypeDecl>) -> ElementScan<'b> {
     let mut out = ElementScan::default();
     let mut defs: Vec<Option<&Rhs>> = vec![None; b.names.len()];
     let mut uses: Vec<u32> = vec![0; b.names.len()];
@@ -2402,7 +2403,7 @@ fn element_scan<'b>(b: &'b Body, decls: &HashMap<String, TypeDecl>) -> ElementSc
 /// into it (a loop's state), plus a value below `c` ([`reach`]).
 fn through<'b>(
     b: &'b Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     defs: &[Option<&'b Rhs>],
     uses: &[u32],
     guard: &'b Guard,
@@ -2522,7 +2523,7 @@ fn row_writes(s: &St) -> impl Iterator<Item = Name> + '_ {
 /// is the array. A record field's elements are [`RecordFacts`]' ([`through`]).
 fn element_seeds(
     b: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     ss: &[St],
 ) -> Vec<(Name, Place, i64)> {
     let mut out = Vec::new();
@@ -2677,7 +2678,7 @@ fn keeps_elements(map: ShapeMap) -> bool {
 /// Whether `ty` is an array of integers that may index another array: wider
 /// than a byte, whose type bounds it, and no `UInt64`. Only such an array
 /// carries element templates across a call.
-fn index_elements(ty: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
+fn index_elements(ty: &Type, decls: &QuickMap<String, TypeDecl>) -> bool {
     let t = vyrn_frontend::types::resolved(ty, decls);
     t.elem().is_some_and(
         |e| matches!(kind_of(e, decls), k @ Kind::Int(bits, _) if bits > 8 && k.is_int()),
@@ -2685,7 +2686,7 @@ fn index_elements(ty: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
 }
 
 /// Whether `ty` is an array of integers a term can stand for: no `UInt64`.
-fn int_elements(ty: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
+fn int_elements(ty: &Type, decls: &QuickMap<String, TypeDecl>) -> bool {
     let t = vyrn_frontend::types::resolved(ty, decls);
     t.elem().is_some_and(|e| kind_of(e, decls).is_int())
 }
@@ -2699,7 +2700,7 @@ fn int_elements(ty: &Type, decls: &HashMap<String, TypeDecl>) -> bool {
 /// one's elements or shorten the other where no walk sees it.
 fn element_facts(
     fs: &[Field],
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     through: &BTreeSet<(&str, &str, i64)>,
     loose: &BTreeSet<&str>,
     shrunk: &BTreeSet<&str>,
@@ -2729,7 +2730,7 @@ fn element_facts(
 /// integer literal, a mask `x & m` by a literal, or an unsigned integer
 /// narrower than 64 bits converted; and the literal a clause bounds a
 /// length below by. None is above `LENGTH_LIMIT`, which no length passes.
-fn needed_lengths(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<(Place, i64)> {
+fn needed_lengths(b: &Body, decls: &QuickMap<String, TypeDecl>) -> Vec<(Place, i64)> {
     let lit = |v: &Val| match v {
         Val::Lit(Lit::Int(i)) => Some(*i),
         Val::Lit(Lit::Byte(i)) => Some(i64::from(*i)),
@@ -2791,7 +2792,7 @@ fn needed_lengths(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<(Place, i6
 /// The largest value of a name `rhs` defines, read from `rhs` alone: a mask
 /// `x & m` by a literal `m`, or an unsigned integer narrower than 64 bits
 /// converted.
-fn top(b: &Body, decls: &HashMap<String, TypeDecl>, rhs: &Rhs) -> Option<i64> {
+fn top(b: &Body, decls: &QuickMap<String, TypeDecl>, rhs: &Rhs) -> Option<i64> {
     match rhs {
         Rhs::Prim(Op::Bin(BinOp::BitAnd), vs, _) => vs.iter().find_map(|v| match v {
             Val::Lit(Lit::Int(i)) => Some(*i),
@@ -2814,7 +2815,7 @@ fn top(b: &Body, decls: &HashMap<String, TypeDecl>, rhs: &Rhs) -> Option<i64> {
 /// index needs `v + c` at most the length.
 fn reach<'r>(
     b: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     rhs: &Rhs,
     def: &dyn Fn(Name) -> Option<&'r Rhs>,
 ) -> Option<(Name, i64)> {
@@ -2888,7 +2889,7 @@ fn made_lengths(b: &Body) -> BTreeSet<Lin> {
 /// Per name of `body`, whether it is a record a literal builds with a fact,
 /// a literal's integer part a field's constant bound names, or a record
 /// whose field a fact names a row writes.
-fn built(body: &Body, decls: &HashMap<String, TypeDecl>, facts: &RecordFacts) -> Vec<bool> {
+fn built(body: &Body, decls: &QuickMap<String, TypeDecl>, facts: &RecordFacts) -> Vec<bool> {
     let mut out = vec![false; body.names.len()];
     for (s, _) in rows(&body.stmts) {
         match s {
@@ -2925,7 +2926,7 @@ fn built(body: &Body, decls: &HashMap<String, TypeDecl>, facts: &RecordFacts) ->
 /// holds them to the facts ([`Walk::stored_element`]).
 fn element_writers(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     facts: &RecordFacts,
     out: &mut [bool],
 ) {
@@ -3005,7 +3006,7 @@ fn resized_places(s: &St) -> impl Iterator<Item = &Place> {
 /// `pre` `lengths` states of the body.
 fn obliged(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     facts: &RecordFacts,
     lengths: View<'_>,
 ) -> (Broken, BTreeSet<RecordFact>) {
@@ -3030,13 +3031,13 @@ fn obliged(
 /// only one it has.
 fn entered<'a>(
     bodies: &[(FnId, &'a Body)],
-    closed: &HashSet<FnId>,
-) -> (HashSet<FnId>, Vec<Vec<FnId>>) {
-    let arity: HashMap<FnId, usize> = (bodies.iter())
+    closed: &QuickSet<FnId>,
+) -> (QuickSet<FnId>, Vec<Vec<FnId>>) {
+    let arity: QuickMap<FnId, usize> = (bodies.iter())
         .filter(|(f, _)| closed.contains(f))
         .map(|(f, b)| (*f, b.params.len()))
         .collect();
-    let names: HashSet<&str> = (bodies.iter())
+    let names: QuickSet<&str> = (bodies.iter())
         .filter(|(f, _)| closed.contains(f))
         .map(|(_, b)| &*b.name)
         .collect();
@@ -3093,9 +3094,9 @@ fn entered<'a>(
             (spelled, calls)
         },
     );
-    let mut spelled: HashSet<&str> = HashSet::new();
-    let mut called: HashSet<FnId> = HashSet::new();
-    let mut odd: HashSet<FnId> = HashSet::new();
+    let mut spelled: QuickSet<&str> = QuickSet::default();
+    let mut called: QuickSet<FnId> = QuickSet::default();
+    let mut odd: QuickSet<FnId> = QuickSet::default();
     let mut callees = Vec::with_capacity(bodies.len());
     for (s, calls) in scans {
         spelled.extend(s);
@@ -3150,7 +3151,7 @@ fn spelling(t: &Target) -> Option<&str> {
 
 /// The summarized bodies whose result a check of `b` can depend on: each
 /// callee of a direct call relevant to a check ([`relevant`]).
-fn seeds(b: &Body, decls: &HashMap<String, TypeDecl>, sums: View<'_>) -> Vec<usize> {
+fn seeds(b: &Body, decls: &QuickMap<String, TypeDecl>, sums: View<'_>) -> Vec<usize> {
     let rel = relevant(
         b,
         decls,
@@ -3203,7 +3204,7 @@ fn direct_call(rhs: &Rhs) -> Option<FnId> {
 /// of [`truth_templates`].
 fn templates(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     needed: &BTreeSet<i64>,
     pairs: &BTreeSet<Pair>,
 ) -> Summary {
@@ -3376,7 +3377,7 @@ type Pair = (String, String);
 
 /// The [`Pair`]s of each record parameter whose array field a check of `b`
 /// indexes, with each parameter of another record type with an array field.
-fn indexed_pairs(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<Pair> {
+fn indexed_pairs(b: &Body, decls: &QuickMap<String, TypeDecl>) -> Vec<Pair> {
     let mut out = Vec::new();
     for (k, _) in indexed_fields(b, decls, &b.stmts) {
         let p = b.params[k];
@@ -3389,7 +3390,7 @@ fn indexed_pairs(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<Pair> {
 
 /// The [`Pair`]s of the record type `b` returns with each parameter of
 /// another record type with an array field.
-fn made_pairs(b: &Body, decls: &HashMap<String, TypeDecl>) -> Vec<Pair> {
+fn made_pairs(b: &Body, decls: &QuickMap<String, TypeDecl>) -> Vec<Pair> {
     match returned_type(b) {
         Some(ty @ Type::Named(t)) if kind_of(ty, decls) == Kind::Other => {
             holders(b, decls, Name(u32::MAX), t)
@@ -3415,7 +3416,7 @@ fn returned_type(b: &Body) -> Option<&Type> {
 /// `skip` that have an array field.
 fn holders<'b>(
     b: &'b Body,
-    decls: &'b HashMap<String, TypeDecl>,
+    decls: &'b QuickMap<String, TypeDecl>,
     skip: Name,
     t: &'b str,
 ) -> impl Iterator<Item = String> + 'b {
@@ -3435,7 +3436,7 @@ fn holders<'b>(
 /// The array fields of record parameters a kept check of `ss` indexes,
 /// directly or through a `let` that borrows the field: each as the
 /// parameter's position and the field's name.
-fn indexed_fields(b: &Body, decls: &HashMap<String, TypeDecl>, ss: &[St]) -> Vec<(usize, String)> {
+fn indexed_fields(b: &Body, decls: &QuickMap<String, TypeDecl>, ss: &[St]) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let record = |p: &Name| kind_of(&b.names[p.index()].ty, decls) == Kind::Other;
     if !b.params.iter().any(record) {
@@ -3485,7 +3486,7 @@ fn indexed_fields(b: &Body, decls: &HashMap<String, TypeDecl>, ss: &[St]) -> Vec
 /// The lengths of a value of type `ty` named `n`, as terms: its own for an
 /// array, one per class of equal length ([`col`]) of its array fields for a
 /// record, none for a String or anything else.
-fn array_lengths(ty: &Type, n: Name, decls: &HashMap<String, TypeDecl>) -> Vec<Lin> {
+fn array_lengths(ty: &Type, n: Name, decls: &QuickMap<String, TypeDecl>) -> Vec<Lin> {
     let array = |t: &Type| vyrn_frontend::types::resolved(t, decls).is_seq();
     if array(ty) {
         return vec![Lin::of(Term::Len(n))];
@@ -3507,7 +3508,7 @@ fn array_lengths(ty: &Type, n: Name, decls: &HashMap<String, TypeDecl>) -> Vec<L
 /// a sentinel reads under are the facts its callers want.
 fn guard_templates(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     usable: impl Fn(usize) -> bool,
 ) -> BTreeSet<Lin> {
     let param = |n: Name| {
@@ -3618,7 +3619,7 @@ fn truth_result(body: &Body) -> bool {
 /// caller's arguments for facts their types mostly state already.
 fn truth_templates(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     params: &[Kind],
     usable: impl Fn(usize) -> bool,
 ) -> BTreeSet<Lin> {
@@ -3688,7 +3689,7 @@ fn interface(
 /// candidates too.
 fn entry_templates(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sums: View<'_>,
     pairs: &BTreeSet<Pair>,
     assumed: &BTreeSet<Lin>,
@@ -3798,7 +3799,7 @@ type Kept = (BTreeSet<Lin>, BTreeSet<Lin>);
 /// proves none.
 fn returns(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sums: View<'_>,
     cands: &Summary,
 ) -> (Kept, BTreeSet<usize>) {
@@ -3825,7 +3826,7 @@ fn returns(
 /// states and `pre` at its own entry.
 fn entries(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     sums: View<'_>,
     pre: &BTreeSet<Lin>,
 ) -> BTreeMap<usize, BTreeSet<Lin>> {
@@ -3848,7 +3849,7 @@ fn any_check(ss: &[St]) -> bool {
 
 struct Walk<'a> {
     body: &'a Body,
-    decls: &'a HashMap<String, TypeDecl>,
+    decls: &'a QuickMap<String, TypeDecl>,
     sums: View<'a>,
     /// Whether the walk serves the solve ([`summaries`]): it writes no
     /// verdict, and gathers `post`, `entered` and `read`.
@@ -3874,7 +3875,7 @@ struct Walk<'a> {
     heads: Vec<(NodeId, Vec<HeadTerm>)>,
     /// A loop's exit state by its rows' address and its entry state, for the
     /// walks that write no verdict.
-    memo: HashMap<(usize, State), State>,
+    memo: QuickMap<(usize, State), State>,
     /// Per name, what the walk keeps about it ([`relevant`]).
     slot: Vec<Slot>,
     /// The records a store into a field has left unchecked: from the store to
@@ -4021,7 +4022,7 @@ impl Kind {
     }
 }
 
-fn kind_of(ty: &Type, decls: &HashMap<String, TypeDecl>) -> Kind {
+fn kind_of(ty: &Type, decls: &QuickMap<String, TypeDecl>) -> Kind {
     match &*vyrn_frontend::types::resolved(ty, decls) {
         t if t.is_seq() || prelude::built_in(prelude::Role::Bytes.name(), t) => Kind::Seq,
         t => match vyrn_frontend::validate::width(t) {
@@ -4058,7 +4059,7 @@ pub fn payload(i: u32) -> Option<(u64, usize)> {
 /// on one in time quadratic in its variants.
 pub(crate) fn enum_variants<'t>(
     ty: &'t Type,
-    decls: &'t HashMap<String, TypeDecl>,
+    decls: &'t QuickMap<String, TypeDecl>,
 ) -> Option<Cow<'t, [vyrn_frontend::ast::EnumVariant]>> {
     match ty {
         Type::Enum(vs) => return Some(Cow::Borrowed(vs)),
@@ -4077,7 +4078,7 @@ pub(crate) fn enum_variants<'t>(
 }
 
 /// The tag of the variant `c` of the enum `ty`.
-fn tag_of(ty: &Type, decls: &HashMap<String, TypeDecl>, c: &str) -> Option<u64> {
+fn tag_of(ty: &Type, decls: &QuickMap<String, TypeDecl>, c: &str) -> Option<u64> {
     (0..)
         .zip(enum_variants(ty, decls)?.iter())
         .find(|(_, v)| v.name == c)
@@ -4087,12 +4088,12 @@ fn tag_of(ty: &Type, decls: &HashMap<String, TypeDecl>, c: &str) -> Option<u64> 
 /// The integers each variant of the enum `ty` holds, as [`slot`]s: each
 /// integer value at a position, and each integer field of a record value.
 /// Empty for any other type.
-fn payload_fields(ty: &Type, decls: &HashMap<String, TypeDecl>) -> Vec<u32> {
+fn payload_fields(ty: &Type, decls: &QuickMap<String, TypeDecl>) -> Vec<u32> {
     variant_fields(ty, decls, None)
 }
 
 /// [`payload_fields`] of the variant with tag `only`, or of each variant.
-fn variant_fields(ty: &Type, decls: &HashMap<String, TypeDecl>, only: Option<u64>) -> Vec<u32> {
+fn variant_fields(ty: &Type, decls: &QuickMap<String, TypeDecl>, only: Option<u64>) -> Vec<u32> {
     let mut out = Vec::new();
     let Some(vs) = enum_variants(ty, decls) else {
         return out;
@@ -4120,7 +4121,7 @@ fn variant_fields(ty: &Type, decls: &HashMap<String, TypeDecl>, only: Option<u64
 /// The tag and the arguments of the variant a constructor row makes.
 fn made<'r>(
     rhs: &'r Rhs,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
 ) -> Option<(u64, &'r [(Arg, Capability)])> {
     match rhs {
         Rhs::Call {
@@ -4155,7 +4156,7 @@ fn wrapped_names(rhs: &Rhs) -> impl Iterator<Item = Name> + Clone + '_ {
 fn variants_made(
     ss: &[St],
     names: usize,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
 ) -> BTreeMap<Name, BTreeSet<u64>> {
     let writes = writes_count(ss, names);
     let mut made_by: Vec<(u32, BTreeSet<u64>)> = vec![(0, BTreeSet::new()); names];
@@ -4177,7 +4178,7 @@ fn variants_made(
 /// is an enum whose variants hold integers.
 fn arm_binders<'a>(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     on: &Val,
     a: &'a Arm,
 ) -> Option<(u64, &'a [Name])> {
@@ -4198,7 +4199,7 @@ impl<'a> Walk<'a> {
     /// starts with its elements between its two ghosts.
     fn new(
         body: &'a Body,
-        decls: &'a HashMap<String, TypeDecl>,
+        decls: &'a QuickMap<String, TypeDecl>,
         sums: impl Into<View<'a>>,
         stmts: &[St],
         solve: Option<Option<BTreeSet<Lin>>>,
@@ -4279,7 +4280,7 @@ impl<'a> Walk<'a> {
             loops: Vec::new(),
             record: true,
             heads: Vec::new(),
-            memo: HashMap::new(),
+            memo: QuickMap::default(),
             open: BTreeSet::new(),
             refuted: Vec::new(),
             obliging: false,
@@ -8002,7 +8003,7 @@ fn clause_of(a: &Atom) -> Name {
 /// by the least index among the fields the type's `where` rule states of
 /// equal length. The rule holds wherever the record is checked, so one
 /// term is the length of every field of a class ([`Term::Col`]).
-fn col(ty: &Type, f: &str, decls: &HashMap<String, TypeDecl>) -> Option<(u32, u32)> {
+fn col(ty: &Type, f: &str, decls: &QuickMap<String, TypeDecl>) -> Option<(u32, u32)> {
     let seq = |t: &Type| {
         let t = vyrn_frontend::types::resolve(t, decls);
         t.is_seq() || prelude::built_in(prelude::Role::Bytes.name(), &t)
@@ -8421,7 +8422,7 @@ fn writes(ss: &[St], out: &mut BTreeSet<Name>) {
 /// either way.
 fn relevant(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     ss: &[St],
     returns: bool,
     checks: bool,
@@ -8486,7 +8487,7 @@ enum Goals<'a> {
 
 fn mark(
     body: &Body,
-    decls: &HashMap<String, TypeDecl>,
+    decls: &QuickMap<String, TypeDecl>,
     ss: &[St],
     rel: &mut [bool],
     goals: Goals,

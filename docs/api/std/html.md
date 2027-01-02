@@ -126,6 +126,20 @@ fn el(tag: consume String, attrs: consume Array<Attr>, kids: consume Array<Html>
 fn text(s: consume String) -> Html
 ```
 
+A text node. It is escaped in each element, `script` and `style` too, where a browser
+does not undo the escape: `a < b` arrives there as `a &lt; b`. Write code of the program as
+`Raw(TrustedMarkup(code))`, and a value that a script reads as JSON without a `<`, which
+could end the element:
+
+```vyrn
+import { Html, Raw, TrustedMarkup, attr, el } from "std/html"
+
+fn data(names: Array<String>) -> Html {
+    let json = toJson(names).replace("<", "\\u003C")
+    return el("script", [attr("type", "application/json")], [Raw(TrustedMarkup(json))])
+}
+```
+
 ## empty
 
 ```vyrn
@@ -144,6 +158,21 @@ fn cls(s: consume String) -> Attr
 fn attr(n: consume String, v: consume String) -> Attr
 ```
 
+An attribute. Its value is escaped and cannot leave its quotes, but the browser still
+acts on it: an address may be `javascript:..`, `srcdoc` holds a page, and `style` and `onclick`
+hold code. Keep text from input out of the last three, and give an address from input a
+type that names its schemes:
+
+```vyrn
+import { Html, attr, el, text } from "std/html"
+
+type WebUrl = String where value =~ "https?://.+"
+
+fn link(to: WebUrl) -> Html {
+    return el("a", [attr("href", to.copy())], [text(to.copy())])
+}
+```
+
 ## on
 
 ```vyrn
@@ -156,7 +185,7 @@ fn on(event: consume String, handler: consume EventHandler) -> Attr
 fn keyed(k: consume String, node: consume Html) -> Html
 ```
 
-Keying a non-element node returns it unchanged.
+`node` with the key `k`, in the place of one it has. A non-element node returns unchanged.
 
 ## toHtmlString
 

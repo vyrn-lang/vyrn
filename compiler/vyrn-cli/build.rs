@@ -199,7 +199,7 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
     let main = main.replace(mark, &read(&own.join("host"), "program.h"));
     let target = |of: &str| std::env::var(format!("CARGO_CFG_TARGET_{of}")).unwrap_or_default();
     let names = read(&own.join("host"), "names.h");
-    let gpu = read(&own.join("host"), "gpu.h");
+    let libraries = read(&own.join("host"), "libraries.h");
     let ops = read(&host, "wasi_ops.h");
     let process = ["process.h", "process.c", "wasi_process.c"].map(|p| read(&host, p));
     let texts = [
@@ -207,9 +207,9 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
         (
             "host",
             if target("OS") == "windows" {
-                main + &gpu + &names
+                main + &libraries + &names
             } else {
-                main + &gpu
+                main + &libraries
             },
         ),
         ("ops", ops.clone() + &read(&host, "wasi_ops.c")),
@@ -224,6 +224,7 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
         read(&own.join("host"), part);
     }
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
+    const LOWEST: &str = concat!("-mmacosx-version-min=", "11.0");
     let compiler = match (target("OS").as_str(), target("ARCH").as_str()) {
         ("linux", "x86_64" | "aarch64") => {
             let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
@@ -235,7 +236,6 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
         // The names of its functions stay, since a program behind it calls them by these.
         ("macos", "x86_64" | "aarch64") => {
             let cc = cc::Build::new().opt_level(2).debug(false).get_compiler();
-            const LOWEST: &str = concat!("-mmacosx-version-min=", "11.0");
             Some((cc.to_command(), &["-pthread", LOWEST][..]))
         }
         // The texts are written for clang, and `cc` finds Microsoft's compiler.
@@ -262,6 +262,22 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
     )
     .expect("write the roots");
     let gpu = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../std/c");
+    let part = |name: &str| out.join(format!("ready-{name}.c"));
+    // TLS's library is built for the machine that builds.
+    let here = std::env::var("HOST") == std::env::var("TARGET");
+    let run = |first: &Command, full: bool, args: &[&std::ffi::OsStr]| {
+        let mut c = Command::new(first.get_program());
+        // A native program's addresses have 64 bits.
+        c.args(first.get_args()).arg("-DVYRN_WIDE");
+        c.envs(first.get_envs().filter_map(|(k, v)| Some((k, v?))));
+        c.arg("-I").arg(own.join("host"));
+        if full {
+            c.arg("-DVYRN_FULL").arg("-I").arg(include);
+            c.arg("-I").arg(&gpu);
+        }
+        let done = c.args(args).status();
+        done.expect("run the C compiler").success()
+    };
     for full in [false, true] {
         let name = if full { "full" } else { "host" };
         let to = out.join(format!("ready-{name}.exe"));
@@ -270,30 +286,23 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
             name.to_uppercase(),
             to.display()
         );
-        // The library is built for the machine that builds.
-        let foreign = full && std::env::var("HOST") != std::env::var("TARGET");
-        let Some((first, flags)) = compiler.as_ref().filter(|_| !foreign) else {
+        let Some((first, flags)) = compiler.as_ref().filter(|_| !full || here) else {
             std::fs::write(&to, "").expect("write no host");
             continue;
         };
-        let mut c = Command::new(first.get_program());
-        // A native program's addresses have 64 bits.
-        c.args(first.get_args()).arg("-DVYRN_WIDE");
-        c.envs(first.get_envs().filter_map(|(k, v)| Some((k, v?))));
-        c.arg("-I").arg(own.join("host"));
-        c.args(
-            texts
-                .iter()
-                .filter(|(name, _)| full || !["tls", "foreign"].contains(name))
-                .map(|(name, _)| out.join(format!("ready-{name}.c"))),
-        );
+        let mut files: Vec<PathBuf> = (texts.iter())
+            .filter(|(name, _)| full || !["tls", "foreign"].contains(name))
+            .map(|(name, _)| part(name))
+            .collect();
+        let mut args: Vec<&std::ffi::OsStr> = Vec::new();
         if full {
-            c.arg("-DVYRN_FULL").arg("-I").arg(include);
-            c.arg("-I").arg(&gpu).arg(gpu.join("gpu.c"));
-            c.arg(&roots).arg(tls).args(TLS_SYSTEM_LIBS);
+            files.extend([gpu.join("gpu.c"), roots.clone(), tls.to_path_buf()]);
+            args.extend(TLS_SYSTEM_LIBS.iter().map(std::ffi::OsStr::new));
         }
-        let built = c.args(*flags).arg("-o").arg(&to).status();
-        let built = built.expect("run the C compiler").success();
+        args.splice(0..0, files.iter().map(|f| f.as_os_str()));
+        args.extend(flags.iter().map(std::ffi::OsStr::new));
+        args.extend(["-o".as_ref(), to.as_os_str()]);
+        let built = run(first, full, &args);
         if full && !built {
             // clang then builds the programs that need this host.
             println!("cargo:warning=could not build the host with TLS and the GPU library");
@@ -302,6 +311,45 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
         }
         assert!(built, "the C compiler could not build the host");
     }
+
+    // The same as objects, for a program that a linker joins with libraries of its own: those
+    // of every such program, of one without TLS and the GPU, and of one with them.
+    let mut rows = String::new();
+    let mut object = |set: &str, name: &str, from: &Path, full: bool, more: &[&str]| {
+        let to = out.join(format!("part-{set}-{name}.o"));
+        let Some((first, _)) = compiler.as_ref().filter(|_| !full || here) else {
+            return;
+        };
+        let mut args: Vec<&std::ffi::OsStr> = more.iter().map(std::ffi::OsStr::new).collect();
+        args.extend([
+            "-c".as_ref(),
+            from.as_os_str(),
+            "-o".as_ref(),
+            to.as_os_str(),
+        ]);
+        if target("OS") == "linux" {
+            args.push("-fPIE".as_ref());
+        }
+        if target("OS") == "macos" {
+            args.push(LOWEST.as_ref());
+        }
+        assert!(
+            run(first, full, &args),
+            "could not build {}",
+            from.display()
+        );
+        rows += &format!("({set:?}, {name:?}, include_bytes!({:?})),\n", to);
+    };
+    for name in ["ops", "foreign", "socket", "process", "memory", "runtime"] {
+        object("all", name, &part(name), false, &[]);
+    }
+    object("plain", "host", &part("host"), false, &["-DVYRN_LIBS"]);
+    object("full", "host", &part("host"), true, &[]);
+    object("full", "tls", &part("tls"), true, &[]);
+    object("full", "gpu", &gpu.join("gpu.c"), true, &[]);
+    object("full", "roots", &roots, true, &[]);
+    std::fs::write(out.join("host-parts.rs"), format!("&[\n{rows}]\n"))
+        .expect("write the list of parts");
 }
 
 /// The roots as C, by the names `wasi_tls.c` reads.

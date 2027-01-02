@@ -6,6 +6,7 @@
 //! hashes each file the tool read for it, so a changed header, the system's
 //! included, builds it again.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,24 +39,36 @@ pub fn built(bytes: &[u8]) -> Result<Vec<Built>, String> {
     read(bytes, section::BUILT, section::built)
 }
 
+/// What the libraries of a module are built for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Use {
+    /// `vyrn run`, which loads them.
+    Load,
+    /// A program behind a host of `vyrn`'s, which has what `vyrn` holds itself.
+    Link,
+    /// A program that clang builds, with every library.
+    Clang,
+}
+
 /// The module `bytes` of the program with the root file `root`, with a section that says how each
-/// library it calls is built. `program` is what it was compiled from. `own` are the libraries of its project, in the folder `project`, and `ask` runs the module
-/// that builds one. Without `all`, a module that calls only what `vyrn` holds stays as it is.
+/// library it calls is built. `program` is what it was compiled from. `own` are the libraries of
+/// its project, in the folder `project`, and `ask` runs the module that builds one.
 pub fn with_built(
     mut bytes: Vec<u8>,
     program: &Program,
     (root, project, own): (&str, &str, &[Library]),
-    all: bool,
+    use_: Use,
     ask: impl Fn(&Library, &Expr) -> Result<String, String>,
 ) -> Result<Vec<u8>, String> {
     let rows = rows(&bytes)?;
-    if rows.iter().all(|r| !all && is_built_in(r)) || !built(&bytes)?.is_empty() {
+    let wanted = |r: &&Row| use_ == Use::Clang || !is_built_in(r);
+    if !rows.iter().any(|r| wanted(&r)) || !built(&bytes)?.is_empty() {
         return Ok(bytes);
     }
     let std = manifest::std_libraries()?;
     // std's library and the project's may have one name, so each is built for its own rows.
     let of = |r: &'_ Row| (r.library.clone(), of_std(&r.module));
-    let mut names: Vec<(String, bool)> = rows.iter().map(of).collect();
+    let mut names: Vec<(String, bool)> = rows.iter().filter(wanted).map(of).collect();
     names.sort_unstable();
     names.dedup();
     let mut payload = String::new();
@@ -68,11 +81,11 @@ pub fn with_built(
             .find(|l| l.name == name)
             .ok_or_else(|| format!("vyrn.json names no library `{name}`"))?;
         let calls: Vec<(usize, &Row)> = (rows.iter().enumerate())
-            .filter(|(_, r)| of(r) == key)
+            .filter(|(_, r)| wanted(r) && of(r) == key)
             .collect();
         let refused = |why| format!("library `{name}`: {why}");
         let records = section::records(&lib.name, program, |module| of_std(module) == key.1);
-        let lit = &section::library_expr(lib, &calls, &records, (root, project));
+        let lit = &section::library_expr(lib, &calls, &records, (root, project), use_ == Use::Load);
         let answer = ask(lib, lit).map_err(refused)?;
         payload.push_str(&section::built_part(name, &answer).map_err(refused)?);
     }
@@ -121,8 +134,8 @@ struct Tool {
 
 impl Tool {
     fn find(name: &str) -> Result<Tool, String> {
-        // clang is the one `vyrn build` runs.
         let (exe, version) = match name {
+            // clang is the one `vyrn build` runs.
             "clang" => match vyrn_codegen::toolchain::clang_from() {
                 Some((exe, version, _)) => (exe, version),
                 None => {
@@ -136,6 +149,29 @@ impl Tool {
             },
             name => (PathBuf::from(name), name.to_string()),
         };
+        Tool::at(exe, &version)
+    }
+
+    /// What links a program's libraries: clang, or the machine's own compiler of C, which every
+    /// Rust has too.
+    fn linker() -> Result<Tool, String> {
+        if let Some((exe, version, _)) = vyrn_codegen::toolchain::clang_from() {
+            return Tool::at(exe, &version);
+        }
+        for name in ["cc", "gcc"] {
+            if let Ok(out) = Command::new(name).arg("--version").output() {
+                return Tool::at(name.into(), &String::from_utf8_lossy(&out.stdout));
+            }
+        }
+        Err(
+            "could not find `clang` or `cc`, which links a program with a library of another \
+             language. Install LLVM and put clang on PATH, or set the CLANG environment variable \
+             to its full path."
+                .to_string(),
+        )
+    }
+
+    fn at(exe: PathBuf, version: &str) -> Result<Tool, String> {
         let root = manifest::cache_dir().join("foreign");
         let dir = manifest::marked_dir(&root, &sha256_hex(version.as_bytes()));
         std::fs::create_dir_all(&dir)
@@ -174,7 +210,12 @@ impl Tool {
                 eprint!("{said}");
                 Ok(())
             }
-            false => Err(format!("{of}: {tool} refused it\n{}", said.trim_end())),
+            false => {
+                // Microsoft's linker says why on its standard output.
+                let more = String::from_utf8_lossy(&out.stdout);
+                let said = format!("{more}{said}");
+                Err(format!("{of}: {tool} refused it\n{}", said.trim_end()))
+            }
         }
     }
 
@@ -241,9 +282,20 @@ impl Tool {
         Ok(object)
     }
 
-    /// The shared library of `objects` with the functions `names`, which this tool, clang, links.
-    fn shared(&self, objects: &Objects, names: &[String]) -> Result<PathBuf, String> {
+    /// The file that `first` and `objects` link as, in which the functions `names` have their
+    /// names: a library to load if `shared`, and otherwise an executable.
+    fn linked(
+        &self,
+        first: &[PathBuf],
+        objects: &Objects,
+        names: &[String],
+        shared: bool,
+    ) -> Result<PathBuf, String> {
         let mut key = objects.link.join("\n");
+        // The name of one of `first` tells its content.
+        for o in first {
+            key.push_str(&o.to_string_lossy());
+        }
         for o in &objects.paths {
             let bytes =
                 std::fs::read(o).map_err(|e| format!("cannot read {}: {e}", o.display()))?;
@@ -251,10 +303,18 @@ impl Tool {
         }
         // A function of the library is its own, also if it has the name of one that `vyrn`
         // links, such as libc's `times`.
-        let flags: &[&str] = match () {
-            _ if cfg!(windows) => &["-shared"],
-            _ if cfg!(target_os = "macos") => &["-shared", "-pthread"],
-            _ => &["-shared", "-pthread", "-Wl,-Bsymbolic"],
+        let flags: &[&str] = match shared {
+            // Objects in a static library alone do not tell the linker which machine they are for.
+            true if cfg!(all(windows, target_arch = "aarch64")) => {
+                &["-shared", "-Wl,/MACHINE:ARM64"]
+            }
+            true if cfg!(windows) => &["-shared"],
+            true if cfg!(target_os = "macos") => &["-shared", "-pthread"],
+            true => &["-shared", "-pthread", "-Wl,-Bsymbolic"],
+            false if cfg!(windows) => &["-Wl,/Brepro", "-Wl,/NOIMPLIB"],
+            false if cfg!(target_os = "macos") => &["-pthread"],
+            // The program behind it finds each function by its name.
+            false => &["-pie", "-pthread", "-Wl,--strip-debug"],
         };
         // A static library gives only what is asked of it.
         let asked = |f: &String| match () {
@@ -265,10 +325,11 @@ impl Tool {
         let mut args: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
         args.extend(names.iter().map(asked));
         key.push_str(&args.concat());
-        let ext = match () {
-            _ if cfg!(windows) => "dll",
-            _ if cfg!(target_os = "macos") => "dylib",
-            _ => "so",
+        let ext = match shared {
+            false => "host",
+            true if cfg!(windows) => "dll",
+            true if cfg!(target_os = "macos") => "dylib",
+            true => "so",
         };
         let path = (self.dir).join(format!("{}.{ext}", sha256_hex(key.as_bytes())));
         if path.exists() {
@@ -276,7 +337,7 @@ impl Tool {
         }
         let fresh = manifest::stage_beside(&path);
         let text = |p: &PathBuf| p.to_string_lossy().into_owned();
-        args.extend(objects.paths.iter().map(text));
+        args.extend(first.iter().chain(&objects.paths).map(text));
         args.extend(objects.link.iter().cloned());
         args.extend(["-o".into(), text(&fresh)]);
         self.run(&args, "the program's libraries", None, &[])?;
@@ -289,6 +350,38 @@ impl Tool {
     }
 }
 
+/// The name of the function that a native program calls for row `k` of `rows`; `None` if its host
+/// holds the function.
+pub fn linked_symbol(rows: &[Row], import: &str) -> Option<String> {
+    let k = rows.iter().position(|r| r.import == import)?;
+    (!is_built_in(&rows[k])).then(|| section::symbol(k))
+}
+
+/// The host of a program with the `libraries` in it. Its own objects are
+/// `parts`, each a name that tells its content and the bytes, and `system` is what they link.
+/// `calls` are the functions in it that the program calls.
+pub fn host(
+    parts: &[(String, &[u8])],
+    system: Vec<String>,
+    libraries: &[Built],
+    calls: Vec<String>,
+) -> Result<Vec<u8>, String> {
+    let linker = Tool::linker()?;
+    let mut first = Vec::new();
+    for (name, bytes) in parts {
+        let path = linker.dir.join(name);
+        if std::fs::metadata(&path).map_or(true, |m| m.len() != bytes.len() as u64) {
+            (manifest::write_whole(&path, bytes))
+                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        }
+        first.push(path);
+    }
+    let mut all = build(libraries)?;
+    all.link.extend(system);
+    let path = linker.linked(&first, &all, &calls, false)?;
+    std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
 /// What starts a line of a written file that says which line of the program the lines after it
 /// were written for, as `std/foreign` does.
 const WRITTEN_FOR: &str = "//@ ";
@@ -297,6 +390,8 @@ const WRITTEN_FOR: &str = "//@ ";
 fn placed(said: &str, files: &[(String, String)]) -> String {
     let mut out = said.to_string();
     for (name, text) in files.iter().filter(|(_, text)| text.contains(WRITTEN_FOR)) {
+        // As a tool of this system writes the path.
+        let name = name.replace('/', std::path::MAIN_SEPARATOR_STR);
         let marks: Vec<Option<&str>> = (text.lines())
             .scan(None, |at, l| {
                 *at = l.trim_start().strip_prefix(WRITTEN_FOR).or(*at);
@@ -347,6 +442,10 @@ fn read_sum(dir: &Path, deps: &Path, object: &Path, kept: &[(String, String)]) -
 /// A function of the shape `vyrn_codegen::foreign` says.
 type Call = unsafe extern "C" fn(*mut u8, *mut u64) -> *const std::ffi::c_char;
 
+/// Calls the function `number` of those the program lends, of the address and the arguments in the
+/// slots. Its result is then in slot 0, and it returns 0 unless the program has ended.
+pub type Back = unsafe extern "C" fn(number: u64, slots: *mut u64) -> std::ffi::c_int;
+
 /// A program's libraries, loaded for the process's life.
 pub struct Loaded {
     calls: Vec<Call>,
@@ -360,7 +459,68 @@ extern "C" {
 
 /// The functions `vyrn` holds, by library and name, which `build.rs` compiled from the file a
 /// native build compiles. A program that calls no other runs with no other tool.
-const BUILT_IN: &[(&str, &str, Call)] = &[("gpu", "vyrn_gpu_work", work)];
+const BUILT_IN: &[(&str, &str, Call)] = &[
+    ("gpu", "vyrn_gpu_work", work),
+    ("vyrn", "vyrn_take", take),
+    ("vyrn", "vyrn_give", give),
+    ("vyrn", "vyrn_fail", fail),
+];
+
+/// `vyrn_take` of `std/c/kept.h` in that shape.
+unsafe extern "C" fn take(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: a library said where its text or array stands and what gives it back, and the
+    // emitter passed the address and the length of an array of `memory`.
+    unsafe {
+        let [at, count, release, number, to, n] = *slots.cast::<[u64; 6]>();
+        let at = at as usize as *mut u8;
+        if n != 0 {
+            std::ptr::copy_nonoverlapping(at, memory.add(to as usize), n as usize);
+        }
+        if release != 0 {
+            let release = release as usize as *const ();
+            let release: unsafe extern "C" fn(*mut u8, u64, u64) = std::mem::transmute(release);
+            release(at, count, number);
+        }
+    }
+    std::ptr::null()
+}
+
+/// `vyrn_fail` in that shape.
+unsafe extern "C" fn fail(_: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: the address of a text that stays, which a library said.
+    unsafe { *slots as usize as *const std::ffi::c_char }
+}
+
+/// What `vyrn_give` of `std/c/kept.h` answers, before the bytes.
+#[repr(C)]
+struct Given {
+    give: unsafe extern "C" fn(*mut Given),
+    length: u64,
+}
+
+/// `vyrn_give` in that shape.
+unsafe extern "C" fn give(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    fn place(length: u64) -> std::alloc::Layout {
+        std::alloc::Layout::from_size_align(size_of::<Given>() + length as usize, 8)
+            .expect("a text has a size")
+    }
+    unsafe extern "C" fn free(at: *mut Given) {
+        // SAFETY: the library gives back what `give` made.
+        unsafe { std::alloc::dealloc(at.cast(), place((*at).length)) }
+    }
+    // SAFETY: the emitter passed the address and the length of an array of `memory`.
+    unsafe {
+        let [from, length] = *slots.cast::<[u64; 2]>();
+        let at: *mut Given = std::alloc::alloc(place(length)).cast();
+        if !at.is_null() {
+            at.write(Given { give: free, length });
+            let bytes = memory.add(from as usize);
+            std::ptr::copy_nonoverlapping(bytes, at.add(1).cast(), length as usize);
+        }
+        *slots = at as usize as u64;
+    }
+    std::ptr::null()
+}
 
 /// `vyrn_gpu_work` in that shape.
 unsafe extern "C" fn work(memory: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
@@ -427,6 +587,12 @@ fn lock_of(name: &str) -> &'static Mutex<()> {
     (locks.entry(name.to_string())).or_insert_with(|| Box::leak(Box::default()))
 }
 
+thread_local! {
+    /// The locks of the libraries this thread is in. A function that the program lends may call
+    /// one of them again.
+    static INSIDE: RefCell<Vec<&'static Mutex<()>>> = const { RefCell::new(Vec::new()) };
+}
+
 impl Loaded {
     /// Builds and loads `libraries`, which hold the functions of `rows`.
     pub fn open(rows: &[Row], libraries: &[Built]) -> Result<Loaded, String> {
@@ -437,7 +603,7 @@ impl Loaded {
         }
         let names = (held.iter().enumerate()).filter(|(_, h)| h.is_none());
         let names: Vec<String> = names.map(|(k, _)| section::symbol(k)).collect();
-        let path = Tool::find("clang")?.shared(&build(libraries)?, &names)?;
+        let path = Tool::linker()?.linked(&[], &build(libraries)?, &names, true)?;
         let lib = system::open(&path)?;
         let calls = (held.into_iter().enumerate())
             .map(|(k, held)| {
@@ -454,16 +620,29 @@ impl Loaded {
         Ok(Loaded { calls, locks })
     }
 
-    /// Calls function `k` on the module's `memory`: `slots` holds its arguments,
-    /// then its result first. `Err` says why the call cannot be made.
-    pub fn call(&self, k: usize, memory: &mut [u8], slots: &mut [u64]) -> Result<(), String> {
-        let _one = self.locks[k].lock().unwrap_or_else(PoisonError::into_inner);
+    /// Calls function `k` on the program's memory at `memory`: `slots` holds its arguments,
+    /// then its result first. `back` calls a function that the program lends, as `Callback` of
+    /// `std/foreign` says. `Err` says why the call cannot be made.
+    pub fn call(
+        &self,
+        k: usize,
+        memory: *mut u8,
+        slots: &[u64],
+        back: Back,
+    ) -> Result<u64, String> {
+        let lock = self.locks[k];
+        let inside = INSIDE.with_borrow(|i| i.iter().any(|l| std::ptr::eq(*l, lock)));
+        let _one = (!inside).then(|| lock.lock().unwrap_or_else(PoisonError::into_inner));
+        INSIDE.with_borrow_mut(|i| i.push(lock));
+        // One slot at least, for the result.
+        let mut slots: Vec<u64> = [&[back as usize as u64], slots, &[0]].concat();
         // SAFETY: the emitter passed each address with the length its block
         // has, and the function reads as many slots as the import has values.
         // What the library does past that is what its declaration trusts.
-        let said = unsafe { self.calls[k](memory.as_mut_ptr(), slots.as_mut_ptr()) };
+        let said = unsafe { self.calls[k](memory, slots.as_mut_ptr().add(1)) };
+        INSIDE.with_borrow_mut(|i| i.pop());
         match said.is_null() {
-            true => Ok(()),
+            true => Ok(slots[1]),
             // SAFETY: a text that stays, as `std/foreign` asks.
             false => Err(unsafe { std::ffi::CStr::from_ptr(said) }
                 .to_string_lossy()
