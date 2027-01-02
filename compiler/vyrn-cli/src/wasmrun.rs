@@ -359,11 +359,12 @@ impl Waits {
             self.late = match (overdue, turn) {
                 (false, _) => 0,
                 (true, true) => LATE - 1,
-                (true, false) => self.late + 1,
+                (true, false) => self.late,
             };
             let got = (!turn).then(|| self.net.next(short.or(left), !real));
             if let Some((id, reply)) = got.flatten() {
                 self.fetches.remove(&id);
+                self.late += u32::from(overdue);
                 if real {
                     self.now = from + began.elapsed().as_millis() as u64;
                 }

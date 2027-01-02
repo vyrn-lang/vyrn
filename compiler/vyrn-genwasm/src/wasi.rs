@@ -448,7 +448,7 @@ fn under_root(root: &Path, guest: &str) -> Option<PathBuf> {
     Some(root.join(guest))
 }
 
-/// Fills `buf` from the OS random source (`/dev/urandom`, or `BCryptGenRandom`
+/// Fills `buf` from the OS random source (`getentropy`, or `BCryptGenRandom`
 /// on Windows), as the `wasmtime` CLI does. Seeds `randomSeed()` when no
 /// `VYRN_FIXED_SEED` is set.
 fn os_random(buf: &mut [u8]) -> bool {
