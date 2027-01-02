@@ -1248,6 +1248,8 @@ pub const CASE_CALLS: &[&str] = &[
     CASE_RENEW,
     CASE_FORGET,
     CASE_WORD,
+    CASE_SWAP,
+    CASE_SWAP_TEXT,
     CASE_TEXT,
 ];
 pub const CASE_BEGIN: &str = "values$caseBegin";
@@ -1255,6 +1257,8 @@ pub const CASE_GIVE: &str = "values$caseGive";
 pub const CASE_RENEW: &str = "values$caseRenew";
 pub const CASE_FORGET: &str = "values$caseForget";
 pub const CASE_WORD: &str = "values$caseWord";
+pub const CASE_SWAP: &str = "values$caseSwap";
+pub const CASE_SWAP_TEXT: &str = "values$caseSwapText";
 pub const CASE_TEXT: &str = "values$caseText";
 
 /// The calls that need `std/validation`: each of [`VALIDATORS`], and `fromJson`, whose

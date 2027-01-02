@@ -1559,8 +1559,8 @@ impl Resident {
         new.fill(0);
     }
 
-    /// The counters of [`Resident::line_counts`], in its order.
-    pub fn line_counters(&mut self) -> Vec<u64> {
+    /// The first `n` counters of [`Resident::line_counts`], in its order.
+    pub fn line_counters(&mut self, n: usize) -> Vec<u64> {
         let mem = self.inst.get_memory(&mut self.store, LINES_EXPORT);
         let data = mem.map_or(&[][..], |m| m.data(&self.store));
         let count = |b: &[u8]| {
@@ -1568,7 +1568,21 @@ impl Resident {
             word.copy_from_slice(b);
             u64::from_le_bytes(word)
         };
-        data.chunks_exact(8).map(count).collect()
+        data.chunks_exact(8).take(n).map(count).collect()
+    }
+
+    /// Takes what the comparisons kept since the last call
+    /// ([`vyrn_codegen::wasm::Module::keep_compared`]): the memory from byte `from` on, `len`
+    /// bytes, which is as new again.
+    pub fn take_compared(&mut self, from: usize, len: usize) -> Vec<u8> {
+        let mem = self.inst.get_memory(&mut self.store, LINES_EXPORT);
+        let data = mem.map_or(&mut [][..], |m| m.data_mut(&mut self.store));
+        let Some(kept) = data.get_mut(from..from + len) else {
+            return Vec::new();
+        };
+        let out = kept.to_vec();
+        kept.fill(0);
+        out
     }
 
     /// What the calls so far measured ([`Outcome::profile`]).
@@ -1579,7 +1593,7 @@ impl Resident {
     /// How often each line of `rows`, the module's [`vyrn_codegen::wasm::LINES_SECTION`], ran: per function its
     /// name, then a line and its count. A function comes once for each instance of it.
     pub fn line_counts(&mut self, rows: &str) -> Vec<(String, Vec<(u32, u64)>)> {
-        let mut counts = self.line_counters().into_iter();
+        let mut counts = self.line_counters(usize::MAX).into_iter();
         let row = |row: &str| {
             let mut fields = row.split('\t');
             let name = fields.next().unwrap_or_default().to_string();

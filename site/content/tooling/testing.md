@@ -86,6 +86,8 @@ test "no order has a tag" ... FAILED: assertion failed at line 9: 1 != 0
 
 `vyrn test --fuzz 60` spends 60 seconds on each test that asks for values. It changes the values that reached new lines of your code, so it gets past checks that random values fail.
 
+It also sees what your code compares. If a fault needs `code == checksum(text)`, it tries the right `code`.
+
 It saves what it finds in `cases/` beside the test file. Commit that file: `vyrn test` runs the saved cases first, so a fixed bug stays fixed.
 
 ## Replace a function {#mocks}
