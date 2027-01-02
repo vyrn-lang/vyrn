@@ -1,0 +1,49 @@
+// Each `two` returns an array that a helper fills through `modify`, made in the function it
+// calls. The array has no name of its own once that call is part of `two`.
+import { assertEq } from "std/assert"
+
+fn add(out: modify Array<Int64>, n: Int64) {
+    out.push(n)
+}
+
+fn doubled(xs: Array<Int64>) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for x in xs {
+        add(out, x * 2)
+    }
+    return out
+}
+
+fn two(x: Int64) -> Array<Int64> {
+    let mut xs: Array<Int64> = []
+    xs.push(x)
+    return doubled(xs)
+}
+
+fn addText(out: modify Array<String>, n: Int64) {
+    out.push("n\{n}")
+}
+
+fn named(xs: Array<Int64>) -> Array<String> {
+    let mut out: Array<String> = []
+    for x in xs {
+        addText(out, x)
+        addText(out, x + 1)
+    }
+    return out
+}
+
+fn twoNamed(x: Int64) -> Array<String> {
+    let mut xs: Array<Int64> = []
+    xs.push(x)
+    return named(xs)
+}
+
+test "the helper's writes are in the result" {
+    assertEq(two(7), [14])
+    assertEq(twoNamed(7), ["n7", "n8"])
+}
+
+fn main() -> Int64 {
+    return 0
+}

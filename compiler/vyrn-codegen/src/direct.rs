@@ -19843,7 +19843,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// address ([`Fn_::core_alias`]) is not written through. A place argument is a removal's
     /// receiver ([`Fn_::core_removes`]) or a layout a declared function modifies.
     fn core_args_readable(&self, args: &[(Arg, vyrn_frontend::ast::Capability)]) -> bool {
-        let body = self.body();
         use vyrn_frontend::ast::Capability as Cap;
         args.iter().all(|(a, c)| {
             let v = match a {
@@ -19857,12 +19856,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Cap::Read | Cap::Consume => self.core_val_readable(v) || layout,
                 Cap::Modify => match v {
                     Val::Name(n) if layout => self.core_alias(*n).is_none(),
-                    // A temporary may ride the operand stack, which has no
-                    // local to reload into.
-                    Val::Name(n) => {
-                        self.core_val_readable(v)
-                            && (body.names[n.index()].binding.is_some() || body.params.contains(n))
-                    }
+                    // It is in a local, which the call's write reloads ([`first_read`]).
+                    Val::Name(_) => self.core_val_readable(v),
                     Val::Lit(_) => false,
                 },
             }
@@ -20253,11 +20248,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 let (f, ..) = self.core_ho(callee, *kind, solved, targets)?;
                 let types = f.params.iter().map(|p| &p.ty);
                 let ordered = vyrn_lower::core::in_order(types, targets, args)?;
-                let (a, _) = ordered.first()?;
-                match a.val()? {
-                    Val::Name(n) => Some(*n),
-                    Val::Lit(_) => None,
-                }
+                first_arg(ordered.first()?)
             }
             s => first_read(s),
         }
@@ -20435,6 +20426,15 @@ fn core_row_done(b: &mut Frame, w: &Walked, s: &St, mark: u32) {
     }
 }
 
+/// The name `a` reads, if the operand stack can carry it: what a `modify` parameter writes
+/// has a local to come back into.
+fn first_arg((a, c): &(Arg, Capability)) -> Option<Name> {
+    match a.val()? {
+        Val::Name(n) if *c != Capability::Modify => Some(*n),
+        _ => None,
+    }
+}
+
 /// The first name a statement READS, which is the only one the operand stack
 /// can be carrying for it.
 fn first_read(s: &St) -> Option<Name> {
@@ -20451,7 +20451,7 @@ fn first_read(s: &St) -> Option<Name> {
         | St::Do {
             rhs: Rhs::Call { args, .. },
             ..
-        } => args.first().and_then(|(a, _)| a.val()).and_then(name),
+        } => args.first().and_then(first_arg),
         St::Return { value: Some(v), .. } | St::If { cond: v, .. } => name(v),
         _ => None,
     }
