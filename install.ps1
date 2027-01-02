@@ -170,5 +170,5 @@ public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wP
 }
 
 Write-Host ""
-Write-Host "vyrn run, check, test and build --target wasm need nothing else."
+Write-Host "vyrn run, check, test and build need nothing else."
 Write-Host "A project with C libraries of its own also needs clang; vyrn deps shows where it finds it."

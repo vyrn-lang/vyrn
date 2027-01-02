@@ -267,7 +267,7 @@ fn the_last_run_shows_beside_the_rows() {
     holds_with("knucleotide-last-run", "examples/knucleotide.vyrn", &dir);
 }
 
-/// `word` renders a number into a String and concatenates: 3 blocks, 40 bytes per call.
+/// `word` renders a number into a String and concatenates: 2 blocks, 48 bytes per call.
 const WORD: &str = "fn word(n: Int64) -> String {
     return \"w\\{n}\"
 }
@@ -295,7 +295,7 @@ fn an_edited_source_makes_the_last_run_stale() {
         .expect("vyrn run --profile");
     assert!(run.status.success(), "{}", norm(&run.stderr));
     let fresh = cost(&file, &dir);
-    assert!(fresh.contains("last run: 3 blocks, 72 bytes"), "{fresh}");
+    assert!(fresh.contains("last run: 2 blocks, 48 bytes"), "{fresh}");
     std::fs::write(&src, format!("{text}\n")).unwrap();
     let stale = cost(&file, &dir);
     assert!(stale.contains("profile: stale"), "{stale}");
