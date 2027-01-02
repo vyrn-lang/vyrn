@@ -370,3 +370,242 @@ fn written(text: String) -> Int64 {
         "written(text)",
     );
 }
+
+#[test]
+fn a_form_of_many_boundaries_and_escapes() {
+    grows_with_its_text(
+        "hostile-form",
+        r#"import { formOf } from "std/web/forms"
+import { Request } from "std/http"
+
+fn sizeOf(kind: String, text: String) -> Int64 {
+    let req = Request { method: "POST", path: "/", query: "", headers: ["content-type": kind.copy()], body: bytes(text) }
+    return match formOf(req) {
+        Ok(form) => 1 + form.texts.length,
+        Err(refused) => refused.status,
+    }
+}"#,
+        &[
+            (
+                "multipart/form-data; boundary=----------------------------------------",
+                r#""\r\n--" + ("-".repeat(39) + "\r\n--").repeat(n / 43)"#,
+            ),
+            (
+                "application/x-www-form-urlencoded",
+                r#""%41".repeat(n / 3)"#,
+            ),
+        ],
+        "sizeOf(shape, text)",
+    );
+}
+
+#[test]
+fn a_header_of_many_parts() {
+    grows_with_its_text(
+        "hostile-header",
+        r#"import { formOf } from "std/web/forms"
+import { cookies } from "std/web/cookies"
+import { csrfValid } from "std/web/csrf"
+import { compressed } from "std/web/compressed"
+import { Request, Response } from "std/http"
+
+fn sizeOf(name: String, text: String) -> Int64 {
+    let req = Request { method: "POST", path: "/", query: "", headers: [name.copy(): text.copy()], body: [] }
+    return match name {
+        "cookie" => 1 + cookies(req).length,
+        "accept-encoding" => compressed(req, Response.text(200, "text/plain", "x".repeat(2000))).body.length,
+        "x-csrf-token" => if csrfValid(bytes("0123456789012345678901234567890123456789"), "s", text) { 0 } else { 1 },
+        _ => match formOf(req) {
+            Ok(_) => 1,
+            Err(refused) => refused.status,
+        },
+    }
+}"#,
+        &[
+            ("cookie", r#""a=b; ".repeat(n / 5)"#),
+            ("accept-encoding", r#""a;q=1,".repeat(n / 6)"#),
+            ("x-csrf-token", r#""A".repeat(n)"#),
+            (
+                "content-type",
+                r#""multipart/form-data; " + "a=\"\\\";".repeat(n / 6)"#,
+            ),
+        ],
+        "sizeOf(shape, text)",
+    );
+}
+
+#[test]
+fn a_graphql_document_of_many_parts() {
+    grows_with_its_text(
+        "hostile-graphql",
+        r#"import { gqlParseQuery } from "std/web/graphql"
+
+fn sizeOf(text: String) -> Int64 {
+    let _ = gqlParseQuery(text)
+    return 1
+}"#,
+        &[
+            ("aliases", r#""{" + "a: b ".repeat(n / 5) + "}""#),
+            ("braces", r#""{a".repeat(n / 2)"#),
+            (
+                "one string",
+                r#""{ a(b: \"" + "\\n".repeat(n / 2) + "\") }""#,
+            ),
+            ("comments", r##""#a\n".repeat(n / 3) + "{ a }""##),
+            ("spreads", r#""{" + "...F ".repeat(n / 5) + "}""#),
+        ],
+        "sizeOf(text)",
+    );
+}
+
+#[test]
+fn a_style_sheet_of_many_marks() {
+    grows_with_its_text(
+        "hostile-sheet",
+        r#"import { Screen, Sheet, Style, elementOf } from "std/desktop/style"
+
+/// `n` rules, each with a selector that a window does not know.
+fn unknown(n: Int64) -> String {
+    let mut out: Array<String> = []
+    for i in 0..n {
+        out.push("p\{i} + b {}")
+    }
+    return String.join(out, " ")
+}
+
+/// `n` variables, each of which holds the next one twice.
+fn doubled(n: Int64) -> String {
+    let mut out: Array<String> = []
+    for i in 0..n {
+        out.push("--v\{i}: var(--v\{i + 1}) var(--v\{i + 1})")
+    }
+    return "a { \{String.join(out, ";")}; width: var(--v0) }"
+}
+
+fn sizeOf(css: String) -> Int64 {
+    let mut sheet = Sheet.read([css.copy()])
+    let faults = sheet.refused.length
+    let screen = Screen { wide: 800.0, high: 600.0, dark: false }
+    sheet.styleOf([elementOf("a", [])], Style.of(), screen)
+    return 1 + faults
+}"#,
+        &[
+            (
+                "parentheses",
+                r#""a { width: calc(" + "(".repeat(n / 2) + "1px" + ")".repeat(n / 2) + ") }""#,
+            ),
+            (
+                "sums in sums",
+                r#""a { width: " + "calc(".repeat(n / 6) + "1px" + ")".repeat(n / 6) + " }""#,
+            ),
+            (
+                "blocks in blocks",
+                r#""@media screen {".repeat(n / 16) + "}".repeat(n / 16)"#,
+            ),
+            (
+                "selectors in selectors",
+                r#"":is(".repeat(n / 5) + "a" + ")".repeat(n / 5) + " { flex: 1 }""#,
+            ),
+            (
+                "queries of not",
+                r#""@media " + "not ".repeat(n / 4) + "screen {}""#,
+            ),
+            (
+                "many selectors and many values",
+                r#""a,".repeat(n / 4) + "a { " + "flex: 1;".repeat(n / 16) + " }""#,
+            ),
+            ("faults that differ", "unknown(n / 12)"),
+            ("open strings", r#""a { b: '".repeat(n / 8)"#),
+            ("open comments", r#""/*".repeat(n / 2)"#),
+            (
+                "variables of variables",
+                r#""a { --a: " + "var(--b, ".repeat(n / 10) + ")".repeat(n / 10) + " }""#,
+            ),
+            ("variables that double", "doubled(n / 33)"),
+            ("rules that fit", r#""a { flex: 1 } ".repeat(n / 14)"#),
+        ],
+        "sizeOf(text)",
+    );
+}
+
+#[test]
+fn a_form_of_many_tags() {
+    grows_with_its_text(
+        "hostile-tags",
+        r#"import { tagsOf } from "std/components"
+
+/// `n` texts that differ, with a comma between two.
+fn different(n: Int64) -> String {
+    let mut out: Array<String> = []
+    for i in 0..n {
+        out.push(i.toString())
+    }
+    return String.join(out, ",")
+}"#,
+        &[
+            ("tags that differ", "different(n / 24)"),
+            ("spaces", r#"" ".repeat(n) + "a""#),
+        ],
+        "tagsOf(text).length",
+    );
+}
+
+#[test]
+fn a_report_of_many_fields() {
+    grows_with_its_text(
+        "hostile-report",
+        r#"import { SubmitEvent, fieldOf, onSubmit, runHandler } from "std/html/events"
+
+let mut seen: Int64 = 0
+
+fn count(e: SubmitEvent) {
+    seen = 1 + e.fields.length + (fieldOf(e, "z") ?? "").byteLength
+}
+
+fn sizeOf(text: String) -> Int64 {
+    seen = 1
+    runHandler(onSubmit(e -> count(e)), text.split("&"))
+    return seen
+}"#,
+        &[
+            ("fields", r#""field=name%3Da%26value%3Db&".repeat(n / 108)"#),
+            ("parts in a field", r#""field=" + "%26".repeat(n / 12)"#),
+            ("empty parts", r#""&".repeat(n / 4)"#),
+            ("escapes", r#""field=" + "%".repeat(n)"#),
+        ],
+        "sizeOf(text)",
+    );
+}
+
+#[test]
+fn a_page_of_a_static_site() {
+    grows_with_its_text(
+        "hostile-static-page",
+        r#"import { StaticSite, staticProblems } from "std/web/static-site"
+import { Response } from "std/http"
+
+fn sizeOf(text: String) -> Int64 {
+    let page = text.copy()
+    let site = StaticSite {
+        route: _ -> Response.text(200, "text/html", page.copy()),
+        paths: ["/"],
+        origin: None,
+        files: [],
+        assets: [],
+        moved: [],
+        stateful: [],
+    }
+    return staticProblems(site).length
+}"#,
+        &[
+            ("open comments", r#""<!-- ".repeat(n / 5)"#),
+            ("open tags", r#""<a ".repeat(n / 3)"#),
+            ("dead links", r#""<a href=/gone>".repeat(n / 14)"#),
+            ("open values", r#""<a href=\"".repeat(n / 9)"#),
+            ("open addresses", r#""<style>url(".repeat(n / 11)"#),
+            ("a srcset", r#""<img srcset=\"" + "a,".repeat(n / 2)"#),
+            ("open textareas", r#""<textarea>".repeat(n / 10)"#),
+        ],
+        "sizeOf(text)",
+    );
+}
