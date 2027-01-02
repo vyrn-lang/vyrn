@@ -1764,6 +1764,65 @@ impl ImplBlock {
         std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().filter_map(|(_, t)| t.ty_mut()))
     }
 
+    /// Whether the impl serves the type `ty`, which has the constructor of its head: the
+    /// head's parameters and its hole `_`, solved from `ty`, make it `ty`. `impl P for
+    /// Array<UInt8>` serves no `Array<Int64>`.
+    pub fn covers(&self, ty: &Type, decls: &dyn crate::types::Decls) -> bool {
+        if self.is_whole() {
+            return true;
+        }
+        let mut open = self.ty.clone();
+        for a in open.children_mut().filter(|a| crate::types::is_hole(a)) {
+            *a = Type::Param(crate::types::HOLE.into());
+        }
+        let mut solved = std::collections::HashMap::new();
+        crate::types::solve_param(&open, ty, &mut solved);
+        crate::types::same(&crate::types::substitute(&open, &solved), ty, decls)
+    }
+
+    /// Whether the head's arguments are parameters, each its own, or its hole, so that it
+    /// is for every value of its constructor.
+    pub fn is_whole(&self) -> bool {
+        fn of_type(t: &Type) -> Option<&str> {
+            match t {
+                Type::Param(p) => Some(p),
+                t => crate::types::is_hole(t).then_some(crate::types::HOLE),
+            }
+        }
+        fn of_arg(a: &Arg) -> Option<&str> {
+            match a {
+                Arg::Const(n) => n.as_param().map(String::as_str),
+                a => a.ty().and_then(of_type),
+            }
+        }
+        fn apart<'a>(args: impl Iterator<Item = Option<&'a str>>) -> bool {
+            let mut met: Vec<&str> = Vec::new();
+            for a in args {
+                match a {
+                    Some(p) if !met.contains(&p) => met.push(p),
+                    _ => return false,
+                }
+            }
+            true
+        }
+        match &self.ty {
+            Type::App(_, args) => apart(args.iter().map(of_arg)),
+            t => apart(t.children().map(of_type)),
+        }
+    }
+
+    /// Whether the impl is for every value of its constructor, whatever its
+    /// arguments implement.
+    pub fn is_total(&self) -> bool {
+        self.is_whole() && self.type_bounds.iter().all(|(_, bs)| bs.is_empty())
+    }
+
+    /// Whether it has the static member `name`, one with no `self`.
+    pub fn has_static(&self, name: &str) -> bool {
+        let fixed = |m: &Function| m.params.first().is_none_or(|p| p.name != "self");
+        self.methods.iter().any(|m| m.name == name && fixed(m))
+    }
+
     /// The name its member `method` is flattened to
     /// ([`crate::types::impl_method_name`]); `None` where the target has no
     /// type key, which the checker refuses. Whoever holds the impl asks this

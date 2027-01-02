@@ -238,6 +238,12 @@ the `where` clauses of `{name}` hold under different bounds, and one function ha
 
 [Example](../compiler/vyrn-cli/tests/check/two_modules_cannot_implement_one_protocol_for_one_type.vyrn)
 
+## ImplPart
+
+`{head}` is refused: how a value is released, copied or used up is stated once, for every type argument; write `{whole}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_release_is_stated_for_each_type_argument.vyrn)
+
 ## ImplUnsupported
 
 `impl {protocol} for {ty}` is not supported: {why}
@@ -3307,15 +3313,21 @@ an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 ## ForeignExport
 
-a declaration of another language cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it
+a declaration of another language cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it, or give a type an `extern "name" impl`, which says that the library ends its values
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_export.vyrn)
 
+## ForeignImpl
+
+`extern impl` of `{of}`, which is no type of a library: declare `extern "name" type {of}` in this module
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
+
 ## ForeignParamType
 
-foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module and an Array of one)
+foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module and an Array of one)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
 
 ## ForeignFieldType
 
@@ -3331,7 +3343,7 @@ the field `{field}` of `{record}` has a rule, and a record of another language c
 
 ## ForeignReturnType
 
-foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an Option of the last three, a foreign record of this module, and nothing)
+foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of this module, a foreign record of this module, an Array of one, an Option or a Result of these, and nothing)
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
 
@@ -4205,7 +4217,7 @@ internal error: the core cannot state {what} `{detail}`, so `{body}` is not judg
 
 function `{name}` must return {owes} on all paths
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_result_clause_of_a_body_without_a_return.vyrn)
 
 ## LambdaFallsThrough
 
@@ -4424,6 +4436,14 @@ the receiver of `{shown}` expects {pty}, found {aty}
 `{shown}` cannot decode into `{off}` (not a codable type)
 
 [Example](../compiler/vyrn-cli/tests/check/the_type_to_validate_is_written.vyrn)
+
+## NotMakeable
+
+`{name}` cannot make a value of `{off}`: it makes numbers, `Bool`, `String`, and records, tuples, unions, `Option`, `Result`, arrays and maps of them
+
+- Fix: write a function that calls `{name}` for each part and builds the value
+
+[Example](../compiler/vyrn-cli/tests/check/a_value_no_test_can_make.vyrn)
 
 ## LambdaArgArity
 

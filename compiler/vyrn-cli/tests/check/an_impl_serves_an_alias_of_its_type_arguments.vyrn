@@ -1,0 +1,43 @@
+// A type argument that is another name of the one the impl names is that type,
+// and a head whose parameters are apart serves every argument.
+type Byte = UInt8
+
+type Id = Int64
+
+protocol Packed {
+    fn packed(self) -> Int64
+}
+
+impl Packed for Array<UInt8> {
+    fn packed(self) -> Int64 {
+        return self.length
+    }
+}
+
+impl Packed for Option<Int64> {
+    fn packed(self) -> Int64 {
+        return match self {
+            Some(n) => n,
+            None => 0,
+        }
+    }
+}
+
+type Pair<A, B> = { a: A, b: B }
+
+impl<T> Packed for Pair<T, T> {
+    fn packed(self) -> Int64 {
+        return 2
+    }
+}
+
+fn of<T: Packed>(x: T) -> Int64 {
+    return x.packed()
+}
+
+fn main() -> Int64 {
+    let bytes: Array<Byte> = [1, 2]
+    let id: Option<Id> = Some(3)
+    let none: Option<Int64> = None
+    return of(bytes) + bytes.packed() + of(id) + none.packed() + of(Pair { a: "a", b: "b" })
+}

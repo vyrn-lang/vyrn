@@ -2890,7 +2890,12 @@ impl<'a> Builder<'a> {
             && self.frame.rebound.contains(name)
             && self.owns(ty)
             && (self.program.impls)
-                .method(Role::Copy.name(), ty, Role::Copy.member(0))
+                .method(
+                    Role::Copy.name(),
+                    ty,
+                    Role::Copy.member(0),
+                    self.proto.types(),
+                )
                 .is_none()
     }
 
@@ -3020,7 +3025,7 @@ impl<'a> Builder<'a> {
         // No projection of the name: no type key to build.
         self.projection(name)?;
         let rty = self.ty_of(recv?).ok()?;
-        (self.program.impls.place(&rty, name)).map(|(_, f)| f)
+        (self.program.impls.place(&rty, name, self.proto.types())).map(|(_, f)| f)
     }
 
     /// Whether `e` reads a place its owner keeps: one named in full, or one that a
@@ -3074,6 +3079,7 @@ impl<'a> Builder<'a> {
         // name.
         let p = match self.program.expansions.site(
             &self.program.impls,
+            self.proto.types(),
             Some(&rty),
             method,
             recv,
@@ -3118,7 +3124,7 @@ impl<'a> Builder<'a> {
         if self.program.expansions.is_shared() {
             return;
         }
-        if let Some((_, f)) = self.program.impls.place(of, "at") {
+        if let Some((_, f)) = self.program.impls.place(of, "at", self.proto.types()) {
             let col = recv.col();
             self.body.indexed.push(((line, col), projection_id(f)));
         }
@@ -3154,7 +3160,7 @@ impl<'a> Builder<'a> {
         let Ok(rty) = self.ty_of(recv) else {
             return Ok(false);
         };
-        let Some((_, f)) = self.program.impls.place(&rty, name) else {
+        let Some((_, f)) = self.program.impls.place(&rty, name, self.proto.types()) else {
             return Ok(false);
         };
         if !vyrn_frontend::project::is_optional(f) {
@@ -3162,6 +3168,7 @@ impl<'a> Builder<'a> {
         }
         let p = match self.program.expansions.optional_site(
             &self.program.impls,
+            self.proto.types(),
             Some(&rty),
             name,
             recv,
@@ -4106,10 +4113,12 @@ impl<'a> Builder<'a> {
                 };
                 let p = self.projection(name).unwrap();
                 let rty = self.ty_of(&args[0])?;
-                Ok(Cow::Owned(match self.program.impls.place(&rty, name) {
-                    Some((imp, f)) => vyrn_frontend::types::under_head(imp, &rty, &f.ret),
-                    None => p.ret.clone(),
-                }))
+                Ok(Cow::Owned(
+                    match self.program.impls.place(&rty, name, self.proto.types()) {
+                        Some((imp, f)) => vyrn_frontend::types::under_head(imp, &rty, &f.ret),
+                        None => p.ret.clone(),
+                    },
+                ))
             }
             None => gap_d(
                 "an expression the checker did not type",
@@ -4828,10 +4837,13 @@ impl<'a> Builder<'a> {
             return gap("a `modify` argument that is no place", line);
         };
         let ty = |e: &Expr| self.ty_of(e).ok().map(Cow::into_owned);
-        let site = self
-            .program
-            .expansions
-            .modify_site(&self.program.impls, recv, ty, line);
+        let site = self.program.expansions.modify_site(
+            &self.program.impls,
+            self.proto.types(),
+            recv,
+            ty,
+            line,
+        );
         let (place, ty, steps) = match site {
             Ok(Some((after, p))) => {
                 // The branch that picks an arm ran what stands before it.
@@ -4868,7 +4880,13 @@ impl<'a> Builder<'a> {
         let mut ty = ty.clone();
         for step in steps {
             let decls = self.proto.types();
-            if matches!(step, At::Index(_)) && self.program.impls.place(&ty, "atSet").is_none() {
+            if matches!(step, At::Index(_))
+                && self
+                    .program
+                    .impls
+                    .place(&ty, "atSet", self.proto.types())
+                    .is_none()
+            {
                 let shape = vyrn_frontend::types::resolve(&ty, decls);
                 let refusal = match prelude::keyed(Role::IndexStore, &shape) {
                     _ if shape == Type::Err => None,
@@ -4899,7 +4917,7 @@ impl<'a> Builder<'a> {
                 // which only a store expanded at its projected step states
                 // ([`Builder::store`]); elsewhere it is judged as the element
                 // place it names.
-                let next = match self.program.impls.place(ty, "atSet") {
+                let next = match self.program.impls.place(ty, "atSet", self.proto.types()) {
                     Some((imp, f)) => vyrn_frontend::types::under_head(imp, ty, &f.ret),
                     None => self.elem_ty(ty, line)?,
                 };
@@ -5518,7 +5536,8 @@ impl<'a> Builder<'a> {
                 if let Some(ends) = iter.as_range() {
                     return self.for_range(var, ends, ity, body, *line, sid, out);
                 }
-                let lanes = vyrn_frontend::types::lanes_impl(&self.program.impls, &ity);
+                let lanes =
+                    vyrn_frontend::types::lanes_impl(&self.program.impls, &ity, self.proto.types());
                 if let (Turns::AtOnce | Turns::Awaited, None)
                 | (Turns::Borrow | Turns::Consume, Some(_)) = (turns, &lanes)
                 {
@@ -6346,7 +6365,7 @@ impl<'a> Builder<'a> {
             _ => {
                 let (key, elem) = match keyed {
                     Some((kp, ip)) => (kp.take(&mut shape), ip.take(&mut shape)),
-                    None => match self.program.impls.place(bty, "atSet") {
+                    None => match self.program.impls.place(bty, "atSet", self.proto.types()) {
                         Some((imp, f)) => (
                             (f.params.get(1)).map_or(Type::Int, |p| {
                                 vyrn_frontend::types::under_head(imp, bty, &p.ty)
@@ -6813,11 +6832,13 @@ impl<'a> Builder<'a> {
         if !self.program.expansions.is_shared() {
             return Ok(Place::Elem(Box::new(Place::Name(it)), Val::Name(i)));
         }
-        let p = match self
-            .program
-            .expansions
-            .for_element(&self.program.impls, ity, iter, line)
-        {
+        let p = match self.program.expansions.for_element(
+            &self.program.impls,
+            self.proto.types(),
+            ity,
+            iter,
+            line,
+        ) {
             Ok(Some(p)) => p,
             Ok(None) => return gap("a `for` over a container with no `nth`", line),
             Err(e) => return gap_d("a projection this site cannot inline", &e, line),
@@ -6869,7 +6890,11 @@ impl<'a> Builder<'a> {
             t if t.is_seq() || matches!(t, Type::App(Head::Intrinsic(Intrinsic::Map), _)) => {
                 field(prelude::LENGTH)
             }
-            _ => match vyrn_frontend::types::iterate_impl(&self.program.impls, ity) {
+            _ => match vyrn_frontend::types::iterate_impl(
+                &self.program.impls,
+                ity,
+                self.proto.types(),
+            ) {
                 Some((_, size, _)) => match self.plain(&size, ity) {
                     Some(e) => self.state_plain(&e, &Place::Name(it), line, out),
                     None => self.counted(size, Val::Name(it), ity),
@@ -7092,13 +7117,16 @@ impl<'a> Builder<'a> {
     }
 
     fn projected_elem(&self, ity: &Type) -> Option<Type> {
-        let (imp, nth) = self.program.impls.place(ity, "nth")?;
+        let (imp, nth) = self.program.impls.place(ity, "nth", self.proto.types())?;
         Some(vyrn_frontend::types::under_head(imp, ity, &nth.ret))
     }
 
     /// Whether a projection answers for `ty`'s element place.
     fn projected(&self, ty: &Type) -> bool {
-        self.program.impls.place(ty, "atSet").is_some()
+        self.program
+            .impls
+            .place(ty, "atSet", self.proto.types())
+            .is_some()
     }
 
     /// The type arguments of a call to `f`, a function `imp` flattened, on a
@@ -7136,7 +7164,7 @@ impl<'a> Builder<'a> {
                 .flatten()
                 .map(|(p, b)| (p.clone(), b.clone())),
         );
-        crate::solve_consts(g, &self.program.impls, &mut subst);
+        crate::solve_consts(g, &self.program.impls, self.proto.types(), &mut subst);
         (g.type_params.iter())
             .map(|p| Some((p.name.clone(), subst.get(&p.name)?.clone())))
             .collect()
@@ -8853,10 +8881,12 @@ impl<'a> Builder<'a> {
         let ty = self.ty_of(e).ok()?;
         let (role, impls) = (Role::FromString, &self.program.impls);
         let (name, member) = (role.name(), role.member(0));
-        if !impls.has_member(name, &ty, member) || impls.builds_nothing(name, &ty, member) {
+        if !impls.has_member(name, &ty, member, self.proto.types())
+            || impls.builds_nothing(name, &ty, member, self.proto.types())
+        {
             return None;
         }
-        impls.method(name, &ty, member)
+        impls.method(name, &ty, member, self.proto.types())
     }
 
     /// The call that builds the array literal `e`, where its type has a
@@ -8904,7 +8934,7 @@ impl<'a> Builder<'a> {
         if field != prelude::LENGTH || !impls.any_of(length) {
             return None;
         }
-        impls.method(length, &*self.ty_of(expr).ok()?, field)
+        impls.method(length, &*self.ty_of(expr).ok()?, field, self.proto.types())
     }
 
     /// The value of `recv.length` where `recv` is a place and [`Builder::plain`]
@@ -10075,7 +10105,7 @@ impl<'a> Builder<'a> {
         }
         let t = self.ty_of(a).ok()?;
         let base = vyrn_frontend::types::resolve(&t, self.proto.types());
-        vyrn_frontend::types::show_dispatch(&self.program.impls, &t, &base)
+        vyrn_frontend::types::show_dispatch(&self.program.impls, &t, &base, self.proto.types())
             .filter(|f| self.declared(f).is_some())
     }
 
@@ -10209,7 +10239,12 @@ impl<'a> Builder<'a> {
             && self.ty_of(e).is_ok_and(|t| {
                 self.owns(&t)
                     && ((self.program.impls)
-                        .method(Role::Copy.name(), &t, Role::Copy.member(0))
+                        .method(
+                            Role::Copy.name(),
+                            &t,
+                            Role::Copy.member(0),
+                            self.proto.types(),
+                        )
                         .is_none()
                         || (std::ptr::eq(at, e) && self.frame.scrutinee != Some(e.id())))
             })
@@ -10359,7 +10394,12 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let ty = |e: &Expr| self.ty_of(e).ok().map(Cow::into_owned);
-            let p = (self.program.expansions).modified(&self.program.impls, at, ty)?;
+            let p = (self.program.expansions).modified(
+                &self.program.impls,
+                self.proto.types(),
+                at,
+                ty,
+            )?;
             before.extend(&p.prologue);
             at = &p.place;
         }
@@ -10375,7 +10415,12 @@ impl<'a> Builder<'a> {
             if self.frame.picked.contains_key(&at.id()) {
                 return true;
             }
-            match (self.program.expansions).modified(&self.program.impls, at, ty) {
+            match (self.program.expansions).modified(
+                &self.program.impls,
+                self.proto.types(),
+                at,
+                ty,
+            ) {
                 Some(p) => at = &p.place,
                 None => return false,
             }
@@ -11456,7 +11501,9 @@ impl<'a> Builder<'a> {
         };
         let (success, is_success_name) = (method(1), method(0));
         let (Some(_), Some(is_success), Some(success_id)) = (
-            self.program.impls.get(fallible.name(), &key),
+            self.program
+                .impls
+                .get(fallible.name(), &ity, self.proto.types()),
             self.fn_id(&is_success_name),
             self.fn_id(&success),
         ) else {
@@ -12548,7 +12595,7 @@ impl<'a> Builder<'a> {
         }
         let decls = self.proto.types();
         self.ty_of(recv)
-            .is_ok_and(|t| renders_written(&self.program.impls, &t, &resolved(&t, decls)))
+            .is_ok_and(|t| renders_written(&self.program.impls, &t, &resolved(&t, decls), decls))
     }
 
     /// The member of `role` with a body that `recv`'s type declares an impl
@@ -12560,7 +12607,7 @@ impl<'a> Builder<'a> {
             return None;
         }
         let rty = self.ty_of(recv).ok()?;
-        let f = impls.method(role.name(), &rty, role.member(0))?;
+        let f = impls.method(role.name(), &rty, role.member(0), self.proto.types())?;
         let id = self.fn_id(&f)?;
         let solved = self.impl_args(&f, [Some(rty)], None, &[])?;
         Some((id, f, solved))
@@ -14371,7 +14418,7 @@ fn typed(
 ) -> bool {
     let global_mutable = |g: &str| program.globals.iter().any(|d| d.name == g && d.mutable);
     let global_ty = |g: &str| global_ty(program, own, g);
-    let projected = |t: &Type| program.impls.place(t, "atSet").is_some();
+    let projected = |t: &Type| program.impls.place(t, "atSet", own.proto.types()).is_some();
     let ruled_within = |t: &Type, path: &[&Place]| ruled_within(&own.proto, t, path);
     let grouped = |t: &Type, path: &[&Place]| grouped(&own.proto, t, path);
     let refined = |t: &Type| {
