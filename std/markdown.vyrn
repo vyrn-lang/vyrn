@@ -1193,10 +1193,14 @@ fn isSafe(url: String) -> Bool {
     return true
 }
 
+/// What a piece does to those after it. An `"address"` is a link of its own, whose tags a link
+/// around it leaves out.
+type Part =
+    "text" | "code" | "address" | "link starts" | "link ends" | "image starts" | "image ends"
+
 /// A part of a line: markup, text that is escaped when written, and markup again. `alt` is what
-/// it adds to the words of an image around it, beside `text`. `step` is 1 for a piece that begins
-/// an image, -1 for the one that ends it, and 0 for any other.
-type Piece = { close: String, text: String, open: String, alt: String, step: Int64 }
+/// it adds to the words of an image around it, beside `text`.
+type Piece = { part: Part, close: String, text: String, open: String, alt: String }
 
 /// A run of `*`, `_` or `~`: the piece it is, and how many of its marks are left.
 type Run = {
@@ -1230,11 +1234,16 @@ type Line = {
 }
 
 fn textPiece(s: consume String) -> Piece {
-    return Piece { close: "", text: s, open: "", alt: "", step: 0 }
+    return Piece { part: "text", close: "", text: s, open: "", alt: "" }
 }
 
 fn markup(s: consume String) -> Piece {
-    return Piece { close: s, text: "", open: "", alt: "", step: 0 }
+    return Piece { part: "text", close: s, text: "", open: "", alt: "" }
+}
+
+/// The tag `s` at the start or the end of a link or an image.
+fn edge(part: consume Part, s: consume String) -> Piece {
+    return Piece { part: part, close: s, text: "", open: "", alt: "" }
 }
 
 /// Whether the character that ends before `at` is a blank (1), a mark (2) or neither (0).
@@ -1314,11 +1323,11 @@ fn inlines(
             let mut mark: Array<UInt8> = []
             putEscaped(mark, s.substring(next, next + 1), false)
             l.pieces.push(Piece {
+                part: "text",
                 close: String.fromBytesOr(mark, ""),
                 text: "",
                 open: "",
                 alt: s.substring(next, next + 1),
-                step: 0,
             })
             next = next + 1
         } else if b == '\n' {
@@ -1351,11 +1360,11 @@ fn inlines(
             flush(l, s, from, i)
             if end > next {
                 l.pieces.push(Piece {
+                    part: "code",
                     close: "<code>",
                     text: spanText(s.substring(next, end)),
                     open: "</code>",
                     alt: "",
-                    step: 0,
                 })
             }
             next = if cut { end } else { end + wide }
@@ -1410,11 +1419,11 @@ fn inlines(
                 shown.copy()
             }
             l.pieces.push(Piece {
+                part: "address",
                 close: linkTag(Target { url: url, title: "" }, look),
                 text: shown,
                 open: "</a>",
                 alt: "",
-                step: 0,
             })
             next = end
         } else {
@@ -1436,9 +1445,24 @@ fn inlines(
     // An image in an image adds its words, and no tag. The words are escaped as one text.
     let mut images = 0
     let mut words = ""
+    let mut inLink = false
     for p in l.pieces {
         let inside = images > 0
-        images = images + p.step
+        match p.part {
+            "image starts" => {
+                images += 1
+            }
+            "image ends" => {
+                images -= 1
+            }
+            "link starts" => {
+                inLink = true
+            }
+            "link ends" => {
+                inLink = false
+            }
+            "text" | "code" | "address" => {},
+        }
         if inside && images > 0 {
             words += p.alt
             words += p.text
@@ -1448,10 +1472,16 @@ fn inlines(
             putAttribute(out, "alt", words)
             words = ""
         }
-        put(out, p.close)
+        // A link holds no link: the text of an address in one leads where the link does.
+        let tags = !(inLink && p.part == "address")
+        if tags {
+            put(out, p.close)
+        }
         // Code shows an entity as it is written.
-        putEscaped(out, p.text, p.close != "<code>")
-        put(out, p.open)
+        putEscaped(out, p.text, p.part != "code")
+        if tags {
+            put(out, p.open)
+        }
     }
 }
 
@@ -1735,8 +1765,8 @@ fn closeBracket(
                     l.pieces[b.piece] = imageStart(t, look)
                     l.pieces.push(imageEnd(t))
                 } else {
-                    l.pieces[b.piece] = markup(linkTag(t, look))
-                    l.pieces.push(markup("</a>"))
+                    l.pieces[b.piece] = edge("link starts", linkTag(t, look))
+                    l.pieces.push(edge("link ends", "</a>"))
                     l.linked = l.brackets.length
                 }
                 return next
@@ -1773,13 +1803,7 @@ fn imageStart(t: Target, look: MarkdownLook) -> Piece {
     if isSafe(t.url) {
         putAttribute(out, "src", address(t.url, true))
     }
-    return Piece {
-        close: String.fromBytesOr(out, ""),
-        text: "",
-        open: "",
-        alt: "",
-        step: 1,
-    }
+    return edge("image starts", String.fromBytesOr(out, ""))
 }
 
 fn imageEnd(t: Target) -> Piece {
@@ -1788,7 +1812,7 @@ fn imageEnd(t: Target) -> Piece {
         putAttribute(out, "title", t.title)
     }
     out.push('>')
-    return Piece { close: String.fromBytesOr(out, ""), text: "", open: "", alt: "", step: 0 - 1 }
+    return edge("image ends", String.fromBytesOr(out, ""))
 }
 
 /// Where the address in angle brackets at `at` ends, `<https://a.dev>` or `<a@b.dev>`, or -1.
@@ -1984,6 +2008,17 @@ test "an image says the words of what is in it, and shows no other image" {
         html("[a [b](c) ![d](e)](f)"),
         "<p>[a <a href=\"c\">b</a> <img src=\"e\" alt=\"d\">](f)</p>",
     )
+}
+
+test "a link holds no link, and an address in its text is text" {
+    for address in ["https://bank.dev", "www.bank.dev", "<https://bank.dev>", "<a@bank.dev>"] {
+        let shown = address.replace("<", "").replace(">", "")
+        assertEq(
+            html("[see " + address + " *now*](/b) https://c.dev"),
+            "<p><a href=\"/b\">see " + shown
+                + " <em>now</em></a> <a href=\"https://c.dev\">https://c.dev</a></p>",
+        )
+    }
 }
 
 test "no text runs a script" {
