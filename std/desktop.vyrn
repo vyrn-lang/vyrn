@@ -36,10 +36,12 @@ import { floor, round } from "std/math"
 import { Line } from "std/graphics/paragraph"
 import { Png, readPng } from "std/graphics/png"
 import { Screen, Sheet } from "std/desktop/style"
+import { otherWaits, sleep } from "std/task"
 import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
 import {
     Closed, Composing, Focused, KeyDown, KeyUp, Modifiers, PointerDown, PointerLeft, PointerMoved,
-    PointerUp, Resized, Scrolled, Themed, Typed, Window,
+    PointerUp, Resized, Scrolled, Themed, Typed, Window, WindowEvent,
     copyText, isDark, pastedText, setPointerShape, windowEvents,
 } from "std/graphics/window"
 
@@ -2025,8 +2027,49 @@ fn fetch(page: modify AppPage, title: String, sought: modify Map<String, Bool>) 
     return some
 }
 
+/// Places what `view` shows, with the pictures it names and after a line on each thing in it that a
+/// window cannot show: those from `told` on, which moves. Returns what the other tasks wait on.
+fn renew(
+    page: modify AppPage,
+    window: Window,
+    view: fn() -> Html,
+    title: String,
+    sought: modify Map<String, Bool>,
+    told: modify Int64,
+) -> Array<Int64> {
+    let (w, h) = window.size()
+    page.resize(w, h, window.scale(), isDark())
+    page.show(view())
+    if fetch(page, title, sought) {
+        page.show(view())
+    }
+    told = page.name(title, told)
+    return otherWaits().0
+}
+
+/// The next events. It is empty if another task went on since those tasks waited on `known`.
+fn nextEvents(known: Array<Int64>) -> Array<WindowEvent> {
+    while true {
+        let (others, goes) = otherWaits()
+        if others != known {
+            return []
+        }
+        // Nothing waits for an event and for the host's other operations at once, so while a
+        // task waits for one of those, this looks for events 250 times a second.
+        let events = if goes { windowEvents(Duration.millis(0)) } else { windowEvents() }
+        if events.length > 0 {
+            return events
+        }
+        if goes {
+            await sleep(Duration.millis(4))
+        }
+    }
+    return []
+}
+
 /// Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
-/// event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong. What
+/// event and after each step of another task, such as one that a handler started with `fork`. A
+/// task that still runs keeps the program after the window is closed. The program's exit code is what it answers: 0, or 1 after a line on what is wrong. What
 /// a later view has that a window cannot show is named too, and the app goes on.
 export fn app(
     title: String,
@@ -2050,6 +2093,7 @@ export fn app(
     if fetch(page, title, sought) {
         page.show(view())
     }
+    let mut known = otherWaits().0
     let opened = Window.open(title, wide, high)
     if let Err(e) = opened {
         printError("\{title}: \{e}")
@@ -2059,8 +2103,12 @@ export fn app(
     let mut open = true
     let mut told = 0
     while open {
-        let mut anew = false
-        for event in windowEvents() {
+        let events = await nextEvents(known)
+        let mut anew = events.length == 0
+        if anew {
+            known = renew(page, window, view, title, sought, told)
+        }
+        for event in events {
             let e = event.what
             let mut changed = true
             if let Closed = e {
@@ -2112,13 +2160,7 @@ export fn app(
             if changed {
                 anew = true
                 // The next event finds the elements where this one left them.
-                let (w, h) = window.size()
-                page.resize(w, h, window.scale(), isDark())
-                page.show(view())
-                if fetch(page, title, sought) {
-                    page.show(view())
-                }
-                told = page.name(title, told)
+                known = renew(page, window, view, title, sought, told)
             }
         }
         if anew && open {
@@ -2318,4 +2360,12 @@ test "a click in a long line is found in one pass over it" {
     let start = monotonic()
     page.click(50.0, 8.0)
     assert((monotonic() - start).toMillis() < 1000)
+}
+
+test "another task goes on while a window waits for an event" {
+    let t = fork sleep(Duration.millis(1))
+    let known = otherWaits().0
+    await nextEvents(known)
+    assertEq(otherWaits().0 == known, false)
+    drop t
 }

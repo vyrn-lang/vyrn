@@ -911,6 +911,22 @@ fn pending() -> Int32 {
     return live
 }
 
+/// The operations that the other tasks wait on, and whether one of those tasks can go on without
+/// the running one. The list differs after any of them took a step: no operation has the number of
+/// an earlier one.
+export to "std/desktop" fn otherWaits() -> (Array<Int64>, Bool) {
+    let mut out: Array<Int64> = []
+    let mut goes = false
+    for w in waits {
+        if w.task != running {
+            out.push(w.id)
+            // The host ends its own operations, whose ids are above 0. 2 is a wait that is not over.
+            goes = goes || w.id > 0 || w.code != 2
+        }
+    }
+    return (out, goes)
+}
+
 /// Whether the running task has no owner: its root then frees its block.
 fn taskUnowned() -> Bool {
     let i = taskAt(running)
@@ -1118,4 +1134,26 @@ test "a position is found by its id until it is taken out" {
     }
     assertEq(wrong, 0)
     assertEq(placeOf(p, 0), -1)
+}
+
+/// Sleeps a millisecond, then waits at `bell`.
+fn hearsLater(bell: Bell) {
+    await sleep(Duration.millis(1))
+    await bell.wait()
+}
+
+test "a task that waits for another sees when one goes on" {
+    let bell = Bell.new()
+    let (none, alone) = otherWaits()
+    assertEq("\{none} \{alone}", "[] false")
+    let t = fork hearsLater(bell)
+    let (first, sleeps) = otherWaits()
+    assertEq("\{first.length} \{sleeps}", "1 true")
+    await sleep(Duration.millis(2))
+    let (second, rings) = otherWaits()
+    assertEq("\{second.length} \{rings} \{first == second}", "1 false false")
+    bell.ring()
+    let (_, rang) = otherWaits()
+    assertEq(rang, true)
+    await join(t)
 }
