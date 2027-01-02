@@ -133,9 +133,11 @@ export fn tagText(tags: Array<Tag>) -> String {
 /// The tags in `text`, which a form sent for a `<TagsInput>`, each once and in order.
 export fn tagsOf(text: String) -> Array<Tag> {
     let mut out: Array<Tag> = []
+    let mut seen: Map<String, Bool> = [:]
     for part in text.split(",") {
         let tag = part.trim()
-        if tag =~ "[^,]+" && !out.any(t -> t == tag) {
+        if tag =~ "[^,]+" && !seen.has(tag) {
+            seen[tag.copy()] = true
             out.push(tag)
         }
     }
@@ -192,6 +194,14 @@ test "a form's text is read as the tags it was written from" {
     let tags = tagsOf(" art,, books ,art")
     assert(tagText(tags) == "art, books")
     assert(tagsOf(" , ").length == 0)
+}
+
+test "a form of 100,000 tags, each sent twice, is read at once" {
+    let mut sent: Array<String> = []
+    for i in 0..200_000 {
+        sent.push((i % 100_000).toString())
+    }
+    assert(tagsOf(String.join(sent, ",")).length == 100_000)
 }
 
 test "the chosen labels keep the order of the list" {
