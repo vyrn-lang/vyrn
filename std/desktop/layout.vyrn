@@ -72,12 +72,15 @@ export type Offered = {
 /// A box in the order of drawing: what of the window it may color, and how much of it is seen.
 export type Shown = { export box: Int64, export clip: Area, export opacity: Float64 }
 
+/// An inline element that stands in the row around it, as the boxes `words` of that row.
+type Spread = { box: Int64, words: Array<Int64> }
+
 /// The boxes of a view. `scrolled` says how far each element is scrolled, by its path.
 export type PlacedView = {
     export boxes: Array<Box>,
     export order: Array<Shown>,
     export scrolled: Map<String, Float64>,
-    spread: Array<Int64>,
+    spread: Array<Spread>,
     paragraphs: Array<Paragraph>,
     known: Map<String, Int64>,
     /// The width and height of each picture that an `img` may name.
@@ -320,14 +323,16 @@ impl PlacedView {
 
     /// Gives each element whose words stand in the row around it the area of those words.
     fn gather(modify self, page: Canvas) {
-        for i in self.spread.copy() {
+        for s in self.spread.copy() {
+            let i = s.box
             let mut left = 1e12
             let mut top = 1e12
             let mut right = 0.0 - 1e12
             let mut low = 0.0 - 1e12
-            for seen in self.order {
-                let w = seen.box
-                if self.boxes[w].measured < 0 || !leadsTo(self.boxes[i].path, self.boxes[w].path) {
+            let mut words = s.words.copy()
+            while let Some(w) = words.pop() {
+                if self.boxes[w].measured < 0 {
+                    words.append(self.boxes[w].kids.copy())
                     continue
                 }
                 let a = self.boxes[w].area
@@ -664,10 +669,13 @@ impl PlacedView {
             let around = self.boxes[k].style.copy()
             let face = self.boxes[k].face
             let place = self.boxes[k].path.copy()
+            let raw = text.bytes()
             let mut from = 0
-            while from < text.byteLength {
-                let rest = text.slice(from, text.byteLength) ?? ""
-                let to = from + (rest.indexOf(" ") ?? rest.byteLength - 1) + 1
+            while from < raw.length {
+                let mut to = from + 1
+                while to < raw.length && raw[to - 1] != ' ' {
+                    to += 1
+                }
                 let w = self.worded(text.slice(from, to) ?? "", around, face, place, page)
                 self.boxes[w].style = around.copy()
                 out.push(w)
@@ -691,7 +699,7 @@ impl PlacedView {
                 && s.opacity == 1.0 {
             let one = kids[0]
             if self.boxes[one].tag == "" {
-                self.spread.push(k)
+                let from = out.length
                 if self.boxes[one].measured >= 0 {
                     self.flowing(one, out, page)
                 } else {
@@ -699,6 +707,7 @@ impl PlacedView {
                         out.push(w)
                     }
                 }
+                self.spread.push(Spread { box: k, words: out.slice(from, out.length) })
                 return
             }
         }
