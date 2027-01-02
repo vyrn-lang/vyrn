@@ -994,6 +994,7 @@ fn taskTrapped() -> Int64 {
     }
     cancelling = 0
     running = 0
+    undoFor(0)
     let mut host: Int64 = 0
     let mut i: Int64 = 0
     while i < runs.length {
@@ -1041,8 +1042,75 @@ fn abandon(i: Int64) {
     let watching = runs[i].watch
     leave(i)
     releaseHeld(id)
+    undoFor(id)
     if owned {
         deliver(watching, 0, 0)
+    }
+}
+
+/// A trap. The functions `onTrap` takes have a parameter of this type, which no program can
+/// name: one of them that waits could not run after a trap.
+export to "std/database/pool", "std/database/sqlite", "std/task/permits" type Trap = {}
+
+/// What a trap of `task` runs.
+type Undoing = { number: Int64, task: Int64, run: fn(Trap) }
+
+let mut undoes: Array<Undoing> = []
+
+let mut undoPlaces: Places = Places { cells: [], count: 0 }
+
+let mut undoesMade: Int64 = 0
+
+/// The place of a function among those that a trap runs, until this is released.
+export to "std/database/pool", "std/database/sqlite", "std/task/permits" type Undo = {
+    number: Int64,
+}
+
+impl Undo {
+    /// Whether no trap ran its function.
+    fn waits(self) -> Bool {
+        return placeOf(undoPlaces, self.number) >= 0
+    }
+}
+
+impl Owned for Undo {
+    fn release(consume self) {
+        if self.waits() {
+            let undo = takeUndo(placeOf(undoPlaces, self.number))
+            drop undo
+        }
+    }
+}
+
+/// Runs `undo` if the running task traps. Nothing is released in a task that traps, so this
+/// gives back what other tasks wait for, such as a permit or the lock of a transaction.
+export to "std/database/pool", "std/database/sqlite", "std/task/permits" fn onTrap(
+    undo: consume fn(Trap),
+) -> Undo {
+    undoesMade = undoesMade + 1
+    place(undoPlaces, undoesMade, undoes.length)
+    undoes.push(Undoing { number: undoesMade, task: running, run: undo })
+    return Undo { number: undoesMade }
+}
+
+fn takeUndo(i: Int64) -> Undoing {
+    let undo = undoes.swapRemove(i)
+    unplace(undoPlaces, undo.number)
+    if i < undoes.length {
+        place(undoPlaces, undoes[i].number, i)
+    }
+    return undo
+}
+
+/// Runs what `onTrap` took in task `id`, which trapped, or outside every task for 0.
+fn undoFor(id: Int64) {
+    let mut i = undoes.length - 1
+    while i >= 0 {
+        if undoes[i].task == id {
+            let Undoing(_, _, run) = takeUndo(i)
+            run(Trap {})
+        }
+        i = i - 1
     }
 }
 
