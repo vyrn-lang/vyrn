@@ -1024,14 +1024,13 @@ static int deliver_reply(void) {
     } else if (g_late == LATE) {
         g_late--;
         return 0;
-    } else {
-        g_late++;
     }
     int64_t id;
     uint8_t* reply;
     size_t len;
     if (!vyrn_op_wait(ms, &id, &reply, &len)) return 0;
     g_ops--;
+    if (ms == 0) g_late++;
     g_now = real_ms();
     /* A String is an `Array<UInt8>` block: `len` and `cap`, then the bytes. */
     guest base = w2c_prog_0x5F_vyrn_malloc(&g_inst, (u64)len + 16);
