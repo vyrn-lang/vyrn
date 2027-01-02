@@ -31,8 +31,8 @@ import {
     fetchOnce,
 } from "std/fetch"
 import { Header, HeaderValue, Response, headerOf } from "std/http"
-import { Listener, NetError } from "std/sockets"
-import { join, sleep } from "std/task"
+import { Listener, Socket } from "std/sockets"
+import { sleep, timeout } from "std/task"
 import { stringFromBytes } from "std/text"
 import { Instant, formatIso, fromMillis, now, toMillis } from "std/time"
 
@@ -205,6 +205,11 @@ impl S3 {
         return hexEncode(sealed(key, text))
     }
 
+    /// The path of the bucket itself on the host.
+    fn root(self) -> String {
+        return if self.base == "" { "/" } else { self.base.copy() }
+    }
+
     /// The path of `key` on the host.
     fn place(self, key: String) -> String {
         return "\{self.base}/\{pathOf(key)}"
@@ -330,7 +335,17 @@ impl S3 {
     fn info(self, key: String) -> Result<Option<S3Info>, S3Error> {
         let r = await self.sent(self.about("HEAD", key)?)?
         if r.status == 404 {
-            return Ok(None)
+            // The answer to a `HEAD` has no body to say what is missing.
+            let bucket = await self.sent(wanted("HEAD", self.root(), ""))?
+            return if bucket.status == 404 {
+                Err(S3Refused {
+                    status: 404,
+                    code: "NoSuchBucket",
+                    why: "the bucket does not exist",
+                })
+            } else {
+                Ok(None)
+            }
         }
         if r.status != 200 {
             return Err(refusal(r))
@@ -375,11 +390,7 @@ impl S3 {
         asks.push(Asked { name: "encoding-type", value: "url" })
         asks.push(Asked { name: "list-type", value: "2" })
         asks.push(Asked { name: "prefix", value: prefix.copy() })
-        let r = await self.sent(wanted(
-            "GET",
-            if self.base == "" { "/" } else { self.base.copy() },
-            queryOf(asks),
-        ))?
+        let r = await self.sent(wanted("GET", self.root(), queryOf(asks)))?
         if r.status != 200 {
             return Err(refusal(r))
         }
@@ -650,6 +661,56 @@ test "a listing and a refusal are read" {
 test "the time of a signature has no part of a second" {
     assertEq(stampOf(fromMillis(1369353600000)), "20130524T000000Z")
     assertEq(stampOf(fromMillis(1369353600740)), "20130524T000000Z")
+}
+
+/// A store that gives each of `answers` to one request, and the first line of each
+/// request it saw.
+fn played(l: Listener, answers: Array<String>) -> Array<String> {
+    let mut seen: Array<String> = []
+    for a in answers {
+        let Ok(c) = await l.accept() else { return seen }
+        let Ok(b) = await c.read(65536) else { return seen }
+        let head = String.fromBytesOr(b, "")
+        seen.push(head.substring(0, head.indexOf("\r\n") ?? 0))
+        let _ = await c.write(bytes(a))
+    }
+    return seen
+}
+
+/// A whole answer with the status line `status` and the body `body`.
+fn answer(status: String, body: String = "") -> String {
+    return "HTTP/1.1 \{status}\r\nConnection: close\r\nContent-Length: \{body.byteLength}\r\n\r\n\{body}"
+}
+
+/// The bucket `b` of the store at `port`.
+fn local(port: Int64) -> S3 {
+    return S3.at("b", S3Keys { id: "k", secret: "s" }, "us-east-1", "http://127.0.0.1:\{port}")
+}
+
+/// What `info` says if the store gives each of `answers` in turn.
+fn informed(answers: Array<String>) -> String {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let port = l.port
+    let store = fork played(l, answers.copy())
+    let said = match await local(port).info("x") {
+        Ok(Some(f)) => "\{f.size}",
+        Ok(None) => "no file",
+        Err(e) => e.toString(),
+    }
+    return "\{said}: \{String.join(await timeout(Duration.seconds(5), store) ?? [], ", ")}"
+}
+
+test "a file in no bucket is not a missing file" {
+    let missing = answer("404 Not Found")
+    let asked = "HEAD /b/x HTTP/1.1, HEAD /b HTTP/1.1"
+    assertEq(
+        await informed([missing.copy(), missing.copy()]),
+        "the bucket does not exist (404 NoSuchBucket): \{asked}",
+    )
+    assertEq(await informed([missing.copy(), answer("200 OK")]), "no file: \{asked}")
+    assertEq(await informed([missing.copy(), answer("403 Forbidden")]), "no file: \{asked}")
 }
 
 test "an empty key is refused before a request is sent" {
