@@ -197,3 +197,33 @@ fn json_under_a_long_key() {
         "match fromJson<Map<String, Array<One>>>(text) { Valid(_) => 1, Invalid(i) => i.length }",
     );
 }
+
+#[test]
+fn json5_as_a_tree() {
+    grows_with_its_text(
+        "hostile-json5",
+        &format!("import {{ parseJson5 }} from \"std/json/json5\"\n{MADE_UP_KEYS}"),
+        &[
+            ("made-up keys", "madeUp(n)"),
+            ("digits", r#""9".repeat(n) + "." + "9".repeat(n)"#),
+            ("comments", r#""/**/".repeat(n / 4) + "1""#),
+            ("open comments", r#""[1 /*" + "*".repeat(n)"#),
+            ("escapes", r#""'" + "\\u0061".repeat(n / 6) + "'""#),
+        ],
+        "match parseJson5(text) { Ok(_) => 1, Err(_) => 1 }",
+    );
+}
+
+#[test]
+fn a_long_json_number() {
+    grows_with_its_text(
+        "hostile-json-number",
+        "",
+        &[
+            ("digits", r#""9".repeat(n)"#),
+            ("places", r#""0." + "0".repeat(n) + "1""#),
+            ("exponent", r#""1e" + "9".repeat(n)"#),
+        ],
+        "match fromJson<Float64>(text) { Valid(_) => 1, Invalid(_) => 1 }",
+    );
+}
