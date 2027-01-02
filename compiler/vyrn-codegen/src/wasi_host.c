@@ -1711,6 +1711,12 @@ int main(int argc, char** argv) {
     _setmode(1, _O_BINARY);
     _setmode(2, _O_BINARY);
 #endif
+#ifndef _WIN32
+    /* A stream closed before the start would hand its number to the next file the
+       program opens, which then takes what it prints. */
+    for (int fd = 0; fd <= 2; fd++)
+        if (fcntl(fd, F_GETFD) < 0 && open("/dev/null", O_RDWR) != fd) return 1;
+#endif
     (void)argc;
     g_started = mono_ns();
 #ifdef _WIN32
