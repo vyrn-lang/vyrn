@@ -410,8 +410,9 @@ export fn socketSays(client: WebSocket) -> Option<Array<UInt8>> {
     let h = client.line
     while lines.alive(h) && !lines[h].gone {
         if outboxes[h.slot].length + lines[h].pong.length > 0 {
-            let mut out = outboxes.replace(h.slot, [])
-            out.append(lines[h].pong.copy())
+            // The pong goes first: nothing may follow the frame that closes.
+            let mut out = lines[h].pong.copy()
+            out.append(outboxes.replace(h.slot, []))
             lines[h].pong = []
             lines[h].outward.ring()
             return Some(out)
@@ -702,6 +703,14 @@ test "a client that reads nothing has one pong waiting, whatever it asks" {
         await socketHears(w, sent(137, "\{i % 10}"))
     }
     assertEq(await socketSays(w) ?? [], [138, 1, '9'])
+    socketEnd(w)
+}
+
+test "no pong follows the frame that closes" {
+    let w = socketBegin(0, true)
+    await socketHears(w, sent(137, "x"))
+    w.close(1000)
+    assertEq(await socketSays(w) ?? [], [138, 1, 'x', 136, 2, 3, 232])
     socketEnd(w)
 }
 

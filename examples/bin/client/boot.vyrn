@@ -178,10 +178,10 @@ test "resolvePage matches a dynamic /p/:id path as a data page" {
     assert(r.contains("\"page\":\"/p/:id\""))
 }
 
-test "resolvePage strips the query before matching" {
-    let r = resolvePage("/about?ref=nav&page=2")
-    assert(r.contains("\"found\":true"))
-    assert(r.contains("\"page\":\"/about\""))
+test "resolvePage matches a path exactly, as the server does" {
+    for path in ["/about/", "//about", "/about?ref=nav", "/p/"] {
+        assert(resolvePage(path).contains("\"found\":false"))
+    }
 }
 
 test "resolvePage reports a miss for an unknown path" {

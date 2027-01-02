@@ -458,6 +458,78 @@ fn a_connection_carries_the_next_request() {
     assert_eq!(say(&native.expect("run the binary")), want, "native");
 }
 
+/// A server that answers before it has the whole request: `/echo` sends each part of the
+/// body back before it reads the next, and `/refuse` reads no body. Its port.
+fn early_upstream() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().expect("clone the stream"));
+                let (mut w, mut line, mut target, mut len) = (&s, String::new(), None, 0u64);
+                while r.read_line(&mut line).unwrap_or(0) > 2 {
+                    target.get_or_insert_with(|| line.clone());
+                    if let Some(n) = line.strip_prefix("Content-Length: ") {
+                        len = n.trim().parse().expect("a length");
+                    }
+                    line.clear();
+                }
+                if target.is_some_and(|t| t.contains("/refuse")) {
+                    let said = "HTTP/1.1 413 No\r\nContent-Length: 3\r\n\r\nbig";
+                    let _ = w.write_all(said.as_bytes());
+                    // The client leaves, and the rest of its request is never read.
+                    std::thread::sleep(LEAVES);
+                    return;
+                }
+                let _ = write!(w, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\n\r\n");
+                let _ = std::io::copy(&mut r.take(len), &mut w);
+            });
+        }
+    });
+    port
+}
+
+/// A large request goes out while its answer comes in, so neither side waits for the other
+/// to read, and an answer that comes first ends the request.
+#[test]
+fn a_large_request_is_sent_while_its_answer_is_read() {
+    let _deadline = deadline("a_large_request_is_sent_while_its_answer_is_read", 240);
+    let dir = scratch("fetch-early");
+    let path = dir.join("early.vyrn");
+    let src = r#"import { FetchRequest, fetchOnce } from "std/fetch"
+import { print } from "std/io"
+import { timeout } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn sent(path: String) -> String {
+    let url = "http://127.0.0.1:PORT" + path
+    let body = bytes("z".repeat(50000000))
+    return match await fetchOnce(FetchRequest { method: "POST", url: url, headers: [], body: body }) {
+        Ok(r) => "\{r.status}, \{r.body.length} bytes",
+        Err(e) => "\{e}",
+    }
+}
+
+fn main() -> Int64 {
+    for path in ["/echo", "/refuse"] {
+        let said = await timeout(Duration.seconds(20), fork sent(path.copy()))
+        print("\{path}: \{said ?? "timed out"}")
+    }
+    return 0
+}
+"#;
+    std::fs::write(&path, src.replace("PORT", &early_upstream().to_string())).expect("write");
+    let out = vyrn()
+        .arg("run")
+        .arg(&path)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("run vyrn run");
+    let want = "exit Some(0)\n/echo: 200, 50000000 bytes\n/refuse: 413, 3 bytes\n";
+    assert_eq!(say(&out), want);
+}
+
 /// The fetch tests' TLS root and the certificate and key it signs for `127.0.0.1`, as DER.
 const ROOT: &[u8] = include_bytes!("../fetch/root.der");
 const SERVER_CERT: &[u8] = include_bytes!("../fetch/server.der");

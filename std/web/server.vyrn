@@ -503,7 +503,15 @@ fn converse(
             Ok(whole) => {
                 let mut next = consume whole
                 let keeps = next.keeps
-                let got = await respond(s, h, c, consume next.request, keeps, consume next.rest)
+                let got = await respond(
+                    s,
+                    h,
+                    c,
+                    consume next.request,
+                    consume next.target,
+                    keeps,
+                    consume next.rest,
+                )
                 match consume got {
                     Some(a) => {
                         let mut all = a
@@ -518,8 +526,8 @@ fn converse(
                 }
             },
             Err(why) => {
-                if let Refused(status, text, method, path) = why {
-                    answers("\{method} \{path} ->", status, "")
+                if let Refused(status, text, method, target) = why {
+                    answers("\{method} \{target} ->", status, "")
                     let r = Response.text(status, "text/plain", text)
                     await send(c, responseBytes(r, false, false))
                 }
@@ -533,8 +541,9 @@ fn converse(
     }
 }
 
-/// A request, whether its connection stays open, and what came after it.
-type Whole = { request: Request, keeps: Bool, rest: Input }
+/// A request, its target as the client wrote it, whether its connection stays open,
+/// and what came after it.
+type Whole = { request: Request, target: String, keeps: Bool, rest: Input }
 
 /// The client took longer to send a request than it may.
 type TooSlow = {}
@@ -578,7 +587,7 @@ fn readRequest(s: Int64, c: String, sent: consume Input) -> Result<Whole, NoRequ
                         status: 413,
                         why: "request body too large",
                         method: head.method.copy(),
-                        path: head.path.copy(),
+                        target: head.target.copy(),
                     })
                 } else {
                     await readRest(s, c, head, b, end + 4, began)
@@ -632,9 +641,11 @@ fn readRest(
         request: Request {
             method: consume head.method,
             path: consume head.path,
+            query: consume head.query,
             headers: consume head.headers,
             body: body,
         },
+        target: consume head.target,
         keeps: head.keeps,
         rest: rest,
     })
@@ -671,19 +682,21 @@ fn counted(line: String, status: Int64, note: String) -> String {
 /// it.
 type Answered = { bytes: Array<UInt8>, line: String, rest: Input }
 
-/// Answers `req` on connection `c`, whose row is `h`. `keeps` says whether the connection stays open, and `rest` is
-/// what came after the request. Answers `None` if the connection ends here, which it
-/// does where the length of the response is not known.
+/// Answers `req`, whose target is `target`, on connection `c` of server `s`, whose
+/// row is `h`. `keeps` says whether the connection stays open, and `rest` is what
+/// came after the request. Answers `None` if the connection ends here, which it does
+/// where the length of the response is not known.
 fn respond(
     s: Int64,
     h: Handle<Held>,
     c: String,
     req: consume Request,
+    target: consume String,
     keeps: Bool,
     rest: consume Input,
 ) -> Option<Answered> {
     let bare = req.method == "HEAD"
-    let line = "\{req.method} \{req.path} ->"
+    let line = "\{req.method} \{target} ->"
     if servers[s].local {
         if let Some(why) = foreign(req.headers) {
             let said = counted(line, 403, " (\{why})")
@@ -692,7 +705,7 @@ fn respond(
         }
     }
     if servers[s].front {
-        let f = await askSocket(field("front") + field(c) + field(req.method), bytes(req.path))
+        let f = await askSocket(field("front") + field(c) + field(req.method), bytes(target))
         if fieldText(f, 0) == "taken" {
             return None
         }

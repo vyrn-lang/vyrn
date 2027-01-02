@@ -9,6 +9,7 @@ fn main() -> Int64 {
     let r = graphqlHandle(Request {
         method: "POST",
         path: "/graphql",
+        query: "",
         headers: [:],
         body: bytes(query),
     })

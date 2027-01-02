@@ -94,25 +94,45 @@ fn routed(req: Request) -> Response {
 fn main() -> Int64 {
     // A smoke over handle. Mutating calls persist for the process, so run order
     // matters.
-    let list = handle(Request { method: "POST", path: "/_/books/browse", headers: [:], body: [] })
+    let list = handle(Request {
+        method: "POST",
+        path: "/_/books/browse",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("books/browse -> \{list.status}")
-    let tags = handle(Request { method: "POST", path: "/_/books/tags", headers: [:], body: [] })
+    let tags = handle(Request {
+        method: "POST",
+        path: "/_/books/tags",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("books/tags -> \{tags.status}: \{tags.bodyText() ?? ""}")
     let bad = handle(Request {
         method: "POST",
         path: "/_/books/add",
+        query: "",
         headers: [:],
         body: bytes("{\"title\":\"\",\"url\":\"not-a-url\",\"tags\":[]}"),
     })
     print("books/add(bad) -> \{bad.status}: \{bad.bodyText() ?? ""}")
-    let home = handle(Request { method: "GET", path: "/", headers: [:], body: [] })
+    let home = handle(Request { method: "GET", path: "/", query: "", headers: [:], body: [] })
     print("/ -> \{home.status}")
     // The guard answers /admin before any route runs.
-    let blocked = handle(Request { method: "GET", path: "/admin/secrets", headers: [:], body: [] })
+    let blocked = handle(Request {
+        method: "GET",
+        path: "/admin/secrets",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("/admin/secrets -> \{blocked.status}: \{blocked.bodyText() ?? ""}")
     let conn = handle(Request {
         method: "POST",
         path: "/books.browse",
+        query: "",
         headers: [:],
         body: bytes("{}"),
     })
@@ -120,18 +140,32 @@ fn main() -> Int64 {
     let badConn = handle(Request {
         method: "POST",
         path: "/books.add",
+        query: "",
         headers: [:],
         body: bytes("{\"title\":\"\",\"url\":\"nope\",\"tags\":[]}"),
     })
     print("connect books/add(bad) -> \{badConn.status}: \{badConn.bodyText() ?? ""}")
-    let oa = handle(Request { method: "GET", path: "/openapi.json", headers: [:], body: [] })
+    let oa = handle(Request {
+        method: "GET",
+        path: "/openapi.json",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("/openapi.json -> \{oa.status} (\{oa.body.length} bytes)")
-    let gql = handle(Request { method: "GET", path: "/schema.graphql", headers: [:], body: [] })
+    let gql = handle(Request {
+        method: "GET",
+        path: "/schema.graphql",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("/schema.graphql -> \{gql.status} (\{gql.body.length} bytes)")
     // And the schema is answerable: titles, and nothing else on the wire.
     let q = handle(Request {
         method: "POST",
         path: "/graphql",
+        query: "",
         headers: [:],
         body: bytes("{ browse { books { title } } }"),
     })

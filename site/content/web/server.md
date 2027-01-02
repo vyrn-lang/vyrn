@@ -35,10 +35,31 @@ hello, Ada
 | Expression | Value |
 | --- | --- |
 | `req.method` | `"GET"`, `"POST"` and so on |
-| `req.path` | the path with the query, such as `/search?q=tea` |
+| `req.path` | the path, `/search` for `/search?q=tea` |
+| `req.query` | the text after the `?`, here `q=tea`, or `""` if there is none |
 | `req.header("accept")` | a header as an `Option<String>` |
 | `req.body` | the body as bytes |
 | `req.bodyText()` | the body as text, or `None` if it is not UTF-8 |
+
+A path arrives in one spelling, and the routers of `std/web` match it exactly:
+
+- `/%61dmin` arrives as `/admin`.
+- `/admin/` and `//admin` are other paths than `/admin`. A router with the page `/admin` answers 404 for them.
+
+This check protects a page and the pages below it:
+
+```vyrn
+import { pages } from "std/web/pages"
+import { route } from pages("./pages")
+import { Request, Response } from "std/http"
+
+fn handle(req: Request) -> Response {
+    if req.path == "/admin" || req.path.startsWith("/admin/") {
+        return Response.text(403, "text/plain", "forbidden")
+    }
+    return route(req)
+}
+```
 
 ## The response {#response}
 
