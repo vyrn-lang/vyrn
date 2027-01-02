@@ -7,7 +7,7 @@
   </picture>
 </a>
 
-### A systems language with the expressiveness of TypeScript
+### Vyrn, a systems language
 
 [![CI](https://github.com/vyrn-lang/vyrn/actions/workflows/ci.yml/badge.svg)](https://github.com/vyrn-lang/vyrn/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/vyrn-lang/vyrn?include_prereleases&label=release&color=1c7f9c)](https://github.com/vyrn-lang/vyrn/releases)
@@ -24,52 +24,54 @@
 
 </div>
 
-Vyrn is a compiled language with no garbage collector and no lifetime syntax. A type carries the rules that make a value valid, not only its shape. Ownership is a capability you declare on a parameter: `read`, `modify` or `consume`. One program compiles to one WebAssembly module, and that module becomes the native binary. Both print the same bytes.
+- **Types with rules.** A `where` is part of a type. A value that breaks it does not compile, or is checked when the program runs.
+- **Proofs at compile time.** A function can require a fact, such as a sorted array. The compiler proves it at each call or refuses the program.
+- **No garbage collector.** Each value has one owner and is freed where its owner ends. There are no lifetimes to write.
+- **One function for CPU and GPU.** `std/gpu` runs ordinary functions on the GPU if one exists, otherwise on all CPU threads.
+- **Your own language in the code.** A grammar file describes it, and the compiler checks its text inside your program.
+
+This program uses all five. It reads bills, adds tax and counts the large ones:
 
 ```vyrn
 import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { Asc, lowerBound, sort } from "std/sorting"
+import { syntax } from "std/generator/syntax"
+import { parsedLedger } from syntax("./bills.syntax")
 
-type Age = Int64 where value >= 18
+type Percent = Int64 where 0 <= value <= 100
 
-type Ticket = { id: Int64, seats: Int64 }
+fn withTax(price: Int64) -> Int64 {
+    let tax = Percent(20)
+    return price + price * tax / 100
+}
 
-// A parameter states the function's intent: read it, change it, or take it.
-fn seatCount(t: read Ticket) -> Int64 { return t.seats }
-
-fn addSeat(t: modify Ticket) { t.seats = t.seats + 1 }
-
-fn redeem(t: consume Ticket) -> Int64 { return t.id }
-
-// `Age?(n)` returns None when the rule fails, so untrusted input never traps.
-fn admit(n: Int64) -> Int64 {
-    return match Age?(n) {
-        Some(a) => a,
-        None => 0 - 1,
-    }
+fn countLarge(prices: consume Array<Int64>) -> Int64 {
+    let sorted = sort<Asc<Int64>>(prices)
+    return sorted.length - lowerBound<Asc<Int64>>(sorted, 1000)
 }
 
 fn main() -> Int64 {
-    let mut t = Ticket { id: 7, seats: 1 }
-    addSeat(t)
-    print(seatCount(t)) // 2
-
-    let a = Age(30) // proven valid at compile time, no runtime check
-    print(a) // 30
-    print(admit(25)) // 25
-    print(admit(5)) // -1: 5 is not an Age, and nothing aborts
-
-    // let bad = Age(5)  // compile error: 5 does not satisfy `Age`
-    return redeem(t) // t is consumed here; using it again is a compile error
+    let bills = parsedLedger("pay rent 1200 pay power 85 pay water 940")
+    let prices = bills.payments.map(p -> Int64.parse(p.amount.text) ?? 0)
+    let device = Gpu.open() ?? Cpu.threads()
+    let sums = await device.map(prices, withTax)
+    print("\{countLarge(sums)} bills are 1000 or more with tax")
+    return 0
 }
 ```
 
-The two commented-out lines are real compiler errors:
+It prints `2 bills are 1000 or more with tax`. These changes do not compile:
 
-```
-bad.vyrn:4:15: 5 does not satisfy `Age` (predicate `where value >= 18` is false)
-uac.vyrn:8:0: `a` is used here but was already consumed by `redeem(..)` on line 7
-  (a `consume` parameter takes ownership; the value can't be used afterward)
-```
+| Change | The compiler says |
+|--------|-------------------|
+| `Percent(120)` | ``120 does not satisfy `Percent` `` |
+| `let sorted = prices` | `` `lowerBound` needs `sorted<Asc<Int64>>` of `sorted`, and nothing shows it holds `` |
+| `print(sums.length)` after the last `print` | `` `sums.length` is used here but was already consumed by `countLarge(..)` `` |
+| `pay power lots` | `Expected(found=lots)`, at the place of `lots` in the text |
+
+[`bills.syntax`](site/home/bills.syntax) is the language of the bills. Vyrn compiles to native code, [about as fast as C and Rust](https://vyrn-lang.github.io/benchmarks.html), and to WebAssembly.
 
 ## Getting started
 
@@ -95,17 +97,17 @@ To try it without installing, the [playground](https://vyrn-lang.github.io/play.
 
 ## Features
 
-- **Refinement types.** A `where` clause is part of the type. The compiler rejects an invalid constant, removes the check where it proves the value valid, and emits it where it cannot. A parameter can state a rule over the arguments before it (`i: Int64 where value < b.length`), checked at the call unless the caller's facts prove it. A string type whose pattern has finitely many matches is proven at compile time by automaton containment. ([validate](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/validate.vyrn), [autovalidate](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/autovalidate.vyrn))
+- **Rules in detail.** The compiler rejects an invalid constant, removes the check where it proves the value valid, and keeps it where it cannot. A parameter can state a rule over the arguments before it (`i: Int64 where value < b.length`), checked at the call unless the caller's facts prove it. A string type whose pattern has finitely many matches is proven at compile time by automaton containment. ([validate](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/validate.vyrn), [autovalidate](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/autovalidate.vyrn))
 - **Untrusted input meets the same rules.** `Port?(n)` answers `None` instead of trapping, `fromJson` runs every `where` clause and reports every problem with its path, and `import type` turns a JSON Schema document into refinement types. ([jsoncodec](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/jsoncodec.vyrn), [schemaimport](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/schemaimport.vyrn))
 - **Ownership by declaration.** `read`, `modify` and `consume` on a parameter drive moves and aliasing. `vyrn why --cost <file>` says which lines allocate, copy and keep a check. ([consume](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/consume.vyrn), [ownership](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/ownership.vyrn))
-- **One module, two ways to run it.** `vyrn build --target wasm` emits WebAssembly directly, with no LLVM and no clang. `vyrn build` turns the same module into a native executable, and CI checks that both print the same output.
-- **Proofs the compiler checks.** A parameter or a result states its rule in its signature, a `-> Unit where ...` clause is a lemma, and a helper's result clause splits a chain the prover cannot take in one step. Facts about arrays, `sorted<O>(value)` and `strict<O>(value)`, follow the flow and cost nothing at run time. A proved check leaves the program. ([bsearch](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/bsearch.vyrn))
+- **One module, two ways to run it.** `vyrn build --target wasm` emits WebAssembly directly, with no LLVM and no clang. `vyrn build` turns the same module into a native executable through clang, and CI checks that both print the same output. `vyrn build --quick` writes the executable itself in a fraction of the time, without clang, and the program runs slower.
+- **Proofs in detail.** A parameter or a result states its rule in its signature, a `-> Unit where ...` clause is a lemma, and a helper's result clause splits a chain the prover cannot take in one step. Facts about arrays, `sorted<O>(value)` and `strict<O>(value)`, follow the flow and cost nothing at run time. A proved check leaves the program. ([bsearch](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/bsearch.vyrn))
 - **A grammar writes a parser.** `import { parseFile, File } from syntax("./x.syntax")` turns a `.syntax` grammar into ordinary Vyrn at compile time: a typed tree, a record or a union per rule, and a refusal with its line and column. `std/regex`, `std/web/graphql`, the `std/i18n` message format and `.vyx` components are written this way. ([syntaxcalc](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/syntaxcalc.vyrn), [syntaxjson](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/syntaxjson.vyrn))
 - **Project languages.** A grammar and a module make a file type. One entry in `vyrn.json`, `{ "files": "*.calc", "module": "./calc" }`, and the editor and the playground colour `.calc` files from the grammar, refuse a broken line with its line and column, and complete from the module's editor companion. ([dsl](examples/dsl/))
 - **Generators, not compiler features.** A `gen fn` is ordinary Vyrn that runs at compile time and returns source. RPC, UI, i18n, OpenAPI and GraphQL are libraries in [`std/`](std/), not keywords. ([gendemo](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/gendemo.vyrn))
 - **Failure is a value.** No null: `Option<T>`, `Result<T, E>`, exhaustive `match` and `?`. ([option](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/option.vyrn), [fallible](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/fallible.vyrn))
 - **Waiting is inferred.** A call of `sleep`, `fetch` or a function that reaches one waits, and `await` marks it; nothing declares a function async. `fork` starts a call in a task of its own, `both`, `race` and `joinAll` wait for tasks, and the host delivers each completion. ([waiting](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/waiting.vyrn), [concurrent](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/concurrent.vyrn), [eventloop](https://vyrn-lang.github.io/play.html#open=github.com/vyrn-lang/vyrn/blob/main/examples/eventloop.vyrn))
-- **Tools in the box.** A formatter, a test runner and a benchmark runner for blocks in the source file, a doc generator, a package manager with a lock file, a dev server that rebuilds on save and reloads the page, and a language server with a VS Code extension.
+- **Tools in the box.** A formatter, a test runner and a benchmark runner for blocks in the source file, a debugger, a profiler, a prompt (`vyrn repl`), a doc generator, a package manager with a lock file, a dev server that rebuilds on save and reloads the page, and a language server with a VS Code extension.
 
 ## Examples
 
@@ -172,7 +174,7 @@ The install scripts above pick the archive for your machine from the newest rele
 
 - **Platforms:** Linux x86_64, Linux arm64, macOS arm64, Windows x86_64 and Windows arm64. On any other platform, build from source.
 - **Versions:** set `VYRN_VERSION=v0.1.0-indev` for a specific tag, and `VYRN_INSTALL_DIR` for another location. The [releases page](https://github.com/vyrn-lang/vyrn/releases) has every archive and its checksums.
-- **What needs what:** `run`, `check`, `test`, `fmt`, `doc` and `build --target wasm` need only the archive. A native `vyrn build` also needs `clang` on `PATH`, plus wabt's `wasm2c` and simde, which `vyrn update --locked` fetches in a clone of this repository.
+- **What needs what:** `run`, `check`, `test`, `fmt`, `doc` and `build --target wasm` need only the archive. `build --quick` needs nothing more either, unless the project has C libraries of its own. A native `vyrn build` without it needs `clang` on `PATH`, plus wabt's `wasm2c` and simde, which `vyrn update --locked` fetches in a clone of this repository.
 
 ### Build from source
 
@@ -191,7 +193,7 @@ The binary finds `std/` and `web/` by walking up from its own path, so it works 
 
 **Vyrn is an alpha.** Every release is a pre-release, and the language changes without a deprecation period. Do not build anything on it that you are not willing to fix next month.
 
-The verification is stable. Every example that is meant to run runs as wasm and as a native binary, and both must agree byte for byte, including trap messages and exit codes. The examples that exist to be refused are pinned with the error they must produce. CI runs the tests on the four release platforms, the judgments over every program in the repository, and a check that each program compiles to the same wasm bytes on every platform. [`ci.yml`](.github/workflows/ci.yml) lists every job.
+The verification is stable. Every example that is meant to run runs as wasm and as a native binary, and both must agree byte for byte, including trap messages and exit codes. The examples that exist to be refused are pinned with the error they must produce. CI runs the tests on Linux (x86-64 and ARM), macOS and Windows, the judgments over every program in the repository, and a check that each program compiles to the same wasm bytes on every platform. [`ci.yml`](.github/workflows/ci.yml) lists every job.
 
 ## Learn more
 

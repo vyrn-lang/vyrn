@@ -1,6 +1,0 @@
-type Age = Int64 where value >= 18
-
-fn main() -> Int64 {
-    let visitor = Age(5)
-    return 0
-}
