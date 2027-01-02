@@ -158,6 +158,32 @@ impl Sound {
     }
 }
 
+export to "std/sound/sound-files" fn tooLong() -> NotSound {
+    return NotSound { why: "the sound takes more memory than allowed" }
+}
+
+/// Plays `file` to its end, for a sound of one row if `mono`, that takes at most `most` bytes.
+export to "std/sound/vorbis", "std/sound/mp3", "std/sound/flac" fn wholeOf<S: Source>(
+    file: consume S,
+    mono: Bool,
+    most: Int64,
+) -> Result<Sound, NotSound> {
+    let mut from = file
+    let mut sound = Sound { rate: from.rate(), left: [], right: [] }
+    let mut left = most
+    while true {
+        let piece = from.next()
+        if piece.length == 0 { break }
+        left -= if mono { piece.length * 2 } else { piece.length * 4 }
+        if left < 0 { return Err(tooLong()) }
+        for k in 0..piece.length / 2 {
+            sound.left.push(piece[k * 2])
+            if !mono { sound.right.push(piece[k * 2 + 1]) }
+        }
+    }
+    return Ok(sound)
+}
+
 fn sample16(x: Float32) -> UInt16 {
     let y = finite(x)
     let most: Float32 = if y > 1.0 { 1.0 } else if y + 1.0 < 0.0 { -1.0 } else { y }

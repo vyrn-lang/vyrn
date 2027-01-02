@@ -140,14 +140,12 @@ fn held(x: Float64, most: Float64) -> Float64 {
 /// The farthest place from a corner of the canvas, so that no sum of places overflows.
 let farthest = 1048576.0
 
-fn placed(x: Float64) -> Int32 {
-    let most = farthest
-    return if x < 0.0 {
-        0 - Int32(Int64(round(held(0.0 - x, most) * 16.0)))
-    } else {
-        Int32(Int64(round(held(x, most) * 16.0)))
-    }
+/// `x`, or the farthest place on its side.
+fn within(x: Float64) -> Float64 {
+    return if x < 0.0 { 0.0 - held(0.0 - x, farthest) } else { held(x, farthest) }
 }
+
+fn placed(x: Float64) -> Int32 { return Int32(Int64(round(within(x) * 16.0))) }
 
 /// The widest a corner is rounded, 65,536 pixels, for which `root` still finds each distance.
 fn widest() -> Int32 { return 1048576 }
@@ -339,7 +337,7 @@ impl Canvas {
         // A size of a sixteenth of a pixel, so two texts of about one size share their glyphs.
         let sixteenths = Int64(round(held(size * self.scale, 4096.0) * 16.0))
         let per = Float64(sixteenths) / 16.0 / Float64(self.fonts[face.n].perEm)
-        let base = Int64(round(y * self.scale))
+        let base = Int64(round(within(y * self.scale)))
         for c in decodeUtf8(text.bytes()) ?? [] {
             if c < 32 {
                 continue
@@ -349,7 +347,7 @@ impl Canvas {
                 pen += Float64(self.fonts[face.n].kern(last, g)) * per
             }
             // A glyph stands at a quarter of a pixel.
-            let quarters = Int64(floor(pen * 4.0 + 0.5))
+            let quarters = Int64(floor(within(pen) * 4.0 + 0.5))
             let d = self.glyph(face, g, sixteenths, quarters & 3)
             if d.wide > 0 {
                 let left = (quarters >> 2) + d.left
@@ -741,4 +739,12 @@ test "a corner is round in a box of any width" {
     page.begin(1.0, 1.0, 1.0, Color.of(7))
     page.fill(Area { x: 0.0, y: 0.0, wide: 400000.0, high: 400000.0 }, Color.of(0), 200000.0)
     assert(await page.paint(Cpu.threads()) == [7])
+}
+
+test "a far place stays on its side of the page" {
+    for x in [268435456.0, 1e300] {
+        assertEq(within(x), farthest)
+        assertEq(within(0.0 - x), 0.0 - farthest)
+    }
+    assertEq(placed(-2.5), -40)
 }

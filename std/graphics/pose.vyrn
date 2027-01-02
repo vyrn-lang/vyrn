@@ -4,7 +4,7 @@
 /// a glTF file faces the same way.
 
 import { assert, assertEq } from "std/assert"
-import { acos, cos, sin } from "std/math"
+import { abs, acos, cos, sin } from "std/math"
 import { Vec3, Vec4 } from "std/graphics/vector"
 
 /// A turn in space. Its four numbers always have the length 1, so they are not open to a program.
@@ -20,18 +20,19 @@ impl Turn {
     /// No turn.
     fn none() -> Turn { return Turn { parts: [0.0, 0.0, 0.0, 1.0] } }
 
-    /// The turn by `degrees` around `axis`, against the clock if `axis` points to the viewer.
+    /// The turn by `degrees` around `axis`, against the clock if `axis` points to the viewer. No turn if
+    /// `axis` has no direction.
     fn around(axis: Vec3, degrees: Float32) -> Turn {
         let half = degrees * 0.008726646
         let n = axis.unit() * sin(half)
-        return Turn { parts: [n.x, n.y, n.z, cos(half)] }
+        return Turn.of([n.x, n.y, n.z, cos(half)])
     }
 
     /// The turn of the four numbers of a file, `x`, `y`, `z` and `w`, whose length may be a little off 1.
-    /// No turn if all are 0.
+    /// No turn if they have no length to divide by: all are 0, or one is no number or beyond `Float32`.
     fn of(numbers: Vec4) -> Turn {
-        let long = numbers.length()
-        return if long > 0.0 { Turn { parts: numbers * (1.0 / long) } } else { Turn.none() }
+        let by = 1.0 / numbers.length()
+        return if by > 0.0 && by < 1e30 { Turn { parts: numbers * by } } else { Turn.none() }
     }
 
     fn numbers(self) -> Vec4 { return self.parts }
@@ -95,10 +96,14 @@ impl Turn {
 }
 
 impl Pose {
-    /// At `eye`, and turned so that `at` is ahead.
+    /// At `eye`, and turned so that `at` is ahead. Straight up or down `up` does not say which way the
+    /// top goes, so one is chosen. Not turned if `at` is `eye`.
     fn looking(eye: Vec3, at: Vec3, up: Vec3) -> Pose {
         let z = (at - eye).unit()
-        let x = up.cross(z).unit()
+        let side = up.cross(z)
+        let free: Vec3 = if abs(z.x) < 0.7 { [1.0, 0.0, 0.0] } else { [0.0, 1.0, 0.0] }
+        let apart = side.dot(side) > up.dot(up) * 1e-12
+        let x = (if apart { side } else { free - z * free.dot(z) }).unit()
         return Pose { at: eye, turn: turnOf(x, z.cross(x), z) }
     }
 
@@ -180,4 +185,23 @@ test "looking at a place puts it ahead, whatever the direction" {
 
 test "numbers that are all 0 are no turn" {
     assertEq(Turn.of([0.0, 0.0, 0.0, 0.0]), Turn.none())
+}
+
+test "a turn is one whatever the numbers" {
+    let bad = Float32(0.0 / 0.0)
+    assertEq(Turn.around([0.0, 0.0, 0.0], 90.0), Turn.none())
+    assertEq(Turn.around([bad, 1.0, 0.0], 90.0), Turn.none())
+    let lengths: Array<Float32> = [1e30, 1e-30, bad]
+    for n in lengths {
+        assertEq(Turn.of([n, n, n, n]), Turn.none())
+    }
+}
+
+test "straight up and down are looked at too" {
+    let eye: Vec3 = [1.0, 2.0, 3.0]
+    let ways: Array<Vec3> = [[0.0, 5.0, 0.0], [0.0, -5.0, 0.0]]
+    for to in ways {
+        assert(near(Pose.looking(eye, eye + to, [0.0, 1.0, 0.0]).ahead(), to.unit()))
+    }
+    assertEq(Pose.looking(eye, eye, [0.0, 1.0, 0.0]).turn, Turn.none())
 }

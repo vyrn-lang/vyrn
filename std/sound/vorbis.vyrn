@@ -15,7 +15,7 @@
 ///
 /// A file has one or two channels. Of a file with several streams, the first is read.
 
-import { NotSound, Sound, Source } from "std/sound"
+import { NotSound, Sound, Source, wholeOf } from "std/sound"
 import { Decoder } from "std/sound/vorbis-packets"
 import { Duration } from "std/time/duration"
 
@@ -32,12 +32,14 @@ impl VorbisFile {
         }
     }
 
-    /// The whole of a short file, to play it as a clip.
-    fn sound(file: consume Array<UInt8>) -> Result<Sound, NotSound> {
-        return match Decoder.open(file, false) {
-            Ok(decoder) => Ok(whole(decoder)),
-            Err(why) => Err(NotSound { why: why }),
-        }
+    /// The whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+    /// file can hold a long sound, so choose `most` for files from outside.
+    fn sound(
+        file: consume Array<UInt8>,
+        most: Int64 = 268435456,
+    ) -> Result<Sound, NotSound> {
+        let f = VorbisFile.open(file)?
+        return wholeOf(f, f.decoder.channels == 1, most)
     }
 
     /// How long the file plays once.
@@ -50,19 +52,4 @@ impl Source for VorbisFile {
     fn rate(self) -> Int64 { return self.decoder.hertz }
 
     fn next(modify self) -> Array<Float32> { return self.decoder.next() }
-}
-
-/// Plays `file` to its end.
-fn whole(file: consume Decoder) -> Sound {
-    let mut f = file
-    let mut sound = Sound { rate: f.hertz, left: [], right: [] }
-    while true {
-        let piece = f.next()
-        if piece.length == 0 { break }
-        for k in 0..piece.length / 2 {
-            sound.left.push(piece[k * 2])
-            if f.channels == 2 { sound.right.push(piece[k * 2 + 1]) }
-        }
-    }
-    return sound
 }

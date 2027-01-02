@@ -5,9 +5,9 @@
 /// with 12 bits, with four inks, without loss or with arithmetic codes are refused.
 
 import { assert, assertEq, panic } from "std/assert"
-import { Damaged, TooLarge } from "std/compression/deflate"
+import { Damaged, TooLarge, Unsupported } from "std/bytes"
 import { base64DecodeBytes } from "std/encoding"
-import { Image, ImageError, Unsupported } from "std/graphics/image"
+import { Image, ImageError } from "std/graphics/image"
 
 /// A Huffman code. `short` has an entry for each 9 bits: `length * 256 + sign` of the code they start
 /// with, or 0 for a longer one. A code of `n` bits is at most `largest[n]`, and its sign is
@@ -408,7 +408,7 @@ export fn readJpeg(
     let mut head = Head { wide: 0, high: 0, passes: false, across: 1, down: 1 }
     let mut restart = 0
     let mut plain = false
-    let mut read = false
+    let mut passes = 0
     let mut at = 2
     let mut open = true
     while open && at + 4 <= b.length {
@@ -508,6 +508,10 @@ export fn readJpeg(
                 }
                 221 => { restart = word(b, i) }
                 218 => {
+                    // A few bytes can ask for another pass over the whole picture. Encoders write about ten.
+                    if passes == 100 {
+                        return unsupported("more than 100 passes")
+                    }
                     let count = Int64(b[i])
                     if count < 1 || count > planes.length || long != 6 + count * 2 {
                         return Err(Damaged)
@@ -556,7 +560,7 @@ export fn readJpeg(
                         return Err(Damaged)
                     }
                     at = next
-                    read = true
+                    passes += 1
                 }
                 195 => { return unsupported("colors stored without loss") }
                 201 | 202 => { return unsupported("arithmetic codes") }
@@ -565,7 +569,7 @@ export fn readJpeg(
             }
         }
     }
-    if !read {
+    if passes == 0 {
         return Err(Damaged)
     }
     return Ok(joined(head, planes, scales, plain))
@@ -691,6 +695,29 @@ test "a picture in passes is read, and one that is cut or too large is refused" 
     })
     let damaged = "the picture is damaged"
     assertEq(words, ["the picture has more pixels than allowed", damaged, damaged])
+}
+
+test "a picture that asks for pass after pass is refused" {
+    let file = inPasses()
+    let mut first = 2
+    while file[first] != 255 || file[first + 1] != 218 {
+        first += 1
+    }
+    let mut next = first + 2
+    while file[next] != 255 || file[next + 1] == 0 {
+        next += 1
+    }
+    let mut long = file.slice(0, first)
+    for _ in 0..101 {
+        long.append(file.slice(first, next))
+    }
+    assertEq(
+        match readJpeg(long) {
+            Ok(_) => "read",
+            Err(e) => e.reason(),
+        },
+        "the picture has more than 100 passes, which is not read",
+    )
 }
 
 test "a picture with its colors at half the size is read" {

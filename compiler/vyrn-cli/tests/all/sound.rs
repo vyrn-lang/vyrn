@@ -182,13 +182,13 @@ fn an_mp3_file_is_read() {
 }
 
 /// A FLAC file is read exactly, a damaged block is silent and moves nothing after it, and no damage
-/// traps.
+/// traps or takes long.
 #[test]
 fn a_flac_file_is_read() {
     assert_eq!(
         printed("flac.vyrn"),
         "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n4800 true\n\
-         400 6400 true\n400 6400 true\n400 6384 true\n\
+         400 6400 true\n400 6400 true\n400 6384 true\ntrue\n\
          the file is no FLAC file, or a damaged one\n"
     );
 }
@@ -198,8 +198,10 @@ fn a_flac_file_is_read() {
 fn a_sound_file_of_any_format_is_read() {
     assert_eq!(
         printed("files.vyrn"),
-        "tone.ogg 4800 true 16000 4800\ntone.mp3 4800 true 16000 4800\n\
-         tone.flac 4800 true 16000 4800\n8000 4 4\n\
+        "the sound takes more memory than allowed\ntone.ogg 4800 true 16000 4800\n\
+         the sound takes more memory than allowed\ntone.mp3 4800 true 16000 4800\n\
+         the sound takes more memory than allowed\ntone.flac 4800 true 16000 4800\n\
+         the sound takes more memory than allowed\n8000 4 4\n\
          the file is no WAV, Ogg Vorbis, MP3 or FLAC file\n"
     );
 }

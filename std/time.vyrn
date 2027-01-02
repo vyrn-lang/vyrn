@@ -6,8 +6,8 @@
 /// too, and it reads UTC: `std/time/zone` gives the clocks of a time zone. No locale.
 
 import { Duration } from "std/time/duration"
-import { assertEq } from "std/assert"
-import { floorDiv, floorMod } from "std/math"
+import { assert, assertEq } from "std/assert"
+import { clamp, floorDiv, floorMod } from "std/math"
 
 /// Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
 /// million days either way, as in JavaScript. A distinct type, so a timestamp
@@ -217,9 +217,10 @@ fn monthNames() -> String {
 }
 
 /// The date of an HTTP header, as RFC 9110 writes it:
-/// `Thu, 01 Jan 1970 00:00:00 GMT`.
+/// `Thu, 01 Jan 1970 00:00:00 GMT`. A year there has four digits, so a time
+/// before year 0 or after 9999 is the nearest one that has.
 export fn formatHttp(i: Instant) -> String {
-    let t = dateTime(i)
+    let t = dateTime(fromMillis(clamp(toMillis(i), -62167219200000, 253402300799999)))
     let week = weekday(t.date) * 3
     let at = t.date.month * 3 - 3
     let name = "SunMonTueWedThuFriSat".substring(week, week + 3)
@@ -389,10 +390,10 @@ export fn parseHttp(s: String) -> Option<Instant> {
     let day = digits(c, 2, 1, 31)
     expect(c, ' ')
     let names = monthNames()
-    let name = s.substring(c.at, c.at + 3)
+    let name = String.slice(s, c.at, c.at + 3)
     let mut month = 0
     for m in 0..12 {
-        if name == names.substring(m * 3, m * 3 + 3) {
+        if name == String.slice(names, m * 3, m * 3 + 3) {
             month = m + 1
         }
     }
@@ -427,4 +428,23 @@ test "a duration moves an instant" {
     let start = fromMillis(1000)
     assertEq(toMillis(start + Duration.seconds(2)), 3000)
     assertEq(toMillis(start + Duration.seconds(-1)), 0)
+}
+
+test "text that is no HTTP date is none, however it is cut" {
+    let date = "Sun, 06 Nov 1994 08:49:37 GMT"
+    assert(parseHttp(date) != None)
+    for end in 0..date.byteLength {
+        assertEq(parseHttp(date.substring(0, end)), None)
+    }
+    assertEq(parseHttp("06 N€ 1994 08:49:37 GMT"), None)
+    assertEq(parseHttp("€€€€€€€€€€"), None)
+}
+
+test "an HTTP date is read back at the ends of its years" {
+    let far = 8640000000000000
+    assertEq(formatHttp(fromMillis(far)), "Fri, 31 Dec 9999 23:59:59 GMT")
+    assertEq(formatHttp(fromMillis(-far)), "Sat, 01 Jan 0000 00:00:00 GMT")
+    for ms in [-62167219200000, 0, 253402300799000] {
+        assertEq(parseHttp(formatHttp(fromMillis(ms))), Some(fromMillis(ms)))
+    }
 }

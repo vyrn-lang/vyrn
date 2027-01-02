@@ -13,9 +13,9 @@
 /// ```
 
 import { assert, assertEq } from "std/assert"
-import { readUInt } from "std/bytes"
+import { Damaged, TooLarge, readUInt } from "std/bytes"
 import {
-    BitReader, BitWriter, Damaged, InflateError, Matches, TooLarge, lengthsOf,
+    BitReader, BitWriter, InflateError, Matches, lengthsOf,
 } from "std/compression/deflate"
 import { abs } from "std/math"
 import { isNone, isSome } from "std/option"

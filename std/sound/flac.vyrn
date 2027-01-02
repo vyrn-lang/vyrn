@@ -17,7 +17,7 @@
 
 import { readUIntBig } from "std/bytes"
 import { max, min } from "std/math"
-import { NotSound, Sound, Source } from "std/sound"
+import { NotSound, Sound, Source, wholeOf } from "std/sound"
 import { HighBits } from "std/sound/high-bits"
 import { badRate, isRate, silence } from "std/sound/samples"
 import { Duration } from "std/time/duration"
@@ -38,6 +38,8 @@ export type FlacFile = {
     given: Int64,
     total: Int64,
     again: Bool,
+    /// The frames that damaged blocks may still cost.
+    patience: Int64,
     /// What each byte does to the sum at the end of a block.
     sums: Array<Int64>,
 }
@@ -66,6 +68,7 @@ impl FlacFile {
             given: 0,
             total: about & 0xfffffffff,
             again: again,
+            patience: patienceFor(file),
             sums: sumsOf(),
             data: file,
         }
@@ -109,19 +112,14 @@ impl FlacFile {
         return Ok(f)
     }
 
-    /// The whole of a short file, to play it as a clip.
-    fn sound(file: consume Array<UInt8>) -> Result<Sound, NotSound> {
-        let mut f = FlacFile.open(file)?
-        let mut sound = Sound { rate: f.hertz, left: [], right: [] }
-        while true {
-            let piece = f.next()
-            if piece.length == 0 { break }
-            for k in 0..piece.length / 2 {
-                sound.left.push(piece[k * 2])
-                if f.channels == 2 { sound.right.push(piece[k * 2 + 1]) }
-            }
-        }
-        return Ok(sound)
+    /// The whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+    /// file can hold a long sound, so choose `most` for files from outside.
+    fn sound(
+        file: consume Array<UInt8>,
+        most: Int64 = 268435456,
+    ) -> Result<Sound, NotSound> {
+        let f = FlacFile.open(file)?
+        return wholeOf(f, f.channels == 1, most)
     }
 
     /// How long the file plays once.
@@ -190,7 +188,7 @@ impl FlacFile {
 
     /// Goes to the next head.
     fn find(modify self) -> Option<Head> {
-        while self.at < self.data.length {
+        while self.at < self.data.length && self.patience > 0 {
             if let Some(h) = self.headAt(self.at) { return Some(h) }
             self.at += 1
         }
@@ -253,11 +251,13 @@ impl Source for FlacFile {
                     return out
                 }
                 self.at += 1
+                self.patience -= h.frames
                 continue
             }
             if !self.again || self.given == 0 { return [] }
             self.at = self.start
             self.given = 0
+            self.patience = patienceFor(self.data)
             self.place = match self.headAt(self.start) {
                 Some(h) => h.place,
                 None => 0,
@@ -266,6 +266,10 @@ impl Source for FlacFile {
         return []
     }
 }
+
+/// How many frames are decoded in vain before the rest of a file is given up. Any bytes can look like the
+/// head of a block of 65,536 frames, and only its sum at the end tells that it is none.
+fn patienceFor(file: Array<UInt8>) -> Int64 { return 4194304 + file.length * 8 }
 
 /// What each byte does to a sum with the polynomial 0x8005.
 fn sumsOf() -> Array<Int64> {
