@@ -287,7 +287,8 @@ fn written(c: ForeignCall) -> String {
 fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
     let name = named(c.callee)
     let (back, maybe) = returned(c.result)
-    let missing = "if (!r) return \"\{name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
+    let missing =
+        "if (!r) return \"\{name} gave NULL, and its declaration has no Option\" VYRN_AT;\n"
     return match back {
         Nothing => (
             call.copy(),
