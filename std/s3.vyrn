@@ -353,7 +353,7 @@ impl S3 {
         }
         return Ok(Some(S3Info {
             key: key.copy(),
-            size: Int64.parse(headerIn(r, "content-length")) ?? 0,
+            size: sizeIn(headerIn(r, "content-length"))?,
             etag: headerIn(r, "etag").replace("\"", ""),
             changed: headerIn(r, "last-modified"),
         }))
@@ -560,7 +560,7 @@ fn listing(xml: String, from: String) -> Result<S3Listing, S3Error> {
         }
         files.push(S3Info {
             key: key,
-            size: Int64.parse(inside(parts[i], "Size")) ?? 0,
+            size: sizeIn(inside(parts[i], "Size"))?,
             etag: plain(inside(parts[i], "ETag")).replace("\"", ""),
             changed: inside(parts[i], "LastModified"),
         })
@@ -577,6 +577,16 @@ fn listing(xml: String, from: String) -> Result<S3Listing, S3Error> {
         return Err(unclear("leads back to itself"))
     }
     return Ok(S3Listing { files: files, next: Some(next) })
+}
+
+type FileSize = Int64 where value >= 0
+
+/// The size of a file as the store writes it.
+fn sizeIn(text: String) -> Result<Int64, S3Error> {
+    let Some(n) = FileSize?(Int64.parse(text) ?? -1) else {
+        return Err(unclear("gives the size of a file as `\{text}`"))
+    }
+    return Ok(n)
 }
 
 /// The bucket of the examples in Amazon's guide to signatures.
@@ -772,6 +782,15 @@ test "a key is decoded only if the store says it is encoded" {
         listed("<EncodingType>url</EncodingType><Contents><Key>%ff</Key><Size>1</Size></Contents>"),
         "the store's answer holds the key `%ff`, which does not decode",
     )
+}
+
+test "a size that is no size is not 0" {
+    for size in ["", "-5", "x", "99999999999999999999"] {
+        let said = "the store's answer gives the size of a file as `\{size}`"
+        assertEq(listed("<Contents><Key>a</Key><Size>\{size}</Size></Contents>"), said)
+    }
+    let said = await informed(["HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n"])
+    assertEq(said, "the store's answer gives the size of a file as ``: HEAD /b/x HTTP/1.1")
 }
 
 /// A store that gives each of `answers` to one request, and the first line of each
