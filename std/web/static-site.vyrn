@@ -1002,9 +1002,16 @@ fn servedFiles(site: StaticSite, pages: Array<PageFacts>) -> Array<StaticFile> {
     return out
 }
 
-/// What [`writeStatic`] finds wrong with `site`, with nothing written.
+/// What [`writeStatic`] finds wrong with `site`, with nothing written. Each file is read.
 export fn staticProblems(site: StaticSite) -> Array<String> {
-    return outputOf(site).problems
+    let made = outputOf(site)
+    let mut problems = made.problems.copy()
+    for f in made.files {
+        if let Err(why) = bytesOf(f) {
+            problems.push("\{f.name}: \{why}")
+        }
+    }
+    return problems
 }
 
 /// Writes every page of `site`, its data, its files, what else its route serves to
@@ -1303,6 +1310,14 @@ test "a style sheet finds its files from the directory of its version" {
         }
     }
     assert(false)
+}
+
+test "a file that is not there is a problem before a site is written" {
+    let mut site = demoSite(["/", "/a", "/play"])
+    site.files = [StaticFile { name: "a.txt", body: FileCopy("none/such.txt") }]
+    let problems = staticProblems(site)
+    assertEq(problems.length, 1)
+    assert(problems[0].startsWith("a.txt: "))
 }
 
 test "every way to write a link is checked and written from its page" {
