@@ -92,7 +92,7 @@ gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
             "the value of a loaded VON document is a record, whose name is its type",
         )
     }
-    let at = lineOffset(src, doc.line) + doc.col - 1
+    let at = offsetOf(src, doc.line, doc.col)
     let head = codeAt(path, 1, 1, src.substring(0, at))
     let value = codeAt(path, doc.line, doc.col, src.substring(at, src.byteLength))
     return vyrn"""
@@ -104,8 +104,8 @@ gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
         """
 }
 
-/// The byte offset of the 1-based line `line` of `src`.
-fn lineOffset(src: String, line: Int64) -> Int64 {
+/// The byte offset of the 1-based `line` and `col` of `src`. A column counts characters.
+fn offsetOf(src: String, line: Int64, col: Int64) -> Int64 {
     let mut at = 0
     let mut n = 1
     while n < line && at < src.byteLength {
@@ -113,6 +113,14 @@ fn lineOffset(src: String, line: Int64) -> Int64 {
             n = n + 1
         }
         at = at + 1
+    }
+    n = 1
+    while n < col && at < src.byteLength {
+        at = at + 1
+        // A byte from 128 to 191 continues a character.
+        if at == src.byteLength || src[at] < 128 || src[at] >= 192 {
+            n = n + 1
+        }
     }
     return at
 }
@@ -362,6 +370,14 @@ fn blockOf(text: String) -> ContentBlock {
         return Prose(text.copy())
     }
     return Embed(text.substring(1, mid), target)
+}
+
+test "a place counts characters in its column and answers bytes" {
+    let src = "// é\n/* é😀 */ T {}"
+    assertEq(src.substring(offsetOf(src, 2, 10), src.byteLength), "T {}")
+    assertEq(offsetOf(src, 1, 5), 5)
+    assertEq(offsetOf("", 1, 1), 0)
+    assertEq(offsetOf("é", 1, 2), 2)
 }
 
 test "a heading without an anchor makes one of its words" {

@@ -316,6 +316,11 @@ fn emit_von_refuses_a_name_or_a_number_it_cannot_spell() {
             "VRecord(\"Cfg\", [VonField { name: \"a b\", value: VBool(true), line: 0 }])",
             "is not a usable field name",
         ),
+        (
+            "variant-call",
+            "VVariant(\"exit\", [VInt(\"1\")])",
+            "is not a usable variant name",
+        ),
         ("int-hex", "VInt(\"0x1f\")", "is not a usable integer"),
         (
             "int-leading-zero",
@@ -326,6 +331,11 @@ fn emit_von_refuses_a_name_or_a_number_it_cannot_spell() {
         (
             "int-separator",
             "VInt(\"1_000\")",
+            "is not a usable integer",
+        ),
+        (
+            "int-too-large",
+            "VInt(\"18446744073709551616\")",
             "is not a usable integer",
         ),
         ("int-empty", "VInt(\"\")", "is not a usable integer"),
@@ -388,16 +398,62 @@ fn a_document_loads_as_a_checked_value() {
     let (code, text) = run("port: 7");
     assert_eq!(code, Some(7), "{text}");
     assert_eq!(text.trim(), "a");
+    // The value may stand after the import on its line, and a column counts characters.
+    std::fs::copy(dir.join("shape.vyrn"), dir.join("sh\u{e9}pe.vyrn")).unwrap();
+    std::fs::write(
+        dir.join("c.von"),
+        "import type { Config } from \"./sh\u{e9}pe\" Config { port: 7, hosts: [] }",
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("vyrn check");
+    assert!(out.status.success(), "{}", combined(&out));
     for (port, at, why) in [
         ("port: 0", "c.von:4:1", "0 does not satisfy `Port`"),
         ("prt: 7", "c.von:4:1", "record `Config` has no field `prt`"),
         ("port: 07", "c.von:5:11", "`07` has a leading zero"),
+        ("port: exit(7)", "c.von:5:15", "is written like a call"),
         ("port: \"7", "c.von:6:28", "unterminated string literal"),
     ] {
         let (code, text) = run(port);
         assert_ne!(code, Some(7), "`{port}` built");
         assert!(text.contains(at) && text.contains(why), "`{port}`:\n{text}");
     }
+}
+
+/// A document on one line is read: a generator has a budget of steps, and a walk from the
+/// start of the line for each number spends it.
+#[test]
+fn a_long_line_of_numbers_is_read() {
+    let dir = scratch("long-line");
+    std::fs::copy(
+        repo_file("examples/lib/gen_von.vyrn"),
+        dir.join("gen_von.vyrn"),
+    )
+    .unwrap();
+    let numbers = "12345, ".repeat(20_000);
+    std::fs::write(
+        dir.join("c.von"),
+        format!("import type {{ C }} from \"./c\" C {{ xs: [{numbers}] }}"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.vyrn"),
+        "import { vonModule } from \"./gen_von\"\n\
+         import { configTypeName } from vonModule(\"./c.von\")\n\
+         import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(configTypeName())\n    return 0\n}\n",
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("vyrn run");
+    assert_eq!(combined(&out).trim(), "C");
 }
 
 /// `content(..)` reads a directory of Markdown files whose headers the checker reads
