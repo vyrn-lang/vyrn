@@ -427,7 +427,8 @@ export fn dUInt(
 }
 
 /// A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
-/// is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
+/// is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`. A
+/// number past the largest float is refused, because no JSON writes `inf` back.
 export fn dFloat64(
     p: modify JsonReader,
     path: String,
@@ -436,9 +437,15 @@ export fn dFloat64(
     iss: modify Array<Issue>,
 ) -> Array<Float64> {
     let mut out: Array<Float64> = []
-    if expect(p, path, seg, idx, iss, '0', "number") {
-        out.push(jr.readJsonNumber(p).toFloat64())
+    if expect(p, path, seg, idx, iss, '0', "number") == false {
+        return out
     }
+    let n = jr.readJsonNumber(p).toFloat64()
+    if n - n == 0.0 {
+        out.push(n)
+        return out
+    }
+    pushType(iss, pathAt(path, seg, idx), "a finite `Float64`", "a larger number")
     return out
 }
 
@@ -456,11 +463,13 @@ export fn dFloat32(
     let start = p.pos
     if jr.skipJsonNumber(p) {
         if let Some(n) = parseFloat32Range(p.src, start, p.pos) {
-            out.push(n)
-            return out
+            if n - n == Float32(0.0) {
+                out.push(n)
+                return out
+            }
         }
     }
-    pushType(iss, pathAt(path, seg, idx), "number", "number")
+    pushType(iss, pathAt(path, seg, idx), "a finite `Float32`", "a larger number")
     return out
 }
 
@@ -1246,6 +1255,23 @@ test "a sized integer out of range is a type issue, not a wrap" {
     assertEq(iss.length, 2)
     assertEq(iss[0].path, "i8v")
     assertEq(iss[1].path, "u32v")
+}
+
+test "a number past the largest float is a type issue, not `inf`" {
+    let mut iss: Array<Issue> = []
+    let mut p = openDoc("-1e309")
+    assertEq(dFloat64(p, "big", "", 0 - 2, iss).length, 0)
+    let mut q = openDoc("3.4028236e38")
+    assertEq(dFloat32(q, "", "", 0 - 2, iss).length, 0)
+    assertEq(iss.length, 2)
+    assertEq(iss[0].path, "big")
+    assertEq(iss[0].message(), "expected a finite `Float64`, found a larger number")
+    assertEq(iss[1].message(), "expected a finite `Float32`, found a larger number")
+    let mut top = openDoc("[1.7976931348623157e308, 3.4028235e38]")
+    enterArray(top)
+    assertEq(dFloat64(top, "", "", 0, iss).length, 1)
+    nextItem(top)
+    assertEq(dFloat32(top, "", "", 1, iss).length, 1)
 }
 
 test "a wrong kind is a type issue, and the value is read past" {

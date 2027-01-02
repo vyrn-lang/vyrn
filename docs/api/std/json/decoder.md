@@ -313,7 +313,8 @@ fn dFloat64(p: modify JsonReader, path: String, seg: String, idx: Int64, iss: mo
 ```
 
 A JSON number, rounded once: decimal to `Float64` to `Float32` rounds twice and
-is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`.
+is wrong near a `Float32` tie. Integer syntax is accepted: `1` is `1.0`. A
+number past the largest float is refused, because no JSON writes `inf` back.
 
 ## dFloat32
 
