@@ -4,21 +4,25 @@
 /// ```vyrn
 /// import { print } from "std/io"
 /// import { Connection, NetError, Socket } from "std/sockets"
+/// import { stringFromBytes } from "std/text"
 ///
-/// fn greet() -> Result<String, NetError> {
+/// fn greet() -> Result<Array<UInt8>, NetError> {
 ///     let c = await Connection.open("127.0.0.1", 6379)?
 ///     await c.write(bytes("PING\r\n"))?
-///     return Ok(String.fromBytesOr(await c.read(1024)?, ""))
+///     return await c.readExactly("+PONG\r\n".byteLength)
 /// }
 ///
 /// fn main() -> Int64 {
 ///     match await greet() {
-///         Ok(said) => print(said),
+///         Ok(said) => print(stringFromBytes(said) ?? "the answer is not text"),
 ///         Err(e) => print("no answer: \{e}"),
 ///     }
 ///     return 0
 /// }
 /// ```
+///
+/// `read` gives what has come so far, which can end inside a character, so a program
+/// makes a `String` of the bytes once it has all of them.
 ///
 /// Each operation is a wait (language.md, Waiting): the host runs other tasks
 /// until the socket is ready, and a socket that waits costs no thread. A

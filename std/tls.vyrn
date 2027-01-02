@@ -4,22 +4,31 @@
 /// ```vyrn
 /// import { print } from "std/io"
 /// import { NetError, Socket } from "std/sockets"
+/// import { stringFromBytes } from "std/text"
 /// import { TlsConnection } from "std/tls"
 ///
-/// fn greet() -> Result<String, NetError> {
+/// fn greet() -> Result<Array<UInt8>, NetError> {
 ///     let c = await TlsConnection.open("example.com", 443)?
 ///     await c.write(bytes("HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n"))?
-///     return Ok(String.fromBytesOr(await c.read(1024)?, ""))
+///     let mut said: Array<UInt8> = []
+///     let mut more = await c.read(1024)?
+///     while more.length > 0 {
+///         said.append(more)
+///         more = await c.read(1024)?
+///     }
+///     return Ok(said)
 /// }
 ///
 /// fn main() -> Int64 {
 ///     match await greet() {
-///         Ok(said) => print(said),
+///         Ok(said) => print(stringFromBytes(said) ?? "the answer is not text"),
 ///         Err(e) => print("no answer: \{e}"),
 ///     }
 ///     return 0
 /// }
 /// ```
+///
+/// A read can end inside a character, so the text is made once all the bytes are there.
 ///
 /// A protocol that starts in the clear, as PostgreSQL's does, asks for TLS on a
 /// `Connection` and then hands it to `TlsConnection.over`. Nothing turns the
