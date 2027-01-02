@@ -2,12 +2,9 @@
 
 Reads OBJ and STL files as the `Model` that std's glTF reader gives, so the code that draws a model stays the same.
 
-```sh
-cd examples/model-files
-vyrn run main.vyrn box.obj
-```
-
-```
+```console
+$ cd examples/model-files
+$ vyrn run main.vyrn box.obj
 box.obj: 12 triangles, 36 corners
   2.0 by 1.0 by 3.0 meters
   materials: 3, pictures: 0
