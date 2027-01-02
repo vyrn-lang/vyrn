@@ -944,6 +944,41 @@ impl AppPage {
             (now + by + all.length) % all.length
         }
         self.focusOn(Some(self.layout.boxes[all[to]].path.copy()), true)
+        self.reveal(all[to])
+    }
+
+    /// Scrolls each element around box `b` so that the box is seen.
+    fn reveal(modify self, b: Int64) {
+        let path = self.layout.boxes[b].path.copy()
+        let mut fixed = self.layout.boxes[b].style.position == "absolute"
+        let mut top = self.layout.boxes[b].area.y
+        let high = self.layout.boxes[b].area.high
+        for n in 1..path.length + 1 {
+            let i = self.boxAt(path.slice(0, path.length - n))
+            // What stands by its `inset` does not move with what it is in.
+            if i < 0 || fixed {
+                return
+            }
+            fixed = self.layout.boxes[i].style.position == "absolute"
+            let most = self.hidden(i)
+            if most <= 0.0 {
+                continue
+            }
+            let a = self.layout.boxes[i].area.copy()
+            let name = pathName(self.layout.boxes[i].path)
+            let was = self.layout.scrolled[name] ?? 0.0
+            let low = top + high - a.y - a.high
+            let by = if top < a.y || high > a.high {
+                top - a.y
+            } else if low > 0.0 {
+                low
+            } else {
+                0.0
+            }
+            let to = if was + by < 0.0 { 0.0 } else if was + by > most { most } else { was + by }
+            self.layout.scrolled[name] = to
+            top -= to - was
+        }
     }
 
     /// A key went down. Text it writes comes by `write`.
@@ -2218,4 +2253,37 @@ test "Ctrl and a letter go by the letter, and by the place where the keyboard ha
     assertEq(page.selected(), "")
     command(page, "\u{444}", "KeyA")
     assertEq(page.selected(), "one")
+}
+
+test "Tab scrolls to what it reaches, in each list around it" {
+    let mut page = AppPage.of(
+        ["main { padding: 10px } nav { height: 50px; overflow: auto }"],
+        blankFont(),
+    )
+    page.resize(200.0, 100.0)
+    let mut all: Array<Html> = []
+    for i in 0..40 {
+        all.push(el("div", [], [el("button", [], [text("\{i}")])]))
+    }
+    let view = el(
+        "main",
+        [],
+        [el("h1", [], [text("All")]), el("nav", [], all), el("h1", [], [text("End")])],
+    )
+    page.show(view.copy())
+    let mut unseen = 0
+    for i in 0..80 {
+        page.key("Tab", "", Modifiers { shift: i >= 40, control: false, alt: false, system: false })
+        page.show(view.copy())
+        for seen in page.layout.order {
+            let b = page.layout.boxes[seen.box]
+            if b.tag == "button" && Some(b.path.copy()) == page.focus {
+                let (top, low) = (b.area.y, b.area.y + b.area.high)
+                if top < seen.clip.y || low > seen.clip.y + seen.clip.high {
+                    unseen += 1
+                }
+            }
+        }
+    }
+    assertEq(unseen, 0)
 }
