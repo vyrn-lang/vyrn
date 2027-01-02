@@ -371,3 +371,25 @@ fn written(text: String) -> Int64 {
         "written(text)",
     );
 }
+
+#[test]
+fn a_search_for_a_made_up_word() {
+    grows_with_its_text(
+        "hostile-search",
+        r#"/// What each search of `text` for a word of half its length says, and one more.
+fn found(text: String) -> Int64 {
+    let half = "a".repeat(text.byteLength / 2)
+    let mut n = text.split("b" + half).length + text.replace(half + "b", "").byteLength
+    for word in ["b" + half, half + "b", half + "b" + half] {
+        n += if text.contains(word) { 1 } else { 0 }
+        n += (text.indexOf(word) ?? 0) + (text.lastIndexOf(word) ?? 0)
+    }
+    return n
+}"#,
+        &[
+            ("one letter", r#""a".repeat(n)"#),
+            ("two letters", r#""ab".repeat(n / 2)"#),
+        ],
+        "found(text)",
+    );
+}

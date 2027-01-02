@@ -76,18 +76,12 @@ impl String {
     /// Whether `needle` occurs in `self`; an empty needle occurs everywhere.
     fn contains(self, needle: String) -> Bool {
         let n = self.byteLength
-        if needle.byteLength > n {
-            return false
-        }
-        if worthPreparing(needle, n) {
-            if let Some(_) = findSkipping(self, needle, 0, skipTable(needle, n)) {
-                return true
-            }
-            return false
-        }
-        // Inline, not a call to `findPlain`: this is the hottest scan in the library,
-        // and one more frame cost 2.7% of the generator phase.
         let nl = needle.byteLength
+        if n > nl + 23 {
+            return find(bytes(self), bytes(needle), 0) != None
+        }
+        // A short text, inline: the hottest scan in the library, and a call for each text
+        // takes longer than the scan.
         let mut i = 0
         while i <= n - nl {
             let mut j = 0
@@ -208,77 +202,34 @@ impl String {
     /// The byte offset of the first occurrence of `needle` in `self`, or `None`. An
     /// empty needle matches at 0.
     fn indexOf(self, needle: String) -> Option<Int64> {
-        let n = self.byteLength
-        if needle.byteLength > n {
-            return None
+        return if needle.byteLength > self.byteLength {
+            None
+        } else {
+            find(bytes(self), bytes(needle), 0)
         }
-        if worthPreparing(needle, n) {
-            return findSkipping(self, needle, 0, skipTable(needle, n))
-        }
-        return findPlain(self, needle, 0)
     }
 
     /// The byte offset of the last occurrence of `needle` in `self`, or `None`. An
     /// empty needle matches at `self.byteLength`.
     fn lastIndexOf(self, needle: String) -> Option<Int64> {
-        let nl = needle.byteLength
-        if nl == 0 {
-            return Some(self.byteLength)
-        }
-        if nl > self.byteLength {
-            return None
-        }
-        let mut i = self.byteLength - nl
-        while i >= 0 {
-            let mut j = 0
-            while j < nl && self[i + j] == needle[j] {
-                j = j + 1
-            }
-            if j == nl {
-                return Some(i)
-            }
-            i = i - 1
-        }
-        return None
+        return findLast(bytes(self), bytes(needle))
     }
 
     /// Splits `self` on every occurrence of `sep`. Adjacent, leading and trailing
     /// separators yield empty segments. An empty `sep` returns `[self]` unsplit, because
     /// per-byte splitting would cut multi-byte characters.
     fn split(self, sep: String) -> Array<String> {
-        let sl = sep.byteLength
+        if sep.byteLength == 0 {
+            return [self.copy()]
+        }
         let mut out: Array<String> = []
-        if sl == 0 {
-            out.push(self.copy())
-            return out
-        }
-        // One skip table for every match.
-        let prepared = worthPreparing(sep, self.byteLength)
-        let skip: Array<UInt32> = if prepared { skipTable(sep, self.byteLength) } else { [] }
+        let text = bytes(self)
         let mut start = 0
-        let mut i = 0
-        while i + sl <= self.byteLength {
-            // Each search is its own `if let`'s subject. One `if` expression over
-            // both joined them through a temporary, which copied the `Option` per
-            // match: 27% of a native `split` on a one-byte separator.
-            if prepared {
-                if let Some(at) = findSkipping(self, sep, i, skip) {
-                    out.push(self.slice(start, at) ?? panic("split: a cut at a separator match"))
-                    start = at + sl
-                    i = at + sl
-                    continue
-                }
-            } else if let Some(at) = findPlain(self, sep, i) {
-                out.push(self.slice(start, at) ?? panic("split: a cut at a separator match"))
-                start = at + sl
-                i = at + sl
-                continue
-            }
-            break
+        while let Some(at) = find(text, bytes(sep), start) {
+            out.push(self.slice(start, at) ?? panic("split: a cut at a separator match"))
+            start = at + sep.byteLength
         }
-        out.push(
-            self.slice(start, self.byteLength) ?? panic("split: the tail after the last separator"),
-        )
+        out.push(self.slice(start) ?? panic("split: the tail after the last separator"))
         return out
     }
 
@@ -446,37 +397,17 @@ impl String {
     /// Every non-overlapping occurrence of `from` in `self` replaced with `to`. An empty
     /// `from` returns `self` unchanged.
     fn replace(self, from: String, to: String) -> String {
-        let fl = from.byteLength
-        if fl == 0 {
+        if from.byteLength == 0 {
             return self.copy()
         }
         let mut out = ""
-        let prepared = worthPreparing(from, self.byteLength)
-        let skip: Array<UInt32> = if prepared { skipTable(from, self.byteLength) } else { [] }
+        let text = bytes(self)
         let mut start = 0
-        let mut i = 0
-        while i + fl <= self.byteLength {
-            // Each search is its own `if let`'s subject, as in `split`.
-            if prepared {
-                if let Some(at) = findSkipping(self, from, i, skip) {
-                    out = out + (self.slice(start, at)
-                        ?? panic("replace: a cut at a needle match")) + to
-                    start = at + fl
-                    i = at + fl
-                    continue
-                }
-            } else if let Some(at) = findPlain(self, from, i) {
-                out = out + (self.slice(start, at)
-                    ?? panic("replace: a cut at a needle match")) + to
-                start = at + fl
-                i = at + fl
-                continue
-            }
-            break
+        while let Some(at) = find(text, bytes(from), start) {
+            out = out + (self.slice(start, at) ?? panic("replace: a cut at a needle match")) + to
+            start = at + from.byteLength
         }
-        out = out + (self.slice(start, self.byteLength)
-            ?? panic("replace: the tail after the last match"))
-        return out
+        return out + (self.slice(start) ?? panic("replace: the tail after the last match"))
     }
 
     /// `self` left-padded with copies of `fill` to `len` bytes; unchanged when it is
@@ -582,97 +513,191 @@ impl String {
     }
 }
 
-/// Boyer-Moore-Horspool's bad-character table for `needle`: for each byte, how
-/// far a window may jump when it ends on that byte. A plain `Array`, not a
-/// record: a field read per byte costs the interpreter measurably, and an
-/// array argument is shared copy-on-write.
-fn skipTable(needle: String, haystackBytes: Int64) -> Array<UInt32> {
-    // A jump past `UInt32`'s range is clamped, not wrapped: a shorter jump
-    // stays correct, and a wrapped one could be 0 and never advance.
-    let nl = needle.byteLength
-    let top = if nl > 4294967295 { 4294967295 } else { nl }
-    let mut skip: Array<UInt32> = []
-    let mut k = 0
-    while k < 256 {
-        skip.push(UInt32(top))
-        k = k + 1
+/// The first block of sixteen places, from `i` on, where the first and the last byte
+/// of a needle of `m` bytes agree in some place, or the place where fewer than
+/// sixteen are left.
+fn nextBlock(
+    b: Array<UInt8>,
+    first: UInt8,
+    last: UInt8,
+    m: Int64 where value >= 1,
+    i: Int64 where value >= 0,
+) -> Int64 where value >= i {
+    let none = Simd<UInt8, 16>.splat(0)
+    let f = Simd<UInt8, 16>.splat(first)
+    let l = Simd<UInt8, 16>.splat(last)
+    let mut at = i
+    while at + m + 15 <= b.length {
+        let apart = (Simd<UInt8, 16>.load(b, at) ^ f) | (Simd<UInt8, 16>.load(b, at + m - 1) ^ l)
+        if (apart == none).anyTrue() {
+            break
+        }
+        at += 16
     }
-    let mut j = 0
-    while j < nl - 1 {
-        let d = nl - 1 - j
-        skip[Int64(needle[j])] = UInt32(if d < top { d } else { top })
-        j = j + 1
-    }
-    return skip
+    return at
 }
 
-/// The first occurrence of `needle` at or after `from`, or `None`. A found
-/// offset is at most `s.byteLength - needle.byteLength`, so an empty needle
-/// occurs at `from` only when `from <= s.byteLength`. O(n*m).
-fn findPlain(s: String, needle: String, from: Int64 where value >= 0) -> Option<Int64> {
-    let n = s.byteLength
-    let nl = needle.byteLength
+/// The first place at or after `from` where `w` stands in `b`, in time linear in both
+/// lengths.
+fn find(b: Array<UInt8>, w: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64> {
+    let m = w.length
+    let end = b.length - m
     let mut i = from
-    if nl == 0 {
-        return if i <= n { Some(i) } else { None }
+    if m == 0 {
+        return if i <= end { Some(i) } else { None }
     }
-    // Most places differ in the first byte, so one test each passes them.
-    let first = needle[0]
-    while i <= n - nl {
-        if s[i] == first {
-            let mut j = 1
-            while j < nl && s[i + j] == needle[j] {
-                j = j + 1
+    let first = w[0]
+    // The bytes a comparison may still pass before the search changes its way.
+    let mut budget = 4096
+    while i <= end {
+        // Eight places come before the next blocks, because a separator is often near, and
+        // the last 24 come one by one.
+        let stop = if i + 23 <= end { i + 7 } else { end }
+        while i <= stop {
+            if b[i] == first {
+                let mut j = 1
+                while j < m && b[i + j] == w[j] {
+                    j += 1
+                }
+                if j >= m {
+                    return Some(i)
+                }
+                budget -= j
             }
-            if j == nl {
+            i += 1
+        }
+        // A needle that keeps almost matching would cost the product of the lengths.
+        if budget + 8 * (i - from) < 0 {
+            return steady(b, w, i, false)
+        }
+        if i <= end {
+            i = nextBlock(b, first, w[m - 1], m, i)
+        }
+    }
+    return None
+}
+
+/// The last place where `w` stands in `b`, in time linear in both lengths.
+fn findLast(b: Array<UInt8>, w: Array<UInt8>) -> Option<Int64> {
+    let m = w.length
+    if m == 0 {
+        return Some(b.length)
+    }
+    let first = w[0]
+    let end = b.length - m
+    let mut budget = 4096
+    let mut i = end
+    while i >= 0 {
+        if b[i] == first {
+            let mut j = 1
+            while j < m && b[i + j] == w[j] {
+                j += 1
+            }
+            if j >= m {
                 return Some(i)
             }
+            budget -= j
+            if budget + 8 * (end - i) < 0 {
+                return steady(b, w, 0, true)
+            }
         }
-        i = i + 1
+        i -= 1
     }
     return None
 }
 
-/// Whether a table for `needle` pays over a haystack of that size. Callers ask
-/// before building the table: `std/vyx` calls `contains` on short strings
-/// millions of times, and an allocation per call cost it about 10%.
-fn worthPreparing(needle: String, haystackBytes: Int64) -> Bool {
-    return needle.byteLength >= 2 && haystackBytes >= 512
-}
-
-/// [`findPlain`] with a table from [`skipTable`]: it compares from the end of
-/// the window and, on a mismatch, skips by the table entry for the window's
-/// last byte, so it visits about `n / m` positions.
-fn findSkipping(
-    s: String,
-    needle: String,
+/// Knuth-Morris-Pratt: the first place of `w` in `b` at or after `from`, or the last
+/// one, in time linear in both lengths, for the input where `find` gives up.
+fn steady(
+    b: Array<UInt8>,
+    w: Array<UInt8>,
     from: Int64 where value >= 0,
-    skip: Array<UInt32> where value.length >= 256,
+    last: Bool,
 ) -> Option<Int64> {
-    let n = s.byteLength
-    let nl = needle.byteLength
-    // The window's last byte is `s[i + nl - 1]`, so an empty needle has none.
-    if nl == 0 {
-        return findPlain(s, needle, from)
-    }
-    let mut i = from
-    while i <= n - nl {
-        let mut q = nl - 1
-        while q >= 0 && s[i + q] == needle[q] {
-            q = q - 1
+    let m = w.length
+    let mut back: Array<Int64> = [0]
+    let mut k = 0
+    for j in 1..m {
+        while k > 0 && w[j] != w[k] {
+            k = back[k - 1]
         }
-        if q < 0 {
-            return Some(i)
+        if w[j] == w[k] {
+            k += 1
         }
-        i = i + Int64(skip[Int64(s[i + nl - 1])])
+        back.push(k)
     }
-    return None
+    let mut found: Option<Int64> = None
+    k = 0
+    for i in from..b.length {
+        while k > 0 && b[i] != w[k] {
+            k = back[k - 1]
+        }
+        if b[i] == w[k] {
+            k += 1
+        }
+        if k == m {
+            found = Some(i + 1 - m)
+            if !last {
+                return found
+            }
+            k = back[m - 1]
+        }
+    }
+    return found
 }
 
-test "an empty needle occurs at an offset up to the length and nowhere past it" {
-    assertEq(findPlain("ab", "", 2) ?? 0 - 1, 2)
-    assertEq(findPlain("ab", "", 3) ?? 0 - 1, 0 - 1)
-    assertEq(findSkipping("ab", "", 3, skipTable("", 2)) ?? 0 - 1, 0 - 1)
+test "an offset past the end finds nothing, and an empty needle stands at every offset" {
+    assertEq(find(bytes("ab"), [], 2), Some(2))
+    assertEq(find(bytes("ab"), [], 3), None)
+}
+
+/// Where `w` stands in `s`, by the definition.
+fn places(s: String, w: String) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..s.byteLength - w.byteLength + 1 {
+        let mut j = 0
+        while j < w.byteLength && s[i + j] == w[j] {
+            j += 1
+        }
+        if j == w.byteLength {
+            out.push(i)
+        }
+    }
+    return out
+}
+
+test "each length of text and word is searched to its ends" {
+    for n in 0..48 {
+        for m in 1..20 {
+            for at in 0..n - m + 1 {
+                let word = "b" + "a".repeat(m - 1)
+                let text = "a".repeat(at) + word + "a".repeat(n - at - m)
+                assertEq(text.indexOf(word), Some(at))
+                assertEq(text.lastIndexOf(word), Some(at))
+                assertEq(text.contains(word), true)
+                assertEq(text.contains(word + "b"), false)
+            }
+        }
+    }
+}
+
+test "a word that nearly matches at each place is found where it stands" {
+    let text = "a".repeat(900) + "b" + "a".repeat(500) + "c" + "a".repeat(700)
+    for word in [
+        "a".repeat(400) + "b",
+        "b" + "a".repeat(500),
+        "a".repeat(300) + "c" + "a".repeat(300),
+        "a".repeat(300) + "d" + "a".repeat(300),
+        "a".repeat(900),
+        "ab".repeat(200),
+    ] {
+        let all = places(text, word)
+        assertEq(text.indexOf(word), if all.length > 0 { Some(all[0]) } else { None })
+        assertEq(
+            text.lastIndexOf(word),
+            if all.length > 0 { Some(all[all.length - 1]) } else { None },
+        )
+    }
 }
 
 /// The scalar whose UTF-8 sequence starts at byte `i` of `s`, times 8, plus
