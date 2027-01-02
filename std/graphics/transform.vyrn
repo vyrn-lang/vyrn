@@ -77,12 +77,14 @@ impl<T: Real, N: UInt32> Transform<T, N> {
     fn then(self, next: Transform<T, N>) -> Transform<T, N> {
         let mut out = next.copy()
         for i in 0..Int64(N) {
-            let mut row: Vec<T, N + 1> = Vec.all(T.of(0))
-            row.parts[Int64(N)] = next.rows[i].parts[Int64(N)].copy()
-            for k in 0..Int64(N) {
-                row = row + self.rows[k] * next.rows[i].parts[k]
+            for c in 0..Int64(N) + 1 {
+                let mut sum = self.rows[0].parts[c] * next.rows[i].parts[0]
+                for k in 1..Int64(N) {
+                    sum = sum + self.rows[k].parts[c] * next.rows[i].parts[k]
+                }
+                out.rows[i].parts[c] = sum
             }
-            out.rows[i] = row
+            out.rows[i].parts[Int64(N)] = out.rows[i].parts[Int64(N)] + next.rows[i].parts[Int64(N)]
         }
         return out
     }
