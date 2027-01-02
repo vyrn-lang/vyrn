@@ -320,23 +320,30 @@ fn sortKeysArray(xs: Array<Json>) -> Array<Json> {
     return out
 }
 
-/// The fields in key order; equal keys keep theirs. The positions are sorted,
-/// so each field is copied once.
+/// The fields in key order by repeated minimum. Strict `<` takes the first of
+/// equal keys, so the order is stable. Each field is copied once and none is
+/// swapped, because `JsonField.copy()` is refused.
 fn sortKeysFields(fs: Array<JsonField>) -> Array<JsonField> {
-    let mut at: Array<Int64> = []
-    for i in 0..fs.length {
-        at.push(i)
+    let mut used: Array<Bool> = []
+    let mut i = 0
+    while i < fs.length {
+        used.push(false)
+        i = i + 1
     }
-    let order = at.sortWith((a, b) -> if fs[a].key < fs[b].key {
-        -1
-    } else if fs[b].key < fs[a].key {
-        1
-    } else {
-        0
-    })
     let mut out: Array<JsonField> = []
-    for i in order {
-        out.push(JsonField { key: fs[i].key.copy(), value: sortKeys(fs[i].value) })
+    let mut made = 0
+    while made < fs.length {
+        let mut best = 0 - 1
+        let mut k = 0
+        while k < fs.length {
+            if used[k] == false && (best < 0 || fs[k].key < fs[best].key) {
+                best = k
+            }
+            k = k + 1
+        }
+        used[best] = true
+        out.push(JsonField { key: fs[best].key.copy(), value: sortKeys(fs[best].value) })
+        made = made + 1
     }
     return out
 }
