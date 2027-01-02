@@ -563,16 +563,19 @@ export to "std/web/server" fn fromElsewhere(
     return if (reads || own) && (named || !local) { None } else { Some(origin.copy()) }
 }
 
-/// Whether the `Host` value `host`, with or without a port, names this machine.
-fn isLoopback(host: String) -> Bool {
-    // An address of IPv6 keeps its brackets.
-    for name in ["localhost", "127.0.0.1", "[::1]"] {
-        let n = name.byteLength
-        if saysAt(host, 0, name) && (host.byteLength == n || host[n] == ':') {
-            return true
-        }
+/// Whether `host`, an address to listen at or a `Host` value with or without a port, names
+/// this machine and no other: `localhost` or a name under it (RFC 6761, section 6.3), an
+/// address of 127.0.0.0/8, which has digits and dots alone, or `::1`.
+export to "std/web/server" fn isLoopback(host: String) -> Bool {
+    // `Host` writes an address of IPv6 in brackets.
+    if host == "::1" || host == "[::1]" || host.startsWith("[::1]:") {
+        return true
     }
-    return false
+    let end = placeIn(host, ':', 0, host.byteLength)
+    let name = host.substring(0, end).toAsciiLower()
+    return name == "localhost"
+        || name.endsWith(".localhost")
+        || name.startsWith("127.") && bytes(name).all(c -> c == '.' || c >= '0' && c <= '9')
 }
 
 /// `localhost:8080` of `http://localhost:8080`.
@@ -773,11 +776,21 @@ test "a client's frame is unmasked, waited for, or refused" {
 }
 
 test "a server of this machine answers its own names" {
-    for host in ["localhost:8080", "[::1]:8080", "LocalHost"] {
+    for host in [
+        "localhost:8080",
+        "[::1]:8080",
+        "LocalHost",
+        "127.0.0.1:80",
+        "127.0.0.2:8080",
+        "app.localhost:1",
+    ] {
         assertEq(misnamed(["host": host.copy()]) ?? "ok", "ok")
     }
     assert(misnamed([:]) ?? "" != "")
-    for host in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
+    for host in [
+        "", ":8080", "evil.example", "evil.example:8080", "[::1", "[::1]evil", "127.evil.example",
+        "127.0.0.1.evil.example", "evillocalhost", "localhost.evil.example", "1127.0.0.1", "::1:80",
+    ] {
         assert(misnamed(["host": host.copy()]) ?? "" != "")
     }
 }

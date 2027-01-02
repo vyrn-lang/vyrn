@@ -60,8 +60,8 @@ import { Handle, Slots } from "std/collections/slots"
 import { args } from "std/env"
 import { Request, Response } from "std/http"
 import {
-    CloseCode, RequestHead, Refused, fromElsewhere, headEnd, headLimit, headTooLarge, malformed,
-    misnamed, parseHead, part, responseBytes, streamBytes,
+    CloseCode, RequestHead, Refused, fromElsewhere, headEnd, headLimit, headTooLarge, isLoopback,
+    malformed, misnamed, parseHead, part, responseBytes, streamBytes,
 } from "std/web/http-messages"
 import { NetError, askSocket, lookupHost, netReply } from "std/sockets"
 import { Fields, field, fieldBytes, fieldIs, fieldText } from "std/runtime/host-fields"
@@ -342,7 +342,7 @@ fn answerAll(
     limits: Limits,
     on: Fields,
 ) {
-    let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
+    let local = isLoopback(at.host)
     let front = fieldText(on, 3) == "front"
     let s = servers.length
     servers.push(Server {

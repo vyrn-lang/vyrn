@@ -549,10 +549,12 @@ missing; a client that sends neither header is no browser and passes. A program
 that other sites may call starts its server in a `main` and names them:
 `serveArgs(handle, (req, origin) -> origin == "https://shop.example")`.
 
-On a loopback address the server also refuses a request whose `Host` is another
-name, and a `GET` whose `Origin` is another site's. So no page elsewhere changes
-or reads anything on a server of this machine, though a link may still run its
-handler. On any other address the server answers every `Host`.
+On a loopback address, which is `localhost`, 127.x.x.x or `::1`, the server also
+refuses a request whose `Host` is another name, and a `GET` whose `Origin` is
+another site's. So no page elsewhere changes or reads anything on a server of
+this machine, though a link may still run its handler. A name such as
+`app.localhost` is this machine too. On any other address the server answers
+every `Host`.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end
