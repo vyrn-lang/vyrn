@@ -20,13 +20,15 @@
 /// ```
 
 import { assertEq } from "std/assert"
+import { Deque } from "std/collections/deque"
 import { Bell, cancel, join, sleep } from "std/task"
 
-/// A task that waits for a permit.
-type Turn = { number: Int64, bell: Bell }
+/// A task that waits for a permit, or that gave up the wait: then `left` is true.
+type Turn = { number: Int64, bell: Bell, left: Bool }
 
-/// The permits nobody holds, and who waits, the first one first.
-type Gate = { free: Int64, turns: Array<Turn> }
+/// The permits nobody holds, and who waits, the first one first. The numbers of `turns`
+/// ascend, and a task that waits stands at each end.
+type Gate = { free: Int64, turns: Deque<Turn> }
 
 let mut gates: Array<Gate> = []
 let mut turnsGiven: Int64 = 0
@@ -40,19 +42,46 @@ export type Permit = { gate: Int64 }
 
 /// `n` permits.
 export fn permits(n: Int64 where value >= 1) -> Permits {
-    gates.push(Gate { free: n, turns: [] })
+    gates.push(Gate { free: n, turns: Deque.of([]) })
     return Permits { gate: gates.length - 1 }
 }
 
 /// Hands a permit of `gate` to the task that waits longest, or keeps it.
 fn giveBack(gate: Int64) {
-    if gates[gate].turns.length == 0 {
-        gates[gate].free = gates[gate].free + 1
-        return
+    match gates[gate].turns.popFront() {
+        Some(turn) => turn.bell.ring(),
+        None => {
+            gates[gate].free = gates[gate].free + 1
+        }
     }
-    let left = gates[gate].turns.copy()
-    left[0].bell.ring()
-    gates[gate].turns = left.filter(t -> t.number != left[0].number)
+    trim(gate)
+}
+
+/// Takes the tasks that gave up off both ends of the queue.
+fn trim(gate: Int64) {
+    while gates[gate].turns.length > 0 && gates[gate].turns[0].left {
+        let _ = gates[gate].turns.popFront()
+    }
+    while gates[gate].turns.length > 0
+            && gates[gate].turns[gates[gate].turns.length - 1].left {
+        let _ = gates[gate].turns.popBack()
+    }
+}
+
+/// Where turn `number` stands in the queue of `gate`, or -1 once it was called.
+fn turnAt(gate: Int64, number: Int64) -> Int64 {
+    let mut from = 0
+    let mut to = gates[gate].turns.length
+    while from < to {
+        let mid = (from + to) / 2
+        if gates[gate].turns[mid].number < number {
+            from = mid + 1
+        } else {
+            to = mid
+        }
+    }
+    let here = from < gates[gate].turns.length && gates[gate].turns[from].number == number
+    return if here { from } else { -1 }
 }
 
 impl Owned for Permit {
@@ -70,13 +99,13 @@ impl Owned for Waiting {
         if self.over {
             return
         }
-        let turns = gates[self.gate].turns.copy()
-        let rest = turns.filter(t -> t.number != self.number)
-        let handed = rest.length == turns.length
-        gates[self.gate].turns = rest
-        if handed {
+        let at = turnAt(self.gate, self.number)
+        if at < 0 {
             giveBack(self.gate)
+            return
         }
+        gates[self.gate].turns[at].left = true
+        trim(self.gate)
     }
 }
 
@@ -91,7 +120,7 @@ impl Permits {
         let bell = Bell.new()
         turnsGiven = turnsGiven + 1
         let mut turn = Waiting { gate: gate, number: turnsGiven, over: false }
-        gates[gate].turns.push(Turn { number: turn.number, bell: bell })
+        gates[gate].turns.pushBack(Turn { number: turn.number, bell: bell, left: false })
         await bell.wait()
         turn.over = true
         return Permit { gate: gate }
@@ -131,4 +160,24 @@ test "no more tasks run than there are permits, in the order they came" {
     assertEq(most, 2)
     assertEq(order, "01234")
     assertEq(gates[p.gate].free, 2)
+}
+
+test "a task in the middle of the queue gives up its turn" {
+    order = ""
+    let p = permits(1)
+    let mut ts: Array<Task<Int64>> = []
+    for n in 0..5 {
+        ts.push(fork worked(p, n))
+    }
+    // The second of those that wait, then the first.
+    cancel(ts.swapRemove(2))
+    cancel(ts.swapRemove(1))
+    let mut sum = 0
+    for t in consume ts {
+        sum = sum + await join(t)
+    }
+    assertEq(order, "034")
+    assertEq(sum, 7)
+    assertEq(gates[p.gate].free, 1)
+    assertEq(gates[p.gate].turns.length, 0)
 }
