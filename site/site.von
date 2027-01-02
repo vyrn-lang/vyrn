@@ -296,6 +296,8 @@ Site {
                         "result",
                         "simd",
                         "sockets",
+                        "sound",
+                        "sound/speakers",
                         "sorting",
                         "task",
                         "task/permits",
