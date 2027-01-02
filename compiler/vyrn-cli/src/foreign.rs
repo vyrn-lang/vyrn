@@ -460,6 +460,8 @@ const BUILT_IN: &[(&str, &str, Call)] = &[
     ("vyrn", "vyrn_take", take),
     ("vyrn", "vyrn_give", give),
     ("vyrn", "vyrn_fail", fail),
+    ("vyrn", "vyrn_adopt", adopt),
+    ("vyrn", "vyrn_disown", disown),
 ];
 
 /// `vyrn_take` of `std/c/kept.h` in that shape.
@@ -478,6 +480,18 @@ unsafe extern "C" fn take(memory: *mut u8, slots: *mut u64) -> *const std::ffi::
             release(at, count, number);
         }
     }
+    std::ptr::null()
+}
+
+/// `vyrn_adopt` in that shape: wasmtime's code reads the program's memory alone.
+unsafe extern "C" fn adopt(_: *mut u8, slots: *mut u64) -> *const std::ffi::c_char {
+    // SAFETY: slot 0 takes the result.
+    unsafe { *slots = 0 };
+    std::ptr::null()
+}
+
+/// `vyrn_disown` in that shape, which no block needs here.
+unsafe extern "C" fn disown(_: *mut u8, _: *mut u64) -> *const std::ffi::c_char {
     std::ptr::null()
 }
 

@@ -1,0 +1,63 @@
+/// Arrays and texts of a crate that are large enough to be used where Rust put them. Everything the
+/// program does with one is the same as with its own.
+
+import { print, writeStdout } from "std/io"
+import { Asc, sort } from "std/sorting"
+
+extern "kinds" type Point = { export x: Float32, export y: Float32 }
+extern "kinds" type Line = { export from: Point, export to: Point }
+extern "kinds" type Mark = { export line: Line, export codePoint: UInt32, export on: Array<Bool, 3> }
+extern "kinds" type Tally
+
+extern "kinds" impl Tally {
+    fn fromCounts(counts: Array<Int64>) -> Option<Tally>
+    fn intoCounts(consume self) -> Array<Int64>
+}
+
+extern "kinds" fn doubleAll(items: modify Array<Float64>)
+extern "kinds" fn shout(text: String) -> String
+extern "kinds" fn areaOf(points: Array<Point>) -> Float32
+extern "waits" fn trimmed(text: String) -> String effects waits
+
+let mut kept: Array<Int64> = []
+
+/// `items` as the crate gives them back.
+fn through(items: Array<Int64>) -> Array<Int64> {
+    let Some(t) = Tally.fromCounts(items) else { return [] }
+    return t.intoCounts()
+}
+
+fn main() -> Int64 {
+    let n = 5000
+    let mut first: Array<Int64> = []
+    for i in 0..n {
+        first.push(i * 7 % n)
+    }
+    let mut a = through(first)
+    print("\{a.length} \{a[1]} \{a[n - 1]}")
+    a[1] = -5
+    a.push(a[2])
+    a.push(9)
+    print("\{a.length} \{a[1]} \{a[n]} \{a[n + 1]}")
+    a = sort<Asc<Int64>>(a)
+    print("\{a[0]} \{a[1]} \{a[n + 1]}")
+    kept = through(a)
+    kept.append(through(a))
+    print("\{kept.length} \{kept[n + 2]} \{kept == through(kept)}")
+
+    let mut sum = 0
+    for i in 0..50 {
+        let mut more = through(kept)
+        more.reserve(1)
+        sum = sum + more[i] + more.length
+    }
+    print(sum)
+
+    let text = shout("grüße ".repeat(1000))
+    print("\{text.byteLength} \{text.startsWith("GRÜSSE")} \{text == shout(text)}")
+    writeStdout(text.bytes())
+    print("")
+    print(text)
+    print(await trimmed(" \{text}! "))
+    return 0
+}

@@ -115,6 +115,20 @@ pub fn apart(by: impl Fn(i64) -> i64 + Send + Sync) -> i64 {
     std::thread::scope(|s| s.spawn(|| by(1)).join().unwrap())
 }
 
+static LAST: AtomicI64 = AtomicI64::new(0);
+
+/// `n` counts, from 0 on.
+pub fn made(n: i64) -> Vec<i64> {
+    let items: Vec<i64> = (0..n).collect();
+    LAST.store(items.as_ptr() as i64, Ordering::Relaxed);
+    items
+}
+
+/// Whether `items` stand where the last `made` put its own.
+pub fn is_made(items: &[i64]) -> bool {
+    items.as_ptr() as i64 == LAST.load(Ordering::Relaxed)
+}
+
 static ALIVE: AtomicI64 = AtomicI64::new(0);
 
 /// How many `Tally`s there are.

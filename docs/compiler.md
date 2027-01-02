@@ -1373,6 +1373,15 @@ slots, and returns an error text or `NULL`. A number or a pointer comes back in 
 slot after the arguments. A text or an array comes back as its address, its length and the
 function that frees it: `std/runtime/foreign` allocates, copies and then calls that function.
 
+The code of `vyrn-x64` tests no address, so an array may stand outside the program's memory, and its
+address is the distance from there. A library says how many bytes before its elements the
+program may write. With 40 or more, `vyrn_adopt` writes an array's header there, behind a block header of
+class 116, and the array is used in place. `free` puts such a block on a list as any other, and
+`nothingKept` gives the list back before the next call that returns an array or a text. In Rust
+that room comes from a global allocator (`std/foreign/rust-memory.rs`), which has it before
+each block of 4 KB or more. The other engines answer 0 and the array is copied, as it is under
+the leak check, which counts only blocks of `malloc`.
+
 A function that the program lends crosses as the address of its value. `Around::callback` first
 makes a lambda around it that takes and returns only numbers. So the effects, the borrows and
 the waiting rules judge a lent function as one the caller runs itself. The module exports a dispatcher

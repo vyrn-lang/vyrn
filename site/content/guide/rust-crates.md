@@ -65,7 +65,7 @@ A `Regex` is a value like any other. When it goes out of scope, Rust frees it. T
 | a result `Array<Int64>` | `Vec<i64>`, a slice or an iterator |
 | a result `Result<Regex, String>` | `Result<Regex, E>`, with any error that can be printed |
 
-A result that is a text or an array is copied once.
+A large text or array stays where Rust put it, so it costs no copy in a program from `vyrn build`. A small one is copied.
 
 ## Give Rust a function {#callbacks}
 
@@ -129,6 +129,7 @@ The record `Span` is declared in Vyrn alone, and the Rust file uses it as `crate
 
 ## Good to know {#limits}
 
+- Some crates bring their own allocator, for example mimalloc. Then write `"allocator": "crate"` beside `crate` in `vyrn.json`. Every result is copied in such a program.
 - If a Rust function panics, the program ends and prints the message.
 - A call to Rust blocks all tasks until it returns, unless its declaration says `effects waits`.
 - A call that runs on another thread cannot be stopped. A cancelled task ends when the call returns.

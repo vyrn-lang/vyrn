@@ -12,6 +12,13 @@ static inline void vyrn_take(int64_t at, int64_t count, int64_t release, int64_t
         (void*)(uintptr_t)at, (uint64_t)count, (uint64_t)number);
 }
 
+/* clang's code reads the program's memory alone, so the program copies what it gets. */
+static inline int64_t vyrn_adopt(int64_t at, int64_t count, int64_t release, int64_t number) {
+    (void)at, (void)count, (void)release, (void)number;
+    return 0;
+}
+static inline void vyrn_disown(int64_t block) { (void)block; }
+
 /* Ends the program because of `why`, a text of a call that another thread made. */
 void vyrn_stop(const char* why);
 static inline void vyrn_fail(int64_t why) {

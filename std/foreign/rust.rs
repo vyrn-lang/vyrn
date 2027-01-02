@@ -341,6 +341,15 @@ pub struct Kept {
     bytes: u64,
     release: u64,
     number: u64,
+    room: u64,
+    utf8: u64,
+}
+
+#[cfg(feature = "room")]
+use vyrn_memory::room;
+#[cfg(not(feature = "room"))]
+fn room(_: usize, _: usize) -> u64 {
+    0
 }
 
 unsafe extern "C" fn release<T>(at: *mut c_void, count: u64, capacity: u64) {
@@ -349,7 +358,7 @@ unsafe extern "C" fn release<T>(at: *mut c_void, count: u64, capacity: u64) {
 
 /// Keeps `v` until the program has copied it.
 #[inline(always)]
-fn keep<T>(v: Vec<T>) -> Kept {
+fn keep<T>(v: Vec<T>, utf8: bool) -> Kept {
     let mut v = std::mem::ManuallyDrop::new(v);
     Kept {
         at: v.as_mut_ptr() as usize as u64,
@@ -357,6 +366,8 @@ fn keep<T>(v: Vec<T>) -> Kept {
         bytes: std::mem::size_of_val(&v[..]) as u64,
         release: if v.capacity() == 0 { 0 } else { release::<T> as *const () as usize as u64 },
         number: v.capacity() as u64,
+        room: room(v.capacity() * size_of::<T>(), align_of::<T>()),
+        utf8: utf8 as u64,
     }
 }
 
@@ -366,16 +377,16 @@ pub fn list<T, I: IntoIterator>(v: I) -> Kept
 where
     I::Item: Fits<T>,
 {
-    keep(v.into_iter().map(Fits::fit).collect::<Vec<T>>())
+    keep(v.into_iter().map(Fits::fit).collect::<Vec<T>>(), false)
 }
 
 /// A text result, moved if it is a `String`.
 #[inline(always)]
 pub fn said(v: impl Into<String>) -> Kept {
-    keep(v.into().into_bytes())
+    keep(v.into().into_bytes(), true)
 }
 
 /// An error as the text it is written as.
 pub fn shown(v: impl std::fmt::Display) -> Kept {
-    keep(v.to_string().into_bytes())
+    keep(v.to_string().into_bytes(), true)
 }

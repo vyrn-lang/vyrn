@@ -1587,7 +1587,7 @@ extern "regex" impl Regex {
 
 - A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed` is `max_speed`. A type keeps its name.
 - rustc compiles each call and refuses, at the declaration's line, a function that is not there, another number of arguments, another type, and a function that wants to keep what it is lent.
-- A result `String` or `Array<T>` is copied once into the program's memory, and Rust frees its own.
+- A result `String` or `Array<T>` of 4 KB or more stays where Rust put it, in a program that `vyrn build` makes. It is an array as any other, and Rust frees it after the program has released it, at the latest before the next call that returns one. A smaller one is copied, and so is every one in `vyrn run` and with `--clang`. `vyrn.json` can leave the allocator to a crate ([tooling.md](tooling.md), Packages), and then each is copied too.
 - A record is the crate's struct if one has its name, and otherwise a struct that `std/foreign/rust` writes, which the project's own Rust files call `crate::Name`. Where Rust orders the fields in another way, the record is refused and the message says what to change: `#[repr(C)]`, or the fields in Rust's order.
 - A function parameter is a closure, which fits `impl Fn`, `impl FnMut` and `impl FnOnce`. It may return a `String`. rustc refuses a crate that keeps it or gives it to another thread. A `&dyn Fn` or a `Box<dyn Fn>` needs a line of the project's own Rust, under `sources`.
 - With `effects waits`, rustc refuses, at the declaration's line, a type of the crate that may not cross to another thread, such as one that holds an `Rc`.

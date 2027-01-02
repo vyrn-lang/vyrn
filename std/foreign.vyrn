@@ -129,10 +129,16 @@ export type ReturnedPointer = { export of: String, export owned: Bool }
 /// A text in the library's memory, written as `KeptElements` is.
 export type KeptText = {}
 
-/// An array in the library's memory, as five numbers of 64 bits: the address of its elements, how
+/// An array in the library's memory, as seven numbers of 64 bits: the address of its elements, how
 /// many they are, how many bytes they take, the address of the function that gives the memory back
-/// to the library, and a number for it. The program copies the elements and then calls
-/// `void give(void* address, uint64_t count, uint64_t number)`, unless its address is 0.
+/// to the library, a number for it, how many bytes before the elements are the program's to
+/// write, and 1 if this is a text that is UTF-8 for certain, which the program checks otherwise.
+/// They all start as 0.
+///
+/// The program copies the elements and then calls
+/// `void give(void* address, uint64_t count, uint64_t number)`, unless its address is 0. If there
+/// are 40 bytes before the elements, a native program may use the array where it is, as its own. It
+/// calls `give` later then, at the latest before the next call that returns an array or a text.
 export type KeptElements = { export kind: PlaceKind }
 
 /// A value that a library hands back.

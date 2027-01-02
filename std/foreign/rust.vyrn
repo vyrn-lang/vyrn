@@ -69,6 +69,8 @@ type Parts = {
     link: Array<String>,
     /// Whether a crate is a folder, whose files only Cargo knows.
     local: Bool,
+    /// Whether a crate brings the allocator.
+    allocates: Bool,
 }
 
 /// Writes the Rust that calls `lib` and builds it with its crates.
@@ -81,6 +83,8 @@ type Parts = {
 ///   crate are there without one
 /// - `features`: features of the first crate, or of another one as in `tokio/net`
 /// - `link`: the system's libraries, as `-l` takes them
+/// - `allocator`: `crate` if a crate brings the allocator, such as one over mimalloc. Every result is
+///   copied then.
 export gen fn library(lib: ForeignLibrary) -> Translation {
     let mut p = Parts {
         crates: "",
@@ -90,6 +94,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
         features: [],
         link: [],
         local: false,
+        allocates: false,
     }
     let mut first = ""
     for s in lib.settings {
@@ -127,10 +132,16 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
                 for u in s.values { p.named = "\{p.named}#[allow(unused_imports)] use \{u};\n" }
             }
             "features" => { p.features = s.values.copy() }
+            "allocator" => {
+                if s.values != ["crate"] {
+                    return refusedLibrary("`allocator` is `crate` or is left out")
+                }
+                p.allocates = true
+            }
             "link" => { p.link = s.values.map(l -> "-l\{l}") }
             _ => {
                 return refusedLibrary(
-                    "`\{s.name}` is no key of a Rust library (crate, sources, use, features, link)",
+                    "`\{s.name}` is no key of a Rust library (crate, sources, use, features, link, allocator)",
                 )
             }
         }
@@ -139,20 +150,23 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     for f in p.features {
         on.push(quoted(if f.contains("/") { f.copy() } else { "\{first}/\{f}" }))
     }
-    if lib.loaded { on.push(quoted("loaded")) }
+    if lib.loaded { on.push(quoted("loaded")) } else if !p.allocates { on.push(quoted("room")) }
     for c in lib.calls {
         if let Some(why) = refused(c) {
             return refusedAt(c.file, c.line, why)
         }
     }
-    return match readFile("std/foreign/rust.rs") {
-        Ok(helpers) => steps(lib, p, String.join(on, ", "), helpers),
-        Err(e) => refusedLibrary("its helpers cannot be read: \{e}"),
+    let Ok(helpers) = readFile("std/foreign/rust.rs") else {
+        return refusedLibrary("its helpers cannot be read")
     }
+    let Ok(memory) = readFile("std/foreign/rust-memory.rs") else {
+        return refusedLibrary("the memory of its helpers cannot be read")
+    }
+    return steps(lib, p, String.join(on, ", "), helpers, memory)
 }
 
 /// The step that builds the package of `lib`, whose features are `on`.
-fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translation {
+fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String, memory: String) -> Translation {
     let package = """
         [package]
         name = "vyrn-\{lib.name}"
@@ -164,12 +178,18 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
 
         [features]
         loaded = []
+        room = ["dep:vyrn-memory"]
         default = [\{on}]
 
         [dependencies]
+        vyrn-memory = { path = "memory", optional = true }
         \{p.crates}
         [profile.release]
         panic = "unwind"
+
+        # One object, which a program with two libraries links once.
+        [profile.release.package.vyrn-memory]
+        codegen-units = 1
 
         [workspace]
         """
@@ -221,6 +241,11 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         offline: ["--offline"],
         files: [
             WrittenFile { name: "Cargo.toml", text: package },
+            WrittenFile {
+                name: "memory/Cargo.toml",
+                text: "[package]\nname = \"vyrn-memory\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+            },
+            WrittenFile { name: "memory/src/lib.rs", text: memory.copy() },
             WrittenFile { name: "src/vyrn.rs", text: helpers.copy() },
             WrittenFile { name: "src/lib.rs", text: code },
         ],

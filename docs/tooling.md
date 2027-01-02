@@ -911,7 +911,7 @@ A Rust library names its crates:
 `mine@./rust`. `sources` are Rust files of the project, each a module whose public functions the
 program can call too. `use` brings in more paths, such as `regex::bytes::Regex`: the public items
 at the top of a crate are there without one. `features` turns on features of the first crate, or
-of another one as in `tokio/net`, and `link` is as for C. It needs Cargo and clang on `PATH`.
+of another one as in `tokio/net`, and `link` is as for C. `"allocator": "crate"` leaves the allocator to a crate that brings one. It needs Cargo and clang on `PATH`.
 
 The first build writes `<library>.cargo.lock` beside `vyrn.json`, which pins every crate by version
 and hash. Commit it. To take newer versions, delete it.

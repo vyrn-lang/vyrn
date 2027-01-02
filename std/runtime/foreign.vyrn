@@ -6,15 +6,16 @@
 export module to "./foreign", "std/runtime/foreign-work"
 
 import { panic } from "std/assert"
-import { malloc } from "std/runtime"
+import { audited, leftBlock, malloc } from "std/runtime"
 import { Addr } from "std/runtime/address"
 import { adopt, store64At } from "std/runtime/memory"
 import { stringFromBytes } from "std/text"
 
-/// A text or an array of `T` that stands in the library's own memory, in the five numbers that
+/// A text or an array of `T` that stands in the library's own memory, in the numbers that
 /// `KeptElements` of `std/foreign` lists: the address, the count of elements, their bytes, the
-/// function that gives them back or 0, and a number for it.
-export type Handed<T> = { export words: Array<Int64, 5> }
+/// function that gives them back or 0, a number for it, the room before them, and
+/// whether they are UTF-8 for certain.
+export type Handed<T> = { export words: Array<Int64, 7> }
 
 /// Moves `x` into the block at `at`.
 intrinsic fn blockPut<T>(at: Addr, x: consume T)
@@ -28,18 +29,44 @@ extern "vyrn" fn vyrn_take(
     to: modify Array<UInt8>,
 )
 
+/// Makes the elements at `at` an array of the program where they stand, and answers the address of
+/// its block. 0 if the code of this program reads no memory but its own.
+extern "vyrn" fn vyrn_adopt(at: Int64, count: Int64, release: Int64, number: Int64) -> Int64
+
+/// Gives the block at `block` that `vyrn_adopt` made back to its library.
+extern "vyrn" fn vyrn_disown(block: Int64)
+
 /// Copies `bytes` into memory of the library's own and answers the address, as `Callback` of
 /// `std/foreign` says.
 extern "vyrn" fn vyrn_give(bytes: Array<UInt8>) -> Int64
 
-/// The place where the library says what it keeps.
+/// The place where the library says what it keeps. Before the library makes more, it gets back what
+/// the program has freed.
 export fn nothingKept<T>() -> Handed<T> {
-    return Handed { words: [0, 0, 0, 0, 0] }
+    let mut left = leftBlock()
+    while left != 0 {
+        vyrn_disown(Int64(left))
+        left = leftBlock()
+    }
+    return Handed { words: [0, 0, 0, 0, 0, 0, 0] }
 }
 
-/// An array of the program's own with the elements of `kept`, which goes back to the library.
+/// An array of the program with the elements of `kept`.
 export fn taken<T>(kept: Handed<T>) -> Array<T> {
+    return adopt(takenBlock(kept))
+}
+
+/// The block of an array with the elements of `kept`: the library's own where that can be, and
+/// otherwise a copy. Before the elements, a block takes 40 bytes: what gives it back, its class and
+/// the header of the array.
+fn takenBlock<T>(kept: Handed<T>) -> Addr {
     let (at, count, size) = (kept.words[0], kept.words[1], kept.words[2])
+    if kept.words[5] >= 40 && !audited() {
+        let block = vyrn_adopt(at, count, kept.words[3], kept.words[4])
+        if block != 0 {
+            return Addr(block)
+        }
+    }
     let block = malloc(16 + size)
     store64At(block, "Array.len", UInt64(size))
     store64At(block, "Array.cap", UInt64(size))
@@ -50,12 +77,15 @@ export fn taken<T>(kept: Handed<T>) -> Array<T> {
     blockPut(block, bytes)
     store64At(block, "Array.len", UInt64(count))
     store64At(block, "Array.cap", UInt64(count))
-    return adopt(block)
+    return block
 }
 
 /// `taken` as text. Bytes that are not UTF-8 end the program, and the message names the function
 /// `name` that gave them: a declaration that says `Array<UInt8>` takes them as they are.
 export fn takenText(kept: Handed<UInt8>, name: String) -> String {
+    if kept.words[6] == 1 {
+        return adopt(takenBlock(kept))
+    }
     return match stringFromBytes(taken(kept)) {
         Ok(s) => s,
         Err(e) => panic("the text that \{name} gives is not UTF-8: \{e}"),
@@ -65,7 +95,7 @@ export fn takenText(kept: Handed<UInt8>, name: String) -> String {
 /// A copy of the `count` elements of `size` bytes at `at`, which a library lends to a function of
 /// the program.
 export fn lent<T>(at: Int64, count: Int64, size: Int64) -> Array<T> {
-    let kept: Handed<T> = Handed { words: [at, count, size, 0, 0] }
+    let kept: Handed<T> = Handed { words: [at, count, size, 0, 0, 0, 0] }
     return taken(kept)
 }
 
