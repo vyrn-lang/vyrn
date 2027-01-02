@@ -701,7 +701,7 @@ test "a response says its length, and a HEAD has no body" {
         .with("Set-Cookie", "b=2")
     assertEq(
         String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
+        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assert(
         String.fromBytesOr(responseBytes(r.copy(), true, false), "")
@@ -746,7 +746,7 @@ test "only the server writes the lines that frame a response" {
         .with("Content-Length", "999")
         .with("transfer-encoding", "chunked")
         .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
-    let framed = "Content-Type: text/plain\r\nX-A: 1\r\n"
+    let framed = "Content-Type: text/plain; charset=utf-8\r\nX-A: 1\r\n"
     assertEq(
         String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
         "HTTP/1.1 200 OK\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
