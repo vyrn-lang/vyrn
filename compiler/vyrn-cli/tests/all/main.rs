@@ -104,6 +104,7 @@ mod stdproofs;
 mod stdrows;
 mod stdsyntax;
 mod stores;
+mod streams;
 mod strpred;
 mod surface;
 mod swaps;

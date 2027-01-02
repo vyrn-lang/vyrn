@@ -25,5 +25,6 @@ is not seen.
 fn args() -> Array<String> effects args
 ```
 
-The command line after the program's name, one element for each argument.
+The command line after the program's name, one element for each argument. A
+byte that is not UTF-8 becomes U+FFFD.
 `std/cli` reads options from it.

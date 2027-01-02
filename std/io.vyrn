@@ -1,7 +1,8 @@
 /// Standard input, output and error: `print` and `printError` write a value and a newline,
 /// and `readLine` reads a line.
 
-/// Writes `x` and a newline to standard output. `x` is a number, a `Bool`, a
+/// Writes `x` and a newline to standard output. If it cannot be written, as on a full
+/// disk, the program stops with a message. `x` is a number, a `Bool`, a
 /// `String`, or a value of any type with `Show`, which a type has if each of
 /// its fields has it.
 export intrinsic fn print<T: Show>(x: T) effects writeOutput
@@ -13,5 +14,7 @@ export intrinsic fn printError(line: String) effects writeOutput
 /// Writes the bytes of `b` to standard output as they are, with no newline.
 export intrinsic fn writeStdout(b: Array<UInt8>) effects writeOutput
 
-/// The next line of standard input without its line break, or `None` at the end.
+/// The next line of standard input without its line break, or `None` at the end. What was
+/// printed is shown before it waits. A line that is not UTF-8 stops the program, as does an
+/// input that cannot be read.
 export intrinsic fn readLine() -> Option<String> effects readInput

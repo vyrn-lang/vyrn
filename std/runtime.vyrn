@@ -1324,31 +1324,42 @@ fn drain(fd: Int32, p: Addr, n: Addr) -> Int32 {
     return 0
 }
 
+/// Writes to standard output. A reader that left ends the program as a shell's SIGPIPE
+/// does, and bytes that a full disk refuses stop it, so no result is lost in silence. A
+/// worker's `print` is refused (`badf`, 8) and is no failure.
+fn drainOutput(p: Addr, n: Addr) {
+    match drain(1, p, n) {
+        0 | 8 => {}
+        64 => procExit(141),
+        _ => panic("standard output could not be written"),
+    }
+}
+
 /// `write_all`: the one place bytes leave a program. Zero when every byte
-/// arrived, non-zero when `drain` gave up. A write to fd 1 that fits the buffer
+/// arrived, non-zero when `drain` gave up, which is about `fd` alone: a caller
+/// that writes a file never hears of standard output's failure. A write to fd 1 that fits the buffer
 /// is gathered; any other write flushes the buffer first, so order holds
 /// against stderr and files. A trap writes fd 2 before exiting, which flushes;
 /// `_start` flushes with a zero-length write to fd 2.
 export fn writeAll(fd: Int32, p: Addr, n: Addr) -> Int32 {
     let base = heapBase()
     let buffered = fd == 1 && UAddr(n) < 4096
-    let mut st: Int32 = 0
     let pos = Addr(load32At(base, "Heap.outLen"))
     if pos != 0 && (!buffered || UAddr(pos + n) > 4096) {
         store32At(base, "Heap.outLen", 0)
-        st = drain(1, partAt(base, "Heap.out"), pos)
+        drainOutput(partAt(base, "Heap.out"), pos)
     }
     if buffered {
         let at = Addr(load32At(base, "Heap.outLen"))
         copy(partAt(base, "Heap.out") + at, p, n)
         store32At(base, "Heap.outLen", UInt32(at + n))
-    } else {
-        let s2 = drain(fd, p, n)
-        if s2 != 0 {
-            st = s2
-        }
+        return 0
     }
-    return st
+    if fd == 1 {
+        drainOutput(p, n)
+        return 0
+    }
+    return drain(fd, p, n)
 }
 
 /// `print_str`: the bytes, then a newline.
@@ -1532,6 +1543,37 @@ export fn randomSeedV(fixedSeed: Addr) -> Int64 {
     return Int64(load64(out))
 }
 
+/// `n` bytes of the host at `e` as a String, with U+FFFD for each byte that is not
+/// UTF-8: a file's name or an argument can hold any byte, and a String cannot.
+fn hostText(e: Addr, n: Addr) -> Addr {
+    let table = utf8Table()
+    if utf8Valid(e, n, table) {
+        return strCopy(e, n)
+    }
+    let out = strNew(n * 3, n * 3)
+    let mut to = out + 16
+    let mut i: Addr = 0
+    while i < n {
+        let mut len: Addr = 1
+        while len <= 4 && i + len <= n && !utf8Valid(e + i, len, table) {
+            len = len + 1
+        }
+        if len > 4 || i + len > n {
+            store8(to, 0xef)
+            store8(to + 1, 0xbf)
+            store8(to + 2, 0xbd)
+            to = to + 3
+            len = 1
+        } else {
+            copy(to, e + i, len)
+            to = to + len
+        }
+        i = i + len
+    }
+    store64At(out, "Array.len", UInt64(Int64(to - out - 16)))
+    return out
+}
+
 /// `args`: `argv[1..]` as the block of an `Array<String>`. WASI's
 /// contiguous pointer array becomes the elements; each element is copied
 /// into its own String, ascending from `argv[1]` into slot 0, so each slot is
@@ -1550,9 +1592,7 @@ fn argsAt() -> Addr {
     let mut i: Addr = 1
     while UAddr(i) < UAddr(cnt) {
         let e = loadAddr(ptrs + (i << addrShift()))
-        let n = strLen(e)
-        let c = strNew(n, n)
-        copy(c + 16, e, n)
+        let c = hostText(e, strLen(e))
         storeAddr(ptrs + ((i - 1) << addrShift()), c)
         i = i + 1
     }
@@ -1570,11 +1610,13 @@ export fn argsV() -> Array<String> {
     return adopt(argsAt())
 }
 
-/// `read_line`: `readLine()`. `None` at EOF and for a line that is not UTF-8 by `utf8Table`. Each pass scans the stdin buffer
-/// for `\n` and moves the run with one `copy`. `fd_read` refills 4,096 bytes
+/// `read_line`: `readLine()`. `None` at EOF alone: a failed read and a line
+/// that is not UTF-8 by `utf8Table` stop the program, so neither looks like the end.
+/// What `print` gathered goes out before a read, which may wait for a person's answer
+/// to it. Each pass scans the stdin buffer for `\n` and moves the run with one `copy`. `fd_read` refills 4,096 bytes
 /// when the buffer is spent; the initial zero state reads as spent. The line
 /// buffer is made at the first byte, so EOF allocates nothing; it starts at 64
-/// and doubles until the line fits. A trailing `\r` goes with the `\n`, so
+/// and doubles until the line fits. A `\r` before the `\n` goes with it, so
 /// Windows and POSIX pipes read alike.
 /// The payload is the buffer, adopted as the String.
 export fn readLineV() -> Option<String> {
@@ -1585,18 +1627,18 @@ export fn readLineV() -> Option<String> {
     let mut cap: Addr = 64
     let mut buf: Addr = 0
     let mut len: Addr = 0
+    let mut nl = false
     while true {
         if UAddr(pos) >= UAddr(end) {
+            writeAll(2, base, 0)
             let iov = partAt(base, "Heap.scratch")
             storeAddrAt(iov, "Transfer.at", inBuf)
             storeAddrAt(iov, "Transfer.len", 4096)
             storeAddrAt(iov, "Transfer.done", 0)
-            // An error and an empty read both answer EOF, and neither may
-            // leave the buffer looking full.
-            end = 0
-            if fdRead(0, iov, 1, partAt(iov, "Transfer.done")) == 0 {
-                end = loadAddrAt(iov, "Transfer.done")
+            if fdRead(0, iov, 1, partAt(iov, "Transfer.done")) != 0 {
+                panic("standard input could not be read")
             }
+            end = loadAddrAt(iov, "Transfer.done")
             pos = 0
             store32At(base, "Heap.inLen", UInt32(end))
             if end == 0 {
@@ -1607,7 +1649,6 @@ export fn readLineV() -> Option<String> {
             buf = strNew(0, cap)
         }
         let from = pos
-        let mut nl = false
         while UAddr(pos) < UAddr(end) {
             let c = load8(inBuf + pos)
             if c == '\n' {
@@ -1637,13 +1678,12 @@ export fn readLineV() -> Option<String> {
     if buf == 0 {
         return None
     }
-    if len != 0 && load8(buf + 15 + len) == '\r' {
+    if nl && len != 0 && load8(buf + 15 + len) == '\r' {
         len = len - 1
     }
     store64At(buf, "Array.len", UInt64(len))
     if !utf8Valid(buf + 16, len, utf8Table()) {
-        free(buf)
-        return None
+        panic("a line of standard input is not valid UTF-8")
     }
     return Some(adopt(buf))
 }

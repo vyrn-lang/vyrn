@@ -1672,7 +1672,7 @@ extern "regex" impl Regex {
 | `args()`, from `std/env` | `Array<String>`: the arguments after the program name. |
 | `env(name)`, from `std/env` | `Option<String>`: an environment variable, `None` where it is not set. An artifact for a page may not read one. |
 | `exit(code)`, from `std/process` | `Never`: ends the program with `code` modulo 256. No later code runs, and what was printed is written first. |
-| `readLine()`, from `std/io` | `Option<String>`: the next line of standard input, `None` at the end. |
+| `readLine()`, from `std/io` | `Option<String>`: the next line of standard input, `None` at the end. What was printed is shown first. Input that cannot be read or is not UTF-8 stops the program. |
 | `readFile(p)`, `readFileBytes(p)` | `Result<String, FileError>`, `Result<Array<UInt8>, FileError>`. |
 | `writeFile(p, b)` | `Result<Bool, FileError>`. `b` is text or bytes. A file that is there is truncated first. |
 | `appendFile(p, b)` | `Result<Bool, FileError>`. `b` is text or bytes. Writes at the end; a missing file is created. |

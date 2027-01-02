@@ -344,7 +344,9 @@ fn main() -> ExitCode {
 type Outcome = Result<ExitCode, ExitCode>;
 
 fn real_main() -> ExitCode {
-    let mut args: Vec<String> = std::env::args().collect();
+    let mut args: Vec<String> = std::env::args_os()
+        .map(|a| a.to_string_lossy().into_owned())
+        .collect();
     match dispatch(&mut args) {
         Ok(code) | Err(code) => code,
     }

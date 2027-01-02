@@ -179,7 +179,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/cli` | `@cli`, a generator annotation: the record type it sits on gets `parse<Name>(argv) -> Validation<Name>` and `help<Name>()`. A field is a `Bool` switch or any type that implements `Parse` (`std/parse`), `@Opt { short }` names a short flag, and each value is validated by its own type. |
 | `std/test/benchmark` | The harness `vyrn bench` links; no program imports it. |
 | `std/assert` | `panic(msg)`, and `assert(c)` and `assertEq(a, b)`, legal only in a `test` block. Each check fails the test with `assertion failed at line N`, the line of its call; `assertEq` adds both sides as `toString` renders them. |
-| `std/io` | `print(x)`: `x` and a newline on standard output. `writeStdout(bytes)`: raw bytes there. `readLine()`: the next line of standard input, or `None` at the end. |
+| `std/io` | `print(x)`: `x` and a newline on standard output. `writeStdout(bytes)`: raw bytes there. `readLine()`: the next line of standard input, or `None` at the end; it stops the program on input that is not UTF-8. |
 | `std/env` | `args()`, the program's arguments, and `env(name)`, an environment variable's value or `None`. An artifact for a page may call neither. |
 | `std/dotenv` | `readEnvFile(path)` and `parseEnvFile(text)`: the variables a `.env` file sets, as a `Map<String, String>`, or a sentence with the number of the line that sets none. |
 | `std/process` | `runCommand(Command.of(program, args))` starts a program and waits for its `CommandOutput` or a `CommandError`; the `Command` also holds its folder, variables and input. `stopSignal()` waits for Ctrl+C or SIGTERM. Both need the `process` capability, which a page's artifact lacks. `exit(code)` ends the program. |

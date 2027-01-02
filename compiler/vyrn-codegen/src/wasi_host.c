@@ -66,6 +66,7 @@
 #define E_ISDIR 31
 #define E_NOENT 44
 #define E_NOTDIR 54
+#define E_PIPE 64
 #define E_XDEV 75
 #define E_NOTCAPABLE 76
 #define OFLAGS_CREAT 1
@@ -353,6 +354,7 @@ static int wasi_errno(int e) {
         case EEXIST: return E_EXIST;
         case EISDIR: return E_ISDIR;
         case ENOTDIR: return E_NOTDIR;
+        case EPIPE: return E_PIPE;
         default: return E_IO;
     }
 }
@@ -506,7 +508,8 @@ uint32_t w2c_wasi__snapshot__preview1_fd_write(struct w2c_wasi__snapshot__previe
     }
     for (uint32_t i = 0; i < n; i++) {
         const struct iov* iov = mem_at(iovs + i * sizeof *iov, sizeof *iov);
-        if (iov->len && !write_all(os, mem_at(iov->at, iov->len), iov->len)) return E_IO;
+        if (iov->len && !write_all(os, mem_at(iov->at, iov->len), iov->len))
+            return wasi_errno(errno);
     }
     return wr(nwritten, total) ? E_SUCCESS : E_BADF;
 }

@@ -285,6 +285,7 @@ const IO: i32 = 29;
 const ISDIR: i32 = 31;
 const NOENT: i32 = 44;
 const NOTDIR: i32 = 54;
+const PIPE: i32 = 64;
 const XDEV: i32 = 75;
 const NOTCAPABLE: i32 = 76;
 
@@ -416,6 +417,7 @@ fn errno(e: &std::io::Error) -> i32 {
         IsADirectory => ISDIR,
         NotADirectory => NOTDIR,
         CrossesDevices => XDEV,
+        BrokenPipe => PIPE,
         _ => IO,
     }
 }
@@ -524,32 +526,32 @@ fn link<X: 'static, A: Address>(
                 };
                 bytes.extend_from_slice(c);
             }
-            let ok = match (fd, &host.console) {
+            let wrote = match (fd, &host.console) {
                 (1 | 2, Some(console)) => {
                     console(fd, &bytes);
-                    true
+                    Ok(())
                 }
                 (1, _) => match &mut host.stdout {
                     Some(buf) => {
                         buf.extend_from_slice(&bytes);
-                        true
+                        Ok(())
                     }
                     None => {
                         let mut o = std::io::stdout().lock();
-                        o.write_all(&bytes).and_then(|()| o.flush()).is_ok()
+                        o.write_all(&bytes).and_then(|()| o.flush())
                     }
                 },
                 (2, _) => {
                     host.write_err(&bytes);
-                    true
+                    Ok(())
                 }
                 _ => match host.files.get_mut(&fd) {
-                    Some(f) => f.write_all(&bytes).is_ok(),
+                    Some(f) => f.write_all(&bytes),
                     None => return BADF,
                 },
             };
-            if !ok {
-                return IO;
+            if let Err(e) = wrote {
+                return errno(&e);
             }
             match A::put(data, nwritten.at(), bytes.len()) {
                 Some(()) => SUCCESS,

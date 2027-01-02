@@ -79,6 +79,8 @@ With a field `level: Level`, the value `mid` is refused, and the message names t
 
 [countlines](../../guide/countlines.vyrn)
 
+A question you `print` appears before `readLine` waits for its answer. Input that is not UTF-8 text stops the program with a message.
+
 ## Output and exit code {#output}
 
 Results and messages go to different places:
