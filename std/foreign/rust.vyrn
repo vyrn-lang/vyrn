@@ -249,10 +249,8 @@ fn system(host: String) -> Array<String> {
             "-Wl,-dead_strip",
             "-lSystem",
             "-liconv",
-            "-framework",
-            "CoreFoundation",
-            "-framework",
-            "Security",
+            "-Wl,-framework,CoreFoundation",
+            "-Wl,-framework,Security",
         ],
         _ => ["-Wl,--gc-sections", "-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     }
