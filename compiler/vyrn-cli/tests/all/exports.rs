@@ -316,17 +316,7 @@ fn openapi_document_is_wellformed_and_deterministic() {
         .and_then(|r| r.as_str());
     assert_eq!(req_ref, Some("#/components/schemas/IdReq"));
     assert_eq!(ref_of(op, "200"), "#/components/schemas/UserResult");
-    assert!(
-        op.get("responses")
-            .and_then(|r| r.get("422"))
-            .and_then(|c| c.get("content"))
-            .and_then(|c| c.get("application/json"))
-            .and_then(|c| c.get("schema"))
-            .and_then(|s| s.get("properties"))
-            .and_then(|p| p.get("issues"))
-            .is_some(),
-        "422 Issues shape"
-    );
+    assert_eq!(ref_of(op, "422"), "#/components/schemas/RpcIssues");
     let schemas = v
         .get("components")
         .and_then(|c| c.get("schemas"))
@@ -1151,5 +1141,72 @@ fn sdl_references_are_valid(body: &str) {
                 line.trim()
             );
         }
+    }
+}
+
+/// Each procedure has the responses its router gives, and a rule that calls a function is a
+/// comment in its schema, not an error.
+#[test]
+fn an_openapi_document_says_what_the_router_answers() {
+    let dir = fixture();
+    write(
+        &dir.join("a.vyrn"),
+        r#"fn prime(n: Int64) -> Bool {
+    return n == 2 || n == 3
+}
+
+export type Prime = Int64 where isPrime: prime(value)
+
+export type Book = { export p: Prime }
+
+export fn add(req: Book) -> Book {
+    return req.copy()
+}
+
+export mut fn reset() {}
+"#,
+    );
+    write(
+        &dir.join("t.vyrn"),
+        r#"import { openapi } from "std/web/openapi"
+import { rpcServer } from "std/web/rpc"
+import { openapiJson } from openapi("./a")
+import { rpcHandle } from rpcServer("./a")
+import { Request } from "std/http"
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    print(openapiJson())
+    for path in ["/rpc/add", "/rpc/reset"] {
+        let asked = Request {
+            method: "POST",
+            path: path.copy(),
+            query: "",
+            headers: [:],
+            body: bytes("{\"p\":\"x\"}"),
+        }
+        if let Some(r) = rpcHandle(asked) {
+            print("\{r.status} \{r.bodyText() ?? ""}")
+        }
+    }
+    return 0
+}
+"#,
+    );
+    let out = run(&dir.join("t.vyrn"));
+    let mut said = out.lines().rev();
+    assert_eq!(said.next(), Some("204 "));
+    let refused = said.next().expect("the refusal");
+    for field in ["\"issues\"", "\"path\"", "\"rule\"", "\"values\""] {
+        assert!(refused.contains(field) && out.contains(field), "{refused}");
+    }
+    let doc: String = out.split_whitespace().collect();
+    for want in [
+        r#""/rpc/reset":{"post":{"operationId":"reset","responses":{"204":{"description":"success,withnobody"}}}}"#,
+        r##""422":{"description":"requestvalidationfailed","content":{"application/json":{"schema":{"$ref":"#/components/schemas/RpcIssues"}}}}"##,
+        r#""required":["path","rule","values"]"#,
+        r#""Prime":{"$id":"Prime","$schema":"https://json-schema.org/draft/2020-12/schema","type":"integer","$comment":"constrainedby:prime(..)"}"#,
+    ] {
+        assert!(doc.contains(want), "{want}\n{out}");
     }
 }
