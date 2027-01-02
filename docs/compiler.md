@@ -1422,6 +1422,31 @@ into a new host, which the cache keeps, and `vyrn-x64` calls each function direc
 `--clang`, `wasi_host_c` writes each call. `vyrn run` links the objects into a shared library
 and calls it through `dlopen`, one call at a time.
 
+### A module as a library
+
+`exports::of` writes a second root for an artifact with the target `library`. That module imports
+what the entry exports and has one `extern fn __vyrn_export_k` of plain numbers for each function,
+so the checks of a parameter's rules are those of any call. A record with a rule is read as a twin
+without it, and making the record from the twin checks the rule. A result that is no number
+goes to the caller through `vyrn_hand` of `std/runtime/foreign` before the function ends, and the
+caller copies it from there.
+
+`vyrn_x64::program::piece` writes the machine code of that module with no host and no address in
+it: a head, the code, its data, and a table of the functions. It calls its host through jumps
+behind its end, which the package writes. Each function takes the instance and one array of
+words, so the package needs no rule of any system's calls. It answers 1 if the code gave up:
+the host's `trap` and `proc_exit` call `give_up`, which puts the stack back to where the call
+began. Memory stays as it was at that moment, and a `modify` parameter may have left a header of
+module state that points to a freed block. So `rust-program.rs` starts a program with no mutable
+module state again (`exports::keeps_state`), and one with such state is spent. There, `Fn_::begins`
+writes a call of `vyrn_begin` between the checks of the parameters' rules and the call of the
+function: a failure before it frees the copied arguments through the last function of the root, and
+the value goes on.
+
+`exports` of the module `by` gets the functions, the records and the code as the value
+`ExportedLibrary`. `std/foreign/rust` writes the code as assembly text and adds `rust-program.rs`, a
+small host: the memory, with room around it as in `program.h`, and the functions the code calls.
+
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is

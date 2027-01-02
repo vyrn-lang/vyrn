@@ -1,6 +1,7 @@
 # std/foreign/rust
 
-Builds the Rust crates that `vyrn.json` names, and calls their functions.
+Builds the Rust crates that `vyrn.json` names and calls their functions, and makes a crate of a
+Vyrn module.
 
 It writes one Rust function per call and a package that holds them, and Cargo fetches the crate
 and builds both. So rustc holds each declaration to the crate, at the declaration's line.
@@ -24,3 +25,17 @@ The keys it reads, each a string or an array of strings:
   crate are there without one
 - `features`: features of the first crate, or of another one as in `tokio/net`
 - `link`: the system's libraries, as `-l` takes them
+- `allocator`: `crate` if a crate brings the allocator, such as one over mimalloc. Every result is
+  copied then.
+
+## exports
+
+```vyrn
+fn exports(lib: ExportedLibrary) -> Translation
+```
+
+Writes a crate with the functions and records of `lib`.
+
+The crate is Rust alone and holds the machine code for every system it runs on, so Cargo builds it
+with no other tool. For `"pricing"` its type is `Pricing`, whose methods are the functions. Each
+returns a `Result`, and a check that fails in the Vyrn code is its `Err`.

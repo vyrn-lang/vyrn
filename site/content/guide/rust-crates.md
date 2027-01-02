@@ -135,4 +135,4 @@ The record `Span` is declared in Vyrn alone, and the Rust file uses it as `crate
 - A call that runs on another thread cannot be stopped. A cancelled task ends when the call returns.
 - A program with a crate needs Cargo to build, and to run with `vyrn run`. On Windows it needs `clang` too. It cannot be built for WebAssembly.
 
-See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.json`.
+See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.json`. To use Vyrn code in a Rust program, see [Vyrn in a Rust program](/guide/vyrn-in-rust.html).

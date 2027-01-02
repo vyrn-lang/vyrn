@@ -1,5 +1,8 @@
 /// What `app` calls: a function for each way a value crosses.
 
+import { panic } from "std/assert"
+import { now } from "std/time"
+import { randomSeed } from "std/random"
 import { print } from "std/io"
 import { Share, Spot } from "./area"
 
@@ -32,7 +35,18 @@ export fn howOften() -> Int64 { return calls }
 
 export fn forget() { calls = 0 }
 
-export fn every(a: Int8, b: UInt8, c: Int16, d: UInt32, e: UInt64, f: Float32, g: Float64, h: Bool, i: Int32, j: Int64) -> String {
+export fn every(
+    a: Int8,
+    b: UInt8,
+    c: Int16,
+    d: UInt32,
+    e: UInt64,
+    f: Float32,
+    g: Float64,
+    h: Bool,
+    i: Int32,
+    j: Int64,
+) -> String {
     return "\{a} \{b} \{c} \{d} \{e} \{f} \{g} \{h} \{i} \{j}"
 }
 
@@ -102,4 +116,28 @@ export fn large(n: Int64) -> Array<Int64> {
     let mut out: Array<Int64> = []
     for i in 0..n { out.push(i) }
     return out
+}
+
+/// The clock and random numbers come from the system.
+export fn ticket() -> Int64 { return now() ^ randomSeed() }
+
+let mut xs: Array<Int64> = []
+
+fn small(i: Int64) -> Int64 {
+    if i == 13 { panic("13 is refused") }
+    return i
+}
+
+fn pushAll(to: modify Array<Int64>, n: Int64) {
+    for i in 0..n { to.push(small(i)) }
+}
+
+/// Fails in the middle of a change if `n` is more than 13.
+export fn fill(n: Int64) { pushAll(xs, n) }
+
+export fn filled() -> Int64 { return xs.length }
+
+/// Its last rule fails after the arguments before it are made.
+export fn both(p: Parcel, all: Array<Int64>, t: String, n: Int64 where value > 0) -> Int64 {
+    return p.line.count + all.length + t.byteLength + n
 }

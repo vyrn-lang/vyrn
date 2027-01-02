@@ -744,6 +744,8 @@ export gen fn exports(lib: ExportedLibrary) -> Translation {
         names.push(name)
     }
     let of = pascal(lib.name)
+    // Two functions stand before those of the library, and the one that frees after them.
+    let freed = if lib.state { "Some(\{2 + lib.functions.length})" } else { "None" }
     if lib.records.any(r -> r.name == of || r.name == "Failed") {
         return refusedLibrary(
             "`\{lib.file}` exports a record with the name of a type of the crate, `\{of}` or `Failed`",
@@ -801,7 +803,7 @@ export gen fn exports(lib: ExportedLibrary) -> Translation {
                 "impl \{of} {",
                 "    /// Takes the memory and sets the state to its start.",
                 "    pub fn new() -> Result<\{of}, Failed> {",
-                "        program::Program::new().map(\{of})",
+                "        program::Program::new(\{freed}).map(\{of})",
                 "    }",
                 "",
                 "\{methods}}",
@@ -828,8 +830,11 @@ fn host(name: String) -> Option<String> {
         "w2c_wasi__snapshot__preview1_proc_exit" => Some("proc_exit"),
         "w2c_wasi__snapshot__preview1_clock_time_get" => Some("clock"),
         "w2c_wasi__snapshot__preview1_random_get" => Some("random"),
+        "w2c_wasi__snapshot__preview1_environ_sizes_get" => Some("no_names"),
+        "w2c_wasi__snapshot__preview1_environ_get" => Some("names"),
         "vyrn_x64_c_vyrn_hand" => Some("hand"),
         "vyrn_x64_c_vyrn_take" => Some("take"),
+        "vyrn_x64_c_vyrn_begin" => Some("begin"),
         "vyrn_x64_c_vyrn_adopt" => Some("adopt"),
         _ => None,
     }

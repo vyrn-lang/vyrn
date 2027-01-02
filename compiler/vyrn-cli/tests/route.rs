@@ -515,6 +515,37 @@ fn main() -> Int64 {
     }
 }
 
+/// The division ends the program on each way, so the arm of the `parallel` loop that starts
+/// threads stands at the end of the function. It goes on to the `print`, as the other arm does.
+#[test]
+fn a_quick_build_comes_back_from_an_arm_it_set_aside() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let dir = scratch("quick-aside");
+    let path = dir.join("aside.vyrn");
+    std::fs::write(
+        &path,
+        "import { print } from \"std/io\"
+import { Cpu, Kernels } from \"std/gpu/kernels\"
+
+fn main() -> Int64 {
+    let mut a: Array<Int64> = [1]
+    let none = a.length - 1
+    parallel i in Cpu.threads().lanes(a.length) {
+        a[i] = 3
+    }
+    print(a)
+    print(3 % none)
+    return 0
+}
+",
+    )
+    .unwrap();
+    quick_build_is_whole(&path);
+}
+
 /// Builds the program at `path` with `--quick` and holds it against `vyrn run`. Returns the
 /// folder of `built.exe`.
 fn quick_build_is_whole(path: &Path) -> Scratch {

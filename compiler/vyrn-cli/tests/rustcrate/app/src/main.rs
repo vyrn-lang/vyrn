@@ -1,3 +1,4 @@
+use plain::Plain;
 use shop_rules::{Failed, Line, Mixed, Parcel, ShopRules, Spot};
 
 fn main() -> Result<(), Failed> {
@@ -6,13 +7,13 @@ fn main() -> Result<(), Failed> {
     println!("{}", shop.total(&lines, 15)?);
     println!("{}", shop.total(&[], 0)?);
 
-    // A rule that does not hold is an error, and the value goes on.
+    // A rule that does not hold is an error, and the value goes on. So is a fault in a function.
     println!("{}", shop.total(&lines, 101).unwrap_err());
     println!("{}", shop.total(&[lines[0], Line { cents: 1, count: 0 }], 1).unwrap_err());
     println!("{}", shop.greet("").unwrap_err());
     println!("{}", shop.share(1.5).unwrap_err());
-    println!("{}", shop.at(&[1, 2, 3], 3).unwrap_err());
-    println!("{}", shop.divided(1, 0).unwrap_err());
+    println!("{}", ShopRules::new()?.at(&[1, 2, 3], 3).unwrap_err());
+    println!("{}", ShopRules::new()?.divided(1, 0).unwrap_err());
     println!("{}", shop.at(&[1, 2, 3], 2)?);
 
     // Each value has its own state.
@@ -48,6 +49,26 @@ fn main() -> Result<(), Failed> {
     for _ in 0..50_000 {
         other.large(1000)?;
     }
+    println!("{}", other.ticket()? != other.ticket()?);
     println!("{:?}", other);
+
+    // A rule that fails before the function begins changes nothing, and its arguments are freed.
+    let all = vec![1; 1000];
+    other.fill(13)?;
+    for _ in 0..50_000 {
+        other.both(parcel, &all, "text", 0).unwrap_err();
+    }
+    println!("{} {}", other.both(parcel, &all, "text", 1)?, other.filled()?);
+    // One that fails in the middle of a change takes the state with it, for this value alone.
+    println!("{}", other.fill(30).unwrap_err());
+    println!("{}", other.fill(1).unwrap_err());
+    println!("{}", other.large(40).unwrap_err());
+    println!("{}", ShopRules::new()?.filled()?);
+    // With no state, the value starts again, and what the call took is free.
+    let mut plain = Plain::new().unwrap();
+    for _ in 0..1000 {
+        plain.up_to(30).unwrap_err();
+    }
+    println!("{} {:?}", plain.up_to(30).unwrap_err(), plain.up_to(3).unwrap());
     Ok(())
 }

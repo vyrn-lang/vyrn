@@ -875,7 +875,7 @@ policy.
 | `build` | `{ "settings": { .. } }`, which `vyrn build` reads over `settings` |
 | `nativeTarget` | the default for `--native-target` |
 | `audience` | which directory segments are server, client or universal code |
-| `artifacts` | named entry plus target (`native`, `wasi`, `browser`); `main`, `server` and `client` are sugar for entries |
+| `artifacts` | named entry plus target (`native`, `wasi`, `browser`, or `library` with the key `by`, below); `main`, `server` and `client` are sugar for entries |
 | `roles` | directory to module contract, for example `"routes": "std/web/pages:Page"` |
 | `hints` | per-rule severity for the hint libraries (`std/generator/hint-levels`, `std/generator/vyrn-hints`, `std/vyx/hints`) |
 | `stylesheets` | globs naming the app's own CSS that no layout links, whose classes the editor offers and whose rules it shows |
@@ -942,6 +942,22 @@ sources, the headers and what they include must all be in that directory. Files 
 submodule are not fetched. The pin covers the library's files only: a module of the package is an
 import of its own.
 Building a library runs the commands its module answers, so name only a package you trust.
+
+An artifact with the target `library` is a package of another language that holds the entry's
+exported functions:
+
+```json
+"artifacts": {
+  "pricing": { "entry": "pricing.vyrn", "target": "library", "by": "std/foreign/rust" }
+}
+```
+
+`vyrn build pricing.vyrn` writes it to the folder `pricing`, or to the one `-o` names. The crate of
+`std/foreign/rust` has machine code for x86-64 and ARM on Linux, macOS and Windows, and needs no
+Vyrn to build. A file whose first line does not say that `vyrn build` wrote it is never written
+over, and one that stays the same keeps its time. `--target`, `--native-target` and `--clang` do
+not apply. A module of the project can write another language: it exports
+`gen fn exports(lib: ExportedLibrary) -> Translation`, whose argument `std/foreign` describes.
 
 `page` is `true` if a web page gives the library's functions in JavaScript. A module for
 a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or

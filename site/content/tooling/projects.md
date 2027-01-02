@@ -100,7 +100,7 @@ The packages in `vyrn.json` load too, if the repository holds its `vyrn.lock` an
 
 The `libraries` key describes the C libraries that a program can call, with their headers, C files and linker options. `"by": "std/foreign/c"` says that the library is C.
 
-`"by": "std/foreign/rust"` builds a Rust crate. See [Rust crates](/guide/rust-crates.html).
+`"by": "std/foreign/rust"` builds a Rust crate. See [Rust crates](/guide/rust-crates.html). The other way round, `vyrn build` makes a Rust crate of a Vyrn module: see [Vyrn in a Rust program](/guide/vyrn-in-rust.html).
 
 A module declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header.
 

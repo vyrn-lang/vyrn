@@ -1370,6 +1370,17 @@ impl Project {
         admitted: &dyn Fn(&Diagnostic) -> bool,
     ) -> Result<Loaded, String> {
         self.is_program(root)?;
+        self.reported(root, self.load(root, source, host, admitted))
+    }
+
+    /// [`Project::loaded`], whose diagnostics nobody has printed yet.
+    fn load(
+        &self,
+        root: &str,
+        source: &str,
+        host: impl FnOnce(&mut loader::LoadOptions),
+        admitted: &dyn Fn(&Diagnostic) -> bool,
+    ) -> (Result<Loaded, Vec<Diagnostic>>, loader::Warnings) {
         let mut opts = loader::LoadOptions {
             expansions: Expansions::shared(),
             ..self.opts.clone()
@@ -1378,9 +1389,7 @@ impl Project {
         let key = dos_to_slash(root);
         let source = self.resolver.settings.apply(&key, source.to_string());
         let engine = Some(&*engine());
-        let loaded =
-            vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted);
-        self.reported(root, loaded)
+        vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted)
     }
 
     /// Every module `root` reaches, loaded and not checked.
@@ -5901,9 +5910,18 @@ fn build_library(
         ExitCode::FAILURE
     })?;
     let own = Some(root.clone());
-    let (program, world) = p
-        .checked_said(&root, &exports.root, |opts| opts.exports = own)
-        .map_err(|_| ExitCode::FAILURE)?;
+    let (loaded, warnings) = p.load(&root, &exports.root, |o| o.exports = own, &|_| false);
+    // Whether a function waits shows at the call that the written module makes of it.
+    if let Err(diags) = &loaded {
+        let waits = vyrn_frontend::exports::waiting(&entry, diags);
+        if !waits.is_empty() {
+            p.say(&waits, &dos_to_slash(path), "");
+            return Err(ExitCode::FAILURE);
+        }
+    }
+    let (program, world) =
+        (p.reported(&root, (loaded, warnings))).map_err(|_| ExitCode::FAILURE)?;
+    let state = vyrn_frontend::exports::keeps_state(&program);
     let module = failed(p.bare(&root, &program, world))?;
     let threads = vyrn_frontend::par::threads();
     let missing = vyrn_frontend::trap::extern_unavailable;
@@ -5924,7 +5942,8 @@ fn build_library(
         .as_ref()
         .map(|m| m.display_path(&dos_to_slash(path)));
     let shown = shown.unwrap_or_else(|| path.to_string());
-    let lit = vyrn_codegen::foreign::exported_expr((&of.name, &shown), &entry, &exports, &code);
+    let lit =
+        vyrn_codegen::foreign::exported_expr((&of.name, &shown), (&entry, state), &exports, &code);
     let (engine, file) = (engine(), dos_to_slash(path));
     let by = of.by.as_deref().unwrap_or_default();
     let project = p.manifest.as_ref().map_or("", |m| m.dir.as_str());

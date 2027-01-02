@@ -18,12 +18,21 @@ use crate::ast::{Capability, Function, Program, Type, TypeDecl};
 use crate::diagnostics::Diagnostic;
 use crate::foreign::{Answer, Back, Form, SPEC};
 use crate::loader::{spoken, LoadOptions};
-use crate::rules::refuse;
+use crate::rules::{refuse, Hole, Rule};
 use crate::types::{decl_name, record_fields, represented, resolve, Decls};
+
+/// What the name of each function of the written root starts with.
+pub const SYMBOL: &str = "__vyrn_export_";
 
 /// The name of the function at `k` in the written root.
 pub fn symbol(k: usize) -> String {
-    format!("__vyrn_export_{k}")
+    format!("{SYMBOL}{k}")
+}
+
+/// Whether `program` has module state that may change. A call that fails may leave it half changed,
+/// so it is lost then.
+pub fn keeps_state(program: &Program) -> bool {
+    program.globals.iter().any(|g| g.mutable)
 }
 
 /// A function that another language calls.
@@ -77,6 +86,10 @@ pub fn of(program: &Program, to: &str, opts: &LoadOptions) -> Result<Exports, Ve
     if !errors.is_empty() {
         return Err(errors);
     }
+    // The last one frees an argument of a call that failed before its function ran.
+    let freed = w.call("freed", "at");
+    let last = symbol(functions.len());
+    let _ = writeln!(w.text, "export extern fn {last}(at: Int64) {{ {freed} }}");
     let records = w.records.iter().map(|n| {
         let d = types.decl(n).expect("a record that crosses is declared");
         (d.written().to_string(), Type::Named(n.as_str().into()))
@@ -86,6 +99,27 @@ pub fn of(program: &Program, to: &str, opts: &LoadOptions) -> Result<Exports, Ve
         records: records.collect(),
         root: format!("{}fn main() -> Int64 {{ return 0 }}\n{}", w.imports, w.text),
     })
+}
+
+/// The refusals of the exported functions of `program` that wait, which `diags` of the written root
+/// name: another language has nothing that could run the other tasks meanwhile.
+pub fn waiting(program: &Program, diags: &[Diagnostic]) -> Vec<Diagnostic> {
+    let waits = |f: &&Function| {
+        let names = [&*f.name, program.spellings.written(&f.name)];
+        diags.iter().any(|d| match &d.rule {
+            Some(Rule::AwaitMissing {
+                callee: Hole::Decl(c),
+            }) => names.contains(&c.as_str()),
+            _ => false,
+        })
+    };
+    let own = program.functions.iter().filter(|f| f.module.is_none());
+    own.filter(waits)
+        .map(|f| {
+            let what = "a function that waits";
+            refuse!("check", f.line, f.col, ExportShape, func = f.name, what)
+        })
+        .collect()
 }
 
 struct Writer<'a> {
@@ -119,9 +153,6 @@ impl Writer<'_> {
             |what: &str| refuse!("check", f.line, f.col, ExportShape, func = f.name, what);
         if !f.type_params.is_empty() {
             return Err(refused("a type parameter"));
-        }
-        if f.effects.iter().any(|e| e == "waits") {
-            return Err(refused("`effects waits`"));
         }
         let form = |ty: &Type| refuse!("check", f.line, f.col, ExportForm, func = f.name, ty);
         let (mut takes, mut gives, mut before) = (Vec::new(), Vec::new(), String::new());

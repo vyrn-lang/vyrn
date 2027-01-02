@@ -6,7 +6,7 @@
 export module to "./foreign", "std/runtime/foreign-work"
 
 import { panic } from "std/assert"
-import { audited, leftBlock, malloc, writeAll } from "std/runtime"
+import { audited, free, leftBlock, malloc, writeAll } from "std/runtime"
 import { Addr } from "std/runtime/address"
 import { addr, adopt, heapBase, load32At, store64At } from "std/runtime/memory"
 import { stringFromBytes } from "std/text"
@@ -94,6 +94,17 @@ export fn takenText(kept: Handed<UInt8>, name: String) -> String {
         Ok(s) => s,
         Err(e) => panic("the text that \{name} gives is not UTF-8: \{e}"),
     }
+}
+
+/// Says that what another language called begins to run: its arguments keep their rules. In a program
+/// with module state that may change, the compiler writes this call before that of an exported
+/// function.
+extern "vyrn" fn vyrn_begin()
+
+/// Frees the block whose elements stand at `at`, an argument that no function got.
+export fn freed(at: Int64) {
+    vyrn_begin()
+    free(Addr(at) - 16)
 }
 
 /// A copy of the `count` elements of `size` bytes at `at`, which a library lends to a function of

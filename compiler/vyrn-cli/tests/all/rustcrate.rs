@@ -36,7 +36,14 @@ validation failed for `Share`
 [195, 169, 0] []
 printed
 499999500000
+true
 ShopRules
+1007 13
+13 is refused (shop.vyrn:127)
+an earlier call failed while it ran, so the state of this value is lost: make a new one
+an earlier call failed while it ran, so the state of this value is lost: make a new one
+0
+13 is refused (plain.vyrn:6) [0, 1, 2]
 ";
 
 fn project() -> std::path::PathBuf {
@@ -62,6 +69,8 @@ fn a_rust_program_calls_the_functions_of_a_module() {
     let dir = scratch("rustcrate");
     let krate = dir.join("shop-rules");
     let out = built("shop.vyrn", &krate);
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    let out = built("plain.vyrn", &dir.join("plain"));
     assert!(out.status.success(), "{}", norm(&out.stderr));
     for file in ["Cargo.toml", "src/main.rs"] {
         let to = dir.join("app").join(file);
@@ -113,6 +122,13 @@ fn what_has_no_form_in_rust_is_refused_at_its_line() {
         (
             "files.vyrn",
             &["files.vyrn:4:18: artifact `files` (library) cannot include"][..],
+        ),
+        (
+            "waits.vyrn",
+            &[
+                "waits.vyrn:4:11: `later` is exported from a library for another language, and a \
+               function that waits has no form there",
+            ][..],
         ),
     ] {
         let out = built(module, &dir.join("out"));

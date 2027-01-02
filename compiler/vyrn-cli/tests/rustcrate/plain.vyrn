@@ -1,0 +1,15 @@
+/// A module with no state that may change.
+
+import { panic } from "std/assert"
+
+fn small(i: Int64) -> Int64 {
+    if i == 13 { panic("13 is refused") }
+    return i
+}
+
+/// Fails with a block of its own in use if `n` is more than 13.
+export fn upTo(n: Int64) -> Array<Int64> {
+    let mut all: Array<Int64> = []
+    for i in 0..n { all.push(small(i)) }
+    return all
+}
