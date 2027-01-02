@@ -335,6 +335,33 @@ import { print } from "std/io"
     assert!(blocks < 100, "{blocks} blocks");
 }
 
+/// A call in an append that may write the place runs after the sum before it is made.
+#[test]
+fn an_append_to_state_that_a_part_writes_joins_first() {
+    let (out, _) = profiled(
+        "append-state",
+        r#"import { print } from "std/io"
+let mut kept = "k"
+fn grow() -> String {
+    kept += "grown"
+    return "!"
+}
+fn own(s: modify String) -> String {
+    s += "own"
+    return "?"
+}
+fn main() -> Int64 {
+    kept = kept + "a" + grow() + kept
+    let mut t = "t"
+    t = t + "b" + own(t) + t
+    print("\{kept} \{t}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(out, "ka!kgrown tb?town");
+}
+
 /// A part of an append may be the text that grows, and a literal never grows in place.
 #[test]
 fn an_append_reads_its_parts_before_the_text_grows() {

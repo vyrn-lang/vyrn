@@ -459,19 +459,31 @@ fn put_back<'s>(
 
 /// The `+` that is `value`, where a store into `name` and its `steps` puts its
 /// result back where its first operand came from: `p.s + a + b` in
-/// `p.s = p.s + a + b`.
+/// `p.s = p.s + a + b`. `None` where the call in `p.s + a + f()` may write `name`,
+/// as any call may where `name` is module `state`: the sum before it is made first.
 fn appends_to<'s>(
     value: &Expr,
     name: &str,
+    state: bool,
     steps: impl DoubleEndedIterator<Item = &'s Step>,
 ) -> Option<NodeId> {
+    let writes = |e: &Expr| {
+        vyrn_frontend::ast::calls_with(e, &|args| {
+            state || (args.iter()).any(|a| vyrn_frontend::ast::mentions_place(a, name))
+        })
+    };
     let mut first = value;
     while let Expr::Binary {
         op: BinOp::Add,
         lhs,
+        rhs,
         ..
     } = first
     {
+        let joined = matches!(&**lhs, Expr::Binary { op: BinOp::Add, .. });
+        if joined && writes(rhs) {
+            return None;
+        }
         first = lhs;
     }
     (!std::ptr::eq(first, value) && is_place(first, name, steps)).then(|| value.id())
@@ -5237,7 +5249,7 @@ impl<'a> Builder<'a> {
                 let outer =
                     std::mem::replace(&mut self.frame.puts_back, put_back(value, name, [].iter()));
                 self.frame.appends = (check.is_none() && self.frame.region == 0)
-                    .then(|| appends_to(value, name, [].iter()))
+                    .then(|| appends_to(value, name, self.lookup(name).is_none(), [].iter()))
                     .flatten();
                 let v = match check {
                     Some(to) => self.checked_temp(&to, value, *line, out).map(Val::Name),
@@ -5349,7 +5361,7 @@ impl<'a> Builder<'a> {
                 }
                 let steps = base.iter().chain([leaf]);
                 self.frame.appends = (self.frame.region == 0)
-                    .then(|| appends_to(value, name, steps.clone()))
+                    .then(|| appends_to(value, name, self.lookup(name).is_none(), steps.clone()))
                     .flatten();
                 let outer =
                     std::mem::replace(&mut self.frame.puts_back, put_back(value, name, steps));
