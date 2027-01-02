@@ -32,8 +32,8 @@ import { stringFromBytes } from "std/text"
 /// A field a user typed or chose.
 export type FormText = { export name: String, export value: String }
 
-/// A file a user chose. `fileName` and `contentType` are what the client says:
-/// a name may hold `../`, so do not use it as a path.
+/// A file a user chose. `fileName` and `contentType` are what the client says: a name
+/// may hold `../`, so do not use it as a path, and a line end, which is no `HeaderValue`.
 export type FormFile = {
     export name: String,
     export fileName: String,
@@ -162,17 +162,18 @@ fn parts(b: Array<UInt8>, mark: Array<UInt8>, most: Int64) -> Result<Form, NotFo
         if !at(b, from, [13, 10], 0) {
             return Err(broken("text after a boundary"))
         }
-        let Some(blank) = find(b, [13, 10, 13, 10], from) else {
+        let Some(end) = find(b, mark, from) else {
             return Err(broken("a part with no end"))
+        }
+        let blank = find(b, [13, 10, 13, 10], from) ?? b.length
+        if blank + 2 > end {
+            return Err(broken("a part with no blank line after its headers"))
         }
         if blank - from > partHeadLimit() {
             return Err(broken("the headers of a part are too long"))
         }
         if form.texts.length + form.files.length >= most {
             return Err(tooMany(most))
-        }
-        let Some(end) = find(b, mark, blank + 2) else {
-            return Err(broken("a part with no end"))
         }
         let Ok(head) = stringFromBytes(slice(b, from + 2, blank)) else {
             return Err(broken("not UTF-8"))
@@ -199,6 +200,9 @@ fn take(form: modify Form, head: String, content: consume Array<UInt8>) -> Resul
             kind = value
         }
     }
+    if place != "" && (place.split(";")[0]).trimAscii().toAsciiLower() != "form-data" {
+        return Err(broken("a part that is no form-data"))
+    }
     if let Some(name) = parameter(place, "name") {
         if let Some(file) = parameter(place, "filename") {
             form.files.push(FormFile {
@@ -221,14 +225,15 @@ fn take(form: modify Form, head: String, content: consume Array<UInt8>) -> Resul
 /// The parameter `name` of the header value `s`, such as `boundary` in
 /// `multipart/form-data; boundary=x`. A quoted value may hold a `;`. A client
 /// writes a quote in it as `%22` or `\"`, and a line end as `%0D%0A` (HTML
-/// standard, multipart form data).
+/// standard, multipart form data). A browser writes a backslash as it is, so a `\"`
+/// with the next parameter or nothing after it ends the value.
 fn parameter(s: String, name: String) -> Option<String> {
     let b = bytes(s)
     let mut i = 0
     let mut start = 0
     let mut quoted = false
     while i <= b.length {
-        if i < b.length && b[i] == 34 && !(quoted && b[i - 1] == 92) {
+        if i < b.length && b[i] == 34 && !(quoted && b[i - 1] == 92 && !isLastQuote(b, i)) {
             quoted = !quoted
         }
         if i == b.length || b[i] == 59 && !quoted {
@@ -249,6 +254,30 @@ fn parameter(s: String, name: String) -> Option<String> {
         i = i + 1
     }
     return None
+}
+
+/// Whether nothing or a next parameter, `; name=`, comes after the quote at byte `i`.
+fn isLastQuote(b: Array<UInt8>, i: Int64) -> Bool {
+    let mut k = i + 1
+    while k < b.length && b[k] == ' ' {
+        k = k + 1
+    }
+    if k == b.length {
+        return true
+    }
+    if b[k] != ';' {
+        return false
+    }
+    k = k + 1
+    while k < b.length && b[k] == ' ' {
+        k = k + 1
+    }
+    let start = k
+    while k < b.length
+            && (b[k] >= 'a' && b[k] <= 'z' || b[k] >= 'A' && b[k] <= 'Z' || b[k] == '*') {
+        k = k + 1
+    }
+    return k > start && k < b.length && b[k] == '='
 }
 
 /// Whether the bytes of `mark` from its byte `skip` on stand at byte `i` of `b`.
@@ -373,5 +402,38 @@ test "a broken form is refused" {
     assertEq(
         said(posted(kind, "--x\r\nContent-Type: a/b\r\n\r\nv\r\n--x--")),
         "400 bad form: a part with no name",
+    )
+}
+
+/// What a form of the parts `heads` says, each with the content `v`.
+fn saidParts(heads: Array<String>) -> String {
+    let mut body = ""
+    for h in heads {
+        body = "\{body}--x\r\n\{h}"
+    }
+    return said(posted("multipart/form-data; boundary=x", body + "--x--"))
+}
+
+test "a part without a blank line does not take the next one" {
+    let whole = "Content-Disposition: form-data; name=\"b\"\r\n\r\nv\r\n"
+    assertEq(
+        saidParts(["Content-Disposition: form-data; name=\"a\"\r\n", whole]),
+        "400 bad form: a part with no blank line after its headers",
+    )
+    assertEq(saidParts([whole, whole]), "b=v|b=v")
+}
+
+test "a name may end in a backslash" {
+    let end = "\r\n\r\nv\r\n"
+    assertEq(
+        saidParts(["Content-Disposition: form-data; name=\"a\\\"; filename=\"x\\\"\{end}"]),
+        "a\\:x\\:text/plain:1",
+    )
+}
+
+test "a part is form-data" {
+    assertEq(
+        saidParts(["Content-Disposition: attachment; name=a\r\n\r\nv\r\n"]),
+        "400 bad form: a part that is no form-data",
     )
 }
