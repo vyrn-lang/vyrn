@@ -1366,7 +1366,7 @@ pub fn is_fenced(spec: &str) -> bool {
 /// ([`is_fenced`]), one that `export module to` closes, and an editor companion, such as
 /// `std/vyx.editor`, are not in them.
 pub fn documented(spec: &str, source: &str) -> bool {
-    let closed = |line: &str| line.starts_with("export module to ");
+    let closed = |line: &str| line.starts_with("export module to");
     !is_fenced(spec) && !spec.contains('.') && !source.lines().any(closed)
 }
 
