@@ -75,7 +75,7 @@ fn policyOf(configText: String, key: String) -> Result<HintPolicy, String>
 Reads a policy from the top-level `key` of `configText`.
 
 `Ok(noPolicy())` when the key is absent. `Err` when the document does not
-parse, the key is not an object of strings, or a level is not `off`,
+parse or is no object, the key is not an object of strings, or a level is not `off`,
 `warning` or `error`.
 
 ## levelOf
