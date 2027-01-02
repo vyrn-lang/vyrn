@@ -1688,6 +1688,7 @@ runtime_calls! {
     write_all = "writeAll" (I32, Addr, Addr) -> (I32);
     print_str = "printStr" (Addr) -> ();
     now_millis = "nowMillis" (Addr) -> (I64) for ["hostNowMillis"];
+    now_ticks = "nowTicks" (Addr) -> (I64) for ["hostNowTicks"];
     mono_nanos = "monoNanos" (Addr) -> (I64) for ["hostMonotonicNanos"];
     random_seed = "randomSeedV" (Addr) -> (I64) for ["hostRandomSeed"];
     open_at = "openAt" (Addr, I32, I64, I32) -> (I32) for [];
