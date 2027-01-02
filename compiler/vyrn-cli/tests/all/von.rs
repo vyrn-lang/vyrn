@@ -388,6 +388,19 @@ fn a_document_loads_as_a_checked_value() {
     let (code, text) = run("port: 7");
     assert_eq!(code, Some(7), "{text}");
     assert_eq!(text.trim(), "a");
+    // The value may stand after the import on its line, and a column counts characters.
+    std::fs::copy(dir.join("shape.vyrn"), dir.join("sh\u{e9}pe.vyrn")).unwrap();
+    std::fs::write(
+        dir.join("c.von"),
+        "import type { Config } from \"./sh\u{e9}pe\" Config { port: 7, hosts: [] }",
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("vyrn check");
+    assert!(out.status.success(), "{}", combined(&out));
     for (port, at, why) in [
         ("port: 0", "c.von:4:1", "0 does not satisfy `Port`"),
         ("prt: 7", "c.von:4:1", "record `Config` has no field `prt`"),
