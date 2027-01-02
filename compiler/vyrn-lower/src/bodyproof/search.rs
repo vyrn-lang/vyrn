@@ -13,7 +13,7 @@ impl<'a> Walk<'a> {
         let (p, same) = (*p, l.e == a.e && h.e == b.e);
         match same {
             true => Some(p),
-            false => self.sum(a, b, 1, &vec![(1, vec![0])], &[i], &[says]),
+            false => self.sum(a, b, 1, &vec![(1, vec![0])], &[i], &[Rc::new(says)]),
         }
     }
 
@@ -163,16 +163,16 @@ impl<'a> Walk<'a> {
     }
 
     /// The orders the facts state, each as what is at least 0, by its fact.
-    fn orders(&self) -> (Vec<usize>, Vec<Poly>) {
+    fn orders(&self) -> (Vec<usize>, Vec<Rc<Poly>>) {
         self.differences().map(|(i, d)| (i, d.clone())).unzip()
     }
 
-    pub(super) fn differences(&self) -> impl Iterator<Item = (usize, &Poly)> {
+    pub(super) fn differences(&self) -> impl Iterator<Item = (usize, &Rc<Poly>)> {
         self.facts
             .iter()
             .enumerate()
             .filter_map(|(i, (_, f))| match f {
-                Fact::Le(.., d) => Some((i, &**d)),
+                Fact::Le(.., d) => Some((i, d)),
                 _ => None,
             })
     }

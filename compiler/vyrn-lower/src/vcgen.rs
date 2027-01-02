@@ -22,6 +22,8 @@
 //! the rest are tried again, until none is dropped (Houdini). A run never reads
 //! a loop's invariant, so a candidate changes no meaning.
 
+use std::borrow::Cow;
+
 use vyrn_frontend::ast::{self, ProofCase};
 use vyrn_frontend::core::check::{Atom, Check, Guard, Product, Raises, Site, Verdict, Why};
 use vyrn_frontend::core::{rows, Body, St};
@@ -281,7 +283,12 @@ pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
 
 /// A certificate for `0 <= mu * g + mu - 1`, `mu >= 1`, as
 /// [`certificate`] finds one for `0 <= g`.
-pub(crate) fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
+pub(crate) fn scaled<P: std::borrow::Borrow<Poly>>(
+    hs: &[P],
+    g: &Poly,
+    reach: Reach,
+) -> Option<(i128, PCert)> {
+    let hs: Vec<&Poly> = hs.iter().map(std::borrow::Borrow::borrow).collect();
     // A search asks the same elimination again on each path that reaches
     // the same premises, and each attempt of a body asks them anew.
     thread_local! {
@@ -295,7 +302,7 @@ pub(crate) fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert
         if let Some(r) = s.answers.get(&key) {
             return r.clone();
         }
-        let r = eliminated(hs, &key.0, g, reach);
+        let r = eliminated(&hs, &key.0, g, reach);
         s.answers.insert(key, r.clone());
         r
     })
@@ -324,7 +331,7 @@ impl Seen {
 }
 
 /// [`scaled`], found anew. Two premises are the same where their `numbers` are.
-fn eliminated(hs: &[Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
+fn eliminated(hs: &[&Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
     let linear = reach == Reach::Linear;
     if linear && !g.linear() {
         return None;
@@ -332,9 +339,9 @@ fn eliminated(hs: &[Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i
     // A premise stated twice adds only rows to the elimination.
     let mut met = vyrn_logic::FxSet::default();
     let first: Vec<bool> = numbers.iter().map(|n| met.insert(*n)).collect();
-    let mut ps: Vec<(Vec<usize>, Poly)> = (hs.iter().enumerate())
+    let mut ps: Vec<(Vec<usize>, Cow<Poly>)> = (hs.iter().enumerate())
         .filter(|(i, h)| first[*i] && (!linear || h.linear()))
-        .map(|(i, h)| (vec![i], h.clone()))
+        .map(|(i, h)| (vec![i], Cow::Borrowed(*h)))
         .collect();
     if reach == Reach::Bounds {
         // A range's constant near 2^63 squared passes `i128`, and bounds
@@ -346,7 +353,7 @@ fn eliminated(hs: &[Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i
         // goal or a premise names, or a product so kept: no other row
         // cancels them, and the n^2 products of n premises are rows every
         // failing search pays for.
-        let mut wanted: std::collections::BTreeSet<Vec<usize>> = (hs.iter().chain([g]))
+        let mut wanted: std::collections::BTreeSet<Vec<usize>> = (hs.iter().copied().chain([g]))
             .flat_map(|p| p.ts.keys())
             .filter(|m| m.len() > 1)
             .cloned()
@@ -376,7 +383,7 @@ fn eliminated(hs: &[Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i
             let kept: Vec<((usize, usize), Poly)> = pairs
                 .into_iter()
                 .filter(|at| !taken.contains(at))
-                .filter_map(|(i, j)| Some(((i, j), hs[i].mul(&hs[j])?)))
+                .filter_map(|(i, j)| Some(((i, j), hs[i].mul(hs[j])?)))
                 .filter(|(_, p)| p.ts.keys().any(|m| m.len() > 1 && wanted.contains(m)))
                 .collect();
             fresh.clear();
@@ -387,7 +394,7 @@ fn eliminated(hs: &[Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i
                     }
                 }
                 taken.insert((i, j));
-                ps.push((vec![i, j], p));
+                ps.push((vec![i, j], Cow::Owned(p)));
             }
         }
     }
@@ -397,7 +404,7 @@ fn eliminated(hs: &[Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i
 /// A multiplier `mu >= 1` for `g` and multipliers at least 0 for the
 /// products `ps`, each the premises it names and its polynomial, with
 /// `mu * g + mu - 1 - sum k * p` a constant at least 0.
-fn combine(ps: &[(Vec<usize>, Poly)], g: &Poly) -> Option<(i128, PCert)> {
+fn combine(ps: &[(Vec<usize>, Cow<Poly>)], g: &Poly) -> Option<(i128, PCert)> {
     let closes = |mu: i128, ks: &[i128]| {
         let r = (ks.iter().zip(ps)).fold(g.scale(mu).shift(mu - 1), |r, (k, p)| match *k {
             0 => r,
