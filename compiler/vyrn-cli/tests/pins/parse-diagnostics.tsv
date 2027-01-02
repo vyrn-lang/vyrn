@@ -2127,7 +2127,7 @@ compiler/vyrn-cli/tests/waits/turns.vyrn	0	cbf29ce484222325	20	14	167d84807e1157
 compiler/vyrn-cli/tests/waits/zerogroup.vyrn	0	cbf29ce484222325	20	16	eda135b8f44c17aa
 compiler/vyrn-cli/tests/workers/after_turns.vyrn	0	cbf29ce484222325	20	17	e1d48604a8cb1ecb
 compiler/vyrn-cli/tests/workers/again.vyrn	0	cbf29ce484222325	20	18	226aa2ae5fc011b9
-compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	d35e98cdbc184143
+compiler/vyrn-cli/tests/workers/forms.vyrn	0	cbf29ce484222325	20	17	ad42a22c96e784ff
 compiler/vyrn-cli/tests/workers/lane_claims.vyrn	0	cbf29ce484222325	20	17	fc385fe5ec08b118
 compiler/vyrn-cli/tests/workers/lane_long.vyrn	0	cbf29ce484222325	20	18	e29178cf0a3b49e5
 compiler/vyrn-cli/tests/workers/lane_long_trap.vyrn	0	cbf29ce484222325	20	17	b032d250ff09dd5d
