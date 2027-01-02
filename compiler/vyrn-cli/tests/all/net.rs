@@ -241,3 +241,57 @@ fn main() -> Int64 {
         "true\nin time\n",
     );
 }
+
+/// A connection that a cancelled accept took keeps its client's address for the next accept,
+/// though the client left: an empty one says that the connection came by a Unix socket.
+#[test]
+fn a_connection_given_back_keeps_the_address_of_its_client() {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = l.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for mut s in l.incoming().flatten() {
+            let mut b = [0; 16];
+            let n = s.read(&mut b).expect("the port");
+            let own: u16 = std::str::from_utf8(&b[..n]).unwrap().parse().unwrap();
+            let client = std::net::TcpStream::connect(("127.0.0.1", own)).expect("connect");
+            s.write_all(b"1").expect("say that it did");
+            let _ = s.read(&mut b);
+            let now = Some(std::time::Duration::ZERO);
+            (socket2::SockRef::from(&client).set_linger(now)).expect("a reset");
+            drop(client);
+            let _ = s.write_all(b"2");
+        }
+    });
+    let src = r#"import { print } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/sockets"
+import { cancel } from "std/task"
+let mut doors: Array<Listener> = []
+fn taken() -> String {
+    return match await doors[0].accept() {
+        Ok(c) => "from \{c.peerHost}",
+        Err(e) => "\{e}",
+    }
+}
+fn run() -> Result<Bool, NetError> {
+    doors.push(await Listener.open("127.0.0.1", 0)?)
+    let c = await Connection.open("127.0.0.1", PORT)?
+    await c.write(bytes(doors[0].port.toString()))?
+    await c.read(1)?
+    let t = fork taken()
+    cancel(t)
+    await c.write(bytes("x"))?
+    await c.read(1)?
+    print(await taken())
+    return Ok(true)
+}
+fn main() -> Int64 {
+    print("\{await run() ?? false}")
+    return 0
+}
+"#;
+    both_say(
+        "net-given-back",
+        &src.replace("PORT", &port.to_string()),
+        "from 127.0.0.1\ntrue\n",
+    );
+}

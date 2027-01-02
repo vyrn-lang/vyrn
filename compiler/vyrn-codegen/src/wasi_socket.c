@@ -50,7 +50,7 @@ struct held {
        on, so the bytes of two never mix. */
     struct op* writes;
     /* What came for a cancelled operation: a connection's bytes, or a listener's
-       connections, each its number. */
+       connections, each a field that holds the reply of its accept. */
     struct buf back;
     size_t patience; /* how long a write may move no byte in milliseconds, 0 for ever */
     int last; /* whether the module takes no more input of it */
@@ -250,10 +250,10 @@ static void named(struct op* q, union address* a, socklen_t n, int alone) {
     if (!alone) answer(q, p);
 }
 
-/* The number in field 1 of `q`'s reply. */
-static size_t opened(struct op* q) {
+/* The number in field 1 of a reply. */
+static size_t opened(const uint8_t* reply, size_t n) {
     struct span* f;
-    size_t id = fields(q->reply.p, q->reply.n, &f) > 1 ? number(f[1]) : 0;
+    size_t id = fields(reply, n, &f) > 1 ? number(f[1]) : 0;
     free(f);
     return id;
 }
@@ -283,15 +283,14 @@ static void close_number(size_t id) {
 }
 
 static void undo_open(struct op* q) {
-    close_number(opened(q));
+    close_number(opened(q->reply.p, q->reply.n));
 }
 
 /* The next accept takes the connection. */
 static void undo_accept(struct op* q) {
     struct held* l = find(q->of, LISTENER);
-    size_t id = opened(q);
-    if (!l) close_number(id);
-    else if (find(id, STREAM)) put(&l->back, &id, sizeof id);
+    if (l) field(&l->back, q->reply.p, q->reply.n);
+    else undo_open(q);
 }
 
 /* The bytes go back to their connection. */
@@ -399,29 +398,23 @@ static int op_open(struct op* q, struct span* f, enum kind kind) {
     return OP_DONE;
 }
 
-static int accepted(struct op* q, size_t id, union address* a, socklen_t n) {
-    q->undo = undo_accept;
-    ok(q);
-    answer_number(q, id);
-    named(q, a, n, 0);
-    return OP_DONE;
-}
-
 static int op_accept(struct op* q, size_t patience) {
     if (q->sent) return failed_as(q, (int)q->sent);
     struct held* h = find(q->of, LISTENER);
     if (!h) return gone(q);
+    struct span* back;
+    if (fields(h->back.p, h->back.n, &back)) {
+        const uint8_t* rest = back[0].p + back[0].n;
+        put(&q->reply, back[0].p, back[0].n);
+        h->back.n -= (size_t)(rest - h->back.p);
+        memmove(h->back.p, rest, h->back.n);
+        free(back);
+        q->undo = undo_accept;
+        return OP_DONE;
+    }
     union address a;
     memset(&a, 0, sizeof a);
     socklen_t n = sizeof a;
-    if (h->back.n) {
-        size_t id;
-        memcpy(&id, h->back.p, sizeof id);
-        h->back.n -= sizeof id;
-        memmove(h->back.p, h->back.p + sizeof id, h->back.n);
-        getpeername(find(id, STREAM)->s, &a.any, &n);
-        return accepted(q, id, &a, n);
-    }
     sock_t s = accept(h->s, &a.any, &n);
     if (s == NO_SOCK) {
         int e = sock_error();
@@ -441,7 +434,11 @@ static int op_accept(struct op* q, size_t patience) {
     if (a.any.sa_family == AF_INET || a.any.sa_family == AF_INET6) no_delay(s);
     size_t id = hold(STREAM, s);
     find(id, STREAM)->patience = patience;
-    return accepted(q, id, &a, n);
+    q->undo = undo_accept;
+    ok(q);
+    answer_number(q, id);
+    named(q, &a, n, 0);
+    return OP_DONE;
 }
 
 /* `g_buffer`, for a read of at most `most` bytes. */
@@ -623,12 +620,12 @@ static int op_close(struct op* q) {
     struct held was = *h;
     h->back = (struct buf){0};
     let_go(h);
-    if (was.kind == LISTENER)
-        for (size_t k = 0; k < was.back.n; k += sizeof(size_t)) {
-            size_t id;
-            memcpy(&id, was.back.p + k, sizeof id);
-            close_number(id);
-        }
+    if (was.kind == LISTENER) {
+        struct span* back;
+        size_t n = fields(was.back.p, was.back.n, &back);
+        for (size_t k = 0; k < n; k++) close_number(opened(back[k].p, back[k].n));
+        free(back);
+    }
     free(was.back.p);
     vyrn_ops_again(q->of);
     if (was.kind == STREAM) {
