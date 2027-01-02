@@ -886,6 +886,11 @@ try {
       assert.equal(await run('document.querySelector("[name=view]:checked").value'), "a");
     });
 
+    await test("a select whose value is no choice is empty, and a required one is not sent", async () => {
+      await goto(url);
+      assert.deepEqual(await run('(({ value, validity, selectedOptions: [o] }) => [value, validity.valueMissing, o.hidden])(document.querySelector("#plan-gone"))'), ["", true, true]);
+    });
+
     await test("a code is one field, held to its length and its digits", async () => {
       await goto(url);
       await focus("#code");
