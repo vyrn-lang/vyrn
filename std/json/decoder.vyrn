@@ -153,11 +153,11 @@ export fn pathAt(path: String, seg: String, idx: Int64) -> String {
     return if idx == -3 { keyPath(path, seg) } else { fieldPath(path, seg) }
 }
 
-/// Whether `iss` holds as many Issues as one document may cause. The elements
-/// and entries that follow are then read past: a wrong one of 3 bytes causes an
-/// Issue for each member of its type.
-export fn full(iss: Array<Issue>) -> Bool {
-    return iss.length >= mostIssues()
+/// Whether the document has caused as many Issues as one may, those of
+/// `dropIssues` included. The elements and entries that follow are then read
+/// past: a wrong one of 3 bytes causes an Issue for each member of its type.
+export fn full(p: JsonReader, iss: Array<Issue>) -> Bool {
+    return iss.length + p.dropped >= mostIssues()
 }
 
 // The reader the generated decoders call. Generated source spells only this
@@ -369,33 +369,41 @@ export fn pushTag(
 /// in declaration order with `putIssues`.
 export fn takeIssues(iss: modify Array<Issue>, base: Int64) -> Array<Issue> {
     let mut late: Array<Issue> = []
-    let mut i = base
-    while i < iss.length {
-        late.push(copyIssue(iss[i]))
-        i = i + 1
+    for i in base..iss.length {
+        late.push(iss.replace(i, noIssue()))
     }
-    while iss.length > base {
-        iss.pop()
-    }
+    dropFrom(iss, base)
     return late
 }
 
-/// Appends `late[a..b]`, end excluded, to `iss`.
-export fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: Int64) -> Unit {
-    let mut i = a
-    while i < b {
-        iss.push(copyIssue(late[i]))
-        i = i + 1
+/// Moves `late[a..b]`, end excluded, to the end of `iss`.
+export fn putIssues(
+    iss: modify Array<Issue>,
+    late: modify Array<Issue>,
+    a: Int64,
+    b: Int64,
+) -> Unit {
+    for i in a..b {
+        iss.push(late.replace(i, noIssue()))
     }
 }
 
-fn copyIssue(x: Issue) -> Issue {
-    return Issue {
-        path: x.path.copy(),
-        rule: x.rule.copy(),
-        values: x.values.copy(),
-        text: x.text.copy(),
+/// Removes `iss[base..]`, the Issues of a value another Issue stands for. They
+/// still count for `full`: a small object can cause a thousand.
+export fn dropIssues(p: modify JsonReader, iss: modify Array<Issue>, base: Int64) -> Unit {
+    p.dropped = p.dropped + iss.length - base
+    dropFrom(iss, base)
+}
+
+fn dropFrom(iss: modify Array<Issue>, base: Int64) -> Unit {
+    while iss.length > base {
+        iss.pop()
     }
+}
+
+/// What stands where an Issue was moved out. It owns no memory.
+fn noIssue() -> Issue {
+    return Issue { path: "", rule: "", values: [:], text: None }
 }
 
 // The readers of a scalar. An integer of any size is read by its family's, `dInt` or
@@ -806,7 +814,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterArray(p) {
                 let mut i = 0
                 while true {
-                    if VyrnRd_full(iss) {
+                    if VyrnRd_full(p, iss) {
                         VyrnRd_skipValue(p)
                     } else {
                         for e in \{jsonDecoder(t, n.args[0])}(p, here, "", i, iss) {
@@ -879,7 +887,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             if VyrnRd_enterObject(p) {
                 while true {
                     let key = VyrnRd_readKey(p)
-                    if VyrnRd_full(iss) {
+                    if VyrnRd_full(p, iss) {
                         VyrnRd_skipMember(p, keys, key)
                     } else if VyrnRd_mapMember(p, keys, key) {
                         \{put}
@@ -1138,7 +1146,7 @@ gen fn jsonRecordBody(t: TypeArg, n: TypeNode, ruled: Option<Int64>) -> Code {
             }
         }
         if \{again} {
-            let late = VyrnRd_takeIssues(iss, base)
+            let mut late = VyrnRd_takeIssues(iss, base)
             \{order}
         }
         \{push}
@@ -1191,9 +1199,9 @@ gen fn jsonTagValue(t: TypeArg, i: Int64, tag: String) -> String {
 }
 
 /// A sum in wire form: a bare string is a record with no field, and a one-key
-/// object `{"Tag":..}` any other case. Any other form is a `json.type` issue that names every case. A payload's
-/// value waits in `got` and its Issues in `late` until the object proves to
-/// hold one member.
+/// object `{"Tag":..}` any other case. Any other form is a `json.type` issue that
+/// names every case. A payload's value waits in `got` until the object proves to
+/// hold one member; if it does not, the payload's Issues are dropped.
 gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
     let n = t.nodes[i].shape
     let mut expected = ""
@@ -1240,7 +1248,7 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
             if k == '{' {
                 let here = VyrnRd_pathAt(path, seg, idx)
                 let mut got: Array<\{t.nodes[i].code}> = []
-                let mut late: Array<Issue> = []
+                let base = iss.length
                 let mut hit = false
                 let mut one = false
                 let mut keys = VyrnRd_keySet()
@@ -1256,9 +1264,9 @@ gen fn jsonVariantsBody(t: TypeArg, i: Int64) -> Code {
                     }
                 }
                 if one && hit {
-                    VyrnRd_putIssues(iss, late, 0, late.length)
                     return got
                 }
+                VyrnRd_dropIssues(p, iss, base)
                 VyrnRd_pushType(iss, VyrnRd_pathAt(path, seg, idx), \{expected}, "object")
                 return out
             }
@@ -1280,12 +1288,12 @@ gen fn jsonBare(t: TypeArg, m: TypeMember) -> Bool {
     return n.kind == "record" && n.members.length == 0
 }
 
-/// One case's arm, decoding at `path.Tag`, with Issues into `late`. The record
-/// a `union` names is the case itself; else `tag` builds it.
+/// One case's arm, decoding at `path.Tag`. The record a `union` names is the case
+/// itself; else `tag` builds it.
 gen fn jsonPayloadArm(t: TypeArg, m: TypeMember, tag: Code, union: Bool) -> Code {
     let made = if union { vyrn"a0" } else { vyrn"\{tag}(a0)" }
     return vyrn"""
-        for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, late) {
+        for a0 in \{jsonDecoder(t, m.args[0])}(p, here, \{m.name}, 0 - 1, iss) {
             got.push(\{made})
         }
         """

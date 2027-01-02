@@ -262,6 +262,50 @@ fn a_checked_value_of_many_faults() {
     );
 }
 
+/// A value under a case of a union. The fields of `Deep` are records within records.
+const CASES: &str = r#"
+type Leaf = { n: Int64 }
+type Kids = { items: Array<Node> }
+type Node = Leaf | Kids
+type Deep = { next: Option<Deep>, xs: Option<Array<Int64>>, must: Int64 }
+type Held = Leaf | Deep
+"#;
+
+#[test]
+fn json_of_cases_in_cases() {
+    answers_in_few_bytes(
+        "hostile-json-cases",
+        &format!("{ISSUES}{CASES}"),
+        &[(
+            "a thousand faults in each",
+            r#"("{\"Kids\":{\"items\":[" + "1,".repeat(999)).repeat(40) + "1" + "]}}".repeat(40)"#,
+        )],
+        "sent(fromJson<Node>(text))",
+        200_000,
+    );
+}
+
+#[test]
+fn json_of_cases_with_two_members() {
+    grows_with_its_text(
+        "hostile-json-two-members",
+        &format!(
+            r#"{CASES}
+/// A case of two members, which no union has, over a thousand faults at the depth `d`.
+fn faulty(d: Int64) -> String {{
+    return "{{\"Deep\":" + "{{\"next\":".repeat(d) + "{{\"xs\":[" + "\"\",".repeat(998) + "\"\"]}}"
+        + "}}".repeat(d) + ",\"x\":1}}"
+}}"#
+        ),
+        // Eight times the depth, for eight times the cases.
+        &[(
+            "dropped faults",
+            r#""[" + (faulty(n / 2000) + ",").repeat(n / 6000) + "1]""#,
+        )],
+        "match fromJson<Array<Held>>(text) { Valid(_) => 0, Invalid(i) => i.length }",
+    );
+}
+
 #[test]
 fn json_of_long_keys_and_tags() {
     answers_in_few_bytes(

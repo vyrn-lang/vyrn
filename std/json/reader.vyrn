@@ -44,6 +44,7 @@ export fn jsonReader(s: String) -> JsonReader {
         err: "",
         ahead: false,
         ends: [:],
+        dropped: 0,
     }
     skipWs(p)
     return p
