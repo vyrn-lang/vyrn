@@ -1,0 +1,35 @@
+// The first branch returns what its `match` made, and the other one leaves by `?`: neither
+// releases a value of the other.
+import { print } from "std/io"
+
+fn one(n: Int64) -> Option<String> {
+    return Some("one \{n}")
+}
+
+fn two(n: Int64) -> Option<Option<String>> {
+    if n == 0 {
+        return None
+    }
+    return Some(Some("two \{n}"))
+}
+
+fn of(n: Int64) -> Option<String> {
+    return if n > 0 {
+        match n {
+            1 => one(7),
+            _ => one(8),
+        }
+    } else {
+        two(n)?
+    }
+}
+
+test "each branch answers" {
+    for i in 0..3 {
+        print("\{of(i)} \{of(0 - i)}")
+    }
+}
+
+fn main() -> Int64 {
+    return 0
+}
