@@ -3,7 +3,7 @@
 /// level that is written and the sink it goes to. The build setting `lowest`
 /// leaves the calls below a level out of the program.
 
-import { print, printError } from "std/io"
+import { printError, writeStdout } from "std/io"
 import { appendFile } from "std/files"
 import { stringFromBytes } from "std/text"
 import { assert, assertEq } from "std/assert"
@@ -173,7 +173,9 @@ export type Stdout = {}
 
 impl LogSink for Stdout {
     fn write(self, line: LogLine) {
-        print(line.text())
+        // The line and its newline are one write, so the buffer of standard output is never
+        // sent with half a line while another process writes to the same place.
+        writeStdout((line.text() + "\n").bytes())
     }
 }
 
