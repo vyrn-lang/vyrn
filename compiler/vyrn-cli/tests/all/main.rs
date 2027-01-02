@@ -37,6 +37,7 @@ mod doc;
 mod effects;
 mod elide;
 mod emitter_census;
+mod encodings;
 mod exports;
 mod fallible;
 mod fetch;

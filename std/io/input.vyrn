@@ -1,0 +1,136 @@
+/// Standard input in an encoding of your choice, line by line.
+///
+/// `readLine` of `std/io` reads UTF-8 and stops the program at a line that is not.
+/// `openInput` reads any `Encoding`, and a wrong line is an `Err`:
+///
+/// ```vyrn
+/// import { print } from "std/io"
+/// import { LineNotText, openInput } from "std/io/input"
+///
+/// fn show() -> Result<Bool, LineNotText> {
+///     let mut input = openInput(encoding: "windows-1251")
+///     while let Some(line) = input.readLine()? {
+///         print(line)
+///     }
+///     return Ok(true)
+/// }
+/// ```
+///
+/// Both read the same input: what one has read, the other does not see again.
+
+import {
+    Encoding,
+    Form,
+    OneByte,
+    Utf16,
+    Utf8,
+    formOf,
+    markedHigh,
+    readOneByte,
+    readUtf16,
+    readUtf8,
+} from "std/text/encodings"
+
+/// A line of standard input that is not text in `encoding`. `line` counts from 1, and the
+/// first wrong byte is at `at` in the line, counted from 0.
+export type LineNotText = { export line: Int64, export at: Int64, export encoding: Encoding }
+
+impl Show for LineNotText {
+    fn toString(self) -> String {
+        return "line \{self.line} of the input: byte \{self.at} is not text in \{self.encoding}"
+    }
+}
+
+/// Standard input, read as text in one encoding. `openInput` makes it.
+export type StandardInput = { encoding: Encoding, form: Form, lines: Int64 }
+
+/// The next bytes of standard input up to and with a `\n`, at most `most`. Empty at the end.
+intrinsic fn inputBytes(most: Int64) -> Array<UInt8> effects readInput
+
+/// Standard input as text in `encoding`. Nothing is read before the first `readLine`.
+export fn openInput(encoding: Encoding = "utf-8") -> StandardInput {
+    return StandardInput { encoding: encoding.copy(), form: formOf(encoding), lines: 0 }
+}
+
+impl StandardInput {
+    /// The next line without its line break, or `None` at the end. A wrong line is an
+    /// `Err`, and the next call reads the line after it.
+    ///
+    /// A byte order mark at the start of UTF-16 is left out, and its order is the one that
+    /// counts for the whole input. At the start of UTF-8 it stays, as the character U+FEFF.
+    fn readLine(modify self) -> Result<Option<String>, LineNotText> {
+        let mut b: Array<UInt8> = []
+        if let Utf16(_) = self.form {
+            if self.lines == 0 {
+                b = inputBytes(1)
+                b.append(inputBytes(1))
+                if let Some(high) = markedHigh(b) {
+                    self.form = Utf16(high)
+                    b = []
+                }
+            }
+        }
+        readToBreak(b, self.form)
+        if b.length == 0 {
+            return Ok(None)
+        }
+        self.lines += 1
+        cutEnd(b, self.form, '\n')
+        cutEnd(b, self.form, '\r')
+        let text = match self.form {
+            Utf8 => readUtf8(b),
+            Utf16(high) => readUtf16(b, high, 0),
+            OneByte(upper) => readOneByte(b, upper),
+        }
+        return match consume text {
+            Ok(line) => Ok(Some(line)),
+            Err(at) => Err(LineNotText {
+                line: self.lines,
+                at: at,
+                encoding: self.encoding.copy(),
+            }),
+        }
+    }
+}
+
+/// Reads into `b` until it ends with a line break, or the input ends.
+fn readToBreak(b: modify Array<UInt8>, form: Form) {
+    while !endsWith(b, form, '\n') {
+        // The `\n` of a UTF-16 line break may be the first byte of two.
+        let half = b.length % widthOf(form) == 1
+        let more = inputBytes(if half { 1 } else { 1 << 30 })
+        if more.length == 0 {
+            return
+        }
+        b.append(more)
+    }
+}
+
+/// Whether the last character of `b` is the ASCII character `c`.
+fn endsWith(b: Array<UInt8>, form: Form, c: UInt8) -> Bool {
+    let n = b.length
+    return match form {
+        Utf8 | OneByte(_) => n > 0 && b[n - 1] == c,
+        Utf16(high) => n > 1
+            && n % 2 == 0
+            && b[n - 1] == (if high == 0 { c } else { UInt8(0) })
+            && b[n - 2] == (if high == 0 { UInt8(0) } else { c }),
+    }
+}
+
+/// Takes the ASCII character `c` off the end of `b`, if it is there.
+fn cutEnd(b: modify Array<UInt8>, form: Form, c: UInt8) {
+    if endsWith(b, form, c) {
+        for _ in 0..widthOf(form) {
+            b.pop()
+        }
+    }
+}
+
+/// The bytes of an ASCII character.
+fn widthOf(form: Form) -> Int64 where 1 <= value < 3 {
+    return match form {
+        Utf16(_) => 2,
+        Utf8 | OneByte(_) => 1,
+    }
+}

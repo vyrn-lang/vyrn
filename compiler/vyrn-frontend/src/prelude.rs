@@ -2132,6 +2132,7 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             routed("crypto$randomBytes", "runtime$randomBytesV", None),
             routed("env$args", "runtime$argsV", None),
             routed("readLine", "runtime$readLineV", None),
+            routed("input$inputBytes", "runtime$inputBytesV", None),
             routed("writeStdout", "runtime$writeStdoutV", None),
             routed("printError", "runtime$printErrorV", None),
             routed("fs$writeBytes", "runtime$writeFileBytesV", None),

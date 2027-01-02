@@ -2056,6 +2056,14 @@ pub const RT_MODULES: &[RtModule] = &[
         entries: Entries::Named(&[]),
     },
     RtModule {
+        spec: "std/io/input",
+        prefix: "input$",
+        desugared: &[],
+        always: false,
+        global: true,
+        entries: Entries::Named(&[]),
+    },
+    RtModule {
         spec: "std/crypto",
         prefix: "crypto$",
         desugared: &[],

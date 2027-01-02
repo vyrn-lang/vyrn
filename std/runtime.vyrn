@@ -1636,14 +1636,12 @@ export fn argsV() -> Array<String> {
     return adopt(argsAt())
 }
 
-/// `read_line`: `readLine()`. `None` at EOF and for a line that is not UTF-8 by `utf8Table`. Each pass scans the stdin buffer
-/// for `\n` and moves the run with one `copy`. `fd_read` refills 4,096 bytes
-/// when the buffer is spent; the initial zero state reads as spent. The line
-/// buffer is made at the first byte, so EOF allocates nothing; it starts at 64
-/// and doubles until the line fits. A trailing `\r` goes with the `\n`, so
-/// Windows and POSIX pipes read alike.
-/// The payload is the buffer, adopted as the String.
-export fn readLineV() -> Option<String> {
+/// The next bytes of standard input up to and with a `\n`, at most `most`, in a block of
+/// their own; 0 at the end. Each pass scans the stdin buffer for `\n` and moves the run
+/// with one `copy`. `fd_read` refills 4,096 bytes when the buffer is spent; the initial
+/// zero state reads as spent. The block is made at the first byte, so the end allocates
+/// nothing; it starts at 64 and doubles until the run fits.
+fn takeLine(most: Addr) -> Addr {
     let base = heapBase()
     let inBuf = partAt(base, "Heap.input")
     let mut pos = Addr(load32At(base, "Heap.inPos"))
@@ -1651,13 +1649,13 @@ export fn readLineV() -> Option<String> {
     let mut cap: Addr = 64
     let mut buf: Addr = 0
     let mut len: Addr = 0
-    while true {
+    while len < most {
         if UAddr(pos) >= UAddr(end) {
             let iov = partAt(base, "Heap.scratch")
             storeAddrAt(iov, "Transfer.at", inBuf)
             storeAddrAt(iov, "Transfer.len", 4096)
             storeAddrAt(iov, "Transfer.done", 0)
-            // An error and an empty read both answer EOF, and neither may
+            // An error and an empty read both answer the end, and neither may
             // leave the buffer looking full.
             end = 0
             if fdRead(0, iov, 1, partAt(iov, "Transfer.done")) == 0 {
@@ -1673,8 +1671,12 @@ export fn readLineV() -> Option<String> {
             buf = strNew(0, cap)
         }
         let from = pos
-        pos = pos + newlineAt(inBuf + pos, end - pos)
-        let nl = pos < end
+        let room = if end - from < most - len { end - from } else { most - len }
+        pos = from + newlineAt(inBuf + from, room)
+        let nl = pos < from + room
+        if nl {
+            pos = pos + 1
+        }
         let n = pos - from
         if UAddr(len + n) > UAddr(cap) {
             while UAddr(len + n) > UAddr(cap) {
@@ -1688,21 +1690,42 @@ export fn readLineV() -> Option<String> {
         copy(buf + 16 + len, inBuf + from, n)
         len = len + n
         if nl {
-            pos = pos + 1
             break
         }
     }
     store32At(base, "Heap.inPos", UInt32(pos))
+    if buf != 0 {
+        store64At(buf, "Array.len", UInt64(len))
+    }
+    return buf
+}
+
+/// The next line of standard input with its `\n`, at most `most` bytes of it, for
+/// `std/io/input`. Empty at the end.
+export fn inputBytesV(most: Int64) -> Array<UInt8> {
+    let buf = takeLine(Addr(most))
+    return adopt(if buf == 0 { strNew(0, 0) } else { buf })
+}
+
+/// `read_line`: `readLine()`. `None` at the end. A trailing `\r` goes with the `\n`, so
+/// Windows and POSIX pipes read alike. The payload is the block of `takeLine`, adopted as
+/// the String.
+export fn readLineV() -> Option<String> {
+    // No block holds more.
+    let buf = takeLine(0x7fff_ffff)
     if buf == 0 {
         return None
+    }
+    let mut len = Addr(load64At(buf, "Array.len"))
+    if load8(buf + 15 + len) == '\n' {
+        len = len - 1
     }
     if len != 0 && load8(buf + 15 + len) == '\r' {
         len = len - 1
     }
     store64At(buf, "Array.len", UInt64(len))
     if !utf8Valid(buf + 16, len, utf8Table()) {
-        free(buf)
-        return None
+        panic("readLine: a line is not UTF-8. `openInput` of `std/io/input` reads other encodings")
     }
     return Some(adopt(buf))
 }
