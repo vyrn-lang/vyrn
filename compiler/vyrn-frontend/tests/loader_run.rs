@@ -77,6 +77,10 @@ const RT_FILES: &[(&str, &str)] = &[
         include_str!("../../../std/runtime/memory.vyrn"),
     ),
     (
+        "std/runtime/address.vyrn",
+        include_str!("../../../std/runtime/address.vyrn"),
+    ),
+    (
         "std/types/int64.vyrn",
         include_str!("../../../std/types/int64.vyrn"),
     ),

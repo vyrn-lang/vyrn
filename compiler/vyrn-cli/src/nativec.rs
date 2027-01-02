@@ -188,22 +188,22 @@ impl Native {
 
     /// Returns the objects of `module`, the program's wasm: its own code and
     /// the WASI host written for it.
-    /// `foreign` are the C functions it calls. Under `quick`, `vyrn-x64` writes the
+    /// `foreign` are the C functions it calls. Under `own`, `vyrn-x64` writes the
     /// program's own code where it can.
     pub fn program(
         &self,
         module: &[u8],
         foreign: &[vyrn_codegen::cglue::Row],
-        quick: bool,
+        own: bool,
     ) -> Result<Objects, ()> {
-        if quick {
-            let own = match vyrn_x64::target::Arch::HERE {
+        if own {
+            let written = match vyrn_x64::target::Arch::HERE {
                 Some(arch) if cfg!(target_os = "linux") => {
                     vyrn_x64::object::compile(arch, module, vyrn_frontend::par::threads())
                 }
-                _ => Err("`--quick` writes machine code only for x86-64, and for ARM on Linux, and on Windows only for programs without C libraries".to_string()),
+                _ => Err("Vyrn writes machine code only for x86-64, and for ARM on Linux, and on Windows only for programs without C libraries".to_string()),
             };
-            match own {
+            match written {
                 Ok(object) => return self.linked_to(object, foreign),
                 Err(e) => eprintln!("note: clang builds this program, since {e}"),
             }
@@ -613,15 +613,9 @@ const TLS_ROOTS: &str = include_str!(env!("VYRN_TLS_ROOTS"));
 /// is none: `build.rs` made the host with this compiler. `foreign` are the C functions it
 /// calls: a linker has to add those of a project's own libraries.
 pub fn ready(module: &[u8], foreign: &[vyrn_codegen::cglue::Row]) -> Result<Vec<u8>, String> {
-    const HOSTS: [[&[u8]; 2]; 2] = [
-        [
-            include_bytes!(env!("VYRN_READY_HOST_32")),
-            include_bytes!(env!("VYRN_READY_HOST_64")),
-        ],
-        [
-            include_bytes!(env!("VYRN_READY_FULL_32")),
-            include_bytes!(env!("VYRN_READY_FULL_64")),
-        ],
+    const HOSTS: [&[u8]; 2] = [
+        include_bytes!(env!("VYRN_READY_HOST")),
+        include_bytes!(env!("VYRN_READY_FULL")),
     ];
     if let Some(row) = foreign.iter().find(|r| !vyrn_cli::clib::is_built_in(r)) {
         return Err(format!("the C library `{}`", row.library));
