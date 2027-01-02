@@ -1507,7 +1507,7 @@ gen fn gqlServerModule(m: ModuleCode, contract: String, most: Int64) -> Code {
                 return None
             }
             if req.method != "POST" {
-                return Some(GqlHttpResponse.text(405, "text/plain", "method not allowed"))
+                return Some(GqlHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "POST"))
             }
             return Some(gqlAnswer(req.bodyText() ?? "", gqlResolve, gqlSchema, \{most}))
         }

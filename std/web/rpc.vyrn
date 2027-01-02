@@ -263,10 +263,10 @@ gen fn rpcRouterFn(prefix: String, arms: Code) -> Code {
     return vyrn"""
         export fn rpcHandle(req: RpcHttpRequest) -> Option<RpcHttpResponse> {
             if req.path == \{prefix + "/$schema"} {
-                if req.method == "GET" {
+                if req.method == "GET" || req.method == "HEAD" {
                     return Some(RpcHttpResponse.text(200, "application/json", rpcSchema()))
                 }
-                return Some(RpcHttpResponse.text(405, "text/plain", "method not allowed"))
+                return Some(RpcHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "GET, HEAD"))
             }
             \{arms + tail}
         }
@@ -279,7 +279,7 @@ gen fn rpcRouterArm(path: String, cap: String) -> Code {
     return vyrn"""
         if req.path == \{path} {
             if req.method != "POST" {
-                return Some(RpcHttpResponse.text(405, "text/plain", "method not allowed"))
+                return Some(RpcHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "POST"))
             }
             return Some(\{name("rpcHandle" + cap)}(req.bodyText() ?? ""))
         }

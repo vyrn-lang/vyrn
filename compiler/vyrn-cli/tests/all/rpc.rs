@@ -396,3 +396,40 @@ fn main() -> Int64 {
         );
     }
 }
+
+/// A 405 says which methods the address takes (RFC 9110, section 15.5.6).
+#[test]
+fn a_405_of_each_projection_names_its_method() {
+    let app = r#"import { rpc } from "std/web/rpc"
+import { connectServer } from "std/web/connect-rpc"
+import { graphqlServer } from "std/web/graphql"
+import { rpcHandle } from rpc("./api")
+import { connectHandle } from connectServer("./api/n")
+import { graphqlHandle } from graphqlServer("./api/n")
+import { Request, Response } from "std/http"
+import { print } from "std/io"
+
+fn ask(method: String, path: String) -> Request {
+    return Request { method: method.copy(), path: path.copy(), query: "", headers: [:], body: [] }
+}
+
+fn said(r: Option<Response>) {
+    if let Some(a) = r {
+        print("\{a.status} \{a.header("Allow") ?? "-"}")
+    }
+}
+
+fn main() -> Int64 {
+    said(rpcHandle(ask("GET", "/_/n/get")))
+    said(rpcHandle(ask("HEAD", "/_/$schema")))
+    said(rpcHandle(ask("POST", "/_/$schema")))
+    said(connectHandle(ask("GET", "/n.get")))
+    said(graphqlHandle(ask("GET", "/graphql")))
+    return 0
+}
+"#;
+    let api = "export type N = { export n: Int64 }\n\
+         export fn get(req: N) -> N {\n    return req.copy()\n}\n";
+    let out = run_beside("allow", &[("api/n.vyrn", api)], app);
+    assert_eq!(out, "405 POST\n200 -\n405 GET, HEAD\n405 POST\n405 POST\n");
+}

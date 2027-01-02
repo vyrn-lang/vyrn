@@ -162,7 +162,7 @@ gen fn connectRouterFn(m: ModuleCode, service: String) -> Code {
         body = body + vyrn"""
             if req.path == \{prefix + f.info.name} {
                 if req.method != "POST" {
-                    return Some(ConnectHttpResponse.text(405, "text/plain", "method not allowed"))
+                    return Some(ConnectHttpResponse.text(405, "text/plain", "method not allowed").with("Allow", "POST"))
                 }
                 return Some(\{dispatch}(req.bodyText() ?? ""))
             }
