@@ -96,6 +96,8 @@ export type Style = {
     leading: Float64,
     /// What a `rem` is.
     rem: Float64,
+    /// Which color of `light-dark(..)` it has.
+    dark: Bool,
     variables: Map<String, String>,
 }
 
@@ -156,6 +158,7 @@ impl Style {
             lined: [false, false, false, false],
             leading: -1.0,
             rem: 16.0,
+            dark: false,
             variables: [:],
         }
     }
@@ -183,6 +186,7 @@ impl Style {
         s.line = self.line
         s.leading = self.leading
         s.rem = self.rem
+        s.dark = self.dark
         s.align = self.align.copy()
         s.nowrap = self.nowrap
         s.underline = self.underline
@@ -532,11 +536,16 @@ impl Sheet {
             ready(name, own, style.variables, 0)
         }
         // `em` in every other property is measured by the element's own size of text, and a color
-        // that is not given is that of its text.
-        for first in [true, false] {
+        // that is not given is that of its text. Before both stands which color `light-dark(..)` is.
+        for turn in 0..3 {
             for (_, r, d) in found {
                 let name = self.rules[r].declared[d].name.copy()
-                if name.startsWith("--") || (name =~ "font-size|font|color") != first {
+                let own = match name {
+                    "color-scheme" => 0,
+                    "font-size" | "font" | "color" => 1,
+                    _ => 2,
+                }
+                if name.startsWith("--") || own != turn {
                     continue
                 }
                 let written = self.rules[r].declared[d].value.copy()
@@ -558,7 +567,7 @@ impl Sheet {
                     self.refuse("`\{name}: \{written}` without a value in `\{self.rules[r].head}`")
                 }
             }
-            if first {
+            if turn == 1 {
                 style.paint([0, 1, 2, 3], style.ink)
                 style.outlineColor = style.ink
                 if path.length == 1 {
@@ -1244,7 +1253,9 @@ fn named(name: String) -> Int64 {
     }
 }
 
-fn color(text: String, ink: Color) -> Option<Color> {
+/// The color `text`. `ink` is that of the element's text, and `dark` says which one of `light-dark(..)`
+/// it has.
+fn color(text: String, ink: Color, dark: Bool, deep: Int64 = 0) -> Option<Color> {
     let t = text.trim().toLower()
     if t == "transparent" {
         return Some(clear())
@@ -1277,6 +1288,15 @@ fn color(text: String, ink: Color) -> Option<Color> {
         }
         let c = Color.of(d[0] << 20 | d[1] << 16 | d[2] << 12 | d[3] << 8 | d[4] << 4 | d[5])
         return Some(if d.length == 8 { c.faded(Float64(d[6] * 16 + d[7]) / 255.0) } else { c })
+    }
+    if t.startsWith("light-dark(") && t.endsWith(")") {
+        let two = pieces(part(t, 11, t.byteLength - 1), ',')
+        if two.length != 2 || deep > 32 {
+            return None
+        }
+        let Some(light) = color(two[0], ink, dark, deep + 1) else { return None }
+        let Some(other) = color(two[1], ink, dark, deep + 1) else { return None }
+        return Some(if dark { other } else { light })
     }
     for f in ["rgb(", "rgba("] {
         if t.startsWith(f) && t.endsWith(")") {
@@ -1541,6 +1561,9 @@ fn inherited(s: modify Style, around: Style, name: String) -> Bool {
         "pointer-events" => {
             s.touchable = around.touchable
         }
+        "color-scheme" => {
+            s.dark = around.dark
+        }
         "object-fit" => {
             s.fit = around.fit.copy()
         }
@@ -1646,7 +1669,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             } else if let Some(l) = sized(w, em, rem, screen) {
                 wide = l.px
             } else {
-                let Some(c) = color(w, s.ink) else { return false }
+                let Some(c) = color(w, s.ink, s.dark) else { return false }
                 tint = c
             }
         }
@@ -1664,7 +1687,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             return false
         }
         for i in 0..sides.length {
-            let Some(c) = color(each[i], s.ink) else { return false }
+            let Some(c) = color(each[i], s.ink, s.dark) else { return false }
             s.paint([sides[i]], c)
         }
         return true
@@ -1688,7 +1711,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         "outline-color",
     ].indexOf(name) ?? -1
     if marks >= 0 {
-        let mut c = color(value, if marks == 0 { around.ink } else { s.ink })
+        let mut c = color(value, if marks == 0 { around.ink } else { s.ink }, s.dark)
         if value == "none" && marks == 1 {
             c = Some(clear())
         }
@@ -1716,7 +1739,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                     line = w == "solid"
                 } else if let Some(l) = sized(w, em, rem, screen) {
                     wide = l.px
-                } else if let Some(c) = color(w, s.ink) {
+                } else if let Some(c) = color(w, s.ink, s.dark) {
                     s.outlineColor = c
                 } else {
                     return false
@@ -1741,7 +1764,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
                 for w in pieces(one, ' ') {
                     if let Some(l) = length(w, em, rem, screen) {
                         at.push(l.px)
-                    } else if let Some(c) = color(w, s.ink) {
+                    } else if let Some(c) = color(w, s.ink, s.dark) {
                         tint = c
                     } else {
                         return false
@@ -1946,6 +1969,10 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             s.touchable = value != "none"
             return oneOf(value, ["none", "auto"])
         }
+        "color-scheme" => {
+            s.dark = words.includes("dark") && (screen.dark || !words.includes("light"))
+            return words.length > 0 && !words.any(w -> !(w =~ "normal|light|dark|only"))
+        }
         // What has nothing to change in a window: a list has no marks and a control no look of the
         // system's.
         "list-style" | "appearance" => {
@@ -2074,11 +2101,11 @@ test "any property may be the parent's" {
     assertEq("\{s.borderColor == around.borderColor}", "false")
 }
 
-/// What the rules `css` give `<p class="a" title="a > b">` in `main`, in a light window of 800 by 600:
-/// what of it is not as it is without them.
+/// What the rules `css` give `<p class="a" title="a > b">` in `main`, in a window of 800 by 600, a
+/// dark one if they start with `/* dark */`: what of it is not as it is without them.
 fn looks(css: String) -> String {
     let mut sheet = Sheet.read([css.copy()])
-    let screen = Screen { wide: 800.0, high: 600.0, dark: false }
+    let screen = Screen { wide: 800.0, high: 600.0, dark: css.startsWith("/* dark */") }
     let mut main = elementOf("main", [])
     main.states.push("root")
     let around = sheet.styleOf([main.copy()], Style.of(), screen)
@@ -2221,6 +2248,21 @@ width 0.0
 
 p { width: 1px; height: calc(2px * 3 / 2 - (1px + 1px)) }
 width 1.0, height 1.0
+
+main { color-scheme: light dark } p { background: light-dark(red, lime) }
+background 255 0 0
+
+/* dark */ main { color-scheme: light dark } p { background: light-dark(rgb(1, 2, 3), lime); border: 1px solid light-dark(red, blue) }
+top 1.0 0 0 255, right 1.0 0 0 255, bottom 1.0 0 0 255, left 1.0 0 0 255, background 0 255 0
+
+/* dark */ p { background: light-dark(red, lime) }
+background 255 0 0
+
+main { color-scheme: dark } p { background: light-dark(red, lime) }
+background 0 255 0
+
+/* dark */ main { color-scheme: light dark; --c: light-dark(red, lime) } p { color: var(--c); color-scheme: only light; background: currentColor }
+background 255 0 0
 
 [title="a ] b"], p { width: 1px } [title="a ' b"] { height: 1px }
 width 1.0

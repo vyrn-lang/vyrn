@@ -85,10 +85,15 @@ const looks = (css) => {
 test("Chrome makes of a rule what the table says", { skip: mayLackChrome() }, () =>
   withPage(async ({ send, run }) => {
     await send("Emulation.setDeviceMetricsOverride", { width: 800, height: 600, deviceScaleFactor: 1, mobile: false });
-    const asked = await run(`(() => {
-      document.body.innerHTML = '<main><p class="a" title="a > b"></p></main>';
-      return ${JSON.stringify(styles.rows.map(([css]) => css))}.map(${looks});
-    })()`);
+    const inWindow = async (value) => {
+      await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value }] });
+      return run(`(() => {
+        document.body.innerHTML = '<main><p class="a" title="a > b"></p></main>';
+        return ${JSON.stringify(styles.rows.map(([css]) => css))}.map(${looks});
+      })()`);
+    };
+    const [light, dark] = [await inWindow("light"), await inWindow("dark")];
+    const asked = styles.rows.map(([css], i) => (css.startsWith("/* dark */") ? dark[i] : light[i]));
     if (process.env.PLACES === "write") return styles.write(styles.rows.map(([css], i) => [css, asked[i]]));
     assert.deepEqual(styles.rows.map((r) => r[1]), asked);
   }));
