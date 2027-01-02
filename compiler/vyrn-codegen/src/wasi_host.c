@@ -403,6 +403,17 @@ static int is_dir(const char* path) {
     return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
 }
 
+static uint8_t filetype(unsigned mode) {
+    switch (mode & S_IFMT) {
+        case S_IFDIR: return FILETYPE_DIRECTORY;
+        case S_IFREG: return FILETYPE_REGULAR_FILE;
+#ifdef S_IFLNK
+        case S_IFLNK: return FILETYPE_SYMBOLIC_LINK;
+#endif
+        default: return FILETYPE_UNKNOWN;
+    }
+}
+
 /* The bytes of the UTF-8 character at `s`, or 0 if there is none. */
 static size_t utf8_len(const uint8_t* s) {
     if (s[0] < 0x80) return 1;
@@ -473,15 +484,18 @@ static int list_dir(struct desc* d, const char* path) {
     DIR* dir = opendir(path);
     if (!dir) return wasi_errno(errno);
     struct dirent* e;
-    while ((e = readdir(dir))) {
+    while (errno = 0, e = readdir(dir)) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        uint8_t kind = e->d_type == DT_DIR ? FILETYPE_DIRECTORY
-                     : e->d_type == DT_REG ? FILETYPE_REGULAR_FILE
-                     : e->d_type == DT_LNK ? FILETYPE_SYMBOLIC_LINK
-                                           : FILETYPE_UNKNOWN;
-        push_ent(d, e->d_name, kind);
+        unsigned mode = DTTOIF(e->d_type);
+        /* Some file systems do not say the type in the listing. */
+        struct stat st;
+        if (!mode && fstatat(dirfd(dir), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0)
+            mode = st.st_mode;
+        push_ent(d, e->d_name, filetype(mode));
     }
+    int failed = errno;
     closedir(dir);
+    if (failed) return wasi_errno(failed);
 #endif
     return E_SUCCESS;
 }
@@ -864,17 +878,10 @@ uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapsho
     uint64_t atim = (uint64_t)st.st_atim.tv_sec * 1000000000ull + (uint64_t)st.st_atim.tv_nsec;
     uint64_t mtim = (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec;
 #endif
-    unsigned mode = st.st_mode & S_IFMT;
-    uint64_t kind = mode == S_IFDIR   ? FILETYPE_DIRECTORY
-                    : mode == S_IFREG ? FILETYPE_REGULAR_FILE
-#ifdef S_IFLNK
-                    : mode == S_IFLNK ? FILETYPE_SYMBOLIC_LINK
-#endif
-                                      : FILETYPE_UNKNOWN;
     /* filestat { dev, ino, filetype, nlink, size, atim, mtim, ctim }, eight
        bytes each. The device, the inode and the change time are 0, as the wasm
        engine's host answers. */
-    uint64_t words[8] = {0, 0, kind, 1, (uint64_t)st.st_size, atim, mtim, 0};
+    uint64_t words[8] = {0, 0, filetype(st.st_mode), 1, (uint64_t)st.st_size, atim, mtim, 0};
     void* p = mem_at(out, sizeof words);
     if (!p) return E_BADF;
     memcpy(p, words, sizeof words);

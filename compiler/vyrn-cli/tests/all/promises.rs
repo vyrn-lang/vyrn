@@ -181,6 +181,61 @@ fn main() -> Int64 {
     }
 }
 
+/// A file system that says no types, and a disk that fails in the middle of a listing. An entry
+/// has its type on both hosts, and half a listing is an error.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listing_is_whole_and_says_what_is_a_directory() {
+    let _end = deadline("a_listing_is_whole", 120);
+    let found = vyrn_codegen::toolchain::find_clang();
+    let Some(clang) = require_tools("clang", "CLANG", found) else {
+        return;
+    };
+    let dir = scratch("oddlisting");
+    let fake = r#"#define _GNU_SOURCE
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <string.h>
+struct dirent* readdir(DIR* d) {
+    struct dirent* (*real)(DIR*) = dlsym(RTLD_NEXT, "readdir");
+    struct dirent* e = real(d);
+    if (e && !strcmp(e->d_name, "untyped")) e->d_type = DT_UNKNOWN;
+    if (e && !strcmp(e->d_name, "broken")) {
+        errno = EIO;
+        return 0;
+    }
+    return e;
+}
+struct dirent64* readdir64(DIR* d) { return (struct dirent64*)readdir(d); }
+"#;
+    std::fs::write(dir.join("fake.c"), fake).unwrap();
+    let built = Command::new(clang)
+        .args(["-shared", "-fPIC", "fake.c", "-ldl", "-o", "fake.so"])
+        .current_dir(&dir)
+        .status();
+    assert!(built.expect("run clang").success());
+    for name in ["whole/untyped", "half/broken"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let src = r#"import { listDir } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for folder in ["whole", "half"] {
+        print(match listDir(folder) {
+            Ok(all) => String.join(all.map(e -> "\{e.name} \{e.isDir}"), ", "),
+            Err(why) => "\{why}",
+        })
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        c.env("LD_PRELOAD", dir.join("fake.so"));
+        assert_eq!(said(&mut c), "untyped true\ncannot list `half`\n");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]

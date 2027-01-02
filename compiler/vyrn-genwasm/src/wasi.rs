@@ -774,7 +774,11 @@ fn link<X: 'static, A: Address>(
                     (b".".to_vec(), FILETYPE_DIRECTORY),
                     (b"..".to_vec(), FILETYPE_DIRECTORY),
                 ];
-                for e in entries.flatten() {
+                for e in entries {
+                    let e = match e {
+                        Ok(e) => e,
+                        Err(e) => return errno(&e),
+                    };
                     let kind = e.file_type().map_or(FILETYPE_UNKNOWN, filetype);
                     listed.push((
                         e.file_name().to_string_lossy().into_owned().into_bytes(),
