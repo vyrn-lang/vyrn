@@ -153,8 +153,14 @@ fn opened(path: String, flags: Int32) -> Result<Sqlite, SqlError> {
     return Ok(db)
 }
 
-/// Gives parameter `k` the value `v`.
+/// Gives parameter `k` the value `v`. SQLite would keep `NULL` for a NaN, and no later
+/// query could read the row as a record with a `Float64`.
 fn bound(st: Running, k: Int32, v: SqlValue) -> Result<Bool, SqlError> {
+    if let SqlFloat(x) = v {
+        if x != x {
+            return Err(SqlRefused { code: "20", why: "SQLite keeps no NaN: send `None` for NULL" })
+        }
+    }
     let code = match v {
         SqlNull => sqlite3_bind_null(st.at, k),
         SqlBool(b) => sqlite3_bind_int64(st.at, k, if b { 1 } else { 0 }),
@@ -656,4 +662,17 @@ test "a path that names no file is refused" {
     for path in ["", "a\u{0}b.db"] {
         assert(!Sqlite.open(path).isSuccess())
     }
+}
+
+/// What a query with the value `x` says.
+fn sent(x: Float64) -> String {
+    return match Sqlite.open(":memory:") {
+        Ok(db) => refusal(db.query(sql"SELECT \{x}")),
+        Err(e) => e.toString(),
+    }
+}
+
+test "a NaN is refused and does not become NULL" {
+    assertEq(sent(1.0 / 0.0), "")
+    assertEq(sent(0.0 / 0.0), "SQLite keeps no NaN: send `None` for NULL (20)")
 }
