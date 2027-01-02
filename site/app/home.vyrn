@@ -321,28 +321,35 @@ export fn chartTabs() -> Array<Tab> {
     return speedCharts().map(c -> Tab { id: c.id.copy(), label: c.label.copy() })
 }
 
-/// A claim of the heading and its program. `varies` marks the one whose number a reader
-/// changes.
+/// The program beside the heading.
+export fn opening() -> Panel {
+    return panelOf(Written { written: document().opening })
+}
+
+/// What the program beside the heading shows. `bands` marks its lines there.
 export type Opening = {
     export id: String,
     export says: String,
-    export note: String,
-    export panel: Panel,
-    export varies: Bool,
-    export first: Bool,
+    export href: String,
+    export bands: Markup,
+    export row: String,
 }
 
 export fn openings() -> Array<Opening> {
     let page = document()
+    let lines = homeLines(page.opening)
     let mut out: Array<Opening> = []
     for c in page.claims {
+        let mut bands = ""
+        for start in c.lines {
+            bands += "<i style=\"--at:\{lineAt(lines, start)}\"></i>"
+        }
         out.push(Opening {
             id: "claim-\{out.length + 1}",
             says: c.says.copy(),
-            note: c.note.copy(),
-            panel: panelOf(Written { written: c.shown.copy() }),
-            varies: c.shown == page.opening,
-            first: out.length == 0,
+            href: "#\{c.group}",
+            bands: TrustedMarkup(bands),
+            row: "--row:\{out.length + 3}",
         })
     }
     return out
@@ -388,6 +395,14 @@ test "every program of the main page is there, and a refused one says why" {
                 assert(blockSource(id).byteLength > 0)
             },
         }
+    }
+}
+
+test "what the opening shows has a group of its own on the page" {
+    let page = document()
+    for c in page.claims {
+        assert(page.groups.some(g -> g.id == c.group))
+        assert(c.lines.length > 0)
     }
 }
 

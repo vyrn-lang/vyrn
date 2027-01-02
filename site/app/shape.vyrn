@@ -104,8 +104,8 @@ export type Capability = {
 
 export type NonGoal = { export what: Line, export why: Line }
 
-/// `site/home.von`: the main page. `claims` end the sentence of its heading, `opening` names
-/// the one of their programs whose number a reader changes, and `engines` names those of `site/bench.von` that the charts of a
+/// `site/home.von`: the main page. `opening` names the program beside its heading, `claims` what
+/// that program shows, and `engines` names those of `site/bench.von` that the charts of a
 /// `Charted` group compare. `own` is the one of them that the page is about.
 export type HomePage = {
     export opening: Line,
@@ -117,9 +117,9 @@ export type HomePage = {
     export doors: Array<Door>,
 }
 
-/// What the language does, and the program of the main page that shows it. `note` is
-/// Markdown.
-export type Claim = { export says: Line, export shown: Line, export note: Line }
+/// What the program beside the heading shows, the group that says more about it, and the
+/// start of each line of the program that it marks.
+export type Claim = { export says: Line, export group: Line, export lines: Array<Line> }
 
 /// A group of key features: what it shows, and links. `label` is its name, `hue` its colour
 /// in degrees, and `text` Markdown.

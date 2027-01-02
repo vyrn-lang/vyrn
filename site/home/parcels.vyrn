@@ -1,0 +1,29 @@
+import { print } from "std/io"
+import { parallelMap } from "std/parallel"
+
+type Code = String where value =~ "[A-Z]{2}[0-9]+"
+type Weight = Int64 where 1 <= value <= 30
+type Parcel = { code: Code, weight: Weight, speed: "slow" | "fast" }
+
+fn price(p: Parcel) -> Int64 where value > 3 effects pure {
+    return match p.speed {
+        "slow" => 3 + p.weight,
+        "fast" => 6 + p.weight * 2,
+    }
+}
+
+fn send(p: consume Parcel) {
+    print("\{p.code} is on its way")
+}
+
+fn main() -> Int64 {
+    let parcels = [
+        Parcel { code: Code("UA104"), weight: Weight(4), speed: "fast" },
+        Parcel { code: Code("PL77"), weight: Weight(12), speed: "slow" },
+    ]
+    print(parallelMap(parcels, price))
+    for p in consume parcels {
+        send(p)
+    }
+    return 0
+}

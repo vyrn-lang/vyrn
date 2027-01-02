@@ -122,34 +122,34 @@ function ageBox(root, onView) {
   });
 }
 
-// The claims of the heading take one turn each, until a reader chooses or points at one.
+// What the program shows has one turn each, until a reader uses the list.
 function turns(box, onView) {
-  const choices = $$('[name="claim"]', box);
-  const first = choices.findIndex((c) => c.checked);
+  const names = $$('[name="claim"]', box);
   onView(box, (animate) => {
     if (!animate) return;
-    let at = first;
-    const turn = 5000;
-    const stop = () => {
-      clearInterval(timer);
-      box.classList.remove("playing");
-    };
+    let at = 0;
     const timer = setInterval(() => {
+      if (!box.isConnected || at > names.length) return clearInterval(timer);
+      names.forEach((n, i) => { n.checked = i === at; });
       at += 1;
-      if (!box.isConnected) return stop();
-      choices[at % choices.length].checked = true;
-      if (at - first === choices.length) stop();
-    }, turn);
-    box.style.setProperty("--turn", `${turn}ms`);
-    box.classList.add("playing");
+    }, 2600);
+    const stop = () => clearInterval(timer);
     untilUsed(box, stop);
     $(".claims", box).addEventListener("pointerover", stop, { once: true });
+  });
+}
+
+// A click of a mouse on a name opens its group. A finger and the keyboard only choose it.
+function opens(claim) {
+  $("label", claim).addEventListener("click", (e) => {
+    if (e.detail && matchMedia("(hover: hover)").matches) $("a", claim).click();
   });
 }
 
 export function homeWidgets(root, onView) {
   for (const box of $$(".ager", root)) ageBox(box.closest(".stage"), onView);
   for (const box of $$(".top", root)) turns(box, onView);
+  for (const claim of $$(".claim", root)) opens(claim);
   for (const box of $$(".player", root)) player(box.closest('[role="tabpanel"]'), onView);
   for (const box of $$(".tips", root)) tips(box.closest('[role="tabpanel"]'), onView);
   for (const stage of $$(".stage", root)) {
