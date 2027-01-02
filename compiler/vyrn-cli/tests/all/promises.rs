@@ -154,6 +154,33 @@ fn main() -> Int64 {
     }
 }
 
+/// A program started with its output closed does not print into the files it writes.
+#[cfg(unix)]
+#[test]
+fn a_closed_output_goes_to_no_file() {
+    let _end = deadline("a_closed_output_goes_to_no_file", 120);
+    let dir = scratch("closedoutput");
+    let src = r#"import { writeFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print("printed")
+    let _ = writeFile("out.txt", "written")
+    return 0
+}
+"#;
+    for c in both(&dir, src) {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", r#"exec "$0" "$@" >&-"#]);
+        shell.arg(c.get_program()).args(c.get_args());
+        for (name, value) in c.get_envs() {
+            shell.env(name, value.unwrap_or_default());
+        }
+        said(shell.current_dir(&dir));
+        let text = std::fs::read_to_string(dir.join("out.txt")).unwrap();
+        assert_eq!(text, "written");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]

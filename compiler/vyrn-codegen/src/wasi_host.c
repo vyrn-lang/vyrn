@@ -1597,6 +1597,12 @@ int main(int argc, char** argv) {
     g_environ = utf8_all(variables);
 #else
     g_argv = argv;
+    /* The first file a program opens takes the number of a standard stream that is
+       closed, and with it what the program prints. */
+    int fd;
+    do fd = open("/dev/null", O_RDWR);
+    while (fd >= 0 && fd < 3);
+    if (fd >= 0) close(fd);
 #endif
 #ifdef _WIN32
     /* The overflow trap runs on the overflowed stack. Windows writes the
