@@ -745,7 +745,9 @@ impl AppPage {
         }
         self.held = self.over.copy()
         let Some(path) = self.over.copy() else { return }
-        fireEvent(report("mousedown", path, true, self.pointed()))
+        if fireEvent(report("mousedown", path, true, self.pointed())) {
+            return
+        }
         let b = self.around(path, (p, i) -> p.takesFocus(i))
         self.focusOn(if b < 0 { None } else { Some(self.layout.boxes[b].path.copy()) }, false)
         if b >= 0 && self.writes(b) {
@@ -2575,4 +2577,19 @@ test "a letter with AltGr is no command" {
     page.write("abc")
     page.key("a", "KeyA", Modifiers { shift: false, control: true, alt: true, system: false })
     assertEq(page.selected(), "")
+}
+
+test "a press whose mousedown is prevented leaves the focus" {
+    let mut page = blankPage()
+    let bold = el(
+        "button",
+        [on("mousedown", onPlain(preventDefault)), on("click", onPlain(hear))],
+        [],
+    )
+    page.show(el("main", [], [el("div", [], [el("input", [], [])]), bold]))
+    page.key("Tab")
+    let Some(at) = page.focus.copy() else { return assertEq("no", "focus") }
+    let (_, button) = page.areas()[3]
+    page.click(button.x + 2.0, button.y + 2.0)
+    assertEq("\{page.focus == Some(at)} \{told()}", "true event")
 }
