@@ -665,6 +665,7 @@ rules! {
     ArrayLiteralNotArray { ty }
         "`[]` is an array literal, but {ty} is not an \
         array type";
+    LiteralLength { ty, takes, has } "`{ty}` takes {takes} elements, and this literal has {has}";
     InferEmptyArray {}
         "cannot infer the element type of `[]`; annotate it, \
         e.g. `let a: Array<Int64> = [];`";

@@ -16,10 +16,10 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
 }
 ```
 
-Each call becomes one function with the name `Call.entry` and the C signature
+Each call becomes one function with the name `ForeignCall.entry` and the C signature
 `const char* entry(unsigned char* memory, uint64_t* slots)`. `slots` holds the arguments, as
 many as `slots` of this module says, and takes the result in the first. An address in a slot
-counts from `memory`, except that of a `Pointer`. The function answers NULL, or why the call
+counts from `memory`, except that of a `ForeignPointer`. The function answers NULL, or why the call
 cannot be made, which ends the program.
 
 ## FloatKind
@@ -68,10 +68,10 @@ A function with no result.
 type Scalar = { kind: ScalarKind }
 ```
 
-## Text
+## LentText
 
 ```vyrn
-type Text = {  }
+type LentText = {  }
 ```
 
 A String: its address and its length. It holds no NUL, and none stands after it. As a result
@@ -111,10 +111,10 @@ type Whole = { of: String }
 The library's record `of` by value: its address. As a result, it is written to the address in
 the slot after the arguments.
 
-## Pointer
+## ForeignPointer
 
 ```vyrn
-type Pointer = { of: String }
+type ForeignPointer = { of: String }
 ```
 
 A pointer to the library's type `of`, which takes one slot.
@@ -131,7 +131,7 @@ hold it.
 ## Argument
 
 ```vyrn
-type Argument = Scalar | Text | MaybeText | Elements | Place | Whole | Pointer | PointerPlace
+type Argument = Scalar | LentText | MaybeText | Elements | Place | Whole | ForeignPointer | PointerPlace
 ```
 
 How an argument crosses.
@@ -139,15 +139,15 @@ How an argument crosses.
 ## Answer
 
 ```vyrn
-type Answer = Nothing | Scalar | Text | Whole | Pointer
+type Answer = Nothing | Scalar | LentText | Whole | ForeignPointer
 ```
 
 How a result crosses.
 
-## Call
+## ForeignCall
 
 ```vyrn
-type Call = { name: String, entry: String, file: String, line: Int64, args: Array<Argument>, result: Answer }
+type ForeignCall = { name: String, entry: String, file: String, line: Int64, args: Array<Argument>, result: Answer }
 ```
 
 A function the program calls, declared at `line` of `file`.
@@ -182,16 +182,16 @@ A key of the library in `vyrn.json` with its strings. A relative path in it star
 ## ForeignLibrary
 
 ```vyrn
-type ForeignLibrary = { name: String, host: String, settings: Array<Setting>, records: Array<Shape>, calls: Array<Call> }
+type ForeignLibrary = { name: String, host: String, settings: Array<Setting>, records: Array<Shape>, calls: Array<ForeignCall> }
 ```
 
 A library and the functions of it that the program calls. `host` is the system the program is
 built for: `linux`, `macos` or `windows`.
 
-## Step
+## BuildStep
 
 ```vyrn
-type Step = { tool: String, args: Array<String>, kind: String, text: String }
+type BuildStep = { tool: String, args: Array<String>, kind: String, text: String }
 ```
 
 One run of the program `tool` with `args`, which writes an object file or a static library.
@@ -206,7 +206,7 @@ read, as `make` takes it: with it, the step runs again only if one of those file
 fn outputFile() -> String
 ```
 
-The word of `Step.args` for the file the step writes.
+The word of `BuildStep.args` for the file the step writes.
 
 ## inputFile
 
@@ -214,7 +214,7 @@ The word of `Step.args` for the file the step writes.
 fn inputFile() -> String
 ```
 
-The word of `Step.args` for the file that holds `Step.text`.
+The word of `BuildStep.args` for the file that holds `BuildStep.text`.
 
 ## usedFiles
 
@@ -222,7 +222,7 @@ The word of `Step.args` for the file that holds `Step.text`.
 fn usedFiles() -> String
 ```
 
-The word of `Step.args` for the file that lists what the tool read.
+The word of `BuildStep.args` for the file that lists what the tool read.
 
 ## slots
 
@@ -243,7 +243,7 @@ The path `path` of a setting whose folder is `folder`.
 ## built
 
 ```vyrn
-fn built(steps: Array<Step>, link: Array<String>) -> Translation
+fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation
 ```
 
 Answers the `steps` that build a library, and the arguments that `link` a program with it, as

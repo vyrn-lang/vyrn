@@ -902,6 +902,12 @@ cannot infer the type of `{name}`; add an annotation
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 
+## LiteralLength
+
+`{ty}` takes {takes} elements, and this literal has {has}
+
+[Example](../compiler/vyrn-cli/tests/check/a_literal_of_another_length_is_no_value_of_a_fixed_one.vyrn)
+
 ## InferEmptyArray
 
 cannot infer the element type of `[]`; annotate it, e.g. `let a: Array<Int64> = [];`
@@ -3309,7 +3315,7 @@ a declaration of another language cannot be exported: the module that declares i
 
 foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module and an Array of one)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
 
 ## ForeignFieldType
 
@@ -3327,7 +3333,7 @@ the field `{field}` of `{record}` has a rule, and a record of another language c
 
 foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an Option of the last three, a foreign record of this module, and nothing)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
 
 ## ForeignModify
 
