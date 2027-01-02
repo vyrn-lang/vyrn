@@ -55,7 +55,8 @@ fn digitsEnd(s: String, at: Int64) -> Int64 {
     return i
 }
 
-/// Reads what `Figures.figures` gives.
+/// Reads what `Figures.figures` gives. An exponent past 9999 either way makes an infinity
+/// or a zero, because its digits would fill memory; `Decimal` and the floats have none.
 export to "std/i18n" fn amount(figures: String) -> Amount {
     let negative = figures.startsWith("-")
     let start = if negative || figures.startsWith("+") { 1 } else { 0 }
@@ -70,12 +71,42 @@ export to "std/i18n" fn amount(figures: String) -> Amount {
     }
     let whole = figures.substring(start, point)
     let part = if end > point { figures.substring(point + 1, end) } else { "" }
-    let exponent = if end < figures.byteLength {
-        Int64.parse(figures.substring(end + 1)) ?? 0
-    } else {
-        0
+    let read = Amount { negative: negative, whole: leading(whole), part: trimmed(part, 0) }
+    let exponent = exponentAt(figures, end)
+    if exponent == 0 || isZero(read) {
+        return read
     }
-    return shifted(Amount { negative: negative, whole: whole, part: trimmed(part, 0) }, exponent)
+    if exponent > mostExponent() {
+        return Amount { negative: negative, whole: "\u{221e}", part: "" }
+    }
+    if exponent < -mostExponent() {
+        return Amount { negative: negative, whole: "0", part: "" }
+    }
+    return shifted(read, exponent)
+}
+
+fn mostExponent() -> Int64 {
+    return 9999
+}
+
+/// The exponent `e-7` or `E+21` that ends `figures` from `at`, held at one past
+/// `mostExponent`, or 0 if there is none.
+fn exponentAt(figures: String, at: Int64) -> Int64 {
+    if at >= figures.byteLength || (figures[at] != 'e' && figures[at] != 'E') {
+        return 0
+    }
+    let rest = figures.substring(at + 1)
+    let signed = rest.startsWith("-") || rest.startsWith("+")
+    let digits = leading(if signed { rest.substring(1) } else { rest.copy() })
+    if digits == "" || digitsEnd(digits, 0) < digits.byteLength {
+        return 0
+    }
+    let size = if digits.byteLength > 4 {
+        mostExponent() + 1
+    } else {
+        Int64.parse(digits) ?? 0
+    }
+    return if rest.startsWith("-") { -size } else { size }
 }
 
 /// `a` with its point `by` places to the right, or to the left if `by` is negative.
@@ -381,6 +412,20 @@ test "a number is read with an exponent and without" {
     assertEq(shown(amount("NaN")), "NaN")
     assertEq(shown(amount("-inf")), "-\u{221e}")
     assertEq(shown(amount("-0.0")), "0")
+    assertEq(shown(amount("007")), "7")
+}
+
+test "an exponent has a sign or none, and a size that fits memory" {
+    assertEq(shown(amount("1.5e+21")), "1500000000000000000000")
+    assertEq(shown(amount("-2E3")), "-2000")
+    assertEq(shown(amount("1e0003")), "1000")
+    assertEq(amount("1e9999").whole.byteLength, 10000)
+    for far in ["10000", "99999999", "99999999999999999999"] {
+        assertEq(shown(amount("1e" + far)), "\u{221e}")
+        assertEq(shown(amount("-1e+" + far)), "-\u{221e}")
+        assertEq(shown(amount("-1e-" + far)), "0")
+        assertEq(shown(amount("0e" + far)), "0")
+    }
 }
 
 test "a number rounds to its places" {
