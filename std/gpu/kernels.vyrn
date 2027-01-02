@@ -14,9 +14,9 @@ export protocol Kernels {
     /// `f` of each element of `xs`, in order.
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>
 
-    /// `xs` folded by `f` from `zero`: each run of 256 elements from its first,
-    /// then `zero` and those answers in order. So a rounding `f` gives one answer
-    /// on every device, and an associative `f` the fold of `xs`.
+    /// `xs` folded by `f` from `zero`: each 8 elements from their first, each
+    /// 32 of those answers, and then `zero` and the answers so far in order. So a rounding
+    /// `f` gives one answer on every device, and an associative `f` the fold of `xs`.
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
 
     /// `fill` whose elements stay on the device, for its next kernels to read.
@@ -31,6 +31,16 @@ export protocol Kernels {
 
     /// `reduce` of an array on the device, which stays there.
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T
+
+    /// `reduce` of the values `of(0)` to `of(n - 1)`, each computed where it is folded, so no
+    /// array of them is made: `dev.reduceLanes(n, i -> xs[i] * ys[i], 0, (a, b) -> a + b)`.
+    fn reduceLanes<T>(
+        self,
+        n: Int64,
+        of: fn(Int64) -> T effects trap + lane,
+        zero: T,
+        f: fn(T, T) -> T effects trap
+    ) -> T
 
     /// The turns of a loop, from 0 up to `n`, for `parallel i in dev.lanes(n)`, or
     /// `await parallel i in dev.lanes(n)` if `dev` may be a GPU. A turn writes only
@@ -365,13 +375,32 @@ impl<T> IndexStore for Claimed<T> {
     }
 }
 
-/// How many elements a device folds in one run of `reduce`. The answer depends on
-/// it if `f` rounds.
+/// How many elements a device folds in one run of `reduce`: it folds each 8 of them from their
+/// first, and then the answers in order. The answer depends on it if `f` rounds.
 export fn reduceSize() -> Int64 {
     return 256
 }
 
-/// Each run of `xs` from element `from` on folded by `f` from its first, after `out`.
+/// From this many elements on, a GPU folds each 8 in a kernel of their own. Lanes side by side then
+/// read elements side by side (`docs/design/devices.md`).
+fn manyFolds() -> Int64 {
+    return 1048576
+}
+
+/// The 8 elements of `xs` from `at` on folded by `f`, or as many as there are.
+fn eight<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects alloc + trap + unbounded) -> T {
+    let mut run = xs[at].copy()
+    for i in at + 1..least(at + 8, xs.length) {
+        run = f(run, xs[i])
+    }
+    return run
+}
+
+fn least(a: Int64, b: Int64) -> Int64 {
+    return if a < b { a } else { b }
+}
+
+/// Each run of `xs` from element `from` on folded by `f`, as `reduceSize` says, after `out`.
 export fn reduceRuns<T>(
     xs: Array<T>,
     from: Int64,
@@ -381,10 +410,10 @@ export fn reduceRuns<T>(
     let mut runs = out
     let mut at = from
     while at < xs.length {
-        let mut run = xs[at].copy()
-        for i in 1..reduceSize() {
-            if at + i < xs.length {
-                run = f(run, xs[at + i])
+        let mut run = eight(xs, at, f)
+        for k in 1..reduceSize() / 8 {
+            if at + k * 8 < xs.length {
+                run = f(run, eight(xs, at + k * 8, f))
             }
         }
         runs.push(run)
@@ -406,50 +435,53 @@ export fn reduceEnd<T>(
     return out
 }
 
-/// The run of at most `reduceSize()` elements of `xs` from `at` on folded by `f`; it
-/// has two or more.
-fn someRun<T>(xs: DeviceArray<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
-    let mut run = f(xs[at], xs[at + 1])
-    for i in 2..reduceSize() {
-        if at + i < xs.length {
-            run = f(run, xs[at + i])
-        }
-    }
-    return run
-}
-
-/// `xs` folded by `f` on `dev`, as `reduceRuns` and `reduceEnd` fold an array. No
-/// element of `xs` comes back: a last run of one element is folded there too.
-export to "std/gpu" fn reduceThere<T, D: Kernels>(
-    dev: D,
-    xs: DeviceArray<T>,
-    zero: T,
+/// The values of `of` from `at` up to `end` folded by `f`, which a lane does.
+fn laneFold<T>(
+    of: fn(Int64) -> T effects trap + lane,
+    at: Int64,
+    end: Int64,
     f: fn(T, T) -> T effects trap,
 ) -> T {
-    let full = xs.length / reduceSize() * reduceSize()
-    let runs = await dev.fill(xs.length / reduceSize(), k -> someRun(xs, k * reduceSize(), f))
-    let out = reduceEnd(runs, zero, f)
-    let last: Array<T> = if xs.length - full == 0 {
-        []
-    } else if xs.length - full == 1 {
-        await dev.fill(1, i -> f(out, xs[full]))
-    } else {
-        await dev.fill(1, i -> f(out, someRun(xs, full, f)))
-    }
-    for x in consume last {
-        return x
-    }
-    return out
-}
-
-/// The run of `xs` from element `at` on folded by `f`, as `reduceRuns` folds it. A
-/// copy of a `T` may allocate, so the last run, which may hold one element, is the CPU's.
-export to "std/gpu" fn fullRun<T>(xs: Array<T>, at: Int64, f: fn(T, T) -> T effects trap) -> T {
-    let mut run = f(xs[at], xs[at + 1])
-    for i in 2..reduceSize() {
-        run = f(run, xs[at + i])
+    let mut run = of(at)
+    for i in at + 1..end {
+        run = f(run, of(i))
     }
     return run
+}
+
+/// The member `reduceLanes` of a device that is not the CPU. `alone` is whether it is one device,
+/// which has what its last kernel kept.
+export to "std/gpu" fn reduceThere<T, D: Kernels>(
+    dev: D,
+    n: Int64,
+    of: fn(Int64) -> T effects trap + lane,
+    zero: T,
+    f: fn(T, T) -> T effects trap,
+    alone: Bool,
+) -> T {
+    let count = (n + reduceSize() - 1) / reduceSize()
+    if alone && n >= manyFolds() {
+        let folds = (n + 7) / 8
+        let each = await dev.keep(folds, k -> laneFold(of, k * 8, least(n, k * 8 + 8), f))
+        let runs = await dev.fill(count, k -> {
+            let mut run = each[k * 32].copy()
+            for i in k * 32 + 1..least(folds, k * 32 + 32) {
+                run = f(run, each[i])
+            }
+            return run
+        })
+        return reduceEnd(runs, zero, f)
+    }
+    let runs = await dev.fill(count, k -> {
+        let at = k * reduceSize()
+        let end = least(n, at + reduceSize())
+        let mut run = laneFold(of, at, least(n, at + 8), f)
+        for i in 1..(end - at + 7) / 8 {
+            run = f(run, laneFold(of, at + i * 8, least(n, at + i * 8 + 8), f))
+        }
+        return run
+    })
+    return reduceEnd(runs, zero, f)
 }
 
 /// A device that can share one kernel with others of its type. Each member is one of `Kernels`
@@ -508,7 +540,11 @@ impl<D: Shares> Kernels for DeviceGroup<D> {
     }
 
     fn reduceKept<T>(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T) -> T {
-        return await reduceThere(self, xs, zero, f)
+        return await self.reduceLanes(xs.length, i -> xs[i].copy(), zero, f)
+    }
+
+    fn reduceLanes<T>(self, n: Int64, of: fn(Int64) -> T, zero: T, f: fn(T, T) -> T) -> T {
+        return await reduceThere(self, n, of, zero, f, false)
     }
 
     fn map<T, R>(self, xs: Array<T>, f: fn(T) -> R) -> Array<R> {
@@ -516,9 +552,10 @@ impl<D: Shares> Kernels for DeviceGroup<D> {
     }
 
     fn reduce<T>(self, xs: Array<T>, zero: T, f: fn(T, T) -> T) -> T {
-        let full = xs.length / reduceSize()
-        let runs = await self.fill(full, k -> fullRun(xs, k * reduceSize(), f))
-        return reduceEnd(reduceRuns(xs, full * reduceSize(), runs, f), zero, f)
+        if xs.length < reduceSize() {
+            return reduceEnd(reduceRuns(xs, 0, [], f), zero, f)
+        }
+        return await self.reduceLanes(xs.length, i -> xs[i].copy(), zero, f)
     }
 }
 
@@ -678,5 +715,33 @@ impl Kernels for Cpu {
             lost()
         }
         return self.reduce(xs.xs, zero, f)
+    }
+
+    fn reduceLanes<T>(
+        self,
+        n: Int64,
+        of: fn(Int64) -> T effects alloc + trap + unbounded + lane,
+        zero: T,
+        f: fn(T, T) -> T effects alloc + trap + unbounded
+    ) -> T {
+        let count = (n + reduceSize() - 1) / reduceSize()
+        let mut runs = each(0, count, k -> zero.copy())
+        parallel k in self.lanes(count) {
+            let at = k * reduceSize()
+            let end = least(n, at + reduceSize())
+            let mut run = of(at)
+            for i in at + 1..least(n, at + 8) {
+                run = f(run, of(i))
+            }
+            for i in 1..(end - at + 7) / 8 {
+                let mut some = of(at + i * 8)
+                for j in at + i * 8 + 1..least(n, at + i * 8 + 8) {
+                    some = f(some, of(j))
+                }
+                run = f(run, some)
+            }
+            runs[k] = run
+        }
+        return reduceEnd(runs, zero, f)
     }
 }

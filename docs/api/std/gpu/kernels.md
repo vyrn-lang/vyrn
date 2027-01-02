@@ -5,7 +5,7 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
+protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn reduceLanes(self, n: Int64, of: fn(Int64) -> T effects trap + lane, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
@@ -21,9 +21,9 @@ device gives the same results.
 
 ### `fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
-`xs` folded by `f` from `zero`: each run of 256 elements from its first,
-then `zero` and those answers in order. So a rounding `f` gives one answer
-on every device, and an associative `f` the fold of `xs`.
+`xs` folded by `f` from `zero`: each 8 elements from their first, each
+32 of those answers, and then `zero` and the answers so far in order. So a rounding
+`f` gives one answer on every device, and an associative `f` the fold of `xs`.
 
 ### `fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>`
 
@@ -41,6 +41,11 @@ elements. The CPU's threads, and a group of devices, are done when it returns.
 ### `fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
 `reduce` of an array on the device, which stays there.
+
+### `fn reduceLanes(self, n: Int64, of: fn(Int64) -> T effects trap + lane, zero: T, f: fn(T, T) -> T effects trap) -> T`
+
+`reduce` of the values `of(0)` to `of(n - 1)`, each computed where it is folded, so no
+array of them is made: `dev.reduceLanes(n, i -> xs[i] * ys[i], 0, (a, b) -> a + b)`.
 
 ### `fn lanes(self, n: Int64) -> Turns`
 
@@ -226,8 +231,8 @@ The elements, if none was written twice. Otherwise the program stops.
 fn reduceSize() -> Int64
 ```
 
-How many elements a device folds in one run of `reduce`. The answer depends on
-it if `f` rounds.
+How many elements a device folds in one run of `reduce`: it folds each 8 of them from their
+first, and then the answers in order. The answer depends on it if `f` rounds.
 
 ## reduceRuns
 
@@ -235,7 +240,7 @@ it if `f` rounds.
 fn reduceRuns<T>(xs: Array<T>, from: Int64, out: consume Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T>
 ```
 
-Each run of `xs` from element `from` on folded by `f` from its first, after `out`.
+Each run of `xs` from element `from` on folded by `f`, as `reduceSize` says, after `out`.
 
 ## reduceEnd
 
