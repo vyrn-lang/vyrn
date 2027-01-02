@@ -824,12 +824,16 @@ const DAY_MS = 86400000;
 export const dayOf = (text) => (/^\d{4}-\d\d-\d\d$/.test(text) ? Date.parse(text) : NaN);
 export const textOf = (day) => new Date(day).toISOString().slice(0, 10);
 
+// The day `date` of the `month`, counted from 0, of `year`. `Date.UTC` reads the years 0 to 99 as
+// those from 1900, and a date field holds such a year while one is typed.
+const utcDay = (year, month, date) => new Date(0).setUTCFullYear(year, month, date);
+
 // `day` moved by `months`, held to the length of the month it comes to.
 export function addMonths(day, months) {
   const from = new Date(day);
-  const first = Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + months, 1);
+  const first = utcDay(from.getUTCFullYear(), from.getUTCMonth() + months, 1);
   const to = new Date(first);
-  const length = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 0)).getUTCDate();
+  const length = new Date(utcDay(to.getUTCFullYear(), to.getUTCMonth() + 1, 0)).getUTCDate();
   return first + (Math.min(from.getUTCDate(), length) - 1) * DAY_MS;
 }
 
