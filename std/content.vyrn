@@ -402,32 +402,50 @@ fn blocksFrom(lines: Array<String>, from: Int64) -> Array<Line> {
     let mut out: Array<Line> = []
     let mut held: Array<String> = []
     let mut start = 0
-    let mut fenced = false
-    let mut at = from
-    while at < lines.length {
+    let mut fence = ""
+    for at in from..lines.length {
         let line = lines[at].trimEnd()
-        let heading = !fenced && line.startsWith("## ")
-        if (heading || line.byteLength == 0 && !fenced) && held.length > 0 {
+        let blank = line.trim() == ""
+        let heading = fence == "" && line.startsWith("## ")
+        if (heading || blank && fence == "") && held.length > 0 {
             out.push(Line { line: start, text: String.join(held, "\n") })
             held = []
         }
         if heading {
-            out.push(Line { line: at + 1, text: line.copy() })
-        } else if line.byteLength > 0 || fenced {
+            out.push(Line { line: at + 1, text: line.trimEnd() })
+        } else if !blank || fence != "" {
             if held.length == 0 {
                 start = at + 1
             }
             held.push(line.copy())
         }
-        if line.trimStart().startsWith("```") {
-            fenced = !fenced
+        if fence == "" {
+            fence = fenceOf(line)
+        } else if line.contains(fence) && line =~ "[> \t]*(`+|~+)[ \t]*" {
+            fence = ""
         }
-        at = at + 1
     }
     if held.length > 0 {
         out.push(Line { line: start, text: String.join(held, "\n") })
     }
     return out
+}
+
+/// The marks of the fence `line` opens, after those of a quotation or a list; "" if it opens
+/// none.
+fn fenceOf(line: String) -> String {
+    let mut at = 0
+    while at < line.byteLength && line[at] != '`' && line[at] != '~' {
+        at = at + 1
+    }
+    let mut end = at
+    while end < line.byteLength && line[end] == line[at] {
+        end = end + 1
+    }
+    let opens = end - at >= 3
+        && line.substring(0, at) =~ "([> \t]|[-*+][ \t]|[0-9]+[.)][ \t])*"
+        && (line[at] == '~' || !line.substring(end, line.byteLength).contains("`"))
+    return if opens { line.substring(at, end) } else { "" }
 }
 
 /// The section a heading's text opens: `Text {#anchor}`, or `Text` with an
@@ -491,6 +509,22 @@ test "a block is a run of lines, a heading, or a whole fence" {
     assertEq(found[1].text, "```\n## c\n\nd\n```")
     assertEq(found[2].text, "## e")
     assertEq(found[3].line, 10)
+}
+
+test "a fence ends at as many of its own marks" {
+    for text in [
+        "~~~\n## no\n\nb\n~~~",
+        "````\n```\n\n## no\n```\n````",
+        "- ```js\n  a\n\n  ```",
+        "> ```\n> a\n> ```\n> b",
+        "~~~ ```\n\n```\n~~~",
+        "- ``` ~~~\n\n  ~~~\n  ```",
+    ] {
+        let found = blocksFrom((text + "\n\n## yes").lines(), 0)
+        assertEq(found.length, 2)
+        assertEq(found[0].text, text)
+    }
+    assertEq(blocksFrom("``` a`b ```\n\na ```\n\n## yes".lines(), 0).length, 3)
 }
 
 test "only a lone link to a file embeds it" {
