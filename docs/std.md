@@ -103,7 +103,7 @@ The compiler injects these declarations into every program, so a file names them
 | Module | Provides |
 |---|---|
 | `std/crypto` | `randomBytes(n)` from the host's CSPRNG, which stops the program where the host has none. `sha256(data)`, and `hmac(key)`, whose hash is the one its type names: `let mut mac: Hmac<Sha256> = hmac(key)`. A type that implements `Hasher` (`start`, `update`, `finish`, `BLOCK`), as `Sha256` and `Sha1` do, is a hash `hmac` takes. `timingSafeEqual(a, b)` compares two secrets. |
-| `std/password` | `hashPassword(password)`, `verifyPassword(password, stored)` and `needsRehash(stored, cost)`: Argon2id in the `$argon2id$..` text other libraries read and write. |
+| `std/password` | `hashPassword(password)`, `verifyPassword(password, stored)` and `needsRehash(stored, cost)`: Argon2id in the `$argon2id$..` text other libraries read and write. The first two wait: other tasks run during a hash, and a program computes one at a time. |
 | `std/uuid` | `Uuid.random()` (version 4), `Uuid.ordered()` (version 7, sorted by the time it was made) and `Uuid.parse(text)`. A `Uuid` is a `String` in lower case. |
 | `std/web/csrf` | `csrfToken(key, session, time)` and `csrfValid(key, session, token)`: tokens the server signs and does not store. |
 
