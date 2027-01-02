@@ -2,18 +2,7 @@
    first from beside the program, so a build needs no SDL and a machine without one still runs
    every program that opens no window. All of it runs on the program's main thread, as every
    system asks of its windows. */
-#ifdef _WIN32
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#include <unistd.h>
-#ifdef __APPLE__
-#include <mach-o/dyld.h>
-#endif
-#endif
+#include "sdl.h"
 #include "window_sdl.h"
 #include "window.h"
 #include <stdio.h>
@@ -49,50 +38,14 @@ static const char* g_why = "";
 static uint32_t g_own;
 static char* g_text;
 
-static void* symbol(void* lib, const char* name) {
-#ifdef _WIN32
-    return (void*)GetProcAddress((HMODULE)lib, name);
-#else
-    return dlsym(lib, name);
-#endif
-}
-
-static void* library(void) {
-#ifdef _WIN32
-    /* Windows looks beside the program first. */
-    return (void*)LoadLibraryA("SDL3.dll");
-#else
-#ifdef __APPLE__
-    static const char* const names[] = {"libSDL3.0.dylib", "/opt/homebrew/lib/libSDL3.0.dylib", "/usr/local/lib/libSDL3.0.dylib"};
-#else
-    static const char* const names[] = {"libSDL3.so.0"};
-#endif
-    char path[4096 + 32];
-#ifdef __APPLE__
-    uint32_t room = 4096;
-    ssize_t len = _NSGetExecutablePath(path, &room) ? -1 : (ssize_t)strlen(path);
-#else
-    ssize_t len = readlink("/proc/self/exe", path, 4096);
-#endif
-    while (len > 0 && path[len - 1] != '/') len--;
-    void* lib = NULL;
-    if (len > 0) {
-        strcpy(path + len, names[0]);
-        lib = dlopen(path, RTLD_NOW | RTLD_LOCAL);
-    }
-    for (size_t i = 0; !lib && i < sizeof names / sizeof *names; i++) lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
-    return lib;
-#endif
-}
-
 int32_t vyrn_window_start(void) {
     static int32_t state;
     if (state > 0) return state;
     if (!SDL_Init) {
-        void* lib = library();
+        void* lib = sdl_library();
         if (!lib) return 0;
         bool all = true;
-#define X(result, name, takes) all &= (*(void**)&name = symbol(lib, #name)) != NULL;
+#define X(result, name, takes) all &= (*(void**)&name = sdl_symbol(lib, #name)) != NULL;
         SDL_FUNCTIONS
 #undef X
         if (!all) {
