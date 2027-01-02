@@ -5384,6 +5384,27 @@ impl Stmt {
             Stmt::Expr(e, _) => e.line(),
         }
     }
+
+    /// Moves the statement, not its parts, to `line`, as [`Expr::move_to`] does.
+    pub fn move_to(&mut self, to: usize) {
+        if let Stmt::Let { col, .. } | Stmt::ForIn { col, .. } = self {
+            *col = 0;
+        }
+        match self {
+            Stmt::Let { line, id, .. }
+            | Stmt::Assign { line, id, .. }
+            | Stmt::Store { line, id, .. }
+            | Stmt::Return { line, id, .. }
+            | Stmt::Break { line, id }
+            | Stmt::Continue { line, id }
+            | Stmt::If { line, id, .. }
+            | Stmt::While { line, id, .. }
+            | Stmt::ForIn { line, id, .. }
+            | Stmt::Drop { line, id, .. }
+            | Stmt::Region { line, id, .. } => (*line, *id) = (to, Id::NEW),
+            Stmt::Expr(_, id) => *id = Id::NEW,
+        }
+    }
 }
 
 impl Expr {

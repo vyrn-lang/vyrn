@@ -42,6 +42,10 @@ pub fn is_place_read(e: &Expr) -> bool {
 /// place it is given, as a call's `read` parameter does.
 pub const OPERAND: &str = "@p";
 
+/// What the name of a temporary for a `consume` argument of an inlined projection
+/// starts with.
+const TAKEN: &str = "@c";
+
 /// One access site's lowering: statements to run first, then the place.
 #[derive(Debug, Clone)]
 pub struct Projection {
@@ -764,7 +768,7 @@ impl Expansions {
 
 /// The store of `value` at the steps `rest` below `place`. Where an `if` picks
 /// the place, each arm stores into its own. `None` where a place has no address.
-fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
+pub(crate) fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
     if let Some((cond, [a, b])) = choice(place) {
         let arm = |p| {
             Some(Block {
@@ -933,6 +937,10 @@ fn substituted(
         ));
     }
     let mut body = f.body.written().expect("a projection is written").clone();
+    // Another module's lines are none of the caller's file.
+    if f.module.is_some() {
+        moved_to(&mut body, line);
+    }
     // One tag per inline: the prologue lands in the caller's block, so
     // `s[j] = s[k]` would otherwise bind one name twice and read the wrong
     // element.
@@ -961,13 +969,21 @@ fn substituted(
     settle(&mut place, once("self"), later, tag, line, &mut prologue);
     map.insert("self".to_string(), place);
     for (i, (p, a)) in f.params[1..].iter().zip(args).enumerate() {
-        if once(&p.name) && !args[i..].iter().any(calls) {
+        let ty = m.takes(&p.ty);
+        // A declared type may have a rule, which the binding checks as a call does.
+        let ruled = matches!(ty, Some(Type::Named(_)));
+        if once(&p.name) && !ruled && !args[i..].iter().any(calls) {
             map.insert(p.name.to_string(), a.clone());
         } else {
-            let tmp = format!("{OPERAND}{tag}.{}", p.name);
+            // The body takes a `consume` argument over, as a `let` does.
+            let kind = match p.capability {
+                crate::ast::Capability::Consume => TAKEN,
+                _ => OPERAND,
+            };
+            let tmp = format!("{kind}{tag}.{}", p.name);
             let mut held = Stmt::let_(tmp.clone(), a.clone(), line);
-            if let Stmt::Let { ty, .. } = &mut held {
-                *ty = m.takes(&p.ty);
+            if let Stmt::Let { ty: t, .. } = &mut held {
+                *t = ty;
             }
             prologue.push(held);
             map.insert(p.name.to_string(), Expr::var(tmp, line));
@@ -1313,6 +1329,26 @@ pub fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Expr)) {
     }
 
     expr_block(b, &mut std::collections::HashSet::new(), &mut Innermost(f));
+}
+
+/// Moves every statement and expression of `b` to `line`, so a refusal of a body that
+/// stands at a site names the site.
+fn moved_to(b: &mut Block, line: usize) {
+    crate::body_scope_descent!(MoveVisit, move_block, move_stmt, move_expr, mut);
+
+    struct To(usize);
+
+    impl MoveVisit for To {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            s.move_to(self.0);
+        }
+        fn after_expr(&mut self, e: &mut Expr, _: &HashSet<String>) {
+            e.move_to(self.0);
+        }
+    }
+
+    move_block(b, &mut HashSet::new(), &mut To(line));
 }
 
 /// [`walk_block`] over every expression a program holds: functions, impl
