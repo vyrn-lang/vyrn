@@ -584,7 +584,7 @@ fn stored(b: modify BitWriter, data: Array<UInt8>, start: Int64, end: Int64, las
 // ---- decompression ----
 
 /// Bytes written so far: the first `at` of `bytes`. The rest is room to fill.
-type Output = { bytes: Array<UInt8>, at: Int64 }
+export to "std/compression/zstd" type Output = { export bytes: Array<UInt8>, export at: Int64 }
 
 impl Output {
     /// Room for `n` bytes, or a few thousand if `n` is more.
@@ -613,6 +613,13 @@ impl Output {
     fn add(modify self, data: Array<UInt8>, from: Int64, n: Int64) {
         self.room(n)
         copyBytes(self.bytes, self.at, data, from, n)
+        self.at += n
+    }
+
+    /// Adds `n` bytes, each the one `gap` before it, which is there.
+    fn repeat(modify self, gap: Int64, n: Int64) {
+        self.room(n)
+        repeatBytes(self.bytes, self.at, gap, n)
         self.at += n
     }
 

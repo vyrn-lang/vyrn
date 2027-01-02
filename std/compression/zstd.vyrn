@@ -14,10 +14,11 @@
 
 import { assert, assertEq } from "std/assert"
 import { readUInt } from "std/bytes"
+import { Backwards, BitReader, Lowest, first, rest } from "std/bytes/bits"
 import {
-    BitWriter, Damaged, InflateError, Matches, TooLarge, lengthsOf,
+    BitWriter, Damaged, InflateError, Matches, Output, TooLarge, lengthsOf,
 } from "std/compression/deflate"
-import { abs } from "std/math"
+import { abs, min } from "std/math"
 import { isNone, isSome } from "std/option"
 import { monotonic } from "std/time"
 
@@ -746,49 +747,6 @@ fn cost(counts: Array<Int64>, shares: Array<Int64>, scale: Int64) -> Int64 {
 
 // ---- decompression ----
 
-/// Compressed bytes under way: the next one to take, and the bits taken and
-/// not read.
-type BitReader = { at: Int64, held: Int64, count: Int64 }
-
-impl BitReader {
-    /// Reads from the byte `at` on.
-    fn from(at: Int64) -> BitReader {
-        return BitReader { at: at, held: 0, count: 0 }
-    }
-
-    /// Takes bytes until `n` bits are held: whether there were enough.
-    fn need(modify self, data: Array<UInt8>, n: Int64) -> Bool {
-        while self.count < n {
-            if self.at >= data.length {
-                return false
-            }
-            self.held = self.held | Int64(data[self.at]) << self.count
-            self.at = self.at + 1
-            self.count = self.count + 8
-        }
-        return true
-    }
-
-    /// The next `n` bits as a number, at most 55, the first one lowest, or -1
-    /// at the end.
-    fn take(modify self, data: Array<UInt8>, n: Int64) -> Int64 {
-        if !self.need(data, n) {
-            return 0 - 1
-        }
-        let v = self.held & (1 << n) - 1
-        self.held = self.held >> n
-        self.count = self.count - n
-        return v
-    }
-
-    /// Leaves out the rest of a byte that was read in part.
-    fn align(modify self) {
-        self.at = self.at - self.count / 8
-        self.held = 0
-        self.count = 0
-    }
-}
-
 /// How to read symbols of a distribution: for each state its symbol, how many
 /// bits lead on and what to add to them, as `next << 16 | bits << 8 | symbol`.
 type Reader = { scale: Int64, cells: Array<Int64> }
@@ -807,64 +765,24 @@ fn readerOf(shares: Array<Int64>, scale: Int64) -> Reader {
     return Reader { scale: scale, cells: cells }
 }
 
-/// A stream that is read from its end: `at` is the byte after the next one to
-/// take, `low` its first, and `over` counts the bits past its start, which
-/// read as zeros.
-type Backward = { at: Int64, low: Int64, held: Int64, count: Int64, over: Int64 }
-
-/// The stream of the bytes `low` to `high`, or `None` if it has no end
+/// The stream of the bytes `low` to `high`, which is read from its end, or `None` if it has no end
 /// mark.
-fn backward(data: Array<UInt8>, low: Int64, high: Int64) -> Option<Backward> {
+fn backward(data: Array<UInt8>, low: Int64, high: Int64) -> Option<BitReader<Backwards>> {
     if high <= low || high > data.length || data[high - 1] == 0 {
         return None
     }
-    let last = Int64(data[high - 1])
-    let count = highest(last)
-    return Some(Backward {
-        at: high - 1,
-        low: low,
-        held: last & (1 << count) - 1,
-        count: count,
-        over: 0,
+    return Some(BitReader {
+        place: high * 8 - 8 + highest(Int64(data[high - 1])),
+        end: low * 8,
     })
-}
-
-/// Holds at least `n` bits, at most 55.
-fn fill(r: modify Backward, data: Array<UInt8>, n: Int64) {
-    while r.count < n {
-        if r.at > r.low {
-            r.at = r.at - 1
-            r.held = r.held << 8 | Int64(data[r.at])
-        } else {
-            r.held = r.held << 8
-            r.over = r.over + 8
-        }
-        r.count = r.count + 8
-    }
-}
-
-/// The next `n` bits as a number.
-fn back(r: modify Backward, data: Array<UInt8>, n: Int64) -> Int64 {
-    fill(r, data, n)
-    r.count = r.count - n
-    let v = r.held >> r.count
-    r.held = r.held & (1 << r.count) - 1
-    return v
-}
-
-/// Whether more bits were read than the stream has.
-fn passed(r: Backward) -> Bool {
-    return r.over > r.count
-}
-
-/// Whether the whole stream was read and nothing more.
-fn spent(r: Backward) -> Bool {
-    return r.at == r.low && r.over == r.count
 }
 
 /// Reads a distribution of at most `most` symbols on a scale of at most
 /// `finest` bits, and leaves `s` at the byte after it.
-fn stated(s: modify BitReader, data: Array<UInt8>, most: Int64, finest: Int64) -> Option<Reader> {
+fn stated(
+    s: modify BitReader<Lowest>,
+    data: Array<UInt8>, most: Int64, finest: Int64,
+) -> Option<Reader> {
     let scale = s.take(data, 4) + 5
     if scale < 5 || scale > finest {
         return None
@@ -876,13 +794,9 @@ fn stated(s: modify BitReader, data: Array<UInt8>, most: Int64, finest: Int64) -
         let small = (1 << bits) - 1 - left
         let mut v = s.take(data, bits - 1)
         if v >= small {
-            let top = s.take(data, 1)
-            if top < 0 {
-                return None
-            }
-            v = if top == 1 { v + (1 << bits - 1) - small } else { v }
+            v = if s.take(data, 1) == 1 { v + (1 << bits - 1) - small } else { v }
         }
-        if v < 0 || v > left || shares.length >= most {
+        if v > left || shares.length >= most {
             return None
         }
         shares.push(v - 1)
@@ -890,7 +804,7 @@ fn stated(s: modify BitReader, data: Array<UInt8>, most: Int64, finest: Int64) -
         let mut run = if v == 1 { 3 } else { 0 }
         while run == 3 {
             run = s.take(data, 2)
-            if run < 0 || shares.length + run > most {
+            if shares.length + run > most {
                 return None
             }
             for k in 0..run {
@@ -898,15 +812,16 @@ fn stated(s: modify BitReader, data: Array<UInt8>, most: Int64, finest: Int64) -
             }
         }
     }
-    s.align()
+    s.place = s.nextByte() * 8
     return if left == 1 { Some(readerOf(shares, scale)) } else { None }
 }
 
-/// What a frame's blocks pass on: the code of the literals, how to read the
+/// What a frame's blocks pass on: memory for their literals, the code of the literals, how to read the
 /// three numbers of a sequence, each with no cell before the first, and the
 /// recent distances. The readers of the usual distributions stay from frame to
 /// frame, each with no cell before its first use.
 type Carried = {
+    text: Output,
     literals: Reader,
     runs: Reader,
     offsets: Reader,
@@ -926,9 +841,10 @@ fn noReader() -> Reader {
 /// so choose `most` for data from outside. Data that needs a dictionary is
 /// `Damaged`.
 export fn unzstd(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError> {
-    let mut out: Array<UInt8> = []
-    let mut s = BitReader.from(0)
+    let mut out = Output.of(min(most, data.length * 2))
+    let mut s: BitReader<Lowest> = BitReader { place: 0, end: data.length * 8 }
     let mut c = Carried {
+        text: Output.of(0),
         literals: noReader(),
         runs: noReader(),
         offsets: noReader(),
@@ -944,10 +860,10 @@ export fn unzstd(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Inflat
         if kind >> 4 == 0x184_d2a5 {
             // A frame to skip, which says how long it is.
             let n = s.take(data, 32)
-            if n < 0 || n > data.length - s.at {
+            if s.left() < n * 8 {
                 return Err(Damaged)
             }
-            s.at = s.at + n
+            s.skip(n * 8)
         } else if kind == magic() {
             if let Some(e) = frame(s, data, c, out, most) {
                 return Err(e)
@@ -955,32 +871,29 @@ export fn unzstd(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Inflat
         } else {
             return Err(Damaged)
         }
-        more = s.at < data.length
+        more = s.left() > 0
     }
-    return Ok(out)
+    return Ok(out.done())
 }
 
 /// Adds the frame from `s` on to `out`, and leaves `s` at the byte after it.
 /// Answers what went wrong.
 fn frame(
-    s: modify BitReader,
+    s: modify BitReader<Lowest>,
     data: Array<UInt8>,
     c: modify Carried,
-    out: modify Array<UInt8>,
+    out: modify Output,
     most: Int64,
 ) -> Option<InflateError> {
-    let start = out.length
+    let start = out.at
     let form = s.take(data, 8)
-    if form < 0 || form & 8 != 0 {
+    if form & 8 != 0 {
         return Some(Damaged)
     }
     let whole = form & 32 != 0
     let mut window = 0
     if !whole {
         let w = s.take(data, 8)
-        if w < 0 {
-            return Some(Damaged)
-        }
         let base = 1 << 10 + (w >> 3)
         window = base + base / 8 * (w & 7)
     }
@@ -989,7 +902,7 @@ fn frame(
     // In two halves: a number of 64 bits is more than `take` gives.
     let low = s.take(data, if sizeBytes > 4 { 32 } else { 8 * sizeBytes })
     let high = s.take(data, if sizeBytes > 4 { 32 } else { 0 })
-    if name != 0 || low < 0 || high < 0 {
+    if name != 0 || s.left() < 0 {
         return Some(Damaged)
     }
     let size = (high << 32 | low) + (if sizeBytes == 2 { 256 } else { 0 })
@@ -1006,39 +919,46 @@ fn frame(
     let mut last = false
     while !last {
         let head = s.take(data, 24)
-        if head < 0 {
-            return Some(Damaged)
-        }
         last = head & 1 == 1
         let kind = head >> 1 & 3
         let n = head >> 3
         let bytes = if kind == 1 { 1 } else { n }
-        if kind == 3 || n > room || bytes > data.length - s.at {
+        if kind == 3 || n > room || s.left() < bytes * 8 {
             return Some(Damaged)
         }
         if kind < 2 {
-            if n > most - out.length {
+            if n > most - out.at {
                 return Some(TooLarge)
             }
-            for k in 0..n {
-                out.push(data[s.at + (if kind == 1 { 0 } else { k })])
-            }
+            plain(out, data, s.nextByte(), n, kind == 1)
         } else {
-            let top = out.length + room
+            let top = out.at + room
             let limit = if top < most { top } else { most }
-            if !opened(data, s.at, s.at + n, c, out, start, limit) {
-                return Some(if out.length > limit && limit == most { TooLarge } else { Damaged })
+            let from = s.nextByte()
+            if !opened(data, from, from + n, c, out, start, limit) {
+                return Some(if out.at > limit && limit == most { TooLarge } else { Damaged })
             }
         }
-        s.at = s.at + bytes
+        s.skip(bytes * 8)
     }
-    if sizeBytes > 0 && out.length - start != size {
+    if sizeBytes > 0 && out.at - start != size {
         return Some(Damaged)
     }
-    if form & 4 != 0 && s.take(data, 32) != Int64(xxh64(out, start) & 0xffff_ffff) {
+    if form & 4 != 0
+            && s.take(data, 32) != Int64(hashOf(out.bytes, start, out.at) & 0xffff_ffff) {
         return Some(Damaged)
     }
-    return None
+    return if s.left() < 0 { Some(Damaged) } else { None }
+}
+
+/// Adds the `n` bytes of `data` from `from` on, or `n` times the first of them if `same`.
+fn plain(out: modify Output, data: Array<UInt8>, from: Int64, n: Int64, same: Bool) {
+    if same && n > 0 {
+        out.add(data, from, 1)
+        out.repeat(1, n - 1)
+    } else {
+        out.add(data, from, n)
+    }
 }
 
 /// Adds the compressed block of the bytes `from` to `end`: whether it was
@@ -1049,13 +969,13 @@ fn opened(
     from: Int64,
     end: Int64,
     c: modify Carried,
-    out: modify Array<UInt8>,
+    out: modify Output,
     floor: Int64,
     limit: Int64,
 ) -> Bool {
-    let mut s = BitReader.from(from)
-    let mut literals: Array<UInt8> = []
-    if !readLiterals(s, data, end, c, literals) || s.at >= end {
+    let mut s: BitReader<Lowest> = BitReader { place: from * 8, end: end * 8 }
+    c.text.at = 0
+    if !readLiterals(s, data, c) || s.left() <= 0 {
         return false
     }
     let mut n = s.take(data, 8)
@@ -1064,76 +984,79 @@ fn opened(
     } else if n > 127 {
         n = (n - 128 << 8) + s.take(data, 8)
     }
-    let mut used = 0
-    if n > 0 {
-        let modes = s.take(data, 8)
-        if modes < 0
-                || modes & 3 != 0
-                || !chosenReader(s, data, literalKind, modes >> 6, c.runs, c.usualRuns)
-                || !chosenReader(s, data, offsetKind, modes >> 4 & 3, c.offsets, c.usualOffsets)
-                || !chosenReader(s, data, matchKind, modes >> 2 & 3, c.lengths, c.usualLengths) {
-            return false
-        }
-        let Some(b) = backward(data, s.at, end) else {
-            return false
-        }
-        let mut r = b
-        let mut l = back(r, data, c.runs.scale)
-        let mut o = back(r, data, c.offsets.scale)
-        let mut m = back(r, data, c.lengths.scale)
-        for i in 0..n {
-            let lc = c.runs.cells[l]
-            let oc = c.offsets.cells[o]
-            let mc = c.lengths.cells[m]
-            let value = offsetKind.base[oc & 255] + back(r, data, offsetKind.more[oc & 255])
-            let length = matchKind.base[mc & 255] + back(r, data, matchKind.more[mc & 255])
-            let run = literalKind.base[lc & 255] + back(r, data, literalKind.more[lc & 255])
-            let distance = moved(c.recent, value, run == 0)
-            if passed(r)
-                    || run > literals.length - used
-                    || distance < 1
-                    || distance > out.length + run - floor {
-                return false
-            }
-            for k in used..used + run {
-                out.push(literals[k])
-            }
-            used = used + run
-            if out.length + length > limit {
-                // One more than the block may add says so.
-                while out.length <= limit {
-                    out.push(0)
-                }
-                return false
-            }
-            // A match may reach into itself, which repeats its bytes.
-            let start = out.length - distance
-            for k in start..start + length {
-                out.push(out[k])
-            }
-            if i < n - 1 {
-                l = (lc >> 16) + back(r, data, lc >> 8 & 255)
-                m = (mc >> 16) + back(r, data, mc >> 8 & 255)
-                o = (oc >> 16) + back(r, data, oc >> 8 & 255)
-            }
-        }
-        if !spent(r) {
-            return false
-        }
-    } else if n < 0 || s.at != end {
+    if n == 0 {
+        out.add(c.text.bytes, 0, c.text.at)
+        return s.left() == 0 && out.at <= limit
+    }
+    let modes = s.take(data, 8)
+    if modes & 3 != 0
+            || !chosenReader(s, data, literalKind, modes >> 6, c.runs, c.usualRuns)
+            || !chosenReader(s, data, offsetKind, modes >> 4 & 3, c.offsets, c.usualOffsets)
+            || !chosenReader(s, data, matchKind, modes >> 2 & 3, c.lengths, c.usualLengths) {
         return false
     }
-    for k in used..literals.length {
-        out.push(literals[k])
+    let Some(b) = backward(data, s.nextByte(), end) else {
+        return false
     }
-    return out.length <= limit
+    let mut r = b
+    let mut l = r.take(data, c.runs.scale)
+    let mut o = r.take(data, c.offsets.scale)
+    let mut m = r.take(data, c.lengths.scale)
+    let mut used = 0
+    for i in 0..n {
+        let lc = c.runs.cells[l]
+        let oc = c.offsets.cells[o]
+        let mc = c.lengths.cells[m]
+        // One word holds the offset of at most 31 bits and the length of at most 16.
+        let mut word = r.word(data)
+        let mut bits = offsetKind.more[oc & 255]
+        let value = offsetKind.base[oc & 255] + first<Backwards>(word, bits)
+        word = rest<Backwards>(word, bits)
+        let length = matchKind.base[mc & 255] + first<Backwards>(word, matchKind.more[mc & 255])
+        r.skip(bits + matchKind.more[mc & 255])
+        // Another one holds the run of at most 16 bits and the next states, of at most 9 each.
+        word = r.word(data)
+        bits = literalKind.more[lc & 255]
+        let run = literalKind.base[lc & 255] + first<Backwards>(word, bits)
+        let distance = moved(c.recent, value, run == 0)
+        if r.left() < bits
+                || run > c.text.at - used
+                || distance < 1
+                || distance > out.at + run - floor {
+            return false
+        }
+        out.add(c.text.bytes, used, run)
+        used = used + run
+        if out.at + length > limit {
+            // One more than the block may add says so.
+            out.at = limit + 1
+            return false
+        }
+        // A match may reach into itself, which repeats its bytes.
+        out.repeat(distance, length)
+        if i < n - 1 {
+            word = rest<Backwards>(word, bits)
+            l = (lc >> 16) + first<Backwards>(word, lc >> 8 & 15)
+            word = rest<Backwards>(word, lc >> 8 & 15)
+            m = (mc >> 16) + first<Backwards>(word, mc >> 8 & 15)
+            word = rest<Backwards>(word, mc >> 8 & 15)
+            o = (oc >> 16) + first<Backwards>(word, oc >> 8 & 15)
+            bits += (lc >> 8 & 15) + (mc >> 8 & 15) + (oc >> 8 & 15)
+        }
+        r.skip(bits)
+    }
+    if r.left() != 0 {
+        return false
+    }
+    out.add(c.text.bytes, used, c.text.at - used)
+    return out.at <= limit
 }
 
 /// Sets how to read one of the three numbers from the mode of a block: the
 /// usual distribution, one symbol, a stated distribution or the last one.
 /// `usual` holds the reader of the usual one from its first use on.
 fn chosenReader(
-    s: modify BitReader,
+    s: modify BitReader<Lowest>,
     data: Array<UInt8>,
     k: Kind,
     mode: Int64,
@@ -1149,7 +1072,7 @@ fn chosenReader(
         }
         1 => {
             let one = s.take(data, 8)
-            if one < 0 || one >= k.base.length {
+            if one >= k.base.length {
                 return false
             }
             r = Reader { scale: 0, cells: [one] }
@@ -1165,19 +1088,10 @@ fn chosenReader(
     return r.cells.length > 0
 }
 
-/// Reads the literals of a block and leaves `s` at the byte after them.
-fn readLiterals(
-    s: modify BitReader,
-    data: Array<UInt8>,
-    end: Int64,
-    c: modify Carried,
-    out: modify Array<UInt8>,
-) -> Bool {
+/// Reads the literals of a block into `c.text` and leaves `s` at the byte after them.
+fn readLiterals(s: modify BitReader<Lowest>, data: Array<UInt8>, c: modify Carried) -> Bool {
     let kind = s.take(data, 2)
     let form = s.take(data, 2)
-    if kind < 0 || form < 0 {
-        return false
-    }
     if kind < 2 {
         // The short form has one bit of `form` for its size.
         let n = if form & 1 == 0 {
@@ -1186,22 +1100,20 @@ fn readLiterals(
             s.take(data, if form == 1 { 12 } else { 20 })
         }
         let bytes = if kind == 1 { 1 } else { n }
-        if n < 0 || n > blockMost() || bytes > end - s.at {
+        if n > blockMost() || s.left() < bytes * 8 {
             return false
         }
-        for k in 0..n {
-            out.push(data[s.at + (if kind == 1 { 0 } else { k })])
-        }
-        s.at = s.at + bytes
+        plain(c.text, data, s.nextByte(), n, kind == 1)
+        s.skip(bytes * 8)
         return true
     }
     let wide = [10, 10, 14, 18][form]
     let n = s.take(data, wide)
     let size = s.take(data, wide)
-    if n < 0 || size < 0 || n > blockMost() || size > end - s.at {
+    if n > blockMost() || s.left() < size * 8 {
         return false
     }
-    let stop = s.at + size
+    let stop = s.nextByte() + size
     if kind == 2 {
         let Some(code) = readCode(s, data, stop) else {
             return false
@@ -1211,103 +1123,100 @@ fn readLiterals(
     if c.literals.cells.length == 0 {
         return false
     }
+    let mut at = s.nextByte()
+    s.place = stop * 8
+    c.text.room(n)
     if form == 0 {
-        let ok = readStream(data, s.at, stop, c.literals, n, out)
-        s.at = stop
-        return ok
+        return readStream(data, at, stop, c.literals, n, c.text)
     }
-    let mut at = s.at + 6
+    let mut sizes: BitReader<Lowest> = BitReader { place: at * 8, end: stop * 8 }
+    at += 6
     let part = (n + 3) / 4
     if at > stop || n < 3 * part {
         return false
     }
     for k in 0..4 {
-        let to = if k == 3 { stop } else { at + s.take(data, 16) }
-        if to > stop
-                || !readStream(
-                    data,
-                    at,
-                    to,
-                    c.literals,
-                    if k == 3 { n - 3 * part } else { part },
-                    out,
-                ) {
+        let to = if k == 3 { stop } else { at + sizes.take(data, 16) }
+        let count = if k == 3 { n - 3 * part } else { part }
+        if to > stop || !readStream(data, at, to, c.literals, count, c.text) {
             return false
         }
         at = to
     }
-    s.at = stop
     return true
 }
 
-/// Adds the `n` literals of one stream to `out`.
+/// Adds the `n` literals of one stream to `out`, which has room for them.
 fn readStream(
     data: Array<UInt8>,
     low: Int64,
     high: Int64,
     code: Reader,
     n: Int64,
-    out: modify Array<UInt8>,
+    out: modify Output,
 ) -> Bool {
     let Some(b) = backward(data, low, high) else {
         return false
     }
     let mut r = b
-    for k in 0..n {
-        fill(r, data, code.scale)
-        let cell = code.cells[r.held >> r.count - code.scale]
-        r.count = r.count - (cell >> 8)
-        r.held = r.held & (1 << r.count) - 1
-        out.push(UInt8(cell & 255))
+    let mut left = n
+    while left > 0 {
+        // One word holds five codes of at most 11 bits.
+        let mut word = r.word(data)
+        for _ in 0..min(left, 5) {
+            let cell = code.cells[first<Backwards>(word, code.scale)]
+            word = rest<Backwards>(word, cell >> 8)
+            r.skip(cell >> 8)
+            out.bytes[out.at] = UInt8(cell & 255)
+            out.at += 1
+        }
+        left -= 5
     }
-    return spent(r)
+    return r.left() == 0
 }
 
 /// Reads the code of literals (section 4.2.1): for each value of its longest
 /// length, `bits << 8 | symbol` of the code they start with.
-fn readCode(s: modify BitReader, data: Array<UInt8>, stop: Int64) -> Option<Reader> {
+fn readCode(
+    s: modify BitReader<Lowest>,
+    data: Array<UInt8>, stop: Int64,
+) -> Option<Reader> {
     let head = s.take(data, 8)
     let mut weights: Array<Int64> = []
-    if head < 0 {
-        return None
-    }
     if head > 127 {
         let n = head - 127
         for k in 0..(n + 1) / 2 {
             let two = s.take(data, 8)
-            if two < 0 {
-                return None
-            }
             weights.push(two >> 4)
             if 2 * k + 1 < n {
                 weights.push(two & 15)
             }
         }
     } else {
-        let end = s.at + head
+        let end = s.nextByte() + head
         if end > stop {
             return None
         }
         let Some(w) = stated(s, data, 13, 6) else {
             return None
         }
-        let Some(b) = backward(data, s.at, end) else {
+        let Some(b) = backward(data, s.nextByte(), end) else {
             return None
         }
         let mut r = b
-        let mut state = back(r, data, w.scale)
-        let mut other = back(r, data, w.scale)
-        while !passed(r) {
+        let mut state = r.take(data, w.scale)
+        let mut other = r.take(data, w.scale)
+        while r.left() >= 0 {
             if weights.length > 254 {
                 return None
             }
             let cell = w.cells[state]
             weights.push(cell & 255)
             state = other
-            other = (cell >> 16) + back(r, data, cell >> 8 & 255)
+            other = (cell >> 16) + r.take(data, cell >> 8 & 15)
         }
         weights.push(w.cells[state] & 255)
-        s.at = end
+        s.place = end * 8
     }
     let mut total = 0
     for w in weights {
@@ -1350,7 +1259,12 @@ let prime5: UInt64 = 0x27d4_eb2f_1656_67c5
 /// The XXH64 hash of the bytes of `data` from `from` on, with the seed 0. It
 /// finds damage, not an attack.
 export fn xxh64(data: Array<UInt8>, from: Int64) -> UInt64 {
-    let n = data.length - from
+    return hashOf(data, from, data.length)
+}
+
+/// The XXH64 hash of the bytes of `data` from `from` to `end`.
+fn hashOf(data: Array<UInt8>, from: Int64, end: Int64) -> UInt64 {
+    let n = end - from
     let mut at = from
     let mut h = prime5
     if n >= 32 {
@@ -1358,7 +1272,7 @@ export fn xxh64(data: Array<UInt8>, from: Int64) -> UInt64 {
         let mut b = prime2
         let mut c: UInt64 = 0
         let mut d: UInt64 = 0 - prime1
-        while data.length - at >= 32 {
+        while end - at >= 32 {
             a = mixed(a, readUInt(data, at))
             b = mixed(b, readUInt(data, at + 8))
             c = mixed(c, readUInt(data, at + 16))
@@ -1371,15 +1285,15 @@ export fn xxh64(data: Array<UInt8>, from: Int64) -> UInt64 {
         }
     }
     h = h + UInt64(n)
-    while data.length - at >= 8 {
+    while end - at >= 8 {
         h = turned(h ^ mixed(0, readUInt(data, at)), 27) * prime1 + prime4
         at = at + 8
     }
-    if data.length - at >= 4 {
+    if end - at >= 4 {
         h = turned(h ^ UInt64(readUInt<32>(data, at)) * prime1, 23) * prime2 + prime3
         at = at + 4
     }
-    while at < data.length {
+    while at < end {
         h = turned(h ^ UInt64(data[at]) * prime5, 11) * prime1
         at = at + 1
     }
