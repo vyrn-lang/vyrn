@@ -827,3 +827,62 @@ fn a_hint_spells_a_payload_through_its_binder() {
         );
     }
 }
+
+/// An index below the place a member gives is tested as any other, and a value or a default
+/// of a type with a rule is held to the rule.
+#[test]
+fn a_store_below_a_given_place_keeps_its_checks() {
+    let src = |body: &str| {
+        format!(
+            "import {{ print }} from \"std/io\"
+type Low = Int64 where value < 5
+type Row = {{ xs: Array<Int64> }}
+fn add(x: modify Int64, n: Int64) {{ x += n }}
+fn main() -> Int64 {{
+    let mut rows: Map<String, Row> = [:]
+    let mut grid: Map<Int64, Array<Array<Int64>>> = [:]
+    let mut low: Map<Int64, Low> = [:]
+    let i = rows.length
+{body}
+    return 0
+}}
+"
+        )
+    };
+    let run = |name: &str, body: &str| {
+        let (_dir, path) = write(name, &src(body));
+        let out = vyrn().arg("run").arg(&path).output().expect("vyrn run");
+        norm(&out.stdout) + &norm(&out.stderr)
+    };
+    let held = "    rows.getOrInsert(\"a\", Row { xs: [1, 2] }).xs[1] += 5
+    grid.getOrInsert(1, [[1, 2], [3]])[1][i] = 9
+    add(grid.getOrInsert(1, [])[i][1], 5)
+    low.getOrInsert(1, 2) = 3
+    low.getOrInsert(1, i) += 1
+    print(\"\\{rows[\"a\"] ?? Row { xs: [] }} \\{grid[1] ?? []} \\{low[1] ?? 0}\")";
+    assert_eq!(run("held", held), "Row { xs: [1, 7] } [[1, 7], [9]] 4\n");
+    for (name, body, want) in [
+        (
+            "index",
+            "    grid.getOrInsert(1, [[1]])[i + 1][0] = 2",
+            "array index 1 out of bounds",
+        ),
+        (
+            "below",
+            "    grid.getOrInsert(1, [[1]])[0][i + 1] = 2",
+            "array index 1 out of bounds",
+        ),
+        (
+            "value",
+            "    low.getOrInsert(1, 2) += 9",
+            "validation failed for `Low`",
+        ),
+        (
+            "default",
+            "    low.getOrInsert(1, i + 7) = 1",
+            "validation failed for `Low`",
+        ),
+    ] {
+        assert_eq!(run(name, body), format!("error: {want}\n"), "{name}");
+    }
+}
