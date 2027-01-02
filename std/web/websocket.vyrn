@@ -20,6 +20,7 @@
 
 import { Duration } from "std/time/duration"
 import { panic } from "std/assert"
+import { Deque } from "std/collections/deque"
 import { Handle, Slots } from "std/collections/slots"
 import { Bell, runningTask, sleep, timeout } from "std/task"
 import { Request } from "std/http"
@@ -50,9 +51,7 @@ export type WebSocket = { line: Handle<Line> }
 /// What a socket holds between the task that reads it, the task that writes it
 /// and the tasks that talk.
 type Line = {
-    // The first message of its inbox that nobody took, and what all that nobody
-    // did take (`sizeOf`).
-    taken: Int64,
+    // What the messages of its inbox take (`sizeOf`).
     unread: Int64,
     // The opcode of the message whose last frame did not come, 0 for none.
     kind: UInt8,
@@ -80,8 +79,8 @@ let mut lines: Slots<Line> = Slots.new()
 // What a line holds that grows, by the slot of its handle: a push writes to an
 // element of an array, and to no place deeper than that.
 
-/// The messages that came.
-let mut inboxes: Array<Array<SocketMessage>> = []
+/// The messages that came and that nobody took.
+let mut inboxes: Array<Deque<SocketMessage>> = []
 
 /// The frames to write.
 let mut outboxes: Array<Array<UInt8>> = []
@@ -122,14 +121,7 @@ impl WebSocket {
     fn receive(self) -> Option<SocketMessage> {
         let h = self.line
         while lines.alive(h) {
-            let at = lines[h].taken
-            if at < inboxes[h.slot].length {
-                let m = inboxes[h.slot].replace(at, TextMessage { text: "" })
-                lines[h].taken = at + 1
-                if at + 1 == inboxes[h.slot].length {
-                    inboxes[h.slot].clear()
-                    lines[h].taken = 0
-                }
+            if let Some(m) = inboxes[h.slot].popFront() {
                 let full = lines[h].unread > enough()
                 lines[h].unread = lines[h].unread - sizeOf(m)
                 if full {
@@ -352,7 +344,6 @@ fn callTalk(f: Talk, client: WebSocket, req: Request, ps: Map<String, String>) {
 /// `masked` says that a client is at the other end.
 export fn socketBegin(most: Int64, masked: Bool) -> WebSocket {
     let h = lines.insert(Line {
-        taken: 0,
         unread: 0,
         kind: 0,
         code: None,
@@ -365,7 +356,7 @@ export fn socketBegin(most: Int64, masked: Bool) -> WebSocket {
         outward: Bell.new(),
     })
     if h.slot == inboxes.length {
-        inboxes.push([])
+        inboxes.push(Deque.of([]))
         outboxes.push([])
         partials.push([])
         halves.push([])
@@ -379,7 +370,7 @@ export fn socketEnd(client: WebSocket) {
     let h = client.line
     shut(h, 1006)
     if let Some(_) = lines.remove(h) {
-        inboxes[h.slot] = []
+        inboxes[h.slot] = Deque.of([])
         outboxes[h.slot] = []
         partials[h.slot] = []
         halves[h.slot] = []
@@ -530,16 +521,18 @@ fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) 
     lines[h].kind = 0
     if text {
         match stringFromBytes(whole) {
-            Ok(s) => inboxes[h.slot].push(TextMessage { text: s }),
-            Err(_) => {
-                hangUp(h, 1007)
-                return
-            },
+            Ok(s) => takeIn(h, TextMessage { text: s }),
+            Err(_) => hangUp(h, 1007),
         }
     } else {
-        inboxes[h.slot].push(BytesMessage { bytes: whole })
+        takeIn(h, BytesMessage { bytes: whole })
     }
-    lines[h].unread = lines[h].unread + sizeOf(inboxes[h.slot][inboxes[h.slot].length - 1])
+}
+
+/// Puts `m` behind the messages that nobody took.
+fn takeIn(h: Handle<Line>, m: consume SocketMessage) {
+    lines[h].unread = lines[h].unread + sizeOf(m)
+    inboxes[h.slot].pushBack(m)
     lines[h].inward.ring()
 }
 
@@ -693,6 +686,18 @@ test "a client that answers no ping is gone at the second beat" {
         Some(_) => false,
         None => true,
     })
+    socketEnd(w)
+}
+
+test "an inbox that is never empty holds what nobody took alone" {
+    let w = socketBegin(0, true)
+    await socketHears(w, sent(129, "a"))
+    for i in 0..1000 {
+        await socketHears(w, sent(129, "\{i}"))
+        await w.receive()
+    }
+    assertEq(inboxes[w.line.slot].length, 1)
+    assertEq(await heardText(w), "999")
     socketEnd(w)
 }
 
