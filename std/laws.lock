@@ -29,6 +29,8 @@ arrays	ArrayN.replace	-> self.length == old(self.length)	-> self[i] == v	-> all(
 assert	panic
 assert	assert
 assert	assertEq
+bigint	endsInZero
+bigint	bitLength
 bytes/bits	first	n: value >= 0	n: value <= 57
 bytes/bits	rest	n: value >= 0	n: value <= 57
 bytes	numberAt
@@ -622,7 +624,7 @@ narrow-numbers	toFloat8E5M2Sat
 narrow-numbers	toNvFp4
 narrow-numbers	packInt4
 narrow-numbers	int4At
-numbers	exactInt
+numbers	quickFloat64
 numbers	parseFloat64Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 numbers	parseFloat32Range	start: value >= 0	end: value >= start	end: value <= s.byteLength
 numbers	digits	start: value >= 0	end: value <= s.byteLength
@@ -866,6 +868,11 @@ sorting	insertSorted	xs: sorted<O>(value)	-> sorted<O>(value)
 sorting	mergeSorted	a: sorted<O>(value)	b: sorted<O>(value)	-> sorted<O>(value)
 sorting	dedupSorted	xs: sorted<O>(value)	-> strict<O>(value)
 sorting	lowerBound	xs: sorted<O>(value)	-> value >= 0	-> value <= xs.length
+sound/echoes	sends
+sound/places	recorded
+sound/places	hearer
+sound/rays	looks
+sound/rays	looked
 sound/samples	blockFrames
 sound/samples	isRate
 sound/samples	badRate
@@ -939,6 +946,39 @@ test/benchmark	benchMeasure
 test/benchmark	benchOne
 test/benchmark	benchJson
 test/snapshot	assertSnapshot
+test/values	caseBegin
+test/values	caseGive
+test/values	caseRenew
+test/values	caseForget
+test/values	caseSwap
+test/values	caseSwapText
+test/values	caseWord
+test/values	caseText
+test/values	leave
+test/values	oneOf
+test/values	shape
+test/values	whole
+test/values	signed
+test/values	unsigned
+test/values	float
+test/values	about
+test/values	more
+test/values	open
+test/values	close
+test/values	text
+test/values	matching
+test/values	again
+test/values	place
+test/values	shows
+test/values	show
+test/values	floatCode
+test/values	joined
+test/values	textCode
+test/values	anyValue
+test/values	anyBetween
+test/values	anyOf
+test/values	assume
+test/values	valueMakers
 test/views	showView
 test/views	renderAgain
 test/views	screenHtml
