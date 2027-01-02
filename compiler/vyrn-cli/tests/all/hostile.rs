@@ -671,3 +671,16 @@ fn apart(n: Int64) -> String {
         "(match Regex.compile(text) { Ok(re) => re.count(\"a\"), Err(w) => 0 })",
     );
 }
+
+#[test]
+fn a_list_of_numbers_read_by_traverse() {
+    grows_with_its_text(
+        "hostile-traverse",
+        r#"
+fn length(s: String) -> Option<Int64> {
+    return Some(s.byteLength)
+}"#,
+        &[("numbers", r#""1,".repeat(n / 2)"#)],
+        "(text.split(\",\").traverse(length) ?? []).length",
+    );
+}

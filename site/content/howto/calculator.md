@@ -24,7 +24,8 @@ There is one function for each level of the grammar, and each calls the function
 2. `left = Op(sign, left, product(r)?)` The right side of a `+` is a whole product. In `1 + 2 * 3`, the `2 * 3` is read here.
 3. `left = Op(sign, left, single(r)?)` The right side of a `*` is a single value.
 4. `let inner = sum(r)?` Brackets start again at the first level.
-5. `Err("unexpected` Text after the end of the formula is an error.
+5. `text.byteLength > 1000` Each bracket is a call inside a call, and the stack has an end. The limit makes a long row of brackets an error, which a reader of text from others needs.
+6. `Err("unexpected` Text after the end of the formula is an error.
 
 ## The program {#program}
 
@@ -36,7 +37,7 @@ It reads formulas from standard input, one on each line:
 echo "1 + 2 * 3" | vyrn run site/guide/calc.vyrn
 ```
 
-The tests cover precedence, brackets and two errors:
+The tests cover precedence, brackets and four errors:
 
 ```console
 $ vyrn test site/guide/calc.vyrn

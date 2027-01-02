@@ -275,16 +275,16 @@ test "sort orders integers stably both ways" {
     assertEq(down[3], 1)
 }
 
-type Tagged = { key: Int64, tag: Int64 }
+type SortTagged = { key: Int64, tag: Int64 }
 
 test "sort keeps ties in order at every length, both ways" {
     for n in 0..60 {
-        let mut xs: Array<Tagged> = []
+        let mut xs: Array<SortTagged> = []
         for i in 0..n {
-            xs.push(Tagged { key: i * 7 % 5, tag: i })
+            xs.push(SortTagged { key: i * 7 % 5, tag: i })
         }
-        let up = sort<Asc<Tagged, key>>(xs.copy())
-        let down = sort<Desc<Asc<Tagged, key>>>(xs)
+        let up = sort<Asc<SortTagged, key>>(xs.copy())
+        let down = sort<Desc<Asc<SortTagged, key>>>(xs)
         assertEq(up.length, n)
         for i in 1..n {
             assert(

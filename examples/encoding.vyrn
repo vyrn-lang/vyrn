@@ -29,7 +29,7 @@ fn main() -> Int64 {
     print(hexEncode("Hi")) // 4869
     print(show(hexDecode("4869"))) // Hi
 
-    print(base64Encode("Hello, Vyrn!")) // SGVsbG8sIFZlbGEh
+    print(base64Encode("Hello, Vyrn!")) // SGVsbG8sIFZ5cm4h
     print(show(base64Decode("SGVsbG8="))) // Hello
 
     print(urlEncode("name=a b&x")) // name%3Da%20b%26x

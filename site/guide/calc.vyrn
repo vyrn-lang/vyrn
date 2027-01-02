@@ -21,6 +21,9 @@ test "products come before sums" {
 test "a mistake says where it is" {
     assertEq(answer("1 +"), "1 +: expected a number at 3")
     assertEq(answer("4 / (2 - 2)"), "4 / (2 - 2): division by zero")
+    assertEq(answer("2 \u{d7} 3"), "2 \u{d7} 3: unexpected `\u{d7} 3` at 2")
+    let deep = "(".repeat(20000)
+    assertEq(answer(deep), "\{deep}: a formula has at most 1000 bytes")
 }
 
 fn main() -> Int64 {

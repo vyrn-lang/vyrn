@@ -41,12 +41,12 @@ export type Handle<T> = { export slot: Int64, export gen: Int64, export owner: I
 /// at their positions, so `remove` is O(1) and moves a payload out, and
 /// iteration reads `vals` in order.
 export type Slots<T> = {
-    export vals: Array<T>,
+    vals: Array<T>,
     gens: Array<Int64>,
     dense: Array<Int64>,
-    export denseAt: Array<Int64>,
+    denseAt: Array<Int64>,
     free: Int64,
-    export owner: Int64,
+    owner: Int64,
 }
 
 /// The last identity issued. Module state, so no two containers share one.
@@ -207,6 +207,12 @@ impl<T> Copy for Slots<T> {
             owner: takeIdentity(),
         }
     }
+}
+
+/// The identity in every handle of `slots`, for a module that keeps its slab to itself
+/// and hands out a slot and a generation alone.
+export to "std/stream" fn identityOf<T>(slots: Slots<T>) -> Int64 {
+    return slots.owner
 }
 
 test "a handle built by hand to a freed slot is not alive" {

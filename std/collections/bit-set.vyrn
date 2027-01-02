@@ -1,11 +1,13 @@
 /// `BitSet`, a set of whole numbers from 0 up that takes one bit for each number.
 
-import { assert, assertEq } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 import { isNone } from "std/option"
 
 /// Whole numbers, each held once. It has the members of `Set<Int64>` and is faster, but its
 /// memory grows with the largest number and not with how many there are: a set that holds
-/// 8,000,000 takes a megabyte. Use `Set` for numbers that are large and few.
+/// 8,000,000 takes a megabyte, and one that holds 8,000,000,000 takes a gigabyte. Use `Set`
+/// for numbers that are large and few. Check a number from outside before you add it, or one
+/// number can take all the memory of the program.
 ///
 /// Bit `k % 64` of `words[k / 64]` says whether `k` is in the set.
 export type BitSet = { words: Array<UInt64> }
@@ -72,11 +74,13 @@ impl BitSet {
         return out
     }
 
-    /// Adds `k` and returns whether it was absent.
+    /// Adds `k` and returns whether it was absent. A number of 17,179,869,056 or more stops
+    /// the program, because no array has room for its bit.
     fn add(modify self, k: Int64 where value >= 0) -> Bool {
         let at = k >> 6
-        while self.words.length <= at decreases at - self.words.length + 1 {
-            self.words.push(0)
+        if at >= self.words.length {
+            addPast(self, k)
+            return true
         }
         let word = self.words[at]
         self.words[at] = word | bit(k)
@@ -212,6 +216,26 @@ impl BitSet {
     }
 }
 
+/// The most words an array holds: an array takes at most 2 GiB, its 16 bytes of header
+/// included.
+let mostWords = 268435454
+
+/// Adds `k`, whose word is past the last, with words of zeros before it. The array makes
+/// room at once for a word far past the last, and doubles for a near one.
+fn addPast(s: modify BitSet, k: Int64 where value >= 0) {
+    let at = k >> 6
+    if at >= mostWords {
+        panic("a BitSet holds numbers below \{mostWords * 64}, and \{k} is not one")
+    }
+    if at >= s.words.length * 2 {
+        s.words.reserve(at + 1 - s.words.length)
+    }
+    while s.words.length < at decreases at - s.words.length {
+        s.words.push(0)
+    }
+    s.words.push(bit(k))
+}
+
 test "a bit set holds each number once" {
     let mut s: BitSet = [64, 3, 63, 3]
     assertEq("\{s}", "{3, 63, 64}")
@@ -229,6 +253,12 @@ test "a bit set holds each number once" {
     s.clear()
     assertEq(s.length, 0)
     assert(isNone(s.next(0)))
+}
+
+test "a number far past the last leaves every other out" {
+    let mut s: BitSet = [1]
+    assert(s.add(1000000) && !s.add(1000000) && s.add(1000001) && s.add(999999))
+    assertEq(s.toArray(), [1, 999999, 1000000, 1000001])
 }
 
 test "bit sets of different lengths combine" {

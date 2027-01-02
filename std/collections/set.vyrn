@@ -168,10 +168,14 @@ test "sets combine" {
     assert(!a.isSubsetOf(b))
 }
 
-type Cell = { row: Int64, col: Int64 }
+type SetCell = { row: Int64, col: Int64 }
 
 test "a set of records" {
-    let cells = Set.of([Cell { row: 1, col: 2 }, Cell { row: 2, col: 1 }, Cell { row: 1, col: 2 }])
+    let cells = Set.of([
+        SetCell { row: 1, col: 2 },
+        SetCell { row: 2, col: 1 },
+        SetCell { row: 1, col: 2 },
+    ])
     assertEq(cells.length, 2)
     let mut rows = 0
     for c in cells {
@@ -181,7 +185,7 @@ test "a set of records" {
 }
 
 test "a set prints its values, inside a record too" {
-    assertEq("\{Set.of([Cell { row: 1, col: 2 }])}", "{Cell { row: 1, col: 2 }}")
+    assertEq("\{Set.of([SetCell { row: 1, col: 2 }])}", "{SetCell { row: 1, col: 2 }}")
     let none: Set<String> = Set.of([])
     assertEq("\{none}", "{}")
 }

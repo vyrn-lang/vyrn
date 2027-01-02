@@ -3,12 +3,19 @@ import { Expr, Number, Op } from "./calctree"
 /// The text, and how far it is read.
 type Reader = { text: String, at: Int64 }
 
-fn peek(r: Reader) -> String {
-    return if r.at < r.text.byteLength { r.text.substring(r.at, r.at + 1) } else { "" }
+/// The next byte, or 0 at the end of the text.
+fn peek(r: Reader) -> UInt8 {
+    return if r.at < r.text.byteLength { r.text[r.at] } else { 0 }
+}
+
+/// Reads the sign that `peek` saw.
+fn takeSign(r: modify Reader) -> String {
+    r.at += 1
+    return r.text.substring(r.at - 1, r.at)
 }
 
 fn skip(r: modify Reader) {
-    while peek(r) == " " {
+    while peek(r) == ' ' {
         r.at += 1
     }
 }
@@ -16,9 +23,8 @@ fn skip(r: modify Reader) {
 /// A sum: products with `+` or `-` between them.
 fn sum(r: modify Reader) -> Result<Expr, String> {
     let mut left = product(r)?
-    while peek(r) == "+" || peek(r) == "-" {
-        let sign = peek(r)
-        r.at += 1
+    while peek(r) == '+' || peek(r) == '-' {
+        let sign = takeSign(r)
         left = Op(sign, left, product(r)?)
     }
     return Ok(left)
@@ -27,9 +33,8 @@ fn sum(r: modify Reader) -> Result<Expr, String> {
 /// A product: single values with `*` or `/` between them.
 fn product(r: modify Reader) -> Result<Expr, String> {
     let mut left = single(r)?
-    while peek(r) == "*" || peek(r) == "/" {
-        let sign = peek(r)
-        r.at += 1
+    while peek(r) == '*' || peek(r) == '/' {
+        let sign = takeSign(r)
         left = Op(sign, left, single(r)?)
     }
     return Ok(left)
@@ -38,10 +43,10 @@ fn product(r: modify Reader) -> Result<Expr, String> {
 /// A number, or a sum in brackets.
 fn single(r: modify Reader) -> Result<Expr, String> {
     skip(r)
-    if peek(r) == "(" {
+    if peek(r) == '(' {
         r.at += 1
         let inner = sum(r)?
-        if peek(r) != ")" {
+        if peek(r) != ')' {
             return Err("expected `)` at \{r.at}")
         }
         r.at += 1
@@ -49,7 +54,7 @@ fn single(r: modify Reader) -> Result<Expr, String> {
         return Ok(inner)
     }
     let from = r.at
-    while peek(r) >= "0" && peek(r) <= "9" {
+    while peek(r) >= '0' && peek(r) <= '9' {
         r.at += 1
     }
     let Some(n) = Int64.parse(r.text.substring(from, r.at)) else {
@@ -59,12 +64,16 @@ fn single(r: modify Reader) -> Result<Expr, String> {
     return Ok(Number(n))
 }
 
-/// The whole text as one sum.
+/// The whole text as one sum. Each bracket is a call inside a call, and each sign makes
+/// the tree deeper, so the length of a text has a limit.
 export fn read(text: String) -> Result<Expr, String> {
+    if text.byteLength > 1000 {
+        return Err("a formula has at most 1000 bytes")
+    }
     let mut r = Reader { text: text.copy(), at: 0 }
     let tree = sum(r)?
     if r.at < text.byteLength {
-        return Err("unexpected `\{peek(r)}` at \{r.at}")
+        return Err("unexpected `\{text.substring(r.at)}` at \{r.at}")
     }
     return Ok(tree)
 }

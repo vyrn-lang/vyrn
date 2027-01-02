@@ -557,7 +557,7 @@ export fn socketsBeat() -> Int64 {
             socketGone(WebSocket { line: h })
         }
     }
-    return lines.vals.length
+    return lines.length
 }
 
 /// Closes every socket with `code`, once what was sent to it is written.
