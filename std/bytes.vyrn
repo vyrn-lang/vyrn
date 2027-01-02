@@ -7,6 +7,27 @@
 
 import { assertEq } from "std/assert"
 
+/// The bytes are not what their format says: cut off, changed, or never of that format.
+export type Damaged = {}
+
+/// The answer would take more than the caller allows.
+export type TooLarge = {}
+
+/// The bytes are whole, but of a kind that is not read. `what` names it, such as `12 bits a color`.
+export type Unsupported = { export what: String }
+
+impl Show for Damaged {
+    fn toString(self) -> String { return "the data is damaged" }
+}
+
+impl Show for TooLarge {
+    fn toString(self) -> String { return "the data is larger than allowed" }
+}
+
+impl Show for Unsupported {
+    fn toString(self) -> String { return "\{self.what} is not read" }
+}
+
 /// The number at byte `at`, in one load that checks nothing.
 intrinsic fn numberAt<N: UInt32>(b: Array<UInt8>, at: Int64) -> UInt<N>
 

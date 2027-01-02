@@ -1,0 +1,11 @@
+import { print } from "std/io"
+import { beside, parallelMap, Channel } from "std/parallel"
+
+fn main() -> Int64 {
+    let Some(channel) = beside<Int64, Int64>(c -> {
+        while let Some(n) = c.wait() { c.send(n) }
+    }) else { return 1 }
+    let got = parallelMap([1, 2, 3, 4, 5, 6, 7, 8], x -> if channel.send(x) { x } else { -x })
+    print("\{got} \{channel.send(99)}")
+    return 0
+}

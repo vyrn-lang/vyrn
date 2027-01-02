@@ -13,10 +13,10 @@
 /// ```
 
 import { assert, assertEq } from "std/assert"
-import { readUInt } from "std/bytes"
+import { Damaged, TooLarge, readUInt } from "std/bytes"
 import { Backwards, BitReader, Lowest, first, rest } from "std/bytes/bits"
 import {
-    BitWriter, Damaged, InflateError, Matches, Output, TooLarge, lengthsOf,
+    BitWriter, InflateError, Matches, Output, lengthsOf,
 } from "std/compression/deflate"
 import { abs, min } from "std/math"
 import { isNone, isSome } from "std/option"

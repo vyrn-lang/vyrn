@@ -2,7 +2,7 @@
 export module to "std/graphics/webp"
 
 import { readUInt, readUIntBig } from "std/bytes"
-import { Damaged, TooLarge } from "std/compression/deflate"
+import { Damaged, TooLarge } from "std/bytes"
 import { Image, ImageError } from "std/graphics/image"
 import { blockChances, tokenChances, tokenChanges } from "std/graphics/webp/chances"
 

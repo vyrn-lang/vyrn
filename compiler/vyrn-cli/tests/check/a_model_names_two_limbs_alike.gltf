@@ -1,0 +1,9 @@
+{
+  "asset": { "version": "2.0" },
+  "nodes": [{ "name": "leg" }, { "name": "leg" }, { "name": "tail" }],
+  "skins": [{ "joints": [0, 1, 2] }],
+  "animations": [
+    { "name": "walk", "channels": [], "samplers": [] },
+    { "name": "walk", "channels": [], "samplers": [] }
+  ]
+}

@@ -116,6 +116,8 @@ struct scene {
     uint32_t samples;
     int32_t sync, got_sync;
     VkPhysicalDeviceMemoryProperties memory;
+    /* The most bytes of one array that a shader reads. */
+    uint32_t largest;
     VkDescriptorSetLayout layout_of_set, layout_of_list;
     VkPipelineLayout layout;
     VkSampler samplers[4];
@@ -503,7 +505,9 @@ static bool new_chain(struct scene* s, uint32_t wide, uint32_t high) {
     info.clipped = VK_TRUE;
     if (!good(vkCreateSwapchainKHR(g_device, &info, NULL, &s->chain), "vkCreateSwapchainKHR")) return false;
     s->shown_count = MOST_SHOWN;
-    if (!good(vkGetSwapchainImagesKHR(g_device, s->chain, &s->shown_count, s->shown), "vkGetSwapchainImagesKHR")) return false;
+    const VkResult got = vkGetSwapchainImagesKHR(g_device, s->chain, &s->shown_count, s->shown);
+    if (got == VK_INCOMPLETE) return because("the window takes turns with more than %d pictures", MOST_SHOWN);
+    if (!good(got, "vkGetSwapchainImagesKHR")) return false;
     const VkSemaphoreCreateInfo semaphore = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     for (uint32_t i = 0; i < s->shown_count; i++)
         if (!good(vkCreateSemaphore(g_device, &semaphore, NULL, &s->finished[i]), "vkCreateSemaphore")) return false;
@@ -659,6 +663,7 @@ int64_t vyrn_scene_open(int64_t shared, int32_t system, int64_t display, int64_t
     /* The device's own most, where the program asks for more. */
     const VkSampleCountFlags can = of.limits.framebufferColorSampleCounts & of.limits.framebufferDepthSampleCounts;
     s->most_pictures = most_pictures(&of.limits);
+    s->largest = of.limits.maxStorageBufferRange;
     for (s->samples = (uint32_t)samples; s->samples > 1 && !(can & s->samples);) s->samples >>= 1;
     s->sync = sync;
     s->bright = bright;
@@ -1069,8 +1074,7 @@ int32_t vyrn_scene_work(const int64_t* work, int64_t words) {
     for (int64_t at = VYRN_WORK_SPANS; at + 3 <= words; at += 3) {
         const uint64_t* span = (const uint64_t*)&work[at];
         if ((span[2] & 15) == VYRN_SPAN_RESULTS) continue;
-        /* No buffer of a device holds more. */
-        if (span[1] > UINT32_MAX) return because("an array is too large for a device");
+        if (span[1] > s->largest) return because("an array takes %llu bytes, and the GPU allows %u in one array", (unsigned long long)span[1], s->largest);
         const uint32_t len = (uint32_t)span[1];
         if (n == MOST_ARRAYS) return because("a shader reads at most %d arrays", MOST_ARRAYS - 1);
         /* What a kernel left on the device is there already. */
@@ -1080,12 +1084,12 @@ int32_t vyrn_scene_work(const int64_t* work, int64_t words) {
             arrays[n++] = (VkDescriptorBufferInfo){(VkBuffer)kept, 0, VK_WHOLE_SIZE};
             continue;
         }
-        struct room* r = room_for(s, f, len + 4);
+        struct room* r = room_for(s, f, (VkDeviceSize)len + 4);
         if (!r) return 0;
         memcpy(r->at + r->used, memory + span[0], len);
         /* A device with no arrays of 8 or 16 bits reads whole words. */
         arrays[n++] = (VkDescriptorBufferInfo){r->buffer, r->used, ((VkDeviceSize)(len ? len : 4) + 3) & ~(VkDeviceSize)3};
-        r->used += (len + 4 + 255) & ~(VkDeviceSize)255;
+        r->used += ((VkDeviceSize)len + 4 + 255) & ~(VkDeviceSize)255;
         if (r->used > r->size) r->used = r->size;
     }
     VkWriteDescriptorSet writes[MOST_ARRAYS + 1];
@@ -1192,6 +1196,8 @@ static uint32_t shown(uint16_t half) {
 bool vyrn_scene_read(int64_t id, uint32_t* pixels, int64_t n) {
     struct scene* s = find(id);
     if (!s || !s->back || !s->turn || s->open || n < (int64_t)s->screen.wide * s->screen.high) return because("there is no picture to read");
+    /* What never reached the queue is never done. */
+    if (s->broken) return false;
     if (!good(vkWaitForFences(g_device, 1, &s->frames[(s->turn - 1) % AHEAD].done, VK_TRUE, UINT64_MAX), "vkWaitForFences")) return false;
     if (!passed(s, &s->frames[(s->turn - 1) % AHEAD])) return false;
     const uint16_t* from = (const uint16_t*)s->back->at;

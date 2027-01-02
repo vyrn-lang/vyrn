@@ -8,22 +8,6 @@ request with it.
 same without the header and the checksum, as formats that hold compressed
 data need them.
 
-## Damaged
-
-```vyrn
-type Damaged = {  }
-```
-
-The bytes are not compressed data, or were changed or cut.
-
-## TooLarge
-
-```vyrn
-type TooLarge = {  }
-```
-
-The data holds more bytes than the caller takes.
-
 ## InflateError
 
 ```vyrn

@@ -3,10 +3,10 @@
 /// The pixels are those that Google's own decoder gives. An animated WebP is not read.
 
 import { assert, assertEq } from "std/assert"
-import { readUInt } from "std/bytes"
-import { BitWriter, Damaged, TooLarge, inflate } from "std/compression/deflate"
+import { Damaged, TooLarge, Unsupported, readUInt } from "std/bytes"
+import { BitWriter, inflate } from "std/compression/deflate"
 import { base64DecodeBytes } from "std/encoding"
-import { Image, ImageError, Unsupported } from "std/graphics/image"
+import { Image, ImageError } from "std/graphics/image"
 import { readLossless } from "std/graphics/webp/lossless"
 import { readLossy } from "std/graphics/webp/lossy"
 import { monotonic } from "std/time"

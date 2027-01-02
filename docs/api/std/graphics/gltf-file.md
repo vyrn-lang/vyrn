@@ -94,11 +94,11 @@ The JSON of a file.
 ## GltfFile
 
 ```vyrn
-type GltfFile = { json: Gltf, bytes: Array<UInt8>, starts: Array<Int64>, lengths: Array<Int64> }
+type GltfFile = { json: Gltf, bytes: Array<UInt8>, starts: Array<Int64>, lengths: Array<Int64>, room: Int64 }
 ```
 
 A file with the bytes of all its buffers in one array. Buffer `i` starts at `starts[i]` and has
-`lengths[i]` bytes, which `bytes` holds.
+`lengths[i]` bytes, which `bytes` holds. `room` is the memory that the model may still take.
 
 ## Numbers
 
@@ -128,10 +128,19 @@ The JSON of a file alone, without the bytes it names.
 ## opened
 
 ```vyrn
-fn opened(file: consume Array<UInt8>, beside: fn(String) -> Option<Array<UInt8>>) -> Result<GltfFile, ModelRefused>
+fn opened(file: consume Array<UInt8>, beside: fn(String) -> Option<Array<UInt8>>, most: Int64) -> Result<GltfFile, ModelRefused>
 ```
 
-Opens a file and the ones it names, which `beside` reads.
+Opens a file and the ones it names, which `beside` reads, for a model of at most `most` bytes.
+
+## GltfFile.take
+
+```vyrn
+fn GltfFile.take(modify self: GltfFile, n: Int64, place: String) -> Result<Bool, ModelRefused>
+```
+
+Counts `n` bytes that the model is about to take. A file can name one list again and again, so its
+own size says nothing about the model's.
 
 ## GltfFile.part
 
@@ -174,7 +183,7 @@ The nodes that the file's scene starts from. `None` for every node that no other
 ## GltfFile.pictures
 
 ```vyrn
-fn GltfFile.pictures(self: GltfFile, beside: fn(String) -> Option<Array<UInt8>>) -> Result<Array<Array<UInt8>>, ModelRefused>
+fn GltfFile.pictures(modify self: GltfFile, beside: fn(String) -> Option<Array<UInt8>>) -> Result<Array<Array<UInt8>>, ModelRefused>
 ```
 
 The pictures' files, in the order of the numbers that a texture names.

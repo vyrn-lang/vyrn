@@ -23,25 +23,27 @@ JSON is read.
 ## readGlb
 
 ```vyrn
-fn readGlb(bytes: consume Array<UInt8>) -> Result<Model, ModelRefused>
+fn readGlb(bytes: consume Array<UInt8>, most: Int64 = 1073741824) -> Result<Model, ModelRefused>
 ```
 
-Reads the model of a file that holds everything, such as a `.glb` file.
+Reads the model of a file that holds everything, such as a `.glb` file. The model takes at most about
+`most` bytes of memory. A small file can describe a huge model, so choose `most` for files from outside.
 
 ## readGltf
 
 ```vyrn
-fn readGltf(bytes: consume Array<UInt8>, beside: fn(String) -> Option<Array<UInt8>>) -> Result<Model, ModelRefused>
+fn readGltf(bytes: consume Array<UInt8>, beside: fn(String) -> Option<Array<UInt8>>, most: Int64 = 1073741824) -> Result<Model, ModelRefused>
 ```
 
 Reads the model of a `.gltf` or a `.glb` file. `beside` gives the bytes of a file that it names, by
 a path from the folder of this one, such as `fox.bin` or `pictures/fur.png`. With the files in a
-`Map`, it is `readGltf(bytes, name -> files[name].copy())`.
+`Map`, it is `readGltf(bytes, name -> files[name].copy())`. `most` is as in `readGlb`.
 
 ## openModel
 
 ```vyrn
-fn openModel(path: String) -> Result<Model, ModelRefused>
+fn openModel(path: String, most: Int64 = 1073741824) -> Result<Model, ModelRefused>
 ```
 
 Reads the model in the `.glb` or `.gltf` file at `path`, and the files that it names from its folder.
+`most` is as in `readGlb`.

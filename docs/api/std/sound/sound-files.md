@@ -27,10 +27,11 @@ then, because this module brings every reader.
 ## readSound
 
 ```vyrn
-fn readSound(file: consume Array<UInt8>) -> Result<Sound, NotSound>
+fn readSound(file: consume Array<UInt8>, most: Int64 = 268435456) -> Result<Sound, NotSound>
 ```
 
-Reads the whole of a short file, to play it as a clip.
+Reads the whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+file can hold a long sound, so choose `most` for files from outside.
 
 ## openMusic
 

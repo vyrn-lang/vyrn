@@ -20,7 +20,7 @@ Files of one or two channels are read, with samples of 4 to 32 bits.
 ## FlacFile
 
 ```vyrn
-type FlacFile = { data: Array<UInt8>, hertz: Int64, channels: Int64, bits: Int64, step: Int64, start: Int64, at: Int64, place: Int64, given: Int64, total: Int64, again: Bool, sums: Array<Int64> }
+type FlacFile = { data: Array<UInt8>, hertz: Int64, channels: Int64, bits: Int64, step: Int64, start: Int64, at: Int64, place: Int64, given: Int64, total: Int64, again: Bool, patience: Int64, sums: Array<Int64> }
 ```
 
 A file that plays from its start to its end, as a `Source` for `mixer.stream`.
@@ -36,6 +36,10 @@ The frames of each block but the last, if all have as many.
 ### `place: Int64`
 
 The first frame of the next block, counted as the file does.
+
+### `patience: Int64`
+
+The frames that damaged blocks may still cost.
 
 ### `sums: Array<Int64>`
 
@@ -53,10 +57,11 @@ Reads the head of `file`. The music is decoded while it plays, and starts anew a
 ## FlacFile.sound
 
 ```vyrn
-fn FlacFile.sound(file: consume Array<UInt8>) -> Result<Sound, NotSound>
+fn FlacFile.sound(file: consume Array<UInt8>, most: Int64 = 268435456) -> Result<Sound, NotSound>
 ```
 
-The whole of a short file, to play it as a clip.
+The whole of a short file, to play it as a clip. It takes at most `most` bytes of memory. A small
+file can hold a long sound, so choose `most` for files from outside.
 
 ## FlacFile.duration
 

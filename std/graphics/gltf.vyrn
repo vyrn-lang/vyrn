@@ -9,6 +9,9 @@
 /// pictures placed by a second set of places. A file that says it cannot be shown without an extension,
 /// such as Draco's compression, is refused with the extension's name.
 
+import { assertEq } from "std/assert"
+import { Damaged, TooLarge, Unsupported } from "std/bytes"
+import { base64Encode } from "std/encoding"
 import { readFileBytes } from "std/files"
 import {
     Animation, Gltf, GltfFile, Material, Metal, Node, Primitive, Numbers, UsedTexture, gltfJson,
@@ -16,15 +19,17 @@ import {
     numberAt, opened, wholeAt,
 } from "std/graphics/gltf-file"
 import { Image } from "std/graphics/image"
-import { readImages } from "std/graphics/image-files"
+import { readImage, readImages } from "std/graphics/image-files"
 import {
     Bone, Bones, ModelCorner, Joint, Limb, Look, Model, ModelParts, ModelRefused, Motion,
     Moves, Steps,
     Track, limb, model,
 } from "std/graphics/model"
+import { png } from "std/graphics/png"
 import { Pose, Turn, turnOf } from "std/graphics/pose"
 import { Transform } from "std/graphics/transform"
 import { Vec, Vec3, Vec4 } from "std/graphics/vector"
+import { min } from "std/math"
 import { isSome } from "std/option"
 
 fn refused<T>(place: consume String, why: consume String) -> Result<T, ModelRefused> {
@@ -168,6 +173,7 @@ fn bonesOf(
     bones: modify Array<Bone>,
 ) -> Result<Int64, ModelRefused> {
     let skin = item(file.json.skins, i, "skins")?
+    file.take(skin.joints.length * 128, "skins[\{i}]")?
     let same: Transform<Float32, 3> = Transform.none()
     let mut back: Bones = Array.filled(skin.joints.length, same)
     if let Some(a) = skin.inverseBindMatrices {
@@ -278,6 +284,7 @@ fn trianglesOf(
     let mut line: Array<Int64> = []
     if let Some(at) = p.indices {
         let r = file.row(at, 1, "indices")?
+        file.take(r.count * 8, place)?
         line.reserve(r.count)
         for i in 0..r.count {
             let k = wholeAt(file.bytes, r, i, 0)
@@ -338,9 +345,7 @@ fn addPart(
     // Without normals each triangle is flat, so it shares no corner.
     let flat = !isSome(rows.normals)
     let amount = if flat { triangles.length } else { n }
-    if first + amount > mostCorners() {
-        return refused(place.copy(), "the model has more than \{mostCorners()} corners")
-    }
+    file.take(amount * 68 + triangles.length * 4, place)?
     for i in 0..amount {
         let from = if flat { triangles[i] } else { i }
         let Some(c) = cornerAt(file.bytes, rows, from, look, bone, many) else {
@@ -362,9 +367,6 @@ fn addPart(
     }
     return Ok(true)
 }
-
-/// A file may name the same corners again and again, so a small one could ask for any number.
-fn mostCorners() -> Int64 { return 1 << 25 }
 
 fn motionOf(
     file: modify GltfFile,
@@ -403,6 +405,7 @@ fn motionOf(
                 let wide = if moves == "turn" { 4 } else { 3 }
                 let times = file.row(s.input, 1, "input")?
                 let values = file.row(s.output, wide, "output")?
+                file.take(times.count * 4 + values.count * 16, place)?
                 if times.count == 0
                     || values.count < times.count * if steps == "curve" { 3 } else { 1 } {
                         return refused(place.copy(), "a track has more times than values")
@@ -447,9 +450,13 @@ export fn gltfNames(bytes: Array<UInt8>) -> Result<(Array<String>, Array<String>
     return Ok((motions, joints.map(j -> j.name.copy())))
 }
 
-/// Reads the model of a file that holds everything, such as a `.glb` file.
-export fn readGlb(bytes: consume Array<UInt8>) -> Result<Model, ModelRefused> {
-    return readGltf(bytes, name -> None)
+/// Reads the model of a file that holds everything, such as a `.glb` file. The model takes at most about
+/// `most` bytes of memory. A small file can describe a huge model, so choose `most` for files from outside.
+export fn readGlb(
+    bytes: consume Array<UInt8>,
+    most: Int64 = 1073741824,
+) -> Result<Model, ModelRefused> {
+    return readGltf(bytes, name -> None, most)
 }
 
 /// Which nodes the file's scene shows: the ones it starts from and all that these carry.
@@ -468,12 +475,13 @@ fn shownNodes(file: GltfFile, nodes: Array<Node>) -> Array<Bool> {
 
 /// Reads the model of a `.gltf` or a `.glb` file. `beside` gives the bytes of a file that it names, by
 /// a path from the folder of this one, such as `fox.bin` or `pictures/fur.png`. With the files in a
-/// `Map`, it is `readGltf(bytes, name -> files[name].copy())`.
+/// `Map`, it is `readGltf(bytes, name -> files[name].copy())`. `most` is as in `readGlb`.
 export fn readGltf(
     bytes: consume Array<UInt8>,
     beside: fn(String) -> Option<Array<UInt8>>,
+    most: Int64 = 1073741824,
 ) -> Result<Model, ModelRefused> {
-    let mut file = opened(bytes, beside)?
+    let mut file = opened(bytes, beside, most)?
     let nodes = file.json.nodes.copy() ?? []
     let (joints, went) = jointsOf(nodes)?
     let mut looks: Array<Look> = []
@@ -496,6 +504,7 @@ export fn readGltf(
     for i in 0..nodes.length {
         if let Some(m) = if shown[i] { nodes[i].mesh } else { None } {
             let mesh = item(file.json.meshes, m, "meshes")?
+            file.take(mesh.primitives.length * 256, "meshes[\{m}]")?
             let bone = parts.bones.length
             let mut many = 1
             if let Some(s) = nodes[i].skin {
@@ -512,14 +521,7 @@ export fn readGltf(
     for a in file.json.animations.copy() ?? [] {
         motions.push(motionOf(file, a, motions.length, went)?)
     }
-    let mut pictures: Array<Image> = []
-    let all = readImages(file.pictures(beside)?)
-    for read in consume all {
-        match consume read {
-            Ok(p) => pictures.push(p),
-            Err(e) => { return refused("images[\{pictures.length}]", e.reason()) }
-        }
-    }
+    let pictures = picturesOf(file.pictures(beside)?, file.room / 4)?
     return model(ModelParts {
         corners: consume parts.corners,
         order: consume parts.order,
@@ -531,15 +533,43 @@ export fn readGltf(
     })
 }
 
+/// The pictures in `files`, of at most `room` pixels together. Eight are read at once, each with a part of
+/// the room, and one that needs more is read again alone.
+fn picturesOf(files: Array<Array<UInt8>>, room: Int64) -> Result<Array<Image>, ModelRefused> {
+    let mut left = room
+    let mut pictures: Array<Image> = []
+    while pictures.length < files.length {
+        let first = pictures.length
+        let some = files.slice(first, min(first + 8, files.length))
+        let all = readImages(some, left / 8)
+        for read in consume all {
+            let i = pictures.length
+            let again = match read {
+                Err(TooLarge) => true,
+                Ok(_) | Err(Damaged | Unsupported(_)) => false,
+            }
+            match if again { readImage(files[i], left) } else { read } {
+                Ok(p) => {
+                    left -= p.pixels.length
+                    pictures.push(p)
+                }
+                Err(e) => { return refused("images[\{i}]", e.reason()) }
+            }
+        }
+    }
+    return Ok(pictures)
+}
+
 /// Reads the model in the `.glb` or `.gltf` file at `path`, and the files that it names from its folder.
-export fn openModel(path: String) -> Result<Model, ModelRefused> {
+/// `most` is as in `readGlb`.
+export fn openModel(path: String, most: Int64 = 1073741824) -> Result<Model, ModelRefused> {
     let read = readFileBytes(path)
     if let Err(e) = read {
         return refused(path.copy(), "\{e}")
     }
     let Ok(bytes) = read else { return refused(path.copy(), "it is not read") }
     let folder = folderOf(path)
-    return readGltf(bytes, name -> besides(folder, name))
+    return readGltf(bytes, name -> besides(folder, name), most)
 }
 
 fn besides(folder: String, name: String) -> Option<Array<UInt8>> {
@@ -557,4 +587,44 @@ fn folderOf(path: String) -> String {
         out = "\{out}\{parts[i]}/"
     }
     return out
+}
+
+/// A model whose mesh names the same 3,000 zeros `many` times as corners and as triangles.
+fn repeated(many: Int64) -> Array<UInt8> {
+    let part = "{\"attributes\": {\"POSITION\": 0}, \"indices\": 1}"
+    return """{"nodes": [{"mesh": 0}], "meshes": [{"primitives": [\{
+        String.join(Array.filled(many, part), ", ")
+    }]}], "accessors": [{"componentType": 5126, "type": "VEC3", "count": 1000},
+        {"componentType": 5125, "type": "SCALAR", "count": 3000}]}""".bytes()
+}
+
+fn outcome(read: consume Result<Model, ModelRefused>) -> String {
+    return match read {
+        Ok(_) => "read",
+        Err(e) => "\{e}",
+    }
+}
+
+test "a file that names its corners again and again takes no more memory than allowed" {
+    assertEq(outcome(readGlb(repeated(1), 1000000)), "read")
+    assertEq(
+        outcome(readGlb(repeated(100), 1000000)),
+        "meshes[0]: the model takes more memory than allowed",
+    )
+}
+
+/// A model of nothing but one picture of 20,000 pixels, named `many` times.
+fn pictured(many: Int64) -> Array<UInt8> {
+    let blank: UInt32 = 0
+    let file = base64Encode(png(Array.filled(20000, blank), 100))
+    let one = "{\"uri\": \"data:image/png;base64,\{file}\"}"
+    return "{\"images\": [\{String.join(Array.filled(many, one), ", ")}]}".bytes()
+}
+
+test "the pictures of a model count together" {
+    assertEq(outcome(readGlb(pictured(3), 300000)), "read")
+    assertEq(
+        outcome(readGlb(pictured(20), 300000)),
+        "images[3]: the picture has more pixels than allowed",
+    )
 }

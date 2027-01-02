@@ -21,7 +21,6 @@ struct window {
        its own in. */
     SDL_Renderer* renderer;
     void* view;
-    bool lent;
     /* The renderers of `scene.c` that draw into it, and whether the program let go of it. It lives
        until both are over. */
     int32_t renderers;
@@ -152,7 +151,7 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t wid
         g_why = "the picture has too few pixels";
         return false;
     }
-    if (w->lent) {
+    if (w->renderers) {
         g_why = "a renderer of `std/graphics/scene` shows its pictures in this window";
         return false;
     }
@@ -187,7 +186,6 @@ int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n) {
     /* Wayland has no surface before the window is shown. */
     if (!ok(SDL_ShowWindow(w->on))) return 0;
     const uint32_t props = SDL_GetWindowProperties(w->on);
-    w->lent = true;
     for (size_t i = 0; i < sizeof of / sizeof *of; i++) {
         void* display = SDL_GetPointerProperty(props, of[i].display, NULL);
         if (!display) continue;
@@ -202,7 +200,6 @@ int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n) {
         at[1] = 0;
         if (at[0]) return VYRN_SYSTEM_MACOS;
     }
-    w->lent = false;
     g_why = "this window system shows no picture of a GPU";
     return 0;
 }
@@ -611,12 +608,13 @@ bool vyrn_window_ask(int64_t id, int32_t what, const char* kinds, const char* at
 }
 
 static SDL_Tray* g_tray;
+static int64_t g_trays; /* how many were shown: the number of the last */
 
 static void SDLCALL chosen(void* place, SDL_TrayEntry* entry) {
     send(VYRN_TRAY_CHOSEN, 0, place, SDL_GetTrayEntryChecked(entry));
 }
 
-bool vyrn_window_tray_menu(const char* entries) {
+static bool menu_of(const char* entries) {
     SDL_TrayMenu* menu = g_tray ? SDL_GetTrayMenu(g_tray) : NULL;
     if (!menu && g_tray) menu = SDL_CreateTrayMenu(g_tray);
     if (!ok(menu != NULL)) return false;
@@ -640,17 +638,25 @@ bool vyrn_window_tray_menu(const char* entries) {
     return true;
 }
 
-bool vyrn_window_tray(const uint32_t* pixels, int64_t n, int32_t wide, int32_t high, const char* tip, const char* entries) {
-    if (wide < 1 || high < 1 || n < (int64_t)wide * high) return false;
-    vyrn_window_tray_end();
+bool vyrn_window_tray_menu(int64_t tray, const char* entries) { return tray == g_trays && menu_of(entries); }
+
+static void tray_gone(void) {
+    if (g_tray) SDL_DestroyTray(g_tray);
+    g_tray = NULL;
+}
+
+int64_t vyrn_window_tray(const uint32_t* pixels, int64_t n, int32_t wide, int32_t high, const char* tip, const char* entries) {
+    if (wide < 1 || high < 1 || n < (int64_t)wide * high) return 0;
+    tray_gone();
     SDL_Surface* of = SDL_CreateSurfaceFrom(wide, high, SDL_PIXELFORMAT_ARGB8888, (void*)(uintptr_t)pixels, wide * 4);
     g_tray = of ? SDL_CreateTray(of, tip) : NULL;
     const bool made = ok(g_tray != NULL);
     if (of) SDL_DestroySurface(of);
-    return made && vyrn_window_tray_menu(entries);
+    if (!made) return 0;
+    g_trays++;
+    return menu_of(entries) ? g_trays : (tray_gone(), 0);
 }
 
-void vyrn_window_tray_end(void) {
-    if (g_tray) SDL_DestroyTray(g_tray);
-    g_tray = NULL;
+void vyrn_window_tray_end(int64_t tray) {
+    if (tray == g_trays) tray_gone();
 }

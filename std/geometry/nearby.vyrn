@@ -6,7 +6,8 @@ import { Vec } from "std/graphics/vector"
 import { Real, max, min } from "std/math"
 
 /// Shapes in an order that a search is quick in. Each answer names a shape by its index in the array
-/// given to `Nearby.of`. Places are shapes too, so `Nearby.of(places)` works too.
+/// given to `Nearby.of`. Places are shapes too, so `Nearby.of(places)` works too. No search finds a
+/// shape with a number that is a NaN, and it hides no other.
 ///
 /// Every node of the tree holds a run of `order`, whose first half is its first child's and whose
 /// second half is its second's. The children of node `i` are `2 * i + 1` and `2 * i + 2`, and `boxes`
@@ -66,9 +67,8 @@ impl<S: Shape<Number = T, Size = N>, T: Real, N: UInt32> Nearby<S, T, N> {
         while self.shapes.length > nodes * leaf() {
             nodes = nodes * 2
         }
-        let all = self.shapes[0].bounds()
         for _ in 0..(nodes * 2 - 1) {
-            self.boxes.push(all.copy())
+            self.boxes.push(nowhere())
         }
         box(self, 0, 0, self.shapes.length)
     }
@@ -190,6 +190,12 @@ fn swap<A: Copy>(xs: modify Array<A>, i: Int64, j: Int64) {
     xs[j] = x
 }
 
+// The box that holds no place.
+fn nowhere<T: Real, N: UInt32>() -> Box<T, N> {
+    let far = T.of(1) / T.of(0)
+    return Box { low: Vec.all(far), high: Vec.all(-far) }
+}
+
 // Fills in the box of `node`, which holds `order[lo..hi]`, and of each node below it.
 fn box<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
     t: modify Nearby<S, T, N>,
@@ -198,8 +204,9 @@ fn box<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
     hi: Int64,
 ) {
     if hi - lo <= leaf() {
-        let mut all = t.shapes[Int64(t.order[lo])].bounds()
-        for i in (lo + 1)..hi {
+        // `with` keeps the number of `all` where the other is a NaN.
+        let mut all: Box<T, N> = nowhere()
+        for i in lo..hi {
             all = all.with(t.shapes[Int64(t.order[i])].bounds())
         }
         t.boxes[node] = all
@@ -222,8 +229,9 @@ fn apart<T: Real, N: UInt32>(box: Box<T, N>, p: Vec<T, N>) -> T {
 }
 
 // Whether a shape at the distance `d` is among the `count` nearest when `found` holds those so far.
+// One at a NaN is not.
 fn counts<T: Real, N: UInt32>(found: Array<Near<T, N>>, count: Int64, d: T) -> Bool {
-    return found.length < count || d < found[found.length - 1].distance
+    return d == d && (found.length < count || d < found[found.length - 1].distance)
 }
 
 fn closest<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
@@ -399,6 +407,26 @@ test "a search finds what looking at each shape finds" {
                 None => { assertEq(first, 1000.0) }
             }
         }
+    }
+}
+
+test "a shape at no place is not found, and hides no other" {
+    let nan = 0.0 / 0.0
+    for lost in 0..20 {
+        let mut places = scattered(20)
+        places[lost].x = nan
+        let near = Nearby.of(places.copy())
+        let balls = Nearby.of(places.map(p -> Sphere { at: p, radius: 0.01 }))
+        for i in 0..20 {
+            let found = near.nearestOf(places[i], 20)
+            assertEq(found.length, if i == lost { 0 } else { 19 })
+            let alone = near.nearest(places[i]).map(n -> n.distance)
+            assertEq(alone, if i == lost { None } else { Some(0.0) })
+            assertEq(near.within(places[i], 9.0).length, if i == lost { 0 } else { 19 })
+            let line = Ray.between(places[i] - [0.0, 0.0, 0.5], places[i])
+            assertEq(balls.first(line, 0.5) == None, i == lost)
+        }
+        assertEq(near.meeting(Box { low: [0.0, 0.0, 0.0], high: [1.0, 1.0, 1.0] }).length, 19)
     }
 }
 

@@ -7,16 +7,11 @@
 /// data need them.
 
 import { assert, assertEq } from "std/assert"
+import { Damaged, TooLarge } from "std/bytes"
 import { BitReader, Lowest, first, rest } from "std/bytes/bits"
 import { min } from "std/math"
 import { isSome } from "std/option"
 import { monotonic } from "std/time"
-
-/// The bytes are not compressed data, or were changed or cut.
-export type Damaged = {}
-
-/// The data holds more bytes than the caller takes.
-export type TooLarge = {}
 
 /// Why data did not decompress.
 export type InflateError = Damaged | TooLarge
