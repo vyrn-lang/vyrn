@@ -1,0 +1,17 @@
+// The part of SVG that an icon's body may use, as std/icons reads it: tags with quoted
+// attributes. Comments, `<title>` and `<desc>` are passed by. Other text, an entity,
+// `<style>` and CDATA have no rule, so no part of a body can be anything but a tag. That
+// tags pair, and which elements and attributes only draw, is std/icons's.
+syntax Icon
+
+expect ^IconExpected(token=token)
+
+IconBody = gap (tags:IconTag gap)* (eof / ^IconTrailing)
+IconTag = '<' closes:'/'? tag:name (&(space name) space attrs:IconAttr)* space? alone:'/'? '>'
+IconAttr = name:name space? '=' space? '"' text:value '"'
+
+space = ws+
+gap = (ws / '<!--' (!'-->' .)* '-->' / '<title' aside '</title>' / '<desc' aside '</desc>')*
+aside = [^<>]* '>' [^<]*
+name = [A-Za-z] [A-Za-z0-9:-]*
+value = [^"&<]*

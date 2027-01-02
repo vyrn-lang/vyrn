@@ -17,8 +17,14 @@
 /// The collection is a relative `.json` path or a `vyrn.json` dependency alias
 /// (`vyrn add github:iconify/icon-sets@<sha>/json/lucide.json --name icons`).
 /// Each glyph `circle-check` becomes `fn circleCheck() -> Html`: an inline
-/// `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. Two names that
+/// `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. A name that is a word of the
+/// language or starts with a digit gets `icon` before it: `iconImport`. Two names that
 /// camel-case to one identifier are refused.
+///
+/// A body is someone else's markup in your page, so only what draws is read: shapes,
+/// gradients, filters and animations whose addresses stay inside the icon. An icon that
+/// holds a script, a style sheet, text, a link, a picture or an `on..` attribute is refused.
+/// An id in a body gets a prefix of its own, so no two icons on a page share one.
 ///
 /// A template's `<Icon name="ui:github"/>` needs a project provider module:
 ///
@@ -41,6 +47,9 @@ import {
     el, toHtmlString, Html, Attr, Cls, Id, A, On, Key, TrustedMarkup, Empty, Text, Raw, El,
 } from "std/html"
 import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { sha1Hex } from "std/hash"
+import { syntax } from "std/generator/syntax"
+import * as svg from syntax("./icons.syntax")
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/files"
 
@@ -303,12 +312,7 @@ gen fn iconsEmit(
     errs: modify Array<IconErr>,
 ) -> Code {
     let mut body = vyrn""
-    // Seed with the generated module's own names, so a glyph that collides
-    // with one is refused instead of emitted into a module that cannot compile.
     let mut taken: Array<String> = []
-    for r in reservedNames() {
-        taken.push(r.copy())
-    }
     for want in wanted {
         if want.contains(":") {
             errs.push(iconErr(
@@ -319,16 +323,8 @@ gen fn iconsEmit(
                 "`\{want}` names a collection as well as a glyph \u{2014} the collection is the first argument, so write `\{afterColon(want)}`",
             ))
         } else {
-            let fnName = camel(want)
-            if reservedNames().includes(fnName) {
-                errs.push(iconErr(
-                    anchorFile,
-                    path,
-                    line,
-                    col,
-                    "`\{want}` becomes `\{fnName}()`, which the generated module itself needs (\{String.join(reservedNames(), "`, `")}) \u{2014} import the collection twice and take one glyph in each",
-                ))
-            } else if taken.includes(fnName) {
+            let fnName = fnNameOf(want)
+            if taken.includes(fnName) {
                 errs.push(iconErr(
                     anchorFile,
                     path,
@@ -347,6 +343,16 @@ gen fn iconsEmit(
 
         """
     return licence + iconHelper() + body
+}
+
+/// The function of the glyph `want`: `circleCheck`, or `iconImport` where `import` is a word
+/// of the language or a name the generated module binds itself.
+gen fn fnNameOf(want: String) -> String {
+    let plain = camel(want)
+    if reservedNames().includes(plain) || lex(plain)[0].kind != "ident" {
+        return "icon\{plain.toAsciiUpperFirst()}"
+    }
+    return plain
 }
 
 /// The identifiers a generated module binds itself.
@@ -388,7 +394,7 @@ gen fn glyphSource(
     col: Int64,
     errs: modify Array<IconErr>,
 ) -> Code {
-    let found = resolveGlyph(coll, want, 0)
+    let found = drawnOf(resolveGlyph(coll, want, 0), want, path)
     if found.error != "" {
         errs.push(iconErr(anchorFile, path, line, col, found.error))
         return vyrn""
@@ -402,6 +408,122 @@ gen fn glyphSource(
         }
 
         """
+}
+
+/// `found` with its body as std/icons writes it, or the reason why it does not.
+fn drawnOf(found: consume Found, want: String, path: String) -> Found {
+    if found.error != "" {
+        return found
+    }
+    return match bodyMarkup(found.body) {
+        Ok(markup) => Found { box: found.box.copy(), body: markup, error: "" },
+        Err(why) => notFound("`\{want}` in `\{path}` \{why}"),
+    }
+}
+
+/// The markup of an icon's `body`, or why std/icons does not draw it. The page trusts what
+/// this gives and the body is someone else's text, so only what it names here passes.
+fn bodyMarkup(body: String) -> Result<String, String> {
+    let tags = bodyTags(body)?
+    let scope = scopeOf(body)
+    let mut out = ""
+    let mut open: Array<String> = []
+    for t in tags {
+        let tag = t.tag.text
+        if !isShape(tag) {
+            return Err("holds `<\{tag}>`, which std/icons does not draw")
+        }
+        if let Some(slash) = t.closes {
+            if open.length == 0 || open[open.length - 1] != tag {
+                return Err("closes a `<\{tag}>` that is not open there")
+            }
+            open.pop()
+            out += "</\{tag}>"
+        } else {
+            out += "<\{tag}"
+            for a in t.attrs {
+                // A `data-` attribute draws nothing, and it may steer a script of the page.
+                if a.name.text.toLower().startsWith("data-") {
+                    continue
+                }
+                if !isPaint(a.name.text, a.text.text) {
+                    return Err(
+                        "holds `\{a.name.text}=\"\{a.text.text}\"`, which could run code or load a file",
+                    )
+                }
+                out += " \{a.name.text}=\"\{scoped(a.name.text.toLower(), a.text.text, scope)}\""
+            }
+            if let Some(slash) = t.alone {
+                out += "/>"
+            } else {
+                out += ">"
+                open.push(tag.copy())
+            }
+        }
+    }
+    if open.length > 0 {
+        return Err("does not close its `<\{open[open.length - 1]}>`")
+    }
+    return Ok(out)
+}
+
+fn bodyTags(body: String) -> Result<Array<svg.IconTag>, String> {
+    return match svg.parseIconBody(body) {
+        Ok(read) => Ok(read.tags.copy()),
+        Err(rows) => Err(
+            "is no SVG that std/icons draws: line \{rows[0].line}, column \{rows[0].col} of its body",
+        ),
+    }
+}
+
+/// Whether the element `tag` draws, or names something to draw with. None of these holds HTML,
+/// runs code or leads to another page.
+fn isShape(tag: String) -> Bool {
+    return tag =~ "animate(Motion|Transform)?|circle|clipPath|defs|ellipse|fe[A-Z][A-Za-z]+|filter|g|line|linearGradient|marker|mask|mpath|path|pattern|polygon|polyline|radialGradient|rect|set|stop|switch|symbol|text|textPath|tspan|use|view"
+}
+
+/// Whether an attribute only says how to draw: it handles no event, and it names and animates
+/// no address but a place inside the icon. A browser reads an attribute's name and CSS in any
+/// case, and CSS spells a letter as `\` and its number, so a value holds no `\`.
+fn isPaint(name: String, value: String) -> Bool {
+    let low = name.toLower()
+    if low.startsWith("on") || value.contains("\\") || value.contains("'") {
+        return false
+    }
+    if low.endsWith("href") {
+        return value.startsWith("#")
+    }
+    if low == "attributename" {
+        return value =~ "[A-Za-z-]+" && value.toLower() != "href"
+    }
+    // Each `url(` is one of `url(#`.
+    return value.toLower().split("url(").length == value.split("url(#").length
+}
+
+/// What stands before each id of an icon: a hash of its body, so two icons share an id only
+/// if they are the same. It ends in `_`, since a `-` in `begin` is a minus.
+fn scopeOf(body: String) -> String {
+    return "i\{sha1Hex(body).substring(0, 10)}_"
+}
+
+/// The value of an attribute with each id of the icon in it after `scope`.
+fn scoped(name: String, value: String, scope: String) -> String {
+    if name == "id" {
+        return scope + value
+    }
+    if name.endsWith("href") {
+        return value.replace("#", "#\{scope}")
+    }
+    if name == "begin" || name == "end" {
+        return String.join(value.split(";").map(t -> scopedTime(t.trim(), scope)), ";")
+    }
+    return value.replace("url(#", "url(#\{scope}")
+}
+
+/// One time of `begin` or `end`: `a.end+0.2s` waits for the element `a`, `0.2s` and `click`
+/// for none.
+fn scopedTime(time: String, scope: String) -> String {
+    return if time =~ "[A-Za-z_][^.(]*[.][\\s\\S]*" { scope + time } else { time.copy() }
 }
 
 fn qualified(coll: Collection, want: String) -> String {
@@ -418,12 +540,10 @@ fn aliasDepth() -> Int64 {
     return 8
 }
 
-/// An alias that asks for a transform (`rotate`, `hFlip`, `vFlip`) is refused:
-/// this module has no SVG rewriter, and an untransformed glyph is wrong.
 fn resolveGlyph(coll: Collection, want: String, hop: Int64) -> Found {
     for f in coll.icons {
         if f.key == want {
-            return glyphOf(coll, f.value)
+            return glyphOf(coll, want, f.value)
         }
     }
     for f in coll.aliases {
@@ -443,26 +563,19 @@ fn aliasGlyph(coll: Collection, want: String, entry: Json, hop: Int64) -> Found 
         )
     }
     let mut parent = ""
-    let mut extra: Array<String> = []
     for g in fieldsOf(entry) {
         if g.key == "parent" {
             parent = tagOf(g.value)
         }
-        if g.key != "parent"
-                && g.key != "width"
-                && g.key != "height"
-                && g.key != "left"
-                && g.key != "top" {
-            extra.push(g.key.copy())
-        }
-    }
-    if extra.length > 0 {
-        return notFound(
-            "`\{want}` is an alias asking for `\{String.join(extra, "`, `")}`, which std/icons does not apply \u{2014} name its parent `\{parent}` instead, or draw the transform in your own markup",
-        )
     }
     if parent == "" {
         return notFound("`\{want}` is an alias with no `parent` in `\{coll.path}`")
+    }
+    let turns = turnsOf(entry)
+    if turns.length > 0 {
+        return notFound(
+            "`\{want}` is an alias asking for `\{String.join(turns, "`, `")}`, which std/icons does not apply \u{2014} name its parent `\{parent}` instead, or draw the transform in your own markup",
+        )
     }
     let found = resolveGlyph(coll, parent, hop + 1)
     if found.error != "" {
@@ -471,7 +584,30 @@ fn aliasGlyph(coll: Collection, want: String, entry: Json, hop: Int64) -> Found 
     return overrideBox(coll, found, entry)
 }
 
-fn glyphOf(coll: Collection, entry: Json) -> Found {
+/// The turns and mirrorings that an icon or an alias asks for. Each is refused: this module
+/// has no SVG rewriter, and an unturned glyph is wrong.
+fn turnsOf(entry: Json) -> Array<String> {
+    let mut out: Array<String> = []
+    for g in fieldsOf(entry) {
+        let asked = match g.value {
+            JBool(on) => on,
+            JNum(quarters) => quarters.toString() != "0",
+            JStr(_) | JArr(_) | JObj(_) | JNull => false,
+        }
+        if asked && g.key =~ "rotate|hFlip|vFlip" {
+            out.push(g.key.copy())
+        }
+    }
+    return out
+}
+
+fn glyphOf(coll: Collection, want: String, entry: Json) -> Found {
+    let turns = turnsOf(entry)
+    if turns.length > 0 {
+        return notFound(
+            "`\{want}` in `\{coll.path}` asks for `\{String.join(turns, "`, `")}`, which std/icons does not apply \u{2014} draw the transform in your own markup",
+        )
+    }
     let mut body = ""
     let mut w = ""
     let mut h = ""
@@ -664,7 +800,7 @@ gen fn iconProviderModule(
     line: Int64,
     col: Int64,
 ) -> Code {
-    let drawn = name(camel(glyph))
+    let drawn = name(fnNameOf(glyph))
     return vyrn"""
         import { iconsAt, iconAttrs } from "std/icons"
         import { Html } from "std/html"
@@ -903,7 +1039,7 @@ test "the collection's licence is the generated header's own line" {
 }
 
 test "a collection that declares no terms says so rather than saying nothing" {
-    let src = moduleText("{\"icons\":{\"a\":{\"body\":\"<a/>\"}}}", "bare", "a", "", 0, 0)
+    let src = moduleText("{\"icons\":{\"a\":{\"body\":\"<g/>\"}}}", "bare", "a", "", 0, 0)
     assert(src.contains("/// License: not declared in the collection file"))
 }
 
@@ -967,19 +1103,6 @@ test "a JSON document that is not a collection is refused, naming the path" {
     assert(src.contains("the collection `./empty.json` has no `icons` object"))
 }
 
-test "a glyph named like the module's own helper is refused, not emitted broken" {
-    let src = moduleText(
-        "{\"prefix\":\"t\",\"icons\":{\"glyph\":{\"body\":\"<g/>\"}}}",
-        "t",
-        "glyph",
-        "",
-        0,
-        0,
-    )
-    assert(src.contains("`glyph` becomes `glyph()`, which the generated module itself needs"))
-    assert(src.contains("export fn glyph") == false)
-}
-
 test "an entry origin reaches the viewBox" {
     let src = moduleText(
         "{\"prefix\":\"o\",\"width\":16,\"height\":16,\"icons\":{\"shifted\":{\"body\":\"<rect/>\",\"left\":2,\"top\":3}}}",
@@ -994,7 +1117,7 @@ test "an entry origin reaches the viewBox" {
 
 test "the collection's own origin is inherited when the entry has none" {
     let src = moduleText(
-        "{\"prefix\":\"o\",\"left\":1,\"top\":4,\"icons\":{\"a\":{\"body\":\"<a/>\"}}}",
+        "{\"prefix\":\"o\",\"left\":1,\"top\":4,\"icons\":{\"a\":{\"body\":\"<g/>\"}}}",
         "o",
         "a",
         "",
@@ -1006,7 +1129,7 @@ test "the collection's own origin is inherited when the entry has none" {
 
 test "an alias may re-origin as well as resize" {
     let src = moduleText(
-        "{\"prefix\":\"o\",\"icons\":{\"p\":{\"body\":\"<p/>\",\"left\":9}},\"aliases\":{\"q\":{\"parent\":\"p\",\"top\":5}}}",
+        "{\"prefix\":\"o\",\"icons\":{\"p\":{\"body\":\"<g/>\",\"left\":9}},\"aliases\":{\"q\":{\"parent\":\"p\",\"top\":5}}}",
         "o",
         "q",
         "",
@@ -1096,4 +1219,98 @@ test "a decorative glyph stays hidden and a labelled one is named" {
         toHtmlString(iconAttrs(named, "2em", "Search", "find"))
             == "<svg viewBox=\"0 0 16 16\" width=\"2em\" height=\"2em\" role=\"img\" aria-label=\"Search\" class=\"find\"><path/></svg>",
     )
+}
+
+/// The module of a set whose icon `it` has `body`.
+gen fn bodyText(body: String) -> String {
+    let set = toJson(["icons": ["it": ["body": body.copy()]]])
+    return moduleText(set, "set", "it", "", 0, 0)
+}
+
+test "an icon that runs code or loads a file is refused" {
+    for body in [
+        "</svg><script>alert(1)</script><svg>",
+        "<script>alert(1)</script>",
+        "<foreignObject/>",
+        "<a href=\"#a\"/>",
+        "<image href=\"https://evil.test/p.png\"/>",
+        "<path onload=\"alert(1)\"/>",
+        "<path ONLOAD=\"alert(1)\"/>",
+        "<use href=\"https://evil.test/p.svg#a\"/>",
+        "<use HREF=\"data:image/svg+xml,x#a\"/>",
+        "<set attributeName=\"href\" to=\"https://evil.test/p.svg#a\"/>",
+        "<path fill=\"url(https://evil.test/p.svg#a)\"/>",
+        "<path fill=\"URL(https://evil.test/p.svg#a)\"/>",
+        "<path fill=\"u\\72l(https://evil.test/p.svg#a)\"/>",
+        "<path fill=\"url('https://evil.test/p.svg#a')\"/>",
+        "<path d=\"M0 0\">&lt;",
+        "<g>text</g>",
+        "<g>",
+        "</g>",
+        "<g></path>",
+        "<path d=M0/>",
+    ] {
+        let src = bodyText(body)
+        assertEq(src.startsWith("refused set:1:1 `it` in `set` "), true)
+        assertEq(src.contains("export fn"), false)
+    }
+}
+
+test "an icon that only draws keeps its body" {
+    let body = "<defs><path d=\"M0 0h4\"/></defs><g fill=\"#f00\" style=\"mask-type:alpha\"><animate attributeName=\"d\" begin=\"0;1s\" values=\"M0 0;M1 1\"/></g>"
+    let src = bodyText(
+        "<!-- x --><title>An icon</title>\n" + body.replace("<g ", "<g data-nav-swap=\"main\" "),
+    )
+    assert(src.contains(body.replace("\"", "\\\"")))
+}
+
+test "ten thousand groups inside each other are one icon" {
+    let src = bodyText("<g>".repeat(10000) + "</g>".repeat(10000))
+    assertEq(src.contains("refused"), false)
+}
+
+test "two icons of a set share no id" {
+    let src = moduleText(
+        "{\"icons\":{\"a\":{\"body\":\"<g id=\\\"x\\\"/>\"},\"b\":{\"body\":\"<g id=\\\"x\\\"/><path/>\"}}}",
+        "o",
+        "a b",
+        "",
+        0,
+        0,
+    )
+    assert(src.contains("x\\\"/>"))
+    assertEq(src.contains("id=\\\"x\\\""), false)
+}
+
+test "each place that names an id names it with its prefix" {
+    let red = "<path id=\"a\" d=\"M0 0\"/><use href=\"#a\" fill=\"url(#a)\"/><set begin=\"0;a.end+1s;click;.5s\"/>"
+    let drawn = bodyMarkup(red) ?? ""
+    let scope = scopeOf(red)
+    assertEq(
+        drawn,
+        "<path id=\"\{scope}a\" d=\"M0 0\"/><use href=\"#\{scope}a\" fill=\"url(#\{scope}a)\"/><set begin=\"0;\{scope}a.end+1s;click;.5s\"/>",
+    )
+    assertEq(scopeOf(red) == scopeOf(red + " "), false)
+}
+
+test "an icon that asks to be turned is refused, as an alias is" {
+    for turn in ["\"rotate\":1", "\"hFlip\":true", "\"rotate\":0,\"vFlip\":true"] {
+        let set = "{\"icons\":{\"it\":{\"body\":\"<g/>\",\{turn}}}}"
+        assert(
+            moduleText(set, "set", "it", "", 0, 0).startsWith(
+                "refused set:1:1 `it` in `set` asks for `",
+            ),
+        )
+    }
+    let still = "{\"icons\":{\"it\":{\"body\":\"<g/>\",\"rotate\":0,\"hFlip\":false}}}"
+    assertEq(moduleText(still, "set", "it", "", 0, 0).contains("refused"), false)
+}
+
+test "an icon named as a word of the language is a function" {
+    let set = "{\"icons\":{\"import\":{\"body\":\"<g/>\"},\"glyph\":{\"body\":\"<g/>\"}}}"
+    let src = moduleText(set, "set", "import glyph", "", 0, 0)
+    assert(src.contains("export fn iconImport() -> Html {"))
+    assert(src.contains("export fn iconGlyph() -> Html {"))
+    assertEq(src.contains("refused"), false)
+    assert(providerText("{\"name\":\"import\"}", "./B.vyx", 7, 1, "toy").contains("g.iconImport()"))
 }

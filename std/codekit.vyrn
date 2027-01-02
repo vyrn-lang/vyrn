@@ -28,7 +28,7 @@ import { Markup, TrustedMarkup, markupString } from "std/html"
 import { Rng } from "std/random"
 import { MarkdownLook, markdownBlocks, plainLook } from "std/markdown"
 import {
-    DiffRow, FileChange, FileDiff, Hunk, Mark, countOf, patchFiles, splitRows, wordMarks,
+    DiffRow, FileChange, FileDiff, Hunk, Mark, countOf, fileDiff, patchFiles, splitRows, wordMarks,
 } from "std/text/diff"
 
 /// A stroke of an icon in a square of 16 by 16: its colour, one of the palette's such as `key`,
@@ -89,6 +89,10 @@ fn missingIcon(
     } else if name.toLower() != name {
         out.push(
             "\{table}.\{name}: a name is in lower case, since the case of a file's does not matter",
+        )
+    } else if name == "" || name.contains("/") || table == "endings" && name.startsWith(".") {
+        out.push(
+            "\{table}.\{name}: no file has it, since a name is a part of a path and an ending starts after its dot",
         )
     }
 }
@@ -676,20 +680,36 @@ fn closeFolders(
     }
 }
 
-/// The tree of the files of a patch.
+/// The tree of the files of a patch. A file that the patch changes twice has one row, with what
+/// became of it last.
 export fn patchTree(files: Array<FileDiff>) -> Array<FileNode> {
     let mut paths: Array<String> = []
     let mut changes: Map<String, String> = [:]
     for f in files {
-        paths.push(f.name.copy())
+        if !changes.has(f.name) {
+            paths.push(f.name.copy())
+        }
         changes[f.name.copy()] = f.change.copy()
     }
     return fileTree(paths, [], [], changes)
 }
 
-/// Where the row of the file at `path` leads: its diff on the page for "#", or `to` and the path.
+/// Where the row of the file at `path` leads: its diff on the page for "#", or `to` and the path
+/// with each of its names encoded. It stays below `to`: a path that starts with a `/` names no
+/// other site, and one with a `..` in it is one encoded name, which a browser does not resolve.
 export fn fileHref(to: String, path: String) -> String {
-    return if to == "#" { "#" + diffId(path) } else { to + path }
+    if to == "#" {
+        return "#" + diffId(path)
+    }
+    let names = path.split("/")
+    let whole = names.includes("..") || names.includes(".")
+    let link = String.join(names.map(n -> urlEncode(n)), if whole { "%2F" } else { "/" })
+        + if whole && names.length == 1 { "%2F" } else { "" }
+    let mut from = 0
+    while from < link.byteLength && link[from] == '/' && (to == "" || to.endsWith("/")) {
+        from = from + 1
+    }
+    return to + link.substring(from, link.byteLength)
 }
 
 test "a name beats an ending, and a long ending a short one" {
@@ -706,6 +726,21 @@ test "a name beats an ending, and a long ending a short one" {
     assertEq(iconName("shop.api.test.ts", named, ended), "test")
     assertEq(iconName("a.json/x", named, ended), "file")
     assertEq(iconName("", named, ended), "file")
+}
+
+test "the link of a file stays below its start, whatever the file's name" {
+    assertEq(fileHref("/blob/", "src/a.ts"), "/blob/src/a.ts")
+    assertEq(
+        fileHref("/blob/", "a#b?c%20 \"<'\\\u{e9}.ts"),
+        "/blob/a%23b%3Fc%2520%20%22%3C%27%5C%C3%A9.ts",
+    )
+    assertEq(fileHref("/", "//evil.example/x"), "/evil.example/x")
+    assertEq(fileHref("", "//evil.example/x"), "evil.example/x")
+    assertEq(fileHref("", "javascript:alert(1)"), "javascript%3Aalert%281%29")
+    assertEq(fileHref("?file=", "/a/b"), "?file=/a/b")
+    assertEq(fileHref("/blob/", "../../log/out"), "/blob/..%2F..%2Flog%2Fout")
+    assertEq(fileHref("/blob/", ".."), "/blob/..%2F")
+    assertEq(fileHref("#", "a b"), "#file-a_32_b")
 }
 
 test "an svg cannot leave the address it is written in" {
@@ -749,6 +784,11 @@ test "folders that differ only in case stay apart, each with its own files" {
     )
 }
 
+test "a file that a patch changes twice has one row" {
+    let once = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n"
+    assertEq(said(patchTree(patchFiles(once + once)), 1), "1 x:modified;")
+}
+
 test "a path of many folders is one row" {
     let folders = "a/".repeat(100000)
     let tree = fileTree([folders + "x"])
@@ -766,6 +806,20 @@ fn shuffled(rng: modify Rng, parts: Array<String>, count: Int64) -> String {
     return String.join(out, "")
 }
 
+test "an icon for a name that no file has is a fault" {
+    let icons = "{\"icons\": {\"file\": [], \"folder\": [], \"folder-open\": []}, "
+    for c in [
+        ["\"names\": {\".bashrc\": \"file\"}, \"endings\": {\"test.ts\": \"file\"}", "0"],
+        ["\"names\": {\"\": \"file\"}, \"endings\": {\".ts\": \"file\"}", "2"],
+        ["\"names\": {\"a/b\": \"file\"}, \"endings\": {\"TS\": \"file\", \"js\": \"x\"}", "3"],
+    ] {
+        match fromJson<IconFile>(icons + c[0] + ", \"folders\": {}}") {
+            Valid(file) => assertEq("\{missingIcons(file).length}", c[1]),
+            Invalid(issues) => assertEq(issues[0].message(), ""),
+        }
+    }
+}
+
 /// The text a reader sees of the HTML that `inkHtml` writes.
 fn seen(html: String) -> String {
     let mut out: Array<String> = []
@@ -778,6 +832,7 @@ fn seen(html: String) -> String {
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&#13;", "\r")
         .replace("&amp;", "&")
 }
 
@@ -785,6 +840,7 @@ test "random joins of the texts of every rule come back whole in each language" 
     let mut parts = ruleTexts(LANGUAGES)
     for more in [
         "\\", "\\", "\u{e9}", "\u{1f600}", "\n", "\n", " ", "a", "Name", "x(", "12.5e3", ":",
+        "\r\n",
     ] {
         parts.push(more.copy())
     }
@@ -859,4 +915,128 @@ test "a command in a shell or a console has its program in colour" {
         inkHtml(console, inksOf(LANGUAGES, "console", console)),
         "<span class=\"c\">$ </span><span class=\"f\">vyrn</span> run\nno `<span class=\"k\">let</span>` here",
     )
+}
+
+/// `src` as coloured HTML.
+fn inked(lang: String, src: String) -> String {
+    return inkHtml(src, inksOf(LANGUAGES, lang, src))
+}
+
+test "a text whose closer repeats its opener ends at that closer" {
+    for c in [
+        ["rust", "r##\"a \"# '\"##", "; let b = \"c\";"],
+        ["rust", "br\"\\\"", "; let b = \"c\";"],
+        ["cpp", "R\"x(a )\" \" )x\"", "; f(\"c\");"],
+        ["cpp", "u8R\"(a \" b)\"", "; f(\"c\");"],
+        ["lua", "[==[ ]] \" ]==]", " .. \"c\""],
+        ["lua", "--[=[ ]] \" ]=]", " f(\"c\")"],
+        ["sql", "$$ it's $$", ", 'c'"],
+        ["sql", "$fn$ it's $$ $fn$", ", 'c'"],
+        ["swift", "##\"a \"# \" b\"##", " + \"c\""],
+        ["swift", "#\"\"\"\n\" \"\"\"\n\"\"\"#", " + \"c\""],
+        ["ruby", "<<~SQL\n  it's\n  SQL", "\nputs 'c'"],
+        ["ruby", "<<~'SQL'\n  it's\n  SQL", "\nputs 'c'"],
+        ["php", "<?php <<<EOT\nit's\nEOT", "; f('c');"],
+        ["php", "<?php <<<'EOT'\nit's\n  EOT", "; f('c');"],
+        ["sh", "<<'END'\nit's\n END.\nENDS\nEND", "\necho 'c'"],
+        ["sh", "<<-END\nit's\n\tEND", "\necho 'c'"],
+        ["sh", "<< \"END\"\nit's\nEND", "\necho 'c'"],
+        ["toml", "'''x ' y \" z'''", "\nb = 'c'"],
+        ["toml", "'''\n'\n'''", "\nb = 'c'"],
+        ["cpp", "1'000'000", "; f('c');"],
+        ["markdown", "````\n```\n`\n````", "\n`c`"],
+        ["markdown", "~~~~\n~~~\n~~~~", "\n`c`"],
+    ] {
+        let start = if c[0] == "php" { "<?php " } else { "" }
+        let rest = inked(c[0], start + c[2])
+        assertEq(
+            inked(c[0], c[1] + c[2]),
+            inked(c[0], c[1]) + rest.substring(inked(c[0], start).byteLength, rest.byteLength),
+        )
+    }
+}
+
+test "a shift opens no heredoc" {
+    for c in [
+        ["sh", "echo $((1 << x)); ((a << b))\n"],
+        ["sh", "echo \"$(( (1) << x ))\"\n"],
+        ["ruby", "a << b; c = 1 <<2\n"],
+        ["cpp", "a << b; c = 1 <<2;\n"],
+    ] {
+        assertEq(inked(c[0], c[1] + "x = 'c'"), inked(c[0], c[1]) + inked(c[0], "x = 'c'"))
+    }
+}
+
+test "a `/` after a value divides" {
+    for lang in ["js", "ts", "ruby"] {
+        for src in ["x = a++ / 2; y = i / j", "x = a-- / b / c", "x = (a)\n  / b / c"] {
+            assert(!inked(lang, src).contains("\"s\""))
+        }
+        assert(inked(lang, "x = y\n/a b/.z").contains("<span class=\"s\">/a b/</span>"))
+        assert(inked(lang, "x = a + /b/").contains("<span class=\"s\">/b/</span>"))
+    }
+}
+
+test "a line that ends in a carriage return is one line of HTML" {
+    for lang in ["js", "text", "json"] {
+        assert(!codeLines("// a\r\n\"b\"\r\n", lang).contains("\r"))
+    }
+    let d = fileDiff("a.js", "// a\r\n", "// b\r\n")
+    assert(!markupString(diffMarkup(d, true, "")).contains("\r"))
+}
+
+test "the type parameters of an arrow function are no element" {
+    for c in [
+        ["ts", "let f = <T>(a: T) =>"],
+        ["ts", "let f = <T extends A = B>(a: T) =>"],
+        ["ts", "type A = { new <T>(a: T): T };\ntype B ="],
+        ["tsx", "let f = <T,>(a: T) =>"],
+        ["tsx", "let f = <T extends A = B>(a: T) =>"],
+    ] {
+        assertEq(inked(c[0], c[1] + " 'c'"), inked(c[0], c[1]) + " " + inked(c[0], "'c'"))
+    }
+    assert(inked("tsx", "let f = <b>it's</b>").endsWith("<span class=\"k\">b</span>&gt;"))
+}
+
+test "an apostrophe in a word of YAML opens no text" {
+    for c in [
+        "about: Join the team's server",
+        "- it isn't",
+        "- the ``id'' of",
+        "a: |\n  the files' owner\n",
+    ] {
+        assertEq(inked("yaml", c + "\nb: 'c'"), inked("yaml", c) + "\n" + inked("yaml", "b: 'c'"))
+    }
+    assert(
+        inked("yaml", "a: !Ref 'it''s'").endsWith(
+            "<span class=\"s\">&#39;it&#39;&#39;s&#39;</span>",
+        ),
+    )
+}
+
+test "a literal of its own kind ends at its closer" {
+    for c in [
+        ["ruby", "a = %r{[\"'`]{2}#{b[\"c\"]}}", "; d 'e'"],
+        ["ruby", "a %[it's [b] c]", "; d 'e'"],
+        ["ruby", "a %w(it's (b) c)", "; d 'e'"],
+        ["ruby", "a = %Q{it's}", "; d 'e'"],
+        ["ruby", "a =~ %r|it's|", "; d 'e'"],
+        ["ruby", "a = $`", "; d 'e'"],
+        ["ruby", "a = [$', $\"]", "; d 'e'"],
+        ["ruby", "a = ?\"", "; d 'e'"],
+        ["ruby", "a(<<SQL)\nit's\nSQL\n", "d 'e'"],
+        ["ruby", "a <<\"S\"\nit's\nS\n", "d 'e'"],
+        ["ruby", "=begin\nit's `\n=end\n", "d 'e'"],
+        ["ruby", "a %(b); c = d % (e); d ? 'e' : \"f\"", "; d 'e'"],
+        ["rust", "#[a = \"it's \\\n b\"]", "\nlet c = \"d\";"],
+        ["sh", "a ${b[@]+\"${b[@]}\"} ${c:-${d}}", "\necho 'e'"],
+    ] {
+        assertEq(inked(c[0], c[1] + c[2]), inked(c[0], c[1]) + inked(c[0], c[2]))
+    }
+}
+
+test "a shift and a remainder in Ruby open no text" {
+    for src in ["a <<b; c", "class <<self; c", "a % (b); c", "a%(b); c", "a <<Name.b; c"] {
+        assertEq(inked("ruby", src + " 'e'"), inked("ruby", src) + " " + inked("ruby", "'e'"))
+    }
 }

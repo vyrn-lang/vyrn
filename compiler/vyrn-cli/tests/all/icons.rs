@@ -70,7 +70,7 @@ fn a_generator_reads_a_manifest_aliased_collection() {
         &dir.join("vyrn.json"),
         r#"{"name":"t","main":"src/main.vyrn","dependencies":{"coll":"./data/toy.json"}}"#,
     );
-    write(&dir.join("data/toy.json"), &collection("toy", "<a/>"));
+    write(&dir.join("data/toy.json"), &collection("toy", "<g/>"));
     write(
         &dir.join("src/main.vyrn"),
         "import { icons } from \"std/icons\"\n\
@@ -81,7 +81,7 @@ fn a_generator_reads_a_manifest_aliased_collection() {
     let out = run_ok(&dir, &["run"]);
     assert_eq!(
         out.trim(),
-        "<svg viewBox=\"0 0 16 16\" width=\"1em\" height=\"1em\" aria-hidden=\"true\"><a/></svg>"
+        "<svg viewBox=\"0 0 16 16\" width=\"1em\" height=\"1em\" aria-hidden=\"true\"><g/></svg>"
     );
 }
 
@@ -118,7 +118,7 @@ fn the_input_root_rule_still_decides() {
         &dir.join("vyrn.json"),
         r#"{"name":"t","main":"main.vyrn","dependencies":{"coll":"./data/toy.json"}}"#,
     );
-    write(&dir.join("data/toy.json"), &collection("toy", "<a/>"));
+    write(&dir.join("data/toy.json"), &collection("toy", "<g/>"));
     write(&dir.join("secret.txt"), "not yours");
     write(
         &dir.join("peek.vyrn"),
@@ -149,8 +149,8 @@ fn the_input_root_rule_still_decides() {
 fn re_pinning_a_collection_misses_the_generator_cache() {
     let dir = scratch("alias-repin");
     let cache = dir.join("gencache");
-    write(&dir.join("a.json"), &collection("toy", "<a/>"));
-    write(&dir.join("b.json"), &collection("toy", "<b/>"));
+    write(&dir.join("a.json"), &collection("toy", "<g/>"));
+    write(&dir.join("b.json"), &collection("toy", "<path/>"));
     write(
         &dir.join("main.vyrn"),
         "import { icons } from \"std/icons\"\n\
@@ -178,13 +178,13 @@ fn re_pinning_a_collection_misses_the_generator_cache() {
     };
 
     write(&dir.join("vyrn.json"), &manifest("./a.json"));
-    assert!(run(&dir).contains("<a/>"));
+    assert!(run(&dir).contains("<g/>"));
     // Same generator, same arguments, same bytes on disk for `a.json`; only the pin
     // moved.
     write(&dir.join("vyrn.json"), &manifest("./b.json"));
     let after = run(&dir);
     assert!(
-        after.contains("<b/>"),
+        after.contains("<path/>"),
         "the re-pinned collection served a stale generation: {after}"
     );
 }
@@ -196,7 +196,7 @@ fn re_pinning_a_collection_misses_the_generator_cache() {
 fn a_pinned_remote_collection_reads_offline_from_the_vendor() {
     let dir = scratch("alias-remote");
     let spec = "github:o/r@".to_string() + &"a".repeat(40) + "/json/toy.json";
-    let text = collection("toy", "<a/>");
+    let text = collection("toy", "<g/>");
     let sha = vyrn_frontend::hash::sha256_hex(text.as_bytes());
     write(&dir.join(format!("vyrn_vendor/sha256/{sha}")), &text);
     write(
@@ -215,7 +215,7 @@ fn a_pinned_remote_collection_reads_offline_from_the_vendor() {
          fn main() -> Int64 { print(toHtmlString(ic.mark())) return 0 }\nimport { print } from \"std/io\"\n",
     );
     let out = run_ok(&dir, &["run", "--offline"]);
-    assert!(out.contains("<a/>"), "{out}");
+    assert!(out.contains("<g/>"), "{out}");
 
     // With the bytes gone, the refusal is the pinning one, with its remedy, not the
     // canonical "cannot read", which says nothing about the lock.
@@ -246,8 +246,8 @@ fn a_pinned_remote_collection_reads_offline_from_the_vendor() {
 #[test]
 fn two_collections_in_one_program_and_a_misspelled_glyph() {
     let dir = scratch("two-collections");
-    write(&dir.join("one.json"), &collection("one", "<a/>"));
-    write(&dir.join("two.json"), &collection("two", "<b/>"));
+    write(&dir.join("one.json"), &collection("one", "<g/>"));
+    write(&dir.join("two.json"), &collection("two", "<path/>"));
     write(
         &dir.join("vyrn.json"),
         r#"{"name":"t","main":"main.vyrn","dependencies":{"one":"./one.json","two":"./two.json"}}"#,
@@ -265,7 +265,7 @@ fn two_collections_in_one_program_and_a_misspelled_glyph() {
          }\nimport { print } from \"std/io\"\n",
     );
     let out = run_ok(&dir, &["run"]);
-    assert!(out.contains("<a/>") && out.contains("<b/>"), "{out}");
+    assert!(out.contains("<g/>") && out.contains("<path/>"), "{out}");
 
     // The licence rides with the glyphs, in the generated module's own header.
     let emitted = run_ok(&dir, &["emit-gen", "main.vyrn"]);

@@ -31,7 +31,9 @@ How a page shows what Markdown leaves open.
 
 ### `address: fn(String, Bool) -> String`
 
-The address of a link's target, or of an image's if the second argument is true.
+The address of a link's target, or of an image's if the second argument is true. The
+target holds characters, `/s?a=1&b=2` for `/s?a=1&amp;b=2`. Entities of characters outside
+ASCII stay, here and in the answer, and a `&` before text that would make one is `&amp;`.
 
 ### `code: fn(String, String) -> String`
 
