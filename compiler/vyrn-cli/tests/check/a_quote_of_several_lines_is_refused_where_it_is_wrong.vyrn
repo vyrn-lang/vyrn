@@ -1,0 +1,8 @@
+// The lines and columns are those of the file, with the indentation that the quote drops.
+export gen fn q(s: String) -> Code {
+    return vyrn"""
+        export fn u() -> Int64 {
+            return 1 )
+        }
+        """
+}

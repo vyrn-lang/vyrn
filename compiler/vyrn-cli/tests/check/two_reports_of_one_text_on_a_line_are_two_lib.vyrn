@@ -1,0 +1,6 @@
+import { report, Error } from "std/generator/diagnostics"
+
+export gen fn twice(s: String) -> Code {
+    return report(Error, "cfg.json", 1, 3, "same") + report(Error, "cfg.json", 1, 9, "same")
+        + report(Error, "cfg.json", 1, 9, "same") + vyrn"export fn u() -> Int64 { return 1 }"
+}

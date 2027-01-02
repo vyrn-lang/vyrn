@@ -1,0 +1,7 @@
+// A report says where it stands, so the same words at another column are another report.
+import { twice } from "./two_reports_of_one_text_on_a_line_are_two_lib"
+import { u } from twice("x")
+
+fn main() -> Int64 {
+    return u()
+}

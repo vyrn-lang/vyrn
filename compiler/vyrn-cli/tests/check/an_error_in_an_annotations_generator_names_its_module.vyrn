@@ -1,0 +1,9 @@
+// The call of `rawAt` stands in the module of the generator, not at the annotation.
+import { bad } from "./an_error_in_an_annotations_generator_names_its_module_lib"
+
+@bad
+type A = { x: Int64 }
+
+fn main() -> Int64 {
+    return 0
+}

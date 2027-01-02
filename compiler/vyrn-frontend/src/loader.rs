@@ -2654,7 +2654,7 @@ fn load_modules(
             };
             w.origins.add_spans(key, &text, &g.spans, &ctx);
             // A page is generated twice and a generator can be re-entered, so
-            // de-duplicate on file, line and message, never on the banner.
+            // de-duplicate on file, place and message, never on the banner.
             let mut errors: Vec<Diagnostic> = Vec::new();
             for r in &g.reports {
                 let gen_line = 1 + text[..r.offset].matches('\n').count();
@@ -2662,8 +2662,9 @@ fn load_modules(
                     continue;
                 };
                 let seen = |list: &[Diagnostic]| {
-                    list.iter().any(|w: &Diagnostic| {
-                        w.file == d.file && w.line == d.line && w.message == d.message
+                    let place = |w: &Diagnostic| (w.line, w.col);
+                    list.iter().any(|w| {
+                        w.file == d.file && place(w) == place(&d) && w.message == d.message
                     })
                 };
                 match d.severity {
@@ -5729,14 +5730,13 @@ fn run_resolved(
         shared,
     )
     .map_err(|f| match f {
-        GenFault::Load(ds) => ds,
         GenFault::Reread(why) => {
             let module = spoken(importer, &gen_mod_key, opts);
             err(rule!(GenModuleReread, module, why))
         }
         // The generator's module is the root of its own load, so a refusal
         // there carries no file; in this load it names the module.
-        GenFault::Run(crate::gen::GenError::Refused(ds)) => ds
+        GenFault::Load(ds) | GenFault::Run(crate::gen::GenError::Refused(ds)) => ds
             .into_iter()
             .map(|d| match d.file {
                 Some(_) => d,

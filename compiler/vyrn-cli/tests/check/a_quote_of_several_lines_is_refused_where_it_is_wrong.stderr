@@ -1,0 +1,1 @@
+a_quote_of_several_lines_is_refused_where_it_is_wrong.vyrn:5:22: `vyrn".."` skeleton does not parse: unexpected token in expression: `)`

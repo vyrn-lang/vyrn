@@ -715,10 +715,11 @@ fn comment_start(line: &str) -> Option<usize> {
 /// (`lexer::dedent`). The parts, joined by a NUL for each hole, form the skeleton,
 /// and `vyrn.syntax`'s `Quote` reads it once. A NUL of a part is written `\u{0}`,
 /// so each raw NUL of the skeleton is a hole. A failure on its first line stands at
-/// the literal.
+/// the literal, unless the quote opened with a newline: `margin` is then the
+/// indentation dropped from each line.
 pub(crate) fn skeleton_refusal(
     parts: &[String],
-    (line, col): (usize, usize),
+    ((line, col), margin): ((usize, usize), Option<usize>),
     answers: &HashSet<String>,
 ) -> Option<(Rule, (usize, usize))> {
     let parts: Vec<String> = parts.iter().map(|p| p.replace('\0', "\\u{0}")).collect();
@@ -731,8 +732,12 @@ pub(crate) fn skeleton_refusal(
     let d = recognizer::quote_refusal(&tokens, answers)?;
     // A sentence holds a hole raw in a name and escaped in a found token.
     let detail = d.message.replace('\0', "\\{}").replace("\\0", "\\{}");
-    let rcol = if d.line <= 1 { col } else { d.col };
-    Some((rule!(SkeletonDetail, detail), (line + d.line - 1, rcol)))
+    let at = match margin {
+        Some(margin) => (line + d.line, margin + d.col),
+        None if d.line <= 1 => (line, col),
+        None => (line + d.line - 1, d.col),
+    };
+    Some((rule!(SkeletonDetail, detail), at))
 }
 
 /// Returns the root's id and name, the steps from the root to the place the
@@ -5623,7 +5628,7 @@ mod tests {
 
     fn quote_refused(parts: &[&str]) -> bool {
         let parts: Vec<String> = parts.iter().map(|p| p.to_string()).collect();
-        skeleton_refusal(&parts, (1, 1), &HashSet::new()).is_some()
+        skeleton_refusal(&parts, ((1, 1), None), &HashSet::new()).is_some()
     }
 
     #[test]

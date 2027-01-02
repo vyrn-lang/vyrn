@@ -52,7 +52,7 @@ Here `area` is called with a string as its second argument:
 
 ```console
 $ vyrn check site/refused/mismatch.vyrn
-site/refused/mismatch.vyrn:8:11: `area` argument 2 expects Int64, found String
+site/refused/mismatch.vyrn:8:19: `area` argument 2 expects Int64, found String
 ```
 
 The message starts with the file, the line and the column of the mistake.

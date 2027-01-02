@@ -1477,7 +1477,14 @@ impl<'t> Recognizer<'t> {
             _ => unreachable!("matched above"),
         };
         if quote {
-            if let Some((rule, at)) = parser::skeleton_refusal(parts, at, self.cx.answers) {
+            // The closing indentation that `lexer::dedent` dropped: with it went the first
+            // newline and the last, so the source has two more than the parts and the holes.
+            let end = self.toks[self.cur.at as usize - 1].end;
+            let held = parts.iter().chain(exprs.iter().map(|h| &h.src));
+            let held: usize = held.map(|t| t.matches('\n').count()).sum();
+            let margin = (end.0 == at.0 + held + 2).then(|| end.1.saturating_sub(4));
+            let found = parser::skeleton_refusal(parts, (at, margin), self.cx.answers);
+            if let Some((rule, at)) = found {
                 return self.refuse(at, |_| rule);
             }
         }
