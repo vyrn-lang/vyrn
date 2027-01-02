@@ -1,0 +1,13 @@
+// The key's fields are private to the module that declares both it and the map.
+import { Box } from "./a_private_record_keys_a_map_in_its_own_module_lib"
+import { assertEq } from "std/assert"
+
+test "two settings are two keys" {
+    let mut b = Box.of()
+    b.put(3)
+    b.put(4)
+    b.put(3)
+    assertEq(b.count(), 2)
+}
+
+fn main() -> Int64 { return 0 }

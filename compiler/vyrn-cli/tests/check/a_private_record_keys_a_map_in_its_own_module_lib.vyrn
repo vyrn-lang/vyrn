@@ -1,0 +1,9 @@
+type Setting = { kind: String, of: Int64 }
+
+export type Box = { at: Map<Setting, Int64> }
+
+impl Box {
+    fn of() -> Box { return Box { at: [:] } }
+    fn put(modify self, n: Int64) { self.at[Setting { kind: "place", of: n }] = n }
+    fn count(self) -> Int64 { return self.at.length }
+}

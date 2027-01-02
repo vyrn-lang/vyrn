@@ -1634,7 +1634,7 @@ fn check_accum_inner(
     for (i, t) in (0..).zip(&program.type_decls) {
         checker.reading(SourceBody::TypeDecl(i));
         if let Err(s) = checker.unit(|| checker.check_type_decl(t)) {
-            out.extend(s);
+            out.extend(s.map(|d| d.in_file(t.module.clone())));
         }
         for a in t.annotations.iter().filter(|a| a.generator.is_none()) {
             if let Err(s) =
@@ -4306,9 +4306,10 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Checks a type declaration with its const parameters and its bounds in
-    /// scope.
+    /// Checks a type declaration as its module reads it, with its const parameters and
+    /// its bounds in scope.
     fn check_type_decl(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
+        let here = std::mem::replace(&mut self.frame.borrow_mut().here, t.module.clone());
         let outer = std::mem::replace(
             &mut self.frame.borrow_mut().consts,
             consts_of(&t.type_params),
@@ -4322,7 +4323,7 @@ impl<'a> Checker<'a> {
         let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
         let mut frame = self.frame.borrow_mut();
-        (frame.consts, frame.bounds) = (outer, bounds);
+        (frame.consts, frame.bounds, frame.here) = (outer, bounds, here);
         r
     }
 
