@@ -24,7 +24,7 @@ export type Near<T, N: UInt32> = { export index: Int64, export distance: T, expo
 export type Met<T, N: UInt32> = { export index: Int64, export hit: Hit<T, N> }
 
 // A node holds no more shapes than this unless it has children.
-let LEAF: Int64 = 8
+fn leaf() -> Int64 { return 8 }
 
 // The middle of a shape's box, and the shape's index.
 type Item<T, N: UInt32> = { at: Vec<T, N>, index: Int32 }
@@ -63,7 +63,7 @@ impl<S: Shape<Number = T, Size = N>, T: Real, N: UInt32> Nearby<S, T, N> {
             return
         }
         let mut nodes = 1
-        while self.shapes.length > nodes * LEAF {
+        while self.shapes.length > nodes * leaf() {
             nodes = nodes * 2
         }
         let all = self.shapes[0].bounds()
@@ -123,7 +123,7 @@ impl<S: Shape<Number = T, Size = N>, T: Real, N: UInt32> Nearby<S, T, N> {
 // Orders `items[lo..hi]` so that each node's first half lies on one side of its second half, along
 // the longest side of the box around their middles.
 fn arrange<T: Real, N: UInt32>(items: modify Array<Item<T, N>>, lo: Int64, hi: Int64) {
-    if hi - lo <= LEAF {
+    if hi - lo <= leaf() {
         return
     }
     let mut axis = 0
@@ -197,7 +197,7 @@ fn box<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
     lo: Int64,
     hi: Int64,
 ) {
-    if hi - lo <= LEAF {
+    if hi - lo <= leaf() {
         let mut all = t.shapes[Int64(t.order[lo])].bounds()
         for i in (lo + 1)..hi {
             all = all.with(t.shapes[Int64(t.order[i])].bounds())
@@ -235,7 +235,7 @@ fn closest<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
     hi: Int64,
     found: modify Array<Near<T, N>>,
 ) {
-    if hi - lo <= LEAF {
+    if hi - lo <= leaf() {
         for i in lo..hi {
             let index = Int64(t.order[i])
             let at = t.shapes[index].nearest(p)
@@ -282,7 +282,7 @@ fn inside<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
     if !(apart(t.boxes[node], p) <= radius * radius) {
         return
     }
-    if hi - lo <= LEAF {
+    if hi - lo <= leaf() {
         for i in lo..hi {
             let index = Int64(t.order[i])
             let at = t.shapes[index].nearest(p)
@@ -309,7 +309,7 @@ fn meet<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
     if !t.boxes[node].meets(box) {
         return
     }
-    if hi - lo <= LEAF {
+    if hi - lo <= leaf() {
         for i in lo..hi {
             let index = Int64(t.order[i])
             if t.shapes[index].bounds().meets(box) {
@@ -335,7 +335,7 @@ fn look<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
     most: modify T,
     seen: modify Option<Met<T, N>>,
 ) {
-    if hi - lo <= LEAF {
+    if hi - lo <= leaf() {
         for i in lo..hi {
             let index = Int64(t.order[i])
             if let Some(hit) = t.shapes[index].hit(ray) {
