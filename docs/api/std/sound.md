@@ -129,7 +129,7 @@ Changes what a group plays. It gets 64 frames at a time.
 ## Clip
 
 ```vyrn
-type Clip = { n: Int64 }
+type Clip = { mixer: Int64, n: Int64 }
 ```
 
 A sound that a mixer took in.
@@ -137,7 +137,7 @@ A sound that a mixer took in.
 ## Group
 
 ```vyrn
-type Group = { n: Int64 }
+type Group = { mixer: Int64, n: Int64 }
 ```
 
 Sounds that share a volume, effects and a pause.
@@ -145,7 +145,7 @@ Sounds that share a volume, effects and a pause.
 ## Playing
 
 ```vyrn
-type Playing = { id: Int64 }
+type Playing = { mixer: Int64, id: Int64 }
 ```
 
 A sound that plays, or has played.
@@ -153,10 +153,14 @@ A sound that plays, or has played.
 ## Mixer
 
 ```vyrn
-type Mixer = { changes: Array<Change>, playing: Map<Int64, Known>, clips: Int64, groups: Array<Bool>, voices: Int64, most: Int64, eared: Bool, solids: Int64, engine: Option<Engine>, number: Int64 }
+type Mixer = { changes: Array<Change>, latest: Latest, playing: Map<Int64, Known>, id: Int64, clips: Int64, groups: Array<Bool>, voices: Int64, most: Int64, eared: Bool, solids: Int64, engine: Option<Engine>, number: Int64 }
 ```
 
 Plays sounds together. The speakers, or `take`, move it on.
+
+### `id: Int64`
+
+Which of the program's mixers it is, from 1.
 
 ### `groups: Array<Bool>`
 
@@ -181,7 +185,7 @@ The number the speakers know it by, or 0 before they first play it.
 ## Mixer.of
 
 ```vyrn
-fn Mixer.of(most: Int64 = 64) -> Mixer
+fn Mixer.of(most: Int64 where value >= 1 = 64) -> Mixer
 ```
 
 At most `most` sounds are mixed at once.
@@ -192,7 +196,8 @@ At most `most` sounds are mixed at once.
 fn Mixer.add(modify self: Mixer, sound: consume Sound) -> Clip
 ```
 
-Takes a sound in, to play it any number of times.
+Takes a sound in, to play it any number of times. One of another rate than 48,000 is converted
+here, so add long ones before the program needs them.
 
 ## Mixer.remove
 
@@ -380,6 +385,12 @@ fn Mixer.keep(modify self: Mixer, engine: consume Engine) -> Unit
 
 ```vyrn
 fn Mixer.taken(self: Mixer, clip: Clip) -> Int64
+```
+
+## Mixer.heard
+
+```vyrn
+fn Mixer.heard(self: Mixer, playing: Playing) -> Int64
 ```
 
 ## Mixer.known

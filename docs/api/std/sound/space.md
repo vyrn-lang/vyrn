@@ -40,7 +40,8 @@ type SoundMaterial = { soak: Vec3, pass: Vec3 }
 ```
 
 The share of a sound's energy for low, middle and high tones: 250 Hz, 1 kHz and 4 kHz. `soak` is what
-a surface takes at each bounce, and `pass` what comes through to the other side.
+a surface takes at each bounce, and `pass` what comes through to the other side. Each is from 0 to 1, and
+a space takes one beyond as the nearer of these.
 
 ## SoundMaterial.concrete
 
@@ -95,7 +96,7 @@ A shape that stands in a space. Triangles are the surface of a closed body: thei
 ## Solid
 
 ```vyrn
-type Solid = { n: Int64 }
+type Solid = { n: Int64 where value >= 0 }
 ```
 
 A solid of a space, to move it with `mixer.moveSolid`.

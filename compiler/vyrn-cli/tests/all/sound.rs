@@ -121,10 +121,16 @@ fn the_reason_a_system_gives_no_speakers_is_told() {
     assert_eq!(prints, "the system gave no speakers: the fake refuses\n");
 }
 
-/// A clip of another mixer is refused at the call, not later on the thread that mixes.
+/// What belongs to another mixer is refused at the call, not later on the thread that mixes, also
+/// if that mixer has something of the same number.
 #[test]
-fn a_clip_of_another_mixer_is_refused_at_the_call() {
-    for call in ["let _ = other.play", "other.remove"] {
+fn what_is_of_another_mixer_is_refused_at_the_call() {
+    for (call, what) in [
+        ("let _ = other.play(clip)", "clip"),
+        ("other.remove(clip)", "clip"),
+        ("other.stop(playing)", "sound"),
+        ("other.pause(group)", "group"),
+    ] {
         let dir = scratch("sound-other");
         let program = format!(
             "import {{ print }} from \"std/io\"\n\
@@ -133,7 +139,10 @@ fn a_clip_of_another_mixer_is_refused_at_the_call() {
              \x20   let mut one = Mixer.of()\n\
              \x20   let mut other = Mixer.of()\n\
              \x20   let clip = one.add(Sound.mono(48000, [0.5]))\n\
-             \x20   {call}(clip)\n\
+             \x20   let playing = one.play(clip)\n\
+             \x20   let group = one.group()\n\
+             \x20   let _ = other.play(other.add(Sound.mono(48000, [0.5])), group: other.group())\n\
+             \x20   {call}\n\
              \x20   print(\"went on\")\n\
              \x20   return 0\n\
              }}\n"
@@ -144,7 +153,7 @@ fn a_clip_of_another_mixer_is_refused_at_the_call() {
         assert_eq!(norm(&out.stdout), "");
         let said = norm(&out.stderr);
         assert!(
-            said.contains("the clip is of another mixer"),
+            said.contains(&format!("the {what} is of another mixer")),
             "{call}: {said}"
         );
     }
