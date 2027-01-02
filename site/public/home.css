@@ -244,12 +244,22 @@
   .home .row { margin-top: var(--s2); border-radius: 20px; }
   .home .row > :first-child { padding: var(--s3) var(--s2); }
   .home .stage { --in: var(--s2); }
-  .home .claim > label { margin: 0 4px; padding: 9px 5.5rem 9px 12px; font-size: 1rem; }
-  .home .claim > a { margin-right: var(--s2); }
-  .home .top { --pad: var(--s2); }
-  .home .top > .ask { padding: 0 var(--s2) var(--s1); }
+  .home .top { --pad: var(--s2); --t-code-s: 0.75rem; }
+  .home .top > h1 { padding-bottom: var(--s1); }
+  .home .top > .ask { display: none; }
+  .home .claim > label { margin: 0 4px; padding: 6px 6rem 6px 12px; font-size: 1rem; }
+  .home .claim > a { margin-right: var(--s2); visibility: hidden; }
+  .home .claim > :checked ~ a { visibility: visible; }
   .home .program { --in: var(--s2); }
-  .home .start { padding: var(--s3) var(--s2); }
+  .home .program .out { display: none; }
+  /* The program begins below its imports. */
+  .home .program { overflow: hidden; }
+  .home .program .code, .home .bands i { translate: 0 calc(-1.5em * var(--imports)); }
+  .home .program .code { margin-bottom: calc(-1.5em * var(--imports)); }
+  .home .start { padding: var(--s2); }
+  .home .start .lede { font-size: var(--t-mark); }
+  .home .start .picker, .home .start .acts { margin-top: var(--s2); }
+  .home .start .acts { gap: var(--s1); }
   .home .board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home .figures i { width: 60px; height: 60px; }
   .home .doors, .home .racks { grid-template-columns: minmax(0, 1fr); }

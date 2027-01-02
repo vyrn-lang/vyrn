@@ -8,30 +8,33 @@ import type {
 } from "./app/shape"
 
 HomePage {
-    opening: "parcels.vyrn",
+    opening: "bills.vyrn",
     claims: [
         Claim {
-            says: "Rules the compiler proves",
+            says: "Types with rules",
             group: "rules",
-            lines: ["type Weight", "fn price"],
+            lines: ["type Percent", "let tax"],
         },
         Claim {
-            says: "Patterns checked at build time",
-            group: "languages",
-            lines: ["type Code"],
+            says: "Proofs at compile time",
+            group: "rules",
+            lines: ["let sorted", "return sorted.length"],
         },
-        Claim {
-            says: "No forgotten case",
-            group: "types",
-            lines: ["type Parcel", "return match", "\"slow\"", "\"fast\""],
-        },
-        Claim { says: "Effects in the signature", group: "functions", lines: ["fn price"] },
         Claim {
             says: "No garbage collector",
             group: "memory",
-            lines: ["fn send", "for p in", "send(p)"],
+            lines: ["fn countLarge", "print(\"\\{countLarge"],
         },
-        Claim { says: "Work on every core", group: "speed", lines: ["print(parallelMap"] },
+        Claim {
+            says: "One function for CPU and GPU",
+            group: "targets",
+            lines: ["fn withTax", "let device", "let sums"],
+        },
+        Claim {
+            says: "Your own language in the code",
+            group: "languages",
+            lines: ["import { parsedLedger", "let bills"],
+        },
     ],
     groups: [
         Feature {

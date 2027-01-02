@@ -12,8 +12,8 @@ fn price(p: Parcel) -> Int64 where value > 3 effects pure {
     }
 }
 
-fn send(p: consume Parcel) {
-    print("\{p.code} is on its way")
+fn send(parcels: consume Array<Parcel>) {
+    print("\{parcels.length} parcels are on their way")
 }
 
 fn main() -> Int64 {
@@ -22,8 +22,6 @@ fn main() -> Int64 {
         Parcel { code: Code("PL77"), weight: Weight(12), speed: "slow" },
     ]
     print(parallelMap(parcels, price))
-    for p in consume parcels {
-        send(p)
-    }
+    send(parcels)
     return 0
 }

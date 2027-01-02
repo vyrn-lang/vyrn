@@ -19,7 +19,7 @@ import { codeMarkup, escapeHtml, terminalHtml } from "./code"
 import { metaOf, stripTags } from "./meta"
 import { staticHref } from "std/web/static-site"
 import { Tab } from "std/components"
-import { Markup, TrustedMarkup } from "std/html"
+import { Markup, markupString, TrustedMarkup } from "std/html"
 import { max } from "std/math"
 import { isSome } from "std/option"
 import { assert, assertEq, panic } from "std/assert"
@@ -324,6 +324,16 @@ export fn chartTabs() -> Array<Tab> {
 /// The program beside the heading.
 export fn opening() -> Panel {
     return panelOf(Written { written: document().opening })
+}
+
+/// The lines of a program up to its first empty one. A phone leaves them out.
+export fn importsOf(p: Panel) -> Int64 {
+    let lines = markupString(p.code).split("\n")
+    let mut n = 0
+    while n < lines.length && lines[n] != "" {
+        n += 1
+    }
+    return n + 1
 }
 
 /// What the program beside the heading shows. `bands` marks its lines there.

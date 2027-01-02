@@ -8,7 +8,7 @@ import { say } from "../say"
 import { Markup, TrustedMarkup } from "std/html"
 import { Chart } from "../bench"
 import { barsOf } from "../pictures"
-import { chartTabs, doorHref, home, opening, openings, panesOf, speedCharts, tabsOf, triesOf } from "../home"
+import { chartTabs, doorHref, home, importsOf, opening, openings, panesOf, speedCharts, tabsOf, triesOf } from "../home"
 
 export fn head() -> Head {
     let mut out = pageHeadOf("/")
@@ -25,7 +25,7 @@ fn hueOf(f: Feature) -> String {
 }
 
 fn claimsStyle() -> String {
-    return "--claims:\{openings().length}"
+    return "--claims:\{openings().length};--imports:\{importsOf(opening())}"
 }
 
 fn barsIn(c: Chart) -> Markup {
@@ -51,7 +51,7 @@ fn barsIn(c: Chart) -> Markup {
             <PanelSays :panel="opening()"/>
         </div>
         <div class="start">
-            <p class="lede">Vyrn compiles to native code and WebAssembly.</p>
+            <p class="lede">Vyrn compiles to native code, about as fast as C and Rust, and to WebAssembly.</p>
             <fieldset class="picker">
                 <legend class="sr-only">Operating system</legend>
                 <input class="sr-only" type="radio" name="os" id="os-unix" checked="checked" data-os="unix"/>
