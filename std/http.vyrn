@@ -89,8 +89,8 @@ export fn headerOf(name: String, value: String) -> Option<Header> {
 /// `/admin`. ASCII punctuation stays as the client wrote it, as `+` or as `%2B`.
 ///
 /// The host writes header names lower-case, one entry per name, and joins the
-/// values of a repeated name with `, ` (RFC 9110, section 5.3). A `Request` that a
-/// program builds follows the same rules.
+/// values of a repeated name with `, `, and those of `Cookie` with `; ` (RFC 9110,
+/// section 5.3). A `Request` that a program builds follows the same rules.
 export type Request = {
     export method: String,
     export path: String,

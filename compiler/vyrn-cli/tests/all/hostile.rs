@@ -107,3 +107,37 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn cookies_of_marks_and_spaces() {
+    grows_with_its_text(
+        "hostile-cookies",
+        r#"import { Request } from "std/http"
+import { cookies } from "std/web/cookies"
+
+fn sent(line: String) -> Request {
+    return Request { method: "GET", path: "/", query: "", headers: ["cookie": line.copy()], body: [] }
+}"#,
+        &[
+            ("semicolons", r#""a=1" + ";".repeat(n)"#),
+            ("one name again and again", r#""a=;".repeat(n / 3)"#),
+            ("spaces", r#""a" + " ".repeat(n) + "=1""#),
+        ],
+        "cookies(sent(text)).length",
+    );
+}
+
+#[test]
+fn csrf_tokens_of_any_length() {
+    grows_with_its_text(
+        "hostile-csrf",
+        r#"import { CsrfKey, csrfValid } from "std/web/csrf"
+
+fn refused(text: String) -> Int64 {
+    let key: CsrfKey = Array.filled(32, UInt8(1))
+    return if csrfValid(key, "ann", text) { 0 } else { 1 }
+}"#,
+        &[("digits", r#""A".repeat(n)"#)],
+        "refused(text)",
+    );
+}
