@@ -532,10 +532,12 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
         return refusedLibrary("it has one key, `answer`")
     }
     let text = "const char* \{lib.calls[0].entry}(unsigned char* m, unsigned long long* s) { s[0] = \{lib.settings[0].values[0]}; return 0; }"
+    let mut args = ["-c", "-o", outputFile(), "\{inputFolder()}/a.c"]
+    if lib.host != "windows" { args.push("-fPIC") }
     return built(
         [BuildStep {
             tool: "clang",
-            args: ["-fPIC", "-c", "-o", outputFile(), "\{inputFolder()}/a.c"],
+            args: args,
             offline: [],
             files: [WrittenFile { name: "a.c", text: text }],
             kept: [],
