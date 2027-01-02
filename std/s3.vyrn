@@ -14,7 +14,7 @@
 ///
 /// fn keep(photos: S3, name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
 ///     await photos.put(name, photo, "image/jpeg")?
-///     return Ok(photos.link(name, Duration.hours(1)))
+///     return photos.link(name, Duration.hours(1))
 /// }
 /// ```
 ///
@@ -400,21 +400,29 @@ impl S3 {
         return listing(String.fromBytesOr(r.body, ""), from)
     }
 
-    /// An address where anyone reads the file `key` for the next `time`,
-    /// a second to a week, with no key of their own. With `PUT` as the `method` they
-    /// write it. The program stops if `key` is empty, because that address would
-    /// list the whole bucket.
-    fn link(
-        self,
-        key: String where value.byteLength > 0,
-        time: Duration,
-        method: String = "GET"
-    ) -> String {
+    /// An address where anyone reads the file `key` for the next `time` with no key of
+    /// their own. With `PUT` as the `method` they write it. An error if `time` is less
+    /// than a second or more than a week, which no store takes, or if `key` is empty,
+    /// because that address would list the whole bucket.
+    fn link(self, key: String, time: Duration, method: String = "GET") -> Result<String, S3Error> {
         return self.linkAt(key, time, method, now())
     }
 
-    fn linkAt(self, key: String, time: Duration, method: String, at: Instant) -> String {
-        let seconds: LinkSeconds = time.toSeconds()
+    fn linkAt(
+        self,
+        key: String,
+        time: Duration,
+        method: String,
+        at: Instant
+    ) -> Result<String, S3Error> {
+        let mut file = self.about(method, key)?
+        let Some(seconds) = LinkSeconds?(time.toSeconds()) else {
+            return Err(S3Refused {
+                status: 0,
+                code: "",
+                why: "a link works for a second to a week, and not for \{time}",
+            })
+        }
         let stamp = stampOf(at)
         let query = queryOf([
             Asked { name: "X-Amz-Algorithm", value: "AWS4-HMAC-SHA256" },
@@ -424,14 +432,16 @@ impl S3 {
             Asked { name: "X-Amz-SignedHeaders", value: "host" },
         ])
         let ask = Ask {
-            method: method.copy(),
-            path: self.place(key),
+            method: consume file.method,
+            path: consume file.path,
             query: query.copy(),
             headers: "host:\{self.host}\n",
             signed: "host",
             body: "UNSIGNED-PAYLOAD",
         }
-        return "\{self.scheme}://\{self.host}\{ask.path}?\{query}&X-Amz-Signature=\{self.signature(ask, stamp)}"
+        return Ok(
+            "\{self.scheme}://\{self.host}\{ask.path}?\{query}&X-Amz-Signature=\{self.signature(ask, stamp)}",
+        )
     }
 }
 
@@ -635,7 +645,9 @@ test "a request is signed as Amazon's guide shows" {
     assert(written.endsWith(
         "Signature=8bcc311f22dc724f031e3b537436333d4413bbd24a0c972b889dcb9b3653e572",
     ))
-    let link = example().linkAt("test.txt", Duration.days(1), "GET", at)
+    let Ok(link) = example().linkAt("test.txt", Duration.days(1), "GET", at) else {
+        panic("no link")
+    }
     assert(link.startsWith(
         "https://examplebucket.s3.amazonaws.com/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&",
     ))
@@ -865,6 +877,28 @@ test "an empty key is refused before a request is sent" {
         panic("no request")
     }
     assertEq(a.path, "/a.txt")
+}
+
+/// What `link` says to `key` and `time`, without the address.
+fn linked(key: String, time: Duration) -> String {
+    return match example().link(key, time) {
+        Ok(_) => "a link",
+        Err(e) => e.toString(),
+    }
+}
+
+test "a link that no store takes is an error" {
+    assertEq(linked("a", Duration.days(7)), "a link")
+    assertEq(linked("a", Duration.seconds(1)), "a link")
+    assertEq(
+        linked("a", Duration.days(8)),
+        "a link works for a second to a week, and not for 691200 s",
+    )
+    assertEq(
+        linked("a", Duration.millis(999)),
+        "a link works for a second to a week, and not for 999 ms",
+    )
+    assertEq(linked("", Duration.days(1)), "the key of a file is empty")
 }
 
 test "the error of an endpoint with a password does not hold it" {
