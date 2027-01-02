@@ -1,8 +1,10 @@
 /// The lossless half of WebP (VP8L, RFC 9649), which also holds the transparency of a lossy picture.
 export module to "std/graphics/webp"
 
+import { Damaged, Unsupported } from "std/bytes"
 import { BitReader, Lowest, rest } from "std/bytes/bits"
 import { addTable, entryOf, freeValues, lengthCounts } from "std/compression/deflate"
+import { ImageError } from "std/graphics/image"
 
 // ---- codes ----
 
@@ -139,7 +141,7 @@ fn readCodes(
     high: Int64,
     remembered: Int64,
     main: Bool,
-) -> Option<Codes> {
+) -> Result<Codes, ImageError> {
     let mut codes = Codes { table: [], starts: [], groups: [], shift: 0, across: 0 }
     let mut count = 1
     if main && s.take(data, 1) == 1 {
@@ -154,18 +156,26 @@ fn readCodes(
     }
     // A group that no square uses is read and not kept, so a small file cannot ask for many tables.
     let mut used = Array.filled(count, codes.groups.length == 0)
+    let mut many = 0
     for g in codes.groups {
+        many += if used[Int64(g)] { 0 } else { 1 }
         used[Int64(g)] = true
+    }
+    // Each group in use takes 5 KB of tables, and a file states one in 20 bits. Up to 6,553 groups are fine
+    // in any picture, of which Google's encoder makes at most 2,600. Beyond, the tables take no more than the
+    // pixels do.
+    if many * 5 << firstBits() > (1 << 23) + wide * high {
+        return Err(Unsupported { what: "more groups of codes than its size explains" })
     }
     for g in 0..count {
         for symbols in [280 + remembered, 256, 256, 256, 40] {
             codes.starts.push(codes.table.length)
             if s.left() < 0 || !readCode(s, data, codes.table, symbols, used[g]) {
-                return None
+                return Err(Damaged)
             }
         }
     }
-    return Some(codes)
+    return Ok(codes)
 }
 
 // ---- pixels ----
@@ -210,19 +220,19 @@ fn back(distance: Int64, wide: Int64, places: Array<Int64>) -> Int64 {
 fn place(color: UInt32, shift: UInt32) -> Int64 { return Int64(color * 0x1e35_a7bd >> shift) }
 
 /// Reads `wide` by `high` pixels. `main` is whether they are the picture itself and not a part that
-/// says how to read it. `None` if the data is damaged or ends too soon.
+/// says how to read it.
 fn readPixels(
     s: modify BitReader<Lowest>,
     data: Array<UInt8>,
     wide: Int64,
     high: Int64,
     main: Bool,
-) -> Option<Array<UInt32>> {
+) -> Result<Array<UInt32>, ImageError> {
     let mut keep = 0
     if s.take(data, 1) == 1 {
         keep = s.take(data, 4)
         if keep < 1 || keep > 11 {
-            return None
+            return Err(Damaged)
         }
     }
     let remembered = if keep > 0 { 1 << keep } else { 0 }
@@ -248,7 +258,7 @@ fn readPixels(
     while at < total {
         if x >= next {
             if s.left() < 0 {
-                return None
+                return Err(Damaged)
             }
             if many {
                 g = Int64(codes.groups[(y >> codes.shift) * codes.across + (x >> codes.shift)]) * 5
@@ -283,7 +293,7 @@ fn readPixels(
             let distance = spread(s, data, symbol(s, data, codes.table, codes.starts[g + 4]))
             let far = back(distance, wide, places)
             if far > at || n > total - at {
-                return None
+                return Err(Damaged)
             }
             // A copy may reach into itself, which repeats its pixels.
             for i in at..at + n {
@@ -308,7 +318,7 @@ fn readPixels(
             next = 0
         }
     }
-    return if s.left() < 0 { None } else { Some(out) }
+    return if s.left() < 0 { Err(Damaged) } else { Ok(out) }
 }
 
 // ---- transforms ----
@@ -519,14 +529,14 @@ fn unindex(px: Array<UInt32>, t: Transform, high: Int64) -> Array<UInt32> {
 }
 
 /// The pixels `0xAARRGGBB` of the lossless picture of `wide` by `high` in the bytes `at` to `end` of
-/// `data`, which has no header. `None` if it is damaged or ends too soon.
+/// `data`, which has no header.
 export fn readLossless(
     data: Array<UInt8>,
     at: Int64,
     end: Int64,
     wide: Int64,
     high: Int64,
-) -> Option<Array<UInt32>> {
+) -> Result<Array<UInt32>, ImageError> {
     let mut s: BitReader<Lowest> = BitReader { place: at * 8, end: end * 8 }
     let mut done: Array<Transform> = []
     // The palette may put several pixels in one.
@@ -535,7 +545,7 @@ export fn readLossless(
         let kind = s.take(data, 2)
         for t in done {
             if t.kind == kind {
-                return None
+                return Err(Damaged)
             }
         }
         let mut t = Transform { kind: kind, shift: 0, wide: across, side: [] }
@@ -573,5 +583,5 @@ export fn readLossless(
             _ => { px = unindex(px, t, high) }
         }
     }
-    return Some(px)
+    return Ok(px)
 }

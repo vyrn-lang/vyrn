@@ -9,6 +9,7 @@ import { base64DecodeBytes } from "std/encoding"
 import { Image, ImageError } from "std/graphics/image"
 import { readLossless } from "std/graphics/webp/lossless"
 import { readLossy } from "std/graphics/webp/lossy"
+import { min } from "std/math"
 import { monotonic } from "std/time"
 
 /// The number in the four bytes at `at`, the lowest first, or -1 if they are not there.
@@ -77,8 +78,10 @@ export fn readWebp(
                 }
             }
             if let Some((first, end)) = alpha {
-                if lossy && !addAlpha(image, data, first, end) {
-                    return Err(Damaged)
+                if lossy {
+                    if let Some(e) = addAlpha(image, data, first, end) {
+                        return Err(e)
+                    }
                 }
             }
             return Ok(image)
@@ -103,24 +106,26 @@ fn lossless(data: Array<UInt8>, at: Int64, end: Int64, most: Int64) -> Result<Im
     if wide > most / high {
         return Err(TooLarge)
     }
-    let Some(pixels) = readLossless(data, at + 5, end, wide, high) else { return Err(Damaged) }
+    let pixels = readLossless(data, at + 5, end, wide, high)?
     return Ok(Image { wide: wide, high: high, pixels: pixels })
 }
 
-/// Gives the pixels of `image` the transparency in the bytes `at` to `end`. `false` if it is damaged.
-fn addAlpha(image: modify Image, data: Array<UInt8>, at: Int64, end: Int64) -> Bool {
+/// Gives the pixels of `image` the transparency in the bytes `at` to `end`. Answers what went wrong.
+fn addAlpha(image: modify Image, data: Array<UInt8>, at: Int64, end: Int64) -> Option<ImageError> {
     let (wide, count) = (image.wide, image.pixels.length)
     if at >= end || data[at] & 3 > 1 || data[at] >> 4 > 1 {
-        return false
+        return Some(Damaged)
     }
     // The alphas lie in the green parts, or as they are.
     let packed = data[at] & 3 == 1
     let mut alphas: Array<UInt32> = []
     if packed {
-        let Some(got) = readLossless(data, at + 1, end, wide, image.high) else { return false }
-        alphas = got
+        match readLossless(data, at + 1, end, wide, image.high) {
+            Ok(got) => { alphas = got }
+            Err(e) => { return Some(e) }
+        }
     } else if count > end - at - 1 {
-        return false
+        return Some(Damaged)
     }
     let filter = data[at] >> 2 & 3
     for i in 0..count {
@@ -141,7 +146,7 @@ fn addAlpha(image: modify Image, data: Array<UInt8>, at: Int64, end: Int64) -> B
         }
         image.pixels[i] = image.pixels[i] & 0xff_ffff | UInt32(v + guess & 255) << 24
     }
-    return true
+    return None
 }
 
 fn alphaOf(pixel: UInt32) -> Int64 { return Int64(pixel >> 24) }
@@ -250,16 +255,52 @@ test "a file that states too low a size for its picture is read" {
     assertEq(known(readWebp(file)), whole)
 }
 
+/// Writes bits given as 0 and 1.
+fn putBits(b: modify BitWriter, text: String) {
+    for v in bytes(text) {
+        b.put(Int64(v & 1), 1)
+    }
+}
+
 /// The bytes of `data` and then the bits of `start` and, 2,000 times, of `text`, written as 0
 /// and 1. A zero byte ends them.
 fn withBits(data: consume Array<UInt8>, start: String, text: String) -> Array<UInt8> {
     let mut b = BitWriter.after(data)
-    for v in bytes("\{start}\{text.repeat(2000)}") {
-        b.put(Int64(v & 1), 1)
-    }
+    putBits(b, "\{start}\{text.repeat(2000)}")
     b.put(0, 8)
     b.flush()
     return consume b.out
+}
+
+/// A lossless picture of 512 by 512 pixels whose squares of 4 by 4 use `groups` groups of codes, each of
+/// one symbol.
+fn squaresOf(groups: Int64) -> Array<UInt8> {
+    let mut b = BitWriter.after([47, 255, 193, 127, 0])
+    let one = "1000"
+    // 256 codes of 8 bits.
+    let all = "00001\{"000".repeat(8)}1000000001001110001101000\{"111".repeat(42)}000"
+    putBits(b, "0010000\{all}\{all}\{one.repeat(3)}")
+    for i in 0..128 * 128 {
+        for k in [7, 6, 5, 4, 3, 2, 1, 0, 15, 14, 13, 12, 11, 10, 9, 8] {
+            b.put(min(i, groups - 1) >> k & 1, 1)
+        }
+    }
+    putBits(b, one.repeat(5 * groups))
+    b.flush()
+    return consume b.out
+}
+
+test "a picture whose codes take far more memory than its pixels is refused" {
+    let fine = squaresOf(6000)
+    assertEq((readLossless(fine, 5, fine.length, 512, 512) ?? []).length, 512 * 512)
+    let many = squaresOf(16384)
+    match readLossless(many, 5, many.length, 512, 512) {
+        Ok(_) => assert(false),
+        Err(e) => assertEq(
+            e.reason(),
+            "the picture has more groups of codes than its size explains, which is not read",
+        ),
+    }
 }
 
 test "a code costs in step with the bits that state it, however many symbols it may have" {
@@ -278,7 +319,7 @@ test "a code costs in step with the bits that state it, however many symbols it 
     let mut theirs = 1 << 62
     for _ in 0..5 {
         let a = monotonic()
-        assert(readLossless(picture, 5, picture.length, 1, 1) != None)
+        assertEq((readLossless(picture, 5, picture.length, 1, 1) ?? []).length, 1)
         let b = monotonic()
         assertEq((inflate(blocks, 0) ?? []).length, 0)
         let c = monotonic()
