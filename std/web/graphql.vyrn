@@ -42,6 +42,7 @@
 /// construction. The graph keeps each field's `!` markers, which decide how far
 /// a `null` propagates.
 
+import { issue } from "std/validation"
 import { importBlock, procImports } from "std/generator/imports"
 import { isFloatKind, isIntegerKind } from "std/generator/code"
 import { Json, JsonField, emit, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj } from "std/json"
@@ -1121,17 +1122,27 @@ export to "./graphql" fn gqlNoArgs(field: String, args: Array<JsonField>) -> Str
     return ""
 }
 
-/// The error for an argument the input record refuses: `fromJson`'s issues, as a 422 carries.
+/// The issues that one message names. A query may name a field many times, and each of them
+/// answers with a message of its own.
+fn gqlIssuesNamed() -> Int64 {
+    return 10
+}
+
+/// The error for an argument the input record refuses: `fromJson`'s issues, as a 422 carries,
+/// the first `gqlIssuesNamed` of them.
 export to "./graphql" fn gqlArgError(field: String, issues: Array<Issue>) -> String {
     let mut out = "Field `" + field + "` got an invalid argument"
     // Appends, not an `if` expression whose arms borrow and allocate, so every
     // temporary has one owner.
-    for i in issues {
+    for i in issues.slice(0, gqlIssuesNamed()) {
         out = out + "; "
         if i.path != "" {
             out = out + i.path + ": "
         }
         out = out + i.message()
+    }
+    if issues.length > gqlIssuesNamed() {
+        out = out + "; and \{issues.length - gqlIssuesNamed()} more"
     }
     return out + "."
 }
@@ -1850,6 +1861,16 @@ test "a response key may be selected once" {
     assert(gqlParseQuery("{ a a }").err.contains("duplicate response key `a`"))
     assert(gqlParseQuery("{ x: a x: b }").err.contains("duplicate response key `x`"))
     assertEq(gqlParseQuery("{ a b: a }").err, "")
+}
+
+test "a message names the first ten issues of an argument" {
+    let mut issues: Array<Issue> = []
+    for i in 0..1000 {
+        issues.push(issue("list[\{i}]", "json.type", "expected integer"))
+    }
+    let said = gqlArgError("shelf", issues)
+    assert(said.endsWith("list[9]: expected integer; and 990 more."))
+    assert(said.byteLength < 400)
 }
 
 test "an argument may be written once" {
