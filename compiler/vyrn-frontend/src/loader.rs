@@ -9587,9 +9587,10 @@ fn link(
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
 /// only that home, because a home implements only its own types.
 /// A bound on a type parameter asks for an impl that no name in the program may
-/// spell: `xs.traverse(f)` needs the `Zip` of whatever `f` returns. So a bound of a
-/// declared function, or of a protocol member that a home answers, links each home
-/// that implements the protocol ([`crate::prelude::implementers`]).
+/// spell: `xs.traverse(f)` needs the `Zip` of whatever `f` returns, and an impl of a
+/// `protocol Mine: Zip` needs the `Zip` of its type. So a bound of a declared function
+/// or of a protocol member that a home answers, and what a declared protocol requires,
+/// link each home that implements the protocol ([`crate::prelude::implementers`]).
 fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     let mut heads = Vec::new();
     let keys = Keys::declared(modules);
@@ -9607,10 +9608,12 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         // A member of a prelude protocol asks where it is called, below.
         let given = |n: &str| crate::prelude::protocol_named(&p.protocols, n).is_some();
         let own = |f: &&Function| !f.name.split_once('$').is_some_and(|(n, _)| given(n));
-        for b in (p.functions.iter().filter(own)).flat_map(|f| f.type_bounds.values().flatten()) {
-            if given(&b.protocol) {
-                ask(&b.protocol, &mut heads);
-            }
+        let bounds = (p.functions.iter().filter(own))
+            .flat_map(|f| f.type_bounds.values().flatten())
+            .map(|b| &b.protocol);
+        let required = p.protocols.iter().flat_map(|d| &d.requires);
+        for asked in bounds.chain(required).filter(|n| given(n)) {
+            ask(asked, &mut heads);
         }
         let fns = (p.functions.iter())
             .chain(

@@ -273,17 +273,33 @@ fn a_bound_links_the_home_that_implements_it() {
     let traverse = "match [2, 4].traverse(half)";
     let once = "match once(half)";
     let once_fn = "fn once<G<_>: Zip>(f: fn(Int64) -> G<Int64>) -> G<Int64> { return f(4) }\n";
+    // The impl of a protocol that requires `Zip` asks for the `Zip` of its type.
+    let mine = |ty| {
+        format!(
+            "protocol Mine: Zip {{}}\nimpl{ty}\n{}",
+            once_fn.replace("Zip", "Mine")
+        )
+    };
     let arms = [
-        (option, "{ Some(v) => print(v), None => print(\"none\"), }"),
-        (result, "{ Ok(v) => print(v), Err(e) => print(e), }"),
+        (
+            option,
+            mine(" Mine for Option<_> {}"),
+            "{ Some(v) => print(v), None => print(\"none\"), }",
+        ),
+        (
+            result,
+            mine("<E> Mine for Result<_, E> {}"),
+            "{ Ok(v) => print(v), Err(e) => print(e), }",
+        ),
     ];
     let dir = common::scratch("bounds");
     let lib = dir.join("lib.vyrn");
     std::fs::write(&lib, format!("export {once_fn}")).unwrap();
-    for (half, arms) in arms {
+    for (half, mine, arms) in arms {
         for (head, scrutinee, want) in [
             ("", traverse, "[1, 2]"),
             (once_fn, once, "2"),
+            (&mine, once, "2"),
             ("import { once } from \"./lib\"\n", once, "2"),
         ] {
             let src = format!(
@@ -302,4 +318,21 @@ fn main() -> Int64 {{
             assert_eq!(said.trim(), want, "{src}\n{err}");
         }
     }
+}
+
+#[test]
+fn an_impl_for_a_generic_type_with_no_arguments_says_so() {
+    let src = "
+protocol Mine { fn mine(self) -> Int64 }
+impl Mine for Option { fn mine(self) -> Int64 { return 1 } }
+fn main() -> Int64 { return 0 }
+";
+    rejects(
+        "bare",
+        src,
+        "`Option` is generic; write `Option<...>` with type arguments",
+    );
+    let (_dir, path) = write("bare", src);
+    let out = vyrn().arg("check").arg(&path).output().unwrap();
+    assert!(!norm(&out.stderr).contains("is not supported"));
 }

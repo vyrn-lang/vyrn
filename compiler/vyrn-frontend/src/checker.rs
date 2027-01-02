@@ -1409,6 +1409,11 @@ fn check_accum_inner(
             }
         }
         let tuple = matches!(imp.ty, Type::Record(_));
+        // `impl P for Option` leaves the type's argument out.
+        let bare = match &imp.ty {
+            Type::Named(n) => crate::spelled::misapplied(n, &[]),
+            _ => None,
+        };
         match crate::types::type_key(&imp.ty) {
             Some(key) if dispatches_on(&imp.ty, &types) && (imp.implied || !tuple) => {
                 // A second impl for one (protocol, type constructor) key is
@@ -1444,6 +1449,10 @@ fn check_accum_inner(
             // An impl that only proves theorems dispatches nothing, so any
             // type the logic reads takes one: `impl LawfulEq for UInt8`.
             _ if imp.methods.is_empty() && imp.places.is_empty() && !imp.proofs.is_empty() => {}
+            _ if bare.is_some() => {
+                let (col, end_col) = imp.head_span();
+                out.extend(bare.map(|rule| cerr!(imp.line; rule).at(col, end_col)));
+            }
             _ => {
                 let named_scalar = match &imp.ty {
                     Type::Named(n) | Type::App(Head::Decl(n), _) => types
