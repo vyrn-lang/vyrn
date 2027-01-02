@@ -42,7 +42,7 @@ This program prints five results that often cause bugs:
 4. `Int64(2.9)` Drops the fraction, without rounding.
 5. `0.1 + 0.2` 64-bit float arithmetic, the same as in JavaScript or Python.
 
-Division of an integer by zero stops the program.
+Division of an integer by zero stops the program. So does the lowest value of a type divided by -1, because the type does not hold the answer.
 
 ## Prices {#decimals}
 

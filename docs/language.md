@@ -171,12 +171,12 @@ fn highBit<N: UInt32>(x: UInt<N>) -> Bool {
 
 `UInt<N>(x)` converts as `UInt8(x)` does. An `impl` for `UInt<N>` serves all four unsigned types. A literal of the type `UInt<N>` must fit 8 bits, the smallest size; `UInt<N>(300)` keeps the low bits.
 
-- Integer arithmetic wraps at the type's width, `Int64` included: `Int64` max plus one is `Int64` min.
+- Integer `+`, `-` and `*` wrap at the type's width, `Int64` included: `Int64` max plus one is `Int64` min. `/` stops the program on a divisor of 0, and on the lowest value divided by -1, whose quotient the type does not hold. `%` stops it on 0 alone.
 - A literal must fit its type, its sign included: `let x: Int8 = -128` is accepted, and `let b: UInt8 = -1` is refused.
 - Division by zero traps. `%` is the truncated remainder with the sign of the dividend, so `a == (a / b) * b + a % b`.
 - The parts of an expression run in written order: operands, arguments, fields, elements, entries and indices. `m + inc(m)`, where `inc` changes `m`, adds the `m` from before the call. If the part owns memory, as a `String` does, the change is refused unless the part is a `.copy()` ([memory.md](memory.md)).
 - Operands of `+ - * / %`, comparisons and bitwise operators share one type. Nothing widens by itself: `Int32 + Int64` is refused.
-- A conversion is a call named after the target type, or after an alias of it: `Int64(x)` widens or sign-extends, `UInt8(300)` wraps to `44`, `Int64(2.9)` truncates to `2`, `Float64(n)` converts.
+- A conversion is a call named after the target type, or after an alias of it: `Int64(x)` widens or sign-extends, `UInt8(300)` wraps to `44`, `Int64(2.9)` truncates to `2`, `Float64(n)` converts. A float past `Int64` becomes the nearest end of `Int64`, or of `UInt64` for an unsigned type, and NaN becomes 0. A narrower type then wraps that number: `Int32(1e300)` is `-1`, so test the range of a float before such a call.
 - Bitwise operators are `& | ^ ~ << >>` on integers. `>>` is arithmetic on a signed operand and logical on an unsigned one. `~` stays within the width. A shift amount outside `0` to width minus one traps, and a constant one is refused.
 - `x.clz()`, `x.ctz()` and `x.popcount()` count leading zeros, trailing zeros and set bits of an integer of any size, at the operand's type. Each is one wasm instruction at 32 and 64 bits, and two to four at 8 and 16. On zero, `clz` and `ctz` answer the width.
 - `x.sqrt()` is the correctly rounded square root of a `Float64` or `Float32`, one wasm instruction. [std/math](std.md#numbers) holds the other float functions.

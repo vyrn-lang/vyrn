@@ -264,7 +264,8 @@ impl Mul for Float64 {
     intrinsic fn mul(self, other: Float64) -> Float64
 }
 
-/// `a / b` on a number is the machine's division, which traps on an integer zero.
+/// `a / b` on a number is the machine's division. On integers it traps on zero, and on the lowest
+/// value of a signed type divided by -1.
 impl<N: UInt32> Div for Int<N> {
     intrinsic fn div(self, other: Int<N>) -> Int<N>
 }

@@ -22,8 +22,8 @@ fn parseFloat64Range(s: String, start: Int64 where value >= 0, end: Int64 where 
 ```
 
 `Float64.parse` of the bytes `s[start..end]`, read in place: a reader parses
-a number of its source without copying it out. `0 <= start <= end <=
-s.byteLength`, or an index traps.
+a number of its source without copying it out. A range outside `s`, or one that
+ends before it starts, stops the program.
 
 ## parseFloat32Range
 
@@ -98,8 +98,8 @@ writes it.
 The value is `M * 2^E` with `M < 2^53`: an integer when `E >= 0`, and
 `M * 5^k / 10^k` with `k = -E` otherwise, whose last `k` digits are the
 fraction. Limbs are base 10^6. Each pass multiplies by the largest chunk of
-the power that fits an `Int64`, so the cost follows the size of the answer,
-not the exponent.
+the power that fits an `Int64`. The cost follows the digits of the exact
+value, not those of the answer: `1e-300` is slow for 2 places too.
 
 ## float64Bits
 
