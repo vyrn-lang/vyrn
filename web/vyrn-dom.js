@@ -30,7 +30,7 @@
 //   // app.exports — the raw wasm exports; app.rerender(); app.destroy();
 //   // app.effect(name, fn) — register an imperative effect after mount.
 
-import { runVyrn } from "./wasi-min.js";
+import { LONGEST_TIMER, runVyrn } from "./wasi-min.js";
 
 // The HTML void-element set — mirrors std/html's `isVoid`, so the DOM builder
 // never tries to give these children (createElement + no kids).
@@ -527,7 +527,11 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     const colon = name.indexOf(":");
     const detail = name.slice(colon + 1);
     if (name.slice(0, colon) === "every") {
-      const id = setInterval(() => report(name, false, eventFields({})), Number(detail));
+      const parts = Math.ceil(Number(detail) / LONGEST_TIMER) || 1;
+      let gone = 0;
+      const id = setInterval(() => {
+        if (++gone % parts === 0) report(name, false, eventFields({}));
+      }, Number(detail) / parts);
       return () => clearInterval(id);
     }
     const listener = (ev) => {

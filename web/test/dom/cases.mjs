@@ -217,6 +217,33 @@ export const cases = {
     };
   },
 
+  async "a timer longer than a browser takes is waited for in parts"({ app, noted }) {
+    const native = [window.setTimeout, window.setInterval];
+    const LONGEST = 2 ** 31 - 1;
+    const set = { timeout: [], interval: [] };
+    window.setTimeout = (run, ms) => set.timeout.push([run, ms]);
+    window.setInterval = (run, ms) => set.interval.push([run, ms]);
+    try {
+      app.exports.nap();
+      set.timeout[0][0]();
+      app.exports.listenLong();
+      app.rerender();
+      const [[tick, ms]] = set.interval;
+      tick();
+      tick();
+      const early = noted();
+      tick();
+      return {
+        "each wait": [set.timeout.map(([, ms]) => ms), [LONGEST, LONGEST]],
+        "each part of the timer": [[ms <= LONGEST, ms * 3], [true, 60 * 86400000]],
+        early: [early, ""],
+        "after three parts": [noted(), "long;"],
+      };
+    } finally {
+      [window.setTimeout, window.setInterval] = native;
+    }
+  },
+
   async "a page patch follows the same rules"({ h, root }) {
     const { makePageView, patchPageView } = await import("/vyrn-dom.js");
     const page = (c, ...options) =>
