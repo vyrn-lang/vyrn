@@ -181,16 +181,27 @@ fn main() -> Int64 {
     }
 }
 
+/// The C of `calls`, which answer in place of the system's, as a library for `LD_PRELOAD`.
+/// `None` on a machine with no clang.
+#[cfg(target_os = "linux")]
+fn faked(dir: &Path, calls: &str) -> Option<std::path::PathBuf> {
+    let found = vyrn_codegen::toolchain::find_clang();
+    let clang = require_tools("clang", "CLANG", found)?;
+    std::fs::write(dir.join("fake.c"), calls).unwrap();
+    let built = Command::new(clang)
+        .args(["-shared", "-fPIC", "fake.c", "-ldl", "-o", "fake.so"])
+        .current_dir(dir)
+        .status();
+    assert!(built.expect("run clang").success());
+    Some(dir.join("fake.so"))
+}
+
 /// A file system that says no types, and a disk that fails in the middle of a listing. An entry
 /// has its type on both hosts, and half a listing is an error.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_listing_is_whole_and_says_what_is_a_directory() {
     let _end = deadline("a_listing_is_whole", 120);
-    let found = vyrn_codegen::toolchain::find_clang();
-    let Some(clang) = require_tools("clang", "CLANG", found) else {
-        return;
-    };
     let dir = scratch("oddlisting");
     let fake = r#"#define _GNU_SOURCE
 #include <dirent.h>
@@ -209,12 +220,9 @@ struct dirent* readdir(DIR* d) {
 }
 struct dirent64* readdir64(DIR* d) { return (struct dirent64*)readdir(d); }
 "#;
-    std::fs::write(dir.join("fake.c"), fake).unwrap();
-    let built = Command::new(clang)
-        .args(["-shared", "-fPIC", "fake.c", "-ldl", "-o", "fake.so"])
-        .current_dir(&dir)
-        .status();
-    assert!(built.expect("run clang").success());
+    let Some(fake) = faked(&dir, fake) else {
+        return;
+    };
     for name in ["whole/untyped", "half/broken"] {
         std::fs::create_dir_all(dir.join(name)).unwrap();
     }
@@ -231,7 +239,7 @@ fn main() -> Int64 {
 }
 "#;
     for mut c in both(&dir, src) {
-        c.env("LD_PRELOAD", dir.join("fake.so"));
+        c.env("LD_PRELOAD", &fake);
         assert_eq!(said(&mut c), "untyped true\ncannot list `half`\n");
     }
 }
@@ -415,6 +423,56 @@ fn main() -> Int64 {
 "#;
     for mut c in both(&dir, src) {
         assert_eq!(said(&mut c), "cannot write\n");
+    }
+}
+
+/// A disk that says only at the close that it is full. The write is an error, and a save leaves
+/// the old file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_close_is_a_failed_write() {
+    let _end = deadline("a_failed_close_is_a_failed_write", 120);
+    let dir = scratch("failedclose");
+    let fake = r#"#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int close(int fd) {
+    int (*real)(int) = dlsym(RTLD_NEXT, "close");
+    char link[40], path[4096] = "";
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, path, sizeof path - 1);
+    int closed = real(fd);
+    if (n < 0 || !strstr(path, "/full/")) return closed;
+    errno = ENOSPC;
+    return -1;
+}
+"#;
+    let Some(fake) = faked(&dir, fake) else {
+        return;
+    };
+    std::fs::create_dir(dir.join("full")).unwrap();
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+import { writeFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for done in [writeFile("full/a.txt", "new"), writeAtomic("full/b.txt", "new")] {
+        print(match done {
+            Ok(_) => "written",
+            Err(why) => "\{why}",
+        })
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        std::fs::write(dir.join("full/b.txt"), "old").unwrap();
+        c.env("LD_PRELOAD", &fake);
+        let want = "cannot write `full/a.txt`\ncannot write `full/b.txt`\n";
+        assert_eq!(said(&mut c), want);
+        assert_eq!(std::fs::read(dir.join("full/b.txt")).unwrap(), b"old");
     }
 }
 

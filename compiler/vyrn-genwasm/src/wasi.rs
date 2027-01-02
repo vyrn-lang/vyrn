@@ -494,6 +494,27 @@ fn os_random(buf: &mut [u8]) -> bool {
     }
 }
 
+/// Closes `f`, which its drop does without a word. A disk of the network may say only here
+/// that it is full.
+#[cfg(unix)]
+fn close(f: std::fs::File) -> std::io::Result<()> {
+    extern "C" {
+        fn close(fd: i32) -> i32;
+    }
+    // SAFETY: `f` gives its descriptor away, so nothing else closes it.
+    match unsafe { close(std::os::fd::IntoRawFd::into_raw_fd(f)) } {
+        0 => Ok(()),
+        _ => Err(std::io::Error::last_os_error()),
+    }
+}
+
+/// The library of Rust has no close that answers, and Windows writes before it.
+#[cfg(not(unix))]
+fn close(f: std::fs::File) -> std::io::Result<()> {
+    drop(f);
+    Ok(())
+}
+
 /// Gives `temp` what it has to have at `to`.
 #[cfg(unix)]
 fn temp_mode(temp: &std::fs::File, to: &Path) -> std::io::Result<()> {
@@ -618,6 +639,7 @@ fn link<X: 'static, A: Address>(
             let host = &mut caller.data_mut().wasi;
             match (host.files.remove(&fd), host.dirs.remove(&fd)) {
                 (None, None) => BADF,
+                (Some(f), _) => close(f).map_or_else(|e| errno(&e), |()| SUCCESS),
                 _ => SUCCESS,
             }
         },

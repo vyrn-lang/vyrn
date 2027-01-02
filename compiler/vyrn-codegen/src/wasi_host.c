@@ -444,12 +444,14 @@ static char* utf8_name(const char* name) {
     return out;
 }
 
-/* Closes the file or frees the listing of `d`, whose number is then free. */
-static void desc_end(struct desc* d) {
-    if (d->kind == 1) vh_close(d->fd);
+/* Closes the file or frees the listing of `d`, whose number is then free. A disk of the
+   network may say only here that it is full. */
+static int desc_end(struct desc* d) {
+    int rc = d->kind == 1 && vh_close(d->fd) != 0 ? wasi_errno(errno) : E_SUCCESS;
     for (uint32_t i = 0; i < d->nents; i++) free(d->ents[i].name);
     free(d->ents);
     memset(d, 0, sizeof *d);
+    return rc;
 }
 
 static void push_ent(struct desc* d, const char* name, uint8_t kind) {
@@ -588,8 +590,7 @@ uint32_t w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__previe
     if (fd <= PREOPEN_FD) return E_SUCCESS;
     struct desc* d = desc_of(fd);
     if (!d) return E_BADF;
-    desc_end(d);
-    return E_SUCCESS;
+    return desc_end(d);
 }
 
 uint32_t w2c_wasi__snapshot__preview1_fd_readdir(struct w2c_wasi__snapshot__preview1* w,
