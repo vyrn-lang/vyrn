@@ -231,7 +231,7 @@ const NO_POSITION: &str = "-";
 
 /// Returns the report `line`, as [`crate::gen::diag_span`] writes it, that
 /// generated module `banner` carries at generated line `gen_line`, as a
-/// diagnostic; `None` for a report without a message. The anchor is a
+/// diagnostic; `None` for a line that is no report. The anchor is a
 /// `path:line:col` origin; `-` or a malformed anchor reports at the generated
 /// location, the latter keeping it in the message. An unknown severity becomes
 /// a warning holding the whole line, so a newer generator neither fails nor
@@ -247,6 +247,11 @@ pub fn report(
 ) -> Option<Diagnostic> {
     let mut parts = line.splitn(3, crate::gen::REPORT_SEP);
     let (word, place, said) = (parts.next()?, parts.next()?, parts.next()?.trim());
+    // An error without a text is an error all the same.
+    let said = match said {
+        "" => "the generator gives no reason",
+        said => said,
+    };
     let (severity, unknown) = match word {
         "error" => (Severity::Error, None),
         "warning" => (Severity::Warning, None),
@@ -258,9 +263,6 @@ pub fn report(
         (None, Err(_)) if place == NO_POSITION => (None, said.to_string()),
         (None, Err(_)) => (None, format!("{place} {said}")),
     };
-    if said.is_empty() {
-        return None;
-    }
     let stage = match severity {
         Severity::Error => "generated.error",
         Severity::Warning => "generated.warning",
@@ -588,7 +590,12 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_report_says_nothing() {
+    fn an_error_without_a_text_stays_an_error() {
+        for said in ["", " ", "\t", "\u{a0}"] {
+            let d = report("b", 1, &format!("error\0-\0{said}"), &ctx(""), None).unwrap();
+            assert_eq!(d.severity, Severity::Error);
+            assert_eq!(d.message, "the generator gives no reason");
+        }
         assert!(report("b", 1, "", &ctx(""), None).is_none());
     }
 
