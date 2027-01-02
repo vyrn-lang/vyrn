@@ -183,6 +183,16 @@ folds `Int32`. "Kept first" is `keep` of the products and then `reduceKept` in o
 | 1,000,000 | 88 | 92 | 165 | 157 | 161 |
 | 10,000,000 | 1,453 | 557 | 7,709 | 907 | 2,124 |
 
+`reduceKept` folds in the same two kernels, so `reduceLanes` saves the array between the steps and little
+time. What one function saves is clearer in a chain of maps. The finished version on the same GPU, best
+of three runs, each the best of 9, in microseconds:
+
+| Elements | Products, `keep` then `reduceKept` | Products, `reduceLanes` | Three maps, each a `keep` | Three maps as one |
+|---|---|---|---|---|
+| 100,000 | 100 | 125 | 86 | 28 |
+| 1,000,000 | 202 | 221 | 229 | 81 |
+| 10,000,000 | 1,189 | 999 | 1,553 | 605 |
+
 `a[i]` is for kernels. Elsewhere the element may be on the device alone, so the program would
 stand still until it is back, and a web page cannot do that. The compiler refuses it there:
 reading has the effect `lane`, which only what a device runs may have. `get` copies the one
