@@ -594,24 +594,56 @@ fn readImportFrom(p: modify VonP, names: consume Array<String>) -> Result<VonImp
 }
 
 /// The first line that indents with a tab, or `-1`. Indentation means
-/// nothing in VON, so a tab must not change how a file looks.
+/// nothing in VON, so a tab must not change how a file looks. A tab in a string is text.
 fn tabIndentLine(src: Array<UInt8>) -> Int64 {
     let mut line = 1
     let mut leading = true
     let mut i = 0
     while i < src.length {
         let b = src[i]
-        if b == '\n' {
-            line = line + 1
-            leading = true
-        } else if leading && b == '\t' {
+        if leading && b == '\t' {
             return line
-        } else if b != ' ' && b != '\r' {
-            leading = false
         }
-        i = i + 1
+        let end = match b {
+            '"' => stringEnd(src, i),
+            '/' => commentEnd(src, i),
+            _ => i + 1,
+        }
+        leading = b == '\n' || leading && (b == ' ' || b == '\r')
+        while i < end {
+            if src[i] == '\n' {
+                line = line + 1
+            }
+            i = i + 1
+        }
     }
     return -1
+}
+
+/// The byte after the string that opens at `at`, or the length if it is not closed.
+fn stringEnd(src: Array<UInt8>, at: Int64) -> Int64 {
+    let long = at + 2 < src.length && src[at + 1] == '"' && src[at + 2] == '"'
+    let mut i = if long { at + 3 } else { at + 1 }
+    while i < src.length {
+        let closed = src[i] == '"'
+            && (!long || i + 2 < src.length && src[i + 1] == '"' && src[i + 2] == '"')
+        if closed {
+            return if long { i + 3 } else { i + 1 }
+        }
+        i = if src[i] == '\\' { i + 2 } else { i + 1 }
+    }
+    return src.length
+}
+
+/// The end of the line whose `//` opens at `at`, or the byte after a lone `/`.
+fn commentEnd(src: Array<UInt8>, at: Int64) -> Int64 {
+    let mut i = at + 1
+    if i < src.length && src[i] == '/' {
+        while i < src.length && src[i] != '\n' {
+            i = i + 1
+        }
+    }
+    return i
 }
 
 fn hasBom(src: Array<UInt8>) -> Bool {
@@ -1348,6 +1380,8 @@ fn accepted() -> Array<Case> {
             text: "T { type: 1, region: 2, true: 3, self: 4 }",
             answer: "T {\n    type: 1,\n    region: 2,\n    true: 3,\n    self: 4,\n}",
         },
+        Case { text: "T(\"\"\"a\n\tb\"\\\"\"\"\", 1)", answer: "T(\"a\\n\\tb\\\"\\\"\", 1)" },
+        Case { text: "T(\"a\n\tb\") // \"\n", answer: "T(\"a\\n\\tb\")" },
     ]
 }
 
@@ -1365,6 +1399,10 @@ fn refused() -> Array<Case> {
         Case {
             text: "T { type: 1, type: 2 }",
             answer: "line 2, col 14: duplicate field `type` (first at line 2)",
+        },
+        Case {
+            text: "T(\"\", // \"\n \t\"a\")",
+            answer: "line 3, col 1: indent with spaces \u{2014} a tab is not indentation in VON, and indentation carries no meaning here anyway",
         },
     ]
 }
