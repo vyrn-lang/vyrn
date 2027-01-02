@@ -67,6 +67,8 @@ const looks = (css) => {
     if (wide > 0 && s[`border${side}Style`] !== "none") out.push(`${side.toLowerCase()} ${n(wide)} ${tint(s[`border${side}Color`])}`);
   }
   if (s.backgroundColor !== "rgba(0, 0, 0, 0)") out.push(`background ${tint(s.backgroundColor)}`);
+  const said = (family) => family.split(",")[0].replaceAll('"', "");
+  if (s.fontFamily !== getComputedStyle(document.documentElement).fontFamily) out.push(`family ${said(s.fontFamily)}`);
   const line = s.lineHeight === "normal" ? 1.25 * size : parseFloat(s.lineHeight);
   for (const [name, x, usual] of [
     ["padding", parseFloat(s.paddingLeft), 0],

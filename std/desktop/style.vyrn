@@ -234,19 +234,15 @@ fn pieces(text: String, mark: UInt8) -> Array<String> {
     let raw = text.bytes()
     let mut from = 0
     let mut deep = 0
-    let mut quote: UInt8 = 0
-    for i in 0..raw.length + 1 {
-        let b = if i < raw.length { raw[i] } else { mark }
+    let mut i = 0
+    while i <= raw.length {
         let end = i == raw.length
-        if !end && quote != 0 {
-            if b == quote {
-                quote = 0
-            }
+        let after = if end { i } else { past(raw, i) }
+        if after > i {
+            i = after
             continue
         }
-        if !end && (b == '"' || b == '\'') {
-            quote = b
-        }
+        let b = if end { mark } else { raw[i] }
         if b == '(' || b == '[' {
             deep += 1
         }
@@ -260,8 +256,35 @@ fn pieces(text: String, mark: UInt8) -> Array<String> {
             }
             from = i + 1
         }
+        i += 1
     }
     return out
+}
+
+/// Where the string or the escape that starts at `at` ends, or `at` if none starts there. A string ends
+/// at the end of its line too.
+fn past(raw: Array<UInt8>, at: Int64) -> Int64 {
+    if raw[at] == '\\' {
+        return if at + 2 < raw.length { at + 2 } else { raw.length }
+    }
+    if raw[at] != '"' && raw[at] != '\'' {
+        return at
+    }
+    let mut i = at + 1
+    while i < raw.length && raw[i] != raw[at] && raw[i] != '\n' {
+        i += if raw[i] == '\\' { 2 } else { 1 }
+    }
+    return if i < raw.length { i + 1 } else { raw.length }
+}
+
+/// What `text` says, without the quotes around it if it is a string.
+fn said(text: String) -> String {
+    let n = text.byteLength
+    return if n > 1 && past(text.bytes(), 0) == n && text.bytes()[0] != '\\' {
+        part(text, 1, n - 1)
+    } else {
+        text.copy()
+    }
 }
 
 /// `css` without its comments, with every white space as a space.
@@ -277,10 +300,14 @@ fn plain(css: String) -> String {
             }
             i += 2
             out.push(' ')
-        } else {
-            out.push(if raw[i] < 32 { ' ' } else { raw[i] })
-            i += 1
+            continue
         }
+        let end = past(raw, i)
+        for k in i..(if end == i { i + 1 } else { end }) {
+            // The line's end that closes a string stays, for the next reader.
+            out.push(if raw[k] < 32 && (k + 1 < end || end == i) { ' ' } else { raw[k] })
+        }
+        i = if end == i { i + 1 } else { end }
     }
     return String.fromBytesOr(out, "")
 }
@@ -288,7 +315,13 @@ fn plain(css: String) -> String {
 /// Where the block that opens at `open` ends.
 fn closing(raw: Array<UInt8>, open: Int64) -> Int64 {
     let mut deep = 0
-    for i in open..raw.length {
+    let mut i = open
+    while i < raw.length {
+        let end = past(raw, i)
+        if end > i {
+            i = end
+            continue
+        }
         if raw[i] == '{' {
             deep += 1
         }
@@ -298,6 +331,7 @@ fn closing(raw: Array<UInt8>, open: Int64) -> Int64 {
                 return i
             }
         }
+        i += 1
     }
     return raw.length
 }
@@ -341,7 +375,8 @@ impl Sheet {
         while at < raw.length {
             let mut open = at
             while open < raw.length && raw[open] != '{' && raw[open] != ';' {
-                open += 1
+                let end = past(raw, open)
+                open = if end == open { open + 1 } else { end }
             }
             let head = part(css, at, open).trim()
             if open == raw.length || raw[open] == ';' {
@@ -639,7 +674,21 @@ fn judged(query: String, screen: Screen) -> Option<Bool> {
 fn chain(text: String) -> Option<Array<Compound>> {
     let mut out: Array<Compound> = []
     let mut child = false
-    for step in pieces(text.replace(">", " > "), ' ') {
+    let raw = text.bytes()
+    let mut apart: Array<UInt8> = []
+    let mut i = 0
+    while i < raw.length {
+        let end = past(raw, i)
+        if end == i && raw[i] == '>' {
+            apart.append([' ', '>', ' '])
+        } else {
+            for k in i..(if end == i { i + 1 } else { end }) {
+                apart.push(raw[k])
+            }
+        }
+        i = if end == i { i + 1 } else { end }
+    }
+    for step in pieces(String.fromBytesOr(apart, ""), ' ') {
         if step == ">" {
             child = true
             continue
@@ -665,7 +714,11 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
             continue
         }
         if mark == '[' {
-            let end = i + (part(text, i, raw.length).indexOf("]") ?? raw.length - i)
+            let mut end = i
+            while end < raw.length && raw[end] != ']' {
+                let after = past(raw, end)
+                end = if after > end { after } else { end + 1 }
+            }
             let inner = part(text, i + 1, end)
             let equals = inner.indexOf("=") ?? inner.byteLength
             let name = part(inner, 0, equals).trim()
@@ -674,10 +727,12 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
                     return None
                 }
             }
-            let value = part(inner, equals + 1, inner.byteLength)
-                .trim()
-                .replace("\"", "")
-                .replace("'", "")
+            let written = part(inner, equals + 1, inner.byteLength).trim()
+            let value = said(written)
+            // A mark after the value, such as `i`, or an escape in it.
+            if value.contains("\\") || (value == written && value =~ ".*[ \"'].*") {
+                return None
+            }
             p.attrs.push(Wanted {
                 name: name,
                 value: if equals < inner.byteLength { Some(value) } else { None },
@@ -1602,7 +1657,11 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             return w != None
         }
         "font-family" => {
-            s.family = first.replace("\"", "").replace(",", "")
+            let all = pieces(value, ',')
+            s.family = if all.length > 0 { said(all[0]) } else { "" }
+            if s.family.startsWith("\"") || s.family.startsWith("'") {
+                return false
+            }
             return true
         }
         "line-height" => {
@@ -1911,6 +1970,9 @@ fn looks(css: String) -> String {
     if s.back.alpha > 0 {
         out.push("background \{tint(s.back)}")
     }
+    if s.family != "" {
+        out.push("family \{s.family}")
+    }
     for (name, x, usual) in [
         ("padding", s.padding[3].px, 0.0),
         ("opacity", s.opacity, 1.0),
@@ -1957,6 +2019,27 @@ width 3.0
 
 p { --a: 1px; width: calc(var(--a) + var(--a) + var(--b, 2px) + var(--b, calc(3px + var(--a)))) }
 width 8.0
+
+p { font-family: "a}b"; width: 1px } p { height: 3px }
+width 1.0, height 3.0, family a}b
+
+p { font-family: "/*x*/"; width: 1px /* } */; height: 2px }
+width 1.0, height 2.0, family /*x*/
+
+p { font-family: 'My Font', serif; width: 1px }
+width 1.0, family My Font
+
+p { font-family: My Font; width: 1px }
+width 1.0, family My Font
+
+p { font-family: "a;b{"; width: 1px } p { font-family: "a'b" }
+width 1.0, family a'b
+
+[title="a > b"] { width: 1px } main>[title='a > b'] { height: 2px }
+width 1.0, height 2.0
+
+[title="a ] b"], p { width: 1px } [title="a ' b"] { height: 1px }
+width 1.0
 """
 }
 
@@ -1965,4 +2048,16 @@ test "a rule gives what Chrome makes of it" {
         let lines = one.split("\n")
         assertEq("\{lines[0]}\n\{looks(lines[0])}", one)
     }
+}
+
+test "a string ends where CSS ends it" {
+    assertEq(looks("p { font-family: \"a\\\"}\"; width: 1px }"), "width 1.0, family a\\\"}")
+    assertEq(
+        looks("p { width: 1px; font-family: \"a; \n height: 2px } p { padding: 3px }"),
+        "width 1.0, padding 3.0 refused: [`font-family: \"a; \n height: 2px` in `p`]",
+    )
+    assertEq(
+        looks("[title=\"a > b\" i] { width: 1px } p[title=a\\ b] { width: 2px }"),
+        " refused: [the selector `[title=\"a > b\" i]`, the selector `p[title=a\\ b]`]",
+    )
 }
