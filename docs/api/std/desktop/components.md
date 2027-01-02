@@ -11,12 +11,12 @@ import { views } from "std/desktop/components"
 import { tasks, vyxCss } from views("./ui")
 
 fn main() -> Int64 {
-    return app("Tasks", () -> tasks("Tasks"), vyxCss(), readFonts(["fonts/Inter.otf"]))
+    return await app("Tasks", () -> tasks("Tasks"), vyxCss(), readFonts(["fonts/Inter.otf"]))
 }
 ```
 
-A component of another folder, and a value through `var(..)`, are checked by `app` when it
-shows them.
+The components of a kit and of other folders that these call are checked too. A value through
+`var(..)` is checked by `app` when an element uses it.
 
 ## views
 

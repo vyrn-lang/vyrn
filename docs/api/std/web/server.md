@@ -81,6 +81,10 @@ what is written to it.
 A larger body is refused with 413 on its announced length, before a byte of
 it is read. A connection that waits costs no thread.
 
+`request` is the time for the head and the start of the body, and starts again with
+each mebibyte of body, so a long upload needs a steady client and not a fast one. A
+client that takes longer is answered with 408.
+
 A client that takes a long answer slowly is not cut: `write` starts again each
 time the system could send on, about every 64 KB that the client takes.
 

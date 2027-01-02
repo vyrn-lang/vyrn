@@ -5,7 +5,7 @@ import { Duration } from "std/time/duration"
 
 fn share(photos: S3, name: String, photo: Array<UInt8>) -> Result<String, S3Error> {
     await photos.put(name, photo, "image/jpeg")?
-    return Ok(photos.link(name, Duration.hours(1)))
+    return photos.link(name, Duration.hours(1))
 }
 
 fn main() -> Int64 {

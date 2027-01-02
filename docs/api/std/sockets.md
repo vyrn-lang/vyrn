@@ -136,7 +136,8 @@ fn lookupHost(host: String) -> Result<Array<String>, NetError>
 ```
 
 The addresses of `host` as digits, such as `93.184.216.34` or `::1`, in the
-order the system would try them. An address is its own.
+order the system would try them. An address names itself, an IPv4 one as four
+numbers in whatever form it is written.
 
 ## ReadLimit
 

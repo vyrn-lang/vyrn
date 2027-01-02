@@ -23,8 +23,9 @@ type CookieValue = String where isCookieValue(..)
 ```
 
 A cookie's value as RFC 6265 allows it: no control character, space, quote,
-comma, semicolon, backslash or byte past ASCII. `std/encoding`' `urlEncode`
-makes one of any text.
+comma, semicolon, backslash or byte past ASCII, but for a pair of quotes around it.
+`std/encoding`'s `urlEncode` makes one of any text. A browser may send a text that
+is none, so a handler that sets what came asks `CookieValue?(text)` first.
 
 ## CookieScope
 
@@ -88,7 +89,8 @@ for anything else.
 fn Cookie.lasting(consume self: Cookie, time: Duration) -> Cookie
 ```
 
-This cookie, kept for `time`; no time at all removes the one the browser holds.
+This cookie, kept for `time`, rounded up to a second; no time at all removes the one
+the browser holds.
 
 ## Cookie.line
 

@@ -17,10 +17,16 @@ Mapping rules:
     `String` => `String`, `Bool` => `Boolean`.
   - a scalar refinement type (`BookId = Int64 where value >= 0`) becomes a
     named `scalar` whose description carries its base and constraint.
+  - a literal type is the scalar of its literals: `"S" | "M"` => `String`.
+  - a type that the document cannot name, such as `Box<Int64>`, `Pick<Card, "id">` or a
+    union written at its field, becomes `scalar JSON`.
   - `Map<String, V>` becomes `scalar JSON`; a named map alias its own `scalar`.
   - a union of records (`Result<A, B>` too) becomes an object with one
     nullable field per record, its type, or `Boolean` for a record with no
-    field; a union of records with no fields is a GraphQL `enum`.
+    field; a union of records with no fields is a GraphQL `enum`. In a parameter
+    it is an `input` of the same fields, of which a client gives exactly one.
+  - a union in a parameter that JSON writes in another way, because a field tells
+    its records apart or one has no field, is `JSON` there, in the form of `toJson`.
   - a `mut fn` is a `Mutation` field, any other procedure a `Query` field
     (`FnInfo.mutates`). A procedure with a parameter takes
     `(input: <Req>Input)`. An empty `Mutation` is omitted.
@@ -139,7 +145,7 @@ One argument as the JSON text `fromJson` reads, or `err != ""`.
 ## gqlAnswer
 
 ```vyrn
-fn gqlAnswer(body: String, resolve: fn(String, String, Array<JsonField>) -> Result<Json, String>, schema: fn(String, String) -> String) -> Response
+fn gqlAnswer(body: String, resolve: fn(String, String, Array<JsonField>) -> Result<Json, String>, schema: fn(String, String) -> String, most: Int64 = 1000) -> Response
 ```
 
 Answers one GraphQL request body with the two baked tables: `resolve`
@@ -147,15 +153,18 @@ Answers one GraphQL request body with the two baked tables: `resolve`
 graph. The whole tree is validated before any procedure runs, so a typo'd
 subfield of a `mut fn` never performs the mutation. Each root field then
 completes on its own: a fault puts its message in `errors` at its path and
-leaves the siblings in `data`. Argument decode faults surface per field.
+leaves the siblings in `data`. Argument decode faults surface per field. An operation
+that selects more than `most` fields is refused whole.
 
 ## graphqlServer
 
 ```vyrn
-fn graphqlServer(contract: String) -> Code
+fn graphqlServer(contract: String, most: Int64 = 1000) -> Code
 ```
 
 Emits a module exposing `graphqlHandle(req: Request) -> Option<Response>`,
-answering `POST /graphql` for the contract `sdl(contract)` documents. It mounts
+answering `POST /graphql` for the contract `sdl(contract)` documents. It refuses an
+operation that selects more than `most` fields at all depths together, because an alias
+makes a small query ask for one field many times. It mounts
 beside `rpcHandle` and `connectHandle`. The generator and its module link into
 one flat namespace, so the generator is not named `graphqlHandle`.

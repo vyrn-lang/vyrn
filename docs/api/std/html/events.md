@@ -117,6 +117,9 @@ fn onInput(run: consume fn(InputEvent)) -> EventHandler
 
 A handler of `input` and `change`.
 
+If a view names the `value` of the field and changes it on `input`, a text that the program
+refuses stays while the user types. When the user leaves the field, it shows that `value`.
+
 ## onSubmit
 
 ```vyrn

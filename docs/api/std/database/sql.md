@@ -304,6 +304,22 @@ fn RowReader.kept<T>(self: RowReader, x: consume Option<T>) -> Result<T, SqlErro
 The value `x` of the column taken last, or that it breaks the rule of
 its type.
 
+## RowReader.broken
+
+```vyrn
+fn RowReader.broken<T>(self: RowReader) -> Result<T, SqlError>
+```
+
+That the value of the column taken last breaks the rule of its type.
+
+## RowReader.brokenRow
+
+```vyrn
+fn RowReader.brokenRow<T>(self: RowReader, why: String) -> Result<T, SqlError>
+```
+
+That the values of the row break a rule of the record, which `why` names.
+
 ## RowReader.refused
 
 ```vyrn
@@ -328,7 +344,7 @@ fn row(t: TypeCode, iface: ModuleInterface) -> Code
 Reads a row into the record it stands before: each field from the column of
 its name, or of the name that a `@Column` before the field gives. A field of
 a refinement type takes the values its rule accepts, and `Option` takes
-`NULL`.
+`NULL`. A row that breaks a `where` of the record is an `SqlMismatch`.
 
 ```vyrn
 import { Column, row } from "std/database/sql"

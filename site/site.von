@@ -175,6 +175,7 @@ Site {
                         "strings",
                         "text",
                         "text/diff",
+                        "text/escapes",
                     ],
                 },
                 Group {

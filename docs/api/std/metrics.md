@@ -20,9 +20,13 @@ fn handle(req: Request) -> Response {
 
 A metric is declared once, by a `let` of a module, and shown from its first
 number on. A second declaration of a name is the same metric if it says the
-same, and otherwise traps. Each set of labels is a series of its own that
-stays until the program ends, so a label takes few values: a route, not a
-user's id.
+same, and otherwise traps. A name that the page already has traps too: a
+histogram `wait` writes `wait_count`, and the server `http_requests_total`.
+
+Each set of labels is a series of its own that stays until the program ends,
+so a label takes few values: a route, not a user's id. A metric keeps its
+first 2,000 series, each with at most 4,096 bytes of labels, and the rest
+count together as one with the label `overflow="true"`.
 
 ## MetricName
 
@@ -113,8 +117,8 @@ fn Histogram.of(name: MetricName, help: String, bounds: Array<Float64> = [..]) -
 ```
 
 The histogram `name`; `help` says what it observes. `bounds` holds the
-upper bound of each bucket, in rising order; one more bucket takes what lies
-above the last. Left out, they suit a time in seconds, from 5 milliseconds
+upper bound of each bucket, finite and in rising order; one more bucket takes
+what lies above the last. Left out, they suit a time in seconds, from 5 milliseconds
 to 10 seconds, as Prometheus's own clients choose them.
 
 ## Histogram.observe
@@ -123,7 +127,7 @@ to 10 seconds, as Prometheus's own clients choose them.
 fn Histogram.observe(self: Histogram, v: Float64, labels: Labels = [..:..]) -> Unit
 ```
 
-Adds the observation `v` to the series with `labels`.
+Adds the observation `v` to the series with `labels`. NaN lies above each bound.
 
 ## metricsText
 
@@ -141,3 +145,6 @@ fn metricsPage() -> Response
 
 The answer to a request for the metrics: those of the server, then the
 program's own.
+
+Under `vyrn serve --workers` each worker counts its own requests, and the
+page shows those of the worker that answers it.

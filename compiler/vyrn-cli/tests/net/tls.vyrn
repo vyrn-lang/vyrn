@@ -11,8 +11,8 @@ fn port() -> Int64 {
 }
 
 /// The server's root.
-fn root() -> String {
-    return "PEM"
+fn root() -> Option<String> {
+    return Some("PEM")
 }
 
 fn full(n: Int64) -> Array<UInt8> {
@@ -43,7 +43,7 @@ fn kind(e: NetError) -> String {
     return e.toString()
 }
 
-fn refused(host: String, roots: String) {
+fn refused(host: String, roots: Option<String>) {
     match await Connection.open("127.0.0.1", port()) {
         Ok(c) => match await TlsConnection.over(c, host, roots) {
             Ok(_) => print("\{host}: trusted"),
@@ -55,18 +55,25 @@ fn refused(host: String, roots: String) {
 
 fn all() -> Result<Bool, NetError> {
     // The server's root is no public one, and its certificate names two hosts.
-    await refused("127.0.0.1", "")
+    await refused("127.0.0.1", None)
     await refused("example.com", root())
     await refused("localhost", root())
-    await refused("localhost", "no certificate")
+    await refused("localhost", Some("no certificate"))
 
-    let c = await TlsConnection.over(await Connection.open("127.0.0.1", port())?, "127.0.0.1", root())?
+    let c = await TlsConnection.over(
+        await Connection.open("127.0.0.1", port())?,
+        "127.0.0.1",
+        root(),
+    )?
     match await c.readWithin(Duration.millis(20), 10)? {
         Some(_) => print("something came"),
         None => print("quiet"),
     }
     await c.write(bytes("hello"))?
-    print(String.fromBytesOr(await c.read(3)?, "?") + "|" + String.fromBytesOr(await c.readExactly(2)?, "?"))
+    print(
+        String.fromBytesOr(await c.read(3)?, "?") + "|"
+            + String.fromBytesOr(await c.readExactly(2)?, "?"),
+    )
     // More than the sockets hold, so the read and the write wait at the same time.
     let n = 3000000
     let d = c.directions()

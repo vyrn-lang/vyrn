@@ -12,6 +12,8 @@ import { Request, Response, isHeader } from "std/http"
 import { stringFromBytes } from "std/text"
 import { isNone } from "std/option"
 import { urlPath } from "std/encoding"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 
 /// Why a request has no response, for `std/fetch` to say: its URL is none,
@@ -37,7 +39,8 @@ export fn pastLines(b: Array<UInt8>, from: Int64) -> Int64 {
 
 /// The line and the headers of a request, how many bytes of body follow, and
 /// whether its connection stays open for the next one. `target` is the path and the
-/// query as the client wrote them, and `path` and `query` are those of `Request`.
+/// query as the client wrote them, with a byte above ASCII as its escape,
+/// and `path` and `query` are those of `Request`.
 export type RequestHead = {
     export method: String,
     export target: String,
@@ -93,7 +96,7 @@ export fn headTooLarge() -> Refused {
 
 /// The request line and headers in the bytes of `b` from `from` to the one before
 /// `end`, where the blank line starts. Names are lower-cased, and the values of a
-/// repeated name joined with `, ` (RFC 9110, section 5.3), those of `cookie` with `; `.
+/// repeated name joined as `addHeader` does.
 export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestHead, Refused> {
     // A request without a body is its head and the blank line.
     let whole = if from == 0 && b.length == end + 4 {
@@ -177,6 +180,28 @@ fn saysAt(text: String, from: Int64, word: String) -> Bool {
     return true
 }
 
+/// `target` with each byte above ASCII as its escape, which a URL has there (RFC 3986,
+/// section 2.1). The access line shows it in a terminal: U+009B starts a command as
+/// ESC [ does, and U+202E turns the direction of the text after it.
+fn ascii(target: consume String) -> String {
+    let b = bytes(target)
+    if b.all(c -> c < 128) {
+        return target
+    }
+    let digits = "0123456789ABCDEF"
+    let mut out: Array<UInt8> = []
+    for c in b {
+        if c < 128 {
+            out.push(c)
+        } else {
+            out.push('%')
+            out.push(digits[Int64(c >> 4)])
+            out.push(digits[Int64(c & 15)])
+        }
+    }
+    return String.fromBytesOr(out, "")
+}
+
 /// The head in the first `end` bytes of `text`.
 fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
     let mut top = placeIn(text, '\r', 0, end)
@@ -185,18 +210,16 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
     }
     let first = placeIn(text, ' ', 0, top)
     let second = placeIn(text, ' ', first + 1, top)
-    if first == 0
+    if !isHeader(text.substring(0, first), "")
             || second <= first + 1
             || second >= top
             || placeIn(text, ' ', second + 1, top) != top
             || !text.substring(second + 1, top).startsWith("HTTP/") {
         return Err(malformed())
     }
-    // No control character stands in the line (RFC 9112, section 3): the access line shows
-    // it, and a terminal takes U+009B for the start of a command.
-    for i in 0..second {
-        let c1 = text[i] == 0xC2 && i + 1 < second && text[i + 1] < 0xA0
-        if text[i] < ' ' || text[i] == 127 || c1 {
+    // No control character stands in the target (RFC 9112, section 3).
+    for i in first..second {
+        if text[i] < ' ' || text[i] == 127 {
             return Err(malformed())
         }
     }
@@ -214,7 +237,7 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
     let query = placeIn(text, '?', authority, second)
     let path = if scheme == 0 { authority } else { placeIn(text, '/', authority, query) }
     let method = text.substring(0, first)
-    let target = text.substring(first + 1, second)
+    let target = ascii(text.substring(first + 1, second))
     let version = text.substring(second + 1, top)
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return Err(Refused {
@@ -224,8 +247,7 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             target: target,
         })
     }
-    if !isHeader(method, "")
-            || scheme == 0 && text[path] != '/' && !(method == "OPTIONS" && target == "*") {
+    if scheme == 0 && text[path] != '/' && !(method == "OPTIONS" && target == "*") {
         return Err(malformed())
     }
     let mut headers: Map<String, String> = [:]
@@ -312,12 +334,13 @@ export to "std/web/compressed", "std/web/http-client", "std/web/websocket-client
     return false
 }
 
-/// Adds a header line, joined to the ones of its name before it. HTTP/2 sends each cookie
-/// on a line of its own, and a semicolon parts them (RFC 9113, section 8.2.3).
+/// Adds a header line, joined to the ones of its name before it. A cookie's value may
+/// hold a comma, so `; ` parts two `Cookie` lines (RFC 9113, section 8.2.3).
 fn addHeader(headers: modify Map<String, String>, name: consume String, value: consume String) {
-    if let Some(old) = headers[name] {
-        let between = if name == "cookie" { "; " } else { ", " }
-        headers[name] = "\{old}\{between}\{value}"
+    if headers.has(name) {
+        // In place: a copy per line would make a head of one name cost its square.
+        headers.getOrInsert(name, "") += if name == "cookie" { "; " } else { ", " }
+        headers.getOrInsert(name, "") += value
     } else {
         headers[name] = value
     }
@@ -387,11 +410,21 @@ fn serverLine(name: String, code: Int64) -> Bool {
         || n == "connection" && code != 101
 }
 
-/// The status line of `r`, its content type and its headers, each line ended,
-/// without the ones only the server writes. `date` is the time of the answer, unless the
-/// response has a `Date` of its own, as one that `fetch` gave has.
-fn opening(r: Response, date: String) -> String {
-    let mut out = "HTTP/1.1 \{r.status} \{reason(r.status)}\r\n"
+/// The status that ends an exchange: `status`, or 500 for one that no client takes as
+/// an answer. A status line has three digits (RFC 9112, section 4), and after a 1xx a
+/// client waits for the answer to come.
+fn finalStatus(status: Int64) -> Int64 {
+    return match status {
+        200..=999 => status,
+        _ => 500,
+    }
+}
+
+/// The status line of `code`, and the content type and the headers of `r`, each line
+/// ended, without the ones only the server writes. `date` is the time of the answer, unless
+/// the response has a `Date` of its own, as one that `fetch` gave has.
+fn opening(r: Response, code: Int64, date: String) -> String {
+    let mut out = "HTTP/1.1 \{code} \{reason(code)}\r\n"
     if isNone(r.header("date")) {
         out = out + "Date: \{date}\r\n"
     }
@@ -399,7 +432,7 @@ fn opening(r: Response, date: String) -> String {
         out = out + "Content-Type: \{r.contentType}\r\n"
     }
     for h in r.headers {
-        if !serverLine(h.name, r.status) {
+        if !serverLine(h.name, code) {
             out = out + "\{h.name}: \{h.value}\r\n"
         }
     }
@@ -416,8 +449,9 @@ export fn responseBytes(
     bare: Bool,
     keeps: Bool,
 ) -> Array<UInt8> {
-    let empty = r.status == 204 || r.status == 304
-    let mut head = opening(r, date)
+    let code = finalStatus(r.status)
+    let empty = code == 204 || code == 304
+    let mut head = opening(r, code, date)
     if !empty {
         head = head + "Content-Length: \{r.body.length}\r\n"
     }
@@ -436,9 +470,12 @@ export fn responseBytes(
 /// frames follow them.
 export fn streamBytes(r: Response, date: String, bare: Bool) -> Array<UInt8> {
     if r.status == 101 {
-        return bytes(opening(r, date) + "\r\n")
+        return bytes(opening(r, 101, date) + "\r\n")
     }
-    let mut out = bytes(opening(r, date) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+    let mut out = bytes(
+        opening(r, finalStatus(r.status), date)
+            + "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+    )
     if !bare {
         out.append(r.body.copy())
     }
@@ -695,6 +732,25 @@ fn split(target: String) -> String {
     }
 }
 
+/// The least time that `lines` lines of one name took to join, of five runs.
+fn joining(lines: Int64) -> Duration {
+    let mut least = Duration.hours(1)
+    for _ in 0..5 {
+        let mut headers: Map<String, String> = [:]
+        let from = monotonic()
+        for _ in 0..lines {
+            addHeader(headers, "a", "")
+        }
+        let took = monotonic() - from
+        least = if took < least { took } else { least }
+    }
+    return least
+}
+
+test "the lines of one name cost what they are long" {
+    assert(joining(40000) < joining(10000) * 8)
+}
+
 test "a target is a path and the query after its first question mark" {
     assertEq(split("/a"), "/a ")
     assertEq(split("/a?"), "/a ")
@@ -705,11 +761,10 @@ test "a target is a path and the query after its first question mark" {
     assertEq(split("http://a.example"), "/ ")
 }
 
-test "a target holds no control character of any kind" {
-    for c in ["\u{1b}", "\u{7f}", "\u{80}", "\u{9b}2J", "\u{9f}"] {
+test "a target holds no control character of ASCII" {
+    for c in ["\u{1b}", "\u{7f}"] {
         assertEq(refusal("GET /a\{c} HTTP/1.0"), 400)
     }
-    assertEq(refusal("GET /a\u{a0}\u{e9} HTTP/1.0"), 0)
 }
 
 test "a header line that is no UTF-8 is Latin-1" {
@@ -748,6 +803,18 @@ test "a target with a scheme names the host" {
         Ok(h) => assertEq(h.headers["host"] ?? "", "a.example:80"),
         Err(r) => assertEq(r.why, ""),
     }
+}
+
+test "a request's line has no character that changes how a terminal shows it" {
+    let text = "GET /\u{e9}?q=\u{9b}2J\u{202e}%41 HTTP/1.0"
+    assertEq(match headOf(text, text.byteLength) {
+        Ok(h) => h.target,
+        Err(r) => r.why,
+    }, "/%C3%A9?q=%C2%9B2J%E2%80%AE%41")
+    for method in ["G\u{9b}T", "GET\u{202e}", "G{}T", "(GET)"] {
+        assertEq(refusal("\{method} / HTTP/1.0"), 400)
+    }
+    assertEq(refusal("M-SEARCH * HTTP/1.0"), 0)
 }
 
 /// Whether the connection of a request stays open after its head `text`.
@@ -815,7 +882,7 @@ test "a response says its length, and a HEAD has no body" {
         .with("Set-Cookie", "b=2")
     assertEq(
         String.fromBytesOr(responseBytes(r.copy(), "D", false, false), ""),
-        "HTTP/1.1 200 OK\r\nDate: D\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
+        "HTTP/1.1 200 OK\r\nDate: D\r\nContent-Type: text/plain; charset=utf-8\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assert(
         String.fromBytesOr(responseBytes(r.copy(), "D", true, false), "")
@@ -844,12 +911,31 @@ test "a response keeps the date it has" {
     )
 }
 
+test "a status that is no answer is a 500" {
+    for status in [-7, 0, 99, 100, 101, 103, 199, 1000, 99999] {
+        assert(
+            String.fromBytesOr(responseBytes(Response.text(status, "", "x"), "D", false, true), "")
+                .startsWith("HTTP/1.1 500 Internal Server Error\r\n"),
+        )
+    }
+    for status in [200, 599, 999] {
+        assert(
+            String.fromBytesOr(streamBytes(Response.text(status, "", "x"), "D", false), "")
+                .startsWith("HTTP/1.1 \{status} "),
+        )
+    }
+    assert(
+        String.fromBytesOr(streamBytes(Response.text(103, "", "x"), "D", false), "")
+            .startsWith("HTTP/1.1 500 "),
+    )
+}
+
 test "only the server writes the lines that frame a response" {
     let r = Response.text(200, "text/plain", "hey")
         .with("Content-Length", "999")
         .with("transfer-encoding", "chunked")
         .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
-    let framed = "Content-Type: text/plain\r\nX-A: 1\r\n"
+    let framed = "Content-Type: text/plain; charset=utf-8\r\nX-A: 1\r\n"
     assertEq(
         String.fromBytesOr(responseBytes(r.copy(), "D", false, false), ""),
         "HTTP/1.1 200 OK\r\nDate: D\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",

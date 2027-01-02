@@ -26,7 +26,7 @@
 import { Duration } from "std/time/duration"
 import { assert, assertEq, panic } from "std/assert"
 import { Listener, NetError } from "std/sockets"
-import { Bell, cancel, join, sleep } from "std/task"
+import { Bell, cancel, join, runningTask, sleep, stopTask, timeout } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
     Encrypted, Fault, Inbox, Line, Place, Speaks, Wire, closePool, enterApart, keep, lineOf,
@@ -170,6 +170,11 @@ fn mostDepth() -> Int64 {
     return 32
 }
 
+/// The largest length of a text or a list: more than memory holds.
+fn mostCount() -> Int64 {
+    return 4294967295
+}
+
 /// Reads the answer at offset `off`, and moves `off` past it.
 fn reply(line: modify Line, off: modify Int64, depth: Int64) -> Result<RedisReply, RedisError> {
     let from = off
@@ -195,7 +200,7 @@ fn reply(line: modify Line, off: modify Int64, depth: Int64) -> Result<RedisRepl
     if n == -1 && (kind == '$' || kind == '*') {
         return Ok(RedisNone)
     }
-    if n < 0 || depth > mostDepth() {
+    if n < 0 || n > mostCount() || depth > mostDepth() {
         return Err(strange())
     }
     if kind == '$' {
@@ -252,10 +257,12 @@ fn entered(p: consume Place) -> Result<Line, RedisError> {
         known: [:],
         state: 0,
         used: Duration.nanos(0),
+        key: [],
     }
     let mut out: Array<UInt8> = []
     let mut n = 1
-    if p.password != "" {
+    // A user may need no password, and is not the default one all the same.
+    if p.user != "" || p.password != "" {
         putCommand(
             out,
             if p.user == "" {
@@ -271,9 +278,13 @@ fn entered(p: consume Place) -> Result<Line, RedisError> {
         n = n + 1
     }
     putCommand(out, ["PING"])
-    for r in await exchanged(line, out, n)? {
-        if let RedisRefused(why) = r {
-            return Err(RedisRefused(why.copy()))
+    let said = await exchanged(line, out, n)?
+    for i in 0..n {
+        if let RedisRefused(why) = said[i] {
+            // A user with few rights may not `PING`, and is logged in all the same.
+            if i + 1 < n || !why.startsWith("NOPERM") {
+                return Err(RedisRefused(why.copy()))
+            }
         }
     }
     return Ok(line)
@@ -312,7 +323,7 @@ fn held<T>(r: consume Result<T, Fault>) -> Result<T, RedisError> {
 }
 
 /// The `Place` that an address names, or why it names none.
-fn placed(address: String, roots: String) -> Result<Place, String> {
+fn placed(address: String, roots: Option<String>) -> Result<Place, String> {
     let a = parseAddress(address, ["redis", "rediss", "redis+unix"])?
     let bySocket = a.scheme == "redis+unix"
     let asked = match a.asks["db"] {
@@ -351,12 +362,20 @@ fn sentApart(db: Redis, out: Array<UInt8>, n: Int64) -> Result<Array<RedisReply>
     return r
 }
 
-/// A task that waits for the answers to `count` commands.
-type Ask = { number: Int64, count: Int64, bell: Bell }
+/// A task that waits for the answers to the `count` commands in `out`.
+type Ask = { number: Int64, count: Int64, out: Array<UInt8>, bell: Bell }
 
-/// The commands that tasks asked for since the last ones left, and whether a task
-/// takes them to the server.
-type Lane = { out: Array<UInt8>, asks: Array<Ask>, busy: Bool }
+/// The shared connection of a `Redis`. `asks` is what tasks asked for since the
+/// last commands left, and `carrier` the task that takes them to the server, or 0.
+/// Of the commands that are under way, which end with ask `last`, somebody waits
+/// for `waited` answers. `left` holds the asks that nobody waits for any more.
+type Lane = {
+    asks: Array<Ask>,
+    carrier: Int64,
+    last: Int64,
+    waited: Int64,
+    left: Map<Int64, Bool>,
+}
 
 let mut lanes: Array<Lane> = []
 let mut asked: Int64 = 0
@@ -364,12 +383,10 @@ let mut asked: Int64 = 0
 type Ready = { number: Int64, came: Result<Array<RedisReply>, RedisError> }
 
 let mut ready: Array<Ready> = []
-/// The asks whose task was cancelled before the answers came.
-let mut left: Map<Int64, Bool> = [:]
 
-/// The wait for the answers to ask `number`. If it is cancelled, its release
-/// says that nobody takes them.
-type Wait = { number: Int64, over: Bool }
+/// The wait of `db` for the answers to ask `number`. If it is cancelled, its
+/// release says that nobody takes them.
+type Wait = { db: Redis, number: Int64, over: Bool }
 
 impl Owned for Wait {
     fn release(consume self) {
@@ -378,8 +395,43 @@ impl Owned for Wait {
         }
         match takeReady(self.number) {
             Some(_) => {},
-            None => { left[self.number] = true }
+            None => { leave(self.db, self.number) }
         }
+    }
+}
+
+/// Nobody waits for ask `number` any more. If nobody waits for any answer that is
+/// under way, the connection closes: its server may be gone without a word, and
+/// the commands of other tasks would wait behind it.
+fn leave(db: Redis, number: Int64) {
+    let lane = db.lane
+    lanes[lane].left[number] = true
+    if number > lanes[lane].last {
+        return
+    }
+    lanes[lane].waited = lanes[lane].waited - 1
+    if lanes[lane].waited > 0 {
+        return
+    }
+    let carrier = lanes[lane].carrier
+    // What the task does on its way out takes no more asks.
+    lanes[lane].carrier = 0
+    stopTask(carrier)
+    let last = lanes[lane].last
+    for n in lanes[lane].left.keys() {
+        if n <= last {
+            lanes[lane].left.remove(n)
+        }
+    }
+    carry(db)
+}
+
+/// Starts a task that takes the asks of `db` to the server, if there are some and
+/// none does.
+fn carry(db: Redis) {
+    if lanes[db.lane].carrier == 0 && lanes[db.lane].asks.length > 0 {
+        let carrier = fork carried(db.copy())
+        drop carrier
     }
 }
 
@@ -394,35 +446,49 @@ fn takeReady(number: Int64) -> Option<Result<Array<RedisReply>, RedisError>> {
     return None
 }
 
-/// Hands `r` to the task that asked.
-fn answer(ask: Ask, r: consume Result<Array<RedisReply>, RedisError>) {
-    if left.has(ask.number) {
-        left.remove(ask.number)
+/// Hands `r` to the task that asked on `lane`.
+fn answer(lane: Int64, ask: Ask, r: consume Result<Array<RedisReply>, RedisError>) {
+    if lanes[lane].left.has(ask.number) {
+        lanes[lane].left.remove(ask.number)
         return
+    }
+    if ask.number <= lanes[lane].last {
+        lanes[lane].waited = lanes[lane].waited - 1
     }
     ready.push(Ready { number: ask.number, came: r })
     ask.bell.ring()
 }
 
-/// Sends `out`, the commands of `asks`, and hands each task its answers as they
-/// come. `done` counts the asks served.
+/// Sends the commands of `asks`, but of those that nobody waits for, and hands
+/// each task its answers as they come. `done` counts the asks served.
 fn served(
     db: Redis,
-    out: Array<UInt8>,
     asks: Array<Ask>,
     done: modify Int64,
 ) -> Result<Bool, RedisError> {
     let permit = held(await seatIn(db.pool))?
     let mut line = held(await lineOf(db, Redis { pool: db.pool, lane: db.lane }))?
+    let lane = db.lane
+    let mut out: Array<UInt8> = []
+    let wanted = asks.map(a -> !lanes[lane].left.has(a.number))
+    let mut waited = 0
+    for i in 0..asks.length {
+        if wanted[i] {
+            out.append(asks[i].out.copy())
+            waited = waited + 1
+        }
+    }
+    lanes[lane].last = asks[asks.length - 1].number
+    lanes[lane].waited = waited
     line.state = 0
     online(await line.wire.write(out))?
-    for ask in asks {
+    for i in 0..asks.length {
         let mut got: Array<RedisReply> = []
-        for _ in 0..ask.count {
+        for _ in 0..if wanted[i] { asks[i].count } else { 0 } {
             got.push(await taken(line)?)
         }
         done = done + 1
-        answer(ask, Ok(got))
+        answer(lane, asks[i], Ok(got))
     }
     line.state = 'I'
     keep(db.pool, line)
@@ -433,21 +499,26 @@ fn served(
 /// own, so cancelling one that asked takes nothing from the others.
 fn carried(db: consume Redis) -> Int64 {
     let lane = db.lane
-    while lanes[lane].asks.length > 0 {
-        let now = lanes.replace(lane, Lane { out: [], asks: [], busy: true })
+    let me = runningTask()
+    lanes[lane].carrier = me
+    while lanes[lane].carrier == me && lanes[lane].asks.length > 0 {
+        let now = lanes[lane].asks.copy()
+        lanes[lane].asks.clear()
         let mut done = 0
-        if let Err(e) = await served(db, now.out, now.asks, done) {
-            for i in done..now.asks.length {
-                answer(now.asks[i], Err(e.copy()))
+        if let Err(e) = await served(db, now, done) {
+            for i in done..now.length {
+                answer(lane, now[i], Err(e.copy()))
             }
         }
         // The tasks that got an answer run first, so what they ask next leaves
         // together.
-        if now.asks.length > 1 {
+        if now.length > 1 {
             await sleep(Duration.nanos(0))
         }
     }
-    lanes[lane].busy = false
+    if lanes[lane].carrier == me {
+        lanes[lane].carrier = 0
+    }
     return 0
 }
 
@@ -469,16 +540,10 @@ fn sent(
         return await sentApart(db, out, n)
     }
     asked = asked + 1
-    let mut wait = Wait { number: asked, over: false }
+    let mut wait = Wait { db: db.copy(), number: asked, over: false }
     let bell = Bell.new()
-    let lane = db.lane
-    lanes[lane].out.append(out)
-    lanes[lane].asks.push(Ask { number: wait.number, count: n, bell: bell.copy() })
-    if !lanes[lane].busy {
-        lanes[lane].busy = true
-        let carrier = fork carried(Redis { pool: db.pool, lane: lane })
-        drop carrier
-    }
+    lanes[db.lane].asks.push(Ask { number: asked, count: n, out: out, bell: bell.copy() })
+    carry(db)
     while true {
         if let Some(r) = takeReady(wait.number) {
             wait.over = true
@@ -494,6 +559,16 @@ fn mayWait(parts: Array<String>) -> Bool {
     let word = parts[0].toUpper()
     return late.includes(word)
         || (word == "XREAD" || word == "XREADGROUP") && parts.any(p -> p.toUpper() == "BLOCK")
+}
+
+/// Whether `parts` counts the replicas that hold the last write of its own
+/// connection, which only a pipeline with that write in front of it knows.
+fn countsReplicas(parts: Array<String>) -> Bool {
+    return ["WAIT", "WAITAOF"].includes(parts[0].toUpper())
+}
+
+fn misplacedWait() -> RedisError {
+    return RedisRefused("put `WAIT` in a `pipeline`, after the writes it waits for")
 }
 
 /// Why `parts` is no command for a shared connection.
@@ -536,8 +611,12 @@ impl Redis {
     /// `rediss://` encrypts, and the server's certificate has to name the host
     /// and lead to a public authority or to one of the PEM certificates
     /// `roots`. `redis+unix:///run/redis.sock?db=1` names a Unix socket.
-    fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> Redis {
-        lanes.push(Lane { out: [], asks: [], busy: false })
+    fn at(
+        address: String,
+        most: Int64 where value >= 1 = 10,
+        roots: Option<String> = None,
+    ) -> Redis {
+        lanes.push(Lane { asks: [], carrier: 0, last: 0, waited: 0, left: [:] })
         return Redis { pool: newPool(placed(address, roots), most), lane: lanes.length - 1 }
     }
 
@@ -555,13 +634,17 @@ impl Redis {
         if let Some(e) = refusedPart(parts) {
             return Err(e)
         }
+        if countsReplicas(parts) {
+            return Err(misplacedWait())
+        }
         let mut out: Array<UInt8> = []
         putCommand(out, parts)
         return only(await sent(self, out, 1, mayWait(parts)))
     }
 
     /// Runs each of `commands`, sent together, and answers in their order. One
-    /// that the server refuses has a `RedisRefused` for its answer.
+    /// that the server refuses has a `RedisRefused` for its answer. `WAIT` and
+    /// `WAITAOF` belong here, after the writes they wait for.
     fn pipeline(self, commands: Array<Array<String>>) -> Result<Array<RedisReply>, RedisError> {
         let mut out: Array<UInt8> = []
         let mut waits = false
@@ -575,6 +658,9 @@ impl Redis {
         if commands.length == 0 {
             return Ok([])
         }
+        if countsReplicas(commands[0]) {
+            return Err(misplacedWait())
+        }
         return await sent(self, out, commands.length, waits)
     }
 
@@ -586,6 +672,9 @@ impl Redis {
         for c in commands {
             if let Some(e) = refusedPart(c) {
                 return Err(e)
+            }
+            if countsReplicas(c) {
+                return Err(misplacedWait())
             }
             putCommand(out, c)
         }
@@ -762,8 +851,15 @@ fn shown(r: Result<RedisReply, RedisError>) -> String {
     }
 }
 
+fn shownAll(r: Result<Array<RedisReply>, RedisError>) -> String {
+    return match r {
+        Ok(all) => "\{all.length} answers",
+        Err(e) => e.toString(),
+    }
+}
+
 fn place(address: String) -> String {
-    return match placed(address, "") {
+    return match placed(address, None) {
         Ok(p) => "\{p.host} \{p.port} \{p.user} \{p.password} \{p.database} \{p.encrypted}",
         Err(why) => why.copy(),
     }
@@ -842,6 +938,14 @@ test "answers in pieces, a refusal and a lost connection" {
                 && !(await db.together([c.copy()])).isSuccess(),
         )
     }
+    let wait = ["wait", "1", "100"]
+    for r in [
+        shown(await db.command(wait)),
+        shownAll(await db.pipeline([wait.copy(), ["GET", "k"]])),
+        shownAll(await db.together([["SET", "k", "v"], wait.copy()])),
+    ] {
+        assertEq(r, "put `WAIT` in a `pipeline`, after the writes it waits for")
+    }
     assertEq(shown(await db.command([])), "a command has a name")
     db.close()
     assertEq(shown(await db.command(["GET", "k"])), "the database was closed")
@@ -908,4 +1012,77 @@ test "the commands of many tasks leave together, and a cancelled one takes nothi
     db.close()
     // 20 tasks ask 10 times: far fewer pieces than their 200 commands.
     assert(await join(server) < 100)
+}
+
+test "a length that no memory holds is an error" {
+    for length in ["4294967296", "9223372036854775797", "9223372036854775807", "-2"] {
+        let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+            panic("no port")
+        }
+        let db = Redis.at("redis://127.0.0.1:\{l.port}", 1)
+        let server = fork serving(l, ["+PONG\r\n", "$\{length}\r\nab\r\n"])
+        assertEq(
+            shown(await db.command(["GET", "k"])),
+            "the server does not speak the Redis protocol",
+        )
+        cancel(server)
+    }
+}
+
+/// A server that never answers its first client once that has logged in, and
+/// answers every `GET` of the others with `hi`.
+fn halfGone(l: consume Listener) -> Int64 {
+    let Ok(first) = await l.accept() else {
+        return 0
+    }
+    let _ = await first.read(4096)
+    let _ = await first.write(bytes("+PONG\r\n"))
+    let Ok(c) = await l.accept() else {
+        return 0
+    }
+    let _ = await c.read(4096)
+    let _ = await c.write(bytes("+PONG\r\n"))
+    while true {
+        let b = await c.read(4096) ?? []
+        if b.length == 0 {
+            return 0
+        }
+        let asks = String.fromBytesOr(b, "").split("GET").length - 1
+        let _ = await c.write(bytes("$2\r\nhi\r\n".repeat(asks)))
+    }
+    return 0
+}
+
+fn fetched(db: consume Redis) -> String {
+    return shown(await db.command(["GET", "k"]))
+}
+
+test "a connection that nobody waits for any more holds up nobody" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let db = Redis.at("redis://127.0.0.1:\{l.port}", 2)
+    let server = fork halfGone(l)
+    let a = fork fetched(db.copy())
+    let b = fork fetched(db.copy())
+    await sleep(Duration.millis(50))
+    // This one asks while the other two are under way.
+    let c = fork fetched(db.copy())
+    cancel(a)
+    cancel(b)
+    assertEq(await timeout(Duration.seconds(2), c), Some("hi"))
+    assertEq(await timeout(Duration.seconds(2), fork fetched(db.copy())), Some("hi"))
+    assertEq(lanes[db.lane].left.length, 0)
+    cancel(server)
+}
+
+test "a user without a password logs in by name" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let db = Redis.at("redis://ada@127.0.0.1:\{l.port}", 1)
+    let server = fork serving(l, ["+OK\r\n-NOPERM no `ping`\r\n", "+ada\r\n"])
+    assertEq(shown(await db.command(["ACL", "WHOAMI"])), "ada")
+    let heard = await join(server) ?? ""
+    assert(heard.startsWith("*3\r\n$4\r\nAUTH\r\n$3\r\nada\r\n$0\r\n\r\n"))
 }

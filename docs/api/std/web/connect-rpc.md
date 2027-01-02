@@ -21,7 +21,7 @@ A refused argument is answered with status 400 and this body:
   "code": "invalid_argument",
   "message": "request validation failed",
   "details": [
-    { "key": "json.type", "path": "book", "message": "expected integer, found string" }
+    { "rule": "json.type", "path": "book", "message": "expected integer, found string" }
   ]
 }
 ```

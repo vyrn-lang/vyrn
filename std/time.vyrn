@@ -29,6 +29,10 @@ export type DateTime = {
 /// The host clock, implemented by the runtime shim; honours `VYRN_FIXED_TIME`.
 intrinsic fn hostNowMillis() -> Int64 effects clock
 
+/// The time of `hostNowMillis` in 1/4096 of a millisecond, which a version 7
+/// UUID holds.
+export to "std/uuid" intrinsic fn hostNowTicks() -> Int64 effects clock
+
 /// Monotonic nanoseconds with no epoch meaning. Under `VYRN_FIXED_TIME` it
 /// returns a fixed base plus a deterministic per-call increment.
 intrinsic fn hostMonotonicNanos() -> Int64 effects clock

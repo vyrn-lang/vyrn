@@ -1527,6 +1527,21 @@ export fn nowMillis(fixedTime: Addr) -> Int64 {
     return Int64(load64(out) / 1000000)
 }
 
+/// `now_ticks`: the time of `nowMillis` in 1/4096 of a millisecond, so the
+/// whole milliseconds are the bits from 12 up.
+export fn nowTicks(fixedTime: Addr) -> Int64 {
+    let e = injected(fixedTime)
+    if e != 0 {
+        return strI64(e) * 4096
+    }
+    let out = partAt(heapBase(), "Heap.scratch")
+    if clockTimeGet(0, 1, out) != 0 {
+        return 0
+    }
+    let nanos = load64(out)
+    return Int64(nanos / 1000000 * 4096 + nanos % 1000000 * 4096 / 1000000)
+}
+
 /// `mono_nanos`: monotonic nanoseconds. Under a fixed clock, the interpreter's
 /// `1e9 + n * 1e6` for the n-th call, so engines agree byte for byte.
 export fn monoNanos(fixedTime: Addr) -> Int64 {
@@ -1718,12 +1733,29 @@ fn typeUnder(fd: Int32, path: Addr) -> Int32 {
 /// ponytail: no prefix matching against the preopens' names, so an absolute
 /// guest path opens only under a preopen mounted at `/`.
 export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> Int32 {
+    return openLike(path, oflags, rights, fdFlags, 0)
+}
+
+/// `openAt`, and a file that this creates may be used as the open file `like` may, unless
+/// that is 0. WASI has no modes, so `like` stands in the rights that a file inherits, which a
+/// file has no use for and a host may ignore.
+fn openLike(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32, like: Int32) -> Int32 {
     let plen = Addr(load64At(path, "Array.len"))
     let sc = partAt(heapBase(), "Heap.scratch")
     let mut fd: Int32 = 3
     let mut worst: Int32 = 76
     while fdPrestatGet(fd, sc) == 0 {
-        let e = pathOpen(fd, 1, path + 16, Int32(plen), oflags, rights, 0, fdFlags, sc + 8)
+        let e = pathOpen(
+            fd,
+            1,
+            path + 16,
+            Int32(plen),
+            oflags,
+            rights,
+            Int64(like),
+            fdFlags,
+            sc + 8,
+        )
         if e == 0 {
             return Int32(load32(sc + 8))
         }
@@ -1746,7 +1778,8 @@ export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> In
 /// `read_all`: the whole descriptor as the block of an `Array<UInt8>` with
 /// `cap == len`, its length also in `Heap.slurped`; 0 on a read error, the
 /// block freed and the errno in `Heap.slurped`. A read loop, so a pipe reads like a file; 1,024 bytes, then
-/// doubling.
+/// doubling up to 1 GiB. `malloc` gives no block for twice that, so a longer file is
+/// `nomem` (48) and not the end of the program.
 fn readAll(fd: Int32) -> Addr {
     let base = heapBase()
     let iov = partAt(base, "Heap.scratch")
@@ -1755,8 +1788,12 @@ fn readAll(fd: Int32) -> Addr {
     let mut len: Addr = 0
     while true {
         if UAddr(len) >= UAddr(cap) {
-            // In 64 bits: doubling 2 GiB is 0 in an `Int32`.
-            let nb = malloc(Int64(UAddr(cap)) * 2 + 16)
+            if cap == 1073741824 {
+                free(buf)
+                store32At(base, "Heap.slurped", 48)
+                return 0
+            }
+            let nb = malloc(Int64(cap) * 2 + 16)
             cap = cap << 1
             copy(nb + 16, buf + 16, len)
             free(buf)
@@ -1869,11 +1906,16 @@ fn readFileBytesGenAt(path: Addr) -> Result<Int64, Int64> {
     return Ok(Int64(UAddr(buf)))
 }
 
-/// `write_file_bytes`: the only file writer. Opens the file with `oflags` and
-/// `fdFlags` and writes every byte; `Ok` carries 1 (`true`). The descriptor is
-/// closed on every path, and a failed close fails the write.
+/// `write_file_bytes`: opens the file with `oflags` and `fdFlags` and writes every byte;
+/// `Ok` carries 1 (`true`). The descriptor is closed on every path, and a failed close
+/// fails the write.
 fn writeBytesAt(path: Addr, b: Addr, oflags: Int32, fdFlags: Int32) -> Result<Int64, Int64> {
-    let fd = openAt(path, oflags, 64, fdFlags)
+    return writeTo(openAt(path, oflags, 64, fdFlags), b)
+}
+
+/// Writes every byte of the array `b` to the descriptor `fd` and closes it. Below 0 `fd` is
+/// an open that failed.
+fn writeTo(fd: Int32, b: Addr) -> Result<Int64, Int64> {
     if fd < 0 {
         return failed()
     }
@@ -1893,6 +1935,28 @@ export fn writeFileBytesV(
     fdFlags: Int32,
 ) -> Result<Bool, Int64> {
     return adopt(writeBytesAt(addr(path), addr(b), oflags, fdFlags))
+}
+
+/// `copyAt`: reads all of `from` before it opens `to`, which may be the same file. An errno
+/// of `from` is negative, so the caller knows which file it is about.
+fn copyFileAt(from: Addr, to: Addr) -> Result<Int64, Int64> {
+    let fd = openAt(from, 0, 2, 0)
+    let b: Addr = if fd < 0 { 0 } else { readAll(fd) }
+    if b == 0 {
+        if fd >= 0 {
+            fdClose(fd)
+        }
+        return Err(-Int64(load32At(heapBase(), "Heap.slurped")))
+    }
+    let out = openLike(to, 9, 64, 0, fd)
+    let wrote = writeTo(out, b)
+    fdClose(fd)
+    free(b)
+    return wrote
+}
+
+export fn copyFileV(from: String, to: String) -> Result<Bool, Int64> {
+    return adopt(copyFileAt(addr(from), addr(to)))
 }
 
 /// `writeStdout(bytes)`: `print` for bytes, through the same buffered writer.
@@ -2013,9 +2077,13 @@ fn statAt(path: Addr) -> Result<Int64, Int64> {
 
 /// `fsync_file`: the durability step: open, sync, close. The open asks
 /// for write and sync rights (without sync a host may refuse `ENOTCAPABLE`)
-/// and no oflags, so it neither creates nor truncates.
+/// and no oflags, so it neither creates nor truncates. No host opens a directory to
+/// write (`isdir`, 31), so that open asks for sync alone.
 fn fsyncAt(path: Addr) -> Result<Int64, Int64> {
-    let fd = openAt(path, 0, 80, 0)
+    let mut fd = openAt(path, 0, 80, 0)
+    if fd < 0 && load32At(heapBase(), "Heap.slurped") == 31 {
+        fd = openAt(path, 0, 16, 0)
+    }
     if fd < 0 {
         return failed()
     }

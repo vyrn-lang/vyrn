@@ -4,9 +4,11 @@ A router's pages as files, for a host that only serves files: documents, data, r
 
 The router answers `/docs/std/json` with a document, and the file is
 `docs/std/json.html`; the root is `index.html`. Beside each document goes
-`docs/std/json.data.json`, what the page's soft navigation reads. A link
-from the root, `/style.css` or a route's path, is written relative to its
-document, so the site works under any path and from a disk.
+`docs/std/json.data.json`, what the page's soft navigation reads. A link, a `srcset`
+and a `url(..)` that lead to an output, `/style.css` or a route's path, are written
+relative to their document, so the site works under any path and from a disk, and so is
+an address in a `.css` file. An address
+that starts with the `origin` stays as it is and is checked too.
 
 The `assets` are what the pages load: styles, scripts and what a script loads.
 They go to `assets/<version>/`, and the version is a hash of all of them, so a page
@@ -118,7 +120,7 @@ the root, `"../"` for one a directory down.
 fn staticProblems(site: StaticSite) -> Array<String>
 ```
 
-What [`writeStatic`](#writestatic) finds wrong with `site`, with nothing written.
+What [`writeStatic`](#writestatic) finds wrong with `site`, with nothing written. Each file is read.
 
 ## writeStatic
 

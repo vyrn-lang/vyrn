@@ -39,8 +39,8 @@ A field a user typed or chose.
 type FormFile = { name: String, fileName: String, contentType: String, content: Array<UInt8> }
 ```
 
-A file a user chose. `fileName` and `contentType` are what the client says:
-a name may hold `../`, so do not use it as a path.
+A file a user chose. `fileName` and `contentType` are what the client says: a name
+may hold `../`, so do not use it as a path, and a line end, which is no `HeaderValue`.
 
 ## Form
 

@@ -8,7 +8,10 @@
    `ok`, the exit code, standard output and standard error; or `notFound`,
    `denied`, or `failed` and the reason.
 
-   `signal`. The reply is `interrupt` or `terminate`. */
+   `signal` and the number of the last stop signal the module got, 0 for none. The
+   reply is `interrupt` or `terminate`, and its number. A signal that came for a
+   wait that was cancelled has a number the module never got, so the next wait
+   gets it. */
 #ifdef _WIN32
 typedef SRWLOCK lock_t;
 #define LOCK_INIT SRWLOCK_INIT
@@ -44,7 +47,7 @@ struct ask {
 struct job {
     int waits; /* whether it waits for a signal, not for a child */
     int stopped;
-    uint64_t seen; /* the signals that came before it */
+    uint64_t seen; /* the last signal the module got before it */
     struct span input;
 #ifdef _WIN32
     HANDLE child;
@@ -179,7 +182,11 @@ static int listens(void) {
     own(g_pipe[1]);
     fcntl(g_pipe[1], F_SETFL, O_NONBLOCK);
     pthread_t t;
-    if (pthread_create(&t, NULL, listener, NULL)) return 0;
+    if (pthread_create(&t, NULL, listener, NULL)) {
+        close(g_pipe[0]);
+        close(g_pipe[1]);
+        return 0;
+    }
     pthread_detach(t);
     struct sigaction a;
     memset(&a, 0, sizeof a);
@@ -189,21 +196,26 @@ static int listens(void) {
 }
 #endif
 
-static struct job* start_signal(struct buf* reply) {
+/* Where the system gives no file or thread to listen with, the job waits and a
+   signal ends the program, as it would without the job. The next job tries again. */
+static struct job* start_signal(struct span got) {
     static int listening;
     lock_take(&g_signals);
     if (!listening) listening = listens();
-    if (!listening) {
-        lock_give(&g_signals);
-        fails(reply, "the system gave no signals");
-        return NULL;
-    }
     struct job* j = new_job();
     j->waits = 1;
-    j->seen = g_came;
-    g_waiting++;
+    j->seen = number(got);
+    if (g_came == j->seen) g_waiting++;
     lock_give(&g_signals);
     return j;
+}
+
+/* Answers the last signal and its number. */
+static void signalled(struct buf* reply) {
+    char digits[24];
+    snprintf(digits, sizeof digits, "%llu", (unsigned long long)g_came);
+    says(reply, g_last);
+    says(reply, digits);
 }
 
 static void wait_signal(struct job* j, struct buf* reply) {
@@ -212,7 +224,7 @@ static void wait_signal(struct job* j, struct buf* reply) {
     if (g_came == j->seen)
         g_waiting--;
     else
-        says(reply, g_last);
+        signalled(reply);
     lock_give(&g_signals);
 }
 
@@ -549,6 +561,17 @@ static char* joined(const char* a, size_t n, const char* b) {
     return (char*)p.p;
 }
 
+/* `path`, which it takes, from this program's folder where it starts from none: a
+   child that starts in another folder would read it from there. The caller frees
+   it. */
+static char* whole(char* path) {
+    char here[4096];
+    if (*path == '/' || !getcwd(here, sizeof here)) return path;
+    char* out = joined(here, strlen(here), path);
+    free(path);
+    return out;
+}
+
 /* 0 where `path` is a file this program may run, else why not. */
 static int runs(const char* path) {
     struct stat st;
@@ -564,12 +587,7 @@ static char* found(const char* name, int* why) {
     *why = ENOENT;
     if (!*name) return NULL;
     if (strchr(name, '/')) {
-        char* path;
-        char here[4096];
-        if (*name != '/' && getcwd(here, sizeof here))
-            path = joined(here, strlen(here), name);
-        else
-            path = text((struct span){(const uint8_t*)name, strlen(name)});
+        char* path = whole(text((struct span){(const uint8_t*)name, strlen(name)}));
         if (!(*why = runs(path))) return path;
         free(path);
         return NULL;
@@ -580,7 +598,7 @@ static char* found(const char* name, int* why) {
         size_t n = strcspn(at, ":");
         /* An empty entry names the current folder, which is never searched. */
         if (n) {
-            char* path = joined(at, n, name);
+            char* path = whole(joined(at, n, name));
             int e = runs(path);
             if (!e) return *why = 0, path;
             if (e == EACCES) *why = e;
@@ -803,8 +821,8 @@ struct job* vyrn_job_start(const uint8_t* bytes, size_t len, struct buf* reply) 
     size_t n = fields(bytes, len, &f);
     struct job* j = NULL;
     struct ask a;
-    if (n == 1 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6)) {
-        j = start_signal(reply);
+    if (n == 2 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6)) {
+        j = start_signal(f[1]);
     } else if (!read_ask(f, n, &a)) {
         fails(reply, "a name, an argument or a variable holds a NUL byte");
     } else {

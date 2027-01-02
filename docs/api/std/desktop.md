@@ -41,10 +41,18 @@ left out and named on the standard error.
 ## AppPage
 
 ```vyrn
-type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String>, pictures: Map<String, Png>, sized: Map<String, Png>, menu: Option<Menu>, clipboard: String }
+type AppPage = { sheet: Sheet, canvas: Canvas, fonts: Array<Weighted>, layout: PlacedView, screen: Screen, scale: Float64, over: Option<Array<Int64>>, focus: Option<Array<Int64>>, held: Option<Array<Int64>>, keys: Bool, muted: Bool, x: Float64, y: Float64, edit: Edit, written: Map<String, String>, marks: Map<String, String>, pictures: Map<String, Png>, sized: Map<String, Png>, menu: Option<Menu>, clipboard: String }
 ```
 
 An app without a window: a view, where its elements stand, and what the user did to them.
+
+### `muted: Bool`
+
+Whether the letter of the last key is not written, because its `keydown` was prevented.
+
+### `marks: Map<String, String>`
+
+The names that `marked` gives the elements of the view, by their paths.
 
 ### `clipboard: String`
 
@@ -64,8 +72,8 @@ A page with the rules of `css` and the fonts to write with, of which there is on
 fn AppPage.refused(self: AppPage) -> Array<String>
 ```
 
-What a window cannot show, a line for each: the CSS that `std/desktop/style` does not read, and
-after `show` the elements of the view too.
+What a window cannot show, a line for each: before the first `show` all such CSS of the rules, and
+then what the elements shown so far have of it, and the elements themselves.
 
 ## AppPage.name
 
@@ -108,6 +116,14 @@ fn AppPage.show(modify self: AppPage, view: consume Html) -> Unit
 ```
 
 Places `view`. Call it with a new view after each thing the user did.
+
+## AppPage.carry
+
+```vyrn
+fn AppPage.carry(modify self: AppPage, view: Html) -> Unit
+```
+
+Takes what the user did to each element to where `view` has it.
 
 ## AppPage.place
 
@@ -181,6 +197,14 @@ The value of a field: the view's, or what was written in one the view says nothi
 ```vyrn
 fn AppPage.enabled(self: AppPage, b: Int64) -> Bool
 ```
+
+## AppPage.tabIndex
+
+```vyrn
+fn AppPage.tabIndex(self: AppPage, b: Int64) -> Option<Int64>
+```
+
+The place in the order of Tab that element `b` asks for. Tab passes by one below 0.
 
 ## AppPage.takesFocus
 
@@ -274,13 +298,22 @@ fn AppPage.scroll(modify self: AppPage, down: Float64) -> Bool
 
 The wheel turned by `down` units over the pointer. It is true if something scrolled.
 
+## AppPage.scrolls
+
+```vyrn
+fn AppPage.scrolls(self: AppPage, b: Int64, down: Float64) -> Bool
+```
+
+Whether box `b` holds more in the direction of `down`.
+
 ## AppPage.write
 
 ```vyrn
 fn AppPage.write(modify self: AppPage, said: String) -> Unit
 ```
 
-Writes `said` where the caret is, over what is selected.
+Writes `said` where the caret is, over what is selected. It writes nothing if `said` is the
+letter of a key whose `keydown` a handler prevented, as on a web page.
 
 ## AppPage.compose
 
@@ -297,6 +330,14 @@ fn AppPage.tab(modify self: AppPage, by: Int64) -> Unit
 ```
 
 The next element that takes the focus, in the order of the view.
+
+## AppPage.reveal
+
+```vyrn
+fn AppPage.reveal(modify self: AppPage, b: Int64) -> Unit
+```
+
+Scrolls each element around box `b` so that the box is seen.
 
 ## AppPage.key
 
@@ -374,7 +415,7 @@ How much of what box `b` holds is above or below it, for the wheel.
 fn AppPage.follow(modify self: AppPage, b: Int64) -> Unit
 ```
 
-Scrolls a field with several lines so that the caret is seen.
+Moves the text of field `b` by the least that shows the caret.
 
 ## AppPage.slid
 
@@ -592,5 +633,8 @@ fn app(title: String, view: fn() -> Html, css: Array<String>, fonts: Array<AppFo
 ```
 
 Opens a window titled `title` and shows `view` in it until the user closes it, anew after each
-event. The program's exit code is what it answers: 0, or 1 after a line on what is wrong. What
-a later view has that a window cannot show is named too, and the app goes on.
+event and after each step of another task, such as one that a handler started with `fork`. A
+task that still runs keeps the program after the window is closed. `app` does not hear what the
+user does in another window of the program. The exit code is what it answers: 0, or 1 after a
+line on what is wrong. What a later view has that a window cannot show is named too, and the app
+goes on.

@@ -3382,6 +3382,7 @@ fn mem_ins(
         // The runtime reads WASI's clock and random calls and honours `VYRN_FIXED_TIME` and
         // `VYRN_FIXED_SEED`; each reader takes the interned key of its fixing variable.
         "hostNowMillis" => return clock(rt.fixed_time, rt.now_millis),
+        "hostNowTicks" => return clock(rt.fixed_time, rt.now_ticks),
         "hostMonotonicNanos" => return clock(rt.fixed_time, rt.mono_nanos),
         "hostRandomSeed" => return clock(rt.fixed_seed, rt.random_seed),
         // The descriptor under the message is stderr; `write_all` first, so stdout is flushed
