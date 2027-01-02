@@ -688,6 +688,11 @@ def source_of(contestant: str, prog: Program) -> list[Path]:
     return [prog.home / f"{prog.name}.vyrn", *(prog.home / part for part in prog.parts.get("vyrn", []))]
 
 
+def in_repository(path: Path) -> str:
+    """The path as the repository has it, for the site to link to."""
+    return Path(os.path.relpath(path, ROOT)).as_posix()
+
+
 def artifact_bytes(contestant: str, prog: Program) -> int:
     """The size of what one contestant ships: its executable, its module, or for node and bun its source."""
     if contestant in JS_RUNTIMES:
@@ -1142,7 +1147,7 @@ def startup(want: list[str], runs: int) -> dict:
     return out
 
 
-def summarize(ts: list[float], cpus: list[float], peaks: list[int], told: list[dict], key: tuple[str, str], gz: int, artifact: int) -> dict:
+def summarize(ts: list[float], cpus: list[float], peaks: list[int], told: list[dict], key: tuple[str, str], source: list[Path], artifact: int) -> dict:
     """One cell of the record: the wall clock first, then the four columns the
     game's own per-program pages print beside it.
 
@@ -1158,8 +1163,9 @@ def summarize(ts: list[float], cpus: list[float], peaks: list[int], told: list[d
         "peak_bytes": max(peaks) if peaks else None,
         "make_s": MAKE.get(key),
         "make_peak_bytes": MAKE_PEAK.get(key),
-        "gz_bytes": gz,
+        "gz_bytes": gz_bytes(source),
         "artifact_bytes": artifact,
+        "source": in_repository(source[0]),
         **({f"step_{k}_ns": int(statistics.median(t[k] for t in told)) for k in told[0]} if told else {}),
     }
 
@@ -1227,7 +1233,7 @@ def main() -> int:
                     kept.extend(new)
         for c, (ts, cpus, peaks) in cells.items():
             peaks = peaks or [peak_run(legs[c], stdin_path)]
-            row[c] = summarize(ts, cpus, peaks, told[c], (p.name, c), gz_bytes(source_of(c, p)), artifact_bytes(c, p))
+            row[c] = summarize(ts, cpus, peaks, told[c], (p.name, c), source_of(c, p), artifact_bytes(c, p))
             cell = row[c]
             print(f"  {p.name:<14} {c:<12} p50 {cell['p50_s'] * 1000:9.1f} ms"
                   f"  p99 {cell['p99_s'] * 1000:9.1f} ms"
@@ -1265,8 +1271,9 @@ def main() -> int:
             "make_peak_bytes": "the most memory the build's process tree committed at once, elsewhere than Windows its largest process, median of the 3 builds, null for node and bun",
             "gz_bytes": "the contestant's source files, gzipped together at level 9",
             "artifact_bytes": "the file the contestant ships: the executable, the .wasm module, or for node and bun the source",
+            "source": "the file the contestant's entry starts in",
             "step_max_ns": "for a program that times its own steps: the slowest step of a run, median of the runs; step_p50_ns and step_p999_ns likewise",
-            "server": "per contestant, the web server: answers a second, and the 50th and 99th percentile and the slowest of their times, medians of the runs",
+            "server": "per contestant, the web server: answers a second over `connections` that ask, beside `silent` ones that are open and ask nothing, and the 50th and 99th percentile and the slowest of their times, medians of the runs",
             "startup": "per contestant, an empty program run as that contestant runs: p50_s by nearest rank, and runs_s",
         },
         "environment": env,

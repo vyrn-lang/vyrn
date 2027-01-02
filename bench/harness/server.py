@@ -25,24 +25,29 @@ import urllib.request
 import run
 
 CONNECTIONS = 64
+SILENT = 5000      # open beside them and asking nothing, as most of a server's are
 SECONDS = 3
-CONTESTANTS = ["go", "js", "bun", "vyrn-native"]
+SOURCES = {
+    "go": run.HARNESS / "go" / "itemserver.go",
+    "js": run.HARNESS / "js" / "itemserver.node.js",
+    "bun": run.HARNESS / "js" / "itemserver.bun.js",
+    "vyrn-native": run.HARNESS / "vyrn" / "itemserver.vyrn",
+}
+CONTESTANTS = list(SOURCES)
 
 
 def build(want: list[str]) -> dict[str, list]:
     """Each server's command, to which its port is added."""
     run.BUILD.mkdir(parents=True, exist_ok=True)
-    go, js = run.HARNESS / "go", run.HARNESS / "js"
-    run.sh(["go", "build", "-o", run.exe("load"), go / "load.go"])
+    run.sh(["go", "build", "-o", run.exe("load"), run.HARNESS / "go" / "load.go"])
     if "go" in want:
-        run.sh(["go", "build", "-o", run.exe("go-itemserver"), go / "itemserver.go"])
+        run.sh(["go", "build", "-o", run.exe("go-itemserver"), SOURCES["go"]])
     if "vyrn-native" in want:
-        source = run.HARNESS / "vyrn" / "itemserver.vyrn"
-        run.sh([run.vyrn_exe(), "build", source, "-o", run.exe("vyrn-itemserver")])
+        run.sh([run.vyrn_exe(), "build", SOURCES["vyrn-native"], "-o", run.exe("vyrn-itemserver")])
     return {
         "go": [run.exe("go-itemserver")],
-        "js": ["node", js / "itemserver.node.js"],
-        "bun": ["bun", js / "itemserver.bun.js"],
+        "js": ["node", SOURCES["js"]],
+        "bun": ["bun", SOURCES["bun"]],
         "vyrn-native": [run.exe("vyrn-itemserver"), "--port"],
     }
 
@@ -74,7 +79,7 @@ def once(command: list) -> tuple[dict, list[int], int | None]:
     peak = None
     try:
         answer = first_answer(port, proc)
-        load = run.sh([run.exe("load"), port, CONNECTIONS, SECONDS]).stdout.split()
+        load = run.sh([run.exe("load"), port, CONNECTIONS, SECONDS, SILENT]).stdout.split()
         if run.os.name == "nt":
             _, peak = run.usage_of(proc)
         else:
@@ -92,6 +97,12 @@ def measure(want: list[str], runs: int) -> dict:
     if not want:
         return {}
     commands = build(want)
+    if run.os.name != "nt":
+        # Each connection is an open file, in the server and in the load program.
+        import resource
+
+        _, most = resource.getrlimit(resource.RLIMIT_NOFILE)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (most, most))
     kept: dict[str, list] = {c: [] for c in want}
     said = None
     for _ in range(runs):
@@ -110,6 +121,7 @@ def measure(want: list[str], runs: int) -> dict:
             "runs_answers_per_s": [round(r) for r in rates],
             **{f"answer_{name}_ns": int(statistics.median(load[2 + i] for load, _ in rows)) for i, name in enumerate(("p50", "p99", "max"))},
             "peak_bytes": max(peaks) if peaks else None,
+            "source": run.in_repository(SOURCES[c]),
         }
         cell = out[c]
         print(
@@ -118,7 +130,7 @@ def measure(want: list[str], runs: int) -> dict:
             f"  slowest {cell['answer_max_ns'] / 1e6:.2f} ms  mem {(cell['peak_bytes'] or 0) // 1024} KB",
             flush=True,
         )
-    return {"connections": CONNECTIONS, "seconds": SECONDS, "contestants": out}
+    return {"connections": CONNECTIONS, "silent": SILENT, "seconds": SECONDS, "contestants": out}
 
 
 if __name__ == "__main__":

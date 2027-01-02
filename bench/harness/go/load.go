@@ -1,11 +1,12 @@
 // Asks a server for items over many connections at once and times each answer.
 //
-//	load <port> <connections> <seconds>
+//	load <port> <connections> <seconds> <silent>
 //
 // Each connection stays open and asks again when its answer is complete. The
 // answers of the first second are not counted. It prints the number of answers,
 // the seconds they took, and the 50th and 99th percentile and the largest of
-// their times in nanoseconds.
+// their times in nanoseconds. Before the first question it opens <silent> more
+// connections, which ask nothing and stay open.
 package main
 
 import (
@@ -59,12 +60,22 @@ func answer(in *bufio.Reader) error {
 func main() {
 	connections, _ := strconv.Atoi(os.Args[2])
 	seconds, _ := strconv.Atoi(os.Args[3])
+	silent, _ := strconv.Atoi(os.Args[4])
+	address := "127.0.0.1:" + os.Args[1]
+	quiet := make([]net.Conn, silent)
+	for i := range quiet {
+		conn, err := net.Dial("tcp", address)
+		if err != nil {
+			fail(err)
+		}
+		quiet[i] = conn
+	}
 	begin := time.Now().Add(time.Second)
 	end := begin.Add(time.Duration(seconds) * time.Second)
 	all := make(chan []int64)
 	for c := range connections {
 		go func() {
-			conn, err := net.Dial("tcp", "127.0.0.1:"+os.Args[1])
+			conn, err := net.Dial("tcp", address)
 			if err != nil {
 				fail(err)
 			}
@@ -91,5 +102,8 @@ func main() {
 		times = append(times, <-all...)
 	}
 	slices.Sort(times)
+	for _, conn := range quiet {
+		conn.Close()
+	}
 	fmt.Println(len(times), seconds, times[len(times)/2], times[len(times)*99/100], times[len(times)-1])
 }
