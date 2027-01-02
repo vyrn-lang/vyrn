@@ -1033,20 +1033,6 @@ fn vhElemRules(
         }
     }
 
-    // html/entity-in-text. `.vyx` text is emitted escaped, so no reference ever
-    // decodes: `&nbsp;` shows those bytes. So no entity table is needed.
-    // Anchored at the element, because a text node carries no position.
-    let ent = vhEntityInText(kids)
-    if ent != "" {
-        out.push(vhFound(
-            src,
-            tagAt,
-            "html/entity-in-text",
-            Warning,
-            "`\{ent}` is not decoded here \u{2014} text is emitted escaped, so the page shows those bytes literally; write the character itself",
-        ))
-    }
-
     // a11y/img-alt. `alt=""` counts: an empty alt marks the image decorative.
     if vhNeedsAlt(tag, attrs) && vhHas(attrs, "alt") == false {
         out.push(vhFound(
@@ -1278,47 +1264,6 @@ fn vhSlice(s: String, from: Int64, to: Int64) -> String {
         Ok(v) => v,
         Err(e) => "",
     }
-}
-
-/// The first `&name;` or `&#digits;` in an element's direct text children, or
-/// `""`. Nested elements report their own text.
-fn vhEntityInText(kids: Array<vx.VyxNode>) -> String {
-    for k in kids {
-        if let vx.VyxNodeVyxText(t) = k {
-            let hit = vhEntityIn(t.value.text)
-            if hit != "" {
-                return hit
-            }
-        }
-    }
-    return ""
-}
-
-/// The first `&<name-or-#digits>;` in `s`, or `""`.
-fn vhEntityIn(s: String) -> String {
-    let n = s.byteLength
-    let mut i = 0
-    while i < n {
-        if s[i] == '&' && i + 2 < n {
-            let b = s[i + 1]
-            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '#' {
-                let mut e = i + 2
-                while e < n
-                        && ((s[e] >= 'a' && s[e] <= 'z')
-                            || (s[e] >= 'A' && s[e] <= 'Z')
-                            || (s[e] >= '0' && s[e] <= '9')) {
-                    e = e + 1
-                }
-                if e < n && s[e] == ';' && e > i + 1 {
-                    return s.substring(i, e + 1)
-                }
-                i = e
-                continue
-            }
-        }
-        i = i + 1
-    }
-    return ""
 }
 
 /// `onclick` -> `click`, for the message that names the replacement.
@@ -1887,18 +1832,6 @@ test "an attribute foreign to its element fires; every owned space does not" {
     assert(fires("<my-thing whatever=\"x\">x</my-thing>", "html/attr-name") == false)
     // An unknown ELEMENT is `html/element-name`'s report, not this rule's.
     assert(fires("<buton type=\"button\">x</buton>", "html/attr-name") == false)
-}
-
-test "an entity in text fires; plain text, a bare ampersand and interpolation do not" {
-    assert(fires("<p>a &nbsp; b</p>", "html/entity-in-text"))
-    assert(fires("<p>dash &mdash; dash</p>", "html/entity-in-text"))
-    assert(fires("<p>em &#8212; em</p>", "html/entity-in-text"))
-    assert(fires("<p>salt &amp; pepper</p>", "html/entity-in-text"))
-    // A bare `&` is escaped; nothing to say.
-    assert(fires("<p>salt & pepper</p>", "html/entity-in-text") == false)
-    assert(fires("<p>plain text</p>", "html/entity-in-text") == false)
-    // `& then;` with a space is not a reference shape.
-    assert(fires("<p>now & then; later</p>", "html/entity-in-text") == false)
 }
 
 test "a waiver that waives nothing fires; one that earns its keep does not" {

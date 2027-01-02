@@ -2852,3 +2852,28 @@ fn every_attribute_of_a_tag_counts_or_is_refused() {
         assert!(out.contains(says), "{markup}:\n{out}");
     }
 }
+
+/// Text is escaped, so a page would show the letters of a reference to a character.
+#[test]
+fn a_reference_to_a_character_is_refused_where_it_stands() {
+    for (markup, says) in [
+        (
+            "<p>a\n b&nbsp;c</p>",
+            "Widget.vyx:3:3: `&nbsp;` would stand",
+        ),
+        (
+            "<p title=\"a &#8212; b\"></p>",
+            "Widget.vyx:2:13: `&#8212;` would",
+        ),
+        ("<p>{{ \"&nbsp;\" }}</p>", "<p>&amp;nbsp;</p>"),
+        (
+            "<p>a & b; c &d e; &; &#;</p>",
+            "<p>a &amp; b; c &amp;d e; &amp;; &amp;#;</p>",
+        ),
+        ("<p :title='\"&lt;\"'></p>", "<p title=\"&amp;lt;\"></p>"),
+    ] {
+        let (ok, out) = html_of("ref", &format!("<template>\n{markup}\n</template>\n"));
+        assert_eq!(ok, says.starts_with('<'), "{markup}:\n{out}");
+        assert!(out.contains(says), "{markup}:\n{out}");
+    }
+}

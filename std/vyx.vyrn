@@ -109,7 +109,8 @@
 ///
 /// Whitespace: a run is one space, and a run with a line break between two elements, or at
 /// an end of an element, is dropped. A `<pre>` and a `<textarea>` keep each space and line.
-/// `<!-- ... -->` comments are inert, and a lone `{` in text is literal. The grammar
+/// `<!-- ... -->` comments are inert, and a lone `{` in text is literal. A reference to a
+/// character, such as `&nbsp;`, is refused: the character itself stands there. The grammar
 /// is `std/vyx.syntax`, and each of its rows has its sentence in `std/vyx.errors`.
 ///
 /// Every generation failure is a `std/generator/diagnostics` report at the `.vyx` line it came
@@ -1079,6 +1080,8 @@ gen fn vyxAttrFaults(attrs: Array<vx.VyxAttr>, src: VyxSource, errs: modify Arra
         let v = vyxAttrValue(src, a)
         if vyxEvt(a) || vyxDyn(a) || directive {
             vyxPairs(src.path, v, errs)
+        } else if let Some(text) = a.value {
+            vyxReference(src, text.text, text.start, errs)
         }
         if directive && vyxDirectives().includes(n) == false {
             errs.push(vyxErr(
@@ -1099,6 +1102,47 @@ gen fn vyxAttrFaults(attrs: Array<vx.VyxAttr>, src: VyxSource, errs: modify Arra
             given.push(as)
         }
     }
+}
+
+/// Reports the first reference to a character, such as `&nbsp;`, in the text `s` at `at` of
+/// `src`. A page shows text as it stands in the template, so nobody would read the character.
+fn vyxReference(src: VyxSource, s: String, at: Int64, errs: modify Array<VyxErr>) {
+    let found = vyxReferenceIn(s)
+    if found.at >= 0 {
+        errs.push(vyxErrAt(
+            src.path,
+            vyxLineIn(src.lines, at + found.at),
+            vyxColAt(src.bytes, at + found.at),
+            "`\{found.text}` would stand in the page as it is written \u{2014} write the character itself, or `{{ \"\{found.text}\" }}` for these letters",
+        ))
+    }
+}
+
+type VyxReference = { at: Int64, text: String }
+
+/// The first `&name;` or `&#digits;` in `s`, `at` -1 for none.
+fn vyxReferenceIn(s: String) -> VyxReference {
+    let n = s.byteLength
+    let mut i = 0
+    while i < n {
+        if s[i] == '&' {
+            let mut e = i + 1
+            if e < n && s[e] == '#' {
+                e = e + 1
+            }
+            let from = e
+            while e < n && s[e] != '_' && vyxIsIdent(s[e]) {
+                e = e + 1
+            }
+            if e > from && e < n && s[e] == ';' {
+                return VyxReference { at: i, text: s.substring(i, e + 1) }
+            }
+            i = e
+        } else {
+            i = i + 1
+        }
+    }
+    return VyxReference { at: -1, text: "" }
 }
 
 /// Groups a sibling list into the control flow: a `v-if` chain becomes one `VNIf`, a
@@ -1128,6 +1172,7 @@ gen fn vyxGroupNodes(
         }
         match n {
             vx.VyxNodeVyxText(t) => {
+                vyxReference(src, t.value.text, t.value.start, errs)
                 // Whitespace between branches belongs to no branch.
                 let text = if src.verbatim {
                     t.value.text.copy()

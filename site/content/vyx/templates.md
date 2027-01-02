@@ -18,6 +18,8 @@ order: 2
 | `:href="…"` | the value of an expression. If it is `None`, the attribute is left out |
 | `class="card" :class="…"` | both lists of classes |
 
+Text is escaped, so a character stands there as itself: `&nbsp;` is an error.
+
 Expressions are Vyrn code, and their types are checked. Attributes without a value, such as `disabled`, take a `Bool`.
 
 ## Conditions {#if}
