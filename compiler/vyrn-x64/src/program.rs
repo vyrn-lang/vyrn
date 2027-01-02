@@ -35,6 +35,10 @@ const ENTRIES: [&str; 9] = [
 pub(crate) const WORDS: usize = 8;
 const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len() + 4;
 
+/// The bytes of a cache line, where each function starts. A processor reads its code in parts
+/// of such a line, so how fast a loop runs does not depend on the functions before it.
+const LINE: usize = 64;
+
 /// The start of the names of the exports that a library calls, before their numbers.
 const CALLBACK: &str = "__vyrn_callback_";
 
@@ -347,7 +351,7 @@ fn laid_out<T: Target>(
     // Where each piece of code lies in the program. One that nothing calls, such as a
     // function that stands in its callers, takes no room.
     let mut starts = Vec::new();
-    let mut end = (HEAD + data.len()).next_multiple_of(64);
+    let mut end = (HEAD + data.len()).next_multiple_of(LINE);
     let roots = entries.iter().chain(&callbacks).flatten().copied();
     let used = used(&code, first_c as usize, roots);
     for (c, used) in code.iter_mut().zip(&used) {
@@ -355,7 +359,7 @@ fn laid_out<T: Target>(
         if !used {
             *c = Code::default();
         }
-        end = (end + c.bytes.len()).next_multiple_of(16);
+        end = (end + c.bytes.len()).next_multiple_of(LINE);
     }
     for (k, c) in callbacks.iter().enumerate() {
         let at = c.map_or(0, |c| starts[c] as u32);
