@@ -102,6 +102,7 @@ fn sent(accept: String, r: consume Response) -> String {
     let req = Request {
         method: "GET",
         path: "/",
+        query: "",
         headers: ["accept-encoding": accept.copy()],
         body: [],
     }

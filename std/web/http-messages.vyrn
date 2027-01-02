@@ -11,6 +11,7 @@ export module to "std/fetch", "std/web/client-connection", "std/web/http-client"
 import { Request, Response, isHeader } from "std/http"
 import { stringFromBytes } from "std/text"
 import { isNone } from "std/option"
+import { urlPath } from "std/encoding"
 import { assert, assertEq } from "std/assert"
 
 /// Why a request has no response, for `std/fetch` to say: its URL is none,
@@ -24,27 +25,30 @@ export fn headLimit() -> Int64 {
 }
 
 /// The line and the headers of a request, how many bytes of body follow, and
-/// whether its connection stays open for the next one.
+/// whether its connection stays open for the next one. `target` is the path and the
+/// query as the client wrote them, and `path` and `query` are those of `Request`.
 export type RequestHead = {
     export method: String,
+    export target: String,
     export path: String,
+    export query: String,
     export headers: Map<String, String>,
     export length: Int64,
     export keeps: Bool,
 }
 
 /// Why a request reaches no handler: the status and the text that answer it,
-/// and its method and path for the access line, `-` if it has none.
+/// and its method and target for the access line, `-` if it has none.
 export type Refused = {
     export status: Int64,
     export why: String,
     export method: String,
-    export path: String,
+    export target: String,
 }
 
 /// The refusal of bytes that are not a request.
 export fn malformed() -> Refused {
-    return Refused { status: 400, why: "bad request", method: "-", path: "-" }
+    return Refused { status: 400, why: "bad request", method: "-", target: "-" }
 }
 
 /// Where the blank line that ends a request's headers starts in `b`, looked for
@@ -73,21 +77,21 @@ export fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64
 
 /// The refusal of a head above `headLimit` (RFC 6585, section 5).
 export fn headTooLarge() -> Refused {
-    return Refused { status: 431, why: "request headers too large", method: "-", path: "-" }
+    return Refused { status: 431, why: "request headers too large", method: "-", target: "-" }
 }
 
-/// The request line and headers in the first `end` bytes of `b`, without the blank
-/// line. Names are lower-cased, and the values of a repeated name joined with `, `
-/// (RFC 9110, section 5.3).
-export fn parseHead(b: Array<UInt8>, end: Int64) -> Result<RequestHead, Refused> {
+/// The request line and headers in the bytes of `b` from `from` to the one before
+/// `end`, where the blank line starts. Names are lower-cased, and the values of a
+/// repeated name joined with `, ` (RFC 9110, section 5.3).
+export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestHead, Refused> {
     // A request without a body is its head and the blank line.
-    let whole = if b.length == end + 4 {
+    let whole = if from == 0 && b.length == end + 4 {
         stringFromBytes(b)
     } else {
-        stringFromBytes(part(b, 0, end))
+        stringFromBytes(part(b, from, end))
     }
     return match whole {
-        Ok(text) => headOf(text, end),
+        Ok(text) => headOf(text, end - from),
         Err(_) => Err(malformed()),
     }
 }
@@ -145,14 +149,14 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
         }
     }
     let method = text.substring(0, first)
-    let path = text.substring(first + 1, second)
+    let target = text.substring(first + 1, second)
     let version = text.substring(second + 1, top)
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return Err(Refused {
             status: 505,
             why: "this server speaks HTTP/1.1",
             method: method,
-            path: path,
+            target: target,
         })
     }
     let mut headers: Map<String, String> = [:]
@@ -190,7 +194,7 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             status: 501,
             why: "transfer-encoding is not supported",
             method: method,
-            path: path,
+            target: target,
         })
     }
     let length = match headers["content-length"] {
@@ -202,9 +206,13 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             Some(s) => lists(s, "close"),
             None => false,
         }
+        // The one place that reads a target: whoever compares the path sees this text.
+        let mark = placeIn(text, '?', first + 1, second)
         return Ok(RequestHead {
             method: method,
-            path: path,
+            path: urlPath(text.substring(first + 1, mark)),
+            query: if mark < second { text.substring(mark + 1, second) } else { "" },
+            target: target,
             headers: headers,
             length: n,
             keeps: version == "HTTP/1.1" && !closes,
@@ -543,15 +551,34 @@ test "a request head is its line and its headers" {
     let raw = bytes(
         "POST /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept:  b \r\nContent-Length: 3\r\n\r\nabc",
     )
-    match parseHead(raw, headEnd(raw, 0) ?? 0) {
+    match parseHead(raw, 0, headEnd(raw, 0) ?? 0) {
         Ok(h) => {
             assertEq(h.method, "POST")
-            assertEq(h.path, "/a?b=1")
+            assertEq(h.target, "/a?b=1")
+            assertEq(h.path, "/a")
+            assertEq(h.query, "b=1")
             assertEq(h.headers["accept"] ?? "", "a, b")
             assertEq(h.length, 3)
         },
         Err(r) => assertEq(r.why, ""),
     }
+}
+
+/// The path and the query of the request target `target`.
+fn split(target: String) -> String {
+    let text = "GET \{target} HTTP/1.1"
+    return match headOf(text, text.byteLength) {
+        Ok(h) => "\{h.path} \{h.query}",
+        Err(r) => r.why.copy(),
+    }
+}
+
+test "a target is a path and the query after its first question mark" {
+    assertEq(split("/a"), "/a ")
+    assertEq(split("/a?"), "/a ")
+    assertEq(split("/a?b?c%61"), "/a b?c%61")
+    assertEq(split("/%61/%3Fb"), "/a/%3Fb ")
+    assertEq(split("?b"), " b")
 }
 
 /// Whether the connection of a request stays open after its head `text`.

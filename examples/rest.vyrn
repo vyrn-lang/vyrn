@@ -17,6 +17,7 @@ fn hit(method: String, path: String, body: String) -> Response {
     return handle(Request {
         method: method.copy(),
         path: path.copy(),
+        query: "",
         headers: [:],
         body: bytes(body),
     })
@@ -26,6 +27,7 @@ fn hitIfNoneMatch(path: String, tag: String) -> Response {
     return handle(Request {
         method: "GET",
         path: path.copy(),
+        query: "",
         headers: ["if-none-match": tag.copy()],
         body: [],
     })

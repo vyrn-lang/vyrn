@@ -431,7 +431,7 @@ import { print } from "std/io"
 import { Request } from "std/http"
 
 fn main() -> Int64 {
-    print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
+    print(route(Request { method: "GET", path: "/", query: "", headers: [:], body: [] }).bodyText() ?? "")
     return 0
 }
 "#,
@@ -545,7 +545,7 @@ import { print } from "std/io"
 import { Request } from "std/http"
 
 fn main() -> Int64 {
-    print(route(Request { method: "GET", path: "/", headers: [:], body: [] }).bodyText() ?? "")
+    print(route(Request { method: "GET", path: "/", query: "", headers: [:], body: [] }).bodyText() ?? "")
     return 0
 }
 "#,

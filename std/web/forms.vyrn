@@ -292,6 +292,7 @@ fn posted(kind: String, body: String) -> Request {
     return Request {
         method: "POST",
         path: "/",
+        query: "",
         headers: ["content-type": kind.copy()],
         body: bytes(body),
     }

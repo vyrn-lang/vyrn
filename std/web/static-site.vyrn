@@ -481,6 +481,7 @@ fn outputOf(site: StaticSite) -> StaticOutput {
         let doc = route(Request {
             method: "GET",
             path: path.copy(),
+            query: "",
             headers: ["accept": "text/html"],
             body: [],
         })
@@ -492,6 +493,7 @@ fn outputOf(site: StaticSite) -> StaticOutput {
         let data = route(Request {
             method: "GET",
             path: path.copy(),
+            query: "",
             headers: ["accept": "application/json"],
             body: [],
         })
@@ -574,6 +576,7 @@ fn outputOf(site: StaticSite) -> StaticOutput {
             let target = route(Request {
                 method: "GET",
                 path: m.to.copy(),
+                query: "",
                 headers: ["accept": "text/html"],
                 body: [],
             })
@@ -668,6 +671,7 @@ fn servedFiles(site: StaticSite, pages: Array<PageFacts>) -> Array<StaticFile> {
             let served = route(Request {
                 method: "GET",
                 path: target.copy(),
+                query: "",
                 headers: [:],
                 body: [],
             })

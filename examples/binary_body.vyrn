@@ -35,6 +35,7 @@ fn show(path: String, headers: Map<String, String>, body: Array<UInt8>) {
     let r = handle(Request {
         method: "GET",
         path: path.copy(),
+        query: "",
         headers: headers.copy(),
         body: body.copy(),
     })

@@ -26,7 +26,7 @@ import {
     Address, Reader, addressOf, answerHead, openWire, requestBytes, say, valueOf,
 } from "std/web/client-connection"
 import { Header, headerOf } from "std/http"
-import { Input, Output, Socket } from "std/sockets"
+import { Input, Output } from "std/sockets"
 import { isSome } from "std/option"
 import { randomSeed } from "std/random"
 import { timeout } from "std/task"
@@ -68,8 +68,9 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     nonce.append(keyOf(randomSeed(), 8))
     let key = base64Encode(nonce)
     let own = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: \{key}\r\n"
-    let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
-    await say(r.wire, requestBytes("GET", to, own, asked, []))?
+    let mut wire = await openWire(to)?
+    await say(wire.output, requestBytes("GET", to, own, asked, []))?
+    let mut r = Reader { wire: consume wire.input, held: [], at: 0, heard: false }
     let head = await answerHead(r)?
     if head.status != 101
             || !head.newer
@@ -79,7 +80,7 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
     let w = socketBegin(0, false)
     // A frame may come with the end of the handshake.
     let early = part(r.held, r.at, r.held.length)
-    let t = fork carries(w.copy(), consume r.wire, early)
+    let t = fork carries(w.copy(), consume r.wire, consume wire.output, early)
     drop t
     return Ok(w)
 }
@@ -128,11 +129,16 @@ fn keyOf(seed: Int64, n: Int64) -> Array<UInt8> {
     return out
 }
 
-/// Carries the frames of `w` over `wire` until it closes.
-fn carries(w: WebSocket, wire: consume any Socket, early: consume Array<UInt8>) {
-    let d = wire.directions()
-    let hearing = fork hears(w.copy(), consume d.input, early)
-    await says(w, consume d.output)
+/// Carries the frames of `w` over a connection, whose two directions are `ear` and
+/// `mouth`, until it closes.
+fn carries(
+    w: WebSocket,
+    ear: consume any Input,
+    mouth: consume any Output,
+    early: consume Array<UInt8>,
+) {
+    let hearing = fork hears(w.copy(), ear, early)
+    await says(w, mouth)
     // The server closes its side after it read the close frame. One that does
     // not is left behind.
     await timeout(Duration.seconds(5), hearing)

@@ -20,6 +20,7 @@ fn send(method: String, path: String, body: String) {
     let r = handle(Request {
         method: method.copy(),
         path: path.copy(),
+        query: "",
         headers: [:],
         body: bytes(body),
     })

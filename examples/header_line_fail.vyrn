@@ -8,8 +8,14 @@ fn handle(req: Request) -> Response {
 }
 
 fn main() -> Int64 {
-    let r = handle(Request { method: "GET", path: "/a", headers: [:], body: [] })
+    let r = handle(Request { method: "GET", path: "/a", query: "", headers: [:], body: [] })
     print(r.header("x-path") ?? "none")
-    handle(Request { method: "GET", path: "/a\r\nSet-Cookie: admin=1", headers: [:], body: [] })
+    handle(Request {
+        method: "GET",
+        path: "/a\r\nSet-Cookie: admin=1",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     return 0
 }

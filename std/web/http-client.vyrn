@@ -2,6 +2,11 @@
 /// `std/fetch` sends one outside a page, where `std/web/http-client.page` stands for
 /// this module and asks the browser.
 ///
+/// The answer is read while the request is sent: a server may answer before it has the
+/// whole request, and read no more until its answer is taken. If an answer ends
+/// first, the rest of the request stays unsent and the connection closes (RFC 9112,
+/// section 9.5).
+///
 /// A connection whose response ended stays open for the next request to its
 /// origin, for a minute at most. A server may close one at any moment, so a
 /// connection is asked whether it is still open before it carries a request,
@@ -15,15 +20,16 @@ import { assertEq } from "std/assert"
 import { NoReply, lengthOf, lists, part } from "std/web/http-messages"
 import {
     Address, Reader, addressOf, answerHead, answerHeadLimit, headerLines, nextLine, openWire,
-    readOn, requestBytes, say, takeBytes, valueOf,
+    readOn, requestBytes, takeBytes, valueOf,
 } from "std/web/client-connection"
-import { Socket } from "std/sockets"
+import { Directions, Input, Output } from "std/sockets"
 import { Header, HeaderValue, Response, headerOf } from "std/http"
 import { isNone } from "std/option"
 import { monotonic } from "std/time"
+import { Cancelled, Done, cancel, joinOr, timeout } from "std/task"
 
 /// A connection that waits for its next request, and since when.
-type Idle = { origin: String, wire: any Socket, since: Duration }
+type Idle = { origin: String, wire: Directions, since: Duration }
 
 let mut idle: Array<Idle> = []
 
@@ -48,24 +54,25 @@ export fn exchange(
     let Some(to) = addressOf(url) else { return Err("badUrl") }
     let Some(_) = headerOf(method, "") else { return Err("badUrl") }
     let origin = "\{to.tls} \{to.authority.toAsciiLower()}"
-    let request = requestBytes(method, to, "", headers, body)
     while let Some(w) = takeIdle(origin) {
-        if await isQuiet(w) {
-            let mut r = Reader { wire: w, held: [], at: 0, heard: false }
-            let got = await answered(r, request, method)
+        if await isQuiet(w.input) {
+            let got = await asked(w, requestBytes(method, to, "", headers, body), method)
             match consume got {
-                Ok(a) => { return Ok(kept(origin, a, r)) },
-                Err(why) => {
-                    if r.heard || !isRepeatable(method) {
-                        return Err(why)
+                Ok(a) => { return Ok(kept(origin, a)) },
+                Err(no) => {
+                    if no.heard || !isRepeatable(method) {
+                        return Err(no.why.copy())
                     }
                 },
             }
         }
     }
-    let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
-    let a = await answered(r, request, method)?
-    return Ok(kept(origin, a, r))
+    let w = await openWire(to)?
+    let got = await asked(w, requestBytes(method, to, "", headers, body), method)
+    return match consume got {
+        Ok(a) => Ok(kept(origin, a)),
+        Err(no) => Err(no.why.copy()),
+    }
 }
 
 /// Whether the request may be sent twice, because twice does what once does
@@ -81,7 +88,7 @@ fn isRepeatable(method: String) -> Bool {
 
 /// Whether `w`, which waited, is open and silent. One that ended has its end to
 /// read, and bytes nobody asked for belong to no request.
-fn isQuiet(w: any Socket) -> Bool {
+fn isQuiet(w: any Input) -> Bool {
     return match await w.readWithin(Duration.nanos(0), 1) {
         Ok(None) => true,
         Ok(Some(_)) => false,
@@ -91,10 +98,10 @@ fn isQuiet(w: any Socket) -> Bool {
 
 /// The connection to `origin` that waited least, taken out of `idle`; the ones
 /// that waited too long are closed.
-fn takeIdle(origin: String) -> Option<any Socket> {
+fn takeIdle(origin: String) -> Option<Directions> {
     let now = monotonic()
     let mut i = idle.length
-    let mut found: Option<any Socket> = None
+    let mut found: Option<Directions> = None
     let mut newest = -1
     while i > 0 {
         i = i - 1
@@ -115,27 +122,106 @@ fn takeIdle(origin: String) -> Option<any Socket> {
     return found
 }
 
-/// A response, and whether its connection takes another request.
-type Answer = { response: Response, stays: Bool }
+/// A response, and its connection if that takes another request.
+type Answer = { response: Response, wire: Option<Directions> }
+
+/// Why a request has no response, and whether a byte of one came.
+type Unanswered = { why: NoReply, heard: Bool }
 
 /// The response of `a`. Its connection waits for the next request to `origin`
 /// if it can.
-fn kept(origin: String, a: consume Answer, r: consume Reader) -> Response {
+fn kept(origin: String, a: consume Answer) -> Response {
     let mut done = a
-    let mut left = r
-    if done.stays && left.at == left.held.length {
+    if let Some(w) = consume done.wire {
         if idle.length >= idleMost() {
             let old = idle.removeAt(0)
             drop old
         }
-        idle.push(Idle { origin: origin.copy(), wire: consume left.wire, since: monotonic() })
+        idle.push(Idle { origin: origin.copy(), wire: w, since: monotonic() })
     }
     return consume done.response
 }
 
-/// Sends `request` and reads its answer.
-fn answered(r: modify Reader, request: Array<UInt8>, method: String) -> Result<Answer, NoReply> {
-    await say(r.wire, request)?
+/// The most bytes of a request that goes out before its answer is read. A
+/// connection that is idle takes so many whether the server reads or not, and the
+/// two tasks a larger one needs cost a small request about 6 percent of its time.
+fn eagerMost() -> Int64 {
+    return 16384
+}
+
+/// Sends `request` on `wire` and reads its answer, at the same time if the request
+/// is larger than `eagerMost`. A request that did not go out whole is no failure:
+/// what the server said counts.
+fn asked(
+    wire: consume Directions,
+    request: consume Array<UInt8>,
+    method: String,
+) -> Result<Answer, Unanswered> {
+    let mut w = wire
+    let from = Reader { wire: consume w.input, held: [], at: 0, heard: false }
+    if request.length <= eagerMost() {
+        let output = await sent(consume w.output, request)
+        return answerOf(await heard(from, method.copy()), output)
+    }
+    let sending = fork sent(consume w.output, request)
+    let reading = fork heard(from, method.copy())
+    match await joinOr(reading) {
+        Done(h) => {
+            // A request that the server read whole left before its answer came.
+            return answerOf(h, await timeout(Duration.nanos(0), sending) ?? None)
+        },
+        Cancelled(t) => {
+            // A task without an owner runs on, and would send to the end.
+            cancel(sending)
+            cancel(t)
+            return Err(Unanswered { why: "unreachable", heard: false })
+        },
+    }
+}
+
+/// The answer in `h`. Its connection takes another request if the last one went out
+/// whole, which gives its `output` back, and nothing came after the answer.
+fn answerOf(h: consume Heard, output: consume Option<any Output>) -> Result<Answer, Unanswered> {
+    let mut got = h
+    match consume got.said {
+        Ok(said) => {
+            let mut a = said
+            let free = a.stays && got.from.at == got.from.held.length
+            let mut next: Option<Directions> = None
+            if let Some(o) = output {
+                if free {
+                    next = Some(Directions { input: consume got.from.wire, output: o })
+                }
+            }
+            return Ok(Answer { response: consume a.response, wire: next })
+        },
+        Err(why) => { return Err(Unanswered { why: why, heard: got.from.heard }) },
+    }
+}
+
+/// Sends the bytes `b` and gives the output back. It answers `None` if the
+/// connection takes no more, and the end of the output then tells the server so.
+fn sent(w: consume any Output, b: consume Array<UInt8>) -> Option<any Output> {
+    return match await w.write(b) {
+        Ok(_) => Some(w),
+        Err(_) => None,
+    }
+}
+
+/// A response, and whether its connection takes another request.
+type Said = { response: Response, stays: Bool }
+
+/// What came on a connection, and the connection's input.
+type Heard = { said: Result<Said, NoReply>, from: Reader }
+
+/// Reads the answer to a request whose method is `method`.
+fn heard(r: consume Reader, method: consume String) -> Heard {
+    let mut from = r
+    let said = await answered(from, method)
+    return Heard { said: said, from: from }
+}
+
+fn answered(r: modify Reader, method: String) -> Result<Said, NoReply> {
     let head = await answerHead(r)?
     // Nobody asked for the protocol a 101 changes to.
     if head.status == 101 {
@@ -174,7 +260,7 @@ fn answered(r: modify Reader, request: Array<UInt8>, method: String) -> Result<A
             headers.push(h)
         }
     }
-    return Ok(Answer {
+    return Ok(Said {
         response: Response { status: status, contentType: kind, headers: headers, body: body },
         stays: stays,
     })

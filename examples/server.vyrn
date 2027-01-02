@@ -8,13 +8,25 @@ let mut hits: Int64 = 0
 
 fn main() -> Int64 {
     print("server starting")
-    let health = handle(Request { method: "GET", path: "/health", headers: [:], body: [] })
+    let health = handle(Request {
+        method: "GET",
+        path: "/health",
+        query: "",
+        headers: [:],
+        body: [],
+    })
     print("\{health.status} \{health.bodyText() ?? ""}")
 
-    let first = handle(Request { method: "GET", path: "/", headers: [:], body: [] })
+    let first = handle(Request { method: "GET", path: "/", query: "", headers: [:], body: [] })
     print("\{first.status} \{first.bodyText() ?? ""}")
 
-    let second = handle(Request { method: "POST", path: "/", headers: [:], body: bytes("hi") })
+    let second = handle(Request {
+        method: "POST",
+        path: "/",
+        query: "",
+        headers: [:],
+        body: bytes("hi"),
+    })
     print("\{second.status} \{second.bodyText() ?? ""}")
     return 0
 }
@@ -28,7 +40,7 @@ fn handle(req: Request) -> Response {
 }
 
 test "health returns 200 ok" {
-    let r = handle(Request { method: "GET", path: "/health", headers: [:], body: [] })
+    let r = handle(Request { method: "GET", path: "/health", query: "", headers: [:], body: [] })
     assertEq(r.status, 200)
     assertEq(r.bodyText() ?? "", "ok")
 }
