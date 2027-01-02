@@ -58,65 +58,13 @@ fn twClassSafe(name: String) -> Bool {
 }
 
 /// A theme value is baked verbatim into a rule body and a `@media` query, so it
-/// must be a hex colour (`#` and 3, 4, 6 or 8 hex digits), a length (a digit or
-/// `.`, then digits, `.`, letters or `%`), or an ident (`[a-zA-Z][a-zA-Z0-9-]*`).
-/// Anything else, `rgb(...)` included, is refused.
+/// must be a hex colour (`#` and 3, 4, 6 or 8 hex digits), a number with a unit, `%` or
+/// neither, or an ident (`[a-zA-Z][a-zA-Z0-9-]*`). Anything else, `rgb(...)` included, is
+/// refused.
 fn twValueSafe(v: String) -> Bool {
-    let ba = bytes(v)
-    if ba.length == 0 {
-        return false
-    }
-    let first = ba[0]
-    if first == '#' {
-        let n = ba.length - 1
-        if n != 3 && n != 4 && n != 6 && n != 8 {
-            return false
-        }
-        let mut i = 1
-        while i < ba.length {
-            let b = ba[i]
-            let hex = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
-            if hex == false {
-                return false
-            }
-            i = i + 1
-        }
-        return true
-    }
-    let digitStart = (first >= '0' && first <= '9') || first == '.'
-    if digitStart {
-        let mut i = 0
-        while i < ba.length {
-            let b = ba[i]
-            let ok = (b >= '0' && b <= '9')
-                || b == '.'
-                || (b >= 'a' && b <= 'z')
-                || (b >= 'A' && b <= 'Z')
-                || b == '%'
-            if ok == false {
-                return false
-            }
-            i = i + 1
-        }
-        return true
-    }
-    let alphaStart = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
-    if alphaStart {
-        let mut i = 0
-        while i < ba.length {
-            let b = ba[i]
-            let ok = (b >= 'a' && b <= 'z')
-                || (b >= 'A' && b <= 'Z')
-                || (b >= '0' && b <= '9')
-                || b == '-'
-            if ok == false {
-                return false
-            }
-            i = i + 1
-        }
-        return true
-    }
-    return false
+    return v =~ "#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})"
+        || v =~ "([0-9]+|[0-9]*\\.[0-9]+)([a-zA-Z]+|%)?"
+        || v =~ "[a-zA-Z][a-zA-Z0-9-]*"
 }
 
 /// Whether `v` is one CSS token with no whitespace and no `/* */` comment, read
@@ -966,6 +914,10 @@ test "twValueSafe accepts hex/length/ident and rejects injection" {
     assertEq(twValueSafe("rgb(0,0,0)"), false)
     assertEq(twValueSafe("0 1px 2px"), false)
     assertEq(twValueSafe(""), false)
+    assert(twValueSafe(".5em"))
+    for bad in ["12..3banana", "1.", ".", "1.2.3", "5%%", "1p2", "-1rem"] {
+        assertEq(twValueSafe(bad), false)
+    }
 }
 
 test "twCssValueSafe routes values through the std/generator/text-scanner single-token gate" {
