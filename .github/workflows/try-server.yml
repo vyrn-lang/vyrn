@@ -1,0 +1,73 @@
+# The web server's tests and its speed on Windows and macOS. This branch only tries them
+# and never lands.
+name: the web server on Windows and macOS
+
+on:
+  push:
+    branches: [try-server-on-windows-and-mac]
+
+permissions:
+  contents: read
+concurrency:
+  group: try-server
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_RELEASE_LTO: "off"
+
+jobs:
+  tests:
+    name: tests on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults: &bash
+      run:
+        shell: bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Build
+        run: cd compiler && cargo build --quiet --release --locked -p vyrn-cli && cargo test --quiet --release --locked -p vyrn-cli --no-run
+      - name: The tests that reach a socket, a process or the event loop
+        run: |
+          cd compiler
+          target/release/vyrn update --locked || true
+          sh ../scripts/ci/nextest.sh release run --no-fail-fast -E 'test(/^(serve|http|net|process|fetch|rpc|waits|workers|memory|derived)::/)'
+  speed:
+    name: speed on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    defaults: *bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: The server by each compiler
+        run: |
+          mkdir bins
+          for step in main:0be254ae4 before:0506e9d44 now:HEAD; do
+            git checkout -q "${step#*:}" -- compiler std
+            (cd compiler && cargo build --quiet --release --locked -p vyrn-cli)
+            compiler/target/release/vyrn update --locked || true
+            compiler/target/release/vyrn build try/itemserver.vyrn -o "bins/${step%%:*}.exe"
+          done
+          ls -l bins
+      - name: Speed
+        run: |
+          ulimit -n 20000 || true
+          npm install --global --allow-scripts=bun bun@1.5.0
+          bun=bun; py=python3
+          if [ "$RUNNER_OS" = Windows ]; then bun="$(cygpath -m "$(npm root -g)")/bun/bin/bun.exe"; py=python; fi
+          go build -o load.exe try/load.go
+          "$py" try/server.py ./load.exe 5 3 "main=bins/main.exe --port PORT" "before=bins/before.exe --port PORT" "now=bins/now.exe --port PORT" "node=node try/itemserver.node.js PORT" "bun=$bun try/itemserver.bun.js PORT"
