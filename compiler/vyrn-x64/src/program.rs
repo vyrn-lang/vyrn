@@ -32,11 +32,14 @@ const ENTRIES: [&str; 9] = [
 ];
 
 /// The globals `program.h` has room for, and the size of its `struct program`.
-const WORDS: usize = 8;
+pub(crate) const WORDS: usize = 8;
 const HEAD: usize = 24 + 8 * WORDS + 16 + 4 * ENTRIES.len() + 4;
 
 /// The start of the names of the exports that a library calls, before their numbers.
 const CALLBACK: &str = "__vyrn_callback_";
+
+/// The start of the names of the exports that the host of a [`Piece`] calls, before their numbers.
+const EXPORT: &str = "__vyrn_export_";
 
 /// The functions of the host that the code calls.
 const TRAP: &str = "wasm_rt_trap";
@@ -138,7 +141,7 @@ fn finish_for<T: Target>(
         Form::MachO => host.end,
         Form::Elf | Form::Pe => host.end.next_multiple_of(page),
     };
-    let own = laid_out::<T>(m, of, host.abi(), threads, stack, missing)?;
+    let own = laid_out::<T>(m, of, host.abi(), threads, Some(stack), missing)?;
     let mut places = Vec::new();
     for name in &own.outside {
         let at = host.symbols.get(name.as_str());
@@ -162,6 +165,10 @@ fn finish_for<T: Target>(
 
 /// A module's code for the processor `arch` and a system, which a program of another language takes
 /// into its own: [`PIECE`] says how.
+///
+/// It starts with the `struct program` of `host/program.h`. Its entries are 0, and `callbacks` says
+/// where the functions stand that the host calls, each a 32-bit number: [`Target::give_up`], then
+/// `_start` and each `__vyrn_export_N` as [`Target::from_words`] makes them.
 pub struct Piece {
     pub bytes: Vec<u8>,
     /// The functions it calls, in the order of their jumps behind it.
@@ -200,7 +207,7 @@ fn piece_for<T: Target>(
     threads: usize,
     missing: impl Fn(&str) -> String,
 ) -> Result<Piece, String> {
-    let own = laid_out::<T>(m, of, abi, threads, 0, missing)?;
+    let own = laid_out::<T>(m, of, abi, threads, None, missing)?;
     let end = own.end.next_multiple_of(PIECE);
     let mut bytes = own.at::<T>(0, |k| (end + PIECE * k) as u64)?;
     bytes.resize(end, T::FILL);
@@ -246,12 +253,13 @@ impl LaidOut {
     }
 }
 
+/// `stack` is that of [`finish`], and `None` for a [`Piece`].
 fn laid_out<T: Target>(
     m: &Module,
     of: &[(String, First)],
     abi: Abi,
     threads: usize,
-    stack: u64,
+    stack: Option<u64>,
     missing: impl Fn(&str) -> String,
 ) -> Result<LaidOut, String> {
     if m.globals.len() > WORDS {
@@ -290,8 +298,24 @@ fn laid_out<T: Target>(
     let (mut stack_pointer, mut nesting) = (0, 0);
     // The functions a library calls, by number, and where the table of their places stands.
     let mut callbacks: Vec<Option<usize>> = Vec::new();
+    if stack.is_none() {
+        callbacks.push(Some(code.len()));
+        code.push(T::give_up(abi));
+    }
     for (name, kind, index) in &m.exports {
         match kind {
+            ExternalKind::Func if stack.is_none() => {
+                let number = (name.strip_prefix(EXPORT)).and_then(|k| k.parse::<usize>().ok());
+                let place = match number {
+                    Some(k) => k + 2,
+                    None if *name == ENTRIES[0] => 1,
+                    None => continue,
+                };
+                let stub = T::from_words(m.func_type(*index), *index, abi);
+                callbacks.resize(callbacks.len().max(place + 1), None);
+                callbacks[place] = Some(code.len());
+                code.push(stub.map_err(|e| format!("`{name}`: {e}"))?);
+            }
             ExternalKind::Func => {
                 if let Some(e) = ENTRIES.iter().position(|e| e == name) {
                     let stub = T::from_c(m.func_type(*index), *index, abi);
@@ -332,7 +356,7 @@ fn laid_out<T: Target>(
         let at = c.map_or(0, |c| starts[c] as u32);
         data[table + 4 * k..][..4].copy_from_slice(&at.to_le_bytes());
     }
-    let mut own = head(m, stack, stack_pointer, nesting, |e| {
+    let mut own = head(m, stack.unwrap_or(0), stack_pointer, nesting, |e| {
         entries[e].map_or(0, |k| starts[k] as u32)
     });
     own.extend(((HEAD + table) as u32).to_le_bytes());

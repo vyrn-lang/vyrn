@@ -2499,6 +2499,9 @@ impl<T: Target> Gen<'_, '_, T> {
 pub const PAGES: i32 = 24;
 /// Where its first global is, each 8 bytes.
 pub const GLOBALS: i32 = 56;
+/// Where an instance of a [`crate::program::Piece`] keeps the stack as a call found it: behind its
+/// globals.
+pub const LEFT: i32 = GLOBALS + 8 * crate::program::WORDS as i32;
 
 fn global<T: Target>(k: u32) -> Mem {
     Mem::at(T::INSTANCE, GLOBALS + 8 * k as i32)
