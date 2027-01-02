@@ -261,7 +261,14 @@ export to "std/i18n" fn significant(
     // A cut before the point rounds the number of tens, hundreds and so on.
     let keep = places - have + most
     if keep >= 0 {
-        return rounded(a, 0, keep, mode)
+        // A carry makes one digit more, so the zeros to keep are counted after it.
+        let cut = rounded(a, keep, keep, mode)
+        let digits = leading(cut.whole + cut.part).byteLength
+        return Amount {
+            negative: cut.negative,
+            whole: cut.whole.copy(),
+            part: trimmed(cut.part, if digits > least { keep - digits + least } else { keep }),
+        }
     }
     return shifted(rounded(shifted(a, keep), 0, 0, mode), -keep)
 }
@@ -445,6 +452,11 @@ test "a number keeps its significant digits" {
     assertEq(shown(significant(amount("0.0012345"), 1, 3, "halfExpand")), "0.00123")
     assertEq(shown(significant(amount("999.9"), 1, 3, "halfExpand")), "1000")
     assertEq(shown(significant(amount("5"), 3, 5, "halfExpand")), "5.00")
+    assertEq(shown(significant(amount("43.39037"), 5, 5, "halfExpand")), "43.390")
+    assertEq(shown(significant(amount("43.39037"), 3, 5, "halfExpand")), "43.39")
+    assertEq(shown(significant(amount("0.0295704"), 5, 5, "halfExpand")), "0.029570")
+    assertEq(shown(significant(amount("9999.996"), 6, 6, "halfExpand")), "10000.0")
+    assertEq(shown(significant(amount("2.0004"), 1, 3, "halfExpand")), "2")
     assertEq(shown(significant(amount("0"), 3, 5, "halfExpand")), "0.00")
 }
 
