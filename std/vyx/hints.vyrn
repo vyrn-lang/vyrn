@@ -32,16 +32,17 @@
 
 import { reportHere, Severity, Warning, Error } from "std/generator/diagnostics"
 import {
-    Finding, earned, findingsText, noPolicy, policyIn, policyOf, reports, unusedWaivers, HintPolicy,
+    Finding, earned, findingsText, noPolicy, policyIn, policyOf, reports, unusedWaivers, waived,
+    HintPolicy,
 } from "std/generator/hint-levels"
 import {
-    vyxAttrText, vyxAttrValue, vyxDyn, vyxEvt, vyxFolders, vyxIsCall, vyxIsComponent,
+    vyxAttrText, vyxColAt, vyxDyn, vyxEvt, vyxFolders, vyxIsCall, vyxIsComponent, vyxLineIn,
+    vyxLineStarts,
     vyxParseTemplate, vyxTagOf, VyxFolder, VyxTag, VyxTemplate,
 } from "std/vyx"
 import { syntax } from "std/generator/syntax"
 import * as vx from syntax("std/vyx.syntax")
 import { join } from "std/generator/code"
-import { lineAt } from "std/text"
 import { panic, assert, assertEq } from "std/assert"
 import { DirEntry, readFile, listDir } from "std/files"
 import { htmlSpec, htmlElement, specFlag, specHas, HtmlSpec } from "std/html/specification"
@@ -100,7 +101,7 @@ gen fn vhScan(
     let mut i = first
     while i < set.length {
         if set[i].dir == dir {
-            out.push(reports(p, set[i].src, set[i].path, vhFindings(p, spec, set, i)))
+            out.push(reports(p, set[i].src.text, set[i].path, vhFindings(p, spec, set, i)))
             checked = checked + 1
         }
         i = i + 1
@@ -193,19 +194,75 @@ gen fn vhModule(checked: Int64) -> Code {
 gen fn vhFindings(p: HintPolicy, spec: HtmlSpec, set: Array<VhTree>, at: Int64) -> Array<Finding> {
     let mut found: Array<Finding> = []
     let src = set[at].src
-    vhNodes(set[at].ast.nodes, spec, bytes(src), false, false, false, false, found)
+    vhNodes(
+        set[at].ast.nodes,
+        spec,
+        src,
+        false,
+        false,
+        false,
+        false,
+        found,
+    )
     let top = VhAt { tree: at, frame: -1, site: -1, loop: false, cond: false }
     let mut open: Array<VhOpen> = []
     let mut frames: Array<VhFrame> = []
     let mut ids: Array<VhId> = []
-    vhWalk(set, set[at].top, None, top, open, frames, ids, found)
+    let mut walked: Map<String, Bool> = [:]
+    vhWalk(set, set[at].top, None, top, open, frames, ids, walked, found)
     // Only a template carrying a marker pays for the waiver audit.
-    if src.contains("vyrn-ignore") {
-        for w in unusedWaivers(p, src, found) {
+    if src.marked {
+        for w in unusedWaivers(p, src.text, found) {
             found.push(w)
         }
     }
     return found
+}
+
+/// The text of a file, its bytes and the offset at which each line starts. `marked` says it holds
+/// a waiver.
+type VhSrc = { text: String, ba: Array<UInt8>, lines: Array<Int64>, marked: Bool }
+
+fn vhSrc(text: String) -> VhSrc {
+    let ba = bytes(text)
+    return VhSrc {
+        text: text.copy(),
+        lines: vyxLineStarts(ba),
+        ba: ba,
+        marked: text.contains("vyrn-ignore"),
+    }
+}
+
+/// A finding at the offset `at` of `src`.
+fn vhFound(
+    src: VhSrc,
+    at: Int64,
+    code: String,
+    dflt: Severity,
+    message: consume String,
+) -> Finding {
+    return Finding {
+        code: code.copy(),
+        dflt: dflt,
+        line: vyxLineIn(src.lines, at),
+        col: vyxColAt(src.ba, at),
+        message: message,
+    }
+}
+
+/// The static text or the code of `a`, and the offset of its first byte, or of the name of an
+/// attribute with no value.
+type VhText = { text: String, at: Int64 }
+
+fn vhTextOf(src: VhSrc, a: vx.VyxAttr) -> VhText {
+    let Some(v) = a.value else {
+        return VhText { text: "", at: a.name.start }
+    }
+    let mut at = v.start + 1
+    while at < v.end - 1 && src.ba[at] <= ' ' {
+        at = at + 1
+    }
+    return VhText { text: vyxAttrText(a), at: at }
 }
 
 /// One `.vyx` file: the tag that calls it, its path and text, and its template as
@@ -217,15 +274,19 @@ type VhTree = {
     dir: String,
     folders: Array<VyxFolder>,
     path: String,
-    src: String,
+    src: VhSrc,
     ast: VyxTemplate,
     nodes: Array<VhNode>,
     top: Int64,
 }
 
-/// One tag of a template and what HTML says of it. `id` is its static id, `cond` says
+/// The value of an attribute: a text, or the Vyrn code of a bound one.
+type VhValue = { text: String, bound: Bool }
+
+/// One tag of a template and what HTML says of it. `id` is its id, `gives` what a call of
+/// a component hands over by name, `cond` says
 /// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
-/// `at` is its place in the file and `idAt` its id's. `known` says HTML has rules for
+/// `at` is its offset in the file. `known` says HTML has rules for
 /// what it holds.
 /// `name` is the slot a `<slot/>` is and `slot` the one a component's child fills, `""`
 /// for the unnamed one; `text` says it holds text of its own. `is` holds its categories as `@name`, those its attributes settle included.
@@ -234,11 +295,11 @@ type VhNode = {
     name: String,
     slot: String,
     text: Bool,
-    id: String,
+    id: VhValue,
+    gives: Map<String, VhValue>,
     cond: Bool,
     loop: Bool,
-    at: VhMark,
-    idAt: VhMark,
+    at: Int64,
     is: Array<String>,
     known: Bool,
     holds: Array<String>,
@@ -255,8 +316,8 @@ type VhNode = {
 type VhAt = { tree: Int64, frame: Int64, site: Int64, loop: Bool, cond: Bool }
 
 /// A component call the walk is inside: its first child and whether it holds text, for the callee's `<slot/>`,
-/// and the caller's own place.
-type VhFrame = { kid: Int64, text: Bool, from: VhAt }
+/// the texts it gives by name, and the caller's own place.
+type VhFrame = { kid: Int64, text: Bool, gives: Map<String, String>, from: VhAt }
 
 /// An element the walk is inside. `site` is the node of the checked file it comes from.
 type VhOpen = {
@@ -269,14 +330,34 @@ type VhOpen = {
     never: Array<String>,
 }
 
-/// A static id the walk passed and the node of the checked file it comes from.
+/// An id the walk passed and the node of the checked file it comes from.
 type VhId = { id: String, site: Int64 }
+
+/// The attributes of a tag by name, without its events.
+fn vhGives(attrs: Array<vx.VyxAttr>) -> Map<String, VhValue> {
+    let mut out: Map<String, VhValue> = [:]
+    for a in attrs {
+        if vyxEvt(a) == false {
+            out[a.name.text.copy()] = VhValue { text: vyxAttrText(a), bound: vyxDyn(a) }
+        }
+    }
+    return out
+}
+
+/// What `v` is inside the call `frame`: its text, or what the call gives the prop that a bound
+/// value names. `""` if no template says it.
+fn vhSaid(v: VhValue, frame: Int64, frames: Array<VhFrame>) -> String {
+    if v.bound == false {
+        return v.text.copy()
+    }
+    return if frame < 0 { "" } else { (frames[frame].gives[v.text] ?? "").copy() }
+}
 
 gen fn vhTree(spec: HtmlSpec, tag: String, dir: String, src: String, kit: String) -> VhTree {
     let path = dir + "/" + tag + ".vyx"
     let t = vyxParseTemplate(src)
     let mut nodes: Array<VhNode> = []
-    let top = vhPlant(spec, t.nodes, bytes(src), false, nodes)
+    let top = vhPlant(spec, t.nodes, false, nodes)
     // A namespace whose tags are all calls, such as a file of messages, holds no component.
     let of = nodes.filter(n -> vyxIsCall(n.tag) == false).map(n -> vyxTagOf(n.tag).ns)
     let mut folders = vyxFolders(src, dir, tag).filter(f -> of.includes(f.alias))
@@ -288,7 +369,7 @@ gen fn vhTree(spec: HtmlSpec, tag: String, dir: String, src: String, kit: String
         dir: dir.copy(),
         folders: folders,
         path: path,
-        src: src.copy(),
+        src: vhSrc(src),
         ast: consume t,
         nodes: nodes,
         top: top,
@@ -300,7 +381,6 @@ gen fn vhTree(spec: HtmlSpec, tag: String, dir: String, src: String, kit: String
 fn vhPlant(
     spec: HtmlSpec,
     from: Array<vx.VyxNode>,
-    ba: Array<UInt8>,
     opaque: Bool,
     out: modify Array<VhNode>,
 ) -> Int64 {
@@ -309,21 +389,17 @@ fn vhPlant(
     for n in from {
         if let vx.VyxNodeVyxElem(e) = n {
             let i = out.length
-            let at = VhMark {
-                line: vhAnchorLine(ba, e.attrs, lineAt(ba, e.start)),
-                col: vhAnchorCol(ba, e.attrs),
-            }
             let el = htmlElement(spec, if opaque { "" } else { e.tag.text })
             out.push(VhNode {
                 tag: e.tag.text.copy(),
                 name: vhValue(e.attrs, "name"),
                 slot: vhValue(e.attrs, "slot"),
                 text: vhHasText(e.body),
-                id: vhValue(e.attrs, "id"),
+                id: vhGives(e.attrs)["id"] ?? VhValue { text: "", bound: false },
+                gives: if vyxIsComponent(e.tag.text) { vhGives(e.attrs) } else { [:] },
                 cond: vhHasAny(e.attrs, "v-if", "v-else-if", "v-else"),
                 loop: vhHas(e.attrs, "v-for"),
-                idAt: vhMarkOf(ba, e.attrs, "id", at),
-                at: at,
+                at: e.start,
                 is: vhCategories(vhListOf(el.is), e.attrs),
                 known: opaque == false
                     && specFlag(el.opaque) == false
@@ -341,7 +417,7 @@ fn vhPlant(
             }
             last = i
             if let Some(kids) = e.body {
-                let kid = vhPlant(spec, kids.nodes, ba, opaque || specFlag(el.opaque), out)
+                let kid = vhPlant(spec, kids.nodes, opaque || specFlag(el.opaque), out)
                 out[i].kid = kid
             }
         }
@@ -434,7 +510,8 @@ fn vhCalling(callee: Int64, at: VhAt, frames: Array<VhFrame>) -> Bool {
 /// replaced by its template and each `<slot/>` by the caller's children that fill it, or
 /// by its own when none does. `only` limits the siblings to those that fill one slot. A finding is
 /// raised in the file that puts its two elements together, and only there: a fault
-/// inside one component is that component's.
+/// inside one component is that component's. `walked` holds the calls that find nothing more
+/// ([`vhSameCall`]).
 fn vhWalk(
     set: Array<VhTree>,
     first: Int64,
@@ -443,6 +520,7 @@ fn vhWalk(
     open: modify Array<VhOpen>,
     frames: modify Array<VhFrame>,
     ids: modify Array<VhId>,
+    walked: modify Map<String, Bool>,
     out: modify Array<Finding>,
 ) {
     let mut i = first
@@ -463,7 +541,7 @@ fn vhWalk(
         }
         if n.tag == "slot" {
             if at.frame < 0 || vhFilled(set, frames[at.frame], n.name) == false {
-                vhWalk(set, n.kid, None, here, open, frames, ids, out)
+                vhWalk(set, n.kid, None, here, open, frames, ids, walked, out)
             } else {
                 let f = frames[at.frame].copy()
                 let back = VhAt {
@@ -473,14 +551,30 @@ fn vhWalk(
                     loop: here.loop,
                     cond: here.cond || f.from.cond,
                 }
-                vhWalk(set, f.kid, Some(n.name.copy()), back, open, frames, ids, out)
+                vhWalk(set, f.kid, Some(n.name.copy()), back, open, frames, ids, walked, out)
             }
         } else if vyxIsCall(n.tag) {
             // A call writes its children where it stands, and no tag of its own.
-            vhWalk(set, n.kid, None, here, open, frames, ids, out)
+            vhWalk(set, n.kid, None, here, open, frames, ids, walked, out)
         } else if callee >= 0 {
             if vhCalling(callee, at, frames) == false {
-                frames.push(VhFrame { kid: n.kid, text: n.text, from: here.copy() })
+                let mut gives: Map<String, String> = [:]
+                for name in n.gives.keys() {
+                    if let Some(v) = n.gives[name] {
+                        gives[name.copy()] = vhSaid(v, at.frame, frames)
+                    }
+                }
+                let same = if n.kid < 0 && n.text == false {
+                    vhSameCall(callee, gives, here, open)
+                } else {
+                    ""
+                }
+                if same != "" && walked.has(same) {
+                    i = n.next
+                    continue
+                }
+                walked[same] = true
+                frames.push(VhFrame { kid: n.kid, text: n.text, gives: gives, from: here.copy() })
                 let inner = VhAt {
                     tree: callee,
                     frame: frames.length - 1,
@@ -488,7 +582,7 @@ fn vhWalk(
                     loop: here.loop,
                     cond: here.cond,
                 }
-                vhWalk(set, set[callee].top, None, inner, open, frames, ids, out)
+                vhWalk(set, set[callee].top, None, inner, open, frames, ids, walked, out)
                 frames.pop()
             }
         } else {
@@ -506,24 +600,53 @@ fn vhWalk(
             let root = if frames.length == 0 { at.tree } else { frames[0].from.tree }
             if said != "" {
                 let mark = set[root].nodes[site].at
-                out.push(Finding {
-                    code: "html/content-model",
-                    dflt: Error,
-                    line: mark.line,
-                    col: mark.col,
-                    message: said,
-                })
+                out.push(vhFound(set[root].src, mark, "html/content-model", Error, said))
             }
-            if n.id != "" {
-                let mark = if at.site < 0 { n.idAt } else { set[root].nodes[site].at }
-                vhIdOnce(n.id, mine, here, mark, ids, out)
+            let id = vhSaid(n.id, at.frame, frames)
+            if id != "" {
+                let mark = set[root].nodes[site].at
+                let cure = if n.id.bound {
+                    "give each call a value of its own"
+                } else {
+                    "write `:id` with the row key or a prop in it"
+                }
+                vhIdOnce(id, cure, mine, here, set[root].src, mark, ids, out)
             }
             open.push(mine)
-            vhWalk(set, n.kid, None, here, open, frames, ids, out)
+            vhWalk(set, n.kid, None, here, open, frames, ids, walked, out)
             open.pop()
         }
         i = n.next
     }
+}
+
+/// What the findings of a call of `callee` at `at` depend on, if it has no children and stands in
+/// an element that the same call of the checked file brought, and `""` otherwise. The elements
+/// around that one decide, and those are the same each time. Without this a file that calls the
+/// next one twice, and so on, doubles the walk with each file.
+fn vhSameCall(
+    callee: Int64,
+    gives: Map<String, String>,
+    at: VhAt,
+    open: Array<VhOpen>,
+) -> String {
+    let mut p = open.length - 1
+    while p >= 0 && open[p].passes {
+        p = p - 1
+    }
+    if at.site < 0 || p < 0 || open[p].site != at.site {
+        return ""
+    }
+    let mut key = "\{at.site} \{callee} \{at.loop} \{at.cond}"
+    for name in gives.keys() {
+        key = key + " \{name}=\{gives[name] ?? ""};"
+    }
+    for o in open {
+        if o.site != at.site {
+            key = key + " \{o.site}<\{o.tag}>"
+        }
+    }
+    return key
 }
 
 /// Whether a tag's children `body` hold text or an interpolation.
@@ -557,9 +680,6 @@ fn vhFilled(set: Array<VhTree>, f: VhFrame, name: String) -> Bool {
     }
     return false
 }
-
-/// A place in the checked file a finding anchors at.
-type VhMark = { line: Int64, col: Int64 }
 
 /// `<tag>`, and the component that wrote it when the checked file did not.
 fn vhShown(o: VhOpen) -> String {
@@ -623,14 +743,16 @@ fn vhList(names: Array<String>) -> String {
     return out
 }
 
-/// Reports the static id `id` of `mine` if the page may render it more than once:
-/// a `v-for` repeats it, or another node of the checked file has it and no condition
-/// guards either.
+/// Reports the id `id` of `mine` if the page may render it more than once: a `v-for`
+/// repeats it, or another node of the checked file has it and no condition guards
+/// either. `cure` says what to write.
 fn vhIdOnce(
     id: String,
+    cure: String,
     mine: VhOpen,
     at: VhAt,
-    mark: VhMark,
+    src: VhSrc,
+    mark: Int64,
     ids: modify Array<VhId>,
     out: modify Array<Finding>,
 ) {
@@ -644,13 +766,13 @@ fn vhIdOnce(
         ids.push(VhId { id: id.copy(), site: mine.site })
     }
     if why != "" {
-        out.push(Finding {
-            code: "a11y/dup-id",
-            dflt: Warning,
-            line: mark.line,
-            col: mark.col,
-            message: "`id=\"\{id}\"` on \{vhShown(mine)} is not unique: \{why}; write `:id` with the row key or a prop in it",
-        })
+        out.push(vhFound(
+            src,
+            mark,
+            "a11y/dup-id",
+            Warning,
+            "`id=\"\{id}\"` on \{vhShown(mine)} is not unique: \{why}; \{cure}",
+        ))
     }
 }
 
@@ -659,7 +781,7 @@ fn vhIdOnce(
 fn vhNodes(
     nodes: Array<vx.VyxNode>,
     spec: HtmlSpec,
-    ba: Array<UInt8>,
+    src: VhSrc,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -671,9 +793,9 @@ fn vhNodes(
             // `<slot/>` is where a caller's markup goes, which its own file checks.
             if e.tag.text != "slot" {
                 if let Some(kids) = e.body {
-                    vhElem(e, kids.nodes, spec, ba, inLabel, inForm, inForeign, inCall, out)
+                    vhElem(e, kids.nodes, spec, src, inLabel, inForm, inForeign, inCall, out)
                 } else {
-                    vhElem(e, [], spec, ba, inLabel, inForm, inForeign, inCall, out)
+                    vhElem(e, [], spec, src, inLabel, inForm, inForeign, inCall, out)
                 }
             }
         }
@@ -685,7 +807,7 @@ fn vhElem(
     e: vx.VyxElem,
     kids: Array<vx.VyxNode>,
     spec: HtmlSpec,
-    ba: Array<UInt8>,
+    src: VhSrc,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -698,24 +820,26 @@ fn vhElem(
     // A component call renders markup its tag name does not reveal; its own
     // file is checked on its own terms, so only its children are walked.
     if isComp == false {
+        let before = out.length
         vhElemRules(
             tag,
             attrs,
             kids,
             spec,
-            lineAt(ba, e.start),
-            ba,
+            e.start,
+            src,
             inLabel,
             inForm,
             inForeign,
             inCall,
             out,
         )
+        vhWaiveTag(src, e.start, before, out)
     }
     vhNodes(
         kids,
         spec,
-        ba,
+        src,
         inLabel || tag == "label",
         inForm || tag == "form",
         inForeign || tag == "svg" || tag == "math",
@@ -724,15 +848,32 @@ fn vhElem(
     )
 }
 
+/// Moves each finding from `first` on to the tag at `tagAt` if a marker above the tag waives it.
+/// No comment may stand in a tag, so a tag of several lines has no other place for one.
+fn vhWaiveTag(src: VhSrc, tagAt: Int64, first: Int64, out: modify Array<Finding>) {
+    if src.marked == false {
+        return
+    }
+    let line = vyxLineIn(src.lines, tagAt)
+    let mut i = first
+    while i < out.length {
+        if out[i].line != line && waived(src.text, line, out[i].code) {
+            out[i].line = line
+            out[i].col = vyxColAt(src.ba, tagAt)
+        }
+        i = i + 1
+    }
+}
+
 /// Every rule for one HTML element. A finding anchors at the attribute that
-/// earned it, or at the element's line.
+/// earned it, or at the element's tag.
 fn vhElemRules(
     tag: String,
     attrs: Array<vx.VyxAttr>,
     kids: Array<vx.VyxNode>,
     spec: HtmlSpec,
-    line: Int64,
-    ba: Array<UInt8>,
+    tagAt: Int64,
+    src: VhSrc,
     inLabel: Bool,
     inForm: Bool,
     inForeign: Bool,
@@ -741,119 +882,119 @@ fn vhElemRules(
 ) {
     let el = htmlElement(spec, tag)
     let known = spec.elements.has(tag)
-    let aLine = vhAnchorLine(ba, attrs, line)
-    let aCol = vhAnchorCol(ba, attrs)
 
     // html/deprecated and html/element-name. Not inside `<svg>`/`<math>`, whose
     // vocabulary the table does not describe. A tag with `-` is a custom element.
     if inForeign == false && tag.contains("-") == false {
         if specFlag(el.removed) {
             // `"error"` in `html-validate`'s recommended preset.
-            out.push(Finding {
-                code: "html/deprecated",
-                dflt: Error,
-                line: line,
-                col: 0,
-                message: "`<\{tag}>` was removed from HTML; the platform still renders it, but nothing specifies how \u{2014} write current markup",
-            })
+            out.push(vhFound(
+                src,
+                tagAt,
+                "html/deprecated",
+                Error,
+                "`<\{tag}>` was removed from HTML; the platform still renders it, but nothing specifies how \u{2014} write current markup",
+            ))
         } else if known == false {
             // A warning: a vocabulary table grows, so the rule stays quiet until
             // the table is exact.
-            out.push(Finding {
-                code: "html/element-name",
-                dflt: Warning,
-                line: line,
-                col: 0,
-                message: "`<\{tag}>` is not an HTML element \u{2014} a typo? A custom element needs a `-` in its name; a component call starts with a capital",
-            })
+            out.push(vhFound(
+                src,
+                tagAt,
+                "html/element-name",
+                Warning,
+                "`<\{tag}>` is not an HTML element \u{2014} a typo? A custom element needs a `-` in its name; a component call starts with a capital",
+            ))
         }
     }
 
     for a in attrs {
-        let v = vyxAttrValue(ba, a)
+        let v = vhTextOf(src, a)
         // sec/inline-handler. `@click` runs the view's own code and needs no `script-src 'unsafe-inline'`.
         if vyxEvt(a) == false
                 && a.name.text.startsWith("on")
                 && spec.events.has(vhEventOf(a.name.text)) {
-            out.push(Finding {
-                code: "sec/inline-handler",
-                dflt: Error,
-                line: v.line,
-                col: v.col,
-                message: "`\{a.name.text}` is an inline script handler; write `@\{vhEventOf(a.name.text)}`, which runs Vyrn code the compiler checks",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "sec/inline-handler",
+                Error,
+                "`\{a.name.text}` is an inline script handler; write `@\{vhEventOf(a.name.text)}`, which runs Vyrn code the compiler checks",
+            ))
         }
         // sec/unsafe-url. Static only: a dynamic URL is a value this library
         // cannot see.
         if vyxDyn(a) == false && spec.urls.includes(a.name.text) && vhIsJavascriptUrl(v.text) {
-            out.push(Finding {
-                code: "sec/unsafe-url",
-                dflt: Error,
-                line: v.line,
-                col: v.col,
-                message: "`\{a.name.text}` is a `javascript:` URL; only http, https, mailto, tel and relative URLs are safe here",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "sec/unsafe-url",
+                Error,
+                "`\{a.name.text}` is a `javascript:` URL; only http, https, mailto, tel and relative URLs are safe here",
+            ))
         }
         // a11y/tabindex-positive. A positive `tabindex` reorders the whole page's
         // focus sequence.
         if a.name.text == "tabindex" && vyxDyn(a) == false && vhPositive(v.text) {
-            out.push(Finding {
-                code: "a11y/tabindex-positive",
-                dflt: Warning,
-                line: v.line,
-                col: v.col,
-                message: "`tabindex=\"\{v.text}\"` reorders focus for the whole page; use `0`, or `-1` for a programmatic target",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "a11y/tabindex-positive",
+                Warning,
+                "`tabindex=\"\{v.text}\"` reorders focus for the whole page; use `0`, or `-1` for a programmatic target",
+            ))
         }
         // sec/blank-target. Browsers imply `noopener`; the rule is about the
         // referrer the new document receives.
         if a.name.text == "target" && vyxDyn(a) == false && v.text == "_blank" {
-            if vhValue(attrs, "rel").toAsciiLower().contains("noreferrer") == false {
-                out.push(Finding {
-                    code: "sec/blank-target",
-                    dflt: Warning,
-                    line: v.line,
-                    col: v.col,
-                    message: "`target=\"_blank\"` hands the new document this page's referrer; add `rel=\"noopener noreferrer\"`",
-                })
+            // What a `:rel` gives is known only when the page renders.
+            if attrs.any(x -> vyxDyn(x) && x.name.text == "rel") == false
+                    && vhValue(attrs, "rel").toAsciiLower().contains("noreferrer") == false {
+                out.push(vhFound(
+                    src,
+                    v.at,
+                    "sec/blank-target",
+                    Warning,
+                    "`target=\"_blank\"` hands the new document this page's referrer; add `rel=\"noopener noreferrer\"`",
+                ))
             }
         }
         // sec/inline-style (`html-validate` `no-inline-style`). `style-src
         // 'unsafe-inline'` covers the whole page. Static only: a `:style` holds a
         // computed value no class can hold.
         if vyxEvt(a) == false && vyxDyn(a) == false && a.name.text == "style" {
-            out.push(Finding {
-                code: "sec/inline-style",
-                dflt: Error,
-                line: v.line,
-                col: v.col,
-                message: "`style` is an inline style, so the page needs `style-src 'unsafe-inline'`; move the declarations to a class in the sheet",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "sec/inline-style",
+                Error,
+                "`style` is an inline style, so the page needs `style-src 'unsafe-inline'`; move the declarations to a class in the sheet",
+            ))
         }
         // a11y/aria-name. The ARIA vocabulary is closed, so an unknown `aria*`
         // name is a typo, and browsers ignore it silently. Bound names count too.
         if vyxEvt(a) == false
                 && a.name.text.startsWith("aria")
                 && spec.aria.includes(a.name.text) == false {
-            out.push(Finding {
-                code: "a11y/aria-name",
-                dflt: Warning,
-                line: v.line,
-                col: v.col,
-                message: "`\{a.name.text}` is not an ARIA attribute \u{2014} a typo? The vocabulary is closed, and a misspelled name is silently ignored",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "a11y/aria-name",
+                Warning,
+                "`\{a.name.text}` is not an ARIA attribute \u{2014} a typo? The vocabulary is closed, and a misspelled name is silently ignored",
+            ))
         }
         // html/deprecated-attr (`html-validate` `no-deprecated-attr`, `"error"`).
         // The table is keyed by tag and attribute together: `align` is removed on
         // `<td>` and was never on `<span>`.
         if vyxEvt(a) == false && specHas(el.removedAttrs, a.name.text) {
-            out.push(Finding {
-                code: "html/deprecated-attr",
-                dflt: Error,
-                line: v.line,
-                col: v.col,
-                message: "`\{a.name.text}` on `<\{tag}>` was removed from HTML; the platform may ignore it \u{2014} write CSS or current markup",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "html/deprecated-attr",
+                Error,
+                "`\{a.name.text}` on `<\{tag}>` was removed from HTML; the platform may ignore it \u{2014} write CSS or current markup",
+            ))
         }
         // html/attr-name. Names only, not values. A name that is not global, not
         // the element's own, and not in a space with its own rule is a typo or a
@@ -873,85 +1014,71 @@ fn vhElemRules(
                 && spec.attrs.includes(a.name.text) == false
                 && specHas(el.attrs, a.name.text) == false
                 && specHas(el.removedAttrs, a.name.text) == false {
-            out.push(Finding {
-                code: "html/attr-name",
-                dflt: Warning,
-                line: v.line,
-                col: v.col,
-                message: "`\{a.name.text}` is not an attribute of `<\{tag}>` \u{2014} a typo, or an attribute that belongs on another element?",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "html/attr-name",
+                Warning,
+                "`\{a.name.text}` is not an attribute of `<\{tag}>` \u{2014} a typo, or an attribute that belongs on another element?",
+            ))
         }
         // a11y/autoplay (`html-validate` `no-autoplay`, WCAG 1.4.2). The
         // attribute is present in either spelling.
         if vyxEvt(a) == false && a.name.text == "autoplay" && (tag == "audio" || tag == "video") {
-            out.push(Finding {
-                code: "a11y/autoplay",
-                dflt: Error,
-                line: v.line,
-                col: v.col,
-                message: "`autoplay` starts this `<\{tag}>` before the reader asks; drop it, and let them press play",
-            })
+            out.push(vhFound(
+                src,
+                v.at,
+                "a11y/autoplay",
+                Error,
+                "`autoplay` starts this `<\{tag}>` before the reader asks; drop it, and let them press play",
+            ))
         }
-    }
-
-    // html/entity-in-text. `.vyx` text is emitted escaped, so no reference ever
-    // decodes: `&nbsp;` shows those bytes. So no entity table is needed.
-    // Anchored at the element, because a text node carries no position.
-    let ent = vhEntityInText(kids)
-    if ent != "" {
-        out.push(Finding {
-            code: "html/entity-in-text",
-            dflt: Warning,
-            line: aLine,
-            col: aCol,
-            message: "`\{ent}` is not decoded here \u{2014} text is emitted escaped, so the page shows those bytes literally; write the character itself",
-        })
     }
 
     // a11y/img-alt. `alt=""` counts: an empty alt marks the image decorative.
     if vhNeedsAlt(tag, attrs) && vhHas(attrs, "alt") == false {
-        out.push(Finding {
-            code: "a11y/img-alt",
-            dflt: Warning,
-            line: aLine,
-            col: aCol,
-            message: "`<\{tag}>` has no `alt`; describe the image, or write `alt=\"\"` if it is decorative",
-        })
+        out.push(vhFound(
+            src,
+            tagAt,
+            "a11y/img-alt",
+            Warning,
+            "`<\{tag}>` has no `alt`; describe the image, or write `alt=\"\"` if it is decorative",
+        ))
     }
     // perf/img-size. Without both `width` and `height` the browser cannot
     // reserve the box, and the image shifts the layout when it loads.
     if tag == "img" && (vhHas(attrs, "width") == false || vhHas(attrs, "height") == false) {
-        out.push(Finding {
-            code: "perf/img-size",
-            dflt: Warning,
-            line: aLine,
-            col: aCol,
-            message: "`<img>` has no `width` and `height`; the box cannot be reserved, so the page shifts when it loads",
-        })
+        out.push(vhFound(
+            src,
+            tagAt,
+            "perf/img-size",
+            Warning,
+            "`<img>` has no `width` and `height`; the box cannot be reserved, so the page shifts when it loads",
+        ))
     }
     // a11y/click-target. A `role` or a `tabindex` means the author handled it.
     if vhHasEvent(attrs, "click") && specFlag(el.operable) == false {
         if vhHas(attrs, "role") == false && vhHas(attrs, "tabindex") == false {
-            out.push(Finding {
-                code: "a11y/click-target",
-                dflt: Warning,
-                line: aLine,
-                col: aCol,
-                message: "`@click` on `<\{tag}>` is not reachable by keyboard; use `<button>`, or add `role` and `tabindex`",
-            })
+            out.push(vhFound(
+                src,
+                tagAt,
+                "a11y/click-target",
+                Warning,
+                "`@click` on `<\{tag}>` is not reachable by keyboard; use `<button>`, or add `role` and `tabindex`",
+            ))
         }
     }
     // a11y/control-name. Fires only on empty or whitespace children: any other
     // child may be the name.
     if vhNamedByContent(tag) && inCall == false && vhHasContent(kids) == false {
         if vhHasAny(attrs, "aria-label", "aria-labelledby", "title") == false {
-            out.push(Finding {
-                code: "a11y/control-name",
-                dflt: Warning,
-                line: aLine,
-                col: aCol,
-                message: "`<\{tag}>` is empty, so it has no accessible name; give it text or an `aria-label`",
-            })
+            out.push(vhFound(
+                src,
+                tagAt,
+                "a11y/control-name",
+                Warning,
+                "`<\{tag}>` is empty, so it has no accessible name; give it text or an `aria-label`",
+            ))
         }
     }
     // a11y/input-label. A control with no `id` cannot be reached by a
@@ -960,70 +1087,70 @@ fn vhElemRules(
     if vhIsNameable(tag, attrs) && inLabel == false {
         if vhHasAny(attrs, "aria-label", "aria-labelledby", "title") == false
                 && vhHas(attrs, "id") == false {
-            out.push(Finding {
-                code: "a11y/input-label",
-                dflt: Warning,
-                line: aLine,
-                col: aCol,
-                message: "`<\{tag}>` has no accessible name and no `id` for a `<label for>` to reach; wrap it in a `<label>` or add `aria-label`",
-            })
+            out.push(vhFound(
+                src,
+                tagAt,
+                "a11y/input-label",
+                Warning,
+                "`<\{tag}>` has no accessible name and no `id` for a `<label for>` to reach; wrap it in a `<label>` or add `aria-label`",
+            ))
         }
     }
     // a11y/button-type. A `<button>` in a `<form>` submits it, so a `@click`
     // button also navigates. Outside a form, or with no handler, it is harmless.
     if tag == "button" && inForm && vhHas(attrs, "type") == false && vhAnyEvent(attrs) {
-        out.push(Finding {
-            code: "a11y/button-type",
-            dflt: Warning,
-            line: aLine,
-            col: aCol,
-            message: "`<button>` in a `<form>` submits it by default; write `type=\"button\"` next to the `@click`",
-        })
+        out.push(vhFound(
+            src,
+            tagAt,
+            "a11y/button-type",
+            Warning,
+            "`<button>` in a `<form>` submits it by default; write `type=\"button\"` next to the `@click`",
+        ))
     }
     // a11y/th-scope (`html-validate` `wcag/h63`). Without `scope` a screen reader
     // guesses the header from the table's shape, wrongly once the table has both
     // a header row and a header column.
     if tag == "th" && vhHas(attrs, "scope") == false {
-        out.push(Finding {
-            code: "a11y/th-scope",
-            dflt: Error,
-            line: aLine,
-            col: aCol,
-            message: "`<th>` has no `scope`; write `scope=\"col\"` for a column header or `scope=\"row\"` for a row header",
-        })
+        out.push(vhFound(
+            src,
+            tagAt,
+            "a11y/th-scope",
+            Error,
+            "`<th>` has no `scope`; write `scope=\"col\"` for a column header or `scope=\"row\"` for a row header",
+        ))
     }
     // html/input-type (`html-validate` `no-implicit-input-type`). A missing
     // `type` is a text box, seldom what the author meant.
     if tag == "input" && vhHas(attrs, "type") == false {
-        out.push(Finding {
-            code: "html/input-type",
-            dflt: Error,
-            line: aLine,
-            col: aCol,
-            message: "`<input>` has no `type`, so the browser makes it `text`; write the type you mean",
-        })
+        out.push(vhFound(
+            src,
+            tagAt,
+            "html/input-type",
+            Error,
+            "`<input>` has no `type`, so the browser makes it `text`; write the type you mean",
+        ))
     }
     // html/void-content. `.vyx` accepts `<img>x</img>`, but a browser renders
     // `<img>x`: the content leaves the element.
     if specFlag(el.void) && vhHasContent(kids) {
-        out.push(Finding {
-            code: "html/void-content",
-            dflt: Error,
-            line: aLine,
-            col: aCol,
-            message: "`<\{tag}>` is a void element and takes no children; write `<\{tag}/>` and put the content after it",
-        })
+        out.push(vhFound(
+            src,
+            tagAt,
+            "html/void-content",
+            Error,
+            "`<\{tag}>` is a void element and takes no children; write `<\{tag}/>` and put the content after it",
+        ))
     }
     // sec/require-sri. A script or sheet from another host runs with this page's
     // privileges; `integrity` stops a tampered payload.
     if vhSriUrlAttr(tag, attrs) != "" && vhHas(attrs, "integrity") == false {
-        out.push(Finding {
-            code: "sec/require-sri",
-            dflt: Error,
-            line: aLine,
-            col: aCol,
-            message: "`<\{tag} \{vhSriUrlAttr(tag, attrs)}>` loads from another host with no `integrity`; add the sha384 hash that host publishes",
-        })
+        out.push(vhFound(
+            src,
+            tagAt,
+            "sec/require-sri",
+            Error,
+            "`<\{tag} \{vhSriUrlAttr(tag, attrs)}>` loads from another host with no `integrity`; add the sha384 hash that host publishes",
+        ))
     }
 }
 
@@ -1141,47 +1268,6 @@ fn vhSlice(s: String, from: Int64, to: Int64) -> String {
     }
 }
 
-/// The first `&name;` or `&#digits;` in an element's direct text children, or
-/// `""`. Nested elements report their own text.
-fn vhEntityInText(kids: Array<vx.VyxNode>) -> String {
-    for k in kids {
-        if let vx.VyxNodeVyxText(t) = k {
-            let hit = vhEntityIn(t.value.text)
-            if hit != "" {
-                return hit
-            }
-        }
-    }
-    return ""
-}
-
-/// The first `&<name-or-#digits>;` in `s`, or `""`.
-fn vhEntityIn(s: String) -> String {
-    let n = s.byteLength
-    let mut i = 0
-    while i < n {
-        if s[i] == '&' && i + 2 < n {
-            let b = s[i + 1]
-            if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '#' {
-                let mut e = i + 2
-                while e < n
-                        && ((s[e] >= 'a' && s[e] <= 'z')
-                            || (s[e] >= 'A' && s[e] <= 'Z')
-                            || (s[e] >= '0' && s[e] <= '9')) {
-                    e = e + 1
-                }
-                if e < n && s[e] == ';' && e > i + 1 {
-                    return s.substring(i, e + 1)
-                }
-                i = e
-                continue
-            }
-        }
-        i = i + 1
-    }
-    return ""
-}
-
 /// `onclick` -> `click`, for the message that names the replacement.
 fn vhEventOf(name: String) -> String {
     return vhSlice(name, 2, name.byteLength)
@@ -1253,33 +1339,6 @@ fn vhNodeHasContent(n: vx.VyxNode) -> Bool {
         return t.value.text.trimAscii() != ""
     }
     return true
-}
-
-/// The place of the attribute `name`, or `otherwise` when it is absent.
-fn vhMarkOf(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String, otherwise: VhMark) -> VhMark {
-    for a in attrs {
-        if vyxEvt(a) == false && a.name.text == name {
-            let v = vyxAttrValue(ba, a)
-            return VhMark { line: v.line, col: v.col }
-        }
-    }
-    return otherwise.copy()
-}
-
-/// The first attribute's line, or `line` when there is none. An element has no column
-/// here, and the first attribute is on the tag.
-fn vhAnchorLine(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, line: Int64) -> Int64 {
-    for a in attrs {
-        return vyxAttrValue(ba, a).line
-    }
-    return line
-}
-
-fn vhAnchorCol(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>) -> Int64 {
-    for a in attrs {
-        return vyxAttrValue(ba, a).col
-    }
-    return 1
 }
 
 /// The reports `vhCheck` writes, as text a test can read.
@@ -1473,7 +1532,7 @@ gen fn paired(part: String, page: String, dir: String, script: String) -> String
         if dir == "." || script != "" { "" } else { dir.copy() },
     ))
     return findingsText(
-        earned(noPolicy(), set[1].src, vhFindings(noPolicy(), spec, set, 1)),
+        earned(noPolicy(), set[1].src.text, vhFindings(noPolicy(), spec, set, 1)),
         "Page.vyx",
     )
 }
@@ -1533,6 +1592,32 @@ test "a component's static id fires where the page repeats the component" {
     assert(beside(field, "<div><Part/></div>") == "")
 }
 
+test "an id that a call gives fires where the page has it twice" {
+    let menu = "<div popover=\"auto\" :id=\"id\"><slot/></div>"
+    let row = "<ul><li v-for=\"o in orders\" :key=\"o.id\">"
+    assert(
+        beside(menu, row + "<Part id=\"actions\">x</Part></li></ul>").contains(
+            "`id=\"actions\"` on `<div>` (from `<Part>`) is not unique: a `v-for` renders it once per row; give each call a value of its own",
+        ),
+    )
+    assert(beside(menu, row + "<Part :id=\"o.id\">x</Part></li></ul>") == "")
+    assert(
+        beside(menu, "<div><Part id=\"a\">x</Part><Part id=\"a\">y</Part></div>").contains(
+            "another element of this page has it",
+        ),
+    )
+    assert(
+        beside(menu, "<div><Part id=\"a\">x</Part><b id=\"a\">y</b></div>").contains("a11y/dup-id"),
+    )
+    assert(beside(menu, "<div><Part id=\"a\">x</Part><Part id=\"b\">y</Part></div>") == "")
+    let field = "<button type=\"button\" :id=\"name\">x</button>"
+    assert(
+        beside(field, "<div><Part name=\"city\"/><Part name=\"city\"/></div>").contains(
+            "`id=\"city\"` on `<button>`",
+        ),
+    )
+}
+
 test "a child is judged in the slot it fills, and a fallback where it stands" {
     let part = "<section><p><slot name=\"line\"/></p><slot><li>none</li></slot></section>"
     assert(beside(part, "<Part><b slot=\"line\">x</b><div>y</div></Part>") == "")
@@ -1573,6 +1658,37 @@ test "a component that calls itself is walked once" {
     assert(beside("<div><Part/></div>", "<Part/>") == "")
 }
 
+test "a fault in a component that a page holds twice is found in each place" {
+    let spec = htmlSpec()
+    let mut set: Array<VhTree> = []
+    let inner = "<div><Leaf/><Leaf/></div>"
+    set.push(vhTree(
+        spec,
+        "Leaf",
+        ".",
+        "<template><button type=\"button\">x</button></template>",
+        "",
+    ))
+    set.push(vhTree(spec, "Twice", ".", "<template>\{inner}</template>", ""))
+    set.push(vhTree(
+        spec,
+        "Fork",
+        ".",
+        "<template><i><b v-if=\"on\"><slot/></b><a v-else href=\"/\"><slot/></a></i></template>",
+        "",
+    ))
+    let page = "<template>\n<section>\n<Twice/>\n<a href=\"/\"><Twice/></a>\n<Fork><Twice/></Fork>\n</section>\n</template>"
+    set.push(vhTree(spec, "Page", ".", page, ""))
+    let said = findingsText(vhFindings(noPolicy(), spec, set, 3), "Page.vyx")
+    assert(said.contains("Page.vyx:3:") == false)
+    assert(said.contains(
+        "Page.vyx:4:13 html/content-model: `<button>` (from `<Leaf>`) is inside `<a>`",
+    ))
+    assert(said.contains(
+        "Page.vyx:5:7 html/content-model: `<button>` (from `<Leaf>`) is inside `<a>` (from `<Fork>`)",
+    ))
+}
+
 test "target=_blank without noreferrer fires" {
     assert(fires("<a href=\"/x\" target=\"_blank\">x</a>", "sec/blank-target"))
     assert(
@@ -1582,6 +1698,9 @@ test "target=_blank without noreferrer fires" {
         ) == false,
     )
     assert(fires("<a href=\"/x\" target=\"_self\">x</a>", "sec/blank-target") == false)
+    assert(
+        fires("<a href=\"/x\" target=\"_blank\" :rel=\"r\">x</a>", "sec/blank-target") == false,
+    )
 }
 
 test "an empty control fires; content or an aria-label names it" {
@@ -1720,18 +1839,6 @@ test "an attribute foreign to its element fires; every owned space does not" {
     assert(fires("<buton type=\"button\">x</buton>", "html/attr-name") == false)
 }
 
-test "an entity in text fires; plain text, a bare ampersand and interpolation do not" {
-    assert(fires("<p>a &nbsp; b</p>", "html/entity-in-text"))
-    assert(fires("<p>dash &mdash; dash</p>", "html/entity-in-text"))
-    assert(fires("<p>em &#8212; em</p>", "html/entity-in-text"))
-    assert(fires("<p>salt &amp; pepper</p>", "html/entity-in-text"))
-    // A bare `&` is escaped; nothing to say.
-    assert(fires("<p>salt & pepper</p>", "html/entity-in-text") == false)
-    assert(fires("<p>plain text</p>", "html/entity-in-text") == false)
-    // `& then;` with a space is not a reference shape.
-    assert(fires("<p>now & then; later</p>", "html/entity-in-text") == false)
-}
-
 test "a waiver that waives nothing fires; one that earns its keep does not" {
     // This marker covers a11y/tabindex-positive on the line below, so it is used.
     let used = checkText(
@@ -1826,7 +1933,19 @@ test "configuration turns a rule off and moves another to error" {
     }
     let out = checkText(p, "<template>\n<img src=\"/a.png\"/>\n</template>\n", "T.vyx")
     assert(out.contains("perf/img-size") == false)
-    assert(out.contains("error T.vyx:2:11 a11y/img-alt:"))
+    assert(out.contains("error T.vyx:2:1 a11y/img-alt:"))
+}
+
+test "a marker above a tag of several lines covers the whole tag" {
+    let tag = "<img\n  src=\"/a.png\"\n  tabindex=\"2\"\n  alt=\"x\"\n/>"
+    assert(checkOf(tag).contains("T.vyx:2:1 perf/img-size"))
+    assert(checkOf(tag).contains("T.vyx:4:13 a11y/tabindex-positive"))
+    let sized = checkOf("<!-- vyrn-ignore perf/img-size: css sizes it -->\n" + tag)
+    assert(sized.startsWith("warning T.vyx:5:13 a11y/tabindex-positive"))
+    assert(sized.contains("perf/") == false)
+    let ordered = checkOf("<!-- vyrn-ignore a11y/tabindex-positive: a tour -->\n" + tag)
+    assert(ordered.startsWith("warning T.vyx:3:1 perf/img-size"))
+    assert(ordered.contains("tabindex-") == false)
 }
 
 test "a template that does not parse earns no advice" {

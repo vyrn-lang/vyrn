@@ -96,12 +96,12 @@ fn emit_gen_shows_the_synthesized_component_module() {
         "keyed push:\n{src}"
     );
     assert!(
-        src.contains("kr_0_f.push(row(\n            it,\n        ))"),
+        src.contains("vyxKr_0_f.push(row(\n            it,\n        ))"),
         "internal component call:\n{src}"
     );
 
     assert!(
-        src.contains("let kr_2_a1: Attr = On(\"click\", vyxEvent.onMouse(event -> {\n        let item = kr_2_a1_item\n        removeRow(item.id)\n    }))"),
+        src.contains("let vyxKr_2_a1: Attr = On(\"click\", vyxEvent.onMouse(event -> {\n        let item = vyxKr_2_a1_item\n        removeRow(item.id)\n    }))"),
         "event lowering:\n{src}"
     );
     assert!(
@@ -293,6 +293,11 @@ fn a_component_event_fills_a_function_prop() {
             "cevtwice",
             "@pick=\"take(event)\" :onPick=\"take\"",
             "`:onPick` gives it too",
+        ),
+        (
+            "cevboth",
+            "@pick=\"take(event)\" @pick=\"take(1)\"",
+            "`<Item>` is given its prop `onPick` twice",
         ),
     ] {
         let dir = scratch(tag);
@@ -1875,7 +1880,7 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
     );
     write(
         &dir.join("comp/Widget.vyx"),
-        "<template>\n<p class=\"used linked globbed missing\"><b :class='\"lit\"'>x</b></p>\n</template>\n\
+        "<template>\n<p class=\"used linked globbed missing\n  \u{e9}t\u{e9} gone\"><b :class='\"lit\"'>x</b></p>\n</template>\n\
          <style>\n.used { a: b; }\n.lit { a: b; }\n.spare { a: b; }\n.used :global(.child) { a: b; }\n</style>\n",
     );
     write(
@@ -1894,11 +1899,16 @@ fn a_style_block_warns_of_undefined_classes_and_unused_rules() {
         out.contains("Widget.vyx:2:31: warning: no stylesheet defines the class `missing`"),
         "{out}"
     );
+    // A word is found at its own line, and its column counts characters.
     assert!(
-        out.contains("Widget.vyx:7:1: warning: the rule for `.spare` styles nothing"),
+        out.contains("Widget.vyx:3:7: warning: no stylesheet defines the class `gone`"),
         "{out}"
     );
-    assert_eq!(out.matches("warning:").count(), 2, "{out}");
+    assert!(
+        out.contains("Widget.vyx:8:1: warning: the rule for `.spare` styles nothing"),
+        "{out}"
+    );
+    assert_eq!(out.matches("warning:").count(), 4, "{out}");
 }
 
 /// A project of `<Btn>` and a page that calls it with `call` as its whole markup.
@@ -2595,7 +2605,7 @@ fn a_table_names_itself_its_columns_and_its_rows() {
         "uikittable",
         "std/uikit",
         "import { TableRow } from \"std/uikit\"",
-        r#"<Table caption="Plans" :columns='["Plan", "Seats"]' :rows='[TableRow { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
+        r#"<Table caption="Plans" :columns='["Plan", "Plan"]' :rows='[TableRow { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
     );
     assert!(ok, "{out}");
     for part in [
@@ -2607,6 +2617,10 @@ fn a_table_names_itself_its_columns_and_its_rows() {
     ] {
         assert!(out.contains(part), "no {part} in {out}");
     }
+    assert!(
+        !out.contains(r#"data-key="Plan""#),
+        "two columns of one key in {out}"
+    );
 }
 
 #[test]
@@ -2823,4 +2837,224 @@ fn main() -> Int64 {
             r#"<noscript><img alt="&lt;/noscript&gt;&lt;b&gt;" title="{u}" class="{u}" id="{u}"><i data-key="{u}"></i></noscript>"#
         )
     );
+}
+
+/// What the component `source` renders, or what the compiler says of it.
+fn html_of(tag: &str, source: &str) -> (bool, String) {
+    let dir = scratch(tag);
+    write(&dir.join("comp/Widget.vyx"), source);
+    write(
+        &dir.join("app.vyrn"),
+        "import { components } from \"std/vyx\"\n\
+         import { widget } from components(\"./comp\")\n\
+         import { toHtmlString } from \"std/html\"\n\
+         import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(toHtmlString(widget()))\n    return 0\n}\n",
+    );
+    run_app(&dir)
+}
+
+/// Each template renders the text a browser shows for the same HTML.
+#[test]
+fn the_space_between_words_reaches_the_page() {
+    for (markup, html) in [
+        ("<p>{{ 1 }}\n   {{ 2 }}</p>", "<p>1 2</p>"),
+        ("<p>{{ 1 }}\n   <b>x</b>\n</p>", "<p>1 <b>x</b></p>"),
+        (
+            "<p>\n  <b>x</b>\n  <i>y</i>\n</p>",
+            "<p><b>x</b><i>y</i></p>",
+        ),
+        (
+            "<p>\n  <!-- c -->\n  <b>x</b>\n  <!-- c -->\n  <i>y</i>\n</p>",
+            "<p><b>x</b><i>y</i></p>",
+        ),
+        (
+            "<pre>\na {\n    <b>b</b>(1)\n}\n</pre>",
+            "<pre>a {\n    <b>b</b>(1)\n}\n</pre>",
+        ),
+        ("<pre><i>a\n  b</i>\n</pre>", "<pre><i>a\n  b</i>\n</pre>"),
+        (
+            "<textarea> a\n  b</textarea>",
+            "<textarea> a\n  b</textarea>",
+        ),
+    ] {
+        let (ok, out) = html_of("space", &format!("<template>\n{markup}\n</template>\n"));
+        assert!(ok, "{markup}:\n{out}");
+        assert_eq!(out, format!("{html}\n"), "{markup}");
+    }
+}
+
+/// A page keeps the first of two attributes of one name, so the second must join it or be
+/// refused, and a directive that nothing reads is refused too.
+#[test]
+fn every_attribute_of_a_tag_counts_or_is_refused() {
+    const SCRIPT: &str = "<script>\nfn c() -> String { return \"b\" }\n</script>\n";
+    for (markup, says) in [
+        (
+            "<p class=\"a\" :class=\"c()\"></p>",
+            "<p class=\"a b\"></p>",
+        ),
+        (
+            "<div><p :class=\"c()\" id=\"i\" class=\"a\"></p></div>",
+            "<div><p class=\"b a\" id=\"i\"></p></div>",
+        ),
+        (
+            "<p\n href=\"/x\"\n :href=\"c()\"></p>",
+            "Widget.vyx:8:1: `href` is given twice",
+        ),
+        (
+            "<p class=\"a\" class=\"b\"></p>",
+            "Widget.vyx:6:1: `class` is given twice",
+        ),
+        (
+            "<input v-model=\"c()\"/>",
+            "Widget.vyx:6:1: `v-model` is no directive",
+        ),
+    ] {
+        let source = format!("{SCRIPT}\n<template>\n{markup}\n</template>\n");
+        let (ok, out) = html_of("attrs", &source);
+        assert_eq!(ok, says.starts_with('<'), "{markup}:\n{out}");
+        assert!(out.contains(says), "{markup}:\n{out}");
+    }
+}
+
+/// Text is escaped, so a page would show the letters of a reference to a character.
+#[test]
+fn a_reference_to_a_character_is_refused_where_it_stands() {
+    for (markup, says) in [
+        (
+            "<p>a\n b&nbsp;c</p>",
+            "Widget.vyx:3:3: `&nbsp;` would stand",
+        ),
+        (
+            "<p title=\"a &#8212; b\"></p>",
+            "Widget.vyx:2:13: `&#8212;` would",
+        ),
+        ("<p>{{ \"&nbsp;\" }}</p>", "<p>&amp;nbsp;</p>"),
+        (
+            "<p>a & b; c &d e; &; &#;</p>",
+            "<p>a &amp; b; c &amp;d e; &amp;; &amp;#;</p>",
+        ),
+        ("<p :title='\"&lt;\"'></p>", "<p title=\"&amp;lt;\"></p>"),
+    ] {
+        let (ok, out) = html_of("ref", &format!("<template>\n{markup}\n</template>\n"));
+        assert_eq!(ok, says.starts_with('<'), "{markup}:\n{out}");
+        assert!(out.contains(says), "{markup}:\n{out}");
+    }
+}
+
+/// A quote ends the text of an attribute. In code a backslash keeps one, as in Vyrn.
+#[test]
+fn a_backslash_in_the_text_of_an_attribute_is_a_backslash() {
+    for (markup, says) in [
+        (r#"<input value="C:\"/>"#, r#"<input value="C:\">"#),
+        (
+            r#"<p title='\' id="a\b">x</p>"#,
+            r#"<p title="\" id="a\b">x</p>"#,
+        ),
+        (
+            r#"<div><template title="\">a</template></div>"#,
+            r#"<div><template title="\">a</template></div>"#,
+        ),
+        (
+            r#"<p :title='"a \" > </template>"'>x</p>"#,
+            r#"<p title="a &quot; &gt; &lt;/template&gt;">x</p>"#,
+        ),
+        (
+            r#"<p title="say \"hi\"">x</p>"#,
+            "Widget.vyx:2:1: an attribute name is expected here",
+        ),
+    ] {
+        let (ok, out) = html_of("slash", &format!("<template>\n{markup}\n</template>\n"));
+        assert_eq!(ok, says.starts_with('<'), "{markup}:\n{out}");
+        assert!(out.contains(says), "{markup}:\n{out}");
+    }
+}
+
+/// The module keeps a component beside names of its own. An author's name that could meet
+/// one is refused where it stands, and any other works.
+#[test]
+fn the_names_of_a_component_meet_none_of_the_module() {
+    let list = |v: &str| {
+        format!(
+            "<p @click=\"state.n = 1\"><b v-for=\"{v} in [7]\" :key=\"{v}\">{{{{ {v} }}}}</b></p>"
+        )
+    };
+    for (script, markup, says) in [
+        ("state { n: Int64 = 0 }", list("kr"), "<b data-key=\"7\">7</b>"),
+        ("state { n: Int64 = 0 }", list("k"), "<b data-key=\"7\">7</b>"),
+        (
+            "state { n: Int64 = 0 }",
+            list("state"),
+            "Widget.vyx:5:35: a `v-for` names its item `state`",
+        ),
+        (
+            "",
+            list("fn"),
+            "Widget.vyx:5:35: a `v-for` names its item `fn`, and `fn` is a word of the language",
+        ),
+        (
+            "",
+            list("vyxHtml"),
+            "Widget.vyx:5:35: a `v-for` names its item `vyxHtml`, and a name that starts with `vyx`",
+        ),
+        (
+            "props { children: String = \"\" }",
+            "<p><slot/></p>".into(),
+            "Widget.vyx:2:9: a `props` entry is named `children`, and the view calls what fills its slot",
+        ),
+        (
+            "props { match: String = \"\" }",
+            "<p></p>".into(),
+            "Widget.vyx:2:9: a `props` entry is named `match`, and `match` is a word of the language",
+        ),
+    ] {
+        let source = format!("<script>\n{script}\n</script>\n<template>\n{markup}\n</template>\n");
+        let (ok, out) = html_of("names", &source);
+        assert_eq!(ok, says.starts_with('<'), "{script} {markup}:\n{out}");
+        assert!(out.contains(says), "{script} {markup}:\n{out}");
+    }
+    let dir = scratch("names");
+    write(
+        &dir.join("comp/Widget.vyx"),
+        "<template><p></p></template>\n",
+    );
+    write(
+        &dir.join("comp/Match.vyx"),
+        "<template><p></p></template>\n",
+    );
+    write(&dir.join("app.vyrn"), APP);
+    let (_, out) = run_app(&dir);
+    let says =
+        "the view of `Match.vyx` is a function `match`, and `match` is a word of the language";
+    assert!(out.contains(says), "{out}");
+}
+
+/// Two rules of one weight, the later wins: the caller's class over the component's own.
+#[test]
+fn a_rule_of_the_caller_stands_after_those_of_the_component() {
+    let dir = scratch("sheet");
+    write(
+        &dir.join("comp/kit/Btn.vyx"),
+        "<template>\n<button class=\"b\"><slot/></button>\n</template>\n<style>\n.b { color: red; }\n</style>\n",
+    );
+    write(
+        &dir.join("comp/Widget.vyx"),
+        "<script>\nimport * as kit from components(\"./kit\")\nimport { components } from \"std/vyx\"\n</script>\n\
+         <template>\n<p><kit.Btn class=\"wide\">x</kit.Btn></p>\n</template>\n<style>\n.wide { color: blue; }\n</style>\n",
+    );
+    write(
+        &dir.join("app.vyrn"),
+        "import { components } from \"std/vyx\"\n\
+         import { vyxCss } from components(\"./comp\")\n\
+         import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(String.join(vyxCss(), \"\"))\n    return 0\n}\n",
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    let at = |color: &str| {
+        out.find(color)
+            .unwrap_or_else(|| panic!("no {color}:\n{out}"))
+    };
+    assert!(at("blue") > at("red"), "{out}");
 }

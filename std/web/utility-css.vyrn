@@ -1,7 +1,7 @@
 /// Theme-derived utility classes as a checked type. `utilityCss(theme)` reads
 /// a flat `theme.json` at generation time and returns a module with `UtilityClass`
-/// (one class; finite, so the LSP completes it), `UtilityClasses` (space-separated
-/// classes), `cls(c: UtilityClasses) -> Attr`, and `css() -> String`, the baked stylesheet.
+/// (one class; finite, so the LSP completes it), `UtilityClasses` (classes with
+/// whitespace between them, or none), `cls(c: UtilityClasses) -> Attr`, and `css() -> String`, the baked stylesheet.
 /// A literal passed to `cls` is checked against `UtilityClasses` at compile time.
 ///
 /// ```vyrn
@@ -22,10 +22,11 @@
 /// }
 /// ```
 ///
-/// `radius.DEFAULT` drives the bare `rounded`. Safelisted names join the type
+/// Breakpoints may stand in any order. `radius.DEFAULT` drives the bare `rounded`. Safelisted names join the type
 /// but get no CSS rule. An unknown top-level key, a non-string leaf, an unsafe
 /// class name or an unsafe CSS value fails generation, naming the offender.
 
+import { isNone } from "std/option"
 import { Scanner } from "std/generator/text-scanner"
 import { Json, JsonField, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/json/reader"
@@ -57,65 +58,13 @@ fn twClassSafe(name: String) -> Bool {
 }
 
 /// A theme value is baked verbatim into a rule body and a `@media` query, so it
-/// must be a hex colour (`#` and 3, 4, 6 or 8 hex digits), a length (a digit or
-/// `.`, then digits, `.`, letters or `%`), or an ident (`[a-zA-Z][a-zA-Z0-9-]*`).
-/// Anything else, `rgb(...)` included, is refused.
+/// must be a hex colour (`#` and 3, 4, 6 or 8 hex digits), a number with a unit, `%` or
+/// neither, or an ident (`[a-zA-Z][a-zA-Z0-9-]*`). Anything else, `rgb(...)` included, is
+/// refused.
 fn twValueSafe(v: String) -> Bool {
-    let ba = bytes(v)
-    if ba.length == 0 {
-        return false
-    }
-    let first = ba[0]
-    if first == '#' {
-        let n = ba.length - 1
-        if n != 3 && n != 4 && n != 6 && n != 8 {
-            return false
-        }
-        let mut i = 1
-        while i < ba.length {
-            let b = ba[i]
-            let hex = (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
-            if hex == false {
-                return false
-            }
-            i = i + 1
-        }
-        return true
-    }
-    let digitStart = (first >= '0' && first <= '9') || first == '.'
-    if digitStart {
-        let mut i = 0
-        while i < ba.length {
-            let b = ba[i]
-            let ok = (b >= '0' && b <= '9')
-                || b == '.'
-                || (b >= 'a' && b <= 'z')
-                || (b >= 'A' && b <= 'Z')
-                || b == '%'
-            if ok == false {
-                return false
-            }
-            i = i + 1
-        }
-        return true
-    }
-    let alphaStart = (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')
-    if alphaStart {
-        let mut i = 0
-        while i < ba.length {
-            let b = ba[i]
-            let ok = (b >= 'a' && b <= 'z')
-                || (b >= 'A' && b <= 'Z')
-                || (b >= '0' && b <= '9')
-                || b == '-'
-            if ok == false {
-                return false
-            }
-            i = i + 1
-        }
-        return true
-    }
-    return false
+    return v =~ "#([0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})"
+        || v =~ "([0-9]+|[0-9]*\\.[0-9]+)([a-zA-Z]+|%)?"
+        || v =~ "[a-zA-Z][a-zA-Z0-9-]*"
 }
 
 /// Whether `v` is one CSS token with no whitespace and no `/* */` comment, read
@@ -522,6 +471,27 @@ fn twUnsafeValueErrors(theme: TwTheme, out: modify Array<String>) {
     }
 }
 
+/// The width `v` in pixels, with the 16 of an `em` that a `@media` query counts with.
+fn twWidth(v: String) -> Option<Float64> {
+    for unit in ["px", "rem", "em"] {
+        if v.endsWith(unit) {
+            let n = Float64.parse(v.substring(0, v.byteLength - unit.byteLength)) ?? -1.0
+            return if n < 0.0 { None } else if unit == "px" { Some(n) } else { Some(n * 16.0) }
+        }
+    }
+    return None
+}
+
+fn twUnknownWidthErrors(breakpoints: Array<TwPair>, out: modify Array<String>) {
+    for bp in breakpoints {
+        if isNone(twWidth(bp.value)) {
+            out.push(
+                "breakpoint `\{bp.token}` has the width `\{bp.value}` \u{2014} a width is a number of `px`, `rem` or `em`, because the wider of two breakpoints comes later in the sheet",
+            )
+        }
+    }
+}
+
 /// Escapes each `:` as `\:`, so `hover:bg-x` is a legal selector.
 fn twCssEscape(name: String) -> String {
     let ba = bytes(name)
@@ -572,11 +542,12 @@ fn twBlockLit(vocab: Array<TwClassDef>, prefix: String, lo: Int64, hi: Int64) ->
     return twBlockLit(vocab, prefix, lo, mid) + twBlockLit(vocab, prefix, mid, hi)
 }
 
-/// The base block, then one `@media (min-width: ...)` block per breakpoint.
+/// The base block, then one `@media (min-width: ...)` block per breakpoint, from the
+/// narrowest: where several hold, the last rule wins.
 fn twCssBody(vocab: Array<TwClassDef>, breakpoints: Array<TwPair>) -> String {
     let n = vocab.length * 3
     let mut body = twBlockLit(vocab, "", 0, n)
-    for bp in breakpoints {
+    for bp in breakpoints.sortBy(b -> twWidth(b.value) ?? 0.0) {
         body = body + "@media (min-width:" + bp.value + ") {\n"
         body = body + twBlockLit(vocab, bp.token + ":", 0, n)
         body = body + "}\n"
@@ -615,6 +586,33 @@ fn twTokenRegex(
     return out
 }
 
+/// A name that two keys of the theme give would have two rules, and each would undo a part of
+/// the other. `hover` and `focus` are prefixes before any breakpoint.
+fn twTwiceErrors(
+    vocab: Array<TwClassDef>,
+    breakpoints: Array<TwPair>,
+    out: modify Array<String>,
+) {
+    let mut seen: Map<String, Bool> = [:]
+    for c in vocab {
+        if seen.has(c.name) {
+            out.push(
+                "the theme derives the class `\{c.name}` twice, from two keys or from one that a utility has already \u{2014} rename the key",
+            )
+        }
+        seen[c.name.copy()] = true
+    }
+    let mut prefixes = ["hover", "focus"]
+    for bp in breakpoints {
+        if prefixes.includes(bp.token) {
+            out.push(
+                "the prefix `\{bp.token}:` is taken, so no breakpoint can have it \u{2014} rename the key",
+            )
+        }
+        prefixes.push(bp.token.copy())
+    }
+}
+
 /// Every check on a value, class name, safelisted name and breakpoint key.
 /// `twBuildModule`, the only producer of CSS and the token types, runs it first.
 fn twSheetSafetyErrors(
@@ -628,6 +626,8 @@ fn twSheetSafetyErrors(
     twUnsafeNameErrors(vocab, out)
     twUnsafeSafelistErrors(safelist, out)
     twUnsafeBreakpointErrors(breakpoints, out)
+    twUnknownWidthErrors(breakpoints, out)
+    twTwiceErrors(vocab, breakpoints, out)
     return out
 }
 
@@ -652,7 +652,8 @@ gen fn twBuildModule(
     }
     let token = twTokenRegex(vocab, breakpoints, safelist)
     let one = "(" + token + ")"
-    let many = "(" + token + "( " + token + ")*)"
+    let gap = "[ \t\r\n]"
+    let many = "(\{gap}*(\{token}(\{gap}+\{token})*)?\{gap}*)"
     let css = twCssBody(vocab, breakpoints)
     // UtilityClass is finite, so the LSP enumerates it for completion. cls copies
     // rather than consumes: the Attr outlives the call, and .vyx callers pass
@@ -820,6 +821,31 @@ test "twBuildCss is deterministic and puts media queries last" {
     assertEq(twBuildCss(v, twAxisOf(t, "breakpoints")), css)
 }
 
+test "the sheet has the breakpoints from the narrowest" {
+    let t = twParseTheme(
+        "{ \"breakpoints\": { \"lg\": \"1024px\", \"xl\": \"80em\", \"sm\": \"40rem\", \"md\": \"768.5px\" } }",
+    )
+    let parts = twCssBody([], twAxisOf(t, "breakpoints")).split("min-width:")
+    assertEq(
+        parts.map(p -> p.split(")")[0].copy()),
+        ["@media (", "40rem", "768.5px", "1024px", "80em"],
+    )
+}
+
+test "a breakpoint whose width cannot be compared is refused" {
+    for (width, ok) in [
+        ("640px", true),
+        ("0px", true),
+        ("50%", false),
+        ("wide", false),
+        ("px", false),
+    ] {
+        let mut e: Array<String> = []
+        twUnknownWidthErrors([TwPair { token: "sm", value: width.copy() }], e)
+        assertEq(e.length == 0, ok)
+    }
+}
+
 test "twTokenRegex factors the prefixes over the base alternation" {
     let t = twParseTheme(
         "{ \"colors\": { \"white\": \"#fff\" }, \"breakpoints\": { \"md\": \"768px\" } }",
@@ -888,6 +914,10 @@ test "twValueSafe accepts hex/length/ident and rejects injection" {
     assertEq(twValueSafe("rgb(0,0,0)"), false)
     assertEq(twValueSafe("0 1px 2px"), false)
     assertEq(twValueSafe(""), false)
+    assert(twValueSafe(".5em"))
+    for bad in ["12..3banana", "1.", ".", "1.2.3", "5%%", "1p2", "-1rem"] {
+        assertEq(twValueSafe(bad), false)
+    }
 }
 
 test "twCssValueSafe routes values through the std/generator/text-scanner single-token gate" {
@@ -916,6 +946,17 @@ test "twUnsafeValueErrors names a CSS-injecting leaf value by key" {
     let mut none: Array<String> = []
     twUnsafeValueErrors(ok, none)
     assertEq(none.length, 0)
+}
+
+test "a name that two keys give is refused" {
+    let t = twParseTheme(
+        "{ \"colors\": { \"sm\": \"#0f0\", \"center\": \"#f00\", \"a\": { \"b\": \"red\" }, \"a-b\": \"blue\" }, \"fontSize\": { \"sm\": \"1rem\" }, \"breakpoints\": { \"hover\": \"1px\" } }",
+    )
+    let found = twSheetSafetyErrors(t, twBuildVocab(t), twAxisOf(t, "breakpoints"), [])
+    assertEq(
+        found.map(e -> e.split("`")[1].copy()),
+        ["bg-a-b", "text-a-b", "border-a-b", "text-sm", "text-center", "hover:"],
+    )
 }
 
 test "twUnsafeBreakpointErrors names a forging breakpoint key" {

@@ -53,7 +53,9 @@
 //   data-spy            the link to the section being read gets aria-current="location",
 //                       and the box it scrolls in keeps it in view
 //
-// Every listener sits on the document, so markup that arrives later needs no setup.
+// Every listener sits on the document, so markup that arrives later needs no setup. What is drawn
+// here, such as the days of a month, is drawn at the start, after a navigation (`vyrn:nav-end`)
+// and after each change of a view that a program builds (`vyrn:view`).
 // A page that must not flash the default first sets the stored value itself, in <head>.
 // Without this file a menu and a dialog still open and close, the tabs are links to
 // their panes, and the copy and theme buttons are hidden.
@@ -95,11 +97,13 @@ function select(list, chosen) {
   }
 }
 
-// The hash wins, as it does for the CSS that shows a pane without this file.
-function syncTabs(root = document) {
-  const target = named(location.hash);
-  for (const list of root.querySelectorAll('[role="tablist"]')) {
+// The hash wins, as it does for the CSS that shows a pane without this file, but not over a choice
+// made since, which `fresh` leaves alone.
+function syncTabs(fresh) {
+  const hash = named(location.hash);
+  for (const list of document.querySelectorAll('[role="tablist"]')) {
     const tabs = tabsOf(list);
+    const target = fresh && tabs.some((t) => paneOf(t)?.hasAttribute("data-state")) ? null : hash;
     const chosen =
       (target && tabs.find((t) => paneOf(t)?.contains(target))) ||
       tabs.find((t) => t.getAttribute("aria-selected") === "true") ||
@@ -275,6 +279,11 @@ function menuKey(e, item) {
     e.preventDefault();
     return menu.hidePopover();
   }
+  // The browser presses a button with Space, and scrolls the page from a link.
+  if (e.key === " " && item.matches("a")) {
+    e.preventDefault();
+    return item.click();
+  }
   const items = itemsOf(menu);
   const at = items.indexOf(item);
   let to = moveBy(e.key, at, items.length, { vertical: true });
@@ -424,8 +433,12 @@ function drawTags(entry) {
   listAt(entry).replaceChildren(...tagsIn(heldBy(entry).value).map(row));
 }
 
+// A list that shows its tags is left alone, and with it the focus on one of them.
 function syncTags() {
-  for (const entry of document.querySelectorAll("[data-tags]")) drawTags(entry);
+  for (const entry of document.querySelectorAll("[data-tags]")) {
+    const shown = [...listAt(entry).querySelectorAll("[data-tag]")].map((button) => button.dataset.tag);
+    if (shown.join() !== tagsIn(heldBy(entry).value).join()) drawTags(entry);
+  }
 }
 
 function setTags(entry, tags, said, which) {
@@ -721,13 +734,14 @@ async function copy(btn) {
   const ok = await navigator.clipboard?.writeText(source.textContent.trim()).then(() => true, () => false);
   if (!ok) getSelection().selectAllChildren(source);
   const said = btn.getAttribute(ok ? "data-done" : "data-failed") ?? "";
-  const was = labels.get(btn) ?? { text: btn.textContent };
+  // The nodes themselves come back, because a program that shows them still writes to them.
+  const was = labels.get(btn) ?? { nodes: [...btn.childNodes] };
   clearTimeout(was.timer);
-  btn.textContent = said;
+  btn.replaceChildren(said);
   btn.setAttribute("data-state", ok ? "copied" : "failed");
   announce(said);
   was.timer = setTimeout(() => {
-    btn.textContent = was.text;
+    btn.replaceChildren(...was.nodes);
     btn.removeAttribute("data-state");
     labels.delete(btn);
   }, SPOKEN_MS);
@@ -810,12 +824,16 @@ const DAY_MS = 86400000;
 export const dayOf = (text) => (/^\d{4}-\d\d-\d\d$/.test(text) ? Date.parse(text) : NaN);
 export const textOf = (day) => new Date(day).toISOString().slice(0, 10);
 
+// The day `date` of the `month`, counted from 0, of `year`. `Date.UTC` reads the years 0 to 99 as
+// those from 1900, and a date field holds such a year while one is typed.
+const utcDay = (year, month, date) => new Date(0).setUTCFullYear(year, month, date);
+
 // `day` moved by `months`, held to the length of the month it comes to.
 export function addMonths(day, months) {
   const from = new Date(day);
-  const first = Date.UTC(from.getUTCFullYear(), from.getUTCMonth() + months, 1);
+  const first = utcDay(from.getUTCFullYear(), from.getUTCMonth() + months, 1);
   const to = new Date(first);
-  const length = new Date(Date.UTC(to.getUTCFullYear(), to.getUTCMonth() + 1, 0)).getUTCDate();
+  const length = new Date(utcDay(to.getUTCFullYear(), to.getUTCMonth() + 1, 0)).getUTCDate();
   return first + (Math.min(from.getUTCDate(), length) - 1) * DAY_MS;
 }
 
@@ -839,7 +857,12 @@ function firstDay(lang) {
 
 const langOf = (el) => {
   const lang = el.closest("[lang]")?.lang;
-  return lang && Intl.DateTimeFormat.supportedLocalesOf(lang).length > 0 ? lang : navigator.language;
+  try {
+    if (lang && Intl.DateTimeFormat.supportedLocalesOf(lang).length > 0) return lang;
+  } catch {
+    // A `lang` that is no language tag, such as `en_US`, names none.
+  }
+  return navigator.language;
 };
 
 const today = () => {
@@ -849,6 +872,10 @@ const today = () => {
 
 // The day each calendar shows and moves from.
 const shownDay = new WeakMap();
+// The dates each calendar was last drawn for, as `datesOf` answers them.
+const drawnFor = new WeakMap();
+const sameDates = (a, b) =>
+  ["from", "to", "min", "max"].every((name) => Object.is(a[name], b[name])) && [...a.taken].join() === [...b.taken].join();
 // The bound the page gave the second field, which the first one narrows.
 const givenMin = new WeakMap();
 
@@ -884,6 +911,7 @@ function element(tag, attributes, ...children) {
 function drawDates(box) {
   const dates = datesOf(box);
   if (!dates) return;
+  drawnFor.set(box, dates);
   const lang = langOf(box);
   const say = (options) => new Intl.DateTimeFormat(lang, { timeZone: "UTC", calendar: "gregory", ...options });
   const at = held(shownDay.get(box) ?? (Number.isNaN(dates.from) ? today() : dates.from), dates);
@@ -942,9 +970,17 @@ function checkDates(box) {
   end.min = start.value || givenMin.get(end);
 }
 
-function syncDates() {
+// With `fresh`, a calendar that is drawn for what its fields hold stays as it is, and one whose first
+// day is another goes to its month.
+function syncDates(fresh) {
   for (const box of document.querySelectorAll("[data-dates]")) {
     checkDates(box);
+    const dates = datesOf(box);
+    const was = drawnFor.get(box);
+    if (fresh && was && dates) {
+      if (sameDates(was, dates)) continue;
+      if (was.from !== dates.from && !Number.isNaN(dates.from)) shownDay.set(box, dates.from);
+    }
     drawDates(box);
   }
 }
@@ -1032,13 +1068,13 @@ function keepInView(link) {
 
 // --- the document ------------------------------------------------------------
 
-function refresh() {
-  syncTabs();
+function refresh(fresh) {
+  syncTabs(fresh);
   syncBars();
   syncChoices();
   syncChosen();
   syncToasts();
-  syncDates();
+  syncDates(fresh);
   syncTags();
   syncSlides();
   syncAlls();
@@ -1068,6 +1104,12 @@ if (typeof document !== "undefined") {
   });
   // The controls hold their first values only after the event.
   document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates(), syncTags(), syncAlls())));
+  // An item that is off keeps the focus and does nothing: no handler below hears of it.
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest?.('[role="menuitem"][aria-disabled="true"]')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
   document.addEventListener("click", (e) => {
     // A radio that is picked already sends no change event, and closes its panel all the same.
     if (e.target.matches('[type="radio"]') && filteredBy(e.target)) e.target.closest(":popover-open")?.hidePopover();
@@ -1199,6 +1241,7 @@ if (typeof document !== "undefined") {
     if (e.target.matches?.(BAR) && e.target.hasPointerCapture(e.pointerId)) dragBar(e, e.target);
   });
   addEventListener("hashchange", () => syncTabs());
-  document.addEventListener("vyrn:nav-end", refresh);
+  document.addEventListener("vyrn:nav-end", () => refresh(false));
+  document.addEventListener("vyrn:view", () => refresh(true));
   refresh();
 }

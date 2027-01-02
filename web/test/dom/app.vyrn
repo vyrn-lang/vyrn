@@ -2,14 +2,15 @@
 /// was last given, so each case writes its own trees and drives the real diff.
 import { panic } from "std/assert"
 import { Duration } from "std/time/duration"
+import { sleep } from "std/task"
 import { components } from "std/vyx"
-import { counters, form, list } from components("./components")
+import { counters, form, list, parts } from components("./components", "std/components")
 import {
     Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo,
 } from "std/web/dom"
 import { fieldOf, onInput, onKey, onMouse, onPlain, onSubmit, onToggle } from "std/html/events"
 import {
-    EventHandler, Attr, el, empty, on, text, Html, A, Key, Empty, Raw, TrustedMarkup,
+    EventHandler, Attr, attr, el, empty, on, text, Html, A, Key, Empty, Raw, TrustedMarkup,
 } from "std/html"
 import { heard, note } from "./log"
 
@@ -34,6 +35,9 @@ let mut tree: Html = Empty
 let mut counted: Option<Array<String>> = None
 let mut broken: Bool = false
 let mut listening: Bool = false
+let mut listeningLong: Bool = false
+let mut digitsShown: Bool = false
+let mut digits: String = ""
 
 /// Makes the JSON tree `arg` the view.
 export extern fn show(arg: String) {
@@ -101,6 +105,22 @@ export extern fn showForm(arg: String) {
     tree = form(arg != "")
 }
 
+/// Makes the view a field that takes digits alone.
+export extern fn showDigits() {
+    digitsShown = true
+}
+
+fn takeDigits(typed: String) {
+    if typed =~ "[0-9]*" {
+        digits = typed.copy()
+    }
+}
+
+/// Makes the component `Parts` the view, with the date `arg`.
+export extern fn showParts(arg: String) {
+    tree = parts(arg)
+}
+
 /// Makes the component `List` the view, over the words of `arg`.
 export extern fn showList(arg: String) {
     tree = list(arg.split(" "))
@@ -122,6 +142,17 @@ export extern fn listen(arg: String) {
     listening = arg != ""
 }
 
+/// Listens to a timer of 60 days.
+export extern fn listenLong() {
+    listeningLong = true
+}
+
+/// Waits 60 days.
+export extern fn nap() {
+    await sleep(Duration.days(60))
+    note("awake")
+}
+
 /// What the handlers noted.
 export extern fn noted() -> String {
     return heard()
@@ -138,6 +169,10 @@ export extern fn vyrnPatch() -> String {
     if let Some(words) = counted {
         return patchView(counters(words))
     }
+    if digitsShown {
+        let hear = on("input", onInput(e -> takeDigits(e.value)))
+        return patchView(el("input", [attr("value", digits.copy()), hear], []))
+    }
     return patchView(tree.copy())
 }
 
@@ -146,14 +181,15 @@ export extern fn vyrnEvent(event: String) -> Bool {
 }
 
 export extern fn vyrnSubs() -> String {
-    let none: Array<Sub> = []
-    return subscribeTo(
-        if listening {
-            [every(Duration.millis(5), () -> note("tick")), keydown("Escape", e -> note(e.key))]
-        } else {
-            none
-        },
-    )
+    let mut subs: Array<Sub> = []
+    if listening {
+        subs.push(every(Duration.millis(5), () -> note("tick")))
+        subs.push(keydown("Escape", e -> note(e.key)))
+    }
+    if listeningLong {
+        subs.push(every(Duration.days(60), () -> note("long")))
+    }
+    return subscribeTo(subs)
 }
 
 fn main() -> Int64 {

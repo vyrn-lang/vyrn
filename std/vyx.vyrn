@@ -40,9 +40,10 @@
 ///   `.row:hover` becomes `.row[data-v-<id>]:hover`.
 /// - The root of a child component also carries its caller's id. The caller styles that root
 ///   and nothing inside it.
-/// - `:global(s)` is written as `s`, and the selector has no scope from there on.
-/// - The rules inside `@media` and `@supports` are scoped. Every other at-rule, such as
-///   `@keyframes`, is copied as written.
+/// - `:global(s)` is written as `s`, and the selector has no scope from there on. Inside brackets,
+///   as in `.row:has(:global(.icon))`, only the part in it has none.
+/// - The rules inside `@media`, `@supports`, `@container`, `@layer` and `@starting-style` are
+///   scoped. Every other at-rule, such as `@keyframes`, is copied as written.
 /// - A CSS syntax error is refused at its line and column.
 ///
 /// The compiler checks the classes of a component with a `<style>` block. It warns of a class
@@ -51,7 +52,7 @@
 /// class the template does not name, unless a `:class` builds classes at run time.
 ///
 /// Every written module exports `vyxCss() -> Array<String>`: one chunk of scoped
-/// rules per component with a block, in directory order, then the chunks of each
+/// rules per component with a block, in directory order, after the chunks of each
 /// components module its scripts import. `std/web/pages`'s router serves the
 /// chunks of every page, layout and error page it routes, each once, at
 /// `/vyx.css` from `route` (the `routes()` mount tree holds pages only), and links that sheet first in every document's head when it holds a
@@ -69,8 +70,8 @@
 /// | `v-if="c"`, `v-else-if="c"`, `v-else` | One branch of the chain, or nothing. Each `v-else-if` and `v-else` is the next sibling element. Whitespace and comments may stand between. |
 /// | `v-for="x in expr"` | A loop, with a required `:key="expr"`. A `<template>` takes neither a `v-for` nor a `v-if`, because a browser does not show it. |
 /// | `:name="expr"` | An attribute from an expression, `:class` and `:value` included: the text of any `std/html/attributes:AttrText`, and no attribute for `None`. A `Bool` for an attribute that HTML reads by presence, such as `disabled`, adds or omits it. |
-/// | `name="..."` | A fixed attribute. `class` is checked if the module is themed. |
-/// | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. |
+/// | `name="..."` | A fixed attribute. `class` is checked if the module is themed, and joins a `:class` of the same tag. Any other name twice is refused. |
+/// | `<Card :p="e" q="s" r/>`, `<Card>...</Card>` | A component call. A prop is given by its name, and a bare one is `true`. A `class`, an `@event` and a hyphenated attribute that is no prop go to the root element of the component. There `@focus` and `@blur` hear each element it holds. |
 /// | `<msg.accept :count="n"><a slot="terms" href="/terms"></a></msg.accept>` | A call of a function of the imported namespace `msg`, such as a message of `std/i18n`. An attribute and a child with a `slot` are each the argument of that name. The child is a tag of the message, whose text goes after the child's own content, or to the `<slot/>` of a component. A child that closes itself (`<Icon slot="icon"/>`) is a tag without text. |
 /// | `<List @select="open(event)"/>` | The prop `onSelect: fn(T)` of the component. The code reads the argument of the call as `event`. A prop of type `fn()` has no `event`. |
 /// | `@click="remove(item.id)"` | `On(event, handler)`: the code runs on the event and reads it as `event`, for example `event.key` (`std/html/events`). It may use the props, the loop variables and the names of the script. It changes state through a function. |
@@ -106,9 +107,10 @@
 /// The view of a component with state reads module state, which
 /// `vyrn serve --workers` refuses.
 ///
-/// Whitespace: an all-whitespace run that spans a newline is dropped; a
-/// same-line whitespace run is one space; other runs collapse to single spaces.
-/// `<!-- ... -->` comments are inert, and a lone `{` in text is literal. The grammar
+/// Whitespace: a run is one space, and a run with a line break between two elements, or at
+/// an end of an element, is dropped. A `<pre>` and a `<textarea>` keep each space and line.
+/// `<!-- ... -->` comments are inert, and a lone `{` in text is literal. A reference to a
+/// character, such as `&nbsp;`, is refused: the character itself stands there. The grammar
 /// is `std/vyx.syntax`, and each of its rows has its sentence in `std/vyx.errors`.
 ///
 /// Every generation failure is a `std/generator/diagnostics` report at the `.vyx` line it came
@@ -227,9 +229,36 @@ export to "./vyx.editor" fn vyxLineAt(ba: Array<UInt8>, off: Int64) -> Int64 {
     return lineAt(ba, off)
 }
 
+/// The offset at which each line of `ba` starts.
+export to "std/vyx/hints" fn vyxLineStarts(ba: Array<UInt8>) -> Array<Int64> {
+    let mut starts = [0]
+    for i in 0..ba.length {
+        if ba[i] == '\n' {
+            starts.push(i + 1)
+        }
+    }
+    return starts
+}
+
+/// The 1-based number of the line that holds the offset `off`, of the lines that start at `starts`:
+/// [`vyxLineAt`] for a reader that asks for each element of a file.
+export to "std/vyx/hints" fn vyxLineIn(starts: Array<Int64>, off: Int64) -> Int64 {
+    let mut low = 0
+    let mut high = starts.length
+    while high - low > 1 {
+        let mid = (low + high) / 2
+        if starts[mid] <= off {
+            low = mid
+        } else {
+            high = mid
+        }
+    }
+    return high
+}
+
 /// The 1-based column of byte offset `off` within `ba`, in characters since the
 /// last LF: the column `codeAt` and the lexer count.
-export to "./vyx.editor" fn vyxColAt(ba: Array<UInt8>, off: Int64) -> Int64 {
+export to "./vyx.editor", "std/vyx/hints" fn vyxColAt(ba: Array<UInt8>, off: Int64) -> Int64 {
     let mut col = 1
     let mut i = off
     while i > 0 && ba[i - 1] != '\n' {
@@ -325,7 +354,7 @@ export to "./vyx.editor" fn vyxFindLast(
 }
 
 /// Collapses each run of ASCII whitespace in `s` to one space. An
-/// all-whitespace run becomes one space, which the caller drops.
+/// all-whitespace run becomes one space.
 fn vyxCollapseWs(s: String) -> String {
     let ba = bytes(s)
     let mut out: Array<UInt8> = []
@@ -376,16 +405,17 @@ export to "std/vyx/hints" fn vyxAttrText(a: vx.VyxAttr) -> String {
     }
 }
 
-/// The value of `a` in the `.vyx` bytes `ba`: the quoted text, trimmed, and its
+/// The value of `a` in the `.vyx` text `src`: the quoted text, trimmed, and its
 /// position, or `""` at the name for a bare attribute (`disabled`).
-export to "std/vyx/hints" fn vyxAttrValue(ba: Array<UInt8>, a: vx.VyxAttr) -> VyxSpan {
-    return match a.value {
-        Some(v) => vyxSpanAt(ba, v.start + 1, v.end - 1),
-        None => VyxSpan {
-            text: "",
-            line: vyxLineAt(ba, a.name.start),
-            col: vyxColAt(ba, a.name.start),
-        },
+fn vyxAttrValue(src: VyxSource, a: vx.VyxAttr) -> VyxSpan {
+    let at = match a.value {
+        Some(v) => vyxSkipWs(src.bytes, v.start + 1, v.end - 1),
+        None => a.name.start,
+    }
+    return VyxSpan {
+        text: vyxAttrText(a),
+        line: vyxLineIn(src.lines, at),
+        col: vyxColAt(src.bytes, at),
     }
 }
 
@@ -631,18 +661,18 @@ fn vyxCloseFault(nodes: Array<vx.VyxNode>, src: VyxSource) -> Option<VyxErr> {
                 if let Some(fault) = inner {
                     return Some(fault)
                 }
-                let line = vyxLineAt(src.bytes, e.start)
                 match kids.close {
                     Some(c) => {
                         if c.name.text != e.tag.text {
                             return Some(vyxRow(
                                 src.path,
-                                line,
+                                vyxLineIn(src.lines, e.start),
                                 vx.TagMismatch(e.tag.text.copy(), c.name.text.copy()),
                             ))
                         }
                     }
                     None => {
+                        let line = vyxLineIn(src.lines, e.start)
                         return Some(vyxRow(src.path, line, vx.ElemUnclosed(e.tag.text.copy())))
                     }
                 }
@@ -657,10 +687,10 @@ fn vyxCloseFault(nodes: Array<vx.VyxNode>, src: VyxSource) -> Option<VyxErr> {
 type VyxDir = { found: Bool, value: String, dyn: Bool, bare: Bool, line: Int64, col: Int64 }
 
 /// Looks up directive or attribute `name` (exact, non-event) on `attrs`.
-fn vyxDir(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>, name: String) -> VyxDir {
+fn vyxDir(src: VyxSource, attrs: Array<vx.VyxAttr>, name: String) -> VyxDir {
     for a in attrs {
         if vyxEvt(a) == false && a.name.text == name {
-            let v = vyxAttrValue(ba, a)
+            let v = vyxAttrValue(src, a)
             return VyxDir {
                 found: true,
                 value: consume v.text,
@@ -684,11 +714,7 @@ fn vyxStripDirectives(
     let mut out: Array<vx.VyxAttr> = []
     for a in attrs {
         let n = a.name.text
-        let structural = n == "v-if"
-            || n == "v-else-if"
-            || n == "v-else"
-            || n == "v-for"
-            || n == "v-html"
+        let structural = vyxDirectives().includes(n)
         let isKey = dropKey && vyxEvt(a) == false && n == "key"
         let isSlot = dropSlot && vyxEvt(a) == false && n == "slot"
         if structural == false && isKey == false && isSlot == false {
@@ -749,21 +775,40 @@ type VyxGroup = { nodes: Array<VyxFlow>, errs: Array<VyxErr> }
 
 type VyxOne = { node: VyxFlow, errs: Array<VyxErr> }
 
-/// Text and the bytes its positions read, with the scope attribute its elements
+/// Text, the bytes its positions read and where their lines start, with the scope attribute its elements
 /// carry: `data-v-<id>` when the component has a style block, `""` without one. `names`
 /// are the props and the loop variables an expression here can read, and `state` the
 /// module's name for the type a component's code calls `State`, `""` without a `state`
 /// block. What fills a slot in `again` renders more than once, so each use copies it.
 /// `own` are the declarations of the component `comp` the module spells [`vyxOwnName`].
+/// `verbatim` says that text stays as written, for what stands in a `<pre>`.
 type VyxSource = {
     path: String,
     bytes: Array<UInt8>,
+    lines: Array<Int64>,
     scope: String,
     names: Array<String>,
     state: String,
     again: Array<String>,
     own: Array<String>,
     comp: String,
+    verbatim: Bool,
+}
+
+/// The text `ba` of the file `path` with nothing readable in it yet.
+fn vyxSourceOf(path: String, ba: Array<UInt8>, scope: String) -> VyxSource {
+    return VyxSource {
+        path: path.copy(),
+        bytes: ba.copy(),
+        lines: vyxLineStarts(ba),
+        scope: scope.copy(),
+        names: [],
+        state: "",
+        again: [],
+        own: [],
+        comp: "",
+        verbatim: false,
+    }
 }
 
 /// `src` with `more` readable too.
@@ -773,22 +818,67 @@ fn vyxReading(src: VyxSource, more: Array<String>) -> VyxSource {
     return VyxSource {
         path: src.path.copy(),
         bytes: src.bytes.copy(),
+        lines: src.lines.copy(),
         scope: src.scope.copy(),
         names: names,
         state: src.state.copy(),
         again: src.again.copy(),
         own: src.own.copy(),
         comp: src.comp.copy(),
+        verbatim: src.verbatim,
     }
 }
 
-/// The text a run `raw` renders: each whitespace run collapsed to one space, one space
-/// for a same-line whitespace run, and `""`, no node, for one that holds a line break.
-fn vyxTextOf(raw: String) -> String {
-    if raw.trimAscii().byteLength == 0 {
-        return if raw.contains("\n") { "" } else { " " }
+/// The text a run `raw` renders: each whitespace run collapsed to one space. A run of
+/// whitespace with a line break in a `gap` ([`vyxGaps`]) is layout: `""`, no node.
+fn vyxTextOf(raw: String, gap: Bool) -> String {
+    if gap && raw.contains("\n") && raw.trimAscii().byteLength == 0 {
+        return ""
     }
     return vyxCollapseWs(raw)
+}
+
+/// For each of `nodes`, whether it stands between two elements, or an element and an end
+/// of the list. Whitespace beside it, which a comment cuts off, stands for what follows it.
+fn vyxGaps(nodes: Array<vx.VyxNode>) -> Array<Bool> {
+    let mut gaps: Array<Bool> = []
+    let mut edge = true
+    for n in nodes {
+        gaps.push(edge)
+        edge = vyxIsEdge(n, edge)
+    }
+    edge = true
+    let mut at = nodes.length
+    while at > 0 {
+        at = at - 1
+        gaps[at] = gaps[at] && edge
+        edge = vyxIsEdge(nodes[at], edge)
+    }
+    return gaps
+}
+
+/// Whether what stands beside `n` stands at an element, where `n`'s own side is `edge`.
+fn vyxIsEdge(n: vx.VyxNode, edge: Bool) -> Bool {
+    return match n {
+        vx.VyxNodeVyxElem(_) => true,
+        vx.VyxNodeVyxInterp(_) => false,
+        vx.VyxNodeVyxText(t) => edge && t.value.text.trimAscii().byteLength == 0,
+    }
+}
+
+/// `s` without the line break it starts with, which HTML drops right after `<pre>`.
+fn vyxNoFirstBreak(s: String) -> String {
+    for lead in ["\r\n", "\n"] {
+        if s.startsWith(lead) {
+            return s.substring(lead.byteLength, s.byteLength)
+        }
+    }
+    return s.copy()
+}
+
+/// Whether HTML keeps each space and line break of what `tag` holds.
+fn vyxKeepsText(tag: String) -> Bool {
+    return tag == "pre" || tag == "textarea"
 }
 
 /// Whether `tag` calls a component: it starts with an uppercase letter, or names a
@@ -821,7 +911,7 @@ fn vyxPaired(e: vx.VyxElem) -> Bool {
 gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool) -> VyxOne {
     let tag = e.tag.text
     if tag == "slot" {
-        let named = vyxDir(src.bytes, e.attrs, "name")
+        let named = vyxDir(src, e.attrs, "name")
         let fallback = match e.body {
             Some(kids) => vyxGroupNodes(kids.nodes, src, false, false),
             None => VyxGroup { nodes: [], errs: [] },
@@ -840,7 +930,7 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
             if n != "slot" && n != "name" && ["v-if", "v-else-if", "v-else"].includes(n) == false {
                 errs.push(vyxErr(
                     src.path,
-                    vyxAttrValue(src.bytes, a).line,
+                    vyxAttrValue(src, a).line,
                     "`<slot/>` is replaced by what fills it, so it takes a `name` and a `v-if` chain, not `\{n}`",
                 ))
             }
@@ -848,8 +938,8 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
         return VyxOne { node: VNSlot(consume named.value, consume fallback.nodes), errs: errs }
     }
     let isComp = vyxIsComponent(tag)
-    let line = vyxLineAt(src.bytes, e.start)
-    let vhtml = vyxDir(src.bytes, e.attrs, "v-html")
+    let line = vyxLineIn(src.lines, e.start)
+    let vhtml = vyxDir(src, e.attrs, "v-html")
     let mut childNodes: Array<VyxFlow> = []
     let mut errs: Array<VyxErr> = []
     if vhtml.found {
@@ -859,14 +949,21 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
             col: vhtml.col,
         })]
     } else if let Some(kids) = e.body {
-        let g = vyxGroupNodes(kids.nodes, src, isComp, vyxIsCall(tag))
+        let mut within = src.copy()
+        within.verbatim = src.verbatim || vyxKeepsText(tag)
+        let g = vyxGroupNodes(kids.nodes, within, isComp, vyxIsCall(tag))
         childNodes = consume g.nodes
+        if vyxKeepsText(tag) && childNodes.length > 0 {
+            if let VNText(first) = childNodes[0] {
+                childNodes[0] = VNText(vyxNoFirstBreak(first))
+            }
+        }
         errs = consume g.errs
     }
     if inCall && vyxPaired(e) {
         childNodes.push(VNHole {})
     }
-    let vfor = vyxDir(src.bytes, e.attrs, "v-for")
+    let vfor = vyxDir(src, e.attrs, "v-for")
     for a in e.attrs {
         if tag == "template" && ["v-for", "v-if", "v-else-if", "v-else"].includes(a.name.text) {
             errs.push(vyxErr(
@@ -877,11 +974,20 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
         }
     }
     if vfor.found {
-        let key = vyxDir(src.bytes, e.attrs, "key")
+        let key = vyxDir(src, e.attrs, "key")
         if key.found == false {
             errs.push(vyxRow(src.path, line, vx.VforNoKey))
         }
         let h = vyxParseForHead(vfor.value, src.path, vfor.line)
+        let taken = if h.var == "" { "" } else { vyxNameTaken(h.var) }
+        if taken != "" {
+            errs.push(vyxErrAt(
+                src.path,
+                vfor.line,
+                vfor.col,
+                "a `v-for` names its item `\{h.var}`, and \{taken} \u{2014} rename it",
+            ))
+        }
         errs = vyxCat(errs, h.errs)
         let elem: VyxFlow = VNElem(
             tag.copy(),
@@ -910,13 +1016,13 @@ gen fn vyxProcessElem(e: vx.VyxElem, src: VyxSource, inComp: Bool, inCall: Bool)
 }
 
 /// Whether `n` ends an open `v-if` chain: whitespace and a chained directive do not.
-fn vyxEndsChain(n: vx.VyxNode, ba: Array<UInt8>) -> Bool {
+fn vyxEndsChain(n: vx.VyxNode, src: VyxSource) -> Bool {
     return match n {
         vx.VyxNodeVyxText(t) => t.value.text.trimAscii().byteLength > 0,
         vx.VyxNodeVyxInterp(x) => true,
-        vx.VyxNodeVyxElem(e) => vyxDir(ba, e.attrs, "v-if").found
-            || (vyxDir(ba, e.attrs, "v-else-if").found == false
-                && vyxDir(ba, e.attrs, "v-else").found == false),
+        vx.VyxNodeVyxElem(e) => vyxDir(src, e.attrs, "v-if").found
+            || (vyxDir(src, e.attrs, "v-else-if").found == false
+                && vyxDir(src, e.attrs, "v-else").found == false),
     }
 }
 
@@ -967,6 +1073,87 @@ gen fn vyxPairs(file: String, code: VyxSpan, errs: modify Array<VyxErr>) {
     }
 }
 
+/// The attributes that the compiler reads and does not write on the element.
+fn vyxDirectives() -> Array<String> {
+    return ["v-if", "v-else-if", "v-else", "v-for", "v-html"]
+}
+
+/// Reports each of `attrs` that is code with a lone bracket, a directive that does not
+/// exist, or a second value of one name, of which a page keeps the first. A `class` and a
+/// `:class` are one list of classes, and two handlers of an event both run.
+gen fn vyxAttrFaults(attrs: Array<vx.VyxAttr>, src: VyxSource, errs: modify Array<VyxErr>) {
+    let mut given: Array<String> = []
+    for a in attrs {
+        let n = a.name.text
+        let directive = vyxEvt(a) == false && n.startsWith("v-")
+        let v = vyxAttrValue(src, a)
+        if vyxEvt(a) || vyxDyn(a) || directive {
+            vyxPairs(src.path, v, errs)
+        } else if let Some(text) = a.value {
+            vyxReference(src, text.text, text.start, errs)
+        }
+        if directive && vyxDirectives().includes(n) == false {
+            errs.push(vyxErr(
+                src.path,
+                v.line,
+                "`\{n}` is no directive \u{2014} a template has `v-if`, `v-else-if`, `v-else`, `v-for` and `v-html`",
+            ))
+        }
+        let as = if n == "class" && vyxDyn(a) { ":class" } else { n.copy() }
+        if vyxEvt(a) == false {
+            if given.includes(as) {
+                errs.push(vyxErr(
+                    src.path,
+                    v.line,
+                    "`\{n}` is given twice, and only the first would count \u{2014} write it once",
+                ))
+            }
+            given.push(as)
+        }
+    }
+}
+
+/// Reports the first reference to a character, such as `&nbsp;`, in the text `s` at `at` of
+/// `src`. A page shows text as it stands in the template, so nobody would read the character.
+fn vyxReference(src: VyxSource, s: String, at: Int64, errs: modify Array<VyxErr>) {
+    let found = vyxReferenceIn(s)
+    if found.at >= 0 {
+        errs.push(vyxErrAt(
+            src.path,
+            vyxLineIn(src.lines, at + found.at),
+            vyxColAt(src.bytes, at + found.at),
+            "`\{found.text}` would stand in the page as it is written \u{2014} write the character itself, or `{{ \"\{found.text}\" }}` for these letters",
+        ))
+    }
+}
+
+type VyxReference = { at: Int64, text: String }
+
+/// The first `&name;` or `&#digits;` in `s`, `at` -1 for none.
+fn vyxReferenceIn(s: String) -> VyxReference {
+    let n = s.byteLength
+    let mut i = 0
+    while i < n {
+        if s[i] == '&' {
+            let mut e = i + 1
+            if e < n && s[e] == '#' {
+                e = e + 1
+            }
+            let from = e
+            while e < n && s[e] != '_' && vyxIsIdent(s[e]) {
+                e = e + 1
+            }
+            if e > from && e < n && s[e] == ';' {
+                return VyxReference { at: i, text: s.substring(i, e + 1) }
+            }
+            i = e
+        } else {
+            i = i + 1
+        }
+    }
+    return VyxReference { at: -1, text: "" }
+}
+
 /// Groups a sibling list into the control flow: a `v-if` chain becomes one `VNIf`, a
 /// `v-for` element a `VNFor`, a `v-html` element's content one `VNRaw`. The chain is a
 /// running accumulator: a head opens it, `v-else-if` appends, `v-else` closes it, and
@@ -984,16 +1171,23 @@ gen fn vyxGroupNodes(
     let mut bodies: Array<VyxBody> = []
     // The slot the open chain fills.
     let mut slot = ""
-    for n in nodes {
-        if conds.length > 0 && vyxEndsChain(n, src.bytes) {
+    let gaps = vyxGaps(nodes)
+    for i in 0..nodes.length {
+        let n = nodes[i]
+        if conds.length > 0 && vyxEndsChain(n, src) {
             out.push(vyxFill(slot, VNIf(conds, bodies, VyxBody { nodes: [] }, false)))
             conds = []
             bodies = []
         }
         match n {
             vx.VyxNodeVyxText(t) => {
+                vyxReference(src, t.value.text, t.value.start, errs)
                 // Whitespace between branches belongs to no branch.
-                let text = vyxTextOf(t.value.text)
+                let text = if src.verbatim {
+                    t.value.text.copy()
+                } else {
+                    vyxTextOf(t.value.text, gaps[i])
+                }
                 if text.byteLength > 0 && (conds.length == 0 || text.trimAscii().byteLength > 0) {
                     out.push(VNText(text))
                 }
@@ -1002,23 +1196,19 @@ gen fn vyxGroupNodes(
                 let at = x.expr.start
                 let code = VyxSpan {
                     text: x.expr.text.copy(),
-                    line: vyxLineAt(src.bytes, at),
+                    line: vyxLineIn(src.lines, at),
                     col: vyxColAt(src.bytes, at),
                 }
                 vyxPairs(src.path, code, errs)
                 out.push(VNInterp(code))
             }
             vx.VyxNodeVyxElem(e) => {
-                for a in e.attrs {
-                    if vyxEvt(a) || vyxDyn(a) || a.name.text.startsWith("v-") {
-                        vyxPairs(src.path, vyxAttrValue(src.bytes, a), errs)
-                    }
-                }
-                let line = vyxLineAt(src.bytes, e.start)
-                let head = vyxDir(src.bytes, e.attrs, "v-if")
-                let chained = vyxDir(src.bytes, e.attrs, "v-else-if")
-                let last = vyxDir(src.bytes, e.attrs, "v-else")
-                let fills = vyxDir(src.bytes, e.attrs, "slot")
+                vyxAttrFaults(e.attrs, src, errs)
+                let line = vyxLineIn(src.lines, e.start)
+                let head = vyxDir(src, e.attrs, "v-if")
+                let chained = vyxDir(src, e.attrs, "v-else-if")
+                let last = vyxDir(src, e.attrs, "v-else")
+                let fills = vyxDir(src, e.attrs, "slot")
                 let into = if inComp { fills.value.copy() } else { "" }
                 if inComp && fills.found && (fills.dyn || vyxIsIdentifier(fills.value) == false) {
                     errs.push(vyxErrAt(
@@ -1787,16 +1977,7 @@ export gen fn vyxParseTemplate(source: String) -> VyxTemplate {
 gen fn vyxTemplateOf(file: consume vx.VyxFile, source: String) -> VyxTemplate {
     let grouped = vyxGroupFile(
         file,
-        VyxSource {
-            path: "",
-            bytes: bytes(source),
-            scope: "",
-            names: [],
-            state: "",
-            again: [],
-            own: [],
-            comp: "",
-        },
+        vyxSourceOf("", bytes(source), ""),
     )
     if grouped.errs.length > 0 {
         return VyxTemplate { nodes: [], err: grouped.errs[0].message.copy() }
@@ -1890,6 +2071,19 @@ gen fn vyxCompileComponent(compName: String, source: String, dir: String) -> Vyx
 gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: String) -> VyxComp {
     let ba = bytes(source)
     let fnName = compName.toAsciiLowerFirst()
+    let taken = vyxNameTaken(fnName)
+    if vyxIsIdentifier(fnName) && taken != "" {
+        return vyxCompErr(
+            compName,
+            fnName,
+            srcPath,
+            [vyxErr(
+                srcPath,
+                0,
+                "the view of `\{compName}.vyx` is a function `\{fnName}`, and \{taken} \u{2014} rename the file",
+            )],
+        )
+    }
     if vyxIsIdentifier(fnName) == false {
         // `My-Widget.vyx` or `404.vyx` would emit an invalid fn name, a lexer
         // error far from the cause.
@@ -1944,16 +2138,7 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
                     vyxSay(errors[0].row),
                 )],
             },
-            src: VyxSource {
-                path: srcPath.copy(),
-                bytes: [],
-                scope: "",
-                names: [],
-                state: "",
-                again: [],
-                own: [],
-                comp: "",
-            },
+            src: vyxSourceOf(srcPath, [], ""),
             css: "",
             classes: [],
         },
@@ -1994,6 +2179,23 @@ gen fn vyxCompileAt(source: String, compName: String, srcPath: String, kw: Strin
     let mut slots: Array<String> = []
     let mut again: Array<String> = []
     vyxSlotsIn(roots, false, slots, again)
+    for p in script.props {
+        let mut taken = vyxNameTaken(p.name.text)
+        for slot in slots {
+            if p.name.text == vyxSlotParam(slot) {
+                taken = "the view calls what fills its slot that"
+            }
+        }
+        if taken != "" {
+            let why = "a `\{kw}` entry is named `\{p.name.text}`, and \{taken} \u{2014} rename it"
+            return vyxCompErr(
+                compName,
+                fnName,
+                srcPath,
+                [vyxErrAt(srcPath, p.name.line, p.name.col, why)],
+            )
+        }
+    }
     let mut root: VyxFlow = VNText("")
     for r in consume roots {
         root = r
@@ -2026,7 +2228,7 @@ gen fn vyxGroupFile(file: vx.VyxFile, src: VyxSource) -> VyxGroup {
             return VyxGroup { nodes: [], errs: [fault] }
         }
         if let Some(stray) = section.body.stray {
-            let line = vyxLineAt(src.bytes, stray.start)
+            let line = vyxLineIn(src.lines, stray.start)
             return VyxGroup {
                 nodes: [],
                 errs: [vyxRow(src.path, line, vx.StrayClose(stray.name.text.copy()))],
@@ -2050,12 +2252,13 @@ type VyxClassUse = { name: String, file: String, line: Int64, col: Int64, kind: 
 /// digits of the FNV-1a hash of the file's path from the project root, so every
 /// importer and both engines agree on it.
 gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRead {
-    let mut scope = ""
+    let mut src = vyxSourceOf(srcPath, ba, "")
     let mut css = ""
     let mut classes: Array<VyxClassUse> = []
     if let Some(st) = file.style {
         let key = appPath(srcPath)
-        scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1a(key))), 0, 8)
+        let scope = "data-v-" + vyxSlice(bytes(String.toHex(fnv1a(key))), 0, 8)
+        src.scope = scope.copy()
         css = "/* " + key + " */\n" + vyxScopeItems(st.body.items, ba, scope)
         classes.push(VyxClassUse {
             name: "<style>",
@@ -2065,49 +2268,37 @@ gen fn vyxReadFile(file: vx.VyxFile, ba: Array<UInt8>, srcPath: String) -> VyxRe
             kind: "class-block",
         })
         if let Some(t) = file.template {
-            vyxClassUses(t.body.nodes, ba, srcPath, classes)
+            vyxClassUses(t.body.nodes, src, classes)
         }
-    }
-    let src = VyxSource {
-        path: srcPath.copy(),
-        bytes: ba.copy(),
-        scope: scope,
-        names: [],
-        state: "",
-        again: [],
-        own: [],
-        comp: "",
     }
     return VyxRead { grouped: vyxGroupFile(file, src), src: src, css: css, classes: classes }
 }
 
-/// Appends to `out` each class the elements of `nodes` name, read from `ba`, at its
-/// place in `path`: a `.<class>` row for each word of a static `class` and of a
+/// Appends to `out` each class the elements of `nodes` name, at its place in `src`: a `.<class>` row for each word of a static `class` and of a
 /// `:class` that is one string literal, and a `:class` row for any other `:class`,
 /// whose classes are built at run time. `vyrn_frontend::classes` warns from them.
 fn vyxClassUses(
     nodes: Array<vx.VyxNode>,
-    ba: Array<UInt8>,
-    path: String,
+    src: VyxSource,
     out: modify Array<VyxClassUse>,
 ) {
     for n in nodes {
         if let vx.VyxNodeVyxElem(e) = n {
             for a in e.attrs {
                 if a.name.text == "class" && vyxEvt(a) == false {
-                    let v = vyxAttrValue(ba, a)
+                    let v = vyxAttrValue(src, a)
                     let vb = bytes(v.text)
                     let literal = vb.length >= 2
                         && vb[0] == '"'
                         && vyxFind(vb, [vb[0]], 1) == vb.length - 1
                     if vyxDyn(a) == false {
-                        vyxClassWords(v, 0, vb.length, path, out)
+                        vyxClassWords(v, 0, vb.length, src.path, out)
                     } else if literal {
-                        vyxClassWords(v, 1, vb.length - 1, path, out)
+                        vyxClassWords(v, 1, vb.length - 1, src.path, out)
                     } else {
                         out.push(VyxClassUse {
                             name: ":class",
-                            file: path.copy(),
+                            file: src.path.copy(),
                             line: v.line,
                             col: v.col,
                             kind: "class-dynamic",
@@ -2116,7 +2307,7 @@ fn vyxClassUses(
                 }
             }
             if let Some(kids) = e.body {
-                vyxClassUses(kids.nodes, ba, path, out)
+                vyxClassUses(kids.nodes, src, out)
             }
         }
     }
@@ -2136,12 +2327,12 @@ fn vyxClassWords(v: VyxSpan, from: Int64, to: Int64, path: String, out: modify A
             i = i + 1
         }
         if i > start {
-            let word = vyxSlice(vb, start, i)
+            let word = vyxSpanIn(v.text, v.line, v.col, start, vyxSlice(vb, start, i))
             out.push(VyxClassUse {
-                name: "." + word,
+                name: "." + word.text,
                 file: path.copy(),
-                line: v.line,
-                col: v.col + start,
+                line: word.line,
+                col: word.col,
                 kind: "class",
             })
         }
@@ -2165,12 +2356,12 @@ fn vyxScopeRule(r: vx.VyxCssRule, scope: String) -> String {
     return vyxScopeSelector(r.selector.text, scope) + " {" + r.decls.text + "}"
 }
 
-/// The at-rule `a`. The rules inside `@media` and `@supports` are scoped; any other
+/// The at-rule `a`. The rules inside one that holds rules for elements are scoped; any other
 /// at-rule, `@keyframes` among them, is copied as written, so its names stay global.
 fn vyxScopeAt(a: vx.VyxCssAt, ba: Array<UInt8>, scope: String) -> String {
-    let scoped = a.name.text == "media" || a.name.text == "supports"
+    let holders = ["media", "supports", "container", "layer", "starting-style"]
     if let Some(b) = a.block {
-        if scoped {
+        if holders.includes(a.name.text) {
             let prelude = match a.prelude {
                 Some(p) => p.text.copy(),
                 None => "",
@@ -2194,31 +2385,63 @@ fn vyxScopeAt(a: vx.VyxCssAt, ba: Array<UInt8>, scope: String) -> String {
 /// `:global(...)`, the compound before the first one takes the attribute, and each
 /// `:global(x)` becomes `x`; a selector that starts with one stays global.
 fn vyxScopeSelector(sel: String, scope: String) -> String {
+    let mut out: Array<String> = []
+    for listed in vyxSelectors(sel) {
+        for one in vyxOneGlobal(listed) {
+            out.push(vyxScopeOne(one, scope))
+        }
+    }
+    return String.join(out, ", ")
+}
+
+/// The selectors of the list `sel`.
+fn vyxSelectors(sel: String) -> Array<String> {
     let ba = bytes(sel)
     let mut out: Array<String> = []
     let mut from = 0
-    let mut i = 0
-    while i <= ba.length {
-        if i == ba.length || (ba[i] == ',' && vyxCssDepth(ba, i) == 0) {
-            out.push(vyxScopeOne(vyxSlice(ba, from, i).trim(), scope))
+    for i in 0..ba.length + 1 {
+        if i == ba.length || (ba[i] == ',' && vyxCssIn(ba, i).depth == 0) {
+            out.push(vyxSlice(ba, from, i).trim())
             from = i + 1
         }
-        i = i + 1
     }
-    return String.join(out, ", ")
+    return out
+}
+
+/// The selector `sel` once for each selector in the first `:global(a, b)` outside brackets that
+/// lists some, and so on for the next one: `.x :global(a), .x :global(b)`. Joined as written, the
+/// list would end the selector after `a`.
+fn vyxOneGlobal(sel: String) -> Array<String> {
+    let ba = bytes(sel)
+    let mut g = vyxGlobalAt(ba, 0, false)
+    while g >= 0 {
+        let close = vyxGlobalEnd(ba, g)
+        let each = vyxSelectors(vyxSlice(ba, g + 8, close))
+        if each.length > 1 {
+            let mut out: Array<String> = []
+            for one in each {
+                out.append(vyxOneGlobal(
+                    vyxSlice(ba, 0, g + 8) + one + vyxSlice(ba, close, ba.length),
+                ))
+            }
+            return out
+        }
+        g = vyxGlobalAt(ba, close, false)
+    }
+    return [sel.copy()]
 }
 
 /// One complex selector `sel`, scoped as [`vyxScopeSelector`] says.
 fn vyxScopeOne(sel: String, scope: String) -> String {
     let ba = bytes(sel)
-    let g = vyxGlobalAt(ba, 0)
+    let g = vyxGlobalAt(ba, 0, false)
     let headEnd = if g >= 0 { g } else { ba.length }
     // A combinator before a `:global` joins it to the compound that takes the attribute.
     let mut coreEnd = headEnd
     while coreEnd > 0 && vyxCssJoins(ba[coreEnd - 1]) {
         coreEnd = coreEnd - 1
     }
-    let core = vyxSlice(ba, 0, coreEnd)
+    let core = vyxUnwrapGlobals(vyxSlice(ba, 0, coreEnd))
     let tail = vyxUnwrapGlobals(vyxSlice(ba, headEnd, ba.length))
     if core.byteLength == 0 {
         return tail
@@ -2228,7 +2451,7 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let mut start = 0
     let mut k = 0
     while k < cb.length {
-        if vyxCssJoins(cb[k]) && vyxCssDepth(cb, k) == 0 {
+        if vyxCssJoins(cb[k]) && vyxCssIn(cb, k).depth == 0 {
             start = k + 1
         }
         k = k + 1
@@ -2236,7 +2459,7 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let mut at = cb.length
     let mut j = cb.length - 1
     while j >= start {
-        if cb[j] == ':' && vyxCssDepth(cb, j) == 0 {
+        if cb[j] == ':' && vyxCssIn(cb, j).depth == 0 {
             at = j
         }
         j = j - 1
@@ -2250,8 +2473,11 @@ fn vyxCssJoins(c: UInt8) -> Bool {
     return c == ' ' || c == '>' || c == '+' || c == '~' || c == '\t' || c == '\r' || c == '\n'
 }
 
-/// How many brackets, parentheses and quotes enclose byte `at` of `ba`.
-fn vyxCssDepth(ba: Array<UInt8>, at: Int64) -> Int64 {
+/// What encloses a byte of a selector: how many brackets, parentheses and quotes, and whether a
+/// quote does.
+type VyxCssIn = { depth: Int64, quoted: Bool }
+
+fn vyxCssIn(ba: Array<UInt8>, at: Int64) -> VyxCssIn {
     let mut depth = 0
     let mut quote: UInt8 = 0
     let mut i = 0
@@ -2274,35 +2500,49 @@ fn vyxCssDepth(ba: Array<UInt8>, at: Int64) -> Int64 {
         }
         i = i + 1
     }
-    return depth
+    return VyxCssIn { depth: depth, quoted: quote != 0 }
 }
 
-/// The offset of the first `:global(` of `ba` at or after `from`, outside brackets,
-/// or -1.
-fn vyxGlobalAt(ba: Array<UInt8>, from: Int64) -> Int64 {
+/// The offset of the first `:global(` of `ba` at or after `from`, or -1: outside quotes, and
+/// outside brackets too unless `inside`.
+fn vyxGlobalAt(ba: Array<UInt8>, from: Int64, inside: Bool) -> Int64 {
     let mut at = vyxFind(ba, bytes(":global("), from)
-    while at >= 0 && vyxCssDepth(ba, at) != 0 {
+    while at >= 0 {
+        let around = vyxCssIn(ba, at)
+        if around.depth == 0 || (inside && around.quoted == false) {
+            return at
+        }
         at = vyxFind(ba, bytes(":global("), at + 1)
     }
-    return at
+    return -1
 }
 
-/// `s` with each `:global(x)` written as `x`.
+/// The offset of the `)` that ends the `:global(` at `g`, or the end.
+fn vyxGlobalEnd(ba: Array<UInt8>, g: Int64) -> Int64 {
+    let inner = vyxCssIn(ba, g).depth + 1
+    let mut close = g + 8
+    while close < ba.length && (ba[close] != ')' || vyxCssIn(ba, close).depth != inner) {
+        close = close + 1
+    }
+    return close
+}
+
+/// `s` with each `:global(x)` written as `x`, also in `:has(..)`, where a list of selectors
+/// becomes `:is(a, b)`.
 fn vyxUnwrapGlobals(s: String) -> String {
     let ba = bytes(s)
     let mut out = ""
     let mut from = 0
-    let mut g = vyxGlobalAt(ba, 0)
+    let mut g = vyxGlobalAt(ba, 0, true)
     while g >= 0 {
-        let open = g + 8
-        let mut close = open
-        while close < ba.length
-                && (ba[close] != ')' || vyxCssDepth(ba, close) != 1 + vyxCssDepth(ba, g)) {
-            close = close + 1
-        }
-        out = out + vyxSlice(ba, from, g) + vyxSlice(ba, open, close)
+        let close = vyxGlobalEnd(ba, g)
+        let inner = vyxSlice(ba, g + 8, close)
+        let each = vyxSelectors(inner)
+        out = out
+            + vyxSlice(ba, from, g)
+            + (if each.length > 1 { ":is(" + inner + ")" } else { inner })
         from = if close < ba.length { close + 1 } else { close }
-        g = vyxGlobalAt(ba, from)
+        g = vyxGlobalAt(ba, from, true)
     }
     return out + vyxSlice(ba, from, ba.length)
 }
@@ -2363,9 +2603,10 @@ gen fn vyxCssImports(pulls: Array<VyxCssPull>) -> Code {
     return join(out, vyrn"\n")
 }
 
-/// `export fn vyxCss() -> Array<String>`: the scoped rules of each component of
-/// `comps` that has a style block, one chunk each in source order, then the chunks
-/// of each of `pulls`, and of each of the `folders` it calls. `std/web/pages`'s router serves every chunk its pages reach, each
+/// `export fn vyxCss() -> Array<String>`: the chunks of each of `pulls` and of each of the
+/// `folders` it calls, then the scoped rules of each component of `comps` that has a style
+/// block, one chunk each in source order. So a class that a caller puts on a component wins
+/// over a rule of that component. `std/web/pages`'s router serves every chunk its pages reach, each
 /// once, at `/vyx.css`.
 gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, folders: Array<String>) -> Code {
     let mut own: Array<Code> = []
@@ -2395,8 +2636,9 @@ gen fn vyxEmitCss(comps: Array<VyxComp>, pulls: Array<VyxCssPull>, folders: Arra
     let pulled = join(more, vyrn"\n")
     return vyrn"""
         export fn vyxCss() -> Array<String> {
-            let mut out: Array<String> = [\{list}]
+            let mut out: Array<String> = []
             \{pulled}
+            out.append([\{list}])
             return out
         }
         """
@@ -2444,16 +2686,7 @@ fn vyxCompErr(name: String, fnName: String, srcPath: String, errs: Array<VyxErr>
     return VyxComp {
         name: name.copy(),
         fnName: fnName.copy(),
-        src: VyxSource {
-            path: srcPath.copy(),
-            bytes: [],
-            scope: "",
-            names: [],
-            state: "",
-            again: [],
-            own: [],
-            comp: "",
-        },
+        src: vyxSourceOf(srcPath, [], ""),
         script: vyxNoScript([], []),
         root: VNText(""),
         slots: [],
@@ -3063,19 +3296,52 @@ gen fn vyxEmitElem(
         pre.push(vyrn"\{name(acc)}.push(\{call})")
         return join(pre, vyrn"\n")
     }
-    let kacc = name("k" + path)
-    let body = vyxEmitChildren(kids, "k" + path, path, reg, src, errs, imports)
+    let kacc = name("vyxK" + path)
+    let body = vyxEmitChildren(kids, "vyxK" + path, path, reg, src, errs, imports)
     // Expression-bearing attributes are hoisted onto their own `let`
     // bindings (`pre`), so a type error shows at the `.vyx` column.
     let mut pre: Array<Code> = []
-    let list = vyxEmitAttrs(attrs, reg, src, "k" + path, pre, errs)
+    let el = vyxEmitTag(tag, attrs, reg, src, "vyxK" + path, pre, errs)
     let hoisted = join(pre, vyrn"\n")
     return vyrn"""
         let mut \{kacc}: Array<Html> = []
         \{body}
         \{hoisted}
-        \{name(acc)}.push(vyxHtml.el(\{tag}, \{list}, \{kacc}))
+        \{name(acc)}.push(\{el})
         """
+}
+
+/// The element `tag` with `attrs` and the children `kids` holds. A second list of classes
+/// joins the first, as the one that a caller gives does.
+gen fn vyxEmitTag(
+    tag: String,
+    attrs: Array<vx.VyxAttr>,
+    reg: VyxRegistry,
+    src: VyxSource,
+    kids: String,
+    pre: modify Array<Code>,
+    errs: modify Array<VyxErr>,
+) -> Code {
+    let mut own: Array<vx.VyxAttr> = []
+    let mut more: Array<vx.VyxAttr> = []
+    let mut classed = false
+    for a in attrs {
+        let isClass = vyxEvt(a) == false && a.name.text == "class"
+        if isClass && classed {
+            more.push(a.copy())
+        } else {
+            own.push(a.copy())
+        }
+        classed = classed || isClass
+    }
+    let list = vyxEmitAttrs(own, reg, src, kids, pre, errs)
+    let el = vyrn"vyxHtml.el(\{tag}, \{list}, \{name(kids)})"
+    if more.length == 0 {
+        return el
+    }
+    let mut bare = src.copy()
+    bare.scope = ""
+    return vyrn"vyxAttr.adorn(\{el}, \{vyxEmitAttrs(more, reg, bare, kids + "_more", pre, errs)})"
 }
 
 /// The call of the function `tag`, whose arguments have the names of the attributes and
@@ -3098,7 +3364,7 @@ gen fn vyxEmitCall(
     let mut args: Array<Code> = []
     for a in attrs {
         let n = a.name.text
-        let v = vyxAttrValue(src.bytes, a)
+        let v = vyxAttrValue(src, a)
         if vyxEvt(a) || vyxIsIdentifier(n) == false {
             errs.push(vyxErr(
                 src.path,
@@ -3123,7 +3389,7 @@ gen fn vyxEmitCall(
         if let VNFill(slot, node) = n {
             filled = true
             if let VNElem(_, _, _, inner, at0) = node[0] {
-                let held = "k" + path + "_" + slot
+                let held = "vyxK" + path + "_" + slot
                 stmts.push(vyrn"let mut \{name(held)}: Array<Html> = []")
                 stmts.push(vyxEmitPush(
                     node[0],
@@ -3272,13 +3538,13 @@ gen fn vyxCallOf(
     }
     for p in comp.script.props {
         let pn = p.name.text.copy()
-        let av = vyxDir(src.bytes, attrs, pn)
+        let av = vyxDir(src, attrs, pn)
         let ev = vyxEventAt(attrs, pn)
         if ev >= 0 {
             if p.ty.text.startsWith("fn(") == false || av.found {
                 errs.push(vyxErr(
                     src.path,
-                    vyxAttrValue(src.bytes, attrs[ev]).line,
+                    vyxAttrValue(src, attrs[ev]).line,
                     "`@\{attrs[ev].name.text}` gives `<\{tag}>` its prop `\{pn}`, which \{if av.found { "`:\{pn}` gives it too" } else { "holds no function" }}",
                 ))
             }
@@ -3286,7 +3552,7 @@ gen fn vyxCallOf(
                 attrs[ev],
                 src,
                 p.ty.text.startsWith("fn()") == false,
-                "k" + path + "_" + pn,
+                "vyxK" + path + "_" + pn,
                 pre,
                 errs,
             ))
@@ -3316,24 +3582,43 @@ gen fn vyxCallOf(
         }
     }
     let mut passed: Array<vx.VyxAttr> = []
+    let mut taken: Array<String> = []
     for a in attrs {
         let n = a.name.text
         let prop = if vyxEvt(a) { vyxEventProp(n) } else { n.copy() }
+        let mark = if vyxEvt(a) { "@" + n } else { n.copy() }
+        let apart = vyxEvt(a) || n == "class"
+        if apart && vyxHasProp(comp.script.props, prop) && taken.includes(mark) {
+            errs.push(vyxErr(
+                src.path,
+                vyxAttrValue(src, a).line,
+                "`<\{tag}>` is given its prop `\{prop}` twice \u{2014} a prop has one value",
+            ))
+        }
+        taken.push(mark)
         if vyxHasProp(comp.script.props, prop) == false {
             // No prop is spelled like these, so none of them is a misspelled prop.
             if vyxEvt(a) || n == "class" || n.contains("-") {
-                passed.push(a.copy())
+                let mut given = a.copy()
+                if vyxEvt(a) {
+                    given.name.text = vyxHeardOutside(n)
+                }
+                passed.push(given)
             } else {
                 errs.push(vyxErr(
                     src.path,
-                    vyxAttrValue(src.bytes, a).line,
+                    vyxAttrValue(src, a).line,
                     "`<\{tag}>` has no prop `\{n}` \u{2014} its `props` block decides what it takes",
                 ))
             }
         }
     }
     let wraps = passed.length > 0 || src.scope != ""
-    let outer = if wraps { vyxEmitAttrs(passed, reg, src, "k" + path, pre, errs) } else { vyrn"" }
+    let outer = if wraps {
+        vyxEmitAttrs(passed, reg, src, "vyxK" + path, pre, errs)
+    } else {
+        vyrn""
+    }
     if vyxChildText(kids).byteLength > 0 && comp.slots.includes("") == false {
         errs.push(vyxErr(
             src.path,
@@ -3352,7 +3637,7 @@ gen fn vyxCallOf(
         }
     }
     for slot in comp.slots {
-        let filled = "k" + path + "_" + vyxSlotParam(slot)
+        let filled = "vyxK" + path + "_" + vyxSlotParam(slot)
         let mut stmts: Array<Code> = [vyrn"let mut \{name(filled)}: Array<Html> = []"]
         let mut j = 0
         for n in kids {
@@ -3376,6 +3661,16 @@ gen fn vyxCallOf(
     // each argument's own place.
     let view = if takesPlace { vyxPlacedFn(comp.fnName) } else { comp.fnName.copy() }
     return vyxCompCall(at(vyxViewName(from, view), src.path, line, 1), args, wraps, outer)
+}
+
+/// The event that the root of a component hears when `name` happens to an element in it:
+/// `focus` and `blur` stay at the field, and HTML has one of each that does not.
+fn vyxHeardOutside(name: String) -> String {
+    return match name {
+        "focus" => "focusin",
+        "blur" => "focusout",
+        _ => name.copy(),
+    }
 }
 
 /// The prop that takes the event `name` of a component: `onSelect` for `select`.
@@ -3462,7 +3757,7 @@ gen fn vyxEmitProvider(
 ) -> Code {
     let before = errs.length
     for a in attrs {
-        let at = vyxAttrValue(src.bytes, a).line
+        let at = vyxAttrValue(src, a).line
         let n = a.name.text
         if vyxEvt(a) {
             errs.push(vyxErr(
@@ -3491,7 +3786,7 @@ gen fn vyxEmitProvider(
     // The provider reports at this `.vyx` file and the tag's line; the column is
     // always 1. Its import shows a loader error at the tag.
     let ns = name(vyxProvNs(src.path, path))
-    let json = vyxProvAttrs(src.bytes, attrs)
+    let json = vyxProvAttrs(attrs)
     imports.push(at(
         vyrn"import * as \{ns} from \{name(tag)}(\{json}, \{src.path}, \{line}, 1)",
         src.path,
@@ -3524,11 +3819,11 @@ fn vyxIdentBytes(s: String) -> String {
 
 /// A provider tag's static attributes as a JSON object in source order, `{}`
 /// when there are none. Dynamic and event attributes were refused before this.
-fn vyxProvAttrs(ba: Array<UInt8>, attrs: Array<vx.VyxAttr>) -> String {
+fn vyxProvAttrs(attrs: Array<vx.VyxAttr>) -> String {
     let mut fs: Array<JsonField> = []
     for a in attrs {
         if vyxEvt(a) == false && vyxDyn(a) == false {
-            fs.push(JsonField { key: a.name.text.copy(), value: JStr(vyxAttrValue(ba, a).text) })
+            fs.push(JsonField { key: a.name.text.copy(), value: JStr(vyxAttrText(a)) })
         }
     }
     return emit(JObj(fs))
@@ -3577,7 +3872,7 @@ gen fn vyxEmitIf(
     let mut arms: Array<Code> = []
     let mut bi = 0
     while bi < conds.length {
-        let bacc = "k" + path + "_b" + bi.toString()
+        let bacc = "vyxK" + path + "_b" + bi.toString()
         let inner = vyxEmitChildren(
             bodies[bi].nodes,
             bacc,
@@ -3592,7 +3887,7 @@ gen fn vyxEmitIf(
         bi = bi + 1
     }
     if has {
-        let eacc = "k" + path + "_be"
+        let eacc = "vyxK" + path + "_be"
         let inner = vyxEmitChildren(els.nodes, eacc, path + "_be", reg, src, errs, imports)
         return ifChainOr(arms, vyxBranch(eacc, inner, acc))
     }
@@ -3627,9 +3922,17 @@ gen fn vyxEmitFor(
     errs: modify Array<VyxErr>,
     imports: modify Array<Code>,
 ) -> Code {
-    let facc = name("k" + path + "_f")
+    if v == "state" && src.state != "" {
+        errs.push(vyxErrAt(
+            src.path,
+            line,
+            col,
+            "a `v-for` names its item `state`, which is what the code of a component with a `state` block calls that block",
+        ))
+    }
+    let facc = name("vyxK" + path + "_f")
     let within = vyxReading(src, [v.copy()])
-    let inner = vyxEmitChildren(body, "k" + path + "_f", path + "_f", reg, within, errs, imports)
+    let inner = vyxEmitChildren(body, "vyxK" + path + "_f", path + "_f", reg, within, errs, imports)
     let each = codeAt(src.path, line, col, v)
     let iter = at(vyxCopyScript(src, it), src.path, it.line, it.col)
     let push = at(
@@ -3684,7 +3987,7 @@ gen fn vyxEmitAttrs(
     for a in attrs {
         let slot = name(clsBase + "_a" + ai.toString())
         let n = a.name.text
-        let v = vyxAttrValue(src.bytes, a)
+        let v = vyxAttrValue(src, a)
         let dyn = vyxDyn(a)
         if vyxEvt(a) {
             parts.push(vyxEmitEvent(a, src, clsBase + "_a" + ai.toString(), pre, errs))
@@ -3756,7 +4059,7 @@ gen fn vyxEmitEvent(
     if kind == "" {
         errs.push(vyxErr(
             src.path,
-            vyxAttrValue(src.bytes, a).line,
+            vyxAttrValue(src, a).line,
             "`@\{n}` is no event a browser sends, and no prop `\{vyxEventProp(n)}` takes it",
         ))
         return vyrn""
@@ -3777,7 +4080,7 @@ gen fn vyxEventCode(
     pre: modify Array<Code>,
     errs: modify Array<VyxErr>,
 ) -> Code {
-    let code = vyxAttrValue(src.bytes, a)
+    let code = vyxAttrValue(src, a)
     let n = a.name.text
     if code.text == "" {
         errs.push(vyxErr(
@@ -3908,6 +4211,15 @@ export to "./vyx.editor" fn vyxIsIdentifier(s: String) -> Bool {
         }
     }
     return true
+}
+
+/// Why nothing in a template can be named `n`, an identifier: a word of the language, or
+/// a name as the code around it has them. `""` when `n` is free.
+gen fn vyxNameTaken(n: String) -> String {
+    if lex(n)[0].kind != "ident" {
+        return "`\{n}` is a word of the language"
+    }
+    return if n.startsWith("vyx") { "a name that starts with `vyx` is the compiler's" } else { "" }
 }
 
 // Imports: every import line is copied from its `.vyx`, so its `import` keyword
@@ -4236,15 +4548,15 @@ gen fn vyxEmitRootElem(
         pre.push(vyrn"return \{call}")
         return join(pre, vyrn"\n")
     }
-    let body = vyxEmitChildren(kids, "kr", "r", reg, src, errs, imports)
+    let body = vyxEmitChildren(kids, "vyxKr", "r", reg, src, errs, imports)
     let mut pre: Array<Code> = []
-    let list = vyxEmitAttrs(attrs, reg, src, "kr", pre, errs)
+    let el = vyxEmitTag(tag, attrs, reg, src, "vyxKr", pre, errs)
     let hoisted = join(pre, vyrn"\n")
     return vyrn"""
-        let mut kr: Array<Html> = []
+        let mut vyxKr: Array<Html> = []
         \{body}
         \{hoisted}
-        return vyxHtml.el(\{tag}, \{list}, kr)
+        return \{el}
         """
 }
 
@@ -4287,11 +4599,11 @@ gen fn vyxEmitRootWrap(
     errs: modify Array<VyxErr>,
     imports: modify Array<Code>,
 ) -> Code {
-    let pushed = vyxEmitPush(root, "kr", "r", reg, src, errs, imports)
+    let pushed = vyxEmitPush(root, "vyxKr", "r", reg, src, errs, imports)
     return vyrn"""
-        let mut kr: Array<Html> = []
+        let mut vyxKr: Array<Html> = []
         \{pushed}
-        return vyxHtml.el("div", [], kr)
+        return vyxHtml.el("div", [], vyxKr)
         """
 }
 
@@ -6051,7 +6363,7 @@ test "a single-quoted attr value carries a string literal expression" {
     let comp = vyxCompileComponent("Lnk", src, "./c")
     assertEq(comp.errs.length, 0)
     if let VNElem(tag, isComp, attrs, kids, line) = comp.root {
-        assertEq(vyxAttrValue(comp.src.bytes, attrs[0]).text, "\"/raw/\" + id")
+        assertEq(vyxAttrValue(comp.src, attrs[0]).text, "\"/raw/\" + id")
     } else {
         assert(false)
     }
@@ -6105,6 +6417,49 @@ test "a combinator before a global part stays between it and the scoped one" {
     assert(vyxScopeSelector(".a > :global(.b > .c:hover)", "s") == ".a[s] > .b > .c:hover")
     assert(vyxScopeSelector(".a:hover :global(b)", "s") == ".a[s]:hover b")
     assert(vyxScopeSelector(".a + .b", "s") == ".a + .b[s]")
+}
+
+test "a list in a global part keeps the scope before each of its selectors" {
+    assertEq(vyxScopeSelector(".a :global(.b, .c > i) em", "s"), ".a[s] .b em, .a[s] .c > i em")
+    assertEq(vyxScopeSelector(":global(.b, .c)", "s"), ".b, .c")
+    assertEq(vyxScopeSelector(".a :global(:is(.b, .c))", "s"), ".a[s] :is(.b, .c)")
+}
+
+test "a global part inside brackets is written without its mark" {
+    assertEq(vyxScopeSelector(".a:has(:global(.b))", "s"), ".a[s]:has(.b)")
+    assertEq(
+        vyxScopeSelector(".a:has(> :global(.b, .c)):hover", "s"),
+        ".a[s]:has(> :is(.b, .c)):hover",
+    )
+    assertEq(vyxScopeSelector(".a[title=\":global(b)\"]", "s"), ".a[title=\":global(b)\"][s]")
+}
+
+/// The rules of the style block `css`, scoped by `s`.
+fn vyxScopedCss(css: String) -> String {
+    let src = "<template><p/></template>\n<style>" + css + "</style>"
+    if let Ok(file) = vx.parseVyxFile(src) {
+        if let Some(st) = file.style {
+            return vyxScopeItems(st.body.items, bytes(src), "s")
+        }
+    }
+    return "no style"
+}
+
+test "the rules in each at-rule that holds rules for elements are scoped" {
+    for name in [
+        "media x",
+        "supports (a: b)",
+        "container (b > 1rem)",
+        "layer c",
+        "starting-style",
+    ] {
+        assertEq(
+            vyxScopedCss("@\{name} { .row { a: b; } }"),
+            "@\{name} {\n.row[s] { a: b; }\n}\n",
+        )
+    }
+    assertEq(vyxScopedCss("@layer a, b;"), "@layer a, b;\n")
+    assertEq(vyxScopedCss("@keyframes k { to { a: b; } }"), "@keyframes k { to { a: b; } }\n")
 }
 
 test "an odd double quote in text content is a character, not a string" {

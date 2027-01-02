@@ -137,6 +137,134 @@ export const cases = {
     };
   },
 
+  "a click runs the handler of its own button beside a node of an extension"({ h, show, $, noted }) {
+    show(h("div", {}, h("button", { id: "edit", "@click": "edit" }), h("button", { "@click": "delete" })));
+    $("#edit").before(document.createElement("ext-icon"));
+    $("#edit").click();
+    return { heard: [noted(), "edit;"] };
+  },
+
+  // A browser extension puts an icon beside a button, a translator wraps an element.
+  "nodes that others add move no handler and no patch"({ h, show, $, noted }) {
+    const row = (k) => h("li", { key: k }, h("button", { id: k, "@click": k }, k));
+    const view = (text, ...keys) =>
+      h("div", { "@click": "div" }, ...keys.map(row), h("p", {}, text), h("i", {}, "end"));
+    const icon = () => document.createElement("ext-icon");
+    show(view("one", "a", "b"));
+    const [root, a] = [$("div"), $("#a")];
+    root.prepend(icon());
+    a.before(icon());
+    $("p").before(icon());
+    root.append(icon());
+    const wrapper = document.createElement("span");
+    const b = $("#b");
+    b.replaceWith(wrapper);
+    wrapper.append(b, icon());
+    show(view("one", "a", "b"));
+    a.click();
+    a.append(icon());
+    a.lastChild.click();
+    root.firstChild.click();
+    const heard = noted();
+    show(view("two", "b", "c", "a"));
+    const order = [...$("div").children].map((el) => el.textContent).join("");
+    show(view("three", "c"));
+    $("#c").click();
+    return {
+      heard: [heard, "a;div;a;div;div;"],
+      patched: [order, "bcatwoend"],
+      "the same element": [a.isConnected, false],
+      then: [$("div").textContent, "cthreeend"],
+      "the last click": [noted().slice(heard.length), "c;div;"],
+      "theirs stay": [$("div").querySelectorAll(":scope > ext-icon").length, 3],
+    };
+  },
+
+  "a patch goes on where others took a node away"({ h, show, $ }) {
+    const view = (tag, text, ...keys) =>
+      h("div", {}, h(tag, {}, text), ...keys.map((k) => h("b", { key: k }, k)), text);
+    show(view("p", "one", "a", "b"));
+    $("p").remove();
+    const font = document.createElement("font");
+    font.textContent = "eins";
+    $("div").lastChild.replaceWith(font);
+    show(view("p", "two", "a", "b"));
+    show(view("h1", "two", "c", "b", "a"));
+    const then = $("div").innerHTML;
+    show(h("p", {}, "done"));
+    return {
+      then: [then, "<h1>two</h1><b data-key=\"c\">c</b><b data-key=\"b\">b</b><b data-key=\"a\">a</b><font>eins</font>"],
+      root: [$("p").textContent, "done"],
+    };
+  },
+
+  async "a page patch leaves the nodes of others in their place"({ root }) {
+    const { makePageView, patchPageView } = await import("/vyrn-dom.js");
+    const page = (...words) => JSON.stringify({ El: ["main", [], words.map((w) => ({ El: ["p", [{ Key: w }], [{ Text: w }]] }))] });
+    const view = makePageView(page("a", "b"));
+    root.append(view.dom);
+    const [a] = view.dom.children;
+    a.before(document.createElement("ext-icon"));
+    const moved = [];
+    const watch = new MutationObserver(() => {});
+    watch.observe(view.dom, { childList: true });
+    patchPageView(view, page("a", "b"));
+    moved.push(watch.takeRecords().length);
+    patchPageView(view, page("b", "c", "a"));
+    return {
+      "no node moved": [moved[0], 0],
+      order: [view.dom.textContent, "bca"],
+    };
+  },
+
+  "a field shows what the program holds once the user is done"({ app, h, show, $ }) {
+    const type = (text) => {
+      $("input").value = text;
+      $("input").dispatchEvent(new InputEvent("input", { bubbles: true }));
+      return $("input").value;
+    };
+    const leave = () => {
+      $("input").dispatchEvent(new Event("change", { bubbles: true }));
+      return $("input").value;
+    };
+    show(h("input", { value: "first", "@input": "heard" }));
+    const own = [type("first and more"), leave()];
+    app.exports.showDigits();
+    app.rerender();
+    const field = [type("12"), type("12x"), leave(), type("123"), leave()];
+    return {
+      "a field with a first value": [own, ["first and more", "first and more"]],
+      "a field the program follows": [field, ["12", "12x", "12", "123", "123"]],
+    };
+  },
+
+  async "a timer longer than a browser takes is waited for in parts"({ app, noted }) {
+    const native = [window.setTimeout, window.setInterval];
+    const LONGEST = 2 ** 31 - 1;
+    const set = { timeout: [], interval: [] };
+    window.setTimeout = (run, ms) => set.timeout.push([run, ms]);
+    window.setInterval = (run, ms) => set.interval.push([run, ms]);
+    try {
+      app.exports.nap();
+      set.timeout[0][0]();
+      app.exports.listenLong();
+      app.rerender();
+      const [[tick, ms]] = set.interval;
+      tick();
+      tick();
+      const early = noted();
+      tick();
+      return {
+        "each wait": [set.timeout.map(([, ms]) => ms), [LONGEST, LONGEST]],
+        "each part of the timer": [[ms <= LONGEST, ms * 3], [true, 60 * 86400000]],
+        early: [early, ""],
+        "after three parts": [noted(), "long;"],
+      };
+    } finally {
+      [window.setTimeout, window.setInterval] = native;
+    }
+  },
+
   async "a page patch follows the same rules"({ h, root }) {
     const { makePageView, patchPageView } = await import("/vyrn-dom.js");
     const page = (c, ...options) =>
@@ -246,7 +374,7 @@ export const cases = {
     app.exports.showList("b a");
     app.rerender();
     $("p:last-child button").click();
-    return { log: [noted(), "picked b;b;picked a;a;"] };
+    return { log: [noted(), "in;out;picked b;b;picked a;a;"] };
   },
 
   async "a subscription runs while the view asks for it"({ app, noted }) {
@@ -334,6 +462,63 @@ export const cases = {
       "a row that goes loses it": [[gone, show("a b")], ["ainner0", "ainner0binner0"]],
     };
   },
+  async "a patched view is the view built anew, over random trees"({ app, h, show, $ }) {
+    const { makePageView, patchPageView, renderTree } = await import("/vyrn-dom.js");
+    let state = 20270102;
+    const upTo = (n) => {
+      state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+      return (state >> 8) % n;
+    };
+    const pick = (list) => list[upTo(list.length)];
+    // Two children of a node may have one key.
+    const tree = (deep, inside) => {
+      if (inside === "select") return h("option", { ...(upTo(2) && { key: pick("abc") }), value: pick("xyz") }, pick("pq"));
+      const kind = upTo(10);
+      if (kind === 0) return pick(["", "one", "<&two"]);
+      if (kind === 1 && inside !== "svg") return { Raw: pick(["<b>r</b>", "s", ""]) };
+      const tag = inside === "svg" ? pick(["g", "circle"]) : pick(["div", "div", "p", "span", "input", "select", "svg", "textarea"]);
+      const attrs = {};
+      if (upTo(3) === 0) attrs.key = pick("abcd");
+      for (const name of ["class", "title", "value", "checked", "disabled", "data-x"]) {
+        if (upTo(4) === 0) attrs[name] = pick("xyz");
+      }
+      const count = tag === "input" || tag === "textarea" || deep === 0 ? 0 : upTo(6);
+      return h(tag, attrs, ...Array.from({ length: count }, () => tree(deep - 1, tag === "g" ? "svg" : tag)));
+    };
+    // What `dom` shows, without the nodes of others. A select whose view names no value is the browser's.
+    const plain = (dom) => {
+      const held = [...(dom.querySelectorAll?.("input,select[value],textarea") ?? [])].map((f) => `${f.value}/${f.checked}`);
+      const copy = dom.cloneNode(true);
+      copy.querySelectorAll?.("i").forEach((i) => i.remove());
+      for (const el of [copy, ...copy.querySelectorAll("*")]) {
+        const attrs = [...el.attributes].map((a) => [a.name, a.value]).sort();
+        for (const [name] of attrs) el.removeAttribute(name);
+        for (const [name, value] of attrs) el.setAttribute(name, value);
+      }
+      return `${copy.outerHTML} ${held}`;
+    };
+    const bad = [];
+    let page = null;
+    for (let round = 0; round < 300; round++) {
+      const t = h("main", {}, ...Array.from({ length: upTo(5) }, () => tree(3)));
+      try { show(t); } catch (e) { bad.push(`${round} ${e.message}`); break; }
+      const json = app.exports.vyrnView();
+      const fresh = renderTree(JSON.parse(json));
+      const live = $("main");
+      if (plain(live) !== plain(fresh)) bad.push(`${round} ${plain(live)}\n  ${plain(fresh)}`);
+      if (page) patchPageView(page, json); else page = makePageView(json);
+      if (plain(page.dom) !== plain(fresh)) bad.push(`page ${round} ${plain(page.dom)}\n  ${plain(fresh)}`);
+      const all = [live, ...live.querySelectorAll("*")];
+      for (const view of [all, [page.dom, ...page.dom.querySelectorAll("*")]]) {
+        const at = pick(view);
+        if (at.closest("i,svg,textarea,select")) continue;
+        at.insertBefore(document.createElement("i"), pick([...at.childNodes, null]));
+      }
+      if (bad.length > 3) break;
+    }
+    return { differ: [bad, []] };
+  },
+
   "what follows a v-if keeps its element when it switches"({ app, $ }) {
     app.exports.showForm("");
     app.rerender();
@@ -346,6 +531,43 @@ export const cases = {
     return {
       shown: [shown, ["refused", true]],
       hidden: [[$("form").textContent, $("input") === input], ["", true]],
+    };
+  },
+
+  // Last, because vyrn-ui.js listens to the document from here on.
+  async "components that a view shows are ready without a navigation"({ app, root, h, show, $ }) {
+    await import("/vyrn-ui.js");
+    const all = (s) => [...root.querySelectorAll(s)];
+    const ready = () => ({
+      days: all("[data-day]").length,
+      tags: all("[data-tag]").map((tag) => tag.dataset.tag).join(),
+      toast: $("[data-toasts]").matches(":popover-open"),
+      slide: $("[data-place]").textContent,
+      "half checked": $("[data-all]").indeterminate,
+      "stops of the bar": all('[role="menubar"] [role="menuitem"]').map((item) => item.tabIndex).join(),
+      "stops of the tabs": all('[role="tab"]').map((tab) => tab.tabIndex).join(),
+    });
+    const render = (day) => (app.exports.showParts(day), app.rerender());
+    render("2026-12-24");
+    const first = ready();
+    $("#two-tab").click();
+    $('[data-tag="books"]').focus();
+    $('[data-step="1"]').click();
+    const month = $("h2").textContent;
+    render("2026-12-24");
+    const again = [ready()["stops of the tabs"], document.activeElement.dataset.tag, $("h2").textContent === month];
+    render("2026-02-03");
+    const moved = all("[data-day]").length;
+    const next = root.appendChild(document.createElement("section"));
+    app.remount(next);
+    return {
+      first: [first, {
+        days: 31, tags: "art,books", toast: true, slide: "1 of 2", "half checked": true,
+        "stops of the bar": "0,-1", "stops of the tabs": "0,-1",
+      }],
+      "a render leaves what the user chose": [again, ["-1,0", "books", true]],
+      "another date in the view": [moved, 28],
+      "a new mount": [next.querySelectorAll("[data-day]").length, 28],
     };
   },
 };
