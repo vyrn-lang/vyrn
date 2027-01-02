@@ -102,24 +102,41 @@ fn pushUtf8(out: modify Array<UInt8>, cp: Int64) -> Unit {
     }
 }
 
-/// The length of the JSON5 whitespace at the cursor, or 0 if there is none:
-/// 1 for the ASCII set, 2 for NBSP (C2 A0), 3 for the BOM (EF BB BF) and for
-/// U+2028/U+2029 (E2 80 A8/A9).
+/// The length of the line terminator at the cursor, or 0 if there is none: 1 for
+/// LF and CR, 3 for U+2028 and U+2029 (E2 80 A8/A9).
+fn breakLen(p: P5) -> Int64 {
+    return match cur(p) {
+        '\n' | '\r' => 1,
+        0xe2 => if ahead(p, 1) == 0x80 && (ahead(p, 2) == 0xa8 || ahead(p, 2) == 0xa9) {
+            3
+        } else {
+            0
+        },
+        _ => 0,
+    }
+}
+
+/// The length of the JSON5 whitespace at the cursor, or 0 if there is none: a
+/// line terminator, a tab, VT, FF, the BOM (EF BB BF) or a space of Unicode's
+/// class Zs.
 fn wsLen(p: P5) -> Int64 {
-    let b = cur(p)
-    if b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\x0b' || b == '\x0c' {
-        return 1
+    let b = ahead(p, 1)
+    let c = ahead(p, 2)
+    let space = match cur(p) {
+        ' ' | '\t' | '\x0b' | '\x0c' => 1,
+        0xc2 => if b == 0xa0 { 2 } else { 0 },
+        0xe1 => if b == 0x9a && c == 0x80 { 3 } else { 0 },
+        // U+2000 to U+200A, U+202F and U+205F.
+        0xe2 => if b == 0x80 && (0x80 <= c <= 0x8a || c == 0xaf) || b == 0x81 && c == 0x9f {
+            3
+        } else {
+            0
+        },
+        0xe3 => if b == 0x80 && c == 0x80 { 3 } else { 0 },
+        0xef => if b == 0xbb && c == 0xbf { 3 } else { 0 },
+        _ => 0,
     }
-    if b == 194 && ahead(p, 1) == 160 {
-        return 2
-    }
-    if b == 226 && ahead(p, 1) == 128 && (ahead(p, 2) == 168 || ahead(p, 2) == 169) {
-        return 3
-    }
-    if b == 239 && ahead(p, 1) == 187 && ahead(p, 2) == 191 {
-        return 3
-    }
-    return 0
+    return if space > 0 { space } else { breakLen(p) }
 }
 
 /// Skips whitespace and comments. The `Bool` is always `true`; the `Err`
@@ -134,7 +151,7 @@ fn skipGap(p: modify P5) -> Result<Bool, String> {
                 i = i + 1
             }
         } else if cur(p) == '/' && ahead(p, 1) == '/' {
-            while cur(p) >= 0 && cur(p) != '\n' {
+            while cur(p) >= 0 && breakLen(p) == 0 {
                 step(p)
             }
         } else if cur(p) == '/' && ahead(p, 1) == '*' {
@@ -262,7 +279,7 @@ fn parseString5(p: modify P5, q: Int64) -> Result<String, String> {
                 if cur(p) == '\n' {
                     step(p)
                 }
-            } else if e == 226 && ahead(p, 1) == 128 && (ahead(p, 2) == 168 || ahead(p, 2) == 169) {
+            } else if breakLen(p) == 3 {
                 // U+2028/U+2029 are line terminators, so this too is a continuation.
                 step(p)
                 step(p)
@@ -623,6 +640,19 @@ test "extended whitespace and the BOM are gaps" {
         Err(e) => "",
     }
     assert(jsonEq(parsed(text), JNum(JsonNumber.of(42))))
+}
+
+test "a line comment ends at each line terminator of JSON5" {
+    for end in ["\n", "\r", "\r\n", "\u{2028}", "\u{2029}"] {
+        assertEq(emit(parsed("[1, // one\{end}2]")), "[1,2]")
+    }
+}
+
+test "each Unicode space is a gap" {
+    for gap in ["\u{a0}", "\u{1680}", "\u{2000}", "\u{200a}", "\u{202f}", "\u{205f}", "\u{3000}"] {
+        assertEq(emit(parsed("{a\{gap}:\{gap}1\{gap}}")), "{\"a\":1}")
+    }
+    assert(parseErr("\u{200b}1") != "parsed")
 }
 
 test "the named refusals, and the strictness holes stay closed" {
