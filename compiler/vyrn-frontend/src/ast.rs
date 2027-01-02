@@ -1786,7 +1786,7 @@ impl ImplBlock {
         for a in open.children_mut().filter(|a| crate::types::is_hole(a)) {
             *a = Type::Param(crate::types::HOLE.into());
         }
-        let mut solved = std::collections::HashMap::new();
+        let mut solved = crate::hash::QuickMap::default();
         crate::types::solve_param(&open, ty, &mut solved);
         crate::types::same(&crate::types::substitute(&open, &solved), ty, decls)
     }

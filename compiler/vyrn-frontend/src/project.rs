@@ -659,6 +659,7 @@ impl Expansions {
     pub fn store_member(
         &self,
         impls: &Impls,
+        decls: &dyn Decls,
         at: &Expr,
         rest: &[Step],
         value: &Expr,
@@ -673,7 +674,7 @@ impl Expansions {
         let writes = |m: &Member| {
             (m.f.params.first()).is_some_and(|p| p.capability == crate::ast::Capability::Modify)
         };
-        let Some(m) = member(impls, Some(ty), name).filter(|(_, m)| writes(m)) else {
+        let Some(m) = member(impls, decls, Some(ty), name).filter(|(_, m)| writes(m)) else {
             return Ok(None);
         };
         let line = at.line();
@@ -732,8 +733,7 @@ impl Expansions {
     ) -> Result<Option<(usize, &'static Projection)>, String> {
         for (after, member, args) in given(recv) {
             if let Some(t) = ty(&args[0]) {
-                let site =
-                    self.site(impls, decls, Some(&t), member, &args[0], &args[1..], line)?;
+                let site = self.site(impls, decls, Some(&t), member, &args[0], &args[1..], line)?;
                 if let Some(p) = site {
                     return Ok(Some((after, p)));
                 }

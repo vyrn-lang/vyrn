@@ -6377,11 +6377,11 @@ impl<'a> Checker<'a> {
         let said = self.errors.borrow().len();
         let trapped = self.acc.borrow().trapped.len();
         // The impl of a named type, or of the type it names.
-        let of = match self.impls.place(&recv, member) {
+        let of = match self.impls.place(&recv, member, self) {
             Some(_) => recv,
             None => self.base(&recv),
         };
-        match (self.expansions).store_member(self.impls, at, rest, value, &of) {
+        match (self.expansions).store_member(self.impls, self, at, rest, value, &of) {
             Ok(Some(blk)) => {
                 let outer = std::mem::replace(&mut self.frame.borrow_mut().expanding, true);
                 self.block(blk, ret, &mut scope.clone());
@@ -6428,7 +6428,7 @@ impl<'a> Checker<'a> {
         let mut part = false;
         for step in rest {
             let Step::Field(field, _) = step else { break };
-            part = self.impls.part(&of, field).is_some();
+            part = self.impls.part(&of, field, self).is_some();
             if part {
                 break;
             }
@@ -6489,8 +6489,8 @@ impl<'a> Checker<'a> {
 
     /// Whether the member `member` of `recv` gives a place to change.
     fn place_writes(&self, recv: &Type, member: &str) -> bool {
-        (self.impls.place(recv, member))
-            .or_else(|| self.impls.place(&self.base(recv), member))
+        (self.impls.place(recv, member, self))
+            .or_else(|| self.impls.place(&self.base(recv), member, self))
             .and_then(|(_, f)| f.params.first())
             .is_some_and(|p| p.capability == Capability::Modify)
     }

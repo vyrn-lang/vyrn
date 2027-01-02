@@ -99,7 +99,7 @@ pub fn unmet<'b>(
 /// Whether the program gives `ty`, of key `key`, the protocol `b`.
 fn meets(program: &Program, b: &str, ty: &Type, key: &str) -> bool {
     let bounds = |i: &ImplBlock| {
-        let mut solved = std::collections::HashMap::new();
+        let mut solved = crate::hash::QuickMap::default();
         crate::types::solve_param(&i.ty, ty, &mut solved);
         i.type_bounds.iter().all(|(p, bs)| {
             let Some(t) = solved.get(p).and_then(|b| b.ty()) else {

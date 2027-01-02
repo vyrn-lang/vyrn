@@ -11206,7 +11206,6 @@ impl<'a> Builder<'a> {
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let entry = self.frame.entry.take();
                 let owns = self.owns_boxes(scrutinee, mid, (&sv, consuming));
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
