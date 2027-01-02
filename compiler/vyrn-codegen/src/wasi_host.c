@@ -904,6 +904,11 @@ uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
     char* name = named(fd, path, len, &rc);
     if (!name) return rc;
     rc = vh_mkdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
+#ifdef _WIN32
+    /* The C library says of a path that is too long what it says of a missing directory,
+       and `createDir` would then make each directory above it. */
+    if (rc == E_NOENT && _doserrno == ERROR_FILENAME_EXCED_RANGE) rc = E_IO;
+#endif
     free(name);
     return rc;
 }

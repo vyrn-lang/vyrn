@@ -565,13 +565,13 @@ fn page(text: String) -> Int64 {
     );
 }
 
-/// A path that is too long for the system. None of its directories is made.
+/// A path that is too long for every system, and Windows takes 32,767 characters. None of its directories is made.
 #[test]
 fn a_directory_of_a_long_path() {
     grows_with_its_text(
         "hostile-path",
         r#"import { createDir } from "std/files""#,
-        &[("directories", r#""a/".repeat(n / 2)"#)],
+        &[("directories", r#""a/".repeat(n)"#)],
         "match createDir(text) { Ok(_) => 1, Err(_) => 2 }",
     );
 }

@@ -720,12 +720,35 @@ fn main() -> Int64 {
     return 0
 }
 "#;
+    // No name of a file on Windows holds a line break.
+    let why = if cfg!(windows) { "write" } else { "find" };
     for mut c in both(&dir, src) {
         let out = c.output().expect("run it");
         assert_eq!(
             norm(&out.stderr),
-            "[INFO] a: lost (cannot find `none/a\\n[INFO] b: forged`)\n"
+            format!("[INFO] a: lost (cannot {why} `none/a\\n[INFO] b: forged`)\n")
         );
+    }
+}
+
+/// A path that is too long for the system is refused, and none of its directories is made.
+/// A native program on Windows takes the fewest characters, 247, and `vyrn run` 32,767.
+#[test]
+fn a_directory_of_a_path_that_is_too_long_is_refused() {
+    let _end = deadline("a_directory_of_a_path_that_is_too_long", 120);
+    let dir = scratch("longpath");
+    let src = r#"import { print } from "std/io"
+import { createDir, exists } from "std/files"
+fn main() -> Int64 {
+    for parts in [20000, 100000] {
+        let made = createDir("deep/" + "a/".repeat(parts)).isSuccess()
+        print("\{made} \{exists("deep")}")
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "false false\nfalse false\n");
     }
 }
 

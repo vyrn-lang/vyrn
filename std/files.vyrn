@@ -219,7 +219,8 @@ fn createUnder(p: String, errno: Int64) -> Result<Bool, FileError> {
 }
 
 test "a path that is too long makes none of its directories" {
-    assert(match createDir("wa-long/" + "a/".repeat(3000)) {
+    // Windows takes 32,767 characters.
+    assert(match createDir("wa-long/" + "a/".repeat(20000)) {
         Ok(_) => false,
         Err(_) => true,
     })
