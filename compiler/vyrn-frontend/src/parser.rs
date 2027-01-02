@@ -2420,7 +2420,7 @@ impl<'a> Build<'a> {
                 .map_or_else(|| ty.to_string(), std::borrow::Cow::into_owned);
             let head = Some(((line, col), (self.line(), self.col())));
             self.eat(&Tok::LBrace);
-            let mut places = Vec::new();
+            let (mut places, mut parts) = (Vec::new(), Vec::new());
             loop {
                 let start = (self.line(), self.col());
                 let doc = self.take_docs();
@@ -2442,9 +2442,12 @@ impl<'a> Build<'a> {
                 for (p, bs) in &type_bounds {
                     f.type_bounds.extend(p, bs.iter().cloned());
                 }
-                if place.is_some() {
+                if let Some(gives) = place {
                     self.defaults.clear();
-                    places.push(f);
+                    match gives {
+                        Capability::Modify => parts.push(f),
+                        _ => places.push(f),
+                    }
                     continue;
                 }
                 let claim = claim_of(&mut f);
@@ -2453,12 +2456,15 @@ impl<'a> Build<'a> {
                 program.functions.extend(shorter);
                 program.functions.extend(claim);
             }
-            if !places.is_empty() {
+            for (protocol, places) in [(crate::ast::OWN, places), (crate::ast::PARTS, parts)] {
+                if places.is_empty() {
+                    continue;
+                }
                 program.impls.push(ImplBlock {
-                    protocol: crate::ast::OWN.to_string(),
-                    type_params,
-                    type_bounds,
-                    ty,
+                    protocol: protocol.to_string(),
+                    type_params: type_params.clone(),
+                    type_bounds: type_bounds.clone(),
+                    ty: ty.clone(),
                     assoc: Vec::new(),
                     consts: Vec::new(),
                     methods: Vec::new(),

@@ -930,7 +930,7 @@ fn analyze_inner(
     for imp in &member_src.impls {
         let module = imp.module.as_deref();
         let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
-        for m in own_projections(imp) {
+        for m in own_projections(imp).filter(|_| !imp.holds_parts()) {
             let (_, name) = ast::owner_of(&m.name).expect("an owned name");
             let at = word_on_line(tokens, name, m.line);
             let decl = MethodDecl {
@@ -1035,6 +1035,27 @@ fn analyze_inner(
                 });
             }
         }
+    }
+    // A named part reads as a field does.
+    let parts = member_src.impls.iter().filter(|i| i.holds_parts());
+    for (imp, f) in parts.flat_map(|i| i.places.iter().map(move |f| (i, f))) {
+        let Some(of) = declared_name(&imp.ty) else {
+            continue;
+        };
+        let module = imp.module.as_deref();
+        let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
+        let say = signature_speech(&spellings, &[&f.ret], &[]);
+        record_fields.push(RecordField {
+            of: of.to_string(),
+            ty: f.ret.clone(),
+            site: word_on_line(tokens, &f.name, f.line).map(|at| site_in(module, at)),
+            completion: Completion {
+                label: f.name.to_string(),
+                kind: SymbolKind::Field,
+                detail: format!("{}: {}", f.name, say.ty(&f.ret)),
+                doc: f.doc.clone(),
+            },
+        });
     }
 
     // Enumerate each finite string type's language once, up to the cap,
@@ -3602,7 +3623,8 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
 
 /// [`function_detail`] of a projection of [`own_projections`].
 fn projection_detail(f: &Function, sp: &Spellings) -> String {
-    member_detail(f, sp, "read ")
+    let writes = f.params[0].capability == ast::Capability::Modify;
+    member_detail(f, sp, if writes { "modify " } else { "read " })
 }
 
 /// The projections `imp` holds where it is a type's own `impl`, under the names the type's

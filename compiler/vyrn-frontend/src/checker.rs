@@ -896,12 +896,13 @@ fn check_accum_inner(
         .filter(|f| !f.name.starts_with(crate::ctor::PREFIX) && !f.is_short())
         .filter_map(|f| {
             let (ty, name) = crate::ast::owner_of(program.spellings.written(&f.name))?;
-            Some((f, std::borrow::Cow::from(ty), name, false))
+            Some((f, std::borrow::Cow::from(ty), name, None))
         });
     let places = (program.impls.iter().filter(|i| i.is_own())).flat_map(|i| {
         let key = crate::types::type_key(&i.ty);
         let ty = key.map(|k| program.spellings.written(&k).to_string());
-        (i.places.iter()).filter_map(move |f| Some((f, ty.clone()?.into(), f.name.as_str(), true)))
+        (i.places.iter())
+            .filter_map(move |f| Some((f, ty.clone()?.into(), f.name.as_str(), Some(i))))
     });
     let mut placed: HashSet<(&Option<Name>, String)> = HashSet::new();
     for (f, ty, name, place) in functions.chain(places) {
@@ -938,16 +939,14 @@ fn check_accum_inner(
             }
         } else if decl.is_some_and(|(_, d)| field(d)) {
             rule!(OwnedNamesField, ty, name)
-        } else if !place {
-            continue;
-        } else {
+        } else if let Some(imp) = place {
             let owned = crate::ast::owned_name(ty, name);
             let same =
                 |g: &&Function| g.module == f.module && program.spellings.written(&g.name) == owned;
             if let Some(protocol) = crate::prelude::projecting(name) {
                 rule!(OwnProjectionOfProtocol, ty, name, protocol)
-            } else if f.params[0].capability != Capability::Read {
-                rule!(OwnProjectionWrites, ty, name)
+            } else if imp.holds_parts() && !crate::project::is_part(f) {
+                rule!(PartShape, name)
             } else if f.params.iter().any(|p| p.default.is_some()) {
                 rule!(ParamDefault)
             } else if program.functions.iter().any(|g| same(&g))
@@ -957,6 +956,8 @@ fn check_accum_inner(
             } else {
                 continue;
             }
+        } else {
+            continue;
         };
         let (col, end_col) = f.name_span(&program.spellings);
         out.push(
@@ -1559,6 +1560,10 @@ fn check_accum_inner(
         spellings: &program.spellings,
         protocol_places: &protocol_places,
         impls: &program.impls,
+        part_names: (program.impls.iter())
+            .filter(|i| i.holds_parts())
+            .flat_map(|i| i.places.iter().map(|f| f.name.as_str()))
+            .collect(),
         expansions: &program.expansions,
         extern_fns: &extern_fns,
         gen_fns: &gen_fns,
@@ -2201,6 +2206,11 @@ pub struct Recorded {
     /// Where the arguments of each call that names some go, keyed by the call
     /// node, which the driver writes into the call.
     pub placed: NodeMap<Placed>,
+    /// The place each read of a named part is, `v.parts[0]` for `v.x`, keyed by the field's node,
+    /// which the driver writes in its stead.
+    pub parts: NodeMap<Expr>,
+    /// The steps and the leaf of each store through a named part, keyed by the statement.
+    pub part_stores: NodeMap<(Vec<Step>, Step)>,
     /// Per record node ([`crate::types::record_node`]), each node whose place
     /// a value of it took ([`Decls::coerced`]). A value changes its record
     /// type nowhere else, so check elision closes a record's facts over these
@@ -2240,6 +2250,8 @@ impl Recorded {
         self.trapped.extend(tail.trapped);
         self.owned.extend(tail.owned);
         self.placed.extend(tail.placed);
+        self.parts.extend(tail.parts);
+        self.part_stores.extend(tail.part_stores);
         for (from, tos) in tail.coercions {
             self.coercions.entry(from).or_default().extend(tos);
         }
@@ -2327,6 +2339,8 @@ struct Cx<'a> {
     protocol_places: &'a std::collections::HashSet<String>,
     /// Every `impl` block, by type key.
     impls: &'a crate::types::Impls,
+    /// The name of each named part of a type ([`crate::ast::PARTS`]).
+    part_names: HashSet<&'a str>,
     /// The program's projection expansions, which the checker makes.
     expansions: &'a crate::project::Expansions,
     /// The program's [`Host`].
@@ -2474,6 +2488,8 @@ struct Checker<'a> {
     /// typed to pick the callee and stands in the arguments too, and typing it twice
     /// at every link would double the work of a chain with its length.
     received: RefCell<Vec<(NodeId, Type)>>,
+    /// The named parts whose places are being typed, outermost first, each by its address.
+    open_parts: RefCell<Vec<usize>>,
     /// The serial [`Checker::rename_apart`] gives the next instantiation.
     fresh: std::cell::Cell<u32>,
     /// The bounds of each renamed-apart constructor parameter of a call:
@@ -2825,6 +2841,7 @@ impl<'a> Checker<'a> {
             pending_subst: Default::default(),
             pending_call: Default::default(),
             received: Default::default(),
+            open_parts: Default::default(),
             fresh: Default::default(),
             ctor_bounds: Default::default(),
             recheck: None,
@@ -5647,6 +5664,9 @@ impl<'a> Checker<'a> {
                     self.acc.borrow_mut().trapped.push(stmt.id());
                     return Ok(());
                 }
+                if let Some(stored) = self.store_parts(stmt, &b.ty, scope, ret)? {
+                    return self.stmt(&stored, ret, scope);
+                }
                 // The type of the place before each step, then of the place the leaf writes into.
                 let mut tys = vec![b.ty.clone()];
                 for step in base {
@@ -5661,7 +5681,7 @@ impl<'a> Checker<'a> {
                 match leaf {
                     Step::Field(field, at) => {
                         self.note_member(&bty, *line, *at);
-                        self.field_visible(&bty, field, "write", *line)?;
+                        self.store_visible(&bty, field, *at, *line)?;
                         let ruled = crate::types::ruled(&bty, self);
                         let Some(fty) = crate::types::record_fields(&bty, self).and_then(|fs| {
                             fs.iter().find(|f| &f.name == field).map(|f| f.ty.clone())
@@ -6032,6 +6052,143 @@ impl<'a> Checker<'a> {
         self.record_type(y, &item);
     }
 
+    /// The type of the named part `field` of `recv`, a value of `ty`: the place its member
+    /// returns, typed here and written for the node `at` ([`Recorded::parts`]). `None` where `ty`
+    /// has none of the name.
+    #[allow(clippy::too_many_arguments)]
+    fn named_part(
+        &self,
+        ty: &Type,
+        field: &str,
+        at: NodeId,
+        recv: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let Some((_, part)) = self.impls.part(ty, field) else {
+            return Ok(None);
+        };
+        let part = std::ptr::from_ref(part) as usize;
+        if self.open_parts.borrow().contains(&part) {
+            return Err(cerr!(line, PartOfItself, name = field));
+        }
+        let place = (self.expansions).part(self.impls, ty, field, at, recv, line);
+        let Some(place) = place else { return Ok(None) };
+        self.open_parts.borrow_mut().push(part);
+        let mut found = Type::Err;
+        let mut past = None;
+        let mut itself = None;
+        self.record_desugar(scope, |c, sc| match c.expr(place, sc, None, fn_ret) {
+            Ok(t) => {
+                found = t;
+                past = c.past_end(place, sc, fn_ret);
+            }
+            Err(d) => itself = matches!(d.rule, Some(Rule::PartOfItself { .. })).then_some(d),
+        });
+        self.open_parts.borrow_mut().pop();
+        if let Some(d) = itself {
+            return Err(d);
+        }
+        if let Some(len) = past {
+            return Err(cerr!(line, PartOutside, name = field, ty, len));
+        }
+        if let Some(r) = &mut self.acc.borrow_mut().record {
+            r.parts.insert(at, place.clone());
+        }
+        Ok(Some(found))
+    }
+
+    /// The length of the inline array that `place` names an element past the end of, by a constant.
+    fn past_end(&self, place: &Expr, scope: &Scope, fn_ret: Option<&Type>) -> Option<i128> {
+        let Expr::Call { name, args, .. } = place else {
+            return None;
+        };
+        let (crate::project::AT, [base, Expr::Int(i, ..)]) = (name.as_str(), args.as_slice())
+        else {
+            return None;
+        };
+        let t = self.expr(base, scope, None, fn_ret).ok()?;
+        let t = self.base(&t);
+        let (Intrinsic::ArrayN, _, n) = t.as_intrinsic()? else {
+            return None;
+        };
+        n.constant().filter(|n| *n <= i128::from(*i))
+    }
+
+    /// The store `stmt`, through a place of type `ty`, with the first named part among its steps
+    /// written as the place it is ([`Recorded::part_stores`]). `None` where no step names one.
+    fn store_parts(
+        &self,
+        stmt: &Stmt,
+        ty: &Type,
+        scope: &Scope,
+        ret: &Type,
+    ) -> Result<Option<Stmt>, Diagnostic> {
+        let Stmt::Store {
+            name,
+            base,
+            leaf,
+            value,
+            line,
+            id,
+        } = stmt
+        else {
+            return Ok(None);
+        };
+        let parts =
+            |s: &Step| matches!(s, Step::Field(f, _) if self.part_names.contains(f.as_str()));
+        if !base.iter().chain([leaf]).any(parts) {
+            return Ok(None);
+        }
+        let mut ty = ty.clone();
+        let mut recv = Expr::var(name.clone(), *line);
+        for (i, step) in base.iter().chain([leaf]).enumerate() {
+            if let Step::Field(field, at) = step {
+                let anchor = id.0;
+                let found = self.named_part(&ty, field, anchor, &recv, scope, Some(ret), *line)?;
+                if found.is_some() {
+                    self.note_member(&ty, *line, *at);
+                    let place = (self.expansions)
+                        .part(self.impls, &ty, field, anchor, &recv, *line)
+                        .expect("it was just expanded");
+                    let (_, _, steps) =
+                        crate::parser::place_steps(place).expect("a named part is a place");
+                    // A step the part writes names no column: the part's module may name it.
+                    let steps = steps.into_iter().map(|s| match s.to_step() {
+                        Step::Field(f, _) => Step::Field(f, Id::NEW),
+                        s => s,
+                    });
+                    let mut steps: Vec<Step> =
+                        (steps.chain(base.iter().chain([leaf]).skip(i + 1).cloned())).collect();
+                    let leaf = steps.pop().expect("a place has a step");
+                    if let Some(r) = &mut self.acc.borrow_mut().record {
+                        r.part_stores.insert(id.0, (steps.clone(), leaf.clone()));
+                    }
+                    return Ok(Some(Stmt::Store {
+                        name: name.clone(),
+                        base: steps,
+                        leaf,
+                        value: value.clone(),
+                        line: *line,
+                        id: *id,
+                    }));
+                }
+            }
+            if i < base.len() {
+                let Some(next) = self.store_step(&ty, step, scope, ret, *line)? else {
+                    return Ok(None);
+                };
+                ty = next;
+            }
+            recv = match step {
+                Step::Field(f, _) => Expr::field(recv, f.as_str(), *line),
+                Step::Index(i) => Expr::call(crate::project::AT, vec![recv, i.clone()], *line),
+            };
+        }
+        Ok(None)
+    }
+
     /// The type of the place `step` names inside a place of type `ty`, on the
     /// way to a store's leaf. `None` where the typed judgment states the
     /// refusal (a field the type has not, a part of an unjudged type). A map
@@ -6048,7 +6205,7 @@ impl<'a> Checker<'a> {
         let unjudged = |t: Type| Ok((t != Type::Err).then_some(t));
         if let Step::Field(field, at) = step {
             self.note_member(ty, line, *at);
-            self.field_visible(ty, field, "write", line)?;
+            self.store_visible(ty, field, *at, line)?;
         }
         match step {
             Step::Field(field, _) => match self.base(ty) {
@@ -6731,6 +6888,9 @@ impl<'a> Checker<'a> {
             } => {
                 let ety = self.expr(expr, scope, None, fn_ret)?;
                 self.note_member(&ety, *line, *id);
+                if let Some(t) = self.named_part(&ety, field, id.0, expr, scope, fn_ret, *line)? {
+                    return Ok(t);
+                }
                 self.field_visible(&ety, field, "read", *line)?;
                 // `x.length` on a type with an `impl Length` calls its member,
                 // and the type has no field of that name (`LengthFieldAndImpl`).
@@ -6944,6 +7104,14 @@ impl<'a> Checker<'a> {
                 let sig = Type::Fn(ptys, Box::new(ret));
                 self.stored_fn_lambda(expr, &sig, scope, fn_ret)
             }
+        }
+    }
+
+    /// [`Checker::field_visible`] of a step of a store, which a named part writes with no column.
+    fn store_visible(&self, ty: &Type, field: &str, at: Id, line: usize) -> Result<(), Diagnostic> {
+        match at.col() {
+            0 => Ok(()),
+            _ => self.field_visible(ty, field, "write", line),
         }
     }
 

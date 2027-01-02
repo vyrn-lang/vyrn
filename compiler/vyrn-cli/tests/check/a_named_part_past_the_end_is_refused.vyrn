@@ -1,0 +1,14 @@
+// A part of a type with a size is there only in the values long enough for it.
+type V<N: UInt32> = { parts: Array<Int64, N> }
+
+impl<N: UInt32> V<N> {
+    fn z(modify self) -> modify Int64 { return self.parts[2] }
+}
+
+fn main() -> Int64 {
+    let mut long = V { parts: [1, 2, 3] }
+    long.z = 4
+    let mut short = V { parts: [1, 2] }
+    short.z = 4
+    return short.z + long.z
+}

@@ -1330,7 +1330,7 @@ impl Index for Window {
 // w[2] reads self.data[self.start + 2] in place
 ```
 
-- A type's own `impl` may have projections too, without a protocol. They only read: `fn parts(self) -> read Parts { return self.inner }` in `impl Model` lends the parts, so `m.parts().names[0]` and `for n in m.parts().names` copy nothing, and `inner` stays private. A name that a prelude protocol projects, such as `at`, belongs in an `impl` of that protocol.
+- A type's own `impl` may have projections too, without a protocol. `fn parts(self) -> read Parts { return self.inner }` in `impl Model` lends the parts to read, so `m.parts().names[0]` and `for n in m.parts().names` copy nothing, and `inner` stays private. A name that a prelude protocol projects, such as `at`, belongs in an `impl` of that protocol. One that may be changed too is a named part, below.
 - The body of a projection may read the type parameters of its impl, as `N` in `impl<T, N: UInt32> Index for Ring<T, N>` (`examples/sizedplaces.vyrn`).
 - A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
 - The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.
@@ -1341,6 +1341,27 @@ impl Index for Window {
 - `atSet` may change `self` before its `return`, so a container may add a missing key when it is written, and `c[k].push(v)` works on it.
 - A result `-> read Option<T>` whose body tests for a miss is optional, and needs a name of its own. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.
 - A protocol may declare a projection requirement; the impl satisfies it with a projection of the same name, receiver and signature.
+
+### Named parts
+
+A function of an `impl` of a type, with no protocol, may give a place inside `self`. It is a named part of the type, read and changed as a field is:
+
+```vyrn
+type Point<T, N: UInt32> = { parts: Array<T, N> }
+
+impl<T, N: UInt32> Point<T, N> {
+    fn x(modify self) -> modify T {
+        return self.parts[0]
+    }
+}
+// p.x reads self.parts[0] in place, and p.x = 4.0 writes it.
+```
+
+- It takes `modify self` alone, gives `-> modify T`, and its body is one `return` of a field or an element of `self`. It may go through another named part.
+- It is written without parentheses, and a value held without `mut` is read only.
+- Its name is that of no field. Another `impl` of the type may add parts with other names.
+- It reads as the module that wrote it, so its place may be a private field.
+- A part of an array with a size exists if the array is long enough: `p.z` of a `Point<Float32, 2>` is refused when the program is checked (`examples/namedparts.vyrn`).
 
 ## Modules and imports
 

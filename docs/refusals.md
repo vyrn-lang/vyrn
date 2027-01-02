@@ -276,12 +276,6 @@ projection `{name}` returns a value, not a place: a `read`/`modify` result must 
 
 [Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
 
-## OwnProjectionWrites
-
-`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; a place that a program writes is `atSet` of an `impl IndexStore for {ty}`
-
-[Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
-
 ## OptionalProjectionSugarName
 
 `{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own. An index that may miss returns the entry of a map it holds: `return self.m[k]`
@@ -2900,6 +2894,24 @@ the `forall` frame of `{name}` needs an `intrinsic` declaration: the prover cann
 a `lazy` field may not carry an inline `where`: name the refinement type and defer that (`field: lazy Body`)
 
 [Example](../compiler/vyrn-cli/tests/check/row_lazy_where.vyrn)
+
+## PartShape
+
+`{name}` is a named part, read as `v.{name}`: write it `fn {name}(modify self) -> modify T`, with a body of one `return` of a field or an element of `self`, which it names once
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_is_one_place_of_self.vyrn)
+
+## PartOfItself
+
+the named part `{name}` is a place inside itself
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_is_one_place_of_self.vyrn)
+
+## PartOutside
+
+`{ty}` has no `{name}`: it is an element past the end of an array of {len}
+
+[Example](../compiler/vyrn-cli/tests/check/a_named_part_past_the_end_is_refused.vyrn)
 
 ## FreeFnCapability
 

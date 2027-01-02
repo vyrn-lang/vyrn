@@ -500,14 +500,26 @@ impl Impls {
         }) || crate::prelude::gives(&resolved(ty, decls), name)
     }
 
+    /// The named part `name` of `ty`, `fn x(modify self) -> modify T` of an `impl T`.
+    pub fn part(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
+        self.in_places(ty, name, true)
+    }
+
+    /// The projection `name` of `ty` that an impl of a protocol holds.
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
+        self.in_places(ty, name, false)
+    }
+
+    fn in_places(&self, ty: &Type, name: &str, part: bool) -> Option<(&ImplBlock, &Function)> {
         if crate::project::is_builtin_container(ty) {
             return None;
         }
         let key = type_key(ty)?;
         let of = |own: bool| {
-            (self.of_key(&key).filter(move |i| i.is_own() == own))
-                .find_map(|i| Some((i, i.places.iter().find(|f| f.name == name)?)))
+            (self
+                .of_key(&key)
+                .filter(move |i| i.is_own() == own && i.holds_parts() == part))
+            .find_map(|i| Some((i, i.places.iter().find(|f| f.name == name)?)))
         };
         of(true).or_else(|| of(false))
     }

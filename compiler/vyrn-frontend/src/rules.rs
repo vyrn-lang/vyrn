@@ -434,9 +434,6 @@ rules! {
     OwnProjectionOfProtocol { ty, name, protocol }
         "`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax \
         reads it; declare it in `impl {protocol} for {ty}`";
-    OwnProjectionWrites { ty, name }
-        "`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; \
-        a place that a program writes is `atSet` of an `impl IndexStore for {ty}`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
         an optional projection needs a name of its own. An index that may miss \
@@ -1504,6 +1501,12 @@ rules! {
     LazyWhere {}
         "a `lazy` field may not carry an inline `where`: name the \
         refinement type and defer that (`field: lazy Body`)";
+    PartShape { name }
+        "`{name}` is a named part, read as `v.{name}`: write it `fn {name}(modify self) -> modify T`, \
+        with a body of one `return` of a field or an element of `self`, which it names once";
+    PartOfItself { name } "the named part `{name}` is a place inside itself";
+    PartOutside { name, ty, len }
+        "`{ty}` has no `{name}`: it is an element past the end of an array of {len}";
     FreeFnCapability { name }
         "`fn {name}` cannot return a capability: a projection's result \
         is a place inside its receiver, and a free function has none. \

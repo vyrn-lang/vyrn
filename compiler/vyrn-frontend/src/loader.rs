@@ -10726,6 +10726,50 @@ fn drop_unreached(
     program.functions = functions.filter_map(|(f, k)| k.then_some(f)).collect();
 }
 
+/// Writes each named part the checker met as the place it is, `v.parts[0]` for `v.x`: every pass
+/// after it reads and stores a place it knows.
+fn write_parts(p: &mut Program, record: &crate::checker::Recorded) {
+    let (parts, stores) = (&record.parts, &record.part_stores);
+    if parts.is_empty() && stores.is_empty() {
+        return;
+    }
+    crate::body_scope_descent!(PartVisit, part_block, part_stmt, part_expr, mut);
+    struct Parts<'a>(&'a NodeMap<Expr>, &'a NodeMap<(Vec<Step>, Step)>);
+    impl PartVisit for Parts<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &HashSet<String>) {
+            if let Stmt::Store { base, leaf, id, .. } = s {
+                if let Some((b, l)) = self.1.get(&id.0) {
+                    (*base, *leaf) = (b.clone(), l.clone());
+                }
+            }
+        }
+        fn expr(&mut self, e: &mut Expr, _: &HashSet<String>) -> bool {
+            while let Some(place) = self.0.get(&e.id()) {
+                *e = place.clone();
+            }
+            true
+        }
+    }
+    let mut visit = Parts(parts, stores);
+    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    let bodies = (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut());
+    let blocks = (p.tests.iter_mut().chain(&mut p.benches)).map(|t| &mut t.body);
+    for b in bodies.chain(blocks) {
+        part_block(b, &mut HashSet::new(), &mut visit);
+    }
+    let predicates = (p.type_decls.iter_mut()).filter_map(|t| t.predicate.as_deref_mut());
+    for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
+        part_expr(e, &HashSet::new(), &mut visit);
+    }
+    let nodes = parts.keys().chain(stores.keys());
+    let units: HashSet<u32> =
+        (nodes.map(|n| n.unit()).filter(|u| *u >= NodeId::EXPANDED)).collect();
+    if !units.is_empty() {
+        (p.expansions).rewrite(&units, |b| part_block(b, &mut HashSet::new(), &mut visit));
+    }
+}
+
 /// Writes the callee of each call the checker resolved to another name, by
 /// call node, into the call: `x.f()` calls `T.f` or `x::T.f()` does, which a
 /// `Method` call then names, and `f(a)` calls `f`'s short function. Where each
@@ -10733,6 +10777,7 @@ fn drop_unreached(
 /// `f` itself, so it is the call that writes them. A statement the parser made
 /// a store of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
+    write_parts(p, record);
     let (callees, placed) = (&record.owned, &record.placed);
     if callees.is_empty() && placed.is_empty() {
         return;

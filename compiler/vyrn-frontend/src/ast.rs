@@ -1715,13 +1715,22 @@ pub const BY: char = '*';
 /// source spells it.
 pub const OWN: &str = "@own";
 
+/// [`OWN`] of the projections that give a place to change, `fn x(modify self) -> modify T`: the
+/// named parts of the type, which read as its fields do, `v.x`.
+pub const PARTS: &str = "@parts";
+
 /// The [`ImplBlock::selector`] of an operand that is a parameter of the impl.
 pub const ANY: &str = "_";
 
 impl ImplBlock {
     /// Whether it holds the projections of a type's own `impl`, which implements no protocol.
     pub fn is_own(&self) -> bool {
-        self.protocol == OWN
+        self.protocol == OWN || self.holds_parts()
+    }
+
+    /// Whether it holds the named parts of a type ([`PARTS`]).
+    pub fn holds_parts(&self) -> bool {
+        self.protocol == PARTS
     }
 
     /// The types the impl itself writes: its head's and each binding's.

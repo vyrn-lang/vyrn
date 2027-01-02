@@ -1,0 +1,11 @@
+type P = { a: Int64 }
+
+impl P {
+    fn x(modify self) -> modify Int64 { return self.a }
+}
+
+fn main() -> Int64 {
+    let p = P { a: 1 }
+    p.x = 2
+    return p.x()
+}
