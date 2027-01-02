@@ -13,7 +13,7 @@ import { rpcHandle } from rpc("./server/api")
 import { connectServer } from "std/web/connect-rpc"
 import { connectHandle } from connectServer("./server/api/books")
 import { openapi } from "std/web/openapi"
-import { openapiJson } from openapi("./server/api/books")
+import { openapiJson } from openapi("./server/api")
 import { sdl, graphqlServer } from "std/web/graphql"
 import { sdlText } from sdl("./server/api/books")
 import { graphqlHandle } from graphqlServer("./server/api/books")

@@ -530,6 +530,105 @@ fn main() -> Int64 {
     assert_eq!(say(&out), want);
 }
 
+/// A server whose bodies are as long as their path says, or do not end: `/chunks/N`,
+/// `/length/N` and `/rest/N` say so in the three ways of RFC 9112, section 6.3.
+fn endless_upstream() -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind a port");
+    let port = listener.local_addr().expect("the bound port").port();
+    std::thread::spawn(move || {
+        for s in listener.incoming().flatten() {
+            std::thread::spawn(move || {
+                let mut r = BufReader::new(s.try_clone().expect("clone"));
+                let mut first = String::new();
+                let mut line = String::new();
+                let _ = r.read_line(&mut first);
+                while r.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    line.clear();
+                }
+                let path: Vec<&str> = first.split(' ').nth(1).unwrap_or("").split('/').collect();
+                let (way, mut left) = (path[1], path[2].parse().unwrap_or(1u64 << 40));
+                let mut w = s;
+                let head = match way {
+                    "chunks" => "Transfer-Encoding: chunked".to_string(),
+                    "length" => format!("Content-Length: {left}"),
+                    _ => "Connection: close".to_string(),
+                };
+                let _ = write!(w, "HTTP/1.1 200 OK\r\n{head}\r\n\r\n");
+                while left > 0 {
+                    let part = vec![b'x'; left.min(65536) as usize];
+                    left -= part.len() as u64;
+                    let sent = if way == "chunks" {
+                        write!(w, "{:x}\r\n", part.len())
+                            .and_then(|_| w.write_all(&part))
+                            .and_then(|_| w.write_all(b"\r\n"))
+                    } else {
+                        w.write_all(&part)
+                    };
+                    if sent.is_err() {
+                        return;
+                    }
+                }
+                if way == "chunks" {
+                    let _ = w.write_all(b"0\r\n\r\n");
+                }
+            });
+        }
+    });
+    port
+}
+
+/// A body ends where the program's limit is, however the server says how long it is.
+#[test]
+fn a_body_past_the_limit_is_refused() {
+    let _deadline = deadline("a_body_past_the_limit_is_refused", 240);
+    let dir = scratch("fetch-large");
+    let path = dir.join("large.vyrn");
+    let src = r#"import { FetchError, fetchText } from "std/fetch"
+import { print } from "std/io"
+import { timeout } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn endless(url: String) -> Result<String, FetchError> {
+    return await fetchText(url)
+}
+
+fn short(url: String) -> Result<String, FetchError> {
+    return await fetchText(url, most: 1000)
+}
+
+fn said(r: Option<Result<String, FetchError>>) -> String {
+    return match r {
+        Some(Ok(text)) => "\{text.byteLength} bytes",
+        Some(Err(e)) => "\{e}",
+        None => "timed out",
+    }
+}
+
+fn main() -> Int64 {
+    for way in ["chunks", "length", "rest"] {
+        let url = "http://127.0.0.1:PORT/\{way}/"
+        let all = await timeout(Duration.seconds(3), fork endless(url + "endless"))
+        let fits = await timeout(Duration.seconds(20), fork short(url + "1000"))
+        let over = await timeout(Duration.seconds(20), fork short(url + "1001"))
+        print("\{way}: \{said(all)}, \{said(fits)}, \{said(over)}")
+    }
+    return 0
+}
+"#;
+    std::fs::write(&path, src.replace("PORT", &endless_upstream().to_string())).expect("write");
+    let out = vyrn()
+        .arg("run")
+        .arg(&path)
+        .env("VYRN_LEAK_CHECK", "1")
+        .output()
+        .expect("run vyrn run");
+    let want = "exit Some(0)\n\
+                chunks: BodyTooLarge, 1000 bytes, BodyTooLarge\n\
+                length: BodyTooLarge, 1000 bytes, BodyTooLarge\n\
+                rest: BodyTooLarge, 1000 bytes, BodyTooLarge\n";
+    assert_eq!(say(&out), want);
+}
+
 /// The fetch tests' TLS root and the certificate and key it signs for `127.0.0.1`, as DER.
 const ROOT: &[u8] = include_bytes!("../fetch/root.der");
 const SERVER_CERT: &[u8] = include_bytes!("../fetch/server.der");

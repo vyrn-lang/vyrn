@@ -167,6 +167,37 @@ export const cases = {
     };
   },
 
+  "markup in a drawing is drawn, mounted and patched"({ h, show, $ }) {
+    const mark = (d) => ({ Raw: `<g><path d="${d}"/></g>` });
+    const view = (d) => h("svg", { viewBox: "0 0 24 24", width: "24", height: "24" }, mark(d));
+    const size = () => {
+      const { width, height } = $("path").getBoundingClientRect();
+      return `${width} by ${height}`;
+    };
+    const results = {};
+    show(view("M0 0h12v6z"));
+    results.mounted = [size(), "12 by 6"];
+    show(view("M0 0h6v3z"));
+    results.patched = [size(), "6 by 3"];
+    show(h("svg", {}, h("g", {}), mark("M0 0h4v2z")));
+    results.added = [size(), "4 by 2"];
+    return results;
+  },
+
+  "markup in a page's drawing is drawn, and HTML in it is HTML"({ h, root }) {
+    return import("/vyrn-dom.js").then(({ renderTree }) => {
+      const view = renderTree(h("svg", {},
+        { Raw: "<path d='M0 0h12v6z'/>" },
+        h("foreignObject", { width: "40", height: "40" }, { Raw: "<p>a</p>" }, h("b", {}, "c"))));
+      root.replaceChildren(view);
+      return {
+        path: [view.querySelector("path").getBoundingClientRect().width, 12],
+        "markup in a foreignObject": [view.querySelector("p") instanceof HTMLParagraphElement, true],
+        "an element in it": [view.querySelector("b") instanceof HTMLElement, true],
+      };
+    });
+  },
+
   "an event that does not bubble reaches its own element alone"({ h, show, noted, $ }) {
     show(h("div", { "@focus": "outer", "@click": "div" },
       h("button", { "@focus": "focus", "@blur": "blur" }),
@@ -336,6 +367,7 @@ export async function drive() {
   const names = {
     El: ["Tag", "name", "attrs", "kids"],
     Text: ["Words", "value"],
+    Raw: ["Written", "markup"],
     A: ["Named", "name", "value"],
     Key: ["Keyed", "value"],
     On: ["Hears", "event", "what"],

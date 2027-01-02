@@ -94,3 +94,10 @@ A function declared with `mut` becomes a mutation, and the others become queries
 [booksopenapi](../../guide/booksopenapi.vyrn)
 
 The program prints an OpenAPI 3.1 document for the typed calls, with the rules of the types in its schemas. Tools for other languages can generate clients from it.
+
+The document has the paths of the server that `rpc` or `rpcServer` generates from the same source:
+
+| Source | Path of `add` |
+| --- | --- |
+| a directory, `openapi("./server/api")` | `/_/books/add` for `server/api/books.vyrn` |
+| a module, `openapi("./booksapi")` | `/rpc/add` |

@@ -16,8 +16,9 @@ import { assert, assertEq } from "std/assert"
 
 /// Why a request has no response, for `std/fetch` to say: its URL is none,
 /// nothing answered or the answer broke off, the server is not who its
-/// certificate has to name, or what came is no HTTP response.
-export type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse"
+/// certificate has to name, what came is no HTTP response, or its body is larger
+/// than the program takes.
+export type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse" | "tooLarge"
 
 /// The most bytes a request's line and headers may take.
 export fn headLimit() -> Int64 {
@@ -505,25 +506,48 @@ export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<F
     return Ok(Some(Frame { opcode: opcode, last: kind > 127, payload: payload, end: start + n }))
 }
 
-/// Why a server that only this machine reaches refuses `head`, or `None`.
-///
-/// A page of any site can make its reader's browser send requests to
-/// `localhost`: a form, a `fetch`, a WebSocket. So `Host` must name the
-/// loopback address, and an `Origin` must name the same authority. A client that sends no
-/// `Origin` is not a page.
-export fn foreign(headers: Map<String, String>) -> Option<String> {
-    if let Some(host) = headers["host"] {
-        if !isLoopback(host) {
-            return Some("host `\{host}` is not this server's loopback address")
-        }
-        if let Some(origin) = headers["origin"] {
-            if authority(origin).toAsciiLower() != host.toAsciiLower() {
-                return Some("cross-origin request from `\{origin}` refused")
-            }
-        }
-        return None
+/// Why a server that only this machine reaches refuses a request with these headers, or
+/// `None`. Its `Host` must be a name of the loopback address, because a stranger's name
+/// may lead to that address too, and a page under it is of the server's own origin then.
+export to "std/web/server" fn misnamed(headers: Map<String, String>) -> Option<String> {
+    let Some(host) = headers["host"] else {
+        return Some("request without a Host header")
     }
-    return Some("request without a Host header")
+    return if isLoopback(host) {
+        None
+    } else {
+        Some("host `\{host}` is not this server's loopback address")
+    }
+}
+
+/// The origin of the page that sends a request which only the server's own pages may
+/// send, `null` if the browser does not name it, and `None` if the request may pass.
+///
+/// A browser sends the form, the `fetch` or the WebSocket of any page with its reader's
+/// cookies and place in the network. `Sec-Fetch-Site` says where the page is from, and
+/// `Origin` where that is missing: in a WebSocket handshake of Chromium, and for a server
+/// without HTTPS. No page can write either one, and a client that sends neither is no
+/// browser. `GET`, `HEAD` and `OPTIONS` change nothing (RFC 9110, section 9.2.1), so they
+/// pass unless they open a socket. A server that only this machine reaches, `local`,
+/// refuses them as well if `Origin` names another authority.
+export to "std/web/server" fn fromElsewhere(
+    method: String,
+    headers: Map<String, String>,
+    local: Bool,
+) -> Option<String> {
+    let origin = headers["origin"] ?? "null"
+    let named = isNone(headers["origin"])
+        || authority(origin).toAsciiLower() == (headers["host"] ?? "").toAsciiLower()
+    let reads = match method {
+        "GET" | "HEAD" | "OPTIONS" => isNone(headers["upgrade"]),
+        _ => false,
+    }
+    let own = match headers["sec-fetch-site"] ?? "" {
+        "same-origin" | "none" => true,
+        "" => named,
+        _ => false,
+    }
+    return if (reads || own) && (named || !local) { None } else { Some(origin.copy()) }
 }
 
 /// Whether the `Host` value `host`, with or without a port, names this machine.
@@ -727,13 +751,48 @@ test "a client's frame is unmasked, waited for, or refused" {
     assertEq(refused([129, 255, 127, 0, 0, 0, 0, 0, 0, 0]), 1009)
 }
 
-test "a page of another site is refused on the loopback address" {
-    assertEq(foreign(["host": "localhost:8080"]) ?? "ok", "ok")
-    assertEq(foreign(["host": "[::1]:8080", "origin": "http://[::1]:8080"]) ?? "ok", "ok")
-    assert(foreign([:]) ?? "" != "")
-    assertEq(foreign(["host": "LocalHost:8080", "origin": "http://localhost:8080"]) ?? "ok", "ok")
-    for host in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
-        assert(foreign(["host": host.copy()]) ?? "" != "")
+test "a server of this machine answers its own names" {
+    for host in ["localhost:8080", "[::1]:8080", "LocalHost"] {
+        assertEq(misnamed(["host": host.copy()]) ?? "ok", "ok")
     }
-    assert(foreign(["host": "localhost:8080", "origin": "https://evil.example"]) ?? "" != "")
+    assert(misnamed([:]) ?? "" != "")
+    for host in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
+        assert(misnamed(["host": host.copy()]) ?? "" != "")
+    }
+}
+
+/// What `fromElsewhere` says of a request to `a.example`; "" leaves a header out.
+fn pageOf(method: String, origin: String, site: String, upgrade: String, local: Bool) -> String {
+    let sent = [
+        "host": "a.example",
+        "origin": origin.copy(),
+        "sec-fetch-site": site.copy(),
+        "upgrade": upgrade.copy(),
+    ]
+    let h = sent.filter(value -> value != "")
+    return fromElsewhere(method, h, local) ?? "passes"
+}
+
+test "a change and a socket that a page of another origin asks for are found" {
+    let own = "https://A.example"
+    let evil = "https://a.example.evil"
+    for local in [false, true] {
+        for method in ["GET", "POST"] {
+            assertEq(pageOf(method, "", "", "websocket", local), "passes")
+            assertEq(pageOf(method, own, "", "websocket", local), "passes")
+            assertEq(pageOf(method, own, "same-origin", "", local), "passes")
+            assertEq(pageOf(method, evil, "", "websocket", local), evil)
+        }
+        for site in ["same-site", "cross-site", "same-origin, cross-site"] {
+            assertEq(pageOf("POST", evil, site, "", local), evil)
+            assertEq(pageOf("DELETE", "", site, "", local), "null")
+            assertEq(pageOf("GET", "", site, "", local), "passes")
+        }
+        assertEq(pageOf("POST", "null", "", "", local), "null")
+        assertEq(pageOf("POST", "", "none", "", local), "passes")
+    }
+    // A proxy may give a server of the network another `Host` than the page's.
+    assertEq(pageOf("POST", evil, "same-origin", "", false), "passes")
+    assertEq(pageOf("GET", evil, "cross-site", "", false), "passes")
+    assertEq(pageOf("GET", evil, "cross-site", "", true), evil)
 }

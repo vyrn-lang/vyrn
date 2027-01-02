@@ -272,6 +272,11 @@ export gen fn rpcServer(contract: String) -> Code {
     }
 }
 
+/// The path of a procedure that `rpcServer` mounts.
+fn rpcContractPath(name: String) -> String {
+    return "/rpc/" + name
+}
+
 gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
     let mut out = vyrn"""
 
@@ -294,7 +299,7 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
             f,
             m.iface,
         )
-        arms = arms + rpcRouterArm("/rpc/" + f.info.name, cap)
+        arms = arms + rpcRouterArm(rpcContractPath(f.info.name), cap)
         i = i + 1
     }
     return out + rpcSchemaFn(entries) + rpcRouterFn("/rpc", arms)
@@ -857,20 +862,21 @@ fn rpcHasPair(mods: Array<String>, names: Array<String>, spec: String, name: Str
     return false
 }
 
-/// A directory form after its checks: each module against `Api`, then the
-/// config's routes against each other. `client` picks the calling side.
-gen fn rpcDirForm(dir: String, client: Bool) -> Code {
-    let mods = rpcScan(dir, "")
+/// The first objection to an api directory: each module against `Api`, then the
+/// config's routes against each other.
+gen fn rpcRefusal(mods: Array<RpcModule>, cfg: RpcConfig) -> Option<Code> {
     return match rpcValidateAll(mods) {
-        Some(err) => err,
-        None => rpcDirRouted(dir, mods, client),
+        Some(err) => Some(err),
+        None => rpcCollision(rpcRoutesOf(mods, cfg)),
     }
 }
 
-gen fn rpcDirRouted(dir: String, mods: Array<RpcModule>, client: Bool) -> Code {
+/// A directory form after its checks. `client` picks the calling side.
+gen fn rpcDirForm(dir: String, client: Bool) -> Code {
+    let mods = rpcScan(dir, "")
     let cfg = rpcConfig(dir)
-    return match rpcCollision(rpcRoutesOf(mods, cfg)) {
-        Some(clash) => clash,
+    return match rpcRefusal(mods, cfg) {
+        Some(err) => err,
         None => if client { rpcDirClient(dir, mods, cfg) } else { rpcDirServer(dir, mods, cfg) },
     }
 }
@@ -921,6 +927,59 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
     // two reaches a generated module, so the name is shared.
     return out + rpcSchemaFn(entries) + rpcRouterFn(cfg.prefix, arms)
         + symbolMapFn("rpc(" + dir + ")", syms)
+}
+
+/// A mounted procedure: the path that answers it, and an id that no other procedure of
+/// the same router has.
+export to "std/web/openapi" type RpcOperation = {
+    export path: String,
+    export id: String,
+    export procedure: FnInfo,
+}
+
+/// The procedures of one router, and each type they reach once.
+export to "std/web/openapi" type RpcMounted = {
+    export operations: Array<RpcOperation>,
+    export types: Array<TypeInfo>,
+}
+
+/// What a router mounts: `rpc(source)` if `source` is a directory, otherwise
+/// `rpcServer(source)`. A directory that `rpc` refuses is an `Err` of that refusal.
+export to "std/web/openapi" gen fn rpcMounted(source: String) -> Result<RpcMounted, Code> {
+    let Ok(_) = listDir(source) else {
+        let iface = moduleInterface(source)
+        return Ok(RpcMounted {
+            operations: iface.functions.map(f -> RpcOperation {
+                path: rpcContractPath(f.name),
+                id: f.name.copy(),
+                procedure: f.copy(),
+            }),
+            types: iface.types.copy(),
+        })
+    }
+    let mods = rpcScan(source, "")
+    let cfg = rpcConfig(source)
+    if let Some(err) = rpcRefusal(mods, cfg) {
+        return Err(err)
+    }
+    let mut operations: Array<RpcOperation> = []
+    let mut types: Array<TypeInfo> = []
+    for m in mods {
+        let iface = moduleInterface(m.modPath)
+        for f in iface.functions {
+            operations.push(RpcOperation {
+                path: rpcPathFor(cfg, m.rel, f.name),
+                id: rpcQualified(m.rel, f.name),
+                procedure: f.copy(),
+            })
+        }
+        for t in iface.types {
+            if !types.any(seen -> seen.name == t.name) {
+                types.push(t.copy())
+            }
+        }
+    }
+    return Ok(RpcMounted { operations: operations, types: types })
 }
 
 /// The calling side of an api directory. It reads interfaces, re-emits types and

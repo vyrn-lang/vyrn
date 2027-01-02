@@ -16,18 +16,19 @@ import { Request, Response } from "std/http"
 import { zstd } from "std/compression/zstd"
 
 /// `r` with its body compressed if that helps: the client of `req` takes
-/// zstd or gzip, the body is text of at least 1 KiB, and no coding is stated yet.
+/// zstd or gzip, the body is text of at least 1 KiB, no coding is stated yet, and
+/// it is no part of a file (206).
 ///
 /// Leave a page alone that repeats what the request sent beside a secret, such
 /// as a token: its size then tells an attacker about the secret (BREACH).
 export fn compressed(req: Request, r: consume Response) -> Response {
-    let mut out = r
-    if !isText(out.contentType) || out.header("content-encoding") ?? "" != "" {
-        return out
+    // The range of a 206 counts bytes of the body without a coding (RFC 9110, section 14.4).
+    if !isText(r.contentType) || r.status == 206 || r.header("content-encoding") ?? "" != "" {
+        return r
     }
-    // A cache keeps one answer for each coding.
-    let vary = out.header("vary") ?? ""
-    out = out.set("Vary", if vary == "" { "Accept-Encoding" } else { "\{vary}, Accept-Encoding" })
+    // A cache keeps one answer for each coding. The line stands beside each `Vary` that
+    // the response has, and a cache reads them as one list (RFC 9110, section 5.3).
+    let mut out = r.with("Vary", "Accept-Encoding")
     let coding = chosen(req.header("accept-encoding") ?? "")
     if out.body.length < 1024 || coding == "" {
         return out
@@ -108,7 +109,8 @@ fn sent(accept: String, r: consume Response) -> String {
     }
     let out = compressed(req, r)
     let coding = out.header("content-encoding") ?? "-"
-    let vary = out.header("vary") ?? "-"
+    let lines = out.headers.filter(h -> h.name.toAsciiLower() == "vary")
+    let vary = if lines.length == 0 { "-" } else { String.join(lines.map(h -> "\{h.value}"), ", ") }
     let tag = out.header("etag") ?? "-"
     return "\{coding} \{vary} \{tag} \{out.body.length < 1000}"
 }
@@ -130,4 +132,17 @@ test "a response is compressed for a client that takes it" {
     assertEq(sent("gzip", page.copy().with("Content-Encoding", "br")), "br - \"a\" false")
     assertEq(sent("gzip", Response.text(200, "image/png", "x".repeat(2000))), "- - - false")
     assertEq(sent("gzip", Response.text(200, "text/plain", "short")), "- Accept-Encoding - true")
+}
+
+test "each `Vary` line of a response stays" {
+    let page = Response.text(200, "text/plain", "short")
+        .with("Vary", "Cookie")
+        .with("Vary", "Origin")
+    assertEq(sent("gzip", page), "- Cookie, Origin, Accept-Encoding - true")
+}
+
+test "a part of a file goes out as it is" {
+    let part = Response.text(206, "text/plain", "x".repeat(6000))
+        .with("Content-Range", "bytes 0-5999/90000")
+    assertEq(sent("gzip", part), "- - - false")
 }

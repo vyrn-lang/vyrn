@@ -44,19 +44,20 @@ fn idleMost() -> Int64 {
 }
 
 /// Sends the request once, on an open connection if one exists,
-/// and waits for the whole response.
+/// and waits for the whole response, whose body may take `most` bytes.
 export fn exchange(
     method: String,
     url: String,
     headers: Array<Header>,
     body: Array<UInt8>,
+    most: Int64,
 ) -> Result<Response, NoReply> {
     let Some(to) = addressOf(url) else { return Err("badUrl") }
     let Some(_) = headerOf(method, "") else { return Err("badUrl") }
     let origin = "\{to.tls} \{to.authority.toAsciiLower()}"
     while let Some(w) = takeIdle(origin) {
         if await isQuiet(w.input) {
-            let got = await asked(w, requestBytes(method, to, "", headers, body), method)
+            let got = await asked(w, requestBytes(method, to, "", headers, body), method, most)
             match consume got {
                 Ok(a) => { return Ok(kept(origin, a)) },
                 Err(no) => {
@@ -68,7 +69,7 @@ export fn exchange(
         }
     }
     let w = await openWire(to)?
-    let got = await asked(w, requestBytes(method, to, "", headers, body), method)
+    let got = await asked(w, requestBytes(method, to, "", headers, body), method, most)
     return match consume got {
         Ok(a) => Ok(kept(origin, a)),
         Err(no) => Err(no.why.copy()),
@@ -156,15 +157,16 @@ fn asked(
     wire: consume Directions,
     request: consume Array<UInt8>,
     method: String,
+    most: Int64,
 ) -> Result<Answer, Unanswered> {
     let mut w = wire
     let from = Reader { wire: consume w.input, held: [], at: 0, heard: false }
     if request.length <= eagerMost() {
         let output = await sent(consume w.output, request)
-        return answerOf(await heard(from, method.copy()), output)
+        return answerOf(await heard(from, method.copy(), most), output)
     }
     let sending = fork sent(consume w.output, request)
-    let reading = fork heard(from, method.copy())
+    let reading = fork heard(from, method.copy(), most)
     match await joinOr(reading) {
         Done(h) => {
             // A request that the server read whole left before its answer came.
@@ -215,13 +217,13 @@ type Said = { response: Response, stays: Bool }
 type Heard = { said: Result<Said, NoReply>, from: Reader }
 
 /// Reads the answer to a request whose method is `method`.
-fn heard(r: consume Reader, method: consume String) -> Heard {
+fn heard(r: consume Reader, method: consume String, most: Int64) -> Heard {
     let mut from = r
-    let said = await answered(from, method)
+    let said = await answered(from, method, most)
     return Heard { said: said, from: from }
 }
 
-fn answered(r: modify Reader, method: String) -> Result<Said, NoReply> {
+fn answered(r: modify Reader, method: String, most: Int64) -> Result<Said, NoReply> {
     let head = await answerHead(r)?
     // Nobody asked for the protocol a 101 changes to.
     if head.status == 101 {
@@ -243,13 +245,16 @@ fn answered(r: modify Reader, method: String) -> Result<Said, NoReply> {
         if c.toAsciiLower() != "chunked" {
             return Err("badResponse")
         }
-        await takeChunks(r, body)?
+        await takeChunks(r, most, body)?
     } else if let Some(l) = length {
         let Some(n) = lengthOf(l) else { return Err("badResponse") }
+        if n > most {
+            return Err("tooLarge")
+        }
         await takeBytes(r, n, body)?
     } else {
         stays = false
-        await takeAll(r, body)?
+        await takeAll(r, most, body)?
     }
     let mut kind = HeaderValue("")
     let mut headers: Array<Header> = []
@@ -267,8 +272,13 @@ fn answered(r: modify Reader, method: String) -> Result<Said, NoReply> {
 }
 
 /// A `chunked` body: each chunk's size in hexadecimal and its bytes, up to the
-/// empty one and the trailer lines, which are dropped (RFC 9112, section 7.1).
-fn takeChunks(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoReply> {
+/// empty one and the trailer lines, which are dropped (RFC 9112, section 7.1). All
+/// chunks together may take `most` bytes.
+fn takeChunks(
+    r: modify Reader,
+    most: Int64,
+    body: modify Array<UInt8>,
+) -> Result<Bool, NoReply> {
     while true {
         let line = await nextLine(r, 4096)?
         let Some(n) = hexOf(
@@ -281,6 +291,9 @@ fn takeChunks(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoRep
             await headerLines(r, left)?
             return Ok(true)
         }
+        if n > most - body.length {
+            return Err("tooLarge")
+        }
         await takeBytes(r, n, body)?
         if await nextLine(r, 4096)? != "" {
             return Err("badResponse")
@@ -289,9 +302,12 @@ fn takeChunks(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoRep
     return Ok(true)
 }
 
-/// Everything up to the end of the connection.
-fn takeAll(r: modify Reader, body: modify Array<UInt8>) -> Result<Bool, NoReply> {
+/// Everything up to the end of the connection, `most` bytes at most.
+fn takeAll(r: modify Reader, most: Int64, body: modify Array<UInt8>) -> Result<Bool, NoReply> {
     while true {
+        if r.held.length - r.at > most - body.length {
+            return Err("tooLarge")
+        }
         body.append(part(r.held, r.at, r.held.length))
         r.at = r.held.length
         if !await readOn(r)? {
