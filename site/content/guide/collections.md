@@ -1,6 +1,6 @@
 ---
 title: "Arrays and maps"
-description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, sets and queues."
+description: "Arrays that grow, sorting and filtering, small arrays, maps with your own types as keys, sets, queues and ring buffers."
 group: "The memory model"
 order: 3
 ---
@@ -60,15 +60,15 @@ In JSON, a map is an object. Its keys can be strings, integers or `Bool`. See [J
 [mapwork](../../guide/mapwork.vyrn)
 
 1. `Map<Seat, String>` A record is a key if all its fields can be.
-2. `(counts[word] ?? 0) += 1` Changes the value in the map. A missing key is added with 0 first.
+2. `counts.getOrInsert(word, 0) += 1` Changes the value in the map. A missing key is added with 0 first.
 3. `counts.entries()` The keys with their values. `for word in counts` visits the keys alone.
 4. `taken.has(` Tests for a key. `taken.remove(k)` removes one.
 
-The same form works for a map of arrays:
+The same call works for a map of arrays:
 
 [mapgroup](../../guide/mapgroup.vyrn)
 
-1. `?? []).push(` Adds to the array in the map. Nothing is copied or stored back.
+1. `[]).push(` Adds to the array in the map. Nothing is copied or stored back.
 
 `Float64` cannot be a key. `NaN` is not equal to itself, and an entry stored under it could not be found again.
 
@@ -83,6 +83,15 @@ A `Set` holds each value once:
 
 The values keep the order in which they were added. A set takes the same types as the keys of a map.
 
+A `BitSet` holds whole numbers from 0 up, and takes one bit for each:
+
+[bitsets](../../guide/bitsets.vyrn)
+
+1. `BitSet = [3, 64, 7]` The set keeps its numbers in order of size.
+2. `taken.next(8)` The smallest number that is 8 or more.
+
+It is faster than a `Set<Int64>`. Its memory grows with the largest number: a set that holds 8,000,000 takes a megabyte.
+
 ## Queues {#queues}
 
 A `Deque` adds and removes values at both ends:
@@ -94,6 +103,16 @@ A `Deque` adds and removes values at both ends:
 3. `line[0]` An index counts from the front.
 
 An array can be a queue too, but `removeAt(0)` moves every other element. A deque removes its first value in a constant number of steps on average.
+
+## The last values {#rings}
+
+A `Ring` keeps a fixed number of values. Each new value replaces the oldest:
+
+[rings](../../guide/rings.vyrn)
+
+1. `Ring.of(3)` The number of values to keep.
+2. `recent.push(degrees)` Returns the value it replaced, or `None` while there is room.
+3. `recent[recent.length - 1]` Index 0 is the oldest value.
 
 ## Priority queues {#heaps}
 

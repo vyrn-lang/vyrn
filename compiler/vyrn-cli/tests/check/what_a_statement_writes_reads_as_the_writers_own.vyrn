@@ -1,0 +1,18 @@
+// The body of `getOrInsert` may name a map's columns, and nothing else of the statement.
+fn add(x: modify Int64, n: Int64) {
+    x += n
+}
+
+fn main() -> Int64 {
+    let mut counts: Map<Int64, Int64> = [:]
+    let mut groups: Map<Int64, Array<Int64>> = [:]
+    let other: Map<Int64, Int64> = [1: 2]
+    counts.getOrInsert(1, 0) = other.vals.nth(50000)
+    counts.getOrInsert(1, 0) += other.vals.nth(3)
+    counts.getOrInsert(other.keys.nth(3), 0) = 1
+    add(counts.getOrInsert(1, other.vals.nth(3)), 1)
+    groups.getOrInsert(1, []).push(other.vals.nth(3))
+    groups.getOrInsert(1, [])[other.vals.nth(3)] = 1
+    counts.getOrInsert(1, 0) = "one"
+    return 0
+}

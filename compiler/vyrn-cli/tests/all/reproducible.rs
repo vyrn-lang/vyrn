@@ -3,8 +3,8 @@
 //! A build nobody can repeat is a build nobody can check; `vyrn.lock` pins
 //! remote modules by sha256 for the same reason. The guarded defect is a
 //! per-process seeded container (`HashSet`, `HashMap`) whose iteration order
-//! reaches the output: iterating module-state accumulators to reserve ownership
-//! words moved every later static address.
+//! reaches the output: iterating module state to reserve words for it moved every
+//! later static address.
 //!
 //! Each row spawns the compiler afresh, because a `HashSet` iterates the same
 //! way twice inside one process. The rows compare bytes, not containers: only
@@ -15,18 +15,13 @@ use std::process::Command;
 
 use crate::common;
 
-/// How many separate compilers have to agree. Three accumulators have six orders,
+/// How many separate compilers have to agree. Three bindings have six orders,
 /// so seven runs agree by luck about once in 300,000. A deterministic compiler
 /// always passes.
 const RUNS: usize = 7;
 
-/// Several module-state `String` accumulators, plus a generic and a stored `fn`
+/// Several module-state `String`s that grow, plus a generic and a stored `fn`
 /// value, so an unordered worklist or registry is caught too.
-///
-/// The accumulators grow by `g = g + ...` and are read only where the pointer
-/// cannot be retained (an interpolation copies). Otherwise
-/// `global_append_candidates` bans them, no ownership word is reserved, and the
-/// test passes with the defect live.
 const SRC: &str = r#"let mut alpha: String = ""
 let mut beta: String = ""
 let mut gamma: String = ""

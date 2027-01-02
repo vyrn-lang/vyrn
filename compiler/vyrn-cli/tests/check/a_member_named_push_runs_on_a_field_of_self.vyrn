@@ -1,0 +1,27 @@
+// `push` of a program's own type runs on a field of `self`, as it does on a
+// field of any other name.
+
+import { print } from "std/io"
+
+type Stack = { items: Array<Int64> }
+
+impl Stack {
+    fn push(modify self, v: Int64) {
+        self.items.push(v * 2)
+    }
+}
+
+type Desk = { papers: Stack }
+
+impl Desk {
+    fn put(modify self, v: Int64) {
+        self.papers.push(v)
+    }
+}
+
+fn main() -> Int64 {
+    let mut d = Desk { papers: Stack { items: [] } }
+    d.put(4)
+    print(d.papers.items[0])
+    return 0
+}

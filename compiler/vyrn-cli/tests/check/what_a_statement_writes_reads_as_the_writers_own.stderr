@@ -1,0 +1,7 @@
+what_a_statement_writes_reads_as_the_writers_own.vyrn:10:38: cannot access field `vals` on non-record type Map<Int64, Int64>
+what_a_statement_writes_reads_as_the_writers_own.vyrn:11:39: cannot access field `vals` on non-record type Map<Int64, Int64>
+what_a_statement_writes_reads_as_the_writers_own.vyrn:12:30: cannot access field `keys` on non-record type Map<Int64, Int64>
+what_a_statement_writes_reads_as_the_writers_own.vyrn:13:37: cannot access field `vals` on non-record type Map<Int64, Int64>
+what_a_statement_writes_reads_as_the_writers_own.vyrn:14:42: cannot access field `vals` on non-record type Map<Int64, Int64>
+what_a_statement_writes_reads_as_the_writers_own.vyrn:15:37: cannot access field `vals` on non-record type Map<Int64, Int64>
+what_a_statement_writes_reads_as_the_writers_own.vyrn:16:0: the place that `getOrInsert` gives holds Int64, and the value is String

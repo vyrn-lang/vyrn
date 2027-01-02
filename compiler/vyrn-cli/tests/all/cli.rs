@@ -259,7 +259,7 @@ fn the_profile_counts_blocks_per_line() {
     let table = String::from_utf8_lossy(&out.stderr).replace("\r\n", "\n");
     assert!(
         table.contains(
-            "1,139 blocks; 1,403,168 bytes; 1,139 freed; peak live bytes 337,960; live blocks at exit 0"
+            "1,089 blocks; 1,401,944 bytes; 1,089 freed; peak live bytes 337,960; live blocks at exit 0"
         ),
         "{table}"
     );
@@ -395,7 +395,7 @@ fn a_test_run_proves_no_check_away() {
     assert_eq!((solves("run"), solves("test")), (true, false));
 }
 
-/// A native build asks clang for its version once: each question is a process.
+/// A build through clang asks it for its version once: each question is a process.
 #[cfg(unix)]
 #[test]
 fn a_native_build_asks_clang_for_its_version_once() {
@@ -414,10 +414,14 @@ fn a_native_build_asks_clang_for_its_version_once() {
     );
     std::fs::write(&asks, script).expect("write clang");
     std::fs::set_permissions(&asks, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-    let out = (vyrn().arg("build").arg(&file).arg("-o").arg(dir.join("a")))
-        .env("CLANG", &asks)
-        .output()
-        .expect("run vyrn build");
+    let out = (vyrn()
+        .args(["build", "--clang"])
+        .arg(&file)
+        .arg("-o")
+        .arg(dir.join("a")))
+    .env("CLANG", &asks)
+    .output()
+    .expect("run vyrn build");
     assert!(out.status.success(), "{}", common::norm(&out.stderr));
     assert_eq!(std::fs::read_to_string(&log).expect("read log"), "asked\n");
 }

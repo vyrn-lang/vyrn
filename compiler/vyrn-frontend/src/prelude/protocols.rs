@@ -10,7 +10,7 @@ use crate::ast::{BinOp, Capability, Kind, Sign, Type, UnOp};
 #[rustfmt::skip]
 pub const SECTION: usize = 14978;
 
-pub const COUNT: usize = 50;
+pub const COUNT: usize = 51;
 
 #[rustfmt::skip]
 pub static PROTOCOLS: [Protocol; COUNT] = [
@@ -167,6 +167,9 @@ pub static PROTOCOLS: [Protocol; COUNT] = [
     ] },
     Protocol { name: "Traverse", requires: &[], assoc: &[], ctor: true, implied: None, line: 643, members: &[
         Member { name: "traverse", doc: "", recv: Some((Capability::Consume, Some(Ty::App { head: "Self", args: &[Ty::Param("A")] }))), binder: &[("G", Kind::Ctor, &["Zip"]), ("A", Kind::Type, &[]), ("B", Kind::Type, &[])], params: &[("f", Ty::Fn { params: &[Ty::Param("A")], ret: &Ty::App { head: "G", args: &[Ty::Param("B")] } }, Capability::Read)], ret: Ty::App { head: "G", args: &[Ty::App { head: "Self", args: &[Ty::Param("B")] }] }, result_cap: None, line: 644 },
+    ] },
+    Protocol { name: "GetOrInsert", requires: &[], assoc: &[("Key", None), ("Item", None)], ctor: false, implied: None, line: 643, members: &[
+        Member { name: "getOrInsert", doc: "The value at `k`, which the call may change in place. A key that is not there is added first, with the value `missing`.", recv: Some((Capability::Modify, None)), binder: &[], params: &[("k", Ty::Param("Key"), Capability::Read), ("missing", Ty::Param("Item"), Capability::Consume)], ret: Ty::Param("Item"), result_cap: Some(Capability::Modify), line: 648 },
     ] },
 ];
 

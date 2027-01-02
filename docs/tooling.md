@@ -360,7 +360,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--quick]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick] [--clang]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -373,30 +373,37 @@ differ from the CPU's where a subnormal takes part. It is a build setting, becau
 whether results must match is the program's property.
 
 With no `--target`, writes a native executable (default `<stem>`, `<stem>.exe` on
-Windows). The route is the same module through `wasm2c`, compiled by clang
-with the C WASI host (`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's
-`wasm-rt`. The module stays beside the output as `<out>.wasm`.
+Windows). `vyrn-x64` writes the finished program: its machine code, behind a host that
+`vyrn` carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a
+program that speaks TLS or uses `std/gpu`. It works on Linux, macOS and Windows, each with
+an x86-64 or an ARM processor (AArch64). An address in a native program has 64 bits, and
+one in a wasm module has 32. The module stays beside the output as `<out>.wasm`.
 
-With `--quick`, the build takes a fraction of the time and the program runs slower.
-Every runtime check stays, so no time goes into proving that one can go, and
-`vyrn-x64` writes the finished program: its machine code, behind a host that `vyrn`
-carries ready-made. That needs no clang, no `wasm2c` and no linker, also for a program
-that speaks TLS or uses `std/gpu`. If a project has C libraries of its own, clang compiles
-and links them. On Linux the program's own code comes from `vyrn-x64` even then. The
-program prints what a build without `--quick` prints. This works on Linux, macOS and
-Windows, each with an x86-64 or an ARM processor (AArch64). On any other machine, and for
-a program that uses something `vyrn-x64` does not know yet, clang compiles the program's
-code too, and the build says why. Theorems and contracts are proved or refused as in
-every build.
+Clang compiles the program in these cases:
 
-A repeat build compiles only what changed. The precompiled header, the
+- `--clang` asks for it.
+- The program is for a processor other than the default one (`--native-target`), or has
+  debug symbols (`VYRN_DEBUG_SYMBOLS=1`).
+- The program uses something that `vyrn-x64` does not know yet, or the machine is another
+  one. The build then says why.
+
+If a project has C libraries of its own, clang compiles and links those. On Linux the
+program's own code comes from `vyrn-x64` even then.
+
+With `--quick`, every runtime check stays, so no time goes into proving that one can go.
+The build takes less time, and the program runs a little slower. Theorems and contracts
+are proved or refused as in every build.
+
+Clang gets the same module through `wasm2c`, with the C WASI host
+(`compiler/vyrn-codegen/src/wasi_host.c`) and wabt's `wasm-rt`. A repeat build compiles
+only what changed. The precompiled header, the
 runtime objects and each program's objects come from `~/.vyrn/cache/native`.
 A module built before only links. A module of 128 KiB or more compiles in
 parts, in parallel, and an edit compiles only the parts whose C it changes. A
 longer string or an added function moves addresses and function numbers, so
 it changes most parts.
 
-Every native build passes `-O2 -ffp-contract=off`: contraction into FMA would
+Every build by clang passes `-O2 -ffp-contract=off`: contraction into FMA would
 change float bits. On macOS it also passes `-mmacosx-version-min` with
 `MACOS_MIN` from `vyrn-cli/build.rs`, the minimum rustls-ffi's library is
 built for too, so the link mixes no newer objects. The microarchitecture comes from a curated set, never a

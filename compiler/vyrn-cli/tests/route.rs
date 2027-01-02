@@ -2,9 +2,9 @@
 //! program built with `vyrn build` prints the same stdout and stderr bytes and
 //! exits with the same code as its wasm under the `wasmtime` CLI.
 //!
-//! The comparison is on raw bytes: the route writes `<out>.wasm` beside the
-//! binary and wasmtime runs that same file, so the gate holds the host
-//! (`wasi_host.c`) fixed.
+//! The comparison is on raw bytes. wasmtime runs the module of a web build, as
+//! its WASI takes no memory with 64-bit addresses, which a native program has. So
+//! the gate holds the host (`wasi_host.c`) and the width of an address.
 //!
 //! The comparisons are ignored by default. They need clang, wasmtime, and a
 //! wabt release with simde under `tools/` (or `$VYRN_WASM2C` and `$VYRN_SIMDE`).
@@ -66,6 +66,7 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
             .iter()
             .map(|(n, why)| (*n, *why))
             .chain(EXPECTED_CHECK_FAILURE.iter().map(|(n, why, _)| (*n, *why)))
+            .chain([("mallocround.vyrn", "it fills a 32-bit memory")])
             .chain(
                 WASM_ONLY
                     .iter()
@@ -83,7 +84,7 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
 
         let exe = out_dir.join(format!("{name}.exe"));
         let build = vyrn()
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(path)
             .arg("-o")
             .arg(&exe)
@@ -101,7 +102,16 @@ fn every_example_agrees_between_the_wasm2c_route_and_the_wasm_engine() {
         route_cmd.args(&prog_args);
         let r = run_io(route_cmd, &dir, &stdin_fixture);
 
-        let module = exe.with_extension("wasm");
+        let module = out_dir.join(format!("{name}.web.wasm"));
+        let web = (vyrn().args(["build", "--target", "wasm"]).arg(path))
+            .arg("-o")
+            .arg(&module)
+            .output()
+            .expect("build for the web");
+        if !web.status.success() {
+            failures.push(format!("{name}: web build failed:\n{}", norm(&web.stderr)));
+            continue;
+        }
         // The `wasmtime` CLI supplies neither the host's waits nor its workers, so
         // `vyrn run` is the reference for a module that imports either.
         let hosted = std::fs::read(&module).is_ok_and(|bytes| {
@@ -167,7 +177,7 @@ fn the_examples_the_cli_cannot_run_agree_between_the_route_and_vyrn_run() {
 
         let exe = out_dir.join(format!("{name}.exe"));
         let build = vyrn()
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(&path)
             .arg("-o")
             .arg(&exe)
@@ -219,7 +229,7 @@ fn wasm_opt_rewrites_the_module_and_keeps_the_output() {
         let exe = out_dir.join(name);
         let build = vyrn()
             .args(flag)
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(&path)
             .arg("-o")
             .arg(&exe)
@@ -274,7 +284,7 @@ impl Fresh {
             .env("VYRN_SIMDE", &self.simde)
             .env("USERPROFILE", &home)
             .env("HOME", &home)
-            .arg("build")
+            .args(["build", "--clang"])
             .arg(path)
             .arg("-o")
             .arg(&exe)

@@ -210,9 +210,9 @@ owns the made value: it releases the value where the block ends, or as soon as
 the expression is done if its result owns no memory, such as a number. Write
 `m[k].copy() ?? []` for a value to keep or change.
 
-`(m[k] ?? []).push(v)` copies nothing: the array leaves the map, or the default
-is made, and the grown array is stored back. The default runs only if the key
-is missing, so no code reads the entry while it is out.
+`m.getOrInsert(k, []).push(v)` copies nothing: the array grows in its entry.
+The entry is found before the statement changes it, so a value that changes the
+map is refused there. Compute it in a `let` first.
 
 A value read out of a place is an alias of that place. `let a = b.xs[0]`
 followed by a store of `a`, or by `consume a.name`, is refused, because `b.xs`
@@ -287,6 +287,10 @@ so is a closure that outlives its call and captures `self`, because a new owner
 would release it by calling this release. The release owns `self`, so the end
 of its body releases every part it did not take, on every path. A part with a
 release of its own runs it then, after the body's own statements.
+
+A record with no release of its own releases its fields in the order of their
+names, on every target. Two record types with the same fields are
+interchangeable, so the order of a declaration does not decide it.
 
 `impl MustUse for T` gives `T` an obligation: its owner discharges it exactly
 once on every path, by passing it to a `consume` parameter, returning it, or

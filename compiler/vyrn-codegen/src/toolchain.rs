@@ -160,7 +160,8 @@ pub fn wasm_opt_from(start: &Path) -> Result<Option<(PathBuf, &'static str)>, St
 
 /// The features `wasm-opt` validates the module against: the ones the emitter
 /// uses. Binaryen's default set is the MVP, which refuses every module.
-pub const WASM_OPT_FEATURES: [&str; 7] = [
+pub const WASM_OPT_FEATURES: [&str; 8] = [
+    "--enable-memory64",
     "--enable-bulk-memory",
     "--enable-sign-ext",
     "--enable-mutable-globals",

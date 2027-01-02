@@ -523,8 +523,8 @@ fn main() -> Int64 {
     assert_eq!(leak_free("arms", src).join(" | "), want);
 }
 
-/// `(a[k] ?? d).push(v)` and `(a[k] ?? d) op= v` add the default where the key is
-/// missing and change the entry where it lies, for every place that holds a map.
+/// `a.getOrInsert(k, d)` with `.push(v)` or `op= v` adds the default where the key is
+/// missing and changes the entry where it lies, for every place that holds a map.
 #[test]
 fn an_entry_or_its_default_is_changed_in_place() {
     let src = r#"import { print } from "std/io"
@@ -540,13 +540,13 @@ fn text(m: Lists) -> String {
         for v in m[k] ?? [] { s += "\{v}," } }
     return s
 }
-fn add(m: modify Lists, k: String, v: String) -> Unit { (m[k.copy()] ?? []).push(v.copy()) }
+fn add(m: modify Lists, k: String, v: String) -> Unit { m.getOrInsert(k, []).push(v.copy()) }
 fn load(s: String) -> Result<Array<String>, String> {
     if s == "bad" { return Err("no".copy()) }
     return Ok([s.copy()])
 }
 fn leaves(m: modify Lists, k: String) -> Result<Int64, String> {
-    (m[k.copy()] ?? load(k)?).push("x".copy())
+    m.getOrInsert(k, load(k)?).push("x".copy())
     return Ok(1)
 }
 fn refills(m: modify Lists) -> Array<String> {
@@ -559,37 +559,72 @@ fn main() -> Int64 {
     let mut m: Lists = [:]
     add(m, "a", "1")
     add(m, "a", "2")
-    (m["b"] ?? (m["a"] ?? []).copy()).push("\{m.length}")
-    (m["a"] ?? []).push((m["a"] ?? [])[0].copy())
-    (m["fill"] ?? refills(m)).push("e".copy())
+    m.getOrInsert("b", (m["a"] ?? []).copy()).push("\{m.length}")
+    m.getOrInsert("a", []).push((m["a"] ?? [])[0].copy())
+    m.getOrInsert("fill", refills(m)).push("e".copy())
     for k in ["c", "bad", "c"] { let r = leaves(m, k) }
     print(text(m))
-    (seen["s"] ?? []).push("1".copy())
-    (seen["s"] ?? []).push("2".copy())
-    (count["s"] ?? 40) += 2
-    (count["s"] ?? 40) -= 1
+    seen.getOrInsert("s", []).push("1".copy())
+    seen.getOrInsert("s", []).push("2".copy())
+    count.getOrInsert("s", 40) += 2
+    count.getOrInsert("s", 40) -= 1
     print("\{text(seen)} \{count["s"] ?? 0}")
     let mut site = [Site { byTag: [:], n: 0 }]
-    for i in 0..5 { (site[i - i].byTag["t\{i % 2}"] ?? []).push(Page { path: "p\{i}", tags: ["z".copy()] }) }
+    for i in 0..5 { site[i - i].byTag.getOrInsert("t\{i % 2}", []).push(Page { path: "p\{i}", tags: ["z".copy()] }) }
     print("\{(site[0].byTag["t0"] ?? []).length} \{(site[0].byTag["t1"] ?? []).length}")
     let mut wide: Map<Int64, BoundedArray<String, 4>> = [:]
-    for i in 0..7 { (wide[i % 2] ?? []).push("\{i}") }
+    for i in 0..7 { wide.getOrInsert(i % 2, []).push("\{i}") }
     print("\{(wide[0] ?? []).length} \{(wide[1] ?? []).length}")
     let mut keyed: Map<Key, Array<Int64>> = [:]
-    for i in 0..6 { (keyed[Key { a: i % 2, b: "k".copy() }] ?? []).push(i) }
+    for i in 0..6 { keyed.getOrInsert(Key { a: i % 2, b: "k".copy() }, []).push(i) }
     print("\{keyed.length} \{(keyed[Key { a: 1, b: "k".copy() }] ?? [])[2]}")
     let mut names: Map<String, String> = [:]
-    (names["n"] ?? "x") += "y"
-    (names["n"] ?? "x") += "z"
+    names.getOrInsert("n", "x") += "y"
+    names.getOrInsert("n", "x") += "z"
     print(names["n"] ?? "")
-    (m[say("key")] ?? [say("default")]).push(say("value"))
-    (m[say("key")] ?? [say("default")]).push(say("value"))
+    m.getOrInsert(say("key"), [say("default")]).push(say("value"))
+    m.getOrInsert(say("key"), [say("default")]).push(say("value"))
     return 0
 }
 "#;
-    let want = "a=1,2,1,b=1,2,1,fill=d,e,c=c,x,x, | s=1,2, 41 | 3 2 | 4 3 | 2 5 | xyz | \
-                key | value | default | key | value";
+    let want = "a=1,2,1,b=1,2,2,fill=lost,e,c=c,x,x, | s=1,2, 41 | 3 2 | 4 3 | 2 5 | xyz | \
+                key | default | value | key | default | value";
     assert_eq!(leak_free("entries", src).join(" | "), want);
+}
+
+/// A store below such an entry takes what a store into a place of that type takes, a map in
+/// it included, which inserts the key.
+#[test]
+fn a_map_inside_an_entry_takes_a_store() {
+    let src = r#"import { print } from "std/io"
+type Spot = { x: Int64, tags: Array<String> }
+type Site = { spots: Map<String, Spot>, n: Int64 }
+fn main() -> Int64 {
+    let mut m: Map<Int64, Map<Int64, Int64>> = [:]
+    for i in 0..100 { m.getOrInsert(i % 7, [:])[i % 11] = i }
+    print("\{m.length} \{(m[3] ?? [:]).length} \{(m[3] ?? [:])[3] ?? 0}")
+    let mut named: Map<String, Map<String, Spot>> = [:]
+    for i in 0..6 {
+        named.getOrInsert("a\{i % 2}", [:])["b\{i % 3}"] = Spot { x: i, tags: ["t\{i}"] }
+    }
+    for g in named.values() { for s in g.values() { print("\{s.x} \{s.tags[0]}") } }
+    let mut sites: Map<String, Site> = [:]
+    for i in 0..4 {
+        sites.getOrInsert("s", Site { spots: [:], n: 0 }).spots["p\{i % 2}"] = Spot { x: i, tags: [] }
+        sites.getOrInsert("s", Site { spots: [:], n: 0 }).n += i
+    }
+    for s in sites.values() { print("\{s.n} \{s.spots.length}") }
+    let mut rows: Map<String, Array<Array<Int64>>> = [:]
+    for i in 0..4 {
+        rows.getOrInsert("r", [[], []])[i % 2].push(i)
+        rows.getOrInsert("r", [[], []])[i % 2][0] += 10
+    }
+    for r in rows.values() { print("\{r[0][0]} \{r[1][0]} \{r[1][1]}") }
+    return 0
+}
+"#;
+    let want = "7 11 80 | 0 t0 | 2 t2 | 4 t4 | 1 t1 | 3 t3 | 5 t5 | 6 2 | 20 21 3";
+    assert_eq!(leak_free("inner", src).join(" | "), want);
 }
 
 /// The same for a program's own container, whose index answers the entry of
@@ -604,6 +639,11 @@ impl<T> Index for Groups<T> {
 impl<T> IndexStore for Groups<T> {
     fn atSet(modify self, k: String) -> modify Array<T> { return self.m[k] }
 }
+impl<T> GetOrInsert for Groups<T> {
+    fn getOrInsert(modify self, k: String, missing: consume Array<T>) -> modify Array<T> {
+        return self.m.getOrInsert(k, missing)
+    }
+}
 type Tally = { m: Map<Int64, Int64> }
 impl Index for Tally {
     fn at(read self, k: Int64) -> read Option<Int64> { let j = k % 10
@@ -613,20 +653,26 @@ impl IndexStore for Tally {
     fn atSet(modify self, k: Int64) -> modify Int64 { let j = k % 10
         return self.m[j] }
 }
+impl GetOrInsert for Tally {
+    fn getOrInsert(modify self, k: Int64, missing: consume Int64) -> modify Int64 {
+        let j = k % 10
+        return self.m.getOrInsert(j, missing)
+    }
+}
 type Shelf = { groups: Array<Groups<String>> }
 fn main() -> Int64 {
     let mut g: Groups<String> = Groups { m: [:], tag: "t".copy() }
-    (g["a"] ?? []).push("1".copy())
-    (g["a"] ?? []).push("2".copy())
+    g.getOrInsert("a", []).push("1".copy())
+    g.getOrInsert("a", []).push("2".copy())
     if let Some(v) = g["a"] { print(v[1]) }
     print("\{(g["a"] ?? []).length} \{(g["b"] ?? []).length}")
     let mut t = Tally { m: [:] }
-    for i in 0..25 { (t[i] ?? 0) += i }
+    for i in 0..25 { t.getOrInsert(i, 0) += i }
     print("\{t[3] ?? 0} \{t.m.length}")
     let mut s = Shelf { groups: [Groups { m: [:], tag: "s".copy() }] }
     let i = 0
-    (s.groups[i]["q"] ?? []).push("1".copy())
-    (s.groups[i]["q"] ?? []).push("2".copy())
+    s.groups[i].getOrInsert("q", []).push("1".copy())
+    s.groups[i].getOrInsert("q", []).push("2".copy())
     print((s.groups[0]["q"] ?? []).length)
     return 0
 }
@@ -814,5 +860,64 @@ fn a_hint_spells_a_payload_through_its_binder() {
             text.contains(&format!("fix: `{says}.copy()` on line ")),
             "{text}"
         );
+    }
+}
+
+/// An index below the place a member gives is tested as any other, and a value or a default
+/// of a type with a rule is held to the rule.
+#[test]
+fn a_store_below_a_given_place_keeps_its_checks() {
+    let src = |body: &str| {
+        format!(
+            "import {{ print }} from \"std/io\"
+type Low = Int64 where value < 5
+type Row = {{ xs: Array<Int64> }}
+fn add(x: modify Int64, n: Int64) {{ x += n }}
+fn main() -> Int64 {{
+    let mut rows: Map<String, Row> = [:]
+    let mut grid: Map<Int64, Array<Array<Int64>>> = [:]
+    let mut low: Map<Int64, Low> = [:]
+    let i = rows.length
+{body}
+    return 0
+}}
+"
+        )
+    };
+    let run = |name: &str, body: &str| {
+        let (_dir, path) = write(name, &src(body));
+        let out = vyrn().arg("run").arg(&path).output().expect("vyrn run");
+        norm(&out.stdout) + &norm(&out.stderr)
+    };
+    let held = "    rows.getOrInsert(\"a\", Row { xs: [1, 2] }).xs[1] += 5
+    grid.getOrInsert(1, [[1, 2], [3]])[1][i] = 9
+    add(grid.getOrInsert(1, [])[i][1], 5)
+    low.getOrInsert(1, 2) = 3
+    low.getOrInsert(1, i) += 1
+    print(\"\\{rows[\"a\"] ?? Row { xs: [] }} \\{grid[1] ?? []} \\{low[1] ?? 0}\")";
+    assert_eq!(run("held", held), "Row { xs: [1, 7] } [[1, 7], [9]] 4\n");
+    for (name, body, want) in [
+        (
+            "index",
+            "    grid.getOrInsert(1, [[1]])[i + 1][0] = 2",
+            "array index 1 out of bounds",
+        ),
+        (
+            "below",
+            "    grid.getOrInsert(1, [[1]])[0][i + 1] = 2",
+            "array index 1 out of bounds",
+        ),
+        (
+            "value",
+            "    low.getOrInsert(1, 2) += 9",
+            "validation failed for `Low`",
+        ),
+        (
+            "default",
+            "    low.getOrInsert(1, i + 7) = 1",
+            "validation failed for `Low`",
+        ),
+    ] {
+        assert_eq!(run(name, body), format!("error: {want}\n"), "{name}");
     }
 }

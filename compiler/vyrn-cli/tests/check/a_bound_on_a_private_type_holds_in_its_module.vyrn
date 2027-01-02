@@ -1,0 +1,10 @@
+// `Heap<Job>` in a module that is imported: `Ord` requires `Eq`, which `Job`
+// has by its private fields, and its own module reads them.
+
+import { print } from "std/io"
+import { waiting } from "./containers/waiting"
+
+fn main() -> Int64 {
+    print(waiting([2.0, 1.0]))
+    return 0
+}

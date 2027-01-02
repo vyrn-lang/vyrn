@@ -8,6 +8,9 @@ examples/aliascontext.vyrn	describe	yes	no, its effect set is alloc
 examples/aliascontext.vyrn	main	no, it calls `derive$json$jsonEncoders$t52339b6344f7e59b`, which is not trap-free	no, its effect set is alloc, write-output, trap
 examples/aliascontext.vyrn	where$pAge	yes	yes, emulated Int64
 examples/aliascontext.vyrn	where$cAge	no, it calls `panic`	no, the result is Unit, no integer, Float32, Bool, record of them or read array of either
+examples/allcores.vyrn	stepsAt	yes	no, `x` is Float64, and WGSL has no 64-bit float
+examples/allcores.vyrn	stepsIn	yes	no, `size` is Float64, and WGSL has no 64-bit float
+examples/allcores.vyrn	main	no, it calls `parallelMap`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
 examples/annotated/route_gen.vyrn	describe	yes	no, its effect set is alloc
 examples/annotated/route_gen.vyrn	shown	yes	no, its effect set is alloc
 examples/annotated/route_gen.vyrn	routeTable	no, it calls `derive$jsondec$jsonDecoders$t5b5c6a8a5d81f52e`, which is not trap-free	no, its effect set is alloc, trap, gen-only
@@ -1494,8 +1497,17 @@ examples/matmul.vyrn	dot	no, it keeps an index check	no, `a` is Array<Float64>, 
 examples/matmul.vyrn	multiply	no, it keeps an index check	no, its effect set is alloc
 examples/matmul.vyrn	center	no, it keeps an index check	no, its effect set is alloc
 examples/matmul.vyrn	main	no, it calls `center`, which is not trap-free	no, its effect set is alloc, write-output, module-state, trap
+examples/matrixlanes.vyrn	generate	yes	no, its effect set is alloc
+examples/matrixlanes.vyrn	transpose	no, it keeps an index check	no, its effect set is alloc
+examples/matrixlanes.vyrn	dot	yes	no, `a` is Array<Float64>, and WGSL has no 64-bit float
+examples/matrixlanes.vyrn	multiply	no, it calls `transpose`, which is not trap-free	no, its effect set is alloc
+examples/matrixlanes.vyrn	main	no, it keeps an index check	no, its effect set is alloc, write-output, module-state, trap
 examples/maxof.vyrn	maxOf	yes	yes, emulated Int64
 examples/maxof.vyrn	main	yes	no, its effect set is alloc, write-output
+examples/measurements.vyrn	tenthsOf	yes	no, its effect set is alloc
+examples/measurements.vyrn	degrees	yes	no, its effect set is alloc
+examples/measurements.vyrn	mean	no, it keeps a division check	yes, emulated Int64
+examples/measurements.vyrn	main	no, it calls `String.substring`, which is not trap-free	no, its effect set is alloc, read-input, write-output, trap
 examples/membench.vyrn	pad	yes	no, the result is String, no integer, Float32, Bool, record of them or read array of either
 examples/membench.vyrn	concatFresh	no, it keeps an index check	no, its effect set is alloc
 examples/membench.vyrn	spine	yes	no, its effect set is alloc
@@ -2278,6 +2290,8 @@ examples/sets.vyrn	tallied	yes	no, its effect set is alloc
 examples/sha1.vyrn	check	no, it calls `panic`	no, its effect set is alloc, write-output, trap
 examples/sha1.vyrn	repeat	yes	no, its effect set is alloc
 examples/sha1.vyrn	main	no, it calls `check`, which is not trap-free	no, its effect set is alloc, write-output, trap
+examples/sha256chain.vyrn	chain	no, it keeps an index check	no, its effect set is alloc, module-state
+examples/sha256chain.vyrn	main	no, it calls `chain`, which is not trap-free	no, its effect set is alloc, write-output, module-state
 examples/shadowbuiltin.vyrn	name	yes	no, its effect set is alloc
 examples/shadowbuiltin.vyrn	render	yes	no, its effect set is alloc
 examples/shadowbuiltin.vyrn	main	yes	no, its effect set is alloc, write-output

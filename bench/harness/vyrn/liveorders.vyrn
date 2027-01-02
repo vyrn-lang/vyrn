@@ -1,0 +1,42 @@
+// A program that keeps `order` thousand orders in memory and replaces the oldest
+// thousand in each step. It times every step, because a user waits for the
+// slowest one and not for the mean.
+
+import { print, printError } from "std/io"
+import { monotonic } from "std/time"
+import { Asc, sort } from "std/sorting"
+
+let order = 10
+
+type Order = { id: Int64, buyer: String, items: Array<Int64> }
+
+fn orderOf(id: Int64) -> Order {
+    return Order { id: id, buyer: "buyer \{id % 9973}", items: [id % 7, id % 11, id % 13, id % 17] }
+}
+
+fn main() -> Int64 {
+    let size = order * 1000
+    let mut live: Array<Order> = []
+    for id in 0..size {
+        live.push(orderOf(id))
+    }
+    let mut times: Array<Int64> = []
+    let mut sum = 0
+    let mut next = size
+    for step in 0..order * 3 {
+        let start = monotonic()
+        for i in 0..1000 {
+            let at = next % size
+            sum += live[at].items[2] + live[at].buyer.byteLength
+            live[at] = orderOf(next)
+            next += 1
+        }
+        times.push((monotonic() - start).toNanos())
+    }
+    print("sum \{sum}")
+    times = sort<Asc<Int64>>(times)
+    printError(
+        "step p50 \{times[times.length / 2]} p999 \{times[times.length * 999 / 1000]} max \{times[times.length - 1]} ns",
+    )
+    return 0
+}

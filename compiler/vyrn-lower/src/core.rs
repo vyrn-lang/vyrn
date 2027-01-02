@@ -440,9 +440,6 @@ fn put_back<'s>(
         return None;
     };
     let (recv, more) = args.split_first().filter(|_| rebuilds(value))?;
-    if let Some(Expr::Consume { place, .. }) = recv.as_or_default() {
-        return is_place(place, name, steps).then(|| recv.id());
-    }
     if !rebuilds(recv) {
         return is_place(recv, name, steps).then(|| recv.id());
     }
@@ -458,6 +455,38 @@ fn put_back<'s>(
         });
     }
     put_back(recv, name, steps).filter(|_| !reads)
+}
+
+/// The `+` that is `value`, where a store into `name` and its `steps` puts its
+/// result back where its first operand came from: `p.s + a + b` in
+/// `p.s = p.s + a + b`. `None` where the call in `p.s + a + f()` may write `name`,
+/// as any call may where `name` is module `state`: the sum before it is made first.
+fn appends_to<'s>(
+    value: &Expr,
+    name: &str,
+    state: bool,
+    steps: impl DoubleEndedIterator<Item = &'s Step>,
+) -> Option<NodeId> {
+    let writes = |e: &Expr| {
+        vyrn_frontend::ast::calls_with(e, &|args| {
+            state || (args.iter()).any(|a| vyrn_frontend::ast::mentions_place(a, name))
+        })
+    };
+    let mut first = value;
+    while let Expr::Binary {
+        op: BinOp::Add,
+        lhs,
+        rhs,
+        ..
+    } = first
+    {
+        let joined = matches!(&**lhs, Expr::Binary { op: BinOp::Add, .. });
+        if joined && writes(rhs) {
+            return None;
+        }
+        first = lhs;
+    }
+    (!std::ptr::eq(first, value) && is_place(first, name, steps)).then(|| value.id())
 }
 
 /// Whether `e` is the place `steps` reach from `name`.
@@ -852,6 +881,9 @@ pub fn builtin_rows() -> &'static [(&'static str, Spec)] {
 /// The callee an operator's operands are arguments of: a String `+` is
 /// `@concat`, and every other operator reads its operands the same way.
 const OPERANDS: &str = "@concat";
+/// The reserved callee of a `+` stored back where its first operand came from
+/// ([`Builder::str_append`]).
+pub const APPEND: &str = "@strAppend";
 /// The reserved callee of a structural copy.
 pub const COPY: &str = "@copy";
 
@@ -1006,6 +1038,8 @@ fn falls_through(body: &mut Body, owes: &Type, said: impl FnOnce(String) -> Said
 /// The tags of a right-hand side the emitter has no reader for.
 fn gaps_rhs(body: &Body, r: &Rhs, out: &mut Vec<String>) {
     match r {
+        // A take of a key has no reader; every other place read or take has.
+        Rhs::Take(Place::Key(..)) => out.push("Take:Key".into()),
         Rhs::Call { callee, kind, .. } => {
             // The emitter reads a declared function, a constructor, a builtin
             // with a row, and a call through a stored value (one call to its
@@ -1938,7 +1972,6 @@ fn seeded<'a>(
                 .body
                 .written()
                 .unwrap_or_else(|| panic!("`{}` is given and built", f.name));
-            b.frame.appends = crate::append::append_candidates(body);
             rebound(body, &mut b.frame.rebound);
             b.block(body, &mut out)?;
             cut(&mut out);
@@ -2023,7 +2056,6 @@ fn seeded<'a>(
         }
         Source::Block(ob) => {
             b.frame.ret = Some(Type::Unit);
-            b.frame.appends = crate::append::append_candidates(ob.block);
             rebound(ob.block, &mut b.frame.rebound);
             b.block(ob.block, &mut out)?;
             cut(&mut out);
@@ -2260,8 +2292,9 @@ struct Frame<'a> {
     /// The arm the call being built takes of each place an `if` picks, by the
     /// `if` ([`Builder::branches`]).
     picked: NodeMap<&'a Expr>,
-    /// The body's String accumulators ([`crate::append::append_candidates`]).
-    appends: std::collections::HashSet<String>,
+    /// The `s + a + b` being built that its statement stores back into `s`
+    /// ([`appends_to`]).
+    appends: Option<NodeId>,
     /// The names the body stores into whole ([`rebound`]).
     rebound: std::collections::HashSet<String>,
     scope: Vec<(String, Name)>,
@@ -2281,9 +2314,6 @@ struct Frame<'a> {
     /// The place of [`Frame::puts_back`] where such an arm knows it: reading
     /// the receiver again would pick again.
     back_at: Option<Place>,
-    /// The map entry [`Builder::scrutinee_val`] took for the construct being built,
-    /// which the construct's store puts back.
-    entry: Option<Place>,
     /// How many non-lending calls and operators enclose the expression being
     /// built. The compiled backends drain argument temporaries at each, so a
     /// receiver borrowed under one can be freed there.
@@ -4733,6 +4763,7 @@ impl<'a> Builder<'a> {
             Step::Index(index) => self.index_set(
                 at, name, &quoted, index, value, sid, nested, whole, line, col, out,
             ),
+            Step::Member(_) => gap("a store through a member with no expansion", line),
         }
     }
 
@@ -4790,6 +4821,7 @@ impl<'a> Builder<'a> {
                         false => Place::Elem(Box::new(place), at),
                     };
                 }
+                At::Member(_) => return gap("a member with no expansion as a place", line),
             }
             ty = next;
         }
@@ -4894,6 +4926,7 @@ impl<'a> Builder<'a> {
                     false => next,
                 })
             }
+            At::Member(_) => gap("a member with no expansion as a place", line),
         }
     }
 
@@ -5040,7 +5073,6 @@ impl<'a> Builder<'a> {
             out.push(St::Let(n, rhs));
             self.release_receiver(read, out, true);
             self.drop_since(mark, out);
-            self.grows(n, name);
             self.enter(name.to_string(), n);
             self.keyed_binding(n, s, value);
             return Ok(());
@@ -5121,7 +5153,6 @@ impl<'a> Builder<'a> {
             self.release_receiver(value, out, false);
         }
         self.ends_kept(&Val::Name(n), start, out);
-        self.grows(n, name);
         self.enter(name.to_string(), n);
         self.keyed_binding(n, s, value);
         Ok(())
@@ -5209,57 +5240,26 @@ impl<'a> Builder<'a> {
                     Some(to) => self.checked(&*self.ty_of(value)?, to, value),
                     None => None,
                 };
-                let grown = match (n, &check) {
-                    (Some(n), None)
-                        if self.frame.region == 0 && self.body.names[n.index()].grows =>
-                    {
-                        crate::append::self_append_spine(name, value).map(|parts| (n, parts))
-                    }
-                    // Module state grows through a read of it, which the row
-                    // names as its receiver.
-                    (None, None)
-                        if self.frame.region == 0
-                            && self.own.accumulators.contains(name)
-                            && vyrn_frontend::types::resolved(
-                                &*self.ty_of(value)?,
-                                self.proto.types(),
-                            )
-                            .is_string() =>
-                    {
-                        match crate::append::self_append_spine(name, value) {
-                            Some(parts) => {
-                                let mut root = value;
-                                while let Expr::Binary { lhs, .. } = root {
-                                    root = lhs;
-                                }
-                                let Val::Name(g) = self.global_read(root, name, *line, out)? else {
-                                    return gap("a module-state read that names no value", *line);
-                                };
-                                self.body.names[g.index()].grows = true;
-                                Some((g, parts))
-                            }
-                            None => None,
-                        }
-                    }
-                    _ => None,
-                };
-                if let (Some(n), None, None) = (n, &check, &grown) {
+                if let (Some(n), None) = (n, &check) {
                     if self.accumulates(n, name, value, sid, out)? {
                         return Ok(());
                     }
                 }
-                self.frame.rebinding = grown.is_none();
+                self.frame.rebinding = true;
                 let outer =
                     std::mem::replace(&mut self.frame.puts_back, put_back(value, name, [].iter()));
-                let v = match (check, grown) {
-                    (_, Some((n, parts))) => self.str_append(n, value, &parts, *line, out),
-                    (Some(to), None) => self.checked_temp(&to, value, *line, out).map(Val::Name),
-                    _ => self
+                self.frame.appends = (check.is_none() && self.frame.region == 0)
+                    .then(|| appends_to(value, name, self.lookup(name).is_none(), [].iter()))
+                    .flatten();
+                let v = match check {
+                    Some(to) => self.checked_temp(&to, value, *line, out).map(Val::Name),
+                    None => self
                         .val(value, out)
                         .and_then(|v| self.fit(v, to.as_ref(), *line, out)),
                 };
                 self.frame.rebinding = false;
                 self.frame.puts_back = outer;
+                self.frame.appends = None;
                 let mut v = v?;
                 // `to` is the type of `n`'s slot, where `n` is a name.
                 let ty = match (n, to) {
@@ -5329,11 +5329,6 @@ impl<'a> Builder<'a> {
                         Vec::new()
                     },
                 });
-                // [`Builder::str_append`] queues its operand temporaries so the
-                // store stays next to its row.
-                for t in std::mem::take(&mut self.frame.after_of_rhs) {
-                    out.push(St::Drop(t, Site::None, 0, None));
-                }
             }
             Stmt::Store {
                 name,
@@ -5343,11 +5338,21 @@ impl<'a> Builder<'a> {
                 line,
                 id,
             } => {
+                let given = base.iter().chain([leaf]).find_map(|s| match s {
+                    Step::Member(at) => Some(at),
+                    _ => None,
+                });
+                if let Some(at) = given {
+                    let Some(run) = self.program.expansions.stored(at) else {
+                        return gap("a store through a member the checker did not expand", *line);
+                    };
+                    return run.stmts.iter().try_for_each(|s| self.stmt(s, out));
+                }
                 let known = match base.first().unwrap_or(leaf) {
                     Step::Field(..) => {
                         self.known(name, *line, |name| rule!(FieldAssignUnknown, name))
                     }
-                    Step::Index(_) => {
+                    Step::Index(_) | Step::Member(_) => {
                         self.known(name, *line, |name| rule!(IndexAssignUnknown, name))
                     }
                 };
@@ -5355,10 +5360,14 @@ impl<'a> Builder<'a> {
                     return Ok(());
                 }
                 let steps = base.iter().chain([leaf]);
+                self.frame.appends = (self.frame.region == 0)
+                    .then(|| appends_to(value, name, self.lookup(name).is_none(), steps.clone()))
+                    .flatten();
                 let outer =
                     std::mem::replace(&mut self.frame.puts_back, put_back(value, name, steps));
                 self.store(sid, name, base, leaf, value, *line, id.col(), out)?;
                 self.frame.puts_back = outer;
+                self.frame.appends = None;
             }
             Stmt::Return { value, line, id: _ } => {
                 let vty = match value {
@@ -5836,11 +5845,6 @@ impl<'a> Builder<'a> {
                 };
                 out.push(St::Drop(n, Site::Node(sid), *line, row));
             }
-            // An unaudited build states neither the audit hook nor its operand;
-            // `p + 8` alone costs four instructions per allocation.
-            Stmt::Expr(Expr::Call { name, .. }, _)
-                if vyrn_frontend::loader::audit_hook(name)
-                    && !vyrn_frontend::loader::audit_build(self.program.host.gen) => {}
             Stmt::Expr(e, _) if self.optional_if_let(e, sid, out)? => {}
             Stmt::Expr(e, _) => {
                 self.discard(e, sid, out)?;
@@ -5960,14 +5964,6 @@ impl<'a> Builder<'a> {
             || (self.program.intrinsics().iter()).any(|f| f.ret == Type::Never && f.name == name)
     }
 
-    /// Marks `n`, bound by a `let` of `name`, as a String accumulator where
-    /// the whitelist admits the name.
-    fn grows(&mut self, n: Name, name: &str) {
-        let info = &mut self.body.names[n.index()];
-        info.grows = self.frame.appends.contains(name)
-            && vyrn_frontend::types::resolved(&info.ty, self.proto.types()).is_string();
-    }
-
     /// An interpolation `e`: one `@concat` row ([`Spec::Joins`]) that reads
     /// its pieces in written order. A hole that renders a `String` is that
     /// String, read and not copied. Every piece keys its release at
@@ -6007,52 +6003,37 @@ impl<'a> Builder<'a> {
         })
     }
 
-    /// `s = s + a + b` on an accumulator: one `@strAppend` row that reads `s`
-    /// and each part in written order; the store after it puts the result
-    /// back into `s`. The parts' temporaries stay queued until the caller has
-    /// pushed the store.
-    fn str_append(
-        &mut self,
-        s: Name,
-        value: &'a Expr,
-        parts: &[&'a Expr],
-        line: usize,
-        out: &mut Vec<St>,
-    ) -> Result<Val, Gap> {
-        let outer = std::mem::take(&mut self.frame.after);
-        self.frame.drain += 1;
-        let mut args = vec![(Arg::Val(Val::Name(s)), Capability::Read)];
-        let from = self.frame.operands.len();
-        let mut first = value;
-        while let Expr::Binary { lhs, .. } = first {
+    /// `s + a + b` on Strings that the statement stores back into `s`, a name or
+    /// any other place: one `@strAppend` row that reads `s` and each part in
+    /// written order. The store after it releases what `s` held, so the emitter
+    /// may grow that buffer instead.
+    fn str_append(&mut self, e: &'a Expr, out: &mut Vec<St>) -> Result<Rhs, Gap> {
+        let (mut pieces, mut first) = (Vec::new(), e);
+        while let Expr::Binary { lhs, rhs, .. } = first {
+            pieces.push(&**rhs);
             first = lhs;
         }
-        self.operand((0, 0), first, &Val::Name(s), false, out.len());
-        let read = parts.iter().try_for_each(|p| {
-            let v = self.read_arg(p, out, OPERANDS, 1)?;
+        pieces.push(first);
+        self.frame.drain += 1;
+        let mut args = Vec::with_capacity(pieces.len());
+        let from = self.frame.operands.len();
+        for p in pieces.into_iter().rev() {
+            let v = self.read_arg(p, out, OPERANDS, usize::from(!args.is_empty()))?;
             self.operand((0, args.len()), p, &v, false, out.len());
             args.push((Arg::Val(v), Capability::Read));
-            Ok(())
-        });
+        }
         self.in_order(from, [&mut args], out);
         self.frame.drain -= 1;
-        self.frame.after_of_rhs = std::mem::replace(&mut self.frame.after, outer);
-        read?;
-        let t = self.temp(Type::string(), line);
-        out.push(St::Let(
-            t,
-            Rhs::Call {
-                callee: "@strAppend".into(),
-                args,
-                write_back: false,
-                kind: Callee::Reserved,
-                ret: Some(Type::string()),
-                solved: Vec::new(),
-                targets: Vec::new(),
-                awaits: None,
-            },
-        ));
-        Ok(Val::Name(t))
+        Ok(Rhs::Call {
+            callee: APPEND.into(),
+            args,
+            write_back: false,
+            kind: Callee::Reserved,
+            ret: Some(Type::string()),
+            solved: Vec::new(),
+            targets: Vec::new(),
+            awaits: None,
+        })
     }
 
     /// Whether the store value is a String concatenation, which builds a fresh
@@ -7162,6 +7143,7 @@ impl<'a> Builder<'a> {
                     line,
                     rule: None,
                 }),
+            t if let Some(of) = prelude::column(t, field) => Ok(Type::array(of.clone())),
             _ => gap("a field of a non-record", line),
         }
     }
@@ -7298,17 +7280,6 @@ impl<'a> Builder<'a> {
                 self.named_as(t, Some(n));
                 self.keyed(t, construct);
                 Ok((Val::Name(t), true))
-            }
-            // The entry a store puts back ([`put_back`]), which no source writes.
-            Expr::Consume { place, line, .. } if self.frame.puts_back == Some(construct) => {
-                let ty = self.ty_of(place)?.into_owned();
-                let at = self.place(place, out)?;
-                self.frame.pending_receiver = None;
-                let t = self.temp(ty, *line);
-                self.frame.entry = Some(at.clone());
-                out.push(St::Let(t, Rhs::Take(at)));
-                self.keyed(t, construct);
-                Ok((Val::Name(t), self.taken_by(t, construct)))
             }
             Expr::Consume { place, line, id } => match &**place {
                 Expr::Var { name, .. } => {
@@ -9617,8 +9588,6 @@ impl<'a> Builder<'a> {
         if let LambdaBody::Block(b) = body {
             rebound(b, &mut rebound_names);
         }
-        // `appends` stays empty: no store in a lambda body is an append
-        // target ([`crate::append::append_candidates`]).
         let outer_frame = std::mem::replace(
             &mut self.frame,
             Frame {
@@ -10666,6 +10635,10 @@ impl<'a> Builder<'a> {
                         let t = vyrn_frontend::types::resolved(&t, self.proto.types());
                         prelude::built_in(Role::Add.name(), &t) && !t.is_numeric()
                     });
+                if concat && self.frame.appends.take_if(|a| *a == e.id()).is_some() {
+                    self.frame.drain -= 1;
+                    return self.str_append(e, out);
+                }
                 let sign = Sign::Bin(*op);
                 let by = self.operator_impl(prelude::operator(sign), lhs, rhs);
                 let compares = op.compare().is_some() || by.is_some();
@@ -11162,7 +11135,6 @@ impl<'a> Builder<'a> {
                 let res = self.temp(ty.clone(), *line);
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let entry = self.frame.entry.take();
                 let owns = self.owns_boxes(scrutinee, mid, consuming);
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
@@ -11198,15 +11170,6 @@ impl<'a> Builder<'a> {
                                 self.frame.loop_aliased.insert(res, a);
                             }
                             yields.push(v.clone());
-                            // A default that calls may itself fill the missing entry,
-                            // which the store after it writes over.
-                            if let (Some(at), Pattern::Failure(_)) = (&entry, &arm.pattern) {
-                                if vyrn_frontend::ast::calls_with(ae, &|_| true) {
-                                    let t = self.temp(sty.clone().into_owned(), *line);
-                                    body.push(St::Let(t, Rhs::Take(at.clone())));
-                                    body.push(St::Drop(t, Site::None, 0, None));
-                                }
-                            }
                             body.push(St::Store {
                                 place: Place::Name(res),
                                 value: v,
@@ -11771,6 +11734,14 @@ impl<'a> Builder<'a> {
                 self.indexes(&of, recv, line);
             }
         }
+        // The place a projection returns, `self.vals.nth(i)`, read where it lies.
+        if let (vyrn_frontend::project::ELEM, [recv, i]) = (name, args) {
+            let mut base = self.place(recv, out)?;
+            let at = out.len();
+            let i = self.read_val(i, out)?;
+            self.pin(&mut base, at, recv, out);
+            return Ok(Rhs::Read(Place::Elem(Box::new(base), i)));
+        }
         if name == vyrn_frontend::order::BEFORE_BUILTIN {
             let order = (dest
                 .and_then(|e| self.solved.get(&e.id()))
@@ -12066,9 +12037,6 @@ impl<'a> Builder<'a> {
         // The place the write-back form's receiver leaves, with the end of the
         // statements that state it.
         let mut left = None;
-        // The receiver `consume a[k] ?? d`, built after the other arguments
-        // for the same reason.
-        let mut entry = None;
         // [`Rhs::Call`]'s `write_back`.
         let back = args
             .first()
@@ -12254,10 +12222,6 @@ impl<'a> Builder<'a> {
                 // the call fills it. A field of a value the body owns leaves
                 // with no store too, and the kernel keeps the hole. Any other
                 // place keeps its value, so a take of it is refused.
-                if k == 0 && back && a.as_or_default().is_some() {
-                    entry = Some((a, out.len()));
-                    continue;
-                }
                 if k == 0
                     && rebuilds
                     && (global || !matches!(a, Expr::Var { .. } | Expr::Consume { .. }))
@@ -12356,37 +12320,6 @@ impl<'a> Builder<'a> {
             out.push(St::Let(t, Rhs::Take(place)));
             self.hold(t);
             vs.insert(0, (Arg::Val(Val::Name(t)), Capability::Consume));
-        }
-        if let Some((a, at)) = entry {
-            // Its key was written before the arguments that may write it.
-            let scope = self.frame.scope.len();
-            let names = match crate::kernel::lends(&out[at..]) {
-                true => self.clause_names(a),
-                false => Vec::new(),
-            };
-            for (name, n) in names {
-                let (slot, takes, mut v) = ((0, 0), false, Val::Name(n));
-                if !self.owns(&self.body.names[n.index()].ty) {
-                    self.settle(
-                        &mut v,
-                        Operand {
-                            slot,
-                            at,
-                            e: a,
-                            takes,
-                        },
-                        out,
-                    );
-                }
-                if let Val::Name(t) = v {
-                    if t != n {
-                        self.enter(name, t);
-                    }
-                }
-            }
-            let v = self.val(a, out)?;
-            self.frame.scope.truncate(scope);
-            vs.insert(0, (Arg::Val(v), Capability::Consume));
         }
         // The caller's line, which the call does not write
         // ([`vyrn_frontend::ast::Function::caller_line`]).
@@ -14754,7 +14687,6 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
     // those need a rebuild.
     let mut built: Vec<Option<Body>> = Vec::with_capacity(lowered.instances.len());
     let mut touched: std::collections::HashSet<FnId> = Default::default();
-    own.accumulators = crate::append::global_append_candidates(program);
     let mut names = NameMemo::default();
     // Every body is built before any is placed: the kernel asks the effect
     // judgment, which joins every body, whether a callee writes module state.

@@ -112,45 +112,33 @@ fn withKey(attrs: consume Array<Attr>, k: consume String) -> Array<Attr> {
 // Escaping is byte-level: every special character is ASCII and never a
 // continuation byte, so multi-byte UTF-8 passes through.
 
-fn escapeText(s: String) -> String {
-    let raw = bytes(s)
-    let mut out: Array<UInt8> = []
-    for b in raw {
-        match b {
-            '&' => {
-                out.append(bytes("&amp;"))
-            }
-            '<' => {
-                out.append(bytes("&lt;"))
-            }
-            '>' => {
-                out.append(bytes("&gt;"))
-            }
-            '"' => {
-                out.append(bytes("&quot;"))
-            }
-            _ => {
-                out.push(b)
-            }
+/// Adds `s` to `out` escaped: `&` and `"`, which are all that can leave a double-quoted
+/// value, and `<` and `>` too if `inText`. The bytes between two of them go as one piece.
+fn escaped(out: modify String, s: String, inText: Bool) {
+    let mut from = 0
+    for i in 0..s.byteLength {
+        let b = s[i]
+        if b > '>' {
+            continue
+        }
+        let entity = match b {
+            '&' => "&amp;",
+            '"' => "&quot;",
+            '<' => if inText { "&lt;" } else { "" },
+            '>' => if inText { "&gt;" } else { "" },
+            _ => "",
+        }
+        if entity != "" {
+            out += s.substring(from, i)
+            out += entity
+            from = i + 1
         }
     }
-    return String.fromBytesOr(out, "")
-}
-
-/// Escapes the two characters that can leave a double-quoted value: `&` `"`.
-fn escapeAttr(s: String) -> String {
-    let raw = bytes(s)
-    let mut out: Array<UInt8> = []
-    for b in raw {
-        if b == '&' {
-            out.append(bytes("&amp;"))
-        } else if b == '"' {
-            out.append(bytes("&quot;"))
-        } else {
-            out.push(b)
-        }
+    if from == 0 {
+        out += s
+    } else {
+        out += s.substring(from)
     }
-    return String.fromBytesOr(out, "")
 }
 
 // A name lands outside the quotes, where escaping cannot protect it, so a name
@@ -188,53 +176,53 @@ fn requireName(kind: String, n: String) {
 
 /// The HTML void elements: no closing tag, and children are refused.
 fn isVoid(tag: String) -> Bool {
-    let voids = [
-        "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source",
-        "track", "wbr",
-    ]
-    for v in voids {
-        if v == tag {
-            return true
-        }
-    }
-    return false
-}
-
-/// One attribute with its leading space: ` class="row"`.
-fn renderAttr(a: Attr) -> String {
-    return match a {
-        Cls(v) => attrPair("class", v),
-        Id(v) => attrPair("id", v),
-        A(n, v) => attrPair(n, v),
-        On(_, _) => "",
-        Key(k) => attrPair("data-key", k),
+    return match tag {
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "source"
+            | "track"
+            | "wbr" => true,
+        _ => false,
     }
 }
 
-fn attrPair(n: String, v: String) -> String {
+/// Adds one attribute with its leading space: ` class="row"`.
+fn addAttr(out: modify String, a: Attr) {
+    match a {
+        Cls(v) => addPair(out, "class", v),
+        Id(v) => addPair(out, "id", v),
+        A(n, v) => addPair(out, n, v),
+        On(_, _) => {},
+        Key(k) => addPair(out, "data-key", k),
+    }
+}
+
+fn addPair(out: modify String, n: String, v: String) {
     requireName("attribute", n)
-    return " " + n + "=\"" + escapeAttr(v) + "\""
+    out += " "
+    out += n
+    out += "=\""
+    escaped(out, v, false)
+    out += "\""
 }
 
-fn renderAttrs(attrs: Array<Attr>) -> String {
-    let mut out = ""
-    for a in attrs {
-        out = out + renderAttr(a)
-    }
-    return out
-}
-
-fn renderKids(kids: Array<Html>) -> String {
-    let mut out = ""
-    for k in kids {
-        out = out + toHtmlString(k)
-    }
-    return out
-}
-
-/// Children on a void element trap: they could never render.
-fn renderEl(tag: String, attrs: Array<Attr>, kids: Array<Html>) -> String {
+/// Adds an element. Children on a void element trap: they could never render.
+fn addEl(out: modify String, tag: String, attrs: Array<Attr>, kids: Array<Html>) {
     requireName("tag", tag)
+    out += "<"
+    out += tag
+    for a in attrs {
+        addAttr(out, a)
+    }
+    out += ">"
     if isVoid(tag) {
         if kids.length > 0 {
             panic(
@@ -243,9 +231,26 @@ fn renderEl(tag: String, attrs: Array<Attr>, kids: Array<Html>) -> String {
                     + " given; a void element has no content model, so those nodes can never render",
             )
         }
-        return "<" + tag + renderAttrs(attrs) + ">"
+        return
     }
-    return "<" + tag + renderAttrs(attrs) + ">" + renderKids(kids) + "</" + tag + ">"
+    for k in kids {
+        addHtml(out, k)
+    }
+    out += "</"
+    out += tag
+    out += ">"
+}
+
+/// Adds the HTML of `h`.
+fn addHtml(out: modify String, h: Html) {
+    match h {
+        Empty => {},
+        Text(s) => escaped(out, s, true),
+        Raw(TrustedMarkup(s)) => {
+            out += s
+        }
+        El(tag, attrs, kids) => addEl(out, tag, attrs, kids),
+    }
 }
 
 /// Renders a view tree to HTML. Text and attribute values are escaped; `Raw`
@@ -256,12 +261,9 @@ fn renderEl(tag: String, attrs: Array<Attr>, kids: Array<Html>) -> String {
 /// On a tag or attribute name outside `[A-Za-z0-9_:-]`, or children on
 /// a void element.
 export fn toHtmlString(h: Html) -> String {
-    return match h {
-        Empty => "",
-        Text(s) => escapeText(s),
-        Raw(m) => markupString(m),
-        El(tag, attrs, kids) => renderEl(tag, attrs, kids),
-    }
+    let mut out = ""
+    addHtml(out, h)
+    return out
 }
 
 /// Renders a view tree as `Markup`. Its `Text` is escaped here, once, and a
@@ -280,13 +282,19 @@ export fn markupString(m: Markup) -> String {
 /// A full `<!doctype html>` page. `title` is escaped, and `root` holds the
 /// attributes of the `html` element.
 export fn document(title: String, root: Array<Attr>, head: Array<Html>, body: Html) -> String {
-    let mut out = "<!doctype html>\n<html" + renderAttrs(root) + ">\n<head>\n"
-    out = out + "<meta charset=\"utf-8\">\n"
-    out = out + "<title>" + escapeText(title) + "</title>\n"
-    out = out + renderKids(head)
-    out = out + "</head>\n<body>\n"
-    out = out + toHtmlString(body)
-    out = out + "\n</body>\n</html>\n"
+    let mut out = "<!doctype html>\n<html"
+    for a in root {
+        addAttr(out, a)
+    }
+    out += ">\n<head>\n<meta charset=\"utf-8\">\n<title>"
+    escaped(out, title, true)
+    out += "</title>\n"
+    for h in head {
+        addHtml(out, h)
+    }
+    out += "</head>\n<body>\n"
+    addHtml(out, body)
+    out += "\n</body>\n</html>\n"
     return out
 }
 

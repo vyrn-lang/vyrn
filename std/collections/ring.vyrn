@@ -1,0 +1,132 @@
+/// `Ring<T>`, the last values of a stream: at a fixed size, each new value replaces the oldest.
+
+import { assert, assertEq } from "std/assert"
+import { isNone } from "std/option"
+
+/// At most `size` values, the oldest first. A push into a full ring writes over the oldest
+/// value, so after the first `size` pushes a ring allocates nothing. Use a `Deque` for a queue,
+/// whose values wait until they are taken.
+///
+/// ```vyrn
+/// import { Ring } from "std/collections/ring"
+///
+/// fn lastLines(lines: Array<String>) -> Array<String> {
+///     let mut kept: Ring<String> = Ring.of(100)
+///     for line in lines {
+///         kept.push(line.copy())
+///     }
+///     return kept.toArray()
+/// }
+/// ```
+///
+/// The values are those of `items` from `first` to its end, then those before `first`.
+export type Ring<T> = { items: Array<T>, first: Int64, size: Int64 }
+
+/// `r.length` is the number of values, at most `size`.
+impl<T> Length for Ring<T> {
+    fn length(self) -> Int64 {
+        return self.items.length
+    }
+}
+
+/// The position in `items` of the value `i` places after the oldest.
+fn position<T>(r: Ring<T>, i: Int64) -> Int64 {
+    let ahead = r.items.length - r.first
+    return if i < ahead { r.first + i } else { i - ahead }
+}
+
+/// `for x in r` walks the values from the oldest.
+impl<T> Iterate for Ring<T> {
+    fn size(self) -> Int64 {
+        return self.items.length
+    }
+
+    fn nth(self, i: Int64) -> read T {
+        return self.items[position(self, i)]
+    }
+}
+
+/// `r[0]` is the oldest value and `r[r.length - 1]` the newest. An index out of range stops the
+/// program.
+impl<T> Index for Ring<T> {
+    fn at(read self, i: Int64) -> read T {
+        return self.items[if 0 <= i < self.items.length { position(self, i) } else { i }]
+    }
+}
+
+/// Two rings are equal if they hold equal values in the same order.
+impl<T: Eq> Eq for Ring<T> {
+    fn eq(self, other: Ring<T>) -> Bool {
+        if self.length != other.length {
+            return false
+        }
+        for i in 0..self.length {
+            if self[i] != other[i] {
+                return false
+            }
+        }
+        return true
+    }
+}
+
+impl<T> Ring<T> {
+    /// An empty ring that holds `size` values.
+    fn of(size: Int64 where value > 0) -> Ring<T> {
+        return Ring { items: [], first: 0, size: size }
+    }
+
+    /// Adds `v` as the newest value. Returns the oldest if the ring was full, otherwise `None`.
+    fn push(modify self, v: consume T) -> Option<T> {
+        if self.items.length < self.size {
+            self.items.push(v)
+            return None
+        }
+        let at = self.first
+        self.first = if at + 1 < self.size { at + 1 } else { 0 }
+        return Some(self.items.replace(at, v))
+    }
+
+    /// Copies the values into an array, from the oldest.
+    fn toArray(self) -> Array<T> {
+        let mut out: Array<T> = []
+        out.reserve(self.length)
+        for x in self {
+            out.push(x.copy())
+        }
+        return out
+    }
+
+    /// Removes every value. The size stays.
+    fn clear(modify self) {
+        self.items.clear()
+        self.first = 0
+    }
+}
+
+test "a full ring gives back its oldest value" {
+    let mut r: Ring<String> = Ring.of(3)
+    for x in ["a", "b", "c"] {
+        assert(isNone(r.push(x.copy())))
+    }
+    assertEq(r.push("d") ?? "", "a")
+    assertEq(r.push("e") ?? "", "b")
+    assertEq(String.join(r.toArray(), ""), "cde")
+    assertEq(r[0] + r[2], "ce")
+    r.clear()
+    assertEq(r.length, 0)
+    assert(isNone(r.push("f")))
+    assertEq(r[0], "f")
+}
+
+test "a ring holds the end of what was pushed" {
+    for size in 1..6 {
+        let mut r: Ring<Int64> = Ring.of(size)
+        let mut all: Array<Int64> = []
+        for i in 0..20 {
+            let _ = r.push(i * 3)
+            all.push(i * 3)
+            let from = if all.length > size { all.length - size } else { 0 }
+            assertEq(r.toArray(), all.slice(from, all.length))
+        }
+    }
+}

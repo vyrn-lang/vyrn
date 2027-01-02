@@ -42,6 +42,7 @@ struct held {
     /* What came for a cancelled operation: a connection's bytes, or a listener's
        connections, each its number. */
     struct buf back;
+    int last; /* whether the module takes no more input of it */
 };
 #define ROWS 24
 static struct held* g_held;
@@ -140,8 +141,12 @@ static int text(struct span s, char* out, size_t cap) {
 }
 
 static size_t number(struct span s) {
-    char num[24];
-    return text(s, num, sizeof num) ? (size_t)strtoull(num, NULL, 10) : 0;
+    size_t n = 0;
+    for (size_t k = 0; k < s.n; k++) {
+        if (s.p[k] < '0' || s.p[k] > '9' || n > (SIZE_MAX - 9) / 10) return 0;
+        n = n * 10 + (size_t)(s.p[k] - '0');
+    }
+    return n;
 }
 
 static size_t hold(enum kind kind, sock_t s) {
@@ -149,7 +154,7 @@ static size_t hold(enum kind kind, sock_t s) {
         size_t n = g_nheld ? g_nheld * 2 : 16;
         g_held = realloc(g_held, n * sizeof *g_held);
         if (!g_held) oom();
-        for (size_t k = g_nheld; k < n; k++) g_held[k] = (struct held){k + 1 < n ? k + 2 : 0, FREE, NO_SOCK, NULL, NULL, {0}};
+        for (size_t k = g_nheld; k < n; k++) g_held[k] = (struct held){k + 1 < n ? k + 2 : 0, FREE, NO_SOCK, NULL, NULL, {0}, 0};
         g_spare = g_nheld + 1;
         g_nheld = n;
     }
@@ -160,6 +165,7 @@ static size_t hold(enum kind kind, sock_t s) {
     h->kind = kind;
     h->s = s;
     h->writes = NULL;
+    h->last = 0;
     return h->id;
 }
 
@@ -497,6 +503,41 @@ static int op_write(struct op* q, struct span b) {
     return first ? wait_for(q, h->s, POLLOUT) : OP_WAITS;
 }
 
+/* Sends the bytes of `b`, then reads what the other side says to them, or `late`
+   after `ms` without a byte. The read counts from the last byte sent. */
+static int op_exchange(struct op* q, size_t ms, struct span b) {
+    if (!q->wrote) {
+        if (b.n) {
+            int how = op_write(q, b);
+            /* A reply longer than `ok`'s four bytes says why the write failed. */
+            if (how == OP_WAITS || q->reply.n > 4) return how;
+            q->reply.n = 0;
+        }
+        q->wrote = 1;
+        q->deadline = vyrn_ms() + ms;
+        struct held* h = find(q->of, STREAM);
+        if (b.n && h && !h->last && !h->back.n) {
+            /* The other side answers these bytes, so nothing came yet. */
+            q->until = q->deadline;
+            return wait_for(q, h->s, POLLIN);
+        }
+    }
+    struct held* h = find(q->of, STREAM);
+    if (h && h->last) {
+        ok(q);
+        field(&q->reply, "", 0);
+        return OP_DONE;
+    }
+    int how = op_read(q, 0);
+    if (how != OP_WAITS) return how;
+    if (vyrn_ms() >= q->deadline) {
+        answer(q, "late");
+        return OP_DONE;
+    }
+    q->until = q->deadline;
+    return how;
+}
+
 static int op_receive(struct op* q) {
     struct held* h = find(q->of, DATAGRAMS);
     if (!h) return gone(q);
@@ -619,6 +660,20 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
     if (is(f[0], "accept")) return op_accept(q);
     if (is(f[0], "read")) return op_read(q, nf > 2 ? number(f[2]) : 0);
     if (nf > 2 && is(f[0], "write")) return op_write(q, f[2]);
+    if (nf > 4 && is(f[0], "answer")) {
+        if (!q->began && f[3].n) {
+            vyrn_keep(f[3].p, f[3].n);
+            vyrn_keep("\n", 1);
+        }
+        return op_exchange(q, number(f[2]), f[4]);
+    }
+    if (is(f[0], "enough")) {
+        struct held* h = find(q->of, STREAM);
+        if (!h) return gone(q);
+        h->last = 1;
+        vyrn_ops_again(q->of);
+        return ok(q);
+    }
     if (is(f[0], "receive")) return op_receive(q);
     if (nf > 4 && is(f[0], "send")) return op_send(q, f);
     if (is(f[0], "close")) return op_close(q);
@@ -632,11 +687,8 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
 
 /* The operation of `vyrn_wait.socket`, as far as it can go without waiting. */
 int vyrn_socket_now(struct op* q) {
-    struct span* f;
-    size_t nf = fields(q->bytes, q->len, &f);
-    int how = step_on(q, f, nf);
-    free(f);
-    return how;
+    if (!q->f) q->nf = fields(q->bytes, q->len, &q->f);
+    return step_on(q, q->f, q->nf);
 }
 
 /* A lookup, the one that blocks. */
