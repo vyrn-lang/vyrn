@@ -545,13 +545,21 @@ fn listing(xml: String, from: String) -> Result<S3Listing, S3Error> {
     if !xml.contains("</ListBucketResult>") {
         return Err(unclear("is no whole listing"))
     }
+    let coded = inside(xml, "EncodingType") == "url"
     let mut files: Array<S3Info> = []
     let parts = xml.split("<Contents>")
     for i in 1..parts.length {
         let raw = plain(inside(parts[i], "Key"))
+        // The store writes a space as `+`, and a `+` as `%2B`.
+        let Some(key) = if coded {
+            urlDecode(raw.replace("+", "%20"))
+        } else {
+            Some(raw.copy())
+        } else {
+            return Err(unclear("holds the key `\{raw}`, which does not decode"))
+        }
         files.push(S3Info {
-            // The store writes a space as `+`, and a `+` as `%2B`.
-            key: urlDecode(raw.replace("+", "%20")) ?? raw,
+            key: key,
             size: Int64.parse(inside(parts[i], "Size")) ?? 0,
             etag: plain(inside(parts[i], "ETag")).replace("\"", ""),
             changed: inside(parts[i], "LastModified"),
@@ -753,6 +761,16 @@ test "a listing goes on until the store says it ends" {
     assertEq(
         listed("\{more}<NextContinuationToken>t</NextContinuationToken>"),
         "the store's answer leads back to itself",
+    )
+}
+
+test "a key is decoded only if the store says it is encoded" {
+    let file = "<Contents><Key>a+b%25</Key><Size>1</Size></Contents>"
+    assertEq(listed(file), "[a+b%25]1 then no more")
+    assertEq(listed("\{file}<EncodingType>url</EncodingType>"), "[a b%]1 then no more")
+    assertEq(
+        listed("<EncodingType>url</EncodingType><Contents><Key>%ff</Key><Size>1</Size></Contents>"),
+        "the store's answer holds the key `%ff`, which does not decode",
     )
 }
 
