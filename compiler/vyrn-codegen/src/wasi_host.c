@@ -403,30 +403,6 @@ static uint32_t desc_new(void) {
     return PREOPEN_FD + 1 + g_ndesc++;
 }
 
-/* A guest path stays under the preopen: not absolute, and never more `..` than
-   segments above it. That is the capability rule the wasm engine applies to
-   `--dir .`. */
-static int under_root(const char* p, uint32_t len) {
-    if (len && (p[0] == '/' || p[0] == '\\')) return 0;
-#ifdef _WIN32
-    if (len >= 2 && p[1] == ':') return 0;
-#endif
-    int depth = 0;
-    uint32_t i = 0;
-    while (i <= len) {
-        uint32_t j = i;
-        while (j < len && p[j] != '/' && p[j] != '\\') j++;
-        uint32_t n = j - i;
-        if (n == 2 && p[i] == '.' && p[i + 1] == '.') {
-            if (--depth < 0) return 0;
-        } else if (n > 1 || (n == 1 && p[i] != '.')) {
-            depth++;
-        }
-        i = j + 1;
-    }
-    return 1;
-}
-
 /* The path bytes at `at`, NUL-terminated in a fresh buffer, or NULL when they
    are out of bounds or hold a NUL, which would cut the path short. */
 static char* path_at(guest at, uint32_t len) {
@@ -484,6 +460,184 @@ static int vh_stat(const char* p, vh_stat_t* st) { ON_PATH(p, _wstat64(w, st)); 
 static int is_dir(const char* path) {
     vh_stat_t st;
     return vh_stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+}
+
+/* The folder the program is locked into, from `--dir` of its build, as the program head
+   names it, or an empty text for none. */
+#ifndef VYRN_DIR
+extern const char vyrn_dir[];
+#define VYRN_DIR vyrn_dir
+#endif
+
+/* That folder with every link resolved, or NULL. `main` sets it before the program starts. */
+static char* g_lock;
+
+int vyrn_locked(void) { return g_lock != NULL; }
+
+static int is_sep(char c) {
+#ifdef _WIN32
+    if (c == '\\') return 1;
+#endif
+    return c == '/';
+}
+
+/* What is at `path`, with every link and `..` resolved, in a fresh buffer; NULL with
+   `errno` if nothing is. */
+static char* resolved(const char* path) {
+#ifdef _WIN32
+    WCHAR* w = wide(path);
+    HANDLE h = CreateFileW(w, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    DWORD e = GetLastError();
+    free(w);
+    if (h == INVALID_HANDLE_VALUE) {
+        errno = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? ENOENT : EACCES;
+        return NULL;
+    }
+    DWORD n = GetFinalPathNameByHandleW(h, NULL, 0, 0);
+    WCHAR* out = n ? malloc(n * sizeof *out) : NULL;
+    if (out) n = GetFinalPathNameByHandleW(h, out, n, 0);
+    CloseHandle(h);
+    char* real = out && n ? utf8(out) : NULL;
+    free(out);
+    errno = EACCES;
+    return real;
+#else
+    return realpath(path, NULL);
+#endif
+}
+
+/* Whether a link is at `path`, to something or to nothing. */
+static int is_link(const char* path) {
+#ifdef _WIN32
+    WCHAR* w = wide(path);
+    DWORD a = GetFileAttributesW(w);
+    free(w);
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
+    struct stat st;
+    return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+#endif
+}
+
+/* The length of `p` up to its last part, whose own length is in `part`, with no separator at
+   the end but the one that names a root. */
+static size_t before_last(const char* p, size_t n, size_t* part) {
+    while (n && is_sep(p[n - 1])) n--;
+    size_t at = n;
+    while (at && !is_sep(p[at - 1])) at--;
+    *part = n - at;
+    size_t up = at;
+    while (up && is_sep(p[up - 1])) up--;
+#ifdef _WIN32
+    if (up == 2 && p[1] == ':') return at > up ? up + 1 : up;
+#endif
+    return up ? up : at ? 1 : 0;
+}
+
+/* `n` bytes of `a`, a separator and `m` bytes of `b`, in a fresh buffer. */
+static char* joined(const char* a, size_t n, const char* b, size_t m) {
+    char* out = malloc(n + m + 2);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    memcpy(out, a, n);
+#ifdef _WIN32
+    /* The resolved path starts with a mark after which `/` is a letter. */
+    if (n && !is_sep(out[n - 1])) out[n++] = '\\';
+#else
+    if (n && !is_sep(out[n - 1])) out[n++] = '/';
+#endif
+    memcpy(out + n, b, m);
+    out[n + m] = 0;
+    return out;
+}
+
+/* The first `n` bytes of `path` with every link and `..` resolved, in a fresh buffer; NULL
+   with the refusal in `rc`. What does not exist stands after the part that does, as it was
+   written. A link to nothing is refused: a call that creates a file would create the one it
+   names. The twin is `real` in `wasi.rs`. */
+static char* real_path(const char* path, size_t n, uint32_t* rc) {
+    size_t part, up = before_last(path, n, &part);
+    while (n > 1 && is_sep(path[n - 1]) && part) n--;
+    char* here = joined("", 0, n ? path : ".", n ? n : 1);
+    char* real = resolved(here);
+    int e = real ? 0 : errno;
+    int link = e && is_link(here);
+    free(here);
+    if (real) return real;
+    *rc = wasi_errno(e);
+    if (e != ENOENT && e != ENOTDIR) return NULL;
+    if (link || !part) {
+        *rc = E_NOTCAPABLE;
+        return NULL;
+    }
+    size_t end = n;
+    while (end && is_sep(path[end - 1])) end--;
+    const char* last = path + end - part;
+    char* dir = real_path(path, up, rc);
+    if (!dir || (part == 1 && *last == '.')) return dir;
+    /* No system goes back out of a directory that is not there, but Windows takes the two
+       parts out of the path. */
+    if (part == 2 && last[0] == '.' && last[1] == '.') {
+        free(dir);
+        *rc = E_NOENT;
+        return NULL;
+    }
+    char* out = joined(dir, strlen(dir), last, part);
+    free(dir);
+    return out;
+}
+
+/* The path a call uses for `name`, which it frees: `name` itself, or in a locked program one
+   with no link in it, so the call stays in the folder. `follow` says whether the call would
+   follow a link at the end. NULL with the refusal in `rc` if it leaves the folder. The twin
+   is `Reach::path` in `wasi.rs`. */
+static char* reach(char* name, int follow, uint32_t* rc) {
+    if (!g_lock || !*name) return name;
+    size_t n = strlen(name), part, up = before_last(name, n, &part), end = n;
+    while (end && is_sep(name[end - 1])) end--;
+    const char* last = name + end - part;
+    int dots = (part == 1 && *last == '.') || (part == 2 && last[0] == '.' && last[1] == '.');
+    int whole = follow || !part || dots;
+    char* at = real_path(name, whole ? n : up, rc);
+    size_t k = strlen(g_lock);
+    if (at && (strncmp(at, g_lock, k) || (at[k] && !is_sep(at[k]) && !is_sep(g_lock[k - 1])))) {
+        free(at);
+        at = NULL;
+        *rc = E_NOTCAPABLE;
+    }
+    if (at && !whole) {
+        char* all = joined(at, strlen(at), last, part);
+        free(at);
+        at = all;
+    }
+    /* A separator at the end asks for a directory. */
+    if (at && is_sep(name[n - 1])) {
+        char* all = joined(at, strlen(at), "", 0);
+        free(at);
+        at = all;
+    }
+    free(name);
+    return at;
+}
+
+int vyrn_reaches(const char* path) {
+    uint32_t rc;
+    char* at = reach(joined("", 0, path, strlen(path)), 1, &rc);
+    free(at);
+    return at != NULL;
+}
+
+/* Locks the program into the folder its build names, if any. */
+static void lock_in(void) {
+    if (!*VYRN_DIR) return;
+    g_lock = resolved(VYRN_DIR);
+    if (g_lock && is_dir(g_lock)) return;
+    fprintf(stderr, "error: cannot lock the program into %s: %s\n", VYRN_DIR,
+            g_lock ? "it is no folder" : strerror(errno));
+    exit(1);
 }
 
 static uint8_t filetype(unsigned mode) {
@@ -817,6 +971,15 @@ static int temp_mode(int fd, const char* to) {
 }
 #endif
 
+/* The path at `at` under the preopen `fd`, in a buffer the caller frees, or
+   NULL with the errno that refuses it in `rc` (`reach`). */
+static char* named(uint32_t fd, guest at, uint32_t len, int follow, uint32_t* rc) {
+    *rc = E_BADF;
+    if (fd != PREOPEN_FD) return NULL;
+    char* name = path_at(at, len);
+    return name ? reach(name, follow, rc) : NULL;
+}
+
 uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__preview1* w,
                                                 uint32_t dirfd, uint32_t dirflags,
                                                 guest path, uint32_t path_len,
@@ -825,13 +988,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
                                                 guest out) {
     (void)w;
     (void)dirflags;
-    if (dirfd != PREOPEN_FD) return E_BADF;
-    char* name = path_at(path, path_len);
-    if (!name) return E_BADF;
-    if (!under_root(name, path_len)) {
-        free(name);
-        return E_NOTCAPABLE;
-    }
+    uint32_t refused;
+    char* name = named(dirfd, path, path_len, 1, &refused);
+    if (!name) return refused;
     int rc;
     if (oflags & OFLAGS_DIRECTORY) {
         uint32_t fd = desc_new();
@@ -899,15 +1058,10 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
                                                   uint32_t old_len, uint32_t new_fd,
                                                   guest new_, uint32_t new_len) {
     (void)w;
-    if (old_fd != PREOPEN_FD || new_fd != PREOPEN_FD) return E_BADF;
-    char* from = path_at(old, old_len);
-    char* to = path_at(new_, new_len);
-    int rc;
-    if (!from || !to) {
-        rc = E_BADF;
-    } else if (!under_root(from, old_len) || !under_root(to, new_len)) {
-        rc = E_NOTCAPABLE;
-    } else {
+    uint32_t rc;
+    char* from = named(old_fd, old, old_len, 0, &rc);
+    char* to = from ? named(new_fd, new_, new_len, 0, &rc) : NULL;
+    if (to) {
 #ifdef _WIN32
         /* `rename` refuses an existing target on Windows; the engine's host
            replaces it, as POSIX does. */
@@ -933,23 +1087,11 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
     return rc;
 }
 
-/* The path at `at` under the preopen `fd`, in a buffer the caller frees, or
-   NULL with the errno that refuses it in `rc`. */
-static char* named(uint32_t fd, guest at, uint32_t len, uint32_t* rc) {
-    *rc = E_BADF;
-    if (fd != PREOPEN_FD) return NULL;
-    char* name = path_at(at, len);
-    if (!name || under_root(name, len)) return name;
-    free(name);
-    *rc = E_NOTCAPABLE;
-    return NULL;
-}
-
 uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
     struct w2c_wasi__snapshot__preview1* w, uint32_t fd, guest path, uint32_t len) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, 0, &rc);
     if (!name) return rc;
     rc = vh_mkdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
 #ifdef _WIN32
@@ -969,7 +1111,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_remove_directory(
     struct w2c_wasi__snapshot__preview1* w, uint32_t fd, guest path, uint32_t len) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, 0, &rc);
     if (!name) return rc;
     rc = vh_rmdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
     free(name);
@@ -981,7 +1123,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot
                                                        uint32_t len) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, 0, &rc);
     if (!name) return rc;
 #ifndef _WIN32
     int temp = temp_take(name);
@@ -1004,7 +1146,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapsho
                                                         guest out) {
     (void)w;
     uint32_t rc;
-    char* name = named(fd, path, len, &rc);
+    char* name = named(fd, path, len, flags & LOOKUP_SYMLINK_FOLLOW, &rc);
     if (!name) return rc;
     vh_stat_t st;
     int bad = flags & LOOKUP_SYMLINK_FOLLOW ? vh_stat(name, &st) : vh_lstat(name, &st);
@@ -2016,6 +2158,7 @@ int main(int argc, char** argv) {
     ULONG guarantee = 64 * 1024;
     SetThreadStackGuarantee(&guarantee);
 #endif
+    lock_in();
     wasm_rt_init();
     VYRN_INSTANTIATE(&g_inst);
     /* `wasm_rt_impl_try` spelled out, without the exceptions runtime it pulls

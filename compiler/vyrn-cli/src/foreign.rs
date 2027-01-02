@@ -572,6 +572,17 @@ pub fn to_link(rows: &[Row]) -> Option<&str> {
     Some(&row.library)
 }
 
+/// Refuses a library of C that `rows` call in a program that is locked into a folder, unless
+/// `vyrn` holds it: its code opens what it likes.
+pub fn keeps_lock(rows: &[Row]) -> Result<(), String> {
+    match to_link(rows) {
+        None => Ok(()),
+        Some(library) => Err(format!(
+            "the library `{library}` of C can open any file, so `--dir` cannot lock this program"
+        )),
+    }
+}
+
 /// Whether `module` is one of std.
 fn of_std(module: &str) -> bool {
     manifest::std_root().is_some_and(|root| {

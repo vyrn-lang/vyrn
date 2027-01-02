@@ -17,7 +17,8 @@
 /// file fails instead of being written, because nobody would commit it.
 
 import {
-    AcrossDevices, Denied, FileError, FileFault, NotFound, NotText, createDir, readFile, writeFile,
+    AcrossDevices, Denied, FileError, FileFault, NotFound, NotText, OutsideFolder,
+    createDir, readFile, writeFile,
 } from "std/files"
 import { env } from "std/env"
 import { isNone, isSome } from "std/option"
@@ -108,7 +109,7 @@ fn stops(why: FileError, mode: String) -> Option<String> {
         } else {
             Some("the snapshot cannot be read: \{why}")
         },
-        Denied(_) | AcrossDevices(_) | FileFault(_, _) => Some(
+        Denied(_) | OutsideFolder(_) | AcrossDevices(_) | FileFault(_, _) => Some(
             "the snapshot cannot be read: \{why}",
         ),
     }

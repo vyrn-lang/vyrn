@@ -23,6 +23,7 @@ use vyrn_frontend::hash::QuickMap;
 
 use socket2::{Domain, SockAddr, Socket, Type};
 use vyrn_frontend::session::locked;
+use vyrn_genwasm::wasi::Reach;
 
 use crate::ops::{Job, Post};
 use crate::poll::{fd, Fd, For};
@@ -258,6 +259,8 @@ pub struct Sockets {
     /// The connections whose next write is due, since the one before it ended.
     pub turns: Vec<u64>,
     post: Post,
+    /// Where a path of a Unix socket may lie.
+    reach: Reach,
     next: u64,
     tickets: u64,
     open: QuickMap<u64, Handle>,
@@ -320,11 +323,15 @@ fn internet(host: &str, port: &str) -> Result<SocketAddr, Vec<u8>> {
 }
 
 /// The address that a host and a port name, or a path and no port.
-fn address(host: &str, port: &str) -> Result<SockAddr, Vec<u8>> {
+fn address(reach: &Reach, host: &str, port: &str) -> Result<SockAddr, Vec<u8>> {
     match port {
         // Linux listens at these too, where no file says who may connect.
         "" if host.is_empty() || host.contains('\0') => {
             let why = "a socket's path is not empty, short and without NUL";
+            Err(refusal("other", why))
+        }
+        "" if reach.path(host, true).is_err() => {
+            let why = "the socket's path leaves the folder this program is locked into";
             Err(refusal("other", why))
         }
         "" => SockAddr::unix(host).map_err(|e| failed(&e)),
@@ -362,8 +369,9 @@ fn opened(r: &[u8]) -> u64 {
 }
 
 impl Sockets {
-    pub fn new(post: Post) -> Sockets {
+    pub fn new(post: Post, reach: Reach) -> Sockets {
         Sockets {
+            reach,
             hosted: None,
             woken: None,
             turns: Vec::new(),
@@ -418,7 +426,7 @@ impl Sockets {
             }
             "connect" => {
                 let (host, port) = (text(1), text(2));
-                let socket = address(&host, &port).and_then(|a| {
+                let socket = address(&self.reach, &host, &port).and_then(|a| {
                     let s = Socket::new(a.domain(), Type::STREAM, None);
                     let s = s.and_then(|s| s.set_nonblocking(true).map(|()| s));
                     Ok((s.map_err(|e| failed(&e))?, a))
@@ -804,7 +812,7 @@ impl Sockets {
     fn listen(&mut self, host: &str, port: &str) -> Result<Vec<u8>, Vec<u8>> {
         let (s, port, file) = match port {
             "" => {
-                let a = address(host, port)?;
+                let a = address(&self.reach, host, port)?;
                 let s = Socket::new(Domain::UNIX, Type::STREAM, None).and_then(|s| {
                     s.bind(&a)?;
                     s.listen(1024)?;
@@ -1031,7 +1039,7 @@ mod tests {
     fn a_write_that_is_not_the_first_watches_no_socket() {
         let far = TcpListener::bind(("127.0.0.1", 0)).expect("listen");
         let port = far.local_addr().expect("its port").port().to_string();
-        let mut net = crate::ops::Net::new(Vec::new());
+        let mut net = crate::ops::Net::new(Vec::new(), Reach::default());
         net.socket(1, reply(&[b"connect", b"127.0.0.1", port.as_bytes()]));
         let (_, r) = net.next(None, false).expect("a connection");
         let c = opened(&r).to_string();
@@ -1066,7 +1074,7 @@ mod tests {
             clients.push(c);
         }
         let on = |door: &Arc<Door>| {
-            let mut net = crate::ops::Net::new(Vec::new());
+            let mut net = crate::ops::Net::new(Vec::new(), Reach::default());
             net.sockets.hosted = Some(Hosted {
                 door: Arc::clone(door),
                 dev: None,

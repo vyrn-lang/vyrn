@@ -20,7 +20,8 @@ order: 5
 
 - The calls are in `std/files`.
 - Each returns a `Result` with a `FileError`, except `exists`.
-- Paths start at the working directory.
+- A path is absolute, or starts at the working directory.
+- If the program runs with `--dir folder`, a path outside the folder is an `OutsideFolder` error.
 
 | Call | In `Ok` |
 | --- | --- |

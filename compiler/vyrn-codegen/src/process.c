@@ -816,13 +816,15 @@ static void end_child(struct job* j) {
 }
 #endif
 
-struct job* vyrn_job_start(const uint8_t* bytes, size_t len, struct buf* reply) {
+struct job* vyrn_job_start(const uint8_t* bytes, size_t len, int locked, struct buf* reply) {
     struct span* f;
     size_t n = fields(bytes, len, &f);
     struct job* j = NULL;
     struct ask a;
     if (n == 2 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6)) {
         j = start_signal(f[1]);
+    } else if (locked) {
+        fails(reply, "this program is locked into a folder, and another would not be");
     } else if (!read_ask(f, n, &a)) {
         fails(reply, "a name, an argument or a variable holds a NUL byte");
     } else {

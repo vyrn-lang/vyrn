@@ -50,10 +50,11 @@ pub fn stop() {
 
 impl Entries {
     pub fn new(run: Run) -> Result<Entries, String> {
-        let policy = policy(&run, Gauge::Stop)?;
+        let reach = reach(&run)?;
+        let policy = policy(&run, Gauge::Stop, reach.clone());
         let extra = Extra {
             checks: Arc::default(),
-            waits: Waits::new(&run),
+            waits: Waits::new(&run, reach),
             sampler: None,
             limiter: None,
             record: None,
@@ -90,7 +91,7 @@ impl Entries {
     pub fn run(&mut self, bytes: &[u8]) -> Result<Ended, String> {
         let module = compile(bytes, Gauge::Stop)?;
         let foreign = module.foreign()?;
-        let policy = policy(&self.run, Gauge::Stop)?;
+        let policy = policy(&self.run, Gauge::Stop, reach(&self.run)?);
         let store = &mut self.store;
         let asked = (module.module.imports()).find_map(|i| i.ty().memory().cloned());
         let asked = asked.ok_or("the module imports no memory")?;
@@ -149,7 +150,7 @@ impl Entries {
         };
         if failed && ended != Ended::Exit(0) {
             // What the entry still waited for is not the next one's.
-            store.data_mut().x.waits = Waits::new(&self.run);
+            store.data_mut().x.waits = Waits::new(&self.run, reach(&self.run)?);
         }
         Ok(ended)
     }

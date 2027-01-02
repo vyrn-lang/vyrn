@@ -1677,7 +1677,7 @@ extern "regex" impl Regex {
 
 ## Input and output
 
-`print(x)`, imported from `std/io`, writes `x` and a newline to standard output. A module imports each call below; the file calls are `std/files`'s. Paths are relative to the working directory.
+`print(x)`, imported from `std/io`, writes `x` and a newline to standard output. A module imports each call below; the file calls are `std/files`'s. A path is absolute or relative to the working directory. If the program is locked into a folder with `--dir`, a path that leaves it is an `OutsideFolder`.
 
 | Call | Result |
 |---|---|

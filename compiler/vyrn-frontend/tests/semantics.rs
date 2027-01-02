@@ -301,12 +301,8 @@ fn run_json(source: &str) -> Result<i64, String> {
     run(source)
 }
 
-/// The one directory this binary's guests can see, made the process's working directory
+/// The directory in which this binary's guests work, made the process's working directory
 /// by the first test that runs.
-///
-/// WASI gives a module one preopened directory, the host's working directory
-/// (`wasmrun`), so a guest cannot open an absolute path; the file rows name files
-/// relatively.
 fn scratch() -> &'static std::path::Path {
     static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
@@ -318,7 +314,7 @@ fn scratch() -> &'static std::path::Path {
 }
 
 /// A scratch file for the file I/O rows, named for the test so two cannot
-/// collide. Relative, because that is what the guest can open.
+/// collide.
 fn temp_path(tag: &str) -> String {
     scratch();
     format!("vyrn-io-test-{tag}.txt")

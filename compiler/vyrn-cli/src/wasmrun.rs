@@ -1,9 +1,8 @@
 //! How `vyrn run`, `serve` and `test` run a program's own wasm, in this process
-//! by the embedded wasmtime. The WASI host is `vyrn_genwasm::wasi`'s, with the
-//! working directory as the ambient root: the setup of `wasmtime run --dir .
-//! --env ..`. This file adds the terminal's refusal of an `extern` import (see
-//! [`open`]), the check oracle's import, and the resident instance `serve`
-//! answers on.
+//! by the embedded wasmtime. The WASI host is `vyrn_genwasm::wasi`'s: paths start at the
+//! working directory, and any path opens unless the run has a lock. This file adds the
+//! terminal's refusal of an `extern` import (see [`open`]), the check oracle's import, and
+//! the resident instance `serve` answers on.
 
 pub mod entries;
 
@@ -106,6 +105,9 @@ pub struct Run {
     pub patient: bool,
     /// Which `parallel` loops run on threads in the program's memory.
     pub lanes: Which,
+    /// The folder the program is locked into: it reaches no file outside, and starts no other
+    /// program and no library of C, which would.
+    pub lock: Option<std::path::PathBuf>,
     /// The session of `vyrn debug` the module runs under.
     pub debugger: Option<Session>,
 }
@@ -256,7 +258,8 @@ struct Ended {
 }
 
 impl Waits {
-    fn new(run: &Run) -> Self {
+    /// What waits in a program that reaches `reach`.
+    fn new(run: &Run, reach: wasi::Reach) -> Self {
         Waits {
             wall: !run.virtual_clock,
             start: std::time::Instant::now(),
@@ -264,7 +267,7 @@ impl Waits {
             next: 1,
             due: Default::default(),
             fetches: BTreeSet::new(),
-            net: Net::new(run.test_roots.clone()),
+            net: Net::new(run.test_roots.clone(), reach),
             replay: run.replay.clone().map(|mut r| {
                 r.reverse();
                 r
@@ -916,11 +919,15 @@ fn open(
     gen: Option<vyrn_genwasm::GenState>,
     crew: Option<Crew>,
 ) -> Result<(Opened, wasmtime::Instance), String> {
+    let reach = reach(run)?;
+    if reach.is_locked() {
+        crate::foreign::keeps_lock(&module.foreign.0)?;
+    }
     let foreign = module.foreign()?;
-    let policy = policy(run, module.gauge)?;
+    let policy = policy(run, module.gauge, reach.clone());
     let extra = Extra {
         checks: module.checks.clone(),
-        waits: Waits::new(run),
+        waits: Waits::new(run, reach),
         sampler: None,
         limiter: None,
         record: run.record.clone().map(|keep| Record {
@@ -996,10 +1003,20 @@ fn open(
     Ok((Opened::new(store), inst))
 }
 
-/// What a program sees of this process: its environment and working directory.
-fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
-    Ok(wasi::Policy {
-        ambient: Some(std::env::current_dir().map_err(|e| format!("cwd: {e}"))?),
+/// The files the program of `run` reaches.
+fn reach(run: &Run) -> Result<wasi::Reach, String> {
+    let start = std::env::current_dir().map_err(|e| format!("cwd: {e}"))?;
+    match &run.lock {
+        None => Ok(wasi::Reach::all(start)),
+        Some(lock) => wasi::Reach::locked(start, lock)
+            .map_err(|e| format!("cannot lock the program into {}: {e}", lock.display())),
+    }
+}
+
+/// What a program sees of this process: its environment, and the files of `reach`.
+fn policy(run: &Run, gauge: Gauge, reach: wasi::Reach) -> wasi::Policy {
+    wasi::Policy {
+        ambient: Some(reach),
         capture_stdout: run.capture_stdout,
         capture_stderr: run.capture_stderr,
         // A budget nothing exhausts: the counter is read, never a stop.
@@ -1009,7 +1026,7 @@ fn policy(run: &Run, gauge: Gauge) -> Result<wasi::Policy, String> {
         }),
         env: run.env.clone(),
         log_opens: run.log_opens,
-    })
+    }
 }
 
 /// [`link_host`] at the width of the module's addresses.

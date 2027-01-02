@@ -185,6 +185,11 @@ uint64_t vyrn_ms(void);
 void vyrn_keep(const void* p, size_t n);
 void vyrn_say(void);
 
+/* Whether the program is locked into a folder, and whether it reaches `path`
+   (wasi_host.c). */
+int vyrn_locked(void);
+int vyrn_reaches(const char* path);
+
 /* No call on `s` waits from here, and no child process inherits it. */
 void vyrn_sock_open(sock_t s);
 

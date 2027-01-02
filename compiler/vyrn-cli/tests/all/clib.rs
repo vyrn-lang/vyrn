@@ -100,6 +100,21 @@ fn a_run_calls_the_library() {
     }
 }
 
+/// C opens any file, so `--dir` locks no program that calls it.
+#[test]
+fn a_program_that_calls_c_is_not_locked() {
+    let Some(()) = clang() else { return };
+    let program = "import { print } from \"std/io\"\n\
+                   extern \"shapes\" fn flip(on: Bool) -> Bool\n\
+                   fn main() -> Int64 {\n    print(\"\\{flip(true)}\")\n    return 0\n}\n";
+    let why = "error: the library `shapes` of C can open any file, so `--dir` cannot lock this \
+               program\n";
+    for command in ["run", "build"] {
+        let said = said("clib-locked", program, &[command, "--dir", "."]);
+        assert_eq!(said, (false, why.to_string()));
+    }
+}
+
 /// C cannot say that it keeps a function, calls it on another thread or leaves out a pointer, so
 /// the program ends there.
 #[test]

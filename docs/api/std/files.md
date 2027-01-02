@@ -40,6 +40,14 @@ type Denied = { path: String }
 
 The program may not do this at `path`.
 
+## OutsideFolder
+
+```vyrn
+type OutsideFolder = { path: String }
+```
+
+`path` leaves the folder that the program is locked into with `--dir`.
+
 ## NotText
 
 ```vyrn
@@ -69,7 +77,7 @@ such as `read`.
 ## FileError
 
 ```vyrn
-type FileError = NotFound | Denied | NotText | AcrossDevices | FileFault
+type FileError = NotFound | Denied | OutsideFolder | NotText | AcrossDevices | FileFault
 ```
 
 Why a file or a directory could not be used. It prints as a sentence that

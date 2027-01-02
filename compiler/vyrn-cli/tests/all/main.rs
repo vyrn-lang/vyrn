@@ -46,6 +46,7 @@ mod fixtures;
 mod floor;
 mod fmt;
 mod fnverdicts;
+mod folders;
 mod forms;
 mod frontend_census;
 mod genwasm;

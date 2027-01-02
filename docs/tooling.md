@@ -106,7 +106,7 @@ while the program loads.
 
 ## Commands
 
-### `vyrn run [file] [args...]`
+### `vyrn run [--dir folder] [file] [args...]`
 
 Compiles the file and runs it. Arguments after the file reach the program's
 `args()`. The process exits with `main`'s return value once every task has
@@ -115,6 +115,21 @@ ended; a trap prints one `error: ...` line on stderr and exits 1.
 `vyrn run --profile [file] [args...]` and `vyrn run --profile=time [file]
 [args...]` also measure the run: see [`vyrn profile`](#vyrn-profile-file). The
 flag counts only before the file, so a program can take its own `--profile`.
+
+A program may open any file that the user may. `--dir folder`, which also counts only
+before the file, locks it into one folder:
+
+- Paths still start at the working directory. A path that ends outside the folder is an
+  `OutsideFolder` error, also if `..` or a link leads there.
+- It starts no other program, because that one would not be locked.
+- It opens no Unix socket outside the folder. The network stays open.
+- A program that calls a library of C is refused, because C opens what it likes.
+- If the folder does not exist, the program does not start.
+
+`vyrn serve` takes the flag too. `vyrn build --dir folder` puts the lock into the
+executable: a relative folder counts from where the program is started. It is refused
+with `--target wasm`, where the wasm runtime decides what a module may open.
+
 `VYRN_FUEL=<file>` appends the fuel `_start` spent to a file.
 `VYRN_BUILD_PROFILE=1` prints the time of each compile phase.
 
@@ -363,7 +378,7 @@ because `consume p.f.copy()` is refused. Every other fix on the menu
 `fix` refuses it. A diagnostic with no `Fix` is reported, so is one in an
 imported file. A round is kept only if the diagnostic count falls.
 
-### `vyrn build [file] [-o out] [--target wasm] [--quick] [--clang]`
+### `vyrn build [file] [-o out] [--target wasm] [--quick] [--clang] [--dir folder]`
 
 With `--target wasm` (or `wasm32-wasi`), writes the module (default
 `<stem>.wasm`). It needs no LLVM, clang or sysroot.
@@ -526,7 +541,7 @@ Runs the root file's `bench "name" { ... }` blocks in declaration order.
 `--check` excludes `--json` and `--compare`. The harness is imported from
 `std/test/benchmark` and loaded with the program once, never merged into it.
 
-### `vyrn serve [file] [--port N] [--workers N]`
+### `vyrn serve [file] [--port N] [--workers N] [--dir folder]`
 
 Serves the file's `fn handle(req: Request) -> Response` over HTTP/1.1 on
 `127.0.0.1`. The default port is 8080, and `--port 0` takes a free one. The

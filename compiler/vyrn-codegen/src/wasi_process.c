@@ -10,7 +10,7 @@ static void job_end(intptr_t j) {
 }
 
 int vyrn_process_now(struct op* q) {
-    struct job* j = vyrn_job_start(q->bytes, q->len, &q->reply);
+    struct job* j = vyrn_job_start(q->bytes, q->len, vyrn_locked(), &q->reply);
     if (!j) return 1;
     vyrn_op_blocks(q, job_stop, job_end, (intptr_t)j);
     return 0;

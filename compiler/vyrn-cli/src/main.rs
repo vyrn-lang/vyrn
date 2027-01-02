@@ -126,15 +126,21 @@ impl GlobalFlags {
             flags.native_target = Some(t);
         }
         // After the file, a flag of `run` is the program's own.
-        let passes = (COMMANDS.iter())
-            .any(|c| matches!(c.pos, Pos::Program) && args.get(1).is_some_and(|a| a == c.name));
-        let head = args
-            .iter()
-            .skip(2)
-            .position(|a| passes && !a.starts_with('-'))
-            .map_or(args.len(), |i| i + 2)
-            .max(2.min(args.len()));
-        let at = args.get(2.min(args.len())..head).and_then(|h| {
+        let head = |args: &[String]| {
+            let cmd = args
+                .get(1)
+                .and_then(|a| COMMANDS.iter().find(|c| c.name == *a));
+            let Some(cmd) = cmd.filter(|c| matches!(c.pos, Pos::Program)) else {
+                return args.len();
+            };
+            let mut at = 2;
+            while let Some(a) = args.get(at).filter(|a| a.starts_with('-')) {
+                let mut flags = cmd.flags.iter().chain(GLOBAL_FLAGS);
+                at += 1 + usize::from(flags.any(|f| f.0 == a && f.1.is_some()));
+            }
+            at.min(args.len())
+        };
+        let at = args.get(2..head(args)).and_then(|h| {
             let spelled = |a: &String| PROFILE.iter().find(|p| p.0 == a);
             h.iter()
                 .enumerate()
@@ -145,14 +151,7 @@ impl GlobalFlags {
             flags.profile = Some(how);
         }
         flags.builds = args.get(1).is_some_and(|a| a == "build");
-        // A flag of `run` after the file is the program's own here too.
-        let own = |args: &[String]| match passes {
-            true => (args.iter().skip(2))
-                .take_while(|a| a.starts_with('-') || a.contains('='))
-                .count(),
-            false => args.len().saturating_sub(2),
-        };
-        while let Some(i) = (args.iter().skip(2).take(own(args))).position(|a| a == "--set") {
+        while let Some(i) = (args.iter().take(head(args)).skip(2)).position(|a| a == "--set") {
             let given = args.get(i + 3).and_then(|v| v.split_once('='));
             let Some((at, value)) = given.map(|(a, v)| (a.to_string(), v.to_string())) else {
                 eprintln!(
@@ -432,8 +431,8 @@ enum Pos {
     None,
     /// `[file.vyrn]`, else the manifest's `main`: [`Call::root`].
     File,
-    /// `[file.vyrn]`, then the program's own arguments, verbatim. The file is
-    /// the first argument or none, so a flag after it is the program's.
+    /// The command's flags, `[file.vyrn]`, then the program's own arguments, verbatim. The
+    /// file is the first argument after the flags or none, so a flag after it is the program's.
     Program,
     /// Exactly one, named for the usage screen.
     One(&'static str),
@@ -458,6 +457,11 @@ const GLOBAL_FLAGS: &[Flag] = &[
     Flag("--wasm-opt", None, "runs Binaryen's `wasm-opt -O3` over the module `build`, `bench` and `dev` emit (the `binaryen` pin, tools/, or $VYRN_WASM_OPT)"),
 ];
 
+const DIR: Flag = Flag(
+    "--dir",
+    Some("folder"),
+    "locks the program into the folder: no file outside opens, and no other program starts",
+);
 const PORT: Flag = Flag("--port", Some("N"), "default 8080; 0 lets the OS pick");
 const WORKERS: Flag = Flag(
     "--workers",
@@ -495,7 +499,7 @@ impl Cmd {
 /// Every command, in the order of the usage screen and `docs/tooling.md`.
 #[rustfmt::skip]
 const COMMANDS: &[Cmd] = &[
-    cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[]).profiled(),
+    cmd("run", Host::Emit, Pos::Program, run_cmd, "compiles and runs; trailing args reach the program's args()", &[DIR]).profiled(),
     cmd("check", Host::Check, Pos::File, check_cmd, "loads, checks and judges the program, runs every generator, and prints ok", &[
         Flag("--json", None, "every diagnostic as one JSON array on stdout, empty for a program with none"),
     ]),
@@ -504,6 +508,7 @@ const COMMANDS: &[Cmd] = &[
     cmd("fix", Host::Report, Pos::File, fix_cmd, "applies the `.copy()` a move diagnostic names, in the file given; every other fix on the menu is a decision and is refused", &[]),
     cmd("build", Host::Emit, Pos::File, build, "a native executable", &[
         Flag("-o", Some("out"), ""),
+        DIR,
         Flag("--target", Some("wasm"), "writes the module itself, with no LLVM, clang or sysroot"),
         Flag("--quick", None, "builds in less time: every check stays in the program, also those that a proof would remove"),
         Flag("--clang", None, "builds through wasm2c and clang (needs wabt and simde under tools/, or $VYRN_WASM2C and $VYRN_SIMDE)"),
@@ -529,7 +534,7 @@ const COMMANDS: &[Cmd] = &[
         Flag("--threshold", Some("factor"), "the regression factor for --compare (default 1.5)"),
         Flag("--ungate", Some("file"), "bench names, one per line, whose regressions --compare reports and does not fail"),
     ]),
-    cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS]).profiled(),
+    cmd("serve", Host::Emit, Pos::File, serve_cmd, "an HTTP host for `fn handle(req: Request) -> Response`", &[PORT, WORKERS, DIR]).profiled(),
     cmd("dev", Host::Emit, Pos::None, dev_cmd, "fullstack: builds vyrn.json's `client` to wasm, then serves its `server`, static files and the runtimes", &[PORT, WORKERS]).profiled(),
     cmd("profile", Host::Report, Pos::File, profile_cmd, "reports the last `--profile` run of the file without running it", &[
         Flag("--by", Some("metric"), "the metric to rank by: time, operations, calls, blocks or bytes"),
@@ -592,7 +597,13 @@ impl Cmd {
         match self.pos {
             Pos::None => {}
             Pos::File => line.push_str(" [file.vyrn]"),
-            Pos::Program => line.push_str(" [file.vyrn] [args...]"),
+            Pos::Program => {
+                for f in self.flags {
+                    line.push_str(&f.synopsis());
+                }
+                line.push_str(" [file.vyrn] [args...]");
+                return line;
+            }
             Pos::One(n) => line.push_str(&format!(" <{n}>")),
             Pos::Maybe(n) => line.push_str(&format!(" [{n}]")),
             Pos::Many(n) => line.push_str(&format!(" [{n} ...]")),
@@ -676,6 +687,25 @@ impl Call {
         };
         let most = match cmd.pos {
             Pos::Program => {
+                let mut rest = rest;
+                while let [flag, more @ ..] = rest {
+                    let Some(Flag(name, what, _)) = cmd.flags.iter().find(|f| f.0 == flag) else {
+                        break;
+                    };
+                    rest = match (what, more) {
+                        (None, _) => {
+                            call.given.push((name, None));
+                            more
+                        }
+                        (Some(_), [value, more @ ..]) => {
+                            call.given.push((name, Some(value.clone())));
+                            more
+                        }
+                        (Some(what), []) => {
+                            return Err(call.refuse(&format!("{name} needs a value: <{what}>")))
+                        }
+                    };
+                }
                 let named = rest.first().filter(|a| !a.starts_with('-'));
                 call.file = named.cloned();
                 call.pos = rest[named.map_or(0, |_| 1)..].to_vec();
@@ -1004,6 +1034,8 @@ struct Project {
     clang: bool,
     /// `--quick` of `build`: every check stays, and Vyrn's own generator writes the program.
     quick: bool,
+    /// `--dir` of `build`: the folder the program is locked into, or an empty text.
+    dir: String,
     /// The modules go into files, not into the engine in this process.
     builds: bool,
 }
@@ -1178,6 +1210,7 @@ impl Project {
             json: None,
             clang: false,
             quick: false,
+            dir: String::new(),
             builds: false,
         })
     }
@@ -4842,7 +4875,7 @@ fn main() -> Int64 {
 }
 "#;
 
-/// `vyrn serve [file] [--port N] [--workers N]`: an HTTP/1.1 host on `std::net`
+/// `vyrn serve [file] [--port N] [--workers N] [--dir folder]`: an HTTP/1.1 host on `std::net`
 /// running the file's `handle`, by default on port 8080. See [`serve_loop`].
 fn serve_cmd(call: &Call) -> Outcome {
     let (p, path) = call.root()?;
@@ -4850,7 +4883,8 @@ fn serve_cmd(call: &Call) -> Outcome {
     let build = |workers| {
         let source = read_source(&path)?;
         let how = (workers, call.flags.profile);
-        serve_build(&p, &path, &source, how, what).map_err(|_| ExitCode::FAILURE)
+        serve_build(&p, &path, &source, how, call.value("--dir"), what)
+            .map_err(|_| ExitCode::FAILURE)
     };
     serve_loop(call, None, build, |port, n| match n {
         Some(n) => eprintln!("serving {path} on http://localhost:{port} with {n} workers"),
@@ -4890,9 +4924,10 @@ enum Served {
     Pool(std::sync::Arc<(wasmrun::Compiled, wasmrun::Run, wasmrun::Left)>),
 }
 
-/// The run every instance of a served `root` starts with.
-fn serve_run(root: &str) -> wasmrun::Run {
+/// The run every instance of a served `root` starts with, locked into the folder `lock`.
+fn serve_run(root: &str, lock: Option<&str>) -> wasmrun::Run {
     wasmrun::Run {
+        lock: lock.map(PathBuf::from),
         argv: vec![root.to_string()],
         ..Default::default()
     }
@@ -4917,6 +4952,7 @@ fn serve_build(
     root: &str,
     source: &str,
     (workers, how): (bool, Option<Instrument>),
+    lock: Option<&str>,
     what: &str,
 ) -> Result<Served, String> {
     let (handle, main) = serves(source);
@@ -4937,7 +4973,7 @@ fn serve_build(
             return Err(said(refusal));
         }
     }
-    let mut run = serve_run(root);
+    let mut run = serve_run(root, lock);
     if let Some(how) = how {
         let table = cost_table(&program, &world, root, false).0;
         let stamp = stamp_of(p, root, source)?;
@@ -4967,7 +5003,7 @@ fn serve_build(
     })?;
     Ok(Served::Pool(std::sync::Arc::new((
         module,
-        serve_run(root),
+        serve_run(root, lock),
         left,
     ))))
 }
@@ -5298,7 +5334,7 @@ impl Watch {
         let built = read(&self.server)
             .and_then(|source| {
                 let how = (self.workers, self.flags.profile);
-                serve_build(&p, &self.server, &source, how, "dev")
+                serve_build(&p, &self.server, &source, how, None, "dev")
             })
             .and_then(|served| {
                 let client = read(&self.client)?;
@@ -5629,7 +5665,7 @@ fn run_cmd(call: &Call) -> Outcome {
             Some((load, how, stamp))
         }
     };
-    Ok(run_wasm(&p, &path, &program, world, &call.pos, profile))
+    Ok(run_wasm(&p, &path, &program, world, call, profile))
 }
 
 /// `vyrn debug`: a session of [`debugger`], whose editor says what to run.
@@ -5686,9 +5722,10 @@ fn run_wasm(
     path: &str,
     program: &vyrn_frontend::ast::Program,
     world: std::sync::Arc<vyrn_lower::World>,
-    prog_args: &[String],
+    call: &Call,
     profile: Option<(std::time::Duration, Instrument, String)>,
 ) -> ExitCode {
+    let prog_args = &call.pos;
     let clock = std::time::Instant::now();
     let table = profile
         .as_ref()
@@ -5712,6 +5749,7 @@ fn run_wasm(
         meter: profile.is_some(),
         sampled: matches!(profile, Some((_, Instrument::Time, _))),
         record,
+        lock: call.value("--dir").map(PathBuf::from),
         ..Default::default()
     };
     match wasmrun::run(&bytes, run) {
@@ -5916,6 +5954,10 @@ fn build(call: &Call) -> Outcome {
         false => Runs::Native,
     };
     (p.clang, p.quick) = (call.has("--clang"), call.has("--quick"));
+    p.dir = call.value("--dir").unwrap_or_default().to_string();
+    if wasm && !p.dir.is_empty() {
+        return Err(call.refuse("a wasm module has the files its host gives it: lock it there"));
+    }
     p.builds = true;
     build_to(&p, &path, call.value("-o"), wasm)
 }
@@ -6197,11 +6239,14 @@ fn build_wasm2c(
     }
     let said = |e: String| eprintln!("error: {e}");
     let foreign = vyrn_cli::foreign::rows(&bytes).map_err(said)?;
+    if !p.dir.is_empty() {
+        vyrn_cli::foreign::keeps_lock(&foreign).map_err(said)?;
+    }
     if own {
         let whole = p.with_libraries(path, program, bytes.clone(), vyrn_cli::foreign::Use::Link);
         let whole = whole.map_err(said)?;
         let libraries = vyrn_cli::foreign::built(&whole).map_err(said)?;
-        match nativec::ready(&bytes, &foreign, &libraries) {
+        match nativec::ready(&bytes, &foreign, &libraries, &p.dir) {
             Ok(program) => {
                 let stage = vyrn_frontend::manifest::stage_beside(&out);
                 return place_built(&stage, &out, write_program(&stage, &program));
@@ -6226,7 +6271,8 @@ fn build_wasm2c(
     let mut cmd = native.cc();
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
-        .arg(native.host_part("memory", vyrn_x64::WASM2C_MEMORY_C)?);
+        .arg(native.host_part("memory", vyrn_x64::WASM2C_MEMORY_C)?)
+        .arg(native.locked(&p.dir)?);
     if uses.throws {
         cmd.arg(native.runtime("wasm-rt-exceptions-impl")?);
     }
