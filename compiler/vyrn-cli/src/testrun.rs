@@ -1098,8 +1098,10 @@ fn run_bodies(
     if let Some(rows) = covered.as_ref().filter(|_| asked.covers()) {
         run.coverage = Coverage::read(&prog, main.as_ref(), path, res.line_counts(rows));
     }
-    // What an audited build finds left once every test passed: a failed one keeps what it held.
-    if vyrn_frontend::loader::audit_build(generation) && run.count(Status::Failed) == 0 {
+    // What an audited build finds left. A call that trapped, in a test or a task, keeps what it
+    // held.
+    let failed = run.count(Status::Failed) > 0 || res.has_trapped();
+    if vyrn_frontend::loader::audit_build(generation) && !failed {
         let from = Instant::now();
         let (said, left) = res.call_body(vyrn_codegen::wasm::LEFT_EXPORT);
         if left.is_some() {
