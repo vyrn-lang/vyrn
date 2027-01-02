@@ -3937,8 +3937,9 @@ pub enum Turns {
 /// read as one expression, `a && b`, so a pass that asks only what holds sees no names.
 #[derive(Clone, PartialEq)]
 pub struct Rules {
-    /// The rules joined by `&&` from the left.
-    all: Expr,
+    /// The rules joined by `&&` from the left. Shared by the copies of a declaration, which
+    /// each pass has in a table of its own.
+    all: std::sync::Arc<Expr>,
     /// The name of each rule, in order; empty for one rule without a name.
     names: Vec<Option<String>>,
     /// Set where the rules of one result have different guards.
@@ -3957,7 +3958,7 @@ impl Rules {
     pub fn one(name: Option<String>, holds: Expr) -> Rules {
         let names = name.map_or_else(Vec::new, |n| vec![Some(n)]);
         Rules {
-            all: holds,
+            all: holds.into(),
             names,
             mixed: false,
         }
@@ -3974,17 +3975,19 @@ impl Rules {
             self.names.push(None);
         }
         self.mixed |= more.mixed;
+        let mut all = std::sync::Arc::unwrap_or_clone(self.all);
         for (name, holds) in more.into_rules() {
             self.names.push(name);
             let line = holds.line();
-            self.all = Expr::Binary {
+            all = Expr::Binary {
                 op: BinOp::And,
-                lhs: Box::new(self.all),
+                lhs: Box::new(all),
                 rhs: Box::new(holds),
                 line,
                 id: Id::NEW,
             };
         }
+        self.all = all.into();
         self
     }
 
@@ -3998,7 +4001,7 @@ impl Rules {
 
     /// Each rule in the order written.
     pub fn each(&self) -> Vec<WhereRule<'_>> {
-        let (mut at, mut out) = (&self.all, Vec::with_capacity(self.count()));
+        let (mut at, mut out) = (&*self.all, Vec::with_capacity(self.count()));
         for k in (0..self.count()).rev() {
             let name = self.names.get(k).and_then(|n| n.as_deref());
             let holds = match at {
@@ -4017,7 +4020,7 @@ impl Rules {
     /// [`Rules::each`], owned.
     pub fn into_rules(self) -> Vec<(Option<String>, Expr)> {
         let count = self.count();
-        let (mut at, mut names) = (self.all, self.names);
+        let (mut at, mut names) = (std::sync::Arc::unwrap_or_clone(self.all), self.names);
         names.resize(count, None);
         let mut out = Vec::with_capacity(count);
         while let Some(name) = names.pop() {
@@ -4038,7 +4041,7 @@ impl Rules {
 
     /// The one expression all the rules make.
     pub fn whole(self) -> Expr {
-        self.all
+        std::sync::Arc::unwrap_or_clone(self.all)
     }
 
     /// The names of the rules that have one.
@@ -4077,7 +4080,7 @@ impl std::ops::Deref for Rules {
 
 impl std::ops::DerefMut for Rules {
     fn deref_mut(&mut self) -> &mut Expr {
-        &mut self.all
+        std::sync::Arc::make_mut(&mut self.all)
     }
 }
 
