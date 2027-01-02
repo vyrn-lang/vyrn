@@ -40,7 +40,7 @@
       "rules": [
         { "text": "]", "paint": "mark", "back": true },
         { "text": "[", "to": "brackets" },
-        { "text": "\"", "to": "text/string" }
+        { "text": "\"", "to": "string" }
       ]
     },
     "brackets": { "like": "mark", "rules": [{"text": "]", "back": true}] }

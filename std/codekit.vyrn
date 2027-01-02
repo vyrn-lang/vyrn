@@ -1013,3 +1013,30 @@ test "an apostrophe in a word of YAML opens no text" {
         ),
     )
 }
+
+test "a literal of its own kind ends at its closer" {
+    for c in [
+        ["ruby", "a = %r{[\"'`]{2}#{b[\"c\"]}}", "; d 'e'"],
+        ["ruby", "a %[it's [b] c]", "; d 'e'"],
+        ["ruby", "a %w(it's (b) c)", "; d 'e'"],
+        ["ruby", "a = %Q{it's}", "; d 'e'"],
+        ["ruby", "a =~ %r|it's|", "; d 'e'"],
+        ["ruby", "a = $`", "; d 'e'"],
+        ["ruby", "a = [$', $\"]", "; d 'e'"],
+        ["ruby", "a = ?\"", "; d 'e'"],
+        ["ruby", "a(<<SQL)\nit's\nSQL\n", "d 'e'"],
+        ["ruby", "a <<\"S\"\nit's\nS\n", "d 'e'"],
+        ["ruby", "=begin\nit's `\n=end\n", "d 'e'"],
+        ["ruby", "a %(b); c = d % (e); d ? 'e' : \"f\"", "; d 'e'"],
+        ["rust", "#[a = \"it's \\\n b\"]", "\nlet c = \"d\";"],
+        ["sh", "a ${b[@]+\"${b[@]}\"} ${c:-${d}}", "\necho 'e'"],
+    ] {
+        assertEq(inked(c[0], c[1] + c[2]), inked(c[0], c[1]) + inked(c[0], c[2]))
+    }
+}
+
+test "a shift and a remainder in Ruby open no text" {
+    for src in ["a <<b; c", "class <<self; c", "a % (b); c", "a%(b); c", "a <<Name.b; c"] {
+        assertEq(inked("ruby", src + " 'e'"), inked("ruby", src) + " " + inked("ruby", "'e'"))
+    }
+}

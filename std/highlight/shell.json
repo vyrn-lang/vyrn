@@ -48,7 +48,16 @@
       ]
     },
     "here": { "paint": "string", "rules": [{"text": "", "same": true, "when": "first space", "back": true}] },
-    "variable": { "paint": "parameter", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "variable": {
+      "paint": "parameter",
+      "escape": "\\",
+      "rules": [
+        { "text": "}", "paint": "mark", "back": true },
+        { "text": "${", "paint": "mark", "to": "variable" },
+        { "text": "$(", "paint": "mark", "to": "command" },
+        { "text": "\"", "to": "string" }
+      ]
+    },
     "sum": {
       "numbers": true,
       "line": true,

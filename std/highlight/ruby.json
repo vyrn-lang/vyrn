@@ -22,6 +22,22 @@
         { "text": "<<-", "tag": "name", "to": "here" },
         { "text": "<<~'", "tag": "name", "then": "'", "to": "here" },
         { "text": "<<~\"", "tag": "name", "then": "\"", "to": "here" },
+        { "text": "<<'", "tag": "name", "then": "'", "to": "here" },
+        { "text": "<<\"", "tag": "name", "then": "\"", "to": "here" },
+        { "text": "<<", "tag": "ABCDEFGHIJKLMNOPQRSTUVWXYZ_", "when": "word", "to": "here" },
+        { "text": "%", "tag": "qQwWiIrxs", "then": "{", "when": "start", "to": "curly" },
+        { "text": "%", "tag": "qQwWiIrxs", "then": "[", "when": "start", "to": "square" },
+        { "text": "%", "tag": "qQwWiIrxs", "then": "(", "when": "start", "to": "round" },
+        { "text": "%r|", "when": "start", "to": "bars" },
+        { "text": "%r!", "when": "start", "to": "marks" },
+        { "text": "$`", "paint": "parameter" },
+        { "text": "$'", "paint": "parameter" },
+        { "text": "$\"", "paint": "parameter" },
+        { "text": "?\"", "when": "operand", "paint": "string" },
+        { "text": "?'", "when": "operand", "paint": "string" },
+        { "text": "?`", "when": "operand", "paint": "string" },
+        { "text": "?#", "when": "operand", "paint": "string" },
+        { "text": "=begin", "when": "first word", "to": "note" },
         { "text": "{", "to": "braces" },
         { "text": "`", "to": "text/ticks" },
         { "text": ":", "when": "letter", "paint": "number", "name": "number" },
@@ -33,6 +49,50 @@
       ]
     },
     "here": { "paint": "string", "rules": [{"text": "", "same": true, "when": "first word", "back": true}] },
+    "note": { "paint": "comment", "rules": [{"text": "=end", "when": "first word", "back": true}] },
+    "curly": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "}", "back": true },
+        { "text": "{", "to": "curly" },
+        { "text": "#{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "square": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "]", "back": true },
+        { "text": "[", "to": "square" },
+        { "text": "#{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "round": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": ")", "back": true },
+        { "text": "(", "to": "round" },
+        { "text": "#{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "bars": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "|", "back": true },
+        { "text": "#{", "paint": "mark", "to": "hole" }
+      ]
+    },
+    "marks": {
+      "paint": "string",
+      "escape": "\\",
+      "rules": [
+        { "text": "!", "back": true },
+        { "text": "#{", "paint": "mark", "to": "hole" }
+      ]
+    },
     "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
     "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
     "string": {
