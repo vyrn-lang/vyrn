@@ -887,11 +887,7 @@ impl PlacedView {
         let inner = bigger(wide - sideways, 0.0)
         let tall = if known < 0.0 { -1.0 } else { bigger(known - upright, 0.0) }
         let mut content = if flexed(self.boxes[i].style.display) {
-            if self.boxes[i].style.direction == "column" {
-                self.column(i, inner, tall, page)
-            } else {
-                self.row(i, inner, tall, page)
-            }
+            self.flexbox(i, inner, tall, tall, page)
         } else {
             self.stack(i, inner, tall, page)
         }
@@ -919,11 +915,7 @@ impl PlacedView {
         }
         // A least height is known only now, and what is centred in it moves.
         if known < 0.0 && full != content + upright && flexed(self.boxes[i].style.display) {
-            if self.boxes[i].style.direction == "column" {
-                self.column(i, inner, full - upright, page)
-            } else {
-                self.row(i, inner, full - upright, page)
-            }
+            self.flexbox(i, inner, full - upright, -1.0, page)
         }
         self.boxes[i].content = content + upright
         self.boxes[i].area.high = full
@@ -1014,10 +1006,35 @@ impl PlacedView {
         return y + last
     }
 
-    fn column(modify self, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64 {
+    /// Places the boxes in flexbox `i`, which has `inner` by `tall` units for them, and answers how
+    /// high they are. `tall` is -1 if they say so, and `whole` is the height their parts count by,
+    /// which a least height does not give.
+    fn flexbox(
+        modify self,
+        i: Int64,
+        inner: Float64,
+        tall: Float64,
+        whole: Float64,
+        page: Canvas
+    ) -> Float64 {
+        return if self.boxes[i].style.direction == "column" {
+            self.column(i, inner, tall, whole, page)
+        } else {
+            self.row(i, inner, tall, whole, page)
+        }
+    }
+
+    fn column(
+        modify self,
+        i: Int64,
+        inner: Float64,
+        tall: Float64,
+        whole: Float64,
+        page: Canvas
+    ) -> Float64 {
         let (x, top) = self.corner(i)
         let kids = self.flows(i)
-        let gap = self.boxes[i].style.rowGap.within(bigger(tall, 0.0))
+        let gap = self.boxes[i].style.rowGap.within(bigger(whole, 0.0))
         let items = self.boxes[i].style.items.copy()
         let mut lengths: Array<Float64> = []
         let mut bounds: Array<(Float64, Float64)> = []
@@ -1026,19 +1043,19 @@ impl PlacedView {
             let how = self.leans(k, items)
             let wide = self.across(k, inner, how == "stretch")
             self.boxes[k].base = inner
-            self.fit(k, wide, -1.0, tall, page)
+            self.fit(k, wide, -1.0, whole, page)
             let edge = rim(self.boxes[k].style, 0, 2, inner)
             let border = self.boxes[k].style.borderBox
             let held = self.boxes[k].content
-            let mut long = asked(self.boxes[k].style.basis, tall, edge, border)
+            let mut long = asked(self.boxes[k].style.basis, whole, edge, border)
             // Without a height of its own a column gives each what it holds.
             if self.boxes[k].style.basis == None {
-                long = asked(self.boxes[k].style.height, tall, edge, border)
+                long = asked(self.boxes[k].style.height, whole, edge, border)
             } else if tall < 0.0 && long <= edge {
                 long = -1.0
             }
             lengths.push(if long < 0.0 { held } else { long })
-            bounds.push(self.bounds(k, true, tall, held))
+            bounds.push(self.bounds(k, true, whole, held))
             used += outside(self.boxes[k].style, 0, 2, inner)
             self.aside(k, x, inner - wide - outside(self.boxes[k].style, 1, 3, inner), inner, how)
         }
@@ -1076,7 +1093,7 @@ impl PlacedView {
         for n in 0..kids.length {
             let k = kids[n]
             if self.boxes[k].area.high != lengths[n] {
-                self.fit(k, self.boxes[k].area.wide, lengths[n], tall, page)
+                self.fit(k, self.boxes[k].area.wide, lengths[n], whole, page)
             }
             if self.boxes[k].style.margin[0] == None {
                 y += free / Float64(autos)
@@ -1218,11 +1235,18 @@ impl PlacedView {
         }
     }
 
-    fn row(modify self, i: Int64, inner: Float64, tall: Float64, page: Canvas) -> Float64 {
+    fn row(
+        modify self,
+        i: Int64,
+        inner: Float64,
+        tall: Float64,
+        whole: Float64,
+        page: Canvas
+    ) -> Float64 {
         let (x, top) = self.corner(i)
         let kids = self.flows(i)
         let gap = self.boxes[i].style.columnGap.within(inner)
-        let below = self.boxes[i].style.rowGap.within(bigger(tall, 0.0))
+        let below = self.boxes[i].style.rowGap.within(bigger(whole, 0.0))
         let items = self.boxes[i].style.items.copy()
         let justify = self.boxes[i].style.justify.copy()
         let wrap = self.boxes[i].style.wrap
@@ -1289,7 +1313,7 @@ impl PlacedView {
             }
             for n in 0..line.length {
                 let k = line[n]
-                self.fit(k, lengths[n], -1.0, tall, page)
+                self.fit(k, lengths[n], -1.0, whole, page)
                 let h = self.boxes[k].area.high + outside(self.boxes[k].style, 0, 2, inner)
                 high = bigger(high, h)
                 if self.leans(k, items) == "baseline" {
@@ -1361,12 +1385,12 @@ impl PlacedView {
                         high - beside,
                         self.boxes[k].style.minHeight,
                         self.boxes[k].style.maxHeight,
-                        tall,
+                        whole,
                         edge,
                         self.boxes[k].style.borderBox,
                     )
                     if h != self.boxes[k].area.high {
-                        self.fit(k, lengths[n], h, tall, page)
+                        self.fit(k, lengths[n], h, whole, page)
                     }
                 }
                 let spare = high - self.boxes[k].area.high - beside
@@ -1827,6 +1851,14 @@ fn cases() -> String {
 .c { display: flex; flex-direction: column } .a { flex: 1; height: 90px }
 <div class=c><div class=a>a</div></div>
 0 0 400 20, 0 0 400 20
+
+.c { display: flex; flex-direction: column; min-height: 100px } .a { height: 50% } .b { min-height: 50% }
+<div class=c><div class=a>a</div><div class=b>b</div></div>
+0 0 400 100, 0 0 400 20, 0 20 400 20
+
+.r { display: flex; min-height: 100px; align-items: center } .a { height: 50% }
+<div class=r><div class=a>a</div><div>b</div></div>
+0 0 400 100, 0 40 10 20, 10 40 10 20
 """
 }
 
