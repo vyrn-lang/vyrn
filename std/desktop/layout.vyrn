@@ -62,6 +62,16 @@ type Room = { wide: Float64, high: Float64, whole: Float64, base: Float64 }
 /// How high a box is in `room`, its `content`, and how far below its top its first line stands.
 type Fitted = { room: Room, high: Float64, content: Float64, rise: Float64 }
 
+/// A line of a row: its boxes, how wide each is, how high it is and how far below its top the
+/// baseline stands. `used` are the margins and gaps in it.
+type Rank = {
+    line: Array<Int64>,
+    lengths: Array<Float64>,
+    used: Float64,
+    high: Float64,
+    rise: Float64,
+}
+
 /// An `option` of a `select`. One that is `off` cannot be chosen.
 export type Offered = {
     export value: String,
@@ -1013,11 +1023,7 @@ impl PlacedView {
         let mut bounds: Array<(Float64, Float64)> = []
         let mut used = 0.0
         for k in kids {
-            let how = if self.boxes[k].style.own == "auto" {
-                items.copy()
-            } else {
-                self.boxes[k].style.own.copy()
-            }
+            let how = self.leans(k, items)
             let wide = self.across(k, inner, how == "stretch")
             self.boxes[k].base = inner
             self.fit(k, wide, -1.0, tall, page)
@@ -1026,8 +1032,10 @@ impl PlacedView {
             let held = self.boxes[k].content
             let mut long = asked(self.boxes[k].style.basis, tall, edge, border)
             // Without a height of its own a column gives each what it holds.
-            if long < 0.0 || (tall < 0.0 && long <= edge) {
+            if self.boxes[k].style.basis == None {
                 long = asked(self.boxes[k].style.height, tall, edge, border)
+            } else if tall < 0.0 && long <= edge {
+                long = -1.0
             }
             lengths.push(if long < 0.0 { held } else { long })
             bounds.push(self.bounds(k, true, tall, held))
@@ -1049,7 +1057,8 @@ impl PlacedView {
         for l in lengths {
             sum += l
         }
-        let free = if tall >= 0.0 { bigger(tall - sum, 0.0) } else { 0.0 }
+        let left = if tall >= 0.0 { tall - sum } else { 0.0 }
+        let free = bigger(left, 0.0)
         let mut autos = 0
         for k in kids {
             for side in [0, 2] {
@@ -1060,7 +1069,7 @@ impl PlacedView {
         }
         let (start, between) = spaced(
             if autos > 0 { "start" } else { self.boxes[i].style.justify.copy() },
-            free,
+            left,
             kids.length,
         )
         let mut y = start
@@ -1231,7 +1240,8 @@ impl PlacedView {
             let held = self.holds(k, false) + edge
             reach.push(self.bounds(k, false, inner, held))
         }
-        let mut y = 0.0
+        let mut ranks: Array<Rank> = []
+        let mut sum = 0.0
         let mut from = 0
         while from < kids.length {
             let mut to = from
@@ -1282,7 +1292,12 @@ impl PlacedView {
                 self.fit(k, lengths[n], -1.0, tall, page)
                 let h = self.boxes[k].area.high + outside(self.boxes[k].style, 0, 2, inner)
                 high = bigger(high, h)
-                rise = bigger(rise, self.baseline(k, page) + margin(self.boxes[k].style, 0, inner))
+                if self.leans(k, items) == "baseline" {
+                    rise = bigger(
+                        rise,
+                        self.baseline(k, page) + margin(self.boxes[k].style, 0, inner),
+                    )
+                }
             }
             // Boxes on one baseline may reach lower than the highest of them.
             for k in line {
@@ -1297,14 +1312,31 @@ impl PlacedView {
             if self.boxes[i].tag == "" {
                 high = bigger(high, rise + strut)
             }
-            if tall >= 0.0 && from == 0 && to == kids.length {
-                high = bigger(tall, if wrap { high } else { 0.0 })
-            }
-            let mut sum = used
+            sum += high + (if to < kids.length { below } else { 0.0 })
+            ranks.push(Rank { line: line, lengths: lengths, used: used, high: high, rise: rise })
+            from = to
+        }
+        // The lines of a row that may wrap share the height that is left, and a single line has all.
+        let spare = if tall < 0.0 || ranks.length == 0 {
+            0.0
+        } else if wrap {
+            bigger(tall - sum, 0.0) / Float64(ranks.length)
+        } else {
+            tall - sum
+        }
+        let mut y = 0.0
+        for rank in ranks {
+            let line = rank.line.copy()
+            let lengths = rank.lengths.copy()
+            let rise = rank.rise
+            let high = rank.high + spare
+            let mut sum = rank.used
             for l in lengths {
                 sum += l
             }
-            let free = bigger(inner - sum, 0.0)
+            // A line of text that is too long starts at the left, wherever it is aligned.
+            let left = if self.boxes[i].tag == "" { bigger(inner - sum, 0.0) } else { inner - sum }
+            let free = bigger(left, 0.0)
             let mut autos = 0
             for k in line {
                 for side in [1, 3] {
@@ -1315,7 +1347,7 @@ impl PlacedView {
             }
             let (start, between) = spaced(
                 if autos > 0 { "start" } else { justify.copy() },
-                if justify == "center" { inner - sum } else { free },
+                left,
                 line.length,
             )
             let mut at = start
@@ -1361,10 +1393,9 @@ impl PlacedView {
                     at += free / Float64(autos)
                 }
             }
-            y += high + (if to < kids.length { below } else { 0.0 })
-            from = to
+            y += high + below
         }
-        return y
+        return sum
     }
 
     fn leans(self, k: Int64, items: String) -> String {
@@ -1552,14 +1583,16 @@ fn common(a: Area, b: Area) -> Area {
     return Area { x: x, y: y, wide: bigger(right - x, 0.0), high: bigger(low - y, 0.0) }
 }
 
-/// Where the first of `n` boxes starts and how much more room is between two.
-fn spaced(how: String, free: Float64, n: Int64) -> (Float64, Float64) {
+/// Where the first of `n` boxes starts and how much more room is between two, if `left` units are
+/// left, or missing if it is below 0.
+fn spaced(how: String, left: Float64, n: Int64) -> (Float64, Float64) {
     let count = Float64(n)
+    let free = bigger(left, 0.0)
     if how == "center" {
-        return (free / 2.0, 0.0)
+        return (left / 2.0, 0.0)
     }
     if how == "end" {
-        return (free, 0.0)
+        return (left, 0.0)
     }
     if how == "space-between" && n > 1 {
         return (0.0, free / (count - 1.0))
@@ -1766,6 +1799,34 @@ fn cases() -> String {
 .r { display: flex } .a { padding: 5%; min-width: 0 } .b { display: flex; flex-direction: column; align-items: flex-end; width: 30px }
 <div class=r><div class=a>two words</div><div class=b><div>words</div></div></div>
 0 0 400 60, 0 0 130 60, 130 0 30 60, 110 0 50 20
+
+.r { display: flex; flex-wrap: wrap; width: 150px; height: 200px } .r > div { width: 60px }
+<div class=r><div>a</div><div>b</div><div>c</div><div>d</div></div>
+0 0 150 200, 0 0 60 100, 60 0 60 100, 0 100 60 100, 60 100 60 100
+
+.r { display: flex; flex-wrap: wrap; width: 150px; height: 200px; gap: 10px; align-items: center } .r > div { width: 60px }
+<div class=r><div>a</div><div>b</div><div>c</div></div>
+0 0 150 200, 0 37.5 60 20, 70 37.5 60 20, 0 142.5 60 20
+
+.r { display: flex; width: 50px; justify-content: flex-end } .r > div { flex: none; width: 40px; height: 5px }
+<div class=r><div></div><div></div></div>
+0 0 50 5, -30 0 40 5, 10 0 40 5
+
+.c { display: flex; flex-direction: column; height: 50px; justify-content: center } .c > div { flex: none; width: 40px; height: 40px }
+<div class=c><div></div><div></div></div>
+0 0 400 50, 0 -15 40 40, 0 25 40 40
+
+.r { display: flex; width: 50px; justify-content: space-around } .r > div { flex: none; width: 40px; height: 5px }
+<div class=r><div></div><div></div></div>
+0 0 50 5, 0 0 40 5, 40 0 40 5
+
+.r { display: flex; height: 80px } .a { padding: 10px } .b { align-self: baseline } .c { align-self: center }
+<div class=r><div class=a>a</div><div class=b>b</div><div class=c>c</div></div>
+0 0 400 80, 0 0 30 80, 30 0 10 20, 40 30 10 20
+
+.c { display: flex; flex-direction: column } .a { flex: 1; height: 90px }
+<div class=c><div class=a>a</div></div>
+0 0 400 20, 0 0 400 20
 """
 }
 
