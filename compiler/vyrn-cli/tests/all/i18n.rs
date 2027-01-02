@@ -880,6 +880,16 @@ fn a_failed_rule_is_said_in_the_reader_s_language() {
     );
 }
 
+/// The message of a rule without a name may have tags, as that of a named one may.
+#[test]
+fn the_message_of_a_rule_without_a_name_may_have_tags() {
+    let out = signed_up("ruletags", |s| {
+        s.replace("Not valid", "Not {#b}valid{/b}")
+            .replace("Неправильно", "{#b}Неправильно{/b}")
+    });
+    assert!(out.unwrap().ends_with("\nNot valid [Enter it]\n"));
+}
+
 #[test]
 fn a_message_of_a_rule_is_checked_against_the_rule() {
     let refused = |tag, edit, says: &str| {

@@ -2285,6 +2285,7 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
     }
     let mut names: Array<Code> = [vyrn"Locale", vyrn"locale"]
     let mut arms: Array<Code> = []
+    let mut other = vyrn""
     for e in base.entries {
         if e.key.startsWith("rules.") == false {
             continue
@@ -2325,7 +2326,9 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
         let args = set.msgs[0][entryIndex(base, e.key)].args
         let f = keyFnName(e.key) + if tagged(args) { "Text" } else { "" }
         names.push(vyrn"\{name(f)}")
-        if id != "invalid" {
+        if id == "invalid" {
+            other = vyrn"\{name(f)}(locale)"
+        } else {
             arms.push(vyrn"""
                 if issue.rule == \{id} {
                     return \{name(f)}(\{ruleArgs(untagged(args))})
@@ -2346,7 +2349,7 @@ gen fn messagesOf(dir: String, set: Locales, rules: Array<RuleOf>) -> Code {
             if let Some(own) = issue.text {
                 return own.copy()
             }
-            return \{name(keyFnName("rules.invalid"))}(locale)
+            return \{other}
         }
 
         /// The message of the first issue at `path`, or no text if there is none.
