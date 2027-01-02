@@ -1330,3 +1330,28 @@ fn a_settled_generator_that_gained_a_default_still_takes_its_call() {
     );
     assert!(t.written().contains("return 103"));
 }
+
+/// A report may name any path and quote any text of the file there.
+#[test]
+fn a_report_shows_its_path_whole_and_no_control_character() {
+    let dir = common::scratch("report-path");
+    std::fs::create_dir_all(dir.join("my docs")).unwrap();
+    std::fs::write(dir.join("my docs/a.txt"), "x").unwrap();
+    let g = "import { report, Warning } from \"std/generator/diagnostics\"\n\
+        export gen fn g(p: String) -> Code {\n    \
+        return report(Warning, p, 1, 2, \"odd \\u{1b}[31m\") + vyrn\"export fn n() -> Int64 { return 1 }\"\n}\n";
+    std::fs::write(dir.join("g.vyrn"), g).unwrap();
+    let main = "import { g } from \"./g\"\nimport { n } from g(\"./my docs/a.txt\")\n\
+        fn main() -> Int64 { return n() }\n";
+    std::fs::write(dir.join("m.vyrn"), main).unwrap();
+    let out = common::vyrn()
+        .args(["check", "m.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = common::norm(&out.stderr);
+    assert!(
+        said.starts_with("my docs/a.txt:1:2: warning: odd \\u{1b}[31m\n"),
+        "{said}"
+    );
+}

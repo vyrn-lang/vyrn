@@ -229,7 +229,7 @@ impl OriginMaps {
 /// The anchor a report writes when it has no position to give.
 const NO_POSITION: &str = "-";
 
-/// Returns the report `line`, `<error|warning> <anchor> <message>`, that
+/// Returns the report `line`, as [`crate::gen::diag_span`] writes it, that
 /// generated module `banner` carries at generated line `gen_line`, as a
 /// diagnostic; `None` for a report without a message. The anchor is a
 /// `path:line:col` origin; `-` or a malformed anchor reports at the generated
@@ -245,33 +245,27 @@ pub fn report(
     ctx: &Context<'_>,
     call: Option<(usize, usize)>,
 ) -> Option<Diagnostic> {
-    let body = line.trim();
-    let (severity, rest, unknown) = match body.split_once(char::is_whitespace) {
-        Some(("error", tail)) => (Severity::Error, tail.trim(), None),
-        Some(("warning", tail)) => (Severity::Warning, tail.trim(), None),
-        // Unknown severity: the anchor is not parsed.
-        Some((word, _)) => (Severity::Warning, body, Some(word.to_string())),
-        None => (Severity::Warning, body, Some(body.to_string())),
+    let mut parts = line.splitn(3, crate::gen::REPORT_SEP);
+    let (word, place, said) = (parts.next()?, parts.next()?, parts.next()?.trim());
+    let (severity, unknown) = match word {
+        "error" => (Severity::Error, None),
+        "warning" => (Severity::Warning, None),
+        _ => (Severity::Warning, Some(word)),
     };
-    let (pos, message) = match unknown {
-        Some(_) => (None, rest),
-        None => match rest.split_once(char::is_whitespace) {
-            Some((NO_POSITION, tail)) => (None, tail.trim()),
-            Some((head, tail)) => match anchor(head, ctx) {
-                Ok(origin) => (Some(origin), tail.trim()),
-                Err(_) => (None, rest),
-            },
-            None => (None, rest),
-        },
+    let (pos, message) = match (unknown, anchor(place, ctx)) {
+        (Some(_), _) => (None, format!("{word} {place} {said}")),
+        (None, Ok(origin)) => (Some(origin), said.to_string()),
+        (None, Err(_)) if place == NO_POSITION => (None, said.to_string()),
+        (None, Err(_)) => (None, format!("{place} {said}")),
     };
-    if message.is_empty() {
+    if said.is_empty() {
         return None;
     }
     let stage = match severity {
         Severity::Error => "generated.error",
         Severity::Warning => "generated.warning",
     };
-    let mut d = Diagnostic::error(gen_line, 0, stage, message.to_string());
+    let mut d = Diagnostic::error(gen_line, 0, stage, message);
     d.severity = severity;
     match pos {
         Some(origin) => {
@@ -550,10 +544,10 @@ mod tests {
 
     #[test]
     fn a_positioned_warning_points_at_the_input_file() {
-        let line = "warning ./routes/p/[id].vyx:13:1 `fn old` is deprecated";
+        let line = "warning\0./routes/my pages/[id].vyx:13:1\0`fn old` is deprecated";
         let d = report("b", 1, line, &ctx("app"), Some((7, 22))).unwrap();
         assert_eq!(d.severity, Severity::Warning);
-        assert_eq!(d.file.as_deref(), Some("app/routes/p/[id].vyx"));
+        assert_eq!(d.file.as_deref(), Some("app/routes/my pages/[id].vyx"));
         assert_eq!((d.line, d.col), (13, 1));
         assert_eq!(d.message, "`fn old` is deprecated");
         assert_eq!(
@@ -568,7 +562,7 @@ mod tests {
         let d = report(
             "b",
             1,
-            "warning - `fn old` is deprecated",
+            "warning\0-\0`fn old` is deprecated",
             &ctx("app"),
             None,
         )
@@ -580,9 +574,17 @@ mod tests {
 
     #[test]
     fn a_malformed_position_keeps_the_whole_line_as_the_message() {
-        let d = report("b", 1, "warning whoops something is off", &ctx(""), None).unwrap();
+        let d = report("b", 1, "warning\0whoops\0something is off", &ctx(""), None).unwrap();
         assert_eq!(d.message, "whoops something is off");
         assert_eq!(d.file.as_deref(), Some("b"));
+    }
+
+    #[test]
+    fn a_place_inside_a_file_name_is_part_of_the_name() {
+        let line = "warning\0./a.conf:3:4 x:1:2\0m";
+        let d = report("b", 1, line, &ctx(""), None).unwrap();
+        assert_eq!(d.file.as_deref(), Some("a.conf:3:4 x"));
+        assert_eq!((d.line, d.col, d.message.as_str()), (1, 2, "m"));
     }
 
     #[test]
@@ -592,7 +594,7 @@ mod tests {
 
     #[test]
     fn the_severity_is_the_generators_to_choose() {
-        let line = "error ./schema/users.tbl:14:3 column `id` is declared twice";
+        let line = "error\0./schema/users.tbl:14:3\0column `id` is declared twice";
         let d = report("b", 1, line, &ctx("app"), Some((7, 22))).unwrap();
         assert_eq!(d.severity, Severity::Error);
         assert_eq!(d.file.as_deref(), Some("app/schema/users.tbl"));
@@ -603,10 +605,10 @@ mod tests {
 
     #[test]
     fn an_unrecognized_severity_neither_escalates_nor_vanishes() {
-        let line = "hint ./x.vyx:1:1 consider a shorter name";
+        let line = "hint\0./x.vyx:1:1\0consider a shorter name";
         let d = report("b", 1, line, &ctx(""), None).unwrap();
         assert_eq!(d.severity, Severity::Warning);
-        assert_eq!(d.message, line);
+        assert_eq!(d.message, "hint ./x.vyx:1:1 consider a shorter name");
         assert!(d.note.as_deref().unwrap().contains("hint"));
     }
 

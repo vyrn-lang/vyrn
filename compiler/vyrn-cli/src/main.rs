@@ -3799,6 +3799,15 @@ fn print_diagnostics(
             let _ = writeln!(text, "  note: {note}");
         }
     }
+    // A message may quote a file, and a terminal obeys the control characters in it.
+    let plain = |c: char| !c.is_control() || matches!(c, '\n' | '\t');
+    if !text.chars().all(plain) {
+        let shown = |c: char| match plain(c) {
+            true => c.to_string(),
+            false => c.escape_unicode().to_string(),
+        };
+        text = text.chars().map(shown).collect();
+    }
     eprint!("{text}");
     text
 }

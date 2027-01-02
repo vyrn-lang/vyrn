@@ -6509,13 +6509,14 @@ const ABSENT: &str = "absent";
 /// The cache entry format tag, bumped when an entry's meaning changes.
 /// [`read_cache_entry`] rejects any other tag as a miss, so the generator re-runs
 /// and overwrites the entry.
-const CACHE_ENTRY_TAG: &str = "v10";
+const CACHE_ENTRY_TAG: &str = "v11";
 
 /// Formats this compiler wrote before [`CACHE_ENTRY_TAG`]. Such an entry is
 /// stale, not foreign, so it is ignored without a warning.
-const SUPERSEDED_ENTRY_TAGS: &[&str] = &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"];
+const SUPERSEDED_ENTRY_TAGS: &[&str] =
+    &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"];
 
-/// Serializes a cache entry: `v10 <tag> <N>`, then `path<TAB>hash` lines, each
+/// Serializes a cache entry: `v11 <tag> <N>`, then `path<TAB>hash` lines, each
 /// with `<TAB>stamp` where `stamps` holds one; then `-`, or the count of `gens`
 /// and one `name<TAB>params<TAB>ret` line per gen fn, `ret` `-` for `Code`, each
 /// `export to` path after another tab; then the span table and the reports
@@ -12284,7 +12285,7 @@ mod tests {
             ],
             reports: vec![Report {
                 offset: 24,
-                line: "warning C:/p/in.txt:1:1 a\tb".to_string(),
+                line: "warning\0C:/p/in.txt:1:1\0a\tb".to_string(),
             }],
             grammars: vec!["C:/p/a:b.syntax".to_string()],
             islands: vec![Island {
@@ -12381,9 +12382,13 @@ mod tests {
         spelled.source = format!("// {}/app\n", DIRS[0]);
         assert!(render(&spelled).is_none());
         let mut reported = written(DIRS[0]);
-        let line = format!("warning {}/app/a.txt:1:1 x", DIRS[0]);
-        reported.reports = vec![Report { offset: 0, line }];
-        assert!(render(&reported).is_none());
+        let mut says = |line: String| {
+            reported.reports = vec![Report { offset: 0, line }];
+            render(&reported)
+        };
+        let place = format!("{}/app/a.txt:1:1", DIRS[0]);
+        assert!(says(format!("warning\0{place}\0x")).is_some());
+        assert!(says(format!("warning\0-\0see {place}")).is_none());
     }
 
     /// A folder's own name may hold a mark a path starts after.
