@@ -208,7 +208,9 @@ union address {
 static socklen_t address(struct op* q, struct span host, struct span port, union address* a) {
     memset(a, 0, sizeof *a);
     if (!port.n) {
-        if (!text(host, a->un.sun_path, sizeof a->un.sun_path)) return refuse(q, "other", "the path is too long"), 0;
+        /* Linux listens at an empty path too, where no file says who may connect. */
+        if (!host.n || !text(host, a->un.sun_path, sizeof a->un.sun_path))
+            return refuse(q, "other", "a socket's path is not empty, short and without NUL"), 0;
         a->un.sun_family = AF_UNIX;
         return sizeof a->un;
     }

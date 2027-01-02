@@ -177,3 +177,25 @@ fn main() -> Int64 {
 false false\nfalse false\nfalse false\ntrue true\ntrue\n",
     );
 }
+
+/// A Unix socket is a file: a path that names none is refused.
+#[cfg(unix)]
+#[test]
+fn a_path_that_names_no_file_takes_no_connections() {
+    both_say(
+        "net-paths",
+        r#"import { print } from "std/io"
+import { Listener } from "std/sockets"
+fn main() -> Int64 {
+    for path in ["", "\u{0}hidden", "cut\u{0}.sock", "x".repeat(200), "a.sock"] {
+        match await Listener.openPath(path) {
+            Ok(_) => print("listens"),
+            Err(_) => print("refused"),
+        }
+    }
+    return 0
+}
+"#,
+        "refused\nrefused\nrefused\nrefused\nlistens\n",
+    );
+}

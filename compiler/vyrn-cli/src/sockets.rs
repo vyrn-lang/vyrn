@@ -312,6 +312,11 @@ fn internet(host: &str, port: &str) -> Result<SocketAddr, Vec<u8>> {
 /// The address that a host and a port name, or a path and no port.
 fn address(host: &str, port: &str) -> Result<SockAddr, Vec<u8>> {
     match port {
+        // Linux listens at these too, where no file says who may connect.
+        "" if host.is_empty() || host.contains('\0') => {
+            let why = "a socket's path is not empty, short and without NUL";
+            Err(refusal("other", why))
+        }
         "" => SockAddr::unix(host).map_err(|e| failed(&e)),
         _ => internet(host, port).map(SockAddr::from),
     }
