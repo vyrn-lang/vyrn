@@ -2712,6 +2712,11 @@ fn load_modules(
                 linked_by: None,
             };
             module.refs = Rc::new(program_ref_names(&module.program));
+            // No parser notes the types of a document, so a float in it is noted here.
+            for d in &module.program.type_decls {
+                let heads = &mut module.program.heads;
+                crate::types::walk_type(&d.base, &mut |t| heads.extend(t.called_head()));
+            }
             w.modules.push(module);
             w.stack.pop();
             w.states.insert(key.to_string(), true);
