@@ -1,0 +1,81 @@
+/// The words of a text file, line after line, for formats that put a word and its numbers on a line.
+
+import { assertEq } from "std/assert"
+import { Vec3 } from "std/graphics/vector"
+
+/// A text that is read from its start. `line` counts from 1.
+export type Words = { bytes: Array<UInt8>, at: Int64, line: Int64 }
+
+fn isGap(b: UInt8) -> Bool { return b == 32 || b == 9 || b == 13 }
+
+impl Words {
+    fn of(bytes: Array<UInt8>) -> Words { return Words { bytes: bytes.copy(), at: 0, line: 1 } }
+
+    fn atEnd(self) -> Bool { return self.at >= self.bytes.length }
+
+    fn spot(self) -> String { return "line \{self.line}" }
+
+    fn skipGaps(modify self) {
+        while self.at < self.bytes.length && isGap(self.bytes[self.at]) {
+            self.at += 1
+        }
+    }
+
+    /// The next word of this line.
+    fn next(modify self) -> Option<String> {
+        self.skipGaps()
+        let from = self.at
+        while self.at < self.bytes.length && self.bytes[self.at] > 32 {
+            self.at += 1
+        }
+        if self.at == from {
+            return None
+        }
+        return Some(String.fromBytesOr(self.bytes.slice(from, self.at), ""))
+    }
+
+    /// The rest of this line without the gaps around it, such as the name of a file with spaces.
+    fn rest(modify self) -> String {
+        self.skipGaps()
+        let from = self.at
+        while self.at < self.bytes.length && self.bytes[self.at] != 10 {
+            self.at += 1
+        }
+        let mut to = self.at
+        while to > from && isGap(self.bytes[to - 1]) {
+            to -= 1
+        }
+        return String.fromBytesOr(self.bytes.slice(from, to), "")
+    }
+
+    /// Goes to the start of the next line.
+    fn nextLine(modify self) {
+        while self.at < self.bytes.length && self.bytes[self.at] != 10 {
+            self.at += 1
+        }
+        self.at += 1
+        self.line += 1
+    }
+
+    fn number(modify self) -> Option<Float32> {
+        let n = Float64.parse(self.next()?)?
+        return Some(Float32(n))
+    }
+
+    fn place(modify self) -> Option<Vec3> {
+        let (x, y, z) = (self.number()?, self.number()?, self.number()?)
+        return Some([x, y, z])
+    }
+}
+
+test "words, numbers and lines" {
+    let mut w = Words.of("v 1 -2.5e1 \t3\r\nmap a b.png \n".bytes())
+    assertEq(w.next(), Some("v"))
+    assertEq(w.place(), Some([1.0, -25.0, 3.0]))
+    assertEq(w.next(), None)
+    w.nextLine()
+    assertEq(w.next(), Some("map"))
+    assertEq(w.rest(), "a b.png")
+    w.nextLine()
+    assertEq(w.atEnd(), true)
+}
