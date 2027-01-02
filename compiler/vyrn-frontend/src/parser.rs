@@ -1660,6 +1660,11 @@ impl<'a> Build<'a> {
         matches!(self.event(), Event::Word(_)) && matches!(self.peek(), Tok::Ident(w) if w == word)
     }
 
+    /// Whether the next words are `await for`.
+    fn at_await_for(&self) -> bool {
+        self.at_word("await") && matches!(self.peek_next(), Tok::For)
+    }
+
     /// Whether the next words are `await parallel`.
     fn at_await_parallel(&self) -> bool {
         self.at_word("await")
@@ -4350,7 +4355,8 @@ impl<'a> Build<'a> {
                     line,
                 }
             }
-            Tok::For => {
+            _ if matches!(self.peek(), Tok::For) || self.at_await_for() => {
+                let awaits = self.eat_word("await");
                 self.at += 1;
                 let (bound, parts) = self.binding();
                 let (var, col) = (bound.name, bound.col);
@@ -4386,21 +4392,19 @@ impl<'a> Build<'a> {
                     body,
                     line,
                     turns,
+                    awaits,
                     col,
                 }
             }
             _ if self.at_word("parallel") || self.at_await_parallel() => {
-                let turns = match self.eat_word("await") {
-                    true => Turns::Awaited,
-                    false => Turns::AtOnce,
-                };
+                let awaits = self.eat_word("await");
                 self.at += 1;
                 let col = self.col();
                 let var = self.ident();
                 self.eat(&Tok::In);
                 let iter = self.expr();
                 let body = self.counted(Self::block).0;
-                if turns == Turns::Awaited {
+                if awaits {
                     let mut lands = Expr::call(crate::loader::TURNS_LANDED, Vec::new(), line);
                     if let Expr::Call { mark, .. } = &mut lands {
                         *mark = Mark::Await;
@@ -4413,7 +4417,8 @@ impl<'a> Build<'a> {
                     iter,
                     body,
                     line,
-                    turns,
+                    turns: Turns::AtOnce,
+                    awaits,
                     col,
                 }
             }

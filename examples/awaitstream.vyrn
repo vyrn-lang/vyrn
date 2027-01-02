@@ -1,0 +1,72 @@
+// `await for` reads a source that waits for each value. One generic function reads a source
+// that waits and one that does not.
+import { print } from "std/io"
+import { Duration } from "std/time/duration"
+import { sleep } from "std/task"
+
+type Ticks = { left: Int64, names: Array<String> }
+
+impl Stream for Ticks {
+    fn next(modify self) -> Option<String> {
+        if self.left == 0 {
+            return None
+        }
+        await sleep(Duration.millis(2))
+        self.left -= 1
+        return Some("tick \{self.names[self.left]}")
+    }
+}
+
+type Words = { left: Int64 }
+
+impl Stream for Words {
+    fn next(modify self) -> Option<String> {
+        if self.left == 0 {
+            return None
+        }
+        self.left -= 1
+        return Some("word \{self.left}")
+    }
+}
+
+/// A stream of each value of another one, twice.
+type Twice<S> = { from: S, held: Option<String> }
+
+impl<S: Stream<Item = String>> Stream for Twice<S> {
+    fn next(modify self) -> Option<String> {
+        if self.held != None {
+            let again = consume self.held
+            self.held = None
+            return again
+        }
+        let next = await self.from.next()
+        self.held = next.copy()
+        return next
+    }
+}
+
+fn ticks() -> Ticks {
+    return Ticks { left: 3, names: ["one", "two", "three"] }
+}
+
+fn joined<S: Stream<Item = String>>(s: consume S) -> String {
+    let mut out = ""
+    await for x in consume s {
+        out = "\{out}[\{x}]"
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let mut source = ticks()
+    await for t in source {
+        print(t)
+        break
+    }
+    await for t in source {
+        print("then \{t}")
+    }
+    print(await joined(Twice { from: ticks(), held: None }))
+    print(joined(Twice { from: Words { left: 2 }, held: None }))
+    return 0
+}

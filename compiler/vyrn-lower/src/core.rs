@@ -5566,31 +5566,40 @@ impl<'a> Builder<'a> {
                 body,
                 line,
                 turns,
+                awaits,
                 col: _,
                 id: _,
             } => {
+                if let Some(pulled) = self.program.expansions.pulled_at(s) {
+                    return self.stmt(&pulled.turns, out);
+                }
                 let consuming = &(*turns == Turns::Consume);
                 let mut ity = self.ty_of(iter)?.into_owned();
+                if *awaits && *turns != Turns::AtOnce {
+                    let ([t], []) = self.body.speech().say([&ity], []);
+                    let refusal = rule!(AwaitForNoStream, t);
+                    self.body.mistyped.push(Said::of(*line, iter, refusal));
+                    return gap("`await for` over what is no stream", *line);
+                }
                 if let Some(ends) = iter.as_range() {
                     return self.for_range(var, ends, ity, body, *line, sid, out);
                 }
                 let lanes =
                     vyrn_frontend::types::lanes_impl(&self.program.impls, &ity, self.proto.types());
-                if let (Turns::AtOnce | Turns::Awaited, None)
-                | (Turns::Borrow | Turns::Consume, Some(_)) = (turns, &lanes)
+                if let (Turns::AtOnce, None) | (Turns::Borrow | Turns::Consume, Some(_)) =
+                    (turns, &lanes)
                 {
                     let ([t], []) = self.body.speech().say([&ity], []);
                     let refusal = match turns {
-                        Turns::AtOnce | Turns::Awaited => rule!(ParallelNeedsLanes, t),
+                        Turns::AtOnce => rule!(ParallelNeedsLanes, t),
                         _ => rule!(ForOverLanes, t),
                     };
                     self.body.mistyped.push(Said::of(*line, iter, refusal));
                     return gap("a loop over what it does not walk", *line);
                 }
                 if let Some((_, members)) = lanes {
-                    let awaited = *turns == Turns::Awaited;
                     let run = (iter, ity, members);
-                    return self.for_lanes(var, run, awaited, body, *line, sid, out);
+                    return self.for_lanes(var, run, *awaits, body, *line, sid, out);
                 }
                 // A user container's element is what its `nth` projection
                 // yields. A `for` over a map walks a snapshot of its keys, the

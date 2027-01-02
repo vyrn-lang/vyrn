@@ -391,6 +391,14 @@ protocol Iterate {
     fn nth(read self, i: Int64) -> read Item
 }
 
+// Values that are made or arrive one after another. `for x in s` reads them, and
+// `await for x in s` those of a source that waits.
+protocol Stream {
+    type Item
+    /// The next value, or `None` at the end.
+    fn next(modify self) -> Option<Item>
+}
+
 protocol Length {
     /// How many elements there are. For a map it is how many entries.
     fn length(self) -> Int64

@@ -1,6 +1,6 @@
 // The module two programs beside it import.
 export protocol Reads {
-    fn next(self) -> Int64
+    fn head(self) -> Int64
 }
 
 export protocol Pipe: Reads {
@@ -10,7 +10,7 @@ export protocol Pipe: Reads {
 export type Pair = { export a: Int64, export b: Int64 }
 
 impl Reads for Pair {
-    fn next(self) -> Int64 {
+    fn head(self) -> Int64 {
         return self.a
     }
 }

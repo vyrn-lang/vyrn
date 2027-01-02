@@ -3,5 +3,5 @@ import { Pair } from "./a_protocol_module_with_a_required_one"
 
 fn main() -> Int64 {
     let p = Pair { a: 4, b: 2 }
-    return p.next()
+    return p.head()
 }

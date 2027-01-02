@@ -3428,7 +3428,13 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (me.eat(&Tok::For)
+            (({ let _ = ({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Ident(w) if w == "await") && matches!(me.ahead(1), Tok::For))
+                    && (me.word("await") || (me.committed(p0) && me.expected("\"await\"")?)))
+                || { me.back(p0); false }
+            }); true })
+                && (me.eat(&Tok::For) || (me.committed(p0) && me.expected("For")?))
                 && (me._binding()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::In) || (me.committed(p0) && me.expected("In")?))
                 && ((

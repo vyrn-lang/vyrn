@@ -4002,10 +4002,6 @@ pub enum Turns {
     Consume,
     /// `parallel i in run`: turns that may run at once, of a value that implements `Lanes`.
     AtOnce,
-    /// `await parallel i in run`: [`Turns::AtOnce`], and a device may still run them where the
-    /// statement after the loop begins. That one waits for them
-    /// ([`crate::loader::TURNS_LANDED`]).
-    Awaited,
 }
 
 /// The rules of a declaration's `where` clauses, which all hold: `where a where b`. They
@@ -4231,6 +4227,11 @@ pub enum Stmt {
         body: Block,
         line: usize,
         turns: Turns,
+        /// Whether `await` stands before the loop. Before `for`, each turn waits for its value
+        /// ([`crate::prelude::Role::Stream`]). Before `parallel`, a device may still run the
+        /// turns where the statement after the loop begins, and that one waits for them
+        /// ([`crate::loader::TURNS_LANDED`]).
+        awaits: bool,
         id: Id,
     },
     /// `drop name`: frees a heap value the compiler cannot prove dead and

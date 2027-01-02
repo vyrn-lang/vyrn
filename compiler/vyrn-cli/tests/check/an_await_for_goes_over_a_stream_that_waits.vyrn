@@ -1,0 +1,22 @@
+type Count = { n: Int64 }
+
+impl Stream for Count {
+    fn next(modify self) -> Option<Int64> {
+        self.n += 1
+        return Some(self.n)
+    }
+}
+
+fn main() -> Int64 {
+    await for x in [1, 2] {
+        return x
+    }
+    await for i in 0..3 {
+        return i
+    }
+    let mut c = Count { n: 0 }
+    await for x in c {
+        return x
+    }
+    return 0
+}

@@ -1,1 +1,1 @@
-a_loop_over_a_bounded_parameter_is_refused.vyrn:7:14: `for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found C
+a_loop_over_a_bounded_parameter_is_refused.vyrn:7:14: `for` needs an Array, a String, a Map, or a type that declares `impl Stream` (`next`) or `impl Iterate` (a `size` method and an `nth` projection, `fn nth(read self, ..) -> read T`), found C

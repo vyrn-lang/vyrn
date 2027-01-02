@@ -1,0 +1,132 @@
+import { print } from "std/io"
+
+type Row = { name: String, n: Int64 }
+
+type Rows = { at: Int64, last: Int64 }
+
+impl Stream for Rows {
+    fn next(modify self) -> Option<Row> {
+        if self.at >= self.last {
+            return None
+        }
+        self.at += 1
+        return Some(Row { name: "row \{self.at}", n: self.at })
+    }
+}
+
+type Pairs = { n: Int64 }
+
+impl Stream for Pairs {
+    fn next(modify self) -> Option<(String, Int64)> {
+        if self.n == 0 {
+            return None
+        }
+        self.n -= 1
+        return Some(("p\{self.n}", self.n))
+    }
+}
+
+type Tries = { n: Int64 }
+
+impl Stream for Tries {
+    fn next(modify self) -> Option<Result<String, String>> {
+        self.n += 1
+        if self.n == 3 {
+            return Some(Err("third"))
+        }
+        return Some(Ok("t\{self.n}"))
+    }
+}
+
+type Holder = { rows: Rows, seen: Array<String> }
+
+impl Holder {
+    fn drain(modify self) -> Int64 {
+        for r in self.rows {
+            self.seen.push(consume r.name)
+            if self.seen.length == 2 {
+                break
+            }
+        }
+        return self.seen.length
+    }
+}
+
+fn all() -> Result<Int64, String> {
+    let mut n = 0
+    for t in tries() {
+        print(t?)
+        n += 1
+    }
+    return Ok(n)
+}
+
+fn tries() -> Tries {
+    return Tries { n: 0 }
+}
+
+fn rows(n: Int64) -> Rows {
+    return Rows { at: 0, last: n }
+}
+
+fn pairs(n: Int64) -> Pairs {
+    return Pairs { n: n }
+}
+
+fn rest(s: modify Rows) {
+    for r in s {
+        print("rest \{r.name}")
+    }
+}
+
+fn longest<S: Stream<Item = Row>>(s: consume S) -> String {
+    let mut best = ""
+    for r in consume s {
+        if r.name.byteLength > best.byteLength {
+            best = r.name
+        }
+    }
+    return best
+}
+
+fn main() -> Int64 {
+    for (name, n) in pairs(2) {
+        print("\{name} \{n}")
+    }
+    match all() {
+        Ok(n) => print(n),
+        Err(e) => print("stopped at \{e}"),
+    }
+    let mut h = Holder { rows: rows(5), seen: [] }
+    print(h.drain())
+    rest(h.rows)
+    print(h.seen)
+    print(longest(rows(12)))
+    let mut lists = [rows(2), rows(3)]
+    for i in 0..2 {
+        for r in lists[i] {
+            for s in rows(r.n) {
+                for (p, _) in pairs(1) {
+                    print("\{i} \{r.n} \{s.n} \{p}")
+                }
+            }
+        }
+    }
+    let f = (k: Int64) -> {
+        let mut t = 0
+        for r in rows(k) {
+            t += r.n
+        }
+        return t
+    }
+    print(f(4))
+    region {
+        for r in rows(2) {
+            print(r.name)
+        }
+    }
+    for r in rows(0) {
+        print("never \{r.n}")
+    }
+    return 0
+}

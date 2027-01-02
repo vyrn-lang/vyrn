@@ -1,0 +1,19 @@
+type Count = { n: Int64 }
+
+impl Stream for Count {
+    fn next(modify self) -> Option<Int64> {
+        self.n += 1
+        return Some(self.n)
+    }
+}
+
+fn first(s: consume Count) -> Int64 {
+    for x in s {
+        return x
+    }
+    return 0
+}
+
+fn main() -> Int64 {
+    return first(Count { n: 0 })
+}

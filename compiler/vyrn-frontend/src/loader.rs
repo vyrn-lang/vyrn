@@ -11010,9 +11010,7 @@ fn write_parts(p: &mut Program, record: &crate::checker::Recorded) {
     let nodes = parts.keys().chain(stores.keys());
     let units: HashSet<u32> =
         (nodes.map(|n| n.unit()).filter(|u| *u >= NodeId::EXPANDED)).collect();
-    if !units.is_empty() {
-        (p.expansions).rewrite(&units, |b| part_block(b, &mut HashSet::new(), &mut visit));
-    }
+    (p.expansions).rewrite(&units, |b| part_block(b, &mut HashSet::new(), &mut visit));
 }
 
 /// Writes the callee of each call the checker resolved to another name, by
@@ -11115,12 +11113,10 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     let units: HashSet<u32> = (callees.keys().chain(placed.keys()).map(|n| n.unit()))
         .filter(|u| *u >= NodeId::EXPANDED)
         .collect();
-    if !units.is_empty() {
-        p.expansions.rewrite(&units, |b| {
-            let mut visit = Stored(callees, &mut write);
-            owned_block(b, &mut HashSet::new(), &mut visit);
-        });
-    }
+    p.expansions.rewrite(&units, |b| {
+        let mut visit = Stored(callees, &mut write);
+        owned_block(b, &mut HashSet::new(), &mut visit);
+    });
 }
 
 /// Keeps what the gen fn `gen` reaches ([`reached`]) in every module and drops

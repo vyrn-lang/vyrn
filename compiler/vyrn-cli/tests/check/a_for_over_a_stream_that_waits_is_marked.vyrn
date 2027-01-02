@@ -1,0 +1,20 @@
+import { Duration } from "std/time/duration"
+import { sleep } from "std/task"
+
+type Ticks = { left: Int64 }
+
+impl Stream for Ticks {
+    fn next(modify self) -> Option<Int64> {
+        await sleep(Duration.millis(1))
+        self.left -= 1
+        return if self.left < 0 { None } else { Some(self.left) }
+    }
+}
+
+fn main() -> Int64 {
+    let mut t = Ticks { left: 3 }
+    for x in t {
+        return x
+    }
+    return 0
+}

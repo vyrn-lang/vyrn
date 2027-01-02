@@ -845,6 +845,13 @@ pub fn iterate_impl<'a>(
     ))
 }
 
+/// Whether a `for` over `ty` asks it for one value after another: it is a stream, and no container
+/// with a size.
+pub fn streams(ty: &Type, holds: impl Fn(&Type, &str) -> bool) -> bool {
+    use crate::prelude::Role::{Iterate, Stream};
+    holds(ty, Stream.name()) && !holds(ty, Iterate.name())
+}
+
 /// The flattened `turns` and `jobs` of the `impl Lanes` of `ty`: a `for` over such a value
 /// counts its turns, which may run at once.
 pub fn lanes_impl<'a>(

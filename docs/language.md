@@ -1065,7 +1065,9 @@ let total = nums.fold(0, (acc, x) -> acc + x)
 ## Control flow
 
 - `if cond { .. } else if cond { .. } else { .. }` is a statement. In an expression position each branch is one expression in braces and `else` is required: `let t = if n > 9 { "big" } else { "small" }`. Only the taken branch runs.
-- `while cond { .. }` loops. `for x in xs { .. }` iterates an array, a stream, a map's `keys()`, a String or a type with `impl Iterate`. A String yields its UTF-8 bytes, each an `Int64`, not its characters: `for b in "hi"` visits 104 and 105.
+- `while cond { .. }` loops. `for x in xs { .. }` iterates an array, a stream, a map's `keys()`, a String a type with `impl Iterate` or one with `impl Stream`. A String yields its UTF-8 bytes, each an `Int64`, not its characters: `for b in "hi"` visits 104 and 105.
+- `for x in s { .. }` over a type with `impl Stream` calls `s.next()` before each turn and ends at the first `None`. `s` is declared with `let mut`, because each call changes it, and after a `break` the next loop goes on where this one stopped. `for x in consume s` and a loop over the result of a call own the stream: it is released when the loop ends, by `break`, `return` or `?` too. A type with both impls is read by `Iterate`.
+- `await for x in s { .. }` waits for each value, where the `next` of `s` waits. A `for` without `await` over such a stream is refused, and so is `await for` over a stream whose `next` does not wait. In a generic function `await for` reads both kinds.
 - `for i in a..b { .. }` counts from `a` to the value before `b`: `for i in 0..xs.length` visits each index of `xs`. The two ends are integers of one type, which is `i`'s, and a literal end takes the other's. Ends of a refined type give `i` its base, because a value between two of them may break the rule. Each end is read once, `a` first, so the loop keeps its end where the body changes `xs`. Where `b` is not above `a` the body never runs. The compiler knows `a <= i` and `i < b` in the body, so `xs[i]` runs no check while `xs` keeps its length. `a..b` stands only in a `for` and in a [bounded quantifier](#refinement-types).
 - `break` and `continue` act on the innermost loop. They are unlabeled, and outside a loop they are refused.
 - There is no `loop` keyword; write `while true`.
@@ -1295,6 +1297,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `Index` | `fn at(read self, k: Key) -> read Item` | `x[k]` on a user type. Any other projection may sit beside `at`. |
 | `IndexStore` | `fn atSet(modify self, k: Key) -> modify Item` | `x[k] = v` on a user type. |
 | `Iterate` | `fn size(self) -> Int64`, `fn nth(read self, i: Int64) -> read Item` | `for x in c` on a user type. |
+| `Stream` | `fn next(modify self) -> Option<Item>` | `for x in s` on a type that gives one value after another. |
 | `Eq` | `fn eq(self, other: Self) -> Bool` | `a == b` and `a != b` on a user type, which has no other equality. |
 | `Ord` | `fn less(self, other: Self) -> Bool` | `a < b` on a user type; `a > b` is `b < a`, `a <= b` is `!(b < a)` and `a >= b` is `!(a < b)`. |
 | `Add` | `type Other = Self`, `type Output = Self`, `fn add(self, other: Other) -> Output` | `a + b` on a user type, whose member states the operand and the result, and on a parameter bounded by it, where both are the parameter. `std/types/builtins` implements it for `String`, as concatenation, and for the numbers, whose `+` is the machine's. |

@@ -1,0 +1,4 @@
+an_await_for_goes_over_a_stream_that_waits.vyrn:11:20: `await for` waits for each value of a stream, and Array<Int64, 2> is no stream
+  fix: write `for` without `await`
+an_await_for_goes_over_a_stream_that_waits.vyrn:14:20: `await for` waits for each value of a stream, and Int64 is no stream
+  fix: write `for` without `await`

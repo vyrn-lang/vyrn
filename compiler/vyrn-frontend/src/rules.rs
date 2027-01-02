@@ -1212,7 +1212,8 @@ rules! {
         parameter the body may change";
     AwaitMissing { callee }
         "`{callee}` waits, and its call has no `await` or `fork`"
-        fix "write `await` to wait for it here, or `fork` to run it in a task of its own";
+        fix "write `await` to wait for it here (`await for` where a loop calls it), or `fork` to \
+        run it in a task of its own";
     ReleaseWaits { callee }
         "`{callee}` waits, and the end of the value calls it, where no `await` can stand"
         fix "do what waits in a function that takes the value with `consume`, `await` that \
@@ -2206,8 +2207,16 @@ rules! {
         gives, found {t}"
         fix "write `for` if the turns run one after another";
     ForNeedsIterable { t }
-        "`for` needs an Array, a String, a Map, or a type that declares `impl Iterate` (a `size` \
-        method and an `nth` projection, `fn nth(read self, ..) -> read T`), found {t}";
+        "`for` needs an Array, a String, a Map, or a type that declares `impl Stream` (`next`) or \
+        `impl Iterate` (a `size` method and an `nth` projection, \
+        `fn nth(read self, ..) -> read T`), found {t}";
+    ForStreamFixed { name }
+        "`for` takes the values out of `{name}`, which is not declared with `let mut`"
+        fix "write `let mut {name}` to read what is left of it after the loop, or \
+        `in consume {name}` if the loop should take it whole";
+    AwaitForNoStream { t }
+        "`await for` waits for each value of a stream, and {t} is no stream"
+        fix "write `for` without `await`";
     NotRecordNoField { name, field } "`{name}` is not a record, so it has no field `{field}`";
     FieldMismatch { field, fty, vty } "field `{field}` is {fty} but assigned {vty}";
     MapStoreKey { name, key, k } "`{name}` is keyed by {key}, but the key here is {k}";

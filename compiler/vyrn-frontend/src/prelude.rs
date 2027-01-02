@@ -286,6 +286,7 @@ pub enum Ty {
     /// A bare `Self`: the implementing type.
     Implementer,
     Array(&'static Ty),
+    Option(&'static Ty),
     /// A declared type at type arguments: `Validation<T>`.
     Declared {
         head: &'static str,
@@ -313,6 +314,7 @@ impl Ty {
             }
             Ty::Implementer => Type::Named(crate::ast::SELF.into()),
             Ty::Array(e) => Type::array(e.ty()),
+            Ty::Option(t) => Type::option(t.ty()),
             Ty::Declared { head, args } => Type::app(*head, args.iter().map(Ty::ty)),
             Ty::Inline { elem, len } => {
                 let len = crate::ast::Arg::Const(crate::ast::Norm::param(*len));
@@ -561,6 +563,7 @@ pub enum Role {
     Index,
     IndexStore,
     Iterate,
+    Stream,
     Length,
     Eq,
     Ord,
@@ -579,7 +582,7 @@ pub enum Role {
 /// The roles whose members the language calls where no body spells them: a
 /// release, a rendering, a hash, `?`, a copy, an index, a `for`, a length
 /// fact, a literal, a key probe. `MustUse` and `Scoped` have no members, and a program reaches `Bytes`'s members by name.
-const UNSPELLED: [Role; 15] = [
+const UNSPELLED: [Role; 16] = [
     Role::Owned,
     Role::Show,
     Role::Hashable,
@@ -588,6 +591,7 @@ const UNSPELLED: [Role; 15] = [
     Role::Index,
     Role::IndexStore,
     Role::Iterate,
+    Role::Stream,
     Role::Length,
     Role::FromString,
     Role::FromNat,
@@ -3161,6 +3165,7 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Index",
                 "IndexStore",
                 "Iterate",
+                "Stream",
                 "Length",
                 "Eq",
                 "Ord",
@@ -3239,6 +3244,16 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                     list(&mut ps.iter()),
                     ty_code(r)
                 )
+            }
+            Type::Enum(vs)
+                if vs
+                    .iter()
+                    .flat_map(|v| &v.payload)
+                    .next()
+                    .is_some_and(|p| Type::option(p.clone()) == Type::Enum(vs.clone())) =>
+            {
+                let held = vs.iter().find_map(|v| v.payload.first());
+                format!("Ty::Option(&{})", ty_code(held.expect("a payload")))
             }
             t if t.array_of().is_some() => {
                 format!("Ty::Array(&{})", ty_code(t.array_of().unwrap()))
@@ -3432,8 +3447,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
         use Role::*;
         let roles = [
             Owned, MustUse, Scoped, Show, Hashable, Fallible, Copy, Index, IndexStore, Iterate,
-            Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes, FromItems,
-            FromArray,
+            Stream, Length, Eq, Ord, Add, Sub, Mul, FromString, Bytes, FromNat, Contains, Lanes,
+            FromItems, FromArray,
         ];
         let names: Vec<&str> = PROTOCOLS.iter().map(|p| p.name).take(roles.len()).collect();
         assert_eq!(roles.map(|r| r.name()).to_vec(), names);

@@ -1,0 +1,2 @@
+a_for_over_a_stream_reads_its_values_out_of_a_variable_that_may_change.vyrn:11:14: `for` takes the values out of `s`, which is not declared with `let mut`
+  fix: write `let mut s` to read what is left of it after the loop, or `in consume s` if the loop should take it whole

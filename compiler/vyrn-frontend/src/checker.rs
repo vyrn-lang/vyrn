@@ -5940,6 +5940,10 @@ impl<'a> Checker<'a> {
                 ..
             } => {
                 let ity = self.expr(iter, scope, None, Some(ret))?;
+                let held = |t: &Type, p: &str| self.satisfies(t, &Bounded::plain(p));
+                if iter.as_range().is_none() && crate::types::streams(&ity, held) {
+                    return self.pulled(stmt, iter, ity, ret, scope);
+                }
                 let base = self.base(&ity);
                 let elem = match (base.elem(), &base) {
                     _ if iter.as_range().is_some() => ity.clone(),
@@ -6027,6 +6031,38 @@ impl<'a> Checker<'a> {
                 Ok(())
             }
         }
+    }
+
+    /// Types the `for` `stmt` over `iter`, a stream of type `ity`, as the loop
+    /// [`crate::project::Expansions::pulled`] says it is.
+    fn pulled(
+        &self,
+        stmt: &Stmt,
+        iter: &Expr,
+        ity: Type,
+        ret: &Type,
+        scope: &mut Scope,
+    ) -> Result<(), Diagnostic> {
+        let line = stmt.line();
+        let Ok(Some(pulled)) = self.expansions.pulled(stmt) else {
+            return Err(cerr!(line, ForNeedsIterable, t = ity));
+        };
+        if let Stmt::While { .. } = pulled.turns {
+            let root = crate::project::place_root(iter).unwrap_or_default();
+            if self.lookup(scope, &root).is_some_and(|b| !b.mutable) {
+                let fixed = cerr!(line, ForStreamFixed, name = root);
+                return Err(on_name(fixed, iter.col()));
+            }
+        }
+        let inner = self.acc.borrow().trapped.len();
+        let typed = self.stmt(&pulled.turns, ret, scope);
+        // The source has no statement of the loop's own, so a refusal in one is the `for`'s.
+        let mut acc = self.acc.borrow_mut();
+        let of = stmt.id().expansion_unit();
+        let kept = acc.trapped.split_off(inner);
+        acc.trapped
+            .extend(kept.into_iter().filter(|n| n.unit() != of));
+        typed
     }
 
     /// Types `open`, the start of `region in a { body }`. Refuses `a` where it is no local

@@ -455,7 +455,7 @@ If = 'if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block
 Else = 'else' ('if' ('let' Pattern '=' +nostruct(Expr) Block Else? / +nostruct(Expr) Block Else?) / Block)
 While = 'while' ('let' Pattern '=' +nostruct(Expr) Block / +nostruct(Expr Rules? Measure?) Block)
 // `for i in a..b` counts from `a` to the value before `b`.
-For = 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
+For = (&('await' 'for') 'await')? 'for' Binding 'in' (&('consume' ident) 'consume' +nostruct(Expr) / +nostruct(Expr ('..' Expr)?)) Block
 // The turns of a loop that may run at once, and with `await` on a device's lanes.
 Parallel = &('parallel' ident 'in') 'parallel' Lanes / &('await' 'parallel' ident 'in') 'await' 'parallel' Lanes
 Lanes = Ident 'in' +nostruct(Expr) Block

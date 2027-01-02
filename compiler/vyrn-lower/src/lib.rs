@@ -990,6 +990,9 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             Stmt::Drop { id, .. } => self.release_call(id.0),
             // A `for` over a user container calls its `size` and reads each
             // element through its `place nth`.
+            Stmt::ForIn { .. } if let Some(pulled) = self.expansions.pulled_at(s) => {
+                facts_stmt(&pulled.shell, &mut Default::default(), self);
+            }
             Stmt::ForIn { iter, line, .. } if !self.impls.is_empty() => {
                 if let Some(ty) = self.recorded(iter) {
                     let impls = self.impls;

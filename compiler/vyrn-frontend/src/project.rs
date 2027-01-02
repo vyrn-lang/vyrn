@@ -7,8 +7,8 @@
 //! ownership passes and the lowering key side tables by node.
 
 use crate::ast::{
-    Arg, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, NodeMap, Numbering, Program, Step,
-    Stmt, Type, TypeDecl,
+    Arg, ArmBody, At, Block, Expr, Function, Id, ImplBlock, Name, NodeId, NodeMap, Numbering,
+    Program, Step, Stmt, Turns, Type, TypeDecl,
 };
 use crate::types::{Bound, Decls, Impls};
 use std::borrow::Cow;
@@ -52,6 +52,15 @@ pub struct Projection {
     /// [`ELEM`]. For a `modify` projection it is also an `if` whose arms are
     /// such places ([`choice`]): a write runs in the arm that is taken.
     pub place: Expr,
+}
+
+/// What a `for` over a stream stands for ([`Expansions::pulled`]).
+#[derive(Debug, Clone)]
+pub struct Pulled {
+    /// The loop.
+    pub turns: Stmt,
+    /// The loop with no body, for a walk that reads the body where the source has it.
+    pub shell: Stmt,
 }
 
 /// The condition and the two arms of a place an `if` picks.
@@ -205,6 +214,9 @@ struct Tables {
     /// The calls each array literal of a type with a `FromItems` impl stands
     /// for, one per type it was expected as. See [`Expansions::from_items`].
     arrays: NodeMap<Vec<(Type, &'static Expr)>>,
+    /// The loop each `for` over a stream stands for, keyed by its node. See
+    /// [`Expansions::pulled`].
+    pulls: NodeMap<&'static Pulled>,
     /// How many nodes each expansion unit holds.
     used: HashMap<u32, u32>,
     /// Whether [`Expansions::seal`] holds the table: no tree may be made.
@@ -430,9 +442,9 @@ impl Expansions {
         Some(e)
     }
 
-    /// Writes each kept tree of the expansion units `units` again through `f`. A
-    /// pass that rewrites the program's calls after the check meets those of the
-    /// trees here. The nodes keep their ids.
+    /// Writes each kept tree of the expansion units `units` again through `f`, and each
+    /// [`Expansions::pulled`] loop, which holds nodes of the source. A pass that rewrites the
+    /// program's calls after the check meets those of the trees here. The nodes keep their ids.
     pub(crate) fn rewrite(
         &self,
         units: &std::collections::HashSet<u32>,
@@ -459,6 +471,9 @@ impl Expansions {
             }
         };
         let mut t = self.write();
+        if units.is_empty() && t.pulls.is_empty() {
+            return;
+        }
         let held = |anchor: &NodeId| units.contains(&anchor.expansion_unit());
         for (_, p) in t.sites.iter_mut().filter(|(k, _)| held(&k.0)) {
             put(p, |p| {
@@ -476,6 +491,17 @@ impl Expansions {
         }
         for (_, b) in t.stores.iter_mut().filter(|(k, _)| held(k)) {
             put(b, &mut f);
+        }
+        for (_, s) in &mut t.pulls {
+            put(s, |p| {
+                for s in [&mut p.turns, &mut p.shell] {
+                    let mut one = vec![s.clone()];
+                    stmts(&mut one, &mut f);
+                    if let Some(back) = one.pop() {
+                        *s = back;
+                    }
+                }
+            });
         }
         for (_, made) in t.arrays.iter_mut().filter(|(k, _)| held(k)) {
             for (_, e) in made {
@@ -693,6 +719,119 @@ impl Expansions {
                 Step::Index(i) => self.stored(i).map(|b| (k, b)),
                 Step::Field(..) => None,
             })
+    }
+
+    /// Returns the loop that `for var in iter { body }` at `at` stands for where `iter` is a
+    /// stream, expanded once:
+    ///
+    /// ```text
+    /// while true { match Stream.next(iter) { Some(var) => body, _ => break } }
+    /// ```
+    ///
+    /// A place the program names is changed where it lies. Any other `iter`, and one after
+    /// `consume`, is a variable of the loop, `let mut` [`FOR_RECV`], which ends with it. `body`
+    /// keeps its ids, so a reader of the source's loop and one of this loop meet the same nodes.
+    pub fn pulled(&self, at: &Stmt) -> Result<Option<&'static Pulled>, String> {
+        let Stmt::ForIn {
+            id,
+            var,
+            col,
+            iter,
+            body,
+            line,
+            turns,
+            awaits,
+        } = at
+        else {
+            return Ok(None);
+        };
+        if let Some(p) = self.pulled_at(at) {
+            return Ok(Some(p));
+        }
+        // `turns` gets its body once `shell` has its ids.
+        let build = |_: &str| {
+            use crate::ast::{Binder, CallForm, Mark};
+            use crate::prelude::Role::Stream;
+            let held = match turns {
+                Turns::Consume => Some(Expr::Consume {
+                    place: Box::new(iter.clone()),
+                    line: *line,
+                    id: Id::NEW,
+                }),
+                _ => (crate::parser::place_steps(iter).is_none()).then(|| iter.clone()),
+            };
+            let recv = match &held {
+                Some(_) => Expr::var(FOR_RECV, *line),
+                None => iter.clone(),
+            };
+            let mut next = Expr::call(Stream.member(0), vec![recv], *line);
+            if let Expr::Call { form, mark, .. } = &mut next {
+                *form = CallForm::Protocol(Stream.name().into());
+                *mark = match awaits {
+                    true => Mark::Await,
+                    false => Mark::Plain,
+                };
+            }
+            let name = Binder {
+                line: *line,
+                col: *col,
+                ..Binder::synthetic(var)
+            };
+            let some = crate::patterns::Written::Flat("Some".into(), vec![name], Id::NEW);
+            let block = |stmts| Block { id: Id::NEW, stmts };
+            let stop = block(vec![Stmt::Break {
+                id: Id::NEW,
+                line: *line,
+            }]);
+            let turn =
+                crate::parser::if_let(some, next, (block(vec![]), 0), (stop, 0), *line, &mut 0);
+            let walk = Stmt::While {
+                id: Id::NEW,
+                cond: Expr::Bool(true, Id::NEW),
+                invariant: None,
+                body: block(vec![turn]),
+                line: *line,
+            };
+            let Some(held) = held else {
+                return Ok(Pulled {
+                    turns: walk.clone(),
+                    shell: walk,
+                });
+            };
+            let mut held = Stmt::let_(FOR_RECV, held, *line);
+            if let Stmt::Let { mutable, .. } = &mut held {
+                *mutable = true;
+            }
+            let walk = Stmt::If {
+                id: Id::NEW,
+                cond: Expr::Bool(true, Id::NEW),
+                then_block: block(vec![held, walk]),
+                else_block: None,
+                line: *line,
+            };
+            Ok(Pulled {
+                turns: walk.clone(),
+                shell: walk,
+            })
+        };
+        let mut t = self.write();
+        let p = t.expand(id.0, *line, build, |p, n| {
+            n.stmt(&mut p.shell);
+            p.turns = p.shell.clone();
+            if let Some(b) = turn_mut(&mut p.turns) {
+                *b = body.clone();
+            }
+        })?;
+        if self.shared {
+            t.pulls.insert(id.0, p);
+        }
+        Ok(Some(p))
+    }
+
+    /// The loop [`Expansions::pulled`] expanded for the `for` at `at`; `None` where the check
+    /// found no stream there.
+    pub fn pulled_at(&self, at: &Stmt) -> Option<&'static Pulled> {
+        self.read().pulls.get(&at.id()).copied()
     }
 
     /// Returns the element read of `for x in iter` over a user container: its
@@ -1085,6 +1224,22 @@ pub fn is_miss_return(s: &Stmt) -> bool {
 /// element read ([`for_element`]). Unspellable, so no source name collides.
 pub const FOR_RECV: &str = "@i.c";
 pub const FOR_INDEX: &str = "@i.i";
+
+/// The block that runs for each value in a loop [`Expansions::pulled`] built.
+fn turn_mut(walk: &mut Stmt) -> Option<&mut Block> {
+    let body = match walk {
+        Stmt::If { then_block, .. } => return turn_mut(then_block.stmts.last_mut()?),
+        Stmt::While { body, .. } => body,
+        _ => return None,
+    };
+    let Stmt::Expr(Expr::Match { arms, .. }, _) = body.stmts.first_mut()? else {
+        return None;
+    };
+    match &mut arms.first_mut()?.body {
+        ArmBody::Block(b) => Some(b),
+        ArmBody::Expr(_) => None,
+    }
+}
 
 /// Maps every binding a projection body introduces to an unspellable name.
 /// Lambda parameters and pattern binders count: [`subst_block`] walks through

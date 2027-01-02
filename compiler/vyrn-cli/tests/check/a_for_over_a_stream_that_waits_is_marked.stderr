@@ -1,0 +1,2 @@
+a_for_over_a_stream_that_waits_is_marked.vyrn:16:0: `Ticks.next` waits, and its call has no `await` or `fork`
+  fix: write `await` to wait for it here (`await for` where a loop calls it), or `fork` to run it in a task of its own

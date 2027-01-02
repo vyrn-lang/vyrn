@@ -1,1 +1,1 @@
-a_member_of_no_imported_protocol_names_the_import.vyrn:6:0: `next` is a member of the protocol `Pipe`, which is not imported here: add `import { Pipe } from "./a_protocol_module_with_a_required_one"`
+a_member_of_no_imported_protocol_names_the_import.vyrn:6:0: `head` is a member of the protocol `Pipe`, which is not imported here: add `import { Pipe } from "./a_protocol_module_with_a_required_one"`
