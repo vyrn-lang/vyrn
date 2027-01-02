@@ -13839,7 +13839,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     };
                     let src = self.core_addr_local(b, *s, line)?;
                     let r = self.cx.repr(&elem, line)?;
+                    let from = b.mark();
                     let place = self.place_for(b, &r, line)?;
+                    if let Place::Slot(_) = place {
+                        self.core_w.slot.set(*n, Some((from, b.mark())));
+                    }
                     let has = self.stream_next(m, b, src, place, &elem, line)?;
                     self.core_w.pulled[n.index()] = Some((place, elem));
                     self.core_bind(b, *n, Place::Local(has), Type::Bool);
@@ -13848,8 +13852,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     if self.core_pulls(s) =>
                 {
                     let line = body.names[n.index()].line;
+                    // The element's slot is its name's from here on.
                     let Some((place, ty)) = (match c {
-                        Val::Name(c) => self.core_w.pulled[c.index()].take(),
+                        Val::Name(c) => {
+                            let slot = self.core_w.slot.take(*c);
+                            self.core_w.slot.set(*n, slot);
+                            self.core_w.pulled[c.index()].take()
+                        }
                         Val::Lit(_) => None,
                     }) else {
                         return internal("an element read of a stream no pull wrote", line);
