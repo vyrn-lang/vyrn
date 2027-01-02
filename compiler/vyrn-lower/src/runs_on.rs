@@ -8,9 +8,10 @@
 
 use crate::lanes::{Devices, Translator};
 use crate::World;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use vyrn_frontend::ast::{Expr, FnId, Name as Text, Program, Type};
 use vyrn_frontend::core::{Body, Callee, Ctor, Name, Rhs, St, Target, Use, Val};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 use vyrn_frontend::prelude::{intrinsic_op, Spec};
 use vyrn_frontend::symbols::RunNote;
 
@@ -35,9 +36,9 @@ enum Role {
 #[derive(Default)]
 struct Flow {
     /// The parameters a translator gets.
-    translated: HashMap<Taken, Vec<Translator>>,
+    translated: QuickMap<Taken, Vec<Translator>>,
     /// The parameters called or kept as an ordinary function.
-    called: HashSet<Taken>,
+    called: QuickSet<Taken>,
 }
 
 /// What a call does with one function it passes.
@@ -280,7 +281,7 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
     let devices = Devices::of(world);
 
     // Each function's ordinary uses, and what the program hands to a translator.
-    let mut uses: HashMap<FnId, Vec<FnId>> = HashMap::new();
+    let mut uses: QuickMap<FnId, Vec<FnId>> = QuickMap::default();
     let mut handed: Vec<Handed> = Vec::new();
     for (id, b) in &bodies {
         let out = uses.entry(*id).or_default();
@@ -323,7 +324,7 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
     }
 
     // What runs on another machine, by whose translator.
-    let mut away: HashMap<FnId, Vec<Translator>> = HashMap::new();
+    let mut away: QuickMap<FnId, Vec<Translator>> = QuickMap::default();
     let mut open: Vec<(FnId, Translator)> = (handed.iter())
         .flat_map(|h| h.via.iter().map(|v| (h.of, v.clone())))
         .collect();
@@ -341,7 +342,7 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
         );
     }
     // What runs on the CPU: what no translator gets, and all it uses.
-    let mut here: HashSet<FnId> = HashSet::new();
+    let mut here: QuickSet<FnId> = QuickSet::default();
     let mut open: Vec<FnId> = bodies
         .iter()
         .map(|b| b.0)
@@ -465,8 +466,13 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
 }
 
 /// Whether `id` or what it uses computes with a value of `part`.
-fn holds(bodies: &[(FnId, &Body)], uses: &HashMap<FnId, Vec<FnId>>, id: FnId, part: &Type) -> bool {
-    let (mut seen, mut open) = (HashSet::new(), vec![id]);
+fn holds(
+    bodies: &[(FnId, &Body)],
+    uses: &QuickMap<FnId, Vec<FnId>>,
+    id: FnId,
+    part: &Type,
+) -> bool {
+    let (mut seen, mut open) = (QuickSet::default(), vec![id]);
     while let Some(id) = open.pop() {
         if !seen.insert(id) {
             continue;

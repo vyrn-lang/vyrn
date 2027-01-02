@@ -5,7 +5,7 @@
 //! ownership kernel judges it as any other. [`crate::join`] then looks for the rows of
 //! one side in a decided body and puts the other in their place.
 
-use std::collections::{HashMap, HashSet};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{
     BinOp, Bounded, Bounds, Expr, FnId, Function, Id, Kind, Program, ProtocolDecl, SourceBody,
@@ -24,7 +24,7 @@ const WAYS: usize = 64;
 /// values that exist outside proofs.
 fn sides<'t>(
     program: &Program,
-    fns: &HashMap<&str, (FnId, &Function)>,
+    fns: &QuickMap<&str, (FnId, &Function)>,
     t: &'t Theorem,
 ) -> Option<[&'t Expr; 2]> {
     let Expr::Binary {
@@ -111,7 +111,7 @@ pub(crate) fn state(program: &mut Program, record: &mut Recorded, not: &[Swap]) 
         })
         .filter_map(of)
         .collect();
-    let mut names = HashSet::new();
+    let mut names = QuickSet::default();
     let stated: Vec<_> = (stated.into_iter())
         .filter(|(t, _)| names.insert(t.name.clone()))
         .collect();
@@ -216,14 +216,14 @@ fn typed(
     tails
 }
 
-type Calls = Vec<(String, HashMap<String, Bound>)>;
+type Calls = Vec<(String, QuickMap<String, Bound>)>;
 
 /// The calls each side of a theorem makes, which a body with that side makes too: what
 /// says which instances of a generic theorem a program needs.
 pub(crate) struct Patterns<'p> {
     program: &'p Program,
     /// Each side by the first call it makes.
-    by_call: HashMap<String, Vec<Side>>,
+    by_call: QuickMap<String, Vec<Side>>,
 }
 
 /// One side of a generic theorem.
@@ -272,7 +272,7 @@ fn asked(program: &Program, f: &Function, calls: &Calls) -> Option<Function> {
             }
             // A call whose own bound asks as much was checked where it stands.
             let param = Bound::Type(Type::Param(tp.as_str().into()));
-            let met = |(name, given): &(String, HashMap<String, Bound>)| {
+            let met = |(name, given): &(String, QuickMap<String, Bound>)| {
                 let of = program.functions.iter().find(|g| g.name == *name);
                 of.is_some_and(|g| {
                     (g.type_bounds.iter()).any(|(q, bs)| {
@@ -297,7 +297,7 @@ fn asked(program: &Program, f: &Function, calls: &Calls) -> Option<Function> {
 
 impl<'p> Patterns<'p> {
     pub(crate) fn of(program: &'p Program, calls: impl Fn(&'p Function) -> Calls) -> Self {
-        let mut by_call: HashMap<String, Vec<Side>> = HashMap::new();
+        let mut by_call: QuickMap<String, Vec<Side>> = QuickMap::default();
         for (i, s) in program.swaps.iter().enumerate() {
             for side in s.sides {
                 let f = &program.functions[side.index()];
@@ -334,18 +334,18 @@ impl<'p> Patterns<'p> {
     /// at the type arguments its calls give them.
     pub(crate) fn met(&self, calls: &Calls) -> Calls {
         let mut out: Calls = Vec::new();
-        let mut once: Vec<&(String, HashMap<String, Bound>)> = Vec::new();
+        let mut once: Vec<&(String, QuickMap<String, Bound>)> = Vec::new();
         for c in calls {
             if !once.contains(&c) {
                 once.push(c);
             }
         }
-        let mut names = HashSet::new();
+        let mut names = QuickSet::default();
         for name in once.iter().map(|c| &c.0).filter(|n| names.insert(*n)) {
             for of in self.by_call.get(name).into_iter().flatten() {
                 let sides = self.program.swaps[of.swap].sides;
                 let params = &self.program.functions[sides[0].index()].type_params;
-                let mut ways = vec![HashMap::new()];
+                let mut ways = vec![QuickMap::default()];
                 for want in &of.calls {
                     ways = (ways.iter())
                         .flat_map(|w| once.iter().filter_map(|have| fits(want, have, w)))
@@ -376,10 +376,10 @@ impl<'p> Patterns<'p> {
 
 /// `so_far` with what makes the call `want` of a theorem the call `have` of a body.
 fn fits(
-    want: &(String, HashMap<String, Bound>),
-    have: &(String, HashMap<String, Bound>),
-    so_far: &HashMap<String, Bound>,
-) -> Option<HashMap<String, Bound>> {
+    want: &(String, QuickMap<String, Bound>),
+    have: &(String, QuickMap<String, Bound>),
+    so_far: &QuickMap<String, Bound>,
+) -> Option<QuickMap<String, Bound>> {
     if want.0 != have.0 {
         return None;
     }

@@ -16,12 +16,16 @@ fn workers_dir() -> PathBuf {
 
 /// The module the program `name` builds to, with the free audit.
 fn audited(name: &str) -> Vec<u8> {
+    module(name, "1")
+}
+
+fn module(name: &str, audit: &str) -> Vec<u8> {
     let dir = scratch("workers");
     let wasm = dir.join("audited.wasm");
     let out = vyrn()
         .args(["build", "--target", "wasm", name, "-o"])
         .arg(&wasm)
-        .env("VYRN_LEAK_CHECK", "1")
+        .env("VYRN_LEAK_CHECK", audit)
         .current_dir(workers_dir())
         .output()
         .expect("run vyrn build");
@@ -140,6 +144,19 @@ fn turns_at_once_give_what_they_give_in_order() {
             "{name}"
         );
     }
+}
+
+/// A worker takes an image for turns of a loop by a word of its first block, which an audited build
+/// writes in every block. So this is a build with no audit.
+#[test]
+fn a_job_after_a_loop_is_not_taken_for_its_turns() {
+    let bytes = module("after_turns.vyrn", "0");
+    let one = on(&bytes, "after_turns.vyrn", 1, false, Which::Worth);
+    let left = on(&bytes, "after_turns.vyrn", 2, true, Which::None);
+    let seen = |o: &Outcome| (o.code, norm(&o.stdout), norm(&o.stderr));
+    assert_eq!(seen(&left), seen(&one));
+    assert_eq!(one.code, 0, "{}", norm(&one.stderr));
+    assert!(left.jobs > 0);
 }
 
 /// The trap of a `parallel` loop is the one the loop in order reports.

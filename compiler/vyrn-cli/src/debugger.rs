@@ -17,12 +17,13 @@ pub mod value;
 
 use crate::wasmrun::{self, addressed, Host};
 use protocol::{list, num, obj, text, Request, Wire};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use value::{nth, Parts, Value, View};
 use vyrn_codegen::debug::{At, Func, Info};
 use vyrn_frontend::ast::{Spellings, Type, TypeDecl};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 use vyrn_frontend::manifest::{dos_to_slash, real_path};
 use vyrn_frontend::schema::Json;
 use vyrn_frontend::trap::STACK_EXHAUSTED;
@@ -43,7 +44,7 @@ pub struct Launch {
 pub struct Loaded {
     pub bytes: Vec<u8>,
     pub info: Info,
-    pub types: HashMap<String, TypeDecl>,
+    pub types: QuickMap<String, TypeDecl>,
     pub spellings: Spellings,
     /// The root file.
     pub root: String,
@@ -84,7 +85,7 @@ struct Program {
     bodies: BTreeMap<u32, Body>,
     sources: Vec<Source>,
     /// The program's own files ([`Source::own`]) as the compiler names them.
-    own: HashSet<Option<String>>,
+    own: QuickSet<Option<String>>,
     /// How many functions the module imports, which come before its own.
     imports: u32,
 }
@@ -143,7 +144,7 @@ struct State {
     stopped: bool,
     pause: bool,
     /// The breakpoints by file.
-    breaks: HashMap<String, Vec<Break>>,
+    breaks: QuickMap<String, Vec<Break>>,
     /// Whether a trap stops the program before it ends.
     traps: bool,
     step: Option<Step>,
@@ -898,7 +899,7 @@ impl Program {
         let (imports, bases) = wasmrun::bodies(&loaded.bytes);
         let under = loaded.std_root.as_deref().and_then(real_path);
         let mut sources: Vec<Source> = Vec::new();
-        let mut index: HashMap<Option<String>, usize> = HashMap::new();
+        let mut index: QuickMap<Option<String>, usize> = QuickMap::default();
         let mut source = |file: &Option<String>| {
             *index.entry(file.clone()).or_insert_with(|| {
                 let key = file.as_deref().unwrap_or(&loaded.root);

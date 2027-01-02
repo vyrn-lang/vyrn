@@ -20,7 +20,7 @@
 //! validation. [`string_flow_proven`] is the oracle each backend runs on the
 //! same AST, so they agree without sharing analysis results.
 
-use std::collections::HashMap;
+use crate::hash::QuickMap;
 
 use crate::ast::{BinOp, Expr, Type, TypeDecl};
 use crate::consteval::{self, ConstVal};
@@ -158,7 +158,7 @@ fn template_language(
             Piece::Lit(s) => owned.push(Owned::Lit(s.clone().into_bytes())),
             Piece::Hole(e) => {
                 // A hole that folds to a constant string is a literal.
-                if let Some(ConstVal::Str(s)) = consteval::eval(e, &HashMap::new()) {
+                if let Some(ConstVal::Str(s)) = consteval::eval(e, &QuickMap::default()) {
                     owned.push(Owned::Lit(s.into_bytes()));
                     continue;
                 }
@@ -292,8 +292,8 @@ fn memo_enum(decl: &TypeDecl, cap: usize, alphabet: bool) -> Option<Vec<String>>
     // analyzed program.
     thread_local! {
         static MEMO: std::cell::RefCell<
-            std::collections::HashMap<(Vec<String>, usize, bool), Option<Vec<String>>>,
-        > = std::cell::RefCell::new(std::collections::HashMap::new());
+            crate::hash::QuickMap<(Vec<String>, usize, bool), Option<Vec<String>>>,
+        > = std::cell::RefCell::new(crate::hash::QuickMap::default());
     }
     let key = (pats, cap, alphabet);
     if let Some(hit) = MEMO.with(|m| m.borrow().get(&key).cloned()) {

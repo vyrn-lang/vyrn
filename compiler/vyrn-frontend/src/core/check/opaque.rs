@@ -498,7 +498,7 @@ pub struct Stated {
 impl Stated {
     /// The atom in an instance of its function: the call it makes at the type
     /// arguments `subst` gives.
-    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+    pub fn instance(&mut self, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
         if let Head::Call(_, ts) = &mut self.atom.head {
             for t in ts {
                 *t = crate::types::substitute_bound(t, subst);
@@ -570,7 +570,7 @@ impl Atom {
     /// The atom in an instance of its function: an `Int<N>` at the size `subst`
     /// gives, and each constant its number. One that has no number there, `8 / N`
     /// where `N` is 0, or is no `Int64`, makes a comparison that never holds.
-    pub fn instance(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+    pub fn instance(&mut self, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
         if self.ty.open_int().is_some() {
             self.ty = crate::types::substitute(&self.ty, subst);
         }

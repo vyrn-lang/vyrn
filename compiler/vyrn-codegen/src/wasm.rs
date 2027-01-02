@@ -14,8 +14,8 @@
 mod tables;
 
 use crate::debug::{At, Func, Var};
-use std::collections::HashMap;
 use vyrn_frontend::ast::Type;
+use vyrn_frontend::hash::QuickMap;
 
 use crate::paths;
 use vyrn_frontend::layout::{Leaf, Width};
@@ -272,7 +272,7 @@ pub struct Module {
     /// The single data segment, packed at [`DATA_BASE`]; `pool_at` deduplicates
     /// identical contents.
     pool: Vec<u8>,
-    pool_at: HashMap<Vec<u8>, u32>,
+    pool_at: QuickMap<Vec<u8>, u32>,
     /// Every [`Module::data`] entry as `(address, length)`, in increasing
     /// address order. A [`Module::reserve`] is not here: its bytes are zeros.
     spans: Vec<(u32, u32)>,
@@ -310,7 +310,7 @@ impl Module {
             exports: Vec::new(),
             sweep: false,
             pool: Vec::new(),
-            pool_at: HashMap::new(),
+            pool_at: QuickMap::default(),
             spans: Vec::new(),
             reserved: DATA_BASE,
             custom: Vec::new(),
@@ -603,7 +603,7 @@ impl Module {
             }
         }
         let halts: Vec<u32> = halts.into_iter().map(|h| h.1).collect();
-        let mut known = HashMap::new();
+        let mut known = QuickMap::default();
         for i in 0..self.bodies.len() {
             let Some(f) = &self.bodies[i].body else {
                 continue;
@@ -634,7 +634,7 @@ impl Module {
         func: u32,
         halts: &[u32],
         apart: &[u32],
-        known: &mut HashMap<u32, Option<(u32, bool)>>,
+        known: &mut QuickMap<u32, Option<(u32, bool)>>,
     ) -> Option<(u32, bool)> {
         /// More than a trap's own functions take.
         const HALT: u32 = 1024;
@@ -860,7 +860,7 @@ impl Module {
         // Types are interned after the sweep, so a pruned function's signature
         // costs nothing.
         let mut types = TypeSection::new();
-        let mut type_ids: HashMap<(Vec<ValType>, Vec<ValType>), u32> = HashMap::new();
+        let mut type_ids: QuickMap<(Vec<ValType>, Vec<ValType>), u32> = QuickMap::default();
         let mut ty = |params: &[ValType], results: &[ValType]| -> u32 {
             let key = (params.to_vec(), results.to_vec());
             if let Some(&i) = type_ids.get(&key) {
@@ -897,7 +897,8 @@ impl Module {
 
         // Export names are one namespace across kinds, and nothing downstream
         // validates the bytes, so a duplicate is refused here.
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
+        let mut seen: vyrn_frontend::hash::QuickSet<&str> =
+            vyrn_frontend::hash::QuickSet::default();
         let state = match self.nesting {
             Some(_) => &[SP_EXPORT, NESTING_EXPORT][..],
             None => &[SP_EXPORT],
