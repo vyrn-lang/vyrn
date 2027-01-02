@@ -375,8 +375,9 @@ fn markLast(lines: modify Array<String>, whole: Bool) {
 }
 
 /// The changes from the text `before` to the text `after` of the file `name`, with `around`
-/// lines before and after each. A file with no text before is new, and one with none after
-/// is deleted.
+/// lines before and after each. A file with no text before is "added". One with no text after
+/// is "modified", because its patch would delete an empty file that is still there: a program
+/// that deleted the file sets `change` to "deleted".
 export fn fileDiff(
     name: String,
     before: String,
@@ -402,8 +403,6 @@ export fn fileDiff(
         "same"
     } else if before == "" {
         "added"
-    } else if after == "" {
-        "deleted"
     } else {
         "modified"
     }
@@ -1070,9 +1069,11 @@ test "a patch is read back as it was written" {
         "1\n2\n3\n4\n5\n6\n7\n8\n9\n--- x\n",
         "0\n1\n2\n3\n4\n5\n6\n7\n8\n+++ y\n",
     )
+    let mut deleted = fileDiff("c", "old\n", "")
+    deleted.change = became("deleted")
     let read = patchFiles(
         "From: someone\n\n" + patchText(d) + patchText(fileDiff("b", "", "new\n"))
-            + patchText(fileDiff("c", "old\n", "")),
+            + patchText(deleted),
     )
     assertEq(read.length, 3)
     assertEq(patchText(read[0]), patchText(d))
@@ -1080,6 +1081,13 @@ test "a patch is read back as it was written" {
     assertEq(
         "\{read[1].name} \{read[1].change} \{read[2].name} \{read[2].change}",
         "b added c deleted",
+    )
+}
+
+test "the patch of an emptied file leaves the file" {
+    assertEq(
+        patchText(fileDiff("f", "hello\n", "")),
+        "--- a/f\n+++ b/f\n@@ -1 +0,0 @@\n-hello\n",
     )
 }
 
