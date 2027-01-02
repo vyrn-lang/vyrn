@@ -1,0 +1,22 @@
+// A clause may leave out the type arguments that its names give, as a call in a body may.
+import { assertEq } from "std/assert"
+
+fn filled<T>(x: Array<T>) -> Bool { return x.length > 0 }
+
+fn orElse<T>(x: consume Array<T>, other: consume Array<T> where filled(value)) -> Array<T>
+    where filled(value)
+{
+    if filled(x) { return x }
+    return other
+}
+
+fn count<T>(x: Array<T> where filled<T>(value)) -> Int64 { return x.length }
+
+test "the fact passes from a clause to a call" {
+    let other = [1, 2]
+    if !filled(other) { return }
+    let found: Array<Int64> where filled(value) = orElse([], other)
+    assertEq(count(found), 2)
+}
+
+fn main() -> Int64 { return 0 }

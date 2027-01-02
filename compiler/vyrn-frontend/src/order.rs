@@ -52,10 +52,16 @@ impl Known {
     }
 }
 
-/// The linked names of the compiler-known declarations of `std/sorting` in
-/// one program. Empty where the program links it not.
+/// What a clause of one program reads of its declarations: the linked names of the
+/// compiler-known ones of `std/sorting`, none where the program links it not, the order
+/// predicates, and the generic predicates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Names(Vec<(String, Known)>, Vec<String>);
+pub struct Names(Vec<(String, Known)>, Vec<String>, Vec<Generic>);
+
+/// A generic function that answers `Bool`: its linked name, its type parameters and the
+/// types of its parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Generic(crate::ast::Name, Vec<String>, Vec<Type>);
 
 impl Names {
     /// The declarations of `program` that `std/sorting` makes, where `ours`
@@ -91,7 +97,32 @@ impl Names {
             .filter(|f| pred(f))
             .map(|f| f.name.to_string())
             .collect();
-        Names(known, preds)
+        let generic = (program.functions.iter())
+            .filter(|f| !f.type_params.is_empty() && f.ret == Type::Bool && !f.params.is_empty())
+            .map(|f| {
+                let params = f.type_params.iter().map(|p| p.name.to_string());
+                let types = f.params.iter().map(|p| p.ty.clone());
+                Generic(f.name.clone(), params.collect(), types.collect())
+            })
+            .collect();
+        Names(known, preds, generic)
+    }
+
+    /// The type arguments of a clause's call `name(..)` that writes none, as `args`, the
+    /// types of its arguments that are names, give them. None where they leave one open.
+    pub fn solve(
+        &self,
+        name: &str,
+        args: impl Iterator<Item = Option<Type>>,
+    ) -> Option<Vec<crate::ast::Bound>> {
+        let Generic(_, params, types) = self.2.iter().find(|g| g.0 == name)?;
+        let mut sub = std::collections::HashMap::new();
+        for (p, a) in types.iter().zip(args) {
+            if let Some(a) = a {
+                crate::types::solve_param(p, &a, &mut sub);
+            }
+        }
+        params.iter().map(|p| sub.get(p).cloned()).collect()
     }
 
     /// Whether the function linked as `name` is an order predicate: a fact

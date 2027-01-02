@@ -786,13 +786,15 @@ fn atom_of(
             type_args,
             args,
             ..
-        } => (
-            Head::Call(
-                name.clone(),
-                type_args.iter().cloned().map(Into::into).collect(),
-            ),
-            args.iter().collect(),
-        ),
+        } => {
+            let given = match type_args.as_slice() {
+                [] => orders.solve(name, args.iter().map(|a| named_type(of, a))),
+                _ => None,
+            };
+            let given =
+                given.unwrap_or_else(|| type_args.iter().cloned().map(Into::into).collect());
+            (Head::Call(name.clone(), given), args.iter().collect())
+        }
         Expr::Binary { op, lhs, rhs, .. } => (Head::Compare(*op), vec![&**lhs, &**rhs]),
         _ => return Ok(None),
     };
@@ -800,6 +802,19 @@ fn atom_of(
         .map(|a| term(of, a, decls))
         .collect::<Result<_, _>>()?;
     Ok(Some(Opaque { neg, head, args }))
+}
+
+/// The type of `e`, a name of the clause `of` or `old(..)` of one.
+fn named_type(of: Of, e: &Expr) -> Option<Type> {
+    let (name, old) = match e {
+        Expr::Var { name, .. } => (name, false),
+        Expr::Call { name, args, .. } if name == OLD => match args.as_slice() {
+            [Expr::Var { name, .. }] => (name, true),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    Some(sibling(of, name, old).ok()?.1.clone())
 }
 
 /// `e` as an argument of an opaque atom of the clause `of`: an element
