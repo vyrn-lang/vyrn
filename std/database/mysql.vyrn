@@ -636,6 +636,13 @@ fn hasCode(e: SqlError, code: String) -> Bool {
 /// Runs the query `q` on `line`.
 fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
     let text = q.marked("?", false)
+    // The server would run it outside the transaction, where nothing undoes it.
+    if line.state == 'E' && text != "ROLLBACK" {
+        return Err(SqlRefused {
+            code: deadlock().toString(),
+            why: "a deadlock undid the transaction, so no more of it runs",
+        })
+    }
     if q.values.length > 65535 {
         return Err(SqlRefused {
             code: "1390",
@@ -1427,4 +1434,33 @@ test "a query that its task gave up is stopped on the server" {
         panic("nothing stops the query")
     }
     assertEq(String.fromBytesOr((heard ?? []).slice(5), ""), "KILL QUERY 1")
+}
+
+test "after a deadlock no query of the transaction runs" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let Ok(wire) = await openWire("127.0.0.1", l.port) else {
+        panic("no connection")
+    }
+    let b: Array<UInt8> = [255, 189, 4]
+    let mut line = Line {
+        wire: wire,
+        came: Inbox { bytes: b, at: 0 },
+        known: [:],
+        state: 0,
+        used: Duration.nanos(0),
+        key: [],
+    }
+    let e = refusal(line, Message { at: 0, end: 3, number: 1 }, 'T')
+    assert(hasCode(e, "1213"))
+    // The server never answers, so a query that is sent waits.
+    let next = await timeout(Duration.millis(100), fork lastOf(line))
+    assert(next ?? "" =~ "a deadlock undid the transaction.*")
+}
+
+/// What `line` answers to one more query.
+fn lastOf(line: consume Line) -> String {
+    let mut l = line
+    return told(await ran(l, sql"INSERT INTO t VALUES (1)"))
 }
