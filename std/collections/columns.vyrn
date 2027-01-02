@@ -34,6 +34,12 @@ export gen fn columns(t: TypeCode, iface: ModuleInterface) -> Code {
                 + "`, which is no record type, so there is nothing to lay out.",
         )
     }
+    if t.info.shape[0].members.length == 0 {
+        panic(
+            "std/collections/columns: `@columns` sits on `" + t.info.name
+                + "`, which has no field, so there is no column to lay out.",
+        )
+    }
     return columnsOf(t)
 }
 
@@ -64,10 +70,12 @@ gen fn columnsOf(t: TypeCode) -> Code {
         if f.name != t.info.shape[0].members[0].name {
             rule.push(vyrn"\{first}.length == \{col}.length")
         }
-        names.push(vyrn"\{col}: \{col}")
+        // A local named after its field could hide `capacity`.
+        let held = name("column\{names.length}")
+        names.push(vyrn"\{col}: \{held}")
         empty.push(vyrn"""
-            let mut \{col}: \{ty} = []
-            \{col}.reserve(capacity)
+            let mut \{held}: \{ty} = []
+            \{held}.reserve(capacity)
             """)
         pushes.push(vyrn"c.\{col}.push(v.\{col}.copy())")
         reads.push(vyrn"\{col}: c.\{col}[i].copy()")

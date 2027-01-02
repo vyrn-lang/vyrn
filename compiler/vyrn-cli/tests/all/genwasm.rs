@@ -1355,3 +1355,45 @@ fn a_report_shows_its_path_whole_and_no_control_character() {
         "{said}"
     );
 }
+
+/// A field may be named as what the generator writes beside it.
+#[test]
+fn columns_of_a_field_named_capacity_run() {
+    let dir = common::scratch("columns-names");
+    let source =
+        "import { columns } from \"std/collections/columns\"\nimport { print } from \"std/io\"\n\
+        @columns\ntype Tank = { capacity: Int64, c: Int64, v: String, i: Int64, column1: Bool }\n\
+        fn main() -> Int64 {\n    let mut t = tankColumns(4)\n    \
+        pushTank(t, Tank { capacity: 1, c: 2, v: \"x\", i: 3, column1: true })\n    \
+        print(tankAt(t, 0))\n    return 0\n}\n";
+    std::fs::write(dir.join("m.vyrn"), source).unwrap();
+    let out = common::vyrn()
+        .args(["run", "m.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert_eq!(
+        common::norm(&out.stdout),
+        "Tank { capacity: 1, c: 2, v: x, i: 3, column1: true }\n",
+        "{}",
+        common::norm(&out.stderr)
+    );
+}
+
+#[test]
+fn columns_of_a_record_with_no_field_say_why() {
+    let dir = common::scratch("columns-empty");
+    let source = "import { columns } from \"std/collections/columns\"\n\
+        @columns\ntype Nothing = {}\nfn main() -> Int64 { return 0 }\n";
+    std::fs::write(dir.join("m.vyrn"), source).unwrap();
+    let out = common::vyrn()
+        .args(["check", "m.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    let said = common::norm(&out.stderr);
+    assert!(
+        said.contains("`Nothing`, which has no field, so there is no column to lay out."),
+        "{said}"
+    );
+}
