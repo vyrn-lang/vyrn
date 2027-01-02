@@ -104,6 +104,10 @@ fn isNumber(a: Amount) -> Bool {
     return a.whole.byteLength > 0 && a.whole[0] >= '0' && a.whole[0] <= '9'
 }
 
+fn isZero(a: Amount) -> Bool {
+    return trimmed(a.whole + a.part, 0) == ""
+}
+
 /// `whole` without the zeros it starts with, down to one digit.
 fn leading(whole: String) -> String {
     let mut i = 0
@@ -326,7 +330,7 @@ export to "std/i18n" fn written(
     least: Int64,
     sign: String,
 ) -> String {
-    let zero = trimmed(a.whole + a.part, 0) == ""
+    let zero = isZero(a)
     let digits = if isNumber(a) { grouped(a, m, least) } else { a.whole.copy() }
     let minus = a.negative
         && sign != "never"
@@ -364,9 +368,9 @@ fn plain(figures: String, least: Int64, most: Int64, mode: String) -> String {
     return shown(rounded(amount(figures), least, most, mode))
 }
 
-/// The digits of `a` with no marks of a language: `-1234.5`.
+/// The digits of `a` with no marks of a language: `-1234.5`. A zero has no sign.
 export to "std/i18n" fn shown(a: Amount) -> String {
-    return (if a.negative { "-" } else { "" }) + a.whole
+    return (if a.negative && !isZero(a) { "-" } else { "" }) + a.whole
         + (if a.part == "" { "" } else { "." + a.part })
 }
 
@@ -376,6 +380,7 @@ test "a number is read with an exponent and without" {
     assertEq(shown(amount("2.5e-7")), "0.00000025")
     assertEq(shown(amount("NaN")), "NaN")
     assertEq(shown(amount("-inf")), "-\u{221e}")
+    assertEq(shown(amount("-0.0")), "0")
 }
 
 test "a number rounds to its places" {

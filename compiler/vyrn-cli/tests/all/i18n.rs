@@ -816,6 +816,20 @@ fn what_is_no_number_has_the_plural_other() {
     assert_eq!(out.unwrap(), "other other other many few\n");
 }
 
+/// The key `0` holds for a zero with a sign, which a calculation gives.
+#[test]
+fn a_zero_with_a_sign_is_the_key_0() {
+    let out = printed(
+        "zero",
+        &[(
+            "en",
+            r#"{ "n": ".input {$n :number} .match $n 0 {{none}} * {{some}}", "i": ".input {$n :integer} .match $n 0 {{none}} * {{some}}" }"#,
+        )],
+        "fn main() -> Int64 { print(\"\\{t.n(-0.0)} \\{t.i(-0.4)} \\{t.n(-0.4)}\") return 0 }\n",
+    );
+    assert_eq!(out.unwrap(), "none none some\n");
+}
+
 /// A program over `./signup` and its locales, where `edit` changes the two files first.
 fn signed_up(tag: &str, edit: fn(String) -> String) -> Result<String, String> {
     let dir = scratch(tag);
