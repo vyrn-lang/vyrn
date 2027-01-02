@@ -88,6 +88,9 @@ pub struct Wasi {
     dirs: HashMap<i32, Vec<(Vec<u8>, u8)>>,
     next_fd: i32,
     started: std::time::Instant,
+    /// How far the clocks the guest reads are ahead of the real ones: the time of the timers a
+    /// virtual clock did not wait out.
+    ahead: std::time::Duration,
     /// Set by [`instantiate`] before `_start` runs.
     pub mem: Option<Memory>,
 }
@@ -101,6 +104,11 @@ impl Wasi {
     /// When the guest's monotonic clock began.
     pub fn started(&self) -> std::time::Instant {
         self.started
+    }
+
+    /// Puts the clocks the guest reads `ahead` of the real ones.
+    pub fn skip_to(&mut self, ahead: std::time::Duration) {
+        self.ahead = ahead;
     }
 
     /// Lets the monotonic clock count on from another guest's start.
@@ -137,6 +145,7 @@ impl Wasi {
             dirs: HashMap::new(),
             next_fd: PREOPEN_FD + 1,
             started: std::time::Instant::now(),
+            ahead: std::time::Duration::ZERO,
             mem: None,
         }
     }
@@ -907,15 +916,15 @@ fn link<X: 'static, A: Address>(
         "clock_time_get",
         |mut caller: Caller<'_, Guest<X>>, id: i32, _precision: i64, out: A| -> i32 {
             let (data, host) = guest(&mut caller);
-            let nanos = match id {
+            let real = match id {
                 // realtime
                 0 => std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.as_nanos() as u64)
-                    .unwrap_or(0),
+                    .unwrap_or_default(),
                 // monotonic, process_cputime, thread_cputime: one steady clock
-                _ => host.started.elapsed().as_nanos() as u64,
+                _ => host.started.elapsed(),
             };
+            let nanos = (real + host.ahead).as_nanos() as u64;
             match wr64(data, out.at(), nanos) {
                 Some(()) => SUCCESS,
                 None => BADF,

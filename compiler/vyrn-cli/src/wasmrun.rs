@@ -203,6 +203,8 @@ struct Waits {
     start: std::time::Instant,
     /// The logical clock, in milliseconds since `start`.
     now: u64,
+    /// The milliseconds of the timers the virtual clock did not wait out.
+    skipped: u64,
     /// The id the next operation takes.
     next: i64,
     /// Each pending timer's deadline and id.
@@ -252,6 +254,7 @@ impl Waits {
             wall: !run.virtual_clock,
             start: std::time::Instant::now(),
             now: 0,
+            skipped: 0,
             next: 1,
             due: Vec::new(),
             fetches: BTreeSet::new(),
@@ -326,7 +329,8 @@ impl Waits {
         let limit = limit.into_iter().chain(left).min();
         if let Some(w) = self.replay.as_mut().and_then(|r| r.pop()) {
             if let Some(i) = self.due.iter().position(|d| d.1 == w.id) {
-                self.now = self.due.remove(i).0;
+                let at = self.due.remove(i).0;
+                self.skip(at);
             } else if !self.fetches.remove(&w.id) {
                 return Err(format!("a replayed wake names no pending wait: {}", w.id));
             }
@@ -338,9 +342,11 @@ impl Waits {
             return Ok(Next::Wake(self.deliver(id, 1, None)));
         }
         let timer = (0..self.due.len()).min_by_key(|&i| self.due[i]);
+        let mut waited = self.wall;
         if !self.fetches.is_empty() {
             // A socket's peer keeps no virtual clock, so a timer takes its time beside one.
             let real = self.wall || self.net.sockets_wait();
+            waited = real;
             let began = std::time::Instant::now();
             let from = if self.wall { self.real() } else { self.now };
             let left = timer
@@ -373,8 +379,17 @@ impl Waits {
         }
         std::thread::sleep(left);
         let (at, id) = self.due.remove(i);
-        self.now = at;
+        match waited {
+            true => self.now = at,
+            false => self.skip(at),
+        }
         Ok(Next::Wake(self.deliver(id, 0, None)))
+    }
+
+    /// Moves the clock to the deadline `at` of a timer that was not waited out.
+    fn skip(&mut self, at: u64) {
+        self.skipped += at.saturating_sub(self.now);
+        self.now = at;
     }
 
     /// Records the completion of operation `id`, status 1 where it is cancelled, with a
@@ -408,7 +423,10 @@ fn next_wake(store: &mut Store<Host>, inst: &wasmtime::Instance) -> wasmtime::Re
         }
         limit = Some(limit.map_or(entries::LOOK, |l| l.min(entries::LOOK)));
     }
-    (store.data_mut().x.waits.fire(limit)).map_err(wasmtime::Error::msg)
+    let host = store.data_mut();
+    let next = host.x.waits.fire(limit).map_err(wasmtime::Error::msg)?;
+    (host.wasi).skip_to(std::time::Duration::from_millis(host.x.waits.skipped));
+    Ok(next)
 }
 
 /// Keeps the profile of a module that listens, if it is due ([`Record`]). Returns how long until

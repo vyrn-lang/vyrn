@@ -99,7 +99,8 @@ later deadline: a loop of work and `sleep(Duration.millis(10))` keeps its rate, 
 once when it falls behind. So the order of wakes is `vyrn test`'s on every
 host and machine. A reply is delivered when it arrives, and now becomes its
 arrival. `vyrn test` delivers every pending reply, in start order, before the
-next timer, so a request takes no time there.
+next timer, so a request takes no time there. It waits no timer out, and `now()` and
+`monotonic()` move by its time.
 
 A `gen fn` generator also runs as compiled wasm, in the same embedded engine,
 while the program loads.

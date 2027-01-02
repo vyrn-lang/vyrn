@@ -1387,3 +1387,23 @@ fn the_free_audit_looks_after_the_tests_of_a_file() {
     assert!(!passed && said.contains("never freed"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A timer is not waited out, and both clocks a program reads move by its time.
+#[test]
+fn the_clocks_move_with_a_timer() {
+    let source = r#"
+import { assert } from "std/assert"
+import { sleep } from "std/task"
+import { monotonic, now } from "std/time"
+import { Duration } from "std/time/duration"
+
+test "an hour" {
+    let (a, w) = (monotonic(), now())
+    await sleep(Duration.hours(1))
+    assert((monotonic() - a).toMillis() >= 3600000)
+    assert(now() - w >= 3600000)
+}
+"#;
+    let (code, out) = tested("clocks_move.vyrn", source, &[]);
+    assert_eq!(code, Some(0), "{out}");
+}
