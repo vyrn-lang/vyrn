@@ -50,6 +50,7 @@
 - [std/gpu/kernel-tests](std/gpu/kernel-tests.md) — Shared kernels that test a device: each gives what the CPU gives, or its name is returned.
 - [std/gpu/kernels](std/gpu/kernels.md) — A device that runs one function over many indexes, and the CPU's threads as one.
 - [std/gpu/matrix-tiles](std/gpu/matrix-tiles.md) — Integer matrix tiles: `mmaInt8` and `mmaUInt8`, the CPU oracle a GPU tile
+- [std/gpu/rearrange](std/gpu/rearrange.md) — Running folds, filters and sorts of arrays on a device, which stay there. Each is a `parallel`
 - [std/gpu/spirv](std/gpu/spirv.md) — A translator to SPIR-V, the form a Vulkan device takes a kernel in.
 - [std/gpu/wgsl](std/gpu/wgsl.md) — Kernels in WGSL, the language of a web page's GPU.
 - [std/graphics/draw](std/graphics/draw.md) — Draws boxes, outlines, shadows, pictures and text into pixels, by a GPU or by threads.

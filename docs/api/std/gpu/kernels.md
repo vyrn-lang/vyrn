@@ -5,7 +5,7 @@ A device that runs one function over many indexes, and the CPU's threads as one.
 ## Kernels
 
 ```vyrn
-protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn scan(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>; fn filter(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>; fn sort(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>; fn lanes(self, n: Int64) -> Turns }
+protocol Kernels { fn fill(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Array<T>; fn map(self, xs: Array<T>, f: fn(T) -> R effects trap + lane) -> Array<R>; fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>; fn start(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> Started<T>; fn send(self, xs: consume Array<T>) -> DeviceArray<T>; fn reduceKept(self, xs: DeviceArray<T>, zero: T, f: fn(T, T) -> T effects trap) -> T; fn reduceLanes(self, n: Int64, of: fn(Int64) -> T effects trap + lane, zero: T, f: fn(T, T) -> T effects trap) -> T; fn lanes(self, n: Int64) -> Turns }
 ```
 
 A device that computes arrays by one function of an index or an element. Each
@@ -21,9 +21,9 @@ device gives the same results.
 
 ### `fn reduce(self, xs: Array<T>, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
-`xs` folded by `f` from `zero`: each run of 256 elements from its first,
-then `zero` and those answers in order. So a rounding `f` gives one answer
-on every device, and an associative `f` the fold of `xs`.
+`xs` folded by `f` from `zero`: each 8 elements from their first, each
+32 of those answers, and then `zero` and the answers so far in order. So a rounding
+`f` gives one answer on every device, and an associative `f` the fold of `xs`.
 
 ### `fn keep(self, n: Int64, f: fn(Int64) -> T effects trap + lane) -> DeviceArray<T>`
 
@@ -42,20 +42,10 @@ elements. The CPU's threads, and a group of devices, are done when it returns.
 
 `reduce` of an array on the device, which stays there.
 
-### `fn scan(self, xs: DeviceArray<T>, f: fn(T, T) -> T effects trap) -> DeviceArray<T>`
+### `fn reduceLanes(self, n: Int64, of: fn(Int64) -> T effects trap + lane, zero: T, f: fn(T, T) -> T effects trap) -> T`
 
-The running folds of `xs` by `f`: element `i` of the answer is `xs[0]` to `xs[i]`
-folded. Where `f` rounds, each device still gives one answer: a run of 64 elements
-folds from its first, and the answers of the runs before it are scanned the same way.
-
-### `fn filter(self, xs: DeviceArray<T>, f: fn(T) -> Bool effects trap) -> DeviceArray<T>`
-
-The elements of `xs` that `f` holds for, in order.
-
-### `fn sort(self, xs: DeviceArray<Elem<O>>) -> DeviceArray<Elem<O>>`
-
-The elements of `xs` in the order `O` of `std/sorting`, such as `Asc<Person, age>`.
-Two that tie stay in the order they had.
+`reduce` of the values `of(0)` to `of(n - 1)`, each computed where it is folded, so no
+array of them is made: `dev.reduceLanes(n, i -> xs[i] * ys[i], 0, (a, b) -> a + b)`.
 
 ### `fn lanes(self, n: Int64) -> Turns`
 
@@ -151,6 +141,18 @@ fn DeviceArray.get<T>(self: DeviceArray<T>, i: Int64) -> T
 
 Element `i`, which comes back by itself if the device alone has the array.
 
+## DeviceArray.share
+
+```vyrn
+fn DeviceArray.share<T>(self: DeviceArray<T>) -> Result<SharedMemory, String>
+```
+
+Opens the array's memory to another graphics or compute API on the same GPU, such as
+OpenGL, CUDA or a second user of Vulkan, which then reads and writes the elements with no
+copy. The first call moves the array once to memory that can be shared. Later loops change
+the elements in that memory. Nothing orders the two APIs: wait for the other one before a
+kernel reads the array.
+
 ## DeviceArray.toArray
 
 ```vyrn
@@ -158,6 +160,27 @@ fn DeviceArray.toArray<T>(consume self: DeviceArray<T>) -> Array<T>
 ```
 
 The elements as an array of the program's, and the end of the device's hold.
+
+## SharedMemory
+
+```vyrn
+type SharedMemory = { handle: Int64, bytes: Int64, device: String }
+```
+
+Memory of a GPU that another API can open. Its elements lie as in an array of the program's.
+
+### `handle: Int64`
+
+A descriptor of a file, or on Windows a `HANDLE`. The API that opens it takes it over: call
+`share` again for a second one.
+
+### `bytes: Int64`
+
+The bytes to open, which may be more than the elements take.
+
+### `device: String`
+
+The `id` of the GPU's `DeviceInfo`, by which the other API finds the same GPU.
 
 ## Started
 
@@ -208,8 +231,8 @@ The elements, if none was written twice. Otherwise the program stops.
 fn reduceSize() -> Int64
 ```
 
-How many elements a device folds in one run of `reduce`. The answer depends on
-it if `f` rounds.
+How many elements a device folds in one run of `reduce`: it folds each 8 of them from their
+first, and then the answers in order. The answer depends on it if `f` rounds.
 
 ## reduceRuns
 
@@ -217,7 +240,7 @@ it if `f` rounds.
 fn reduceRuns<T>(xs: Array<T>, from: Int64, out: consume Array<T>, f: fn(T, T) -> T effects alloc + trap + unbounded) -> Array<T>
 ```
 
-Each run of `xs` from element `from` on folded by `f` from its first, after `out`.
+Each run of `xs` from element `from` on folded by `f`, as `reduceSize` says, after `out`.
 
 ## reduceEnd
 

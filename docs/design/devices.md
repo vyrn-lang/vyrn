@@ -146,8 +146,8 @@ driver does not promise it, and a `Float32` kernel on a `Gpu` is refused by
 `Float32`, so `Gpu.open<Float16>()` finds it. There the operators of `Float16` are
 instructions of the GPU. On that T4 they made a kernel of 1,000 operations on each of
 4,000,000 numbers take 7 ms, against 112 ms as `std/narrow-numbers` computes them, and a sum of
-256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each run of 256
-elements from its first, then `zero` and the runs' answers in order. So a sum of
+256 products 17 ms against 93. A division has no exact instruction and is refused. `reduce` has one fixed order on every device: each 8
+elements from their first, each 32 of those answers, then `zero` and the answers so far in order. So a sum of
 `Float32` is one value, though not the one of a fold from left to right. Precision is the element's type, `Tensor<Float16>`, and
 nothing converts down unasked.
 
@@ -164,6 +164,24 @@ let sum = await dev.reduceKept(b, 0, (x, y) -> x + y)
 let first = await b.get(0)                       // one element comes back
 let all = await b.toArray()                      // every element comes back
 ```
+
+Write steps that only feed the next one as one function, and no array between them is made:
+
+```vyrn
+let sum = await dev.reduceLanes(n, i -> xs[i] * ys[i], 0, (a, b) -> a + b)
+```
+
+From 1,048,576 elements on, a fold is two kernels: one folds each 8 elements, and the next each 32 of
+its answers. Lanes that run at once are side by side, and with 8 elements each they read memory that
+is side by side too. One kernel whose lanes read 256 elements each is the other form, with the same
+order and so the same answer. Best of 11 on a Tesla T4 on 2027-01-02, in microseconds, in a trial that
+folds `Int32`. "Kept first" is `keep` of the products and then `reduceKept` in one kernel:
+
+| Elements | Sum, 256 a lane | Sum, 8 and 32 | Products, 256 a lane | Products, 8 and 32 | Products, kept first |
+|---|---|---|---|---|---|
+| 100,000 | 54 | 55 | 85 | 56 | 81 |
+| 1,000,000 | 88 | 92 | 165 | 157 | 161 |
+| 10,000,000 | 1,453 | 557 | 7,709 | 907 | 2,124 |
 
 `a[i]` is for kernels. Elsewhere the element may be on the device alone, so the program would
 stand still until it is back, and a web page cannot do that. The compiler refuses it there:
