@@ -4275,7 +4275,7 @@ impl<'a> Builder<'a> {
                 let mid = e.id();
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
-                let owns = self.owns_boxes(scrutinee, mid, consuming);
+                let owns = self.owns_boxes(scrutinee, mid, (&sv, consuming));
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
                 for (i, arm) in arms.iter().enumerate() {
@@ -7214,12 +7214,14 @@ impl<'a> Builder<'a> {
 
     /// Whether a construct owns the boxes its binders come out of
     /// ([`St::Switch`]'s `owns`): it took a named scrutinee, or it switches
-    /// on a value the frame made.
-    fn owns_boxes(&self, e: &'a Expr, site: NodeId, consuming: bool) -> bool {
+    /// on a value the frame made. A branch may yield a part of another value, and the
+    /// value `v` it made is then a borrow.
+    fn owns_boxes(&self, e: &'a Expr, site: NodeId, (v, consuming): (&Val, bool)) -> bool {
         // A value the frame releases whole after the construct, or after the last
         // read of what the construct lent, frees its boxes then.
         let whole = || self.ty_of(e).is_ok_and(|t| self.kept_whole(&t));
-        consuming || self.made_scrutinee(e) && !self.seed.contains(&site.made()) && !whole()
+        let made = || self.made_scrutinee(e) && !self.borrows(v);
+        consuming || made() && !self.seed.contains(&site.made()) && !whole()
     }
 
     /// Whether the frame made the value a construct switches on: anything but
@@ -7411,12 +7413,11 @@ impl<'a> Builder<'a> {
     /// moved into the arms' binders and the boxes were freed there. Where it
     /// did not, the binders borrowed and the value is released whole. Records
     /// the candidate; only a site [`last_owner`] seeded takes.
+    /// A value that is a borrow in the first build may be the frame's in the second
+    /// ([`Cand::Elem`]), so the candidate is recorded for both.
     fn taken_by(&mut self, t: Name, construct: NodeId) -> bool {
-        if !self.body.names[t.index()].releases {
-            return false;
-        }
         self.body.cands.push((construct, t, Cand::Switch));
-        self.seed.contains(&construct)
+        self.body.names[t.index()].releases && self.seed.contains(&construct)
     }
 
     /// [`Builder::taken_by`] at a `for`: whether the loop is the last owner of
@@ -8205,7 +8206,7 @@ impl<'a> Builder<'a> {
         let tid = d.id();
         let res = self.temp(ret.clone(), line);
         let (sv, consuming) = self.scrutinee(recv, tid, Takes::Never, false, out)?;
-        let owns = self.owns_boxes(recv, tid, consuming);
+        let owns = self.owns_boxes(recv, tid, (&sv, consuming));
         let mut arms = Vec::new();
         for tag in [0u32, 1] {
             let mut body = Vec::new();
@@ -11206,7 +11207,7 @@ impl<'a> Builder<'a> {
                 let (sv, consuming) =
                     self.scrutinee(scrutinee, mid, Takes::of(e), rebuilds(e), out)?;
                 let entry = self.frame.entry.take();
-                let owns = self.owns_boxes(scrutinee, mid, consuming);
+                let owns = self.owns_boxes(scrutinee, mid, (&sv, consuming));
                 let outer = self.body.names.len();
                 let held = self.frame.held.len();
                 let mut core_arms = Vec::new();
@@ -11298,7 +11299,7 @@ impl<'a> Builder<'a> {
                 let tid = e.id();
                 let res = self.temp(ty, *line);
                 let (sv, consuming) = self.scrutinee(expr, tid, Takes::Never, false, out)?;
-                let owns = self.owns_boxes(expr, tid, consuming);
+                let owns = self.owns_boxes(expr, tid, (&sv, consuming));
                 let decls = self.proto.types();
                 // An intrinsic impl tests the tag; any other asks its own.
                 let r = vyrn_frontend::types::resolve(&ity, &decls);
@@ -11627,7 +11628,8 @@ impl<'a> Builder<'a> {
             ],
             consuming: false,
             carries: false,
-            owns,
+            // Each arm releases the operand whole, and binds no part of it.
+            owns: false,
             site: tid,
             line,
         });
