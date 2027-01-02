@@ -401,7 +401,7 @@ test "every program of the main page is there, and a refused one says why" {
 test "what the opening shows has a group of its own on the page" {
     let page = document()
     for c in page.claims {
-        assert(page.groups.some(g -> g.id == c.group))
+        assert(page.groups.any(g -> g.id == c.group))
         assert(c.lines.length > 0)
     }
 }
