@@ -199,8 +199,8 @@ typedef NTSTATUS(NTAPI* drop_t)(HANDLE, PIO_STATUS_BLOCK, PIO_STATUS_BLOCK);
 /* `ProcessSocketNotifications` and its structure, from Windows 11 on. It tells of a
    socket that has bytes at every wait, so a connection is named once and no wait for its
    next bytes is a call of its own. A change of what it tells has to wait for an answer
-   that the last one is through, so it is asked for bytes alone, and never again once it
-   was stopped. */
+   that the last one is through, so it is asked for what a read waits for, bytes and the
+   other side's end, and never again once it was stopped. */
 struct notice {
     SOCKET s;
     void* key;
@@ -208,7 +208,7 @@ struct notice {
     UINT8 what, how;
     DWORD failed;
 };
-enum { TELL_BYTES = 1, TELL_START = 1, TELL_STOP = 2, TELL_ALWAYS = 2 | 4 };
+enum { TELL_BYTES = 1, TELL_END = 4, TELL_START = 1, TELL_STOP = 2, TELL_ALWAYS = 2 | 4 };
 typedef DWORD(WINAPI* tell_t)(HANDLE, UINT32, struct notice*, UINT32, ULONG, OVERLAPPED_ENTRY*, UINT32*);
 static tell_t g_tell;
 static ask_t g_ask;
@@ -240,7 +240,7 @@ static void open_news(void) {
     g_drop = (drop_t)of_nt("NtCancelIoFileEx");
     g_port = CreateIoCompletionPort(g_driver, NULL, 0, 1);
     if (!g_port) no_news("the port", (long)GetLastError());
-    if (!getenv("VYRN_TRY_OLD")) g_tell = (tell_t)(void*)GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "ProcessSocketNotifications");
+    g_tell = (tell_t)(void*)GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "ProcessSocketNotifications");
     SetFileCompletionNotificationModes(g_driver, FILE_SKIP_SET_EVENT_ON_HANDLE);
 }
 
@@ -263,7 +263,7 @@ static NTSTATUS ask(struct news* a) {
 
 /* Starts or stops the telling of `s`. Returns whether Windows took it. */
 static int tell_of(sock_t s, UINT8 what) {
-    struct notice n = {s, (void*)s, TELL_BYTES, what, TELL_ALWAYS, 0};
+    struct notice n = {s, (void*)s, TELL_BYTES | TELL_END, what, TELL_ALWAYS, 0};
     return g_tell && !g_tell(g_port, 1, &n, 0, 0, NULL, NULL) && !n.failed;
 }
 

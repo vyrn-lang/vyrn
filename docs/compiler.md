@@ -1425,8 +1425,10 @@ to wait says for what, and the event loop waits for all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
 or its time came. A native program hears only of the sockets with news, so a silent
 connection costs it nothing. On Linux (`epoll`) and macOS (`kqueue`) it names each
-socket to the system once. On Windows each operation that waits leaves one request
-with the driver of the system's sockets (AFD), which answers at a completion port.
+socket to the system once. On Windows 11 it does so too for the
+sockets it reads (`ProcessSocketNotifications`). Every other wait there, and each one on
+Windows 10, leaves one request with the driver of the system's sockets (AFD). Both
+answer at a completion port.
 The embedded host hands the whole list to `poll` each time. So a connection that waits costs no thread, a read waits beside
 a write, and a cancelled read leaves its bytes for the next. While replies are
 there, the loop polls once for each batch the last poll found and 16 replies more,
