@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest, windows-11-arm]
     defaults: &bash
       run:
         shell: bash
@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest]
+        os: [windows-latest]
     defaults: *bash
     steps:
       # actions/checkout@v7.0.1
@@ -71,4 +71,4 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then bun="$(cygpath -m "$(npm root -g)")/bun/bin/bun.exe"; py=python; fi
           which go || brew install --quiet go
           go build -o load.exe try/load.go
-          "$py" try/server.py ./load.exe 5 3 "now=bins/now.exe --port PORT" "OLD=bins/now.exe --port PORT" "node=node try/itemserver.node.js PORT" "bun=$bun try/itemserver.bun.js PORT"
+          "$py" try/server.py ./load.exe 5 3 "now=bins/now.exe --port PORT" "again=bins/now.exe --port PORT" "node=node try/itemserver.node.js PORT" "bun=$bun try/itemserver.bun.js PORT"
