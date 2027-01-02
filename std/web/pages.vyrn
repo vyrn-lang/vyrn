@@ -1522,13 +1522,7 @@ gen fn uiHelperCollisions(pages: Array<UiPageInfo>) -> Array<UiErr> {
 /// it clear of page and app names.
 gen fn uiFixedRuntime() -> Code {
     // A code quote, so this Vyrn is checked when std/web/pages compiles.
-    return vyrn"""fn uiRouteNone(o: Option<Response>) -> Bool {
-    return match o {
-        Some(r) => false,
-        None => true,
-    }
-}
-fn uiRouteReads(req: Request) -> Bool {
+    return vyrn"""fn uiRouteReads(req: Request) -> Bool {
     return req.method == "GET" || req.method == "HEAD"
 }
 fn uiRouteNoWrites() -> Response {
@@ -2368,9 +2362,15 @@ gen fn uiVyxRuntime(pages: Array<UiPageInfo>, layouts: Int64, errors: Int64) -> 
             }
             return out
         }
-        // Each page asks this, so it does not build the sheet.
+        // Each page asks this for each request, so it is asked of the components once.
+        let mut uiVyxStyledOnce: Option<Bool> = None
         fn uiVyxStyled() -> Bool {
-            return \{join(asks, vyrn" || ")}
+            if let Some(known) = uiVyxStyledOnce {
+                return known
+            }
+            let styled = \{join(asks, vyrn" || ")}
+            uiVyxStyledOnce = Some(styled)
+            return styled
         }
         fn uiVyxHead(h: consume Head) -> Head {
             return if uiVyxStyled() { sheetBefore(h, "/vyx.css") } else { h }
@@ -2401,8 +2401,8 @@ gen fn uiEmitRouteFn(
     }
     for order in uiDispatchOrder(pages) {
         body = body + vyrn"""
-            if uiRouteNone(hit) {
-                hit = \{uiNs("uiTry", order)}(req, segs)
+            if let Some(r) = \{uiNs("uiTry", order)}(req, segs) {
+                return r
             }
 
             """
@@ -2413,15 +2413,11 @@ gen fn uiEmitRouteFn(
         missing
     }
     let miss = vyrn"""
-        return match consume hit {
-            Some(r) => r,
-            None => \{none},
-        }
+        return \{none}
         """
     return vyrn"""
         export fn route(req: Request) -> Response {
             let segs = uiSegments(req.path)
-            let mut hit: Option<Response> = None
             \{body + miss}
         }
 

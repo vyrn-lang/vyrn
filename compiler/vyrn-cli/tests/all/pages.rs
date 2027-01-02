@@ -1849,3 +1849,58 @@ fn a_click_shows_the_nearest_error_page() {
         ]
     );
 }
+
+/// A request pays for the page that answers it, not for the pages the site has beside it.
+#[test]
+fn the_first_page_of_a_large_site_costs_what_it_costs_in_a_small_one() {
+    let dir = scratch("many");
+    for (site, pages) in [("few", 5), ("many", 200)] {
+        for k in 0..pages {
+            write(
+                &dir.join(format!("{site}/s{k}.vyx")),
+                &format!("<template>\n  <p>page {k}</p>\n</template>\n"),
+            );
+        }
+    }
+    write(
+        &dir.join("t.vyrn"),
+        r#"import { pages } from "std/web/pages"
+import { route as few } from pages("./few")
+import { route as many } from pages("./many")
+import { Request, Response } from "std/http"
+import { print, printError } from "std/io"
+import { monotonic } from "std/time"
+import { min } from "std/math"
+
+fn best(answer: fn(Request) -> Response) -> Int64 {
+    let req = Request { method: "GET", path: "/s0", query: "", headers: [:], body: [] }
+    let mut out = 1000000000000
+    for round in 0..9 {
+        let from = monotonic()
+        for k in 0..2000 {
+            if answer(req).status != 200 {
+                return -1
+            }
+        }
+        out = min(out, (monotonic() - from).toNanos())
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let small = best(few)
+    let large = best(many)
+    printError("\{small} \{large}")
+    print("\{small > 0 && large > 0 && large < 2 * small}")
+    return 0
+}
+"#,
+    );
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("t.vyrn"))
+        .output()
+        .expect("vyrn run");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "true\n", "{err}");
+}
