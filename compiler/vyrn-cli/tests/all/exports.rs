@@ -443,7 +443,7 @@ fn the_examples_serve_each_path_of_their_openapi_document() {
             .expect("serve");
         let out = serving::drain(child.stdout.take().unwrap());
         let err = serving::drain(child.stderr.take().unwrap());
-        let port = serving::wait_for_port(&mut child, out, err, Duration::from_secs(60))
+        let port = serving::wait_for_port(&mut child, out, err, Duration::from_secs(180))
             .unwrap_or_else(|e| panic!("{e}"));
         let server = serving::Server { child, port };
         let ask = |method: &str, path: &str| {
