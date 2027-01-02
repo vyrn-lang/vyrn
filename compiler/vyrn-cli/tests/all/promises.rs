@@ -322,3 +322,60 @@ fn main() -> Int64 {
         assert!(fixed.starts_with("017f22e2-79b0-7000-"), "{fixed}");
     }
 }
+
+/// A line that a `LogFile` cannot write is one line on standard error, whatever its path is.
+#[test]
+fn a_lost_log_line_is_one_line() {
+    let _end = deadline("a_lost_log_line_is_one_line", 120);
+    let dir = scratch("lostline");
+    let src = r#"import { logger, setLogging, Info, LogFile } from "std/log"
+fn main() -> Int64 {
+    setLogging(Info, LogFile { path: "none/a\n[INFO] b: forged" })
+    logger("a").info("lost")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        let out = c.output().expect("run it");
+        assert_eq!(
+            norm(&out.stderr),
+            "[INFO] a: lost (cannot find `none/a\\n[INFO] b: forged`)\n"
+        );
+    }
+}
+
+/// Three processes that log to one standard output tear no line. 17 lines of 241 bytes are one
+/// more than the buffer's 4096, so the last newline of each buffer is the byte that does not fit.
+#[cfg(unix)]
+#[test]
+fn processes_that_share_standard_output_tear_no_log_line() {
+    let _end = deadline("processes_that_share_standard_output", 120);
+    let dir = scratch("sharedlog");
+    let src = r#"import { logger, setLogging, Info, Stdout } from "std/log"
+fn main() -> Int64 {
+    setLogging(Info, Stdout)
+    let text = "y".repeat(230)
+    for _ in 0..40000 {
+        logger("a").info(text)
+    }
+    return 0
+}
+"#;
+    let line = format!("[INFO] a: {}", "y".repeat(230));
+    let log = dir.join("shared.log");
+    for mut c in both(&dir, src) {
+        std::fs::write(&log, "").unwrap();
+        let children: Vec<_> = (0..3)
+            .map(|_| {
+                let to = std::fs::OpenOptions::new().append(true).open(&log).unwrap();
+                c.stdout(to).spawn().expect("run it")
+            })
+            .collect();
+        for mut child in children {
+            assert!(child.wait().unwrap().success());
+        }
+        let said = std::fs::read_to_string(&log).unwrap();
+        let torn = said.lines().filter(|l| *l != line).count();
+        assert_eq!((said.lines().count(), torn), (120000, 0));
+    }
+}
