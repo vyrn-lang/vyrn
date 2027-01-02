@@ -551,7 +551,9 @@ uint32_t w2c_wasi__snapshot__preview1_fd_close(struct w2c_wasi__snapshot__previe
     struct desc* d = desc_of(fd);
     if (!d) return E_BADF;
     if (d->kind == 1) vh_close(d->fd);
-    d->kind = 0;
+    for (uint32_t i = 0; i < d->nents; i++) free(d->ents[i].name);
+    free(d->ents);
+    memset(d, 0, sizeof *d);
     return E_SUCCESS;
 }
 
