@@ -47,3 +47,9 @@ test("html outside the svg keeps the document namespace", () => {
   assert.equal(div.kids[0].ns, SVG, "the <svg> sibling");
   assert.equal(div.kids[1].ns, null, "the <p> that follows the svg");
 });
+
+test("the first of two attributes of one name counts, as in HTML", () => {
+  const a = renderTree({ El: ["a", [{ A: ["href", "/1"] }, { A: ["href", "/2"] }, { Cls: "x" }, { A: ["class", "y"] }], []] });
+  assert.equal(a.attrs.href, "/1");
+  assert.equal(a.attrs.class, "x");
+});

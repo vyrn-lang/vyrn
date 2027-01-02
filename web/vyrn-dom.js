@@ -95,19 +95,20 @@ function parseHtml(j, ns) {
 }
 
 function parseAttrs(list) {
-  const attrs = {}; // final DOM attribute name -> value
+  // Final DOM attribute name -> value. The first of a name counts, as in HTML.
+  const attrs = {};
+  const put = (name, value) => (attrs[name] ??= String(value));
   const events = []; // the event types the view handles on this element
   let key = null;
   for (const at of list) {
-    if ("Cls" in at) attrs["class"] = String(at.Cls);
-    else if ("Id" in at) attrs["id"] = String(at.Id);
+    if ("Cls" in at) put("class", at.Cls);
+    else if ("Id" in at) put("id", at.Id);
     else if ("A" in at) {
-      const [n, v] = at.A;
-      attrs[String(n)] = String(v);
+      put(...at.A);
     } else if ("On" in at) events.push(String(at.On));
     else if ("Key" in at) {
       key = String(at.Key);
-      attrs["data-key"] = key;
+      put("data-key", key);
     }
   }
   return { attrs, events, key };
