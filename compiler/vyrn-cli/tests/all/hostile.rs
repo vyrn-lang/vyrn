@@ -107,3 +107,24 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn a_stored_password_of_any_text() {
+    grows_with_its_text(
+        "hostile-password",
+        r#"import { hashCost, needsRehash } from "std/password""#,
+        &[
+            ("parts", r#""$".repeat(n)"#),
+            ("settings", r#""$argon2id$v=19$" + ",".repeat(n) + "$a$b""#),
+            (
+                "digits",
+                r#""$argon2id$v=19$m=" + "0".repeat(n) + "64,t=1,p=1$a$b""#,
+            ),
+            (
+                "salt and hash",
+                r#""$argon2id$v=19$m=64,t=1,p=1$" + "A".repeat(n) + "$" + "A".repeat(n)"#,
+            ),
+        ],
+        "if needsRehash(text, hashCost()) { 1 } else { 0 }",
+    );
+}
