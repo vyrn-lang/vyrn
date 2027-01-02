@@ -350,7 +350,13 @@ gen fn listOf(items: Array<Code>, of: String, steps: modify Array<Code>) -> Code
 }
 
 /// Reads the text of a page. A line keeps its 1-based number.
-fn readPage(src: String) -> PageText {
+fn readPage(file: String) -> PageText {
+    // Editors on Windows start a file with a byte order mark.
+    let src = if file.startsWith("\u{feff}") {
+        file.substring(3, file.byteLength)
+    } else {
+        file.copy()
+    }
     let lines = src.lines()
     let mut out = PageText { header: "", sections: [], faults: [] }
     if lines.length == 0 || lines[0].trimEnd() != "---" {

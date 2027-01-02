@@ -103,6 +103,7 @@ fn a_header_s_value_takes_more_lines_and_a_comment_may_follow_it() {
     assert_eq!(page("content-lines", text), want);
     let windows = text.replace('\n', "\r\n");
     assert_eq!(page("content-crlf", &windows), want);
+    assert_eq!(page("content-mark", &format!("\u{feff}{windows}")), want);
 }
 
 #[test]
