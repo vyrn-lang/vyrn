@@ -29,22 +29,30 @@ export type HeaderValue = String where isLine(value)
 /// Whether every byte of `s` is a letter, a digit or one of
 /// ``!#$%&'*+-.^_`|~``, and `s` is not empty (RFC 9110, section 5.6.2).
 fn isToken(s: String) -> Bool {
-    let marks = bytes("!#$%&'*+-.^_`|~")
-    for c in bytes(s) {
-        let word = c >= 48 && c <= 57 || c >= 65 && c <= 90 || c >= 97 && c <= 122
-        if !word && !marks.any(m -> m == c) {
+    let mut i = 0
+    while i < s.byteLength {
+        let word = match s[i] {
+            'a'..='z' | 'A'..='Z' | '0'..='9' => true,
+            '!' | '#'..='\'' | '*' | '+' | '-' | '.' | '^'..='`' | '|' | '~' => true,
+            _ => false,
+        }
+        if !word {
             return false
         }
+        i = i + 1
     }
     return s != ""
 }
 
 /// Whether no byte of `s` is a control character other than a tab.
 fn isLine(s: String) -> Bool {
-    for c in bytes(s) {
+    let mut i = 0
+    while i < s.byteLength {
+        let c = s[i]
         if c < 32 && c != 9 || c == 127 {
             return false
         }
+        i = i + 1
     }
     return true
 }
@@ -57,10 +65,15 @@ fn sameName(a: String, b: String) -> Bool {
 /// One header line of a response.
 export type Header = { export name: HeaderName, export value: HeaderValue }
 
+/// Whether `name: value` is a header line.
+export to "std/web/http-messages" fn isHeader(name: String, value: String) -> Bool {
+    return isToken(name) && isLine(value)
+}
+
 /// The header line `name: value`, or `None` if either is not one, as in
 /// text read off the wire.
 export fn headerOf(name: String, value: String) -> Option<Header> {
-    if isToken(name) && isLine(value) {
+    if isHeader(name, value) {
         return Some(Header { name: name.copy(), value: value.copy() })
     }
     return None

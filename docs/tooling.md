@@ -901,6 +901,23 @@ for headers and libraries, `link` holds names as `-l` takes them, and `define`
 holds macros, `NAME` or `NAME=VALUE`. A relative path starts at the manifest.
 Only the root project's `libraries` counts.
 
+A Rust library names its crates:
+
+```json
+"libraries": {
+  "regex": { "by": "std/foreign/rust", "crate": "regex@1.13", "sources": ["rust/spans.rs"] }
+}
+```
+
+`crate` holds each crate with its version as Cargo takes it, or with a folder, as in
+`mine@./rust`. `sources` are Rust files of the project, each a module whose public functions the
+program can call too. `use` brings in more paths, such as `regex::bytes::Regex`: the public items
+at the top of a crate are there without one. `features` turns on features of the first crate, or
+of another one as in `tokio/net`, and `link` is as for C. It needs Cargo and clang on `PATH`.
+
+The first build writes `<library>.cargo.lock` beside `vyrn.json`, which pins every crate by version
+and hash. Commit it. To take newer versions, delete it.
+
 `by` may name a module of the project, such as `"./zig"`, so a project can add a language.
 Such a module exports `gen fn library(lib: ForeignLibrary) -> Translation`, and `std/foreign`
 says what it gets and what it answers: the commands that build the library. They run on your

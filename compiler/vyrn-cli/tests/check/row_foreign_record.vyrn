@@ -7,5 +7,5 @@ extern "z" type nested = { at: after, xs: Array<Float32, 4>, inner: { x: Int64 }
 extern "z" type positive = { x: Int64 where value > 0 }
 extern "z" fn plain(c: rgb)
 extern "z" fn maybe(c: Option<after>)
-extern "z" fn many() -> Array<after>
+extern "z" fn many() -> Array<rgb>
 fn main() -> Int64 { return 0 }

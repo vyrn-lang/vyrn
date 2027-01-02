@@ -37,7 +37,8 @@
 - [std/files](std/files.md) — Files and directories: read, write, append to, copy, rename and remove a
 - [std/files/safe-writes](std/files/safe-writes.md)
 - [std/foreign](std/foreign.md) — How a program calls the libraries of another language.
-- [std/foreign/c](std/foreign/c.md) — Calls the C libraries of a program.
+- [std/foreign/c](std/foreign/c.md) — Builds the C libraries that `vyrn.json` names, and calls their functions.
+- [std/foreign/rust](std/foreign/rust.md) — Builds the Rust crates that `vyrn.json` names, and calls their functions.
 - [std/generator/checked-code](std/generator/checked-code.md) — A checked function as data, for a library that turns it into code of another machine.
 - [std/generator/code](std/generator/code.md) — The `Code` helpers a generator writes in Vyrn: list forms over code quotes.
 - [std/generator/contract](std/generator/contract.md) — Check a module against a module contract.

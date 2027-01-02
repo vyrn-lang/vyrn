@@ -1,0 +1,13 @@
+extern "z" type stream
+type mine = { at: Int64 }
+extern "z" impl stream {
+    fn new() -> stream
+    fn next(self, xs: Array<String>) -> Int64
+}
+extern "z" impl mine {
+    fn next(self) -> Int64
+}
+impl Owned for stream {
+    fn release(consume self) {}
+}
+fn main() -> Int64 { return 0 }

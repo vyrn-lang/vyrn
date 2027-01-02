@@ -120,4 +120,6 @@ fn main() -> Int64 {
 
 A program that calls C needs `clang` to build and to run with `vyrn run`. It cannot be built for WebAssembly.
 
+For a library in Rust, see [Rust crates](/guide/rust-crates.html).
+
 A dependency can only use C if your own `vyrn.json` allows it. See [Projects and dependencies](/tooling/projects.html#c).

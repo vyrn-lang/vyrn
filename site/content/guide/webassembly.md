@@ -66,5 +66,5 @@ Other types are not allowed in such a function. For a record, pass [JSON](/guide
 | `await sleep`, `fetch` | work |
 | files | return an error |
 | sockets, PostgreSQL, MySQL, Redis | are not available, and the module does not load |
-| C libraries, SQLite | the module does not build |
+| C libraries, Rust crates, SQLite | the module does not build |
 | `std/parallel` | runs the jobs one after another |

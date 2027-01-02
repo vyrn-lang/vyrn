@@ -73,7 +73,8 @@ fn main() {
     } else {
         "librustls_ffi.a"
     };
-    let lib = target.join("release").join(name);
+    let lib = out.join(name);
+    std::fs::write(&lib, with_own_names(&target.join("release").join(name))).expect("write TLS");
     // rustls-ffi's build script names its include directory (`links`).
     let include = std::env::var_os("DEP_RUSTLS_FFI_INCLUDE").expect("rustls-ffi names its headers");
     let header = Path::new(&include).join("rustls.h");
@@ -93,6 +94,49 @@ fn main() {
     // Names the cache entries, so a changed library, header or bundle names other ones.
     println!("cargo:rustc-env=VYRN_TLS_KEY={key:016x}");
     ready_hosts(&lib, Path::new(&include), &pem);
+}
+
+/// The library at `path` with names of its own for what its Rust code shares with every other
+/// Rust library: LTO leaves `rust_eh_personality` and two values of Rust's std beside its C
+/// functions, and a program that also holds a Rust library of its own would have them twice.
+///
+/// The last letter of each name changes, wherever the file says it, so nothing moves and the
+/// order of the names stays.
+fn with_own_names(path: &Path) -> Vec<u8> {
+    use object::read::{archive::ArchiveFile, File, Object, ObjectSymbol};
+    let mut lib = std::fs::read(path).expect("read TLS");
+    let archive = ArchiveFile::parse(&*lib).expect("TLS is an archive");
+    let mut shared: Vec<Vec<u8>> = Vec::new();
+    for member in archive.members() {
+        let member = member.expect("a member of TLS");
+        // The Rust code is one object. The others hold C, and assembly that Rust names.
+        if !member.name().starts_with(b"rustls_ffi-") {
+            continue;
+        }
+        let data = member.data(&*lib).expect("a member of TLS");
+        let object = File::parse(data).expect("an object of TLS");
+        for s in object.symbols() {
+            let name = s.name_bytes().expect("a name");
+            let own = name.strip_prefix(b"_").unwrap_or(name);
+            let shown = own.to_ascii_lowercase().starts_with(b"rustls_");
+            if s.is_definition() && s.is_global() && !s.is_weak() && !shown {
+                shared.push([name, b"\0"].concat());
+            }
+        }
+    }
+    for name in shared {
+        let last = name.len() - 2;
+        let mut from = 0;
+        while let Some(at) = find(&lib[from..], &name) {
+            lib[from + at + last] ^= 1;
+            from += at + name.len();
+        }
+    }
+    lib
+}
+
+fn find(of: &[u8], name: &[u8]) -> Option<usize> {
+    of.windows(name.len()).position(|w| w == name)
 }
 
 /// Windows loads every library an executable names before its first instruction, and USER32 took

@@ -28,8 +28,7 @@ _Static_assert(sizeof(void*) == 8, "a C pointer crosses as 64 bits");
 
 /* A text of the module as C takes one: in `small`, 256 bytes, where it fits,
    else in a block `vyrn_drop_text` frees; NULL where there is no memory for
-   it. The byte before the text says which it is. The caller checked that it holds
-   no NUL. */
+   it. The byte before the text says which it is. It holds no NUL. */
 VYRN_UNUSED static const char* vyrn_text(const unsigned char* p, uint64_t n, char* small) {
     char* to = n < 255 ? small : malloc(n + 2);
     if (!to) return 0;
@@ -44,15 +43,27 @@ VYRN_UNUSED static void vyrn_drop_text(const char** p) {
     if (*p && (*p)[-1]) free((char*)*p - 1);
 }
 
-/* A copy of the text `p`, or NULL for NULL, which stands until this thread's
-   next one: the module copies it before it calls C again. */
-VYRN_UNUSED static const char* vyrn_keep(const char* p) {
-    static _Thread_local char* kept;
-    free(kept);
-    size_t n = p ? strlen(p) + 1 : 0;
-    kept = p ? malloc(n) : 0;
-    if (p && !kept) abort();
-    return p ? memcpy(kept, p, n) : 0;
+VYRN_UNUSED static void vyrn_free(void* p, uint64_t count, uint64_t number) {
+    (void)count;
+    (void)number;
+    free(p);
+}
+
+/* Says at `to` where the text `p` stands, for the module to copy it. With `copied` the text may
+   lie in an argument that ends with the call, so it is a copy that `vyrn_free` frees; 0 if there
+   is no memory for it. */
+VYRN_UNUSED static int vyrn_keep(const char* p, int copied, uint64_t* to) {
+    size_t n = strlen(p);
+    if (copied && n) {
+        char* q = malloc(n);
+        if (!q) return 0;
+        p = memcpy(q, p, n);
+    }
+    to[0] = (uint64_t)(uintptr_t)p;
+    to[1] = to[2] = n;
+    to[3] = copied && n ? (uint64_t)(uintptr_t)vyrn_free : 0;
+    to[4] = 0;
+    return 1;
 }
 
 VYRN_UNUSED static double vyrn_float64(uint64_t s) {

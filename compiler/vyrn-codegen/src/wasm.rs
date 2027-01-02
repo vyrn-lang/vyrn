@@ -11,6 +11,7 @@
 //! [`SP`] past the end of memory, which is how a host tells this overflow from
 //! another out-of-bounds trap.
 
+mod live;
 mod tables;
 
 use crate::debug::{At, Func, Var};
@@ -921,7 +922,7 @@ impl Module {
             if !seen.insert(name) {
                 return Err(format!(
                     "duplicate export `{name}`\n  \
-                     note: `_start`, `__vyrn_malloc`, `__vyrn_free`, `{OVERFLOW_EXPORT}`, \
+                     note: `_start`, `__vyrn_malloc`, `__vyrn_free`, `{STOP_EXPORT}`, \
                      `{SP_EXPORT}` and `{NESTING_EXPORT}` are taken by the runtime; rename the \
                      function"
                 ));
@@ -1413,11 +1414,12 @@ pub const LINES_EXPORT: &str = "__vyrn_line_counts";
 /// The custom section that names the lines of [`LINES_EXPORT`]'s counters.
 pub const LINES_SECTION: &str = "vyrn:coverage";
 
-/// The export name of the function a host calls after the engine raised a
-/// stack overflow, with [`SP`] restored: it flushes standard output and traps
-/// [`vyrn_frontend::trap::STACK_EXHAUSTED`] as a check does. Every module the
-/// direct backend writes exports it.
-pub const OVERFLOW_EXPORT: &str = "__vyrn_overflow";
+/// The export name of the function with which a host ends the program, because the engine or what
+/// the program called cannot go on. It writes out what `print` holds, and then traps as a check
+/// does: with the line at its argument, the block of a String, or for 0 with
+/// [`vyrn_frontend::trap::STACK_EXHAUSTED`]. A host restores [`SP`] before it says 0. Every module
+/// the direct backend writes exports it.
+pub const STOP_EXPORT: &str = "__vyrn_stop";
 
 /// The export name of an immutable global holding the address of the `i32`
 /// word that counts the open regions.
@@ -1469,6 +1471,8 @@ pub struct Frame {
     rooms: Vec<(usize, u32)>,
     /// The frame is a heap block ([`Frame::heap_prologue`]), not shadow stack.
     heap: bool,
+    /// Where [`Frame::save_locals`] keeps each local in it, and the frame's whole size.
+    kept: (Vec<(u32, ValType, u32)>, u32),
     /// The body adds a slot's offset to the base ([`Frame::slot`]), so its push
     /// probes the floor ([`ZERO_PAGE`]).
     addressed: bool,
@@ -1509,6 +1513,7 @@ impl Frame {
             holes: Vec::new(),
             rooms: Vec::new(),
             heap: false,
+            kept: (Vec::new(), 0),
             addressed: false,
             lines: Vec::new(),
             counters: None,
@@ -1924,17 +1929,24 @@ impl Frame {
         self.base
     }
 
-    /// Where each local is kept in a heap frame while its body waits: every
-    /// parameter but the last, which is the frame's own address, then every
-    /// declared local, after the slots, 8 bytes each and 16 for a `v128`.
-    /// Returns the rows and the frame's whole size.
-    fn kept(&self) -> (Vec<(u32, ValType, u32)>, u32) {
+    /// Where a heap frame keeps the locals while its body waits: each one that
+    /// the body reads before it writes it, from wherever it goes on
+    /// ([`live::first_read`]), or every one where a debugger may ask for it. The
+    /// parameters but the last, which is the frame's own address, come before the
+    /// declared locals, after the slots, 8 bytes each and 16 for a `v128`. `last`
+    /// are what the caller reads after the body. Returns the rows and the frame's
+    /// whole size.
+    fn kept(&self, last: &[u32]) -> (Vec<(u32, ValType, u32)>, u32) {
+        let read = live::first_read(&self.body, self.next_local as usize, last);
         let params = self.params.len() as u32;
         let locals = (0..params.saturating_sub(1)).map(|i| (i, self.params[i as usize]));
         let declared = (self.base + 1..).zip(self.locals.iter().copied());
         let mut at = self.extent();
         let mut out = Vec::new();
         for (i, t) in locals.chain(declared) {
+            if !read[i as usize] && self.debug.is_none() {
+                continue;
+            }
             let size = if t == ValType::V128 { 16 } else { 8 };
             at = round_up(at, size);
             out.push((i, t, at));
@@ -1943,11 +1955,13 @@ impl Frame {
         (out, round_up(at, FRAME_ALIGN))
     }
 
-    /// Appends the stores that keep every local in the heap frame, for a
-    /// suspension ([`Frame::heap_prologue`] reads them back). Call it after the
-    /// last slot and the last local are taken.
-    pub fn save_locals(&mut self) {
-        for (i, t, at) in self.kept().0 {
+    /// Appends the stores that keep the locals in the heap frame, for a
+    /// suspension ([`Frame::heap_prologue`] reads them back). `last` are the
+    /// locals that what comes after it reads. Call it after the last slot and the
+    /// last local are taken.
+    pub fn save_locals(&mut self, last: &[u32]) {
+        self.kept = self.kept(last);
+        for (i, t, at) in self.kept.0.clone() {
             self.body.push(Instruction::LocalGet(self.base));
             self.body.push(Instruction::LocalGet(i));
             self.body.push(match t {
@@ -1965,7 +1979,7 @@ impl Frame {
     /// the last parameter names and restore every local [`Frame::save_locals`]
     /// kept. The body frees the block itself. Call it once, after the body.
     pub fn heap_prologue(&mut self, malloc: u32) {
-        let (kept, size) = self.kept();
+        let (kept, size) = std::mem::take(&mut self.kept);
         let resume = self.params.len() as u32 - 1;
         let mut pro = vec![Instruction::LocalGet(resume)];
         if self.width == Width::W64 {

@@ -1655,10 +1655,14 @@ rules! {
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
     ForeignExport {}
         "a declaration of another language cannot be exported: the module that declares it holds what the \
-        program trusts about the library. Export a function that calls it";
+        program trusts about the library. Export a function that calls it, or give a type an \
+        `extern \"name\" impl`, which says that the library ends its values";
+    ForeignImpl { of }
+        "`extern impl` of `{of}`, which is no type of a library: declare `extern \"name\" type {of}` in \
+        this module";
     ForeignParamType { func, param, ty }
         "foreign function `{func}` parameter `{param}` has type {ty}, which has no form in \
-        another language (allowed: integers, Float64, Float32, Bool, String, Option<String>, an \
+        another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an \
         Array of integers or floats, a foreign type of this module, an Option of one, a foreign \
         record of this module and an Array of one)";
     ForeignFieldType { record, field, ty }
@@ -1670,8 +1674,9 @@ rules! {
         none: the library can write any value there. Check the value where the program uses it";
     ForeignReturnType { func, ty }
         "foreign function `{func}` returns {ty}, which has no form in another language (allowed: \
-        integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an \
-        Option of the last three, a foreign record of this module, and nothing)";
+        integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of \
+        this module, a foreign record of this module, an Array of one, an Option or a Result of \
+        these, and nothing)";
     ForeignModify { func, param, ty }
         "foreign function `{func}` parameter `{param}` may not be `modify` of {ty}: the \
         library has no way to replace a String. Take `modify Array<UInt8>`, a buffer it fills";

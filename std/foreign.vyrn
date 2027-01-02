@@ -16,9 +16,9 @@
 ///
 /// Each call becomes one function with the name `ForeignCall.entry` and the C signature
 /// `const char* entry(unsigned char* memory, uint64_t* slots)`. `slots` holds the arguments, as
-/// many as `slots` of this module says, and takes the result in the first. An address in a slot
-/// counts from `memory`, except that of a `ForeignPointer`. The function answers NULL, or why the call
-/// cannot be made, which ends the program.
+/// many as `slots` of this module says, and after them the addresses that `Answer` asks for. An
+/// address in a slot counts from `memory`, except that of a `ForeignPointer`. The function answers
+/// NULL, or why the call cannot be made, which ends the program.
 
 import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
 
@@ -39,13 +39,14 @@ export type Nothing = {}
 
 export type Scalar = { export kind: ScalarKind }
 
-/// A String: its address and its length. It holds no NUL, and none stands after it. As a result
-/// it is the address in the process of a text that ends in a NUL, or 0.
+/// A String: its address and its length. Nothing says where it ends but the length.
 export type LentText = {}
 
-/// An `Option<String>`: an address and a length. The text ends in a NUL, which the length
-/// counts, and `None` has the length 0.
+/// An `Option<String>`: 1 or 0 for `None`, then the address and the length.
 export type MaybeText = {}
+
+/// An `Option` of a scalar: 1 or 0 for `None`, then the scalar.
+export type MaybeScalar = { export kind: ScalarKind }
 
 /// An array lent for the call: the address of its elements and how many they are.
 export type Elements = { export kind: PlaceKind, export written: Bool }
@@ -53,33 +54,81 @@ export type Elements = { export kind: PlaceKind, export written: Bool }
 /// A scalar or a record the function may change: its address.
 export type Place = { export kind: PlaceKind }
 
-/// The library's record `of` by value: its address. As a result, it is written to the address in
-/// the slot after the arguments.
+/// The library's record `of` by value: its address.
 export type Whole = { export of: String }
 
-/// A pointer to the library's type `of`, which takes one slot.
-export type ForeignPointer = { export of: String }
+/// A pointer to the library's type `of`, which takes one slot. With `maybe` it may be NULL. With
+/// `written` the function may change the value behind it, and with `given` the value is the
+/// library's from now on.
+export type ForeignPointer = {
+    export of: String,
+    export maybe: Bool,
+    export written: Bool,
+    export given: Bool,
+}
 
-/// A pointer to the library's type `of` that the function may change: the address of 8 bytes that
-/// hold it.
-export type PointerPlace = { export of: String }
+/// A pointer to the library's type `of` that the function may replace by another: the address of
+/// 8 bytes that hold it. With `maybe` it may be NULL, before the call and after.
+export type PointerPlace = { export of: String, export maybe: Bool }
 
 /// How an argument crosses.
 export type Argument = Scalar
     | LentText
     | MaybeText
+    | MaybeScalar
     | Elements
     | Place
     | Whole
     | ForeignPointer
     | PointerPlace
 
+/// A pointer to the library's type `of`, never NULL. With `owned` it is the program's, which ends
+/// it with a `Release`.
+export type ReturnedPointer = { export of: String, export owned: Bool }
+
+/// A text in the library's memory, written as `KeptElements` is.
+export type KeptText = {}
+
+/// An array in the library's memory, as five numbers of 64 bits: the address of its elements, how
+/// many they are, how many bytes they take, the address of the function that gives the memory back
+/// to the library, and a number for it. The program copies the elements and then calls
+/// `void give(void* address, uint64_t count, uint64_t number)`, unless its address is 0.
+export type KeptElements = { export kind: PlaceKind }
+
+/// A value that a library hands back.
+export type Returned = Nothing | Scalar | Whole | ReturnedPointer | KeptText | KeptElements
+
+/// A result of one kind. A `Scalar` and a `ReturnedPointer` go in slot 0. The slot after the
+/// arguments holds the address to write any other to.
+export type Always = { export of: Returned }
+
+/// An `Option`: slot 0 takes 1, or 0 for `None`. The slot after the arguments holds the address to
+/// write `of` to, if it is not `Nothing`.
+export type Maybe = { export of: Returned }
+
+/// A `Result`: slot 0 takes 1 for `Ok`, or 0 for `Err`. The slots after the arguments hold the
+/// address to write `ok` to and then the one for `err`, each if it is not `Nothing`.
+export type Either = { export ok: Returned, export err: Returned }
+
 /// How a result crosses.
-export type Answer = Nothing | Scalar | LentText | Whole | ForeignPointer
+export type Answer = Always | Maybe | Either
+
+/// A function of the library.
+export type FreeFunction = { export name: String }
+
+/// The function `name` of the library's type `of`. If it takes a value of it, that is the first
+/// argument.
+export type MemberFunction = { export name: String, export of: String }
+
+/// What ends a value of the library's type `of`, the one argument.
+export type Release = { export of: String }
+
+/// What a call reaches.
+export type Callee = FreeFunction | MemberFunction | Release
 
 /// A function the program calls, declared at `line` of `file`.
 export type ForeignCall = {
-    export name: String,
+    export callee: Callee,
     export entry: String,
     export file: String,
     export line: Int64,
@@ -87,16 +136,16 @@ export type ForeignCall = {
     export result: Answer,
 }
 
-/// A scalar in a record, `at` bytes after its start: `count` of them one after the other, or one.
-/// `path` leads to it, as in `body.mass`.
+/// The field `name` of a record, `at` bytes after its start: a fixed array of `count`, or no array
+/// if that is 0.
 export type Member = {
-    export path: String,
-    export kind: ScalarKind,
+    export name: String,
+    export kind: PlaceKind,
     export at: Int64,
     export count: Int64,
 }
 
-/// A record the program declares at `line` of `file` and a library takes: where its parts stand
+/// A record the program declares at `line` of `file` and a library takes: where its fields stand
 /// in the program's memory. The module that builds the library has to check that the library
 /// puts them there too.
 export type Shape = {
@@ -114,54 +163,75 @@ export type Setting = {
     export folder: String,
 }
 
-/// A library and the functions of it that the program calls. `host` is the system the program is
-/// built for: `linux`, `macos` or `windows`.
+/// A library and the functions of it that the program calls. A record stands after those that its
+/// fields hold. `host` is the system the program is
+/// built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
 export type ForeignLibrary = {
     export name: String,
     export host: String,
+    export project: String,
     export settings: Array<Setting>,
     export records: Array<Shape>,
     export calls: Array<ForeignCall>,
 }
 
+/// A file that stands in `inputFolder` when the tool runs, such as `src/lib.rs`.
+///
+/// A line of `text` that starts with `//@ ` and goes on with a file and a line, as in
+/// `//@ main.vyrn:12`, says what the lines after it were written for. What the tool says of them
+/// is then said of that line.
+export type WrittenFile = { export name: String, export text: String }
+
+/// A file that the tool writes to `inputFolder` and the project keeps at `path`. A later build
+/// finds it there again, also on another machine.
+export type KeptFile = { export name: String, export path: String }
+
 /// One run of the program `tool` with `args`, which writes an object file or a static library.
 ///
-/// In `args`, `outputFile` stands for the path to write. `inputFile` stands for a file that holds
-/// `text`, its name ending in `.` and `kind`. `usedFiles` stands for a file to list what the tool
-/// read, as `make` takes it: with it, the step runs again only if one of those files changed.
+/// In `args`, `outputFile` stands for the path to write, `inputFolder` for the folder of `files`
+/// and `sharedFolder` for one that all steps of the tool share. `usedFiles` stands for a file to
+/// list what the tool read, as `make` takes it: with it, the step runs again only if one of those
+/// files changed. `offline` are more arguments for a build that may not use the network.
 export type BuildStep = {
     export tool: String,
     export args: Array<String>,
-    export kind: String,
-    export text: String,
+    export offline: Array<String>,
+    export files: Array<WrittenFile>,
+    export kept: Array<KeptFile>,
 }
 
-/// The word of `BuildStep.args` for the file the step writes.
+/// What stands in `BuildStep.args` for the file the step writes.
 export fn outputFile() -> String {
-    return "$out"
+    return "<<out>>"
 }
 
-/// The word of `BuildStep.args` for the file that holds `BuildStep.text`.
-export fn inputFile() -> String {
-    return "$in"
+/// What stands in `BuildStep.args` for the folder that holds `BuildStep.files`.
+export fn inputFolder() -> String {
+    return "<<in>>"
 }
 
-/// The word of `BuildStep.args` for the file that lists what the tool read.
+/// What stands in `BuildStep.args` for the file that lists what the tool read.
 export fn usedFiles() -> String {
-    return "$used"
+    return "<<used>>"
+}
+
+/// What stands in `BuildStep.args` for a folder that every step of the tool shares and that stays.
+export fn sharedFolder() -> String {
+    return "<<shared>>"
 }
 
 /// How many slots the argument `a` takes.
 export fn slots(a: Argument) -> Int64 {
     return match a {
         Scalar(_) => 1,
-        ForeignPointer(_) => 1,
+        ForeignPointer(_, _, _, _) => 1,
         LentText => 2,
-        MaybeText => 2,
+        MaybeText => 3,
+        MaybeScalar(_) => 2,
         Elements(_, _) => 2,
         Place(_) => 1,
         Whole(_) => 1,
-        PointerPlace(_) => 1,
+        PointerPlace(_, _) => 1,
     }
 }
 
@@ -175,12 +245,31 @@ export fn under(folder: String, path: String) -> String {
     }
 }
 
+/// The name of what `c` reaches, as the program spells it.
+export fn named(c: Callee) -> String {
+    return match c {
+        FreeFunction(name) => name.copy(),
+        MemberFunction(name, of) => "\{of}.\{name}",
+        Release(of) => of.copy(),
+    }
+}
+
 /// Answers the `steps` that build a library, and the arguments that `link` a program with it, as
 /// clang takes them.
 export fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation {
     let mut out = "+"
     for s in steps {
-        out = "\{out}\{part(s.tool)}\{part(s.kind)}\{part(s.text)}\{list(s.args)}"
+        let mut files: Array<String> = []
+        for f in s.files {
+            files.push(f.name.copy())
+            files.push(f.text.copy())
+        }
+        let mut kept: Array<String> = []
+        for f in s.kept {
+            kept.push(f.name.copy())
+            kept.push(f.path.copy())
+        }
+        out = "\{out}\{part(s.tool)}\{list(s.args)}\{list(s.offline)}\{list(files)}\{list(kept)}"
     }
     return Translation { text: "\{out}\{part("")}\{list(link)}" }
 }
@@ -188,6 +277,11 @@ export fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation {
 /// Refuses the library because of `why`, a sentence with no full stop.
 export fn refusedLibrary(why: String) -> Translation {
     return Translation { text: "-\{why}" }
+}
+
+/// Refuses the declaration at `line` of `file` because of `why`, a sentence with no full stop.
+export fn refusedAt(file: String, line: Int64, why: String) -> Translation {
+    return refusedLibrary("\{file}:\{line}: \{why}")
 }
 
 fn part(s: String) -> String {

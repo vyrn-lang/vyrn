@@ -883,16 +883,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     return Number(BigInt.asIntN(32, w));
   };
 
-  // A stack overflow goes back to the module: `__vyrn_overflow` flushes stdout
+  // A stack overflow goes back to the module: `__vyrn_stop` flushes stdout
   // and traps with Vyrn's sentence, as `vyrn run` does. It is the engine's
   // `RangeError`, or the shadow stack's: an out-of-bounds access with the
   // stack pointer past the end of memory, where a frame push that wrapped
   // below 0 leaves it.
-  const { __stack_pointer: sp, __vyrn_overflow: overflow } = instance.exports;
+  const { __stack_pointer: sp, __vyrn_stop: stop } = instance.exports;
   const top = sp && sp.value;
   const overflowed = (e) =>
     sp &&
-    overflow &&
+    stop &&
     (e instanceof RangeError ||
       (e instanceof WebAssembly.RuntimeError && sp.value >>> 0 >= memory.buffer.byteLength));
   const guarded = (f) => {
@@ -901,7 +901,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     } catch (e) {
       if (!overflowed(e)) throw e;
       sp.value = top;
-      overflow();
+      stop(0);
     }
   };
   // A `main` that waits returns from `_start` and ends in a wake. `settle`

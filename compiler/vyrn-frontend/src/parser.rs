@@ -1906,7 +1906,7 @@ impl<'a> Build<'a> {
                 let record = matches!(self.peek_nth(2), Tok::Eq);
                 if matches!(self.peek(), Tok::Type) && record {
                     let mut ds = self.type_decl();
-                    crate::foreign::place(&mut ds[0]);
+                    crate::foreign::place(&mut ds[0], library);
                     annotations.append(&mut ds[0].annotations);
                     ds[0].annotations = annotations;
                     ds[0].doc = doc;
@@ -1919,16 +1919,20 @@ impl<'a> Build<'a> {
                     let line = self.line();
                     self.at += 1;
                     let mut t = crate::foreign::type_decl(self.ident(), line);
-                    t.doc = doc;
+                    (t.doc, t.exported, t.export_to) = (doc, exported, export_to);
                     self.eat_semi();
                     program.type_decls.push(t);
                     return;
+                }
+                if matches!(self.peek(), Tok::Impl) {
+                    return self.foreign_impl(program, library);
                 }
                 // `extern_function` steps over two words, and one stands here.
                 self.at -= 1;
                 let mut f = self.extern_function(false);
                 f.doc = doc;
-                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, &f.name)));
+                let callee = crate::foreign::Callee::Function(f.name.to_string());
+                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, callee)));
                 program.functions.push(f);
             }
             _ if self.at_word("extern") => {
@@ -2445,6 +2449,38 @@ impl<'a> Build<'a> {
             type_bounds,
         );
         self.consts.close(mark);
+    }
+
+    /// `impl T { .. }` after `extern "library"`: the functions of a type of `library`.
+    fn foreign_impl(&mut self, program: &mut Program, library: String) {
+        let (line, col) = (self.line(), self.col());
+        self.at += 1;
+        let of = self.ident();
+        let ty = Type::Named(of.as_str().into());
+        self.eat(&Tok::LBrace);
+        loop {
+            let doc = self.take_docs();
+            if self.eat(&Tok::RBrace) {
+                break;
+            }
+            // `intrinsic_function` steps over two words, and one stands here.
+            let line = self.line();
+            self.at -= 1;
+            let mut f = self.intrinsic_function(Some((&ty, &of)));
+            f.line = line;
+            let name = f.name.rsplit('.').next().unwrap_or_default().to_string();
+            let callee = crate::foreign::Callee::Member {
+                of: of.clone(),
+                name,
+            };
+            (f.doc, f.is_intrinsic, f.is_extern) = (doc, false, true);
+            f.foreign = Some(Box::new(crate::foreign::Foreign::new(
+                library.clone(),
+                callee,
+            )));
+            program.functions.push(f);
+        }
+        (program.impls).push(crate::foreign::release(library, of, (line, col)));
     }
 
     /// The rest of [`Build::impl_block`], after its binder.
@@ -2989,6 +3025,7 @@ impl<'a> Build<'a> {
                     sum: None,
                     limit: None,
                     released: false,
+                    library: None,
                     exported: false,
                     export_to: Default::default(),
                     module: None,
@@ -3015,6 +3052,7 @@ impl<'a> Build<'a> {
                 sum: None,
                 limit: t.limit,
                 released: false,
+                library: None,
                 name,
                 exported: false,
                 export_to: Default::default(),

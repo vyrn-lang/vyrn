@@ -96,15 +96,17 @@ The file opens with completion, types and errors, and the page has a button to t
 
 The packages in `vyrn.json` load too, if the repository holds its `vyrn.lock` and they come from one of these hosts. A package whose text does not match the hash in the lock is refused.
 
-## C libraries {#c}
+## C and Rust libraries {#c}
 
 The `libraries` key describes the C libraries that a program can call, with their headers, C files and linker options. `"by": "std/foreign/c"` says that the library is C.
+
+`"by": "std/foreign/rust"` builds a Rust crate. See [Rust crates](/guide/rust-crates.html).
 
 A module declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header.
 
 A library's `on` key replaces these options on one system, such as `windows`.
 
-Only the project itself can allow C code. The `libraries` key of a dependency is ignored unless the project names that library, with `from` as the dependency's directory or its place on GitHub:
+Only the project itself can allow C or Rust code. The `libraries` key of a dependency is ignored unless the project names that library, with `from` as the dependency's directory or its place on GitHub:
 
 ```json
 "libraries": {

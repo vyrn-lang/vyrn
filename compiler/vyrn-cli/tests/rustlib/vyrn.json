@@ -1,0 +1,11 @@
+{
+  "main": "main.vyrn",
+  "libraries": {
+    "kinds": {
+      "by": "std/foreign/rust",
+      "crate": "kinds@./kinds",
+      "use": ["kinds::shapes::{Point, area_of}"],
+      "sources": ["rust/extra.rs"]
+    }
+  }
+}
