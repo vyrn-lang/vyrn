@@ -1388,6 +1388,31 @@ fn the_free_audit_looks_after_the_tests_of_a_file() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A test passes only at the end of its body. Code under test that ends the program, also with
+/// 0, fails it, and the next test runs.
+#[test]
+fn a_test_that_ends_the_program_fails() {
+    let source = r#"
+import { assertEq } from "std/assert"
+import { exit } from "std/process"
+
+fn work(code: Int64) { exit(code) }
+
+test "zero" { work(0) assertEq(1, 2) }
+test "three" { work(3) }
+test "next" { assertEq(1, 1) }
+"#;
+    let (code, out) = tested("ends_the_program.vyrn", source, &[]);
+    assert_eq!(code, Some(1), "{out}");
+    for line in [
+        "test \"zero\" ... FAILED: `exit(0)` ended the program",
+        "test \"three\" ... FAILED: `exit(3)` ended the program",
+        "test \"next\" ... ok",
+    ] {
+        assert!(out.contains(line), "{out}");
+    }
+}
+
 /// A timer is not waited out, and both clocks a program reads move by its time.
 #[test]
 fn the_clocks_move_with_a_timer() {

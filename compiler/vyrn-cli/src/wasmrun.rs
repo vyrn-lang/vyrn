@@ -1975,11 +1975,12 @@ impl Resident {
                 self.store.data_mut().x.waits.abandon();
                 Err(e)
             }
-            Ok(r) => match wasi::exit_code(r.map(|_| ())) {
-                Ok(0) => Ok(()),
-                Ok(code) => Err(format!("exit {code}")),
-                Err(e) => Err(host_trap(&e)),
-            },
+            Ok(Ok(_)) => Ok(()),
+            // A body that ends the program never reached its end, whatever the code.
+            Ok(Err(e)) => Err(match wasi::exit_code(Err(e)) {
+                Ok(code) => format!("`exit({code})` ended the program"),
+                Err(e) => host_trap(&e),
+            }),
         };
         let said = self.drain_err();
         let Err(host) = outcome else {
