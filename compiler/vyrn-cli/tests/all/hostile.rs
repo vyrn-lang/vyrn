@@ -192,6 +192,76 @@ fn json_under_a_long_key() {
     );
 }
 
+/// Fails if the answer about a text of 200,000 bytes takes more than `most` bytes. A list
+/// of faults is the usual cause: each holds a copy of text the sender chose. `read` runs
+/// on `text` and gives the size of the answer.
+fn answers_in_few_bytes(
+    name: &str,
+    declarations: &str,
+    shapes: &[(&str, &str)],
+    read: &str,
+    most: u32,
+) {
+    let calls: String = shapes
+        .iter()
+        .map(|(shape, text)| format!("    tell(\"{shape}\", {text})\n"))
+        .collect();
+    let src = format!(
+        r#"import {{ print }} from "std/io"
+{declarations}
+
+fn tell(shape: String, text: String) -> Unit {{
+    let size = {read}
+    if size == 0 || size > {most} {{
+        print("\{{shape}}: \{{size}} bytes")
+    }}
+}}
+
+fn main() -> Int64 {{
+    let n = 200000
+{calls}    return 0
+}}
+"#
+    );
+    let dir = common::scratch(name);
+    let file = dir.join("answers.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+        .arg("run")
+        .arg(&file)
+        .output()
+        .expect("vyrn run");
+    let errs = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success(), "{errs}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "",
+        "these answers are too large, or empty"
+    );
+}
+
+/// The size of the issues of a `Validation`, as a server sends them.
+const ISSUES: &str = r#"
+type Port = Int64 where port: 1 <= value <= 65535
+fn sent<T>(v: consume Validation<T>) -> Int64 {
+    return match v { Valid(_) => 0, Invalid(issues) => toJson(issues).byteLength }
+}
+"#;
+
+#[test]
+fn a_checked_value_of_many_faults() {
+    answers_in_few_bytes(
+        "hostile-validate",
+        ISSUES,
+        &[
+            ("one long key", r#""k".repeat(n / 2)"#),
+            ("a short key", r#""k""#),
+        ],
+        "sent(validate<Map<String, Array<Port>>>([text.copy(): Array.filled(5000, 0)]))",
+        200_000,
+    );
+}
+
 #[test]
 fn json5_as_a_tree() {
     grows_with_its_text(

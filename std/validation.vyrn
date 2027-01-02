@@ -37,6 +37,12 @@
 /// A rule that may trap, as `value[0] == 'a'` may on an empty array, is checked only
 /// if each rule before it holds. A rule of a record is checked if the fields it
 /// reads are valid, whatever the others are.
+///
+/// An answer to a stranger has a largest size. `validate` and `fromJson` stop at about
+/// 1,000 issues, enough for a person to see what is wrong with a large import. A path
+/// and a message show a key of a `Map` up to its first 64 bytes, which hold a UUID or a
+/// SHA-256 in hexadecimal, and then an ellipsis. Two longer keys that start alike have
+/// one path. `checkRules` shortens keys too, and lists every rule.
 
 import { join } from "std/generator/code"
 import { assertEq } from "std/assert"
@@ -98,6 +104,30 @@ export fn issuesOf(out: Array<RuleCheck>) -> Array<Issue> {
 /// `path` and the field `name` below it.
 export fn fieldPath(path: String, name: String) -> String {
     return if path == "" { name.copy() } else { path + "." + name }
+}
+
+/// `path` and the entry `key` of a `Map` below it, as `shownKey` shows it.
+export fn keyPath(path: String, key: String) -> String {
+    return if key.byteLength <= 64 { fieldPath(path, key) } else { fieldPath(path, shownKey(key)) }
+}
+
+/// `key` as an issue shows it: whole up to 64 bytes, and otherwise its first characters
+/// in at most 64 bytes and an ellipsis. The sender chooses a key, and each issue below it
+/// holds a copy.
+export fn shownKey(key: String) -> String {
+    if key.byteLength <= 64 {
+        return key.copy()
+    }
+    let mut end = 64
+    while end > 0 && key[end] >> 6 == 2 {
+        end = end - 1
+    }
+    return key.substring(0, end) + "\u{2026}"
+}
+
+/// How many issues a value may cause before the rest of its arrays and maps is skipped.
+export fn mostIssues() -> Int64 {
+    return 1000
 }
 
 // The generators. A node without `raw` is a type with no rule to check, so its value
@@ -272,6 +302,7 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
             let mut xs: Array<\{t.nodes[n.args[0]].code}> = []
             let mut i = 0
             for x in v {
+                \{enough()}
                 let here = path + "[" + i.toString() + "]"
                 for e in \{checked(t, n.args[0], vyrn"x", vyrn"here")} {
                     xs.push(e)
@@ -292,8 +323,9 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
             return vyrn"""
             let mut m: Map<\{t.nodes[n.args[0]].code}, \{t.nodes[n.args[1]].code}> = [:]
             for k in v.keys() {
+                \{enough()}
                 if let Some(x) = v[k] {
-                    let here = VyrnVd_fieldPath(path, \{key})
+                    let here = VyrnVd_keyPath(path, \{key})
                     let mut ks = \{checked(t, n.args[0], vyrn"k", vyrn"here")}
                     for e in \{checked(t, n.args[1], vyrn"x", vyrn"here")} {
                         if ks.length == 1 {
@@ -345,6 +377,16 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
     return vyrn"""
         match v {
             \{arms}
+        }
+        """
+}
+
+/// The statement that ends the walk of an array or a map for `validate` once `out` holds
+/// enough failures. `checkRules` lists each rule, so it walks on.
+gen fn enough() -> Code {
+    return vyrn"""
+        if !all && out.length >= VyrnVd_mostIssues() {
+            break
         }
         """
 }
@@ -569,4 +611,12 @@ test "an issue words itself, or names its rule" {
     pushRule(iss, "age", "SignUp.age.adult", ["min": 18])
     assertEq(iss[0].message(), "validation failed for `SignUp.age.adult`")
     assertEq(iss[0].values["min"] ?? 0, 18)
+}
+
+test "a path shows a long key by its first characters" {
+    assertEq(keyPath("a", "k".repeat(64)), "a." + "k".repeat(64))
+    assertEq(keyPath("a", "k".repeat(65)), "a." + "k".repeat(64) + "\u{2026}")
+    assertEq(shownKey("k".repeat(63) + "\u{4e2d}"), "k".repeat(63) + "\u{2026}")
+    assertEq(shownKey("\u{1d11e}".repeat(17)), "\u{1d11e}".repeat(16) + "\u{2026}")
+    assertEq(shownKey(""), "")
 }
