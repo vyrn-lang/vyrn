@@ -648,6 +648,16 @@ fn write_aliases_out(program: &mut Program) {
         .map(|d| (d.name.clone(), d.clone()))
         .collect();
     if !records.is_empty() {
+        let aliases = program
+            .type_decls
+            .iter()
+            .filter(|d| records.contains_key(&d.name));
+        let aliases = aliases.map(|d| crate::ast::Alias {
+            name: d.name.clone(),
+            params: d.type_params.clone(),
+            of: d.base.clone(),
+        });
+        std::sync::Arc::make_mut(&mut program.spellings).aliases = aliases.collect();
         build_by_alias(program, &records);
     }
 }

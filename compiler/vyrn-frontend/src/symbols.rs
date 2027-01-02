@@ -3870,6 +3870,17 @@ fn binder(params: &[ast::TypeParam]) -> String {
 }
 
 pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
+    // An alias is not what it names: `type Circle<T> = Ball<T, 2>`.
+    let others;
+    let sp = match sp.aliases.iter().any(|a| a.name == t.name) {
+        true => {
+            let mut without = sp.clone();
+            without.aliases.retain(|a| a.name != t.name);
+            others = without;
+            &others
+        }
+        false => sp,
+    };
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
     let name = format!("{}{}", say.name(&t.name), binder(&t.type_params));
     // The part of the `where` that limits the parameters shows for every type.

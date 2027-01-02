@@ -3590,6 +3590,10 @@ impl<'a> std::fmt::Display for Said<'a> {
                 }
             },
             Type::App(head, args) => {
+                let aliases = self.1.map_or(&[][..], |s| &s.table.aliases);
+                if let Some(t) = aliases.iter().find_map(|a| a.of(self.0)) {
+                    return write!(f, "{}", Said(&t, self.1));
+                }
                 match head {
                     Head::Decl(n) => f.write_str(&name(n))?,
                     Head::Intrinsic(k) => write!(f, "{k}")?,
@@ -3642,6 +3646,34 @@ pub struct Spellings {
     pub paths: std::collections::BTreeMap<(String, String), String>,
     /// The root module's key, which a diagnostic's `None` file means.
     pub root: String,
+    /// Each alias of a record with arguments, `type Circle<T> = Ball<T, 2>`.
+    pub aliases: Vec<Alias>,
+}
+
+/// An alias a sentence names a type by ([`Speech::ty`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Alias {
+    pub name: String,
+    pub params: Vec<TypeParam>,
+    pub of: Type,
+}
+
+impl Alias {
+    /// `ty` by the alias's name; `None` where the alias names another type.
+    fn of(&self, ty: &Type) -> Option<Type> {
+        let mut solved = Default::default();
+        crate::types::solve_param(&self.of, ty, &mut solved);
+        if crate::types::substitute(&self.of, &solved) != *ty {
+            return None;
+        }
+        let args: Option<Vec<Arg>> = (self.params.iter())
+            .map(|p| solved.get(&p.name)?.arg())
+            .collect();
+        Some(match args? {
+            args if args.is_empty() => Type::Named(self.name.as_str().into()),
+            args => Type::App(Head::Decl(self.name.as_str().into()), args.into()),
+        })
+    }
 }
 
 impl Spellings {
