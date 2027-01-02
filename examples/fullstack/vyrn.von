@@ -1,0 +1,12 @@
+import type { Project } from "std/project"
+
+Project {
+    server: "server.vyrn",
+    client: "client/boot.vyrn",
+    public: "public",
+    audience: Audience {
+        server: ["server"],
+        client: ["client"],
+        universal: ["app", "shared"],
+    },
+}

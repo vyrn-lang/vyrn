@@ -13,7 +13,7 @@
     "onLanguage:vyx",
     "onLanguage:syntax",
     "onDebugResolve:vyrn",
-    "workspaceContains:**/vyrn.json"
+    "workspaceContains:**/vyrn.von"
   ],
   "main": "./extension.js",
   "scripts": {

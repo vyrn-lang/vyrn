@@ -8536,7 +8536,7 @@ fn main()"
     }
 }
 
-/// `tests/proved`, whose `vyrn.json` names `core/**` in `proved`.
+/// `tests/proved`, whose `vyrn.von` names `core/**` in `proved`.
 fn proved(file: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/proved")
@@ -8556,7 +8556,7 @@ fn a_proved_module_refuses_a_kept_check_with_its_fix() {
     let err = norm(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     let says = "3:0: the index check stays at run time, and this module is in `proved` \
-                (vyrn.json): it needs `i >= 0`, and `i` is a parameter, so the function cannot \
+                (vyrn.von): it needs `i >= 0`, and `i` is a parameter, so the function cannot \
                 know what its callers pass; add `where value >= 0` to `i`, and each call checks \
                 it where the caller cannot show it\n";
     assert!(err.ends_with(says), "{err}");
@@ -8747,7 +8747,7 @@ fn a_proved_module_reads_a_declared_result_clause_not_an_inferred_summary() {
     let err = norm(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "{err}");
     let says = "core/locality.vyrn:27:0: the where clause check stays at run time, and this \
-                module is in `proved` (vyrn.json): it needs the value of line 27 >= 0, and that \
+                module is in `proved` (vyrn.von): it needs the value of line 27 >= 0, and that \
                 value is the result of `clampInferred(..)` at line 27, whose signature does not \
                 state it\n";
     assert!(err.ends_with(says), "{err}");

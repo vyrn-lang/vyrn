@@ -9,13 +9,13 @@
 //! knowledge.
 
 use crate::ast::{ContractDecl, ContractMember, ContractMemberKind, Program, Type};
+use crate::document::Value;
 use crate::loader::{LoadOptions, ModuleResolver};
-use crate::schema::Json;
 
 /// Where a role applies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoleScope {
-    /// A run of path segments, as `vyrn.json`'s `roles` map declares it: a
+    /// A run of path segments, as `vyrn.von`'s `roles` map declares it: a
     /// module under consecutive directories with these names is in the role. A
     /// run (`"server/api"`) composes the audience axis with the role
     /// axis; one segment is the plain case.
@@ -29,9 +29,9 @@ impl std::fmt::Display for RoleScope {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RoleScope::Segment(s) if s.contains('/') => {
-                write!(f, "path segments `{s}` (vyrn.json `roles`)")
+                write!(f, "path segments `{s}` (vyrn.von `roles`)")
             }
-            RoleScope::Segment(s) => write!(f, "path segment `{s}` (vyrn.json `roles`)"),
+            RoleScope::Segment(s) => write!(f, "path segment `{s}` (vyrn.von `roles`)"),
             RoleScope::Dir(d) => write!(f, "directory {d} (from the generator call site)"),
         }
     }
@@ -49,74 +49,36 @@ pub struct Role {
     pub module_file: Option<String>,
     pub contract: String,
     /// File stems in scope that are not modules of the role, such as a page
-    /// directory's layout, whose contract members would misfire. `vyrn.json`
+    /// directory's layout, whose contract members would misfire. `vyrn.von`
     /// may list them per role; otherwise [`roles_for_project`] asks the
     /// module's editor companion (`vyrnChrome*`). `None` until one of the two
     /// answers.
     pub except: Option<Vec<String>>,
 }
 
-/// Splits `spec` as `module:Contract` (`"std/web/pages:Page"`). `None` without a
-/// `:`; the caller ignores a malformed entry, and the generator's own check
-/// reports a bad contract.
-fn split_spec(spec: &str) -> Option<(String, String)> {
-    let (m, c) = spec.rsplit_once(':')?;
-    if m.is_empty() || c.is_empty() {
-        return None;
-    }
-    Some((m.to_string(), c.to_string()))
-}
-
-/// Returns the roles in a `vyrn.json` document's `"roles"` key:
+/// Returns the roles in the `roles` of a project file:
 ///
-/// ```json
-/// { "roles": { "routes": "std/web/pages:Page", "widgets": "std/vyx:Component" } }
+/// ```vyrn
+/// roles: [
+///     "routes": Role { module: "std/web/pages", contract: "Page" },
+///     "widgets": Role { module: "std/vyx", contract: "Component", except: Some(["frame"]) },
+/// ]
 /// ```
 ///
-/// A value may be an object, `{ "contract": "std/web/pages:Page", "except":
-/// ["layout", "error"] }`, to state the chrome stems; the string form leaves
-/// [`Role::except`] to the module's companion. An empty result means no
-/// `roles` key. It takes the parsed document because a parse failure belongs
-/// to whoever read the file.
-pub fn roles_from_manifest(doc: &Json) -> Vec<Role> {
-    let Some(Json::Obj(entries)) = doc.get("roles") else {
-        return Vec::new();
+/// Without `except`, [`Role::except`] is the module's companion's to say.
+pub fn roles_from_manifest(doc: &Value) -> Vec<Role> {
+    let of = doc.get("roles").map_or(&[][..], Value::entries);
+    let role = |(segment, v): &(String, Value)| Role {
+        scope: RoleScope::Segment(segment.clone()),
+        module: v.text("module").unwrap_or_default().to_string(),
+        module_file: None,
+        contract: v.text("contract").unwrap_or_default().to_string(),
+        except: match v.get("except") {
+            Some(Value::List(_)) => Some(v.texts("except")),
+            _ => None,
+        },
     };
-    let mut out = Vec::new();
-    for (segment, value) in entries {
-        let (spec, except) = match value {
-            Json::Str(s) => (s.clone(), None),
-            Json::Obj(fields) => {
-                let Some(Json::Str(spec)) =
-                    fields.iter().find(|(k, _)| k == "contract").map(|(_, v)| v)
-                else {
-                    continue;
-                };
-                let except = match fields.iter().find(|(k, _)| k == "except").map(|(_, v)| v) {
-                    Some(Json::Arr(items)) => items
-                        .iter()
-                        .filter_map(|i| match i {
-                            Json::Str(s) => Some(s.clone()),
-                            _ => None,
-                        })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                (spec.clone(), Some(except))
-            }
-            _ => continue,
-        };
-        if let Some((module, contract)) = split_spec(&spec) {
-            out.push(Role {
-                scope: RoleScope::Segment(segment.clone()),
-                module,
-                module_file: None,
-                contract,
-                except,
-            });
-        }
-    }
-    out
+    of.iter().map(role).collect()
 }
 
 /// Returns a project's roles: the ones its manifest declares, or else the
@@ -126,19 +88,19 @@ pub fn roles_from_manifest(doc: &Json) -> Vec<Role> {
 /// its module's editor companion names in `vyrnChrome*() -> String`, one per
 /// line.
 pub fn roles_for_project(
-    doc: Option<&Json>,
+    manifest: Option<&crate::manifest::Manifest>,
     roots: &[(String, String)],
     opts: &LoadOptions,
     resolver: &dyn ModuleResolver,
     engine: Option<&crate::gen::GenEngine>,
 ) -> Vec<Role> {
-    let declared = doc.map(roles_from_manifest).unwrap_or_default();
+    let declared = manifest.map(|m| m.roles.clone()).unwrap_or_default();
     let mut roles = if declared.is_empty() {
         discovered_roles(roots, opts, resolver)
     } else {
         declared
     };
-    let manifest = format!("{}/vyrn.json", opts.alias_base.as_deref().unwrap_or(""));
+    let manifest = format!("{}/vyrn.von", opts.alias_base.as_deref().unwrap_or(""));
     for role in roles.iter_mut().filter(|r| r.except.is_none()) {
         // A manifest role's module resolves against the manifest; a
         // discovered one's file names itself.

@@ -23,7 +23,7 @@ use crate::rules::refuse;
 /// The field of a foreign type: the pointer, never 0.
 const ADDRESS: &str = "c$address";
 
-/// The library of `std/c/vyrn.json` with which
+/// The library of `std/c/vyrn.von` with which
 /// `std/runtime/foreign` takes what another library hands back.
 pub const HOST: &str = "vyrn";
 
@@ -50,7 +50,7 @@ pub fn spoken(name: &str) -> &str {
 /// The foreign function a bodiless declaration calls.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Foreign {
-    /// The key under `libraries` in `vyrn.json`.
+    /// The key under `libraries` in `vyrn.von`.
     pub library: String,
     /// What it calls there.
     pub callee: Callee,

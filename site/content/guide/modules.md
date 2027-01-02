@@ -19,7 +19,7 @@ The text after `from` has one of four forms:
 | `"./lib/text"` | the file `lib/text.vyrn` beside this one |
 | `"std/math"` | the standard library |
 | `"github:owner/repo@v1/file"` | a file in a GitHub repository, see [Projects](/tooling/projects.html#deps) |
-| `"money"` | the address that `vyrn.json` lists under this name |
+| `"money"` | the address that `vyrn.von` lists under this name |
 
 Two modules that import each other are a compile error.
 

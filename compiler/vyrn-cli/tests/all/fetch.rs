@@ -252,9 +252,12 @@ process.exitCode = r.exitCode;
 
 /// Says that `entry` in `dir` runs outside a page, so its wasm module opens its own sockets.
 fn outside_a_page(dir: &std::path::Path, entry: &str) {
-    let manifest =
-        format!(r#"{{"artifacts": {{"app": {{"entry": "{entry}", "target": "wasi"}}}}}}"#);
-    std::fs::write(dir.join("vyrn.json"), manifest).expect("write the manifest");
+    let manifest = format!(
+        r#"import type {{ Project }} from "std/project"
+Project {{ artifacts: ["app": Artifact {{ entry: "{entry}", target: "wasi" }}] }}
+"#
+    );
+    std::fs::write(dir.join("vyrn.von"), manifest).expect("write the manifest");
 }
 
 /// The audited module of the program, built against `up`.

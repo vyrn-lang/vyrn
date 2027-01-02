@@ -703,7 +703,7 @@ pub fn resolve_spec(spec: &str, importer: &str, opts: &LoadOptions) -> Result<St
     }
     Err(format!(
         "cannot resolve import `{spec}`: use a relative path (`./name`), `std/name`, \
-         a remote specifier (github:/gist:/https:), or declare it in vyrn.json's \
+         a remote specifier (github:/gist:/https:), or declare it in vyrn.von's \
          `dependencies`"
     ))
 }
@@ -752,7 +752,7 @@ pub struct LoadOptions {
     /// The manifest's directory, slash-separated, empty for the current one;
     /// `None` without a manifest.
     pub alias_base: Option<String>,
-    /// The project's audience vocabulary, or `None` when `vyrn.json`
+    /// The project's audience vocabulary, or `None` when `vyrn.von`
     /// has no `audience` key. `None` makes every module universal.
     pub audience: Option<crate::audience::AudienceMap>,
     /// The artifacts the manifest declares, or `None`. The floor
@@ -819,7 +819,7 @@ pub struct Nest {
 /// `None` when the project declares no `audience` key.
 ///
 /// The message names both files, because the objection is about the edge. The
-/// note cites the `vyrn.json` key that decided it.
+/// note cites the `vyrn.von` key that decided it.
 fn audience_objection(
     importer: &str,
     imported: &str,
@@ -846,7 +846,7 @@ fn audience_objection(
         to = to.audience.phrase()
     );
     Some(d.with_note(format!(
-        "audience `{}` is declared by vyrn.json:{} \u{2014} {}; the importer's own audience comes from {}",
+        "audience `{}` is declared by vyrn.von:{} \u{2014} {}; the importer's own audience comes from {}",
         to.audience,
         to.audience.key(),
         audience::remedy(to.audience, importer, imported, map),

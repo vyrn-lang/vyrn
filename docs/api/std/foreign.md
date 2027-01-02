@@ -2,7 +2,7 @@
 
 How a program calls the libraries of another language.
 
-A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.json`
+A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.von`
 says which module writes the code between the two languages. That module, such as
 `std/foreign/c`, exports a `gen fn library`, which gets the declarations as a `ForeignLibrary`
 while the program compiles and answers the steps that build the library:
@@ -16,11 +16,17 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
 }
 ```
 
-Each call becomes one function with the name `ForeignCall.entry` and the C signature
-`const char* entry(unsigned char* memory, uint64_t* slots)`. `slots` holds the arguments, as
-many as `slots` of this module says, and after them the addresses that `Answer` asks for. An
-address in a slot counts from `memory`, except that of a `ForeignPointer`. The function answers
-NULL, or why the call cannot be made, which ends the program.
+Each call becomes one function with the name `ForeignCall.entry`. A native program is linked
+with it, and then it takes the program's `unsigned char* memory` and the arguments after it,
+each in as many numbers as `slots` of this module says, and then the addresses that `Answer`
+asks for. Each number is a `uint64_t`, or the float that `passed` says. It returns what `Answer`
+puts in slot 0, as `answered` says. An address counts from `memory`, except that of a
+`ForeignPointer`. If the call cannot be made, it calls `void vyrn_stop(const char* why)`, which
+the program has and which does not come back.
+
+`vyrn run` loads the library instead, where `ForeignLibrary.loaded` is set. The function is then
+`const char* entry(unsigned char* memory, uint64_t* slots)`, with the same numbers in `slots`, a
+float as its bits. It writes slot 0 and returns NULL, or why the call cannot be made.
 
 ## FloatKind
 
@@ -135,10 +141,44 @@ type PointerPlace = { of: String, maybe: Bool }
 A pointer to the library's type `of` that the function may replace by another: the address of
 8 bytes that hold it. With `maybe` it may be NULL, before the call and after.
 
+## Callback
+
+```vyrn
+type Callback = { number: Int64, args: Array<Argument>, result: Returned }
+```
+
+A function of the program that the library may call until its own call ends, and on no other
+thread. Of `args`, an `Elements` is never written, and the value behind a `ForeignPointer` stays
+the library's.
+
+It takes one slot, which holds the address of a value of the program. To call it, hand over that
+address and then, for each argument, the numbers:
+
+- a `Scalar` itself. Less than 64 bits cross as an `int32_t`, and a float as it is.
+- a `LentText`: the address of the text and its length in bytes.
+- an `Elements`: the address, the count of elements and their bytes. A `Whole` is an array of
+  one.
+- a `ForeignPointer` itself.
+
+These addresses are those of the process. The result is a `Scalar`, `Nothing` or a `KeptText`,
+which comes as the address of `struct { void (*give)(void*); uint64_t length; char text[]; }`,
+or as 0 if there is no memory. The library reads it and then hands it to its `give`.
+
+In a native program, `const void* vyrn_callback(uint64_t number, void** program)` gives the
+function that makes the call. It takes `program` before the address. What the call says while
+it runs ends the program past the library, which may not go on then: add 1 to
+`uint32_t vyrn_lent` before the library's function and take it away after.
+
+In a loaded library, slot -1 holds the address of
+`int call(uint64_t number, uint64_t* slots)`, which takes the same numbers in `slots`, a float as
+its bits, and writes the result to slot 0. If it does not return 0, the program has ended: leave
+the library's function at once and return any text. With the number `UINT64_MAX` it ends the
+process and says why, the text whose address is in slot 0.
+
 ## Argument
 
 ```vyrn
-type Argument = Scalar | LentText | MaybeText | MaybeScalar | Elements | Place | Whole | ForeignPointer | PointerPlace
+type Argument = Scalar | LentText | MaybeText | MaybeScalar | Elements | Place | Whole | ForeignPointer | PointerPlace | Callback
 ```
 
 How an argument crosses.
@@ -280,17 +320,18 @@ puts them there too.
 type Setting = { name: String, values: Array<String>, folder: String }
 ```
 
-A key of the library in `vyrn.json` with its strings. A relative path in it starts at `folder`.
+A key of the library in `vyrn.von` with its strings. A relative path in it starts at `folder`.
 
 ## ForeignLibrary
 
 ```vyrn
-type ForeignLibrary = { name: String, host: String, project: String, settings: Array<Setting>, records: Array<Shape>, calls: Array<ForeignCall> }
+type ForeignLibrary = { name: String, host: String, project: String, loaded: Bool, settings: Array<Setting>, records: Array<Shape>, calls: Array<ForeignCall> }
 ```
 
 A library and the functions of it that the program calls. A record stands after those that its
 fields hold. `host` is the system the program is
 built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
+`loaded` says that `vyrn run` loads the library, and not that a program is linked with it.
 
 ## WrittenFile
 
@@ -366,6 +407,24 @@ fn slots(a: Argument) -> Int64
 
 How many slots the argument `a` takes.
 
+## passed
+
+```vyrn
+fn passed(c: ForeignCall) -> Array<Int64>
+```
+
+The bits of the float that each slot of `c` holds, which the function `entry` takes as a
+`float` or a `double`, or 0 for a slot that it takes as a `uint64_t`.
+
+## answered
+
+```vyrn
+fn answered(c: ForeignCall) -> Int64
+```
+
+The bits of the float that the function `entry` of `c` returns, or 0 if it returns a
+`uint64_t`, which is also what it does for a function with no result.
+
 ## under
 
 ```vyrn
@@ -389,7 +448,8 @@ fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation
 ```
 
 Answers the `steps` that build a library, and the arguments that `link` a program with it, as
-clang takes them.
+clang takes them. One that stands twice is passed once, so a pair is one argument, such as
+`-Wl,-framework,Security`.
 
 ## refusedLibrary
 

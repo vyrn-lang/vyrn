@@ -23,11 +23,16 @@ export gen fn myHints(path: String) -> Code {
 }
 ```
 
-A project sets levels with a JSON object under the library's own top-level
-key, in any JSON file passed to the generator as a constant path:
+A project sets levels in the map `hints` of its `vyrn.von`, whose path it passes to the
+generator. The levels of all libraries stand in that map, so the code of a rule starts with
+a name of its library:
 
-```json
-{ "hints": { "a11y/img-alt": "error", "perf/img-size": "off" } }
+```vyrn
+import type { Project } from "std/project"
+
+Project {
+    hints: ["a11y/img-alt": "error", "perf/img-size": "off"],
+}
 ```
 
 [`policyOf`](#policyof) refuses a config that does not parse or names an unknown level:
@@ -70,14 +75,13 @@ The empty policy: no override, every rule at its default severity.
 ## policyOf
 
 ```vyrn
-fn policyOf(configText: String, key: String) -> Result<HintPolicy, String>
+fn policyOf(config: String) -> Result<HintPolicy, String>
 ```
 
-Reads a policy from the top-level `key` of `configText`.
+Reads a policy from the map `hints` of the record that the VON document `config` holds.
 
-`Ok(noPolicy())` when the key is absent. `Err` when the document does not
-parse, the key is not an object of strings, or a level is not `off`,
-`warning` or `error`.
+`Ok(noPolicy())` if the record has no such field. `Err` if the document does not parse, the
+field is not a map, or a level is not `off`, `warning` or `error`.
 
 ## policyIn
 
@@ -85,8 +89,8 @@ parse, the key is not an object of strings, or a level is not `off`,
 fn policyIn(config: String) -> Result<HintPolicy, String>
 ```
 
-The policy of a generator's `config` input, a JSON file with a `"hints"` object, or the
-empty one where `config` is `""`. `Err` if the file cannot be read or [`policyOf`](#policyof)
+The policy of a generator's `config` input, a `.von` file such as the project's `vyrn.von`, or
+the empty one if `config` is `""`. `Err` if the file cannot be read or [`policyOf`](#policyof)
 refuses it: a generator reports it and checks nothing.
 
 ## levelOf

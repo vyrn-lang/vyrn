@@ -23,7 +23,7 @@
 #     script so that a contributor running `npm run package` and the release
 #     job use one spelling. That pin is deliberate and Dependabot would fight
 #     it.
-#   - The toolchain. `vyrn.json` pins wasmtime, wabt and simde,
+#   - The toolchain. `vyrn.von` pins wasmtime, wabt and simde,
 #     and those are fetched by `vyrn update --locked`, which is the
 #     mechanism that owns them.
 #

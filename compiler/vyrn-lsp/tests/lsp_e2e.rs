@@ -10,6 +10,11 @@ use std::process::{Command, Stdio};
 /// debug builds on few cores.
 const READ_TIMEOUT_SECS: u64 = 120;
 
+/// A project file that says nothing.
+const EMPTY_PROJECT: &str = r#"import type { Project } from "std/project"
+Project {}
+"#;
+
 struct Message {
     json: serde_json::Value,
 }
@@ -933,7 +938,7 @@ fn a_lens_says_where_a_function_runs() {
     let dir = std::env::temp_dir().join(format!("vyrn-lsp-places-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    std::fs::write(dir.join("vyrn.von"), EMPTY_PROJECT).unwrap();
     let kernels = "\
 fn half(x: Float32) -> Float32 { return x * 0.5 }
 export fn weigh(i: Int64) -> Float32 { return half(Float32(i)) }
@@ -1442,7 +1447,13 @@ fn only_the_open_files_tests_are_checked() {
 fn document_formatting_reads_the_rules_of_the_project() {
     let dir = std::env::temp_dir().join(format!("vyrn-lsp-rules-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("vyrn.json"), r#"{ "format": { "indent": 2 } }"#).unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { format: Format { indent: 2 } }
+"#,
+    )
+    .unwrap();
     let file = dir.join("a.vyrn");
     let src = "fn main() -> Int64 {\n    return 0\n}\n";
     std::fs::write(&file, src).unwrap();
@@ -2352,7 +2363,13 @@ fn struct_dir() -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_struct_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("widgets")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"struct\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     std::fs::write(dir.join("app.vyrn"), STRUCT_APP).unwrap();
     std::fs::write(dir.join("widgets/Panel.vyx"), STRUCT_PANEL).unwrap();
     std::fs::write(dir.join("widgets/BookCard.vyx"), STRUCT_CARD).unwrap();
@@ -2403,7 +2420,13 @@ fn a_kept_check_in_a_proved_module_is_a_diagnostic() {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_proved_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("core")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), r#"{ "proved": ["core/**"] }"#).unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { proved: ["core/**"] }
+"#,
+    )
+    .unwrap();
     let src = "export fn get(xs: Array<Int64>, i: Int64) -> Int64 {
     return xs[i]
 }
@@ -2426,14 +2449,14 @@ fn a_kept_check_in_a_proved_module_is_a_diagnostic() {
     let proved = messages(&mut client, "core/get.vyrn");
     assert!(
         proved.iter().any(|m| m.starts_with(
-            "the index check stays at run time, and this module is in `proved` (vyrn.json)"
+            "the index check stays at run time, and this module is in `proved` (vyrn.von)"
         )),
         "{proved:?}"
     );
     assert_eq!(messages(&mut client, "get.vyrn"), Vec::<String>::new());
 }
 
-/// The `inputs` globs of a workspace folder's `vyrn.json` reach the client as
+/// The `inputs` globs of a workspace folder's `vyrn.von` reach the client as
 /// dynamic registrations, one per method the client can register, each with
 /// the globs relative to the manifest's directory.
 #[test]
@@ -2442,7 +2465,13 @@ fn the_manifest_inputs_globs_are_registered_with_the_client() {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_inputs_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("vyrn.json"), r#"{ "inputs": ["**/*.tbl"] }"#).unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { inputs: ["**/*.tbl"] }
+"#,
+    )
+    .unwrap();
     let mut client = LspClient::spawn().expect("spawn vyrn-lsp");
     let caps = serde_json::json!({ "textDocument": {
         "synchronization": { "dynamicRegistration": true },
@@ -3124,7 +3153,7 @@ fn live_transcript_pagesthemed() {
 // The owner-discovery tests open only the `.vyx`, never its owning
 // `.vyrn`, as a user does; the server discovers the owner on didOpen.
 
-/// The app root is found through `vyrn.json`.
+/// The app root is found through `vyrn.von`.
 #[test]
 fn open_only_page_vyx_is_fully_analyzed() {
     let n = SCRATCH_COUNTER.fetch_add(1, Ordering::SeqCst);
@@ -3135,7 +3164,13 @@ fn open_only_page_vyx_is_fully_analyzed() {
     std::fs::write(dir.join("routes/index.vyx"), PAGES_INDEX).unwrap();
     std::fs::write(dir.join("app.vyrn"), PAGES_PAGE_APP).unwrap();
     std::fs::write(dir.join("theme.json"), THEMED_THEME).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"p\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
 
     let mut client = spawn_client();
     let index_uri = file_uri(&dir.join("routes/index.vyx"));
@@ -3207,7 +3242,13 @@ fn open_only_component_vyx_is_fully_analyzed() {
     std::fs::write(dir.join("widgets/Widget.vyx"), OPEN_ONLY_WIDGET).unwrap();
     std::fs::write(dir.join("app.vyrn"), OPEN_ONLY_COMP_APP).unwrap();
     std::fs::write(dir.join("theme.json"), THEMED_THEME).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"c\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
 
     let mut client = spawn_client();
     let widget_uri = file_uri(&dir.join("widgets/Widget.vyx"));
@@ -3282,7 +3323,13 @@ fn page_vyx_finds_a_root_far_below_the_manifest() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("aaa")).unwrap();
     std::fs::create_dir_all(dir.join("site/app/routes")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"far\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     for i in 0..60 {
         let src = format!("fn f{i}() -> Int64 {{ return {i} }}\n");
         std::fs::write(dir.join(format!("aaa/f{i:02}.vyrn")), src).unwrap();
@@ -3345,7 +3392,13 @@ fn ownerless_vyx_says_what_was_searched() {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_noowner_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("routes")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"lone\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     std::fs::write(dir.join("routes/index.vyx"), FAR_ROOT_PAGE).unwrap();
 
     let mut client = spawn_client();
@@ -3387,7 +3440,13 @@ fn an_input_of_any_extension_finds_its_claimant() {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_tbl_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"tbl\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     std::fs::write(dir.join("gen.vyrn"), TBL_GEN).unwrap();
     std::fs::write(dir.join("app.vyrn"), TBL_APP).unwrap();
     std::fs::write(dir.join("users.tbl"), TBL_INPUT).unwrap();
@@ -3431,7 +3490,13 @@ fn vyx_without_interpolation_has_an_owner() {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_shell_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("widgets")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"shell\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     std::fs::write(dir.join("app.vyrn"), SHELL_APP).unwrap();
     std::fs::write(dir.join("widgets/Shell.vyx"), SHELL_VYX).unwrap();
     std::fs::write(dir.join("widgets/Leaf.vyx"), LEAF_VYX).unwrap();
@@ -3468,7 +3533,13 @@ fn vyx_document_symbol_lists_script_declarations() {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_outline_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("widgets")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"outline\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     std::fs::write(dir.join("app.vyrn"), OUTLINE_APP).unwrap();
     std::fs::write(dir.join("widgets/Card.vyx"), OUTLINE_VYX).unwrap();
 
@@ -4001,8 +4072,10 @@ fn styled_scratch() -> std::path::PathBuf {
     std::fs::write(dir.join("app.vyrn"), STYLED_APP).unwrap();
     std::fs::write(dir.join("theme.json"), STYLED_THEME).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"s\", \"stylesheets\": [\"**/app*.css\"] }",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { stylesheets: ["**/app*.css"] }
+"#,
     )
     .unwrap();
     std::fs::write(dir.join("public/app.css"), STYLED_CSS).unwrap();
@@ -4065,7 +4138,13 @@ fn safelisted_hover_shows_the_apps_own_css() {
 #[test]
 fn a_sheet_a_layout_links_hovers_without_the_key() {
     let dir = styled_scratch();
-    std::fs::write(dir.join("vyrn.json"), "{ \"name\": \"s\" }").unwrap();
+    std::fs::write(
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {}
+"#,
+    )
+    .unwrap();
     let (mut client, uri) = open_styled_in(dir);
     let (l, c) = pos_after(STYLED_VYX, "book-car");
     let v = hover_value(&mut client, &uri, l, c).expect("hover on safelisted class");
@@ -4291,7 +4370,9 @@ const CONTRACT_APP: &str = "import { pages } from \"std/web/pages\"\n\
     import { widget } from components(\"./widgets\")\n\
     fn main() -> Int64 { return 0 }\n";
 
-const CONTRACT_MANIFEST: &str = "{ \"name\": \"m4\", \"main\": \"app.vyrn\" }\n";
+const CONTRACT_MANIFEST: &str = r#"import type { Project } from "std/project"
+Project { main: "app.vyrn" }
+"#;
 
 /// Declares `head` and lacks `data`, so completion has one member to offer and
 /// one to drop.
@@ -4322,7 +4403,7 @@ fn contract_scratch(tag: &str) -> std::path::PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("routes")).unwrap();
     std::fs::create_dir_all(dir.join("widgets")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), CONTRACT_MANIFEST).unwrap();
+    std::fs::write(dir.join("vyrn.von"), CONTRACT_MANIFEST).unwrap();
     std::fs::write(dir.join("app.vyrn"), CONTRACT_APP).unwrap();
     std::fs::write(dir.join("routes/index.vyx"), CONTRACT_PAGE).unwrap();
     std::fs::write(dir.join("routes/layout.vyx"), CONTRACT_LAYOUT).unwrap();
@@ -4781,14 +4862,19 @@ fn a_module_outside_every_role_is_untouched() {
     let _ = client.child.kill();
 }
 
-/// The `vyrn.json` `roles` key names a directory no generator call site names.
+/// The `vyrn.von` `roles` key names a directory no generator call site names.
 #[test]
 fn manifest_roles_override_discovery() {
     let dir = contract_scratch("roles");
     std::fs::create_dir_all(dir.join("screens")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"m4\", \"main\": \"app.vyrn\",\n  \"roles\": { \"screens\": \"std/web/pages:Page\" } }\n",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {
+    main: "app.vyrn",
+    roles: ["screens": Role { module: "std/web/pages", contract: "Page" }],
+}
+"#,
     )
     .unwrap();
     let src = "import { Query } from \"std/web/pages\"\n\n";
@@ -4855,8 +4941,10 @@ fn a_user_authored_contract_gets_the_same_editor_support() {
     let screen = "export fn titel() -> String {\n    return \"home\"\n}\n\n";
 
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"u\", \"main\": \"app.vyrn\" }\n",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { main: "app.vyrn" }
+"#,
     )
     .unwrap();
     std::fs::write(dir.join("gen.vyrn"), gen).unwrap();
@@ -4969,8 +5057,13 @@ fn a_widening_import_squiggles_in_the_editor() {
     std::fs::create_dir_all(dir.join("server")).unwrap();
     std::fs::create_dir_all(dir.join("app")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{\n  \"name\": \"aud\",\n  \"main\": \"main.vyrn\",\n  \"audience\": { \"server\": [\"server\"], \"client\": [\"client\"], \"universal\": [\"app\"] }\n}\n",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project {
+    main: "main.vyrn",
+    audience: Audience { server: ["server"], client: ["client"], universal: ["app"] },
+}
+"#,
     )
     .unwrap();
     std::fs::write(
@@ -5092,9 +5185,10 @@ fn rpc_scratch() -> std::path::PathBuf {
     std::fs::create_dir_all(dir.join("server/api")).unwrap();
     std::fs::create_dir_all(dir.join("shared")).unwrap();
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"m3\", \"client\": \"boot.vyrn\" }
-",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { client: "boot.vyrn" }
+"#,
     )
     .unwrap();
     std::fs::write(dir.join("shared/wire.vyrn"), RPC_WIRE).unwrap();
@@ -5455,7 +5549,7 @@ fn rename_in_a_root_with_hundreds_of_unrelated_files_reaches_its_importer() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("app")).unwrap();
     std::fs::create_dir_all(dir.join("corpus")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    std::fs::write(dir.join("vyrn.von"), EMPTY_PROJECT).unwrap();
     let decl = "export fn total() -> Int64 {
     return 1
 }
@@ -6127,7 +6221,7 @@ fn a_pin_the_build_refuses_is_refused_in_the_editor() {
     let dir = root.join("tampered");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("vyrn_vendor/sha256")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    std::fs::write(dir.join("vyrn.von"), EMPTY_PROJECT).unwrap();
     std::fs::write(dir.join("vyrn.lock"), format!("{spec}\t{spec}\t{sha}\n")).unwrap();
     std::fs::write(
         dir.join("vyrn_vendor/sha256").join(&sha),
@@ -6150,7 +6244,7 @@ fn a_pin_the_build_refuses_is_refused_in_the_editor() {
     let dir = root.join("dupe");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("vyrn_vendor/sha256")).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    std::fs::write(dir.join("vyrn.von"), EMPTY_PROJECT).unwrap();
     std::fs::write(
         dir.join("vyrn.lock"),
         format!("{spec}\t{spec}\t{sha}\n{spec}\t{spec}\tdeadbeef\n"),
@@ -6337,12 +6431,13 @@ fn the_editor_shows_a_typed_refusal_beside_a_type_error() {
 /// browser artifact that reads the command line is refused.
 #[test]
 fn the_editor_makes_the_floor_decision() {
-    let manifest = "{ \"name\": \"p\", \"artifacts\": { \"app\": \
-                    { \"entry\": \"client/boot.vyrn\", \"target\": \"browser\" } } }\n";
+    let manifest = r#"import type { Project } from "std/project"
+Project { artifacts: ["app": Artifact { entry: "client/boot.vyrn", target: "browser" }] }
+"#;
     let boot = "fn main() -> Int64 {\n    let a = args()\n    print(a[0])\n    return 0\n}\nimport { args } from \"std/env\"\nimport { print } from \"std/io\"\n";
     let said = project_diagnostics(
         "floor",
-        &[("vyrn.json", manifest), ("client/boot.vyrn", boot)],
+        &[("vyrn.von", manifest), ("client/boot.vyrn", boot)],
         "client/boot.vyrn",
     );
     assert_eq!(
@@ -7267,8 +7362,10 @@ fn classes_scratch(app: &str, vyx: &str, theme: Option<&str>) -> (LspClient, Str
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
     std::fs::write(
-        dir.join("vyrn.json"),
-        "{ \"name\": \"c\", \"stylesheets\": [\"css/*.css\"] }",
+        dir.join("vyrn.von"),
+        r#"import type { Project } from "std/project"
+Project { stylesheets: ["css/*.css"] }
+"#,
     )
     .unwrap();
     std::fs::write(dir.join("css/globbed.css"), ".from-glob { a: b; }\n").unwrap();
@@ -7440,7 +7537,7 @@ fn a_grammar_file_is_served_through_its_language_module() {
 }
 
 /// A project's own language file, `examples/dsl/orders.calc`, is read by the
-/// module its `vyrn.json` names: colour from the grammar, a broken line refused
+/// module its `vyrn.von` names: colour from the grammar, a broken line refused
 /// in the catalogue's sentence by the written parser's `reportLedger`, and an
 /// edit of the grammar reads the open document again.
 #[test]
@@ -7451,7 +7548,7 @@ fn a_project_language_file_is_coloured_and_refused_through_its_grammar() {
     std::fs::create_dir_all(dir.join("calc.errors")).unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dsl");
     for name in [
-        "vyrn.json",
+        "vyrn.von",
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
@@ -7706,7 +7803,7 @@ fn main() -> Int64 {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Every `vyrn.json` under a workspace folder is a module root: with the folder
+/// Every `vyrn.von` under a workspace folder is a module root: with the folder
 /// one level above `dsl/`, the server asks for `dsl/*.calc` at initialize, so a
 /// `.calc` file opened first is coloured and refused. A client whose
 /// `semanticTokens` capability omits required fields keeps its folders. A
@@ -7720,7 +7817,7 @@ fn every_module_under_a_workspace_folder_registers_its_languages() {
     std::fs::create_dir_all(dir.join("calc.errors")).unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dsl");
     for name in [
-        "vyrn.json",
+        "vyrn.von",
         "calc.vyrn",
         "calc.syntax",
         "calc.errors/en.json",
@@ -7770,10 +7867,10 @@ pay power x
     let tokens = client.read_response(&id);
     let data = tokens.pointer("/result/data").and_then(|d| d.as_array());
     assert!(data.is_some_and(|d| !d.is_empty()), "{tokens}");
-    std::fs::remove_file(dir.join("vyrn.json")).unwrap();
+    std::fs::remove_file(dir.join("vyrn.von")).unwrap();
     client.send(&serde_json::json!({
         "jsonrpc": "2.0", "method": "workspace/didChangeWatchedFiles",
-        "params": { "changes": [{ "uri": file_uri(&dir.join("vyrn.json")), "type": 3 }] }
+        "params": { "changes": [{ "uri": file_uri(&dir.join("vyrn.von")), "type": 3 }] }
     }));
     let drop = client.read_notification("client/unregisterCapability");
     let gone = drop["params"]["unregisterations"].as_array().map(Vec::len);
@@ -7797,7 +7894,7 @@ fn open_in_dsl(tag: &str, name: &str, text: Option<&str>) -> (String, String, Ls
     std::fs::create_dir_all(dir.join("calc.errors")).unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dsl");
     for name in [
-        "vyrn.json",
+        "vyrn.von",
         "calc.vyrn",
         "calc.editor.vyrn",
         "calc.syntax",
@@ -8251,7 +8348,7 @@ fn a_language_companion_checks_past_the_grammar_and_hovers() {
     std::fs::create_dir_all(dir.join("calc.errors")).unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dsl");
     let files = [
-        "vyrn.json",
+        "vyrn.von",
         "calc.vyrn",
         "calc.editor.vyrn",
         "calc.syntax",
@@ -8316,7 +8413,7 @@ fn a_language_file_under_the_client_spelling_of_its_drive_is_claimed() {
     std::fs::create_dir_all(dir.join("calc.errors")).unwrap();
     let example = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/dsl");
     for name in [
-        "vyrn.json",
+        "vyrn.von",
         "calc.vyrn",
         "calc.editor.vyrn",
         "calc.syntax",
@@ -8623,7 +8720,7 @@ fn project_of(files: &[(&str, &str)]) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("vyrn_lsp_refs_{}_{n}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("vyrn.json"), "{}").unwrap();
+    std::fs::write(dir.join("vyrn.von"), EMPTY_PROJECT).unwrap();
     for (name, text) in files {
         std::fs::write(dir.join(name), text).unwrap();
     }
@@ -8846,4 +8943,78 @@ fn a_name_not_imported_yet_brings_its_import() {
     assert_eq!(actions.len(), 1, "{actions:?}");
     assert_eq!(actions[0]["title"], "Import `printError` from \"std/io\"");
     assert_eq!(applied(&actions[0]["edit"]["changes"][uri][0]), want);
+}
+
+/// A `.von` document is a module to the checker, so the editor explains its keys, offers them
+/// and shows a wrong one at its place.
+#[test]
+fn a_project_file_is_checked_and_explained_by_its_type() {
+    let dir = input_scratch(
+        "fn main() -> Int64 { return 0 }\n",
+        &[("vyrn.von", EMPTY_PROJECT)],
+    );
+    let uri = file_uri(&dir.join("vyrn.von"));
+    let mut client = spawn_client();
+    let text = "import type { Project } from \"std/project\"\n\nProject {\n    main: \"app.vyrn\",\n    format: Format { lineWidht: 120 },\n}\n";
+    did_open(&mut client, &uri, "von", text);
+    let diags = read_diags_for(&mut client, "vyrn.von");
+    let said = &diags["params"]["diagnostics"];
+    assert_eq!(said.as_array().map(Vec::len), Some(1), "{diags}");
+    assert_eq!(said[0]["range"]["start"]["line"], 4, "{diags}");
+    assert_eq!(said[0]["range"]["start"]["character"], 32, "{diags}");
+    assert!(
+        said[0]["message"].as_str().unwrap().contains("`lineWidht`"),
+        "{diags}"
+    );
+
+    let text = text.replace("lineWidht", "lineWidth");
+    let change = |client: &mut LspClient, version: u32, text: &str| {
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "method": "textDocument/didChange",
+            "params": { "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text }] }
+        }));
+    };
+    change(&mut client, 2, &text);
+    let diags = read_diags_for(&mut client, "vyrn.von");
+    assert_eq!(
+        diags["params"]["diagnostics"],
+        serde_json::json!([]),
+        "{diags}"
+    );
+    let mut ids = Ids::new();
+    let mut ask = |client: &mut LspClient, method: &str, line: u32, character: u32| {
+        let id = ids.next();
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": method,
+            "params": { "textDocument": { "uri": uri }, "uri": uri, "position": { "line": line, "character": character } }
+        }));
+        client.read_response(&id)["result"].clone()
+    };
+    let hover = ask(&mut client, "textDocument/hover", 4, 23).to_string();
+    assert!(hover.contains("The column a line breaks at."), "{hover}");
+    let labels = |offered: serde_json::Value| -> Vec<String> {
+        let items = offered.as_array().cloned().unwrap_or_default();
+        let label = |i: &serde_json::Value| i["label"].as_str().unwrap_or("").to_string();
+        items.iter().map(label).collect()
+    };
+    // The keys that the record does not give yet, and the one under the cursor.
+    let offered = labels(ask(&mut client, "textDocument/completion", 3, 4));
+    assert!(offered.contains(&"stylesheets".to_string()), "{offered:?}");
+    assert!(offered.contains(&"main".to_string()), "{offered:?}");
+    assert!(!offered.contains(&"format".to_string()), "{offered:?}");
+    let languages = ask(&mut client, "vyrn/languages", 0, 0);
+    assert_eq!(languages["languages"], serde_json::json!([]), "{languages}");
+    let text = text.replace("main: \"app.vyrn\"", "ma");
+    change(&mut client, 3, &text);
+    read_diags_for(&mut client, "vyrn.von");
+    let half = labels(ask(&mut client, "textDocument/completion", 3, 6));
+    assert!(half.contains(&"main".to_string()), "{half:?}");
+    for lens in ["vyrn/runLenses", "vyrn/costLenses", "vyrn/theoremLenses"] {
+        let id = serde_json::json!(format!("lens-{lens}"));
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "id": id, "method": lens, "params": { "textDocument": { "uri": uri } }
+        }));
+        let resp = client.read_response(&id);
+        assert_eq!(resp["result"], serde_json::json!([]), "{lens}: {resp}");
+    }
 }

@@ -1,4 +1,4 @@
-//! The project context on disk: `vyrn.json`, `vyrn.lock`, the caches beside
+//! The project context on disk: `vyrn.von`, `vyrn.lock`, the caches beside
 //! them, and the `std/` and `web/` roots a toolchain binary walks up to find.
 //!
 //! The `vyrn` driver and the language server both read a project, and a second
@@ -8,7 +8,7 @@
 //! back are the driver's, and the editor never does them. The compiler proper
 //! never reaches this module.
 
-use crate::schema::Json;
+use crate::document::Value;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -33,18 +33,6 @@ pub fn dos_to_slash(s: &str) -> String {
         s.trim_start_matches(r"\\?\").to_string()
     };
     stripped.replace('\\', "/")
-}
-
-/// Names the kind of a JSON value, for a diagnostic.
-pub(crate) fn json_kind(v: &Json) -> &'static str {
-    match v {
-        Json::Null => "null",
-        Json::Bool(_) => "a boolean",
-        Json::Num(_) => "a number",
-        Json::Str(_) => "a string",
-        Json::Arr(_) => "an array",
-        Json::Obj(_) => "an object",
-    }
 }
 
 /// Returns a directory beside the executable's repo root: `$var` if it names
@@ -96,17 +84,19 @@ pub fn web_root() -> Option<String> {
     root_near_exe("VYRN_WEB", "web", "wasi-min.js")
 }
 
-/// The project manifest, `vyrn.json`. Every field is optional; unknown keys are
-/// ignored.
+/// The name of the project file, which holds one `Project` of `std/project`.
+pub const FILE: &str = "vyrn.von";
+
+/// What the project file says ([`FILE`]).
 #[derive(Clone)]
 pub struct Manifest {
     /// Directory the manifest lives in (slash-separated), as walked up to.
     pub dir: String,
-    /// The parsed document. Every rule the manifest carries (`audience`, `roles`,
-    /// `dependencies`, the rewrite `vyrn add` performs) reads this one parse, so
-    /// no second reader can get a different answer.
-    pub doc: Json,
     pub main: Option<String>,
+    pub server: Option<String>,
+    pub client: Option<String>,
+    /// The folder of files served as they are.
+    pub public: String,
     pub dependencies: Vec<(String, String)>,
     /// The `settings` object: a build setting's name and value ([`crate::settings`]).
     pub settings: Vec<(String, String)>,
@@ -119,13 +109,14 @@ pub struct Manifest {
     /// The declared audience vocabulary; `None` without an `audience`
     /// key, which leaves every module universal.
     pub audience: Option<crate::audience::AudienceMap>,
-    /// What the project builds: the `artifacts` map plus the `main`,
-    /// `server` and `client` keys that are sugar for it; `None` when it declares
-    /// neither. It shares the audience base and identity function, because an
-    /// artifact entry and an audience entry are the same paths.
+    /// What the project builds: the `artifacts` map plus the `main`, `server` and `client`
+    /// keys that are sugar for it; `None` when it declares neither. It shares the audience base
+    /// and identity function, because an artifact entry and an audience entry are the same paths.
     pub artifacts: Option<crate::artifacts::ArtifactMap>,
-    /// The `nativeTarget` key as written, so a diagnostic can quote it.
-    pub native_target: Option<String>,
+    /// The `processor` of the `build` object.
+    pub processor: String,
+    /// The roles the `roles` key declares.
+    pub roles: Vec<crate::contracts::Role>,
     /// The `stylesheets` key: globs, relative to `dir`, naming the app's own
     /// CSS, which the editor's class hover reads. Empty when absent.
     pub stylesheets: Vec<String>,
@@ -142,16 +133,15 @@ pub struct Manifest {
     pub libraries: Vec<Library>,
 }
 
-/// The foreign libraries std calls, which `std/c/vyrn.json` names beside their C.
+/// The foreign libraries std calls, which `std/c/vyrn.von` names beside their C.
 pub fn std_libraries() -> Result<Vec<Library>, String> {
     let root = std_root().ok_or_else(std_root_missing)?;
     Ok(find(&Path::new(&root).join("c"))?.map_or_else(Vec::new, |m| m.libraries))
 }
 
-/// The libraries of the manifest text `json`, for a host with no files.
-pub fn libraries_of(json: &str) -> Result<Vec<Library>, String> {
-    let doc = crate::schema::parse_json(json)?;
-    libraries(doc.get("libraries"), "", std::env::consts::OS)
+/// The libraries of the project file `v`, for a host with no files.
+pub fn libraries_of(v: &Value) -> Result<Vec<Library>, String> {
+    libraries(v, "", std::env::consts::OS)
 }
 
 /// One key of a library with its strings. A relative path in it starts at `folder`, that of the
@@ -242,71 +232,28 @@ fn package_dir(base: &str, spec: &str) -> Result<Option<String>, String> {
 }
 
 impl Library {
-    /// Takes the keys of the entry `v`, whose manifest is in `base`, on `host`.
-    fn read(&mut self, at: &str, v: &Json, base: &str, host: &str) -> Result<(), String> {
-        let (on, keys): (Vec<_>, Vec<_>) = (object(v, at, "")?.iter())
-            .filter(|(k, _)| k != "from")
-            .partition(|(k, _)| k == "on");
-        for (k, v) in keys {
-            self.set(at, k, v, base)?;
-        }
-        for (_, v) in on {
-            let at = format!("{at}.on");
-            for (of, v) in object(v, &at, " of hosts by name")? {
-                if !HOSTS.contains(&of.as_str()) {
-                    return Err(format!("`{at}.{of}` is no host ({})", HOSTS.join(", ")));
-                }
-                let at = format!("{at}.{of}");
-                // Another host's keys are read too, so each host refuses the same manifests.
-                let mut other = Library::default();
-                let to = if of == host { &mut *self } else { &mut other };
-                for (k, v) in object(v, &at, "")? {
-                    to.set(&at, k, v, base)?;
-                }
+    /// Takes the record `v`, which the project file in `base` holds, on `host`. A key that is
+    /// empty says nothing.
+    fn read(&mut self, v: &Value, base: &str, host: &str) {
+        let Value::Record { module, fields, .. } = v else {
+            return;
+        };
+        self.by = (module.clone(), base.to_string());
+        for (k, v) in fields.iter().filter(|(k, _)| k != "on") {
+            match k.as_str() {
+                "page" => self.page |= *v == Value::Bool(true),
+                _ => self.set(k, v.words(), base),
             }
         }
-        Ok(())
+        if let Some(here) = v.get("on").and_then(|on| on.get(host)) {
+            self.read(here, base, host);
+        }
     }
 
-    /// Gives the key `k` of `at` the strings of `v`, which the manifest in `base` holds.
-    fn set(&mut self, at: &str, k: &str, v: &Json, base: &str) -> Result<(), String> {
-        if k == "page" {
-            let Json::Bool(page) = v else {
-                return Err(format!(
-                    "`{at}.page` must be true or false, found {}",
-                    json_kind(v)
-                ));
-            };
-            self.page = *page;
-            return Ok(());
-        }
-        if k == "by" {
-            let Json::Str(by) = v else {
-                return Err(format!(
-                    "`{at}.by` must be a module, found {}",
-                    json_kind(v)
-                ));
-            };
-            self.by = (by.clone(), base.to_string());
-            return Ok(());
-        }
-        let wrong = |found: String| {
-            Err(format!(
-                "`{at}.{k}` must be a string or an array of strings, found {found}"
-            ))
-        };
-        let mut values = Vec::new();
-        for item in match v {
-            Json::Arr(items) => items,
-            one => std::slice::from_ref(one),
-        } {
-            match item {
-                Json::Str(s) => values.push(s.clone()),
-                _ if matches!(v, Json::Arr(_)) => {
-                    return wrong(format!("{} in it", json_kind(item)))
-                }
-                _ => return wrong(json_kind(v).to_string()),
-            }
+    /// Gives the key `k` the strings `values`, which the project file in `base` holds.
+    fn set(&mut self, k: &str, values: Vec<String>, base: &str) {
+        if values.is_empty() {
+            return;
         }
         self.settings.retain(|s| s.name != k);
         self.settings.push(Setting {
@@ -314,7 +261,6 @@ impl Library {
             values,
             folder: base.to_string(),
         });
-        Ok(())
     }
 }
 
@@ -335,26 +281,15 @@ pub fn language_entry<'a>(languages: &'a [Language], rel: &str) -> Option<&'a La
     languages.iter().rfind(|l| glob_path(&l.files, rel))
 }
 
-/// Reads the `languages` key of the manifest text `json` in directory
-/// `slash_dir`, with `exists` for the files of its project. It serves a host
-/// whose project is not on a filesystem.
+/// The `languages` of the project file `v` in directory `slash_dir`, with `exists` for the
+/// files of its project.
 pub fn languages_of(
-    json: &str,
+    v: &Value,
     slash_dir: &str,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<Language>, String> {
-    let doc = crate::schema::parse_json(json)?;
-    languages(doc.get("languages"), slash_dir, exists)
-}
-
-/// Reads the `dependencies` key of the manifest text `json`, each alias with
-/// its specifier. It serves the host [`languages_of`] serves.
-pub fn dependencies_of(json: &str) -> Result<Vec<(String, String)>, String> {
-    str_map(
-        &crate::schema::parse_json(json)?,
-        "dependencies",
-        "names to version strings",
-    )
+    let all = v.get("languages").map_or(&[][..], Value::items);
+    languages(all, slash_dir, exists)
 }
 
 /// The toolchain's own languages: entries before a project's, so a project's
@@ -369,14 +304,14 @@ pub fn default_language_globs() -> impl Iterator<Item = &'static str> {
 /// Returns what reads the file at slash path `path`: the importer a module
 /// resolves against and the module's specifier, `None` for an entry that
 /// leaves the file to no module. The last entry of `m` whose glob names the
-/// file decides, against `m`'s `vyrn.json`, else the default whose glob does,
+/// file decides, against `m`'s `vyrn.von`, else the default whose glob does,
 /// against the file. `None` where no entry names the file.
 pub fn language_of(m: Option<&Manifest>, path: &str) -> Option<(String, Option<String>)> {
     let path = path.replace('\\', "/");
     let own = m.and_then(|m| {
         let rel = crate::audience::relative_to(&path, &m.dir)?;
         let last = language_entry(&m.languages, &rel)?;
-        Some((format!("{}/vyrn.json", m.dir), last.module.clone()))
+        Some((format!("{}/vyrn.von", m.dir), last.module.clone()))
     });
     own.or_else(|| {
         (DEFAULT_LANGUAGES.iter())
@@ -421,7 +356,7 @@ impl Manifest {
                 by.join(" and ")
             );
             let d = crate::diagnostics::Diagnostic::warning(1, 0, "load", message);
-            out.push(d.in_file(Some(format!("{}/vyrn.json", self.dir))));
+            out.push(d.in_file(Some(format!("{}/vyrn.von", self.dir))));
         }
         out
     }
@@ -534,17 +469,58 @@ pub fn glob_name(p: &[u8], s: &[u8]) -> bool {
     }
 }
 
-/// Returns the nearest directory at or above `start` that holds `vyrn.json`.
+/// Returns the nearest directory at or above `start` that holds `vyrn.von`.
 /// The one walk of the project-root rule: one marker, a stat per level, up to
 /// the filesystem root, no depth limit.
 fn nearest_manifest_dir(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
-        .find(|d| d.join("vyrn.json").is_file())
+        .find(|d| d.join(FILE).is_file() || d.join(OLD_FILE).is_file())
         .map(Path::to_path_buf)
 }
 
-/// Finds `vyrn.json` by walking up from the directory `start`.
+/// What the project file was before it was a [`FILE`]. A folder that has it alone is refused:
+/// its rules would be dropped without a word.
+const OLD_FILE: &str = "vyrn.json";
+
+/// The value of the project file in `dir`.
+fn document(dir: &Path) -> Result<Value, String> {
+    let file = dir.join(FILE);
+    if !file.is_file() {
+        return Err(format!(
+            "{} is no longer read: the project file is {FILE}, which holds one `Project` of \
+             `std/project`, as `Project {{ main: \"app/main.vyrn\" }}`. Write its keys there",
+            dir.join(OLD_FILE).display()
+        ));
+    }
+    let text = std::fs::read_to_string(&file)
+        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let opts = crate::loader::LoadOptions {
+        std_root: std_root(),
+        ..Default::default()
+    };
+    let path = dos_to_slash(&file.to_string_lossy());
+    document_of(&text, &path, &opts, &crate::loader::DiskResolver)
+}
+
+/// The value of the project file `path`, whose text is `text`. An error names each place that
+/// the checker refuses.
+pub fn document_of(
+    text: &str,
+    path: &str,
+    opts: &crate::loader::LoadOptions,
+    files: &dyn crate::loader::ModuleResolver,
+) -> Result<Value, String> {
+    crate::document::read(text, path, opts, files).map_err(|refused| {
+        let said = |d: &crate::diagnostics::Diagnostic| {
+            let file = d.file.as_deref().unwrap_or(path);
+            format!("{file}:{}:{}: {}", d.line, d.col, d.message)
+        };
+        refused.iter().map(said).collect::<Vec<_>>().join("\n")
+    })
+}
+
+/// Finds `vyrn.von` by walking up from the directory `start`.
 ///
 /// `Ok(None)`: the project declares nothing. `Ok(Some)`: what it declares.
 /// `Err`: it declares something unreadable. An unreadable policy is not the
@@ -553,31 +529,21 @@ pub fn find(start: &Path) -> Result<Option<Manifest>, String> {
     let Some(dir) = nearest_manifest_dir(start) else {
         return Ok(None);
     };
-    let candidate = dir.join("vyrn.json");
-    let text = std::fs::read_to_string(&candidate)
-        .map_err(|e| format!("cannot read {}: {e}", candidate.display()))?;
-    let doc = crate::schema::parse_json(&text)
-        .map_err(|e| format!("{} is not valid JSON: {e}", candidate.display()))?;
-    from_doc(doc, dos_to_slash(&dir.to_string_lossy())).map(Some)
+    from_doc(&document(&dir)?, dos_to_slash(&dir.to_string_lossy())).map(Some)
 }
 
-/// Returns the `format` rules of the nearest `vyrn.json` at or above the absolute directory
+/// Returns the `format` rules of the nearest `vyrn.von` at or above the absolute directory
 /// `start`, and that manifest's directory. If there is none, the rules are the defaults.
 /// It reads no other key.
 pub fn style(start: &Path) -> Result<(crate::fmt::Style, PathBuf), String> {
     let Some(dir) = nearest_manifest_dir(start) else {
         return Ok((crate::fmt::Style::default(), start.to_path_buf()));
     };
-    let file = dir.join("vyrn.json");
-    let text = std::fs::read_to_string(&file)
-        .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
-    let style =
-        crate::fmt::Style::of_manifest(&text).map_err(|e| format!("{}: {e}", file.display()))?;
-    Ok((style, dir))
+    Ok((crate::fmt::Style::of(document(&dir)?.get("format")), dir))
 }
 
 /// Returns the project root for the directory `start`: the directory of the
-/// nearest `vyrn.json`, else `start`. It walks as [`find`] does, so the editor,
+/// nearest `vyrn.von`, else `start`. It walks as [`find`] does, so the editor,
 /// `vyrn why --contract` and the build name one root.
 pub fn app_root(start: &Path) -> PathBuf {
     nearest_manifest_dir(start).unwrap_or_else(|| start.to_path_buf())
@@ -644,162 +610,100 @@ pub fn glob_segs(glob: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Reads the `languages` key of a manifest in `slash_dir`: an array of
-/// `{ "files": glob, "module": specifier or null }`, in order. A relative
-/// module is a file of the project, which must exist; any other specifier
-/// resolves as an import does.
+/// The `languages` entries `items` of a manifest in `slash_dir`, in order. A relative module is
+/// a file of the project, which must exist; any other specifier resolves as an import does.
 fn languages(
-    key: Option<&Json>,
+    items: &[Value],
     slash_dir: &str,
     exists: &dyn Fn(&str) -> bool,
 ) -> Result<Vec<Language>, String> {
-    let Some(key) = key else {
-        return Ok(Vec::new());
-    };
-    let shape =
-        "`languages` must be an array of { \"files\": glob, \"module\": specifier or null }";
-    let Json::Arr(items) = key else {
-        return Err(format!("{shape}, found {}", json_kind(key)));
-    };
-    let entry = |i: usize, v: &Json| -> Result<Language, String> {
-        let at = format!("`languages[{i}]`");
-        let Some(Json::Str(files)) = v.get("files") else {
-            return Err(format!("{shape}; {at} has no string `files`"));
+    let dir = slash_dir.trim_end_matches('/');
+    let entry = |(i, v): (usize, &Value)| {
+        let text = |k| v.text(k).map(str::to_string);
+        let of = Language {
+            files: text("files").unwrap_or_default(),
+            module: text("module"),
+            icon: text("icon"),
         };
-        let module = match v.get("module") {
-            Some(Json::Str(m)) => Some(m.clone()),
-            Some(Json::Null) => None,
-            _ => return Err(format!("{shape}; {at} has no string or null `module`")),
-        };
+        let at = || format!("`languages[{i}]` ({})", of.files);
         let relative = |m: &&String| m.starts_with("./") || m.starts_with("../");
-        if let Some(m) = module.as_ref().filter(relative) {
-            let file = format!("{}/{m}.vyrn", slash_dir.trim_end_matches('/'));
-            if !exists(&file) {
-                return Err(format!("{at} ({files}): no module {m}.vyrn"));
+        if let Some(m) = of.module.as_ref().filter(relative) {
+            if !exists(&format!("{dir}/{m}.vyrn")) {
+                return Err(format!("{}: no module {m}.vyrn", at()));
             }
         }
-        let icon = match v.get("icon") {
-            None => None,
-            Some(Json::Str(i)) => {
-                if !exists(&format!("{}/{i}", slash_dir.trim_end_matches('/'))) {
-                    return Err(format!("{at} ({files}): no icon {i}"));
-                }
-                Some(i.clone())
-            }
-            _ => return Err(format!("{at} ({files}): `icon` is no string")),
-        };
-        let files = files.clone();
-        Ok(Language {
-            files,
-            module,
-            icon,
-        })
+        match &of.icon {
+            Some(i) if !exists(&format!("{dir}/{i}")) => Err(format!("{}: no icon {i}", at())),
+            _ => Ok(of),
+        }
     };
-    (items.iter().enumerate())
-        .map(|(i, v)| entry(i, v))
-        .collect()
+    items.iter().enumerate().map(entry).collect()
 }
 
-/// The hosts an `on` of the `libraries` key may name, as `std::env::consts::OS` does.
-const HOSTS: [&str; 3] = ["linux", "macos", "windows"];
-
-/// Reads the `libraries` key of a manifest whose directory is `base`: an object of
-/// libraries by name, each an object of strings and string arrays. A key under
-/// `on.<host>` replaces the library's own on that host. `from` names a directory
-/// whose own manifest describes the library, and a key beside it replaces
-/// that description's.
-fn libraries(key: Option<&Json>, base: &str, host: &str) -> Result<Vec<Library>, String> {
-    let Some(key) = key else {
-        return Ok(Vec::new());
-    };
+/// The `libraries` of the project file `v`, whose directory is `base`. A record of `std/project`
+/// is a `Package`: its `from` names a directory whose own project file describes the library,
+/// and its `changes` replace that description's keys.
+fn libraries(v: &Value, base: &str, host: &str) -> Result<Vec<Library>, String> {
     let mut out = Vec::new();
-    for (name, v) in object(key, "libraries", " of libraries by name")? {
-        let at = format!("libraries.{name}");
+    for (name, v) in v.get("libraries").map_or(&[][..], Value::entries) {
         let mut lib = Library {
             name: name.clone(),
             ..Library::default()
         };
-        if let Some(from) = v.get("from") {
-            described(&mut lib, &at, from, base, host)?;
-        }
-        lib.read(&at, v, base, host)?;
-        if lib.by.0.is_empty() && lib.package.as_ref().is_none_or(|p| p.held) {
-            return Err(format!(
-                "`{at}.by` is missing: name the module that builds the library, as \
-                 `std/foreign/c` builds one of C"
-            ));
+        match package(v) {
+            Some(from) => {
+                described(&mut lib, from, base, host)?;
+                let by = lib.by.clone();
+                lib.read(v.get("changes").unwrap_or(&Value::None), base, host);
+                lib.by = by;
+            }
+            None => lib.read(v, base, host),
         }
         out.push(lib);
     }
     Ok(out)
 }
 
-/// The build settings of the key `at`: each name and its value as source writes it.
-fn settings(v: Option<&Json>, at: &str) -> Result<Vec<(String, String)>, String> {
-    let Some(v) = v else { return Ok(Vec::new()) };
-    (object(v, at, " of build settings")?.iter())
-        .map(|(name, v)| {
-            let value = match v {
-                Json::Str(s) => s.clone(),
-                Json::Bool(b) => b.to_string(),
-                Json::Num(n) => n.to_string(),
-                other => {
-                    return Err(format!(
-                        "`{at}.{name}` must be a name, a number or a boolean, found {}",
-                        json_kind(other)
-                    ))
-                }
-            };
-            Ok((name.clone(), value))
-        })
-        .collect()
+/// Where the library `v` is described, if it is a `Package` of `std/project`.
+fn package(v: &Value) -> Option<&str> {
+    match v {
+        Value::Record { module, .. } if module == "std/project" => v.text("from"),
+        _ => None,
+    }
 }
 
-/// Gives `lib` what the manifest in the directory `from` says of it. That
-/// manifest has to describe the library itself, so a chain of `from` ends here.
-fn described(
-    lib: &mut Library,
-    at: &str,
-    from: &Json,
-    base: &str,
-    host: &str,
-) -> Result<(), String> {
-    let Json::Str(from) = from else {
-        return Err(format!(
-            "`{at}.from` must be a directory, found {}",
-            json_kind(from)
-        ));
-    };
+/// Gives `lib` what the project file in the directory `from` says of it. That file has to
+/// describe the library itself, so a chain of packages ends here.
+fn described(lib: &mut Library, from: &str, base: &str, host: &str) -> Result<(), String> {
+    let at = format!("`libraries.{}`", lib.name);
     let dir = if from.starts_with("github:") {
         let dir = package_dir(base, from)?;
         lib.package = Some(Package {
-            spec: from.clone(),
+            spec: from.to_string(),
             held: dir.is_some(),
         });
         let Some(dir) = dir else { return Ok(()) };
         dir
     } else if crate::loader::is_remote(from) {
         return Err(format!(
-            "`{at}.from` must be a directory on this machine or in a repository, as \
+            "{at}: `from` must be a directory on this machine or in a repository, as \
              `github:owner/repo@v1/directory`, found `{from}`"
         ));
     } else {
         under(base, from)
     };
-    let file = format!("{dir}/vyrn.json");
-    let text = std::fs::read_to_string(&file)
-        .map_err(|e| format!("`{at}.from`: cannot read {file}: {e}"))?;
-    let doc = crate::schema::parse_json(&text)
-        .map_err(|e| format!("`{at}.from`: {file} is not valid JSON: {e}"))?;
-    let entry = (doc.get("libraries").and_then(|l| l.get(&lib.name)))
-        .ok_or_else(|| format!("`{at}.from`: {file} names no library `{}`", lib.name))?;
-    if entry.get("from").is_some() {
+    let file = format!("{dir}/{FILE}");
+    let of = document(Path::new(&dir)).map_err(|e| format!("{at}: {e}"))?;
+    let entry = (of.get("libraries").and_then(|l| l.get(&lib.name)))
+        .ok_or_else(|| format!("{at}: {file} names no library `{}`", lib.name))?;
+    if package(entry).is_some() {
         return Err(format!(
-            "`{at}.from`: {file} takes `{}` from another directory: name that one",
+            "{at}: {file} takes `{}` from another directory: name that one",
             lib.name
         ));
     }
-    (lib.read(at, entry, &dir, host)).map_err(|e| format!("{file}: {e}"))
+    lib.read(entry, &dir, host);
+    Ok(())
 }
 
 /// The path `s` of a manifest whose directory is `base`.
@@ -811,97 +715,13 @@ fn under(base: &str, s: &str) -> String {
     }
 }
 
-/// Reads the key `k` of a manifest, an object of strings that maps `what`.
-/// A present key of another shape is refused, not read as empty; empty would
-/// surface later as an unrelated "cannot resolve import".
-fn str_map(doc: &Json, k: &str, what: &str) -> Result<Vec<(String, String)>, String> {
-    let Some(v) = doc.get(k) else {
-        return Ok(Vec::new());
-    };
-    (object(v, k, " of strings")?.iter())
-        .map(|(name, v)| match v {
-            Json::Str(s) => Ok((name.clone(), s.clone())),
-            other => Err(format!(
-                "`{k}.{name}` must be a string, found {} \u{2014} vyrn.json's \
-                 `{k}` maps {what}",
-                json_kind(other)
-            )),
-        })
-        .collect()
-}
-
-/// The entries of `v`, the value of the key `at`.
-pub(crate) fn object<'a>(v: &'a Json, at: &str, of: &str) -> Result<&'a [(String, Json)], String> {
-    match v {
-        Json::Obj(entries) => Ok(entries),
-        _ => Err(format!(
-            "`{at}` must be an object{of}, found {}",
-            json_kind(v)
-        )),
-    }
-}
-
-/// Builds a [`Manifest`] from a parsed document rooted at `slash_dir`: the
+/// Builds a [`Manifest`] from the document `doc` rooted at `slash_dir`: the
 /// one place the audience base is formed, testable without a file. `Err` is a
-/// contradictory declaration (an artifact), which travels with an unparseable
-/// manifest because it means the same: a rule that cannot be read.
-fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
-    let str_key = |k: &str| match doc.get(k) {
-        Some(Json::Str(s)) => Some(s.clone()),
-        _ => None,
-    };
-    // A present list key that is not an array of strings is refused, as a map
-    // key is.
-    let str_list = |k: &str| -> Result<Vec<String>, String> {
-        match doc.get(k) {
-            None => Ok(Vec::new()),
-            Some(Json::Arr(items)) => (items.iter())
-                .map(|v| match v {
-                    Json::Str(s) => Ok(s.clone()),
-                    other => Err(format!(
-                        "`{k}` must be an array of glob strings, found {} in it",
-                        json_kind(other)
-                    )),
-                })
-                .collect(),
-            Some(other) => Err(format!(
-                "`{k}` must be an array of glob strings, found {}",
-                json_kind(other)
-            )),
-        }
-    };
-    let dependencies = str_map(&doc, "dependencies", "names to version strings")?;
-    let settings = settings(doc.get("settings"), "settings")?;
-    let build_settings = match doc.get("build") {
-        None => Vec::new(),
-        Some(b) => {
-            for (k, _) in object(b, "build", "")? {
-                if k != "settings" {
-                    return Err(format!("`build.{k}` is no key of `build` (settings)"));
-                }
-            }
-            self::settings(b.get("settings"), "build.settings")?
-        }
-    };
-    // The formatter reads its rules itself. A wrong one is refused wherever the manifest is
-    // read, as every other key is.
-    crate::fmt::Style::of(doc.get("format"))?;
-    let stylesheets = str_list("stylesheets")?;
-    let inputs = str_list("inputs")?;
-    let proved = str_list("proved")?;
-    // A relative module is a file of the project, which must exist; any other
-    // specifier resolves as an import does.
-    let languages = languages(doc.get("languages"), &slash_dir, &|f| {
-        Path::new(f).is_file()
-    })?;
-    // An unknown tool name is refused where it is written: a typo that declared
-    // nothing would leave the build on PATH, a silent fallback.
-    let toolchain = str_map(&doc, "toolchain", "names to version strings")?;
-    for (name, _) in &toolchain {
-        if !crate::toolpin::KNOWN_TOOLS.contains(&name.as_str()) {
-            return Err(crate::toolpin::unknown_tool(name));
-        }
-    }
+/// contradictory declaration, such as an artifact declared twice.
+fn from_doc(doc: &Value, slash_dir: String) -> Result<Manifest, String> {
+    let text = |k: &str| doc.text(k).map(str::to_string);
+    let build = doc.get("build").unwrap_or(&Value::None);
+    let languages = languages_of(doc, &slash_dir, &|f| Path::new(f).is_file())?;
     // The base is the project directory as the filesystem names it; an empty
     // walk-up result is the working directory. It is canonical before the entry
     // points join it, because `with_realpath` repairs only an existing file.
@@ -912,32 +732,33 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
     })
     .unwrap_or_else(|| slash_dir.clone());
     let audience =
-        crate::audience::from_manifest(&doc, &audience_base).map(|m| m.with_realpath(real_path));
+        crate::audience::from_manifest(doc, &audience_base).map(|m| m.with_realpath(real_path));
     // Artifact entry points join the same base: `client` names one file for both
     // rules.
     let artifacts =
-        crate::artifacts::from_manifest(&doc, &audience_base)?.map(|m| m.with_realpath(real_path));
-    let libraries = libraries(doc.get("libraries"), &audience_base, std::env::consts::OS)?;
-    let proved = Proved {
-        base: audience_base,
-        globs: proved,
-    };
+        crate::artifacts::from_manifest(doc, &audience_base)?.map(|m| m.with_realpath(real_path));
     Ok(Manifest {
-        main: str_key("main"),
-        native_target: str_key("nativeTarget"),
-        stylesheets,
-        inputs,
-        proved,
+        main: text("main"),
+        server: text("server"),
+        client: text("client"),
+        public: text("public").unwrap_or_else(|| "public".to_string()),
+        processor: build.text("processor").unwrap_or("v2").to_string(),
+        roles: crate::contracts::roles_from_manifest(doc),
+        stylesheets: doc.texts("stylesheets"),
+        inputs: doc.texts("inputs"),
         languages,
-        libraries,
-        dependencies,
-        settings,
-        build_settings,
-        toolchain,
+        libraries: libraries(doc, &audience_base, std::env::consts::OS)?,
+        dependencies: doc.pairs("dependencies"),
+        settings: doc.pairs("settings"),
+        build_settings: build.pairs("settings"),
+        toolchain: doc.pairs("toolchain"),
+        proved: Proved {
+            base: audience_base,
+            globs: doc.texts("proved"),
+        },
         audience,
         artifacts,
         dir: slash_dir,
-        doc,
     })
 }
 
@@ -946,16 +767,13 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
 /// the app directory.
 ///
 /// Generator imports live in an app's root modules, never in a page, so a
-/// shallow scan suffices. `doc` is the manifest the caller already read: a
+/// shallow scan suffices. `m` is the manifest the caller already read: a
 /// second read could answer "no entry points" about a file the first refused.
-pub fn role_roots(app_dir: &Path, doc: Option<&Json>) -> Vec<(String, String)> {
+pub fn role_roots(app_dir: &Path, m: Option<&Manifest>) -> Vec<(String, String)> {
     let mut paths: Vec<PathBuf> = Vec::new();
-    if let Some(doc) = doc {
-        for key in ["main", "server", "client"] {
-            if let Some(Json::Str(p)) = doc.get(key) {
-                paths.push(app_dir.join(p));
-            }
-        }
+    if let Some(m) = m {
+        let entries = [&m.main, &m.server, &m.client];
+        paths.extend(entries.into_iter().flatten().map(|p| app_dir.join(p)));
     }
     if let Ok(entries) = std::fs::read_dir(app_dir) {
         for e in entries.filter_map(|e| e.ok()) {
@@ -1100,7 +918,7 @@ fn home() -> String {
         .unwrap_or_else(|_| ".".to_string())
 }
 
-/// Takes this machine's lock on the `vyrn.lock` and `vyrn.json` of
+/// Takes this machine's lock on the `vyrn.lock` and `vyrn.von` of
 /// `project_dir`, waiting while another process holds it. The lock goes with
 /// the returned file. Hold it across one reload, merge and rename, never
 /// across a build.
@@ -1577,20 +1395,18 @@ mod tests {
         assert!(!entry.exists());
     }
 
-    /// The project root is the nearest `vyrn.json` however deep the start is,
+    /// The project root is the nearest `vyrn.von` however deep the start is,
     /// else the start itself.
     #[test]
     fn the_project_root_is_the_nearest_manifest_at_any_depth() {
         let d = tmp("approot");
         let deep = (0..12).fold(d.clone(), |p, i| p.join(format!("d{i}")));
         std::fs::create_dir_all(&deep).unwrap();
-        assert_eq!(app_root(&deep), deep, "no vyrn.json: the start directory");
-        std::fs::write(d.join("vyrn.json"), "{}").unwrap();
+        assert_eq!(app_root(&deep), deep, "no vyrn.von: the start directory");
+        std::fs::write(d.join("vyrn.von"), "{}").unwrap();
         assert_eq!(app_root(&deep), d, "twelve levels up");
-        let found = find(&deep).unwrap().unwrap();
-        assert_eq!(found.dir, d.to_string_lossy().replace('\\', "/"));
         let inner = d.join("d0");
-        std::fs::write(inner.join("vyrn.json"), "{}").unwrap();
+        std::fs::write(inner.join("vyrn.von"), "{}").unwrap();
         assert_eq!(app_root(&deep), inner, "the nearest wins");
     }
 
@@ -1833,13 +1649,11 @@ mod tests {
         let d = tmp("audience-base");
         std::fs::create_dir_all(d.join("server")).unwrap();
         std::fs::write(d.join("server/store.vyrn"), "fn f() {}").unwrap();
-        let doc = crate::schema::parse_json(
-            r#"{"audience":{"server":["server"]},"client":"client/boot.vyrn"}"#,
-        )
-        .unwrap();
+        let doc =
+            Value::of_json(r#"{"audience":{"server":["server"]},"client":"client/boot.vyrn"}"#);
 
         let canon = real_path(&d.to_string_lossy().replace('\\', "/")).unwrap();
-        let m = from_doc(doc, format!("{canon}/server/.."))
+        let m = from_doc(&doc, format!("{canon}/server/.."))
             .unwrap()
             .audience
             .unwrap();
@@ -1864,10 +1678,10 @@ mod tests {
         let d = tmp("artifacts-base");
         std::fs::create_dir_all(d.join("server")).unwrap();
         let canon = real_path(&d.to_string_lossy().replace('\\', "/")).unwrap();
-        let parse = |src: &str| crate::schema::parse_json(src).unwrap();
+        let parse = Value::of_json;
 
         let m = from_doc(
-            parse(
+            &parse(
                 r#"{"client":"client/boot.vyrn",
                     "artifacts":{"api":{"entry":"server/main.vyrn","target":"native"}}}"#,
             ),
@@ -1880,55 +1694,18 @@ mod tests {
         assert_eq!(a.list[1].entry, format!("{canon}/server/main.vyrn"));
 
         // A manifest with neither declares nothing, as with `audience`.
-        assert!(from_doc(parse(r#"{"name":"x"}"#), canon.clone())
+        assert!(from_doc(&parse(r#"{"name":"x"}"#), canon.clone())
             .unwrap()
             .artifacts
             .is_none());
 
         let e = from_doc(
-            parse(r#"{"artifacts":{"app":{"entry":"x.vyrn","target":"wasm"}}}"#),
+            &parse(r#"{"artifacts":{"app":{"entry":"x.vyrn","target":"wasm"}}}"#),
             canon.clone(),
         )
         .err()
         .expect("a target nobody can build for is not a manifest this reads");
         assert!(e.contains("unknown target `wasm`"), "{e}");
-
-        // An unknown tool stops the read the same way.
-        let m = from_doc(
-            parse(r#"{"toolchain":{"wasmtime":"46.0.1","simde":"0.8.2"}}"#),
-            canon.clone(),
-        )
-        .unwrap();
-        assert_eq!(
-            m.toolchain,
-            vec![
-                ("wasmtime".to_string(), "46.0.1".to_string()),
-                ("simde".to_string(), "0.8.2".to_string())
-            ]
-        );
-        assert!(from_doc(parse(r#"{"main":"m.vyrn"}"#), canon.clone())
-            .unwrap()
-            .toolchain
-            .is_empty());
-        let e = from_doc(
-            parse(r#"{"toolchain":{"wasmtimee":"46.0.1"}}"#),
-            canon.clone(),
-        )
-        .err()
-        .expect("a tool the table cannot resolve is not a manifest this reads");
-        assert!(e.contains("unknown tool `wasmtimee`"), "{e}");
-        assert!(
-            e.contains("wasmtime, cargo-nextest, wabt, simde, binaryen"),
-            "{e}"
-        );
-        // The two wasi-sdk tools left the table with the C shim: nothing reads them.
-        for gone in ["wasi-sysroot", "wasi-builtins"] {
-            let doc = format!(r#"{{"toolchain":{{"{gone}":"25.0"}}}}"#);
-            let e = from_doc(parse(&doc), canon.clone())
-                .err()
-                .expect("a tool nothing reads is not a manifest this reads");
-            assert!(e.contains(&format!("unknown tool `{gone}`")), "{e}");
-        }
     }
 
     #[test]
@@ -1955,27 +1732,12 @@ mod tests {
 
     /// A glob list reads in order; a present list that is not one is refused.
     #[test]
-    fn a_stylesheets_list_reads_in_order_and_a_mistyped_one_stops_the_read() {
-        let parse = |src: &str| crate::schema::parse_json(src).unwrap();
-        let m = from_doc(
-            parse(r#"{"stylesheets":["b.css","**/a.css"]}"#),
-            String::new(),
-        );
-        assert_eq!(m.unwrap().stylesheets, ["b.css", "**/a.css"]);
-        let m = from_doc(parse(r#"{"inputs":["**/*.tbl"]}"#), String::new());
-        assert_eq!(m.unwrap().inputs, ["**/*.tbl"]);
-        let none = from_doc(parse(r#"{"name":"x"}"#), String::new());
-        assert!(none.unwrap().stylesheets.is_empty());
-        for doc in [
-            r#"{"stylesheets":"a.css"}"#,
-            r#"{"stylesheets":["a.css",1]}"#,
-        ] {
-            let e = from_doc(parse(doc), String::new()).err().expect(doc);
-            assert!(
-                e.contains("`stylesheets` must be an array of glob strings"),
-                "{e}"
-            );
-        }
+    fn a_list_of_globs_reads_in_order() {
+        let read = |json: &str| from_doc(&Value::of_json(json), String::new()).unwrap();
+        let m = read(r#"{"stylesheets":["b.css","**/a.css"],"inputs":["**/*.tbl"]}"#);
+        assert_eq!(m.stylesheets, ["b.css", "**/a.css"]);
+        assert_eq!(m.inputs, ["**/*.tbl"]);
+        assert!(read("{}").stylesheets.is_empty());
     }
 
     /// A test reads a library's key as its strings, each with the folder it starts at.
@@ -1983,110 +1745,6 @@ mod tests {
         (l.settings.iter().filter(|s| s.name == name))
             .flat_map(|s| s.values.iter().map(|v| format!("{} {v}", s.folder)))
             .collect()
-    }
-
-    #[test]
-    fn a_library_is_its_module_and_the_strings_of_its_keys() {
-        let read = |l: &str| {
-            let doc = crate::schema::parse_json(&format!("{{\"libraries\":{l}}}")).unwrap();
-            from_doc(doc, "/p".to_string()).map(|m| m.libraries)
-        };
-        let all = read(r#"{"z":{"by":"./z","one":"a","many":["b","c"]}}"#).unwrap();
-        assert_eq!(all[0].name, "z");
-        assert_eq!(all[0].by, ("./z".to_string(), "/p".to_string()));
-        assert_eq!(key(&all[0], "one"), ["/p a"]);
-        assert_eq!(key(&all[0], "many"), ["/p b", "/p c"]);
-        for (l, says) in [
-            ("[]", "`libraries` must be an object of libraries by name"),
-            (r#"{"z":1}"#, "`libraries.z` must be an object"),
-            (r#"{"z":{"link":["m"]}}"#, "`libraries.z.by` is missing"),
-            (r#"{"z":{"by":["m"]}}"#, "`libraries.z.by` must be a module"),
-            (
-                r#"{"z":{"link":1}}"#,
-                "`libraries.z.link` must be a string or an array of strings",
-            ),
-            (
-                r#"{"z":{"link":[1]}}"#,
-                "`libraries.z.link` must be a string or an array of strings",
-            ),
-        ] {
-            let e = read(l).err().expect(l);
-            assert!(e.starts_with(says), "{l}: {e}");
-        }
-    }
-
-    #[test]
-    fn a_library_is_described_where_it_lives() {
-        let d = tmp("c-from");
-        let base = dos_to_slash(&d.to_string_lossy());
-        std::fs::create_dir_all(d.join("lib")).unwrap();
-        std::fs::write(
-            d.join("lib/vyrn.json"),
-            r#"{"libraries":{"z":{"by":"./b","sources":["z.c"],"link":["z"],"on":{"linux":{"link":["lz"]}}},
-                "y":{"from":"../y"},"x":{"by":"b","libs":1}}}"#,
-        )
-        .unwrap();
-        let read = |c: &str, host: &str| {
-            libraries(Some(&crate::schema::parse_json(c).unwrap()), &base, host)
-        };
-        let on = |c: &str, host: &str| read(c, host).unwrap().remove(0);
-        let plain = r#"{"z":{"from":"lib"}}"#;
-        assert_eq!(
-            key(&on(plain, "linux"), "sources"),
-            [format!("{base}/lib z.c")]
-        );
-        assert_eq!(on(plain, "linux").by.1, format!("{base}/lib"));
-        assert_eq!(key(&on(plain, "linux"), "link"), [format!("{base}/lib lz")]);
-        assert_eq!(key(&on(plain, "macos"), "link"), [format!("{base}/lib z")]);
-        let own = on(
-            r#"{"z":{"search":["s"],"link":["mine"],"from":"lib"}}"#,
-            "linux",
-        );
-        assert_eq!(key(&own, "link"), [format!("{base} mine")]);
-        assert_eq!(key(&own, "search"), [format!("{base} s")]);
-        assert_eq!(key(&own, "sources"), [format!("{base}/lib z.c")]);
-        for (c, says) in [
-            (r#"{"z":{"from":["lib"]}}"#, "must be a directory, found"),
-            (
-                r#"{"z":{"from":"https://a.b/lib"}}"#,
-                "or in a repository, as `github:owner/repo@v1/directory`",
-            ),
-            (r#"{"z":{"from":"none"}}"#, "cannot read"),
-            (r#"{"w":{"from":"lib"}}"#, "names no library `w`"),
-            (r#"{"y":{"from":"lib"}}"#, "from another directory"),
-            (
-                r#"{"x":{"from":"lib"}}"#,
-                "`libraries.x.libs` must be a string",
-            ),
-        ] {
-            let e = read(c, "linux").expect_err(c);
-            assert!(e.contains(says), "{c}: {e}");
-        }
-    }
-
-    #[test]
-    fn a_library_of_a_package_waits_for_its_files() {
-        let d = tmp("package");
-        let base = dos_to_slash(&d.to_string_lossy());
-        let read = || {
-            let json = r#"{"z":{"from":"github:a/b@v1/lib","link":["m"]}}"#;
-            libraries(
-                Some(&crate::schema::parse_json(json).unwrap()),
-                &base,
-                "linux",
-            )
-        };
-        let package = Package {
-            spec: "github:a/b@v1/lib".to_string(),
-            held: false,
-        };
-        assert_eq!(read().unwrap()[0].package, Some(package));
-        let sha = "a".repeat(64);
-        for url in ["https://x.dev/z", "https://github.com/a/b/tree/main/lib"] {
-            let lock = format!("github:a/b@v1/lib\t{url}\t{sha}\n");
-            std::fs::write(d.join("vyrn.lock"), lock).unwrap();
-            assert!(read().unwrap_err().contains("no directory of a repository"));
-        }
     }
 
     #[test]
@@ -2114,73 +1772,113 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_page_gives_a_library_that_says_so() {
-        let pages =
-            |json: &str| libraries_of(json).map(|ls| ls.iter().map(|l| l.page).collect::<Vec<_>>());
-        let both = r#"{"libraries":{"a":{"by":"b","page":true},"b":{"by":"b"}}}"#;
-        assert_eq!(pages(both), Ok(vec![true, false]));
-        let refused = pages(r#"{"libraries":{"a":{"page":"yes"}}}"#);
-        assert!(refused.is_err_and(|e| e.contains("`libraries.a.page` must be true or false")));
+    /// The value of the library `name`, a record that the module `std/foreign/c` declares.
+    fn library(name: &str, module: &str, keys: &str) -> Value {
+        let Value::Map(fields) = Value::of_json(keys) else {
+            unreachable!("an object")
+        };
+        let of = Value::Record {
+            ty: "CLibrary".to_string(),
+            module: module.to_string(),
+            fields,
+        };
+        let all = Value::Map(vec![(name.to_string(), of)]);
+        Value::Map(vec![("libraries".to_string(), all)])
     }
 
     #[test]
-    fn a_library_differs_by_host() {
-        let read = |c: &str, host: &str| {
-            libraries(Some(&crate::schema::parse_json(c).unwrap()), "/p", host)
+    fn a_library_is_the_module_of_its_type_and_its_keys() {
+        let z = library(
+            "z",
+            "./z",
+            r#"{"one":"a","many":["b","c"],"none":[],"page":true}"#,
+        );
+        let all = libraries(&z, "/p", "linux").unwrap();
+        assert_eq!(all[0].name, "z");
+        assert_eq!(all[0].by, ("./z".to_string(), "/p".to_string()));
+        assert_eq!(key(&all[0], "one"), ["/p a"]);
+        assert_eq!(key(&all[0], "many"), ["/p b", "/p c"]);
+        assert_eq!(all[0].settings.len(), 2, "an empty key says nothing");
+        assert!(all[0].page);
+    }
+
+    #[test]
+    fn a_library_of_a_package_waits_for_its_files() {
+        let d = tmp("package");
+        let base = dos_to_slash(&d.to_string_lossy());
+        let z = library("z", "std/project", r#"{"from":"github:a/b@v1/lib"}"#);
+        let read = || libraries(&z, &base, "linux");
+        let package = Package {
+            spec: "github:a/b@v1/lib".to_string(),
+            held: false,
         };
-        let c = r#"{"z":{"by":"b","on":{"windows":{"link":["winz"],"include":["w"]}},
-            "headers":["z.h"],"include":["c"],"link":["z","m"]}}"#;
-        let on = |host: &str| read(c, host).unwrap().remove(0);
-        assert_eq!(key(&on("windows"), "link"), ["/p winz"]);
-        assert_eq!(key(&on("windows"), "include"), ["/p w"]);
-        assert_eq!(key(&on("windows"), "headers"), ["/p z.h"]);
-        assert_eq!(key(&on("linux"), "link"), ["/p z", "/p m"]);
-        assert_eq!(key(&on("linux"), "include"), ["/p c"]);
-        for (c, says) in [
-            (
-                r#"{"z":{"on":[]}}"#,
-                "`libraries.z.on` must be an object of hosts",
-            ),
-            (
-                r#"{"z":{"on":{"win":{}}}}"#,
-                "`libraries.z.on.win` is no host",
-            ),
-            (
-                r#"{"z":{"on":{"macos":{"libs":1}}}}"#,
-                "`libraries.z.on.macos.libs` must be a string or an array of strings",
-            ),
-            (
-                r#"{"z":{"on":{"macos":{"link":{}}}}}"#,
-                "`libraries.z.on.macos.link` must be a string or an array of strings",
-            ),
-        ] {
-            let e = read(c, "linux").err().expect(c);
-            assert!(e.starts_with(says), "{c}: {e}");
+        assert_eq!(read().unwrap()[0].package, Some(package));
+        let sha = "a".repeat(64);
+        for url in ["https://x.dev/z", "https://github.com/a/b/tree/main/lib"] {
+            let lock = format!("github:a/b@v1/lib\t{url}\t{sha}\n");
+            std::fs::write(d.join("vyrn.lock"), lock).unwrap();
+            assert!(read().unwrap_err().contains("no directory of a repository"));
         }
     }
 
+    /// The module of a library sees `on` as the library's own keys, so no order of the fields
+    /// matters.
+    #[test]
+    fn a_library_differs_by_host() {
+        let z = library(
+            "z",
+            "std/foreign/c",
+            r#"{"headers":["z.h"],"include":["c"],"link":["z","m"]}"#,
+        );
+        let Value::Map(mut top) = z else {
+            unreachable!()
+        };
+        let Value::Map(all) = &mut top[0].1 else {
+            unreachable!()
+        };
+        let other = Value::Record {
+            ty: "CLibrary".to_string(),
+            module: "std/foreign/c".to_string(),
+            fields: vec![
+                (
+                    "link".to_string(),
+                    Value::List(vec![Value::Text("winz".to_string())]),
+                ),
+                ("headers".to_string(), Value::List(Vec::new())),
+            ],
+        };
+        let Value::Record { fields, .. } = &mut all[0].1 else {
+            unreachable!()
+        };
+        let on = Value::Map(vec![("windows".to_string(), other)]);
+        fields.insert(0, ("on".to_string(), on));
+        let z = Value::Map(top);
+        let on = |host: &str| libraries(&z, "/p", host).unwrap().remove(0);
+        assert_eq!(key(&on("windows"), "link"), ["/p winz"]);
+        assert_eq!(key(&on("windows"), "headers"), ["/p z.h"]);
+        assert_eq!(key(&on("linux"), "link"), ["/p z", "/p m"]);
+        assert_eq!(key(&on("linux"), "include"), ["/p c"]);
+    }
+
     /// The last entry naming a file reads it, a project's after the defaults;
-    /// a null module leaves the file to none; a missing module or icon is
+    /// an empty module leaves the file to none; a missing module or icon is
     /// refused.
     #[test]
     fn the_last_languages_entry_naming_a_file_reads_it() {
         let d = tmp("languages");
         std::fs::write(d.join("calc.vyrn"), "").unwrap();
-        let read = |json: &str| {
-            std::fs::write(d.join("vyrn.json"), json).unwrap();
-            find(&d)
-        };
+        let dir = dos_to_slash(&d.to_string_lossy());
+        let read = |json: &str| from_doc(&Value::of_json(json), dir.clone());
         let m = read(
             r#"{"languages":[{"files":"*.calc","module":"std/x"},{"files":"*.calc","module":"./calc"},
-                {"files":"**/*.syntax","module":"./calc"},{"files":"off/*.syntax","module":null}]}"#,
+                {"files":"**/*.syntax","module":"./calc"},{"files":"off/*.syntax","module":""}]}"#,
         );
-        let m = m.unwrap().unwrap();
+        let m = m.unwrap();
         let file = |name: &str| format!("{}/{name}", m.dir);
-        let calc = Some((file("vyrn.json"), Some("./calc".to_string())));
+        let calc = Some((file("vyrn.von"), Some("./calc".to_string())));
         assert_eq!(language_of(Some(&m), &file("a.calc")), calc);
         assert_eq!(language_of(Some(&m), &file("x/a.syntax")), calc);
-        let off = Some((file("vyrn.json"), None));
+        let off = Some((file("vyrn.von"), None));
         assert_eq!(language_of(Some(&m), &file("off/a.syntax")), off);
         let std = Some((
             file("x/a.syntax"),
@@ -2188,23 +1886,14 @@ mod tests {
         ));
         assert_eq!(language_of(None, &file("x/a.syntax")), std);
         assert_eq!(language_of(Some(&m), &file("a.txt")), None);
-        let e = read(r#"{"languages":[{"files":"*.calc","module":"./none"}]}"#)
-            .err()
-            .unwrap();
-        assert_eq!(e, "`languages[0]` (*.calc): no module ./none.vyrn");
-        let icon = |icon: &str| {
-            let entry = format!(r#"{{"files":"*.calc","module":"./calc","icon":{icon}}}"#);
-            read(&format!(r#"{{"languages":[{entry}]}}"#))
-        };
-        let e = icon(r#""calc.svg""#).err().unwrap();
+        let e = read(r#"{"languages":[{"files":"*.calc","module":"./none"}]}"#).err();
+        assert_eq!(e.unwrap(), "`languages[0]` (*.calc): no module ./none.vyrn");
+        let icon = r#"{"languages":[{"files":"*.calc","module":"./calc","icon":"calc.svg"}]}"#;
+        let e = read(icon).err().unwrap();
         assert_eq!(e, "`languages[0]` (*.calc): no icon calc.svg");
-        let e = icon("7").err().unwrap();
-        assert_eq!(e, "`languages[0]` (*.calc): `icon` is no string");
         std::fs::write(d.join("calc.svg"), "").unwrap();
-        let m = icon(r#""calc.svg""#).unwrap().unwrap();
+        let m = read(icon).unwrap();
         assert_eq!(m.languages[0].icon.as_deref(), Some("calc.svg"));
-        let e = read(r#"{"languages":{"*.calc":"./calc"}}"#).err().unwrap();
-        assert!(e.starts_with("`languages` must be an array of"), "{e}");
     }
 
     /// An entry every file of which a later entry takes reads nothing, and
@@ -2215,16 +1904,15 @@ mod tests {
         let d = tmp("shadow");
         std::fs::create_dir_all(d.join("config/data")).unwrap();
         std::fs::write(d.join("config/data/a.json"), "").unwrap();
-        let entries = r#"[{"files":"none/*.json","module":"std/x"},{"files":"config/data/*.json","module":"std/x"},{"files":"config/**/*.json","module":"std/y"}]"#;
-        std::fs::write(d.join("vyrn.json"), format!(r#"{{"languages":{entries}}}"#)).unwrap();
-        let m = find(&d).unwrap().unwrap();
-        let said: Vec<String> = m
-            .language_warnings()
-            .into_iter()
-            .map(|w| w.message)
-            .collect();
+        let said = |entries: &str| -> Vec<String> {
+            let doc = Value::of_json(&format!(r#"{{"languages":{entries}}}"#));
+            let m = from_doc(&doc, dos_to_slash(&d.to_string_lossy())).unwrap();
+            (m.language_warnings().into_iter().map(|w| w.message)).collect()
+        };
         assert_eq!(
-            said,
+            said(
+                r#"[{"files":"none/*.json","module":"std/x"},{"files":"config/data/*.json","module":"std/x"},{"files":"config/**/*.json","module":"std/y"}]"#
+            ),
             [
                 "languages[1] (config/data/*.json) reads no file: every file it matches is \
               taken by languages[2] (config/**/*.json) below it"
@@ -2232,39 +1920,10 @@ mod tests {
         );
         std::fs::write(d.join("config/b.json"), "").unwrap();
         std::fs::write(d.join("config/data/c.txt"), "").unwrap();
-        let entries = r#"[{"files":"config/**/*","module":"std/x"},{"files":"config/**/*.json","module":"std/y"}]"#;
-        std::fs::write(d.join("vyrn.json"), format!(r#"{{"languages":{entries}}}"#)).unwrap();
-        assert!(find(&d).unwrap().unwrap().language_warnings().is_empty());
-    }
-
-    /// A present but mistyped map is refused, not read as no dependencies.
-    #[test]
-    fn a_mistyped_dependencies_or_toolchain_value_stops_the_read() {
-        let parse = |src: &str| crate::schema::parse_json(src).unwrap();
-        let e = from_doc(
-            parse(r#"{"dependencies":{"pad":{"ref":"v1"}}}"#),
-            String::new(),
+        assert!(said(
+            r#"[{"files":"config/**/*","module":"std/x"},{"files":"config/**/*.json","module":"std/y"}]"#
         )
-        .err()
-        .expect("an object-of-objects dependencies is not silently nothing");
-        assert!(
-            e.contains("`dependencies.pad`") && e.contains("must be a string"),
-            "{e}"
-        );
-        let e = from_doc(parse(r#"{"dependencies":["pad"]}"#), String::new())
-            .err()
-            .expect("an array of names declares nothing readable");
-        assert!(
-            e.contains("`dependencies` must be an object of strings, found an array"),
-            "{e}"
-        );
-        let e = from_doc(parse(r#"{"toolchain":{"wasmtime":46}}"#), String::new())
-            .err()
-            .expect("a number is not a version string");
-        assert!(
-            e.contains("`toolchain.wasmtime`") && e.contains("found a number"),
-            "{e}"
-        );
+        .is_empty());
     }
 
     /// A `\\?\UNC\` path spells back to `//server/share`, or audience and artifact

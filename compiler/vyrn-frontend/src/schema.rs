@@ -72,10 +72,9 @@ impl std::fmt::Display for Json {
 
 /// Nesting limit for `{` and `[`.
 ///
-/// The parser recurses, and `find_manifest` reads a `vyrn.json` from every
-/// ancestor of the working directory, which the user may not own. Without a
-/// bound, one deep manifest ends every `vyrn` command in a stack overflow. The
-/// value matches `std/json/reader` and `std/von`: about two frames per level
+/// The parser recurses, and it reads files the user may not own, such as a JSON
+/// Schema of a dependency. Without a bound, one deep file ends a `vyrn` command in a stack
+/// overflow. The value matches `std/json/reader` and `std/von`: about two frames per level
 /// against the smallest stack of any build profile.
 pub const MAX_JSON_DEPTH: usize = 128;
 

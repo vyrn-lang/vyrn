@@ -80,6 +80,7 @@ mod plan;
 mod process;
 mod profile;
 mod project;
+mod project_file;
 mod proved;
 mod provenance;
 mod reads;

@@ -508,7 +508,7 @@ pub(super) fn test_cmd(call: &Call) -> Outcome {
     let files = match (&call.pos[..], project) {
         ([], Some(dir)) => vec![dir],
         ([one], _) if !Path::new(one).is_dir() => return one_file(call, &asked, one),
-        ([], None) => return Err(call.refuse("no input file, and no vyrn.json found")),
+        ([], None) => return Err(call.refuse("no input file, and no vyrn.von found")),
         (paths, _) => paths.to_vec(),
     };
     many(call, &asked, &files)
@@ -1023,13 +1023,13 @@ fn say(text: &str) {
 }
 
 /// Every module of the project in `dir`. A directory below it that holds its own
-/// `vyrn.json` or `Cargo.toml` is another project and is skipped.
+/// `vyrn.von` or `Cargo.toml` is another project and is skipped.
 fn modules_under(dir: &str) -> Vec<String> {
     let base = Path::new(dir);
     let nested = |f: &str| {
         let above = Path::new(f).ancestors().skip(1);
         let apart = |a: &Path| {
-            ["vyrn.json", "Cargo.toml"]
+            ["vyrn.von", "Cargo.toml"]
                 .iter()
                 .any(|m| a.join(m).is_file())
         };

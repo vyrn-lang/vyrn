@@ -69,7 +69,7 @@ fn fileText(path: String) -> String {
 }
 
 fn manifestText(slug: String) -> String {
-    return fileText(examplesDir() + "/" + slug + "/vyrn.json")
+    return fileText(examplesDir() + "/" + slug + "/vyrn.von")
 }
 
 export fn packageKnown(slug: String) -> Bool {

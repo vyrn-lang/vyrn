@@ -1,0 +1,15 @@
+import type { Project } from "std/project"
+
+Project {
+    toolchain: [
+        "wasmtime": "51.0.0",
+        "cargo-nextest": "0.9.152",
+        "wabt": "1.0.41",
+        "simde": "0.8.2",
+        "binaryen": "133",
+    ],
+    dependencies: [
+        "bytesize": "github:iconify/icon-sets@66114542c442d138c1da78932ddbad862fb7a65c/json/bytesize.json",
+        "codex": "github:iconify/icon-sets@66114542c442d138c1da78932ddbad862fb7a65c/json/codex.json",
+    ],
+}

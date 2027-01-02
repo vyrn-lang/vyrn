@@ -1692,8 +1692,8 @@ rules! {
         "foreign function `{func}` parameter `{param}` may not be `consume`: the library \
         borrows the bytes for the call and does not free them";
     ForeignLibrary { library }
-        "no library `{library}`: name it under `libraries` in vyrn.json, with `by`, the module \
-        that builds it";
+        "no library `{library}`: name it under `libraries` in vyrn.von, as a `CLibrary` of \
+        std/foreign/c or a `RustLibrary` of std/foreign/rust";
     AnnotationTarget {}
         "an annotation sits on a `type` declaration, a field, a variant, a function, \
         a parameter of one or a `test`";
@@ -2062,7 +2062,7 @@ rules! {
         "the result clause of `{name}`, `{clause}`, states a value a variant of the result holds, \
         which no build checks, and this `return` may break it: {why}";
     ProvedKept { what, why }
-        "the {what} check stays at run time, and this module is in `proved` (vyrn.json): {why}";
+        "the {what} check stays at run time, and this module is in `proved` (vyrn.von): {why}";
     RemoveNotMut { op, name } "cannot `{op}` from `{name}` (declared without `mut`)";
     AssignNotMut { name } "cannot assign to `{name}` (declared without `mut`)";
     FieldNotMut { name } "cannot mutate a field of `{name}` (declared without `mut`)";

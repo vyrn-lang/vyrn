@@ -288,7 +288,7 @@ Ret = '->' ( &('consume' (ident / '(' / 'fn')) ^ConsumeResult
 
 Extern = &('extern' 'fn') 'extern' 'fn' DeclName Params ('->' Type)?
          ( ?exported (Effects? &'{' Block / ^ExportedExternBody) / &'{' ^ExternBody / ';'? )
-// A function or a type of the library `vyrn.json` names so: a type the program holds by
+// A function or a type of the library `vyrn.von` names so: a type the program holds by
 // pointer, or a record. `impl` declares the functions of such a type.
 Foreign = &('extern' plainStr ('fn' / 'type' / 'impl')) 'extern' plainStr
           ( 'type' DeclName ('=' +collect(RecordType))? ';'? / 'fn' DeclName Params ('->' Type)? ( &'{' ^ExternBody / ';'? )

@@ -1,17 +1,22 @@
 ---
 title: "Rust crates"
-description: "Call a Rust crate from Vyrn: name it in vyrn.json, declare its functions, and rustc checks them."
+description: "Call a Rust crate from Vyrn: name it in vyrn.von, declare its functions, and rustc checks them."
 group: "Other systems"
 order: 7
 ---
 
 ## Name the crate {#name}
 
-`vyrn.json` gives the library a name and says which crate it is:
+`vyrn.von` gives the library a name and says which crate it is:
 
-```json
-"libraries": {
-    "regex": { "by": "std/foreign/rust", "crate": "regex@1.13" }
+```vyrn
+import type { Project } from "std/project"
+import type { RustLibrary } from "std/foreign/rust"
+
+Project {
+    libraries: [
+        "regex": RustLibrary { crates: ["regex@1.13"] },
+    ],
 }
 ```
 
@@ -116,4 +121,4 @@ The record `Span` is declared in Vyrn alone, and the Rust file uses it as `crate
 - A call to Rust blocks all tasks until it returns.
 - A program with a crate needs Cargo to build, and to run with `vyrn run`. On Windows it needs `clang` too. It cannot be built for WebAssembly.
 
-See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.json`.
+See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.von`.

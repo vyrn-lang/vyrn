@@ -7,17 +7,22 @@ order: 6
 
 ## Demand the proofs {#proved}
 
-The `proved` key of `vyrn.json` lists modules in which no check may stay at run time:
+The `proved` key of `vyrn.von` lists modules in which no check may stay at run time:
 
-```json
-{ "main": "main.vyrn", "proved": ["core/**", "scan.vyrn"] }
+```vyrn
+import type { Project } from "std/project"
+
+Project {
+    main: "main.vyrn",
+    proved: ["core/**", "scan.vyrn"],
+}
 ```
 
 A check without a proof is then an error, which names the missing rule:
 
 ```console
 $ vyrn check site/refused/proved/get.vyrn
-site/refused/proved/get.vyrn:2:0: the index check stays at run time, and this module is in `proved` (vyrn.json): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
+site/refused/proved/get.vyrn:2:0: the index check stays at run time, and this module is in `proved` (vyrn.von): it needs `i >= 0`, and `i` is a parameter, so the function cannot know what its callers pass; add `where value >= 0` to `i`, and each call checks it where the caller cannot show it
 ```
 
 Calls from other modules are allowed without a proof. The condition of the parameter is tested at such a call.

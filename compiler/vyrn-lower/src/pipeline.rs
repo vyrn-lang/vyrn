@@ -41,6 +41,14 @@ pub fn load_warned(
     load_admitting(root_source, root_path, opts, resolver, engine, &|_| false)
 }
 
+/// Lets this process read documents ([`vyrn_frontend::document`]), the project file among them.
+pub fn read_documents() {
+    let _ = vyrn_frontend::document::CHECKED.set(|source, path, opts, files| {
+        let (checked, _) = load_admitting(source, path, opts, files, None, &|_| false);
+        checked.map(|(program, _)| program)
+    });
+}
+
 /// [`load_warned`], which also returns the World of a program whose every
 /// diagnostic `admitted` answers for. A report admits the refusals it marks
 /// itself: `vyrn why --cost` admits the checks a `proved` module keeps.

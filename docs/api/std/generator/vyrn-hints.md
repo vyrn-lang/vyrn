@@ -25,11 +25,15 @@ if unit == "px" {
 A `match` states the value once. "Turn into `match`" in the editor writes it. Bounds
 such as `c >= '0' && c <= '9'` count as a constant, because `'0'..='9'` is a pattern.
 
-It is a warning unless the project sets another level in a JSON file
-(`std/generator/hint-levels`), which `vyrnHints("./app", "./vyrn.json")` reads:
+It is a warning unless the project sets another level in its `vyrn.von`
+(`std/generator/hint-levels`), which `vyrnHints("./app", "./vyrn.von")` reads:
 
-```json
-{ "hints": { "style/if-chain": "error" } }
+```vyrn
+import type { Project } from "std/project"
+
+Project {
+    hints: ["style/if-chain": "error"],
+}
 ```
 
 `// vyrn-ignore style/if-chain: why` on the line of the first `if`, or on the line
@@ -44,6 +48,6 @@ fn vyrnHints(dir: String, config: String = "") -> Code
 Checks every `.vyrn` file under `dir`. Emits the reports and one declaration for the
 import to bind, `vyrnHintsChecked()`, the number of files.
 
-`config` is a JSON document whose `"hints"` object sets the levels. If it cannot be
+`config` is the project's `vyrn.von`, whose `hints` set the levels. If it cannot be
 read or is no such document, that is an error and no file is checked. A file that
 does not parse has no findings, since its own check says why.

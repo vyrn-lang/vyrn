@@ -77,7 +77,7 @@ pub fn with_built(
         let own = if key.1 { &[][..] } else { own };
         let lib = (own.iter().chain(&std))
             .find(|l| l.name == name)
-            .ok_or_else(|| format!("vyrn.json names no library `{name}`"))?;
+            .ok_or_else(|| format!("vyrn.von names no library `{name}`"))?;
         let calls: Vec<(usize, &Row)> = (rows.iter().enumerate())
             .filter(|(_, r)| wanted(r) && of(r) == key)
             .collect();

@@ -18,17 +18,26 @@ double meter_mean(const meter *m);
 void meter_close(meter *m);
 ```
 
-`vyrn.json` gives the library a name and lists its files:
+`vyrn.von` gives the library a name and lists its files:
 
-```json
-"libraries": {
-    "meter": { "by": "std/foreign/c", "headers": ["meter.h"], "include": ["c"], "sources": ["c/meter.c"] }
+```vyrn
+import type { Project } from "std/project"
+import type { CLibrary } from "std/foreign/c"
+
+Project {
+    libraries: [
+        "meter": CLibrary {
+            headers: ["meter.h"],
+            include: ["c"],
+            sources: ["c/meter.c"],
+        },
+    ],
 }
 ```
 
-`by` names the module that builds the library, here the one for C. `sources` are C files that are compiled into the program.
+`CLibrary` says that the library is C. `sources` are C files that are compiled into the program.
 
-For a library that is installed on the machine, write `"link": ["sqlite3"]` instead.
+For a library that is installed on the machine, write `link: ["sqlite3"]` instead.
 
 ## Declare its functions {#declare}
 
@@ -135,4 +144,4 @@ A program that calls C needs `clang` to build and to run with `vyrn run`. It can
 
 For a library in Rust, see [Rust crates](/guide/rust-crates.html).
 
-A dependency can only use C if your own `vyrn.json` allows it. See [Projects and dependencies](/tooling/projects.html#c).
+A dependency can only use C if your own `vyrn.von` allows it. See [Projects and dependencies](/tooling/projects.html#c).

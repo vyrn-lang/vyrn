@@ -152,12 +152,23 @@ fn analyze_doc_with(
             return analyze_judged(text, linker, Some(&*engine()), judge);
         }
     };
+    let module = is_document(uri)
+        .then(|| vyrn_frontend::document::module_text(text, &path, &opts, &resolver));
+    let (text, unread) = match &module {
+        Some(Ok(module)) => (module.as_str(), None),
+        Some(Err(e)) => ("", Some(e.clone())),
+        None => (text, None),
+    };
     let mut analysis = analyze_judged(
         text,
         Some((&path, &opts, &resolver)),
         Some(&*engine()),
         judge,
     );
+    analysis.diagnostics.extend(unread);
+    // The project file itself shows what is wrong in it.
+    let own = path.ends_with(&format!("/{}", vyrn_frontend::manifest::FILE));
+    let manifest_error = manifest_error.filter(|_| !own);
     // A manifest that does not parse would drop the import map and audience
     // rules silently, so it is an error on the open document.
     if let Some(e) = manifest_error {
@@ -231,7 +242,7 @@ fn std_root() -> Option<String> {
 }
 
 /// The manifest `find_manifest` reads for `dir`, read again only when the
-/// nearest `vyrn.json`, or its absence, changes length or modification time:
+/// nearest `vyrn.von`, or its absence, changes length or modification time:
 /// every request asks, and a parse costs about 0.2 ms.
 fn manifest_of(dir: &std::path::Path) -> Result<Option<vyrn_frontend::manifest::Manifest>, String> {
     type Stamp = Option<(u64, Option<std::time::SystemTime>)>;
@@ -242,7 +253,7 @@ fn manifest_of(dir: &std::path::Path) -> Result<Option<vyrn_frontend::manifest::
     thread_local! {
         static MANIFESTS: RefCell<HashMap<std::path::PathBuf, Kept>> = RefCell::new(HashMap::new());
     }
-    let file = vyrn_frontend::manifest::app_root(dir).join("vyrn.json");
+    let file = vyrn_frontend::manifest::app_root(dir).join("vyrn.von");
     let stamp: Stamp = std::fs::metadata(&file)
         .ok()
         .map(|m| (m.len(), m.modified().ok()));
@@ -250,6 +261,7 @@ fn manifest_of(dir: &std::path::Path) -> Result<Option<vyrn_frontend::manifest::
         if let Some((_, m)) = kept.borrow().get(&file).filter(|(s, _)| *s == stamp) {
             return m.clone();
         }
+        vyrn_lower::read_documents();
         let m = find_manifest(dir);
         // A build that fetches a package changes what the manifest says, and not its file.
         let here = |l: &vyrn_frontend::manifest::Library| l.package.as_ref().is_none_or(|p| p.held);
@@ -264,7 +276,7 @@ fn manifest_of(dir: &std::path::Path) -> Result<Option<vyrn_frontend::manifest::
 /// remote specifiers from `vyrn_vendor/` or the user cache, only when
 /// `vyrn.lock` pins them. Never fetches.
 struct EditorResolver {
-    /// Directory holding `vyrn.json` (and thus `vyrn.lock` / `vyrn_vendor/`),
+    /// Directory holding `vyrn.von` (and thus `vyrn.lock` / `vyrn_vendor/`),
     /// if the document is inside a project.
     manifest_dir: Option<String>,
     /// Live text of every open buffer (slash path -> text). Empty for a plain
@@ -289,7 +301,7 @@ impl vyrn_frontend::loader::ModuleResolver for EditorResolver {
         let dir = self
             .manifest_dir
             .as_deref()
-            .ok_or_else(|| "remote import outside a vyrn.json project".to_string())?;
+            .ok_or_else(|| "remote import outside a vyrn.von project".to_string())?;
         let lock = Lock::in_project(dir)?;
         let (_, sha) = lock.pin(resolved)?;
         // Vendor, then the user cache, hash-verified as the build reads it.
@@ -343,6 +355,7 @@ fn dbg_log(msg: &str) {
 }
 
 fn main() {
+    vyrn_lower::read_documents();
     let (connection, io_threads) = Connection::stdio();
     dbg_log(&format!(
         "=== vyrn-lsp start pid={} cwd={:?} ===",
@@ -628,7 +641,7 @@ const INPUT_METHODS: [(&str, &str); 12] = [
 /// Asks the client to send the documents the `inputs` globs and the
 /// `languages` entries with a module of the manifest governing `dir` name, and
 /// to send this server their requests, once per manifest. Publishes the
-/// manifest's warnings on its `vyrn.json`.
+/// manifest's warnings on its `vyrn.von`.
 fn register_inputs(connection: &Connection, server: &mut Server, dir: &std::path::Path) {
     let Ok(Some(m)) = manifest_of(dir) else {
         return;
@@ -648,14 +661,14 @@ fn register_inputs(connection: &Connection, server: &mut Server, dir: &std::path
     register_documents(connection, server, &inputs_id(&m.dir), selector);
 }
 
-/// Publishes `diags` on the `vyrn.json` in slash directory `dir`; none clears
+/// Publishes `diags` on the `vyrn.von` in slash directory `dir`; none clears
 /// what was published there.
 fn publish_manifest(
     connection: &Connection,
     dir: &str,
     diags: &[vyrn_frontend::diagnostics::Diagnostic],
 ) {
-    let file = std::path::Path::new(dir).join("vyrn.json");
+    let file = std::path::Path::new(dir).join("vyrn.von");
     let Ok(uri) = Url::from_file_path(&file) else {
         return;
     };
@@ -669,20 +682,20 @@ fn inputs_id(dir: &str) -> String {
     format!("vyrn/inputs:{dir}")
 }
 
-/// The directories under `folder` that hold a `vyrn.json`: every module root,
+/// The directories under `folder` that hold a `vyrn.von`: every module root,
 /// found by the walk [`collect_sources`] makes.
 fn module_dirs(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut files = Vec::new();
-    collect_sources(folder, None, 0, usize::MAX, &["json"], &mut files);
+    collect_sources(folder, None, 0, usize::MAX, &["von"], &mut files);
     (files.iter())
-        .filter(|f| f.file_name() == Some("vyrn.json".as_ref()))
+        .filter(|f| f.file_name() == Some("vyrn.von".as_ref()))
         .filter_map(|f| f.parent().map(|d| d.to_path_buf()))
         .collect()
 }
 
 /// Drops what [`register_inputs`] asked of the client for the manifest in
 /// `dir`, then asks again for the manifest now governing `dir`: the client sent
-/// that `dir/vyrn.json` was created, changed or deleted.
+/// that `dir/vyrn.von` was created, changed or deleted.
 fn reregister_inputs(connection: &Connection, server: &mut Server, dir: &std::path::Path) {
     let key = vyrn_frontend::manifest::dos_to_slash(&dir.to_string_lossy());
     if server.inputs_registered.remove(&key) {
@@ -926,6 +939,7 @@ fn handle_request(connection: &Connection, server: &mut Server, req: Request) ->
         "textDocument/semanticTokens/range" => {
             Response::new_ok(req.id, handle_semantic_tokens_range(server, req.params))
         }
+        "vyrn/languages" => Response::new_ok(req.id, handle_languages(req.params)),
         // Whether to show the "Run dev server" CodeLens.
         "vyrn/isDevEntry" => {
             Response::new_ok(req.id, Some(handle_is_dev_entry(server, req.params)))
@@ -971,6 +985,17 @@ fn handle_is_dev_entry(server: &Server, params: serde_json::Value) -> bool {
     let opts = (is_vyrn_uri(&uri).then(|| uri_path(&uri)).flatten())
         .and_then(|path| input_load_options(server, &path));
     opts.is_some_and(|opts| companion_lists(server, &opts, &uri, "vyrnDevServer"))
+}
+
+/// `vyrn/languages`: the folder of the project file that governs `{ uri }`, and its `languages`,
+/// each with its glob and whether a module reads the files. `null` without a project file.
+fn handle_languages(params: serde_json::Value) -> Option<serde_json::Value> {
+    let uri = Url::parse(params.get("uri")?.as_str()?).ok()?;
+    let m = manifest_of(file_path(&uri)?.parent()?).ok()??;
+    let languages: Vec<_> = (m.languages.iter())
+        .map(|l| serde_json::json!({ "files": l.files, "read": l.module.is_some() }))
+        .collect();
+    Some(serde_json::json!({ "dir": m.dir, "languages": languages }))
 }
 
 /// `vyrn/runLenses`: one `{ line, act, name }` per block of the document a command runs
@@ -1834,6 +1859,18 @@ fn handle_completion(server: &Server, params: serde_json::Value) -> Option<Compl
             .map(to_completion_item)
             .collect();
         return Some(CompletionResponse::Array(items));
+    }
+    if let Some(record) = vyrn_frontend::open_record(&raw, line, col) {
+        let mut fields = vyrn_frontend::record_completions(&analysis, &record);
+        if fields.is_empty() && record.without != raw {
+            let overlays = overlays_of(server);
+            let whole = analyze_doc_with(&server.session, uri, &record.without, &overlays, judge());
+            fields = vyrn_frontend::record_completions(&whole, &record);
+        }
+        if !fields.is_empty() {
+            let items = fields.into_iter().map(to_completion_item).collect();
+            return Some(CompletionResponse::Array(items));
+        }
     }
     let mut items: Vec<CompletionItem> = if member_context(&raw, line, col) {
         member_completions(&analysis, line, col)
@@ -3053,7 +3090,7 @@ impl ContractCtx {
 
 /// Resolve `uri` to the contract that governs it, if any.
 ///
-/// App root -> roles (declared in `vyrn.json`, else discovered) -> the role
+/// App root -> roles (declared in `vyrn.von`, else discovered) -> the role
 /// covering this file -> its contract, all by the frontend. `None` for a file in
 /// no role or an unreadable contract module.
 fn contract_ctx(server: &Server, uri: &Url) -> Option<ContractCtx> {
@@ -3073,11 +3110,8 @@ fn contract_ctx(server: &Server, uri: &Url) -> Option<ContractCtx> {
     let mut cache = server.contract_cache.borrow_mut();
     // The same two functions `vyrn why --contract` asks, so the two agree.
     // A missing or unreadable manifest is no manifest: the editor never refuses.
-    let doc = vyrn_frontend::manifest::find(&app_dir)
-        .ok()
-        .flatten()
-        .map(|m| m.doc);
-    let roots = vyrn_frontend::manifest::role_roots(&app_dir, doc.as_ref());
+    let manifest = manifest_of(&app_dir).ok().flatten();
+    let roots = vyrn_frontend::manifest::role_roots(&app_dir, manifest.as_ref());
     let sig = contracts::roles_sig(&app_dir, &roots);
     let entry = cache
         .entry(app_dir.clone())
@@ -3091,7 +3125,7 @@ fn contract_ctx(server: &Server, uri: &Url) -> Option<ContractCtx> {
         entry.sig = sig;
         entry.derived = true;
         entry.roles = vyrn_frontend::contracts::roles_for_project(
-            doc.as_ref(),
+            manifest.as_ref(),
             &roots,
             &opts,
             &resolver,
@@ -3113,7 +3147,7 @@ fn contract_ctx(server: &Server, uri: &Url) -> Option<ContractCtx> {
     }
     // A role's relative specifier is relative to the manifest, not the page.
     let manifest = app_dir
-        .join("vyrn.json")
+        .join("vyrn.von")
         .to_string_lossy()
         .replace('\\', "/");
     let view = vyrn_frontend::contracts::load_role_contract(&role, &manifest, &opts, &resolver)?;
@@ -3439,10 +3473,16 @@ fn to_lsp_kind(kind: SymbolKind) -> CompletionItemKind {
     }
 }
 
-/// Whether `uri` is a `.vyrn` source. Anything else the server tracks is a
-/// generator input, analyzed through the Vyrn document that consumes it.
+/// Whether `uri` is a `.vyrn` source or a `.von` document, which the checker reads as a module.
+/// Anything else the server tracks is a generator input, analyzed through the Vyrn document that
+/// consumes it.
 fn is_vyrn_uri(uri: &Url) -> bool {
-    uri.path().ends_with(".vyrn")
+    uri.path().ends_with(".vyrn") || is_document(uri)
+}
+
+/// Whether `uri` is a `.von` document ([`vyrn_frontend::document`]).
+fn is_document(uri: &Url) -> bool {
+    uri.path().ends_with(".von")
 }
 
 /// Returns the file a `file:` URI names, with a Windows drive letter in upper
@@ -4228,7 +4268,7 @@ fn handle_notification(connection: &Connection, server: &mut Server, notif: Noti
             for change in params.changes {
                 if let Some(p) = file_path(&change.uri) {
                     server.session.changed(&p.to_string_lossy());
-                    if p.file_name() == Some("vyrn.json".as_ref()) {
+                    if p.file_name() == Some("vyrn.von".as_ref()) {
                         if let Some(dir) = p.parent() {
                             reregister_inputs(connection, server, dir);
                         }
@@ -4552,8 +4592,10 @@ mod tests {
         let root = std::env::temp_dir().join(format!("vyrn-lsp-css-{}", std::process::id()));
         std::fs::create_dir_all(root.join("public")).unwrap();
         std::fs::write(
-            root.join("vyrn.json"),
-            r#"{"stylesheets": ["public/*.css"]}"#,
+            root.join("vyrn.von"),
+            r#"import type { Project } from "std/project"
+Project { stylesheets: ["public/*.css"] }
+"#,
         )
         .unwrap();
         let css = root.join("public/app.css");

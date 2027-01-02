@@ -1,0 +1,151 @@
+/// The project file `vyrn.von`, as a type: every key, its default and its rules.
+///
+/// The file holds one `Project`. It lies in the folder of the project, and `vyrn` finds it from
+/// any file below. A key that is left out has the default that stands here, and a single program
+/// needs no project file:
+///
+/// ```vyrn
+/// import { Project } from "std/project"
+///
+/// fn project() -> Project {
+///     return Project { main: "app/main.vyrn", proved: ["core/**"] }
+/// }
+/// ```
+///
+/// A path starts at the folder of the file. A glob does too: `*` and `?` match within one name,
+/// and `**` matches any number of folders.
+
+/// What a project says of itself.
+export type Project = {
+    /// The program that a command takes if it names none, such as `vyrn run`.
+    export main: String = "",
+    /// The module whose `handle` answers the requests of `vyrn dev`.
+    export server: String = "",
+    /// The module that `vyrn dev` builds for the browser.
+    export client: String = "",
+    /// The folder of files that `vyrn dev` serves as they are.
+    export public: String = "",
+    /// What an import may name by a short name: `"icons"` for `"github:owner/repo@v1/icons.json"`.
+    export dependencies: Map<String, String> = [:],
+    /// The libraries of other languages that an `extern "name"` declaration may name.
+    export libraries: Map<String, any Library> = [:],
+    /// Values of build settings for every command, each as the source writes it:
+    /// `"std/log.lowest": "Debug"`.
+    export settings: Map<String, String> = [:],
+    /// What only `vyrn build` reads.
+    export build: Build = Build {},
+    /// Programs with a name and the place each runs.
+    export artifacts: Map<String, Artifact> = [:],
+    /// The folders whose modules only the server or only the page may import.
+    export audience: Audience = Audience {},
+    /// Folders whose modules must answer a contract, such as `"routes"`.
+    export roles: Map<String, Role> = [:],
+    /// Globs of the modules where every check must be proved.
+    export proved: Array<String> = [],
+    /// Which module reads which files. The last entry that names a file decides.
+    export languages: Array<Language> = [],
+    /// How strict a rule of a hint library is: `"a11y/img-alt": "error"`.
+    export hints: Map<String, Strictness> = [:],
+    /// Globs of CSS files that no layout links and whose classes the editor offers.
+    export stylesheets: Array<String> = [],
+    /// Globs of other files that a generator reads and the editor watches.
+    export inputs: Array<String> = [],
+    /// The rules of `vyrn fmt`.
+    export format: Format = Format {},
+    /// The exact version of each tool that a command may fetch.
+    export toolchain: Map<Tool, String> = [:],
+}
+
+/// What only `vyrn build` reads.
+export type Build = {
+    /// Values of build settings, over those of `Project.settings`.
+    export settings: Map<String, String> = [:],
+    /// The x86-64 processor a native program is built for, by its level, or `"native"` for this machine.
+    export processor: "v1" | "v2" | "v3" | "v4" | "native" = "v2",
+}
+
+/// One program of a project.
+export type Artifact = {
+    export entry: String,
+    /// The machine itself, WebAssembly with files, or a web page.
+    export target: "native" | "wasi" | "browser",
+}
+
+/// The names of folders whose modules one side alone may import.
+export type Audience = {
+    export server: Array<String> = [],
+    export client: Array<String> = [],
+    export universal: Array<String> = [],
+}
+
+/// The contract of a folder.
+export type Role = {
+    /// The module that declares the contract, such as `"std/web/pages"`.
+    export module: String,
+    export contract: String,
+    /// Files of the folder that do not answer it, by name without the ending. If this is `None`,
+    /// the module of the contract says which.
+    export except: Option<Array<String>> = None,
+}
+
+/// The module that reads some files of the project.
+export type Language = {
+    export files: String where value.byteLength > 0,
+    /// The module. An empty text leaves the files to no module.
+    export module: String,
+    /// The picture of these files in the playground, an svg.
+    export icon: String = "",
+}
+
+/// How a hint library reports a rule.
+export type Strictness = "off" | "warning" | "error"
+
+/// A tool that `toolchain` can pin.
+export type Tool = "wasmtime" | "cargo-nextest" | "wabt" | "simde" | "binaryen" | "lean"
+
+/// A system a library is built on.
+export type Host = "linux" | "macos" | "windows"
+
+/// A library of another language. A record with an `impl` of it says how the library is built,
+/// and its module builds it: `CLibrary` of `std/foreign/c`, `RustLibrary` of `std/foreign/rust`,
+/// or a record of the project's own.
+export protocol Library {}
+
+/// A library that another project file describes: the one of a folder with its own `vyrn.von`, or
+/// of a folder in a repository.
+export type Package = {
+    /// The folder, as `libs/sqlite` or `github:owner/repo@v1/folder`.
+    export from: String where value.byteLength > 0,
+    /// What this project says otherwise. An array that is given there replaces the one of the
+    /// description.
+    export changes: Option<any Library> = None,
+}
+
+impl Library for Package {}
+
+/// The layout that `vyrn fmt` writes.
+export type Format = {
+    /// The column a line breaks at.
+    export lineWidth: Int64 where value >= 1 && value <= 65535 = 100,
+    /// The spaces of a level.
+    export indent: Int64 where value >= 0 && value <= 65535 = 4,
+    /// Whether a tab stands for a level.
+    export tabs: Bool = false,
+    /// `"keep"` leaves the line breaks of the source, and `"fit"` joins what fits on a line.
+    export lineBreaks: "keep" | "fit" = "keep",
+    /// Whether the last item of a list on several lines has a comma.
+    export trailingComma: Bool = true,
+    /// Whether a body of one statement may share the line of its braces.
+    export shortBodies: Bool = true,
+    /// Whether the `{` after a header of several lines has a line of its own.
+    export braceOnOwnLine: Bool = false,
+    /// Whether a blank line stands around a declaration of several lines.
+    export blankLines: Bool = true,
+    /// The most items on one line of a list.
+    export mostPerLine: Map<ListKind, Int64> = [:],
+    /// Globs of files to leave alone.
+    export skip: Array<String> = [],
+}
+
+/// A list of the language's grammar.
+export type ListKind = "parameters" | "arguments" | "fields" | "elements" | "names" | "patterns"

@@ -33,7 +33,7 @@ use wasmtime::{
 
 /// What the editor asked to run.
 pub struct Launch {
-    /// The root file; `None` for the `main` of the project's `vyrn.json`.
+    /// The root file; `None` for the `main` of the project's `vyrn.von`.
     pub program: Option<String>,
     pub args: Vec<String>,
     pub cwd: Option<String>,

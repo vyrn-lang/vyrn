@@ -27,6 +27,7 @@ fn slash(p: &Path) -> String {
 fn faults_of(rel: &str) -> Vec<String> {
     let path = repo_root().join(rel);
     let src = std::fs::read_to_string(&path).expect("the root reads");
+    vyrn_lower::read_documents();
     let manifest = vyrn_frontend::manifest::find(path.parent().expect("a file has a directory"));
     let mut opts = vyrn_frontend::loader::LoadOptions {
         std_root: Some(slash(&repo_root().join("std"))),

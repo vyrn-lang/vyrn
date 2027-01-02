@@ -21,9 +21,10 @@ fn env_path(var: &str) -> Option<PathBuf> {
 }
 
 /// Step 2 of every tool's order: the unpacked `~/.vyrn/tools/<sha>/` a pin
-/// resolves to, or `Ok(None)` when the `vyrn.json` governing `start` pins no
+/// resolves to, or `Ok(None)` when the `vyrn.von` governing `start` pins no
 /// such tool. A pin that cannot be resolved is `Err`, never a fall-through.
 fn pinned_tool_dir(start: &Path, tool: &str) -> Result<Option<PathBuf>, String> {
+    vyrn_lower::read_documents();
     let Some(m) = vyrn_frontend::manifest::find(start)? else {
         return Ok(None);
     };
@@ -37,7 +38,7 @@ fn pinned_tool_dir(start: &Path, tool: &str) -> Result<Option<PathBuf>, String> 
 /// Returns the wasmtime executable to run a module with, and why that one:
 ///
 ///   1. `$VYRN_WASMTIME`.
-///   2. The pin: `toolchain.wasmtime` in `vyrn.json`, resolved through
+///   2. The pin: `toolchain.wasmtime` in `vyrn.von`, resolved through
 ///      `vyrn.lock`. An unresolvable pin is `Err`, never a fall-through: a pin's
 ///      absence must be loud.
 ///   3. The `tools/` walk, only when the project declares no pin.

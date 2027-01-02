@@ -61,10 +61,10 @@ fn clang() -> Option<()> {
 fn placed(tag: &str, program: &str) -> Scratch {
     let dir = scratch(tag);
     let from = project().to_string_lossy().replace('\\', "/");
-    let manifest = std::fs::read_to_string(project().join("vyrn.json")).expect("read vyrn.json");
+    let manifest = std::fs::read_to_string(project().join("vyrn.von")).expect("read vyrn.von");
     // `rust/extra.rs` uses records that `kinds.vyrn` declares.
     let manifest = (manifest.replace("@./", &format!("@{from}/"))).replace("\"rust/extra.rs\"", "");
-    std::fs::write(dir.join("vyrn.json"), manifest).expect("write vyrn.json");
+    std::fs::write(dir.join("vyrn.von"), manifest).expect("write vyrn.von");
     std::fs::write(dir.join("main.vyrn"), program).expect("write main.vyrn");
     dir
 }

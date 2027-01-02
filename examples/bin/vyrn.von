@@ -1,0 +1,17 @@
+import type { Project } from "std/project"
+
+Project {
+    server: "server.vyrn",
+    client: "client/boot.vyrn",
+    public: "public",
+    stylesheets: ["public/*.css"],
+    artifacts: [
+        "server": Artifact { entry: "server.vyrn", target: "native" },
+        "client": Artifact { entry: "client/boot.vyrn", target: "browser" },
+    ],
+    audience: Audience {
+        server: ["server"],
+        client: ["client"],
+        universal: ["app", "shared"],
+    },
+}

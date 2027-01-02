@@ -10,7 +10,7 @@ props {
     /// Whether the folder is shown open.
     open: Bool = false,
     /// The svg of each file that has an icon of its own, by path, such as a language's `icon` in
-    /// `vyrn.json`. It is drawn as an image, so nothing in it runs or loads.
+    /// `vyrn.von`. It is drawn as an image, so nothing in it runs or loads.
     icons: Map<String, String> = [:],
 }
 </script>

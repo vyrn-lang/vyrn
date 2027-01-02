@@ -2,7 +2,7 @@
 //!
 //! An artifact is an entry point and a target ([`crate::artifacts`]), and a
 //! target is a capability set, a fact about where the code runs: no
-//! `vyrn.json` edit gives a browser page a filesystem. That separates the
+//! `vyrn.von` edit gives a browser page a filesystem. That separates the
 //! floor from the audience fence, which is a declared boundary.
 //!
 //! ```text
@@ -145,7 +145,7 @@ impl Capability {
 }
 
 /// Returns the capabilities a target has: Rust constants, because nothing in
-/// `vyrn.json` may alter the floor.
+/// `vyrn.von` may alter the floor.
 ///
 /// `wasi` and `browser` run identical bytes under two hosts. A WASI host
 /// answers `path_open`, `fd_read` and `args_get`; a page answers `NOENT`, EOF

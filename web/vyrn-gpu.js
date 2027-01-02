@@ -1,4 +1,4 @@
-// The GPU of a page, for `std/gpu`: the functions of its C library `gpu` (`std/c/vyrn.json`), which
+// The GPU of a page, for `std/gpu`: the functions of its C library `gpu` (`std/c/vyrn.von`), which
 // `wasi-min.js` loads for a module that calls one. `std/c/gpu.h` says what the words of a table
 // mean, and `std/gpu/wgsl.vyrn` writes the kernels.
 //

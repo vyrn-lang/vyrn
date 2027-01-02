@@ -155,7 +155,7 @@ def record(vyrn):
             "run",
             "Run it",
             ["run"],
-            "vyrn.json names the entry point.",
+            "vyrn.von names the entry point.",
         )
         with open(os.path.join(proj, "src", "main.vyrn"), "w", encoding="utf-8", newline="\n") as f:
             f.write(EDIT)

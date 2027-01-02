@@ -1,5 +1,5 @@
 //! Build settings: `export setting lowest: Level = Trace` declares a constant whose value a
-//! build may give, by `--set std/log.lowest=Warn` or `vyrn.json`.
+//! build may give, by `--set std/log.lowest=Warn` or `vyrn.von`.
 //!
 //! A given value replaces the default in the text of the module that declares the setting
 //! ([`Settings::apply`]), before anything reads the module. So the check, a generator and
@@ -40,8 +40,8 @@ impl Settings {
     ) -> Result<Settings, String> {
         let mut out = Settings::default();
         let importer = match root {
-            "" => "vyrn.json".to_string(),
-            dir => format!("{dir}/vyrn.json"),
+            "" => "vyrn.von".to_string(),
+            dir => format!("{dir}/vyrn.von"),
         };
         for (at, value) in given {
             let Some((spec, name)) = at.rsplit_once('.').filter(|(s, _)| !s.is_empty()) else {
