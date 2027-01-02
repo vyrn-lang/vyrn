@@ -99,7 +99,8 @@ button:disabled, input:disabled, textarea:disabled, select:disabled { opacity: 0
 
 /// What is written in the field that has the focus. `caret` and `anchor` are bytes of `value`, and
 /// the text between them is selected. `before` is the value the field had when it got the focus.
-/// `goal` is how far right the caret was before the arrows moved it up or down, or -1.
+/// `goal` is how far right the caret was before the arrows moved it up or down, or -1. `slid` is how
+/// far the text of a field of one line is moved to the left.
 type Edit = {
     value: String,
     caret: Int64,
@@ -107,10 +108,11 @@ type Edit = {
     before: String,
     composing: String,
     goal: Float64,
+    slid: Float64,
 }
 
 fn untouched() -> Edit {
-    return Edit { value: "", caret: 0, anchor: 0, before: "", composing: "", goal: -1.0 }
+    return Edit { value: "", caret: 0, anchor: 0, before: "", composing: "", goal: -1.0, slid: 0.0 }
 }
 
 /// The open list of the `select` at `path`: the option a key would choose, and the first one seen.
@@ -483,6 +485,19 @@ impl AppPage {
                     self.edit.caret = self.edit.value.byteLength
                     self.edit.anchor = self.edit.caret
                 }
+                if !self.tall(b) {
+                    self.follow(b)
+                }
+            }
+        }
+        // A view may leave a field with less text than it was scrolled by.
+        for b in 0..self.layout.boxes.length {
+            if self.tall(b) {
+                let name = pathName(self.layout.boxes[b].path)
+                let was = self.layout.scrolled[name] ?? 0.0
+                if was > 0.0 && was > self.hidden(b) {
+                    self.layout.scrolled[name] = self.hidden(b)
+                }
             }
         }
     }
@@ -654,6 +669,11 @@ impl AppPage {
                     before: v,
                     composing: "",
                     goal: -1.0,
+                    slid: 0.0,
+                }
+                // A press finds the caret by the text as it stood before.
+                if keys {
+                    self.follow(b)
                 }
             }
             fireEvent(report("focus", new, false, []))
@@ -726,6 +746,7 @@ impl AppPage {
             self.held = self.focus.copy()
             self.edit.caret = self.caretAt(b, x, y)
             self.edit.anchor = self.edit.caret
+            self.follow(b)
         }
         if b >= 0 && self.layout.boxes[b].tag == "select" {
             self.unfold(b)
@@ -1144,6 +1165,7 @@ impl AppPage {
         if letter == "a" {
             self.edit.anchor = 0
             self.edit.caret = end
+            self.follow(b)
         }
         if letter == "c" || letter == "x" {
             let some = self.selected()
@@ -1262,9 +1284,21 @@ impl AppPage {
         return if over > 0.0 { over } else { 0.0 }
     }
 
-    /// Scrolls a field with several lines so that the caret is seen.
+    /// Moves the text of field `b` by the least that shows the caret.
     fn follow(modify self, b: Int64) {
         if !self.tall(b) {
+            let wide = self.inside(b).wide
+            // The caret takes 2 units.
+            let at = self.spanned(b, self.edit.value, 0, self.edit.caret) + 2.0
+            let most = self.spanned(b, self.edit.value, 0, self.edit.value.byteLength) + 2.0 - wide
+            let was = lesser(self.edit.slid, if most > 0.0 { most } else { 0.0 })
+            self.edit.slid = if at - 2.0 < was {
+                at - 2.0
+            } else if at > was + wide {
+                at - wide
+            } else {
+                was
+            }
             return
         }
         let (_, y) = self.caretPlace(b)
@@ -1282,8 +1316,7 @@ impl AppPage {
         if self.tall(b) {
             return (0.0, self.layout.scrolled[pathName(self.layout.boxes[b].path)] ?? 0.0)
         }
-        let over = self.spanned(b, self.edit.value, 0, self.edit.caret) + 2.0 - self.inside(b).wide
-        return (if over > 0.0 { over } else { 0.0 }, 0.0)
+        return (self.edit.slid, 0.0)
     }
 
     /// The place in the text of field `b` that is nearest to a place in the window.
@@ -2383,4 +2416,35 @@ test "another task goes on while a window waits for an event" {
 test "a window leaves the events of another one alone" {
     let of = [0, 1, 2].map(n -> concerns(WindowEvent { window: n, what: Closed {} }, 1))
     assertEq(of, [true, true, false])
+}
+
+test "a pointer that selects in a long field meets a text that stands still" {
+    let mut page = blankPage()
+    let view = el("input", [attr("value", "0123456789".repeat(20))], [])
+    page.show(view.copy())
+    page.key("Tab")
+    page.show(view.copy())
+    page.press(100.0, 8.0)
+    page.show(view.copy())
+    page.move(100.5, 8.0)
+    page.show(view.copy())
+    page.move(100.9, 8.0)
+    assertEq(page.selected(), "")
+}
+
+test "a field whose text got shorter shows all of it" {
+    let mut page = blankPage()
+    page.show(el("textarea", [attr("value", "line\n".repeat(30))], []))
+    page.key("Tab")
+    page.key("End")
+    page.key("PageDown")
+    page.key("PageDown")
+    page.show(el("textarea", [attr("value", "one")], []))
+    assertEq(page.slid(0).1, 0.0)
+    page.focusOn(None, false)
+    page.show(el("textarea", [attr("value", "line\n".repeat(30))], []))
+    page.move(5.0, 5.0)
+    page.scroll(90.0)
+    page.show(el("textarea", [attr("value", "one")], []))
+    assertEq(page.slid(0).1, 0.0)
 }
