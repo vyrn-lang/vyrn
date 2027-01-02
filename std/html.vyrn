@@ -12,7 +12,7 @@
 
 // Every buffer decoded here is an ASCII escape of valid UTF-8, so the `Err`
 // arm of the decode is unreachable.
-import { panic } from "std/assert"
+import { assertEq, panic } from "std/assert"
 
 /// A handler: `run` takes the parts of the host's report of an event and reads from them
 /// the fields its kind has. `std/html/events` makes one for each kind, so a program holds the
@@ -91,7 +91,7 @@ export fn on(event: consume String, handler: consume EventHandler) -> Attr {
     return On(event, handler)
 }
 
-/// Keying a non-element node returns it unchanged.
+/// `node` with the key `k`, in the place of one it has. A non-element node returns unchanged.
 export fn keyed(k: consume String, node: consume Html) -> Html {
     // `consume node`: the binders take the payloads, so the rebuilt node is
     // owned. A plain `match` would make `keyed` return a borrow.
@@ -105,6 +105,12 @@ export fn keyed(k: consume String, node: consume Html) -> Html {
 
 fn withKey(attrs: consume Array<Attr>, k: consume String) -> Array<Attr> {
     let mut out = attrs
+    for i in 0..out.length {
+        if let Key(_) = out[i] {
+            out[i] = Key(k)
+            return out
+        }
+    }
     out.push(Key(k))
     return out
 }
@@ -315,4 +321,9 @@ fn pushed(attrs: consume Array<Attr>, a: consume Attr) -> Array<Attr> {
     let mut out = attrs
     out.push(a)
     return out
+}
+
+test "a key takes the place of the key an element has" {
+    let node = keyed("2", keyed("1", el("li", [cls("row")], [])))
+    assertEq(toHtmlString(node), "<li class=\"row\" data-key=\"2\"></li>")
 }
