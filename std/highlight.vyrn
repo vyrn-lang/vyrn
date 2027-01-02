@@ -1082,7 +1082,8 @@ export fn languagesFrom(
 
 // ---- writing it ----
 
-/// Adds the text `src[from..stop]`, escaped for an element or an attribute's value.
+/// Adds the text `src[from..stop]`, escaped for an element or an attribute's value. HTML reads a
+/// carriage return as a new line unless a `\n` follows at once, which a tag may keep from it.
 fn putEscaped(out: modify Array<UInt8>, src: String, from: Int64, stop: Int64) {
     let mut i = from
     while i < stop {
@@ -1102,6 +1103,9 @@ fn putEscaped(out: modify Array<UInt8>, src: String, from: Int64, stop: Int64) {
             }
             '\'' => {
                 out.append(bytes("&#39;"))
+            }
+            '\r' => {
+                out.append(bytes("&#13;"))
             }
             _ => {
                 out.push(b)
