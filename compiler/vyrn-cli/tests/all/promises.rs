@@ -933,3 +933,40 @@ fn main() -> Int64 {
         assert_eq!(said(&mut c), "the door is closed\n");
     }
 }
+
+/// A region that waits has an arena of its own. Once it is freed, the region after it takes its
+/// memory from the arena outside, and not from a block that `mine` holds by then.
+#[test]
+fn a_region_that_waited_leaves_other_values_alone() {
+    let _end = deadline("a_region_that_waited_leaves_other_values_alone", 120);
+    let dir = scratch("regionwaits");
+    let src = r#"import { Duration } from "std/time/duration"
+import { sleep } from "std/task"
+import { print } from "std/io"
+
+fn waited(n: Int64) -> Unit {
+    region {
+        let t = "waiting \{n}"
+        await sleep(Duration.millis(1))
+        print(t)
+    }
+}
+
+fn main() -> Int64 {
+    let low: Array<UInt8> = Array.filled(4096, UInt8(1))
+    region { print("first \{low.length}") }
+    drop low
+    await waited(2)
+    let mine: Array<UInt8> = Array.filled(4096, UInt8(7))
+    region { print("after \{mine.length}") }
+    let mut sum = 0
+    for b in mine { sum += Int64(b) }
+    print("\{sum} of \{4096 * 7}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        let says = "first 4096\nwaiting 2\nafter 4096\n28672 of 28672\n";
+        assert_eq!(said(&mut c), says);
+    }
+}
