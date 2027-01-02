@@ -13,17 +13,26 @@
 import { assertEq } from "std/assert"
 import { gzip } from "std/compression/deflate"
 import { Request, Response } from "std/http"
+import { lists } from "std/web/http-messages"
 import { zstd } from "std/compression/zstd"
 
 /// `r` with its body compressed if that helps: the client of `req` takes
 /// zstd or gzip, the body is text of at least 1 KiB, no coding is stated yet, and
 /// it is no part of a file (206).
 ///
-/// Leave a page alone that repeats what the request sent beside a secret, such
-/// as a token: its size then tells an attacker about the secret (BREACH).
+/// Leave a page alone that repeats what the request sent beside a secret that stays the
+/// same: its size then tells an attacker about the secret (BREACH). Such a page says
+/// `Cache-Control: no-transform`. A token of `std/web/csrf` differs on each page.
 export fn compressed(req: Request, r: consume Response) -> Response {
     // The range of a 206 counts bytes of the body without a coding (RFC 9110, section 14.4).
-    if !isText(r.contentType) || r.status == 206 || r.header("content-encoding") ?? "" != "" {
+    if r.status == 304 {
+        // It has no body and no type, and a cache takes its headers for those of the 200.
+        return r.with("Vary", "Accept-Encoding")
+    }
+    if !isText(r.contentType)
+            || isFixed(r)
+            || r.status == 206
+            || r.header("content-encoding") ?? "" != "" {
         return r
     }
     // A cache keeps one answer for each coding. The line stands beside each `Vary` that
@@ -40,6 +49,16 @@ export fn compressed(req: Request, r: consume Response) -> Response {
         out = out.set("ETag", "W/\{tag}")
     }
     return out.set("Content-Encoding", coding)
+}
+
+/// Whether `r` says that nobody may change its body (RFC 9111, section 5.2.2.6).
+fn isFixed(r: Response) -> Bool {
+    for h in r.headers {
+        if h.name.toAsciiLower() == "cache-control" && lists(h.value, "no-transform") {
+            return true
+        }
+    }
+    return false
 }
 
 /// The codings there are, the one to prefer first.
@@ -145,4 +164,16 @@ test "a part of a file goes out as it is" {
     let part = Response.text(206, "text/plain", "x".repeat(6000))
         .with("Content-Range", "bytes 0-5999/90000")
     assertEq(sent("gzip", part), "- - - false")
+}
+
+test "an answer that says no-transform goes out as it is" {
+    let page = Response.text(200, "text/plain", "x".repeat(6000))
+        .with("Vary", "Cookie")
+        .with("Cache-Control", "private, No-Transform")
+    assertEq(sent("gzip", page), "- Cookie - false")
+}
+
+test "a 304 varies as the answer that it stands for" {
+    let same = Response.text(304, "", "").with("ETag", "\"a\"")
+    assertEq(sent("gzip", same), "- Accept-Encoding \"a\" true")
 }

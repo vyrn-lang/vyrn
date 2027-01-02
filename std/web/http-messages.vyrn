@@ -298,7 +298,7 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
 
 /// Whether the header value `s`, a list with commas, holds the option `option`,
 /// in lower case: `close` in `Connection` (RFC 9112, section 9.6), for one.
-export to "std/web/http-client", "std/web/websocket-client" fn lists(
+export to "std/web/compressed", "std/web/http-client", "std/web/websocket-client" fn lists(
     s: String,
     option: String,
 ) -> Bool {
