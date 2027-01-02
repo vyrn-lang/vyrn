@@ -113,7 +113,7 @@ fn corpus_fmt_is_idempotent() {
         for f in corpus() {
             let src = read_lf(&f);
             let once = vyrn_frontend::fmt(&src, &style)
-                .unwrap_or_else(|e| panic!("{}, by {rules}: {e:?}", f.display()));
+                .unwrap_or_else(|e| panic!("{}, by {rules:?}: {e:?}", f.display()));
             let twice = vyrn_frontend::fmt(&once, &style).expect("fmt again");
             assert_eq!(once, twice, "{}, by {rules:?}", f.display());
         }
