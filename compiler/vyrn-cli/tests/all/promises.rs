@@ -323,6 +323,30 @@ fn main() -> Int64 {
     }
 }
 
+/// A save that has to survive a power cut flushes the temp and the directory, here and in another.
+#[test]
+fn a_durable_save_flushes_its_directory() {
+    let _end = deadline("a_durable_save_flushes_its_directory", 120);
+    let dir = scratch("durable");
+    std::fs::create_dir(dir.join("in")).unwrap();
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+import { readFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for path in ["a.json", "in/a.json"] {
+        print(match writeAtomic(path, "{}", durable: true) {
+            Ok(_) => readFile(path) ?? "gone",
+            Err(why) => "\{why}",
+        })
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "{}\n{}\n");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]

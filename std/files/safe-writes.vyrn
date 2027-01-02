@@ -6,14 +6,14 @@
 /// through the decoder the caller passes: a value saved by `writeAtomic(path,
 /// toJson(config))` loads as `loadFile<Config>(path, s -> fromJson<Config>(s))`.
 ///
-/// `writeAtomic` is crash-consistent but not power-loss-durable: without an
-/// `fsync` the rename may not reach the disk. For durability, call
-/// `fsyncFile` yourself (fsync temp, rename, fsync dir); an fsync per save is a
-/// latency cost most programs do not want.
+/// A power cut is not a crash: the rename can reach the disk before the content, or not
+/// at all. `writeAtomic(path, content, durable: true)` flushes the temp, renames it and
+/// flushes the directory. A flush takes milliseconds, so it is not the default.
 import { randomSeed } from "std/random"
 import { assert, assertEq } from "std/assert"
 import {
-    FileError, NotFound, createPrivate, readFile, renameFile, removeFile, exists,
+    FileError, FileFault, NotFound, createPrivate, fsyncFile, readFile, renameFile, removeFile,
+    exists,
 } from "std/files"
 
 export type Missing = {}
@@ -64,21 +64,46 @@ export fn loadFileOr<T>(path: String, decode: fn(String) -> Validation<T>, other
 /// share a temp; the last rename wins. A failure removes the temp; a crash can
 /// leave one behind. Only the owner can read the temp. The file keeps the
 /// permissions it had, and a new one gets the usual ones.
-export fn writeAtomic(path: String, content: String) -> Result<Bool, FileError> {
-    return writeAtomicTemp(tempName(path, randomSeed()), path, content)
+///
+/// With `durable`, an `Ok` means that `content` is on the disk, and a power cut at any
+/// time leaves the whole old file or the whole new one.
+export fn writeAtomic(
+    path: String,
+    content: String,
+    durable: Bool = false,
+) -> Result<Bool, FileError> {
+    return writeAtomicTemp(tempName(path, randomSeed()), path, content, durable)
 }
 
 /// `writeAtomic` with the temp named by the caller, so a test can reach the
 /// rename failure.
-fn writeAtomicTemp(tmp: String, path: String, content: String) -> Result<Bool, FileError> {
-    let done = match createPrivate(tmp, path, content) {
-        Ok(written) => renameFile(tmp, path),
-        Err(why) => Err(why),
-    }
+fn writeAtomicTemp(
+    tmp: String,
+    path: String,
+    content: String,
+    durable: Bool,
+) -> Result<Bool, FileError> {
+    let done = replaceBy(tmp, path, content, durable)
     if let Err(why) = done {
         let _ = removeFile(tmp)
+        return done
     }
-    return done
+    return if durable { fsyncFile("\{folderOf(path)}.") } else { done }
+}
+
+fn replaceBy(
+    tmp: String,
+    path: String,
+    content: String,
+    durable: Bool,
+) -> Result<Bool, FileError> {
+    createPrivate(tmp, path, content)?
+    if durable {
+        if let Err(_) = fsyncFile(tmp) {
+            return Err(FileFault { path: path.copy(), act: "write" })
+        }
+    }
+    return renameFile(tmp, path)
 }
 
 /// A name beside `path` that does not hold its name, because that may be as long as a
@@ -106,12 +131,12 @@ test "temp names differ per call, so two writers never share a temp" {
 test "a failed save reports why and leaves the target untouched" {
     // A temp in a missing directory fails at the write; a written temp with a
     // missing destination directory fails at the rename.
-    let w = writeAtomicTemp("no/such/dir/state.json.tmp.9", "no/such/dir/state.json", "{}")
+    let w = writeAtomicTemp("no/such/dir/state.json.tmp.9", "no/such/dir/state.json", "{}", false)
     assert(match w {
         Ok(b) => false,
         Err(e) => true,
     })
-    let r = writeAtomicTemp("wa-rename-failure.tmp", "no/such/dir/state.json", "{}")
+    let r = writeAtomicTemp("wa-rename-failure.tmp", "no/such/dir/state.json", "{}", false)
     assert(match r {
         Ok(b) => false,
         Err(e) => true,
