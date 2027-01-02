@@ -387,10 +387,12 @@ fn asks_again(dir: &std::path::Path) -> Option<u16> {
     let dir = dir.to_path_buf();
     std::thread::spawn(move || {
         for (k, mut client) in listener.incoming().flatten().enumerate() {
-            let path = dir.join(format!("{k}.sock"));
+            let name = format!("{k}.sock");
+            let path = dir.join(&name);
+            // openssl prints the path it listens at, and refuses one over 31 bytes.
             let mut server = Command::new("openssl")
-                .args(["s_server", "-tls1_2", "-naccept", "1", "-unix"])
-                .arg(&path)
+                .current_dir(&dir)
+                .args(["s_server", "-tls1_2", "-naccept", "1", "-unix", &name])
                 .args(["-certform", "DER", "-keyform", "DER", "-cert"])
                 .arg(fetch.join("server.der"))
                 .arg("-key")

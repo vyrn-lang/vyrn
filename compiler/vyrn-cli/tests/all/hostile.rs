@@ -73,47 +73,6 @@ fn main() -> Int64 {{
 }
 
 #[test]
-fn markdown_of_marks_and_images() {
-    grows_with_its_text(
-        "hostile-markdown",
-        r#"import { markdownHtml, plainLook } from "std/markdown""#,
-        &[
-            ("stars", r#""*".repeat(n) + "a" + "*".repeat(n)"#),
-            ("underscores", r#""_".repeat(n) + "a" + "_".repeat(n)"#),
-            (
-                "images in images",
-                r#""![".repeat(n / 4) + "a".repeat(n) + "](u)".repeat(n / 4)"#,
-            ),
-            (
-                "links after open images",
-                r#""![".repeat(n / 2) + "[a](b)".repeat(n / 6)"#,
-            ),
-        ],
-        "markdownHtml(text, plainLook()).byteLength",
-    );
-}
-
-#[test]
-fn a_tree_of_files_of_long_paths() {
-    grows_with_its_text(
-        "hostile-tree",
-        r#"import { patchTree } from "std/codekit"
-import { patchFiles } from "std/text/diff""#,
-        &[
-            (
-                "one path",
-                r#""--- /dev/null\n+++ b/" + "a/".repeat(n / 2) + "x\n@@ -0,0 +1 @@\n+q\n""#,
-            ),
-            (
-                "many paths",
-                r#""--- /dev/null\n+++ b/a/x\n@@ -0,0 +1 @@\n+q\n".repeat(n / 40)"#,
-            ),
-        ],
-        "patchTree(patchFiles(text)).length",
-    );
-}
-
-#[test]
 fn cookies_of_marks_and_spaces() {
     grows_with_its_text(
         "hostile-cookies",

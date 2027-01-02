@@ -613,7 +613,7 @@ test "a path with a NUL is no file, and the program goes on" {
         assertEq(match db {
             Ok(_) => "a database",
             Err(e) => e.toString(),
-        }, "a path that holds a NUL names no file")
+        }, "the path of a database is not empty and holds no NUL")
     }
 }
 

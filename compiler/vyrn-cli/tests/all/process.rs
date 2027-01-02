@@ -206,10 +206,11 @@ import { monotonic } from "std/time"
 import { Duration } from "std/time/duration"
 
 fn job() {
-    await sleep(Duration.millis(1))
+    // A sleep counts from the wake before it, so this one is longer than the work below.
+    await sleep(Duration.millis(600))
     print("busy")
     let from = monotonic()
-    while monotonic() - from < Duration.millis(400) {}
+    while monotonic() - from < Duration.millis(300) {}
 }
 
 fn main() -> Int64 {
