@@ -58,10 +58,11 @@ pub fn handle(
     let mut out = Vec::new();
     for (uri, refs) in found {
         let text = crate::doc_text(server, &uri).unwrap_or_default();
+        let lines = crate::Lines::of(&text);
         let shown = refs.iter().filter(|r| declaration || !r.write);
         out.extend(shown.map(|r| Location {
             uri: uri.clone(),
-            range: crate::lsp_range(&text, r.line, r.col, r.end_col),
+            range: crate::lsp_range(&lines, r.line, r.col, r.end_col),
         }));
     }
     Ok((Some(out), unread))

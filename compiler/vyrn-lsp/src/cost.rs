@@ -19,7 +19,7 @@ use vyrn_frontend::symbols::RunNote;
 use vyrn_frontend::{Analysis, CheckProof, CostLine, FnCost, SymbolKind};
 use vyrn_lower::profile::{self, Found, Profile, Sites};
 
-use crate::{char_col_to_utf16, line_of_text, uri_path};
+use crate::{char_col_to_utf16, line_of_text, uri_path, Lines, Text};
 
 /// The last run of the document at `path`, if its stamp is the buffer's `src` and the modules
 /// `analysis` linked.
@@ -120,7 +120,7 @@ pub fn linked(rows: &[Row], uri: &str, src: &str, proofs: &[CheckProof]) -> Vec<
 }
 
 /// The place `at`, a 1-based line and column, in the terms of LSP.
-pub fn position(src: &str, (line, col): (usize, usize)) -> Position {
+pub fn position(src: &(impl Text + ?Sized), (line, col): (usize, usize)) -> Position {
     Position {
         line: (line - 1) as u32,
         character: char_col_to_utf16(line_of_text(src, line - 1), col - 1),
@@ -128,7 +128,7 @@ pub fn position(src: &str, (line, col): (usize, usize)) -> Position {
 }
 
 /// `span` as an LSP range of `src`.
-pub fn range(src: &str, span: &Span) -> Range {
+pub fn range(src: &(impl Text + ?Sized), span: &Span) -> Range {
     Range {
         start: position(src, span.start),
         end: position(src, span.end),
@@ -185,7 +185,7 @@ pub fn rows(
 }
 
 /// The position just past the last character of 1-based `line` of `src`.
-fn line_end(src: &str, line: usize) -> Position {
+fn line_end(src: &(impl Text + ?Sized), line: usize) -> Position {
     let text = line_of_text(src, line - 1);
     Position {
         line: (line - 1) as u32,
@@ -218,13 +218,14 @@ pub fn hints(
         padding_right: None,
         data,
     };
+    let lines = Lines::of(src);
     if crate::compact_hints() {
         let rows = rows(analysis, path, src, from, to);
         return (linked(&rows, uri, src, &[]).into_iter())
             .map(|g| {
                 let data =
                     (g.more == More::Proof).then(|| serde_json::json!({ "uri": uri, "at": g.at }));
-                hint(position(src, g.at), g.label, g.hover, data)
+                hint(position(&lines, g.at), g.label, g.hover, data)
             })
             .collect();
     }
@@ -243,7 +244,7 @@ pub fn hints(
             let tips: Vec<String> = line_rows.iter().map(|r| tooltip(f, r, fresh)).collect();
             let at = line_rows[0].line;
             out.push(hint(
-                line_end(src, at),
+                line_end(&lines, at),
                 labels.join(", "),
                 tips.join("\n\n"),
                 None,

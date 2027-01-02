@@ -1144,13 +1144,14 @@ fn handle_cost_rows(server: &Server, params: serde_json::Value) -> Vec<serde_jso
     };
     let path = uri_path(&uri);
     let rows = cost::rows(&analysis, path.as_deref(), &src, 1, usize::MAX);
+    let lines = Lines::of(&src);
     (rows.into_iter())
         .map(|r| {
             serde_json::json!({
                 "line": r.line - 1,
                 "glyph": r.glyph,
                 "count": r.count,
-                "spans": r.spans.iter().map(|s| cost::range(&src, s)).collect::<Vec<_>>(),
+                "spans": r.spans.iter().map(|s| cost::range(&lines, s)).collect::<Vec<_>>(),
                 "hover": format!("{}\n\n{}", r.hover, cost::link(r.more, uri.as_str(), r.line)),
             })
         })
@@ -1654,10 +1655,11 @@ fn handle_document_highlight(
     let text = doc_text(server, uri).unwrap_or_default();
     let (line, col) = to_frontend(&text, &p.text_document_position_params.position);
     let refs = document_references(server, uri, line, col);
+    let lines = Lines::of(&text);
     Some(
         refs.into_iter()
             .map(|r| DocumentHighlight {
-                range: lsp_range(&text, r.line, r.col, r.end_col),
+                range: lsp_range(&lines, r.line, r.col, r.end_col),
                 kind: Some(if r.write {
                     DocumentHighlightKind::WRITE
                 } else {
@@ -2339,11 +2341,12 @@ fn handle_document_symbol(
     let text = doc_text(server, uri).unwrap_or_default();
     let symbols: Vec<DocumentSymbol> = if is_vyrn_uri(uri) {
         let (analysis, _) = lookup(server, uri)?;
+        let lines = Lines::of(&text);
         analysis
             .symbols
             .iter()
             .filter(|s| s.file.is_none())
-            .filter_map(|s| to_document_symbol(s, &text))
+            .filter_map(|s| to_document_symbol(s, &lines))
             .collect()
     } else {
         input_document_symbols(server, uri, &text)
@@ -2355,6 +2358,7 @@ fn handle_document_symbol(
 /// top-level symbols whose name lies in a verbatim origin region, at the input
 /// columns. The view functions a template becomes lie in no region.
 fn input_document_symbols(server: &Server, input_uri: &Url, text: &str) -> Vec<DocumentSymbol> {
+    let lines = Lines::of(text);
     input_back_map(
         server,
         input_uri,
@@ -2374,7 +2378,7 @@ fn input_document_symbols(server: &Server, input_uri: &Url, text: &str) -> Vec<D
                     end_col,
                     ..s.clone()
                 };
-                out.extend(to_document_symbol(&at, text));
+                out.extend(to_document_symbol(&at, &lines));
             }
         },
         |d| (d.range.start.line, d.range.start.character),
@@ -2626,12 +2630,13 @@ fn handle_inlay_hint(server: &Server, params: serde_json::Value) -> Option<Vec<I
     }
     let (analysis, _) = lookup(server, &p.text_document.uri)?;
     let src = doc_text(server, &p.text_document.uri);
+    let lines = src.as_deref().map(Lines::of);
     let mut hints: Vec<InlayHint> = vyrn_frontend::inlay_hints(&analysis)
         .into_iter()
         .filter(|h| h.line >= from && h.line <= to)
         .map(|h| {
-            let line_text = src
-                .as_deref()
+            let line_text = lines
+                .as_ref()
                 .map(|t| line_of_text(t, h.line.saturating_sub(1)))
                 .unwrap_or("");
             InlayHint {
@@ -2868,9 +2873,10 @@ type Placed = (u32, u32, u32, u32, u32);
 /// The classified tokens, sorted and placed in 0-based UTF-16 units.
 fn placed_tokens(mut toks: Vec<vyrn_frontend::SemToken>, text: &str) -> Vec<Placed> {
     toks.sort_by_key(|t| (t.line, t.col));
+    let lines = Lines::of(text);
     let placed = toks.into_iter().map(|t| {
         let line = t.line.saturating_sub(1) as u32;
-        let line_text = line_of_text(text, line as usize);
+        let line_text = line_of_text(&lines, line as usize);
         let start = t.col.saturating_sub(1);
         let col = char_col_to_utf16(line_text, start);
         let len = char_col_to_utf16(line_text, start + t.len) - col;
@@ -2992,7 +2998,7 @@ fn align_expr_span(input_line: &str, origin_col: usize, gen_line: &str) -> Optio
 
 /// An outline entry for a top-level symbol; `None` for a key, field, param or local,
 /// which the top-level index never holds.
-fn to_document_symbol(sym: &vyrn_frontend::Symbol, text: &str) -> Option<DocumentSymbol> {
+fn to_document_symbol(sym: &vyrn_frontend::Symbol, text: &impl Text) -> Option<DocumentSymbol> {
     let kind = match sym.kind {
         SymbolKind::Function => lsp_types::SymbolKind::FUNCTION,
         SymbolKind::Method => lsp_types::SymbolKind::METHOD,
@@ -3378,8 +3384,41 @@ pub(crate) fn utf16_to_char_col(line: &str, units: u32) -> usize {
 }
 
 /// The 0-based `line`-th line of `text`, or "" when out of range.
-pub(crate) fn line_of_text(text: &str, line: usize) -> &str {
-    text.lines().nth(line).unwrap_or("")
+pub(crate) fn line_of_text(text: &(impl Text + ?Sized), line: usize) -> &str {
+    text.line(line).unwrap_or("")
+}
+
+/// A document to take lines from: its text, walked from the start for each line, or
+/// [`Lines`] for more than a few.
+pub(crate) trait Text {
+    fn line(&self, n: usize) -> Option<&str>;
+}
+
+/// The lines of a document, split once.
+pub(crate) struct Lines<'a>(Vec<&'a str>);
+
+impl<'a> Lines<'a> {
+    pub(crate) fn of(text: &'a str) -> Self {
+        Lines(text.lines().collect())
+    }
+}
+
+impl Text for Lines<'_> {
+    fn line(&self, n: usize) -> Option<&str> {
+        self.0.get(n).copied()
+    }
+}
+
+impl Text for str {
+    fn line(&self, n: usize) -> Option<&str> {
+        self.lines().nth(n)
+    }
+}
+
+impl Text for String {
+    fn line(&self, n: usize) -> Option<&str> {
+        self.as_str().line(n)
+    }
 }
 
 /// The live text of `uri`: the open buffer, else the file on disk.
@@ -3400,7 +3439,7 @@ fn to_frontend(text: &str, pos: &Position) -> (usize, usize) {
 /// Frontend 1-based `(line, col, end_col)` in `text`'s char columns -> LSP
 /// `Range`. A col of 0 means an unknown column: a zero-length range at the
 /// line start.
-fn lsp_range(text: &str, line: usize, col: usize, end_col: usize) -> Range {
+fn lsp_range(text: &(impl Text + ?Sized), line: usize, col: usize, end_col: usize) -> Range {
     let l = line.saturating_sub(1) as u32;
     let line_text = line_of_text(text, l as usize);
     let c = if col == 0 {
