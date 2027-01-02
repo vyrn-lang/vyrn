@@ -1,6 +1,6 @@
 # std/graphics/image-files
 
-Reads picture files of any format that std reads: PNG and JPEG. The format is told by the first
+Reads picture files of any format that std reads: PNG, JPEG and WebP. The format is told by the first
 bytes, so the name of a file does not matter.
 
 ## readImage

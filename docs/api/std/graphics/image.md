@@ -1,7 +1,7 @@
 # std/graphics/image
 
-A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`
-and `readImage`, which finds out the format itself.
+A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`,
+`readWebp` and `readImage`, which finds out the format itself.
 
 ## Image
 

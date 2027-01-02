@@ -141,8 +141,8 @@ export fn unshown(tag: String, attrs: Array<(String, String)>) -> Option<String>
     }
     if tag == "img"
             && (attrOf(attrs, "src")
-                ?? "").toLower() =~ ".*[.](gif|webp|svg|avif|bmp|ico)" {
-        return Some("a picture that is no PNG or JPEG file")
+                ?? "").toLower() =~ ".*[.](gif|svg|avif|bmp|ico)" {
+        return Some("a picture that is no PNG, JPEG or WebP file")
     }
     if tag == "select"
             && (attrOf(attrs, "multiple") != None || !((attrOf(attrs, "size") ?? "") =~ "|0|1")) {

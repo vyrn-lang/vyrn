@@ -16,7 +16,7 @@ The view of a `.vyx` file goes in the same place: `components` of `std/vyx` make
 each file in a directory, and `vyxCss` of their styles.
 
 State, events, slots and `v-for` work as on a web page. Of CSS there is what `std/desktop/style`
-reads. Pictures are PNG and JPEG files, and `src` is a path from the folder the app runs in. Tables and
+reads. Pictures are PNG, JPEG and WebP files, and `src` is a path from the folder the app runs in. Tables and
 `v-html` are not there yet. `app` names whatever it cannot show on the standard error, and if
 that is in the first view, it opens no window. An [`AppPage`](#apppage) is the same app without a window, so a test clicks and types in it and
 compares its pixels.
