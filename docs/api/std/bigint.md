@@ -10,7 +10,7 @@ takes the sign of the left operand, as they do there, and both trap at zero.
 ## BigInt
 
 ```vyrn
-type BigInt = { negative: Bool, digits: Array<UInt32> }
+type BigInt = { small: Int64, digits: Array<UInt32> }
 ```
 
 An integer of any size.

@@ -124,7 +124,18 @@ impl Decimal {
     /// `units / 10^scale`: `Decimal.scaled(BigInt.of(1999), 2)` is 19.99, from
     /// an amount kept in cents.
     fn scaled(units: BigInt, scale: Int64 where value >= 0) -> Decimal {
-        let ten = BigInt.of(10)
+        if let Some(n) = units.toInt64() {
+            if n == 0 {
+                return Decimal.of(0)
+            }
+            let mut small = n
+            let mut places = scale
+            while places > 0 && small % 10 == 0 {
+                small = small / 10
+                places = places - 1
+            }
+            return Decimal { units: BigInt.of(small), scale: places }
+        }
         let zero = BigInt.of(0)
         let mut u = units.copy()
         let mut s = scale
@@ -135,7 +146,7 @@ impl Decimal {
             if step > s {
                 step = s
             }
-            let d = u.divide(ten.pow(step))
+            let d = u.divide(tenTo(step))
             if d.remainder == zero {
                 u = d.quotient.copy()
                 s = s - step
@@ -163,9 +174,8 @@ impl Decimal {
         if vanishes(self.units, -shift) {
             return Decimal.of(0)
         }
-        let ten = BigInt.of(10)
-        let top = if shift > 0 { self.units * ten.pow(shift) } else { self.units.copy() }
-        let bottom = if shift < 0 { other.units * ten.pow(-shift) } else { other.units.copy() }
+        let top = if shift > 0 { self.units * tenTo(shift) } else { self.units.copy() }
+        let bottom = if shift < 0 { other.units * tenTo(-shift) } else { other.units.copy() }
         return Decimal.scaled(rounded(top, bottom, how), places)
     }
 
@@ -192,7 +202,7 @@ impl Decimal {
         if more < 0 {
             panic("a Decimal with \{self.scale} digits after the point has no units at \{scale}")
         }
-        return if more > 0 { self.units * BigInt.of(10).pow(more) } else { self.units.copy() }
+        return if more > 0 { self.units * tenTo(more) } else { self.units.copy() }
     }
 }
 
@@ -203,49 +213,33 @@ impl Parse for Decimal {
     /// a sum costs all the digits of its longest number, so one short text would
     /// slow each sum after it.
     fn parse(s: String) -> Option<Decimal> {
-        let mut digits = ""
-        let mut places = 0
-        let mut i = 0
-        if s.startsWith("-") || s.startsWith("+") {
-            digits = s.substring(0, 1)
-            i = 1
-        }
-        let whole = digitsEnd(s, i)
-        digits = digits + s.substring(i, whole)
-        let mut count = whole - i
-        i = whole
-        if i < s.byteLength && s[i] == '.' {
-            let end = digitsEnd(s, i + 1)
-            places = end - i - 1
-            digits = digits + s.substring(i + 1, end)
-            count = count + places
-            // A point needs a digit on each side.
-            if places == 0 || count == places {
-                return None
-            }
-            i = end
-        }
-        if count == 0 {
+        let start = if s.startsWith("-") || s.startsWith("+") { 1 } else { 0 }
+        let whole = digitsEnd(s, start)
+        // The digits after the point are `s[whole + 1..end]`, none without a point, and
+        // a point needs a digit on each side.
+        let point = whole < s.byteLength && s[whole] == '.'
+        let end = if point { digitsEnd(s, whole + 1) } else { whole }
+        if whole == start || point && end == whole + 1 {
             return None
         }
-        if i < s.byteLength && (s[i] == 'e' || s[i] == 'E') {
-            let Some(e) = BigInt.parse(s.substring(i + 1, s.byteLength)) else { return None }
+        let mut places = if point { end - whole - 1 } else { 0 }
+        if end < s.byteLength {
+            if s[end] != 'e' && s[end] != 'E' {
+                return None
+            }
+            let Some(e) = BigInt.parse(s.substring(end + 1, s.byteLength)) else { return None }
             let Some(n) = e.toInt64() else { return None }
             if n < -9999 || n > 9999 {
                 return None
             }
             places = places - n
-            i = s.byteLength
         }
         if places > 1000 {
             return None
         }
-        let Some(units) = BigInt.parse(digits) else { return None }
-        if i != s.byteLength {
-            return None
-        }
+        let units = unitsOf(s, start, whole, end)
         if places < 0 {
-            return Some(Decimal { units: units * BigInt.of(10).pow(-places), scale: 0 })
+            return Some(Decimal { units: units * tenTo(-places), scale: 0 })
         }
         return Some(Decimal.scaled(units, places))
     }
@@ -254,6 +248,34 @@ impl Parse for Decimal {
     fn expects() -> String {
         return "a number"
     }
+}
+
+/// The whole number that the digits `s[start..whole]` and, after a point,
+/// `s[whole + 1..end]` write together, with the sign before `start`.
+fn unitsOf(s: String, start: Int64, whole: Int64, end: Int64) -> BigInt {
+    if end - start > 18 {
+        let after = if end > whole { s.substring(whole + 1, end) } else { "" }
+        return BigInt.parse(s.substring(0, whole) + after) ?? BigInt.of(0)
+    }
+    let mut n = 0
+    for i in start..end {
+        if i != whole {
+            n = n * 10 + Int64(s[i] - '0')
+        }
+    }
+    return BigInt.of(if s.startsWith("-") { -n } else { n })
+}
+
+/// `10^n`.
+fn tenTo(n: Int64 where value >= 0) -> BigInt {
+    if n > 18 {
+        return BigInt.of(10).pow(n)
+    }
+    let mut out = 1
+    for _ in 0..n {
+        out = out * 10
+    }
+    return BigInt.of(out)
 }
 
 /// Where a number stands on the line: for `x` not 0, `log2 |x|` rounded up by less than
@@ -280,7 +302,7 @@ fn kept(units: BigInt, scale: Int64, places: Int64, how: Rounding) -> Decimal {
     if vanishes(units, past) {
         return Decimal.of(0)
     }
-    return Decimal.scaled(rounded(units, BigInt.of(10).pow(past), how), places)
+    return Decimal.scaled(rounded(units, tenTo(past), how), places)
 }
 
 /// Whether `units / 10^past` is surely below 0.1, so every rounding makes it 0. It is
@@ -372,12 +394,12 @@ fn made(units: String, scale: String) -> String {
 }
 
 test "JSON builds no number that breaks the rules of the type" {
-    assertEq(made("{\"negative\":false,\"digits\":[1999]}", "2"), "19.99")
-    assertEq(made("{\"negative\":false,\"digits\":[1990]}", "2"), "refused")
-    assertEq(made("{\"negative\":false,\"digits\":[1]}", "-3"), "refused")
-    assertEq(made("{\"negative\":false,\"digits\":[1]}", "1000001"), "refused")
-    assertEq(made("{\"negative\":false,\"digits\":[]}", "1"), "refused")
-    assertEq(made("{\"negative\":true,\"digits\":[]}", "0"), "refused")
+    assertEq(made("{\"small\":1999,\"digits\":[]}", "2"), "19.99")
+    assertEq(made("{\"small\":1990,\"digits\":[]}", "2"), "refused")
+    assertEq(made("{\"small\":1,\"digits\":[]}", "-3"), "refused")
+    assertEq(made("{\"small\":1,\"digits\":[]}", "1000001"), "refused")
+    assertEq(made("{\"small\":0,\"digits\":[]}", "1"), "refused")
+    assertEq(made("{\"small\":1,\"digits\":[5]}", "0"), "refused")
 }
 
 test "many zeros at the end go" {
@@ -413,7 +435,7 @@ test "rounding" {
 
 /// The number JSON makes of one digit and a scale.
 fn far(digit: Int64, scale: Int64) -> Decimal {
-    let text = "{\"units\":{\"negative\":false,\"digits\":[\{digit}]},\"scale\":\{scale}}"
+    let text = "{\"units\":{\"small\":\{digit},\"digits\":[]},\"scale\":\{scale}}"
     return match fromJson<Decimal>(text) {
         Valid(d) => d,
         Invalid(_) => panic("refused: \{text}"),

@@ -11,14 +11,25 @@ import { Parse } from "std/parse"
 
 /// An integer of any size.
 export type BigInt = {
-    negative: Bool,
-    // The magnitude in base 2^32, the lowest digit first and the highest never
-    // zero. Zero has no digits and is not negative, so equal numbers are equal
-    // field by field, and hash alike.
+    // A number that fits an `Int64` is `small`, with no `digits`, so it takes no block
+    // of the heap. Of any other, `small` is the sign, 1 or -1, and `digits` the
+    // magnitude in base 2^32, the lowest digit first and the highest never zero. So
+    // equal numbers are equal field by field, and hash alike.
+    small: Int64,
     digits: Array<UInt32>,
 }
-    where canonical: digits.length == 0 || digits[digits.length - 1] != 0
-    where oneZero: digits.length > 0 || !negative
+    where oneForm: digits.length == 0 || isWide(small, digits)
+
+/// Whether the number of a sign and a magnitude is past `Int64`, and its highest digit
+/// is not zero.
+fn isWide(sign: Int64, digits: Array<UInt32>) -> Bool {
+    let n = digits.length
+    if n < 2 || digits[n - 1] == 0 || sign != 1 && sign != -1 {
+        return false
+    }
+    let high: UInt32 = 2147483648
+    return n > 2 || digits[1] > high || digits[1] == high && (sign == 1 || digits[0] != 0)
+}
 
 /// A quotient and what is left: `a == quotient * b + remainder`.
 export type Division = { export quotient: BigInt, export remainder: BigInt }
@@ -28,7 +39,7 @@ impl Eq for BigInt {}
 impl Hashable for BigInt {
     fn hash(self) -> UInt64 {
         // FNV-1a's offset and step, over the digits.
-        let mut h: UInt64 = if self.negative { 14695981039346656036 } else { 14695981039346656037 }
+        let mut h: UInt64 = (14695981039346656037 ^ UInt64(self.small)) * 1099511628211
         for d in self.digits {
             h = (h ^ UInt64(d)) * 1099511628211
         }
@@ -38,10 +49,18 @@ impl Hashable for BigInt {
 
 impl Ord for BigInt {
     fn less(self, other: BigInt) -> Bool {
-        if self.negative != other.negative {
-            return self.negative
+        if self.digits.length == 0 && other.digits.length == 0 {
+            return self.small < other.small
         }
-        return if self.negative {
+        let negative = self.isNegative()
+        if negative != other.isNegative() {
+            return negative
+        }
+        // Of one sign, a number without digits is the nearer one to zero.
+        if self.digits.length == 0 || other.digits.length == 0 {
+            return (self.digits.length == 0) != negative
+        }
+        return if negative {
             below(other.digits, self.digits)
         } else {
             below(self.digits, other.digits)
@@ -51,6 +70,12 @@ impl Ord for BigInt {
 
 impl Add for BigInt {
     fn add(self, other: BigInt) -> BigInt {
+        if self.digits.length == 0 && other.digits.length == 0 {
+            let sum = self.small + other.small
+            if fitsSum(self.small, other.small, sum) {
+                return BigInt.of(sum)
+            }
+        }
         let mut out = self.copy()
         out.addAssign(other)
         return out
@@ -59,12 +84,19 @@ impl Add for BigInt {
 
 impl AddAssign for BigInt {
     fn addAssign(modify self, other: BigInt) {
-        join(self, other.negative, other.digits)
+        join(self, other.isNegative(), other)
     }
 }
 
 impl Sub for BigInt {
     fn sub(self, other: BigInt) -> BigInt {
+        if self.digits.length == 0 && other.digits.length == 0 {
+            let left = self.small - other.small
+            // `left + other` is `self`, and it wraps if `left` did.
+            if fitsSum(left, other.small, self.small) {
+                return BigInt.of(left)
+            }
+        }
         let mut out = self.copy()
         out.subAssign(other)
         return out
@@ -73,13 +105,27 @@ impl Sub for BigInt {
 
 impl SubAssign for BigInt {
     fn subAssign(modify self, other: BigInt) {
-        join(self, !other.negative, other.digits)
+        join(self, !other.isNegative(), other)
     }
 }
 
 impl Mul for BigInt {
     fn mul(self, other: BigInt) -> BigInt {
-        return signed(self.negative != other.negative, times(self.digits, other.digits))
+        let negative = self.isNegative() != other.isNegative()
+        if self.digits.length > 0 && other.digits.length > 0 {
+            return signed(negative, times(self.digits, other.digits))
+        }
+        if self.digits.length > 0 {
+            return signed(negative, times(self.digits, digitsOf(other.small)))
+        }
+        if other.digits.length > 0 {
+            return signed(negative, times(digitsOf(self.small), other.digits))
+        }
+        // Magnitudes of `a` and `b` bits have a product of at most `a + b`.
+        if size(self.small).clz() + size(other.small).clz() > 64 {
+            return BigInt.of(self.small * other.small)
+        }
+        return signed(negative, times(digitsOf(self.small), digitsOf(other.small)))
     }
 }
 
@@ -105,7 +151,11 @@ impl Neg for BigInt {
     type Output = BigInt
 
     fn neg(self) -> BigInt {
-        return signed(!self.negative, self.digits.copy())
+        return if self.digits.length == 0 && self.small != -9223372036854775808 {
+            BigInt.of(-self.small)
+        } else {
+            signed(!self.isNegative(), magnitudeOf(self))
+        }
     }
 }
 
@@ -121,9 +171,9 @@ impl Figures for BigInt {
 impl Show for BigInt {
     fn toString(self) -> String {
         if self.digits.length == 0 {
-            return "0"
+            return self.small.toString()
         }
-        let sign = if self.negative { "-" } else { "" }
+        let sign = if self.small < 0 { "-" } else { "" }
         return sign + written(self.digits.copy(), Powers.upTo(self.digits.length * 10), false)
     }
 }
@@ -131,33 +181,32 @@ impl Show for BigInt {
 impl BigInt {
     /// The number `n`.
     fn of(n: Int64) -> BigInt {
-        // The magnitude of the least `Int64` is its own bits.
-        let bits = if n < 0 { 0 - UInt64(n) } else { UInt64(n) }
-        return signed(n < 0, [UInt32(bits & 4294967295), UInt32(bits >> 32)])
+        return BigInt { small: n, digits: [] }
     }
 
     /// The number as an `Int64`, or `None` if it does not fit one.
     fn toInt64(self) -> Option<Int64> {
-        if self.digits.length > 2 {
-            return None
-        }
-        let low = if self.digits.length > 0 { UInt64(self.digits[0]) } else { 0 }
-        let high = if self.digits.length > 1 { UInt64(self.digits[1]) } else { 0 }
-        let bits = (high << 32) | low
-        let limit: UInt64 = 9223372036854775808
-        if bits < limit {
-            return Some(if self.negative { 0 - Int64(bits) } else { Int64(bits) })
-        }
-        return if self.negative && bits == limit { Some(Int64(bits)) } else { None }
+        return if self.digits.length == 0 { Some(self.small) } else { None }
     }
 
     /// `/` and `%` in one division. Traps if `other` is zero.
     fn divide(self, other: BigInt) -> Division {
-        let mut left = self.digits.copy()
-        let quotient = quotientOf(left, other.digits)
+        // The least `Int64` divided by -1 is past `Int64`.
+        if self.digits.length == 0 && other.digits.length == 0 && other.small > 0 {
+            return Division {
+                quotient: BigInt.of(self.small / other.small),
+                remainder: BigInt.of(self.small % other.small),
+            }
+        }
+        let mut left = magnitudeOf(self)
+        let quotient = if other.digits.length > 0 {
+            quotientOf(left, other.digits)
+        } else {
+            quotientOf(left, digitsOf(other.small))
+        }
         return Division {
-            quotient: signed(self.negative != other.negative, quotient),
-            remainder: signed(self.negative, left),
+            quotient: signed(self.isNegative() != other.isNegative(), quotient),
+            remainder: signed(self.isNegative(), left),
         }
     }
 
@@ -180,13 +229,38 @@ impl BigInt {
 
     /// The number without its sign.
     fn abs(self) -> BigInt {
-        return signed(false, self.digits.copy())
+        return if self.isNegative() { -self } else { self.copy() }
     }
 
     /// Whether the number is below zero.
     fn isNegative(self) -> Bool {
-        return self.negative
+        return self.small < 0
     }
+}
+
+/// The magnitude of `n` in base 2^32.
+fn magnitudeOf(n: BigInt) -> Array<UInt32> {
+    return if n.digits.length == 0 { digitsOf(n.small) } else { n.digits.copy() }
+}
+
+/// The distance of `n` from zero.
+fn size(n: Int64) -> UInt64 {
+    // The magnitude of the least `Int64` is its own bits.
+    return if n < 0 { 0 - UInt64(n) } else { UInt64(n) }
+}
+
+/// The magnitude of an `Int64` in base 2^32.
+fn digitsOf(n: Int64) -> Array<UInt32> {
+    let bits = size(n)
+    let mut out: Array<UInt32> = [UInt32(bits & 4294967295), UInt32(bits >> 32)]
+    trim(out)
+    return out
+}
+
+/// Whether `sum`, which is `a + b` at 64 bits, did not wrap: a wrapped sum has the
+/// other sign than both.
+fn fitsSum(a: Int64, b: Int64, sum: Int64) -> Bool {
+    return ((a ^ sum) & (b ^ sum)) >= 0
 }
 
 impl Parse for BigInt {
@@ -201,6 +275,13 @@ impl Parse for BigInt {
             if s[i] < '0' || s[i] > '9' {
                 return None
             }
+        }
+        if s.byteLength - start <= 18 {
+            let mut n = 0
+            for i in start..s.byteLength {
+                n = n * 10 + Int64(s[i] - '0')
+            }
+            return Some(BigInt.of(if s.startsWith("-") { -n } else { n }))
         }
         return Some(signed(
             s.startsWith("-"),
@@ -309,7 +390,10 @@ fn piece(d: consume Array<UInt32>, powers: Powers, level: Int64, inner: Bool) ->
 /// Whether 10 divides `n`. A digit's place is a power of 2^32, which is 1 more than a
 /// multiple of 5, so the sum of the digits has the same remainder by 5 as `n`.
 export to "std/decimal" fn endsInZero(n: BigInt) -> Bool {
-    if n.digits.length > 0 && n.digits[0] % 2 == 1 {
+    if n.digits.length == 0 {
+        return n.small % 10 == 0
+    }
+    if n.digits[0] % 2 == 1 {
         return false
     }
     let mut sum: UInt64 = 0
@@ -322,15 +406,25 @@ export to "std/decimal" fn endsInZero(n: BigInt) -> Bool {
 /// How many bits the magnitude of `n` has; 0 has none.
 export to "std/decimal" fn bitLength(n: BigInt) -> Int64 {
     let last = n.digits.length - 1
-    return if last < 0 { 0 } else { last * 32 + 32 - Int64(n.digits[last].clz()) }
+    return if last < 0 {
+        64 - Int64(size(n.small).clz())
+    } else {
+        last * 32 + 32 - Int64(n.digits[last].clz())
+    }
 }
 
 /// The number of a sign and a magnitude that may end in zeros.
 fn signed(negative: Bool, digits: consume Array<UInt32>) -> BigInt {
     let mut d = digits
     trim(d)
-    let some = d.length > 0
-    return BigInt { negative: negative && some, digits: d }
+    let low = if d.length > 0 { UInt64(d[0]) } else { 0 }
+    let high = if d.length > 1 { UInt64(d[1]) } else { 0 }
+    let bits = (high << 32) | low
+    let most: UInt64 = 9223372036854775807
+    if d.length <= 2 && (bits <= most || negative && bits == most + 1) {
+        return BigInt.of(if negative { 0 - Int64(bits) } else { Int64(bits) })
+    }
+    return BigInt { small: if negative { -1 } else { 1 }, digits: d }
 }
 
 /// Drops the zeros at the high end.
@@ -355,10 +449,27 @@ fn below(a: Array<UInt32>, b: Array<UInt32>) -> Bool {
     return false
 }
 
+/// Adds the magnitude of `other` with the sign `negative` to `to`.
+fn join(to: modify BigInt, negative: Bool, other: BigInt) {
+    if other.digits.length > 0 {
+        return joined(to, negative, other.digits)
+    }
+    if to.digits.length == 0 {
+        // `small` has the sign that `negative` states, or the other one in a subtraction.
+        let more = if negative { 0 - Int64(size(other.small)) } else { Int64(size(other.small)) }
+        let sum = to.small + more
+        if other.small != -9223372036854775808 && fitsSum(to.small, more, sum) {
+            to.small = sum
+            return
+        }
+    }
+    joined(to, negative, digitsOf(other.small))
+}
+
 /// Adds the number of a sign and a magnitude to `to`.
-fn join(to: modify BigInt, negative: Bool, digits: Array<UInt32>) {
-    let mut d = consume to.digits
-    let mut sign = to.negative
+fn joined(to: modify BigInt, negative: Bool, digits: Array<UInt32>) {
+    let mut sign = to.isNegative()
+    let mut d = if to.digits.length == 0 { digitsOf(to.small) } else { consume to.digits }
     if sign == negative {
         plus(d, digits, 0)
     } else if below(d, digits) {
@@ -784,18 +895,26 @@ test "long numbers keep the laws of arithmetic" {
 }
 
 /// What `fromJson` makes of these private fields.
-fn made(negative: String, digits: String) -> String {
-    return match fromJson<BigInt>("{\"negative\":\{negative},\"digits\":\{digits}}") {
+fn made(small: String, digits: String) -> String {
+    return match fromJson<BigInt>("{\"small\":\{small},\"digits\":\{digits}}") {
         Valid(n) => n.toString(),
         Invalid(_) => "refused",
     }
 }
 
 test "JSON builds no number that breaks the rules of the type" {
-    assertEq(made("true", "[5]"), "-5")
-    assertEq(made("false", "[0]"), "refused")
-    assertEq(made("false", "[5,0]"), "refused")
-    assertEq(made("true", "[]"), "refused")
+    assertEq(made("-5", "[]"), "-5")
+    assertEq(made("1", "[0,0,1]"), "18446744073709551616")
+    for (small, digits) in [
+        ("1", "[5]"),
+        ("1", "[0,0]"),
+        ("1", "[5,2147483647]"),
+        ("-1", "[0,2147483648]"),
+        ("2", "[0,0,1]"),
+        ("1", "[0,1,0]"),
+    ] {
+        assertEq(made(small, digits), "refused")
+    }
 }
 
 test "10 divides what ends in a zero" {
@@ -804,5 +923,37 @@ test "10 divides what ends in a zero" {
     }
     for s in ["5", "12", "4294967296", "-100000000000000000000000005", "4294967295"] {
         assert(!endsInZero(big(s)))
+    }
+}
+
+test "numbers on both sides of the ends of Int64 agree" {
+    // Each pair by digits, which takes no short way, against the operators.
+    let ends = [
+        "0", "1", "-1", "10", "4294967295", "4294967296", "-4294967296", "3037000500",
+        "-3037000500", "9223372036854775807", "-9223372036854775807", "-9223372036854775808",
+        "9223372036854775808", "-9223372036854775809", "18446744073709551616",
+    ]
+    let far = big("1" + "0".repeat(60))
+    for s in ends {
+        for t in ends {
+            let (a, b) = (big(s), big(t))
+            assertEq(a + b, (a + far + b) - far)
+            assertEq(a - b, (a + far - b) - far)
+            assertEq(a * b + b * far, b * (a + far))
+            assertEq(a < b, a + far < b + far)
+            assertEq(a == b, s == t)
+            let mut c = a.copy()
+            c += b
+            c -= a
+            assertEq(c, b)
+            if b != BigInt.of(0) {
+                let d = a.divide(b)
+                assertEq(d.quotient * b + d.remainder, a)
+                assert(d.remainder.abs() < b.abs())
+                assert(d.remainder == BigInt.of(0) || d.remainder.isNegative() == a.isNegative())
+            }
+        }
+        assertEq(-(-big(s)), big(s))
+        assertEq(big(s).toString(), s)
     }
 }
