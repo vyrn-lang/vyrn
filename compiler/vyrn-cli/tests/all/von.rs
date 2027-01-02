@@ -400,6 +400,38 @@ fn a_document_loads_as_a_checked_value() {
     }
 }
 
+/// A document on one line is read: a generator has a budget of steps, and a walk from the
+/// start of the line for each number spends it.
+#[test]
+fn a_long_line_of_numbers_is_read() {
+    let dir = scratch("long-line");
+    std::fs::copy(
+        repo_file("examples/lib/gen_von.vyrn"),
+        dir.join("gen_von.vyrn"),
+    )
+    .unwrap();
+    let numbers = "12345, ".repeat(20_000);
+    std::fs::write(
+        dir.join("c.von"),
+        format!("import type {{ C }} from \"./c\" C {{ xs: [{numbers}] }}"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("app.vyrn"),
+        "import { vonModule } from \"./gen_von\"\n\
+         import { configTypeName } from vonModule(\"./c.von\")\n\
+         import { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n    print(configTypeName())\n    return 0\n}\n",
+    )
+    .unwrap();
+    let out = vyrn()
+        .arg("run")
+        .arg(dir.join("app.vyrn"))
+        .output()
+        .expect("vyrn run");
+    assert_eq!(combined(&out).trim(), "C");
+}
+
 /// `content(..)` reads a directory of Markdown files whose headers the checker reads
 /// at their own lines.
 #[test]
