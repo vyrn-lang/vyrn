@@ -830,6 +830,30 @@ fn a_zero_with_a_sign_is_the_key_0() {
     assert_eq!(out.unwrap(), "none none some\n");
 }
 
+/// The word before the last item follows the sound of it in Spanish and its script in
+/// Hebrew, as in `Intl.ListFormat`.
+#[test]
+fn the_last_item_of_a_list_chooses_the_word_before_it() {
+    let list = r#"{ "m": "{$xs :list}" }"#;
+    let out = printed(
+        "lists",
+        &[("en", list), ("es-MX", list), ("he", list)],
+        r#"fn main() -> Int64 {
+    for last in ["Irene", "historia", "hielo", "Ana", "דן"] {
+        print("\{t.m(["A", "B", last.copy()], locale: t.EsMX)} \{t.m(["A", last.copy()], locale: t.He)}")
+    }
+    print("[\{t.m([], locale: t.EsMX)}] \{t.m(["A"], locale: t.He)} \{t.m(["A", "I"])}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(
+        out.unwrap(),
+        "A, B e Irene A ו-Irene\nA, B e historia A ו-historia\nA, B y hielo A ו-hielo\n\
+         A, B y Ana A ו-Ana\nA, B y דן A ודן\n[] A A and I\n"
+    );
+}
+
 /// A variant of a category its language does not have is dead text, and a warning says so.
 #[test]
 fn a_variant_that_no_number_reaches_is_a_warning() {

@@ -41,7 +41,7 @@ const categories = ["zero", "one", "two", "few", "many"];
 const match = (select) => `.input {$x :number${select}}\n.match $x\n${categories.map((c) => `${c} {{${c}}}`).join("\n")}\n* {{other}}`;
 messages.plural = [match(""), (t, x) => new Intl.PluralRules(t).select(x), "number"];
 messages.ordinal = [match(" select=ordinal"), (t, x) => new Intl.PluralRules(t, { type: "ordinal" }).select(x), "number"];
-const lists = [["a"], ["a", "b"], ["a", "b", "c", "d"]];
+const lists = [["a"], ["a", "b"], ["a", "b", "c", "d"], ["a", "Irene"], ["a", "b", "hierba"]];
 messages.list = ["{$x :list}", (t, x) => new Intl.ListFormat(t).format(x), "list"];
 
 // V8 writes a plain space where CLDR has a narrow or a no-break one.
