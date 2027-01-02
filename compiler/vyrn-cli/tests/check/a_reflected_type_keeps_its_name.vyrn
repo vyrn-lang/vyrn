@@ -1,0 +1,9 @@
+// `Duration` has an impl of the protocol `Add`, so the link renames the library's type `Add`.
+// The generated module declares it under the name the library wrote.
+import { g } from "./a_reflected_type_keeps_its_name_gen"
+import { Add } from g("./a_reflected_type_keeps_its_name_lib.vyrn")
+
+fn main() -> Int64 {
+    let a = Add { title: "abc" }
+    return a.title.byteLength
+}

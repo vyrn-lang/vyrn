@@ -1,0 +1,7 @@
+export gen fn g(path: String) -> Code {
+    let m = moduleCode(path)
+    let mut c = vyrn""
+    for t in m.types { c = vyrn"\{c}\{t.decl}
+" }
+    return c
+}

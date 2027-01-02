@@ -925,7 +925,7 @@ pub fn linked_module_lit(
     // Link the module so the closure walk sees types declared in its imports.
     // A recording resolver adds every file the link reads to the cache inputs.
     let rec = crate::loader::RecordingResolver::new(resolver);
-    let program = crate::loader::load(source, resolved, opts, &rec, engine)?;
+    let mut program = crate::loader::load(source, resolved, opts, &rec, engine)?;
     // Two modules may each export a type of one written name; a reflection
     // spells a type by that name, so two in its closure have no spelling apart.
     let mut by_written: HashMap<&str, &Option<crate::ast::Name>> = HashMap::new();
@@ -944,6 +944,7 @@ pub fn linked_module_lit(
             _ => {}
         }
     }
+    name_as_written(&mut program);
     // The link's reads, kept as text for the origin index: the AST has no name
     // columns, so the lexer supplies them (see `Origins`).
     let mut origin_src: Vec<(Option<crate::ast::Name>, String, String)> =
@@ -979,6 +980,70 @@ pub fn linked_module_lit(
         &origins,
         kind,
     ))
+}
+
+/// Gives each type a reflection of `program` lists the name its module wrote, where the link
+/// gave it another. A declaration that has that name takes the other one.
+fn name_as_written(program: &mut crate::ast::Program) {
+    let mut names: HashMap<String, String> = HashMap::new();
+    for t in crate::schema_reflect::reflected_types(program) {
+        let written = program.spellings.written(&t.name);
+        if written != t.name && !t.name.contains('$') {
+            names.insert(t.name.clone(), written.to_string());
+        }
+    }
+    if names.is_empty() {
+        return;
+    }
+    for t in &program.type_decls {
+        let taken = (names.iter())
+            .find(|(_, w)| **w == t.name)
+            .map(|(l, _)| l.clone());
+        if let Some(linked) = taken.filter(|_| !names.contains_key(&t.name)) {
+            names.insert(t.name.clone(), linked);
+        }
+    }
+    // A type of a field is declared as `Name.field`.
+    let other = |n: &str| {
+        let (head, field) = n.split_once('.').map_or((n, None), |(h, f)| (h, Some(f)));
+        let new = names.get(head)?;
+        Some(field.map_or_else(|| new.clone(), |f| format!("{new}.{f}")))
+    };
+    let heads = |ty: &mut crate::ast::Type| {
+        crate::loader::type_heads_mut(ty, &mut |n| {
+            if let Some(new) = other(n) {
+                *n = new.into();
+            }
+        })
+    };
+    let annotated = |a: &mut crate::ast::Annotation| {
+        if let Expr::Var { name, .. } | Expr::StructLit { name, .. } | Expr::Call { name, .. } =
+            &mut a.expr
+        {
+            if let Some(new) = other(name) {
+                *name = new;
+            }
+        }
+    };
+    for t in &mut program.type_decls {
+        if let Some(new) = other(&t.name) {
+            t.name = new;
+        }
+        heads(&mut t.base);
+        t.members.iter_mut().for_each(heads);
+        t.annotations.iter_mut().for_each(annotated);
+    }
+    let intrinsics = program.intrinsics.iter_mut().flatten();
+    for f in program.functions.iter_mut().chain(intrinsics) {
+        f.params.iter_mut().for_each(|p| heads(&mut p.ty));
+        heads(&mut f.ret);
+        f.annotations.iter_mut().for_each(annotated);
+    }
+    let spellings = std::sync::Arc::make_mut(&mut program.spellings);
+    let decls = std::mem::take(&mut spellings.decls);
+    spellings.decls = (decls.into_iter())
+        .map(|(n, d)| (other(&n).unwrap_or(n), d))
+        .collect();
 }
 
 /// Why a generation run failed.

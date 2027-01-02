@@ -1,0 +1,5 @@
+import { Duration } from "std/time/duration"
+
+export type Add = { export title: String }
+
+export fn put(req: Add) -> Add { return Add { title: req.title.copy() } }
