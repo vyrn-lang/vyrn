@@ -1134,15 +1134,20 @@ export to "./graphql" fn gqlArgError(field: String, issues: Array<Issue>) -> Str
     let mut out = "Field `" + field + "` got an invalid argument"
     // Appends, not an `if` expression whose arms borrow and allocate, so every
     // temporary has one owner.
-    for i in issues.slice(0, gqlIssuesNamed()) {
+    let mut named = 0
+    for i in issues {
+        if named == gqlIssuesNamed() {
+            break
+        }
+        named += 1
         out = out + "; "
         if i.path != "" {
             out = out + i.path + ": "
         }
         out = out + i.message()
     }
-    if issues.length > gqlIssuesNamed() {
-        out = out + "; and \{issues.length - gqlIssuesNamed()} more"
+    if issues.length > named {
+        out = out + "; and \{issues.length - named} more"
     }
     return out + "."
 }
