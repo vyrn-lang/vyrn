@@ -48,7 +48,7 @@ extern "sqlite3" fn sqlite3_close(db: sqlite3) -> Int32
 - The key `libraries` of `vyrn.json` describes each library. Only the main project's file counts.
 - `by` names the module that builds the library: `std/foreign/c`, `std/foreign/rust` or one of your own.
 - A function or a type such as `sqlite3` cannot be exported. Its module exports functions that call it.
-- A build for a web page or for WASI refuses a program that calls a library.
+- A web page can call the libraries that have `"page": true`. Of those, a Rust crate becomes part of the page's module, and JavaScript gives the functions of a C library. A `wasi` artifact can call none.
 
 ## Types {#types}
 

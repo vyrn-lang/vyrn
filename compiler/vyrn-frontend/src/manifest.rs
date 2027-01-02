@@ -915,9 +915,14 @@ fn from_doc(doc: Json, slash_dir: String) -> Result<Manifest, String> {
         crate::audience::from_manifest(&doc, &audience_base).map(|m| m.with_realpath(real_path));
     // Artifact entry points join the same base: `client` names one file for both
     // rules.
-    let artifacts =
-        crate::artifacts::from_manifest(&doc, &audience_base)?.map(|m| m.with_realpath(real_path));
     let libraries = libraries(doc.get("libraries"), &audience_base, std::env::consts::OS)?;
+    let mut artifacts =
+        crate::artifacts::from_manifest(&doc, &audience_base)?.map(|m| m.with_realpath(real_path));
+    if let Some(map) = &mut artifacts {
+        map.page = (libraries.iter().filter(|l| l.page))
+            .map(|l| l.name.clone())
+            .collect();
+    }
     let proved = Proved {
         base: audience_base,
         globs: proved,

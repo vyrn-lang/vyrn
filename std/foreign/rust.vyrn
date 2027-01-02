@@ -9,12 +9,14 @@
 
 import { readFile } from "std/files"
 import {
+    Advice,
     Always,
     answered,
     Argument,
     BuildStep,
     Callback,
     built,
+    dataPlace,
     Either,
     Elements,
     ExportedArgument,
@@ -56,6 +58,7 @@ import {
     Shape,
     sharedFolder,
     slots,
+    tablePlace,
     under,
     usedFiles,
     Whole,
@@ -176,6 +179,11 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     return steps(lib, p, String.join(on, ", "), helpers, memory)
 }
 
+/// How a library is compiled for a page: small, and a panic ends the program.
+fn pageProfile() -> String {
+    return "panic = \"abort\"\nlto = true\ncodegen-units = 1\nstrip = true"
+}
+
 /// The step that builds the package of `lib`, whose features are `on`.
 fn steps(
     lib: ForeignLibrary,
@@ -184,6 +192,7 @@ fn steps(
     helpers: String,
     memory: String,
 ) -> Translation {
+    let page = lib.host == "wasm"
     let package = """
         [package]
         name = "vyrn-\{lib.name}"
@@ -191,7 +200,7 @@ fn steps(
         edition = "2024"
 
         [lib]
-        crate-type = ["staticlib"]
+        crate-type = [\{if page { "\"cdylib\"" } else { "\"staticlib\"" }}]
 
         [features]
         loaded = []
@@ -202,7 +211,7 @@ fn steps(
         vyrn-memory = { path = "memory", optional = true }
         \{p.crates}
         [profile.release]
-        panic = "unwind"
+        \{if page { pageProfile() } else { "panic = \"unwind\"" }}
 
         # One object, which a program with two libraries links once.
         [profile.release.package.vyrn-memory]
@@ -244,10 +253,26 @@ fn steps(
         inputFolder() + "/Cargo.toml",
         "--target-dir",
         sharedFolder(),
-        "--",
-        "--emit",
-        "link=\{outputFile()}",
     ]
+    if page {
+        args.push("--target")
+        args.push("wasm32-wasip1")
+    }
+    args.push("--")
+    args.push("--emit")
+    args.push("link=\{outputFile()}")
+    if page {
+        for a in [
+            "--import-memory",
+            "--global-base=\{dataPlace()}",
+            "--table-base=\{tablePlace()}",
+            "-zstack-size=16",
+            "--export-if-defined=__stack_pointer",
+        ] {
+            args.push("-C")
+            args.push("link-arg=\{a}")
+        }
+    }
     if !p.local {
         args.push("--emit")
         args.push("dep-info=\{usedFiles()}")
@@ -269,6 +294,12 @@ fn steps(
         kept: if p.crates == "" { [] } else {
             [KeptFile { name: "Cargo.lock", path: "\{lib.project}/\{lib.name}.cargo.lock" }]
         },
+        advice: if page {
+            [Advice {
+                says: "can't find crate for `std`",
+                answer: "a page needs Rust's own library for WebAssembly: run `rustup target add wasm32-wasip1`",
+            }]
+        } else { [] },
     }
     let mut link = p.link.copy()
     for l in system(lib.host) {
@@ -298,6 +329,7 @@ fn system(host: String) -> Array<String> {
             "-Wl,-framework,CoreFoundation",
             "-Wl,-framework,Security",
         ],
+        "wasm" => [],
         _ => ["-Wl,--gc-sections", "-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     }
 }
@@ -396,7 +428,7 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
     }
     return """
         //@ \{c.file}:\{c.line}
-        #[inline(always)] unsafe fn \{c.entry}_call(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}, || unsafe { let call = crate::vyrn::Call;
+        #[inline(always)] unsafe fn \{c.entry}_call(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(&(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}), || unsafe { let call = crate::vyrn::Call;
         \{b.before}\{made(c, call, slot)}
         }) }
         \{entry(c, loaded)}

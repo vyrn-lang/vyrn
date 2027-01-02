@@ -127,12 +127,32 @@ extern "regex" fn spans(re: Regex, text: String) -> Array<Span>
 
 The record `Span` is declared in Vyrn alone, and the Rust file uses it as `crate::Span`.
 
+## Use a crate in a web page {#page}
+
+Say that a page may have the crate, and install Rust's target for WebAssembly once:
+
+```json
+"regex": { "by": "std/foreign/rust", "crate": "regex@1.13", "page": true }
+```
+
+```text
+rustup target add wasm32-wasip1
+```
+
+`vyrn build --target wasm` and `vyrn dev` then put the crate into the page's own WebAssembly module. The declarations and the calls stay the same, and the page loads no other file.
+
+Both languages share the memory, so an array crosses without a copy. A call costs about 2 nanoseconds, as in Rust itself.
+
+A small crate adds about 45 KB to the page, or 20 KB compressed. `regex` adds 1.1 MB, because it knows all of Unicode.
+
+A page has no files, threads or sockets for the crate: reading a file gives an `Err`, and starting a thread is a panic. A crate that compiles C code needs a C compiler for WebAssembly.
+
 ## Good to know {#limits}
 
 - Some crates bring their own allocator, for example mimalloc. Then write `"allocator": "crate"` beside `crate` in `vyrn.json`. Every result is copied in such a program.
 - If a Rust function panics, the program ends and prints the message.
 - A call to Rust blocks all tasks until it returns, unless its declaration says `effects waits`.
 - A call that runs on another thread cannot be stopped. A cancelled task ends when the call returns.
-- A program with a crate needs Cargo to build, and to run with `vyrn run`. On Windows it needs `clang` too. It cannot be built for WebAssembly.
+- A program with a crate needs Cargo to build, and to run with `vyrn run`. On Windows it needs `clang` too.
 
 See [Projects and dependencies](/tooling/projects.html#c) for the keys of `vyrn.json`. To use Vyrn code in a Rust program, see [Vyrn in a Rust program](/guide/vyrn-in-rust.html).

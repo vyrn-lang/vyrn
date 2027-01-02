@@ -552,6 +552,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
             offline: [],
             files: [WrittenFile { name: "a.c", text: text }],
             kept: [],
+            advice: [],
         }],
         [],
     )
@@ -664,8 +665,8 @@ fn a_wasm_build_that_reaches_c_is_refused() {
     assert!(!ok);
     assert_eq!(
         refused,
-        "error: `half` calls the library `shapes`, and a wasm module has none: build it \
-         without `--target`, or run it with `vyrn run`\n"
+        "error: `half` calls the library `shapes`, and a wasm module has it only with \
+         `\"page\": true` in vyrn.json: build it without `--target`, or run it with `vyrn run`\n"
     );
     assert_eq!(
         said("clib-wasm", &program(""), &build),

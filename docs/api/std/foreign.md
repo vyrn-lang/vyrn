@@ -353,7 +353,8 @@ type ForeignLibrary = { name: String, host: String, project: String, loaded: Boo
 
 A library and the functions of it that the program calls. A record stands after those that its
 fields hold. `host` is the system the program is
-built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
+built for: `linux`, `macos` or `windows`, or `wasm` for a WebAssembly module, such as a page has.
+`project` is the folder of the project that is built.
 `loaded` says that `vyrn run` loads the library, and not that a program is linked with it.
 
 ## ExportedArgument
@@ -466,10 +467,18 @@ type KeptFile = { name: String, path: String }
 A file that the tool writes to `inputFolder` and the project keeps at `path`. A later build
 finds it there again, also on another machine.
 
+## Advice
+
+```vyrn
+type Advice = { says: String, answer: String }
+```
+
+What the user can do when a tool refuses a library and its output has the text `says`.
+
 ## BuildStep
 
 ```vyrn
-type BuildStep = { tool: String, args: Array<String>, offline: Array<String>, files: Array<WrittenFile>, kept: Array<KeptFile> }
+type BuildStep = { tool: String, args: Array<String>, offline: Array<String>, files: Array<WrittenFile>, kept: Array<KeptFile>, advice: Array<Advice> }
 ```
 
 One run of the program `tool` with `args`, which writes an object file or a static library.
@@ -510,6 +519,40 @@ fn sharedFolder() -> String
 ```
 
 What stands in `BuildStep.args` for a folder that every step of the tool shares and that stays.
+
+## dataPlace
+
+```vyrn
+fn dataPlace() -> String
+```
+
+What stands in `BuildStep.args` for the address in the program's memory where the data of a
+WebAssembly module begins.
+
+For the host `wasm`, each step writes such a module, which `vyrn` puts into the program's own. It
+imports its memory and has no stack: if it exports the global `__stack_pointer`, it gets the
+program's. The program calls `_initialize` first, if the module exports that.
+
+From the module `vyrn` it may import:
+
+- `__vyrn_malloc(i64) -> i32` and `__vyrn_free(i32)`. It may not make the memory larger itself.
+- `__vyrn_stop(i32)`, which ends the program with the text whose block it gets.
+- `vyrn_callback(i64) -> i32`, the function of a `Callback` by its number, which is called as in
+  a native program.
+
+It exports what `std/runtime/foreign` calls for texts and arrays, all with numbers of 64 bits:
+`vyrn_take`, `vyrn_give`, `vyrn_adopt`, `vyrn_disown` and `vyrn_fail`.
+
+A library with no step for this host has its functions in JavaScript.
+
+## tablePlace
+
+```vyrn
+fn tablePlace() -> String
+```
+
+What stands in `BuildStep.args` for the place in the program's table where the functions of a
+WebAssembly module begin.
 
 ## slots
 

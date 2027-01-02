@@ -88,6 +88,8 @@ pub struct Artifact {
 pub struct ArtifactMap {
     /// The declared artifacts, sugar first, in manifest order.
     pub list: Vec<Artifact>,
+    /// The libraries of other languages that a page has: those with the key `page`.
+    pub page: Vec<String>,
     /// The project directory as a slash path. Empty means every path is inside.
     pub base: String,
     /// The consumer's file-identity function ([`crate::manifest::real_path`] in
@@ -99,7 +101,7 @@ pub struct ArtifactMap {
 /// consumer's reading of the disk.
 impl PartialEq for ArtifactMap {
     fn eq(&self, other: &Self) -> bool {
-        self.list == other.list && self.base == other.base
+        self.list == other.list && self.page == other.page && self.base == other.base
     }
 }
 
@@ -177,6 +179,7 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
     // `client` reaches a browser.
     let map = |list: Vec<Artifact>| ArtifactMap {
         list,
+        page: Vec::new(),
         base: base.clone(),
         realpath: None,
     };

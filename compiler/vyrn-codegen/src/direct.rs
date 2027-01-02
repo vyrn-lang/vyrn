@@ -1382,6 +1382,10 @@ fn compile_linked(
     // interned data.
     m.sweep();
     abi_section(&mut m, &user, program, |f| cx.sigs[f.name.as_str()].waits);
+    if program.functions.iter().any(|f| f.foreign.is_some()) {
+        let end = m.data_end().to_string().into_bytes();
+        m.custom(crate::join::STATICS, end);
+    }
     if counted {
         let mut rows = vec![table.to_string()];
         rows.extend((sites.iter()).map(|(f, line, label)| format!("{f}\t{line}\t{label}")));

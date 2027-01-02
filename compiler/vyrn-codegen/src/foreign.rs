@@ -392,6 +392,18 @@ impl<'a> Parts<'a> {
         (0..n).map(|_| Some(self.one()?.to_string())).collect()
     }
 
+    fn row(&mut self) -> Option<Row> {
+        Some(Row {
+            library: self.one()?.into(),
+            import: self.one()?.into(),
+            module: self.one()?.into(),
+            line: self.one()?.parse().ok()?,
+            callee: self.many()?,
+            forms: self.many()?,
+            waits: !self.one()?.is_empty(),
+        })
+    }
+
     /// What `each` reads until the text ends.
     fn all<T>(mut self, mut each: impl FnMut(&mut Self) -> Option<T>) -> Option<Vec<T>> {
         let mut out = Vec::new();
@@ -404,28 +416,38 @@ impl<'a> Parts<'a> {
 
 /// The rows of a [`SECTION`] payload; `None` when it is none.
 pub fn rows(payload: &str) -> Option<Vec<Row>> {
-    Parts(payload).all(|p| {
-        Some(Row {
-            library: p.one()?.into(),
-            import: p.one()?.into(),
-            module: p.one()?.into(),
-            line: p.one()?.parse().ok()?,
-            callee: p.many()?,
-            forms: p.many()?,
-            waits: !p.one()?.is_empty(),
-        })
-    })
+    Parts(payload).all(Parts::row)
+}
+
+/// `payload`, one of [`SECTION`], without the functions that `calls` names and those of
+/// `std/runtime/foreign`, which a library in the module has.
+///
+/// # Errors
+///
+/// A payload that is none.
+pub fn without(payload: &str, calls: &[(String, String)]) -> Result<String, String> {
+    let (mut left, mut out) = (Parts(payload), String::new());
+    while !left.0.is_empty() {
+        let from = left.0;
+        let row = left.row();
+        let row = row.ok_or_else(|| format!("the module's `{SECTION}` section is malformed"))?;
+        let held = calls.iter().any(|(import, _)| *import == row.import);
+        if !held && row.library != vyrn_frontend::foreign::HOST {
+            out.push_str(&from[..from.len() - left.0.len()]);
+        }
+    }
+    Ok(out)
 }
 
 /// The `ForeignLibrary` of `std/foreign` for `lib` and the functions of it in `calls`, each with
 /// its place in the module's rows. `root` is the program's root file, and `project` the folder of
-/// its project. `loaded` says that `vyrn run` loads the library.
+/// its project. `loaded` says that `vyrn run` loads the library. `host` is what it is built for.
 pub fn library_expr(
     lib: &Library,
     calls: &[(usize, &Row)],
     records: &[Vec<String>],
     (root, project): (&str, &str),
-    loaded: bool,
+    (host, loaded): (&str, bool),
 ) -> Expr {
     let text = |s: &str| Expr::Str(s.into(), Id::NEW);
     let settings = lib.settings.iter().map(|s| {
@@ -457,7 +479,7 @@ pub fn library_expr(
         "ForeignLibrary",
         vec![
             ("name", text(&lib.name)),
-            ("host", text(std::env::consts::OS)),
+            ("host", text(host)),
             ("project", text(project)),
             ("loaded", Expr::Bool(loaded, Id::NEW)),
             ("settings", list(settings)),
@@ -573,6 +595,8 @@ pub struct Step {
     pub files: Vec<(String, String)>,
     /// The files that the tool writes and the project keeps, each a name and the path there.
     pub kept: Vec<(String, String)>,
+    /// What to say if the tool refuses, each a text in its output and the advice.
+    pub advice: Vec<(String, String)>,
 }
 
 /// How a library is built: its steps, and what the linker takes.
@@ -623,6 +647,7 @@ pub fn built(payload: &str) -> Option<Vec<Built>> {
                 offline: p.many()?,
                 files: pairs(p.many()?),
                 kept: pairs(p.many()?),
+                advice: pairs(p.many()?),
             });
         }
         let link = p.many()?;

@@ -1422,6 +1422,14 @@ into a new host, which the cache keeps, and `vyrn-x64` calls each function direc
 `--clang`, `wasi_host_c` writes each call. `vyrn run` links the objects into a shared library
 and calls it through `dlopen`, one call at a time.
 
+For a WebAssembly module (`host` is `wasm`) the module `by` answers steps that write such a module,
+or none if JavaScript gives the functions. `join::joined` puts each into the program's own. The
+library was linked for its place, after the program's data and its table (`join::place`, which
+rounds up, so a changed program seldom links it again). So only the indices of functions, globals
+and types change. It takes the program's memory, its stack pointer and its `malloc`. A call goes
+through one small function, which turns 64-bit addresses into 32-bit ones.
+The section `vyrn:foreign` then no longer names the library.
+
 ### A module as a library
 
 `exports::of` writes a second root for an artifact with the target `library`. That module imports

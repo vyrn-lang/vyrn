@@ -959,8 +959,9 @@ over, and one that stays the same keeps its time. `--target`, `--native-target` 
 not apply. A module of the project can write another language: it exports
 `gen fn exports(lib: ExportedLibrary) -> Translation`, whose argument `std/foreign` describes.
 
-`page` is `true` if a web page gives the library's functions in JavaScript. A module for
-a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
+`page` is `true` if a web page can have the library. A Rust crate then becomes part of the page's
+WebAssembly module, which needs Rust's target `wasm32-wasip1`. The functions of a C library come
+from JavaScript: `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
 takes the functions from its option `libraries`. None of them may have `effects waits`.
 
 `on` holds what differs by host: an object of these keys under `linux`,

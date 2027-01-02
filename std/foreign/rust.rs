@@ -66,22 +66,31 @@ thread_local! {
     static PLACE: RefCell<String> = const { RefCell::new(String::new()) };
 }
 
-/// Runs `call` of the function `name`, declared at `line` of the program. A panic of it ends the
+/// Runs `call` of the function `of`, its name and the line of its declaration. A panic of it ends the
 /// program with this message, and not the process.
+#[cfg(not(target_family = "wasm"))]
 #[inline(always)]
-pub fn guard(name: &str, line: &str, call: impl FnOnce()) -> *const c_char {
+pub fn guard(of: &(&str, &str), call: impl FnOnce()) -> *const c_char {
     if CALLER.get().is_none() {
         listen();
     }
     match catch_unwind(AssertUnwindSafe(call)) {
         Ok(()) => std::ptr::null(),
-        Err(why) => ended(name, line, why),
+        Err(why) => ended(of.0, of.1, why),
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 unsafe extern "C" {
     fn vyrn_stop(why: *const c_char);
 }
+
+/// A panic of a page's library has ended the program before this.
+#[cfg(target_family = "wasm")]
+unsafe fn vyrn_stop(_: *const c_char) {}
+
+#[cfg(target_family = "wasm")]
+pub use page::guard;
 
 /// Ends the program if `why` says that the call could not be made.
 #[inline(always)]
@@ -166,15 +175,19 @@ fn ended(name: &str, line: &str, why: Box<dyn std::any::Any + Send>) -> *const c
     if why.is::<Ended>() {
         return c"".as_ptr();
     }
+    let text = ended_text(name, line, &PLACE.take(), &*why).replace('\0', " ");
+    // The program ends with it.
+    CString::new(text).unwrap_or_default().into_raw()
+}
+
+/// What a program says that a panic ended.
+fn ended_text(name: &str, line: &str, place: &str, why: &(dyn std::any::Any + Send)) -> String {
     let why = match (why.downcast_ref::<&str>(), why.downcast_ref::<String>()) {
         (Some(s), _) => s,
         (_, Some(s)) => s.as_str(),
         _ => "it gives no reason",
     };
-    let place = PLACE.take();
-    let text = format!("the Rust function {name} panicked{place}: {why} ({line})").replace('\0', " ");
-    // The program ends with it.
-    CString::new(text).unwrap_or_default().into_raw()
+    format!("the Rust function {name} panicked{place}: {why} ({line})")
 }
 
 /// Slot `k`.
@@ -186,7 +199,12 @@ pub unsafe fn slot(slots: *mut u64, k: usize) -> u64 {
 /// The place that the address in slot `k` counts to.
 #[inline(always)]
 pub unsafe fn at<T>(memory: *mut u8, slots: *mut u64, k: usize) -> *mut T {
-    unsafe { memory.add(slot(slots, k) as usize).cast() }
+    let count = unsafe { slot(slots, k) } as usize;
+    // The memory of a page starts at address 0, and nothing may be counted from that in Rust.
+    if cfg!(target_family = "wasm") {
+        return std::ptr::with_exposed_provenance_mut(count);
+    }
+    unsafe { memory.add(count).cast() }
 }
 
 /// What is lent lives as long as this local of the call, so a function that wants to keep it
@@ -244,7 +262,15 @@ impl<'a> Lent<'a> {
     }
 
     /// The function of the address in slot `k`.
-    #[cfg(not(feature = "loaded"))]
+    #[cfg(target_family = "wasm")]
+    #[inline(always)]
+    pub unsafe fn new(_: &'a Call, slots: *mut u64, k: usize, number: u64) -> Lent<'a> {
+        let call = unsafe { page::vyrn_callback(number) } as usize;
+        Lent { call, program: 0, at: unsafe { slot(slots, k) }, number, of: PhantomData }
+    }
+
+    /// The function of the address in slot `k`.
+    #[cfg(not(any(feature = "loaded", target_family = "wasm")))]
     #[inline(always)]
     pub unsafe fn new(_: &'a Call, slots: *mut u64, k: usize, number: u64) -> Lent<'a> {
         unsafe extern "C" {
@@ -287,7 +313,7 @@ impl<'a> Lent<'a> {
     }
 }
 
-#[cfg(not(feature = "loaded"))]
+#[cfg(not(any(feature = "loaded", target_family = "wasm")))]
 impl Drop for Lent<'_> {
     #[inline(always)]
     fn drop(&mut self) {
@@ -389,4 +415,125 @@ pub fn said(v: impl Into<String>) -> Kept {
 /// An error as the text it is written as.
 pub fn shown(v: impl std::fmt::Display) -> Kept {
     keep(v.to_string().into_bytes(), true)
+}
+
+/// What a library in the program's own WebAssembly module needs, as `dataPlace` of `std/foreign` says.
+#[cfg(target_family = "wasm")]
+mod page {
+    use super::{ended_text, short};
+    use std::cell::Cell;
+    use std::ffi::{c_char, c_void};
+
+    #[link(wasm_import_module = "vyrn")]
+    unsafe extern "C" {
+        pub fn vyrn_callback(number: u64) -> *const c_void;
+        fn __vyrn_malloc(n: i64) -> *mut u8;
+        fn __vyrn_free(at: *mut u8);
+        fn __vyrn_stop(why: *const u8);
+    }
+
+    /// The call that runs: the function and its line, and nothing before the first one.
+    struct Now(Cell<Option<&'static (&'static str, &'static str)>>);
+    // SAFETY: a page has one thread.
+    unsafe impl Sync for Now {}
+    static NOW: Now = Now(Cell::new(None));
+
+    /// As `guard` of a native program, where a panic does not come back.
+    #[inline(always)]
+    pub fn guard(of: &'static (&'static str, &'static str), call: impl FnOnce()) -> *const c_char {
+        let before = NOW.0.replace(Some(of));
+        call();
+        NOW.0.set(before);
+        std::ptr::null()
+    }
+
+    /// Runs when the page loads the library.
+    #[unsafe(link_section = ".init_array")]
+    #[used]
+    static LISTEN: extern "C" fn() = listen;
+
+    extern "C" fn listen() {
+        std::panic::set_hook(Box::new(|why| {
+            let at = why.location().map(|l| format!(" at {}:{}", short(l.file()), l.line()));
+            let (name, line) = NOW.0.get().unwrap_or(&("", ""));
+            stop(&ended_text(name, line, &at.unwrap_or_default(), why.payload()));
+        }));
+    }
+
+    fn stop(why: &str) {
+        let why = format!("error: {why}\n");
+        unsafe {
+            // The block of a String: its length and its room, and then the text.
+            let block = __vyrn_malloc(16 + why.len() as i64);
+            block.cast::<[u64; 2]>().write([why.len() as u64; 2]);
+            std::ptr::copy_nonoverlapping(why.as_ptr(), block.add(16), why.len());
+            __vyrn_stop(block);
+        }
+    }
+
+    type Give = unsafe extern "C" fn(*mut c_void, u64, u64);
+
+    /// What `std/runtime/foreign` calls, with the addresses of the one memory.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn vyrn_take(at: u64, count: u64, release: u64, number: u64, to: u64, n: u64) {
+        unsafe {
+            if n != 0 {
+                std::ptr::copy_nonoverlapping(at as usize as *const u8, to as usize as *mut u8, n as usize);
+            }
+            if release != 0 {
+                let give: Give = std::mem::transmute(release as usize);
+                give(at as usize as *mut c_void, count, number);
+            }
+        }
+    }
+
+    /// The room before the elements of an array that the program uses where it stands.
+    #[repr(C)]
+    struct Theirs {
+        release: u64,
+        number: u64,
+        mark: u32,
+        class: u32,
+        length: u64,
+        capacity: u64,
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn vyrn_adopt(at: u64, count: u64, release: u64, number: u64) -> u64 {
+        unsafe {
+            let room = (at as usize as *mut Theirs).sub(1);
+            room.write(Theirs { release, number, mark: 0, class: 116, length: count, capacity: count });
+            &raw const (*room).length as usize as u64
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn vyrn_disown(block: u64) {
+        unsafe {
+            let at = (block as usize + 16) as *mut Theirs;
+            let Theirs { release, number, capacity, .. } = at.sub(1).read();
+            let give: Give = std::mem::transmute(release as usize);
+            give(at.cast(), capacity, number);
+        }
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn vyrn_fail(why: u64) {
+        let why = unsafe { std::ffi::CStr::from_ptr(why as usize as *const c_char) };
+        stop(&why.to_string_lossy());
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn vyrn_give(from: u64, n: u64) -> u64 {
+        unsafe extern "C" fn give(at: *mut c_void) {
+            unsafe { __vyrn_free(at.cast()) }
+        }
+        unsafe {
+            let to = __vyrn_malloc(16 + n as i64);
+            to.cast::<u64>().write(give as *const () as usize as u64);
+            to.cast::<u64>().add(1).write(n);
+            std::ptr::copy_nonoverlapping(from as usize as *const u8, to.add(16), n as usize);
+            to as usize as u64
+        }
+    }
 }

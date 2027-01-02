@@ -58,6 +58,7 @@
 // at — `vyrn build --target wasm` writes one for every extern.
 
 const ERRNO_SUCCESS = 0;
+const ERRNO_NOSYS = 52;
 const ERRNO_BADF = 8;
 const ERRNO_NOENT = 44; // no filesystem in a page: every path_open fails
 const ERRNO_SPIPE = 29; // stdout/stderr are not seekable
@@ -567,6 +568,10 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     settled.then(() => waited.delete(number));
     return number;
   };
+  // A Rust crate in the module may ask for more of the system, such as a file. It gets an error.
+  for (const { module: from, name } of WebAssembly.Module.imports(module)) {
+    if (from === "wasi_snapshot_preview1") wasi[name] ??= () => ERRNO_NOSYS;
+  }
   const vyrnForeign = await foreignLibraries(module, hooks, { memory: () => memory, wait });
   const instance = await WebAssembly.instantiate(module, {
     vyrn_foreign: vyrnForeign,
