@@ -1,0 +1,9 @@
+// `LawfulHash`'s proof cites `LawfulEq`'s, whose impl stands below it.
+import { LawfulEq, LawfulHash } from "std/logic/lawful-equality"
+
+type Point = { x: Int64, y: Int64 }
+
+impl LawfulHash for Point {}
+impl LawfulEq for Point {}
+
+fn main() -> Int64 { return 0 }

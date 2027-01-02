@@ -284,7 +284,7 @@ pub fn proof_keys(program: &Program) -> Vec<u64> {
             crate::ast::unplaced(f).hash(&mut h);
             if let Some(b) = f.body.written() {
                 crate::ast::each_expr(b, &mut |x| {
-                    names.extend(named(x));
+                    named(x, &mut names);
                     true
                 });
             }
@@ -296,14 +296,28 @@ pub fn proof_keys(program: &Program) -> Vec<u64> {
 
 /// The earlier theorems the `i`th theorem's tactics cite by name, by index.
 pub fn cited(program: &Program, i: usize) -> Vec<usize> {
-    let names = theorem_names(&program.theorems[i]);
-    (0..i)
-        .filter(|j| {
-            let linked = program.theorems[*j].name.as_str();
-            let written = program.spellings.written(linked);
-            names.iter().any(|n| n == written || n == linked)
-        })
-        .collect()
+    let (before, t) = program.theorems.split_at(i);
+    let cites = cites(&t[0], &program.spellings);
+    (0..i).filter(|j| cites(&before[*j])).collect()
+}
+
+/// Whether the statement or the tactics of `t` spell a theorem's name. `Self` is the type
+/// of the impl that proves `t`.
+pub(crate) fn cites<'a>(
+    t: &crate::ast::Theorem,
+    spellings: &'a crate::ast::Spellings,
+) -> impl Fn(&crate::ast::Theorem) -> bool + 'a {
+    let mut names = theorem_names(t);
+    let ty = t.of.as_ref().and(crate::ast::owner_of(t.name.as_str()));
+    if let Some((ty, _)) = ty {
+        let own = |n: &String| Some(format!("{ty}.{}", n.strip_prefix("Self.")?));
+        names.extend(names.iter().filter_map(own).collect::<Vec<_>>());
+    }
+    move |of| {
+        let linked = of.name.as_str();
+        let written = spellings.written(linked);
+        names.iter().any(|n| n == written || n == linked)
+    }
 }
 
 /// Every name `t`'s statement and tactics spell.
@@ -356,20 +370,25 @@ pub(crate) fn proof_names(claim: Option<&Expr>, steps: &[crate::ast::TacticAt]) 
     let mut out = Vec::new();
     for e in exprs {
         crate::ast::each_expr_in(e, &mut |x| {
-            out.extend(named(x));
+            named(x, &mut out);
             true
         });
     }
     out
 }
 
-/// The name a variable, a call or a member spells: `ns.name` under a namespace
-/// cites `name`.
-fn named(e: &Expr) -> Option<String> {
+/// Adds the names a variable, a call or a member spells: `ns.name` cites `name` of a
+/// namespace, or `name` of a type's impl.
+fn named(e: &Expr, out: &mut Vec<String>) {
     match e {
-        Expr::Var { name, .. } | Expr::Call { name, .. } => Some(name.clone()),
-        Expr::Field { field, .. } => Some(field.clone()),
-        _ => None,
+        Expr::Var { name, .. } | Expr::Call { name, .. } => out.push(name.clone()),
+        Expr::Field { expr, field, .. } => {
+            if let Expr::Var { name, .. } = &**expr {
+                out.push(format!("{name}.{field}"));
+            }
+            out.push(field.clone());
+        }
+        _ => {}
     }
 }
 

@@ -2160,7 +2160,47 @@ pub fn proofs(program: &mut Program) {
     program.theorems.extend(out);
     // A theorem may cite those above it, an impl's proofs included.
     program.theorems.sort_by_key(|t| t.line);
+    cited_first(program);
     program.lemmas.extend(lemmas);
+}
+
+/// Puts each theorem an impl's proof cites before that proof: impls stand in any order.
+fn cited_first(program: &mut Program) {
+    /// Places `i` after what it cites; a cycle is left for the prover to refuse.
+    fn place(i: usize, ts: &[crate::ast::Theorem], of: &crate::ast::Spellings, o: &mut Order) {
+        if std::mem::replace(&mut o.seen[i], true) {
+            return;
+        }
+        let cites = crate::movecheck::cites(&ts[i], of);
+        for j in (0..ts.len()).filter(|j| *j != i && cites(&ts[*j])) {
+            place(j, ts, of, o);
+        }
+        o.order.push(i);
+    }
+    struct Order {
+        seen: Vec<bool>,
+        order: Vec<usize>,
+    }
+    let ts = &program.theorems;
+    let mut o = Order {
+        seen: vec![false; ts.len()],
+        order: Vec::with_capacity(ts.len()),
+    };
+    for i in 0..ts.len() {
+        match ts[i].of {
+            Some(_) => place(i, ts, &program.spellings, &mut o),
+            None if !o.seen[i] => {
+                o.seen[i] = true;
+                o.order.push(i);
+            }
+            None => {}
+        }
+    }
+    let mut ts: Vec<_> = std::mem::take(&mut program.theorems)
+        .into_iter()
+        .map(Some)
+        .collect();
+    (program.theorems).extend(o.order.into_iter().filter_map(|i| ts[i].take()));
 }
 
 /// Sets [`TypeDecl::measure`] on each type whose `impl Length` member states
