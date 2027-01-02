@@ -350,13 +350,17 @@ fn inScript(text: consume String, digits: String) -> String {
     return out
 }
 
-/// `n` in the script of `digits`, with at least `width` digits.
+/// `n` in the script of `digits`, with at least `width` digits and a `-` if it is negative.
 export to "std/i18n/dates", "std/i18n" fn counted(
     n: Int64,
     width: Int64,
     digits: String,
 ) -> String {
-    return inScript(n.toString().padStart(width, "0"), digits)
+    let text = n.toString()
+    if n < 0 {
+        return "-" + inScript(text.substring(1).padStart(width, "0"), digits)
+    }
+    return inScript(text.padStart(width, "0"), digits)
 }
 
 /// `a` as a language writes it. `sign` is a name MessageFormat gives the choice of a
@@ -488,6 +492,14 @@ test "digits are grouped as a language groups them" {
     assertEq(written(amount("1234"), marks(3, 3, 2), signs(), 1, "auto"), "1234")
     assertEq(written(amount("12345"), marks(3, 3, 2), signs(), 1, "auto"), "12,345")
     assertEq(written(amount("5"), marks(0, 0, 1), signs(), 3, "always"), "+005")
+}
+
+test "a count is in the digits of its script, and a negative one has a sign" {
+    let arabic = "\u{660}\u{661}\u{662}\u{663}\u{664}\u{665}\u{666}\u{667}\u{668}\u{669}"
+    assertEq(counted(7, 2, arabic), "\u{660}\u{667}")
+    assertEq(counted(-44, 1, arabic), "-\u{664}\u{664}")
+    assertEq(counted(-5, 2, ""), "-05")
+    assertEq(counted(-9223372036854775807 - 1, 1, ""), "-9223372036854775808")
 }
 
 test "the sign follows the option" {
