@@ -92,21 +92,13 @@ pub fn from_c(ty: &FuncType, symbol: u32) -> Result<Code, String> {
         return Err("an export with many arguments".into());
     }
     // What C keeps and a function of the module may change.
-    const KEPT: [(u8, u8); 6] = [(19, 20), (21, 22), (23, 24), (25, 26), (27, 28), (29, 30)];
-    let size = 16 * KEPT.len() as i32 + 64;
+    const KEPT: [(u8, u8); 2] = [(27, 28), (29, 30)];
+    let size = 16 * KEPT.len() as i32;
     let mut a = Asm::new();
     a.add_imm(Size::B8, SP, SP, -size);
     let around = |a: &mut Asm, load: bool| {
         for ((x, y), at) in KEPT.iter().zip((0..).step_by(16)) {
             a.pair(load, false, *x, *y, SP, at);
-        }
-        for (x, at) in (8..16).zip((size - 64..).step_by(8)) {
-            let m = Mem::at(SP, at);
-            if load {
-                a.fload(crate::target::Float::F64, Xmm(x), m);
-            } else {
-                a.fstore(crate::target::Float::F64, m, Xmm(x));
-            }
         }
     };
     around(&mut a, false);

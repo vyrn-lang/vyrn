@@ -7538,17 +7538,7 @@ impl<'p> Fn_<'_, 'p> {
                         }
                         b.ins(&self.cx.store(ty, k));
                     }
-                    Repr::Agg(fl) => {
-                        at.addr(b, 0);
-                        self.part(m, b, caps, i, ty, line)?;
-                        b.copy(fl.size);
-                        if dup {
-                            let a = b.addr_local();
-                            at.addr(b, 0);
-                            b.ins(&Instruction::LocalSet(a));
-                            self.copy_at(m, b, a, ty, line)?;
-                        }
-                    }
+                    Repr::Agg(fl) => self.own_part(m, b, at, caps, i, ty, fl.size, line)?,
                     Repr::Unit => return unsupported("a captured Unit value", line),
                 }
             }
@@ -7569,6 +7559,43 @@ impl<'p> Fn_<'_, 'p> {
         }
         b.ins(&Instruction::I64Store(at(0)));
         Ok(())
+    }
+
+    /// Writes the aggregate part `i` of `size` bytes into `to`, which then owns it.
+    #[allow(clippy::too_many_arguments)]
+    fn own_part(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        to: Dest,
+        parts: &[Val],
+        i: usize,
+        ty: &Type,
+        size: u32,
+        line: usize,
+    ) -> Result<(), String> {
+        to.addr(b, 0);
+        self.part(m, b, parts, i, ty, line)?;
+        b.copy(size);
+        if self.dups(ty) {
+            let a = b.addr_local();
+            to.addr(b, 0);
+            b.ins(&Instruction::LocalSet(a));
+            self.copy_at(m, b, a, ty, line)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the lambda `key` only calls the function of type `sig_ty` it captures
+    /// ([`vyrn_frontend::core::Body::forwards`]), so the captured value stands for it.
+    fn forwards(&self, key: &str, sig_ty: &Type) -> bool {
+        let Some(body) = self.cx.world.emitted_of(key) else {
+            return false;
+        };
+        body.forwards().is_some_and(|f| {
+            let ty = self.cx.sub(&body.names[f.index()].ty);
+            crate::normalize_fn_sig(&ty, &self.cx.types) == *sig_ty
+        })
     }
 
     /// Returns the target a stored lambda calls.
@@ -18080,6 +18107,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             let Some(at) = self.literal(key) else {
                 return internal("a lambda this walk does not find", line);
             };
+            if self.forwards(key, &sig_ty) && vs.len() == 1 {
+                let Repr::Agg(l) = self.cx.repr(&sig_ty, line)? else {
+                    return internal("a function value that is not an aggregate", line);
+                };
+                return self.own_part(m, b, dest, vs, 0, &sig_ty, l.size, line);
+            }
             let target = self.lift_stored(m, key, at, &sig_ty)?;
             return self.fnval_into(m, b, dest, &sig_ty, target, vs, line);
         }

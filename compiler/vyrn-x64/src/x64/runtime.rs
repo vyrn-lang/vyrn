@@ -37,20 +37,9 @@ impl Abi {
 
     /// The registers C keeps and a function of the module may change.
     fn kept(self) -> (&'static [Reg], std::ops::Range<u8>) {
-        const SYSV: &[Reg] = &[Reg::Rbx, Reg::Rbp, Reg::R12, Reg::R13, INSTANCE, MEMORY];
-        const WINDOWS: &[Reg] = &[
-            Reg::Rbx,
-            Reg::Rbp,
-            Reg::R12,
-            Reg::R13,
-            INSTANCE,
-            MEMORY,
-            Reg::Rdi,
-            Reg::Rsi,
-        ];
         match self {
-            Abi::SysV | Abi::Apple => (SYSV, 0..0),
-            Abi::Windows => (WINDOWS, 6..16),
+            Abi::SysV | Abi::Apple => (&[INSTANCE, MEMORY], 0..0),
+            Abi::Windows => (&[INSTANCE, MEMORY, Reg::Rdi, Reg::Rsi], 6..12),
         }
     }
 }
