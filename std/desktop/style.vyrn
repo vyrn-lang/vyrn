@@ -455,12 +455,19 @@ impl Sheet {
             }
         }
         let mut style = around.below()
+        let mut own: Map<String, String> = [:]
         for (_, r, d) in found {
             if self.rules[r].declared[d].name.startsWith("--") {
-                style.variables[
-                    self.rules[r].declared[d].name.copy()
-                ] = self.rules[r].declared[d].value.copy()
+                own[self.rules[r].declared[d].name.copy()] = self.rules[r].declared[d].value.copy()
             }
+        }
+        // A variable is filled in where it is declared, so a child gets the value and no other variable.
+        let declared = own.keys()
+        for name in declared {
+            style.variables.remove(name)
+        }
+        for name in declared {
+            ready(name, own, style.variables, 0)
         }
         // `em` in every other property is measured by the element's own size of text.
         for first in [true, false] {
@@ -474,7 +481,8 @@ impl Sheet {
                     applied(style, around, name, written, screen)
                     continue
                 }
-                if let Some(value) = filled(written, style.variables, 0) {
+                let mut none: Map<String, String> = [:]
+                if let Some(value) = filled(written, none, style.variables, 0) {
                     let mut next = style.copy()
                     if applied(next, around, name, value, screen) {
                         style = next
@@ -483,6 +491,8 @@ impl Sheet {
                             "`\{name}: \{value}` of `\{written}` in `\{self.rules[r].head}`",
                         )
                     }
+                } else {
+                    self.refuse("`\{name}: \{written}` without a value in `\{self.rules[r].head}`")
                 }
             }
         }
@@ -490,41 +500,76 @@ impl Sheet {
     }
 }
 
-/// `value` with each `var(..)` replaced, or `None` if one has no value.
-fn filled(value: String, variables: Map<String, String>, deep: Int64) -> Option<String> {
-    let Some(at) = value.indexOf("var(") else { return Some(value.copy()) }
-    if deep > 32 {
+/// Moves the variable `name` from `own`, as it is written, to `known`, where it is filled in. One that
+/// has no value is in neither.
+fn ready(
+    name: String,
+    own: modify Map<String, String>,
+    known: modify Map<String, String>,
+    deep: Int64,
+) {
+    let Some(written) = own[name].copy() else { return }
+    own.remove(name)
+    if let Some(value) = filled(written, own, known, deep) {
+        known[name.copy()] = value
+    }
+}
+
+/// `value` with each `var(..)` replaced, or `None` if one has no value. A variable of `known` has no
+/// other in it, and one of `own` is filled in first. `deep` counts those that wait for this one.
+fn filled(
+    value: String,
+    own: modify Map<String, String>,
+    known: modify Map<String, String>,
+    deep: Int64,
+) -> Option<String> {
+    if deep > 200 {
         return None
     }
     let raw = value.bytes()
-    let mut end = at + 4
-    let mut open = 1
-    while end < raw.length && open > 0 {
-        if raw[end] == '(' {
-            open += 1
+    let mut out = ""
+    let mut from = 0
+    while let Some(next) = part(value, from, raw.length).indexOf("var(") {
+        let at = from + next
+        let mut end = at + 4
+        let mut open = 1
+        while end < raw.length && open > 0 {
+            if raw[end] == '(' {
+                open += 1
+            }
+            if raw[end] == ')' {
+                open -= 1
+            }
+            end += 1
         }
-        if raw[end] == ')' {
-            open -= 1
+        let inner = part(value, at + 4, if open == 0 { end - 1 } else { end })
+        let comma = inner.indexOf(",") ?? inner.byteLength
+        let name = part(inner, 0, comma).trim()
+        ready(name, own, known, deep + 1)
+        out += part(value, from, at)
+        if let Some(v) = known[name] {
+            out += v
+        } else {
+            if comma == inner.byteLength {
+                return None
+            }
+            let Some(v) = filled(
+                part(inner, comma + 1, inner.byteLength).trim(),
+                own,
+                known,
+                deep + 1,
+            ) else {
+                return None
+            }
+            out += v
         }
-        end += 1
+        // Variables that hold others twice grow without end.
+        if out.byteLength > 65536 {
+            return None
+        }
+        from = end
     }
-    let inner = part(value, at + 4, end - 1)
-    let comma = inner.indexOf(",") ?? inner.byteLength
-    let name = part(inner, 0, comma).trim()
-    let mut put = if comma < inner.byteLength {
-        Some(part(inner, comma + 1, inner.byteLength).trim())
-    } else {
-        None
-    }
-    if let Some(v) = variables[name] {
-        put = Some(v.copy())
-    }
-    let Some(text) = put else { return None }
-    return filled(
-        part(value, 0, at) + text + part(value, end, value.byteLength),
-        variables,
-        deep + 1,
-    )
+    return Some(out + part(value, from, raw.length))
 }
 
 /// Whether the media query `query` holds, or `None` for one this module cannot answer.
@@ -1820,7 +1865,7 @@ test "a value through a variable fits its property or is refused" {
     )
     assertEq(
         String.join(sheet.refused, "; "),
-        "`width: 3` of `var(--x)` in `p`; `padding: 3px 4px bogus` of `var(--y)` in `p`",
+        "`width: 3` of `var(--x)` in `p`; `padding: 3px 4px bogus` of `var(--y)` in `p`; `margin: var(--none())` without a value in `p`",
     )
 }
 
@@ -1894,6 +1939,24 @@ width 1.0
 
 p:where(:not(.b), #x) { width: 1px } p { width: 2px }
 width 2.0
+
+main { --a: 1px; --b: var(--a) } p { --a: 2px; width: var(--b) }
+width 1.0
+
+main { --a: 1px } p { --b: var(--a); --a: 2px; width: var(--b); height: var(--c, var(--a)) }
+width 2.0, height 2.0
+
+main { --a: 1px } p { --a: var(--a); width: var(--a, 3px) }
+width 3.0
+
+main { --a: 1px } p { --a: var(--b); --b: var(--a); width: var(--b, 3px); height: var(--a, 4px) }
+width 3.0, height 4.0
+
+main { --a: 1px } p { --a: var(--no); width: var(--a, 3px) }
+width 3.0
+
+p { --a: 1px; width: calc(var(--a) + var(--a) + var(--b, 2px) + var(--b, calc(3px + var(--a)))) }
+width 8.0
 """
 }
 
