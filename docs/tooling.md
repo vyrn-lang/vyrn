@@ -685,6 +685,10 @@ and reads a parse, not a checked program. Output is byte-stable: every list is
 sorted, newlines are LF. The default output is `docs/api/`; `--std` documents
 the standard library.
 
+`index.md` lists the pages a run wrote. The next run removes those that no module has
+any more and says how many. A file the index does not list is your own: the run leaves
+it, and refuses, before it writes anything, to put a page in its place.
+
 `--verify` writes nothing and exits 1 if the output directory differs from what
 would be generated. CI runs `vyrn doc --std -o ../docs/api --verify`, so a
 change to `std/` commits the regenerated `docs/api/`.

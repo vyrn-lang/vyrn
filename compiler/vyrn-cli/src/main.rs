@@ -7,7 +7,7 @@
 //! The file argument is optional when a `vyrn.json` found by walking up from
 //! the current directory declares a `"main"`.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::movecheck::Host;
@@ -3309,10 +3309,10 @@ fn doc_cmd(call: &Call) -> Outcome {
     }
 
     let mut files: Vec<(String, String)> = Vec::new();
-    files.push(("index.md".to_string(), render_doc_index(&modules)));
+    files.push((DOC_INDEX.to_string(), render_doc_index(&modules)));
     for m in &modules {
         let doc = vyrn_frontend::module_doc(&m.source);
-        files.push((format!("{}.md", m.name), render_doc_page(&m.name, &doc)));
+        files.push((page_of(&m.name), render_doc_page(&m.name, &doc)));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 
@@ -3450,7 +3450,7 @@ fn rel_name(path: &str, base: &str) -> String {
 /// Renders `index.md`: each module links to its page, with the first line of
 /// its header doc.
 fn render_doc_index(modules: &[DocModule]) -> String {
-    let mut lines = vec!["# API Reference".to_string(), String::new()];
+    let mut lines = vec![DOC_TITLE.to_string(), String::new()];
     for m in modules {
         let doc = vyrn_frontend::module_doc(&m.source);
         let summary = doc
@@ -3460,8 +3460,8 @@ fn render_doc_index(modules: &[DocModule]) -> String {
             .map(str::trim)
             .filter(|s| !s.is_empty());
         match summary {
-            Some(s) => lines.push(format!("- [{}]({}.md) \u{2014} {}", m.name, m.name, s)),
-            None => lines.push(format!("- [{}]({}.md)", m.name, m.name)),
+            Some(s) => lines.push(format!("- [{}]({}) \u{2014} {s}", m.name, page_of(&m.name))),
+            None => lines.push(format!("- [{}]({})", m.name, page_of(&m.name))),
         }
     }
     lines.push(String::new());
@@ -3507,13 +3507,27 @@ fn render_doc_page(name: &str, doc: &vyrn_frontend::ModuleDoc) -> String {
     page
 }
 
-/// Writes `files` under `out_dir`, then deletes every other `.md` there, so a
-/// regenerate converges with `--verify`.
+/// Writes `files` under `out_dir`. The index there lists the pages an earlier run
+/// wrote: of those, the ones no module has any more are deleted. A file it does not
+/// list is somebody's own, so the run leaves it, and stops before it writes anything
+/// where a page would replace one.
 fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
-    let wanted: vyrn_frontend::hash::QuickSet<String> =
-        files.iter().map(|(p, _)| p.clone()).collect();
+    let out = Path::new(out_dir);
+    let index = std::fs::read_to_string(out.join(DOC_INDEX)).unwrap_or_default();
+    let written = pages_listed(&index);
     for (rel, content) in files {
-        let path = Path::new(out_dir).join(rel);
+        let ours = written.contains(rel) || rel == DOC_INDEX && is_doc_index(&index);
+        if !ours && std::fs::read(out.join(rel)).is_ok_and(|old| old != content.as_bytes()) {
+            eprintln!(
+                "error: {out_dir}/{rel} is not a page `vyrn doc` wrote, and this run would replace it: move it, or write the docs elsewhere with `-o <dir>`"
+            );
+            return ExitCode::FAILURE;
+        }
+    }
+    let stale = (written.iter()).filter(|page| files.iter().all(|(rel, _)| rel != *page));
+    let removed = (stale.filter(|page| std::fs::remove_file(out.join(page)).is_ok())).count();
+    for (rel, content) in files {
+        let path = out.join(rel);
         if let Some(dir) = path.parent() {
             if let Err(e) = std::fs::create_dir_all(dir) {
                 eprintln!("error: cannot create {}: {e}", dir.display());
@@ -3525,17 +3539,52 @@ fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     }
-    for existing in existing_md_files(out_dir) {
-        if !wanted.contains(&existing) {
-            let _ = std::fs::remove_file(Path::new(out_dir).join(&existing));
-        }
-    }
+    let counted = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
+    let removed = match removed {
+        0 => String::new(),
+        n => format!(", removed {} of no module", counted(n, "page")),
+    };
     println!(
-        "wrote {} file{} to {out_dir}",
-        files.len(),
-        if files.len() == 1 { "" } else { "s" }
+        "wrote {} to {out_dir}{removed}",
+        counted(files.len(), "file")
     );
     ExitCode::SUCCESS
+}
+
+const DOC_INDEX: &str = "index.md";
+const DOC_TITLE: &str = "# API Reference";
+
+fn is_doc_index(text: &str) -> bool {
+    text.lines().next() == Some(DOC_TITLE)
+}
+
+/// The pages `index`, an `index.md` of `vyrn doc`, lists. A page is only ever a path
+/// under the output directory, so a line that leaves it is none.
+fn pages_listed(index: &str) -> Vec<String> {
+    if !is_doc_index(index) {
+        return Vec::new();
+    }
+    let page = |line: &str| {
+        let (_, rest) = line.strip_prefix("- [")?.split_once("](")?;
+        let (page, _) = rest.split_once(".md)")?;
+        let inside = (Path::new(page).components()).all(|c| matches!(c, Component::Normal(_)));
+        inside.then(|| format!("{page}.md"))
+    };
+    index.lines().filter_map(page).collect()
+}
+
+/// The page of the module `name`, a path under the output directory: a `..` of a module
+/// outside the project becomes `_up`, and a module named as the index is gets another name.
+fn page_of(name: &str) -> String {
+    let parts = Path::new(name).components().filter_map(|c| match c {
+        Component::Normal(part) => Some(part.to_string_lossy()),
+        Component::ParentDir => Some("_up".into()),
+        _ => None,
+    });
+    match parts.collect::<Vec<_>>().join("/") {
+        page if page == "index" => "_index.md".to_string(),
+        page => format!("{page}.md"),
+    }
 }
 
 /// `--verify`: exit 1 if `out_dir`'s `.md` files differ from `files` (missing,
@@ -3549,7 +3598,7 @@ fn verify_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
     extra.sort();
     if let Some(f) = extra.first() {
         eprintln!(
-            "doc drift: {out_dir}/{f} is not generated (stale) \u{2014} run `vyrn doc` to update"
+            "doc drift: {out_dir}/{f} is no page of these modules \u{2014} run `vyrn doc` to update, and move the file if it is your own"
         );
         return ExitCode::FAILURE;
     }
