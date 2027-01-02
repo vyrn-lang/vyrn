@@ -157,6 +157,8 @@ export type PlacedView = {
     export scrolled: Map<String, Float64>,
     paragraphs: Array<Paragraph>,
     known: Map<String, Int64>,
+    /// How many paragraphs the view had when they were last measured afresh.
+    kept: Int64,
     /// The width and height of each picture that an `img` may name.
     export pictures: Map<String, (Int64, Int64)>,
 }
@@ -354,6 +356,7 @@ impl PlacedView {
             scrolled: [:],
             paragraphs: [],
             known: [:],
+            kept: 0,
             pictures: [:],
         }
     }
@@ -371,7 +374,8 @@ impl PlacedView {
     ) {
         self.boxes = []
         self.order = []
-        if self.paragraphs.length > 4096 {
+        let full = self.paragraphs.length > self.kept + 4096
+        if full {
             self.paragraphs = []
             self.known = [:]
         }
@@ -400,6 +404,9 @@ impl PlacedView {
         self.fit(root, screen.wide, screen.high, screen.high, page)
         let all = Area { x: 0.0, y: 0.0, wide: screen.wide, high: screen.high }
         self.settle(root, 0.0, 0.0, all, all, 1.0, page)
+        if full {
+            self.kept = self.paragraphs.length
+        }
     }
 
     /// The box of `node`, or -1 if it shows nothing. `place` leads to it, and `path` to its parent.
@@ -629,7 +636,7 @@ impl PlacedView {
 
     /// The paragraph of `words`, which each show finds again.
     fn measured(modify self, face: Face, words: String, page: Canvas) -> Int64 {
-        let key = "\{face}\{words}"
+        let key = "\{face}: \{words}"
         if let Some(known) = self.known[key] {
             return known
         }
@@ -2495,4 +2502,41 @@ test "a view of 30 flexboxes in one another is placed once" {
         view = "<div class=r><div>\{view}</div><div class=h\{deep}></div></div>"
     }
     assertEq(places(css, view).split(",")[0], "0 0 400 900")
+}
+
+test "a text is measured in its own font, and once" {
+    let mut page = Canvas.of()
+    let mut fonts: Array<Weighted> = []
+    for i in 0..11 {
+        fonts.push(Weighted { family: "f\{i}", weight: 400, face: page.font(halfWide()) })
+    }
+    let mut sheet = Sheet.read([
+        ".a { font-family: f1 } .b { font-family: f10 } p { display: block }",
+    ])
+    let screen = Screen { wide: 400.0, high: 600.0, dark: false }
+    let at = Pointed { over: None, focus: None, pressed: false, keys: false }
+    let mut placed = PlacedView.of()
+    let mut rows = [
+        el("div", [], [el("span", [attr("class", "a")], [text("000000")])]),
+        el("div", [], [el("span", [attr("class", "b")], [text("00000")])]),
+    ]
+    placed.show(el("main", [], rows), sheet, screen, at, fonts, page)
+    let mut wide: Array<Float64> = []
+    for b in placed.boxes {
+        if b.tag == "span" {
+            wide.push(b.area.wide)
+        }
+    }
+    assertEq("\{wide}", "[48.0, 40.0]")
+    // A view of more texts than are kept between two views still keeps its own.
+    rows = []
+    for i in 0..5000 {
+        rows.push(el("p", [], [text("row \{i}")]))
+    }
+    let many = el("main", [], rows)
+    placed.show(many, sheet, screen, at, fonts, page)
+    placed.show(many, sheet, screen, at, fonts, page)
+    placed.paragraphs.push(page.measured(fonts[0].face, "a mark"))
+    placed.show(many, sheet, screen, at, fonts, page)
+    assertEq(placed.paragraphs.length, 5001)
 }
