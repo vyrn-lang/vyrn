@@ -59,7 +59,6 @@ gen fn columnsOf(t: TypeCode) -> Code {
     let first = name(t.info.shape[0].members[0].name)
     let mut decl: Array<Code> = []
     let mut rule: Array<Code> = []
-    let mut names: Array<Code> = []
     let mut empty: Array<Code> = []
     let mut pushes: Array<Code> = []
     let mut reads: Array<Code> = []
@@ -70,28 +69,20 @@ gen fn columnsOf(t: TypeCode) -> Code {
         if f.name != t.info.shape[0].members[0].name {
             rule.push(vyrn"\{first}.length == \{col}.length")
         }
-        // A local named after its field could hide `capacity`.
-        let held = name("column\{names.length}")
-        names.push(vyrn"\{col}: \{held}")
-        empty.push(vyrn"""
-            let mut \{held}: \{ty} = []
-            \{held}.reserve(capacity)
-            """)
+        // No local of the field's name, which could hide `capacity`.
+        empty.push(vyrn"\{col}: [].reserve(capacity)")
         pushes.push(vyrn"c.\{col}.push(v.\{col}.copy())")
         reads.push(vyrn"\{col}: c.\{col}[i].copy()")
     }
     let fields = join(decl, vyrn", ")
     let layout = columnsType(cols, fields, rule)
-    let fill = join(empty, vyrn"
-")
-    let built = join(names, vyrn", ")
+    let built = join(empty, vyrn", ")
     let stores = join(pushes, vyrn"
 ")
     let read = join(reads, vyrn", ")
     return vyrn"""
         \{layout}
         fn \{make}(capacity: Int64) -> \{cols} {
-            \{fill}
             return \{cols} { \{built} }
         }
         fn \{push}(c: modify \{cols}, v: \{row}) {
