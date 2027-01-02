@@ -80,10 +80,20 @@ fn inkRoles() -> Array<InkRole> {
     ]
 }
 
-/// The numbers of the roles that `readOn` itself gives: their places in `inkRoles`, from 1.
-let KEYWORD = 1
-let NUMBER = 5
-let ESCAPE = 10
+// The numbers of the roles that `readOn` itself gives: their places in `inkRoles`, from 1. They
+// are functions, since a `let` here is module state, which no generator may reach.
+
+fn keywordRole() -> Int64 {
+    return 1
+}
+
+fn numberRole() -> Int64 {
+    return 5
+}
+
+fn escapeRole() -> Int64 {
+    return 10
+}
 
 /// The class of each role, by its number. Role 0 is text with no colour.
 export fn inkClasses() -> Array<String> {
@@ -542,7 +552,7 @@ export fn readOn(
         }
         if c.escape > 0 && Int64(b) == c.escape && at + 1 < stop && src[at + 1] != 10 {
             let next = wholeAt(src, at + 2, stop)
-            putInk(out, if c.paint == 0 { 0 } else { ESCAPE }, at, next)
+            putInk(out, if c.paint == 0 { 0 } else { escapeRole() }, at, next)
             at = next
             r.fresh = false
             continue
@@ -579,7 +589,7 @@ export fn readOn(
             let after = if at < stop { src[at] } else { 10 }
             let next = if at + 1 < stop { src[at + 1] } else { 10 }
             let calls = after == '(' || c.generics && known < 0 && typesThenCall(src, at, stop)
-            let role = if c.label != 0 && known != KEYWORD && after == ':' && next != ':' {
+            let role = if c.label != 0 && known != keywordRole() && after == ':' && next != ':' {
                 c.label
             } else if known >= 0 {
                 known
@@ -598,14 +608,14 @@ export fn readOn(
             }
             putInk(out, role, start, at)
             // `return /x/` holds a pattern and `size / 2` does not.
-            r.value = role != KEYWORD
+            r.value = role != keywordRole()
             r.fresh = false
             continue
         }
         if c.numbers && isInkDigit(b) {
             let start = at
             at = numberStop(src, start, stop)
-            putInk(out, NUMBER, start, at)
+            putInk(out, numberRole(), start, at)
             r.value = true
             r.fresh = false
             continue
@@ -1565,7 +1575,7 @@ test "a set keeps the bytes 63 and 127" {
 test "the roles that the reader gives have their names" {
     let roles = inkRoles()
     assertEq(
-        "\{roles[KEYWORD - 1].name} \{roles[NUMBER - 1].name} \{roles[ESCAPE - 1].name}",
+        "\{roles[keywordRole() - 1].name} \{roles[numberRole() - 1].name} \{roles[escapeRole() - 1].name}",
         "keyword number escape",
     )
 }
@@ -1577,7 +1587,7 @@ test "a text no rule can start with is a fault" {
 
 test "an ink that ends inside a character takes all of it" {
     assertEq(
-        inkHtml("\u{e9}a", [Ink { start: 0, stop: 1, role: ESCAPE }]),
+        inkHtml("\u{e9}a", [Ink { start: 0, stop: 1, role: escapeRole() }]),
         "<span class=\"n\">\u{e9}</span>a",
     )
     assertEq(inkHtmlBetween("\u{e9}a", [], 1, 3), "a")

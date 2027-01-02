@@ -63,6 +63,7 @@ vd[run] i[${{] vd[ref] i[}}] s["x"]
 == count.sql is sql
 k[select] f[count] k[from] k[where] s['it] n[''] s[s'] k[and] vp[$1] c[-- c] 
 a &lt; <span class="s">&quot;b&quot;</span>
+<span class="k">let</span> a = <span class="s">&quot;b&quot;</span> <span class="c">// c</span>
 vyrn: <span class="k">fn</span> <span class="f">f</span>&lt;<span class="t">T</span>&gt;(<span class="vd">a</span>: <span class="t">T</span>)
 vyrn: a.<span class="f">g</span>&lt;<span class="t">A</span>&lt;<span class="t">T</span>&gt;, <span class="k">fn</span>(<span class="t">T</span>) <span class="k">-&gt;</span> <span class="t">T</span>&gt;(<span class="n">1</span>)
 vyrn: <span class="f">k</span>::&lt;<span class="t">T</span>&gt;(<span class="n">1</span>)
