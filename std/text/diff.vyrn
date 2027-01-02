@@ -809,8 +809,11 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
     let mut git = false
     // The name in the last `---` line.
     let mut before: Option<String> = None
+    // Whether the lines of the patch itself end in `\r\n`. If not, a `\r` is the file's own.
+    let mut wide = false
     for raw in text.split("\n") {
-        let line = if raw.endsWith("\r") {
+        let returns = raw.endsWith("\r")
+        let line = if returns && (wide || old <= 0 && new <= 0) {
             raw.substring(0, raw.byteLength - 1)
         } else {
             raw.copy()
@@ -822,9 +825,11 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
             continue
         }
         if old > 0 || new > 0 {
-            let sign: UInt8 = if line == "" { ' ' } else { line[0] }
+            // Some tools take the blank off an empty line of both texts.
+            let bare = line == "" || line == "\r"
+            let sign: UInt8 = if bare { ' ' } else { line[0] }
             if sign == ' ' || sign == '-' || sign == '+' {
-                let rest = if line == "" { "" } else { line.substring(1, line.byteLength) }
+                let rest = line.substring(if bare { 0 } else { 1 }, line.byteLength)
                 d.rows.push(DiffRow { sign: sign, old: d.oldLines.length, new: d.newLines.length })
                 d.hunks[d.hunks.length - 1].to = d.rows.length
                 if sign != '+' {
@@ -846,6 +851,7 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                 out.push(d)
             }
             d = noDiff(gitName(line))
+            wide = returns
             open = true
             git = true
             continue
@@ -860,6 +866,7 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                 out.push(d)
                 d = noDiff("")
             }
+            wide = returns
             open = true
             git = false
             d.change = match (before, name) {
@@ -1165,6 +1172,17 @@ test "a patch gives back each name, and its lines stay its own" {
         assertEq(read[0].was, name)
         assertEq("\{read[0].change}", "modified")
     }
+}
+
+test "a patch keeps the returns of a file, and loses those of its own lines" {
+    let before = "a\r\nb\r\nc\r\n"
+    let after = "a\r\nx\r\nc\n"
+    let patch = patchText(fileDiff("t", before, after))
+    assertEq(patchText(patchFiles(patch)[0]), patch)
+    assertEq(patchText(patchFiles(patch.replace("\n", "\r\n"))[0]), patch)
+    // A tool took the blanks off the empty lines.
+    let bare = patchFiles("--- a/t\n+++ b/t\n@@ -1,2 +1 @@\n\r\n-b\r\n")[0]
+    assertEq(bare.oldLines, ["\r", "b\r"])
 }
 
 test "git's own lines say what became of a file" {
