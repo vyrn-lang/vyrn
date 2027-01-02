@@ -16,8 +16,11 @@
 /// removes the files no test reads any more. Where the variable `CI` is set, a missing
 /// file fails instead of being written, because nobody would commit it.
 
-import { createDir, readFile, writeFile } from "std/files"
+import {
+    AcrossDevices, Denied, FileError, FileFault, NotFound, NotText, createDir, readFile, writeFile,
+} from "std/files"
 import { env } from "std/env"
+import { isNone, isSome } from "std/option"
 import { assert, assertEq, panic } from "std/assert"
 
 /// The directory of this file's snapshots, and what to do with a text that has none
@@ -32,6 +35,11 @@ let mut seen: Map<String, String> = [:]
 
 /// How many lines of a change a failure shows on each side.
 let shownLines = 12
+
+/// How many bytes of a line a failure shows.
+let shownBytes = 200
+
+let hexDigits = "0123456789abcdef"
 
 /// Fails unless `text` is what the snapshot `name` holds. `name` is a file name, such as
 /// `"menu.txt"`, or a path under the snapshots, such as `"menu/open.txt"`.
@@ -70,11 +78,9 @@ fn refused(name: String, text: String) -> Option<String> {
                 return Some("the snapshot \{path} differs:\n\{changes(kept, text)}")
             }
         }
-        Err(_) => {
-            if mode == "check" {
-                return Some(
-                    "there is no snapshot \{path}. Run `vyrn test` here and commit the file",
-                )
+        Err(why) => {
+            if let Some(stop) = stops(why, mode) {
+                return Some(stop)
             }
         }
     }
@@ -86,6 +92,26 @@ fn refused(name: String, text: String) -> Option<String> {
         return Some("\{why}")
     }
     return None
+}
+
+/// Why a run may not write the snapshot it cannot read, if it may not. Only a missing file is
+/// made without being asked for.
+fn stops(why: FileError, mode: String) -> Option<String> {
+    return match why {
+        NotFound(path) => if mode == "check" {
+            Some("there is no snapshot \{path}. Run `vyrn test` here and commit the file")
+        } else {
+            None
+        },
+        NotText(_) => if mode == "update" {
+            None
+        } else {
+            Some("the snapshot cannot be read: \{why}")
+        },
+        Denied(_) | AcrossDevices(_) | FileFault(_, _) => Some(
+            "the snapshot cannot be read: \{why}",
+        ),
+    }
 }
 
 /// Whether `name` is a path that stays under its directory on every system.
@@ -125,15 +151,24 @@ fn changes(old: String, new: String) -> String {
         return "  only the line ends differ"
     }
     let mut out = ["  line \{head + 1}:"]
-    side(out, was, "  - ", head, wasEnd)
-    side(out, is, "  + ", head, isEnd)
+    side(out, was, is, "  - ", head, wasEnd)
+    side(out, is, was, "  + ", head, isEnd)
     return String.join(out, "\n")
 }
 
-fn side(out: modify Array<String>, lines: Array<String>, mark: String, from: Int64, to: Int64) {
+/// Adds the changed `lines`, each from near where it parts from the same one of `others`.
+fn side(
+    out: modify Array<String>,
+    lines: Array<String>,
+    others: Array<String>,
+    mark: String,
+    from: Int64,
+    to: Int64,
+) {
     let mut i = from
     while i < to && i < lines.length && i < from + shownLines {
-        out.push("\{mark}\{lines[i]}")
+        let other = if i < others.length { others[i].copy() } else { "" }
+        out.push("\{mark}\{excerpt(lines[i], other)}")
         i = i + 1
     }
     if i < to {
@@ -141,10 +176,74 @@ fn side(out: modify Array<String>, lines: Array<String>, mark: String, from: Int
     }
 }
 
+/// The part of `line` around its first byte that differs from `other`, with a control
+/// character as its escape, which a terminal does not obey.
+fn excerpt(line: String, other: String) -> String {
+    let mut at = 0
+    while at < line.byteLength && at < other.byteLength && line[at] == other[at] {
+        at = at + 1
+    }
+    let all = line.byteLength <= shownBytes
+    let from = if all || at < shownBytes / 2 { 0 } else { whole(line, at - shownBytes / 2) }
+    let to = if all || line.byteLength - from <= shownBytes {
+        line.byteLength
+    } else {
+        whole(line, from + shownBytes)
+    }
+    let before = if from > 0 { ".. " } else { "" }
+    let after = if to < line.byteLength { " .." } else { "" }
+    return "\{before}\{escaped(line.substring(from, to))}\{after}"
+}
+
+/// The start of the character at byte `at` of `s`.
+fn whole(s: String, at: Int64) -> Int64 {
+    let mut i = at
+    while i > 0 && i < s.byteLength && s[i] >= 0x80 && s[i] < 0xc0 {
+        i = i - 1
+    }
+    return i
+}
+
+fn hexDigit(d: UInt8) -> String {
+    return hexDigits.substring(Int64(d), Int64(d) + 1)
+}
+
+fn escaped(s: String) -> String {
+    let mut out = ""
+    let mut from = 0
+    for i in 0..s.byteLength {
+        let c = s[i]
+        if c < 32 && c != '\t' || c == 127 {
+            out = out + s.substring(from, i) + match c {
+                '\r' => "\\r",
+                _ => "\\x\{hexDigit(c / 16)}\{hexDigit(c % 16)}",
+            }
+            from = i + 1
+        }
+    }
+    return out + s.substring(from)
+}
+
 test "a change shows its first line and both sides" {
     assertEq(changes("a\nb\nc", "a\nB\nc"), "  line 2:\n  - b\n  + B")
     assertEq(changes("a\n", "a\nb\n"), "  line 2:\n  + b")
     assertEq(changes("a", "a\n"), "  only the line ends differ")
+}
+
+test "a change in a long line shows the place, and no control character" {
+    let long = "\u{20ac}".repeat(100000)
+    let shown = changes("\{long}a\{long}", "\{long}b\{long}")
+    assert(shown.byteLength < 1000)
+    assert(shown.contains("\u{20ac}a\u{20ac}") && shown.contains("\u{20ac}b\u{20ac}"))
+    assertEq(changes("a", "\u{1b}[31ma\u{7f}"), "  line 1:\n  - a\n  + \\x1b[31ma\\x7f")
+}
+
+test "only a missing snapshot is made without being asked for" {
+    assert(isNone(stops(NotFound("a"), "write")))
+    assert(isSome(stops(NotFound("a"), "check")))
+    assert(isSome(stops(NotText("a"), "write")))
+    assert(isNone(stops(NotText("a"), "update")))
+    assert(isSome(stops(Denied("a"), "update")))
 }
 
 test "a name stays under its directory" {
