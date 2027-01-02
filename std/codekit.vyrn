@@ -984,3 +984,16 @@ test "a line that ends in a carriage return is one line of HTML" {
     let d = fileDiff("a.js", "// a\r\n", "// b\r\n")
     assert(!markupString(diffMarkup(d, true, "")).contains("\r"))
 }
+
+test "the type parameters of an arrow function are no element" {
+    for c in [
+        ["ts", "let f = <T>(a: T) =>"],
+        ["ts", "let f = <T extends A = B>(a: T) =>"],
+        ["ts", "type A = { new <T>(a: T): T };\ntype B ="],
+        ["tsx", "let f = <T,>(a: T) =>"],
+        ["tsx", "let f = <T extends A = B>(a: T) =>"],
+    ] {
+        assertEq(inked(c[0], c[1] + " 'c'"), inked(c[0], c[1]) + " " + inked(c[0], "'c'"))
+    }
+    assert(inked("tsx", "let f = <b>it's</b>").endsWith("<span class=\"k\">b</span>&gt;"))
+}
