@@ -102,6 +102,8 @@ A `BitSet` holds whole numbers from 0 up, and takes one bit for each:
 
 It is faster than a `Set<Int64>`. Its memory grows with the largest number: a set that holds 8,000,000 takes a megabyte.
 
+Check a number from a request or a file before you add it. One number of 8,000,000,000 takes a gigabyte.
+
 ## Queues {#queues}
 
 A `Deque` adds and removes values at both ends:

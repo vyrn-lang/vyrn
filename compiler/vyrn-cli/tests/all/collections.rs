@@ -131,3 +131,21 @@ fn main() -> Int64 {
     );
     assert!(said.contains("field `vals` is private"), "{said}");
 }
+
+/// Such a number took 2 GiB and a second before the program stopped.
+#[test]
+fn a_bit_set_refuses_a_number_no_array_has_room_for() {
+    ends(
+        r#"import { print } from "std/io"
+import { BitSet } from "std/collections/bit-set"
+
+fn main() -> Int64 {
+    let mut s: BitSet = [1]
+    print("before")
+    let _ = s.add(1 << 45)
+    return 0
+}
+"#,
+        "a BitSet holds numbers below 17179869056, and 35184372088832 is not one",
+    );
+}
