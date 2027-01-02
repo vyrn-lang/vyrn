@@ -1242,9 +1242,17 @@ pub const VALUE_MAKERS: &str = "values$valueMakers";
 
 /// The functions of `std/test/values` that `vyrn test` calls around each run of a test,
 /// which a test host exports ([`crate::bodies::lift`]).
-pub const CASE_CALLS: &[&str] = &[CASE_BEGIN, CASE_GIVE, CASE_FORGET, CASE_WORD, CASE_TEXT];
+pub const CASE_CALLS: &[&str] = &[
+    CASE_BEGIN,
+    CASE_GIVE,
+    CASE_RENEW,
+    CASE_FORGET,
+    CASE_WORD,
+    CASE_TEXT,
+];
 pub const CASE_BEGIN: &str = "values$caseBegin";
 pub const CASE_GIVE: &str = "values$caseGive";
+pub const CASE_RENEW: &str = "values$caseRenew";
 pub const CASE_FORGET: &str = "values$caseForget";
 pub const CASE_WORD: &str = "values$caseWord";
 pub const CASE_TEXT: &str = "values$caseText";

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use vyrn_cli::wasmrun::Resident;
 use vyrn_frontend::lexer::Tok;
-use vyrn_frontend::loader::{CASE_BEGIN, CASE_FORGET, CASE_GIVE, CASE_WORD};
+use vyrn_frontend::loader::{CASE_BEGIN, CASE_FORGET, CASE_GIVE, CASE_RENEW, CASE_WORD};
 
 /// How many cases a test gets that no mark gives another number.
 pub(super) const CASES: u32 = 100;
@@ -25,6 +25,9 @@ const LEFT_OUT: u32 = 10;
 /// What a case starts from.
 pub(super) struct Given<'a> {
     choices: &'a [u64],
+    /// The places in `choices` that are chosen anew. The module knows which values of a type
+    /// code often forgets, and this file does not.
+    renewed: &'a [usize],
     /// Where the choices after `choices` come from. Without one each is 0.
     seed: Option<u64>,
     /// How large the values may get, 0 to 100.
@@ -38,6 +41,9 @@ impl Given<'_> {
         res.order(CASE_FORGET, &[])?;
         for c in self.choices {
             res.order(CASE_GIVE, &[*c as i64])?;
+        }
+        for at in self.renewed {
+            res.order(CASE_RENEW, &[*at as i64])?;
         }
         let seed = self.seed.map_or(-1, |s| (s >> 1) as i64);
         res.order(CASE_BEGIN, &[seed, self.size, i64::from(self.show)])
@@ -224,6 +230,7 @@ impl Hunt<'_> {
             runs += 1;
             let case = one(&Given {
                 choices: &[],
+                renewed: &[],
                 seed: Some(random.next()),
                 size: i64::from(counted) * 100 / i64::from(self.cases.max(2) - 1),
                 show: false,
@@ -259,9 +266,10 @@ impl Hunt<'_> {
             let until = Instant::now() + time;
             while Instant::now() < until {
                 runs += 1;
-                let choices = steered.next(&mut random);
+                let (choices, renewed) = steered.next(&mut random);
                 let case = one(&Given {
                     choices: &choices,
+                    renewed: &renewed,
                     seed: Some(random.next()),
                     size: 100,
                     show: false,
@@ -373,6 +381,7 @@ impl Hunted {
 /// The case of `choices` again.
 fn repeat(choices: &[u64]) -> Given<'_> {
     Given {
+        renewed: &[],
         choices,
         seed: None,
         size: 100,
@@ -431,6 +440,7 @@ impl Shrink<'_, '_> {
     /// Each way to a simpler case once; whether one helped.
     fn round(&mut self) -> Result<bool, String> {
         let mut any = self.elements()?;
+        any |= self.plain()?;
         any |= self.values()?;
         any |= self.chunks()?;
         any |= self.numbers()?;
@@ -442,10 +452,11 @@ impl Shrink<'_, '_> {
     /// Removes elements of lists, first many at once.
     fn elements(&mut self) -> Result<bool, String> {
         let mut any = false;
-        for many in [32, 8, 2, 1] {
+        let halves = |n: &usize| (*n > 1).then(|| n / 2);
+        for many in std::iter::successors(Some(self.items().len() / 2), halves) {
             let mut k = self.items().len();
             while k > 0 {
-                k = k.min(self.items().len()).saturating_sub(1);
+                k = k.min(self.items().len()).saturating_sub((many / 2).max(1));
                 let items = self.items();
                 let Some(&(mut from, to)) = items.get(k) else {
                     break;
@@ -459,6 +470,25 @@ impl Shrink<'_, '_> {
                 }
                 any |= self.without(from, to, &[])?;
             }
+        }
+        Ok(any)
+    }
+
+    /// Makes many choices 0 at once, so that a long list does not take a run for each. A 1 stays:
+    /// it is most often that a list goes on.
+    fn plain(&mut self) -> Result<bool, String> {
+        let mut any = false;
+        let mut many = self.best.choices.len();
+        while many >= 8 {
+            let mut from = 0;
+            while from < self.best.choices.len() {
+                let mut all = self.best.choices.clone();
+                let to = all.len().min(from + many);
+                (all[from..to].iter_mut().filter(|c| **c > 1)).for_each(|c| *c = 0);
+                any |= self.better(all)?;
+                from += many;
+            }
+            many /= 2;
         }
         Ok(any)
     }
@@ -641,11 +671,11 @@ impl Steered {
         }
     }
 
-    /// The choices to try next: those of a kept case, changed in a few places. None at times,
-    /// for a new case.
-    fn next(&mut self, random: &mut Random) -> Vec<u64> {
+    /// The choices to try next: those of a kept case, changed in a few places, and the places
+    /// to choose anew. None at times, for a new case.
+    fn next(&mut self, random: &mut Random) -> (Vec<u64>, Vec<usize>) {
         if self.pool.is_empty() || random.below(10) == 0 {
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
         // The newest ones half of the time: they are the least tried.
         let newest = match random.below(2) {
@@ -655,6 +685,13 @@ impl Steered {
         let at = self.pool.len() - 1 - random.below(newest);
         let case = &self.pool[at];
         let mut out = case.choices.clone();
+        // Half of the cases change only by values that the module chooses: among those are the
+        // ones that code often forgets.
+        if random.below(2) == 0 {
+            let places = 0..1 + random.below(3);
+            let renewed = places.map(|_| random.below(out.len())).collect();
+            return (out, renewed);
+        }
         for nth in 0..1 << random.below(4) {
             // The parts hold for the choices as the case made them.
             let part = match nth {
@@ -663,7 +700,7 @@ impl Steered {
             };
             self.change(&mut out, part, random);
         }
-        out
+        (out, Vec::new())
     }
 
     fn change(&self, out: &mut Vec<u64>, part: Option<&Part>, random: &mut Random) {
@@ -784,14 +821,18 @@ impl Kept {
     }
 }
 
-/// Tells the module the numbers and texts of `source`, which its values take at times: where
+/// Tells the module the numbers and texts of `sources`, which its values take at times: where
 /// a program compares with one, few other values reach the code behind it.
-pub(super) fn words(source: &str, res: &mut Resident) -> Result<(), String> {
+pub(super) fn words(sources: &[String], res: &mut Resident) -> Result<(), String> {
     let mut numbers = std::collections::BTreeSet::new();
+    let mut floats = std::collections::BTreeSet::new();
     let mut texts = std::collections::BTreeSet::new();
-    for t in vyrn_frontend::lexer::lex(source).unwrap_or_default() {
+    let tokens = |s: &String| vyrn_frontend::lexer::lex(s).unwrap_or_default();
+    for t in sources.iter().flat_map(tokens) {
         match t.tok {
-            Tok::Int(n) => drop(numbers.insert(n)),
+            // A value is a smaller number often enough without it.
+            Tok::Int(n) if n.unsigned_abs() >= 16 => drop(numbers.insert(n)),
+            Tok::Float(x) => drop(floats.insert(x.to_bits())),
             Tok::Byte(b) => drop(numbers.insert(b.into())),
             Tok::Str(s) => drop(texts.insert(s)),
             Tok::TemplateStr { parts, .. } => texts.extend(parts),
@@ -800,6 +841,9 @@ pub(super) fn words(source: &str, res: &mut Resident) -> Result<(), String> {
     }
     for n in numbers {
         res.order(CASE_WORD, &[n, 0])?;
+    }
+    for bits in floats {
+        res.order(CASE_WORD, &[bits as i64, 2])?;
     }
     for s in texts.iter().filter(|s| !s.is_empty() && s.len() <= 64) {
         res.order(CASE_WORD, &[-1, 1])?;

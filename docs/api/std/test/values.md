@@ -21,6 +21,10 @@ test "JSON gives back the order it was made from" {
 looks for the smallest values that still fail and prints them as code. The values are the
 same in every `vyrn test`; `--seed` chooses others.
 
+Many values are ones that code often forgets: the ends of a type or of its `where` range,
+powers of two, two numbers whose sum is too large, `NaN`, empty and long texts, and the
+numbers and texts of the code under test.
+
 A generator of your own is a function that calls these and builds its result:
 
 ```vyrn

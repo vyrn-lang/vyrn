@@ -19,6 +19,10 @@
 /// looks for the smallest values that still fail and prints them as code. The values are the
 /// same in every `vyrn test`; `--seed` chooses others.
 ///
+/// Many values are ones that code often forgets: the ends of a type or of its `where` range,
+/// powers of two, two numbers whose sum is too large, `NaN`, empty and long texts, and the
+/// numbers and texts of the code under test.
+///
 /// A generator of your own is a function that calls these and builds its result:
 ///
 /// ```vyrn
@@ -46,6 +50,9 @@ import { ruleCalls } from "std/validation"
 // simpler by removing choices and by making them smaller, and it knows nothing of types.
 /// The choices this case repeats, and how many of them it took.
 let mut given: Array<UInt64> = []
+
+/// The places in `given` where the case makes a new choice instead.
+let mut renewed: Array<Int64> = []
 
 let mut taken = 0
 
@@ -81,7 +88,20 @@ let mut shown: Array<String> = []
 /// The numbers and texts that the program's source holds, which a value takes at times.
 let mut numbers: Array<Int64> = []
 
+/// The bits of its floats.
+let mut floats: Array<Int64> = []
+
 let mut words: Array<Array<Int64>> = []
+
+/// The last numbers this case made, as bits, and its last text. Code often fails only for two
+/// values that go together: equal ones, or two whose sum is one too large.
+let mut earlier: Array<UInt64> = []
+
+let mut lastText: Array<Int64> = []
+
+/// Whether this case takes edge values often. Two of them in one case would be rare if each
+/// value chose alone.
+let mut edgy = false
 
 let mut source = Rng.seeded(0)
 
@@ -111,6 +131,9 @@ export to "std/test/values" fn caseBegin(seed: Int64, large: Int64, show: Int64)
     leftOut = false
     showing = show == 1
     shown = []
+    earlier = []
+    lastText = []
+    edgy = source.between(0, 1) == 0
 }
 
 /// Adds `choice` to those the next case repeats.
@@ -118,16 +141,24 @@ export to "std/test/values" fn caseGive(choice: Int64) {
     given.push(UInt64(choice))
 }
 
+/// Lets the next case make the choice at `at` anew, where it repeats the others.
+export to "std/test/values" fn caseRenew(at: Int64) {
+    renewed.push(at)
+}
+
 /// Removes the choices to repeat.
 export to "std/test/values" fn caseForget() {
     given = []
+    renewed = []
 }
 
-/// Adds something the program's source holds: a number, or the code point of a text if
-/// `inText` is 1. A code point below 0 starts the next text.
-export to "std/test/values" fn caseWord(n: Int64, inText: Int64) {
-    if inText != 1 {
+/// Adds something the program's source holds: a number if `kind` is 0, the bits of a float if
+/// it is 2, and the code point of a text if it is 1. A code point below 0 starts the next text.
+export to "std/test/values" fn caseWord(n: Int64, kind: Int64) {
+    if kind == 0 {
         numbers.push(n)
+    } else if kind == 2 {
+        floats.push(n)
     } else if n < 0 {
         words.push([])
     } else {
@@ -164,7 +195,11 @@ fn choose(limit: UInt64, likely: UInt64) -> UInt64 {
         leave()
     }
     let mut c: UInt64 = 0
-    if taken < given.length {
+    let mut again = taken < given.length
+    for at in renewed {
+        again = again && at != taken
+    }
+    if again {
         c = given[taken]
     } else if random {
         c = likely
@@ -207,17 +242,74 @@ fn sizeBits() -> Int64 {
     return 4 + size * 60 / 100
 }
 
-/// A number from 0 to `limit`, small ones often and the ends at times.
+/// A number from 0 to `limit`, small ones often.
 fn upTo(limit: UInt64) -> UInt64 {
-    let way = source.between(0, 15)
-    let likely = if way == 0 {
-        limit
-    } else if way < 4 && limit < 1024 {
-        UInt64(source.between(0, Int64(limit)))
-    } else {
-        spread(sizeBits())
+    let few = limit < 1024 && source.between(0, 3) == 0
+    let likely = if few { UInt64(source.between(0, Int64(limit))) } else { spread(sizeBits()) }
+    return if likely > limit { likely % (limit + 1) } else { likely }
+}
+
+/// Whether the next value is one that code often forgets: 2 of 3 in a case that is [`edgy`],
+/// otherwise 1 of 6.
+fn forgotten() -> Bool {
+    return random && source.between(0, 11) < (if edgy { 8 } else { 2 })
+}
+
+/// How many bits the parts of numbers have that code cuts them into, and 53 for the whole
+/// numbers that a float holds.
+let widths = [8, 16, 31, 32, 53, 63]
+
+/// `n` most often, or the number before or after it.
+fn beside(n: UInt64) -> UInt64 {
+    return match source.between(0, 4) {
+        0 => n - 1,
+        1 => n + 1,
+        _ => n,
     }
-    return choose(limit, if likely > limit { likely % (limit + 1) } else { likely })
+}
+
+/// The bits of a number that code often forgets, where the numbers go from `lo` to `hi`: an
+/// end, one of the program's source, a power of two, or one that goes together with an earlier
+/// number. Each comes with the numbers beside it at times. It may be outside.
+fn edge(lo: UInt64, hi: UInt64) -> UInt64 {
+    let way = source.between(0, 15)
+    if way < 5 && numbers.length > 0 {
+        let n = UInt64(numbers[source.between(0, numbers.length - 1)])
+        return beside(if source.between(0, 4) == 0 { 0 - n } else { n })
+    }
+    if way < 9 && earlier.length > 0 {
+        let m = earlier[source.between(0, earlier.length - 1)]
+        return match source.between(0, 5) {
+            0 | 1 => m,
+            2 => 0 - m,
+            3 => beside(hi - m),
+            4 => beside(lo - m),
+            _ => beside(m),
+        }
+    }
+    if way < 12 {
+        let bits = if source.between(0, 3) > 0 {
+            widths[source.between(0, widths.length - 1)]
+        } else {
+            source.between(0, 63)
+        }
+        let n = beside(UInt64(1) << UInt64(bits))
+        return if source.between(0, 3) == 0 { 0 - n } else { n }
+    }
+    return match way {
+        12 => UInt64(source.between(0, 1)) * 2 - 1,
+        13 => if source.between(0, 1) == 0 { lo + 1 } else { hi - 1 },
+        14 => lo,
+        _ => hi,
+    }
+}
+
+/// Keeps `n` for [`edge`].
+fn remember(n: UInt64) {
+    if earlier.length == 8 {
+        earlier = []
+    }
+    earlier.push(n)
 }
 
 // Numbers. A choice counts away from the number nearest 0: 0, 1, -1, 2, -2 and so on. Where
@@ -263,15 +355,16 @@ fn choiceOf(n: Int64, lo: Int64, hi: Int64) -> UInt64 {
 /// A number from `lo` to `hi`, `lo` at most `hi`.
 export to "std/test/values" fn whole(lo: Int64, hi: Int64) -> Int64 {
     let limit = UInt64(hi) - UInt64(lo)
-    // A number of the program's source, or one beside it, is often where its code branches.
-    if random && numbers.length > 0 && source.between(0, 7) == 0 {
-        let near = numbers[source.between(0, numbers.length - 1)]
-        let n = Int64(UInt64(near) + UInt64(source.between(0 - 1, 1)))
+    let mut likely = upTo(limit)
+    if forgotten() {
+        let n = Int64(edge(UInt64(lo), UInt64(hi)))
         if n >= lo && n <= hi {
-            return numberOf(choose(limit, choiceOf(n, lo, hi)), lo, hi)
+            likely = choiceOf(n, lo, hi)
         }
     }
-    return numberOf(upTo(limit), lo, hi)
+    let n = numberOf(choose(limit, likely), lo, hi)
+    remember(UInt64(n))
+    return n
 }
 
 /// A number of the signed type with `bits` bits, between `lo` and `hi` too. A type and its
@@ -308,7 +401,16 @@ export to "std/test/values" fn unsigned(
     if to <= 9223372036854775807 {
         return UInt64(whole(Int64(least), Int64(to)))
     }
-    return least + upTo(to - least)
+    let mut likely = upTo(to - least)
+    if forgotten() {
+        let n = edge(least, to)
+        if n >= least && n <= to {
+            likely = n - least
+        }
+    }
+    let n = least + choose(to - least, likely)
+    remember(n)
+    return n
 }
 
 /// The floats that code forgets, the simplest first.
@@ -323,13 +425,30 @@ fn oddFloats() -> Array<Float64> {
         1.0e-323,
         9007199254740992.0,
         0.1,
+        -1.7976931348623157e308,
+        // The largest `Float32`, the least above 0, and the least with all its digits.
+        3.4028234663852886e38,
+        1.401298464324817e-45,
+        1.1754943508222875e-38,
+        // Past the largest `Int64`, where a conversion has no answer, and one digit past 1.
+        9223372036854775808.0,
+        float64FromBits(0x3ff0_0000_0000_0001),
     ]
 }
 
 /// A number with a fraction, a whole one often, and infinities and `NaN` at times.
 export to "std/test/values" fn float() -> Float64 {
     let way = source.between(0, 9)
-    let likely = if way < 4 { 0 } else if way < 7 { 1 } else if way < 9 { 2 } else { 3 }
+    let known = floats.length > 0 && source.between(0, 2) == 0
+    let likely = if forgotten() {
+        if known { 3 } else { 2 }
+    } else if way < 5 {
+        0
+    } else if way < 9 {
+        1
+    } else {
+        3
+    }
     match choose(3, UInt64(likely)) {
         0 => {
             return Float64(whole(0 - 9007199254740992, 9007199254740992))
@@ -343,34 +462,56 @@ export to "std/test/values" fn float() -> Float64 {
         }
         2 => {
             let odd = oddFloats()
-            return odd[oneOf(odd.length)]
+            // The first four break the most code: half of the time it is one of them.
+            let few = if source.between(0, 1) == 0 { 4 } else { odd.length }
+            return odd[Int64(choose(UInt64(odd.length - 1), UInt64(source.between(0, few - 1))))]
         }
         _ => {
-            return float64FromBits(upTo(allBits))
+            // The bits of a float of the program's source, or of one beside it.
+            let bits = if known {
+                beside(UInt64(floats[source.between(0, floats.length - 1)]))
+            } else {
+                spread(64)
+            }
+            return float64FromBits(choose(allBits, bits))
         }
     }
 }
 
 // Arrays, maps and texts.
 
-/// About how many elements the next array has.
-export to "std/test/values" fn about() -> Int64 {
+/// The lengths at which buffers and tables grow or end.
+let lengths = [16, 32, 64, 128, 256, 1024]
+
+/// How many elements the next array or text has, which may have `least` to `most`: few most
+/// often, as many as it may at times, and at times a length of [`lengths`] or one beside it.
+export to "std/test/values" fn about(least: Int64, most: Int64) -> Int64 {
     if made.length > mostChoices / 4 {
-        return 0
+        return least
     }
-    return source.between(0, 2 + size / 4) / (1 + depth * depth)
+    let way = source.between(0, if edgy { 11 } else { 23 })
+    let end = if way < 2 && most < 2000 {
+        most
+    } else if way < 2 && depth == 0 {
+        lengths[source.between(0, lengths.length - 1)] + source.between(0 - 1, 1)
+    } else if way == 2 {
+        least
+    } else {
+        least + source.between(0, 2 + size / 4) / (1 + depth * depth)
+    }
+    return if end > most { most } else { end }
 }
 
 /// Whether an array of `n` elements takes another: the place of the element's first choice,
 /// or a number below 0. It has at least `least` elements and at most `most`, and likely
-/// about `likely`. [`close`] ends the element.
+/// `likely`. [`close`] ends the element.
 export to "std/test/values" fn more(n: Int64, least: Int64, most: Int64, likely: Int64) -> Int64 {
     if n >= most {
         return -1
     }
     let from = made.length
     if n >= least {
-        let go = depth <= deepest && source.between(0, likely) > 0
+        let go = depth <= deepest && n < likely && from < mostChoices / 2
         if choose(1, if go { 1 } else { 0 }) == 0 {
             return -1
         }
@@ -426,8 +567,33 @@ fn choiceOfChar(cp: Int64) -> Int64 {
     return if cp < 0xd800 { cp } else { cp - 0x800 }
 }
 
+/// The characters that code often forgets: the first and last ones of each length in UTF-8, one
+/// that joins the letter before it, two that change their length in capitals, a mark at the
+/// start of a file, one that turns the direction of the text, and one that a broken text gets.
+let oddChars = [
+    0,
+    '\n',
+    '\r',
+    0x7f,
+    0x80,
+    0x7ff,
+    0x800,
+    0xffff,
+    0x10000,
+    0x10ffff,
+    0x301,
+    0xdf,
+    0x130,
+    0xfeff,
+    0x202e,
+    0xfffd,
+]
+
 /// A choice of a character: a letter or digit often, any other at times.
 fn likelyChar() -> Int64 {
+    if source.between(0, if edgy { 7 } else { 31 }) == 0 {
+        return choiceOfChar(oddChars[source.between(0, oddChars.length - 1)])
+    }
     let way = source.between(0, 99)
     if way < 75 {
         return source.between(0, 36)
@@ -463,18 +629,25 @@ fn pushChar(out: modify Array<UInt8>, cp: Int64) {
 /// A text of `least` to `most` bytes.
 export to "std/test/values" fn text(least: Int64, most: Int64) -> String {
     let mut out: Array<UInt8> = []
-    // A text of the program's source, at times, and more after it.
+    // A text of the program's source at times, or the last one, and more after it.
     let mut word: Array<Int64> = []
     if random && words.length > 0 && source.between(0, 7) == 0 {
         word = words[source.between(0, words.length - 1)].copy()
+    } else if random && source.between(0, 7) == 0 {
+        word = lastText.copy()
     }
-    let likely = if word.length > 0 { source.between(0, 1) } else { about() }
+    let likely = if word.length > 0 {
+        word.length + source.between(0, 1)
+    } else {
+        about(least, most)
+    }
+    lastText = []
     let mut n = 0
     while out.length < most {
         let from = made.length
         let inWord = n < word.length
         if out.length >= least {
-            let go = inWord || source.between(0, likely) > 0
+            let go = inWord || (out.length < likely && made.length < mostChoices / 2)
             if choose(1, if go { 1 } else { 0 }) == 0 {
                 break
             }
@@ -482,7 +655,11 @@ export to "std/test/values" fn text(least: Int64, most: Int64) -> String {
         // Another byte must fit, and a character past ASCII has up to four.
         let top = if most - out.length < 4 { 127 } else { 0x10ffff - 0x800 }
         let c = if inWord { choiceOfChar(word[n]) } else { likelyChar() }
-        pushChar(out, charOf(Int64(choose(UInt64(top), UInt64(c)))))
+        let cp = charOf(Int64(choose(UInt64(top), UInt64(c))))
+        pushChar(out, cp)
+        if n < 32 {
+            lastText.push(cp)
+        }
         parts.push(Part { kind: "item", from: from, to: made.length })
         n += 1
     }
@@ -989,7 +1166,7 @@ gen fn madeWith(t: TypeArg, i: Int64) -> Code {
     return vyrn"""
         fn \{name("a" + n.name)}(least: Int64, most: Int64) -> \{each.code} {
             let mut out: \{each.code} = \{empty}
-            let likely = VyrnTv_about()
+            let likely = VyrnTv_about(least, most)
             let mut from = VyrnTv_more(0, least, most, likely)
             while from >= 0 {
                 \{add}

@@ -963,7 +963,8 @@ fn run_bodies(
         false => String::new(),
     };
     if draws {
-        failed(cases::words(&source, &mut res))?;
+        let sources = super::coverage::own_sources(&prog, path);
+        failed(cases::words(&sources, &mut res))?;
     }
     let steers = match (&covered, asked.fuzz) {
         (Some(rows), Some(_)) => super::coverage::own_lines(&prog, path, rows),

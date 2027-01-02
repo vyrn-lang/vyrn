@@ -318,6 +318,19 @@ fn counted(name: &str) -> &str {
     vyrn_frontend::ast::full_name(of).unwrap_or(of)
 }
 
+/// The text of each file of the project ([`owned`]) that `program` has a function of, and of
+/// `root`.
+pub(super) fn own_sources(program: &Program, root: &str) -> Vec<String> {
+    let own = owned(root);
+    let modules = program.functions.iter().filter_map(|f| f.module.as_ref());
+    let files: std::collections::BTreeSet<&str> = (modules.map(|m| m.as_str()))
+        .filter(|f| own(f))
+        .chain([root])
+        .collect();
+    let text = |f: &str| std::fs::read_to_string(f).unwrap_or_default();
+    files.into_iter().map(text).collect()
+}
+
 /// For each counter that `rows` names, whether it counts a line of the project's own code
 /// ([`owned`]).
 pub(super) fn own_lines(program: &Program, root: &str, rows: &str) -> Vec<bool> {

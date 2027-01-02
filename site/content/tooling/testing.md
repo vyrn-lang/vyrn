@@ -76,6 +76,7 @@ test "no order has a tag" ... FAILED: assertion failed at line 9: 1 != 0
     line 8: order = Order { id: 1, tags: [""] }
 ```
 
+- Many values are ones that code forgets: the largest and the smallest number, two numbers whose sum is too large, `NaN`, an empty or a long text, and the numbers your code compares with.
 - The values are the same each time you run the tests. `--seed 7` chooses others.
 - `anyBetween(1, 6)` makes a number in a range, and `anyOf(["a", "b"])` takes one of a list.
 - `assume(from < to)` leaves a run out if its values do not fit the test.
