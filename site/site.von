@@ -310,6 +310,7 @@ Site {
                         "simd",
                         "sockets",
                         "sound",
+                        "sound/microphone",
                         "sound/space",
                         "sound/speakers",
                         "sound/flac",

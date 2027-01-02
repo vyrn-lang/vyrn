@@ -182,6 +182,31 @@ mixer.addEffect(music, ToLeft {})
 
 A `Source` makes its sound while it plays, such as a synthesizer. `mixer.stream(source)` plays it. The page of [std/sound](/docs/std/sound.html) has an example. [Rocks](https://github.com/vyrn-lang/vyrn/tree/main/examples/rocks) makes all its sounds and its music from numbers.
 
+## Record from a microphone {#record}
+
+This program records for three seconds and writes a WAV file:
+
+```vyrn
+import { writeFile } from "std/files"
+import { Sound } from "std/sound"
+import { Microphone } from "std/sound/microphone"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn main() -> Int64 {
+    let Ok(microphone) = await Microphone.open() else { return 1 }
+    await sleep(Duration.seconds(3))
+    let voice = Sound.mono(48000, microphone.take())
+    let Ok(_) = writeFile("voice.wav", voice.toWav()) else { return 1 }
+    return 0
+}
+```
+
+1. `await Microphone.open()` A browser asks the user first, and the program waits for the answer. If the user refuses, it is the error `NoMicrophone`.
+2. `microphone.take()` Returns the samples since the last call, 48,000 a second. It keeps the last ten seconds, so call it more often for a longer recording.
+
+A browser can remove what the speakers play from the recording. A native program hears it too, so use headphones for a voice chat.
+
 ## Test without speakers {#test}
 
 `mixer.take(n)` returns the next `n` frames instead of playing them, left and right in turn:
@@ -196,4 +221,4 @@ test "a shot is heard" {
 
 ## In a web page {#web}
 
-The same program plays in a [web page](/guide/webassembly.html). Serve `vyrn-sound.js` beside `wasi-min.js`. A browser plays nothing before the user's first click or key, and the sounds wait for it.
+The same program plays in a [web page](/guide/webassembly.html). Serve `vyrn-sound.js` beside `wasi-min.js`, and `vyrn-microphone.js` if the program records. A browser plays nothing before the user's first click or key, and the sounds wait for it.

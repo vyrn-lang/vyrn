@@ -1339,6 +1339,7 @@ a dependency.
   promise of the result, settled when its task ends.
 - `vyrn-gpu.js`: runs kernels of `std/gpu` on the page's GPU through WebGPU. `wasi-min.js` loads it
   for a module that asks for a GPU. If the file or the GPU is missing, `Gpu.open()` is `None`.
+- `vyrn-microphone.js`: the microphone of `std/sound/microphone`.
 - `vyrn-sound.js`: the speakers of `std/sound/speakers`, and the worker that mixes for them.
   `wasi-min.js` loads it for a module that plays sound.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.

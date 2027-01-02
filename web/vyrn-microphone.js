@@ -18,7 +18,7 @@ export async function library({ memory }) {
   const start = async (self, rate) => {
     // A page gets the microphone over https only.
     if (!navigator.mediaDevices) throw new Error("the page has no microphone, which needs https");
-    self.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } });
+    self.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true } });
     if (open !== self) return self.stream.getTracks().forEach((track) => track.stop());
     const context = (self.context = new AudioContext({ sampleRate: rate }));
     const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));

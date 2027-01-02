@@ -16,8 +16,8 @@
 /// }
 /// ```
 ///
-/// A browser asks the user first, and `open` waits for the answer. It also takes noise out, and what
-/// the speakers of the page play. Other systems do not.
+/// A browser asks the user first, and `open` waits for the answer. It is also asked to remove what the
+/// speakers play. A native program hears that too.
 ///
 /// The sound comes through SDL 3, as that of `std/sound/speakers` goes. In a web page, serve
 /// `vyrn-microphone.js` beside `wasi-min.js`.

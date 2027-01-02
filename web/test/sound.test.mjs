@@ -1,4 +1,4 @@
-// The speakers of a page in headless Chrome: `steps.vyrn`, `places.vyrn` and `rooms.vyrn` of `compiler/vyrn-cli/tests/sound`, with
+// The speakers and the microphone of a page in headless Chrome: `steps.vyrn`, `places.vyrn` and `rooms.vyrn` of `compiler/vyrn-cli/tests/sound`, with
 // the worker that mixes and without it. The worklet sends each block it plays to the page too, which is what a user hears.
 //
 // Needs the release `vyrn` (`cargo build --release -p vyrn-cli`) and Chrome, at `$CHROME` or its usual place.
@@ -30,6 +30,8 @@ const served = {
   "/steps.wasm": await built("steps"),
   "/places.wasm": await built("places"),
   "/rooms.wasm": await built("rooms"),
+  "/vyrn-microphone.js": await script("vyrn-microphone.js"),
+  "/record.wasm": await built("record"),
 };
 await rm(scratch, { recursive: true });
 
@@ -77,6 +79,10 @@ async function play(worker, name) {
   return { stdout, levels, sounds, lengths };
 }
 
+// What the program `name` prints.
+const printed = (name) => `import("/wasi-min.js").then(async ({ runVyrn }) =>
+  (await runVyrn(await (await fetch("/${name}.wasm")).arrayBuffer())).stdout)`;
+
 const skip = mayLackChrome();
 const results = {};
 if (!skip) {
@@ -94,9 +100,15 @@ if (!skip) {
     }
     delete served["/vyrn-sound.js"];
     await goto(`http://127.0.0.1:${server.address().port}/`);
-    results.alone = await run(`import("/wasi-min.js").then(async ({ runVyrn }) =>
-      (await runVyrn(await (await fetch("/steps.wasm")).arrayBuffer())).stdout)`);
+    results.alone = await run(printed("steps"));
   }, ["--autoplay-policy=no-user-gesture-required"]);
+  // Chrome's own stand-in for a microphone beeps once a second.
+  for (const answer of ["--use-fake-ui-for-media-stream", "--deny-permission-prompts"]) {
+    await withPage(async ({ goto, run }) => {
+      await goto(`http://127.0.0.1:${server.address().port}/`);
+      results[answer] = await run(printed("record"));
+    }, ["--autoplay-policy=no-user-gesture-required", "--use-fake-device-for-media-stream", answer]);
+  }
   server.close();
   server.closeAllConnections();
 }
@@ -144,4 +156,11 @@ test("a closed room echoes and the open air does not, with and without a worker"
 
 test("a page that does not serve vyrn-sound.js is told that there is no sound", { skip }, () => {
   assert.equal(results.alone, "SDL 3 is not installed and not beside the program\n");
+});
+
+test("a page records once its user allows it, and hears of a refusal", { skip }, () => {
+  const [used, loud] = results["--use-fake-ui-for-media-stream"].split("\n");
+  assert.equal(used, "the program has the microphone open already");
+  assert.equal(loud, "true");
+  assert.equal(results["--deny-permission-prompts"], "there is no microphone: Permission denied\n");
 });

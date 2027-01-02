@@ -203,3 +203,24 @@ fn a_sound_file_of_any_format_is_read() {
          the file is no WAV, Ogg Vorbis, MP3 or FLAC file\n"
     );
 }
+
+/// Of 600,000 samples that waited, the last ten seconds are kept: 480,000, from sample 120,000 on.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_microphone_gives_what_it_heard_last() {
+    let Some((prints, _)) = played("sound-record", "record.vyrn", &[]) else {
+        return;
+    };
+    let first = (120_000 % 1024) as f32 / 1024.0;
+    let used = "the program has the microphone open already";
+    assert_eq!(prints, format!("{used}\ntrue\n480000 {first}\n"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_refused_microphone_says_why() {
+    let Some((prints, _)) = played("sound-deaf", "record.vyrn", &[("REFUSE", "1")]) else {
+        return;
+    };
+    assert_eq!(prints, "there is no microphone: the fake refuses\n");
+}
