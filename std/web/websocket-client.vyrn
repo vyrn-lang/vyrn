@@ -28,7 +28,7 @@ import {
 import { Header, headerOf } from "std/http"
 import { Input, Output, Socket } from "std/sockets"
 import { isSome } from "std/option"
-import { randomSeed } from "std/random"
+import { randomBytes } from "std/crypto"
 import { timeout } from "std/task"
 import { acceptOf } from "std/web/websocket-accept"
 import {
@@ -64,9 +64,7 @@ fn opened(url: String, headers: Array<Header>) -> Result<WebSocket, NoReply> {
             asked.push(h.copy())
         }
     }
-    let mut nonce = keyOf(randomSeed(), 8)
-    nonce.append(keyOf(randomSeed(), 8))
-    let key = base64Encode(nonce)
+    let key = base64Encode(randomBytes(16))
     let own = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: \{key}\r\n"
     let mut r = Reader { wire: await openWire(to)?, held: [], at: 0, heard: false }
     await say(r.wire, requestBytes("GET", to, own, asked, []))?
@@ -120,14 +118,6 @@ fn httpUrl(url: String) -> Option<String> {
 }
 
 /// The first `n` bytes of `seed`.
-fn keyOf(seed: Int64, n: Int64) -> Array<UInt8> {
-    let mut out: Array<UInt8> = []
-    for i in 0..n {
-        out.push(UInt8(seed >> (i * 8)))
-    }
-    return out
-}
-
 /// Carries the frames of `w` over `wire` until it closes.
 fn carries(w: WebSocket, wire: consume any Socket, early: consume Array<UInt8>) {
     let d = wire.directions()
@@ -187,7 +177,7 @@ fn maskedFrames(b: Array<UInt8>) -> Array<UInt8> {
         for i in at + 2..from {
             out.push(b[i])
         }
-        let key = keyOf(randomSeed(), 4)
+        let key = randomBytes(4)
         out.append(key.copy())
         for k in 0..n {
             out.push(b[from + k] ^ key[k % 4])

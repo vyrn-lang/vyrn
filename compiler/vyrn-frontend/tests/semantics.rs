@@ -116,6 +116,8 @@ const STD: &[(&str, &str)] = &[
         include_str!("../../../std/web/openapi.vyrn"),
     ),
     ("std/random.vyrn", include_str!("../../../std/random.vyrn")),
+    ("std/crypto.vyrn", include_str!("../../../std/crypto.vyrn")),
+    ("std/bytes.vyrn", include_str!("../../../std/bytes.vyrn")),
     ("std/regex.vyrn", include_str!("../../../std/regex.vyrn")),
     (
         "std/regex.syntax",
