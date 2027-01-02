@@ -156,7 +156,8 @@ start closed. `changes` says what became of a file.
 fn patchTree(files: Array<FileDiff>) -> Array<FileNode>
 ```
 
-The tree of the files of a patch.
+The tree of the files of a patch. A file that the patch changes twice has one row, with what
+became of it last.
 
 ## fileHref
 
