@@ -17,23 +17,13 @@ export type BigInt = {
     // field by field, and hash alike.
     digits: Array<UInt32>,
 }
+    where canonical: digits.length == 0 || digits[digits.length - 1] != 0
+    where oneZero: digits.length > 0 || !negative
 
 /// A quotient and what is left: `a == quotient * b + remainder`.
 export type Division = { export quotient: BigInt, export remainder: BigInt }
 
-impl Eq for BigInt {
-    fn eq(self, other: BigInt) -> Bool {
-        if self.negative != other.negative || self.digits.length != other.digits.length {
-            return false
-        }
-        for i in 0..self.digits.length {
-            if self.digits[i] != other.digits[i] {
-                return false
-            }
-        }
-        return true
-    }
-}
+impl Eq for BigInt {}
 
 impl Hashable for BigInt {
     fn hash(self) -> UInt64 {
@@ -60,33 +50,34 @@ impl Ord for BigInt {
 }
 
 impl Add for BigInt {
-    type Other = BigInt
-    type Output = BigInt
-
     fn add(self, other: BigInt) -> BigInt {
-        if self.negative == other.negative {
-            return signed(self.negative, plus(self.digits, other.digits))
-        }
-        if below(self.digits, other.digits) {
-            return signed(other.negative, minus(other.digits, self.digits))
-        }
-        return signed(self.negative, minus(self.digits, other.digits))
+        let mut out = self.copy()
+        out.addAssign(other)
+        return out
+    }
+}
+
+impl AddAssign for BigInt {
+    fn addAssign(modify self, other: BigInt) {
+        join(self, other.negative, other.digits)
     }
 }
 
 impl Sub for BigInt {
-    type Other = BigInt
-    type Output = BigInt
-
     fn sub(self, other: BigInt) -> BigInt {
-        return self + -other
+        let mut out = self.copy()
+        out.subAssign(other)
+        return out
+    }
+}
+
+impl SubAssign for BigInt {
+    fn subAssign(modify self, other: BigInt) {
+        join(self, !other.negative, other.digits)
     }
 }
 
 impl Mul for BigInt {
-    type Other = BigInt
-    type Output = BigInt
-
     fn mul(self, other: BigInt) -> BigInt {
         return signed(self.negative != other.negative, times(self.digits, other.digits))
     }
@@ -132,18 +123,8 @@ impl Show for BigInt {
         if self.digits.length == 0 {
             return "0"
         }
-        // The digits in base 10^9, the lowest first.
-        let mut parts: Array<UInt32> = []
-        let mut left = self.digits.copy()
-        while left.length > 0 {
-            parts.push(shrink(left, 1000000000))
-        }
-        let last = parts.length - 1
-        let mut out = if self.negative { "-\{parts[last]}" } else { "\{parts[last]}" }
-        for k in 1..parts.length {
-            out = out + parts[last - k].toString().padStart(9, "0")
-        }
-        return out
+        let sign = if self.negative { "-" } else { "" }
+        return sign + written(self.digits.copy(), Powers.upTo(self.digits.length * 10), false)
     }
 }
 
@@ -216,21 +197,132 @@ impl Parse for BigInt {
         if s.byteLength == start {
             return None
         }
-        let mut digits: Array<UInt32> = []
         for i in start..s.byteLength {
-            let b = s[i]
-            if b < '0' || b > '9' {
+            if s[i] < '0' || s[i] > '9' {
                 return None
             }
-            grow(digits, 10, UInt32(b - '0'))
         }
-        return Some(signed(s.startsWith("-"), digits))
+        return Some(signed(
+            s.startsWith("-"),
+            read(s, start, s.byteLength, Powers.upTo(s.byteLength)),
+        ))
     }
 
     /// What `parse` takes, for a refusal.
     fn expects() -> String {
         return "a whole number"
     }
+}
+
+/// 10 raised to 288, 576, 1152 and so on: where a long number is cut in two.
+type Powers = { list: Array<Array<UInt32>> }
+
+impl Powers {
+    /// Those that cut a text of `n` digits.
+    fn upTo(n: Int64) -> Powers {
+        let mut out = Powers { list: [] }
+        if n > 288 {
+            let mut p: Array<UInt32> = [1]
+            for _ in 0..32 {
+                grow(p, 1000000000, 0)
+            }
+            let mut size = 288
+            while size * 2 < n {
+                let next = times(p, p)
+                out.list.push(p)
+                p = next
+                trim(p)
+                size = size * 2
+            }
+            out.list.push(p)
+        }
+        return out
+    }
+}
+
+/// The magnitude the digits of `s` from `from` up to `to` write.
+fn read(s: String, from: Int64, to: Int64, powers: Powers) -> Array<UInt32> {
+    let mut k = powers.list.length
+    let mut size = 288 << k
+    while k > 0 {
+        k = k - 1
+        size = size / 2
+        if to - from > size {
+            let mut out = times(read(s, from, to - size, powers), powers.list[k])
+            plus(out, read(s, to - size, to, powers), 0)
+            trim(out)
+            return out
+        }
+    }
+    let mut out: Array<UInt32> = []
+    let mut i = from
+    while i < to {
+        let mut word: UInt32 = 0
+        let mut by: UInt32 = 1
+        while i < to && by < 1000000000 {
+            word = word * 10 + UInt32(s[i] - '0')
+            by = by * 10
+            i = i + 1
+        }
+        grow(out, by, word)
+    }
+    trim(out)
+    return out
+}
+
+/// The magnitude `d` in decimal; `inner` if more digits stand before it, with
+/// zeros to the full width of `powers`.
+fn written(d: consume Array<UInt32>, powers: Powers, inner: Bool) -> String {
+    return piece(d, powers, powers.list.length, inner)
+}
+
+fn piece(d: consume Array<UInt32>, powers: Powers, level: Int64, inner: Bool) -> String {
+    let mut left = d
+    if level > 0 {
+        let k = level - 1
+        let high = quotientOf(left, powers.list[k])
+        let mut q = high.copy()
+        trim(q)
+        trim(left)
+        if q.length == 0 && !inner {
+            return piece(left, powers, k, false)
+        }
+        return piece(q, powers, k, inner) + piece(left, powers, k, true)
+    }
+    let mut parts: Array<UInt32> = []
+    while left.length > 0 {
+        parts.push(shrink(left, 1000000000))
+    }
+    while inner && parts.length < 32 {
+        parts.push(0)
+    }
+    let mut out = ""
+    let mut k = parts.length
+    while k > 0 {
+        k = k - 1
+        let t = "\{parts[k]}"
+        out = out + if inner || k + 1 < parts.length { t.padStart(9, "0") } else { t }
+    }
+    return out
+}
+
+/// Whether 10 divides `n`. A digit's place is a power of 2^32, which is 1 more than a
+/// multiple of 5, so the sum of the digits has the same remainder by 5 as `n`.
+export to "std/decimal" fn endsInZero(n: BigInt) -> Bool {
+    if n.digits.length > 0 && n.digits[0] % 2 == 1 {
+        return false
+    }
+    let mut sum: UInt64 = 0
+    for d in n.digits {
+        sum = sum + UInt64(d)
+    }
+    return sum % 5 == 0
+}
+
+/// How many bits the magnitude of `n` has; 0 has none.
+export to "std/decimal" fn bitLength(n: BigInt) -> Int64 {
+    let last = n.digits.length - 1
+    return if last < 0 { 0 } else { last * 32 + 32 - Int64(n.digits[last].clz()) }
 }
 
 /// The number of a sign and a magnitude that may end in zeros.
@@ -263,23 +355,54 @@ fn below(a: Array<UInt32>, b: Array<UInt32>) -> Bool {
     return false
 }
 
-fn plus(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
-    let n = if a.length > b.length { a.length } else { b.length }
-    let mut out: Array<UInt32> = []
-    out.reserve(n + 1)
+/// Adds the number of a sign and a magnitude to `to`.
+fn join(to: modify BigInt, negative: Bool, digits: Array<UInt32>) {
+    let mut d = consume to.digits
+    let mut sign = to.negative
+    if sign == negative {
+        plus(d, digits, 0)
+    } else if below(d, digits) {
+        d = minus(digits, d)
+        sign = negative
+    } else {
+        less(d, digits, 0)
+    }
+    to = signed(sign, d)
+}
+
+/// `a += b * 2^(32 at)`.
+fn plus(a: modify Array<UInt32>, b: Array<UInt32>, at: Int64 where value >= 0) {
+    while a.length < at + b.length {
+        a.push(0)
+    }
     let mut carry: UInt64 = 0
-    for i in 0..n {
-        if i < a.length {
-            carry = carry + UInt64(a[i])
-        }
-        if i < b.length {
-            carry = carry + UInt64(b[i])
-        }
-        out.push(UInt32(carry & 4294967295))
+    for i in 0..b.length {
+        carry = carry + UInt64(a[at + i]) + UInt64(b[i])
+        a[at + i] = UInt32(carry)
         carry = carry >> 32
     }
-    out.push(UInt32(carry))
-    return out
+    let mut i = at + b.length
+    while carry > 0 && i < a.length {
+        carry = carry + UInt64(a[i])
+        a[i] = UInt32(carry)
+        carry = carry >> 32
+        i = i + 1
+    }
+    if carry > 0 {
+        a.push(1)
+    }
+}
+
+/// `a -= b * 2^(32 at)`, for a difference that is not below zero.
+fn less(a: modify Array<UInt32>, b: Array<UInt32>, at: Int64 where value >= 0) {
+    let mut borrow: UInt64 = 0
+    let mut i = at
+    while i < a.length && (i - at < b.length || borrow > 0) {
+        let d = UInt64(a[i]) - borrow - if i - at < b.length { UInt64(b[i - at]) } else { 0 }
+        a[i] = UInt32(d)
+        borrow = (d >> 32) & 1
+        i = i + 1
+    }
 }
 
 /// `a - b`, for `b` at most `a`.
@@ -297,7 +420,58 @@ fn minus(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
     return out
 }
 
+/// The digits of `d` from `from` up to `to`, with no zero at the end.
+fn part(d: Array<UInt32>, from: Int64, to: Int64) -> Array<UInt32> {
+    let end = if to < d.length { to } else { d.length }
+    let mut out: Array<UInt32> = []
+    out.reserve(if end > from { end - from } else { 0 })
+    for i in from..end {
+        out.push(d[i])
+    }
+    trim(out)
+    return out
+}
+
+/// Below this many digits the plain product is faster than Karatsuba's.
+fn plain() -> Int64 {
+    return 40
+}
+
+/// `a * b`: three products of halves for one of wholes, by Karatsuba.
 fn times(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
+    if a.length < b.length {
+        return times(b, a)
+    }
+    if b.length < plain() {
+        return rows(a, b)
+    }
+    let half = (a.length + 1) / 2
+    let (a0, a1) = (part(a, 0, half), part(a, half, a.length))
+    let mut out: Array<UInt32> = []
+    if b.length <= half {
+        // A short factor: the halves of the long one apart.
+        out = times(a0, b)
+        plus(out, times(a1, b), half)
+        return out
+    }
+    let (b0, b1) = (part(b, 0, half), part(b, half, b.length))
+    let low = times(a0, b0)
+    let high = times(a1, b1)
+    let mut left = a0.copy()
+    plus(left, a1, 0)
+    let mut right = b0.copy()
+    plus(right, b1, 0)
+    let mut middle = times(left, right)
+    less(middle, low, 0)
+    less(middle, high, 0)
+    trim(middle)
+    out = low.copy()
+    plus(out, high, 2 * half)
+    plus(out, middle, half)
+    return out
+}
+
+fn rows(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
     let mut out: Array<UInt32> = []
     out.reserve(a.length + b.length)
     for _ in 0..a.length + b.length {
@@ -307,9 +481,9 @@ fn times(a: Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
         let mut carry: UInt64 = 0
         let x = UInt64(a[i])
         for j in 0..b.length {
-            carry = carry + x * UInt64(b[j]) + UInt64(out[i + j])
-            out[i + j] = UInt32(carry & 4294967295)
-            carry = carry >> 32
+            let t = x * UInt64(b[j]) + UInt64(out[i + j]) + carry
+            out[i + j] = UInt32(t)
+            carry = t >> 32
         }
         out[i + b.length] = UInt32(carry)
     }
@@ -353,6 +527,9 @@ fn quotientOf(a: modify Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
     }
     if below(a, b) {
         return []
+    }
+    if b.length >= 4 * plain() && a.length - b.length >= 2 * plain() {
+        return halved(a, b)
     }
     if b.length == 1 {
         let mut q = a.copy()
@@ -412,6 +589,108 @@ fn quotientOf(a: modify Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
         let high = UInt64(u[i + 1]) << 32
         a.push(UInt32(((high | UInt64(u[i])) >> UInt64(shift)) & 4294967295))
     }
+    return q
+}
+
+/// `quotientOf` by halves, as Burnikel and Ziegler divide: two products of
+/// halves for a quotient of wholes, so a division costs what a product does.
+fn halved(a: modify Array<UInt32>, b: Array<UInt32>) -> Array<UInt32> {
+    // The divisor fills `n` digits, `n` a power of two times a number under `plain()`.
+    let mut n = b.length
+    let mut twos = 1
+    while n > plain() {
+        n = (n + 1) / 2
+        twos = twos * 2
+    }
+    n = n * twos
+    let bits = Int64(b[b.length - 1].clz())
+    let v = part(raised(b, n - b.length, bits), 0, n)
+    let u = raised(a, n - b.length, bits)
+    let mut q: Array<UInt32> = []
+    let mut rest: Array<UInt32> = []
+    let mut block = (u.length + n - 1) / n
+    while block > 0 {
+        block = block - 1
+        let mut two = part(u, block * n, block * n + n)
+        plus(two, rest, n)
+        trim(two)
+        plus(q, twoByOne(two, v, n), block * n)
+        rest = two
+    }
+    // The remainder, shifted back.
+    a.clear()
+    for i in n - b.length..rest.length {
+        let high = if i + 1 < rest.length { UInt64(rest[i + 1]) << 32 } else { 0 }
+        a.push(UInt32((high | UInt64(rest[i])) >> UInt64(bits)))
+    }
+    trim(a)
+    return q
+}
+
+/// `d * 2^(32 digits + bits)`.
+fn raised(d: Array<UInt32>, digits: Int64, bits: Int64) -> Array<UInt32> {
+    let mut out: Array<UInt32> = []
+    out.reserve(digits + d.length + 1)
+    for _ in 0..digits {
+        out.push(0)
+    }
+    for x in shifted(d, bits) {
+        out.push(x)
+    }
+    trim(out)
+    return out
+}
+
+/// The quotient of `a` by the `n` digits `b`, its highest bit set, where `a` is below
+/// `b * 2^(32 n)`. Leaves the remainder in `a`.
+fn twoByOne(a: modify Array<UInt32>, b: Array<UInt32>, n: Int64) -> Array<UInt32> {
+    if n <= 2 * plain() || n % 2 == 1 {
+        let q = quotientOf(a, b)
+        trim(a)
+        return q
+    }
+    let half = n / 2
+    let mut top = part(a, half, a.length)
+    let mut q = threeByTwo(top, b, half)
+    let mut low = part(a, 0, half)
+    plus(low, top, half)
+    trim(low)
+    let q0 = threeByTwo(low, b, half)
+    let mut out = q0.copy()
+    plus(out, q, half)
+    a = low
+    return out
+}
+
+/// As `twoByOne`, for `a` of three halves by `b` of two.
+fn threeByTwo(a: modify Array<UInt32>, b: Array<UInt32>, half: Int64) -> Array<UInt32> {
+    let b1 = part(b, half, 2 * half)
+    let mut r = part(a, half, a.length)
+    let mut q: Array<UInt32> = []
+    if below(part(r, half, r.length), b1) {
+        q = twoByOne(r, b1, half)
+        trim(q)
+    } else {
+        for _ in 0..half {
+            q.push(4294967295)
+        }
+        less(r, b1, half)
+        plus(r, b1, 0)
+        trim(r)
+    }
+    let d = times(q, part(b, 0, half))
+    let mut taken = d.copy()
+    trim(taken)
+    let mut rest = part(a, 0, half)
+    plus(rest, r, half)
+    trim(rest)
+    while below(rest, taken) {
+        less(q, [1], 0)
+        plus(rest, b, 0)
+    }
+    less(rest, taken, 0)
+    trim(rest)
+    a = rest
     return q
 }
 
@@ -476,4 +755,54 @@ test "arithmetic" {
     )
     assert(b < a && !(a < b) && a > BigInt.of(0) && b < BigInt.of(0))
     assert(a - a == BigInt.of(0))
+}
+
+/// `n` digits that follow no pattern, from `seed`.
+fn manyDigits(n: Int64, seed: Int64) -> String {
+    let mut out: Array<String> = []
+    let mut x = seed
+    for _ in 0..n {
+        x = (x * 1103515245 + 12345) % 2147483648
+        out.push("\{x / 65536 % 9 + 1}")
+    }
+    return String.join(out)
+}
+
+test "long numbers keep the laws of arithmetic" {
+    // Lengths on both sides of each place where the method changes.
+    for (n, m) in [(280, 300), (400, 390), (1200, 20), (4000, 1900), (9000, 3100), (6400, 3200)] {
+        let text = manyDigits(n, n)
+        let a = big(text)
+        let b = big(manyDigits(m, m + 7))
+        assertEq(a.toString(), text)
+        let d = a.divide(b)
+        assert(d.quotient * b + d.remainder == a && d.remainder < b)
+        let sum = a + b
+        assert(sum * sum - (a - b) * (a - b) == a * b * BigInt.of(4))
+        assertEq(big("1" + "0".repeat(n)).toString(), "1" + "0".repeat(n))
+    }
+}
+
+/// What `fromJson` makes of these private fields.
+fn made(negative: String, digits: String) -> String {
+    return match fromJson<BigInt>("{\"negative\":\{negative},\"digits\":\{digits}}") {
+        Valid(n) => n.toString(),
+        Invalid(_) => "refused",
+    }
+}
+
+test "JSON builds no number that breaks the rules of the type" {
+    assertEq(made("true", "[5]"), "-5")
+    assertEq(made("false", "[0]"), "refused")
+    assertEq(made("false", "[5,0]"), "refused")
+    assertEq(made("true", "[]"), "refused")
+}
+
+test "10 divides what ends in a zero" {
+    for s in ["0", "10", "-4294967290", "100000000000000000000000000"] {
+        assert(endsInZero(big(s)))
+    }
+    for s in ["5", "12", "4294967296", "-100000000000000000000000005", "4294967295"] {
+        assert(!endsInZero(big(s)))
+    }
 }
