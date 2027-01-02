@@ -171,3 +171,24 @@ fn main() -> Int64 {
         assert_eq!(said(&mut c), "true\n");
     }
 }
+
+/// A child that writes without end is killed and refused, and the program goes on.
+#[cfg(unix)]
+#[test]
+fn a_child_that_writes_without_end_is_stopped() {
+    let _end = deadline("a_child_that_writes_without_end", 120);
+    let dir = scratch("endless");
+    let src = r#"import { print } from "std/io"
+import { Command, runCommand } from "std/process"
+fn main() -> Int64 {
+    match await runCommand(Command.of("yes", [])) {
+        Ok(_) => print("ended"),
+        Err(e) => print(e.reason()),
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "it wrote more than 256 MiB to one stream\n");
+    }
+}
