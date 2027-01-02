@@ -17,7 +17,7 @@ order: 3
 
 [arraywork](../../guide/arraywork.vyrn)
 
-1. `players.sortBy` Returns a new array, and `players` keeps its order. The minus puts the largest first.
+1. `players.sortBy` Returns a new array, and `players` keeps its order. `reversed` puts the largest first.
 2. `players.filter` Keeps the elements for which the function returns `true`.
 3. `players.fold` Combines all elements into one value, starting with 0.
 
@@ -28,7 +28,7 @@ Two functions change an array in place:
 | `a.append(b)` | moves the elements of `b` to the end of `a` |
 | `a.swapRemove(i)` | removes one element and puts the last one in its place |
 
-To sort by comparing two elements, pass a function to `sortWith`. [std/arrays](/docs/std/arrays.html) lists all functions.
+To sort by comparing two elements, pass a function to `sortWith`. It answers -1, 0 or 1 from comparisons: a difference such as `a - b` has the wrong sign for numbers that are far apart. [std/arrays](/docs/std/arrays.html) lists all functions.
 
 ## Small arrays {#small}
 

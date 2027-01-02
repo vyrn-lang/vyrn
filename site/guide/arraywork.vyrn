@@ -5,7 +5,7 @@ type Player = { name: String, points: Int64 }
 fn main() -> Int64 {
     let players: Array<Player> = [Player("Ada", 41), Player("Grace", 87), Player("Alan", 63)]
 
-    let best = players.sortBy(p -> -p.points)
+    let best = players.sortBy(p -> p.points).reversed()
     print(String.join(best.map(p -> p.name.copy()), ", "))
 
     let passed = players.filter(p -> p.points > 50)

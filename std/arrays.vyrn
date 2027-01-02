@@ -191,14 +191,17 @@ impl<T> Array<T> {
     }
 
     /// A stable sorted copy, ordered by a comparator: negative puts `a` before `b`,
-    /// positive after, zero keeps arrival order. A merge sort: about `n log2 n`
-    /// calls of `cmp`, and `n - 1` if `self` is in order.
+    /// positive after, zero keeps arrival order. Compare with `<` and answer -1, 0 or
+    /// 1: a difference `a - b` wraps for numbers far apart and then has the wrong sign.
+    /// A merge sort: about `n log2 n` calls of `cmp`, and `n - 1` if `self` is in order.
     fn sortWith(self, cmp: fn(T, T) -> Int64) -> Array<T> {
         return copiesAt(self, positionsBy(self.length, (i, j) -> cmp(self[i], self[j]) > 0))
     }
 
     /// A stable sorted copy, ascending by a key of any ordered type. `key`
-    /// runs once per element; the sort is `sortWith`'s.
+    /// runs once per element; the sort is `sortWith`'s. For the largest first, call
+    /// `reversed` on the result: a key `-x` is wrong for the smallest `Int64`, which has
+    /// no opposite.
     fn sortBy<K: Ord>(self, key: fn(T) -> K) -> Array<T> {
         let keys = self.map(key)
         return copiesAt(self, positionsBy(keys.length, (i, j) -> keys[j] < keys[i]))
@@ -464,13 +467,19 @@ test "a sort agrees with itself at every length" {
             xs.push(i * 7 % n)
         }
         let up = xs.sortBy(x -> x)
-        let down = xs.sortWith((a, b) -> b - a)
+        let down = xs.sortWith((a, b) -> if b < a { -1 } else if b > a { 1 } else { 0 })
         assertEq(up.length, n)
         for i in 1..n {
             assert(up[i - 1] <= up[i])
             assert(down[i - 1] >= down[i])
         }
     }
+}
+
+test "the largest first holds at both ends of Int64" {
+    let min = -9223372036854775807 - 1
+    let xs = [5, min, 9223372036854775807, -3]
+    assertEq(xs.sortBy(x -> x).reversed(), [9223372036854775807, 5, -3, min])
 }
 
 test "includes compares by the element's own equality" {
