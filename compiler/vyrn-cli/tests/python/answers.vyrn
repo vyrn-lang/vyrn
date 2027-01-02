@@ -1,0 +1,144 @@
+//! Answers each line of standard input with a line: what `compare.py` asks std and Python both.
+//! A line is a question and its arguments, each in hex after a space, and the answer is hex too.
+import { BigInt } from "std/bigint"
+import { crc32, deflate, gunzip, gzip, inflate } from "std/compression/deflate"
+import { Sha1, Sha256, hmac, sha256 } from "std/crypto"
+import { Decimal, HalfEven } from "std/decimal"
+import {
+    base64DecodeBytes,
+    base64UrlDecode,
+    base64UrlEncode,
+    hexDecodeBytes,
+    urlDecode,
+    urlEncode,
+} from "std/encoding"
+import { sha1 } from "std/hash"
+import { print, readLine } from "std/io"
+import { emit } from "std/json"
+import { parseJson } from "std/json/reader"
+import {
+    dateTime, formatHttp, formatIso, fromMillis, parseHttp, parseIso, toMillis, weekday,
+} from "std/time"
+import { zone } from "std/time/zone"
+
+fn hex(b: Array<UInt8>) -> String {
+    let digits = "0123456789abcdef".bytes()
+    let mut out: Array<UInt8> = []
+    for x in b {
+        out.push(digits[Int64(x) / 16])
+        out.push(digits[Int64(x) % 16])
+    }
+    return String.fromBytesOr(out, "")
+}
+
+fn or<T: Show>(v: consume Option<T>) -> String {
+    return match v {
+        Some(x) => "\{x}",
+        None => "none",
+    }
+}
+
+fn bytesOr(v: consume Option<Array<UInt8>>) -> Array<UInt8> {
+    return match v {
+        Some(x) => x,
+        None => "none".bytes(),
+    }
+}
+
+fn floats(a: String, b: String) -> String {
+    let x = Float64.parse(a) ?? 0.0
+    let y = Float64.parse(b) ?? 0.0
+    return "\{x + y} \{x - y} \{x * y} \{x / y} \{x < y} \{x == y}"
+}
+
+fn bigs(a: String, b: String) -> String {
+    let x = BigInt.parse(a) ?? BigInt.of(0)
+    let y = BigInt.parse(b) ?? BigInt.of(1)
+    return "\{x} \{x + y} \{x - y} \{x * y} \{x / y} \{x % y} \{x < y} \{x == y}"
+}
+
+fn decimals(a: String, b: String, places: Int64) -> String {
+    let x = Decimal.parse(a) ?? Decimal.of(0)
+    let y = Decimal.parse(b) ?? Decimal.of(1)
+    let p = if places >= 0 { places } else { 0 }
+    return "\{x + y} \{x - y} \{x * y} \{x < y} \{x.round(p, HalfEven)} \{x.divide(y, p, HalfEven)}"
+}
+
+fn zoned(name: String, at: Int64) -> String {
+    return match zone(name) {
+        Some(z) =>
+            "\{z.offsetAt(fromMillis(at)).seconds} \{z.offsetAt(fromMillis(at)).abbreviation}",
+        None => "none",
+    }
+}
+
+fn answer(what: String, a: Array<Array<UInt8>>) -> Array<UInt8> {
+    let one = String.fromBytesOr(if a.length > 0 { a[0].copy() } else { [] }, "")
+    let two = String.fromBytesOr(if a.length > 1 { a[1].copy() } else { [] }, "")
+    let three = String.fromBytesOr(if a.length > 2 { a[2].copy() } else { [] }, "")
+    let n = Int64.parse(one) ?? 0
+    return match what {
+        "int" => or(Int64.parse(one)).bytes(),
+        "uint" => or(UInt64.parse(one)).bytes(),
+        "float" => or(Float64.parse(one)).bytes(),
+        "float32" => or(Float32.parse(one)).bytes(),
+        "floats" => floats(one, two).bytes(),
+        "bigs" => bigs(one, two).bytes(),
+        "decimals" => decimals(one, two, Int64.parse(three) ?? 0).bytes(),
+        "sha1" => sha1(a[0]),
+        "sha256" => sha256(a[0]),
+        "hmac1" => mac1(a[0], a[1]),
+        "hmac256" => mac256(a[0], a[1]),
+        "crc32" => "\{crc32(a[0])}".bytes(),
+        "gunzip" => gunzip(a[0], 10000000) ?? "none".bytes(),
+        "inflate" => inflate(a[0], 10000000) ?? "none".bytes(),
+        "gzip" => gzip(a[0]),
+        "deflate" => deflate(a[0]),
+        "base64Url" => base64UrlEncode(a[0]).bytes(),
+        "base64Decode" => bytesOr(base64DecodeBytes(one)),
+        "hexDecode" => bytesOr(hexDecodeBytes(one)),
+        "urlEncode" => urlEncode(one).bytes(),
+        "urlDecode" => or(urlDecode(one)).bytes(),
+        "json" => match parseJson(one) {
+            Ok(j) => emit(j).bytes(),
+            Err(_) => "none".bytes(),
+        },
+        "date" => "\{formatIso(fromMillis(n))}|\{formatHttp(fromMillis(n))}|\{weekday(dateTime(fromMillis(n)).date)}".bytes(),
+        "iso" => (match parseIso(one) {
+            Some(i) => "\{toMillis(i)}",
+            None => "none",
+        }).bytes(),
+        "http" => (match parseHttp(one) {
+            Some(i) => "\{toMillis(i)}",
+            None => "none",
+        }).bytes(),
+        "zone" => zoned(two, n).bytes(),
+        "lower" => one.toLower().bytes(),
+        "upper" => one.toUpper().bytes(),
+        "utf8" => "\{String.fromBytesOr(a[0], "none") != "none"}".bytes(),
+        "bad" => "bad".bytes(),
+        _ => "no such question".bytes(),
+    }
+}
+
+fn mac1(key: Array<UInt8>, data: Array<UInt8>) -> Array<UInt8> {
+    let mut h = hmac<Sha1>(key)
+    h.update(data)
+    return h.finish()
+}
+
+fn mac256(key: Array<UInt8>, data: Array<UInt8>) -> Array<UInt8> {
+    let mut h = hmac<Sha256>(key)
+    h.update(data)
+    return h.finish()
+}
+
+fn main() -> Int64 {
+    while let Some(line) = readLine() {
+        let parts = line.split(" ")
+        let mut given: Array<Array<UInt8>> = []
+        for i in 1..parts.length { given.push(hexDecodeBytes(parts[i]) ?? []) }
+        print(hex(answer(parts[0], given)))
+    }
+    return 0
+}

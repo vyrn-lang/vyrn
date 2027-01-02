@@ -1,0 +1,45 @@
+name: Nightly
+
+# Tests of minutes that no pull request waits for: std against Python on random input, and each
+# example with regions put into it. They run on Linux alone, as the hosts share what they test.
+on:
+  schedule:
+    - cron: '11 3 * * *'
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: The seed, for a run that repeats another
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nightly:
+    name: std against Python, and regions
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+          shared-key: release
+          save-if: false
+      - name: Run them
+        working-directory: compiler
+        env:
+          # A new one each night. The log names it, and a run by hand repeats it.
+          VYRN_FUZZ_SEED: ${{ inputs.seed || github.run_number }}
+        run: |
+          set -eu
+          cargo test --quiet --release -p vyrn-cli --no-run
+          sh ../scripts/ci/nextest.sh release run --run-ignored only --no-fail-fast \
+            --no-capture -p vyrn-cli -E 'test(/^nightly_/)'

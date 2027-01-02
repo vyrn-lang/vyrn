@@ -74,6 +74,7 @@ mod modelgate;
 mod mustuse;
 mod narrowed;
 mod net;
+mod nightly_python;
 mod nightly_regions;
 mod no_room;
 mod nullish;
