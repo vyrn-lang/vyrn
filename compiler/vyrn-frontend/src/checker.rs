@@ -5671,27 +5671,9 @@ impl<'a> Checker<'a> {
                     Step::Member(_) => unreachable!("typed above"),
                     // `name[index] = value`, in place.
                     Step::Index(index) => {
-                        // A builtin container is keyed as its std/types/builtins
-                        // `atSet` states, a user one by what its `atSet` takes,
-                        // looked up by the declared type, which the impl head names.
-                        let mut base_ty = self.base(&bty);
-                        let (key, elem, entry) =
-                            match crate::prelude::keyed(Role::IndexStore, &base_ty) {
-                                _ if base_ty == Type::Err => return Ok(()),
-                                Some((k, i)) => {
-                                    (k.take(&mut base_ty), i.take(&mut base_ty), k.names_entry())
-                                }
-                                None => match self.impls.place(&bty, "atSet") {
-                                    Some((imp, f)) => (
-                                        (f.params.get(1)).map_or(Type::Int, |p| {
-                                            crate::types::under_head(imp, &bty, &p.ty)
-                                        }),
-                                        crate::types::under_head(imp, &bty, &f.ret),
-                                        false,
-                                    ),
-                                    None => return Ok(()),
-                                },
-                            };
+                        let Some((key, elem, entry)) = self.stored_by_index(&bty) else {
+                            return Ok(());
+                        };
                         let i = self.expr(index, scope, Some(&key), Some(ret))?;
                         let fits = match entry {
                             true => self.key_fits(&i, &key),
@@ -5990,6 +5972,24 @@ impl<'a> Checker<'a> {
         Ok(item.take(&mut base))
     }
 
+    /// What `name[index] = value` takes where `name` is a `ty`: the index, the value, and
+    /// whether the index names an entry, which the store may insert. A builtin container is
+    /// keyed as its std/types/builtins `atSet` states, a user one by what its `atSet` takes,
+    /// looked up by the declared type, which the impl head names.
+    fn stored_by_index(&self, ty: &Type) -> Option<(Type, Type, bool)> {
+        let mut base = self.base(ty);
+        if base == Type::Err {
+            return None;
+        }
+        if let Some((k, i)) = crate::prelude::keyed(Role::IndexStore, &base) {
+            return Some((k.take(&mut base), i.take(&mut base), k.names_entry()));
+        }
+        let (imp, f) = self.impls.place(ty, "atSet")?;
+        let under = |t: &Type| crate::types::under_head(imp, ty, t);
+        let key = f.params.get(1).map_or(Type::Int, |p| under(&p.ty));
+        Some((key, under(&f.ret), false))
+    }
+
     /// Types `y`, the place a `modify` projection returns, as a store into it takes
     /// a value: `self.m[k]` of a map reads as the `Option` a lookup answers, and a
     /// store there takes the value and inserts the key.
@@ -6176,11 +6176,18 @@ impl<'a> Checker<'a> {
             return Ok(());
         }
         let mut to = given.clone();
-        for step in rest {
-            match self.store_step(&to, step, &scope, ret, line)? {
-                Some(next) => to = next,
-                None => return Ok(()),
-            }
+        for (i, step) in rest.iter().enumerate() {
+            let Some(read) = self.store_step(&to, step, &scope, ret, line)? else {
+                return Ok(());
+            };
+            // The last step writes, and a map's entry reads as an `Option` of what it takes.
+            to = match step {
+                Step::Index(_) if i + 1 == rest.len() => match self.stored_by_index(&to) {
+                    Some((_, elem, _)) => elem,
+                    None => return Ok(()),
+                },
+                _ => read,
+            };
         }
         let got = self.expr(value, &scope, Some(&to), Some(ret))?;
         if self.coercible(&got, &to) || self.base(&got) == Type::Err {

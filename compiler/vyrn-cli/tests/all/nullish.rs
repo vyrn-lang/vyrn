@@ -592,6 +592,41 @@ fn main() -> Int64 {
     assert_eq!(leak_free("entries", src).join(" | "), want);
 }
 
+/// A store below such an entry takes what a store into a place of that type takes, a map in
+/// it included, which inserts the key.
+#[test]
+fn a_map_inside_an_entry_takes_a_store() {
+    let src = r#"import { print } from "std/io"
+type Spot = { x: Int64, tags: Array<String> }
+type Site = { spots: Map<String, Spot>, n: Int64 }
+fn main() -> Int64 {
+    let mut m: Map<Int64, Map<Int64, Int64>> = [:]
+    for i in 0..100 { m.getOrInsert(i % 7, [:])[i % 11] = i }
+    print("\{m.length} \{(m[3] ?? [:]).length} \{(m[3] ?? [:])[3] ?? 0}")
+    let mut named: Map<String, Map<String, Spot>> = [:]
+    for i in 0..6 {
+        named.getOrInsert("a\{i % 2}", [:])["b\{i % 3}"] = Spot { x: i, tags: ["t\{i}"] }
+    }
+    for g in named.values() { for s in g.values() { print("\{s.x} \{s.tags[0]}") } }
+    let mut sites: Map<String, Site> = [:]
+    for i in 0..4 {
+        sites.getOrInsert("s", Site { spots: [:], n: 0 }).spots["p\{i % 2}"] = Spot { x: i, tags: [] }
+        sites.getOrInsert("s", Site { spots: [:], n: 0 }).n += i
+    }
+    for s in sites.values() { print("\{s.n} \{s.spots.length}") }
+    let mut rows: Map<String, Array<Array<Int64>>> = [:]
+    for i in 0..4 {
+        rows.getOrInsert("r", [[], []])[i % 2].push(i)
+        rows.getOrInsert("r", [[], []])[i % 2][0] += 10
+    }
+    for r in rows.values() { print("\{r[0][0]} \{r[1][0]} \{r[1][1]}") }
+    return 0
+}
+"#;
+    let want = "7 11 80 | 0 t0 | 2 t2 | 4 t4 | 1 t1 | 3 t3 | 5 t5 | 6 2 | 20 21 3";
+    assert_eq!(leak_free("inner", src).join(" | "), want);
+}
+
 /// The same for a program's own container, whose index answers the entry of
 /// the map it holds.
 #[test]
