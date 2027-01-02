@@ -1,0 +1,16 @@
+// A lambda written in an initializer is a function of its own, as one written in a body is.
+import { assertEq } from "std/assert"
+
+let more = 5
+let words: Array<String> = ["a".copy(), "bc".copy()]
+let sizes: Array<Int64> = words.map(w -> w.byteLength + more)
+let sum = sizes.fold(0, (a, b) -> a + b)
+
+test "each initializer ran" {
+    assertEq(sizes, [6, 7])
+    assertEq(sum, 13)
+}
+
+fn main() -> Int64 {
+    return 0
+}

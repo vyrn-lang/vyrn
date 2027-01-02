@@ -3699,6 +3699,7 @@ fn lower_globals_init(m: &mut Log, program: &Program, cx: &Cx<'_>) -> Result<Fra
     let from_core = cx.world.emitted_of("").filter(|core| {
         f.core = Some(core);
         f.core_enter(core);
+        f.core_lift_targets(m, &core.stmts);
         f.core_walkable()
     });
     match &from_core {
@@ -13436,8 +13437,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
     }
 
     /// Lift each lambda literal a call row in `rows` targets, at its slot's type, so the screen
-    /// finds its signature ([`Cx::lambda_sig`]). [`lower_body`] calls it once, before either
-    /// screen.
+    /// finds its signature ([`Cx::lambda_sig`]). [`lower_body`] and [`lower_globals_init`]
+    /// call it once, before their screen.
     fn core_lift_targets(&mut self, m: &mut Log, rows: &[St]) {
         /// `t` after each function it holds, whose signature its own lifting reads.
         fn held<'t>(t: &'t Target, out: &mut Vec<LambdaTarget<'t>>) {
