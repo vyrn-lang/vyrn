@@ -461,7 +461,8 @@ struct moves {
     struct job* job;
     HANDLE from;
     struct buf to;
-    int over; /* whether it read more than MOST_OUTPUT */
+    int over;   /* whether it read more than MOST_OUTPUT */
+    DWORD lost; /* the error for which the rest is lost */
 };
 
 static int stopped(struct job* j) {
@@ -492,18 +493,27 @@ static DWORD WINAPI reads(LPVOID arg) {
         TerminateProcess(m->job->child, 137);
         SetEvent(m->job->asked);
     }
+    /* The end of a pipe is an error too, and so is a read that a cancellation ends. */
+    if (n || stopped(m->job)) return 0;
+    DWORD e = GetLastError();
+    if (e != ERROR_BROKEN_PIPE && e != ERROR_SUCCESS && e != ERROR_OPERATION_ABORTED) m->lost = e;
     return 0;
 }
 
 static void wait_child(struct job* j, struct buf* reply) {
-    struct moves in = {j, NULL, {0}, 0}, out = {j, j->out, {0}, 0}, err = {j, j->err, {0}, 0};
+    struct moves in = {j, NULL, {0}, 0, 0}, out = {j, j->out, {0}, 0, 0}, err = {j, j->err, {0}, 0, 0};
+    int threadless = 0;
     if (j->out) {
         HANDLE t[3];
         t[0] = CreateThread(NULL, 0, feed, &in, 0, NULL);
         t[1] = CreateThread(NULL, 0, reads, &out, 0, NULL);
         t[2] = CreateThread(NULL, 0, reads, &err, 0, NULL);
-        if (!t[0] || !t[1] || !t[2]) oom();
+        if (!t[0] || !t[1] || !t[2]) {
+            threadless = 1;
+            vyrn_job_stop(j);
+        }
         for (int i = 0; i < 3; i++) {
+            if (!t[i]) continue;
             HANDLE either[2] = {j->asked, t[i]};
             /* A cancellation that comes before the thread's call finds nothing
                to cancel, so it is asked for until the thread ended. */
@@ -520,6 +530,12 @@ static void wait_child(struct job* j, struct buf* reply) {
     snprintf(digits, sizeof digits, "%lu", (unsigned long)code);
     if (out.over || err.over) {
         fails(reply, TOO_LONG);
+    } else if (threadless) {
+        fails(reply, "the system gave no thread");
+    } else if (out.lost || err.lost) {
+        char why[64];
+        snprintf(why, sizeof why, "Windows error %lu", (unsigned long)(out.lost ? out.lost : err.lost));
+        fails(reply, why);
     } else {
         says(reply, "ok");
         says(reply, digits);
@@ -732,20 +748,21 @@ static struct job* start_child(const struct ask* a, struct buf* reply) {
     return j;
 }
 
-/* Reads what `*fd` holds into `b`, and closes it at its end. */
-static void take(int* fd, struct buf* b) {
+/* Reads what `*fd` holds into `b`, and closes it at its end. Returns 0, or the error for which
+   the rest is lost. */
+static int take(int* fd, struct buf* b) {
     uint8_t part[65536];
     ssize_t n = read(*fd, part, sizeof part);
-    if (n > 0)
-        put(b, part, (size_t)n);
-    else if (n == 0 || (errno != EINTR && errno != EAGAIN))
-        shut_fd(fd);
+    int e = n < 0 && errno != EINTR && errno != EAGAIN ? errno : 0;
+    if (n > 0) put(b, part, (size_t)n);
+    if (!n || e) shut_fd(fd);
+    return e;
 }
 
 static void wait_child(struct job* j, struct buf* reply) {
     struct buf out = {0}, err = {0};
     size_t fed = 0;
-    int over = 0;
+    int over = 0, lost = 0;
     /* A child that closed its input answers a write with EPIPE, not a signal. */
     sigset_t set;
     sigemptyset(&set);
@@ -757,11 +774,20 @@ static void wait_child(struct job* j, struct buf* reply) {
         if (j->in < 0 && j->out < 0 && j->err < 0) break;
         struct pollfd p[4] = {
             {j->in, POLLOUT, 0}, {j->out, POLLIN, 0}, {j->err, POLLIN, 0}, {j->wake[0], POLLIN, 0}};
-        if (poll(p, 4, -1) < 0) continue;
+        if (poll(p, 4, -1) < 0) {
+            if (errno == EINTR || errno == EAGAIN) continue;
+            lost = errno;
+            kill(j->child, SIGKILL);
+            break;
+        }
         /* Stopped: a program the child started may hold the pipes for longer. */
         if (p[3].revents) break;
-        if (p[1].revents) take(&j->out, &out);
-        if (p[2].revents) take(&j->err, &err);
+        if (p[1].revents) lost = take(&j->out, &out);
+        if (p[2].revents && !lost) lost = take(&j->err, &err);
+        if (lost) {
+            kill(j->child, SIGKILL);
+            break;
+        }
         if (out.n > MOST_OUTPUT || err.n > MOST_OUTPUT) {
             over = 1;
             kill(j->child, SIGKILL);
@@ -784,6 +810,8 @@ static void wait_child(struct job* j, struct buf* reply) {
     while (got && errno == EINTR);
     if (got) {
         fails(reply, "the system did not say how the program ended");
+    } else if (lost) {
+        fails(reply, strerror(lost));
     } else if (over) {
         fails(reply, TOO_LONG);
     } else {

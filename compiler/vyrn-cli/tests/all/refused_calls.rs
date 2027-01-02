@@ -14,19 +14,7 @@ use std::time::{Duration, Instant};
 /// What is known to be wrong, as the program, the host and the call: the hosts stop the program,
 /// or lose a command's output, where they should answer with an error. A row that is right again
 /// fails the test, so that whoever mends it takes the row out.
-const KNOWN: &[(&str, &str, &str)] = &[
-    ("programs", "engine", "read"),
-    ("programs", "engine", "thread"),
-    ("programs", "native", "read"),
-    ("programs", "native", "thread"),
-    ("server", "native", "epoll_ctl"),
-    ("sockets", "engine", "connect"),
-    ("sockets", "engine", "socket"),
-    ("sockets", "native", "connect"),
-    ("sockets", "native", "epoll"),
-    ("sockets", "native", "epoll_ctl"),
-    ("sockets", "native", "socket"),
-];
+const KNOWN: &[(&str, &str, &str)] = &[];
 
 /// How long a program may take. Each is done in well under a second.
 const LIMIT: Duration = Duration::from_secs(20);

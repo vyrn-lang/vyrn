@@ -85,6 +85,8 @@ type Stop = Box<dyn Fn() + Send>;
 #[derive(Default)]
 pub struct Abort {
     cancelled: AtomicBool,
+    /// Whether it blocked after that, so what it answers is not its end.
+    stopped: AtomicBool,
     stop: Mutex<Option<Stop>>,
 }
 
@@ -99,6 +101,7 @@ impl Abort {
     pub fn blocks(&self, stop: Stop) {
         let mut held = vyrn_frontend::session::locked(&self.stop);
         if self.cancelled() {
+            self.stopped.store(true, Ordering::SeqCst);
             stop();
         }
         *held = Some(stop);
@@ -232,8 +235,14 @@ impl Net {
             Step::Done(reply, undo) => self.held.push_back((id, reply, undo)),
             Step::Waits(Wait { on, until, act }) => {
                 if self.watched.is_empty() {
-                    self.watched
-                        .push(Watch::new(self.post.waker.fd(), For::Input));
+                    match self.post.waker.fd() {
+                        Ok(fd) => self.watched.push(Watch::new(fd, For::Input)),
+                        Err(e) => {
+                            self.sockets.cancelled(&act);
+                            let reply = crate::sockets::failed(&e);
+                            return self.held.push_back((id, reply, Undo::Nothing));
+                        }
+                    }
                 }
                 self.watched.push(match on {
                     Some((fd, what)) => Watch::new(fd, what),
@@ -305,8 +314,27 @@ impl Net {
         if let Err(e) = std::thread::Builder::new().spawn(work) {
             let mut all = vyrn_frontend::session::locked(&self.todo);
             all.threads -= 1;
-            assert!(all.threads > 0, "no thread for an operation: {e}");
+            if all.threads == 0 {
+                let alone = all.jobs.pop_back();
+                drop(all);
+                if let Some((id, abort, job)) = alone {
+                    self.threadless(id, &abort, job, &e);
+                }
+            }
         }
+    }
+
+    /// The system gives the program no thread at all, so `job` runs here, and the program waits
+    /// for it. One that ends only when it is stopped, as a command or the wait for a signal may,
+    /// is stopped and failed.
+    fn threadless(&mut self, id: i64, abort: &Abort, job: Job, e: &std::io::Error) {
+        abort.cancelled.store(true, Ordering::SeqCst);
+        let mut reply = job(abort);
+        if abort.stopped.load(Ordering::SeqCst) {
+            reply = crate::sockets::reply(&[b"failed", format!("no thread: {e}").as_bytes()]);
+        }
+        self.flying.insert(id, None);
+        self.held.push_back((id, reply, Undo::Nothing));
     }
 
     /// Whether an operation waits for a socket.
