@@ -39,6 +39,9 @@
 #define VH_BINARY _O_BINARY
 #else
 #include <dirent.h>
+#ifdef __APPLE__
+#include <sys/random.h>
+#endif
 #include <unistd.h>
 #define vh_open open
 #define vh_read read
@@ -955,16 +958,12 @@ uint32_t w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__prev
 #ifdef _WIN32
     return BCryptGenRandom(NULL, p, len, BCRYPT_USE_SYSTEM_PREFERRED_RNG) == 0 ? E_SUCCESS : E_IO;
 #else
-    int fd = open("/dev/urandom", O_RDONLY);
-    if (fd < 0) return E_IO;
-    size_t got = 0;
-    while (got < len) {
-        int n = read(fd, p + got, len - got);
-        if (n <= 0) break;
-        got += (size_t)n;
+    /* No file is opened, so a program that has no descriptor left gets bytes too. */
+    for (size_t got = 0; got < len; got += 256) {
+        size_t n = len - got < 256 ? len - got : 256;
+        if (getentropy(p + got, n) != 0) return E_IO;
     }
-    close(fd);
-    return got == len ? E_SUCCESS : E_IO;
+    return E_SUCCESS;
 #endif
 }
 

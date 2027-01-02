@@ -479,9 +479,11 @@ fn os_random(buf: &mut [u8]) -> bool {
     }
     #[cfg(not(windows))]
     {
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(buf))
-            .is_ok()
+        extern "C" {
+            fn getentropy(buffer: *mut u8, length: usize) -> i32;
+        }
+        // No file is opened, so a program that has no descriptor left gets bytes too.
+        (buf.chunks_mut(256)).all(|b| unsafe { getentropy(b.as_mut_ptr(), b.len()) == 0 })
     }
 }
 

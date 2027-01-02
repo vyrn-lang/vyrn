@@ -90,3 +90,40 @@ fn main() -> Int64 {
         assert!(lines.contains(&"\"bad\u{fffd}\""), "{out}");
     }
 }
+
+/// A program with no file descriptor left still gets random bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn random_bytes_take_no_file_descriptor() {
+    let _end = deadline("random_bytes_take_no_file_descriptor", 120);
+    let dir = scratch("norandomfile");
+    let src = r#"import { randomBytes } from "std/crypto"
+import { print, printError, readLine } from "std/io"
+fn main() -> Int64 {
+    printError("ready")
+    let _ = readLine()
+    print("\{randomBytes(600).length}")
+    return 0
+}
+"#;
+    extern "C" {
+        fn prlimit(pid: i32, what: i32, new: *const [u64; 2], old: *mut [u64; 2]) -> i32;
+    }
+    const NOFILE: i32 = 7;
+    for mut c in both(&dir, src) {
+        let mut child = (c.stdin(Stdio::piped()).stdout(Stdio::piped()))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start it");
+        let mut ready = [0; 6];
+        (child.stderr.as_mut().unwrap().read_exact(&mut ready)).unwrap();
+        let none = [3, 3];
+        let set = unsafe { prlimit(child.id() as i32, NOFILE, &none, std::ptr::null_mut()) };
+        assert_eq!(set, 0);
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let mut rest = String::new();
+        (child.stdout.take().unwrap().read_to_string(&mut rest)).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(rest, "600\n");
+    }
+}
