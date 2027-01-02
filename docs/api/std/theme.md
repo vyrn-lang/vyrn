@@ -27,7 +27,8 @@ component states its rules once in terms of `--ui-c`, and a new colour is one li
 the file. These are refused, each naming its place: a value that leaves out a property
 another value of its axis sets, a default that is not one of the values, a `var()` of
 a property
-the file does not set, and text that would end its declaration.
+the file does not set, a property that two axes set, and text that would end its
+declaration.
 
 `"contrast": [{ "text": "--ui-on", "on": "--ui-c", "over": "--ui-page", "least": 4.5 }]`
 states that one colour stays readable on another. It is computed for every

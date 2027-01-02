@@ -25,7 +25,8 @@
 /// the file. These are refused, each naming its place: a value that leaves out a property
 /// another value of its axis sets, a default that is not one of the values, a `var()` of
 /// a property
-/// the file does not set, and text that would end its declaration.
+/// the file does not set, a property that two axes set, and text that would end its
+/// declaration.
 ///
 /// `"contrast": [{ "text": "--ui-on", "on": "--ui-c", "over": "--ui-page", "least": 4.5 }]`
 /// states that one colour stays readable on another. It is computed for every
@@ -138,9 +139,17 @@ fn themeFaults(file: ThemeFile) -> Array<String> {
     let mut out: Array<String> = []
     // What a `var()` may name: a token, or a property some axis sets.
     let mut known = file.tokens.keys()
+    let mut setBy: Map<String, String> = [:]
     for axis in file.axes {
         if let Some(a) = file.axes[axis] {
             for prop in themeProps(a) {
+                if let Some(other) = setBy[prop] {
+                    out.push(
+                        "axes.\{axis}: `\{prop}` is a property of \{other} too, and an element with both takes only one",
+                    )
+                } else {
+                    setBy[prop.copy()] = axis.copy()
+                }
                 known.push(prop)
             }
         }
@@ -552,6 +561,16 @@ test "a value stays inside its declaration" {
     }
     assert(themeOpen("light-dark(#fff, rgb(0 0 0 / 50%))") == false)
     assert(themeOpen("[full-start] minmax(1rem, 1fr) [full-end]") == false)
+}
+
+test "a property has one axis" {
+    let faults = themeFaults(themeOf(
+        "{\"tokens\":{\"--w\":\"#ffffff\"},\"axes\":{\"color\":{\"default\":\"p\",\"values\":{\"p\":{\"--c\":\"#000000\"}}},\"tone\":{\"default\":\"d\",\"values\":{\"d\":{\"--c\":\"#fefefe\"}}}},\"contrast\":[{\"text\":\"--c\",\"on\":\"--w\",\"over\":\"--w\",\"least\":4.5}]}",
+    ))
+    assertEq(
+        String.join(faults, "\n"),
+        "axes.tone: `--c` is a property of color too, and an element with both takes only one",
+    )
 }
 
 test "every var() of a value is found" {
