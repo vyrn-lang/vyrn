@@ -1,0 +1,73 @@
+/// MP3 files: layer III of MPEG 1, 2 and 2.5.
+///
+/// ```vyrn
+/// import { readFileBytes } from "std/files"
+/// import { Mixer } from "std/sound"
+/// import { Mp3File } from "std/sound/mp3"
+///
+/// fn playMusic(mixer: modify Mixer) -> Bool {
+///     let Ok(file) = readFileBytes("music.mp3") else { return false }
+///     let Ok(music) = Mp3File.open(file, again: true) else { return false }
+///     mixer.stream(music, volume: 0.5)
+///     return true
+/// }
+/// ```
+///
+/// The silence that an encoder adds at both ends is left out if the file says how long it is, so a song
+/// that starts again does so without a gap.
+
+import { NotSound, Sound, Source } from "std/sound"
+import { Mp3Decoder } from "std/sound/mp3-frames"
+import { Duration } from "std/time/duration"
+
+/// A file that plays from its start to its end, as a `Source` for `mixer.stream`.
+export type Mp3File = { decoder: Mp3Decoder }
+
+impl Mp3File {
+    /// Reads the head of `file`. The music is decoded while it plays, and starts anew at its end if
+    /// `again` is true.
+    fn open(file: consume Array<UInt8>, again: Bool = false) -> Result<Mp3File, NotSound> {
+        return match Mp3Decoder.open(file, again) {
+            Some(decoder) => Ok(Mp3File { decoder: decoder }),
+            None => Err(unreadable()),
+        }
+    }
+
+    /// The whole of a short file, to play it as a clip.
+    fn sound(file: consume Array<UInt8>) -> Result<Sound, NotSound> {
+        return match Mp3Decoder.open(file, false) {
+            Some(decoder) => Ok(whole(decoder)),
+            None => Err(unreadable()),
+        }
+    }
+
+    /// How long the file plays once.
+    fn duration(self) -> Duration {
+        return Duration.millis(self.decoder.frames() * 1000 / self.decoder.hertz)
+    }
+}
+
+impl Source for Mp3File {
+    fn rate(self) -> Int64 { return self.decoder.hertz }
+
+    fn next(modify self) -> Array<Float32> { return self.decoder.next() }
+}
+
+fn unreadable() -> NotSound {
+    return NotSound { why: "the file is no MP3 file, or a damaged one" }
+}
+
+/// Plays `file` to its end.
+fn whole(file: consume Mp3Decoder) -> Sound {
+    let mut f = file
+    let mut sound = Sound { rate: f.hertz, left: [], right: [] }
+    while true {
+        let piece = f.next()
+        if piece.length == 0 { break }
+        for k in 0..piece.length / 2 {
+            sound.left.push(piece[k * 2])
+            if f.channels == 2 { sound.right.push(piece[k * 2 + 1]) }
+        }
+    }
+    return sound
+}

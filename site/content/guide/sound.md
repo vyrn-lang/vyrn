@@ -94,6 +94,8 @@ let Ok(steps) = VorbisFile.sound(file) else { return 1 }
 let step = mixer.add(steps)
 ```
 
+MP3 files are read in the same way, with `Mp3File` from `std/sound/mp3`.
+
 ## Effects and sound of your own {#own}
 
 An effect changes what a group plays. This one makes it quieter on the right:

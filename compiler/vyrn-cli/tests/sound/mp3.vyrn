@@ -1,0 +1,66 @@
+// Reads `tone.mp3`, which ffmpeg and LAME made of 440 Hz at 0.5 on the left and 660 Hz at 0.25 on the
+// right, at 16,000 frames a second. Then reads it damaged in many ways. `mono.mp3` is 440 Hz in one
+// channel.
+import { readFileBytes } from "std/files"
+import { print } from "std/io"
+import { Mp3File } from "std/sound/mp3"
+import { damaged, farthest, starts } from "./tones"
+
+fn main() -> Int64 {
+    let Ok(data) = readFileBytes("tone.mp3") else {
+        return 1
+    }
+    let Ok(sound) = Mp3File.sound(data.copy()) else {
+        return 2
+    }
+    print("\{sound.rate} \{sound.left.length} \{sound.right.length}")
+    print(farthest(sound.left, 440.0, 0.5) < 0.04)
+    print(farthest(sound.right, 660.0, 0.25) < 0.04)
+    let Ok(once) = Mp3File.open(data.copy()) else {
+        return 5
+    }
+    let Ok(again) = Mp3File.open(data.copy(), again: true) else {
+        return 6
+    }
+    print("\{starts(once, 100)} \{starts(again, 100) > 2}")
+    let mut played = 0
+    for round in 0..300 {
+        if let Ok(_) = Mp3File.sound(damaged(data, round)) {
+            played += 1
+        }
+    }
+    print(played > 0 && played < 300)
+    let Ok(mono) = readFileBytes("mono.mp3") else {
+        return 3
+    }
+    let Ok(one) = Mp3File.sound(mono.copy()) else {
+        return 4
+    }
+    print("\{one.left.length} \{one.right.length} \{farthest(one.left, 440.0, 0.5) < 0.04}")
+    // A file that goes from one channel to two.
+    let mut both = mono
+    for byte in data {
+        both.push(byte)
+    }
+    let Ok(joined) = Mp3File.sound(both) else {
+        return 7
+    }
+    print(joined.right.length == joined.left.length && joined.left != joined.right)
+    // One frame of 24 bytes, which ends within the encoder's note.
+    let mut small: Array<UInt8> = [255, 243, 20, 0]
+    for _ in 0..17 {
+        small.push(0)
+    }
+    for byte in "Info".bytes() {
+        small.push(byte)
+    }
+    match Mp3File.sound(small) {
+        Ok(short) => print(short.left.length),
+        Err(why) => print("\{why}"),
+    }
+    match Mp3File.open([1, 2, 3]) {
+        Ok(_) => print("read"),
+        Err(why) => print("\{why}"),
+    }
+    return 0
+}
