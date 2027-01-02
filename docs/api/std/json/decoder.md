@@ -259,6 +259,15 @@ The value of the member `key` of the object at the cursor, a string's text or
 the number or keyword as written, and `""` if it has none. The cursor
 stays, unless the document is refused on the way.
 
+## pushTag
+
+```vyrn
+fn pushTag(p: modify JsonReader, iss: modify Array<Issue>, path: String, key: String, expected: String, tag: String) -> Unit
+```
+
+Records why the tag `tag`, as `tagAt` answers it, names no member of the union at
+the cursor: the field `key` at `path` is missing or is none of `expected`.
+
 ## takeIssues
 
 ```vyrn

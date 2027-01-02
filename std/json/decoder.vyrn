@@ -318,6 +318,34 @@ export fn tagAt(p: modify JsonReader, key: String) -> String {
     return tag
 }
 
+/// Records why the tag `tag`, as `tagAt` answers it, names no member of the union at
+/// the cursor: the field `key` at `path` is missing or is none of `expected`.
+export fn pushTag(
+    p: modify JsonReader,
+    iss: modify Array<Issue>,
+    path: String,
+    key: String,
+    expected: String,
+    tag: String,
+) -> Unit {
+    if tag != "" {
+        pushType(iss, path, expected, "`\{tag}`")
+        return
+    }
+    let at = p.pos
+    let depth = p.depth
+    if seekMember(p, key) {
+        let k = jr.jsonKindAt(p)
+        pushType(iss, path, expected, if k == '"' { "an empty string" } else { jr.jsonKindName(k) })
+    } else {
+        pushMissing(iss, path, key)
+    }
+    if jr.jsonRefused(p) == false {
+        p.pos = at
+        p.depth = depth
+    }
+}
+
 /// Moves `iss[base..]` out, in order: a record puts its members' Issues back
 /// in declaration order with `putIssues`.
 export fn takeIssues(iss: modify Array<Issue>, base: Int64) -> Array<Issue> {
@@ -1111,11 +1139,7 @@ gen fn jsonTaggedBody(t: TypeArg, i: Int64) -> Code {
     }
     let other = vyrn"""
         let at = VyrnVd_fieldPath(VyrnRd_pathAt(path, seg, idx), \{n.predicate})
-        if tag == "" {
-            VyrnRd_pushMissing(iss, at, \{n.predicate})
-        } else {
-            VyrnRd_pushType(iss, at, \{expected}, "`" + tag + "`")
-        }
+        VyrnRd_pushTag(p, iss, at, \{n.predicate}, \{expected}, tag)
         VyrnRd_skipValue(p)
         """
     return vyrn"""
