@@ -317,6 +317,15 @@ static void no_delay(sock_t s) {
     setsockopt(s, IPPROTO_TCP, TCP_NODELAY, (const char*)&on, sizeof on);
 }
 
+/* Whether `s` is connected to itself: the system gave it the port it asked for,
+   where nothing listens, as its own. */
+static int to_itself(sock_t s) {
+    union address own = {0}, peer = {0};
+    socklen_t n = sizeof own, m = sizeof peer;
+    return !getsockname(s, &own.any, &n) && !getpeername(s, &peer.any, &m) && own.any.sa_family != AF_UNIX &&
+           n == m && !memcmp(&own, &peer, n);
+}
+
 static int op_connect(struct op* q, struct span* f) {
     union address a;
     socklen_t n = address(q, f[1], f[2], &a);
@@ -353,6 +362,7 @@ static int op_connect(struct op* q, struct span* f) {
         if (goes_on) return wait_for(q, s, POLLOUT);
         if (!done) return failed_as(q, e);
     }
+    if (to_itself(s)) return refuse(q, "refused", "nothing listens there");
     q->end = NULL;
     q->undo = undo_open;
     if (a.any.sa_family != AF_UNIX) no_delay(s);

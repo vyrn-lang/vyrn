@@ -515,6 +515,7 @@ impl Sockets {
                     Err(e) if unix_queue_full(&e, &a) => pause(Act::Connect(s, a)),
                     Err(e) if connecting(&e) => wait(fd(&s), For::Room, Act::Connect(s, a)),
                     Err(e) if !connected(&e) => Step::done(failed(&e)),
+                    _ if to_itself(&s) => Step::done(refusal("refused", "nothing listens there")),
                     _ => {
                         let _ = s.set_tcp_nodelay(true);
                         let id = self.hold(Handle::Stream(Stream {
@@ -984,6 +985,14 @@ fn connecting(e: &Error) -> bool {
 /// Whether `e` says that the socket is connected already.
 fn connected(e: &Error) -> bool {
     e.raw_os_error() == Some(CONNECT.1)
+}
+
+/// Whether `s` is connected to itself: the system gave it the port it asked for, where
+/// nothing listens, as its own.
+fn to_itself(s: &Socket) -> bool {
+    let of = |a: std::io::Result<SockAddr>| a.ok().and_then(|a| a.as_socket());
+    let own = of(s.local_addr());
+    own.is_some() && own == of(s.peer_addr())
 }
 
 /// Whether a Unix socket's server has too many connections waiting, for which

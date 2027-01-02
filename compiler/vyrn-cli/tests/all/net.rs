@@ -295,3 +295,36 @@ fn main() -> Int64 {
         "from 127.0.0.1\ntrue\n",
     );
 }
+
+/// A port of this machine where nothing listens takes no connection, though the system may give a
+/// socket that asks for it that very port. Linux gives even ones to a connection.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_connection_is_never_with_itself() {
+    both_say(
+        "net-itself",
+        r#"import { print } from "std/io"
+import { Connection, Listener, NetError } from "std/sockets"
+fn free() -> Int64 {
+    for port in 20000..30000 {
+        if let Ok(l) = await Listener.open("127.0.0.1", 2 * port) {
+            return l.port
+        }
+    }
+    return 0
+}
+fn main() -> Int64 {
+    let port = await free()
+    let mut open = 0
+    for _ in 0..80000 {
+        if let Ok(_) = await Connection.open("127.0.0.1", port) {
+            open = open + 1
+        }
+    }
+    print("\{open}")
+    return 0
+}
+"#,
+        "0\n",
+    );
+}
