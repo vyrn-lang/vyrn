@@ -170,6 +170,11 @@ fn mostDepth() -> Int64 {
     return 32
 }
 
+/// The largest length of a text or a list: more than memory holds.
+fn mostCount() -> Int64 {
+    return 4294967295
+}
+
 /// Reads the answer at offset `off`, and moves `off` past it.
 fn reply(line: modify Line, off: modify Int64, depth: Int64) -> Result<RedisReply, RedisError> {
     let from = off
@@ -195,7 +200,7 @@ fn reply(line: modify Line, off: modify Int64, depth: Int64) -> Result<RedisRepl
     if n == -1 && (kind == '$' || kind == '*') {
         return Ok(RedisNone)
     }
-    if n < 0 || depth > mostDepth() {
+    if n < 0 || n > mostCount() || depth > mostDepth() {
         return Err(strange())
     }
     if kind == '$' {
@@ -909,4 +914,19 @@ test "the commands of many tasks leave together, and a cancelled one takes nothi
     db.close()
     // 20 tasks ask 10 times: far fewer pieces than their 200 commands.
     assert(await join(server) < 100)
+}
+
+test "a length that no memory holds is an error" {
+    for length in ["4294967296", "9223372036854775797", "9223372036854775807", "-2"] {
+        let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+            panic("no port")
+        }
+        let db = Redis.at("redis://127.0.0.1:\{l.port}", 1)
+        let server = fork serving(l, ["+PONG\r\n", "$\{length}\r\nab\r\n"])
+        assertEq(
+            shown(await db.command(["GET", "k"])),
+            "the server does not speak the Redis protocol",
+        )
+        cancel(server)
+    }
 }

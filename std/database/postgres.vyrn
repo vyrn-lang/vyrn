@@ -38,7 +38,7 @@ import {
 import {
     Running, Seat, SpeaksSql, changed, faultOf, held, queried, seatOf,
 } from "std/database/pool"
-import { join, timeout } from "std/task"
+import { cancel, join, timeout } from "std/task"
 import { monotonic } from "std/time"
 import {
     Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire,
@@ -115,13 +115,17 @@ fn textAt(b: Array<UInt8>, from: Int64) -> String {
     return String.fromBytesOr(b.slice(from, to), "")
 }
 
+fn strange() -> SqlError {
+    return SqlOffline("the server does not speak the PostgreSQL protocol")
+}
+
 /// Takes the next message, once the whole of it came.
 fn next(line: modify Line) -> Result<Message, SqlError> {
     let head = await line.came.need(line.wire, 5)
     online(head)?
     let size = int32At(line.came.bytes, line.came.at + 1)
     if size < 4 {
-        return Err(SqlOffline("the server does not speak the PostgreSQL protocol"))
+        return Err(strange())
     }
     let whole = await line.came.need(line.wire, size + 1)
     online(whole)?
@@ -362,10 +366,10 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
                 for kind in kinds {
                     let size = int32At(line.came.bytes, i)
                     i = i + 4
-                    if size < 0 {
-                        cells.push(SqlNull)
-                    } else if i + size > m.to {
+                    if i > m.to || size > m.to - i {
                         return Err(SqlOffline("the server sent a row that ends early"))
+                    } else if size < 0 {
+                        cells.push(SqlNull)
                     } else {
                         cells.push(valueAt(line.came.bytes, i, i + size, kind))
                         i = i + size
@@ -376,10 +380,12 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
                 let mut i = m.from + 2
                 for _ in 0..int16At(line.came.bytes, m.from) {
                     let name = textAt(line.came.bytes, i)
-                    i = i + name.byteLength + 1
+                    i = i + name.byteLength + 19
+                    if i > m.to {
+                        return Err(strange())
+                    }
                     columns.push(name)
-                    kinds.push(int32At(line.came.bytes, i + 6))
-                    i = i + 18
+                    kinds.push(int32At(line.came.bytes, i - 12))
                 }
             }
             'C' => {
@@ -542,12 +548,16 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
     let nonce = base64Encode(randomBytes(18))
     let mut server: Array<UInt8> = []
     let mut proved = false
+    let mut welcome = false
     while true {
         let m = await next(line)?
         if m.kind == 'E' {
             return Err(refusal(line.came.bytes, m))
         }
         if m.kind == 'Z' && m.to > m.from {
+            if !welcome {
+                return Err(strange())
+            }
             line.state = line.came.bytes[m.from]
             return Ok(true)
         }
@@ -566,6 +576,7 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
                 if server.length > 0 && !proved {
                     return Err(SqlOffline("the server did not prove that it knows the password"))
                 }
+                welcome = true
                 continue
             }
             3 => {
@@ -666,7 +677,7 @@ fn secured(wire: consume any Wire, p: Place) -> Result<any Wire, SqlError> {
     // else, who hopes to have it read as if it were encrypted.
     let said = online(await wire.read(65536))?
     if said.length != 1 {
-        return Err(SqlOffline("the server does not speak the PostgreSQL protocol"))
+        return Err(strange())
     }
     if said[0] == 'S' {
         return online(await wire.encrypted(p.host, p.roots))
@@ -987,4 +998,58 @@ test "a query that its task gave up is stopped on the server" {
         return
     }
     assertEq(hexEncode(heard ?? []), "0000001004d2162e0000000701020304")
+}
+
+/// A server that answers the login of each client with `hello` and its query
+/// with `says`.
+fn saying(l: consume Listener, hello: consume Array<UInt8>, says: consume Array<UInt8>) -> Int64 {
+    while true {
+        let Ok(c) = await l.accept() else {
+            break
+        }
+        for b in [hello.copy(), says.copy()] {
+            let _ = await c.read(4096)
+            let _ = await c.write(b)
+        }
+    }
+    return 0
+}
+
+/// What a query answers if the server says `says` to it, and `hello` before.
+fn answeredBy(hello: consume Array<UInt8>, says: consume Array<UInt8>) -> String {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        return "no port"
+    }
+    let db = Postgres.at("postgres://ada:pw@127.0.0.1:\{l.port}/app", 1)
+    let server = fork saying(l, hello, says)
+    let r = await db.query(sql"SELECT 1")
+    cancel(server)
+    return match r {
+        Ok(rows) => "\{rows.length} rows",
+        Err(e) => e.toString(),
+    }
+}
+
+test "a message shorter than it says is an error" {
+    let strange = "the server does not speak the PostgreSQL protocol"
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'Z', ['I'])
+    let names: Array<Array<UInt8>> = [[], [0, 1], [0, 1, 'n'], [255, 255, 'n', 0, 0, 0]]
+    for body in names {
+        let mut says: Array<UInt8> = []
+        put(says, 'T', body.copy())
+        put(says, 'Z', ['I'])
+        assertEq(await answeredBy(hello.copy(), says), strange)
+    }
+    let mut says: Array<UInt8> = []
+    put(says, 'T', [0, 1, 'n', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 0, 0, 0, 0, 0, 0])
+    put(says, 'D', [0, 1])
+    // What follows would read as the size of a value that is NULL.
+    says.append([255, 255, 255, 255])
+    assertEq(await answeredBy(hello.copy(), says), "the server sent a row that ends early")
+    // A server that skips its proof has let nobody in.
+    let mut early: Array<UInt8> = []
+    put(early, 'Z', ['I'])
+    assertEq(await answeredBy(early, []), strange)
 }
