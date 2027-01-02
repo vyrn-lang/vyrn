@@ -1003,7 +1003,7 @@ gen fn mfPattern(
 
 /// A `.match` as an `if` chain. A number tries its integer keys first, then the
 /// language's plural category, then `*`: a category with no variant falls to `*`, not
-/// `other`. A `:string` selector compares its keys.
+/// `other`. Under `select=exact` no category holds. A `:string` selector compares its keys.
 gen fn mfMatch(
     t: mf.I18nMatcher,
     m: Message,
@@ -1026,7 +1026,7 @@ gen fn mfMatch(
             named.push(arm(vyrn"\{v} == \{k}", body))
         } else if let Some(n) = Int64.parse(k) {
             exact.push(arm(vyrn"__exact == \{n.toString()}", body))
-        } else {
+        } else if option(d.opts, "select", "plural") != "exact" {
             named.push(arm(vyrn"__category == \{k}", body))
         }
     }
@@ -2014,6 +2014,15 @@ test "a number tries its integer keys, then the plural category" {
     )
     assert(code.contains("if __exact == \"1\""))
     assert(code.contains("else if __category == \"few\""))
+}
+
+test "select=exact reads no plural category" {
+    let code = bodyText(
+        ".input {$n :number select=exact}\n.match $n\none {{x}}\nother {{z}}\n2 {{y}}\n* {{w}}",
+        false,
+    )
+    assert(code.contains("if __exact == \"2\""))
+    assert(!code.contains("__category"))
 }
 
 test "tags nest, and each fills its own array" {
