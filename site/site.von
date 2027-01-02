@@ -284,6 +284,7 @@ Site {
                         "graphics/gltf",
                         "graphics/gltf-file",
                         "graphics/model",
+                        "graphics/model-drawing",
                         "graphics/transform",
                         "graphics/vector",
                         "graphics/window",
