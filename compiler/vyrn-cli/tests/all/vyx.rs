@@ -708,7 +708,7 @@ fn a_string_given_to_v_html_is_refused_at_the_attribute() {
     let (ok, err) = run_app(&dir);
     assert!(!ok, "a String is not markup:\n{err}");
     assert!(
-        err.contains("Widget.vyx:6:14: argument expects Markup, found String"),
+        err.contains("Widget.vyx:6:14: field `value` of `Raw` expects Markup, found String"),
         "{err}"
     );
 }

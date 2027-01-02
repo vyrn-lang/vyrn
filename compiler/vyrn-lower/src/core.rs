@@ -1213,7 +1213,7 @@ fn islanded(program: &Program) -> bool {
 /// rule the node breaks (an operator, a field, a construction, a variant, a
 /// record literal, or a call's arity, type arguments and arguments).
 /// `islanded` says whether the island check reads the pattern of `=~`.
-fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -> Vec<Said> {
+fn judged<'e>(facts: &NodeTypes<'e>, own: &Ownership, sp: &Speech, islanded: bool) -> Vec<Said> {
     let decls = own.proto.types();
     let recorded = |e: &Expr| facts.types.get(&e.id()).filter(|t| **t != Type::Err);
     let resolved = |e: &Expr| recorded(e).map(|t| vyrn_frontend::types::resolve(t, decls));
@@ -1275,7 +1275,8 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             _ => None,
         }
     };
-    let refusal = |e: &Expr| -> Option<Rule> {
+    // Also answers the part of the node that the refusal is about, where it is about one.
+    let refusal = |e: &'e Expr, part: &mut Option<&'e Expr>| -> Option<Rule> {
         if let Expr::Binary {
             op: BinOp::Shl | BinOp::Shr,
             rhs,
@@ -1363,7 +1364,8 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 let Some(declared) = declared else {
                     return Some(rule!(NotRecordType, name));
                 };
-                for (k, (field, _)) in fields.iter().enumerate() {
+                for (k, (field, v)) in fields.iter().enumerate() {
+                    *part = Some(v);
                     if !declared.iter().any(|f| &f.name == field) {
                         return Some(rule!(RecordNoField, name, field));
                     }
@@ -1371,6 +1373,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                         return Some(rule!(FieldSetTwice, field));
                     }
                 }
+                *part = None;
                 fields
                     .iter()
                     .try_for_each(|(_, v)| recorded(v).map(|_| ()))?;
@@ -1421,6 +1424,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                             let shown = DeclName(&d.shown);
                             match i.checked_sub(dot) {
                                 Some(k) => {
+                                    *part = Some(a);
                                     rule!(FnValueArgType, name = shown, arg = k + 1, pty, aty)
                                 }
                                 None => rule!(ReceiverType, shown, pty, aty),
@@ -1434,7 +1438,15 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
     facts
         .exprs
         .iter()
-        .filter_map(|(e, line)| Some(Said::of(*line as usize, e, refusal(e)?)))
+        .filter_map(|(e, line)| {
+            let mut part = None;
+            let rule = refusal(e, &mut part)?;
+            let line = *line as usize;
+            Some(match part {
+                Some(p) => Said::part(line, e, p, rule),
+                None => Said::of(line, e, rule),
+            })
+        })
         .collect()
 }
 
@@ -14704,7 +14716,9 @@ fn typed(
     found.sort_by_key(|s| s.line);
     let refused = !found.is_empty() || !unshown.is_empty();
     out.extend(found.into_iter().map(|s| {
-        let mut d = Diagnostic::refusal(s.line, s.col(), "check", s.rule).in_file(file.clone());
+        let mut d = Diagnostic::refusal(s.line, s.col(), "check", s.rule.clone())
+            .in_file(file.clone())
+            .at(s.col(), s.end());
         d.name_union(&program.type_decls);
         d.speak(&program.spellings);
         d

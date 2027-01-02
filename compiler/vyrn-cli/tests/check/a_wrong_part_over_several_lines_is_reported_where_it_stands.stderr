@@ -1,0 +1,5 @@
+a_wrong_part_over_several_lines_is_reported_where_it_stands.vyrn:15:14: field `age` of `Page` expects Int64, found String
+a_wrong_part_over_several_lines_is_reported_where_it_stands.vyrn:22:15: "" does not satisfy `Name` (predicate `where value.byteLength > 0` is false)
+a_wrong_part_over_several_lines_is_reported_where_it_stands.vyrn:29:14: record `Page` has no field `aeg`
+a_wrong_part_over_several_lines_is_reported_where_it_stands.vyrn:37:9: `first` argument 3 expects Int64, found String
+a_wrong_part_over_several_lines_is_reported_where_it_stands.vyrn:45:13: `Array.slice` argument 2 expects Int64, found String

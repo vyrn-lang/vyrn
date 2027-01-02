@@ -4863,6 +4863,13 @@ impl Expr {
         slot!(self, &).end()
     }
 
+    /// The line the expression starts on and its columns there, the last one 0 where it ends on
+    /// another line; `None` for one the parser did not build.
+    pub fn span(&self) -> Option<(usize, usize, usize)> {
+        let ((line, col), (last, end)) = (self.start(), self.end());
+        (line > 0).then(|| (line, col, if last == line { end } else { 0 }))
+    }
+
     /// Sets where the expression ends, unless it has an end already.
     pub fn ends(&mut self, at: (usize, usize)) {
         slot!(self, &mut).ends(at)

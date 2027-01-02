@@ -4469,7 +4469,7 @@ fn a_checker_refusal_hides_no_typed_refusal_before_it() {
                print(f(3))\n    print(g(3))\n    return 0\n}\nimport { print } from \"std/io\"\n";
     assert_eq!(
         refused_src("trap-b8", src),
-        "main.vyrn:6:11: `f` argument 1 expects String, found Int64\n\
+        "main.vyrn:6:13: `f` argument 1 expects String, found Int64\n\
          main.vyrn:7:11: call to unknown function `g`\n"
     );
 }
@@ -4481,7 +4481,7 @@ fn a_protocol_refusal_hides_no_typed_refusal_of_its_body() {
                print(f(3))\n    print(\"abcd\".len())\n    return 0\n}\nimport { print } from \"std/io\"\n";
     assert_eq!(
         refused_src("trap-base6", src),
-        "main.vyrn:10:11: `f` argument 1 expects String, found Int64\n\
+        "main.vyrn:10:13: `f` argument 1 expects String, found Int64\n\
          main.vyrn:11:18: String does not implement protocol `Sized` (needed for `.len(..)`)\n"
     );
 }
@@ -4494,7 +4494,7 @@ fn a_use_of_a_refused_binding_states_nothing() {
     assert_eq!(
         refused_src("trap-err-uses", src),
         "main.vyrn:6:13: call to unknown function `g`\n\
-         main.vyrn:11:11: `f` argument 1 expects String, found Int64\n"
+         main.vyrn:11:13: `f` argument 1 expects String, found Int64\n"
     );
 }
 

@@ -1,1 +1,1 @@
-call_stringfrombytes.vyrn:1:30: `stringFromBytes` argument 1 expects Array<UInt8>, found String
+call_stringfrombytes.vyrn:1:46: `stringFromBytes` argument 1 expects Array<UInt8>, found String

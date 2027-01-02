@@ -1,0 +1,52 @@
+// A wrong field or argument is reported at its own line and column, whatever lines its record
+// or call is written over.
+
+type Name = String where value.byteLength > 0
+
+type Page = { name: Name, age: Int64 }
+
+fn first<T>(xs: Array<T>, name: Name, at: Int64) -> Int64 {
+    return at
+}
+
+fn field() -> Page {
+    return Page {
+        name: "a",
+        age: "x",
+    }
+}
+
+fn rule() -> Page {
+    return Page {
+        age: 1,
+        name: "",
+    }
+}
+
+fn unknown() -> Page {
+    return Page {
+        name: "a",
+        aeg: 3,
+    }
+}
+
+fn argument() -> Int64 {
+    return first(
+        [1],
+        "a",
+        "b",
+    )
+}
+
+fn member(xs: Array<Int64>) -> Int64 {
+    return xs
+        .slice(
+            0,
+            "a",
+        )
+        .length
+}
+
+fn main() -> Int64 {
+    return 0
+}

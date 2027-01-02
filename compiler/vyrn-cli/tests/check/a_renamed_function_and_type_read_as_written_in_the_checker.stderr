@@ -1,5 +1,5 @@
 a_renamed_function_and_type_read_as_written_in_the_checker.vyrn:7:0: `c` declared Cfg but initializer is Int64
-a_renamed_function_and_type_read_as_written_in_the_checker.vyrn:8:26: `helper` argument 1 expects Int64, found String
+a_renamed_function_and_type_read_as_written_in_the_checker.vyrn:8:33: `helper` argument 1 expects Int64, found String
 a_renamed_function_and_type_read_as_written_in_the_checker.vyrn:9:24: return type mismatch: expected Cfg, found Int64
 a_renamed_function_and_type_read_as_written_in_the_checker.vyrn:10:26: `helper` expects 1 argument(s), got 2
 a_renamed_function_and_type_read_as_written_in_the_checker.vyrn:12:26: array elements must share a type: expected Cfg, found Int64

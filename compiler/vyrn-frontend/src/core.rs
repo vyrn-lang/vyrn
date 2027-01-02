@@ -1385,6 +1385,7 @@ impl<'a> Iterator for Rows<'a> {
 pub struct Said {
     pub line: usize,
     col: usize,
+    end: usize,
     pub rule: Rule,
 }
 
@@ -1400,6 +1401,11 @@ impl Said {
         self.col
     }
 
+    /// The column past the part it is about, 0 where that is the token at `col`.
+    pub fn end(&self) -> usize {
+        self.end
+    }
+
     /// `rule` at `line`, on the name `e` spells when `e` starts on that line,
     /// else where `e` starts when that is on `line`. A callee with no spelling
     /// of its own (`@at`, whose column is its `]`) spells none.
@@ -1411,18 +1417,41 @@ impl Said {
             (l, col) if l == line => col,
             _ => 0,
         };
-        Said { line, col, rule }
+        Said {
+            line,
+            col,
+            end: 0,
+            rule,
+        }
+    }
+
+    /// `rule` about `part` of the node it is stated at, which starts on `line`.
+    pub fn part(line: usize, node: &crate::ast::Expr, part: &crate::ast::Expr, rule: Rule) -> Said {
+        let Some((line, col, end)) = part.span() else {
+            return Said::of(line, node, rule);
+        };
+        Said {
+            line,
+            col,
+            end,
+            rule,
+        }
     }
 
     /// `rule` at `line` on the name spelled at 1-based column `col`, as a
     /// binder or an assignment records it; 0 is the whole line.
     pub fn at(line: usize, col: usize, rule: Rule) -> Said {
-        Said { line, col, rule }
+        Said {
+            line,
+            col,
+            end: 0,
+            rule,
+        }
     }
 
     /// `rule` about the whole of `line`: a construct that spells no name.
     pub fn line(line: usize, rule: Rule) -> Said {
-        Said { line, col: 0, rule }
+        Said::at(line, 0, rule)
     }
 }
 

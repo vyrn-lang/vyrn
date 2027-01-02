@@ -1,4 +1,4 @@
-a_record_of_c_fits_no_other_record.vyrn:12:11: `plain` argument 1 expects pair, found color
-a_record_of_c_fits_no_other_record.vyrn:13:11: `one` argument 1 expects red, found color
-a_record_of_c_fits_no_other_record.vyrn:14:11: `own` argument 1 expects color, found pair
+a_record_of_c_fits_no_other_record.vyrn:12:17: `plain` argument 1 expects pair, found color
+a_record_of_c_fits_no_other_record.vyrn:13:15: `one` argument 1 expects red, found color
+a_record_of_c_fits_no_other_record.vyrn:14:15: `own` argument 1 expects color, found pair
 a_record_of_c_fits_no_other_record.vyrn:15:29: array elements must share a type: expected pair, found color

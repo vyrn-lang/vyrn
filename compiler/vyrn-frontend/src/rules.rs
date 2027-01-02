@@ -1365,6 +1365,8 @@ rules! {
     StateLiteralInline { name, found, want }
         "`{name}` is module state of type {found}, an array of fixed length, and this use needs {want}"
         fix "write its type: `let {name}: {want} = ..`";
+    FieldExpected { owner, field, pty, aty }
+        "field `{field}` of `{owner}` expects {pty}, found {aty}";
     ArgExpected { pty, aty } "argument expects {pty}, found {aty}";
     ArrayOpReceiver { op } "`{op}` needs a plain array variable as its receiver";
     GenImpure { name, reason } "`gen fn {name}` is not comptime-pure: it {reason} ({HINT})";

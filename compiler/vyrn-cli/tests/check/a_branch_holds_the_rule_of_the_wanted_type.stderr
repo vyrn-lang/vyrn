@@ -1,6 +1,6 @@
 a_branch_holds_the_rule_of_the_wanted_type.vyrn:11:0: "other" does not satisfy `Tone` (predicate `where value =~ "soft|solid"` is false)
 a_branch_holds_the_rule_of_the_wanted_type.vyrn:15:0: "bad" does not satisfy `Tone` (predicate `where value =~ "soft|solid"` is false)
 a_branch_holds_the_rule_of_the_wanted_type.vyrn:22:0: "soa" (a possible value of this interpolation) does not satisfy `Tone` (predicate `where value =~ "soft|solid"` is false)
-a_branch_holds_the_rule_of_the_wanted_type.vyrn:27:13: "nope" does not satisfy `Tone` (predicate `where value =~ "soft|solid"` is false)
-a_branch_holds_the_rule_of_the_wanted_type.vyrn:28:13: 40 does not satisfy `Small` (predicate `where 0 <= value && value < 10` is false)
+a_branch_holds_the_rule_of_the_wanted_type.vyrn:27:18: "nope" does not satisfy `Tone` (predicate `where value =~ "soft|solid"` is false)
+a_branch_holds_the_rule_of_the_wanted_type.vyrn:28:18: 40 does not satisfy `Small` (predicate `where 0 <= value && value < 10` is false)
 a_branch_holds_the_rule_of_the_wanted_type.vyrn:30:0: 50 does not satisfy `Small` (predicate `where 0 <= value && value < 10` is false)

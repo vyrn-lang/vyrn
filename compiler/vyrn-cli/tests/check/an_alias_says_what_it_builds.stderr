@@ -1,2 +1,2 @@
-an_alias_says_what_it_builds.vyrn:11:17: type parameter `N` is both 2 and 3
-an_alias_says_what_it_builds.vyrn:12:12: `area` argument 1 expects Circle<Float64>, found Small
+an_alias_says_what_it_builds.vyrn:11:30: type parameter `N` is both 2 and 3
+an_alias_says_what_it_builds.vyrn:12:17: `area` argument 1 expects Circle<Float64>, found Small

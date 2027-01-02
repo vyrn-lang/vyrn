@@ -44,20 +44,21 @@ macro_rules! cerr_at {
     }};
 }
 
-/// `d` as the mismatch of argument `i` of `callee`, where it is the one
-/// [`Checker::unify`] states with no callee to name.
-fn argued(d: Diagnostic, callee: &str, i: usize) -> Diagnostic {
+/// `d` as the mismatch of argument `i` of `callee`, or of the receiver where `i` is `None`, if it
+/// is the one [`Checker::unify`] states with no callee to name.
+fn argued(d: Diagnostic, callee: &str, i: Option<usize>) -> Diagnostic {
     match d.rule {
-        Some(Rule::ArgExpected { pty, aty }) => {
-            cerr!(
+        Some(Rule::ArgExpected { pty, aty }) => match i {
+            Some(i) => cerr!(
                 d.line,
                 FnValueArgType,
                 name = DeclName(callee),
                 arg = i + 1,
                 pty,
                 aty
-            )
-        }
+            ),
+            None => cerr!(d.line, ReceiverType, shown = DeclName(callee), pty, aty),
+        },
         _ => d,
     }
 }
@@ -76,6 +77,17 @@ fn under_arithmetic<'t>(tys: impl Iterator<Item = &'t Type>, p: impl Fn(&str) ->
         });
     }
     found
+}
+
+/// `d`, which states the whole of `line`, at the part `e` of the construct there that it is
+/// about.
+fn on_part(d: Diagnostic, line: usize, e: &Expr) -> Diagnostic {
+    match e.span() {
+        Some((at, col, end)) if d.col == 0 && d.line == line && d.file.is_none() => {
+            Diagnostic { line: at, ..d }.at(col, end)
+        }
+        _ => d,
+    }
 }
 
 /// The line a `cerr!` was given, by value: a node matched by reference hands
@@ -7395,11 +7407,20 @@ impl<'a> Checker<'a> {
             let field_ty = crate::types::substitute(&field.ty, &pairs[..]);
             let fty = crate::types::substitute(&field_ty, &subst);
             let vty = self.expr(value, scope, Some(&fty), fn_ret)?;
-            self.unify(&field_ty, &vty, &mut subst, line)?;
+            let on_value = |d| on_part(d, line, value);
+            self.unify(&field_ty, &vty, &mut subst, line)
+                .map_err(|d| match d.rule {
+                    Some(Rule::ArgExpected { pty, aty }) => {
+                        let owner = name.to_string();
+                        cerr!(line, FieldExpected, owner, field = field.name, pty, aty)
+                    }
+                    _ => d,
+                })
+                .map_err(on_value)?;
             // A value that echoes the open parameter (`[]` as `Array<T>`)
             // settles nothing.
             subst.retain(|_, arg| !self.mentions_open_param(arg));
-            self.prove_coercion(value, &fty, line)?;
+            self.prove_coercion(value, &fty, line).map_err(on_value)?;
             self.prove_string_interpolation(value, &fty, scope, fn_ret, line)?;
         }
         if rfields.iter().any(|f| !provided.contains(&f.name)) {
@@ -9182,9 +9203,11 @@ impl<'a> Checker<'a> {
                 for (i, (arg, pty)) in args.iter().zip(&ptys).enumerate() {
                     let aty = self.expr(arg, scope, Some(pty), fn_ret)?;
                     if !self.coercible(&aty, pty) {
-                        return Err(cerr!(line, FnValueArgType, name, arg = i + 1, pty, aty));
+                        let d = cerr!(line, FnValueArgType, name, arg = i + 1, pty, aty);
+                        return Err(on_part(d, line, arg));
                     }
-                    self.prove_coercion(arg, pty, line)?;
+                    self.prove_coercion(arg, pty, line)
+                        .map_err(|d| on_part(d, line, arg))?;
                 }
                 self.acc.borrow_mut().stored.through.insert(node);
                 return Ok((*ret).clone());
@@ -10796,6 +10819,12 @@ impl<'a> Checker<'a> {
             }
             self.judged()
         };
+        // A receiver is before the name the refusal is at.
+        let before = usize::from(d.dot || recv.is_some());
+        let on_arg = |said: Diagnostic, i: usize| match i.checked_sub(before) {
+            None => argued(said, shown, None),
+            i_after => on_part(argued(said, shown, i_after), line, &args[i]),
+        };
         if params.len() != args.len() {
             return refused();
         }
@@ -10882,11 +10911,13 @@ impl<'a> Checker<'a> {
                     atys[i] = aty;
                     continue;
                 }
-                (self.unify(pty, &aty, &mut subst, line)).map_err(|d| argued(d, shown, i))?;
+                (self.unify(pty, &aty, &mut subst, line)).map_err(|d| on_arg(d, i))?;
                 // Proved against the solved type, so `f(0)` against a
                 // parameter already pinned to a validated type is refused here.
-                self.prove_coercion(arg, &want, line)?;
-                self.prove_clause((d.key, shown), i, arg, line)?;
+                self.prove_coercion(arg, &want, line)
+                    .map_err(|d| on_arg(d, i))?;
+                self.prove_clause((d.key, shown), i, arg, line)
+                    .map_err(|d| on_arg(d, i))?;
                 self.prove_string_interpolation(arg, &want, scope, fn_ret, line)?;
                 atys[i] = aty;
             }
@@ -11029,8 +11060,7 @@ impl<'a> Checker<'a> {
                     && under_arithmetic(std::iter::once(pty), |_| true);
                 if held {
                     let mut solved = subst.clone();
-                    (self.unify(pty, &atys[i], &mut solved, line))
-                        .map_err(|d| argued(d, shown, i))?;
+                    (self.unify(pty, &atys[i], &mut solved, line)).map_err(|d| on_arg(d, i))?;
                 }
             }
             // A parameter nothing fixed takes its default.
@@ -11074,8 +11104,7 @@ impl<'a> Checker<'a> {
             for (i, pty) in params.iter().enumerate().filter(|_| moved) {
                 if !matches!(pty, Type::Fn(..)) && !matches!(atys[i], Type::Err) {
                     let mut solved = subst.clone();
-                    (self.unify(pty, &atys[i], &mut solved, line))
-                        .map_err(|d| argued(d, shown, i))?;
+                    (self.unify(pty, &atys[i], &mut solved, line)).map_err(|d| on_arg(d, i))?;
                 }
             }
             let mut unfixed: Vec<&str> = Vec::new();
@@ -11262,8 +11291,10 @@ impl<'a> Checker<'a> {
                     if !self.coercible(&aty, pty) {
                         return refused();
                     }
-                    self.prove_coercion(arg, pty, line)?;
-                    self.prove_clause((d.key, shown), i, arg, line)?;
+                    self.prove_coercion(arg, pty, line)
+                        .map_err(|d| on_arg(d, i))?;
+                    self.prove_clause((d.key, shown), i, arg, line)
+                        .map_err(|d| on_arg(d, i))?;
                     self.prove_string_interpolation(arg, pty, scope, fn_ret, line)?;
                     aty
                 }
@@ -11333,7 +11364,7 @@ impl<'a> Checker<'a> {
             }
             (self.unify_at(&ret, vret, false, subst, line))
                 .map(|()| true)
-                .map_err(|d| argued(d, callee, i))
+                .map_err(|d| argued(d, callee, Some(i)))
         };
         let value_matches = |vptys: &[Type],
                              vret: &Type,

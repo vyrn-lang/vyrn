@@ -4,5 +4,5 @@ a_value_enters_an_any_protocol_by_its_impl.vyrn:20:12: return type mismatch: exp
   fix: ask it through a member of `Area`: an `any Area` does not turn back into its type
 a_value_enters_an_any_protocol_by_its_impl.vyrn:24:9: `none` declared any Area but initializer is String
   fix: write `impl Area for String`: a type enters `any Area` by its impl of `Area`
-a_value_enters_an_any_protocol_by_its_impl.vyrn:26:12: `list` argument 1 expects Array<any Area>, found Array<B>
+a_value_enters_an_any_protocol_by_its_impl.vyrn:26:17: `list` argument 1 expects Array<any Area>, found Array<B>
   fix: build the Array<any Area> from its values: a value enters `any Area` by itself, never inside another
