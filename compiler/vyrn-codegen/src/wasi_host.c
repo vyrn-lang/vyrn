@@ -1001,6 +1001,13 @@ static void wake(int64_t id, u64 payload) {
 #endif
 
 #ifdef VYRN_OPS
+/* How many replies may come before a timer that is due. They come first, because
+   a reply that arrived in time is no timeout. But one client that sends without
+   a stop would hold up every timer. After as many, replies and overdue timers
+   take turns. The twin is `LATE` in `wasmrun.rs`. */
+#define LATE 128
+static uint32_t g_late;
+
 /* Waits for the first reply until the earliest timer is due; with one, `now`
    becomes its arrival and the module gets it as a String it owns. Returns 0
    when the timer came first. */
@@ -1011,6 +1018,14 @@ static int deliver_reply(void) {
         for (uint32_t i = 1; i < g_ndue; i++)
             if (g_due[i].at < at) at = g_due[i].at;
         ms = at > real ? (int64_t)(at - real) : 0;
+    }
+    if (ms != 0) {
+        g_late = 0;
+    } else if (g_late == LATE) {
+        g_late--;
+        return 0;
+    } else {
+        g_late++;
     }
     int64_t id;
     uint8_t* reply;

@@ -127,3 +127,47 @@ fn main() -> Int64 {
         assert_eq!(rest, "600\n");
     }
 }
+
+/// A timer fires beside a connection that always has something to read.
+#[test]
+fn a_busy_connection_does_not_stop_the_timers() {
+    let _end = deadline("a_busy_connection_does_not_stop", 120);
+    let dir = scratch("busysocket");
+    let src = r#"import { print } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/sockets"
+import { Duration } from "std/time/duration"
+import { join, sleep } from "std/task"
+
+let mut slept = false
+
+fn nap() {
+    await sleep(Duration.millis(100))
+    slept = true
+}
+
+/// Reads past the end, where each read ends at once, until the nap is over.
+fn busy() -> Result<Bool, NetError> {
+    let l = await Listener.open("127.0.0.1", 0)?
+    let c = await Connection.open("127.0.0.1", l.port)?
+    let s = await l.accept()?
+    await c.finish()?
+    let n = fork nap()
+    for i in 0..2000000 {
+        await s.read(64)?
+        if slept {
+            await join(n)
+            return Ok(true)
+        }
+    }
+    return Ok(false)
+}
+
+fn main() -> Int64 {
+    print("\{await busy() ?? false}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "true\n");
+    }
+}
