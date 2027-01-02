@@ -19,6 +19,7 @@ import {
 } from "std/compression/deflate"
 import { abs } from "std/math"
 import { isNone, isSome } from "std/option"
+import { monotonic } from "std/time"
 
 // ---- the tables of RFC 8878 ----
 
@@ -860,13 +861,17 @@ fn stated(s: modify BitReader, data: Array<UInt8>, most: Int64, finest: Int64) -
 
 /// What a frame's blocks pass on: the code of the literals, how to read the
 /// three numbers of a sequence, each with no cell before the first, and the
-/// recent distances.
+/// recent distances. The readers of the usual distributions stay from frame to
+/// frame, each with no cell before its first use.
 type Carried = {
     literals: Reader,
     runs: Reader,
     offsets: Reader,
     lengths: Reader,
     recent: Array<Int64>,
+    usualRuns: Reader,
+    usualOffsets: Reader,
+    usualLengths: Reader,
 }
 
 fn noReader() -> Reader {
@@ -880,6 +885,16 @@ fn noReader() -> Reader {
 export fn unzstd(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, InflateError> {
     let mut out: Array<UInt8> = []
     let mut s = BitReader.from(0)
+    let mut c = Carried {
+        literals: noReader(),
+        runs: noReader(),
+        offsets: noReader(),
+        lengths: noReader(),
+        recent: [],
+        usualRuns: noReader(),
+        usualOffsets: noReader(),
+        usualLengths: noReader(),
+    }
     let mut more = true
     while more {
         let kind = s.take(data, 32)
@@ -891,7 +906,7 @@ export fn unzstd(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Inflat
             }
             s.at = s.at + n
         } else if kind == magic() {
-            if let Some(e) = frame(s, data, out, most) {
+            if let Some(e) = frame(s, data, c, out, most) {
                 return Err(e)
             }
         } else {
@@ -907,6 +922,7 @@ export fn unzstd(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Inflat
 fn frame(
     s: modify BitReader,
     data: Array<UInt8>,
+    c: modify Carried,
     out: modify Array<UInt8>,
     most: Int64,
 ) -> Option<InflateError> {
@@ -939,13 +955,11 @@ fn frame(
     }
     window = if whole { size } else { window }
     let room = if window < blockMost() { window } else { blockMost() }
-    let mut c = Carried {
-        literals: noReader(),
-        runs: noReader(),
-        offsets: noReader(),
-        lengths: noReader(),
-        recent: [1, 4, 8],
-    }
+    c.literals = noReader()
+    c.runs = noReader()
+    c.offsets = noReader()
+    c.lengths = noReader()
+    c.recent = [1, 4, 8]
     let mut last = false
     while !last {
         let head = s.take(data, 24)
@@ -1012,9 +1026,9 @@ fn opened(
         let modes = s.take(data, 8)
         if modes < 0
                 || modes & 3 != 0
-                || !chosenReader(s, data, literalKind, modes >> 6, c.runs)
-                || !chosenReader(s, data, offsetKind, modes >> 4 & 3, c.offsets)
-                || !chosenReader(s, data, matchKind, modes >> 2 & 3, c.lengths) {
+                || !chosenReader(s, data, literalKind, modes >> 6, c.runs, c.usualRuns)
+                || !chosenReader(s, data, offsetKind, modes >> 4 & 3, c.offsets, c.usualOffsets)
+                || !chosenReader(s, data, matchKind, modes >> 2 & 3, c.lengths, c.usualLengths) {
             return false
         }
         let Some(b) = backward(data, s.at, end) else {
@@ -1074,16 +1088,21 @@ fn opened(
 
 /// Sets how to read one of the three numbers from the mode of a block: the
 /// usual distribution, one symbol, a stated distribution or the last one.
+/// `usual` holds the reader of the usual one from its first use on.
 fn chosenReader(
     s: modify BitReader,
     data: Array<UInt8>,
     k: Kind,
     mode: Int64,
     r: modify Reader,
+    usual: modify Reader,
 ) -> Bool {
     match mode {
         0 => {
-            r = readerOf(k.usual, k.usualScale)
+            if usual.cells.length == 0 {
+                usual = readerOf(k.usual, k.usualScale)
+            }
+            r = usual.copy()
         }
         1 => {
             let one = s.take(data, 8)
@@ -1440,4 +1459,32 @@ test "damaged and oversized data is refused" {
 test "the checksum is XXH64" {
     assertEq(xxh64([], 0), 0xef46_db37_51d8_e999)
     assertEq(xxh64(bytes("abc"), 0), 0x44bc_2cf5_ad77_0999)
+}
+
+/// The shortest time of five in which a frame of `blocks` blocks is read `times`
+/// times. Each block has one match of 3 bytes, in the usual distributions.
+fn shortest(blocks: Int64, times: Int64) -> Int64 {
+    let mut data: Array<UInt8> = [
+        40, 181, 47, 253, 0, 88, 64, 0, 0, 97, 98, 99, 100, 101, 102, 103, 104,
+    ]
+    for _ in 0..blocks {
+        data.append([52, 0, 0, 0, 1, 0, 0, 0, 2])
+    }
+    data.append([1, 0, 0])
+    let mut best = 1 << 62
+    for _ in 0..5 {
+        let start = monotonic()
+        for _ in 0..times {
+            if (unzstd(data, 1000000) ?? []).length != 8 + 3 * blocks {
+                return -1
+            }
+        }
+        let took = (monotonic() - start).toNanos()
+        best = if took < best { took } else { best }
+    }
+    return best
+}
+
+test "blocks with the usual distributions share their tables" {
+    assert(shortest(2000, 1) * 3 < shortest(1, 2000))
 }
