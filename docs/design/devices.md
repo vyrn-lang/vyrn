@@ -175,6 +175,36 @@ read. Only a `parallel` loop changes a `DeviceArray`, and every device then lets
 on `Cpu.threads()` it is an array. `vyrn why --cost` names each array a run
 copies.
 
+### Arrays shared with another API
+
+`xs.share()` opens the memory of a `DeviceArray` to another user of the same GPU:
+
+```vyrn
+match await xs.share() {
+    Ok(memory) => show(memory.handle, memory.bytes, memory.device),
+    Err(why) => print(why),
+}
+```
+
+`handle` is a descriptor of a file, or a `HANDLE` on Windows. OpenGL opens it with
+`GL_EXT_memory_object`, CUDA with `cuImportExternalMemory`, and Vulkan with
+`VK_KHR_external_memory_fd` or `VK_KHR_external_memory_win32`. `device` is the id by which that API
+finds the same GPU. Both then read and write one memory, and nothing is copied.
+
+- The first call copies the array once, on the GPU, to memory that was made to be shared. Memory is
+  not made so from the start, because most arrays are never shared.
+- A `parallel` loop changes a copy of its array, so that a failed check changes nothing. The elements
+  of a shared array are then copied back into the shared memory, on the GPU.
+- Nothing orders the two APIs. `await` of a kernel ends Vyrn's work, and the other API must end its
+  own before the next kernel. No semaphore is shared.
+- The buffers are not handed from one queue family to another, as Vulkan asks for an array that two
+  users write. Drivers have no work to do there for a buffer, and a Tesla T4 and Mesa gave the right
+  elements without it.
+- A handle on Windows has been compiled and not run.
+
+On a Tesla T4 a second device of Vulkan and CUDA each read what the other user wrote, and wrote what
+it read (2027-01-02).
+
 In a web page a kernel of integers runs on the GPU through WebGPU, and the program is the same
 text. The differences are:
 

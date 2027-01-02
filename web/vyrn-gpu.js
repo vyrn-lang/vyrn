@@ -6,7 +6,7 @@
 // other tasks until it settles. So a kernel the program stands still for does not run here.
 
 const AT = { at: 0, asked: 1, device: 2, lanes: 3, how: 4, code: 5, size: 6, number: 7, spans: 8 };
-const ASKED = ["run", "send", "home", "drop", "why", "tell", "named", "shared", "next", "land", "leave"];
+const ASKED = ["run", "send", "home", "drop", "why", "tell", "named", "shared", "next", "land", "leave", "give"];
 const HOW = { back: 0, keep: 1, later: 2, lent: 3, trial: 4 };
 const TEXT = { which: 3, known: 4, length: 5, at: 6, end: 38, bytes: 256 };
 const TEXTS = { name: 0, driver: 1, id: 2 };
@@ -322,6 +322,7 @@ export async function library({ memory, wait, named }) {
     if (asked === "run") return run(at, count);
     if (asked === "next") return next(at, w, from, n);
     if (asked === "land" || asked === "leave") return land(at, w, asked);
+    if (asked === "give") return because("a web page cannot share the memory of its GPU");
     if (asked === "drop") {
       for (const k of [...kept.keys()]) if (k >= from && k < n) forget(k);
       return 1;
