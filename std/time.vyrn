@@ -7,7 +7,7 @@
 
 import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
-import { floorDiv, floorMod } from "std/math"
+import { clamp, floorDiv, floorMod } from "std/math"
 
 /// Milliseconds since the Unix epoch, UTC, negative before 1970: a hundred
 /// million days either way, as in JavaScript. A distinct type, so a timestamp
@@ -217,9 +217,10 @@ fn monthNames() -> String {
 }
 
 /// The date of an HTTP header, as RFC 9110 writes it:
-/// `Thu, 01 Jan 1970 00:00:00 GMT`.
+/// `Thu, 01 Jan 1970 00:00:00 GMT`. A year there has four digits, so a time
+/// before year 0 or after 9999 is the nearest one that has.
 export fn formatHttp(i: Instant) -> String {
-    let t = dateTime(i)
+    let t = dateTime(fromMillis(clamp(toMillis(i), -62167219200000, 253402300799999)))
     let week = weekday(t.date) * 3
     let at = t.date.month * 3 - 3
     let name = "SunMonTueWedThuFriSat".substring(week, week + 3)
@@ -437,4 +438,13 @@ test "text that is no HTTP date is none, however it is cut" {
     }
     assertEq(parseHttp("06 N€ 1994 08:49:37 GMT"), None)
     assertEq(parseHttp("€€€€€€€€€€"), None)
+}
+
+test "an HTTP date is read back at the ends of its years" {
+    let far = 8640000000000000
+    assertEq(formatHttp(fromMillis(far)), "Fri, 31 Dec 9999 23:59:59 GMT")
+    assertEq(formatHttp(fromMillis(-far)), "Sat, 01 Jan 0000 00:00:00 GMT")
+    for ms in [-62167219200000, 0, 253402300799000] {
+        assertEq(parseHttp(formatHttp(fromMillis(ms))), Some(fromMillis(ms)))
+    }
 }
