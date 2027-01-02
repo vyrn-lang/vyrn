@@ -639,3 +639,11 @@ protocol Chain {
 protocol Traverse {
     fn traverse<G<_>: Zip, A, B>(consume self: Self<A>, f: fn(A) -> G<B>) -> G<Self<B>>
 }
+
+protocol GetOrInsert {
+    type Key
+    type Item
+    /// The value at `k`, which the call may change in place. A key that is not there
+    /// is added first, with the value `missing`.
+    fn getOrInsert(modify self, k: Key, missing: consume Item) -> modify Item
+}

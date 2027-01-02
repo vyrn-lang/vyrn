@@ -1,0 +1,60 @@
+// The least, mean and greatest temperature of each station, from lines such as
+// `Oslo;-3.4` on standard input. The task follows the One Billion Row Challenge.
+
+import { print, readLine } from "std/io"
+import { Asc, sort } from "std/sorting"
+
+// Temperatures are in tenths of a degree.
+type Station = { low: Int64, high: Int64, sum: Int64, count: Int64 }
+
+fn tenthsOf(text: String) -> Int64 {
+    let mut n = 0
+    for b in bytes(text) {
+        if b >= '0' && b <= '9' {
+            n = n * 10 + Int64(b - '0')
+        }
+    }
+    return if text.startsWith("-") { -n } else { n }
+}
+
+fn degrees(tenths: Int64) -> String {
+    let size = if tenths < 0 { -tenths } else { tenths }
+    let sign = if tenths < 0 { "-" } else { "" }
+    return "\{sign}\{size / 10}.\{size % 10}"
+}
+
+fn add(s: modify Station, t: Int64) {
+    if t < s.low {
+        s.low = t
+    }
+    if t > s.high {
+        s.high = t
+    }
+    s.sum += t
+    s.count += 1
+}
+
+// The mean in tenths, a half rounded up.
+fn mean(s: Station) -> Int64 {
+    let twice = s.sum * 2 + s.count
+    let whole = twice / (s.count * 2)
+    return if twice % (s.count * 2) < 0 { whole - 1 } else { whole }
+}
+
+fn main() -> Int64 {
+    let mut stations: Map<String, Station> = [:]
+    while let Some(line) = readLine() {
+        let Some(at) = line.indexOf(";") else {
+            continue
+        }
+        let name = line.substring(0, at)
+        let t = tenthsOf(line.substring(at + 1, line.byteLength))
+        add(stations.getOrInsert(name, Station { low: t, high: t, sum: 0, count: 0 }), t)
+    }
+    for name in sort<Asc<String>>(stations.keys()) {
+        if let Some(s) = stations[name] {
+            print("\{name} \{degrees(s.low)} \{degrees(mean(s))} \{degrees(s.high)}")
+        }
+    }
+    return 0
+}

@@ -23,6 +23,7 @@ include!("src/syslibs.rs");
 const MACOS_MIN: &str = "11.0";
 
 fn main() {
+    user32_loaded_when_used();
     shared_hosts();
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let workspace = manifest.join("../Cargo.toml");
@@ -94,6 +95,21 @@ fn main() {
     ready_hosts(&lib, Path::new(&include), &pem);
 }
 
+/// Windows loads every library an executable names before its first instruction, and USER32 took
+/// 1.2 ms of each run. `vyrn repl` alone calls it, for the clipboard, so the linker's `/DELAYLOAD`
+/// loads it at the first call.
+///
+/// Only a library that one crate names may stand here. Where two spell it apart, as `WS2_32.dll`
+/// of the system's import library and `ws2_32.dll` of `windows-sys`, link.exe builds one table,
+/// and a call through the second name ends the process (rust-lang/rust issue 166996).
+fn user32_loaded_when_used() {
+    let target = |of: &str| std::env::var(format!("CARGO_CFG_TARGET_{of}")).unwrap_or_default();
+    if target("OS") == "windows" && target("ENV") == "msvc" {
+        println!("cargo:rustc-link-arg-bins=delayimp.lib");
+        println!("cargo:rustc-link-arg-bins=/DELAYLOAD:user32.dll");
+    }
+}
+
 /// Compiles the C that `vyrn run` uses too, each from the text a native program's build
 /// compiles: the library of `std/gpu`, and `toolchain::WASI_PROCESS_C` without its end, which
 /// ties it to the native host's operations.
@@ -117,9 +133,9 @@ fn built_in_library() {
         .compile("vyrn_gpu");
 }
 
-/// Builds the host that `vyrn build --quick` puts a program behind (`vyrn_x64::program`),
-/// from the texts a native program's build compiles. A second
-/// host also holds what few programs use and is large: TLS, with the library
+/// Builds the host that `vyrn build` puts a program behind (`vyrn_x64::program`), from the
+/// texts a native program's build compiles by clang. A second host also holds what few
+/// programs use and is large: TLS, with the library
 /// `tls`, its header in `include` and the roots `pem`, and the library of `std/gpu`. On a
 /// machine `vyrn-x64` writes no program for, the files are empty.
 fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
@@ -217,7 +233,8 @@ fn ready_hosts(tls: &Path, include: &Path, pem: &Path) {
             continue;
         };
         let mut c = Command::new(first.get_program());
-        c.args(first.get_args());
+        // A native program's addresses have 64 bits.
+        c.args(first.get_args()).arg("-DVYRN_WIDE");
         c.envs(first.get_envs().filter_map(|(k, v)| Some((k, v?))));
         c.arg("-I").arg(own.join("host"));
         c.args(

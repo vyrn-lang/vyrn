@@ -1,0 +1,22 @@
+// A page with a table of 200 items, each row a component, made `order` times.
+
+import { components } from "std/vyx"
+import { itemTable } from components("./page")
+import { Item } from "./page/models"
+import { toHtmlString } from "std/html"
+import { print } from "std/io"
+
+let order = 1
+
+fn main() -> Int64 {
+    let mut items: Array<Item> = []
+    for id in 0..200 {
+        items.push(Item { id: id, name: "Item <\{id * 7919 % 1000}> & more", left: id * 31 % 7 })
+    }
+    let mut page = ""
+    for i in 0..order {
+        page = toHtmlString(itemTable("Page \{i}", items))
+    }
+    print(page)
+    return 0
+}

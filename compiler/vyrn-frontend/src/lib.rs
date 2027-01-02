@@ -42,6 +42,7 @@ pub mod norm;
 pub mod order;
 pub mod origin;
 pub mod own;
+mod pack;
 pub mod par;
 pub mod parser;
 pub mod patterns;

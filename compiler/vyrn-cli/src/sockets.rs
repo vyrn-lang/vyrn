@@ -106,6 +106,8 @@ struct Stream {
     /// The writes that wait, in start order: the first goes on, so the bytes of
     /// two never mix.
     writes: VecDeque<u64>,
+    /// Whether the module takes no more input of it.
+    last: bool,
 }
 
 /// How far the module is with a request on a connection it answers.
@@ -165,6 +167,8 @@ pub enum Act {
         most: usize,
         /// Whether what comes begins a request, which the module says.
         request: bool,
+        /// When `late` answers it, if nothing came.
+        end: Option<Instant>,
     },
     Write {
         conn: u64,
@@ -172,6 +176,9 @@ pub enum Act {
         sent: usize,
         /// Its place in the connection's `writes`, 0 before it waited.
         ticket: u64,
+        /// The time the other side has to answer these bytes: an exchange goes on
+        /// as a read.
+        then: Option<Duration>,
     },
     Receive(u64),
     /// Reads a closed connection to its end: a client that still sends, such as
@@ -226,8 +233,9 @@ const DATAGRAM: usize = 1 << 16;
 /// One module's sockets.
 pub struct Sockets {
     pub hosted: Option<Hosted>,
-    /// The number a close ended, whose waiting operations end too.
-    pub closed: Option<u64>,
+    /// The number whose waiting operations are due: a close ended it, or the module
+    /// takes no more input of it.
+    pub woken: Option<u64>,
     /// The connections whose next write is due, since the one before it ended.
     pub turns: Vec<u64>,
     post: Post,
@@ -333,7 +341,7 @@ impl Sockets {
     pub fn new(post: Post) -> Sockets {
         Sockets {
             hosted: None,
-            closed: None,
+            woken: None,
             turns: Vec::new(),
             post,
             next: 0,
@@ -401,12 +409,34 @@ impl Sockets {
                 conn: n,
                 most: text(2).parse().unwrap_or(MOST).clamp(1, MOST),
                 request: &*text(3) == "request",
+                end: None,
+            }),
+            "answer" => {
+                if !text(3).is_empty() {
+                    eprintln!("{}", text(3));
+                }
+                self.go(Act::Write {
+                    conn: n,
+                    bytes: f.get(4).copied().unwrap_or_default().to_vec(),
+                    sent: 0,
+                    ticket: 0,
+                    then: Some(Duration::from_millis(text(2).parse().unwrap_or(0))),
+                })
+            }
+            "enough" => done(match self.open.get_mut(&n) {
+                Some(Handle::Stream(s)) => {
+                    s.last = true;
+                    self.woken = Some(n);
+                    Ok(ok())
+                }
+                _ => Err(closed()),
             }),
             "write" => self.go(Act::Write {
                 conn: n,
                 bytes: f.get(2).copied().unwrap_or_default().to_vec(),
                 sent: 0,
                 ticket: 0,
+                then: None,
             }),
             "receive" => self.go(Act::Receive(n)),
             "send" => done(match self.open.get(&n) {
@@ -469,6 +499,7 @@ impl Sockets {
                             request: Request::Answered,
                             back: Vec::new(),
                             writes: VecDeque::new(),
+                            last: false,
                         }));
                         Step::Done(reply(&[b"ok", id.as_bytes()]), Undo::Open(self.next))
                     }
@@ -506,6 +537,7 @@ impl Sockets {
                     request: Request::Unread,
                     back: Vec::new(),
                     writes: VecDeque::new(),
+                    last: false,
                 }));
                 let r = reply(&[b"ok", id.as_bytes(), host.as_bytes(), port.as_bytes()]);
                 Step::Done(r, Undo::Accept(n))
@@ -514,12 +546,16 @@ impl Sockets {
                 conn,
                 most,
                 request,
+                end,
             } => {
                 let Some(Handle::Stream(s)) = self.open.get_mut(&conn) else {
                     return Step::done(closed());
                 };
                 if request {
                     s.request = Request::Awaited;
+                }
+                if s.last {
+                    return Step::done(reply(&[b"ok", b""]));
                 }
                 if self.buffer.len() < most {
                     self.buffer.resize(most, 0);
@@ -528,6 +564,7 @@ impl Sockets {
                     conn,
                     most,
                     request,
+                    end,
                 };
                 let got = match s.back.len() {
                     0 => (&s.socket).read(&mut self.buffer[..most]),
@@ -543,7 +580,14 @@ impl Sockets {
                         }
                         Step::Done(reply(&[b"ok", got]), Undo::Read(conn, request))
                     }
-                    Err(e) if waits(&e) => wait(fd(&s.socket), For::Input, act),
+                    Err(e) if waits(&e) && end.is_some_and(|t| t <= Instant::now()) => {
+                        Step::done(reply(&[b"late"]))
+                    }
+                    Err(e) if waits(&e) => Step::Waits(Wait {
+                        on: Some((fd(&s.socket), For::Input)),
+                        until: end,
+                        act,
+                    }),
                     Err(e) => Step::done(failed(&e)),
                 }
             }
@@ -552,11 +596,14 @@ impl Sockets {
                 bytes,
                 mut sent,
                 mut ticket,
+                then,
             } => {
                 let Some(Handle::Stream(s)) = self.open.get_mut(&conn) else {
                     return Step::done(closed());
                 };
-                s.request = Request::Answered;
+                if !bytes.is_empty() {
+                    s.request = Request::Answered;
+                }
                 let first = s.writes.front().is_none_or(|t| *t == ticket);
                 let mut said = first.then(ok);
                 while said.is_some() && sent < bytes.len() {
@@ -573,6 +620,14 @@ impl Sockets {
                     s.writes.retain(|t| *t != ticket);
                     if !s.writes.is_empty() {
                         self.turns.push(conn);
+                    }
+                    if let (Some(limit), true) = (then, sent == bytes.len()) {
+                        return self.go(Act::Read {
+                            conn,
+                            most: MOST,
+                            request: true,
+                            end: Some(Instant::now() + limit),
+                        });
                     }
                     return Step::done(said);
                 }
@@ -592,6 +647,7 @@ impl Sockets {
                         bytes,
                         sent,
                         ticket,
+                        then,
                     },
                 })
             }
@@ -755,7 +811,7 @@ impl Sockets {
 
     /// Ends the number `n`. What waits on it ends as closed.
     fn close(&mut self, n: u64) -> Step {
-        self.closed = Some(n);
+        self.woken = Some(n);
         match self.open.remove(&n) {
             None => Step::done(closed()),
             Some(Handle::Stream(s)) => {

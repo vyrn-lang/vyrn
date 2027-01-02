@@ -1,2 +1,2 @@
 a_push_into_an_entry_that_may_be_missing_names_the_default.vyrn:3:15: `push` needs an Array, and `rows[..]` is Option<Array<Int64>>, because the key may be missing
-  fix: `(rows[..] ?? []).push(..)` adds the key with an empty array if it is missing
+  fix: `rows.getOrInsert(.., []).push(..)` adds the key with an empty array if it is missing

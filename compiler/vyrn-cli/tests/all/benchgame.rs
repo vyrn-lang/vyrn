@@ -9,7 +9,7 @@
 use crate::common;
 use common::*;
 
-/// Each program and the fixture its output must equal, byte for byte after
+/// The Benchmarks Game's programs and three of the harness's own: each and the fixture its output must equal, byte for byte after
 /// line-ending normalization.
 const PROGRAMS: &[(&str, &str)] = &[
     ("nbody.vyrn", "nbody-1000.expected"),
@@ -22,6 +22,15 @@ const PROGRAMS: &[(&str, &str)] = &[
     ("pidigits.vyrn", "pidigits-27.expected"),
     ("mandelbrot.vyrn", "mandelbrot-200.expected"),
     ("regexredux.vyrn", "regexredux-1000.expected"),
+    (
+        "../bench/harness/vyrn/liveorders.vyrn",
+        "liveorders-10.expected",
+    ),
+    (
+        "../bench/harness/vyrn/sqlorders.vyrn",
+        "sqlorders-1.expected",
+    ),
+    ("../bench/harness/vyrn/itempage.vyrn", "itempage-1.expected"),
 ];
 
 fn fixtures_dir() -> std::path::PathBuf {
@@ -47,7 +56,9 @@ fn every_benchmark_game_program_prints_its_fixture() {
         let out = run_io(cmd, &dir, &path.with_extension("stdin"));
 
         let err = runtime_err(&out.stderr);
-        if !err.is_empty() || out.status.code() != Some(0) {
+        // `liveorders` states there how long its steps took.
+        let quiet = err.is_empty() || err.starts_with("step ");
+        if !quiet || out.status.code() != Some(0) {
             failures.push(format!(
                 "{name}: exited {:?} with stderr:\n{err}",
                 out.status.code()
@@ -60,6 +71,19 @@ fn every_benchmark_game_program_prints_its_fixture() {
     }
 
     assert!(failures.is_empty(), "\n{}", failures.join("\n\n"));
+}
+
+#[test]
+fn the_benchmark_server_checks() {
+    let mut cmd = vyrn();
+    cmd.arg("check")
+        .arg(fixtures_dir().join("harness/vyrn/itemserver.vyrn"));
+    let out = cmd.output().expect("run vyrn");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// Without this, an emptied `.stdin` fixture fails nowhere: `revcomp` over an
