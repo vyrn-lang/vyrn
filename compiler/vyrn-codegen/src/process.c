@@ -560,6 +560,17 @@ static char* joined(const char* a, size_t n, const char* b) {
     return (char*)p.p;
 }
 
+/* `path`, which it takes, from this program's folder where it starts from none: a
+   child that starts in another folder would read it from there. The caller frees
+   it. */
+static char* whole(char* path) {
+    char here[4096];
+    if (*path == '/' || !getcwd(here, sizeof here)) return path;
+    char* out = joined(here, strlen(here), path);
+    free(path);
+    return out;
+}
+
 /* 0 where `path` is a file this program may run, else why not. */
 static int runs(const char* path) {
     struct stat st;
@@ -575,12 +586,7 @@ static char* found(const char* name, int* why) {
     *why = ENOENT;
     if (!*name) return NULL;
     if (strchr(name, '/')) {
-        char* path;
-        char here[4096];
-        if (*name != '/' && getcwd(here, sizeof here))
-            path = joined(here, strlen(here), name);
-        else
-            path = text((struct span){(const uint8_t*)name, strlen(name)});
+        char* path = whole(text((struct span){(const uint8_t*)name, strlen(name)}));
         if (!(*why = runs(path))) return path;
         free(path);
         return NULL;
@@ -591,7 +597,7 @@ static char* found(const char* name, int* why) {
         size_t n = strcspn(at, ":");
         /* An empty entry names the current folder, which is never searched. */
         if (n) {
-            char* path = joined(at, n, name);
+            char* path = whole(joined(at, n, name));
             int e = runs(path);
             if (!e) return *why = 0, path;
             if (e == EACCES) *why = e;

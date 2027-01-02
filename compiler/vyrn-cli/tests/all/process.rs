@@ -240,3 +240,38 @@ fn main() -> Int64 {
         assert_eq!(child.wait().expect("its end").code(), Some(0));
     }
 }
+
+/// A folder on `PATH` that starts from this program's folder names the same program when the
+/// child starts in another folder, which may hold a stranger's files.
+#[cfg(unix)]
+#[test]
+fn a_relative_folder_on_path_starts_from_this_program() {
+    use std::os::unix::fs::PermissionsExt;
+    let _end = deadline("a_relative_folder_on_path", 120);
+    let dir = scratch("relpath");
+    for (at, says) in [("bin", "ours"), ("upload/bin", "theirs")] {
+        std::fs::create_dir_all(dir.join(at)).expect("make a folder");
+        let tool = dir.join(at).join("tool");
+        std::fs::write(&tool, format!("#!/bin/sh\necho {says}\n")).expect("write a tool");
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("its mode");
+    }
+    let src = r#"import { print } from "std/io"
+import { Command, runCommand } from "std/process"
+
+fn main() -> Int64 {
+    let mut c = Command.of("tool", [])
+    c.folder = Some("upload")
+    match await runCommand(c) {
+        Ok(done) => print(done.text()),
+        Err(e) => print(e.reason()),
+    }
+    return 0
+}
+"#;
+    std::fs::write(dir.join("tools.vyrn"), src).expect("write the program");
+    let path = format!("bin:{}", std::env::var("PATH").unwrap_or_default());
+    for mut c in hosts(&dir, "tools.vyrn", &dir.join("tools.exe")) {
+        let out = c.current_dir(&dir).env("PATH", &path).output();
+        assert_eq!(norm(&out.expect("run it").stdout), "ours\n");
+    }
+}
