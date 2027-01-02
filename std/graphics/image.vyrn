@@ -1,0 +1,26 @@
+/// A picture as its pixels, which is what each reader of a picture format gives: `readPng`, `readJpeg`,
+/// `readWebp` and `readImage`, which finds out the format itself.
+
+import { Damaged, TooLarge } from "std/compression/deflate"
+
+/// A picture: `high` rows of `wide` pixels `0xAARRGGBB`, from the top. `std/graphics/draw` and
+/// `std/graphics/scene` take its pixels as they are.
+export type Image = { export wide: Int64, export high: Int64, export pixels: Array<UInt32> }
+
+/// The file is whole, but of a kind that is not read. `what` names it, such as `12 bits a color`.
+export type Unsupported = { export what: String }
+
+/// Why a file gave no picture: it is damaged, has more pixels than the caller takes, or is of a kind
+/// that is not read.
+export type ImageError = Damaged | TooLarge | Unsupported
+
+impl ImageError {
+    /// This failure in words.
+    fn reason(self) -> String {
+        return match self {
+            Damaged => "the picture is damaged",
+            TooLarge => "the picture has more pixels than allowed",
+            Unsupported { what } => "the picture has \{what}, which is not read",
+        }
+    }
+}

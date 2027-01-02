@@ -1,0 +1,55 @@
+/// Reads picture files of any format that std reads: PNG, JPEG and WebP. The format is told by the first
+/// bytes, so the name of a file does not matter.
+
+import { assert, assertEq } from "std/assert"
+import { Damaged, TooLarge } from "std/compression/deflate"
+import { Image, ImageError, Unsupported } from "std/graphics/image"
+import { readJpeg } from "std/graphics/jpeg"
+import { png, readPng } from "std/graphics/png"
+import { readWebp } from "std/graphics/webp"
+import { parallelRuns } from "std/parallel"
+
+/// Reads a picture of at most `most` pixels. A small file can state a large size, so choose `most` for
+/// files from outside.
+export fn readImage(
+    bytes: Array<UInt8>,
+    most: Int64 where value >= 0 = 67108864,
+) -> Result<Image, ImageError> {
+    if bytes.length < 4 {
+        return Err(Damaged)
+    }
+    return match bytes[0] {
+        0x89 => readPng(bytes, most),
+        0xff => readJpeg(bytes, most),
+        'R' => readWebp(bytes, most),
+        _ => Err(Unsupported { what: "an unknown format" }),
+    }
+}
+
+/// Reads many pictures at once, each on a CPU core of its own as far as they go. The answers are in the
+/// order of `files`.
+export fn readImages(
+    files: Array<Array<UInt8>>,
+    most: Int64 where value >= 0 = 67108864,
+) -> Array<Result<Image, ImageError>> {
+    return parallelRuns(files, 1, one -> readImage(one[0], most))
+}
+
+test "many pictures are read in order, whatever they are" {
+    let red: UInt32 = 0xffff_0000
+    let got = readImages([png([red, 0], 1), [1, 2, 3, 4], png([red, red], 2), []])
+    let mut sizes: Array<String> = []
+    for g in got {
+        sizes.push(match g {
+            Ok(p) => "\{p.wide} by \{p.high}",
+            Err(e) => e.reason(),
+        })
+    }
+    assertEq(
+        sizes,
+        [
+            "1 by 2", "the picture has an unknown format, which is not read", "2 by 1",
+            "the picture is damaged",
+        ],
+    )
+}

@@ -11385,14 +11385,16 @@ impl<'a> Builder<'a> {
         let decls = self.proto.types();
         let sum = match &*vyrn_frontend::types::resolved(&rt, &decls) {
             r @ Type::Enum(vs) if prelude::built_in(fallible.name(), r) => {
-                vyrn_frontend::sums::of_variants(vs)
+                vyrn_frontend::sums::of_variants(vs).map(|s| (s, vs[0].payload.first().cloned()))
             }
             _ => None,
         };
-        if let Some(sum) = sum {
+        if let Some((sum, takes)) = sum {
             if sum.variants[0].1.is_empty() {
                 return Ok(Some(self.nullary(sum.failure(), rt, line, out)?));
             }
+            // The return type may hold a wider failure, such as a union of more cases.
+            let v = self.fit(v, takes.as_ref(), line, out)?;
             let t = self.temp(rt.clone(), line);
             out.push(St::Let(
                 t,
