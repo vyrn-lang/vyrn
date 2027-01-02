@@ -10,6 +10,7 @@ export module to "std/vyx", "std/vyx.editor", "std/vyx/hints"
 
 import { embedFile } from "std/embed"
 import { embedded } from embedFile("std/html/specification.json")
+import { el, toHtmlString } from "std/html"
 import { arm, ifChainOr, join } from "std/generator/code"
 import { panic, assert, assertEq } from "std/assert"
 
@@ -155,6 +156,14 @@ test "every name a rule uses is an element or a category" {
         assertEq(hsStrays(spec, e.holds), "")
         assertEq(hsStrays(spec, e.never), "")
         assertEq(hsStrays(spec, e.within), "")
+    }
+}
+
+test "std/html closes each element that is not void" {
+    let spec = htmlSpec()
+    for tag in spec.elements.keys() {
+        let closed = toHtmlString(el(tag.copy(), [], [])).endsWith("</\{tag}>")
+        assertEq("\{tag} \{closed}", "\{tag} \{!specFlag(htmlElement(spec, tag).void)}")
     }
 }
 
