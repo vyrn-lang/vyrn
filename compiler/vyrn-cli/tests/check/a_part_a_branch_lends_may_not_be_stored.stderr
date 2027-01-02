@@ -1,0 +1,2 @@
+a_part_a_branch_lends_may_not_be_stored.vyrn:16:28: `d` may not be stored into `push(..)`: it is read out of a place that owns it
+  fix: `d.copy()` if both sides need a value

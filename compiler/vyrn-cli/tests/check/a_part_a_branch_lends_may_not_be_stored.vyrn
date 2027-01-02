@@ -1,0 +1,20 @@
+// The array owns the element, whichever branch a turn takes.
+type Door = { id: Int64 }
+
+impl Owned for Door {
+    fn release(consume self) {}
+}
+
+fn door(id: Int64) -> Result<Door, Int64> {
+    return Ok(Door { id: id })
+}
+
+fn main() -> Int64 {
+    let mut kept: Array<Door> = []
+    let all = [door(1), door(2)]
+    match if all.length == 5 { door(9) } else { all[0] } {
+        Ok(d) => kept.push(d),
+        Err(_) => {}
+    }
+    return kept.length
+}

@@ -1,0 +1,57 @@
+// A `match` on what an `if` or a `match` yields. A branch that reads a part lends it, so the
+// owner still releases it; an element of an array that only the loop holds is the turn's own.
+
+import { print } from "std/io"
+
+type Door = { id: Int64 }
+
+impl Owned for Door {
+    fn release(consume self) {
+        print("release \{self.id}")
+    }
+}
+
+type Hall = { door: Result<Door, Int64> }
+
+fn door(id: Int64) -> Result<Door, Int64> {
+    return Ok(Door { id: id })
+}
+
+fn lent(n: Int64, given: Result<Door, Int64>) {
+    let hall = Hall { door: door(1) }
+    let all = [door(2), door(3)]
+    match if n == 0 { door(9) } else { hall.door } {
+        Ok(d) => print("field \{d.id}"),
+        Err(_) => {},
+    }
+    match match n {
+        0 => door(9),
+        _ => all[0],
+    } {
+        Ok(d) => print("element \{d.id}"),
+        Err(_) => {},
+    }
+    if let Ok(d) = if n == 0 { door(9) } else { given } {
+        print("parameter \{d.id}")
+    }
+}
+
+fn taken(n: Int64) -> Array<Door> {
+    let mut kept: Array<Door> = []
+    for one in [door(5), door(6)] {
+        match if n == 0 { door(9) } else { one } {
+            Ok(d) => kept.push(d),
+            Err(_) => {},
+        }
+    }
+    return kept
+}
+
+fn main() -> Int64 {
+    let given = door(4)
+    lent(1, given)
+    lent(0, given)
+    let kept = taken(1)
+    print("kept \{kept.length}")
+    return 0
+}
