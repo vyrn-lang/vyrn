@@ -12948,6 +12948,8 @@ struct Walked {
     /// The check rows walked so far, in row order, and whether a construct ran each
     /// ([`core_check`]).
     checks: Vec<(Check, bool)>,
+    /// How many of the first of them have all run.
+    ran: usize,
     /// Whether each name lives in wasm locals ([`Fn_::core_flats`]).
     flat: Vec<bool>,
     /// The name built in the caller's storage ([`Fn_::core_home`]).
@@ -13275,6 +13277,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             picks: Vec::new(),
             pulled: vec![None; core.names.len()],
             checks: Vec::new(),
+            ran: 0,
             flat: Vec::new(),
             home: None,
             back: None,
@@ -20754,15 +20757,21 @@ fn next_row(ss: &[St], i: usize) -> Option<&St> {
 /// The latest check row walked whose guard `hit` accepts: the row a check the
 /// emitter is about to run stands for ([`Fn_::row`] says whether it runs). A row
 /// stands before the row it guards, and a store that puts a taken element back
-/// follows the take's row.
+/// follows the take's row. One row may hold the same guard twice, as a call does that
+/// lends two fields of `xs[0]`: the first place evaluated takes the first of them, since
+/// what holds of a later one may rest on it.
 fn core_check(w: &mut Walked, line: usize, hit: impl Fn(&Guard) -> bool) -> Result<Check, String> {
-    match w.checks.iter_mut().rev().find(|(c, _)| hit(&c.guard)) {
-        Some((c, ran)) => {
-            *ran = true;
-            Ok(c.clone())
-        }
-        None => internal("a runtime check the core did not state", line),
-    }
+    let Some(last) = w.checks.iter().rposition(|(c, _)| hit(&c.guard)) else {
+        return internal("a runtime check the core did not state", line);
+    };
+    w.ran += w.checks[w.ran..].iter().take_while(|(_, ran)| *ran).count();
+    let waits = w.checks[w.ran..]
+        .iter()
+        .position(|(c, ran)| !ran && c.guard == w.checks[last].0.guard);
+    let k = waits.map_or(last, |k| w.ran + k);
+    let (c, ran) = &mut w.checks[k];
+    *ran = true;
+    Ok(c.clone())
 }
 
 fn core_scalar(t: &Type) -> bool {
