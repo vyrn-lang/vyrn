@@ -110,7 +110,7 @@ The packages in `vyrn.von` load too, if the repository holds its `vyrn.lock` and
 
 The `libraries` key describes the libraries that a program can call. A `CLibrary` lists headers, C files and linker options. See [C libraries](/guide/c-libraries.html).
 
-A `RustLibrary` names a Rust crate. See [Rust crates](/guide/rust-crates.html).
+A `RustLibrary` names a Rust crate. See [Rust crates](/guide/rust-crates.html). The other way round, `vyrn build` makes a Rust crate of a Vyrn module: see [Vyrn in a Rust program](/guide/vyrn-in-rust.html).
 
 A module declares a function with `extern "sqlite3" fn`, and clang compares the declaration with the header.
 

@@ -7,9 +7,9 @@
 //! The file argument is optional when a `vyrn.von` found by walking up from
 //! the current directory declares a `"main"`.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use vyrn_frontend::hash::QuickMap;
 use vyrn_frontend::movecheck::Host;
 use vyrn_frontend::project::Expansions;
 use vyrn_genwasm::engine;
@@ -1074,8 +1074,8 @@ impl Project {
         bytes: Vec<u8>,
         use_: vyrn_cli::foreign::Use,
     ) -> Result<Vec<u8>, String> {
-        // A page has the functions in JavaScript.
-        if self.opts.runs == Runs::Page {
+        // A module that only runs here as a page would.
+        if self.opts.runs == Runs::Page && use_ != vyrn_cli::foreign::Use::Module {
             return Ok(bytes);
         }
         let (engine, file) = (engine(), dos_to_slash(root));
@@ -1088,9 +1088,32 @@ impl Project {
         let from = (root, project, own);
         vyrn_cli::foreign::with_built(bytes, program, from, use_, |lib, lit| {
             let linker = (file.as_str(), &self.opts, &self.resolver as _);
-            let by = (lib.by.0.as_str(), &*format!("{}/vyrn.von", lib.by.1));
+            let by = (
+                lib.by.0.as_str(),
+                "library",
+                &*format!("{}/vyrn.von", lib.by.1),
+            );
             vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
         })
+    }
+
+    /// The WebAssembly module of `program` for a host of its own, with each library in it that can
+    /// be. `given` are those that the host has.
+    fn whole(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+        given: &[String],
+    ) -> Result<Vec<u8>, String> {
+        let bytes = self.bare(root, program, world)?;
+        never_waits(&bytes)?;
+        calls_only(&bytes, &self.page_libraries()?)?;
+        let use_ = vyrn_cli::foreign::Use::Module;
+        let built = self.with_libraries(root, program, bytes.clone(), use_)?;
+        let bytes = vyrn_cli::foreign::joined(&built)?.unwrap_or(bytes);
+        calls_only(&bytes, given)?;
+        Ok(bytes)
     }
 
     /// Refuses each `where` clause of `program` about its own function that does not hold.
@@ -1367,6 +1390,17 @@ impl Project {
         admitted: &dyn Fn(&Diagnostic) -> bool,
     ) -> Result<Loaded, String> {
         self.is_program(root)?;
+        self.reported(root, self.load(root, source, host, admitted))
+    }
+
+    /// [`Project::loaded`], whose diagnostics nobody has printed yet.
+    fn load(
+        &self,
+        root: &str,
+        source: &str,
+        host: impl FnOnce(&mut loader::LoadOptions),
+        admitted: &dyn Fn(&Diagnostic) -> bool,
+    ) -> (Result<Loaded, Vec<Diagnostic>>, loader::Warnings) {
         let mut opts = loader::LoadOptions {
             expansions: Expansions::shared(),
             ..self.opts.clone()
@@ -1375,9 +1409,7 @@ impl Project {
         let key = dos_to_slash(root);
         let source = self.resolver.settings.apply(&key, source.to_string());
         let engine = Some(&*engine());
-        let loaded =
-            vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted);
-        self.reported(root, loaded)
+        vyrn_lower::load_admitting(&source, &key, &opts, &self.resolver, engine, admitted)
     }
 
     /// Every module `root` reaches, loaded and not checked.
@@ -3099,7 +3131,7 @@ enum Formatting {
 }
 
 /// The `format` rules of a directory's manifest, and that manifest's directory.
-type Styles = HashMap<PathBuf, Result<(vyrn_frontend::fmt::Style, PathBuf), String>>;
+type Styles = QuickMap<PathBuf, Result<(vyrn_frontend::fmt::Style, PathBuf), String>>;
 
 /// Formats the file at `path` by the rules of its project, which `styles` keeps for the next
 /// file of the directory. Writes nothing.
@@ -3181,13 +3213,13 @@ fn fmt_cmd(call: &Call) -> Outcome {
     }
 
     // A file named twice is one file.
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     targets.retain(|t| seen.insert(t.clone()));
     // Each file is read and formatted on its own, and reported in order.
     let done = vyrn_frontend::par::in_parallel(
         &targets,
         |path| std::fs::metadata(path).map_or(0, |m| (m.len() / FMT_BYTES) as usize),
-        HashMap::new,
+        QuickMap::default,
         |styles, path| fmt_file(path, styles),
     );
     let mut would_change: Vec<&String> = Vec::new();
@@ -3433,7 +3465,7 @@ fn closure_doc_modules(
     };
     let graph = p.graph(&root_key, &source)?;
 
-    let mut seen = std::collections::HashSet::new();
+    let mut seen = vyrn_frontend::hash::QuickSet::default();
     let mut out = Vec::new();
     for (key, _imports, gen_source) in graph {
         if gen_source.is_some() || vyrn_frontend::loader::is_remote(&key) {
@@ -3545,7 +3577,8 @@ fn render_doc_page(name: &str, doc: &vyrn_frontend::ModuleDoc) -> String {
 /// Writes `files` under `out_dir`, then deletes every other `.md` there, so a
 /// regenerate converges with `--verify`.
 fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
-    let wanted: std::collections::HashSet<String> = files.iter().map(|(p, _)| p.clone()).collect();
+    let wanted: vyrn_frontend::hash::QuickSet<String> =
+        files.iter().map(|(p, _)| p.clone()).collect();
     for (rel, content) in files {
         let path = Path::new(out_dir).join(rel);
         if let Some(dir) = path.parent() {
@@ -3575,8 +3608,9 @@ fn write_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
 /// `--verify`: exit 1 if `out_dir`'s `.md` files differ from `files` (missing,
 /// extra, or content).
 fn verify_doc_dir(out_dir: &str, files: &[(String, String)]) -> ExitCode {
-    let wanted: std::collections::HashSet<String> = files.iter().map(|(p, _)| p.clone()).collect();
-    let existing: std::collections::HashSet<String> =
+    let wanted: vyrn_frontend::hash::QuickSet<String> =
+        files.iter().map(|(p, _)| p.clone()).collect();
+    let existing: vyrn_frontend::hash::QuickSet<String> =
         existing_md_files(out_dir).into_iter().collect();
     let mut extra: Vec<String> = existing.difference(&wanted).cloned().collect();
     extra.sort();
@@ -5209,11 +5243,9 @@ impl Watch {
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
                     let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
-                    vyrn_lower::sends::place_in_page(
-                        &mut program,
-                        &p.page_libraries().map_err(said)?,
-                    );
-                    p.compile(&self.client, &program, world).map_err(said)
+                    let given = p.page_libraries().map_err(said)?;
+                    vyrn_lower::sends::place_in_page(&mut program, &given);
+                    p.whole(&self.client, &program, world, &given).map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
@@ -5705,7 +5737,7 @@ fn place_profile(
     let path = measured.root.clone();
     // A command may run a root with more after it, which is in no file.
     let end = std::fs::read_to_string(&path).map_or(usize::MAX, |s| s.lines().count());
-    let declared: HashMap<&str, &vyrn_frontend::ast::Function> =
+    let declared: QuickMap<&str, &vyrn_frontend::ast::Function> =
         (program.functions.iter()).map(|f| (&*f.name, f)).collect();
     for f in &mut measured.funcs {
         let Some(d) = declared
@@ -5721,8 +5753,8 @@ fn place_profile(
         );
         f.line = d.line as u32;
     }
-    let mut sources: HashMap<String, Vec<String>> = HashMap::new();
-    let rows: HashMap<&str, _> = (table.iter())
+    let mut sources: QuickMap<String, Vec<String>> = QuickMap::default();
+    let rows: QuickMap<&str, _> = (table.iter())
         .map(|(id, rows)| (&*program.functions[id.index()].name, rows))
         .collect();
     for l in &mut measured.lines {
@@ -5821,7 +5853,136 @@ fn build(call: &Call) -> Outcome {
     };
     (p.clang, p.quick) = (call.has("--clang"), call.has("--quick"));
     p.builds = true;
+    let library = artifact
+        .filter(|a| a.target == vyrn_frontend::artifacts::Target::Library)
+        .cloned();
+    if let Some(of) = library {
+        if wasm || p.clang {
+            return Err(call.refuse("a library has no `--target` and no `--clang`"));
+        }
+        return build_library(&p, &path, &of, call.value("-o"));
+    }
     build_to(&p, &path, call.value("-o"), wasm)
+}
+
+/// The machines a library has code for, as `MachineCode` of `std/foreign` names them.
+const MACHINES: [(&str, &str, vyrn_x64::target::Arch, vyrn_x64::target::Abi); 6] = {
+    use vyrn_x64::target::{Abi, Arch};
+    [
+        ("x86_64", "unix", Arch::X64, Abi::SysV),
+        ("x86_64", "windows", Arch::X64, Abi::Windows),
+        ("x86_64", "apple", Arch::X64, Abi::Apple),
+        ("aarch64", "unix", Arch::A64, Abi::SysV),
+        ("aarch64", "windows", Arch::A64, Abi::Windows),
+        ("aarch64", "apple", Arch::A64, Abi::Apple),
+    ]
+};
+
+/// Builds the entry `path` of the artifact `of` as a package of another language, by default in the
+/// folder of the artifact's name in the working directory.
+fn build_library(
+    p: &Project,
+    path: &str,
+    of: &vyrn_frontend::artifacts::Artifact,
+    out: Option<&str>,
+) -> Outcome {
+    let (entry, _) = p.checked(path, &read_source(path)?)?;
+    // The module that calls the entry stands beside it, under a name no file has.
+    let root = format!("{}.exports", dos_to_slash(path));
+    let exports = vyrn_frontend::exports::of(&entry, &root, &p.opts).map_err(|refused| {
+        p.say(&refused, &dos_to_slash(path), "");
+        ExitCode::FAILURE
+    })?;
+    let own = Some(root.clone());
+    let (loaded, warnings) = p.load(&root, &exports.root, |o| o.exports = own, &|_| false);
+    // Whether a function waits shows at the call that the written module makes of it.
+    if let Err(diags) = &loaded {
+        let waits = vyrn_frontend::exports::waiting(&entry, diags);
+        if !waits.is_empty() {
+            p.say(&waits, &dos_to_slash(path), "");
+            return Err(ExitCode::FAILURE);
+        }
+    }
+    let (program, world) =
+        (p.reported(&root, (loaded, warnings))).map_err(|_| ExitCode::FAILURE)?;
+    let state = vyrn_frontend::exports::keeps_state(&program);
+    let module = failed(p.bare(&root, &program, world))?;
+    let threads = vyrn_frontend::par::threads();
+    let missing = vyrn_frontend::trap::extern_unavailable;
+    let mut code = Vec::new();
+    for (processor, system, arch, abi) in MACHINES {
+        let piece = vyrn_x64::program::piece(&module, arch, abi, threads, missing);
+        let piece = failed(piece.map_err(|e| format!("a library cannot have {e}")))?;
+        code.push(vyrn_codegen::foreign::Machine {
+            processor,
+            system,
+            code: piece.bytes,
+            calls: piece.calls,
+        });
+    }
+    let shown = p
+        .opts
+        .artifacts
+        .as_ref()
+        .map(|m| m.display_path(&dos_to_slash(path)));
+    let shown = shown.unwrap_or_else(|| path.to_string());
+    let lit =
+        vyrn_codegen::foreign::exported_expr((&of.name, &shown), (&entry, state), &exports, &code);
+    let (engine, file) = (engine(), dos_to_slash(path));
+    let by = of.by.as_deref().unwrap_or_default();
+    let project = p.manifest.as_ref().map_or("", |m| m.dir.as_str());
+    let by = (by, "exports", &*format!("{project}/vyrn.von"));
+    let linker = (file.as_str(), &p.opts, &p.resolver as _);
+    let answer = vyrn_frontend::gen::foreign_library(&entry, by, &lit, Some(&*engine), linker);
+    let files = answer.and_then(|a| vyrn_codegen::foreign::written(&a));
+    let files = failed(files.map_err(|why| format!("artifact `{}`: {why}", of.name)))?;
+    let out = Path::new(out.unwrap_or(&of.name));
+    failed(write_package(out, &files))?;
+    println!("wrote {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Writes `files` to the folder `out`. A file that a build did not write, as its first line says,
+/// stays as it is, and none is written then.
+fn write_package(out: &Path, files: &[(String, String)]) -> Result<(), String> {
+    const MARK: &str = "vyrn build";
+    let marked = |text: &str| text.lines().next().is_some_and(|l| l.contains(MARK));
+    let mut old = Vec::new();
+    for (name, text) in files {
+        let path = out.join(name);
+        let plain = Path::new(name)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !plain || !marked(text) {
+            return Err(format!(
+                "its module writes `{name}`, whose first line has to name `{MARK}`"
+            ));
+        }
+        let there = match std::fs::read(&path) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        if there.as_deref().is_some_and(|t| !marked(t)) {
+            return Err(format!(
+                "{} is a file of yours, which the build would write over: name another folder with `-o`",
+                path.display()
+            ));
+        }
+        old.push(there);
+    }
+    for ((name, text), old) in files.iter().zip(old) {
+        // A file that stays the same keeps its time, so Cargo builds nothing again.
+        if old.as_deref() == Some(text) {
+            continue;
+        }
+        let path = out.join(name);
+        let dir = path.parent().unwrap_or(out);
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, text))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// The file name of `path` without its extension, which names a build.
@@ -5861,22 +6022,38 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
             _ => Vec::new(),
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
-        let bytes = failed(p.compile(path, &program, world))?;
-        let c = failed(vyrn_cli::foreign::rows(&bytes))?;
-        if let Some(r) = (c.iter())
-            .find(|r| r.library != vyrn_frontend::foreign::HOST && !given.contains(&r.library))
-        {
-            return failed(Err(format!(
-                "`{}` calls the library `{}`, and a wasm module has none: build it without \
-                 `--target`, or run it with `vyrn run`",
-                vyrn_frontend::foreign::spoken(&r.import),
-                r.library
-            )));
-        }
+        let bytes = failed(p.whole(path, &program, world, &given))?;
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Refuses a wasm module that calls a library which neither it nor its host has. `given` are the
+/// libraries of a page.
+fn calls_only(bytes: &[u8], given: &[String]) -> Result<(), String> {
+    for r in vyrn_cli::foreign::rows(bytes)? {
+        let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
+        if library != vyrn_frontend::foreign::HOST && !given.contains(library) {
+            return Err(format!(
+                "`{name}` calls the library `{library}`, and a wasm module has it only with \
+                 `page: true` in vyrn.von: build it without `--target`, or run it with `vyrn run`"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a wasm module with a call that another thread makes.
+fn never_waits(bytes: &[u8]) -> Result<(), String> {
+    for r in vyrn_cli::foreign::rows(bytes)?.iter().filter(|r| r.waits) {
+        let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
+        return Err(format!(
+            "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
+             another thread, and a page has none for it: leave the clause out"
+        ));
+    }
+    Ok(())
 }
 
 /// Writes the wasm `bytes` built from `path` to `out` through a stage beside

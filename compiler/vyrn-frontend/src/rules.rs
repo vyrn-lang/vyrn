@@ -1667,6 +1667,15 @@ rules! {
     ForeignImpl { of }
         "`extern impl` of `{of}`, which is no type of a library: declare `extern \"name\" type {of}` in \
         this module";
+    ExportForm { func, ty }
+        "`{func}` is exported from a library for another language, and {ty} has no form there \
+        (allowed: integers, Float64, Float32, Bool, String, an Option of these, a record whose \
+        fields are exported and hold numbers, Bools, fixed arrays of these or such records, an \
+        Array of numbers or of such a record, and for a result also an Option or a Result of all \
+        these)";
+    ExportShape { func, what }
+        "`{func}` is exported from a library for another language, and {what} has no form there: \
+        leave out its `export`, or move it into another module";
     ForeignParamType { func, param, ty }
         "foreign function `{func}` parameter `{param}` has type {ty}, which has no form in \
         another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an \

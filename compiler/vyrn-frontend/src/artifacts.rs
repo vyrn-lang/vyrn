@@ -29,6 +29,9 @@ pub enum Target {
     Wasi,
     /// The same wasm in a page: a clock and a CSPRNG, and no filesystem.
     Browser,
+    /// A package of another language, whose programs call the entry's exported functions
+    /// ([`crate::exports`]).
+    Library,
     /// A host with no network, which no manifest can name: the floor's
     /// witness that `net` is refused where it is missing.
     #[cfg(test)]
@@ -56,6 +59,7 @@ impl std::fmt::Display for Target {
             Target::Native => "native",
             Target::Wasi => "wasi",
             Target::Browser => "browser",
+            Target::Library => "library",
             #[cfg(test)]
             Target::Offline => "offline",
         })
@@ -72,6 +76,9 @@ pub struct Artifact {
     /// as an audience entry point is.
     pub entry: String,
     pub target: Target,
+    /// For [`Target::Library`], the module that writes the package: the one that declares the
+    /// record of the artifact, as an import names it.
+    pub by: Option<String>,
 }
 
 /// What a project builds, with the base directory and file-identity function
@@ -81,6 +88,8 @@ pub struct Artifact {
 pub struct ArtifactMap {
     /// The declared artifacts, sugar first, in manifest order.
     pub list: Vec<Artifact>,
+    /// The libraries of other languages that a page has: those with the key `page`.
+    pub page: Vec<String>,
     /// The project directory as a slash path. Empty means every path is inside.
     pub base: String,
     /// The consumer's file-identity function ([`crate::manifest::real_path`] in
@@ -92,7 +101,7 @@ pub struct ArtifactMap {
 /// consumer's reading of the disk.
 impl PartialEq for ArtifactMap {
     fn eq(&self, other: &Self) -> bool {
-        self.list == other.list && self.base == other.base
+        self.list == other.list && self.page == other.page && self.base == other.base
     }
 }
 
@@ -170,6 +179,7 @@ pub fn from_manifest(doc: &Value, base: &str) -> Result<Option<ArtifactMap>, Str
     // `client` reaches a browser.
     let map = |list: Vec<Artifact>| ArtifactMap {
         list,
+        page: Vec::new(),
         base: base.clone(),
         realpath: None,
     };
@@ -184,22 +194,34 @@ pub fn from_manifest(doc: &Value, base: &str) -> Result<Option<ArtifactMap>, Str
                 name: key.to_string(),
                 entry: entry_path(rel),
                 target,
+                by: None,
             });
         }
     }
 
     for (name, v) in doc.get("artifacts").map_or(&[][..], Value::entries) {
-        let (entry, target) = (v.text("entry"), v.text("target").unwrap_or_default());
-        let Some(target) = Target::parse(target) else {
-            return Err(format!(
-                "unknown target `{target}` for artifact `{name}` in {at} \
-                 (expected one of: {TARGETS})"
-            ));
+        let Some(entry) = v.text("entry") else {
+            return Err(format!("artifact `{name}` in {at} has no `entry`"));
+        };
+        // A record of another module is a package of another language, which that module writes.
+        let by = match v {
+            Value::Record { module, .. } if module != "std/project" => Some(module.clone()),
+            _ => None,
+        };
+        let target = match (&by, v.text("target").unwrap_or_default()) {
+            (Some(_), _) => Target::Library,
+            (None, target) => Target::parse(target).ok_or_else(|| {
+                format!(
+                    "unknown target `{target}` for artifact `{name}` in {at} \
+                     (expected one of: {TARGETS})"
+                )
+            })?,
         };
         let artifact = Artifact {
             name: name.clone(),
-            entry: entry_path(entry.unwrap_or_default()),
+            entry: entry_path(entry),
             target,
+            by,
         };
         if let Some(i) = out.iter().position(|a| a.name == artifact.name) {
             // Against a sugar key, an identical redeclaration is accepted: writing
@@ -299,11 +321,13 @@ mod tests {
                     name: "api".into(),
                     entry: "/p/server/main.vyrn".into(),
                     target: Target::Native,
+                    by: None,
                 },
                 Artifact {
                     name: "app".into(),
                     entry: "/p/client/boot.vyrn".into(),
                     target: Target::Browser,
+                    by: None,
                 },
             ]
         );
@@ -321,11 +345,13 @@ mod tests {
                     name: "server".into(),
                     entry: "/p/server.vyrn".into(),
                     target: Target::Native,
+                    by: None,
                 },
                 Artifact {
                     name: "client".into(),
                     entry: "/p/client/boot.vyrn".into(),
                     target: Target::Browser,
+                    by: None,
                 },
             ]
         );
@@ -360,6 +386,29 @@ mod tests {
         )
         .unwrap_err();
         assert!(e.contains("disagrees"), "{e}");
+    }
+
+    /// The record's own module writes the package, so nothing else names it.
+    #[test]
+    fn a_record_of_another_module_is_a_package() {
+        let of = |module: &str, fields: &[(&str, &str)]| {
+            let text = |(k, v): &(&str, &str)| (k.to_string(), Value::Text(v.to_string()));
+            let record = Value::Record {
+                ty: "Made".to_string(),
+                module: module.to_string(),
+                fields: fields.iter().map(text).collect(),
+            };
+            let all = Value::Map(vec![("a".to_string(), record)]);
+            from_manifest(&Value::Map(vec![("artifacts".to_string(), all)]), "/p")
+        };
+        let made = of("./zig", &[("entry", "x.vyrn")]).unwrap().unwrap().list;
+        assert_eq!(made[0].target, Target::Library);
+        assert_eq!(made[0].by.as_deref(), Some("./zig"));
+        let program = of("std/project", &[("entry", "x.vyrn"), ("target", "wasi")]);
+        let program = program.unwrap().unwrap().list;
+        assert_eq!((program[0].target, &program[0].by), (Target::Wasi, &None));
+        let e = of("./zig", &[]).unwrap_err();
+        assert!(e.contains("`a` in /p/vyrn.von has no `entry`"), "{e}");
     }
 
     #[test]

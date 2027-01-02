@@ -942,7 +942,8 @@ Project {
 `mine@./rust`. `sources` are Rust files of the project, each a module whose public functions the
 program can call too. `uses` brings in more paths, such as `regex::bytes::Regex`: the public items
 at the top of a crate are there without one. `features` turns on features of the first crate, or
-of another one as in `tokio/net`, and `link` is as for C. It needs Cargo and clang on `PATH`.
+of another one as in `tokio/net`, and `link` is as for C. `allocator: "crate"` leaves the allocator
+to a crate that brings one. It needs Cargo and clang on `PATH`.
 
 The first build writes `<library>.cargo.lock` beside `vyrn.von`, which pins every crate by version
 and hash. Commit it. To take newer versions, delete it.
@@ -978,9 +979,32 @@ submodule are not fetched. The pin covers the library's files only: a module of 
 import of its own.
 Building a library runs the commands its module answers, so name only a package you trust.
 
-`page` is `true` if a web page gives the library's functions in JavaScript. A module for
-a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
-takes the functions from its option `libraries`.
+An artifact can also be a package of another language that holds the entry's exported functions. The
+type of its record says who writes it: a `RustCrate` is written by `std/foreign/rust`.
+
+```von
+import type { Project } from "std/project"
+import type { RustCrate } from "std/foreign/rust"
+
+Project {
+    artifacts: [
+        "pricing": RustCrate { entry: "pricing.vyrn" },
+    ],
+}
+```
+
+`vyrn build pricing.vyrn` writes it to the folder `pricing`, or to the one `-o` names. The crate of
+`std/foreign/rust` has machine code for x86-64 and ARM on Linux, macOS and Windows, and needs no
+Vyrn to build. A file whose first line does not say that `vyrn build` wrote it is never written
+over, and one that stays the same keeps its time. `--target`, `--native-target` and `--clang` do
+not apply. A module of the project can write another language: it declares a record with
+`impl Product`, the protocol of `std/project`, and a field `entry`, and exports
+`gen fn exports(lib: ExportedLibrary) -> Translation`, whose argument `std/foreign` describes.
+
+`page` is `true` if a web page can have the library. A Rust crate then becomes part of the page's
+WebAssembly module, which needs Rust's target `wasm32-wasip1`. The functions of a C library come
+from JavaScript: `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
+takes the functions from its option `libraries`. None of them may have `effects waits`.
 
 ### Imports and remote modules
 

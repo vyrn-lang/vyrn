@@ -78,13 +78,15 @@ let identity = [1, 0,
 vyrn build app.vyrn -o app
 ```
 
-This creates a native executable and needs `clang` on your machine.
+This creates a native executable. It needs `clang` only if your project has C libraries of its own.
 
 | Option | Effect |
 | --- | --- |
 | `--target wasm` | a WebAssembly module. No other tool is needed |
 | `--set std/log.lowest=Warn` | a [build setting](/tooling/projects.html#settings) of a module |
 | `--wasm-opt` | a smaller module, and a longer build |
+| `--quick` | a faster build that keeps every run-time check |
+| `--clang` | an executable made by `clang` |
 | `--native-target v3` | instructions of newer x86-64 processors |
 | `--native-target native` | all instructions of this machine's processor |
 

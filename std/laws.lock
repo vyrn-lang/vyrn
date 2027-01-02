@@ -168,6 +168,20 @@ files	createDir
 files	fileInfo
 files	exists
 files	listDir
+foreign/c	library
+foreign/rust	library
+foreign	outputFile
+foreign	inputFolder
+foreign	usedFiles
+foreign	sharedFolder
+foreign	slots
+foreign	passed
+foreign	answered
+foreign	under
+foreign	named
+foreign	built
+foreign	refusedLibrary
+foreign	refusedAt
 generator/checked-code	translated
 generator/checked-code	translates
 generator/checked-code	translation
@@ -215,7 +229,6 @@ gpu/device-table	saysCheck
 gpu/device-table	arrayAsk
 gpu/device-table	askHost
 gpu/device-table	askElement
-gpu/device-table	hostForeign
 gpu/device-table	stepped
 gpu/kernel-tests	integerKernels
 gpu/kernel-tests	floatKernels
@@ -253,6 +266,7 @@ gpu	laneTurns
 gpu	arraySend
 gpu	askDevice
 gpu	sharedDevice
+graph	findPath
 graphics/png	readPng	most: value >= 0
 graphics/png	png	across: value > 0
 graphics/scene	runLanes
@@ -502,6 +516,8 @@ logic/map-model	inList
 logic/permutations	perm
 logic	append
 logic	reverse
+map	find
+map	insert
 map	Map.remove	-> !self.has(k)	-> forall j: K, j != k ==> (self.has(j) == old(self).has(j))
 map	Map.keys	-> value.length == self.length	-> all(i in 0..value.length, value[i] == nth(self, i))	-> all(i in 0..value.length, self.has(value[i]))	-> forall j: K, self.has(j) ==> any(i in 0..value.length, value[i] == j)
 map	Map.tally
@@ -619,13 +635,19 @@ process	stopSignal
 random	hostRandomSeed
 random	randomSeed
 regex	matchesWhole
-runtime/c	textForC
-runtime/c	bytesForC
-runtime/c	bytesFromC
-runtime/c	textFromC
-runtime/c	needPointer
-runtime/c	needBytesFromC
-runtime/c	needTextFromC
+runtime/foreign-work	hostForeign
+runtime/foreign-work	calledAside
+runtime/foreign-work	begin
+runtime/foreign-work	worked
+runtime/foreign-work	still
+runtime/foreign-work	ended
+runtime/foreign	blockPut
+runtime/foreign	nothingKept
+runtime/foreign	taken
+runtime/foreign	takenText
+runtime/foreign	lent
+runtime/foreign	lentText
+runtime/foreign	givenText
 runtime/host-fields	field
 runtime/host-fields	packed
 runtime/host-fields	unpacked
@@ -689,6 +711,7 @@ runtime/memory	fdReaddir
 runtime/memory	genRead
 runtime/memory	genFetch
 runtime	strLen
+runtime	strSame
 runtime	strCmp
 runtime	starts
 runtime	intStr
@@ -819,6 +842,8 @@ task	both
 task	race
 task	timeout
 task	joinAll
+task	holdOn
+task	letGo
 test/benchmark	minOf
 test/benchmark	mean
 test/benchmark	median

@@ -22,13 +22,13 @@
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Deref;
 use std::rc::Rc;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::FnId;
 use vyrn_frontend::core::Name;
-use vyrn_frontend::hash::QuickMap;
 
 /// A value the facts speak about: an integer name, the length of an array or
 /// String name (bytes for a String), or the length of a record name's array or
@@ -443,7 +443,7 @@ impl Cert {
 /// question. One lock holds both, so each distinct question is checked once
 /// whatever the threads' order.
 static CERT: std::sync::OnceLock<
-    std::sync::Mutex<(crate::model::Logic, HashMap<Box<[i128]>, bool>)>,
+    std::sync::Mutex<(crate::model::Logic, QuickMap<Box<[i128]>, bool>)>,
 > = std::sync::OnceLock::new();
 
 thread_local! {
@@ -501,7 +501,7 @@ fn kernel_accepts(uses: &[(i64, Lin)], goal: &Lin) -> bool {
             let image = include_bytes!("../../vyrn-logic/logic/cert.image");
             let logic = crate::model::Logic::from_image(image)
                 .expect("cert.image is an image vyrn_logic::image wrote");
-            std::sync::Mutex::new((logic, HashMap::new()))
+            std::sync::Mutex::new((logic, QuickMap::default()))
         });
         let mut cert = cert
             .lock()

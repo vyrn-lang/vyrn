@@ -1,7 +1,7 @@
 /* Where each function of the host is, by its name, for `src/pe.rs`: a Windows linker keeps
    no names in the file it writes. It stands behind `wasi_host.c`, which defines most. */
 #ifdef VYRN_LIBS
-#define LIBS(X) X(vyrn_x64_c_vyrn_take) X(vyrn_x64_c_vyrn_give) X(vyrn_x64_c_vyrn_fail) X(w2c_vyrn__wait_foreign)
+#define LIBS(X) X(vyrn_x64_c_vyrn_take) X(vyrn_x64_c_vyrn_give) X(vyrn_x64_c_vyrn_fail) X(vyrn_x64_c_vyrn_adopt) X(vyrn_x64_c_vyrn_disown) X(w2c_vyrn__wait_foreign)
 #else
 #define LIBS(X)
 #endif

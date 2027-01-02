@@ -10,9 +10,9 @@ use crate::ast::{
     Block, Expr, Function, GlobalDecl, Mark, Name, Param, Program, Spellings, Stmt, Type,
 };
 use crate::diagnostics::Diagnostic;
+use crate::hash::QuickSet;
 use crate::rules::{rule, Rule};
 use crate::{lexer, parser};
-use std::collections::HashSet;
 
 /// `std/test`'s `mock(f, with)` as the link spells it.
 pub const MOCK: &str = "test$mock";
@@ -239,7 +239,7 @@ fn stmts(text: &str, line: usize) -> Vec<Stmt> {
     for t in &mut tokens {
         (t.line, t.end.0) = (line, line);
     }
-    let block = parser::body(tokens, &HashSet::new(), &[]).expect("woven code parses");
+    let block = parser::body(tokens, &QuickSet::default(), &[]).expect("woven code parses");
     block.stmts
 }
 

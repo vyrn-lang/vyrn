@@ -58,6 +58,7 @@
 // at — `vyrn build --target wasm` writes one for every extern.
 
 const ERRNO_SUCCESS = 0;
+const ERRNO_NOSYS = 52;
 const ERRNO_BADF = 8;
 const ERRNO_NOENT = 44; // no filesystem in a page: every path_open fails
 const ERRNO_SPIPE = 29; // stdout/stderr are not seekable
@@ -157,8 +158,8 @@ class VyrnExit extends Error {
 }
 
 // The imports `vyrn_foreign` of a module. Its section `vyrn:foreign` holds texts, each after its
-// length in bytes: for each function the library's name, the import's, two more, a list of how
-// its values cross and a count of the lists that follow, one per record. A page's library answers
+// length in bytes: for each function the library's name, the import's, two more, a list of
+// what it calls, a list of how its values cross, and one that is empty in a page. A page's library answers
 // its functions by their declared names, from `{ memory, wait, named }`. An array comes as the
 // address of its elements and a BigInt, their count.
 async function foreignLibraries(module, hooks, host) {
@@ -180,8 +181,7 @@ async function foreignLibraries(module, hooks, host) {
       const load = own ?? (await import(`./vyrn-${name}.js`).catch(() => null))?.library;
       libraries[name] = load ? await load({ ...host, named: hooks[name] }) : {};
     }
-    k = past(k + 4);
-    for (let records = Number(parts[k++]); records > 0; records--) k = past(k);
+    k = past(past(k + 4)) + 1;
     out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => 0);
   }
   return out;
@@ -568,6 +568,10 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     settled.then(() => waited.delete(number));
     return number;
   };
+  // A Rust crate in the module may ask for more of the system, such as a file. It gets an error.
+  for (const { module: from, name } of WebAssembly.Module.imports(module)) {
+    if (from === "wasi_snapshot_preview1") wasi[name] ??= () => ERRNO_NOSYS;
+  }
   const vyrnForeign = await foreignLibraries(module, hooks, { memory: () => memory, wait });
   const instance = await WebAssembly.instantiate(module, {
     vyrn_foreign: vyrnForeign,

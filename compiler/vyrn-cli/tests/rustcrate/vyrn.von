@@ -1,0 +1,12 @@
+import type { Project } from "std/project"
+import type { RustCrate } from "std/foreign/rust"
+
+Project {
+    artifacts: [
+        "shop-rules": RustCrate { entry: "shop.vyrn" },
+        "plain": RustCrate { entry: "plain.vyrn" },
+        "files": RustCrate { entry: "files.vyrn" },
+        "waits": RustCrate { entry: "waits.vyrn" },
+        "shapes": RustCrate { entry: "shapes.vyrn" },
+    ],
+}

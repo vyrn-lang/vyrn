@@ -39,7 +39,7 @@ export fn worked<T>(job: Int64, size: Int64) -> T {
     if why[0] != 0 {
         vyrn_fail(why[0])
     }
-    let slot: Handed<T> = Handed { words: [job + 24, 1, size, head[1], job] }
+    let slot: Handed<T> = Handed { words: [job + 24, 1, size, head[1], job, 0, 0] }
     let mut value = taken(slot)
     return value.swapRemove(0)
 }

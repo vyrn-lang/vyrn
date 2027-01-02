@@ -22,6 +22,34 @@ void vyrn_x64_c_vyrn_take(const void* none, u64 at, u64 count, u64 release, u64 
     if (release) ((void (*)(void*, u64, u64))(uintptr_t)release)((void*)(uintptr_t)at, count, number);
 }
 
+/* A block of class 116 (`free` of std/runtime) that stands in a library's memory. An address of
+   the program counts from its memory, and its code reads any address. */
+struct theirs {
+    void (*release)(void*, u64, u64);
+    u64 number;
+    u32 mark, class;
+    u64 len, cap;
+};
+
+/* `vyrn_adopt` of `std/runtime/foreign`. */
+u64 vyrn_x64_c_vyrn_adopt(const void* none, u64 at, u64 count, u64 release, u64 number) {
+    (void)none;
+    struct theirs* b = (struct theirs*)(uintptr_t)at - 1;
+    *b = (struct theirs){(void (*)(void*, u64, u64))(uintptr_t)release, number, 0, 116, count, count};
+    unsigned char* memory = enter_c();
+    leave_c();
+    return (u64)(uintptr_t)&b->len - (u64)(uintptr_t)memory;
+}
+
+/* `vyrn_disown` of `std/runtime/foreign`. `free` wrote its link over the length. */
+void vyrn_x64_c_vyrn_disown(const void* none, u64 block) {
+    (void)none;
+    unsigned char* memory = enter_c();
+    leave_c();
+    struct theirs* b = (struct theirs*)(memory + block + 16) - 1;
+    b->release(b + 1, b->cap, b->number);
+}
+
 /* `vyrn_fail` of `std/c/kept.h`. */
 void vyrn_x64_c_vyrn_fail(const void* none, u64 why) {
     (void)none;

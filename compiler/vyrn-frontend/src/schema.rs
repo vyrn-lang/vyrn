@@ -166,7 +166,7 @@ impl P<'_> {
         let mut out = Vec::new();
         // A side set keeps the duplicate check linear: a manifest above the working
         // directory with ~100k keys would otherwise hang every command.
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = crate::hash::QuickSet::default();
         self.ws();
         if self.peek() == Some('}') {
             self.i += 1;
@@ -372,7 +372,7 @@ pub fn synthesize(
         }
     }
 
-    let mut done: std::collections::HashSet<String> = Default::default();
+    let mut done: crate::hash::QuickSet<String> = Default::default();
     while let Some((name, schema, exported)) = pending.pop() {
         if !done.insert(name.clone()) {
             continue;
@@ -434,7 +434,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         written: None,
         sum: None,
         limit: None,
-        field_defaults: Vec::new(),
+        field_defaults: crate::ast::FieldDefaults::default(),
         released: false,
         library: None,
         name: name.into(),
@@ -1048,7 +1048,7 @@ fn conjoin(mut clauses: Vec<Expr>) -> Option<Expr> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
+    use crate::hash::QuickMap;
 
     #[test]
     fn json_parser_handles_the_usual_shapes() {
@@ -1289,7 +1289,7 @@ mod tests {
                    type User = { name: Username, age: Age, nick: Option<String> } \
                    fn main() -> Int64 { return 0 }";
         let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
+        let types: QuickMap<String, TypeDecl> = program
             .type_decls
             .iter()
             .map(|t| (t.name.clone(), t.clone()))
@@ -1299,7 +1299,7 @@ mod tests {
         let doc = emitted.replacen("{", "{\"title\":\"User\",", 1);
 
         let decls = synthesize(&doc, Some(&["User".to_string()]), "t.json").unwrap();
-        let reimported: HashMap<String, TypeDecl> =
+        let reimported: QuickMap<String, TypeDecl> =
             decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
         let reemitted = crate::types::json_schema_string(&reimported["User"], &reimported);
         assert_eq!(emitted, reemitted, "schema round-trip must be exact");
@@ -1312,7 +1312,7 @@ mod tests {
         let src = "type Grid = { at: Array<Float64, 3>, rows: Array<Array<String, 2>> } \
                    fn main() -> Int64 { return 0 }";
         let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
+        let types: QuickMap<String, TypeDecl> = program
             .type_decls
             .iter()
             .map(|t| (t.name.clone(), t.clone()))
@@ -1324,7 +1324,7 @@ mod tests {
         );
         let doc = emitted.replacen("{", "{\"title\":\"Grid\",", 1);
         let read = |doc: &str| synthesize(doc, Some(&["Grid".to_string()]), "t.json");
-        let again: HashMap<String, TypeDecl> = read(&doc)
+        let again: QuickMap<String, TypeDecl> = read(&doc)
             .unwrap()
             .into_iter()
             .map(|t| (t.name.clone(), t))
@@ -1347,7 +1347,7 @@ mod tests {
                    type Bag = { counts: Counts } \
                    fn main() -> Int64 { return 0 }";
         let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
+        let types: QuickMap<String, TypeDecl> = program
             .type_decls
             .iter()
             .map(|t| (t.name.clone(), t.clone()))
@@ -1359,7 +1359,7 @@ mod tests {
         );
         let doc = emitted.replacen("{", "{\"title\":\"Bag\",", 1);
         let decls = synthesize(&doc, Some(&["Bag".to_string()]), "t.json").unwrap();
-        let reimported: HashMap<String, TypeDecl> =
+        let reimported: QuickMap<String, TypeDecl> =
             decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
         let reemitted = crate::types::json_schema_string(&reimported["Bag"], &reimported);
         assert_eq!(emitted, reemitted, "map schema round-trip must be exact");
@@ -1445,7 +1445,7 @@ mod tests {
                    type Resp = { outcome: Result<User, String> }\n\
                    fn main() -> Int64 { return 0 }";
         let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
+        let types: QuickMap<String, TypeDecl> = program
             .type_decls
             .iter()
             .map(|t| (t.name.clone(), t.clone()))
@@ -1461,7 +1461,7 @@ mod tests {
         );
         let doc = emitted.replacen("{", "{\"title\":\"Resp\",", 1);
         let decls = synthesize(&doc, Some(&["Resp".to_string()]), "t.json").unwrap();
-        let reimported: HashMap<String, TypeDecl> =
+        let reimported: QuickMap<String, TypeDecl> =
             decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
         assert_eq!(
             emitted,
@@ -1537,7 +1537,7 @@ mod tests {
         let src = "type Node = { name: String, next: Option<Node> }\n\
                    fn main() -> Int64 { return 0 }";
         let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
+        let types: QuickMap<String, TypeDecl> = program
             .type_decls
             .iter()
             .map(|t| (t.name.clone(), t.clone()))
@@ -1546,7 +1546,7 @@ mod tests {
         assert!(emitted.contains("\"next\":{\"$ref\":\"#\"}"), "{emitted}");
         let doc = emitted.replacen("{", "{\"title\":\"Node\",", 1);
         let decls = synthesize(&doc, Some(&["Node".to_string()]), "t.json").unwrap();
-        let reimported: HashMap<String, TypeDecl> =
+        let reimported: QuickMap<String, TypeDecl> =
             decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
         assert_eq!(
             emitted,
@@ -1561,7 +1561,7 @@ mod tests {
     fn sized_int_bounds_round_trip() {
         let src = "type Byte = UInt8\nfn main() -> Int64 { return 0 }";
         let program = crate::check(src).unwrap();
-        let types: HashMap<String, TypeDecl> = program
+        let types: QuickMap<String, TypeDecl> = program
             .type_decls
             .iter()
             .map(|t| (t.name.clone(), t.clone()))
@@ -1573,7 +1573,7 @@ mod tests {
         );
         let doc = emitted.replacen("{", "{\"title\":\"Byte\",", 1);
         let decls = synthesize(&doc, Some(&["Byte".to_string()]), "t.json").unwrap();
-        let reimported: HashMap<String, TypeDecl> =
+        let reimported: QuickMap<String, TypeDecl> =
             decls.iter().map(|t| (t.name.clone(), t.clone())).collect();
         assert_eq!(
             emitted,

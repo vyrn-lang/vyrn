@@ -1,4 +1,5 @@
-/// Builds the Rust crates that `vyrn.von` names, and calls their functions.
+/// Builds the Rust crates that `vyrn.von` names and calls their functions, and makes a crate of a
+/// Vyrn module.
 ///
 /// It writes one Rust function per call and a package that holds them, and Cargo fetches the crate
 /// and builds both. So rustc holds each declaration to the crate, at the declaration's line.
@@ -6,17 +7,22 @@
 /// A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed`
 /// of a record is `max_speed`. A type keeps its name.
 
-import { Library, Host } from "std/project"
+import { Library, Host, Product } from "std/project"
 import { readFile } from "std/files"
 import {
+    Advice,
     Always,
     answered,
     Argument,
     BuildStep,
     Callback,
     built,
+    dataPlace,
     Either,
     Elements,
+    ExportedArgument,
+    ExportedFunction,
+    ExportedLibrary,
     FloatKind,
     ForeignCall,
     ForeignLibrary,
@@ -27,6 +33,7 @@ import {
     KeptFile,
     KeptText,
     LentText,
+    MachineCode,
     Maybe,
     MaybeScalar,
     MaybeText,
@@ -35,6 +42,8 @@ import {
     named,
     Nothing,
     outputFile,
+    package,
+    Parameter,
     passed,
     Place,
     PlaceKind,
@@ -50,6 +59,7 @@ import {
     Shape,
     sharedFolder,
     slots,
+    tablePlace,
     under,
     usedFiles,
     Whole,
@@ -70,6 +80,8 @@ type Parts = {
     link: Array<String>,
     /// Whether a crate is a folder, whose files only Cargo knows.
     local: Bool,
+    /// Whether a crate brings the allocator.
+    allocates: Bool,
 }
 
 /// Writes the Rust that calls `lib` and builds it with its crates.
@@ -82,6 +94,8 @@ type Parts = {
 ///   crate are there without one
 /// - `features`: features of the first crate, or of another one as in `tokio/net`
 /// - `link`: the system's libraries, as `-l` takes them
+/// - `allocator`: `crate` if a crate brings the allocator, such as one over mimalloc. Every result is
+///   copied then.
 export gen fn library(lib: ForeignLibrary) -> Translation {
     let mut p = Parts {
         crates: "",
@@ -91,6 +105,7 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
         features: [],
         link: [],
         local: false,
+        allocates: false,
     }
     let mut first = ""
     for s in lib.settings {
@@ -128,10 +143,16 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
                 for u in s.values { p.named = "\{p.named}#[allow(unused_imports)] use \{u};\n" }
             }
             "features" => { p.features = s.values.copy() }
+            "allocator" => {
+                if s.values != ["crate"] {
+                    return refusedLibrary("`allocator` is `\"crate\"` or is left out")
+                }
+                p.allocates = true
+            }
             "link" => { p.link = s.values.map(l -> "-l\{l}") }
             _ => {
                 return refusedLibrary(
-                    "`\{s.name}` is no key of a Rust library (crate, sources, use, features, link)",
+                    "`\{s.name}` is no key of a Rust library (crates, sources, uses, features, link, allocator)",
                 )
             }
         }
@@ -140,20 +161,39 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     for f in p.features {
         on.push(quoted(if f.contains("/") { f.copy() } else { "\{first}/\{f}" }))
     }
-    if lib.loaded { on.push(quoted("loaded")) }
+    if lib.loaded {
+        on.push(quoted("loaded"))
+    } else if !p.allocates {
+        on.push(quoted("room"))
+    }
     for c in lib.calls {
         if let Some(why) = refused(c) {
             return refusedAt(c.file, c.line, why)
         }
     }
-    return match readFile("std/foreign/rust.rs") {
-        Ok(helpers) => steps(lib, p, String.join(on, ", "), helpers),
-        Err(e) => refusedLibrary("its helpers cannot be read: \{e}"),
+    let Ok(helpers) = readFile("std/foreign/rust.rs") else {
+        return refusedLibrary("its helpers cannot be read")
     }
+    let Ok(memory) = readFile("std/foreign/rust-memory.rs") else {
+        return refusedLibrary("the memory of its helpers cannot be read")
+    }
+    return steps(lib, p, String.join(on, ", "), helpers, memory)
+}
+
+/// How a library is compiled for a page: small, and a panic ends the program.
+fn pageProfile() -> String {
+    return "panic = \"abort\"\nlto = true\ncodegen-units = 1\nstrip = true"
 }
 
 /// The step that builds the package of `lib`, whose features are `on`.
-fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translation {
+fn steps(
+    lib: ForeignLibrary,
+    p: Parts,
+    on: String,
+    helpers: String,
+    memory: String,
+) -> Translation {
+    let page = lib.host == "wasm"
     let package = """
         [package]
         name = "vyrn-\{lib.name}"
@@ -161,16 +201,22 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         edition = "2024"
 
         [lib]
-        crate-type = ["staticlib"]
+        crate-type = [\{if page { "\"cdylib\"" } else { "\"staticlib\"" }}]
 
         [features]
         loaded = []
+        room = ["dep:vyrn-memory"]
         default = [\{on}]
 
         [dependencies]
+        vyrn-memory = { path = "memory", optional = true }
         \{p.crates}
         [profile.release]
-        panic = "unwind"
+        \{if page { pageProfile() } else { "panic = \"unwind\"" }}
+
+        # One object, which a program with two libraries links once.
+        [profile.release.package.vyrn-memory]
+        codegen-units = 1
 
         [workspace]
         """
@@ -208,10 +254,26 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         inputFolder() + "/Cargo.toml",
         "--target-dir",
         sharedFolder(),
-        "--",
-        "--emit",
-        "link=\{outputFile()}",
     ]
+    if page {
+        args.push("--target")
+        args.push("wasm32-wasip1")
+    }
+    args.push("--")
+    args.push("--emit")
+    args.push("link=\{outputFile()}")
+    if page {
+        for a in [
+            "--import-memory",
+            "--global-base=\{dataPlace()}",
+            "--table-base=\{tablePlace()}",
+            "-zstack-size=16",
+            "--export-if-defined=__stack_pointer",
+        ] {
+            args.push("-C")
+            args.push("link-arg=\{a}")
+        }
+    }
     if !p.local {
         args.push("--emit")
         args.push("dep-info=\{usedFiles()}")
@@ -222,12 +284,23 @@ fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String) -> Translat
         offline: ["--offline"],
         files: [
             WrittenFile { name: "Cargo.toml", text: package },
+            WrittenFile {
+                name: "memory/Cargo.toml",
+                text: "[package]\nname = \"vyrn-memory\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+            },
+            WrittenFile { name: "memory/src/lib.rs", text: memory.copy() },
             WrittenFile { name: "src/vyrn.rs", text: helpers.copy() },
             WrittenFile { name: "src/lib.rs", text: code },
         ],
         kept: if p.crates == "" { [] } else {
             [KeptFile { name: "Cargo.lock", path: "\{lib.project}/\{lib.name}.cargo.lock" }]
         },
+        advice: if page {
+            [Advice {
+                says: "can't find crate for `std`",
+                answer: "a page needs Rust's own library for WebAssembly: run `rustup target add wasm32-wasip1`",
+            }]
+        } else { [] },
     }
     let mut link = p.link.copy()
     for l in system(lib.host) {
@@ -257,6 +330,7 @@ fn system(host: String) -> Array<String> {
             "-Wl,-framework,CoreFoundation",
             "-Wl,-framework,Security",
         ],
+        "wasm" => [],
         _ => ["-Wl,--gc-sections", "-lgcc_s", "-lutil", "-lrt", "-lpthread", "-lm", "-ldl", "-lc"],
     }
 }
@@ -355,7 +429,7 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
     }
     return """
         //@ \{c.file}:\{c.line}
-        #[inline(always)] unsafe fn \{c.entry}_call(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}, || unsafe { let call = crate::vyrn::Call;
+        #[inline(always)] unsafe fn \{c.entry}_call(m: *mut u8, s: *mut u64) -> *const ::core::ffi::c_char { crate::vyrn::guard(&(\{quoted(named(c.callee))}, \{quoted("\{c.file}:\{c.line}")}), || unsafe { let call = crate::vyrn::Call;
         \{b.before}\{made(c, call, slot)}
         }) }
         \{entry(c, loaded)}
@@ -655,6 +729,7 @@ fn placed(kind: PlaceKind) -> String {
 /// `name` as Rust writes the name of a function or a field: `isMatch` is `is_match`, `toHTML` is
 /// `to_html`.
 fn snake(name: String) -> String {
+    let words = "abstract as async await become box break const continue do dyn else enum extern false final fn for gen if impl in let loop macro match mod move mut override priv pub ref return static struct trait true try type typeof unsafe unsized use virtual where while yield"
     let mut out: Array<UInt8> = []
     let from = bytes(name)
     for i in 0..from.length {
@@ -672,7 +747,7 @@ fn snake(name: String) -> String {
         out.push(c + 32)
     }
     return match stringFromBytes(out) {
-        Ok(s) => s,
+        Ok(s) => if words.split(" ").any(w -> w == s) { "r#\{s}" } else { s },
         Err(_) => name.copy(),
     }
 }
@@ -680,6 +755,316 @@ fn snake(name: String) -> String {
 /// `s` as a string literal of Rust and of TOML.
 fn quoted(s: String) -> String {
     return "\"\{s.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+}
+
+/// Writes a crate with the functions and records of `lib`.
+///
+/// The crate is Rust alone and holds the machine code for every system it runs on, so Cargo builds it
+/// with no other tool. For `"pricing"` its type is `Pricing`, whose methods are the functions. Each
+/// returns a `Result`, and a check that fails in the Vyrn code is its `Err`.
+export gen fn exports(lib: ExportedLibrary) -> Translation {
+    let Ok(program) = readFile("std/foreign/rust-program.rs") else {
+        return refusedLibrary("its runtime cannot be read")
+    }
+    let mut names = ["new"]
+    for f in lib.functions {
+        let name = snake(f.name)
+        if names.any(n -> n == name) {
+            return refusedLibrary(
+                "`\{lib.file}` exports `\{f.name}`, and the crate has another function `\{name}`",
+            )
+        }
+        names.push(name)
+    }
+    let of = pascal(lib.name)
+    // Two functions stand before those of the library, and the one that frees after them.
+    let freed = if lib.state { "Some(\{2 + lib.functions.length})" } else { "None" }
+    if lib.records.any(r -> r.name == of || r.name == "Failed") {
+        return refusedLibrary(
+            "`\{lib.file}` exports a record with the name of a type of the crate, `\{of}` or `Failed`",
+        )
+    }
+    let head = "Written by `vyrn build` from `\{lib.file}`. Change that file, not this one."
+    let mut files = [
+        WrittenFile {
+            name: "Cargo.toml",
+            text: lines([
+                "# \{head}",
+                "[package]",
+                "name = \{quoted(lib.name)}",
+                "version = \"0.1.0\"",
+                "edition = \"2024\"",
+                "rust-version = \"1.88\"",
+            ]),
+        },
+        WrittenFile { name: "src/program.rs", text: "// \{head}\n\{program}" },
+    ]
+    for c in lib.code {
+        for name in c.calls {
+            if host(name) == None {
+                return refusedLibrary(
+                    "`\{lib.file}` needs `\{name}` of its host, which a crate has not: its functions can compute, print, read the clock and take random numbers",
+                )
+            }
+        }
+        files.push(WrittenFile { name: "src/\{machine(c)}", text: "/* \{head} */\n\{c.text}" })
+    }
+    files.push(WrittenFile { name: "src/code.rs", text: codeOf(lib.code, head) })
+    let records = String.join(lib.records.map(struct))
+    let mut methods = ""
+    for k in 0..lib.functions.length {
+        if k > 0 { methods = methods + "\n" }
+        methods = methods + method(lib.functions[k], k)
+    }
+    files.push(
+        WrittenFile {
+            name: "src/lib.rs",
+            text: lines([
+                "// \{head}",
+                "//! The functions of `\{lib.file}`, which is written in Vyrn. They are methods of [`\{of}`].",
+                "",
+                "mod code;",
+                "#[allow(dead_code)]",
+                "mod program;",
+                "pub use program::Failed;",
+                "",
+                "/// The functions of `\{lib.file}` with their own memory and state.",
+                "///",
+                "/// A program can have several, and each is used by one thread at a time.",
+                "pub struct \{of}(program::Program);",
+                "",
+                "impl \{of} {",
+                "    /// Takes the memory and sets the state to its start.",
+                "    pub fn new() -> Result<\{of}, Failed> {",
+                "        program::Program::new(\{freed}).map(\{of})",
+                "    }",
+                "",
+                "\{methods}}",
+                "",
+                "impl std::fmt::Debug for \{of} {",
+                "    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {",
+                "        to.write_str(\{quoted(of)})",
+                "    }",
+                "}",
+                "",
+                "\{records}",
+            ]),
+        },
+    )
+    return package(files)
+}
+
+/// The function of `rust-program.rs` that stands for the host's `name`.
+fn host(name: String) -> Option<String> {
+    return match name {
+        "wasm_rt_trap" => Some("trap"),
+        "vyrn_x64_grow" => Some("grow"),
+        "w2c_wasi__snapshot__preview1_fd_write" => Some("fd_write"),
+        "w2c_wasi__snapshot__preview1_proc_exit" => Some("proc_exit"),
+        "w2c_wasi__snapshot__preview1_clock_time_get" => Some("clock"),
+        "w2c_wasi__snapshot__preview1_random_get" => Some("random"),
+        "w2c_wasi__snapshot__preview1_environ_sizes_get" => Some("no_names"),
+        "w2c_wasi__snapshot__preview1_environ_get" => Some("names"),
+        "vyrn_x64_c_vyrn_hand" => Some("hand"),
+        "vyrn_x64_c_vyrn_take" => Some("take"),
+        "vyrn_x64_c_vyrn_begin" => Some("begin"),
+        "vyrn_x64_c_vyrn_adopt" => Some("adopt"),
+        _ => None,
+    }
+}
+
+/// The file with the function that is the `code` of the machine the crate is built for.
+fn codeOf(code: Array<MachineCode>, head: String) -> String {
+    let mut machines = ""
+    for c in code {
+        let system = match c.system {
+            "windows" => "windows",
+            "apple" => "target_vendor = \"apple\"",
+            _ => "unix, not(target_vendor = \"apple\")",
+        }
+        let jump = if c.processor == "aarch64" { "b" } else { "jmp" }
+        machines = lines([
+            "\{machines}#[cfg(all(target_arch = \"\{c.processor}\", \{system}))]",
+            "code!(\"\{machine(c)}\", \"\{jump}\");",
+        ])
+    }
+    let mut jumps = ""
+    let mut symbols = ""
+    if code.length > 0 {
+        // Every machine has the same module, which calls the same functions.
+        for k in 0..code[0].calls.length {
+            jumps = "\{jumps}                concat!(\".p2align 4\\n\", $jump, \" {f\{k}}\"),\n"
+            symbols =
+                "\{symbols}                f\{k} = sym program::\{host(code[0].calls[k]) ?? ""},\n"
+        }
+    }
+    return lines([
+        "// \{head}",
+        "//! The machine code, and behind it a jump to each function that it calls.",
+        "",
+        "use crate::program;",
+        "",
+        "macro_rules! code {",
+        "    ($file:literal, $jump:literal) => {",
+        "        #[unsafe(naked)]",
+        "        pub extern \"C\" fn code() {",
+        "            core::arch::naked_asm!(",
+        "                \".p2align 6\",",
+        "                include_str!($file),",
+        "\{jumps}\{symbols}            )",
+        "        }",
+        "    };",
+        "}",
+        "",
+        "\{machines}",
+        "#[cfg(not(any(target_arch = \"x86_64\", target_arch = \"aarch64\")))]",
+        "compile_error!(\"this crate has code for x86-64 and for 64-bit ARM alone\");",
+    ])
+}
+
+/// The name of the file with the code `c`.
+fn machine(c: MachineCode) -> String {
+    return "\{c.processor}-\{c.system}.s"
+}
+
+/// The record `r` as the struct that the crate exports.
+fn struct(r: Shape) -> String {
+    let fields = String.join(r.members.map(m -> "    pub \{snake(m.name)}: \{typed(m)},\n"))
+    return lines([
+        "#[repr(C)]",
+        "#[derive(Clone, Copy, Debug, PartialEq)]",
+        "pub struct \{r.name} {",
+        "\{fields}}",
+        "",
+        "const _: () = assert!(size_of::<\{r.name}>() == \{r.size});",
+        "",
+    ])
+}
+
+/// The function `f`, the `k`th of its library, as a method.
+fn method(f: ExportedFunction, k: Int64) -> String {
+    let params = String.join(f.params.map(p -> ", \{snake(p.name)}: \{taken(p.argument)}"))
+    let words = if f.params.length == 0 { "0" } else { String.join(f.params.map(numbers), ", ") }
+    let doc = if f.doc == "" { "" } else {
+        String.join(f.doc.split("\n").map(l -> "    /// \{l}".trimEnd() + "\n"))
+    }
+    let (ty, call) = match f.result {
+        Always(of) => always(of, "\{k}, [\{words}]"),
+        Maybe(of) => (
+            "Option<\{kept(of)}>",
+            "self.0.maybe(\{k}, [\{words}], |_, at, n| unsafe { \{read(of)} })"
+        ),
+        Either(ok, err) => (
+            "Result<\{kept(ok)}, \{kept(err)}>",
+            "self.0.value(\{k}, [\{words}], |good, at, n| unsafe { if good { Ok(\{read(ok)}) } else { Err(\{read(err)}) } })"
+        ),
+    }
+    return lines([
+        "\{doc}    pub fn \{snake(f.name)}(&mut self\{params}) -> Result<\{ty}, Failed> {",
+        "        \{call}",
+        "    }",
+    ])
+}
+
+/// The type of a function that always returns `of`, and its call with the arguments `args`.
+fn always(of: Returned, args: String) -> (String, String) {
+    let call = "self.0.number(\{args})"
+    if let Nothing = of { return ("()", "\{call}.map(drop)") }
+    if let Scalar(kind) = of {
+        let value = match kind {
+            BoolKind => "x != 0",
+            IntKind(_, _) => "x as \{spelled(kind)}",
+            FloatKind(bits) => "f\{bits}::from_bits(x as u\{bits})",
+        }
+        return (spelled(kind), "\{call}.map(|x| \{value})")
+    }
+    return (kept(of), "self.0.value(\{args}, |_, at, n| unsafe { \{read(of)} })")
+}
+
+/// The Rust type of an argument.
+fn taken(a: ExportedArgument) -> String {
+    return match a {
+        Scalar(kind) => spelled(kind),
+        LentText => "&str",
+        MaybeText => "Option<&str>",
+        MaybeScalar(kind) => "Option<\{spelled(kind)}>",
+        Elements(kind, _) => "&[\{placed(kind)}]",
+        Whole(of) => of.copy(),
+    }
+}
+
+/// The numbers of the argument `p`.
+fn numbers(p: Parameter) -> String {
+    let name = snake(p.name)
+    return match p.argument {
+        Scalar(kind) => number(kind, name),
+        LentText => "\{name}.as_ptr() as u64, \{name}.len() as u64",
+        MaybeText => "u64::from(\{name}.is_some()), \{name}.map_or(0, |x| x.as_ptr() as u64), \{name}.map_or(0, |x| x.len() as u64)",
+        MaybeScalar(kind) =>
+            "u64::from(\{name}.is_some()), \{name}.map_or(0, |x| \{number(kind, "x")})",
+        Elements(_, _) =>
+            "\{name}.as_ptr() as u64, \{name}.len() as u64, size_of_val(\{name}) as u64",
+        Whole(_) => "&raw const \{name} as u64, 1, size_of_val(&\{name}) as u64",
+    }
+}
+
+fn number(kind: ScalarKind, v: String) -> String {
+    return match kind {
+        BoolKind => "u64::from(\{v})",
+        FloatKind(_) => "\{v}.to_bits() as u64",
+        IntKind(_, _) => "\{v} as u64",
+    }
+}
+
+/// The Rust type of a part of a result.
+fn kept(r: Returned) -> String {
+    return match r {
+        Nothing => "()",
+        Scalar(kind) => spelled(kind),
+        KeptText => "String",
+        KeptElements(kind) => "Vec<\{placed(kind)}>",
+        Whole(of) => of.copy(),
+        ReturnedPointer(_, _) => "()",
+    }
+}
+
+/// The part of a result that stands as `count` elements at `from`.
+fn read(r: Returned) -> String {
+    return match r {
+        Nothing => "{ _ = (at, n); }",
+        KeptText => "program::text(at, n)",
+        KeptElements(_) => "program::elements(at, n)",
+        Scalar(_) => one(r),
+        Whole(_) => one(r),
+        ReturnedPointer(_, _) => one(r),
+    }
+}
+
+fn one(r: Returned) -> String {
+    return "{ _ = n; program::one(at) }"
+}
+
+/// `name` as Rust writes a type: `shop-rules` is `ShopRules`.
+fn pascal(name: String) -> String {
+    let mut out: Array<UInt8> = []
+    let mut starts = true
+    for c in bytes(name) {
+        if c == '-' || c == '_' {
+            starts = true
+            continue
+        }
+        out.push(if starts && c >= 'a' && c <= 'z' { c - 32 } else { c })
+        starts = false
+    }
+    return match stringFromBytes(out) {
+        Ok(s) => s,
+        Err(_) => name.copy(),
+    }
+}
+
+/// The text of these lines. A line that holds lines ends in no newline of its own.
+fn lines(all: Array<String>) -> String {
+    return String.join(all, "\n") + "\n"
 }
 
 /// Crates of Rust, as the project file names them.
@@ -694,10 +1079,22 @@ export type RustLibrary = {
     export features: Array<String> = [],
     /// Libraries of the system, as `-l` takes them.
     export link: Array<String> = [],
-    /// Whether a web page gives the functions in JavaScript.
+    /// `"crate"` if a crate brings the allocator, such as one over mimalloc. Every result is copied
+    /// then.
+    export allocator: "" | "crate" = "",
+    /// Whether a web page can have the crates. They become part of its WebAssembly module, which
+    /// needs Rust's target `wasm32-wasip1`.
     export page: Bool = false,
     /// What differs on a system. An array that is given there replaces the one above.
     export on: Map<Host, RustLibrary> = [:],
 }
 
 impl Library for RustLibrary {}
+
+/// A crate that holds the exported functions of a Vyrn module, for programs written in Rust.
+export type RustCrate = {
+    /// The module, whose exported functions are methods in the crate.
+    export entry: String,
+}
+
+impl Product for RustCrate {}

@@ -159,7 +159,7 @@ fn caps_of(e: Effects) -> BTreeSet<Capability> {
 /// `gen fn` carries nothing, as in `floor::carried`. `externs` is the program's
 /// `floor::declared_carriers`: a host import carries `extern`, an intrinsic its clause's.
 fn floor_carries(
-    externs: &std::collections::HashMap<String, Capability>,
+    externs: &vyrn_frontend::hash::QuickMap<String, Capability>,
     f: &vyrn_frontend::ast::Function,
 ) -> BTreeSet<Capability> {
     let mut out = BTreeSet::new();

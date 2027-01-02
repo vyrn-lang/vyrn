@@ -311,6 +311,10 @@ static int64_t fire(void) {
    answers a slice it cannot take. */
 static void* mem_at(guest off, uint64_t len) {
     wasm_rt_memory_t* m = &g_inst.w2c_memory;
+#ifdef VYRN_ANYWHERE
+    /* An array that a library made stands outside all the memory the program can have. */
+    if (off >= (uint64_t)(m->data_end - m->data)) return m->data + off;
+#endif
     if (off > m->size || len > m->size - off) return NULL;
     return m->data + off;
 }
@@ -1062,6 +1066,8 @@ static uint32_t g_hired;
 static struct {
     uint32_t want, in, joined;
     guest block;
+    /* The program's stack pointer where it met the loop. */
+    guest top;
     uint32_t room;
     int64_t n, size;
     int64_t next, failed;
@@ -1135,7 +1141,8 @@ static void join_turns(void) {
     const uint32_t k = ++g_turns.joined;
     UNLOCK();
     w2c_prog here = g_inst;
-    *w2c_prog_0x5F_stack_pointer(&here) -= (guest)k * g_turns.room;
+    /* Not the pointer of `g_inst`, which moves with the turns the program runs meanwhile. */
+    *w2c_prog_0x5F_stack_pointer(&here) = g_turns.top - (guest)k * g_turns.room;
     WASM_RT_SAVE_STACK_DEPTH();
     take_turns(&here);
     LOCK();
@@ -1327,6 +1334,7 @@ uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, guest block, uint64_t 
     if (most > sp / 2 / room) most = sp / 2 / room;
     if (most < 2) return 2;
     g_turns.block = block;
+    g_turns.top = sp;
     g_turns.room = room;
     g_turns.n = n;
     g_turns.joined = 0;

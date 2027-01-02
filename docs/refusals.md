@@ -3101,6 +3101,8 @@ an `if` used as an expression takes a single expression in each branch, not stat
 
 artifact `{artifact}` ({target}) cannot include `{module}`: {what}
 
+[Example](../compiler/vyrn-cli/tests/rustcrate/files.vyrn)
+
 ## FormatterInvariant
 
 internal formatter error: output would change the parse (source left unchanged)
@@ -3307,15 +3309,29 @@ an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 ## ForeignExport
 
-a declaration of another language cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it
+a declaration of another language cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it, or give a type an `extern "name" impl`, which says that the library ends its values
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_export.vyrn)
 
+## ForeignImpl
+
+`extern impl` of `{of}`, which is no type of a library: declare `extern "name" type {of}` in this module
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
+
+## ExportForm
+
+`{func}` is exported from a library for another language, and {ty} has no form there (allowed: integers, Float64, Float32, Bool, String, an Option of these, a record whose fields are exported and hold numbers, Bools, fixed arrays of these or such records, an Array of numbers or of such a record, and for a result also an Option or a Result of all these)
+
+## ExportShape
+
+`{func}` is exported from a library for another language, and {what} has no form there: leave out its `export`, or move it into another module
+
 ## ForeignParamType
 
-foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module and an Array of one)
+foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module, an Array of one, and a function that takes these, an Option only of a foreign type, and returns a number, a Bool, a String or nothing)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
 
 ## ForeignFieldType
 
@@ -3331,9 +3347,21 @@ the field `{field}` of `{record}` has a rule, and a record of another language c
 
 ## ForeignReturnType
 
-foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an Option of the last three, a foreign record of this module, and nothing)
+foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of this module, a foreign record of this module, an Array of one, an Option or a Result of these, and nothing)
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
+
+## ForeignEffects
+
+foreign function `{func}` has an `effects` clause other than `effects waits`, which makes the call on another thread: what else a library does, nothing can check
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_waits.vyrn)
+
+## ForeignWaitsFunction
+
+foreign function `{func}` has `effects waits`, so another thread makes its call, and no other thread may run the function that `{param}` lends. Leave out the clause, or the parameter
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_waits.vyrn)
 
 ## ForeignModify
 

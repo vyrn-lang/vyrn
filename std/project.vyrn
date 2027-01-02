@@ -34,8 +34,9 @@ export type Project = {
     export settings: Map<String, String> = [:],
     /// What only `vyrn build` reads.
     export build: Build = Build {},
-    /// Programs with a name and the place each runs.
-    export artifacts: Map<String, Artifact> = [:],
+    /// What `vyrn build` makes, by name: an `Artifact` for a program and the place it runs, or a
+    /// record of another module, such as `RustCrate` of `std/foreign/rust`.
+    export artifacts: Map<String, any Product> = [:],
     /// The folders whose modules only the server or only the page may import.
     export audience: Audience = Audience {},
     /// Folders whose modules must answer a contract, such as `"routes"`.
@@ -64,12 +65,19 @@ export type Build = {
     export processor: "v1" | "v2" | "v3" | "v4" | "native" = "v2",
 }
 
+/// What a project builds from one of its modules, `entry`. An `Artifact` is a program. A record of
+/// another module with an `impl` of this is a package of another language, which that module
+/// writes: a `RustCrate` of `std/foreign/rust`, or a record of the project's own.
+export protocol Product {}
+
 /// One program of a project.
 export type Artifact = {
     export entry: String,
     /// The machine itself, WebAssembly with files, or a web page.
     export target: "native" | "wasi" | "browser",
 }
+
+impl Product for Artifact {}
 
 /// The names of folders whose modules one side alone may import.
 export type Audience = {

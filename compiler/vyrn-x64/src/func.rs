@@ -664,10 +664,16 @@ impl<T: Target> Gen<'_, '_, T> {
         }
     }
 
-    /// Whether the program ends after the arm from `from` to `to`, and each jump out of the
-    /// arm is one without values. `more` blocks around the arm are still to open.
+    /// Whether the program ends after the arm from `from` to `to`, and each way out of the
+    /// arm is a jump without values. `more` blocks around the arm are still to open.
     fn parts(&self, ops: &[Operator], from: usize, to: usize, more: u32) -> bool {
-        if !self.lost.is(from) {
+        // An arm that runs on past its end has no jump to what comes next, even if the
+        // program ends there.
+        let leaves = matches!(
+            ops[to - 1],
+            Operator::Unreachable | Operator::Br { .. } | Operator::BrTable { .. }
+        );
+        if !leaves || !self.lost.is(from) {
             return false;
         }
         let mut depth = more;
@@ -2499,6 +2505,9 @@ impl<T: Target> Gen<'_, '_, T> {
 pub const PAGES: i32 = 24;
 /// Where its first global is, each 8 bytes.
 pub const GLOBALS: i32 = 56;
+/// Where an instance of a [`crate::program::Piece`] keeps the stack as a call found it: behind its
+/// globals.
+pub const LEFT: i32 = GLOBALS + 8 * crate::program::WORDS as i32;
 
 fn global<T: Target>(k: u32) -> Mem {
     Mem::at(T::INSTANCE, GLOBALS + 8 * k as i32)

@@ -49,8 +49,8 @@
 //! A key or a fingerprint is 64 bits of SipHash; a collision between two
 //! bodies' keys would replay the other body's result.
 
+use crate::hash::{QuickMap, QuickSet};
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
 use std::sync::Mutex;
@@ -83,10 +83,10 @@ pub(crate) struct Cache {
     /// Sessions closed.
     sessions: u64,
     /// Per [`world`], the session that last opened it and how many did.
-    worlds: HashMap<u64, (u64, u64)>,
+    worlds: QuickMap<u64, (u64, u64)>,
     /// Per [`world`], the [`Linked`] keys of the last program checked under it.
-    linked: HashMap<u64, Linked>,
-    entries: HashMap<u64, Entry>,
+    linked: QuickMap<u64, Linked>,
+    entries: QuickMap<u64, Entry>,
     /// `(checked, replayed)` bodies since
     /// [`crate::session::Session::recheck_tally`] last read it.
     pub(crate) tally: (u64, u64),
@@ -99,7 +99,7 @@ pub(crate) struct Cache {
 #[derive(Default)]
 struct Linked {
     texts: u64,
-    keys: HashMap<u64, u64>,
+    keys: QuickMap<u64, u64>,
 }
 
 /// What one check of a body's text read and gave.
@@ -169,9 +169,9 @@ pub(super) struct Session<'a> {
     /// The key of each of the program's functions, by its index.
     fns: Vec<u64>,
     /// Each answer by [`Read::id`], fingerprinted once per check.
-    answers: RefCell<HashMap<u64, Option<u64>>>,
+    answers: RefCell<QuickMap<u64, Option<u64>>>,
     /// Each read's row in this check by [`Read::id`].
-    keys: RefCell<HashMap<u64, Key>>,
+    keys: RefCell<QuickMap<u64, Key>>,
 }
 
 impl<'a> Session<'a> {
@@ -268,7 +268,7 @@ impl<'a> Session<'a> {
     /// The reads of `rows`, each once in the order read, or `None` when one
     /// has no answer a fingerprint states.
     fn reads(&self, c: &Checker, rows: &[(SourceBody, Key)]) -> Option<Vec<Read>> {
-        let mut seen = HashSet::new();
+        let mut seen = QuickSet::default();
         let mut out = Vec::new();
         for (_, k) in rows {
             let looked = match k {
@@ -320,7 +320,7 @@ impl<'a> Session<'a> {
 /// How many sessions opened `world`, or 0 once the cache dropped it, which
 /// happens to an open session's world only while another thread closes
 /// [`KEEP`] sessions.
-fn opens(worlds: &HashMap<u64, (u64, u64)>, world: u64) -> u64 {
+fn opens(worlds: &QuickMap<u64, (u64, u64)>, world: u64) -> u64 {
     worlds.get(&world).map_or(0, |w| w.1)
 }
 
@@ -690,7 +690,7 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
         let _ = h.write_str(&unplaced(annotations));
     }
     if !field_defaults.is_empty() {
-        let _ = h.write_str(&unplaced(field_defaults));
+        let _ = h.write_str(&unplaced(&&**field_defaults));
     }
 }
 

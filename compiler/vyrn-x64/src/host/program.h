@@ -116,6 +116,7 @@ static int instantiate_worker(w2c_prog* i) {
 #define VYRN_INSTANTIATE_WORKER(inst) instantiate_worker(inst)
 #define VYRN_WAKE 1
 #define VYRN_STOPS 1
+#define VYRN_ANYWHERE 1
 static void stop(const char* why);
 #ifdef VYRN_FULL
 #define VYRN_LIBS 1

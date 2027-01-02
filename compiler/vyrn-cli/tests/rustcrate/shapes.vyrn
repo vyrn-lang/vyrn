@@ -1,0 +1,9 @@
+export type Hidden = { export open: Int64, closed: Int64 }
+
+export fn open(h: Hidden) -> Int64 { return h.open }
+
+export fn same<T>(x: consume T) -> T { return x }
+
+export fn words(all: Array<String>) -> Int64 { return all.length }
+
+export fn add(all: modify Array<Int64>) { all.push(1) }

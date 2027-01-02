@@ -162,7 +162,7 @@ pub struct Library {
     pub by: (String, String),
     /// What the module that builds the library reads; it says which keys there are.
     pub settings: Vec<Setting>,
-    /// Whether a web page gives the functions in JavaScript.
+    /// Whether a web page can have the library.
     pub page: bool,
     /// The package `from` takes the library from, if it names one.
     pub package: Option<Package>,
@@ -735,8 +735,14 @@ fn from_doc(doc: &Value, slash_dir: String) -> Result<Manifest, String> {
         crate::audience::from_manifest(doc, &audience_base).map(|m| m.with_realpath(real_path));
     // Artifact entry points join the same base: `client` names one file for both
     // rules.
-    let artifacts =
+    let libraries = libraries(doc, &audience_base, std::env::consts::OS)?;
+    let mut artifacts =
         crate::artifacts::from_manifest(doc, &audience_base)?.map(|m| m.with_realpath(real_path));
+    if let Some(map) = &mut artifacts {
+        map.page = (libraries.iter().filter(|l| l.page))
+            .map(|l| l.name.clone())
+            .collect();
+    }
     Ok(Manifest {
         main: text("main"),
         server: text("server"),
@@ -747,7 +753,7 @@ fn from_doc(doc: &Value, slash_dir: String) -> Result<Manifest, String> {
         stylesheets: doc.texts("stylesheets"),
         inputs: doc.texts("inputs"),
         languages,
-        libraries: libraries(doc, &audience_base, std::env::consts::OS)?,
+        libraries,
         dependencies: doc.pairs("dependencies"),
         settings: doc.pairs("settings"),
         build_settings: build.pairs("settings"),

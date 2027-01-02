@@ -3,7 +3,7 @@
 
 use super::asm::Asm;
 use super::enter;
-use crate::func::{size, Code, Step};
+use crate::func::{size, Code, Stack, Step, LEFT};
 use crate::homes::is_float;
 use crate::target::{
     Abi, Alu, Cond, First, Lane, Mem, Narrow, Reg, Reloc, Shift, Size, Target, Xmm,
@@ -207,11 +207,115 @@ pub fn from_c(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String> {
     Ok(code(a, steps))
 }
 
-/// Calls the C function `symbol`, which does not come back, with `number`.
+/// The registers C keeps, with those of [`Abi::kept`].
+fn all_kept(abi: Abi) -> (&'static [Reg], std::ops::Range<u8>) {
+    const ALL: &[Reg] = &[
+        Reg::Rbx,
+        Reg::Rbp,
+        Reg::R12,
+        Reg::R13,
+        INSTANCE,
+        MEMORY,
+        Reg::Rdi,
+        Reg::Rsi,
+    ];
+    match abi {
+        Abi::SysV | Abi::Apple => (&ALL[..6], 0..0),
+        Abi::Windows => (ALL, 6..16),
+    }
+}
+
+/// See [`Target::from_words`].
+pub fn from_words(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String> {
+    const WORDS: Reg = Reg::Rbx;
+    if ty.results().len() > 1 {
+        return Err("an export with many results".into());
+    }
+    let (kept, floats) = all_kept(abi);
+    let room = aligned(16 * floats.len() as i32, kept.len());
+    let mut a = Asm::new();
+    let mut steps = enter(&mut a, kept, room);
+    for (k, x) in floats.enumerate() {
+        a.vstore(at(Reg::Rsp, 16 * k as i32), Xmm(x));
+    }
+    a.mov(Size::B8, INSTANCE, abi.args()[0]);
+    a.mov(Size::B8, WORDS, abi.args()[1]);
+    a.load(Size::B8, MEMORY, at(INSTANCE, 0));
+    a.store(Size::B8, at(INSTANCE, LEFT), Reg::Rsp);
+    let ints = ty.params().iter().filter(|t| !is_float(**t)).count();
+    let on_stack = (8 * ints.saturating_sub(ARGS.len()) as i32 + 15) & -16;
+    if on_stack > 0 {
+        a.alu_imm(Alu::Sub, Size::B8, Reg::Rsp, on_stack);
+        steps.push(Step {
+            end: a.code().len() as u32,
+            what: Stack::Room(on_stack),
+        });
+    }
+    // The last register for an argument also carries what goes on the stack, so that is first.
+    let place = |k: usize| at(WORDS, 8 * k as i32);
+    let whole = ty
+        .params()
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !is_float(**t));
+    for (n, (k, t)) in whole.enumerate().collect::<Vec<_>>().into_iter().rev() {
+        let to = ARGS.get(n).copied().unwrap_or(Reg::Rax);
+        a.load(size(*t), to, place(k));
+        if n >= ARGS.len() {
+            a.store(Size::B8, at(Reg::Rsp, 8 * (n - ARGS.len()) as i32), to);
+        }
+    }
+    let floats = ty
+        .params()
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| is_float(**t));
+    for (n, (k, _)) in floats.enumerate() {
+        a.fload(crate::target::Float::F64, Xmm(n as u8), place(k));
+    }
+    a.call(symbol);
+    match ty.results() {
+        [t] if is_float(*t) => a.fstore(crate::target::Float::F64, place(0), Xmm(0)),
+        [_] => a.store(Size::B8, place(0), Reg::Rax),
+        _ => {}
+    }
+    if on_stack > 0 {
+        a.alu_imm(Alu::Add, Size::B8, Reg::Rsp, on_stack);
+    }
+    a.zero(Reg::Rax);
+    restore(&mut a, abi);
+    Ok(code(a, steps))
+}
+
+/// Ends a function that [`from_words`] started.
+fn restore(a: &mut Asm, abi: Abi) {
+    let (kept, floats) = all_kept(abi);
+    let room = aligned(16 * floats.len() as i32, kept.len());
+    for (k, x) in floats.enumerate() {
+        a.vload(Xmm(x), at(Reg::Rsp, 16 * k as i32));
+    }
+    a.alu_imm(Alu::Add, Size::B8, Reg::Rsp, room);
+    for r in kept.iter().rev() {
+        a.pop(*r);
+    }
+    a.ret();
+}
+
+/// See [`Target::give_up`].
+pub fn give_up(abi: Abi) -> Code {
+    let mut a = Asm::new();
+    a.load(Size::B8, Reg::Rsp, at(abi.args()[0], LEFT));
+    a.mov_imm(Reg::Rax, 1);
+    restore(&mut a, abi);
+    code(a, Vec::new())
+}
+
+/// Calls the C function `symbol`, which does not come back, with `number` and the instance.
 pub fn end(number: i64, symbol: u32, abi: Abi) -> Code {
     let mut a = Asm::new();
     let steps = enter(&mut a, &[], aligned(abi.shadow(), 0));
     a.mov_imm(abi.args()[0], number);
+    a.mov(Size::B8, abi.args()[1], INSTANCE);
     a.call(symbol);
     a.ud2();
     code(a, steps)

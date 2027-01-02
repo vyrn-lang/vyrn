@@ -1,0 +1,4 @@
+/// A rule and a record of another module.
+export type Share = Float64 where value >= 0.0 && value <= 1.0
+
+export type Spot = { export small: UInt8, export share: Share, export place: Array<Float32, 3> }

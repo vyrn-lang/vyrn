@@ -1556,11 +1556,11 @@ C has no form for an `Option` of a number, a `Result`, another array as a result
 - `extern "work" fn compress(data: Array<UInt8>) -> Int64 effects waits` makes each call on another thread. The call waits, so it is written `await compress(data)`, other tasks run meanwhile, and `both` runs two such calls at once. It costs about 25 microseconds more than a direct call, so it is for a function that takes longer than that.
 - The function that waits keeps what it lends until the call ends: a `modify` argument is written nowhere else, and module state is passed as a `.copy()`. Nothing can stop a library, so a task cancelled during the call ends when the call does, and a program that ends waits for it in `vyrn run`.
 - Such a function takes no function parameter. Calls of one library may then run at the same time, and from different threads. C cannot say whether it allows that, so read its documentation before you write the clause.
-- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `browser` artifact and `vyrn build --target wasm` have a library with `page: true` in `vyrn.von`, and refuse any other: the module holds a Rust crate, and the page gives the functions of a C library. A `wasi` artifact refuses a program that calls a library.
 
 ### Rust crates
 
-`"by": "std/foreign/rust"` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
+A `RustLibrary` of `std/foreign/rust` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
 
 ```vyrn
 export extern "regex" type Regex
@@ -1589,13 +1589,23 @@ extern "regex" impl Regex {
 
 - A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed` is `max_speed`. A type keeps its name.
 - rustc compiles each call and refuses, at the declaration's line, a function that is not there, another number of arguments, another type, and a function that wants to keep what it is lent.
-- A result `String` or `Array<T>` is copied once into the program's memory, and Rust frees its own.
+- A result `String` or `Array<T>` of 4 KB or more stays where Rust put it, in a program that `vyrn build` makes. It is an array as any other, and Rust frees it after the program has released it, at the latest before the next call that returns one. A smaller one is copied, and so is every one in `vyrn run` and with `--clang`. `vyrn.von` can leave the allocator to a crate ([tooling.md](tooling.md), Packages), and then each is copied too.
 - A record is the crate's struct if one has its name, and otherwise a struct that `std/foreign/rust` writes, which the project's own Rust files call `crate::Name`. Where Rust orders the fields in another way, the record is refused and the message says what to change: `#[repr(C)]`, or the fields in Rust's order.
 - A function parameter is a closure, which fits `impl Fn`, `impl FnMut` and `impl FnOnce`. It may return a `String`. rustc refuses a crate that keeps it or gives it to another thread. A `&dyn Fn` or a `Box<dyn Fn>` needs a line of the project's own Rust, under `sources`.
 - With `effects waits`, rustc refuses, at the declaration's line, a type of the crate that may not cross to another thread, such as one that holds an `Rc`.
 - A panic ends the program with `the Rust function f panicked at`, the place in the crate, its message and the place of the declaration.
 - A crate needs Cargo and a linker: clang, or on Linux and macOS the `cc` that Rust itself needs.
 - What stays trusted is what the crate's own `unsafe` code does.
+
+### A module as a library
+
+An artifact can be a package of another language, which the module that declares its record writes: a `RustCrate` of `std/foreign/rust` is a Rust crate ([tooling.md](tooling.md), Packages). The package has each function that the entry marks `export`.
+
+- A parameter is a number, a `Bool`, a `String`, an `Option` of one of these, a record whose fields are exported and hold numbers, `Bool`s, fixed arrays of these or such records, or an `Array` of numbers or of such a record. A result is also an `Option` or a `Result` of all these, or nothing. Anything else is refused at the function, as are type parameters, `modify` and a function that waits.
+- Each rule of a parameter, of its fields and of its elements is checked at the call.
+- A trap or a failed check ends the call, and the caller gets its message. If the function had begun and the program has module state that may change, that state is lost: each later call on the value fails and says so, and the caller makes a new one. Otherwise the value is as before the call.
+- The caller makes values of the package. Each has its own memory and module state, and its initializers run when it is made.
+- The entry may not reach a capability such as `fs` or `net`. It can print, read the clock and take random numbers.
 
 ## Input and output
 

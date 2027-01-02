@@ -145,7 +145,8 @@ impl Capability {
 }
 
 /// Returns the capabilities a target has: Rust constants, because nothing in
-/// `vyrn.von` may alter the floor.
+/// `vyrn.von` may alter the floor. What it can do is give a page a library
+/// ([`ArtifactMap::page`]), whose calls then need no capability.
 ///
 /// `wasi` and `browser` run identical bytes under two hosts. A WASI host
 /// answers `path_open`, `fd_read` and `args_get`; a page answers `NOENT`, EOF
@@ -158,6 +159,8 @@ pub fn capabilities(target: Target) -> &'static [Capability] {
         Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Socket, Process],
         Target::Wasi => &[Fs, Stdin, Args, Env, Net, Socket, Process],
         Target::Browser => &[Extern, Net],
+        // The program that calls it has the system.
+        Target::Library => &[],
         #[cfg(test)]
         Target::Offline => &[Fs, Stdin, Args, Env],
     }
@@ -183,8 +186,8 @@ pub struct Carried {
 /// A private intrinsic is a detail of its module, so each function of the module
 /// that calls it carries what it does, and [`carried`] names that function at its
 /// caller: `readFile`, not the intrinsic under it.
-pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String, Capability> {
-    let mut out: std::collections::HashMap<String, Capability> =
+pub fn declared_carriers(program: &Program) -> crate::hash::QuickMap<String, Capability> {
+    let mut out: crate::hash::QuickMap<String, Capability> =
         (program.functions.iter().chain(program.intrinsics()))
             .filter_map(|f| {
                 let cap = crate::effects::declared(f)?
@@ -231,7 +234,7 @@ fn hidden(program: &Program) -> Vec<&crate::ast::Function> {
 /// is in. No builtin carries one.
 pub fn call_carrier(
     name: &str,
-    declared: &std::collections::HashMap<String, Capability>,
+    declared: &crate::hash::QuickMap<String, Capability>,
 ) -> Option<Capability> {
     declared.get(name).copied()
 }
@@ -246,7 +249,7 @@ pub fn call_carrier(
 /// `bench` blocks are never built, so neither is scanned.
 pub fn carried(
     program: &mut Program,
-    declared: &std::collections::HashMap<String, Capability>,
+    declared: &crate::hash::QuickMap<String, Capability>,
 ) -> Vec<Carried> {
     let visit = |e: &mut crate::ast::Expr, out: &mut Vec<Carried>| {
         let col = e.col();
@@ -294,7 +297,7 @@ pub fn carried(
         if let Some(p) = &mut t.predicate {
             crate::project::walk_bare(p, &mut |e| visit(e, &mut out));
         }
-        for (_, e) in &mut t.field_defaults {
+        for (_, e) in t.field_defaults.iter_mut() {
             crate::project::walk_bare(e, &mut |e| visit(e, &mut out));
         }
     }
@@ -337,15 +340,15 @@ fn locate<'a>(
     &'a Artifact,
     &'a str,
     &'a Carried,
-    std::collections::HashMap<&'a str, &'a str>,
+    crate::hash::QuickMap<&'a str, &'a str>,
 )> {
     let artifact = map.artifact_for(root)?;
     let has = capabilities(artifact.target);
 
     // Breadth-first from the root, recording each module's first parent.
-    let mut parent: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut parent: crate::hash::QuickMap<&str, &str> = crate::hash::QuickMap::default();
     let mut order: Vec<&str> = vec![root];
-    let mut seen: std::collections::HashSet<&str> = [root].into_iter().collect();
+    let mut seen: crate::hash::QuickSet<&str> = [root].into_iter().collect();
     let mut i = 0;
     while i < order.len() {
         let key = order[i];
@@ -436,7 +439,7 @@ fn refusal(
     artifact: &Artifact,
     module: &str,
     c: &Carried,
-    parent: &std::collections::HashMap<&str, &str>,
+    parent: &crate::hash::QuickMap<&str, &str>,
     map: &ArtifactMap,
 ) -> Diagnostic {
     // The chain, entry first. An injected module has no parent, so its chain is
@@ -463,6 +466,9 @@ fn refusal(
         artifact.target,
         c.cap.absence()
     );
+    if c.cap == Capability::Foreign && artifact.target == Target::Browser {
+        note.push_str("\n   = if it works in a page, give the library `page: true` in vyrn.von");
+    }
     // The fence quotes the same [`crossing`], so every remedy names a module the
     // project contains.
     if c.cap == Capability::Fs && artifact.target == Target::Browser {
@@ -611,7 +617,9 @@ mod tests {
                 name: "app".into(),
                 entry: "/p/client/boot.vyrn".into(),
                 target,
+                by: None,
             }],
+            page: Vec::new(),
             base: "/p".into(),
             realpath: None,
         }

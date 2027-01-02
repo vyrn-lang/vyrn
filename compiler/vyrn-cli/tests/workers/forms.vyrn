@@ -24,6 +24,18 @@ fn third(x: Int64) -> Float64 {
     return Float64(x) / 3.0
 }
 
+type Count = { odd: Int64, even: Int64, most: Int64, seen: Map<Int64, String> }
+
+fn count(xs: Array<Int64>) -> Count {
+    let mut c = Count { odd: 0, even: 0, most: 0, seen: [:] }
+    for x in xs {
+        if x % 2 == 0 { c.even += 1 } else { c.odd += 1 }
+        c.most = x
+        c.seen[x] = "s\{x}"
+    }
+    return c
+}
+
 // A length of zero, one, and more than a run.
 fn at(n: Int64) {
     let xs = upTo(n)
@@ -35,6 +47,10 @@ fn at(n: Int64) {
     print("\{float64Bits(parallelReduce(thirds, 64, 0.0, (a, b) -> a + b))}")
     for length in parallelRuns(xs, 300, run -> run.length) {
         print("\{length}")
+    }
+    // A result larger than an `Option` of it.
+    for c in parallelRuns(xs, 300, count) {
+        print("\{c.odd} \{c.even} \{c.most} \{c.seen.length} \{c.seen[c.most] ?? "none"}")
     }
     let both = parallelBoth(() -> "\{total(xs)}", () -> words.copy())
     print("\{both.first} \{both.second.length}")

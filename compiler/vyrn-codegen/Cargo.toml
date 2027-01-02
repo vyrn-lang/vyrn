@@ -18,7 +18,10 @@ vyrn-lower = { path = "../vyrn-lower" }
 #
 # The property that matters - `cargo build` and `cargo test` with no LLVM, no clang, no wasi
 # sysroot - is untouched by it; see ../Cargo.toml.
-wasm-encoder = "0.221"
+wasm-encoder = { version = "0.221", default-features = false, features = ["wasmparser"] }
+# Reads the module of a library that becomes part of a program's (`join`), in the version the two beside it
+# bring already.
+wasmparser = { version = "0.221", default-features = false, features = ["std", "features"] }
 # The same module, printed as text (`vyrn emit-wat`). The encoder's own family,
 # pinned to the encoder's version so the two never read the format differently.
 # `default-features = false` drops the component-model printer: this backend

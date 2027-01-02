@@ -7,9 +7,9 @@
 
 use crate::any::Entry;
 use crate::ast::{Held, Program, Type};
+use crate::hash::QuickMap;
 use crate::loader::type_heads_mut;
 use crate::prelude::{built_in, Role};
-use std::collections::HashMap;
 
 /// One binding of the next program.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,7 +24,7 @@ pub struct State {
 #[derive(Debug, Clone, Default)]
 pub struct States {
     /// Each binding, by key.
-    pub state: HashMap<String, State>,
+    pub state: QuickMap<String, State>,
     /// Each type a value of which entered an `any P`, with `P`, by key and in case order: a
     /// held value names its case by position.
     pub entered: Vec<Entry>,
@@ -48,8 +48,8 @@ impl States {
 /// The declarations of one program, by linked name and by key.
 #[derive(Debug, Default)]
 pub struct Names {
-    keys: HashMap<String, String>,
-    linked: HashMap<String, String>,
+    keys: QuickMap<String, String>,
+    linked: QuickMap<String, String>,
 }
 
 impl Names {
@@ -84,7 +84,7 @@ impl Names {
     }
 }
 
-fn named(ty: &Type, by: &HashMap<String, String>) -> Type {
+fn named(ty: &Type, by: &QuickMap<String, String>) -> Type {
     let mut ty = ty.clone();
     type_heads_mut(&mut ty, &mut |n| {
         if let Some(to) = by.get(n.as_str()) {

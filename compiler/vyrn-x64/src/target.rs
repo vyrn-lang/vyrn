@@ -456,7 +456,17 @@ pub trait Target: Default + Sized {
     ///
     /// See [`Target::to_c`].
     fn from_c(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String>;
-    /// Calls the C function `symbol`, which does not come back, with `number`.
+    /// The function `symbol` as `int f(instance, words)` of C, for a host that goes on after the
+    /// code gave up: it takes each argument from its own word of 8 bytes, writes the result to the
+    /// first, and gives 0. [`Target::give_up`] leaves it from anywhere below.
+    ///
+    /// # Errors
+    ///
+    /// See [`Target::to_c`].
+    fn from_words(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String>;
+    /// `f(instance)` of C, which ends the last [`Target::from_words`] of the instance with 1.
+    fn give_up(abi: Abi) -> Code;
+    /// Calls the C function `symbol`, which does not come back, with `number` and the instance.
     fn end(number: i64, symbol: u32, abi: Abi) -> Code;
     /// Copies or fills memory. The arguments are those of a function of the module, and only
     /// what a call may change changes.
