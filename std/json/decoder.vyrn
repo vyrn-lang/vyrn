@@ -432,7 +432,7 @@ export fn dFloat64(
 ) -> Array<Float64> {
     let mut out: Array<Float64> = []
     if expect(p, path, seg, idx, iss, '0', "number") {
-        out.push(jr.readJsonNumber(p).toFloat64())
+        out.push(jr.readJsonFloat64(p))
     }
     return out
 }

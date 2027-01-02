@@ -80,6 +80,15 @@ fn readJsonNumber(p: modify JsonReader) -> JsonNumber
 
 Reads a JSON number, the cursor on `-` or a digit. Refused, it answers `0`.
 
+## readJsonFloat64
+
+```vyrn
+fn readJsonFloat64(p: modify JsonReader) -> Float64
+```
+
+Reads a JSON number as a `Float64`, the cursor on `-` or a digit. Refused, it
+answers 0.
+
 ## skipJsonNumber
 
 ```vyrn

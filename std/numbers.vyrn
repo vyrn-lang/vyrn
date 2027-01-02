@@ -43,8 +43,12 @@ fn scan(
     }
     let mut w: UInt64 = 0
     let first = i
-    while i < end && s[i] >= '0' && s[i] <= '9' {
-        w = w * 10 + UInt64(s[i] - 48)
+    while i < end {
+        let digit = s[i] - '0'
+        if digit > 9 {
+            break
+        }
+        w = w * 10 + UInt64(digit)
         i = i + 1
     }
     let whole = i - first
@@ -61,8 +65,12 @@ fn scan(
             dp = point - i
         }
         let part = i
-        while i < end && s[i] >= '0' && s[i] <= '9' {
-            w = w * 10 + UInt64(s[i] - 48)
+        while i < end {
+            let digit = s[i] - '0'
+            if digit > 9 {
+                break
+            }
+            w = w * 10 + UInt64(digit)
             i = i + 1
         }
         nw = nw + i - part
@@ -171,7 +179,7 @@ fn mul128(a: UInt64, b: UInt64) -> U128 {
 
 /// `10^k` as an exact `Float64`, for `k` up to 22. Every partial product's odd
 /// part is below `2^53`, so every multiply is exact.
-fn pow10Exact(k: Int64) -> Float64 {
+export to "std/json" fn pow10Exact(k: Int64) -> Float64 {
     return match k {
         0 => 1e0,
         1 => 1e1,

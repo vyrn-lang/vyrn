@@ -169,6 +169,15 @@ fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber
 
 The number `scanNumber(s, from)` read; traps if it found a fault.
 
+## floatOf
+
+```vyrn
+fn floatOf(s: String, from: Int64, scan: NumberScan) -> Float64
+```
+
+The `Float64` nearest to the number `scanNumber(s, from)` read, straight from the
+text; 0 if it found a fault.
+
 ## sortKeys
 
 ```vyrn

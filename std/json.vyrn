@@ -12,7 +12,9 @@
 /// order.
 
 import { panic, assertEq } from "std/assert"
-import { appendFloat64, quickFloat64, parseFloat64Range, signed } from "std/numbers"
+import {
+    appendFloat64, parseFloat64Range, pow10Exact, quickFloat64, signed,
+} from "std/numbers"
 import { stringFromBytes } from "std/text"
 
 export type JsonField = { export key: String, export value: Json }
@@ -121,13 +123,7 @@ fn placedFloat(digits: Int64, places: Int64) -> Option<Float64> {
         return quickFloat64(digits, 0 - places)
     }
     // Both sides are exact as a `Float64`, so the division rounds once.
-    let mut power = 1.0
-    let mut i = 0
-    while i < places {
-        power = power * 10.0
-        i = i + 1
-    }
-    return Some(Float64(digits) / power)
+    return Some(Float64(digits) / pow10Exact(places))
 }
 
 fn textFloat(text: String) -> Float64 {
@@ -162,9 +158,13 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
         i = i + 1
     } else {
         let first = i
-        while i < n && s[i] >= '0' && s[i] <= '9' {
+        while i < n {
+            let digit = s[i] - '0'
+            if digit > 9 {
+                break
+            }
             if digits < 922337203685477580 {
-                digits = digits * 10 + Int64(s[i] - 48)
+                digits = digits * 10 + Int64(digit)
             } else {
                 placed = false
             }
@@ -178,9 +178,13 @@ export fn scanNumber(s: String, from: Int64 where value >= 0) -> NumberScan {
     if i < n && s[i] == '.' {
         i = i + 1
         let point = i
-        while i < n && s[i] >= '0' && s[i] <= '9' {
+        while i < n {
+            let digit = s[i] - '0'
+            if digit > 9 {
+                break
+            }
             if digits < 922337203685477580 {
-                digits = digits * 10 + Int64(s[i] - 48)
+                digits = digits * 10 + Int64(digit)
             } else {
                 placed = false
             }
@@ -241,6 +245,17 @@ export fn numberOf(s: String, from: Int64, scan: NumberScan) -> JsonNumber {
             stringFromBytes(bytes(s, from, scan.end)) ?? panic("json: a number is ASCII"),
         ),
     }
+}
+
+/// The `Float64` nearest to the number `scanNumber(s, from)` read, straight from the
+/// text; 0 if it found a fault.
+export fn floatOf(s: String, from: Int64, scan: NumberScan) -> Float64 {
+    if scan.placed {
+        if let Some(x) = placedFloat(scan.digits, scan.places) {
+            return x
+        }
+    }
+    return parseFloat64Range(s, from, scan.end) ?? 0.0
 }
 
 /// The reading projections: `j[i]` is an element of a `JArr` and

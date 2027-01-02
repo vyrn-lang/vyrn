@@ -20,7 +20,8 @@
 /// refuses nothing more, and returns.
 
 import {
-    Json, JsonField, JsonNumber, JsonReader, NumberScan, numberFault, numberOf, scanNumber, emit,
+    Json, JsonField, JsonNumber, JsonReader, NumberScan, floatOf, numberFault, numberOf, scanNumber,
+    emit,
     emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj,
 } from "std/json"
 import { fnv1a } from "std/hash"
@@ -327,6 +328,14 @@ export fn readJsonNumber(p: modify JsonReader) -> JsonNumber {
         return JsonNumber.of(0)
     }
     return numberOf(p.src, start, scan)
+}
+
+/// Reads a JSON number as a `Float64`, the cursor on `-` or a digit. Refused, it
+/// answers 0.
+export fn readJsonFloat64(p: modify JsonReader) -> Float64 {
+    let start = p.pos
+    let scan = scanJsonNumber(p)
+    return floatOf(p.src, start, scan)
 }
 
 /// Reads past a JSON number, the cursor on `-` or a digit, and answers whether
