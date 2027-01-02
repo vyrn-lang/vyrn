@@ -2,7 +2,7 @@
 title: "Sound"
 description: "Play sounds and music, change their volume and speed, and make sound of your own."
 group: "Other systems"
-order: 9
+order: 8
 ---
 
 ## Play a sound {#play}
@@ -95,7 +95,7 @@ let Ok(sound) = readSound(steps) else { return 1 }
 let step = mixer.add(sound)
 ```
 
-`std/sound/sound-files` brings a reader for every format. If a program needs only one, it is smaller with the module of that format, such as `VorbisFile` from `std/sound/vorbis`.
+`std/sound/sound-files` brings a reader for every format. If a program needs only one, it is smaller with the module of that format, such as `std/sound/vorbis`.
 
 ## Effects and sound of your own {#own}
 
