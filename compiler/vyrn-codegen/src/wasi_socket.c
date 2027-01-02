@@ -23,6 +23,13 @@ struct sockaddr_un {
 #define LINGER 2000
 #define SILENCE 500
 #define PAUSE 10
+/* The most bytes one send takes. Windows takes all it is given while there is any
+   room, and a write then shows nothing of how the other side reads. */
+#ifdef _WIN32
+#define PIECE (1u << 16)
+#else
+#define PIECE (1u << 30)
+#endif
 /* The most bytes one read answers, and the largest datagram. */
 #define MOST (1 << 20)
 #define DATAGRAM (1 << 16)
@@ -42,6 +49,7 @@ struct held {
     /* What came for a cancelled operation: a connection's bytes, or a listener's
        connections, each its number. */
     struct buf back;
+    size_t patience; /* how long a write may move no byte in milliseconds, 0 for ever */
     int last; /* whether the module takes no more input of it */
 };
 #define ROWS 24
@@ -154,7 +162,7 @@ static size_t hold(enum kind kind, sock_t s) {
         size_t n = g_nheld ? g_nheld * 2 : 16;
         g_held = realloc(g_held, n * sizeof *g_held);
         if (!g_held) oom();
-        for (size_t k = g_nheld; k < n; k++) g_held[k] = (struct held){k + 1 < n ? k + 2 : 0, FREE, NO_SOCK, NULL, NULL, {0}, 0};
+        for (size_t k = g_nheld; k < n; k++) g_held[k] = (struct held){k + 1 < n ? k + 2 : 0, FREE, NO_SOCK, NULL, NULL, {0}, 0, 0};
         g_spare = g_nheld + 1;
         g_nheld = n;
     }
@@ -165,6 +173,7 @@ static size_t hold(enum kind kind, sock_t s) {
     h->kind = kind;
     h->s = s;
     h->writes = NULL;
+    h->patience = 0;
     h->last = 0;
     return h->id;
 }
@@ -389,7 +398,7 @@ static int accepted(struct op* q, size_t id, union address* a, socklen_t n) {
     return OP_DONE;
 }
 
-static int op_accept(struct op* q) {
+static int op_accept(struct op* q, size_t patience) {
     if (q->sent) return failed_as(q, (int)q->sent);
     struct held* h = find(q->of, LISTENER);
     if (!h) return gone(q);
@@ -421,7 +430,9 @@ static int op_accept(struct op* q) {
     }
     vyrn_sock_open(s);
     if (a.any.sa_family == AF_INET || a.any.sa_family == AF_INET6) no_delay(s);
-    return accepted(q, hold(STREAM, s), &a, n);
+    size_t id = hold(STREAM, s);
+    find(id, STREAM)->patience = patience;
+    return accepted(q, id, &a, n);
 }
 
 /* `g_buffer`, for a read of at most `most` bytes. */
@@ -477,9 +488,10 @@ static int op_write(struct op* q, struct span b) {
     struct held* h = find(q->of, STREAM);
     if (!h) return gone(q);
     int turn = !h->writes || h->writes == q, first = turn, bad = 0;
+    size_t before = q->sent;
     while (turn && !bad && q->sent < b.n) {
         size_t left = b.n - q->sent;
-        int n = (int)send(h->s, (const char*)b.p + q->sent, (int)(left > 1u << 30 ? 1u << 30 : left), SEND_FLAGS);
+        int n = (int)send(h->s, (const char*)b.p + q->sent, (int)(left > PIECE ? PIECE : left), SEND_FLAGS);
         if (n >= 0)
             q->sent += (size_t)n;
         else if (vyrn_sock_waits())
@@ -501,7 +513,17 @@ static int op_write(struct op* q, struct span b) {
     }
     /* Only the first watches the socket: another would be woken for room it may
        not use. */
-    return first ? wait_for(q, h->s, POLLOUT) : OP_WAITS;
+    if (!first) return OP_WAITS;
+    if (h->patience) {
+        uint64_t now = vyrn_ms();
+        if (!q->deadline || q->sent > before) q->deadline = now + h->patience;
+        if (now >= q->deadline) {
+            leave_writes((intptr_t)q);
+            return refuse(q, "closed", "the other side takes no more bytes");
+        }
+        q->until = q->deadline;
+    }
+    return wait_for(q, h->s, POLLOUT);
 }
 
 /* Sends the bytes of `b`, then reads what the other side says to them, or `late`
@@ -663,7 +685,7 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
     if (nf && is(f[0], "door")) return answer(q, "none"), OP_DONE;
     if (nf < 2) return refuse(q, "other", "no operation");
     if (!q->began) q->of = number(f[1]);
-    if (is(f[0], "accept")) return op_accept(q);
+    if (is(f[0], "accept")) return op_accept(q, nf > 2 ? number(f[2]) : 0);
     if (is(f[0], "read")) return op_read(q, nf > 2 ? number(f[2]) : 0);
     if (nf > 2 && is(f[0], "write")) return op_write(q, f[2]);
     if (nf > 4 && is(f[0], "answer")) {

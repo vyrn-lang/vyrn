@@ -47,7 +47,9 @@
         { "text": "```toml", "when": "first word", "paint": "comment", "to": "fence-toml" },
         { "text": "```sql", "when": "first word", "paint": "comment", "to": "fence-sql" },
         { "text": "```diff", "when": "first word", "paint": "comment", "to": "fence-diff" },
+        { "text": "```", "tag": "`", "when": "first", "to": "ticks" },
         { "text": "```", "when": "first", "to": "fence" },
+        { "text": "~~~", "tag": "~", "when": "first", "to": "waves" },
         { "text": "~~~", "when": "first", "to": "tildes" }
       ]
     },
@@ -59,6 +61,8 @@
     "target": { "paint": "link", "line": true, "rules": [{"text": ")", "paint": "mark", "back": true}] },
     "fence": { "paint": "string", "rules": [{"text": "```", "when": "first", "back": true}] },
     "tildes": { "paint": "string", "rules": [{"text": "~~~", "when": "first", "back": true}] },
+    "ticks": { "paint": "string", "rules": [{"text": "```", "same": true, "when": "first", "back": true}] },
+    "waves": { "paint": "string", "rules": [{"text": "~~~", "same": true, "when": "first", "back": true}] },
     "fence-javascript": {
       "like": "javascript/code",
       "rules": [

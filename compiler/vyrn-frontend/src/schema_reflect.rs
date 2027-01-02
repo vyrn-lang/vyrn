@@ -573,6 +573,14 @@ fn shape_nodes(t: &TypeDecl, types: &QuickMap<String, TypeDecl>) -> Vec<(Expr, S
     nodes
 }
 
+/// A literal as JSON's reader gives it: a string without its quotes.
+fn literal_text(l: &crate::ast::Literal) -> String {
+    match l {
+        crate::ast::Literal::Str(s) => s.clone(),
+        l => l.to_string(),
+    }
+}
+
 /// Appends the node for `ty` and its descendants to `nodes`, and returns its
 /// index and its spelling. `of` is the declaration whose base `ty` is, and `docs` are
 /// its members' `///` docs.
@@ -594,6 +602,13 @@ fn push_node(
     }
     let pred = of.and_then(|d| d.predicate.as_deref());
     let pred = pred.map(crate::checker::pred_summary);
+    let literal = match ty {
+        Type::Literal(l) => literal_text(l),
+        _ => String::new(),
+    };
+    let tag = crate::types::written_cases(ty, types)
+        .filter(|_| matches!(ty, Type::Union(_)))
+        .and_then(|ms| crate::types::tag_field(&ms, types));
     let fields = |fs: &[Field]| {
         fs.iter()
             .map(|f| (f.name.clone(), vec![f.ty.clone()]))
@@ -610,6 +625,7 @@ fn push_node(
             ("named", n, ts, Vec::new())
         }
         Type::Param(n) => ("param", n, Vec::new(), Vec::new()),
+        Type::Literal(_) => ("literal", &literal, Vec::new(), Vec::new()),
         Type::App(Head::Intrinsic(Intrinsic::Array), _)
         | Type::App(Head::Intrinsic(Intrinsic::ArrayN | Intrinsic::BoundedArray), _) => {
             ("array", "", ty.children().cloned().collect(), Vec::new())
@@ -641,8 +657,11 @@ fn push_node(
                 _ => vec![m.clone()],
             };
             let name = |m: &Type| crate::types::decl_name(m).unwrap_or_default().to_string();
+            let value = |m| crate::types::tag_value(m, tag.as_deref()?, types);
+            let values = ms.iter().filter_map(value);
+            let values = values.map(|l| Type::Literal(Box::new(l))).collect();
             let ms = ms.iter().map(|m| (name(m), carried(m)));
-            ("union", "", Vec::new(), ms.collect())
+            ("union", tag.as_deref().unwrap_or(""), values, ms.collect())
         }
         _ => ("other", "", Vec::new(), Vec::new()),
     };
@@ -879,11 +898,7 @@ impl ArgWalk<'_> {
             }
             self.rule(&node_name(&key), &decl.name);
             if let Some(l) = crate::types::only_value(ty, self.types) {
-                let text = match &l {
-                    crate::ast::Literal::Str(s) => s.clone(),
-                    l => l.to_string(),
-                };
-                let ms = vec![member(text, Vec::new())];
+                let ms = vec![member(literal_text(&l), Vec::new())];
                 self.nodes[i] = self.ruled("literal", &key, ty, base, ms, &decl, Vec::new());
                 return Some(i);
             }

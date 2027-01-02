@@ -14,11 +14,22 @@
         { "text": " #", "to": "text/line" },
         { "text": "\"", "to": "string" },
         { "text": "'", "to": "text/raw" },
+        { "text": "<<", "tag": "name", "to": "here" },
+        { "text": "<<-", "tag": "name", "to": "here" },
+        { "text": "<<'", "tag": "name", "then": "'", "to": "here" },
+        { "text": "<<\"", "tag": "name", "then": "\"", "to": "here" },
+        { "text": "<< ", "tag": "name", "to": "here" },
+        { "text": "<< '", "tag": "name", "then": "'", "to": "here" },
+        { "text": "<< \"", "tag": "name", "then": "\"", "to": "here" },
+        { "text": "<<-'", "tag": "name", "then": "'", "to": "here" },
+        { "text": "<<-\"", "tag": "name", "then": "\"", "to": "here" },
         { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
         { "text": "${", "paint": "mark", "to": "variable" },
         { "text": "$(", "paint": "mark", "to": "command" },
+        { "text": "$((", "paint": "mark", "to": "sum" },
         { "text": " -", "when": "letter", "paint": "number", "name": "number" },
         { "text": " --", "when": "letter", "paint": "number", "name": "number" },
+        { "text": "((", "paint": "mark", "to": "sum" },
         { "text": "&&", "paint": "mark" },
         { "text": "||", "paint": "mark" },
         { "text": "|", "paint": "mark" },
@@ -32,10 +43,39 @@
         { "text": "\"", "back": true },
         { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" },
         { "text": "${", "paint": "mark", "to": "variable" },
-        { "text": "$(", "paint": "mark", "to": "command" }
+        { "text": "$(", "paint": "mark", "to": "command" },
+        { "text": "$((", "paint": "mark", "to": "sum" }
       ]
     },
-    "variable": { "paint": "parameter", "rules": [{"text": "}", "paint": "mark", "back": true}] },
+    "here": { "paint": "string", "rules": [{"text": "", "same": true, "when": "first space", "back": true}] },
+    "variable": {
+      "paint": "parameter",
+      "escape": "\\",
+      "rules": [
+        { "text": "}", "paint": "mark", "back": true },
+        { "text": "${", "paint": "mark", "to": "variable" },
+        { "text": "$(", "paint": "mark", "to": "command" },
+        { "text": "\"", "to": "string" }
+      ]
+    },
+    "sum": {
+      "numbers": true,
+      "line": true,
+      "rules": [
+        { "text": "))", "paint": "mark", "back": true },
+        { "text": "(", "to": "term" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" }
+      ]
+    },
+    "term": {
+      "numbers": true,
+      "line": true,
+      "rules": [
+        { "text": ")", "back": true },
+        { "text": "(", "to": "term" },
+        { "text": "$", "when": "letter", "paint": "parameter", "name": "parameter" }
+      ]
+    },
     "command": {
       "like": "code",
       "rules": [

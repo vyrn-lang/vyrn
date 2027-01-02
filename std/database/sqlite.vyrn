@@ -115,6 +115,9 @@ fn failed(db: sqlite3, code: Int32) -> SqlError {
 }
 
 fn opened(path: String, flags: Int32) -> Result<Sqlite, SqlError> {
+    if path.contains("\u{0}") {
+        return Err(SqlOffline("the path of a database holds no NUL"))
+    }
     let mut at: Option<sqlite3> = None
     let code = vyrn_sqlite_open(path, flags, at)
     let Some(p) = at else {
@@ -506,4 +509,11 @@ test "a query is one statement, and its holes are its only values" {
     assertEq(said[7], "1 rows")
     assertEq(said[8], "0 rows")
     assertEq(said[9], "near \"SELEC\": syntax error (1)")
+}
+
+test "a path that holds a NUL is refused" {
+    assert(match Sqlite.open("a\u{0}b.db") {
+        Ok(_) => false,
+        Err(_) => true,
+    })
 }

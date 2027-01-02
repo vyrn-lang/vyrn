@@ -1,0 +1,8 @@
+import { Request, Response } from "std/http"
+import { i18n } from "std/i18n"
+import { tGreeting, Locale, En, Uk } from i18n("../locales")
+
+fn handle(req: Request) -> Response {
+    let language: Locale = if req.path == "/uk" { Uk } else { En }
+    return Response.text(200, "text/plain", tGreeting("Ada", locale: language))
+}

@@ -19,7 +19,7 @@ props {
 <style>
 .prose { font-synthesis: weight style; line-height: 1.6; overflow-wrap: break-word; }
 .prose > div + div { margin-block-start: 1rem; }
-.prose > div:has(+ div > :global(:is(h1, h2, h3, h4, h5, h6))) { margin-block-end: 1.75rem; }
+.prose > :global(div:has(+ div > :is(h1, h2, h3, h4, h5, h6))) { margin-block-end: 1.75rem; }
 .prose :global(:is(h1, h2, h3, h4, h5, h6, p, ul, ol, pre, blockquote, table)) { margin: 0; }
 .prose :global(:is(h1, h2, h3, h4, h5, h6)) { line-height: 1.25; text-wrap: balance; }
 .prose :global(h1) { font-size: 1.75rem; }

@@ -129,7 +129,7 @@ fn show(r: Option<Response>) {
 }
 
 fn hit(method: String, path: String, body: String) {
-    show(rpcHandle(Request { method: method.copy(), path: path.copy(), headers: [:], body: bytes(body) }))
+    show(rpcHandle(Request { method: method.copy(), path: path.copy(), query: \"\", headers: [:], body: bytes(body) }))
 }
 
 fn main() -> Int64 {

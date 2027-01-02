@@ -11,12 +11,14 @@ export module to "std/fetch", "std/web/client-connection", "std/web/http-client"
 import { Request, Response, isHeader } from "std/http"
 import { stringFromBytes } from "std/text"
 import { isNone } from "std/option"
+import { urlPath } from "std/encoding"
 import { assert, assertEq } from "std/assert"
 
 /// Why a request has no response, for `std/fetch` to say: its URL is none,
 /// nothing answered or the answer broke off, the server is not who its
-/// certificate has to name, or what came is no HTTP response.
-export type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse"
+/// certificate has to name, what came is no HTTP response, or its body is larger
+/// than the program takes.
+export type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse" | "tooLarge"
 
 /// The most bytes a request's line and headers may take.
 export fn headLimit() -> Int64 {
@@ -24,27 +26,30 @@ export fn headLimit() -> Int64 {
 }
 
 /// The line and the headers of a request, how many bytes of body follow, and
-/// whether its connection stays open for the next one.
+/// whether its connection stays open for the next one. `target` is the path and the
+/// query as the client wrote them, and `path` and `query` are those of `Request`.
 export type RequestHead = {
     export method: String,
+    export target: String,
     export path: String,
+    export query: String,
     export headers: Map<String, String>,
     export length: Int64,
     export keeps: Bool,
 }
 
 /// Why a request reaches no handler: the status and the text that answer it,
-/// and its method and path for the access line, `-` if it has none.
+/// and its method and target for the access line, `-` if it has none.
 export type Refused = {
     export status: Int64,
     export why: String,
     export method: String,
-    export path: String,
+    export target: String,
 }
 
 /// The refusal of bytes that are not a request.
 export fn malformed() -> Refused {
-    return Refused { status: 400, why: "bad request", method: "-", path: "-" }
+    return Refused { status: 400, why: "bad request", method: "-", target: "-" }
 }
 
 /// Where the blank line that ends a request's headers starts in `b`, looked for
@@ -73,21 +78,21 @@ export fn headEnd(b: Array<UInt8>, from: Int64 where value >= 0) -> Option<Int64
 
 /// The refusal of a head above `headLimit` (RFC 6585, section 5).
 export fn headTooLarge() -> Refused {
-    return Refused { status: 431, why: "request headers too large", method: "-", path: "-" }
+    return Refused { status: 431, why: "request headers too large", method: "-", target: "-" }
 }
 
-/// The request line and headers in the first `end` bytes of `b`, without the blank
-/// line. Names are lower-cased, and the values of a repeated name joined with `, `
-/// (RFC 9110, section 5.3).
-export fn parseHead(b: Array<UInt8>, end: Int64) -> Result<RequestHead, Refused> {
+/// The request line and headers in the bytes of `b` from `from` to the one before
+/// `end`, where the blank line starts. Names are lower-cased, and the values of a
+/// repeated name joined with `, ` (RFC 9110, section 5.3).
+export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestHead, Refused> {
     // A request without a body is its head and the blank line.
-    let whole = if b.length == end + 4 {
+    let whole = if from == 0 && b.length == end + 4 {
         stringFromBytes(b)
     } else {
-        stringFromBytes(part(b, 0, end))
+        stringFromBytes(part(b, from, end))
     }
     return match whole {
-        Ok(text) => headOf(text, end),
+        Ok(text) => headOf(text, end - from),
         Err(_) => Err(malformed()),
     }
 }
@@ -145,14 +150,14 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
         }
     }
     let method = text.substring(0, first)
-    let path = text.substring(first + 1, second)
+    let target = text.substring(first + 1, second)
     let version = text.substring(second + 1, top)
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return Err(Refused {
             status: 505,
             why: "this server speaks HTTP/1.1",
             method: method,
-            path: path,
+            target: target,
         })
     }
     let mut headers: Map<String, String> = [:]
@@ -190,7 +195,7 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             status: 501,
             why: "transfer-encoding is not supported",
             method: method,
-            path: path,
+            target: target,
         })
     }
     let length = match headers["content-length"] {
@@ -202,9 +207,13 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             Some(s) => lists(s, "close"),
             None => false,
         }
+        // The one place that reads a target: whoever compares the path sees this text.
+        let mark = placeIn(text, '?', first + 1, second)
         return Ok(RequestHead {
             method: method,
-            path: path,
+            path: urlPath(text.substring(first + 1, mark)),
+            query: if mark < second { text.substring(mark + 1, second) } else { "" },
+            target: target,
             headers: headers,
             length: n,
             keeps: version == "HTTP/1.1" && !closes,
@@ -497,25 +506,48 @@ export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<F
     return Ok(Some(Frame { opcode: opcode, last: kind > 127, payload: payload, end: start + n }))
 }
 
-/// Why a server that only this machine reaches refuses `head`, or `None`.
-///
-/// A page of any site can make its reader's browser send requests to
-/// `localhost`: a form, a `fetch`, a WebSocket. So `Host` must name the
-/// loopback address, and an `Origin` must name the same authority. A client that sends no
-/// `Origin` is not a page.
-export fn foreign(headers: Map<String, String>) -> Option<String> {
-    if let Some(host) = headers["host"] {
-        if !isLoopback(host) {
-            return Some("host `\{host}` is not this server's loopback address")
-        }
-        if let Some(origin) = headers["origin"] {
-            if authority(origin).toAsciiLower() != host.toAsciiLower() {
-                return Some("cross-origin request from `\{origin}` refused")
-            }
-        }
-        return None
+/// Why a server that only this machine reaches refuses a request with these headers, or
+/// `None`. Its `Host` must be a name of the loopback address, because a stranger's name
+/// may lead to that address too, and a page under it is of the server's own origin then.
+export to "std/web/server" fn misnamed(headers: Map<String, String>) -> Option<String> {
+    let Some(host) = headers["host"] else {
+        return Some("request without a Host header")
     }
-    return Some("request without a Host header")
+    return if isLoopback(host) {
+        None
+    } else {
+        Some("host `\{host}` is not this server's loopback address")
+    }
+}
+
+/// The origin of the page that sends a request which only the server's own pages may
+/// send, `null` if the browser does not name it, and `None` if the request may pass.
+///
+/// A browser sends the form, the `fetch` or the WebSocket of any page with its reader's
+/// cookies and place in the network. `Sec-Fetch-Site` says where the page is from, and
+/// `Origin` where that is missing: in a WebSocket handshake of Chromium, and for a server
+/// without HTTPS. No page can write either one, and a client that sends neither is no
+/// browser. `GET`, `HEAD` and `OPTIONS` change nothing (RFC 9110, section 9.2.1), so they
+/// pass unless they open a socket. A server that only this machine reaches, `local`,
+/// refuses them as well if `Origin` names another authority.
+export to "std/web/server" fn fromElsewhere(
+    method: String,
+    headers: Map<String, String>,
+    local: Bool,
+) -> Option<String> {
+    let origin = headers["origin"] ?? "null"
+    let named = isNone(headers["origin"])
+        || authority(origin).toAsciiLower() == (headers["host"] ?? "").toAsciiLower()
+    let reads = match method {
+        "GET" | "HEAD" | "OPTIONS" => isNone(headers["upgrade"]),
+        _ => false,
+    }
+    let own = match headers["sec-fetch-site"] ?? "" {
+        "same-origin" | "none" => true,
+        "" => named,
+        _ => false,
+    }
+    return if (reads || own) && (named || !local) { None } else { Some(origin.copy()) }
 }
 
 /// Whether the `Host` value `host`, with or without a port, names this machine.
@@ -543,15 +575,34 @@ test "a request head is its line and its headers" {
     let raw = bytes(
         "POST /a?b=1 HTTP/1.1\r\nHost: x\r\nAccept: a\r\naccept:  b \r\nContent-Length: 3\r\n\r\nabc",
     )
-    match parseHead(raw, headEnd(raw, 0) ?? 0) {
+    match parseHead(raw, 0, headEnd(raw, 0) ?? 0) {
         Ok(h) => {
             assertEq(h.method, "POST")
-            assertEq(h.path, "/a?b=1")
+            assertEq(h.target, "/a?b=1")
+            assertEq(h.path, "/a")
+            assertEq(h.query, "b=1")
             assertEq(h.headers["accept"] ?? "", "a, b")
             assertEq(h.length, 3)
         },
         Err(r) => assertEq(r.why, ""),
     }
+}
+
+/// The path and the query of the request target `target`.
+fn split(target: String) -> String {
+    let text = "GET \{target} HTTP/1.1"
+    return match headOf(text, text.byteLength) {
+        Ok(h) => "\{h.path} \{h.query}",
+        Err(r) => r.why.copy(),
+    }
+}
+
+test "a target is a path and the query after its first question mark" {
+    assertEq(split("/a"), "/a ")
+    assertEq(split("/a?"), "/a ")
+    assertEq(split("/a?b?c%61"), "/a b?c%61")
+    assertEq(split("/%61/%3Fb"), "/a/%3Fb ")
+    assertEq(split("?b"), " b")
 }
 
 /// Whether the connection of a request stays open after its head `text`.
@@ -700,13 +751,48 @@ test "a client's frame is unmasked, waited for, or refused" {
     assertEq(refused([129, 255, 127, 0, 0, 0, 0, 0, 0, 0]), 1009)
 }
 
-test "a page of another site is refused on the loopback address" {
-    assertEq(foreign(["host": "localhost:8080"]) ?? "ok", "ok")
-    assertEq(foreign(["host": "[::1]:8080", "origin": "http://[::1]:8080"]) ?? "ok", "ok")
-    assert(foreign([:]) ?? "" != "")
-    assertEq(foreign(["host": "LocalHost:8080", "origin": "http://localhost:8080"]) ?? "ok", "ok")
-    for host in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
-        assert(foreign(["host": host.copy()]) ?? "" != "")
+test "a server of this machine answers its own names" {
+    for host in ["localhost:8080", "[::1]:8080", "LocalHost"] {
+        assertEq(misnamed(["host": host.copy()]) ?? "ok", "ok")
     }
-    assert(foreign(["host": "localhost:8080", "origin": "https://evil.example"]) ?? "" != "")
+    assert(misnamed([:]) ?? "" != "")
+    for host in ["", ":8080", "evil.example", "evil.example:8080", "[::1"] {
+        assert(misnamed(["host": host.copy()]) ?? "" != "")
+    }
+}
+
+/// What `fromElsewhere` says of a request to `a.example`; "" leaves a header out.
+fn pageOf(method: String, origin: String, site: String, upgrade: String, local: Bool) -> String {
+    let sent = [
+        "host": "a.example",
+        "origin": origin.copy(),
+        "sec-fetch-site": site.copy(),
+        "upgrade": upgrade.copy(),
+    ]
+    let h = sent.filter(value -> value != "")
+    return fromElsewhere(method, h, local) ?? "passes"
+}
+
+test "a change and a socket that a page of another origin asks for are found" {
+    let own = "https://A.example"
+    let evil = "https://a.example.evil"
+    for local in [false, true] {
+        for method in ["GET", "POST"] {
+            assertEq(pageOf(method, "", "", "websocket", local), "passes")
+            assertEq(pageOf(method, own, "", "websocket", local), "passes")
+            assertEq(pageOf(method, own, "same-origin", "", local), "passes")
+            assertEq(pageOf(method, evil, "", "websocket", local), evil)
+        }
+        for site in ["same-site", "cross-site", "same-origin, cross-site"] {
+            assertEq(pageOf("POST", evil, site, "", local), evil)
+            assertEq(pageOf("DELETE", "", site, "", local), "null")
+            assertEq(pageOf("GET", "", site, "", local), "passes")
+        }
+        assertEq(pageOf("POST", "null", "", "", local), "null")
+        assertEq(pageOf("POST", "", "none", "", local), "passes")
+    }
+    // A proxy may give a server of the network another `Host` than the page's.
+    assertEq(pageOf("POST", evil, "same-origin", "", false), "passes")
+    assertEq(pageOf("GET", evil, "cross-site", "", false), "passes")
+    assertEq(pageOf("GET", evil, "cross-site", "", true), evil)
 }

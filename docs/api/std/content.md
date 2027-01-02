@@ -11,8 +11,9 @@ import { pages } from content("./content", "./site", "PageHeader")
 `von` loads one VON document as a value of the record type its header names.
 
 `content` reads every `.md` file under the directory. A file starts with
-its header, one field of the record type `PageHeader` a line, each value a
-literal as `std/von` reads it:
+its header, the fields of the record type `PageHeader`, each on a line of its
+own and each value a literal as `std/von` reads it. A value may take more
+lines, and a comment may follow it:
 
 ```markdown
 ---

@@ -286,7 +286,10 @@ test "a picture sits where its page does" {
 }
 
 test "a tag's text is escaped once, where it is written" {
-    assertEq(headHtml([named("a", "x < \"y\"")]), "<meta name=\"a\" content=\"x < &quot;y&quot;\">")
+    assertEq(
+        headHtml([named("a", "x < \"y\"")]),
+        "<meta name=\"a\" content=\"x &lt; &quot;y&quot;\">",
+    )
 }
 
 test "a plate is the page's own data" {

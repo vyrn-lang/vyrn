@@ -29,4 +29,6 @@ added: 201
 1 buy milk
 ```
 
+A response body above 64 MiB is the error `BodyTooLarge`. To accept 1 GiB, call `fetch(req, most: 1 << 30)`. The other functions take the same argument.
+
 Up to twenty redirects are followed. `fetchOnce` returns the first response instead. To send many requests at once, see [Many tasks](/guide/tasks.html#many).

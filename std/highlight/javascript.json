@@ -57,6 +57,8 @@
       "rules": [
         { "text": "/>", "back": true },
         { "text": ">", "back": true, "to": "children" },
+        { "text": ",", "back": true },
+        { "text": "extends ", "paint": "keyword", "back": true },
         { "text": "\"", "to": "value" },
         { "text": "'", "to": "value1" },
         { "text": "{", "paint": "mark", "to": "hole" }

@@ -1,13 +1,19 @@
-/// The contract as an OpenAPI 3.1 document, built from
-/// generator imports. `openapi(contract)` reflects the contract with
-/// `moduleInterface` and returns a module exporting `openapiJson() -> String`.
+/// The procedures that `std/web/rpc` mounts as an OpenAPI 3.1 document.
+/// `openapi(source)` takes what the server gives to `rpc` or `rpcServer`, and returns a
+/// module exporting `openapiJson() -> String`:
 ///
 /// ```vyrn
 /// import { openapi } from "std/web/openapi"
-/// import { openapiJson } from openapi("./contract")
+/// import { rpc } from "std/web/rpc"
+/// import { rpcHandle } from rpc("./server/api")
+/// import { openapiJson } from openapi("./server/api")
 /// ```
 ///
-/// The document holds one `POST /rpc/<proc>` path per procedure in declaration
+/// For an api directory, the paths are those of `rpc(dir)`, its `rpc.json` included:
+/// `/_/books/add` is `add` of `server/api/books.vyrn`. For one module, they are those of
+/// `rpcServer(module)`: `/rpc/add`.
+///
+/// The document holds one `POST` path per procedure in declaration
 /// order, with a `200` response and the `422` Issues shape `std/web/rpc` returns, and
 /// one `components/schemas` entry per type in the reachable closure,
 /// sorted by name. Each schema body is a runtime `jsonSchema()` call, because
@@ -15,7 +21,8 @@
 /// constant, so the document is byte-stable. `std/json` writes it pretty-printed.
 /// No callbacks, webhooks or auth schemes.
 
-import { importBlock, procImports } from "std/generator/imports"
+import { RpcMounted, RpcOperation, rpcMounted } from "std/web/rpc"
+import { importBlock } from "std/generator/imports"
 import { assertEq } from "std/assert"
 
 /// The module base name of a specifier, for `info.title` (`"./contract"` =>
@@ -107,8 +114,9 @@ fn oaRequestSchema(spelling: String, typeNames: Array<String>) -> String {
 }
 
 /// One procedure's `paths` value as compact JSON, parsed into the document at runtime.
-fn oaPathValue(f: FnInfo, iface: ModuleInterface) -> String {
-    let mut body = "{\"post\":{\"operationId\":\"" + f.name + "\","
+fn oaPathValue(op: RpcOperation, iface: ModuleInterface) -> String {
+    let f = op.procedure.copy()
+    let mut body = "{\"post\":{\"operationId\":\"" + op.id + "\","
     if f.params.length == 1 {
         body = body
             + "\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":"
@@ -133,15 +141,22 @@ fn oaTypeNames(iface: ModuleInterface) -> Array<String> {
     return out
 }
 
-export gen fn openapi(contract: String) -> Code {
-    let iface = moduleInterface(contract)
+export gen fn openapi(source: String) -> Code {
+    return match rpcMounted(source) {
+        Err(refusal) => refusal,
+        Ok(mounted) => oaModule(source, mounted),
+    }
+}
+
+gen fn oaModule(source: String, mounted: RpcMounted) -> Code {
+    let iface = ModuleInterface { functions: [], types: mounted.types.copy() }
     let mut body = vyrn"""
         let mut paths: Array<JsonField> = []
 
         """
-    for f in iface.functions {
+    for op in mounted.operations {
         body = body + vyrn"""
-            paths.push(JsonField { key: \{"/rpc/" + f.name}, value: oaNode(\{oaPathValue(f, iface)}) })
+            paths.push(JsonField { key: \{op.path}, value: oaNode(\{oaPathValue(op, iface)}) })
 
             """
     }
@@ -158,7 +173,7 @@ export gen fn openapi(contract: String) -> Code {
     body = body + vyrn"""
         let doc = JObj([
             JsonField { key: "openapi", value: JStr("3.1.0") },
-            JsonField { key: "info", value: JObj([JsonField { key: "title", value: JStr(\{oaBaseName(contract)}) }, JsonField { key: "version", value: JStr("0.0.0") }]) },
+            JsonField { key: "info", value: JObj([JsonField { key: "title", value: JStr(\{oaBaseName(source)}) }, JsonField { key: "version", value: JStr("0.0.0") }]) },
             JsonField { key: "paths", value: JObj(paths) },
             JsonField { key: "components", value: JObj([JsonField { key: "schemas", value: JObj(schemas) }]) },
         ])
@@ -203,7 +218,7 @@ export gen fn openapi(contract: String) -> Code {
             return oaWithId(id, oaNode(schema))
         }
         let mut oaDocCache: String = ""
-        /// The OpenAPI 3.1 document for this contract (deterministic, byte-stable).
+        /// The OpenAPI 3.1 document of these procedures (deterministic, byte-stable).
         export fn openapiJson() -> String {
             if oaDocCache.byteLength > 0 {
                 return oaDocCache.copy()

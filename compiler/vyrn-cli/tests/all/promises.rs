@@ -1,0 +1,262 @@
+//! What a stranger, a full table of files or an odd file name may not break, on both hosts.
+
+use crate::common;
+use crate::process::hosts;
+use common::*;
+use std::io::{Read, Write};
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Writes `src` into `dir` and gives its run and its native build, both started in `dir`.
+fn both(dir: &Path, src: &str) -> [Command; 2] {
+    std::fs::write(dir.join("p.vyrn"), src).expect("write it");
+    let mut all = hosts(dir, "p.vyrn", &dir.join("p.exe"));
+    for c in &mut all {
+        c.current_dir(dir).stdin(Stdio::null());
+    }
+    all
+}
+
+fn said(c: &mut Command) -> String {
+    let out = c.output().expect("run it");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    norm(&out.stdout)
+}
+
+/// `writeAtomic` keeps the mode of the file it replaces, gives a new file the usual one, and
+/// takes a temp that only the owner reads.
+#[cfg(unix)]
+#[test]
+fn an_atomic_write_keeps_who_may_read_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let _end = deadline("an_atomic_write_keeps_who_may_read", 120);
+    let dir = scratch("atomicmode");
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+import { writeFile } from "std/files"
+fn main() -> Int64 {
+    let _ = writeAtomic("secret.json", "{}")
+    let _ = writeAtomic("tool.sh", "{}")
+    let _ = writeAtomic("new.json", "{}")
+    let _ = writeFile("plain.json", "{}")
+    return 0
+}
+"#;
+    let mode = |name: &str| {
+        let m = std::fs::metadata(dir.join(name)).expect(name);
+        m.permissions().mode() & 0o777
+    };
+    for mut c in both(&dir, src) {
+        for (name, mode) in [("secret.json", 0o600), ("tool.sh", 0o755)] {
+            let at = dir.join(name);
+            std::fs::write(&at, "old").unwrap();
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        said(&mut c);
+        assert_eq!(mode("secret.json"), 0o600);
+        assert_eq!(mode("tool.sh"), 0o755);
+        assert_eq!(mode("new.json"), mode("plain.json"));
+        for name in ["new.json", "plain.json"] {
+            std::fs::remove_file(dir.join(name)).unwrap();
+        }
+    }
+}
+
+/// A name with a newline is one entry, and a name that is not UTF-8 is a String that JSON takes.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_odd_file_name_is_one_entry() {
+    use std::os::unix::ffi::OsStrExt;
+    let _end = deadline("an_odd_file_name_is_one_entry", 120);
+    let dir = scratch("oddnames");
+    let odd = dir.join("odd");
+    std::fs::create_dir(&odd).unwrap();
+    for name in [&b"a\nb"[..], b"bad\xff", b"\xe2\x82", "\u{e9}".as_bytes()] {
+        std::fs::write(odd.join(std::ffi::OsStr::from_bytes(name)), "").unwrap();
+    }
+    let src = r#"import { listDir } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for e in listDir("odd") ?? [] {
+        print(toJson(e.name))
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        let out = said(&mut c);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 4, "{out}");
+        assert!(lines.contains(&r#""a\nb""#), "{out}");
+        assert!(lines.contains(&"\"bad\u{fffd}\""), "{out}");
+    }
+}
+
+/// A program with no file descriptor left still gets random bytes.
+#[cfg(target_os = "linux")]
+#[test]
+fn random_bytes_take_no_file_descriptor() {
+    let _end = deadline("random_bytes_take_no_file_descriptor", 120);
+    let dir = scratch("norandomfile");
+    let src = r#"import { randomBytes } from "std/crypto"
+import { print, printError, readLine } from "std/io"
+fn main() -> Int64 {
+    printError("ready")
+    let _ = readLine()
+    print("\{randomBytes(600).length}")
+    return 0
+}
+"#;
+    extern "C" {
+        fn prlimit(pid: i32, what: i32, new: *const [u64; 2], old: *mut [u64; 2]) -> i32;
+    }
+    const NOFILE: i32 = 7;
+    for mut c in both(&dir, src) {
+        let mut child = (c.stdin(Stdio::piped()).stdout(Stdio::piped()))
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("start it");
+        let mut ready = [0; 6];
+        (child.stderr.as_mut().unwrap().read_exact(&mut ready)).unwrap();
+        let none = [3, 3];
+        let set = unsafe { prlimit(child.id() as i32, NOFILE, &none, std::ptr::null_mut()) };
+        assert_eq!(set, 0);
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let mut rest = String::new();
+        (child.stdout.take().unwrap().read_to_string(&mut rest)).unwrap();
+        assert!(child.wait().unwrap().success());
+        assert_eq!(rest, "600\n");
+    }
+}
+
+/// A timer fires beside a connection that always has something to read.
+#[test]
+fn a_busy_connection_does_not_stop_the_timers() {
+    let _end = deadline("a_busy_connection_does_not_stop", 120);
+    let dir = scratch("busysocket");
+    let src = r#"import { print } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/sockets"
+import { Duration } from "std/time/duration"
+import { join, sleep } from "std/task"
+
+let mut slept = false
+
+fn nap() {
+    await sleep(Duration.millis(100))
+    slept = true
+}
+
+/// Reads past the end, where each read ends at once, until the nap is over.
+fn busy() -> Result<Bool, NetError> {
+    let l = await Listener.open("127.0.0.1", 0)?
+    let c = await Connection.open("127.0.0.1", l.port)?
+    let s = await l.accept()?
+    await c.finish()?
+    let n = fork nap()
+    for i in 0..2000000 {
+        await s.read(64)?
+        if slept {
+            await join(n)
+            return Ok(true)
+        }
+    }
+    return Ok(false)
+}
+
+fn main() -> Int64 {
+    print("\{await busy() ?? false}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "true\n");
+    }
+}
+
+/// A child that writes without end is killed and refused, and the program goes on.
+#[cfg(unix)]
+#[test]
+fn a_child_that_writes_without_end_is_stopped() {
+    let _end = deadline("a_child_that_writes_without_end", 120);
+    let dir = scratch("endless");
+    let src = r#"import { print } from "std/io"
+import { Command, runCommand } from "std/process"
+fn main() -> Int64 {
+    match await runCommand(Command.of("yes", [])) {
+        Ok(_) => print("ended"),
+        Err(e) => print(e.reason()),
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "it wrote more than 256 MiB to one stream\n");
+    }
+}
+
+/// A database server whose first message is cut short is an error, not the end of the program.
+#[test]
+fn a_short_message_of_a_database_is_an_error() {
+    let _end = deadline("a_short_message_of_a_database", 120);
+    let dir = scratch("shortmessage");
+    let serve = |asks: bool, answer: &'static [u8]| {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let mut c = c.unwrap();
+                if asks {
+                    let _ = c.read(&mut [0; 4096]);
+                }
+                let _ = c.write_all(answer);
+            }
+        });
+        port
+    };
+    let mysql = serve(false, &[2, 0, 0, 0, 255, 1]);
+    let postgres = serve(true, b"R\0\0\0\x04\0\0\0\x0b");
+    let src = format!(
+        r#"import {{ print }} from "std/io"
+import {{ MySql }} from "std/database/mysql"
+import {{ Postgres }} from "std/database/postgres"
+import {{ Database, sql }} from "std/database/sql"
+fn refused<D: Database>(db: D) -> Bool {{
+    return match await db.query(sql"SELECT 1") {{
+        Ok(_) => false,
+        Err(_) => true,
+    }}
+}}
+fn main() -> Int64 {{
+    print("\{{await refused(MySql.at("mysql://app@127.0.0.1:{mysql}/app"))}}")
+    print("\{{await refused(Postgres.at("postgres://app@127.0.0.1:{postgres}/app"))}}")
+    return 0
+}}
+"#
+    );
+    for mut c in both(&dir, &src) {
+        assert_eq!(said(&mut c), "true\ntrue\n");
+    }
+}
+
+/// A login with a name that has no hash takes the time of one that has.
+#[test]
+fn the_time_of_a_login_does_not_tell_that_a_name_is_unknown() {
+    let _end = deadline("the_time_of_a_login", 120);
+    let dir = scratch("logintime");
+    let src = r#"import { print } from "std/io"
+import { hashPassword, verifyPassword } from "std/password"
+import { monotonic } from "std/time"
+fn spent(stored: String) -> Int64 {
+    let from = monotonic()
+    let _ = verifyPassword("b", stored)
+    return (monotonic() - from).toMillis()
+}
+fn main() -> Int64 {
+    let stored = hashPassword("a")
+    print("\{spent("") * 4 > spent(stored)}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "true\n");
+    }
+}

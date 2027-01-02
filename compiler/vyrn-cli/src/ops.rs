@@ -314,7 +314,7 @@ impl Net {
     fn took(&mut self, (id, reply): (i64, Vec<u8>)) {
         match id {
             Post::RING => self.rung = true,
-            Post::BACK => self.again(|p| matches!(p.act, Act::Accept(_))),
+            Post::BACK => self.again(|p| matches!(p.act, Act::Accept(..))),
             // A cancellation may have come after the thread looked.
             _ if self.flying.contains_key(&id) => self.held.push_back((id, reply, Undo::Nothing)),
             _ => {}

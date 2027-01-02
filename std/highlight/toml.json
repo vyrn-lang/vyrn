@@ -13,10 +13,12 @@
         { "text": "\"", "to": "text/string" },
         { "text": "'", "to": "text/raw" },
         { "text": "\"\"\"", "to": "text/triple" },
+        { "text": "'''", "to": "raw3" },
         { "text": "[", "when": "first", "paint": "type", "to": "table" },
         { "text": "[[", "when": "first", "paint": "type", "to": "table" }
       ]
     },
+    "raw3": { "paint": "string", "rules": [{"text": "'''", "back": true}] },
     "table": { "paint": "type", "line": true }
   }
 }

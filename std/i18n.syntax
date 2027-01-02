@@ -16,6 +16,7 @@ row ArgName(name)
 row BadNumberKey(key)
 row BadOption(func, name, value, wants)
 row DuplicateDeclaration(name)
+row DuplicateOption(name)
 row DuplicateVariant
 row KindClash(name)
 row KeyCount

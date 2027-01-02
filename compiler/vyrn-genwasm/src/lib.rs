@@ -204,8 +204,9 @@ fn serve(
                 // a changed listing or kind misses.
                 names.sort();
                 let joined = names.join("\n").into_bytes();
-                reads.push((format!("{resolved}/"), Some(joined.clone())));
-                Ok(Served::Bytes(0, joined))
+                reads.push((format!("{resolved}/"), Some(joined)));
+                // `splitNames` of `std/runtime` reads it: no name holds a NUL.
+                Ok(Served::Bytes(0, names.join("\0").into_bytes()))
             }
             Err(_) => {
                 // Recorded as absent, so the entry misses when it appears.

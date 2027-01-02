@@ -543,9 +543,17 @@ sockets. So these answer alike:
   or `return await serveArgs(handle)`, which reads `--port`, `--host` and
   `--max-body` and refuses any other argument (`std/web/server`).
 
-On a loopback address the server refuses a request whose `Host` or `Origin`
-names another site (403), so no page elsewhere reaches a server on this
-machine. On any other address it answers every `Host`.
+The server answers 403 to a request that a browser sends for a page of another
+origin, if its method is not `GET`, `HEAD` or `OPTIONS` or if it opens a
+WebSocket. `Sec-Fetch-Site` decides, and `Origin` against `Host` where that is
+missing; a client that sends neither header is no browser and passes. A program
+that other sites may call starts its server in a `main` and names them:
+`serveArgs(handle, (req, origin) -> origin == "https://shop.example")`.
+
+On a loopback address the server also refuses a request whose `Host` is another
+name, and a `GET` whose `Origin` is another site's. So no page elsewhere changes
+or reads anything on a server of this machine, though a link may still run its
+handler. On any other address the server answers every `Host`.
 
 Without `--workers`, one instance answers every request, so module state
 needs no locking. A `handle` that does not wait runs each request to its end

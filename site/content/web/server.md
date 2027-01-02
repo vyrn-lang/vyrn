@@ -35,10 +35,31 @@ hello, Ada
 | Expression | Value |
 | --- | --- |
 | `req.method` | `"GET"`, `"POST"` and so on |
-| `req.path` | the path with the query, such as `/search?q=tea` |
+| `req.path` | the path, `/search` for `/search?q=tea` |
+| `req.query` | the text after the `?`, here `q=tea`, or `""` if there is none |
 | `req.header("accept")` | a header as an `Option<String>` |
 | `req.body` | the body as bytes |
 | `req.bodyText()` | the body as text, or `None` if it is not UTF-8 |
+
+A path arrives in one spelling, and the routers of `std/web` match it exactly:
+
+- `/%61dmin` arrives as `/admin`.
+- `/admin/` and `//admin` are other paths than `/admin`. A router with the page `/admin` answers 404 for them.
+
+This check protects a page and the pages below it:
+
+```vyrn
+import { pages } from "std/web/pages"
+import { route } from pages("./pages")
+import { Request, Response } from "std/http"
+
+fn handle(req: Request) -> Response {
+    if req.path == "/admin" || req.path.startsWith("/admin/") {
+        return Response.text(403, "text/plain", "forbidden")
+    }
+    return route(req)
+}
+```
 
 ## The response {#response}
 
@@ -110,6 +131,34 @@ The last three are defaults, and [std/web/cookies](/docs/std/web/cookies.html) l
 
 A visitor can edit a cookie. Store a random [token](/howto/passwords.html#tokens) in it, and keep the data on the server.
 
+## Requests from other sites {#other-sites}
+
+A page of another site can send a form to your server, and the browser may add the visitor's cookies. The server answers such a request with 403 before `handle` runs. This covers:
+
+- each method except `GET`, `HEAD` and `OPTIONS`
+- a WebSocket, which starts as a `GET`
+
+The server reads `Sec-Fetch-Site` and `Origin`, two headers that the browser writes and a page cannot change. A client that sends neither, such as curl, is not affected.
+
+A handler that changes data on a `GET` is not protected.
+
+To accept requests from another site, name it in a `main`:
+
+```vyrn
+import { Request, Response } from "std/http"
+import { serveArgs } from "std/web/server"
+
+fn handle(req: Request) -> Response {
+    return Response.text(200, "text/plain", "signed in")
+}
+
+fn main() -> Int64 {
+    return await serveArgs(handle, (req, origin) -> origin == "https://login.example")
+}
+```
+
+The function receives the request as well. For an API that every site may call, it can compare `req.path`.
+
 ## Waiting {#waiting}
 
 A handler can wait for another server with `await`. Other requests are handled in the meantime:
@@ -140,7 +189,7 @@ If a handler panics, the client gets status 500, and the server continues with t
 
 - **Address:** without `--host`, it accepts connections from the same machine only.
 - **Stopping:** after Ctrl+C or a SIGTERM, it finishes the requests it has, for up to 10 seconds.
-- **HTTPS:** the server speaks HTTP/1.1 without encryption. Put a proxy such as Caddy or nginx in front of it.
+- **HTTPS:** the server speaks HTTP/1.1 without encryption. Put a proxy such as Caddy or nginx in front of it. If the proxy sends another `Host` than the browser did, add the address of your site to the [trusted origins](#other-sites).
 
 | For | Use |
 | --- | --- |

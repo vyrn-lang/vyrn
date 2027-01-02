@@ -175,7 +175,7 @@ type LogFile = { path: String }
 ```
 
 The end of a file, which the first line creates. A line that cannot be
-written is lost.
+written there goes to standard error with the reason.
 
 ## Logging
 

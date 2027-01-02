@@ -795,6 +795,10 @@ export fn gqlProject(
 }
 
 /// `gqlPick` over the named form of `core`, bound so the name has a release.
+///
+/// Of a union whose records a field tells apart, JSON writes the record alone. It stands
+/// under its member here, as the record of every other union does: `schema(ty, "=")` is
+/// that field, and `schema(ty, "=" + value)` the member it names.
 fn gqlPickNamed(
     fields: Array<JsonField>,
     sels: Array<GqlSel>,
@@ -803,7 +807,21 @@ fn gqlPickNamed(
     schema: fn(String, String) -> String,
 ) -> GqlOut {
     let named = gqlNamed(core)
-    return gqlPick(fields, sels, named, path, schema)
+    let at = gqlFieldIndex(fields, schema(named, "="))
+    if at < 0 {
+        return gqlPick(fields, sels, named, path, schema)
+    }
+    let member = schema(named, "=" + gqlTagText(fields[at].value))
+    let under = [JsonField { key: member, value: JObj(fields.copy()) }]
+    return gqlPick(under, sels, named, path, schema)
+}
+
+/// The text of a literal, a string without its quotes.
+fn gqlTagText(v: Json) -> String {
+    return match v {
+        JStr(s) => s.copy(),
+        JNull | JBool(_) | JNum(_) | JArr(_) | JObj(_) => emit(v),
+    }
 }
 
 fn gqlProjectCore(
@@ -1285,7 +1303,9 @@ gen fn gqlResolverArm(f: FnCode) -> Code {
 
 /// The type graph as one runtime lookup. `gqlSchema(t, field)` is the type
 /// reference of `t`'s `field`, `!` markers included, or "" when undeclared;
-/// `gqlSchema(t, "")` is `t` for an object type and "" for a leaf. Built from
+/// `gqlSchema(t, "")` is `t` for an object type and "" for a leaf. For a union whose
+/// records a field tells apart, `gqlSchema(t, "=")` is that field and `gqlSchema(t, "=v")`
+/// the member whose field is `v`; no field name holds a `=`. Built from
 /// the same `gqlMembers` and `gqlRootOf` as the SDL, so both declare one set of
 /// fields. A leaf has no arm; an empty object keeps one with `_placeholder`.
 gen fn gqlSchemaTable(iface: ModuleInterface) -> Code {
@@ -1305,6 +1325,7 @@ gen fn gqlSchemaTable(iface: ModuleInterface) -> Code {
             if members.length == 0 {
                 members.push(gqlPlaceholderMember())
             }
+            members.append(gqlTagMembers(t.shape))
             body = body + gqlSchemaArm(t.name, members)
         }
     }
@@ -1322,6 +1343,25 @@ gen fn gqlSchemaTable(iface: ModuleInterface) -> Code {
         }
 
         """
+}
+
+/// The rows of [`gqlSchemaTable`] that name the members of the type `shape` by the field
+/// that tells them apart, none if it is no such union.
+gen fn gqlTagMembers(shape: Array<TypeNode>) -> Array<GqlMember> {
+    let root = shape[0]
+    let mut out: Array<GqlMember> = []
+    if root.kind != "union" || root.name == "" {
+        return out
+    }
+    out.push(GqlMember { name: "=", ref: root.name.copy(), inputRef: "" })
+    for i in 0..root.args.length {
+        out.push(GqlMember {
+            name: "=" + shape[root.args[i]].name,
+            ref: root.members[i].name.copy(),
+            inputRef: "",
+        })
+    }
+    return out
 }
 
 gen fn gqlSchemaArm(typeName: String, ms: Array<GqlMember>) -> Code {

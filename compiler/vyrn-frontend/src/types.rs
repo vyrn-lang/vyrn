@@ -2820,6 +2820,10 @@ pub fn only_value(ty: &Type, types: &dyn Decls) -> Option<Literal> {
         Type::Literal(l) => return Some((**l).clone()),
         Type::Named(n) => {
             let d = types.decl(n)?;
+            // A generator sees the declaration before the literal is a rule over its base.
+            if let Type::Literal(l) = &d.base {
+                return Some((**l).clone());
+            }
             predicate_literals(d.predicate.as_ref()?, &d.base)?
         }
         _ => return None,
@@ -2831,14 +2835,10 @@ pub fn only_value(ty: &Type, types: &dyn Decls) -> Option<Literal> {
 /// at a literal type of one base, and no two hold the same literal. The first
 /// such field, as the first member declares them.
 pub fn tag_field(ms: &[Type], types: &dyn Decls) -> Option<String> {
-    let value = |m: &Type, name: &str| {
-        let fs = record_fields(m, types)?;
-        only_value(&fs.iter().find(|f| f.name == name)?.ty, types)
-    };
     let tells = |name: &str| {
         let Some(ls) = ms
             .iter()
-            .map(|m| value(m, name))
+            .map(|m| tag_value(m, name, types))
             .collect::<Option<Vec<_>>>()
         else {
             return false;
@@ -2847,6 +2847,12 @@ pub fn tag_field(ms: &[Type], types: &dyn Decls) -> Option<String> {
     };
     let first = record_fields(ms.first()?, types)?;
     (first.iter().map(|f| &f.name)).find(|n| tells(n)).cloned()
+}
+
+/// The one value that the field `name` of the record `m` has, if its type is a literal.
+pub fn tag_value(m: &Type, name: &str, types: &dyn Decls) -> Option<Literal> {
+    let fs = record_fields(m, types)?;
+    only_value(&fs.iter().find(|f| f.name == name)?.ty, types)
 }
 
 /// The fields a value of the union member `m` stores, in order: each whose

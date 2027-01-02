@@ -13,13 +13,13 @@
       },
       "rules": [
         { "text": "--", "to": "text/line" },
-        { "text": "--[[", "to": "long" },
+        { "text": "--[", "tag": "=", "then": "[", "to": "long" },
         { "text": "\"", "to": "text/string" },
         { "text": "'", "to": "text/quoted" },
-        { "text": "[[", "to": "text2" }
+        { "text": "[", "tag": "=", "then": "[", "to": "text2" }
       ]
     },
-    "long": { "paint": "comment", "rules": [{"text": "]]", "back": true}] },
-    "text2": { "paint": "string", "rules": [{"text": "]]", "back": true}] }
+    "long": { "paint": "comment", "rules": [{"text": "]", "same": true, "then": "]", "back": true}] },
+    "text2": { "paint": "string", "rules": [{"text": "]", "same": true, "then": "]", "back": true}] }
   }
 }

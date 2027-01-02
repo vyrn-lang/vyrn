@@ -11,21 +11,24 @@ import {
 /// other tasks.
 intrinsic fn hostFetch(request: Array<UInt8>) -> Array<UInt8> effects net
 
-/// Sends the request and waits for the whole response.
+/// Sends the request and waits for the whole response, whose body may take `most`
+/// bytes. The browser has read all of it by the time it is counted here.
 export fn exchange(
     method: String,
     url: String,
     headers: Array<Header>,
     body: Array<UInt8>,
+    most: Int64,
 ) -> Result<Response, NoReply> {
     let mut hs = ""
     for h in headers {
         hs = hs + field(h.name) + field(h.value)
     }
-    return replyOf(await hostFetch(packed(
+    let r = replyOf(await hostFetch(packed(
         field(method) + field(url) + field(headers.length.toString()) + hs,
         body.copy(),
-    )))
+    )))?
+    return if r.body.length > most { Err("tooLarge") } else { Ok(r) }
 }
 
 /// The response a packed reply holds, or why there is none; a reply that does

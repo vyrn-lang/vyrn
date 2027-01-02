@@ -41,8 +41,10 @@ impl Iterate for String {
     intrinsic fn nth(read self, i: Int64) -> read Int64
 }
 
-/// The hash of an integer is SplitMix64's finalizer, the mix `std/random` uses,
-/// over its value in 64 bits. Two integers of one value hash alike at any size.
+/// A hash starts from two random words that each run of a program draws, so a stranger
+/// cannot pick keys that share a bucket. It is the same within a run and differs between
+/// runs: for an id to store or send, use `std/hash`'s `fnv1a`. Two integers of one value
+/// hash alike at any size.
 impl<N: UInt32> Hashable for Int<N> {
     intrinsic fn hash(self) -> UInt64
 }
@@ -56,8 +58,7 @@ impl Hashable for Bool {
     intrinsic fn hash(self) -> UInt64
 }
 
-/// A `Map` keyed by `String` hashes the UTF-8 bytes with FNV-1a
-/// (`std/hash`'s `fnv1a`).
+/// The hash of the UTF-8 bytes, which a `Map` keyed by `String` uses.
 impl Hashable for String {
     intrinsic fn hash(self) -> UInt64
 }
