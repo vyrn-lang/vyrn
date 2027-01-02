@@ -504,9 +504,10 @@ fn readNamed(p: modify VonP, depth: Int64) -> Result<Von, String> {
 }
 
 /// Whether `name` starts as a function's name does. `import type { f }` takes a function
-/// too, and a generator splices a document into a program, so `f(1)` would run it.
+/// too, and a generator splices a document into a program, so `f(1)` would run it. A
+/// letter without case counts as a lower one.
 fn isLowerCase(name: String) -> Bool {
-    return name[0] < 'A' || name[0] > 'Z'
+    return name.chars()[0] == name.toLower().chars()[0]
 }
 
 fn readValue(p: modify VonP, depth: Int64) -> Result<Von, String> {
@@ -1148,14 +1149,19 @@ fn isIdent(s: String) -> Bool {
     return isWord(s) && isKeyword(s) == false
 }
 
-/// Whether `s` is a word, a keyword too, and so can be a record field.
+/// Whether `s` is a word, a keyword too, and so can be a record field. A letter outside
+/// ASCII is one in Vyrn, so a byte past 127 passes, as in the parsers of `std/generator/syntax`:
+/// no table of letters is read, and `a\u{2192}` passes too.
 fn isWord(s: String) -> Bool {
     let ba = bytes(s)
     if ba.length == 0 {
         return false
     }
     let f = ba[0]
-    if (f >= 'a' && f <= 'z') == false && (f >= 'A' && f <= 'Z') == false && f != '_' {
+    if (f >= 'a' && f <= 'z') == false
+            && (f >= 'A' && f <= 'Z') == false
+            && f != '_'
+            && f < 128 {
         return false
     }
     let mut i = 1
@@ -1164,7 +1170,8 @@ fn isWord(s: String) -> Bool {
         if (b >= 'a' && b <= 'z') == false
                 && (b >= 'A' && b <= 'Z') == false
                 && (b >= '0' && b <= '9') == false
-                && b != '_' {
+                && b != '_'
+                && b < 128 {
             return false
         }
         i = i + 1
@@ -1262,7 +1269,8 @@ fn jsonTopToVon(fields: Array<JsonField>, typeName: String) -> Result<Von, Strin
     }
     let mut fs: Array<VonField> = []
     for f in fields {
-        if isWord(f.key) == false {
+        // The text comes from outside, so a key that may hold no letter is refused.
+        if isWord(f.key) == false || f.key.charCount() != f.key.byteLength {
             return Err(
                 "`" + f.key + "` is not a Vyrn identifier, so it cannot be a field of `" + typeName
                     + "` \u{2014} hold those members in a `Map<String, V>` field instead",
@@ -1456,6 +1464,10 @@ fn accepted() -> Array<Case> {
             text: "[-9223372036854775808, 18446744073709551615, -0, -0.0, 0.5E-9]",
             answer: "[-9223372036854775808, 18446744073709551615, -0, -0.0, 0.5E-9]",
         },
+        Case {
+            text: "\u{422}\u{438}\u{43f} { \u{e9}: \u{c9}t\u{e9}(0), x\u{4e2d}: 1 }",
+            answer: "\u{422}\u{438}\u{43f} {\n    \u{e9}: \u{c9}t\u{e9}(0),\n    x\u{4e2d}: 1,\n}",
+        },
         Case { text: "t { a: none, b: u {} }", answer: "t {\n    a: none,\n    b: u {},\n}" },
         Case { text: "/// a\n// b\nT // c\n/// d\n", answer: "T" },
         Case { text: "T(\"a\n\tb\") // \"\n", answer: "T(\"a\\n\\tb\")" },
@@ -1488,6 +1500,10 @@ fn refused() -> Array<Case> {
         Case {
             text: "T { a: readFile(\"/etc/passwd\") }",
             answer: "line 2, col 16: `readFile(\u{2026})` is written like a call, and a VON document has none \u{2014} write the fields of a record in lower case by name: `readFile { \u{2026} }`",
+        },
+        Case {
+            text: "\u{4e2d}(1)",
+            answer: "line 2, col 2: `\u{4e2d}(\u{2026})` is written like a call, and a VON document has none \u{2014} write the fields of a record in lower case by name: `\u{4e2d} { \u{2026} }`",
         },
         Case {
             text: "_t()",
