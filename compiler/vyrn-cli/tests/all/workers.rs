@@ -91,6 +91,7 @@ fn a_program_prints_the_same_at_any_number_of_workers() {
         "forms.vyrn",
         "again.vyrn",
         "waits.vyrn",
+        "map_travels.vyrn",
     ] {
         let (one, jobs) = the_same_at_any_count(name);
         assert_eq!((one.code, norm(&one.stderr)), (0, String::new()), "{name}");
@@ -146,8 +147,8 @@ fn turns_at_once_give_what_they_give_in_order() {
     }
 }
 
-/// A worker takes an image for turns of a loop by a word of its first block, which an audited build
-/// writes in every block. So this is a build with no audit.
+/// A worker runs a job in the memory where the turns of a loop ran before. An audited build writes a
+/// word in every block, so this is a build with no audit.
 #[test]
 fn a_job_after_a_loop_is_not_taken_for_its_turns() {
     let bytes = module("after_turns.vyrn", "0");

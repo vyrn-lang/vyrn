@@ -117,6 +117,8 @@ function runGenerator(wasm, { module: bytes, argv, atoms }) {
       return 0;
     },
     environ_get: () => 0,
+    // `io`: `std/runtime` then hashes a map's keys from fixed words, as in every generator.
+    random_get: () => 29,
     fd_write(fd, iovs, n, written) {
       let total = 0;
       for (let i = 0; i < n; i++) {

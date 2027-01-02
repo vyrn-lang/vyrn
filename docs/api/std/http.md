@@ -55,12 +55,21 @@ text read off the wire.
 ## Request
 
 ```vyrn
-type Request = { method: String, path: String, headers: Map<String, String>, body: Array<UInt8> }
+type Request = { method: String, path: String, query: String, headers: Map<String, String>, body: Array<UInt8> }
 ```
 
-A request. The host writes header names lower-case, one entry per name, and
-joins the values of a repeated name with `, ` (RFC 9110, section 5.3). A
-`Request` a program builds writes them lower-case too.
+A request. For `/search?q=tea`, `path` is `/search` and `query` is `q=tea`, or
+`""` if there is none.
+
+The host gives one path one spelling, so a program compares `path` as text: an
+escape of a letter, a digit or `-._~` is that character, and any other escape
+has upper-case digits. `/%61dmin` is `/admin`, and `/caf%c3%a9` is
+`/caf%C3%A9`. Slashes stay: `/admin/` and `//admin` are other paths than
+`/admin`. ASCII punctuation stays as the client wrote it, as `+` or as `%2B`.
+
+The host writes header names lower-case, one entry per name, and joins the
+values of a repeated name with `, ` (RFC 9110, section 5.3). A `Request` that a
+program builds follows the same rules.
 
 ## Response
 
