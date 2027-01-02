@@ -135,7 +135,7 @@ test("a page's crate has the page's memory, and its panic ends the program", asy
     let said = "";
     const other = await runVyrn(bytes, { onStderr: (line) => (said += line) });
     assert.throws(() => other.exports.nthOf(3n));
-    assert.match(said, /^error: the Rust function nth panicked at tools\/src\/lib.rs:2: index out of bounds: the len is 3 but the index is 3 \(main.vyrn:3\)$/m);
+    assert.match(said, /^error: the Rust function nth panicked at tools[\\/]src[\\/]lib.rs:2: index out of bounds: the len is 3 but the index is 3 \(main.vyrn:3\)$/m);
   } finally {
     await rm(dir, { recursive: true });
   }
