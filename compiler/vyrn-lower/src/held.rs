@@ -7,8 +7,11 @@
 
 use std::collections::BTreeSet;
 use vyrn_frontend::ast::{Capability, Type};
-use vyrn_frontend::core::{rows, Arg, Body, Callee, Name, Place, Rhs, St, Target, Use, Val};
-use vyrn_frontend::effects::{Held, Slot};
+use vyrn_frontend::core::{
+    rows, Arg, Body, Callee, Ctor, Name, Op, Place, Rhs, St, Target, Use, Val,
+};
+use vyrn_frontend::declared::Owned;
+use vyrn_frontend::effects::{Handed, Held, Kept, Lent, Slot};
 
 /// What the frame `b` does with each parameter, in order. Empty for a frame that marks
 /// no `await`: it ends before another task runs. `call_at` is the place in
@@ -70,6 +73,91 @@ pub(crate) fn taken(mut functions: impl Iterator<Item = bool>, slot: Slot) -> Op
         Slot::Value(i) => (functions.enumerate().filter(|(_, f)| !f).nth(i)).map(|(k, _)| k),
         Slot::Function(i) => (functions.enumerate().filter(|(_, f)| *f).nth(i)).map(|(k, _)| k),
     }
+}
+
+/// What becomes of each function the frame `b` is lent, and what its calls lend. `calls`
+/// lists each call that gives its callee functions, as a place in `Walked::calls`.
+///
+/// A lambda given to a parameter lends what it captures, and the callee's copy of the
+/// function copies that too. No rule of the callee's own sees it, because its parameter's
+/// type names no capture.
+pub(crate) fn kept(b: &Body, calls: &[(usize, &[Target])], own: &Owned) -> (Vec<Kept>, Vec<Lent>) {
+    let function = |n: &Name| matches!(b.names[n.index()].ty, Type::Fn(..));
+    let mut lent = Vec::new();
+    if own.releases_any() {
+        for (call, targets) in calls {
+            for (at, t) in targets.iter().enumerate() {
+                let Target::Lambda(_, held, ..) = t else {
+                    continue;
+                };
+                let owned = held.iter().find_map(|(_, ty)| own.uncopied(ty));
+                lent.extend(owned.map(|ty| Lent {
+                    call: *call,
+                    function: at,
+                    ty,
+                }));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let params = b.params.iter().filter(|p| function(p));
+    for (at, p) in params.enumerate() {
+        if b.names[p.index()].borrow_kind.is_none() {
+            continue;
+        }
+        let source = &b.names[p.index()].source;
+        // A second name for the parameter holds the same function.
+        let mut same = vec![*p];
+        let mut copied = false;
+        for (s, _) in rows(&b.stmts) {
+            let St::Let(n, rhs) = s else { continue };
+            if let Rhs::Read(Place::Name(m)) | Rhs::Val(Val::Name(m)) = rhs {
+                if same.contains(m) {
+                    same.push(*n);
+                }
+            }
+            let held = |v: &Val| matches!(v, Val::Name(n) if same.contains(n));
+            copied |= match rhs {
+                Rhs::Call {
+                    callee,
+                    args,
+                    kind: Callee::Builtin | Callee::Reserved,
+                    ..
+                } if callee == crate::core::COPY => {
+                    matches!(args.first(), Some((Arg::Val(v), _)) if held(v))
+                }
+                Rhs::Prim(Op::Closure(_), vs, _) | Rhs::Make(Ctor::Closure(_), vs) => {
+                    b.names[n.index()].closure_reads.is_some() && vs.iter().any(held)
+                }
+                _ => false,
+            };
+        }
+        let mut into = Vec::new();
+        for (call, targets) in calls {
+            for (to, t) in targets.iter().enumerate() {
+                let (given, wrapped) = match t {
+                    Target::Param(n, _) => (same.contains(n), false),
+                    Target::Lambda(_, held, ..) => (held.iter().any(|(n, _)| n == source), true),
+                    Target::Fn(_) | Target::Value(_) => (false, false),
+                };
+                if given {
+                    into.push(Handed {
+                        call: *call,
+                        function: to,
+                        wrapped,
+                    });
+                }
+            }
+        }
+        if copied || !into.is_empty() {
+            out.push(Kept {
+                function: at,
+                own: copied,
+                into,
+            });
+        }
+    }
+    (out, lent)
 }
 
 struct Scan<'a> {

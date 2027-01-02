@@ -15034,6 +15034,9 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
                     for (line, rule) in judged.lend_rules(i) {
                         say(&mut waiting, file(f, body), (line, 0), rule);
                     }
+                    for (line, rule) in judged.kept_rules(i) {
+                        say(&mut waiting, file(f, body), (line, 0), rule);
+                    }
                     for (line, rule) in judged.bound_rules(i, &sources) {
                         say(&mut bounds, file(f, body), (line, 0), rule);
                     }

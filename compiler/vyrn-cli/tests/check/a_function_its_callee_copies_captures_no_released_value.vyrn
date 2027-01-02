@@ -1,0 +1,44 @@
+// `reads` only calls what it is given, so it may be given any function.
+type Door = { id: Int64, name: String }
+
+impl Owned for Door {
+    fn release(consume self) {
+        let name = consume self.name
+        drop name
+    }
+}
+
+fn reads(f: fn(Int64) -> Int64) -> Int64 {
+    return f(1) + f(2)
+}
+
+fn copies(f: fn(Int64) -> Int64) -> fn(Int64) -> Int64 {
+    return f.copy()
+}
+
+fn wraps(f: fn(Int64) -> Int64) -> fn() -> Int64 {
+    return () -> f(1)
+}
+
+fn passes(f: fn(Int64) -> Int64) -> fn() -> Int64 {
+    return wraps(f)
+}
+
+fn turns(n: Int64, f: fn(Int64) -> Int64) -> Int64 {
+    if n == 0 {
+        return f(0)
+    }
+    return turns(n - 1, x -> f(x) + 1)
+}
+
+fn main() -> Int64 {
+    let door = Door { id: 7, name: "front" }
+    let size = reads(x -> x + door.name.byteLength)
+    let a = copies(x -> x + door.name.byteLength)
+    let b = wraps(x -> x + door.name.byteLength)
+    let c = passes(x -> x + door.name.byteLength)
+    let d = turns(3, x -> x + door.name.byteLength)
+    let id = door.id
+    let e = copies(x -> x + id)
+    return size + a(1) + b() + c() + d + e(1)
+}

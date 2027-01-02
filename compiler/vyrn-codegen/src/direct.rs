@@ -7548,6 +7548,14 @@ impl<'p> Fn_<'_, 'p> {
                 line,
             );
         }
+        // `vyrn_lower::effects` refuses each, except under a target too deep to specialize.
+        let proto = &self.cx.world.ownership.proto;
+        if let Some(t) = cap_tys.iter().find_map(|t| proto.uncopied(&self.cx.sub(t))) {
+            return unsupported(
+                &format!("a function value that copies the `{t}` it captures"),
+                line,
+            );
+        }
         let tag = self.register_fnval(m, sig_ty, &target);
         let Repr::Agg(l) = self.cx.repr(sig_ty, line)? else {
             return internal("a function value that is not an aggregate", line);

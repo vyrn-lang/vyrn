@@ -1,0 +1,8 @@
+a_function_its_callee_copies_captures_no_released_value.vyrn:37:0: `copies` copies the function it is given, and this one captures a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: capture the parts you need; a type's own module may declare what a copy means with `impl Copy`
+a_function_its_callee_copies_captures_no_released_value.vyrn:38:0: `wraps` copies the function it is given, and this one captures a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: capture the parts you need; a type's own module may declare what a copy means with `impl Copy`
+a_function_its_callee_copies_captures_no_released_value.vyrn:39:0: `passes` copies the function it is given, and this one captures a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: capture the parts you need; a type's own module may declare what a copy means with `impl Copy`
+a_function_its_callee_copies_captures_no_released_value.vyrn:40:0: `turns` copies the function it is given, and this one captures a value of `Door`, which has a release and no `impl Copy`, so both copies would release it
+  fix: capture the parts you need; a type's own module may declare what a copy means with `impl Copy`

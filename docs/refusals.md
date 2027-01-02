@@ -1595,6 +1595,8 @@ a hole glued to a word writes part of a name, so it takes a `Name`, found {t}
 
 the map is keyed by {key}, but the key here is {k}
 
+[Example](../compiler/vyrn-cli/tests/check/a_map_takes_a_key_of_its_key_type.vyrn)
+
 ## IndexReceiver
 
 indexing needs an Array or String, found {other}
@@ -1624,6 +1626,14 @@ this copies a value of `{owned}`, which has a release and no `impl Copy`, so bot
 - Fix: copy the parts you need; a type's own module may declare what a copy means with `impl Copy`
 
 [Example](../compiler/vyrn-cli/tests/check/copy_refuses_a_stream.vyrn)
+
+## CopyLent
+
+`{callee}` copies the function it is given, and this one captures a value of `{owned}`, which has a release and no `impl Copy`, so both copies would release it
+
+- Fix: capture the parts you need; a type's own module may declare what a copy means with `impl Copy`
+
+[Example](../compiler/vyrn-cli/tests/check/a_function_its_callee_copies_captures_no_released_value.vyrn)
 
 ## MapOpReceiver
 
@@ -2327,7 +2337,7 @@ the `where` clause on the result of `{name}` reads `{param}`, a `{cap}` paramete
 
 - Fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own
 
-[Example](../compiler/vyrn-cli/tests/check/a_job_whose_capture_prints_at_release_is_refused.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_bounded_function_reads_module_state_as_the_call_finds_it.vyrn)
 
 ## ClaimEffects
 
@@ -4567,7 +4577,7 @@ field `{field}` is {fty} but assigned {vty}
 
 `{name}` is keyed by {key}, but the key here is {k}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_map_takes_a_key_of_its_key_type.vyrn)
 
 ## MapStoreValue
 
