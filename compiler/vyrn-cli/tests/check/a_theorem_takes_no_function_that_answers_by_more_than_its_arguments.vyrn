@@ -1,0 +1,52 @@
+// The logic reads a function whose body it has no meaning for as some function of its
+// arguments, so one that reads state that changes, or the clock, is none.
+import { Nat } from "std/logic"
+import { now, toMillis } from "std/time"
+
+let mut count: Int64 = 0
+let step = 2
+
+fn next() -> Int64 {
+    count = count + step
+    return count
+}
+
+fn through(n: Int64) -> Int64 {
+    let mut left = n
+    while left > 0 {
+        left = left - next()
+    }
+    return left
+}
+
+fn fixed(n: Int64) -> Int64 {
+    let mut left = n
+    while left > 0 {
+        left = left - step
+    }
+    return left
+}
+
+fn late() -> Int64 {
+    return toMillis(now())
+}
+
+theorem state() where next() == next() {
+    rfl
+}
+
+theorem called(n: Int64) where through(n) == through(n) {
+    rfl
+}
+
+theorem clock() where late() == late() {
+    rfl
+}
+
+theorem constant(n: Int64) where fixed(n) == fixed(n) {
+    rfl
+}
+
+fn main() -> Int64 {
+    return 0
+}

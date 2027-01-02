@@ -419,7 +419,11 @@ pub(crate) fn prove(program: &mut Program, world: &crate::World) {
         .collect();
     let held = match asked.is_empty() {
         true => Vec::new(),
-        false => crate::theorem::proves(program, &asked.iter().map(|(_, t)| t).collect::<Vec<_>>()),
+        false => crate::theorem::proves(
+            program,
+            &world.ownership.record,
+            &asked.iter().map(|(_, t)| t).collect::<Vec<_>>(),
+        ),
     };
     for ((i, _), held) in asked.iter().zip(held) {
         program.swaps[*i].proved = held;

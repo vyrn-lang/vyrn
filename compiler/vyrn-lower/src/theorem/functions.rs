@@ -95,6 +95,9 @@ impl<'a> Elab<'a> {
             Ok(v) => (v, false),
             Err(why) if why.contains("calls itself") => return Err(why),
             Err(why) => {
+                if let Some(varies) = self.varies(shown) {
+                    return Err(varies);
+                }
                 let w = self.inhabitant(ret, 4).ok_or_else(|| why.clone())?;
                 self.opaque.insert(shown.to_string(), why);
                 (w, true)
@@ -148,6 +151,23 @@ impl<'a> Elab<'a> {
         }
         self.fns.insert(f.name.as_str().to_string(), sig);
         Ok(sig)
+    }
+
+    /// Why two calls of `name` with the same arguments may answer differently, so
+    /// that it is no function of the logic.
+    fn varies(&mut self, name: &str) -> Option<String> {
+        let (path, reason) = self.fence.as_mut()?.search(name)?;
+        let speech = self.program.spellings.speech(None);
+        let at = |n: &&str| speech.name(n);
+        let called: Vec<String> = path.iter().skip(1).map(at).collect();
+        let by = match called.is_empty() {
+            true => String::new(),
+            false => format!(" calls `{}`, which", called.join("` -> `")),
+        };
+        Some(format!(
+            "`{}`{by} {reason}, so two calls of it may answer differently",
+            at(&name)
+        ))
     }
 
     /// The proposition `f`, given by its rules: an inductive family of

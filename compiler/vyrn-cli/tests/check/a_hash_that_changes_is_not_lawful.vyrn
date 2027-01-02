@@ -1,0 +1,23 @@
+// Equal keys of one map must hash alike, and a hash that counts its calls does not.
+import { LawfulEq, LawfulHash } from "std/logic/lawful-equality"
+
+let mut calls: UInt64 = 0
+
+type Key = { id: Int64 }
+
+impl Eq for Key {}
+
+impl LawfulEq for Key {}
+
+impl Hashable for Key {
+    fn hash(self) -> UInt64 {
+        calls = calls + 1
+        return calls
+    }
+}
+
+impl LawfulHash for Key {}
+
+fn main() -> Int64 {
+    return 0
+}

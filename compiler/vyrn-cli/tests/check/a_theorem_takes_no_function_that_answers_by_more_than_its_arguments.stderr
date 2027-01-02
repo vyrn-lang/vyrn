@@ -1,0 +1,3 @@
+a_theorem_takes_no_function_that_answers_by_more_than_its_arguments.vyrn:34:9: theorem `state` is not proved: `next` reads or writes module state, so two calls of it may answer differently
+a_theorem_takes_no_function_that_answers_by_more_than_its_arguments.vyrn:38:9: theorem `called` is not proved: `through` calls `next`, which reads or writes module state, so two calls of it may answer differently
+a_theorem_takes_no_function_that_answers_by_more_than_its_arguments.vyrn:42:9: theorem `clock` is not proved: `late` calls `now`, which reads the clock, so two calls of it may answer differently

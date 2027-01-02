@@ -17,6 +17,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use vyrn_frontend::ast::{self, BinOp, Expr, Function, Program, Stmt, Type};
+use vyrn_frontend::checker::{Fence, Recorded};
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::movecheck;
 use vyrn_frontend::prelude::Role;
@@ -114,7 +115,14 @@ fn declares_cases(d: &ast::TypeDecl) -> bool {
 /// The editor's judgment memo serves a traced theorem whose key it holds
 /// ([`movecheck::proof_keys`]), unless a theorem it does not hold cites it:
 /// the citing proof reads the cited theorem's declaration in the logic.
-pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoals>) {
+///
+/// `record` is the checker's of `program`: what it says each function calls decides
+/// whether the function answers by its arguments alone.
+pub fn check(
+    program: &Program,
+    record: &Recorded,
+    traced: bool,
+) -> (Vec<Diagnostic>, Vec<TacticGoals>) {
     let by_rules = |f: &&Function| f.rules.is_some() && f.module.is_none();
     let ruled: Vec<&Function> = program.functions.iter().filter(by_rules).collect();
     if program.theorems.is_empty() && ruled.is_empty() {
@@ -140,7 +148,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
     let mut e = None;
     let (mut diags, mut goals, mut kept) = (Vec::new(), Vec::new(), HashMap::new());
     for f in ruled {
-        let e = e.get_or_insert_with(|| Elab::new(program, &decls, PROVE));
+        let e = e.get_or_insert_with(|| Elab::proving(program, &decls, record));
         if let Err(why) = e.func(f) {
             let rule = vyrn_frontend::rule!(PropByRules, name = f.name, why);
             let end = f.col + f.name.as_str().len();
@@ -153,7 +161,7 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
         let proved = match served[i].take() {
             Some(p) => p.moved(by),
             None => {
-                let e = e.get_or_insert_with(|| Elab::new(program, &decls, PROVE));
+                let e = e.get_or_insert_with(|| Elab::proving(program, &decls, record));
                 let mut goals = Vec::new();
                 let refusal = e.judge(t, traced, &mut goals);
                 movecheck::Proved { refusal, goals }
@@ -174,9 +182,9 @@ pub fn check(program: &Program, traced: bool) -> (Vec<Diagnostic>, Vec<TacticGoa
 
 /// Whether the logic kernel accepts the proof of each of `ts`, theorems of imported
 /// modules, which [`check`] proves only where a theorem of the root cites one.
-pub(crate) fn proves(program: &Program, ts: &[&ast::Theorem]) -> Vec<bool> {
+pub(crate) fn proves(program: &Program, record: &Recorded, ts: &[&ast::Theorem]) -> Vec<bool> {
     let decls = summed(program);
-    let mut e = Elab::new(program, &decls, PROVE);
+    let mut e = Elab::proving(program, &decls, record);
     (ts.iter())
         .map(|t| e.judge(t, false, &mut Vec::new()).is_none())
         .collect()
@@ -457,6 +465,9 @@ struct Elab<'a> {
     /// Each program function the logic made opaque, by its linked name, and
     /// why its body has no meaning there.
     opaque: HashMap<String, String>,
+    /// What tells whether an opaque function answers by its arguments alone; `None`
+    /// where the theorems are proved already.
+    fence: Option<Fence<'a>>,
     /// The root's module path: `root`, or the module [`library`] reads it as.
     root: std::rc::Rc<str>,
     /// The std root: a module under it is named by its std path.
@@ -561,6 +572,17 @@ struct Opened {
 }
 
 impl<'a> Elab<'a> {
+    /// An elaboration that proves `program`'s theorems.
+    fn proving(
+        program: &'a Program,
+        decls: &'a [Cow<'a, ast::TypeDecl>],
+        record: &'a Recorded,
+    ) -> Elab<'a> {
+        let mut e = Elab::new(program, decls, PROVE);
+        e.fence = Some(Fence::of_answers(program, record));
+        e
+    }
+
     /// An elaboration of `program`'s theorems over std/logic's export.
     fn new(program: &'a Program, decls: &'a [Cow<'a, ast::TypeDecl>], held: &[u8]) -> Elab<'a> {
         // A std module checked on its own is named by its std path, as when
@@ -607,6 +629,7 @@ impl<'a> Elab<'a> {
             me: None,
             within: None,
             opaque: HashMap::new(),
+            fence: None,
             root,
             std,
             root_name: None,

@@ -348,10 +348,14 @@ impl Effect {
 }
 
 /// Returns why the fence refuses a call to the declared `extern fn` or `intrinsic fn`
-/// `f`, for the diagnostic's "it ..." clause: one of its [`declared`] effects cannot
-/// run at generation time. It names `f` as `written`. `None` for a function with a body.
-pub fn decl_gen_refusal(f: &crate::ast::Function, written: &str) -> Option<String> {
-    let e = declared(f)?.iter().find(|e| !e.gen())?;
+/// `f`, for the diagnostic's "it ..." clause: it does not allow one of its [`declared`]
+/// effects. It names `f` as `written`. `None` for a function with a body.
+pub fn decl_refusal(
+    f: &crate::ast::Function,
+    written: &str,
+    allows: &dyn Fn(Effect) -> bool,
+) -> Option<String> {
+    let e = declared(f)?.iter().find(|e| !allows(*e))?;
     Some(refusal(Some(e), written))
 }
 

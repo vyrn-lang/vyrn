@@ -11,6 +11,7 @@ use std::collections::HashSet;
 use crate::ast::*;
 use crate::consteval;
 use crate::diagnostics::Diagnostic;
+use crate::effects::Effect;
 use crate::prelude::Role;
 use crate::rules::{rule, DeclName, Hole, Rule};
 use crate::types::mentions_param as type_mentions_param;
@@ -12661,7 +12662,7 @@ fn extern_abi_type_ok(ty: &Type, allow_unit: bool) -> bool {
 
 /// Refuses a `gen fn`, or a function a `where` predicate calls, that reaches,
 /// through any call chain, module state or a declaration
-/// [`crate::effects::decl_gen_refusal`] refuses, naming the effect and the chain.
+/// [`crate::effects::decl_refusal`] refuses, naming the effect and the chain.
 /// Every `gen fn` is checked, even one called only at run time, because any
 /// may be an import target.
 fn check_comptime_purity<'a>(
@@ -12693,90 +12694,121 @@ fn check_comptime_purity<'a>(
     if roots.is_empty() {
         return;
     }
-    let cx = FenceCx::new(program, &fn_map, through, dispatched, owned);
-    // A function's own violation and call edges depend on its body alone, so
-    // they are computed once and shared by every root's search.
-    let mut facts: HashMap<String, Fenced> = HashMap::new();
+    let state = |g: &crate::ast::GlobalDecl| !g.setting;
+    let cx = FenceCx::new(program, through, dispatched, owned, state, Effect::gen);
+    let mut fence = Fence::new(cx);
 
     for (g, pred) in roots {
-        // Breadth-first, so the reported chain is the shortest.
-        let mut queue: std::collections::VecDeque<Vec<&str>> =
-            std::collections::VecDeque::from([vec![g.name.as_str()]]);
-        let mut seen: std::collections::HashSet<&str> =
-            std::collections::HashSet::from([g.name.as_str()]);
+        if let Some((path, reason)) = fence.search(&g.name) {
+            // Each hop is named as a declaration is (`Q.describe`).
+            let chain = |tick: &str| {
+                let sep = |i| match i {
+                    0 => tick.to_string(),
+                    _ => format!("{tick} -> {tick}"),
+                };
+                let hops = path.iter().enumerate();
+                let parts = hops.flat_map(|(i, n)| [Hole::Text(sep(i)), Hole::Decl(n.to_string())]);
+                Hole::Parts(parts.chain([Hole::Text(tick.to_string())]).collect())
+            };
+            let msg = match pred {
+                Some(t) => {
+                    let (name, chain) = (DeclName(&t.name), chain("`"));
+                    cerr!(t.line, PredicateImpure, name, chain, reason).in_file(t.module.clone())
+                }
+                None if path.len() == 1 => {
+                    let msg = cerr!(g.line, GenImpure, name = DeclName(&g.name), reason);
+                    on_name(msg, g.col).in_file(g.module.clone())
+                }
+                None => {
+                    let (name, cur, chain) =
+                        (DeclName(&g.name), DeclName(path[path.len() - 1]), chain(""));
+                    let msg = cerr!(g.line, GenImpureVia, name, cur, chain, reason);
+                    on_name(msg, g.col).in_file(g.module.clone())
+                }
+            };
+            out.push(msg);
+        }
+    }
+}
+
+fn by_name(program: &Program) -> HashMap<&str, &Function> {
+    let fns = program.functions.iter();
+    fns.map(|f| (f.name.as_str(), f)).collect()
+}
+
+/// The search of a program's calls for what a function may not do.
+pub struct Fence<'p> {
+    cx: FenceCx<'p>,
+    /// A function's own violation and call edges depend on its body alone, so
+    /// they are computed once and shared by every root's search.
+    facts: HashMap<&'p str, Fenced>,
+}
+
+impl<'p> Fence<'p> {
+    fn new(cx: FenceCx<'p>) -> Self {
+        let facts = HashMap::new();
+        Fence { cx, facts }
+    }
+
+    /// The fence of what the logic reads as a function: one that answers by its
+    /// arguments alone, so it reads no input and no state that changes, and writes none.
+    pub fn of_answers(program: &'p Program, record: &'p Recorded) -> Self {
+        let answers = |e: Effect| e.gen() && !matches!(e, Effect::FsRead | Effect::FsList);
+        Fence::new(FenceCx::new(
+            program,
+            &record.stored.through,
+            record.stored.dispatched.iter(),
+            vec![&record.owned],
+            |g| g.mutable,
+            answers,
+        ))
+    }
+
+    /// Why the function `root` is refused, and the shortest chain of calls, from
+    /// `root`, to the function that is the reason.
+    pub fn search(&mut self, root: &str) -> Option<(Vec<&'p str>, String)> {
+        let root = self.cx.fns.get(root)?.name.as_str();
+        let mut queue = std::collections::VecDeque::from([vec![root]]);
+        let mut seen = HashSet::from([root]);
         while let Some(path) = queue.pop_front() {
             let cur = *path.last().unwrap();
-            let Some(f) = fn_map.get(cur) else { continue };
-            if !facts.contains_key(cur) {
-                let row = match &f.body {
-                    Body::Written(body) => cx.row(f, body),
-                    Body::Given(_) => (program.given.fenced(&f.name).cloned())
-                        .unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name)),
-                };
-                facts.insert(cur.to_string(), row);
+            let Some(f) = self.cx.fns.get(cur) else {
+                continue;
+            };
+            let cx = &self.cx;
+            let Fenced { impure, calls } = self.facts.entry(cur).or_insert_with(|| match &f.body {
+                Body::Written(body) => cx.row(f, body),
+                Body::Given(_) => (cx.program.given.fenced(&f.name).cloned())
+                    .unwrap_or_else(|| panic!("the given `{}` has no stored row", f.name)),
+            });
+            if let Some(reason) = impure.clone().or_else(|| cx.refused(calls)) {
+                return Some((path, reason));
             }
-            let Fenced { impure, calls } = &facts[cur];
-            if let Some(reason) = impure.clone() {
-                // Each hop is named as a declaration is (`Q.describe`).
-                let chain = |tick: &str| {
-                    let sep = |i| match i {
-                        0 => tick.to_string(),
-                        _ => format!("{tick} -> {tick}"),
-                    };
-                    let hops = path.iter().enumerate();
-                    let parts =
-                        hops.flat_map(|(i, n)| [Hole::Text(sep(i)), Hole::Decl(n.to_string())]);
-                    Hole::Parts(parts.chain([Hole::Text(tick.to_string())]).collect())
-                };
-                let msg = match pred {
-                    Some(t) => {
-                        let (name, chain) = (DeclName(&t.name), chain("`"));
-                        cerr!(t.line, PredicateImpure, name, chain, reason)
-                            .in_file(t.module.clone())
-                    }
-                    None if path.len() == 1 => {
-                        let msg = cerr!(g.line, GenImpure, name = DeclName(&g.name), reason);
-                        on_name(msg, g.col).in_file(g.module.clone())
-                    }
-                    None => {
-                        let (name, cur, chain) = (DeclName(&g.name), DeclName(cur), chain(""));
-                        let msg = cerr!(g.line, GenImpureVia, name, cur, chain, reason);
-                        on_name(msg, g.col).in_file(g.module.clone())
-                    }
-                };
-                out.push(msg);
-                break;
-            }
-            for callee in calls.clone() {
-                if let Some(next) = fn_map.get(callee.as_str()) {
+            for callee in calls.iter() {
+                if let Some(next) = self.cx.fns.get(callee.as_str()) {
                     if seen.insert(next.name.as_str()) {
-                        let mut np: Vec<&str> = path.clone();
+                        let mut np = path.clone();
                         np.push(next.name.as_str());
                         queue.push_back(np);
                     }
                 }
             }
         }
+        None
     }
-}
-
-/// The functions of `program`, by name.
-fn by_name(program: &Program) -> HashMap<&str, &Function> {
-    let fns = program.functions.iter();
-    fns.map(|f| (f.name.as_str(), f)).collect()
 }
 
 /// What the generation fence reads of each function of `program` with a
 /// body, by name, from `record`: the row a std module's own load stores for
 /// the functions its importers take as given.
 pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
-    let fns = by_name(program);
     let cx = FenceCx::new(
         program,
-        &fns,
         &record.stored.through,
         record.stored.dispatched.iter(),
         vec![&record.owned],
+        |g| !g.setting,
+        Effect::gen,
     );
     (program.functions.iter())
         .filter_map(|f| Some((f.name.to_string(), cx.row(f, f.body.written()?))))
@@ -12786,7 +12818,8 @@ pub fn fenced(program: &Program, record: &Recorded) -> HashMap<String, Fenced> {
 /// What the generation fence asks of every body: the program's externs and
 /// module state, the calls through a function value, and the impls each
 /// function's method calls dispatch to.
-struct FenceCx<'p, 'm> {
+struct FenceCx<'p> {
+    program: &'p Program,
     /// A call to a declared extern is refused by its declaration, so a
     /// function spelled like a host-boundary extern is an ordinary one.
     extern_refusals: HashMap<&'p str, String>,
@@ -12797,16 +12830,17 @@ struct FenceCx<'p, 'm> {
     /// ([`Recorded::owned`]). A check that keeps no record has them in
     /// `impls_called`.
     owned: Vec<&'p NodeMap<String>>,
-    fns: &'m HashMap<&'p str, &'p Function>,
+    fns: HashMap<&'p str, &'p Function>,
 }
 
-impl<'p, 'm> FenceCx<'p, 'm> {
+impl<'p> FenceCx<'p> {
     fn new(
         program: &'p Program,
-        fns: &'m HashMap<&'p str, &'p Function>,
         through: &'p NodeSet,
         dispatched: impl Iterator<Item = &'p (String, String)>,
         owned: Vec<&'p NodeMap<String>>,
+        state: impl Fn(&crate::ast::GlobalDecl) -> bool,
+        allows: impl Fn(Effect) -> bool,
     ) -> Self {
         let mut impls_called: HashMap<&str, Vec<Name>> = HashMap::new();
         for (from, to) in dispatched {
@@ -12818,30 +12852,36 @@ impl<'p, 'm> FenceCx<'p, 'm> {
                     let written = program.spellings.written(&f.name);
                     Some((
                         f.name.as_str(),
-                        crate::effects::decl_gen_refusal(f, written)?,
+                        crate::effects::decl_refusal(f, written, &allows)?,
                     ))
                 })
                 .collect(),
             // A setting is one constant for the whole build, so a generator may read it.
-            globals: (program.globals.iter().filter(|g| !g.setting))
+            globals: (program.globals.iter().filter(|g| state(g)))
                 .map(|g| g.name.clone())
                 .collect(),
             through,
             impls_called,
             owned,
-            fns,
+            fns: by_name(program),
+            program,
         }
+    }
+
+    /// Why the first of `calls` that is a refused declaration is refused.
+    fn refused(&self, calls: &[Name]) -> Option<String> {
+        (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned())
     }
 
     /// The fence's row of `f`, whose body is `body`. Its calls are sorted, so
     /// the reason and the chain a sentence prints do not hang on hash order.
     fn row(&self, f: &Function, body: &Block) -> Fenced {
-        let (calls, owned) = calls(body, self.through, self.fns, &self.owned);
+        let (calls, owned) = calls(body, self.through, &self.fns, &self.owned);
         let mut calls: Vec<Name> = calls.into_iter().collect();
         calls.sort_unstable();
         let impure = match touches_globals(&f.params, body, &self.globals, self.through) {
             true => Some("reads or writes module state".to_string()),
-            false => (calls.iter()).find_map(|c| self.extern_refusals.get(c.as_str()).cloned()),
+            false => self.refused(&calls),
         };
         // A method call edge reaches the impl the check dispatched it to.
         calls.extend(

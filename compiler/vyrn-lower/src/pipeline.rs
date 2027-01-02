@@ -226,8 +226,9 @@ fn check(
     }
     // A theorem is proved over a program the rest accepts.
     let (mut seen, mut theorems) = (Vec::new(), Vec::new());
-    if diags.is_empty() {
-        let (found, traced) = crate::theorem::check(program, goals);
+    if let (true, Some(world)) = (diags.is_empty(), &judged) {
+        let record = &world.ownership.record;
+        let (found, traced) = crate::theorem::check(program, record, goals);
         if goals {
             theorems = crate::theorem::notes(program, &found);
         }

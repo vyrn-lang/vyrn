@@ -2252,7 +2252,7 @@ fn why_goals(flags: GlobalFlags, file: &str) -> Outcome {
             println!("{line:>5}  {status}: {}", row.text(*verb));
         }
     }
-    let (diags, goals) = vyrn_lower::theorem::check(&program, true);
+    let (diags, goals) = vyrn_lower::theorem::check(&program, &world.ownership.record, true);
     let lines: Vec<&str> = source.lines().collect();
     for t in &program.theorems {
         let name = program.spellings.written(t.name.as_str());
