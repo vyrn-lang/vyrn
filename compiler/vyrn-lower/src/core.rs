@@ -7339,13 +7339,7 @@ impl<'a> Builder<'a> {
             // this frame owns outlives the arms that borrow it.
             let mark = self.frame.after.len();
             let v = self.read_val(e, out)?;
-            let read = self.frame.after.split_off(mark);
-            for t in read {
-                match self.body.names[t.index()].arg_drop {
-                    Some(_) => self.frame.after.push(t),
-                    None => out.push(St::Drop(t, Site::None, 0, None)),
-                }
-            }
+            self.keys_end(mark, out);
             return Ok((v, false));
         }
         match e {
@@ -7788,6 +7782,7 @@ impl<'a> Builder<'a> {
         let held = self.frame.held.len();
         let mark = self.frame.scope.len();
         let mut body = Vec::new();
+        let after = self.frame.after.len();
         let fields = vyrn_frontend::types::case_fields(&sty, self.proto.types());
         for (i, (b, f)) in binds.iter().zip(fields).enumerate() {
             let (rhs, owned) = match (&from, parts.map(|ps| &ps[i].1)) {
@@ -7815,6 +7810,7 @@ impl<'a> Builder<'a> {
             self.body.names[n.index()].not_owned = reason;
             self.keyed(n, b.id());
             self.bind(n, rhs, &mut body);
+            self.keys_end(after, &mut body);
             self.enter(b.name.clone(), n);
             // The binder holds the part now, as a `let` does.
             self.frame.held.truncate(held);
@@ -10595,6 +10591,17 @@ impl<'a> Builder<'a> {
     fn drop_since(&mut self, mark: usize, out: &mut Vec<St>) {
         for t in self.frame.after.split_off(mark) {
             out.push(St::Drop(t, Site::None, 0, None));
+        }
+    }
+
+    /// Ends the keys of a place read since `mark`, whose binders borrow the element. A
+    /// receiver this frame owns outlives them.
+    fn keys_end(&mut self, mark: usize, out: &mut Vec<St>) {
+        for t in self.frame.after.split_off(mark) {
+            match self.body.names[t.index()].arg_drop {
+                Some(_) => self.frame.after.push(t),
+                None => out.push(St::Drop(t, Site::None, 0, None)),
+            }
         }
     }
 

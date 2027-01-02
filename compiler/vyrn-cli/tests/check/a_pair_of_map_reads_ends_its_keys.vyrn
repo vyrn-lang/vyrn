@@ -1,0 +1,56 @@
+// The text of a key ends with its read, not with the statement the `match` stands in.
+import { assertEq } from "std/assert"
+
+type P = { name: String, tags: Map<String, String> }
+
+fn make(n: Int64) -> P { return P { name: "name\{n}", tags: ["a\{n}": "tag\{n}"] } }
+
+fn two(m: Map<String, String>, s: String) -> Int64 {
+    if let (Some(a), Some(b)) = (m[s.substring(0, 1)], m[s.substring(1, 3)]) {
+        return a.byteLength + b.byteLength
+    }
+    return 0
+}
+
+fn arm(m: Map<String, String>, s: String) -> String {
+    let r = match (m["\{s}"], m["\{s}\{s}"]) {
+        (Some(a), Some(b)) => "\{a}\{b}",
+        (Some(a), None) => a.copy(),
+        (None, _) => "none",
+    }
+    return r
+}
+
+fn parts(n: Int64) -> Int64 {
+    return match (make(n).name, make(n + 1).name) { (a, b) => a.byteLength * 10 + b.byteLength }
+}
+
+fn deep(n: Int64) -> String {
+    if let (Some(a), x) = (make(n).tags["a\{n}"], make(n).name) { return "\{a} \{x}" }
+    return "no"
+}
+
+fn list(xs: Array<String>, ms: Array<Map<String, String>>) -> Int64 {
+    let mut t = 0
+    for i in 0..xs.length {
+        if let (a, Some(b)) = (xs[i].byteLength, ms[i]["k\{i}"]) {
+            if b == "stop\{i}" { break }
+            t += a + b.byteLength
+        }
+    }
+    return t
+}
+
+test "a pair of map reads with built keys" {
+    let m: Map<String, String> = ["a": "1", "bc": "22", "aa": "333"]
+    assertEq(two(m, "abc"), 3)
+    assertEq(two(m, "xyz"), 0)
+    assertEq(arm(m, "a"), "1333")
+    assertEq(arm(m, "bc"), "22")
+    assertEq(arm(m, "q"), "none")
+    assertEq(parts(9), 56)
+    assertEq(deep(4), "tag4 name4")
+    assertEq(list(["a", "b", "c"], [["k0": "ab\{1}"], [:], ["k2": "stop2"]]), 4)
+}
+
+fn main() -> Int64 { return 0 }
