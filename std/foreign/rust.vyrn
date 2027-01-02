@@ -150,7 +150,11 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     for f in p.features {
         on.push(quoted(if f.contains("/") { f.copy() } else { "\{first}/\{f}" }))
     }
-    if lib.loaded { on.push(quoted("loaded")) } else if !p.allocates { on.push(quoted("room")) }
+    if lib.loaded {
+        on.push(quoted("loaded"))
+    } else if !p.allocates {
+        on.push(quoted("room"))
+    }
     for c in lib.calls {
         if let Some(why) = refused(c) {
             return refusedAt(c.file, c.line, why)
@@ -166,7 +170,13 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
 }
 
 /// The step that builds the package of `lib`, whose features are `on`.
-fn steps(lib: ForeignLibrary, p: Parts, on: String, helpers: String, memory: String) -> Translation {
+fn steps(
+    lib: ForeignLibrary,
+    p: Parts,
+    on: String,
+    helpers: String,
+    memory: String,
+) -> Translation {
     let package = """
         [package]
         name = "vyrn-\{lib.name}"

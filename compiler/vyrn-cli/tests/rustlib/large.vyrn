@@ -6,7 +6,11 @@ import { Asc, sort } from "std/sorting"
 
 extern "kinds" type Point = { export x: Float32, export y: Float32 }
 extern "kinds" type Line = { export from: Point, export to: Point }
-extern "kinds" type Mark = { export line: Line, export codePoint: UInt32, export on: Array<Bool, 3> }
+extern "kinds" type Mark = {
+    export line: Line,
+    export codePoint: UInt32,
+    export on: Array<Bool, 3>,
+}
 extern "kinds" type Tally
 
 extern "kinds" impl Tally {
