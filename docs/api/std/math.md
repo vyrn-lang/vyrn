@@ -115,11 +115,19 @@ Pi, to the last bit a `Float64` holds.
 ## Real
 
 ```vyrn
-protocol Real { fn trunc(self) -> Self; fn floor(self) -> Self; fn ceil(self) -> Self; fn round(self) -> Self; fn exp(self) -> Self; fn log(self) -> Self; fn log2(self) -> Self; fn log10(self) -> Self; fn pow(self, y: Self) -> Self; fn sin(self) -> Self; fn cos(self) -> Self; fn tan(self) -> Self; fn atan(self) -> Self; fn atan2(self, x: Self) -> Self; fn asin(self) -> Self; fn acos(self) -> Self; fn expm1(self) -> Self; fn log1p(self) -> Self; fn sinh(self) -> Self; fn cosh(self) -> Self; fn tanh(self) -> Self; fn cbrt(self) -> Self; fn hypot(self, y: Self) -> Self }
+protocol Real { fn of(n: Int32) -> Self; fn root(self) -> Self; fn trunc(self) -> Self; fn floor(self) -> Self; fn ceil(self) -> Self; fn round(self) -> Self; fn exp(self) -> Self; fn log(self) -> Self; fn log2(self) -> Self; fn log10(self) -> Self; fn pow(self, y: Self) -> Self; fn sin(self) -> Self; fn cos(self) -> Self; fn tan(self) -> Self; fn atan(self) -> Self; fn atan2(self, x: Self) -> Self; fn asin(self) -> Self; fn acos(self) -> Self; fn expm1(self) -> Self; fn log1p(self) -> Self; fn sinh(self) -> Self; fn cosh(self) -> Self; fn tanh(self) -> Self; fn cbrt(self) -> Self; fn hypot(self, y: Self) -> Self }
 ```
 
 The numbers `sin(x)` and the other functions below take: `Float64` and `Float32`. Each member is
 what the function of its name returns.
+
+### `fn of(n: Int32) -> Self`
+
+`n` as a number of this type.
+
+### `fn root(self) -> Self`
+
+The square root, as `x.sqrt()` of a `Float64` gives it.
 
 ## trunc
 
