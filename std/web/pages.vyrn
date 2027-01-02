@@ -811,6 +811,20 @@ gen fn uiFnRet(iface: ModuleInterface, name: String) -> String {
     return ""
 }
 
+/// What `head` of `iface` takes, as [`UiPageInfo`] names it.
+gen fn uiHeadArgs(iface: ModuleInterface) -> Option<Array<String>> {
+    for f in iface.functions {
+        if f.name == "head" {
+            let mut takes: Array<String> = []
+            for p in f.params {
+                takes.push(if p.spelling == "Params" { "p" } else { "d" })
+            }
+            return Some(takes)
+        }
+    }
+    return None
+}
+
 gen fn uiHasType(iface: ModuleInterface, name: String) -> Bool {
     for t in iface.types {
         if t.name == name {
@@ -871,6 +885,8 @@ type UiPageInfo = {
     // Imported through a nested `vyxPage(...)` generator import.
     isVyx: Bool,
     pageArity: Int64,
+    // What `head` takes, `p` for the params and `d` for the data; `None` without `head`.
+    headArgs: Option<Array<String>>,
     // The module declaring `Params` when the page imports it, else
     // `""`. The router imports a foreign `Params` under a `uiParams<idx>` alias,
     // because a namespace reaches only a module's own exports.
@@ -1079,6 +1095,22 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
         }
     }
 
+    let headArgs = uiHeadArgs(iface)
+    if let Some(takes) = headArgs {
+        if hasRespond {
+            errs.push(uiPageErrAt(
+                srcPath,
+                "this page exports both `respond` and `head` \u{2014} a `respond` page owns the whole reply, so nothing reads its `head`; drop one of the two",
+            ))
+        } else if takes.includes("p") && dyns.length == 0
+                || takes.includes("d") && hasLoad == false {
+            errs.push(uiPageErrAt(
+                srcPath,
+                "this page's `head` takes what the page does not have \u{2014} `Params` needs a dynamic segment, and the data needs `data`",
+            ))
+        }
+    }
+
     // A foreign `Params` must be imported by the router.
     let mut paramsModule = ""
     if needParams {
@@ -1115,6 +1147,7 @@ gen fn uiInspectPage(modPath: String, segs: Array<String>, dirPrefix: Array<Stri
         hasRespond: hasRespond,
         isVyx: false,
         pageArity: arity,
+        headArgs: headArgs,
         paramsModule: paramsModule,
         dirPrefix: dirPrefix.copy(),
         loadKind: loadKind,
@@ -1272,6 +1305,7 @@ gen fn uiInspectVyxPage(
         hasRespond: false,
         isVyx: true,
         pageArity: arity,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: dirPrefix.copy(),
         loadKind: loadKind,
@@ -1304,6 +1338,7 @@ gen fn uiPageErr(
         hasRespond: false,
         isVyx: false,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: dirPrefix.copy(),
         loadKind: "",
@@ -1718,7 +1753,16 @@ gen fn uiBodyCall(p: UiPageInfo, ns: Name) -> Code {
 /// The arguments a page is called with are in scope where these are used, and
 /// `uiPath`, the page's own path, wherever `layoutIdxs` is not empty.
 gen fn uiPageHead(p: UiPageInfo, ns: Name, layoutIdxs: Array<Int64>) -> Code {
-    let own = if p.isVyx { vyrn"\{ns}.head(\{uiPageCallArgs(p)})" } else { vyrn"noHead()" }
+    let mut own = vyrn"noHead()"
+    if p.isVyx {
+        own = vyrn"\{ns}.head(\{uiPageCallArgs(p)})"
+    } else if let Some(takes) = p.headArgs {
+        let mut args: Array<Code> = []
+        for t in takes {
+            args.push(vyrn"\{name(t)}")
+        }
+        own = vyrn"\{ns}.head(\{join(args, vyrn", ")})"
+    }
     return uiThroughLayouts(own, "head", layoutIdxs)
 }
 
@@ -2895,6 +2939,7 @@ test "dispatch order answers a static route before a catch-all at the same depth
         hasRespond: false,
         isVyx: true,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: [],
         loadKind: "",
@@ -2916,6 +2961,7 @@ test "dispatch order answers a static route before a catch-all at the same depth
         hasRespond: false,
         isVyx: true,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: [],
         loadKind: "",
@@ -2949,6 +2995,7 @@ test "a static segment with reserved bytes is matched decoded, a plain one raw" 
         hasRespond: false,
         isVyx: false,
         pageArity: 0,
+        headArgs: None,
         paramsModule: "",
         dirPrefix: [],
         loadKind: "",

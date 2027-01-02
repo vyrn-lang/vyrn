@@ -1714,3 +1714,88 @@ fn a_write_to_a_page_is_a_405() {
         ]
     );
 }
+
+/// The `head` of a `.vyrn` page is read as that of a `.vyx` page is, with what it takes.
+#[test]
+fn the_head_of_a_vyrn_page_is_read() {
+    let page = |given: &str, title: &str, view: &str| {
+        format!(
+            "import {{ empty, Html }} from \"std/html\"\n\
+             import {{ Head, noHead, withTitle, ParamQuery, paramQuery }} from \"std/web/pages\"\n\
+             export fn head({given}) -> Head {{\n    return withTitle(noHead(), \"{title}\")\n}}\n{view}"
+        )
+    };
+    let data = "export type Params = { id: Int64 }\nexport type D = { s: String }\n\
+         export fn data() -> ParamQuery<Params, D> {\n    return paramQuery(fetch)\n}\n\
+         fn fetch(p: Params) -> D {\n    return D { s: \"user\" }\n}\n\
+         export fn page(p: Params, d: D) -> Html {\n    return empty()\n}\n";
+    let out = run_pages(
+        "vyrnhead",
+        &[
+            (
+                "index.vyrn",
+                &page("", "home", "export fn page() -> Html {\n    return empty()\n}\n"),
+            ),
+            ("a/[id].vyrn", &page("d: D", "\\{d.s}", data)),
+            (
+                "b/[id].vyrn",
+                &page("p: Params, d: D", "\\{d.s} \\{p.id}", data),
+            ),
+            (
+                "c/[id].vyrn",
+                &page(
+                    "p: Params",
+                    "c \\{p.id}",
+                    "export type Params = { id: Int64 }\n\
+                     export fn page(p: Params) -> Html {\n    return empty()\n}\n",
+                ),
+            ),
+        ],
+        "import { pages } from \"std/web/pages\"\nimport { route } from pages(\"./pages\")\n\
+         import { Request } from \"std/http\"\nimport { print } from \"std/io\"\n\
+         fn main() -> Int64 {\n\
+         for path in [\"/\", \"/a/7\", \"/b/7\", \"/c/7\"] {\n\
+         let r = route(Request { method: \"GET\", path: path.copy(), query: \"\", headers: [:], body: [] })\n\
+         for l in (r.bodyText() ?? \"\").split(\"\\n\") {\n if l.startsWith(\"<title>\") { print(l) }\n }\n }\n\
+         return 0\n}\n",
+    );
+    let titles = ["home", "user", "user 7", "c 7"].map(|t| format!("<title>{t}</title>"));
+    assert_eq!(out.lines().collect::<Vec<_>>(), titles);
+}
+
+#[test]
+fn a_head_of_a_vyrn_page_that_nothing_can_call_is_reported() {
+    for (given, view, want) in [
+        (
+            "d: String",
+            "fn page() -> Html {\n    return empty()\n}\n",
+            "`head` takes what the page does not have",
+        ),
+        (
+            "",
+            "fn respond() -> Response {\n    return Response.text(200, \"text/plain\", \"\")\n}\n",
+            "both `respond` and `head`",
+        ),
+    ] {
+        let dir = scratch("vyrnheadbad");
+        write(
+            &dir.join("pages/index.vyrn"),
+            &format!(
+                "import {{ empty, Html }} from \"std/html\"\nimport {{ Response }} from \"std/http\"\n\
+                 import {{ Head, noHead }} from \"std/web/pages\"\n\
+                 export fn head({given}) -> Head {{\n    return noHead()\n}}\nexport {view}"
+            ),
+        );
+        write(&dir.join("app.vyrn"), APP);
+        let out = vyrn()
+            .arg("run")
+            .arg(dir.join("app.vyrn"))
+            .output()
+            .expect("run");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && err.contains(want),
+            "{want}:\n{err}"
+        );
+    }
+}
