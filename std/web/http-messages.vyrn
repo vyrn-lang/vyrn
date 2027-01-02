@@ -82,7 +82,7 @@ export fn headTooLarge() -> Refused {
 
 /// The request line and headers in the bytes of `b` from `from` to the one before
 /// `end`, where the blank line starts. Names are lower-cased, and the values of a
-/// repeated name joined with `, ` (RFC 9110, section 5.3).
+/// repeated name joined as `addHeader` does.
 export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestHead, Refused> {
     // A request without a body is its head and the blank line.
     let whole = if from == 0 && b.length == end + 4 {
@@ -235,10 +235,12 @@ export to "std/web/http-client", "std/web/websocket-client" fn lists(
     return false
 }
 
-/// Adds a header line, joined to the ones of its name before it.
+/// Adds a header line, joined to the ones of its name before it. A cookie's value may
+/// hold a comma, so `; ` parts two `Cookie` lines (RFC 9113, section 8.2.3).
 fn addHeader(headers: modify Map<String, String>, name: consume String, value: consume String) {
     if let Some(old) = headers[name] {
-        headers[name] = "\{old}, \{value}"
+        let mark = if name == "cookie" { "; " } else { ", " }
+        headers[name] = "\{old}\{mark}\{value}"
     } else {
         headers[name] = value
     }
@@ -562,6 +564,17 @@ test "a request head is its line and its headers" {
         },
         Err(r) => assertEq(r.why, ""),
     }
+}
+
+test "cookies on two lines are one list of cookies" {
+    let raw = bytes("GET / HTTP/1.1\r\nCookie: theme=dark\r\nCookie: session=a1\r\n\r\n")
+    assertEq(
+        match parseHead(raw, 0, headEnd(raw, 0) ?? 0) {
+            Ok(h) => h.headers["cookie"] ?? "",
+            Err(r) => r.why.copy(),
+        },
+        "theme=dark; session=a1",
+    )
 }
 
 /// The path and the query of the request target `target`.
