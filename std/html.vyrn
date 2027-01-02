@@ -201,6 +201,31 @@ fn isVoid(tag: String) -> Bool {
     }
 }
 
+/// Whether a browser drops a line break right after the opening tag. The renderer writes
+/// one for it to drop, so a break that belongs to the content stays.
+fn dropsFirstBreak(tag: String) -> Bool {
+    return match tag {
+        "pre" | "textarea" | "listing" => true,
+        _ => false,
+    }
+}
+
+/// Whether what `kids` print starts with a line break. A browser reads `\r` as one too.
+fn startsWithBreak(kids: Array<Html>) -> Bool {
+    for k in kids {
+        let s = match k {
+            Text(s) => s,
+            Raw(TrustedMarkup(s)) => s,
+            El(_, _, _) => "<",
+            Empty => "",
+        }
+        if s != "" {
+            return s[0] == '\n' || s[0] == '\r'
+        }
+    }
+    return false
+}
+
 /// Adds one attribute with its leading space: ` class="row"`.
 fn addAttr(out: modify String, a: Attr) {
     match a {
@@ -239,6 +264,9 @@ fn addEl(out: modify String, tag: String, attrs: Array<Attr>, kids: Array<Html>)
             )
         }
         return
+    }
+    if startsWithBreak(kids) && dropsFirstBreak(tag) {
+        out += "\n"
     }
     for k in kids {
         addHtml(out, k)
@@ -326,4 +354,23 @@ fn pushed(attrs: consume Array<Attr>, a: consume Attr) -> Array<Attr> {
 test "a key takes the place of the key an element has" {
     let node = keyed("2", keyed("1", el("li", [cls("row")], [])))
     assertEq(toHtmlString(node), "<li class=\"row\" data-key=\"2\"></li>")
+}
+
+test "a line break at the start of pre and textarea stays" {
+    let none: Array<Html> = [Empty, Text("")]
+    let cases: Array<(String, Html, String)> = [
+        ("pre", Text("\nx"), "<pre>\n\nx</pre>"),
+        ("pre", Text("\r\nx"), "<pre>\n\r\nx</pre>"),
+        ("textarea", Text("\n"), "<textarea>\n\n</textarea>"),
+        ("pre", Raw(TrustedMarkup("\n<b>x</b>")), "<pre>\n\n<b>x</b></pre>"),
+        ("pre", Text("x\n"), "<pre>x\n</pre>"),
+        ("pre", El("b", [], [Text("\n")]), "<pre><b>\n</b></pre>"),
+        ("p", Text("\nx"), "<p>\nx</p>"),
+    ]
+    for (tag, first, page) in cases {
+        let mut kids = none.copy()
+        kids.push(first.copy())
+        assertEq(toHtmlString(el(tag.copy(), [], kids)), page)
+    }
+    assertEq(toHtmlString(el("pre", [], none)), "<pre></pre>")
 }
