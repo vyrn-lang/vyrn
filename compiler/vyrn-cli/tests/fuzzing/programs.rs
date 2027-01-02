@@ -7,18 +7,24 @@ use super::Random;
 #[derive(Clone, PartialEq, Debug)]
 enum Ty {
     Int(&'static str),
-    Float,
+    /// `Float64` or `Float32`.
+    Float(&'static str),
     Bool,
     Text,
     Array(Box<Ty>),
     Option(Box<Ty>),
-    Map,
+    /// A map from keys of this type to `Int64`.
+    Map(Box<Ty>),
     /// The record or the union at this index.
     Record(usize),
     Union(usize),
 }
 
-const WIDTHS: [&str; 5] = ["Int64", "Int64", "Int32", "UInt8", "UInt64"];
+const WIDTHS: [&str; 12] = [
+    "Int64", "Int64", "Int64", "Int64", "Int32", "Int32", "UInt8", "UInt64", "Int8", "Int16",
+    "UInt16", "UInt32",
+];
+const FLOATS: [&str; 3] = ["Float64", "Float64", "Float32"];
 /// Ends the line that lets a loop end.
 pub const STEP: &str = "// the step";
 /// The numbers at which an operation overflows, or a number stops fitting a smaller type or a
@@ -57,24 +63,24 @@ const FLOAT_EDGES: [&str; 13] = [
 ];
 
 const INT: Ty = Ty::Int("Int64");
+const FLOAT: Ty = Ty::Float("Float64");
 
 impl Ty {
     fn said(&self) -> String {
         match self {
-            Ty::Int(w) => w.to_string(),
-            Ty::Float => "Float64".into(),
+            Ty::Int(w) | Ty::Float(w) => w.to_string(),
             Ty::Bool => "Bool".into(),
             Ty::Text => "String".into(),
             Ty::Array(t) => format!("Array<{}>", t.said()),
             Ty::Option(t) => format!("Option<{}>", t.said()),
-            Ty::Map => "Map<String, Int64>".into(),
+            Ty::Map(k) => format!("Map<{}, Int64>", k.said()),
             Ty::Record(i) => format!("R{i}"),
             Ty::Union(i) => format!("U{i}"),
         }
     }
 
     fn plain(&self) -> bool {
-        matches!(self, Ty::Int(_) | Ty::Float | Ty::Bool)
+        matches!(self, Ty::Int(_) | Ty::Float(_) | Ty::Bool)
     }
 }
 
@@ -107,6 +113,9 @@ pub struct Writer<'r> {
     gone: Vec<String>,
     ret: Ty,
     in_main: bool,
+    in_member: bool,
+    /// Whether this is in a lambda, which holds no other.
+    in_lambda: bool,
     loops: usize,
     indent: usize,
     names: usize,
@@ -130,6 +139,8 @@ pub fn program(random: &mut Random) -> String {
         gone: Vec::new(),
         ret: INT,
         in_main: false,
+        in_member: false,
+        in_lambda: false,
         loops: 0,
         indent: 0,
         names: 0,
@@ -211,6 +222,7 @@ impl Writer<'_> {
     fn impls(&mut self, i: usize) {
         self.out += &format!("\nimpl Sized for R{i} {{\n");
         self.indent = 2;
+        self.in_member = true;
         for (head, mutable) in [
             ("fn size(self) -> Int64 {", false),
             ("\n    fn grow(modify self, by: Int64) -> Int64 {", true),
@@ -229,6 +241,7 @@ impl Writer<'_> {
             self.line(&format!("return {value}"));
             self.out += "    }\n";
         }
+        self.in_member = false;
         self.out += "}\n";
     }
 
@@ -296,7 +309,12 @@ impl Writer<'_> {
     /// A call of one of the functions of [`SHARED`] that answers a number.
     fn shared(&mut self, d: usize) -> Option<String> {
         let record = Ty::Record(self.random.below(self.records.len()));
-        match self.random.below(4) {
+        // A member that calls a member may never end.
+        match if self.in_member {
+            3
+        } else {
+            self.random.below(4)
+        } {
             0 => {
                 let place = self.apart(&record, 1, &[])?.remove(0);
                 Some(format!("{place}.grow({})", self.value(&INT, 0)))
@@ -311,28 +329,43 @@ impl Writer<'_> {
                 Some(format!("sizes({place}, {})", self.value(&INT, 0)))
             }
             _ => {
-                let kept = self.scope.len();
-                let x = self.name("x");
-                // A lambda gives nothing away that it captures, as the body of a loop.
-                self.loops += 1;
-                self.declare(&x, INT, false, true);
-                let body = self.value(&INT, d);
-                self.loops -= 1;
-                self.scope.truncate(kept);
-                Some(format!("twice({x} -> {body}, {})", self.value(&INT, 0)))
+                if self.in_lambda {
+                    return None;
+                }
+                let lambda = self.lambda(d);
+                Some(format!("twice({lambda}, {})", self.value(&INT, 0)))
             }
         }
+    }
+
+    /// A lambda from a number to a number.
+    fn lambda(&mut self, depth: usize) -> String {
+        let scope = self.scope.clone();
+        let x = self.name("x");
+        // It writes nothing that it captures, and gives nothing of it away, as the body of a
+        // loop.
+        self.scope.iter_mut().for_each(|v| v.mutable = false);
+        (self.in_lambda, self.loops) = (true, self.loops + 1);
+        self.declare(&x, INT, false, true);
+        let body = self.value(&INT, depth);
+        (self.in_lambda, self.loops) = (false, self.loops - 1);
+        self.scope = scope;
+        format!("{x} -> {body}")
     }
 
     fn ty(&mut self, depth: usize) -> Ty {
         match self.random.below(if depth == 0 { 7 } else { 14 }) {
             0..=2 => Ty::Int(self.random.of(&WIDTHS)),
-            3 => Ty::Float,
+            3 => Ty::Float(self.random.of(&FLOATS)),
             4 => Ty::Bool,
             5 | 6 => Ty::Text,
             7..=9 => Ty::Array(Box::new(self.ty(depth - 1))),
             10 => Ty::Option(Box::new(self.ty(depth - 1))),
-            11 => Ty::Map,
+            11 => Ty::Map(Box::new(match self.random.below(4) {
+                0 => INT,
+                1 => Ty::Int(self.random.of(&WIDTHS)),
+                _ => Ty::Text,
+            })),
             12 if !self.unions.is_empty() => Ty::Union(self.random.below(self.unions.len())),
             _ if !self.records.is_empty() => Ty::Record(self.random.below(self.records.len())),
             _ => INT,
@@ -462,7 +495,7 @@ impl Writer<'_> {
         (0..n)
             .map(|_| {
                 let ty = match self.random.below(4) {
-                    0 => Ty::Float,
+                    0 => Ty::Float(self.random.of(&FLOATS)),
                     _ => Ty::Int(self.random.of(&WIDTHS)),
                 };
                 let value = self.value(&ty, 1);
@@ -489,7 +522,7 @@ impl Writer<'_> {
         let ty = self.ty(2);
         let value = match (&ty, self.random.below(6)) {
             (Ty::Array(_), 0) => "[]".to_string(),
-            (Ty::Map, 0) => "[:]".to_string(),
+            (Ty::Map(_), 0) => "[:]".to_string(),
             (Ty::Option(_), 0 | 1) => "None".to_string(),
             _ => self.owned(&ty, 3),
         };
@@ -501,13 +534,21 @@ impl Writer<'_> {
     }
 
     fn statement(&mut self, depth: usize) {
-        match self.random.below(if depth == 0 { 9 } else { 21 }) {
+        match self.random.below(if depth == 0 { 9 } else { 30 }) {
             0 | 1 => self.binding(),
             2..=5 => self.store(),
             6 | 7 => {
                 let ty = self.ty(1);
                 let value = self.value(&ty, 2);
-                self.line(&format!("print({value})"));
+                match ty {
+                    // The constant alone would be a map from texts.
+                    Ty::Map(_) => {
+                        let name = self.name("v");
+                        self.line(&format!("let {name}: {} = {value}", ty.said()));
+                        self.line(&format!("print({name})"));
+                    }
+                    _ => self.line(&format!("print({value})")),
+                }
             }
             8 if self.loops > 0 => {
                 let c = self.value(&Ty::Bool, 1);
@@ -545,6 +586,14 @@ impl Writer<'_> {
             16 => self.vectors(),
             17 | 18 => self.read(),
             19 if self.loops > 0 => self.arms(),
+            20 => self.removal(),
+            21 => self.stored(),
+            22 => self.grid(),
+            23 => self.spans(),
+            24 => self.passed_on(),
+            25 => self.deep(),
+            26 | 27 => self.ruled(),
+            28 => self.lanes(),
             _ => self.turned(depth),
         }
     }
@@ -641,9 +690,20 @@ impl Writer<'_> {
     /// Two vectors, and each lane of what an operator gives beside the same operator on two
     /// numbers.
     fn vectors(&mut self) {
-        let (ty, size) = match self.random.below(5) {
-            4 => (Ty::Float, 8),
-            k => (Ty::Int(WIDTHS[k]), [8, 8, 4, 1][k]),
+        let (ty, size) = match self.random.below(8) {
+            6 => (FLOAT, 8),
+            7 => (Ty::Float("Float32"), 4),
+            k => {
+                let (name, size) = [
+                    ("Int64", 8),
+                    ("Int32", 4),
+                    ("UInt8", 1),
+                    ("Int8", 1),
+                    ("Int16", 2),
+                    ("UInt32", 4),
+                ][k];
+                (Ty::Int(name), size)
+            }
         };
         let lanes = 16 / size * [1, 2, 4][self.random.below(3)];
         let vector = format!("Simd<{}, {lanes}>", ty.said());
@@ -659,7 +719,7 @@ impl Writer<'_> {
             self.line(&format!("let {name} = {value}"));
         }
         let op = match ty {
-            Ty::Float => *self.random.of(&["+", "-", "*", "/"]),
+            Ty::Float(_) => *self.random.of(&["+", "-", "*", "/"]),
             _ => *self.random.of(&["+", "-", "*"]),
         };
         self.line(&format!("let {c} = {a} {op} {b}"));
@@ -679,7 +739,7 @@ impl Writer<'_> {
     /// Calls of a function that only reads, with writes between some of them. It may end the
     /// program, and nobody uses what some of the calls give.
     fn read(&mut self) {
-        let all = self.of(|t| !matches!(t, Ty::Int(_) | Ty::Float | Ty::Bool));
+        let all = self.of(|t| !t.plain());
         let (Some(v), ints) = (self.one(&all), self.of(|t| *t == INT)) else {
             return self.binding();
         };
@@ -695,7 +755,7 @@ impl Writer<'_> {
         self.declare("r", v.ty.clone(), false, false);
         self.declare("k", INT, false, false);
         let ty = match self.random.below(3) {
-            0 => Ty::Float,
+            0 => Ty::Float(self.random.of(&FLOATS)),
             1 => Ty::Bool,
             _ => INT,
         };
@@ -728,6 +788,485 @@ impl Writer<'_> {
                 break;
             }
         }
+    }
+
+    /// Takes an item out of an array or a map, and prints what that gives.
+    fn removal(&mut self) {
+        let all = self.of(|t| matches!(t, Ty::Array(_) | Ty::Map(_)));
+        let all: Vec<Var> = all.into_iter().filter(|v| v.mutable).collect();
+        let Some(Var { name, ty, .. }) = self.one(&all) else {
+            return self.store();
+        };
+        match &ty {
+            Ty::Map(of) => {
+                let key = self.key(of);
+                self.line(&format!("print({name}.remove({key}))"));
+                let k = self.name("k");
+                self.line(&format!("for {k} in {name} {{"));
+                self.line(&format!("    print({k})"));
+                self.line("}");
+            }
+            _ if self.random.below(2) == 0 => self.line(&format!("print({name}.pop())")),
+            _ => {
+                self.line(&format!("if {name}.length > 1 {{"));
+                let i = self
+                    .random
+                    .of(&["0", "1", "%"])
+                    .replace('%', &format!("{name}.length - 1"));
+                self.line(&format!("    print({name}.swapRemove({i}))"));
+                self.line("}");
+            }
+        }
+    }
+
+    /// An array of functions that read what is around them, each called with what the one
+    /// before gave.
+    fn stored(&mut self) {
+        let (fs, f, n) = (self.name("fs"), self.name("f"), self.name("t"));
+        let many = 1 + self.random.below(3);
+        // A stored function may outlive what it was made from, so it reads plain values alone.
+        let scope = self.scope.clone();
+        self.scope.retain(|v| v.ty.plain());
+        let said: Vec<String> = (0..many).map(|_| self.lambda(2)).collect();
+        self.scope = scope;
+        self.line(&format!(
+            "let {fs}: Array<fn(Int64) -> Int64> = [{}]",
+            said.join(", ")
+        ));
+        let value = self.value(&INT, 1);
+        self.line(&format!("let mut {n} = {value}"));
+        self.line(&format!("for {f} in {fs} {{"));
+        self.line(&format!("    {n} = {f}({n})"));
+        self.line("}");
+        self.line(&format!("print({n})"));
+        self.declare(&n, INT, true, true);
+    }
+
+    /// Two loops, one in the other, over an array that holds rows of numbers: each item comes
+    /// from the items beside it.
+    fn grid(&mut self) {
+        let ty = match self.random.below(4) {
+            0 => Ty::Float(self.random.of(&FLOATS)),
+            _ => Ty::Int(self.random.of(&WIDTHS)),
+        };
+        let (g, sum) = (self.name("g"), self.name("s"));
+        let (y, x) = (self.name("y"), self.name("x"));
+        let (rows, columns) = (2 + self.random.below(3), 2 + self.random.below(5));
+        let items: Vec<_> = (0..rows * columns).map(|_| self.literal(&ty, 0)).collect();
+        let t = ty.said();
+        self.line(&format!("let mut {g}: Array<{t}> = [{}]", items.join(", ")));
+        let first = self.value(&ty, 1);
+        self.line(&format!("let mut {sum}: {t} = {first}"));
+        let (from, to) = (self.random.below(2), self.random.below(2));
+        self.line(&format!("for {y} in {from}..{} {{", rows - to));
+        self.line(&format!("    for {x} in {from}..{} {{", columns - to));
+        let at = |by: &str| format!("{g}[{y} * {columns} + {x}{by}]");
+        let beside = at(self.random.of(&["", " - 1", " + 1", "", ""]));
+        // Integers end the run where they overflow, so most of these keep the bits.
+        let op = match ty {
+            Ty::Int(_) => *self.random.of(&["^", "|", "&", "^", "+", "-"]),
+            _ => *self.random.of(&["+", "-", "*"]),
+        };
+        self.line(&format!("        {sum} = {sum} {op} {beside}"));
+        if self.random.below(2) == 0 {
+            let back = *self.random.of(&["", "", " - 1"]);
+            self.line(&format!("        {} = {} {op} {sum}", at(back), at("")));
+        }
+        self.line("    }");
+        self.line("}");
+        self.line(&format!("print({sum})"));
+        self.line(&format!("print({g})"));
+        self.declare(&g, Ty::Array(Box::new(ty)), true, true);
+    }
+
+    /// Vectors read from two arrays and written to a third, beside the same over single items.
+    fn spans(&mut self) {
+        let (ty, size) = [
+            (INT, 8),
+            (Ty::Int("Int32"), 4),
+            (Ty::Int("Int16"), 2),
+            (Ty::Int("UInt8"), 1),
+            (FLOAT, 8),
+            (Ty::Float("Float32"), 4),
+        ][self.random.below(6)]
+        .clone();
+        let lanes = 16 / size * [1, 2][self.random.below(2)];
+        let n = lanes * (1 + self.random.below(3)) + self.random.below(lanes);
+        let t = ty.said();
+        let (a, b, c, i) = (
+            self.name("a"),
+            self.name("b"),
+            self.name("c"),
+            self.name("i"),
+        );
+        for name in [&a, &b, &c] {
+            let items: Vec<_> = (0..n).map(|_| self.literal(&ty, 0)).collect();
+            self.line(&format!(
+                "let mut {name}: Array<{t}> = [{}]",
+                items.join(", ")
+            ));
+        }
+        let op = match ty {
+            Ty::Int(_) => *self.random.of(&["^", "|", "&", "+", "-"]),
+            _ => *self.random.of(&["+", "-", "*", "/"]),
+        };
+        let v = format!("Simd<{t}, {lanes}>");
+        self.line(&format!("let mut {i} = 0"));
+        self.line(&format!("while {i} + {lanes} <= {a}.length {{"));
+        self.line(&format!(
+            "    {v}.store({c}, {i}, {v}.load({a}, {i}) {op} {v}.load({b}, {i}))"
+        ));
+        self.line(&format!("    {i} += {lanes} {STEP}"));
+        self.line("}");
+        let k = self.name("k");
+        self.line(&format!("for {k} in 0..{i} {{"));
+        self.line(&format!("    let y = {a}[{k}] {op} {b}[{k}]"));
+        self.line("    // Two NaNs are no difference.");
+        self.line(&format!(
+            "    if {c}[{k}] != y && ({c}[{k}] == {c}[{k}] || y == y) {{"
+        ));
+        self.line(&format!("        print(\"{WRONG}\")"));
+        self.line("    }");
+        self.line("}");
+        self.line(&format!("print({c})"));
+        self.declare(&c, Ty::Array(Box::new(ty)), true, true);
+    }
+
+    /// A loop that only pushes to an array, and a loop that only reads it.
+    fn passed_on(&mut self) {
+        let arrays = self.of(|t| matches!(t, Ty::Array(of) if of.plain()));
+        let Some(from) = self.one(&arrays) else {
+            return self.grid();
+        };
+        let Ty::Array(of) = from.ty else {
+            unreachable!("an array was asked for")
+        };
+        let to = match self.random.below(2) {
+            0 => INT,
+            _ => (*of).clone(),
+        };
+        if self.random.below(3) == 0 {
+            return self.answered(&from.name, *of);
+        }
+        let (made, x, y, sum) = (
+            self.name("m"),
+            self.name("x"),
+            self.name("y"),
+            self.name("s"),
+        );
+        self.line(&format!("let mut {made}: Array<{}> = []", to.said()));
+        self.line(&format!("for {x} in {} {{", from.name));
+        let kept = self.scope.len();
+        self.loops += 1;
+        self.indent += 1;
+        self.declare(&x, *of, false, false);
+        if self.random.below(2) == 0 {
+            let c = self.value(&Ty::Bool, 2);
+            self.line(&format!("if {c} {{"));
+            self.line("    continue");
+            self.line("}");
+        }
+        let value = self.value(&to, 2);
+        self.line(&format!("{made}.push({value})"));
+        self.indent -= 1;
+        self.scope.truncate(kept);
+        self.line("}");
+        self.line(&format!("let mut {sum} = 0"));
+        self.line(&format!("for {y} in {made} {{"));
+        self.indent += 1;
+        self.declare(&y, to, false, false);
+        if self.random.below(3) == 0 {
+            let c = self.value(&Ty::Bool, 1);
+            self.line(&format!("if {c} {{"));
+            self.line("    break");
+            self.line("}");
+        }
+        let value = self.value(&INT, 2);
+        self.line(&format!("{sum} = {sum} ^ {value}"));
+        self.indent -= 1;
+        self.loops -= 1;
+        self.scope.truncate(kept);
+        self.line("}");
+        self.line(&format!("print({sum})"));
+        self.declare(&sum, INT, true, true);
+    }
+
+    /// A function whose answer is an array it fills, which one loop or only its length uses.
+    fn answered(&mut self, from: &str, of: Ty) {
+        let (h, y, sum) = (self.name("h"), self.name("y"), self.name("s"));
+        let scope = std::mem::take(&mut self.scope);
+        let functions = std::mem::take(&mut self.functions);
+        self.declare("x", of.clone(), false, false);
+        self.loops += 1;
+        let (c, value) = (self.value(&Ty::Bool, 2), self.value(&INT, 2));
+        self.loops -= 1;
+        (self.scope, self.functions) = (scope, functions);
+        self.helpers += &format!(
+            "\nfn {h}(xs: Array<{}>) -> Array<Int64> {{
+    let mut out: Array<Int64> = []
+    for x in xs {{
+        if {c} {{
+            out.push({value})
+        }}
+    }}
+    return out
+}}\n",
+            of.said()
+        );
+        if self.random.below(3) == 0 {
+            self.line(&format!("let {sum} = {h}({from}).length"));
+        } else {
+            self.line(&format!("let mut {sum} = 0"));
+            self.line(&format!("for {y} in {h}({from}) {{"));
+            self.line(&format!("    {sum} = {sum} ^ {y}"));
+            self.line("}");
+        }
+        self.line(&format!("print({sum})"));
+        self.declare(&sum, INT, false, true);
+    }
+
+    /// A sum whose every part waits for the next one, so that more wait than there are
+    /// registers.
+    fn deep(&mut self) {
+        let ty = match self.random.below(3) {
+            0 => Ty::Float(self.random.of(&FLOATS)),
+            _ => Ty::Int(self.random.of(&WIDTHS)),
+        };
+        let mut said = self.value(&ty, 0);
+        for k in 0..8 + self.random.below(20) {
+            let (op, part) = match ty {
+                Ty::Int(w) => (
+                    *self.random.of(&["^", "|", "^", "&", "+"]),
+                    // Computed, each with another constant, so that it waits in a register of
+                    // its own.
+                    match self.random.below(5) {
+                        0 => self.value(&ty, 1),
+                        _ => format!("({} ^ {w}({}))", self.value(&ty, 0), 3 + k),
+                    },
+                ),
+                Ty::Float(w) => (
+                    *self.random.of(&["+", "-", "*"]),
+                    format!("({} * {w}({k}.5))", self.value(&ty, 0)),
+                ),
+                _ => unreachable!("a number was asked for"),
+            };
+            said = format!("({part} {op} {said})");
+        }
+        let x = self.name("v");
+        self.line(&format!("let mut {x}: {} = {said}", ty.said()));
+        self.line(&format!("print({x})"));
+        self.declare(&x, ty, true, true);
+    }
+
+    /// Code whose checks a rule makes needless, or nearly: each comparison and each bound may be
+    /// one off. A check that goes although it can fail is the worst fault the compiler can have.
+    fn ruled(&mut self) {
+        let (f, t, x) = (self.name("h"), self.name("W"), self.name("x"));
+        let list = Ty::Array(Box::new(INT));
+        let (value, xs) = (self.value(&list, 1), self.name("r"));
+        // A name, since a constant alone is an array of a fixed length.
+        match value.starts_with('[') {
+            true => self.line(&format!("let {xs}: Array<Int64> = {value}")),
+            false => self.line(&format!("let {xs} = {value}.copy()")),
+        }
+        let small = self.random.below(3).to_string();
+        let a = match self.random.below(3) {
+            0 => self.value(&INT, 1),
+            _ => small,
+        };
+        let b = match self.random.below(3) {
+            0 => self.value(&INT, 1),
+            1 => format!("{xs}.length - 1"),
+            _ => format!("{xs}.length"),
+        };
+        let least = *self.random.of(&[">= 0", ">= 0", "> 0", ">= 1", ">= -1"]);
+        let most = *self.random.of(&["<", "<", "<="]);
+        let off = *self.random.of(&["", "", "", " - 1", " + 1"]);
+        let step = 1 + self.random.below(2);
+        let (helper, call) = match self.random.below(6) {
+            // A record that says where its range is.
+            0 => (
+                format!(
+                    "type {t} = {{ from: Int64, to: Int64, xs: Array<Int64> }}
+where from {least} && from <= to && to {most} xs.length
+
+fn {f}(w: {t}) -> Int64 {{
+    let mut s = 0
+    for i in w.from..w.to {{
+        s = s ^ w.xs[i{off}]
+    }}
+    return s
+}}"
+                ),
+                format!("{f}({t} {{ from: {a}, to: {b}, xs: {xs}.copy() }})"),
+            ),
+            // An answer that is an index.
+            1 => (
+                format!(
+                    "fn {f}At(xs: Array<Int64>, k: Int64) -> Int64 where xs.length > 0 && value >= 0 && value < xs.length {{
+    if k {least} && k {most} xs.length{off} {{
+        return k
+    }}
+    return 0
+}}
+
+fn {f}(xs: Array<Int64>, k: Int64) -> Int64 {{
+    if xs.length == 0 {{
+        return -1
+    }}
+    let at = {f}At(xs, k)
+    return xs[at] ^ (if at > 0 {{ xs[at - 1] }} else {{ at }})
+}}"
+                ),
+                format!("{f}({xs}, {a})"),
+            ),
+            // A search that halves its range.
+            2 => (
+                format!(
+                    "fn {f}(xs: Array<Int64>, k: Int64) -> Int64 {{
+    let mut low = 0
+    let mut high = xs.length{off}
+    while low < high {{
+        let middle = low + (high - low) / 2
+        if xs[middle] < k {{
+            low = middle + 1
+        }} else {{
+            high = middle
+        }}
+    }}
+    return if low {most} xs.length {{ xs[low] }} else {{ low }}
+}}"
+                ),
+                format!("{f}({xs}, {a})"),
+            ),
+            // Two arrays of one length, where one may grow.
+            3 => (
+                format!(
+                    "fn {f}(xs: modify Array<Int64>, ys: Array<Int64>, k: Int64) -> Int64 where xs.length == ys.length {{
+    let mut s = 0
+    for i in 0..xs.length {{
+        if ys[i] == k && xs.length < 12 {{
+            xs.push(k)
+        }}
+        s = s ^ xs[i] ^ ys[i]
+    }}
+    for i in 0..xs.length{off} {{
+        s = s ^ ys[i]
+    }}
+    return s
+}}"
+                ),
+                {
+                    let (p, q) = (self.name("p"), self.name("q"));
+                    self.line(&format!("let mut {p}: Array<Int64> = {xs}.copy()"));
+                    self.line(&format!("let {q} = {p}.copy()"));
+                    format!("{f}({p}, {q}, {a})")
+                },
+            ),
+            // An index that a `while` moves from either end.
+            4 => (
+                format!(
+                    "fn {f}(xs: Array<Int64>) -> Int64 {{
+    let mut i = 0
+    let mut j = xs.length{off}
+    let mut s = 0
+    while i {most} j {{
+        j -= {step}
+        s = s ^ xs[i] ^ xs[j]
+        i += {step}
+    }}
+    return s
+}}"
+                ),
+                format!("{f}({xs})"),
+            ),
+            // An array that shrinks while indexes into it are held.
+            _ => (
+                format!(
+                    "fn {f}(from: Array<Int64>, k: Int64) -> Int64 {{
+    let mut xs = from.copy()
+    let mut s = 0
+    let mut i = 0
+    while i < xs.length {{
+        let last = xs.length - 1
+        if xs[i] {most} k {{
+            s = s ^ xs.swapRemove(i)
+            s = s ^ (if last {most} xs.length{off} {{ xs[last{off}] }} else {{ 1 }})
+        }} else {{
+            s = s ^ xs[last]
+            i += 1
+        }}
+    }}
+    return s
+}}"
+                ),
+                format!("{f}({xs}, {a})"),
+            ),
+        };
+        self.helpers += &format!("\n{helper}\n");
+        self.line(&format!("let {x} = {call}"));
+        self.line(&format!("print({x})"));
+        self.declare(&x, INT, false, true);
+    }
+
+    /// An operation over whole vectors beside what a comparison of single numbers gives.
+    fn lanes(&mut self) {
+        let (ty, size) = [
+            (Ty::Int("Int32"), 4),
+            (Ty::Int("UInt32"), 4),
+            (Ty::Int("Int16"), 2),
+            (Ty::Int("UInt16"), 2),
+            (Ty::Int("Int8"), 1),
+            (Ty::Int("UInt8"), 1),
+            (INT, 8),
+            (FLOAT, 8),
+            (Ty::Float("Float32"), 4),
+        ][self.random.below(9)]
+        .clone();
+        let count = 16 / size * [1, 2][self.random.below(2)];
+        let v = format!("Simd<{}, {count}>", ty.said());
+        let (a, b, c, k) = (
+            self.name("a"),
+            self.name("b"),
+            self.name("c"),
+            self.name("k"),
+        );
+        for name in [&a, &b] {
+            let items: Vec<_> = (0..count).map(|_| self.value(&ty, 0)).collect();
+            self.line(&format!("let {name} = {v}.of([{}])", items.join(", ")));
+        }
+        let op = *self.random.of(&["<", "<=", ">", ">=", "==", "!="]);
+        let (x, y) = (format!("{a}.lane({k})"), format!("{b}.lane({k})"));
+        let (whole, single) = match self.random.below(3) {
+            0 if size < 8 && matches!(ty, Ty::Int(_)) => {
+                let (name, op) = *self.random.of(&[("min", "<"), ("max", ">")]);
+                (
+                    format!("{v}.{name}({a}, {b})"),
+                    format!("if {x} {op} {y} {{ {x} }} else {{ {y} }}"),
+                )
+            }
+            0 if size == 8 => (format!("-{a}"), format!("-{x}")),
+            1 if matches!(ty, Ty::Float(_)) => (format!("{v}.sqrt({a})"), format!("{x}.sqrt()")),
+            1 => (format!("-{a}"), format!("-{x}")),
+            _ => (
+                format!("({a} {op} {b}).select({a}, {b})"),
+                format!("if {x} {op} {y} {{ {x} }} else {{ {y} }}"),
+            ),
+        };
+        self.line(&format!("let {c} = {whole}"));
+        self.line(&format!("for {k} in 0..{count} {{"));
+        self.line(&format!("    let y = {single}"));
+        self.line("    // Two NaNs are no difference.");
+        self.line(&format!(
+            "    if {c}.lane({k}) != y && ({c}.lane({k}) == {c}.lane({k}) || y == y) {{"
+        ));
+        self.line(&format!("        print(\"{WRONG}\")"));
+        self.line("    }");
+        self.line("}");
+        let all = self.random.of(&["anyTrue", "allTrue"]);
+        self.line(&format!("print(({a} {op} {b}).{all}())"));
+        let k = self.random.below(count);
+        self.line(&format!("print({c}.lane({k}))"));
     }
 
     /// Nested arms of a loop that write and then end the turn, the loop or the function.
@@ -858,11 +1397,11 @@ impl Writer<'_> {
                     &format!("{place}.push({value})"),
                 );
             }
-            Ty::Map if self.random.below(3) > 0 => {
-                let (key, value) = (self.key(), self.value(&INT, 1));
+            Ty::Map(of) if self.random.below(3) > 0 => {
+                let (key, value) = (self.key(of), self.value(&INT, 1));
                 self.line(&format!("{place}[{key}] = {value}"));
             }
-            Ty::Int(_) | Ty::Float if self.random.below(2) == 0 => {
+            Ty::Int(_) | Ty::Float(_) if self.random.below(2) == 0 => {
                 let op = *self.random.of(&["+=", "-=", "*="]);
                 let value = self.value(&ty, 1);
                 self.line(&format!("{place} {op} {value}"));
@@ -911,7 +1450,10 @@ impl Writer<'_> {
         self.one(&all).map(|v| v.name)
     }
 
-    fn key(&mut self) -> String {
+    fn key(&mut self, of: &Ty) -> String {
+        if *of != Ty::Text {
+            return self.value(of, 1);
+        }
         match self.random.below(4) {
             0 => self.value(&Ty::Text, 1),
             _ => format!("\"{}\"", self.random.of(&["a", "b", "c", "é"])),
@@ -1025,14 +1567,14 @@ impl Writer<'_> {
             _ => {}
         }
         match ty {
-            Ty::Int(w) => match self.random.below(9) {
+            Ty::Int(w) => match self.random.below(10) {
                 0 if *w == "Int64" => match self.array() {
                     Some(a) => format!("{a}.length"),
                     None => self.literal(ty, d),
                 },
                 1 => {
                     let from = match self.random.below(4) {
-                        0 => Ty::Float,
+                        0 => Ty::Float(self.random.of(&FLOATS)),
                         _ => Ty::Int(self.random.of(&WIDTHS)),
                     };
                     format!("{w}({})", self.value(&from, d))
@@ -1052,9 +1594,24 @@ impl Writer<'_> {
                     };
                     format!("({a} {op} {b})")
                 }
+                8 => {
+                    let of = *self.random.of(&["clz", "ctz", "popcount"]);
+                    format!("({}).{of}()", self.value(ty, d))
+                }
                 _ => self.literal(ty, d),
             },
-            Ty::Float if self.random.below(3) > 0 => {
+            Ty::Float(w) if self.random.below(4) == 0 => match self.random.below(3) {
+                0 => {
+                    let from = self
+                        .random
+                        .of(&[FLOAT, Ty::Float("Float32"), INT, Ty::Int("UInt64")])
+                        .clone();
+                    format!("{w}({})", self.value(&from, d))
+                }
+                1 => format!("({}).sqrt()", self.value(ty, d)),
+                _ => format!("(-{})", self.value(ty, d)),
+            },
+            Ty::Float(_) if self.random.below(3) > 0 => {
                 let op = *self.random.of(&["+", "-", "*", "/"]);
                 format!("({} {op} {})", self.value(ty, d), self.value(ty, d))
             }
@@ -1072,7 +1629,7 @@ impl Writer<'_> {
                         None => (INT, self.value(&INT, d)),
                     };
                     let op = match t {
-                        Ty::Int(_) | Ty::Float | Ty::Text => {
+                        Ty::Int(_) | Ty::Float(_) | Ty::Text => {
                             *self.random.of(&["<", "<=", ">", ">=", "==", "!="])
                         }
                         _ => *self.random.of(&["==", "!="]),
@@ -1160,6 +1717,10 @@ impl Writer<'_> {
                     "Int64" => &INT64_EDGES,
                     "Int32" => &["2147483647", "-2147483648", "65535", "65536", "-32769"],
                     "UInt8" => &["255", "254", "128", "127"],
+                    "Int8" => &["127", "-128", "-127", "126"],
+                    "Int16" => &["32767", "-32768", "255", "256"],
+                    "UInt16" => &["65535", "32768", "32767", "256"],
+                    "UInt32" => &["4294967295", "2147483648", "2147483647", "65536"],
                     // No literal is above the greatest `Int64`, and a conversion keeps the bits.
                     _ => &[
                         "-1",
@@ -1171,7 +1732,7 @@ impl Writer<'_> {
                 };
                 let value = match self.random.below(8) {
                     0 | 1 => self.random.of(edges).to_string(),
-                    2 if *w != "UInt8" => format!("-{}", n + 1),
+                    2 if !["UInt8", "UInt16", "UInt32"].contains(w) => format!("-{}", n + 1),
                     _ => n.to_string(),
                 };
                 match *w {
@@ -1179,13 +1740,16 @@ impl Writer<'_> {
                     _ => format!("{w}({value})"),
                 }
             }
-            Ty::Float => match self.random.below(3) {
-                0 => self.random.of(&FLOAT_EDGES).to_string(),
-                _ => self
-                    .random
-                    .of(&["0.0", "1.5", "-2.25", "1000000.0", "0.1"])
-                    .to_string(),
-            },
+            Ty::Float(w) => {
+                let value = match self.random.below(3) {
+                    0 => *self.random.of(&FLOAT_EDGES),
+                    _ => *self.random.of(&["0.0", "1.5", "-2.25", "1000000.0", "0.1"]),
+                };
+                match *w {
+                    "Float64" => value.to_string(),
+                    _ => format!("{w}({value})"),
+                }
+            }
             Ty::Bool => self.random.of(&["true", "false"]).to_string(),
             Ty::Text => self
                 .random
@@ -1206,9 +1770,14 @@ impl Writer<'_> {
                 format!("[{}]", items.join(", "))
             }
             Ty::Option(of) => format!("Some({})", self.owned(of, depth.min(1))),
-            Ty::Map => {
-                let items: Vec<String> = (["a", "b", "c"].iter().take(n.max(1)))
-                    .map(|k| format!("\"{k}\": {}", self.value(&INT, 0)))
+            Ty::Map(of) => {
+                let keys: Vec<String> = match &**of {
+                    Ty::Int("Int64") => ["1", "2", "-3"].map(String::from).into(),
+                    Ty::Int(w) => ["1", "2", "3"].map(|k| format!("{w}({k})")).into(),
+                    _ => ["\"a\"", "\"b\"", "\"c\""].map(String::from).into(),
+                };
+                let items: Vec<String> = (keys.iter().take(n.max(1)))
+                    .map(|k| format!("{k}: {}", self.value(&INT, 0)))
                     .collect();
                 format!("[{}]", items.join(", "))
             }
