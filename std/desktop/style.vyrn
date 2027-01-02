@@ -394,7 +394,33 @@ fn names(b: UInt8) -> Bool {
 
 /// Whether `name` is a pseudo-class that an app can answer.
 fn known(name: String) -> Bool {
-    return name =~ "hover|active|focus|focus-visible|focus-within|disabled|enabled|checked|root|first-child|last-child|only-child|empty|placeholder-shown"
+    return match name {
+        "hover"
+            | "active"
+            | "focus"
+            | "focus-visible"
+            | "focus-within"
+            | "disabled"
+            | "enabled"
+            | "checked"
+            | "root"
+            | "first-child"
+            | "last-child"
+            | "only-child"
+            | "empty"
+            | "placeholder-shown" => true,
+        _ => false,
+    }
+}
+
+/// Whether the block `head` shows nothing by itself: a property that names it does, and is refused.
+fn aside(head: String) -> Bool {
+    let words = head.split(" ")
+    return match words[0].replace("-webkit-", "") {
+        "@keyframes" | "@property" | "@position-try" | "@counter-style" | "@view-transition" =>
+            true,
+        _ => false,
+    }
 }
 
 impl Sheet {
@@ -476,8 +502,7 @@ impl Sheet {
                     inner.push(query)
                     self.block(body, inner, fault)
                 }
-            } else if head =~ "@(-webkit-)?(keyframes|property|position-try|counter-style|view-transition)\\b.*" {
-                // Nothing shows it by itself, and the property that names it is refused.
+            } else if aside(head) {
                 self.refuse("`\{head}`")
             } else if head.startsWith("@") && body.contains("{") && only.length <= 32 {
                 self.refuse("`\{head}`")
@@ -886,7 +911,7 @@ fn chain(text: String, loose: Bool) -> Option<(Array<Compound>, Int64)> {
             child = true
             continue
         }
-        if step =~ "[+~]" {
+        if step == "+" || step == "~" {
             if !loose {
                 return None
             }
@@ -910,7 +935,7 @@ fn chain(text: String, loose: Bool) -> Option<(Array<Compound>, Int64)> {
     // The `html` and the `body` of a page are around every view, and are no element of it.
     let mut inside: Array<Compound> = []
     for k in 0..out.length {
-        let around = out[k].tag =~ "html|body"
+        let around = (out[k].tag == "html" || out[k].tag == "body")
         let plain = k + 1 < out.length && !out[k + 1].child && heft(out[k]) == 1
         if around && (k + 1 == out.length || !(plain || loose)) {
             return None
@@ -949,7 +974,8 @@ fn compound(text: String, child: Bool, loose: Bool, deep: Int64 = 0) -> Option<C
             let value = said(written)
             // A mark after the value, such as `i`, or an escape in it.
             if value.contains("\\")
-                    || (value == written && value =~ ".*[ \"'].*")
+                    || (value == written
+                        && value.bytes().any(b -> b == ' ' || b == '"' || b == '\''))
                     || name.bytes().any(b -> !names(b)) {
                 if !loose {
                     return None
@@ -1000,7 +1026,7 @@ fn compound(text: String, child: Bool, loose: Bool, deep: Int64 = 0) -> Option<C
                         end += 1
                     }
                 }
-                let mut all = end > i && name =~ "is|where|not"
+                let mut all = end > i && ["is", "where", "not"].includes(name)
                 if all {
                     let mut picks: Array<Compound> = []
                     for one in pieces(part(text, i + 1, end - 1), ',') {
@@ -1842,7 +1868,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         let mut line = false
         let mut tint = s.ink
         for w in words {
-            if w =~ "solid|none" {
+            if w == "solid" || w == "none" {
                 line = w == "solid"
             } else if let Some(l) = sized(w, em, rem, screen) {
                 wide = l.px
@@ -1913,7 +1939,7 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
             let mut wide = 3.0
             let mut line = false
             for w in words {
-                if w =~ "solid|none" {
+                if w == "solid" || w == "none" {
                     line = w == "solid"
                 } else if let Some(l) = sized(w, em, rem, screen) {
                     wide = l.px
@@ -2149,7 +2175,8 @@ fn applied(s: modify Style, around: Style, name: String, value: String, screen: 
         }
         "color-scheme" => {
             s.dark = words.includes("dark") && (screen.dark || !words.includes("light"))
-            return words.length > 0 && !words.any(w -> !(w =~ "normal|light|dark|only"))
+            return words.length > 0
+                && !words.any(w -> !(["normal", "light", "dark", "only"].includes(w)))
         }
         // What has nothing to change in a window: a list has no marks and a control no look of the
         // system's.

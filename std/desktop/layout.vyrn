@@ -890,7 +890,7 @@ impl PlacedView {
             return false
         }
         let next = self.boxes[b.box].text.slice(b.from, b.from + 1) ?? ""
-        return if a.to == 0 { next =~ "[!),.:;?}]" || next == "]" } else { true }
+        return if a.to == 0 { "!),.:;?}]".contains(next) } else { true }
     }
 
     /// The edges of the inline elements that start before piece `n` and that end after it, as widths.
