@@ -338,7 +338,7 @@ export type Rows = {
 
 /// The answer of a database: `cells` holds each row's values, one row after
 /// another, as many as there are `columns`.
-export to "std/database/sqlite", "std/database/postgres", "std/database/mysql" fn answered(
+export to "std/database/sqlite", "std/database/postgres", "std/database/mysql", "std/database/pool" fn answered(
     columns: consume Array<String>,
     cells: consume Array<SqlValue>,
     changed: Int64,

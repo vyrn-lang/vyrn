@@ -3,10 +3,18 @@
 
 export module to "std/database/mysql", "std/database/postgres"
 
+import { assertEq, panic } from "std/assert"
 import {
-    Rows, SqlConstraint, SqlError, SqlMismatch, SqlOffline, SqlQuery, SqlRefused, sql, sqlName,
+    Rows, SqlConstraint, SqlError, SqlMismatch, SqlOffline, SqlQuery, SqlRefused, answered, sql,
+    sqlName,
 } from "std/database/sql"
-import { Fault, Line, Place, Speaks, keep, lineOf, seatIn } from "std/database/connection"
+import {
+    Fault, Inbox, Line, Place, Speaks, keep, lineOf, newPool, openWire, seatIn,
+} from "std/database/connection"
+import { Connection, Listener, Socket } from "std/sockets"
+import { Undo, onTrap, settled, sleep, timeout } from "std/task"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
 
 /// Which queries a value of a database runs: those of its pool, or those of
 /// transaction `change`, which is the `depth`th inside another.
@@ -71,17 +79,23 @@ fn changeAt(number: Int64) -> Int64 {
     return -1
 }
 
-/// A transaction's place in `changes`. Its release ends one that was left in
-/// the middle: the connection closes, and the server undoes its work.
-type Change = { number: Int64 }
+/// Ends transaction `number`. If a connection is still in it, that closes, and the server
+/// undoes its work.
+fn leave(number: Int64) {
+    let i = changeAt(number)
+    if i >= 0 {
+        let left = changes.swapRemove(i)
+        drop left
+    }
+}
+
+/// A transaction's place in `changes`. Its release, or a trap of the task, ends one that was
+/// left in the middle.
+type Change = { number: Int64, trap: Undo }
 
 impl Owned for Change {
     fn release(consume self) {
-        let i = changeAt(self.number)
-        if i >= 0 {
-            let left = changes.swapRemove(i)
-            drop left
-        }
+        leave(self.number)
     }
 }
 
@@ -127,8 +141,8 @@ export to "std/database/postgres", "std/database/mysql" fn changed<S: Speaks + S
     let mut line = held(await lineOf(db, db.seated(seat.copy())))?
     await db.ask(line, sql"BEGIN")?
     changesMade = changesMade + 1
-    let change = Change { number: changesMade }
-    let number = change.number
+    let number = changesMade
+    let change = Change { number: number, trap: onTrap(_ -> leave(number)) }
     changes.push(Open { number: number, line: [line] })
     let done = await work(db.seated(Seat { pool: seat.pool, change: number, depth: 1 }))
     let mut end = taken(number)?
@@ -206,4 +220,111 @@ fn taken(number: Int64) -> Result<Line, SqlError> {
             why: "another query of the transaction has not ended",
         }),
     }
+}
+
+/// A database whose server only listens: each statement is noted, and moves the
+/// connection as the words of PostgreSQL and MySQL do.
+type Fake = { seat: Seat }
+
+let mut asked: String = ""
+
+impl Speaks for Fake {
+    fn pool(self) -> Int64 {
+        return self.seat.pool
+    }
+
+    fn enter(consume self, place: consume Place) -> Result<Line, Fault> {
+        return match await openWire(place.host, place.port) {
+            Ok(w) => Ok(Line {
+                wire: w,
+                came: Inbox.empty(),
+                known: [:],
+                state: 'I',
+                used: monotonic(),
+            }),
+            Err(e) => Err(Fault { code: "", why: e.toString() }),
+        }
+    }
+
+    fn works(self, line: modify Line) -> Bool {
+        return true
+    }
+}
+
+impl SpeaksSql for Fake {
+    fn seat(self) -> Seat {
+        return self.seat.copy()
+    }
+
+    fn seated(self, s: consume Seat) -> Fake {
+        return Fake { seat: s }
+    }
+
+    fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
+        await sleep(Duration.millis(0))
+        let text = q.marked("?", false)
+        asked = asked + text + ";"
+        line.state = match text {
+            "BEGIN" => 'T',
+            "COMMIT" | "ROLLBACK" | "CREATE" => 'I',
+            _ => line.state,
+        }
+        return Ok(answered([], [], 1))
+    }
+}
+
+/// A pool of one connection to `door`.
+fn faked(door: Listener) -> Fake {
+    asked = ""
+    return Fake {
+        seat: seatOf(newPool(
+            Ok(Place {
+                host: "127.0.0.1", port: door.port, user: "", password: "", database: "",
+                encrypted: "never", roots: "",
+            }),
+            1,
+        )),
+    }
+}
+
+fn ending(r: consume Result<Int64, SqlError>) -> String {
+    return match r {
+        Ok(_) => "",
+        Err(e) => e.toString(),
+    }
+}
+
+fn trapping(db: Fake) -> Int64 {
+    let r = await changed(db, tx -> {
+        let rows = await queried(tx, sql"INSERT")?
+        if rows.changed == 1 {
+            panic("the task ends here")
+        }
+        return Ok(0)
+    })
+    return 0
+}
+
+/// How many bytes `server` reads, 0 once the connection is closed, or -2.
+fn heard(server: consume Connection) -> Int64 {
+    return match await server.read(1) {
+        Ok(b) => b.length,
+        Err(_) => -2,
+    }
+}
+
+test "a trap in a transaction closes its connection" {
+    let Ok(door) = await Listener.open("127.0.0.1", 0) else {
+        return
+    }
+    let db = faked(door)
+    let _ = await settled(fork trapping(db))
+    let Ok(server) = await door.accept() else {
+        return
+    }
+    let end = await timeout(Duration.seconds(5), fork heard(server))
+    assertEq(end ?? -1, 0)
+    // The seat is free for the next change.
+    assertEq(ending(await changed(db, tx -> Ok(0))), "")
+    assertEq(asked, "BEGIN;INSERT;BEGIN;COMMIT;")
 }
