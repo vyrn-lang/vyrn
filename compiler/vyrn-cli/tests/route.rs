@@ -515,8 +515,6 @@ fn main() -> Int64 {
     }
 }
 
-/// Builds the program at `path` with `--quick` and holds it against `vyrn run`. Returns the
-/// folder of `built.exe`.
 /// The division ends the program on each way, so the arm of the `parallel` loop that starts
 /// threads stands at the end of the function. It goes on to the `print`, as the other arm does.
 #[test]
@@ -548,6 +546,8 @@ fn main() -> Int64 {
     quick_build_is_whole(&path);
 }
 
+/// Builds the program at `path` with `--quick` and holds it against `vyrn run`. Returns the
+/// folder of `built.exe`.
 fn quick_build_is_whole(path: &Path) -> Scratch {
     let dirs = [scratch("quick-one"), scratch("quick-four")];
     let build = |dir: &Path, threads: &str| {
