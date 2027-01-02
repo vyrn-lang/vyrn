@@ -1,0 +1,478 @@
+//! Every reader of `std` that takes text from outside meets every shape of text below. Eight
+//! times the text may take it 30 times as long at most: work in proportion to the text takes
+//! eight times as long, a product of two long numbers 27, and quadratic work 64. A new reader is
+//! one more line here. The program reads with the readers its arguments name, and without one it
+//! lists them. `hostile.rs` has the shapes that only one reader has reason to fear.
+import { BigInt } from "std/bigint"
+import { tagsOf } from "std/components"
+import { gunzip, deflate, inflate } from "std/compression/deflate"
+import { unzstd, zstd } from "std/compression/zstd"
+import { sha256 } from "std/crypto"
+import { Decimal } from "std/decimal"
+import { parseEnvFile } from "std/dotenv"
+import {
+    base64Decode,
+    base64UrlDecode,
+    hexDecode,
+    urlDecode,
+    urlEncode,
+} from "std/encoding"
+import { Font } from "std/graphics/font"
+import { readImage } from "std/graphics/image-files"
+import { sha1Hex } from "std/hash"
+import { Request, Response, headerOf } from "std/http"
+import { print, printError } from "std/io"
+import { JsonNumber } from "std/json"
+import { parseJson5 } from "std/json/json5"
+import { parseJson } from "std/json/reader"
+import { markdownBlocks, markdownHtml, markdownLine, plainLook } from "std/markdown"
+import { args } from "std/env"
+import { hashCost, needsRehash } from "std/password"
+import { Regex } from "std/regex"
+import { readSound } from "std/sound/sound-files"
+import { decodeUtf8, stringFault } from "std/text"
+import { WordMarks, fileDiff, patchFiles, wordMarks } from "std/text/diff"
+import { monotonic, parseDate, parseDateTime, parseHttp, parseIso } from "std/time"
+import { Duration } from "std/time/duration"
+import { zone } from "std/time/zone"
+import { initials } from "std/uikit"
+import { Uuid } from "std/uuid"
+import { jsonToVon } from "std/von"
+import { compressed } from "std/web/compressed"
+import { cookies } from "std/web/cookies"
+import { formOf } from "std/web/forms"
+import { GqlQuery, gqlParseQuery, gqlQueryText } from "std/web/graphql"
+import { staticHref, staticName, staticRoot } from "std/web/static-site"
+import { attr, el, text as textNode, toHtmlString } from "std/html"
+
+fn some<T>(v: consume Option<T>) -> Int64 {
+    return match v {
+        Some(_) => 2,
+        None => 1,
+    }
+}
+
+fn when<T, E>(v: consume Result<T, E>) -> Int64 {
+    return match v {
+        Ok(_) => 2,
+        Err(_) => 1,
+    }
+}
+
+fn counted(q: consume GqlQuery) -> Int64 {
+    return 1
+}
+
+fn marked(m: consume WordMarks) -> Int64 {
+    return 1
+}
+
+fn renderHtml(text: String) -> Int64 {
+    return toHtmlString(el("p", [attr("title", text.copy())], [textNode(text.copy())])).byteLength
+}
+
+/// A request with `headers` and `body`.
+fn sent(headers: consume Map<String, String>, body: String) -> Request {
+    return Request { method: "POST", path: "/", query: "", headers: headers, body: bytes(body) }
+}
+
+/// About `n` bytes of words that differ, `before` and `after` each.
+fn words(n: Int64, after: String, before: String = "") -> String {
+    let mut all: Array<String> = []
+    let mut size = 0
+    while size < n {
+        let word = before + "k\{all.length}" + before + after
+        size += word.byteLength
+        all.push(word)
+    }
+    return String.join(all)
+}
+
+/// What `reader` makes of `text`, as a number that is never 0.
+fn read(reader: String, text: String) -> Int64 {
+    return match reader {
+        "parseJson" => when(parseJson(text)),
+        "parseJson5" => when(parseJson5(text)),
+        "jsonToVon" => match parseJson(text) {
+            Ok(j) => when(jsonToVon(j, "T", "./t")),
+            Err(_) => 1,
+        },
+        "JsonNumber" => some(JsonNumber.parse(text)),
+        "Int64" => some(Int64.parse(text)),
+        "UInt64" => some(UInt64.parse(text)),
+        "Float64" => some(Float64.parse(text)),
+        "Float32" => some(Float32.parse(text)),
+        "BigInt" => some(BigInt.parse(text)),
+        "Decimal" => some(Decimal.parse(text)),
+        "parseEnvFile" => when(parseEnvFile(text)),
+        "hexDecode" => some(hexDecode(text)),
+        "base64Decode" => some(base64Decode(text)),
+        "base64UrlDecode" => some(base64UrlDecode(text)),
+        "urlDecode" => some(urlDecode(text)),
+        "urlEncode" => urlEncode(text).byteLength,
+        "sha1Hex" => sha1Hex(text).byteLength,
+        "sha256" => sha256(bytes(text)).length,
+        "parseDate" => some(parseDate(text)),
+        "parseDateTime" => some(parseDateTime(text)),
+        "parseIso" => some(parseIso(text)),
+        "parseHttp" => some(parseHttp(text)),
+        "zone" => some(zone(text)),
+        "Uuid" => some(Uuid.parse(text)),
+        "needsRehash" => if needsRehash(text, hashCost()) { 1 } else { 0 },
+        "headerOf" => some(headerOf("x-a", text)),
+        "cookies" => cookies(sent(["cookie": text.copy()], "")).length,
+        "form" => when(formOf(sent(["content-type": "application/x-www-form-urlencoded"], text))),
+        "parts of a form" => when(formOf(sent(
+            ["content-type": "multipart/form-data; boundary=-"],
+            text,
+        ))),
+        "a form's type" => when(formOf(sent(["content-type": text.copy()], text))),
+        "compressed" => compressed(
+            sent(["accept-encoding": text.copy()], ""),
+            Response.text(200, "text/plain", text),
+        ).body.length,
+        "gqlQueryText" => gqlQueryText(text).byteLength,
+        "gqlParseQuery" => counted(gqlParseQuery(text)),
+        "markdownHtml" => markdownHtml(text, plainLook()).byteLength,
+        "markdownLine" => markdownLine(text, plainLook()).byteLength,
+        "open markdown" => markdownBlocks(text, plainLook(), true).length,
+        "patchFiles" => patchFiles(text).length,
+        "fileDiff" => fileDiff("a", text, "b\n" + text).hunks.length,
+        "wordMarks" => marked(wordMarks(text, text + "b")),
+        "staticName" => staticName("/" + text).byteLength,
+        "staticHref" => staticHref("/" + text).byteLength,
+        "staticRoot" => staticRoot("/" + text).byteLength,
+        "Regex.compile" => when(Regex.compile(text)),
+        "a page" => renderHtml(text),
+        "lines" => text.lines().length,
+        "splitWhitespace" => text.splitWhitespace().length,
+        "trim" => text.trim().byteLength,
+        "trimAscii" => text.trimAscii().byteLength,
+        "toLower" => text.toLower().byteLength,
+        "toUpper" => text.toUpper().byteLength,
+        "chars" => text.chars().length,
+        "charCount" => text.charCount(),
+        "split" => text.split("a").length,
+        "replace" => text.replace("aa", "b").byteLength,
+        "indexOf" => some(text.indexOf(text + "b")),
+        "find again" => some(text.indexOf("a".repeat(200) + "b")),
+        "lastIndexOf" => some(text.lastIndexOf("b" + "a".repeat(200))),
+        "decodeUtf8" => some(decodeUtf8(bytes(text))),
+        "stringFault" => stringFault(bytes(text)) + 2,
+        "inflate" => when(inflate(bytes(text), 1000000)),
+        "gunzip" => when(gunzip(bytes(text), 1000000)),
+        "unzstd" => when(unzstd(bytes(text), 1000000)),
+        "deflate" => deflate(bytes(text)).length,
+        "zstd" => zstd(bytes(text)).length,
+        "initials" => initials(text).byteLength,
+        "tagsOf" => tagsOf(text).length,
+        "Font.read" => some(Font.read(bytes(text))),
+        "readImage" => when(readImage(bytes(text))),
+        "readSound" => when(readSound(bytes(text))),
+        _ => 0,
+    }
+}
+
+fn readers() -> Array<String> {
+    return [
+        "parseJson",
+        "parseJson5",
+        "jsonToVon",
+        "JsonNumber",
+        "Int64",
+        "UInt64",
+        "Float64",
+        "Float32",
+        "BigInt",
+        "Decimal",
+        "parseEnvFile",
+        "hexDecode",
+        "base64Decode",
+        "base64UrlDecode",
+        "urlDecode",
+        "urlEncode",
+        "sha1Hex",
+        "sha256",
+        "parseDate",
+        "parseDateTime",
+        "parseIso",
+        "parseHttp",
+        "zone",
+        "Uuid",
+        "needsRehash",
+        "headerOf",
+        "cookies",
+        "form",
+        "parts of a form",
+        "a form's type",
+        "compressed",
+        "gqlQueryText",
+        "gqlParseQuery",
+        "markdownHtml",
+        "markdownLine",
+        "open markdown",
+        "patchFiles",
+        "fileDiff",
+        "wordMarks",
+        "staticName",
+        "staticHref",
+        "staticRoot",
+        "Regex.compile",
+        "a page",
+        "lines",
+        "splitWhitespace",
+        "trim",
+        "trimAscii",
+        "toLower",
+        "toUpper",
+        "chars",
+        "charCount",
+        "split",
+        "replace",
+        "indexOf",
+        "find again",
+        "lastIndexOf",
+        "decodeUtf8",
+        "stringFault",
+        "inflate",
+        "gunzip",
+        "unzstd",
+        "deflate",
+        "zstd",
+        "initials",
+        "tagsOf",
+        "Font.read",
+        "readImage",
+        "readSound",
+    ]
+}
+
+/// The shapes, at a size of about `n` bytes.
+fn shapes(n: Int64) -> Array<(String, String)> {
+    return [
+        ("a", "a".repeat(n / 1)),
+        ("b", "b".repeat(n / 1)),
+        ("A", "A".repeat(n / 1)),
+        ("0", "0".repeat(n / 1)),
+        ("1", "1".repeat(n / 1)),
+        ("9", "9".repeat(n / 1)),
+        (" ", " ".repeat(n / 1)),
+        ("\\t", "\t".repeat(n / 1)),
+        ("\\n", "\n".repeat(n / 1)),
+        ("\\r\\n", "\r\n".repeat(n / 2)),
+        ("\\u{0}", "\u{0}".repeat(n / 4)),
+        ("é", "é".repeat(n / 2)),
+        ("\\u{1F600}", "\u{1F600}".repeat(n / 4)),
+        ("\\u{301}", "\u{301}".repeat(n / 4)),
+        ("\\u{130}", "\u{130}".repeat(n / 4)),
+        ("!", "!".repeat(n / 1)),
+        ("#", "#".repeat(n / 1)),
+        ("$", "$".repeat(n / 1)),
+        ("%", "%".repeat(n / 1)),
+        ("&", "&".repeat(n / 1)),
+        ("'", "'".repeat(n / 1)),
+        ("(", "(".repeat(n / 1)),
+        (")", ")".repeat(n / 1)),
+        ("*", "*".repeat(n / 1)),
+        ("+", "+".repeat(n / 1)),
+        (",", ",".repeat(n / 1)),
+        ("-", "-".repeat(n / 1)),
+        (".", ".".repeat(n / 1)),
+        ("/", "/".repeat(n / 1)),
+        (":", ":".repeat(n / 1)),
+        (";", ";".repeat(n / 1)),
+        ("<", "<".repeat(n / 1)),
+        ("=", "=".repeat(n / 1)),
+        (">", ">".repeat(n / 1)),
+        ("?", "?".repeat(n / 1)),
+        ("@", "@".repeat(n / 1)),
+        ("[", "[".repeat(n / 1)),
+        ("]", "]".repeat(n / 1)),
+        ("^", "^".repeat(n / 1)),
+        ("_", "_".repeat(n / 1)),
+        ("`", "`".repeat(n / 1)),
+        ("{", "{".repeat(n / 1)),
+        ("|", "|".repeat(n / 1)),
+        ("}", "}".repeat(n / 1)),
+        ("~", "~".repeat(n / 1)),
+        ("\\\"", "\"".repeat(n / 1)),
+        ("\\\\", "\\".repeat(n / 1)),
+        ("a ", "a ".repeat(n / 2)),
+        ("a\\n", "a\n".repeat(n / 2)),
+        ("a,", "a,".repeat(n / 2)),
+        ("a=", "a=".repeat(n / 2)),
+        ("=a", "=a".repeat(n / 2)),
+        ("a=1&", "a=1&".repeat(n / 4)),
+        ("a=1;", "a=1;".repeat(n / 4)),
+        ("a=1\\n", "a=1\n".repeat(n / 4)),
+        ("a: b\\r\\n", "a: b\r\n".repeat(n / 6)),
+        ("<a>", "<a>".repeat(n / 3)),
+        ("</a>", "</a>".repeat(n / 4)),
+        ("<a ", "<a ".repeat(n / 3)),
+        ("<!--", "<!--".repeat(n / 4)),
+        ("-->", "-->".repeat(n / 3)),
+        ("&amp;", "&amp;".repeat(n / 5)),
+        ("&#", "&#".repeat(n / 2)),
+        ("{\\\"a\\\":", "{\"a\":".repeat(n / 5)),
+        ("[1,", "[1,".repeat(n / 3)),
+        ("\\\"a\\\"", "\"a\"".repeat(n / 3)),
+        ("/*", "/*".repeat(n / 2)),
+        ("//", "//".repeat(n / 2)),
+        ("(a", "(a".repeat(n / 2)),
+        ("a|", "a|".repeat(n / 2)),
+        ("(a|", "(a|".repeat(n / 3)),
+        ("a*", "a*".repeat(n / 2)),
+        ("(?:", "(?:".repeat(n / 3)),
+        ("- ", "- ".repeat(n / 2)),
+        ("> ", "> ".repeat(n / 2)),
+        ("1. ", "1. ".repeat(n / 3)),
+        ("| a ", "| a ".repeat(n / 4)),
+        ("**", "**".repeat(n / 2)),
+        ("``", "``".repeat(n / 2)),
+        ("```\\n", "```\n".repeat(n / 4)),
+        ("![", "![".repeat(n / 2)),
+        ("[a](", "[a](".repeat(n / 4)),
+        ("](", "](".repeat(n / 2)),
+        ("]: ", "]: ".repeat(n / 3)),
+        ("1.", "1.".repeat(n / 2)),
+        ("1e", "1e".repeat(n / 2)),
+        ("-1", "-1".repeat(n / 2)),
+        ("0x", "0x".repeat(n / 2)),
+        ("%41", "%41".repeat(n / 3)),
+        ("%4", "%4".repeat(n / 2)),
+        ("/..", "/..".repeat(n / 3)),
+        ("/a", "/a".repeat(n / 2)),
+        ("../", "../".repeat(n / 3)),
+        ("--\\r\\n", "--\r\n".repeat(n / 4)),
+        ("---\\r\\n", "---\r\n".repeat(n / 5)),
+        ("\\\\u0041", "\\u0041".repeat(n / 6)),
+        ("${", "${".repeat(n / 2)),
+        ("{{", "{{".repeat(n / 2)),
+        ("$a", "$a".repeat(n / 2)),
+        ("=\\n", "=\n".repeat(n / 2)),
+        ("a\\n=\\n", "a\n=\n".repeat(n / 4)),
+        ("    a\\n", "    a\n".repeat(n / 6)),
+        ("\\n\\n", "\n\n".repeat(n / 2)),
+        ("@@ -1 +1 @@\\n", "@@ -1 +1 @@\n".repeat(n / 12)),
+        ("--- a\\n", "--- a\n".repeat(n / 6)),
+        ("q{a", "q{a".repeat(n / 3)),
+        ("...a ", "...a ".repeat(n / 5)),
+        ("a:b ", "a:b ".repeat(n / 4)),
+        ("_a", "_a".repeat(n / 2)),
+        ("*a", "*a".repeat(n / 2)),
+        ("~~", "~~".repeat(n / 2)),
+        ("( then )", "(".repeat(n / 8) + "a" + ")".repeat(n / 8)),
+        ("[ then ]", "[".repeat(n / 8) + "a" + "]".repeat(n / 8)),
+        ("{ then }", "{".repeat(n / 8) + "a" + "}".repeat(n / 8)),
+        ("< then >", "<".repeat(n / 8) + "a" + ">".repeat(n / 8)),
+        ("\\\" then \\\"", "\"".repeat(n / 8) + "a" + "\"".repeat(n / 8)),
+        ("* then *", "*".repeat(n / 8) + "a" + "*".repeat(n / 8)),
+        ("_ then _", "_".repeat(n / 8) + "a" + "_".repeat(n / 8)),
+        ("` then `", "`".repeat(n / 8) + "a" + "`".repeat(n / 8)),
+        ("/* then */", "/*".repeat(n / 8) + "a" + "*/".repeat(n / 8)),
+        ("[ then ](a)", "[".repeat(n / 8) + "a" + "](a)".repeat(n / 8)),
+        ("![ then ](a)", "![".repeat(n / 8) + "a" + "](a)".repeat(n / 8)),
+        ("{\\\"a\\\": then }", "{\"a\":".repeat(n / 8) + "a" + "}".repeat(n / 8)),
+        ("<a> then </a>", "<a>".repeat(n / 8) + "a" + "</a>".repeat(n / 8)),
+        ("(?: then )*", "(?:".repeat(n / 8) + "a" + ")*".repeat(n / 8)),
+        ("a then spaces", "a" + " ".repeat(n)),
+        ("a then digits", "a" + "0".repeat(n) + "1"),
+        ("1 then spaces", "1" + " ".repeat(n)),
+        ("1 then digits", "1" + "0".repeat(n) + "1"),
+        ("- then spaces", "-" + " ".repeat(n)),
+        ("- then digits", "-" + "0".repeat(n) + "1"),
+        ("\\\" then spaces", "\"" + " ".repeat(n)),
+        ("\\\" then digits", "\"" + "0".repeat(n) + "1"),
+        ("` then spaces", "`" + " ".repeat(n)),
+        ("` then digits", "`" + "0".repeat(n) + "1"),
+        ("/* then spaces", "/*" + " ".repeat(n)),
+        ("/* then digits", "/*" + "0".repeat(n) + "1"),
+        ("<!-- then spaces", "<!--" + " ".repeat(n)),
+        ("<!-- then digits", "<!--" + "0".repeat(n) + "1"),
+        ("= then spaces", "=" + " ".repeat(n)),
+        ("= then digits", "=" + "0".repeat(n) + "1"),
+        ("% then spaces", "%" + " ".repeat(n)),
+        ("% then digits", "%" + "0".repeat(n) + "1"),
+        ("<a  then spaces", "<a " + " ".repeat(n)),
+        ("<a  then digits", "<a " + "0".repeat(n) + "1"),
+        ("{ then spaces", "{" + " ".repeat(n)),
+        ("{ then digits", "{" + "0".repeat(n) + "1"),
+        ("[ then spaces", "[" + " ".repeat(n)),
+        ("[ then digits", "[" + "0".repeat(n) + "1"),
+        ("$ then spaces", "$" + " ".repeat(n)),
+        ("$ then digits", "$" + "0".repeat(n) + "1"),
+        ("#  then spaces", "# " + " ".repeat(n)),
+        ("#  then digits", "# " + "0".repeat(n) + "1"),
+        (">  then spaces", "> " + " ".repeat(n)),
+        (">  then digits", "> " + "0".repeat(n) + "1"),
+        ("-  then spaces", "- " + " ".repeat(n)),
+        ("-  then digits", "- " + "0".repeat(n) + "1"),
+        ("1. then spaces", "1." + " ".repeat(n)),
+        ("1. then digits", "1." + "0".repeat(n) + "1"),
+        ("0. then spaces", "0." + " ".repeat(n)),
+        ("0. then digits", "0." + "0".repeat(n) + "1"),
+        ("words and  ", words(n, " ")),
+        ("words and \\n", words(n, "\n")),
+        ("words and &", words(n, "&")),
+        ("words and ; ", words(n, "; ")),
+        ("words and , ", words(n, ", ")),
+        ("words and =1&", words(n, "=1&")),
+        ("words and =1\\n", words(n, "=1\n")),
+        ("words and =1; ", words(n, "=1; ")),
+        ("words and : 1\\r\\n", words(n, ": 1\r\n")),
+        ("words and /", words(n, "/")),
+        ("words and .", words(n, ".")),
+        ("words and |", words(n, "|")),
+        ("words and `", words(n, "`")),
+        ("words and *", words(n, "*")),
+        ("words and <", words(n, "<")),
+        ("words and ](", words(n, "](")),
+        ("words and \\\"", words(n, "\"")),
+        ("keys of JSON", "{" + words(n, ":1,", "\"") + "\"z\":1}"),
+    ]
+}
+
+/// The least time of `runs` runs.
+fn timed(reader: String, text: String, runs: Int64) -> Duration {
+    let mut least = Duration.hours(1)
+    for _ in 0..runs {
+        let from = monotonic()
+        let size = read(reader, text)
+        let took = monotonic() - from
+        if size < 0 { print("\{reader}: a size below 0") }
+        least = if took < least { took } else { least }
+    }
+    return least
+}
+
+fn main() -> Int64 {
+    let asked = args()
+    if asked.length == 0 {
+        for reader in readers() { print(reader) }
+        return 0
+    }
+    let small = shapes(4000)
+    let big = shapes(32000)
+    let none = Duration.micros(300)
+    for reader in asked {
+        for k in 0..small.length {
+            let (name, short) = small[k]
+            let (_, long) = big[k]
+            // If a trap ends the program, this line says at which text.
+            printError("at \{name}")
+            // One run each finds who is worth a closer look.
+            let mut first = timed(reader, short, 1)
+            let mut then = timed(reader, long, 1)
+            for runs in [3, 5] {
+                if then > none && then > first * 30 {
+                    first = timed(reader, short, runs)
+                    then = timed(reader, long, runs)
+                }
+            }
+            if then > none && then > first * 30 {
+                print("slow \{reader}, \{name}: \{first}, then \{then}")
+            }
+        }
+    }
+    return 0
+}
