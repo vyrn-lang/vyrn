@@ -1160,7 +1160,7 @@ impl AppPage {
             self.follow(b)
             return
         }
-        if key == "Backspace" || key == "Delete" {
+        if (key == "Backspace" || key == "Delete") && self.attribute(b, "readonly") == None {
             let by = if key == "Delete" { 1 } else { -1 }
             if self.edit.caret == self.edit.anchor {
                 self.edit.caret = if command {
@@ -1184,7 +1184,8 @@ impl AppPage {
             self.submit(path)
             return
         }
-        if !command {
+        // A key with AltGr, which writes a letter, comes as Ctrl and Alt on some systems.
+        if !command || with.alt {
             return
         }
         let letter = commandOf(key, code)
@@ -2556,4 +2557,22 @@ test "a click on the chosen radio button changes nothing" {
     ))
     page.click(5.0, 5.0)
     assertEq(told(), "")
+}
+
+test "Backspace in a field that is readonly leaves the caret" {
+    let mut page = blankPage()
+    page.show(el("input", [attr("readonly", ""), attr("value", "abc")], []))
+    page.key("Tab")
+    page.key("ArrowRight")
+    page.key("Backspace")
+    assertEq("\{page.edit.caret} \{page.edit.anchor} \{page.edit.value}", "3 3 abc")
+}
+
+test "a letter with AltGr is no command" {
+    let mut page = blankPage()
+    page.show(el("input", [], []))
+    page.key("Tab")
+    page.write("abc")
+    page.key("a", "KeyA", Modifiers { shift: false, control: true, alt: true, system: false })
+    assertEq(page.selected(), "")
 }
