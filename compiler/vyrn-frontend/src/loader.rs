@@ -7275,12 +7275,19 @@ fn resolve_aliases(
         (renames.entry(target.to_string()).or_default()).insert(name.to_string(), fresh);
     };
 
-    // The passes after the link know a builtin and an intrinsic by its name alone, so
-    // every other declaration of such a name is renamed apart from it. An extern keeps
-    // its spelling, the host's, and the checker refuses it (`checker::reserved`).
+    // The passes after the link know a builtin, an intrinsic and a projection by its name
+    // alone, so every other declaration of such a name is renamed apart from it. An extern
+    // keeps its spelling, the host's, and the checker refuses it (`checker::reserved`).
+    let projections: HashSet<&str> = (modules.iter().flat_map(|m| m.program.impls.iter()))
+        .flat_map(|i| i.places.iter().map(|f| f.name.as_str()))
+        .collect();
     for m in modules.iter().filter(|m| m.injected.is_none()) {
         for d in decls(&m.program).filter(|d| !d.injected && !d.is_extern) {
-            if crate::prelude::builtin(d.name).is_some() || intrinsic_names.contains(d.name) {
+            let projection = || d.kind == DeclKind::Fn && projections.contains(d.name);
+            if crate::prelude::builtin(d.name).is_some()
+                || intrinsic_names.contains(d.name)
+                || projection()
+            {
                 rename_apart(&mut foreign_renames, &m.key, d.name);
             }
         }
@@ -8819,7 +8826,7 @@ fn link(
             d.speak(&spellings);
             errors.push(d);
         }
-        for imp in &m.program.impls {
+        for imp in m.program.impls.iter().filter(|i| !i.is_own()) {
             let (protocol, ty) = (&imp.protocol, &imp.ty);
             // A module that declares the protocol or the type is in its package.
             let own_type = |k: std::borrow::Cow<str>| {
@@ -9380,7 +9387,9 @@ fn link(
             }
         }
         for imp in &m.program.impls {
-            check_name(&imp.protocol, imp.line, "protocol", &mut errors);
+            if !imp.is_own() {
+                check_name(&imp.protocol, imp.line, "protocol", &mut errors);
+            }
             type_heads(&imp.ty, &mut |n| {
                 check_name(n, imp.line, "type", &mut errors)
             });

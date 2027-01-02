@@ -338,7 +338,8 @@ fn Renderer.picture(self: Renderer, pixels: Array<UInt32>, across: Int64, parts:
 ```
 
 A picture of the pixels `0xAARRGGBB` in rows of `across`, with smaller copies for the distance. Make
-it before the first frame, since it waits for the GPU. A renderer has at most 64 pictures.
+it before the first frame, since it waits for the GPU. A renderer has at most 1023 pictures,
+and fewer on a GPU whose shaders read fewer.
 
 ## Renderer.target
 

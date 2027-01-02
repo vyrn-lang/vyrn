@@ -218,6 +218,7 @@ fn UNIFORM_CONSTANT() -> Int64 { return 0 }
 fn NON_UNIFORM() -> Int64 { return 5300 }
 fn ANY_INDEX() -> Int64 { return 5301 }
 fn ANY_PICTURE() -> Int64 { return 5307 }
+fn ANY_LENGTH() -> Int64 { return 5302 }
 fn SLOPE_Y() -> Int64 { return 208 }
 fn KILL() -> Int64 { return 252 }
 fn SQRT() -> Int64 { return 31 }
@@ -799,9 +800,13 @@ impl Module {
         return self.extended
     }
 
-    /// The list of `most` of `ty` at `binding` of set 1.
+    /// The list of `most` of `ty` at `binding` of set 1, or of any number of them if `most` is 0.
     fn list(modify self, ty: Int64, most: Int64, binding: Int64) -> Int64 {
-        let all = self.ty(TYPE_FIXED_ARRAY(), [ty, self.index(most)])
+        let all = if most > 0 {
+            self.ty(TYPE_FIXED_ARRAY(), [ty, self.index(most)])
+        } else {
+            self.ty(TYPE_RUNTIME_ARRAY(), [ty])
+        }
         let to = self.pointer(UNIFORM_CONSTANT(), all)
         let id = self.id()
         put(self.globals, VARIABLE(), [to, id, UNIFORM_CONSTANT()])
@@ -2281,7 +2286,8 @@ impl Frame {
     }
 
     /// The color at the place `given[1]`, `given[2]` of the picture `given[0]`: from its low bits up the
-    /// way to read it (2 bits), its place in the list of `scene.c` (6), and what no shader reads. The level is that of the slopes, or the first.
+    /// way to read it (2 bits), its place in the list of `scene.c`
+    /// (10), and what no shader reads. The level is that of the slopes, or the first.
     fn sampled(
         modify self,
         m: modify Module,
@@ -2294,18 +2300,22 @@ impl Frame {
         let image = m.ty(TYPE_IMAGE(), [float, 1, 0, 0, 0, 1, 0])
         let way = m.ty(TYPE_SAMPLER(), [])
         if m.stage.pictures == 0 {
-            m.stage.pictures = m.list(image, MOST_PICTURES(), 0)
+            m.stage.pictures = m.list(image, 0, 0)
             m.stage.ways = m.list(way, 4, 1)
             m.capabilities[ANY_INDEX()] = true
             m.capabilities[ANY_PICTURE()] = true
+            m.capabilities[ANY_LENGTH()] = true
         }
         let n = self.read(m, given[0])
-        let which = self.word32(
+        let said = self.word32(
             m,
             BIT_AND(),
             self.word32(m, SHIFT_RIGHT_LOGICAL(), n, m.index(2)),
-            m.index(63),
+            m.index(1023),
         )
+        // The list ends with a black picture, for one of another renderer that has more.
+        let last = pushed(m, self, 3)
+        let which = self.pick(m, self.value(m, U_LESS(), m.bool(), [said, last]), said, last)
         let how = self.word32(m, BIT_AND(), n, m.index(3))
         let picture = self.listed(m, m.stage.pictures, image, which)
         let sampler = self.listed(m, m.stage.ways, way, how)
@@ -3525,9 +3535,6 @@ fn REPORTS() -> Int64 { return 15 }
 /// The most corners and the most triangles of a patch, and the lanes of its group.
 fn PATCH() -> Int64 { return 64 }
 
-/// The length of the list of pictures (`MOST_PICTURES` of `scene.c`).
-fn MOST_PICTURES() -> Int64 { return 64 }
-
 /// Whether function `at` of `code` is `name` of `std/graphics/scene`, for any type it is generic over.
 fn isScene(code: CheckedCode, at: Int64, name: String) -> Bool {
     let has = code.fns[at].name.copy()
@@ -3662,12 +3669,12 @@ fn corners(
     }
 }
 
-/// The number `nth` that a command hands its shaders: the first patch, how many there are, and the
-/// bits of a `Float32`, how bright the first picture is drawn.
+/// The number `nth` that a command hands its shaders: the first patch, how many there are, the bits
+/// of a `Float32`, how bright the first picture is drawn, and how many pictures the renderer has.
 fn pushed(m: modify Module, f: modify Frame, nth: Int64) -> Int64 {
     let int = m.held(unsigned(32))
     if m.stage.pushed == 0 {
-        let block = m.block([int, int, int])
+        let block = m.block([int, int, int, int])
         m.stage.pushed = m.id()
         put(
             m.globals,

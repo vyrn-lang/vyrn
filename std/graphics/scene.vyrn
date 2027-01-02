@@ -388,10 +388,14 @@ fn opened<F>(
 }
 
 /// The part of a picture's number that names the renderer `scene`.
-fn owner(scene: Int64) -> UInt32 { return UInt32(scene % 16777216) }
+fn owner(scene: Int64) -> UInt32 { return UInt32(scene % 1048576) }
 
 fn pictured(scene: Int64, n: Int32) -> Result<Picture, SceneRefused> {
-    return if n < 0 { Err(reason()) } else { Ok(Picture { n: owner(scene) << 8 | UInt32(n) << 2 }) }
+    return if n < 0 {
+        Err(reason())
+    } else {
+        Ok(Picture { n: owner(scene) << 12 | UInt32(n) << 2 })
+    }
 }
 
 impl Renderer {
@@ -472,7 +476,8 @@ impl Renderer {
     fn meshes(self) -> Bool { return vyrn_scene_tell(self.at, 6) != 0.0 }
 
     /// A picture of the pixels `0xAARRGGBB` in rows of `across`, with smaller copies for the distance. Make
-    /// it before the first frame, since it waits for the GPU. A renderer has at most 64 pictures.
+    /// it before the first frame, since it waits for the GPU. A renderer has at most 1023 pictures,
+    /// and fewer on a GPU whose shaders read fewer.
     fn picture(
         self,
         pixels: Array<UInt32>,
@@ -579,10 +584,10 @@ impl Frame {
     fn intoAll(self, targets: Array<Picture>, color: Vec3) {
         let mut all: Array<Int32> = []
         for one in targets {
-            if one.n >> 8 != owner(self.scene) {
+            if one.n >> 12 != owner(self.scene) {
                 panic("a picture of another renderer")
             }
-            all.push(Int32(one.n >> 2 & 63))
+            all.push(Int32(one.n >> 2 & 1023))
         }
         if all.length == 0
                 || !vyrn_scene_into(

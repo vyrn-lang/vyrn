@@ -270,6 +270,18 @@ projection `{name}` returns a value, not a place: a `read`/`modify` result must 
 
 [Example](../compiler/vyrn-cli/tests/check/a_projection_must_yield_a_place_not_a_value.vyrn)
 
+## OwnProjectionOfProtocol
+
+`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax reads it; declare it in `impl {protocol} for {ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
+
+## OwnProjectionWrites
+
+`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; a place that a program writes is `atSet` of an `impl IndexStore for {ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
+
 ## OptionalProjectionSugarName
 
 `{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own. An index that may miss returns the entry of a map it holds: `return self.m[k]`
@@ -3301,7 +3313,7 @@ an annotation sits on a `type` declaration, a field, a variant, a function, a pa
 
 ## ParamDefault
 
-only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument
 
 [Example](../compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn)
 
