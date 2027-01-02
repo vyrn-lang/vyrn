@@ -191,3 +191,52 @@ fn a_stop_signal_wakes_the_tasks_that_wait_for_it() {
         assert_eq!(child.wait().expect("its end").signal(), Some(15));
     }
 }
+
+/// A request to stop that comes while a job races with `stopSignal` and keeps the processor
+/// until it wins is not lost: the next wait gets it.
+#[cfg(unix)]
+#[test]
+fn a_stop_signal_for_a_cancelled_wait_reaches_the_next_one() {
+    let _end = deadline("a_stop_signal_for_a_cancelled_wait", 120);
+    let dir = scratch("stopsjobs");
+    let src = r#"import { print } from "std/io"
+import { stopSignal } from "std/process"
+import { First, Second, race, sleep } from "std/task"
+import { monotonic } from "std/time"
+import { Duration } from "std/time/duration"
+
+fn job() {
+    await sleep(Duration.millis(1))
+    print("busy")
+    let from = monotonic()
+    while monotonic() - from < Duration.millis(400) {}
+}
+
+fn main() -> Int64 {
+    for done in 0..4 {
+        match await race(fork job(), fork stopSignal()) {
+            First(_) => print("done"),
+            Second(_) => {
+                print("asked to stop")
+                return 0
+            }
+        }
+    }
+    return 1
+}
+"#;
+    std::fs::write(dir.join("jobs.vyrn"), src).expect("write the program");
+    for mut c in hosts(&dir, "jobs.vyrn", &dir.join("jobs.exe")) {
+        let mut child = c.stdout(Stdio::piped()).spawn().expect("start it");
+        let mut lines = BufReader::new(child.stdout.take().expect("its output")).lines();
+        assert_eq!(lines.next().expect("a line").expect("text"), "busy");
+        let id = child.id().to_string();
+        let sent = Command::new("kill").args(["-TERM", &id]).status();
+        assert!(sent.expect("run kill").success());
+        let rest: Vec<String> = lines.map_while(Result::ok).collect();
+        // The second job begins before its race sees the request, or not at all.
+        assert_eq!(rest.last().map(String::as_str), Some("asked to stop"));
+        assert!(rest.len() <= 4, "{rest:?}");
+        assert_eq!(child.wait().expect("its end").code(), Some(0));
+    }
+}

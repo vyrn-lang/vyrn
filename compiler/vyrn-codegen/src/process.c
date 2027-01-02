@@ -8,7 +8,10 @@
    `ok`, the exit code, standard output and standard error; or `notFound`,
    `denied`, or `failed` and the reason.
 
-   `signal`. The reply is `interrupt` or `terminate`. */
+   `signal` and the number of the last stop signal the module got, 0 for none. The
+   reply is `interrupt` or `terminate`, and its number. A signal that came for a
+   wait that was cancelled has a number the module never got, so the next wait
+   gets it. */
 #ifdef _WIN32
 typedef SRWLOCK lock_t;
 #define LOCK_INIT SRWLOCK_INIT
@@ -44,7 +47,7 @@ struct ask {
 struct job {
     int waits; /* whether it waits for a signal, not for a child */
     int stopped;
-    uint64_t seen; /* the signals that came before it */
+    uint64_t seen; /* the last signal the module got before it */
     struct span input;
 #ifdef _WIN32
     HANDLE child;
@@ -189,7 +192,7 @@ static int listens(void) {
 }
 #endif
 
-static struct job* start_signal(struct buf* reply) {
+static struct job* start_signal(struct span got, struct buf* reply) {
     static int listening;
     lock_take(&g_signals);
     if (!listening) listening = listens();
@@ -200,10 +203,18 @@ static struct job* start_signal(struct buf* reply) {
     }
     struct job* j = new_job();
     j->waits = 1;
-    j->seen = g_came;
-    g_waiting++;
+    j->seen = number(got);
+    if (g_came == j->seen) g_waiting++;
     lock_give(&g_signals);
     return j;
+}
+
+/* Answers the last signal and its number. */
+static void signalled(struct buf* reply) {
+    char digits[24];
+    snprintf(digits, sizeof digits, "%llu", (unsigned long long)g_came);
+    says(reply, g_last);
+    says(reply, digits);
 }
 
 static void wait_signal(struct job* j, struct buf* reply) {
@@ -212,7 +223,7 @@ static void wait_signal(struct job* j, struct buf* reply) {
     if (g_came == j->seen)
         g_waiting--;
     else
-        says(reply, g_last);
+        signalled(reply);
     lock_give(&g_signals);
 }
 
@@ -803,8 +814,8 @@ struct job* vyrn_job_start(const uint8_t* bytes, size_t len, struct buf* reply) 
     size_t n = fields(bytes, len, &f);
     struct job* j = NULL;
     struct ask a;
-    if (n == 1 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6)) {
-        j = start_signal(reply);
+    if (n == 2 && f[0].n == 6 && !memcmp(f[0].p, "signal", 6)) {
+        j = start_signal(f[1], reply);
     } else if (!read_ask(f, n, &a)) {
         fails(reply, "a name, an argument or a variable holds a NUL byte");
     } else {
