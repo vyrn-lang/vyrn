@@ -153,7 +153,7 @@ Passes over `n` bytes and returns the position of the first of them.
 ## ByteReader.read
 
 ```vyrn
-fn ByteReader.read<T>(modify self: ByteReader) -> Result<T, EndOfBytes>
+fn ByteReader.read<T: Binary>(modify self: ByteReader) -> Result<T, EndOfBytes>
 ```
 
 The next value, of the type written at the call: `r.read<UInt16>()`. If the bytes end
@@ -162,7 +162,7 @@ inside it, the position stays at its first byte.
 ## ByteReader.readMany
 
 ```vyrn
-fn ByteReader.readMany<T>(modify self: ByteReader, n: Int64) -> Result<Array<T>, EndOfBytes>
+fn ByteReader.readMany<T: Binary>(modify self: ByteReader, n: Int64) -> Result<Array<T>, EndOfBytes>
 ```
 
 The next `n` values, with nothing between them. If the bytes end inside them, the position
@@ -187,7 +187,7 @@ A writer with no bytes yet.
 ## ByteWriter.write
 
 ```vyrn
-fn ByteWriter.write<T>(modify self: ByteWriter, x: T) -> Unit
+fn ByteWriter.write<T: Binary>(modify self: ByteWriter, x: T) -> Unit
 ```
 
 Adds the bytes of `x`.
@@ -195,7 +195,7 @@ Adds the bytes of `x`.
 ## ByteWriter.writeMany
 
 ```vyrn
-fn ByteWriter.writeMany<T>(modify self: ByteWriter, xs: Array<T>) -> Unit
+fn ByteWriter.writeMany<T: Binary>(modify self: ByteWriter, xs: Array<T>) -> Unit
 ```
 
 Adds the bytes of each of `xs`, with nothing between them.
