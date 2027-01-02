@@ -1,0 +1,10 @@
+<script>
+props { look: String = "color: red" }
+</script>
+<template>
+<main><Press style="a prop" popover="a prop too">Save</Press>
+  <p style="height: 50px">a</p>
+  <p :style="look">b</p>
+  <p popover>c</p>
+</main>
+</template>

@@ -1,0 +1,6 @@
+<template>
+<b class="mark">+</b>
+</template>
+<style>
+.mark { display: grid }
+</style>

@@ -1,0 +1,11 @@
+// `views` names what a window cannot show in a component of the kit that a view calls, and in one that
+// this calls. Nobody calls `Month`.
+import { AppPage } from "std/desktop"
+import { views } from "std/desktop/components"
+import { save, vyxCss } from views("./a_window_shows_part_of_a_kit", "./a_window_shows_part_of_a_kit/kit")
+
+fn main() -> Int64 {
+    let mut page = AppPage.of(vyxCss(), [])
+    page.show(save())
+    return 0
+}

@@ -410,8 +410,8 @@ impl AppPage {
         }
     }
 
-    /// What a window cannot show, a line for each: the CSS that `std/desktop/style` does not read, and
-    /// after `show` the elements of the view too.
+    /// What a window cannot show, a line for each: before the first `show` all such CSS of the rules, and
+    /// then what the elements shown so far have of it, and the elements themselves.
     fn refused(self) -> Array<String> { return self.sheet.refused.copy() }
 
     /// Prints what the app `title` cannot show, from line `from` of it on, and answers how many
@@ -1652,44 +1652,24 @@ impl AppPage {
         if s.back.alpha > 0 {
             self.canvas.fill(a, s.back.faded(opacity), round)
         }
-        let edge = s.borderColor.faded(opacity)
-        if edge.alpha > 0 {
-            if s.border[0] == s.border[1]
-                    && s.border[1] == s.border[2]
-                    && s.border[2] == s.border[3] {
-                if s.border[0] > 0.0 {
-                    self.canvas.outline(a, edge, s.border[0], round)
-                }
-            } else {
-                if s.border[0] > 0.0 {
-                    self.canvas.fill(Area { x: a.x, y: a.y, wide: a.wide, high: s.border[0] }, edge)
-                }
-                if s.border[2] > 0.0 {
-                    self.canvas.fill(
-                        Area {
-                            x: a.x,
-                            y: a.y + a.high - s.border[2],
-                            wide: a.wide,
-                            high: s.border[2],
-                        },
-                        edge,
-                    )
-                }
-                if s.border[3] > 0.0 {
-                    self.canvas.fill(Area { x: a.x, y: a.y, wide: s.border[3], high: a.high }, edge)
-                }
-                if s.border[1] > 0.0 {
-                    self.canvas.fill(
-                        Area {
-                            x: a.x + a.wide - s.border[1],
-                            y: a.y,
-                            wide: s.border[1],
-                            high: a.high,
-                        },
-                        edge,
-                    )
-                }
+        let alike = ![1, 2, 3].any(i -> s.border[i] != s.border[0] || s.edge(i) != s.edge(0))
+        if alike && s.border[0] > 0.0 && s.edge(0).alpha > 0 {
+            self.canvas.outline(a, s.edge(0).faded(opacity), s.border[0], round)
+        }
+        for i in [0, 2, 3, 1] {
+            let wide = s.border[i]
+            if alike || wide <= 0.0 || s.edge(i).alpha == 0 {
+                continue
             }
+            self.canvas.fill(
+                Area {
+                    x: if i == 1 { a.x + a.wide - wide } else { a.x },
+                    y: if i == 2 { a.y + a.high - wide } else { a.y },
+                    wide: if i % 2 == 1 { wide } else { a.wide },
+                    high: if i % 2 == 0 { wide } else { a.high },
+                },
+                s.edge(i).faded(opacity),
+            )
         }
         if s.outline > 0.0 && s.outlineColor.alpha > 0 {
             let by = s.outlineOffset + s.outline

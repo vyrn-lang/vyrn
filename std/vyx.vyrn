@@ -2818,52 +2818,71 @@ fn vyxTagsAny(c: VyxComp, placed: Array<String>) -> Bool {
     return tags.any(t -> placed.includes(t))
 }
 
-/// A component file and the files its tags call, for [`vyxSharedPlaced`].
+/// A component file and the files its tags call.
 type VyxReach = { path: String, state: Bool, calls: Array<String> }
+
+/// The files `from`, those their tags call, and so on, each once. The program's own folder
+/// answers a tag it has no file for with the kit `kit`.
+gen fn vyxReached(from: Array<String>, kit: VyxKit) -> Array<VyxReach> {
+    let mut all: Array<VyxReach> = []
+    let mut seen: Map<String, Bool> = [:]
+    let mut next = from.copy()
+    while let Some(path) = next.pop() {
+        if seen.has(path) {
+            continue
+        }
+        seen[path.copy()] = true
+        let read = vyxReadFileOf(path)
+        if read.err != "" {
+            continue
+        }
+        let dir = vyxDirOf(path)
+        let name = path.slice(dir.byteLength + 1, path.byteLength - 4) ?? ""
+        let comp = vyxCompileComponent(name, read.src, dir)
+        let folders = vyxFoldersOf(comp)
+        let mut tags: Array<String> = []
+        let mut calls: Array<String> = []
+        vyxTagsOf(comp.root, tags)
+        for tag in tags {
+            let t = vyxTagOf(tag)
+            let beyond = t.ns == "" && dir == kit.own && !vyxHolds(dir, t.name)
+            let there = if beyond {
+                kit.dir.copy()
+            } else if t.ns == "" {
+                dir.copy()
+            } else {
+                vyxFolderOf(folders, t.ns)
+            }
+            // The view that calls a tag without a file reports it.
+            if there != "" {
+                calls.push(there + "/" + t.name + ".vyx")
+            }
+        }
+        next.append(calls.copy())
+        all.push(VyxReach { path: path, state: comp.script.state.length > 0, calls: calls })
+    }
+    return all
+}
+
+/// The `.vyx` files that the components of `dir` show: their own, and those of `kit` and of
+/// the folders they import that a tag names.
+export to "std/desktop/components" gen fn componentFiles(
+    dir: String,
+    kit: String,
+) -> Array<String> {
+    let mut own: Array<String> = []
+    for name in vyxReadDir(dir).entries {
+        if name.endsWith(".vyx") {
+            own.push(dir + "/" + name)
+        }
+    }
+    return vyxReached(own, vyxKitOf(dir, kit)).map(r -> r.path.copy())
+}
 
 /// The tags of `shared` whose view takes its place. One may hold others of its folder,
 /// or of a folder its own script imports, which no tag here names, so those are read too.
-/// The program's own folder answers a tag it has no file for with the kit `kit`.
 gen fn vyxSharedPlaced(shared: Array<VyxShared>, kit: VyxKit) -> Array<String> {
-    let mut all: Array<VyxReach> = []
-    let mut seen: Array<String> = []
-    let mut dirs: Array<String> = []
-    let mut names: Array<String> = []
-    for s in shared {
-        dirs.push(s.dir.copy())
-        names.push(s.comp.name.copy())
-    }
-    while dirs.length > 0 {
-        let dir = dirs.pop() ?? ""
-        let name = names.pop() ?? ""
-        let path = dir + "/" + name + ".vyx"
-        if seen.includes(path) == false {
-            seen.push(path.copy())
-            let read = vyxReadFileOf(path)
-            if read.err == "" {
-                let comp = vyxCompileComponent(name, read.src, dir)
-                let folders = vyxFoldersOf(comp)
-                let mut tags: Array<String> = []
-                let mut calls: Array<String> = []
-                vyxTagsOf(comp.root, tags)
-                for tag in tags {
-                    let t = vyxTagOf(tag)
-                    let beyond = t.ns == "" && dir == kit.own && !vyxHolds(dir, t.name)
-                    let there = if beyond {
-                        kit.dir.copy()
-                    } else if t.ns == "" {
-                        dir.copy()
-                    } else {
-                        vyxFolderOf(folders, t.ns)
-                    }
-                    calls.push(there + "/" + t.name + ".vyx")
-                    dirs.push(there)
-                    names.push(t.name.copy())
-                }
-                all.push(VyxReach { path: path, state: comp.script.state.length > 0, calls: calls })
-            }
-        }
-    }
+    let all = vyxReached(shared.map(s -> s.dir + "/" + s.comp.name + ".vyx"), kit)
     let mut placed: Array<String> = []
     let mut grew = true
     while grew {
