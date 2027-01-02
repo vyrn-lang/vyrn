@@ -252,6 +252,7 @@ fn entered(p: consume Place) -> Result<Line, RedisError> {
         known: [:],
         state: 0,
         used: Duration.nanos(0),
+        key: [],
     }
     let mut out: Array<UInt8> = []
     let mut n = 1

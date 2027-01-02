@@ -27,7 +27,7 @@
 import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 import { readUIntBig } from "std/bytes"
-import { base64DecodeBytes, base64Encode } from "std/encoding"
+import { base64DecodeBytes, base64Encode, hexEncode } from "std/encoding"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/sockets"
 import {
@@ -35,12 +35,14 @@ import {
     SqlOffline,
     SqlQuery, SqlRefused, SqlText, SqlValue, answered, sql,
 } from "std/database/sql"
-import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/database/pool"
+import {
+    Running, Seat, SpeaksSql, changed, faultOf, held, queried, seatOf,
+} from "std/database/pool"
 import { join, timeout } from "std/task"
 import { monotonic } from "std/time"
 import {
     Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire,
-    parseAddress, textOf,
+    parseAddress, placeOf, textOf,
 } from "std/database/connection"
 
 /// One message of the server: its kind and where its body stands in `came`.
@@ -549,6 +551,9 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
             line.state = line.came.bytes[m.from]
             return Ok(true)
         }
+        if m.kind == 'K' {
+            line.key = line.came.bytes.slice(m.from, m.to)
+        }
         if m.kind != 'R' {
             continue
         }
@@ -618,16 +623,22 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
     return Ok(false)
 }
 
+/// Connects to `p`, encrypted as it wants.
+fn reached(p: Place) -> Result<any Wire, SqlError> {
+    let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
+    return await secured(online(await openWire(at, p.port))?, p)
+}
+
 /// Connects to `p` and logs in.
 fn entered(p: consume Place) -> Result<Line, SqlError> {
-    let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
-    let wire = await secured(online(await openWire(at, p.port))?, p)?
+    let wire = await reached(p)?
     let mut line = Line {
         wire: wire,
         came: Inbox.empty(),
         known: [:],
         state: 0,
         used: Duration.nanos(0),
+        key: [],
     }
     let mut out: Array<UInt8> = []
     putInt32(out, 0)
@@ -733,7 +744,26 @@ impl SpeaksSql for Postgres {
     }
 
     fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
-        return await ran(line, q)
+        let mut running = Running {
+            db: Postgres { seat: self.seat.copy() },
+            key: line.key.copy(),
+            over: false,
+        }
+        let r = await ran(line, q)
+        running.over = true
+        return r
+    }
+
+    fn stop(consume self, key: consume Array<UInt8>) -> Result<Bool, SqlError> {
+        let wire = await reached(held(placeOf(self.seat.pool))?)?
+        let mut out: Array<UInt8> = []
+        putInt32(out, 8 + key.length)
+        putInt32(out, 80877102)
+        out.append(key)
+        online(await wire.write(out))?
+        // The server closes once it has passed the request on.
+        online(await wire.read(1))?
+        return Ok(true)
     }
 }
 
@@ -926,4 +956,35 @@ test "an answer in pieces, a refusal and a lost connection" {
     assertEq(told[1], "taken: Key 1 (23505)")
     assertEq(told[2], "the server closed the connection")
     assert((await join(server)).isSuccess())
+}
+
+/// A server that never answers the first query, and takes one more connection:
+/// what that says first.
+fn stopsAsked(l: consume Listener) -> Result<Array<UInt8>, NetError> {
+    let c = await l.accept()?
+    await c.read(4096)?
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'K', [0, 0, 0, 7, 1, 2, 3, 4])
+    put(hello, 'Z', ['I'])
+    await c.write(hello)?
+    await c.read(4096)?
+    let second = await l.accept()?
+    return await second.read(4096)
+}
+
+test "a query that its task gave up is stopped on the server" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        assert(false)
+        return
+    }
+    let db = Postgres.at("postgres://ada@127.0.0.1:\{l.port}/app", 1)
+    let server = fork stopsAsked(l)
+    let slow = fork db.query(sql"SELECT pg_sleep(60)")
+    assert(!(await timeout(Duration.millis(50), slow)).isSuccess())
+    let Some(heard) = await timeout(Duration.seconds(2), server) else {
+        assert(false)
+        return
+    }
+    assertEq(hexEncode(heard ?? []), "0000001004d2162e0000000701020304")
 }

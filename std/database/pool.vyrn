@@ -6,7 +6,11 @@ export module to "std/database/mysql", "std/database/postgres"
 import {
     Rows, SqlConstraint, SqlError, SqlMismatch, SqlOffline, SqlQuery, SqlRefused, sql, sqlName,
 } from "std/database/sql"
-import { Fault, Line, Place, Speaks, keep, lineOf, seatIn } from "std/database/connection"
+import {
+    Fault, Line, Place, Speaks, keep, lineOf, seatIn, stopSeatIn,
+} from "std/database/connection"
+import { timeout } from "std/task"
+import { Duration } from "std/time/duration"
 
 /// Which queries a value of a database runs: those of its pool, or those of
 /// transaction `change`, which is the `depth`th inside another.
@@ -28,6 +32,39 @@ export to "std/database/postgres", "std/database/mysql" protocol SpeaksSql {
     fn seated(self, s: consume Seat) -> Self
     /// Runs one statement on `line`.
     fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError>
+    /// Tells the server, on a connection of its own, to stop the query that
+    /// runs on the connection it calls `key`.
+    fn stop(consume self, key: consume Array<UInt8>) -> Result<Bool, SqlError>
+}
+
+/// A query whose answer is under way on the connection `key`. If its task is
+/// cancelled, the release tells the server to stop it. That connection closes
+/// with the task, so no query of another task is on it.
+export to "std/database/postgres", "std/database/mysql" type Running<S: SpeaksSql> = {
+    export db: S,
+    export key: Array<UInt8>,
+    export over: Bool,
+}
+
+impl<S: SpeaksSql> Owned for Running<S> {
+    fn release(consume self) {
+        if !self.over && self.key.length > 0 {
+            let _ = fork stopped(self.db.seated(self.db.seat()), self.key.copy())
+        }
+    }
+}
+
+/// Stops the query, or gives up in 10 seconds: nobody waits for it.
+fn stopped<S: SpeaksSql>(db: consume S, key: consume Array<UInt8>) -> Bool {
+    return (await timeout(Duration.seconds(10), fork stoppedInTurn(db, key))).isSuccess()
+}
+
+fn stoppedInTurn<S: SpeaksSql>(
+    db: consume S,
+    key: consume Array<UInt8>,
+) -> Result<Bool, SqlError> {
+    let permit = await stopSeatIn(db.seat().pool)
+    return await db.stop(key)
 }
 
 export to "std/database/postgres", "std/database/mysql" fn faultOf(e: consume SqlError) -> Fault {
@@ -47,7 +84,9 @@ fn errorOf(f: consume Fault) -> SqlError {
     }
 }
 
-fn held<T>(r: consume Result<T, Fault>) -> Result<T, SqlError> {
+export to "std/database/postgres", "std/database/mysql" fn held<T>(
+    r: consume Result<T, Fault>,
+) -> Result<T, SqlError> {
     return match r {
         Ok(x) => Ok(x),
         Err(f) => Err(errorOf(f)),

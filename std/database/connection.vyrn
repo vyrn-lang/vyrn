@@ -220,12 +220,14 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 /// each query it has seen. `state` is where the connection stands: `I` outside
 /// a transaction, `T` in one, `E` in one that failed, and 0 while an answer is
 /// under way, so a connection whose answer was cut off is never used again.
+/// `key` is what the server calls the connection, to stop its query by, or empty.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Line = {
     export wire: any Wire,
     export came: Inbox,
     export known: Map<String, Int64>,
     export state: UInt8,
     export used: Duration,
+    export key: Array<UInt8>,
 }
 
 /// Why no connection was made: the server's code, or "" if no server
@@ -245,8 +247,15 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     fn works(self, line: modify Line) -> Bool
 }
 
-/// A database's connections that no query uses, and the permits for all.
-type Pool = { place: Result<Place, String>, seats: Permits, idle: Array<Line>, closed: Bool }
+/// A database's connections that no query uses, the permits for all, and as many
+/// for those that stop a query.
+type Pool = {
+    place: Result<Place, String>,
+    seats: Permits,
+    stops: Permits,
+    idle: Array<Line>,
+    closed: Bool,
+}
 
 let mut pools: Array<Pool> = []
 
@@ -255,7 +264,15 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     place: consume Result<Place, String>,
     most: Int64 where value >= 1,
 ) -> Int64 {
-    pools.push(Pool { place: place, seats: permits(most), idle: [], closed: false })
+    pools.push(
+        Pool {
+            place: place,
+            seats: permits(most),
+            stops: permits(most),
+            idle: [],
+            closed: false,
+        },
+    )
     return pools.length - 1
 }
 
@@ -267,6 +284,11 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
         return Err(Fault { code: "", why: "the database was closed" })
     }
     return Ok(await pools[pool].seats.copy().take())
+}
+
+/// Waits until `pool` may open one more connection that stops a query.
+export to "std/database/pool" fn stopSeatIn(pool: Int64) -> Permit {
+    return await pools[pool].stops.copy().take()
 }
 
 /// How long a connection may stay unused before it is tried
@@ -310,7 +332,10 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     }
 }
 
-fn placeOf(pool: Int64) -> Result<Place, Fault> {
+/// Where the connections of `pool` go.
+export to "std/database/postgres", "std/database/mysql" fn placeOf(
+    pool: Int64,
+) -> Result<Place, Fault> {
     return match pools[pool].place {
         Ok(p) => Ok(p.copy()),
         Err(why) => Err(Fault { code: "", why: why.copy() }),
