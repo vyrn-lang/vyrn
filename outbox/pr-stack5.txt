@@ -1,0 +1,59 @@
+kind: pr
+head: check-reports-if-chains
+base: main
+title: feat!: the web server answers in one task, text grows in place, graphs in std, and a rule for if chains
+
+`vyrn check` reports `if` chains that should be a `match`, in a project that asks for it, and the pull request carries eight more branches: a faster web server, text that grows in place, graphs, bit sets and rings in std, two compiler fixes, new guide pages and a language reference.
+
+## What changed
+
+The rule for `if` chains:
+
+- `std/generator/vyrn-hints` reports three or more branches that compare one value with constants, as `style/if-chain`. It is off unless a module imports it. A project sets its level (`off`, `warning`, `error`) and waives one chain with `// vyrn-ignore style/if-chain`.
+- The editor action "Turn into match" and the rule read one finder. Vyrn code reaches it through `valueChains(src)`, which only a generator can call.
+- `hints.vyrn` turns the rule on for std, examples, site and web, and a test holds them to no finding. 20 more chains are `match`. Three stay `if`, each with its reason beside it.
+- A built-in's list of operand counts is no longer copied to the heap in every run. That pays for the new built-in.
+
+The branches below it:
+
+- `server-answers-in-one-task`: one task serves a connection, and one host operation sends an answer and reads the next request. At 64 connections the server gives 123,566 answers a second instead of 55,157, level with Bun. At 1,000 connections Bun still leads, 86,229 to 59,376.
+- `text-grows-in-place`: `s += ..` grows the text wherever it is kept: a parameter, a field or an element. 40,000 such appends take 2.5 ms instead of 103 ms. Five other measured programs take 4% to 60% less time. BREAKING CHANGE: `m.getOrInsert(k, d)` gives a map's entry to change, and `(m[k] ?? []).push(v)` and `(m[k] ?? 0) += v` are refused with a message that names it.
+- `same-check-stated-twice`: a call that lends two fields of one element, such as `two(buses[0].left, buses[0].right)`, builds. It ended in an internal error.
+- `std-graph-bitset-binary`: `std/graph` (shortest path, order, groups, spanning tree), `BitSet`, `Ring`, and a binary reader and writer that keep their position. It also fixes four errors, among them a `push` on a field of the program's own type, and `writeUInt<8>`, which stopped the program.
+- `traverse-loads-its-impls`: `xs.traverse(f)` works when `f` returns an `Option` or a `Result`, and so does a program's own function or protocol that asks for `Zip`. They were refused, because nothing in the program loaded the impl. `impl P for Option` says that `Option` is generic.
+- `docs-language-features`: new guide pages "Conditions with where" (`/guide/where.html`), "Larger languages" (`/guide/grammars.html`), "Containers of your own" (`/guide/containers.html`) and "Literals for your types" (`/guide/literals.html`), and new sections on the pages for values, protocols, rules, ownership and others.
+- `language-reference-on-the-site`: the rules of the language on 26 short pages under `/language`, and a test that compiles each of their programs.
+- `docs-open-on-the-language`: Language is the first area of the docs, and "Docs" opens it.
+
+## Numbers
+
+Against `47a0432e9`, which is on main as PR 690.
+
+| | before | after |
+|---|---|---|
+| chains the rule reports in std, examples, site and web | 23 | 0, and 3 waived |
+| fuel of `revcomp` | 1,098,531 | 860,687 |
+| fuel of `measurements` | 7,182,058 | 5,228,210 |
+| fuel of `lrucache` | 87,140,225 | 69,242,781 |
+| fuel of any benchmark program | | none grows |
+| allocations of `vyrn check`, median of 406 programs | | -0.9% |
+| allocations of `vyrn check`, most grown | | +15.3% (`streamops`), `Allocs-Budget: 16%` |
+| search index of the site, raw and gzipped | ceilings 274,500 and 41,000 | ceilings 321,500 and 51,000 |
+| programs refused in other words | | 7, each in a `Corpus-Moves` trailer |
+| programs accepted before and refused now, or the reverse | | 0 / 0 |
+
+34 programs take more allocations to check. `streamops`, `streamunfold` and `streamlazy` take 14% to 15% more, because `Slots.insert` of std is built for them where its stored record was read. The others take up to 4.3% more.
+
+Grown by hand, with the reasons in the commit: `postulates.tsv`, `std-names.tsv`, `layout-facts.tsv` and `protocol-names.tsv`.
+
+## Gates
+
+- [x] `cargo fmt --all --check`, for all four manifests
+- [x] `cargo build --release -p vyrn-cli`
+- [x] `cargo nextest run --release --workspace`: 2,604 of 2,604 pass
+- [x] ignored suites: wasm record, std's proofs, recorded outputs, verdicts, model gate, residue, fuel, `compiler_scaling`
+- [x] corpus diff against `47a0432e9`: 7 programs, all stated
+- [x] with debug assertions: 981 tests of the compiler's crates and 360 of the command line
+- [x] editor server, playground, generator, site (171), web and VS Code (218) tests
+- [x] type check for Windows
+- [ ] a run on Windows and ARM: only the merge queue has them
