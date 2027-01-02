@@ -579,7 +579,7 @@ export to "./task" fn arenaSwap(a: Int64, join: Bool) -> Int64 {
     let base = heapBase()
     let was = loadAddrAt(base, "Heap.chunk")
     if was != 0 {
-        storeAddrAt(was, "Chunk.next", loadAddrAt(base, "Heap.next"))
+        storeAddrAt(was, "Chunk.next", regionEnter())
     }
     let mut c = Addr(a)
     storeAddrAt(base, "Heap.chunk", c)
