@@ -38,7 +38,7 @@ import {
 import {
     Running, Seat, SpeaksSql, changed, faultOf, held, queried, seatOf,
 } from "std/database/pool"
-import { cancel, join, timeout } from "std/task"
+import { cancel, join, sleep, timeout } from "std/task"
 import { stringFromBytes } from "std/text"
 import { monotonic } from "std/time"
 import {
@@ -1103,4 +1103,77 @@ test "a statement whose messages nobody reads is refused" {
         await answeredBy(hello, copied),
         "`COPY .. TO STDOUT` sends what `query` does not read (0A000)",
     )
+}
+
+/// A server for one connection that takes every statement: what it heard.
+fn agreeing(l: consume Listener) -> String {
+    let Ok(c) = await l.accept() else {
+        return ""
+    }
+    let mut heard = ""
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'Z', ['I'])
+    let _ = await c.read(4096)
+    let _ = await c.write(hello)
+    while true {
+        let b = await c.read(4096) ?? []
+        if b.length == 0 {
+            return heard
+        }
+        let said = String.fromBytesOr(b.map(x -> if x > 127 { UInt8(0) } else { x }), "")
+        for word in [
+            "BEGIN", "RELEASE", "ROLLBACK TO", "ROLLBACK", "SAVEPOINT", "COMMIT", "ONE", "TWO",
+        ] {
+            if said.contains(word) {
+                heard = heard + word + ";"
+                break
+            }
+        }
+        let ends = heard.endsWith("COMMIT;") || heard.endsWith("ROLLBACK;")
+        let mut ok: Array<UInt8> = []
+        put(ok, 'C', bytes("SELECT 0\u{0}"))
+        put(ok, 'Z', [if ends { 'I' } else { 'T' }])
+        let _ = await c.write(ok)
+    }
+    return heard
+}
+
+/// A part of `t` that waits after its query, and then fails or not.
+fn part(t: consume Postgres, q: consume SqlQuery, good: Bool) -> String {
+    let r = await t.transaction(p -> {
+        await p.query(q)?
+        await sleep(Duration.millis(20))
+        return if good { Ok(0) } else { Err(SqlOffline("its own")) }
+    })
+    return match r {
+        Ok(_) => "",
+        Err(e) => e.toString(),
+    }
+}
+
+test "two parts of a transaction at once do not undo each other" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        assert(false)
+        return
+    }
+    let db = Postgres.at("postgres://ada@127.0.0.1:\{l.port}/app", 1)
+    let server = fork agreeing(l)
+    let busy = "another part of the transaction has not ended (25001)"
+    let r = await db.transaction(t -> {
+        let one = fork part(t.copy(), sql"ONE", false)
+        await sleep(Duration.millis(10))
+        assertEq(await part(t.copy(), sql"TWO", true), busy)
+        assert(!(await t.query(sql"TWO")).isSuccess())
+        assertEq(await join(one), "its own")
+        assertEq(await part(t.copy(), sql"TWO", true), "")
+        // A part that is given up leaves the whole undone.
+        assert(
+            !(await timeout(Duration.millis(5), fork part(t.copy(), sql"ONE", true))).isSuccess(),
+        )
+        return Ok(0)
+    })
+    assert(!r.isSuccess())
+    // A statement that the connection knows is sent without its text.
+    assertEq(await join(server), "BEGIN;SAVEPOINT;ONE;ROLLBACK TO;RELEASE;TWO;")
 }
