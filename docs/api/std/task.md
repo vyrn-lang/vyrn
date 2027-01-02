@@ -215,7 +215,8 @@ type Group<T> = { tasks: Array<Task<T>>, ids: Array<Int64>, limit: Int64 }
 ```
 
 Tasks of one result type, at most `limit` of them running at once, joined
-or cancelled together; `ids` holds their run queue ids in the same order.
+or cancelled together; `ids` holds the run queue ids of those that had not returned
+at the last `room`.
 
 ## Group.atMost
 
