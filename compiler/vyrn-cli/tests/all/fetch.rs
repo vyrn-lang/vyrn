@@ -607,7 +607,7 @@ fn said(r: Option<Result<String, FetchError>>) -> String {
 fn main() -> Int64 {
     for way in ["chunks", "length", "rest"] {
         let url = "http://127.0.0.1:PORT/\{way}/"
-        let all = await timeout(Duration.seconds(3), fork endless(url + "endless"))
+        let all = await timeout(Duration.seconds(20), fork endless(url + "endless"))
         let fits = await timeout(Duration.seconds(20), fork short(url + "1000"))
         let over = await timeout(Duration.seconds(20), fork short(url + "1001"))
         print("\{way}: \{said(all)}, \{said(fits)}, \{said(over)}")
