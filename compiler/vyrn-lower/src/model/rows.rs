@@ -1771,7 +1771,7 @@ impl Arrays<'_> {
                     Some(inv) => {
                         let at = |n: Name| Some(self.root[n.index()]);
                         let quants = (inv.bounded.iter())
-                            .map(|q| quant(q, self.slots, &at, &HashMap::new()));
+                            .map(|q| quant(q, self.slots, &at, &QuickMap::default()));
                         let polys = clause_polys(&inv.atoms, &inv.products, self.slots)
                             .ok_or("an invariant outside the fragment")?;
                         // The function's own proof shows each, so a proof of

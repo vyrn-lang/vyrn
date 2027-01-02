@@ -1055,6 +1055,8 @@ static uint32_t g_hired;
 static struct {
     uint32_t want, in, joined;
     guest block;
+    /* The program's stack pointer where it met the loop. */
+    guest top;
     uint32_t room;
     int64_t n, size;
     int64_t next, failed;
@@ -1128,7 +1130,8 @@ static void join_turns(void) {
     const uint32_t k = ++g_turns.joined;
     UNLOCK();
     w2c_prog here = g_inst;
-    *w2c_prog_0x5F_stack_pointer(&here) -= (guest)k * g_turns.room;
+    /* Not the pointer of `g_inst`, which moves with the turns the program runs meanwhile. */
+    *w2c_prog_0x5F_stack_pointer(&here) = g_turns.top - (guest)k * g_turns.room;
     WASM_RT_SAVE_STACK_DEPTH();
     take_turns(&here);
     LOCK();
@@ -1179,14 +1182,21 @@ static void leave_c(void) {
 }
 #endif
 
+/* Whether the instance of a worker could be made. wasm2c's says nothing of it. */
+#ifndef VYRN_INSTANTIATE_WORKER
+#define VYRN_INSTANTIATE_WORKER(inst) (VYRN_INSTANTIATE(inst), 1)
+#endif
+
+/* Makes this thread's instance. Returns 0 where the machine has no memory for one. */
+static int make_instance(void) {
+    if ((wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf) != WASM_RT_TRAP_NONE) return 0;
+    return t_made = VYRN_INSTANTIATE_WORKER(&t_inst);
+}
+
 /* Runs `j` on this thread's instance and puts its result in the job's place.
    Returns 0 for a trap. */
 static int run_job(struct job* j) {
     if ((wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf) != WASM_RT_TRAP_NONE) return 0;
-    if (!t_made) {
-        VYRN_INSTANTIATE(&t_inst);
-        t_made = 1;
-    }
     guest at = w2c_prog_parRoom(&t_inst, j->len);
     memcpy(t_inst.w2c_memory.data + at, j->bytes, j->len);
     const guest from = w2c_prog_parRun(&t_inst, at, at - j->at);
@@ -1225,11 +1235,21 @@ static void* work(void* unused) {
             WAIT(g_queued);
             continue;
         }
+        if (!t_made) {
+            UNLOCK();
+            WASM_RT_SAVE_STACK_DEPTH();
+            const int made = make_instance();
+            LOCK();
+            if (made) continue;
+            /* One worker fewer: another may take the job, else `join` hands it back. */
+            WAKE_ONE(g_queued);
+            break;
+        }
         j->state = RUNNING;
         UNLOCK();
         WASM_RT_SAVE_STACK_DEPTH();
         int done = run_job(j);
-        if (!done && t_made) {
+        if (!done) {
             wasm2c_prog_free(&t_inst);
             t_made = 0;
         }
@@ -1237,6 +1257,7 @@ static void* work(void* unused) {
         j->state = done ? DONE : FAILED;
         WAKE_ALL(g_ended);
     }
+    UNLOCK();
     return 0;
 }
 
@@ -1302,6 +1323,7 @@ uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, guest block, uint64_t 
     if (most > sp / 2 / room) most = sp / 2 / room;
     if (most < 2) return 2;
     g_turns.block = block;
+    g_turns.top = sp;
     g_turns.room = room;
     g_turns.n = n;
     g_turns.joined = 0;

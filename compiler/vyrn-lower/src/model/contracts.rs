@@ -75,41 +75,41 @@ pub struct Contracts {
     /// The facts each body assumes where it starts, over the values
     /// and lengths of its parameters and of their fields, a parameter `k`
     /// named `Name(k + 1)`: every call of it shows them of its arguments.
-    pub pre: HashMap<FnId, Vec<crate::facts::Lin>>,
+    pub pre: QuickMap<FnId, Vec<crate::facts::Lin>>,
     /// What each body shows where it returns, over the values and
     /// lengths of its result, of its parameters and of the parameters'
     /// fields, the result named `Name(0)`: the
     /// facts of every return, and those of every return of a value at
     /// least zero. A call outside the body's recursion assumes them.
-    pub post: HashMap<FnId, (Vec<crate::facts::Lin>, Vec<crate::facts::Lin>)>,
+    pub post: QuickMap<FnId, (Vec<crate::facts::Lin>, Vec<crate::facts::Lin>)>,
     /// What each body keeps of the integer arrays it takes by `modify`, over
     /// any elements they held at entry: a call outside the body's recursion
     /// assumes it of its arguments.
-    pub keeps: HashMap<FnId, Vec<Keep>>,
+    pub keeps: QuickMap<FnId, Vec<Keep>>,
     /// Each body and the number of a parameter it owns whose length a fact of
     /// its `post` names as it was at entry ([`steady`]). At a return the array
     /// may be gone, so any other owned parameter says nothing to a call.
-    pub steady: HashSet<(FnId, usize)>,
+    pub steady: QuickSet<(FnId, usize)>,
     /// Each body's recursion: bodies of one group reach each other by calls.
     /// A call within a group assumes no `post`, so none is read circularly.
-    pub group: HashMap<FnId, usize>,
+    pub group: QuickMap<FnId, usize>,
     /// The instances of each generic function: a call of one reads the
     /// contracts of the instance it runs.
     pub instances: std::sync::Arc<crate::elide::Instances>,
     /// The type of each parameter of a body whose facts name a parameter's
     /// field: a field's place means the same field only in an argument of
     /// the same type.
-    pub params: std::sync::Arc<HashMap<FnId, Vec<Type>>>,
+    pub params: std::sync::Arc<QuickMap<FnId, Vec<Type>>>,
     /// The declared result clause of each body that has one: it checks or
     /// proves the clause before each return, so every call assumes it.
-    pub states: std::sync::Arc<HashMap<FnId, Ensures>>,
+    pub states: std::sync::Arc<QuickMap<FnId, Ensures>>,
     /// Each declaration whose invariants a body failed to show, by the
     /// first such body: what `vyrn why` names.
     pub broken: BTreeMap<String, FnId>,
     /// Each body whose entry facts a caller failed to show, by that caller.
-    pub broken_pre: HashMap<FnId, FnId>,
+    pub broken_pre: QuickMap<FnId, FnId>,
     /// Each body whose `post` its own returns failed to show.
-    pub broken_post: HashSet<FnId>,
+    pub broken_post: QuickSet<FnId>,
 }
 
 impl Contracts {
@@ -131,7 +131,7 @@ impl Contracts {
 pub fn steady(body: &Body, post: &[crate::facts::Lin]) -> Vec<usize> {
     use crate::facts::Term;
     let holds = |p: Name| {
-        let mut of = HashSet::from([p]);
+        let mut of = QuickSet::from_iter([p]);
         rows(&body.stmts).all(|(s, _)| {
             let named = |a: &Arg| match a {
                 Arg::Val(Val::Name(n)) => Some(*n),

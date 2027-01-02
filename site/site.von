@@ -22,7 +22,7 @@ Site {
             cmd: "powershell -c \"irm {origin}install.ps1|iex\"",
         },
     ],
-    description: "Vyrn is a systems language with the expressiveness of TypeScript. Write the rule, and the compiler proves it, checks it, or tells you why not. No garbage collector.",
+    description: "Vyrn is a systems language: types with rules, proofs at compile time, no garbage collector, one function for CPU and GPU, and your own language in the code.",
     menu: [
         MenuRow { path: "/guide", label: "Docs" },
         MenuRow { path: "/vyx", label: "Vyx" },
@@ -334,8 +334,8 @@ Site {
     pages: [
         PageRow {
             path: "/",
-            title: "Vyrn — a systems language with the expressiveness of TypeScript",
-            description: "Write the rule, and the compiler proves it, checks it, or tells you why not. A systems language with no garbage collector, for WebAssembly and native code.",
+            title: "Vyrn, a systems language",
+            description: "Types with rules, proofs at compile time, no garbage collector, one function for CPU and GPU, and your own language in the code.",
             landing: true,
             place: None,
         },

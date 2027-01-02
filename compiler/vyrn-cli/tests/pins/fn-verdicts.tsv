@@ -3336,7 +3336,10 @@ site/app/home.vyrn	paneId	yes	no, its effect set is alloc
 site/app/home.vyrn	triesOf	yes	no, its effect set is alloc
 site/app/home.vyrn	speedCharts	no, it calls `charts`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
 site/app/home.vyrn	chartTabs	no, it calls `Array.map`, which is not trap-free	no, its effect set is alloc, fs-read, module-state, trap
+site/app/home.vyrn	headingOf	no, it calls `panic`	no, its effect set is alloc, trap
 site/app/home.vyrn	opening	no, it calls `panelOf`, which is not trap-free	no, its effect set is alloc, module-state, trap
+site/app/home.vyrn	importsOf	no, it calls `String.split`, which is not trap-free	no, its effect set is alloc, trap
+site/app/home.vyrn	openings	no, it calls `lineAt`, which is not trap-free	no, its effect set is alloc, trap
 site/app/home.vyrn	doorHref	no, it keeps an index check	no, its effect set is alloc, trap
 site/app/home.vyrn	allTries	yes	no, its effect set is alloc
 site/app/home.vyrn	where$p"added"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
@@ -4588,6 +4591,21 @@ site/home/admit.vyrn	where$pAge	yes	yes, emulated Int64
 site/home/admit.vyrn	where$cAge	no, it calls `panic`	no, the result is Unit, no integer, Float32, Bool, record of them or read array of either
 site/home/adults.vyrn	adults	yes	no, its effect set is alloc
 site/home/adults.vyrn	main	yes	no, its effect set is alloc, write-output
+site/home/bills.vyrn	withTax	yes	yes, emulated Int64
+site/home/bills.vyrn	countLarge	no, it calls `lowerBound`, which is not trap-free	no, its effect set is alloc
+site/home/bills.vyrn	main	no, it keeps a where rule check	no, its effect set is alloc, write-output, module-state, trap, waits, device
+site/home/bills.vyrn	where$p"discrete"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$c"discrete"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$p"integrated"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$c"integrated"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$p"other"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$c"other"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$p"software"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$c"software"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$p"virtual"	yes	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$c"virtual"	no, it calls `panic`	no, `value` is String, no integer, Float32, Bool, record of them or read array of either
+site/home/bills.vyrn	where$pPercent	yes	yes, emulated Int64
+site/home/bills.vyrn	where$cPercent	no, it calls `panic`	no, the result is Unit, no integer, Float32, Bool, record of them or read array of either
 site/home/double.vyrn	double	yes	yes, emulated Int64
 site/home/double.vyrn	main	yes	no, its effect set is write-output
 site/home/largest.vyrn	largest	yes	yes, emulated Int64
@@ -7528,7 +7546,7 @@ std/parallel.vyrn	span	no, it calls `storeAddr`	no, its effect set is alloc, tra
 std/parallel.vyrn	parRoom	no, it calls `fill`	no, its effect set is alloc, trap
 std/parallel.vyrn	parRun	no, it calls `load32`	no, its effect set is alloc, trap
 std/parallel.vyrn	parEnd	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
-std/parallel.vyrn	send	no, it calls `sendImage`, which is not trap-free	no, `job` is fn() -> Addr, no integer, Float32, Bool, record of them or read array of either
+std/parallel.vyrn	send	no, it calls `store32`	no, it calls `store32`
 std/parallel.vyrn	sendImage	no, it calls `blockEnd`, which is not trap-free	no, it calls `blockEnd`, which is not a kernel
 std/parallel.vyrn	waitFor	yes	yes, native
 std/parallel.vyrn	landing	no, it calls `span`, which is not trap-free	no, its effect set is alloc, trap

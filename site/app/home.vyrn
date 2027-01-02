@@ -17,9 +17,10 @@ import { drawingHtml } from "./scenes"
 import { blockCode, blockOf, blockSource, chapterAt } from "./guide"
 import { codeMarkup, escapeHtml, terminalHtml } from "./code"
 import { metaOf, stripTags } from "./meta"
+import { siteDescription } from "./site"
 import { staticHref } from "std/web/static-site"
 import { Tab } from "std/components"
-import { Markup, TrustedMarkup } from "std/html"
+import { Markup, markupString, TrustedMarkup } from "std/html"
 import { max } from "std/math"
 import { isSome } from "std/option"
 import { assert, assertEq, panic } from "std/assert"
@@ -321,9 +322,56 @@ export fn chartTabs() -> Array<Tab> {
     return speedCharts().map(c -> Tab { id: c.id.copy(), label: c.label.copy() })
 }
 
-/// The program whose number a reader changes.
+/// The heading, which is the page's title too.
+export fn headingOf() -> String {
+    return match metaOf("/") {
+        Some(row) => row.title.copy(),
+        None => panic("site/site.von has no main page"),
+    }
+}
+
+/// The program beside the heading.
 export fn opening() -> Panel {
     return panelOf(Written { written: document().opening })
+}
+
+/// The lines of a program up to its first empty one. A phone leaves them out.
+export fn importsOf(p: Panel) -> Int64 {
+    let lines = markupString(p.code).split("\n")
+    let mut n = 0
+    while n < lines.length && lines[n] != "" {
+        n += 1
+    }
+    return n + 1
+}
+
+/// What the program beside the heading shows. `bands` marks its lines there.
+export type Opening = {
+    export id: String,
+    export says: String,
+    export href: String,
+    export bands: Markup,
+    export row: String,
+}
+
+export fn openings() -> Array<Opening> {
+    let page = document()
+    let lines = homeLines(page.opening)
+    let mut out: Array<Opening> = []
+    for c in page.claims {
+        let mut bands = ""
+        for start in c.lines {
+            bands += "<i style=\"--at:\{lineAt(lines, start)}\"></i>"
+        }
+        out.push(Opening {
+            id: "claim-\{out.length + 1}",
+            says: c.says.copy(),
+            href: "#\{c.group}",
+            bands: TrustedMarkup(bands),
+            row: "--row:\{out.length + 3}",
+        })
+    }
+    return out
 }
 
 export fn doorHref(d: Door) -> String {
@@ -366,6 +414,23 @@ test "every program of the main page is there, and a refused one says why" {
                 assert(blockSource(id).byteLength > 0)
             },
         }
+    }
+}
+
+test "the descriptions of the site and of its main page name what the opening shows" {
+    let page = metaOf("/") ?? panic("site/site.von has no main page")
+    for c in document().claims {
+        let name = c.says.substring(1, c.says.byteLength)
+        assert(page.description.contains(name))
+        assert(siteDescription().contains(name))
+    }
+}
+
+test "what the opening shows has a group of its own on the page" {
+    let page = document()
+    for c in page.claims {
+        assert(page.groups.any(g -> g.id == c.group))
+        assert(c.lines.length > 0)
     }
 }
 

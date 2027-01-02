@@ -1,0 +1,27 @@
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { Asc, lowerBound, sort } from "std/sorting"
+import { syntax } from "std/generator/syntax"
+import { parsedLedger } from syntax("./bills.syntax")
+
+type Percent = Int64 where 0 <= value <= 100
+
+fn withTax(price: Int64) -> Int64 {
+    let tax = Percent(20)
+    return price + price * tax / 100
+}
+
+fn countLarge(prices: consume Array<Int64>) -> Int64 {
+    let sorted = sort<Asc<Int64>>(prices)
+    return sorted.length - lowerBound<Asc<Int64>>(sorted, 1000)
+}
+
+fn main() -> Int64 {
+    let bills = parsedLedger("pay rent 1200 pay power 85 pay water 940")
+    let prices = bills.payments.map(p -> Int64.parse(p.amount.text) ?? 0)
+    let device = Gpu.open() ?? Cpu.threads()
+    let sums = await device.map(prices, withTax)
+    print("\{countLarge(sums)} bills are 1000 or more with tax")
+    return 0
+}

@@ -18,10 +18,11 @@
 //! is copied so: the slot of any other says so ([`copied`]), and `vyrn-lower` refuses it.
 
 use crate::ast::{Binder, Block, CallForm, Expr, Id, Mark, Stmt};
+use crate::hash::QuickSet;
 use crate::loader::{PLACES_ATTEMPT, PLACES_UNSET};
 use crate::parser::if_let;
 use crate::patterns::Written;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
 crate::body_scope_descent!(See, see_block, see_stmt, see_expr);
 crate::body_scope_descent!(Turn, turn_block, turn_stmt, turn_expr, mut);
@@ -49,12 +50,12 @@ pub fn copied(slot: &str) -> Option<&str> {
 struct Changed {
     names: BTreeMap<String, Option<usize>>,
     /// The names assigned on the way here.
-    assigned: HashSet<String>,
+    assigned: QuickSet<String>,
     /// The reads and assignments so far, for a loop: its next turn reads what this one assigned.
     met: Vec<(String, Option<usize>)>,
     loops: Vec<usize>,
     /// The first statement of each open `else`, and what was assigned before its `if`.
-    sides: Vec<(*const Stmt, HashSet<String>)>,
+    sides: Vec<(*const Stmt, QuickSet<String>)>,
 }
 
 impl Changed {
@@ -64,7 +65,7 @@ impl Changed {
 }
 
 impl See<'_> for Changed {
-    fn stmt(&mut self, s: &Stmt, _: &HashSet<String>) {
+    fn stmt(&mut self, s: &Stmt, _: &QuickSet<String>) {
         if let Some((at, before)) = self.sides.last_mut() {
             if std::ptr::eq(*at, s) {
                 std::mem::swap(before, &mut self.assigned);
@@ -83,7 +84,7 @@ impl See<'_> for Changed {
         }
     }
 
-    fn after_stmt(&mut self, s: &Stmt, locals: &HashSet<String>) {
+    fn after_stmt(&mut self, s: &Stmt, locals: &QuickSet<String>) {
         match s {
             Stmt::Assign { name, line, .. } | Stmt::Store { name, line, .. }
                 if !locals.contains(name) =>
@@ -111,14 +112,14 @@ impl See<'_> for Changed {
                 let (_, other) = self
                     .sides
                     .pop()
-                    .unwrap_or((std::ptr::null(), HashSet::new()));
+                    .unwrap_or((std::ptr::null(), QuickSet::default()));
                 self.assigned.extend(other);
             }
             _ => {}
         }
     }
 
-    fn expr(&mut self, e: &Expr, locals: &HashSet<String>) -> bool {
+    fn expr(&mut self, e: &Expr, locals: &QuickSet<String>) -> bool {
         if let Expr::Var { name, line, .. } = e {
             if !locals.contains(name) {
                 self.met.push((name.clone(), Some(*line)));
@@ -132,10 +133,10 @@ impl See<'_> for Changed {
 }
 
 /// Turns each assignment of a name of the set from outside into one of its slot.
-struct ToSlot(HashSet<String>);
+struct ToSlot(QuickSet<String>);
 
 impl Turn for ToSlot {
-    fn stmt(&mut self, s: &mut Stmt, locals: &HashSet<String>) {
+    fn stmt(&mut self, s: &mut Stmt, locals: &QuickSet<String>) {
         if let Stmt::Assign {
             name, value, line, ..
         } = s
@@ -196,7 +197,7 @@ pub fn undone(
     cases: &mut usize,
 ) -> Stmt {
     let mut seen = Changed::default();
-    see_block(&body, &mut HashSet::new(), &mut seen);
+    see_block(&body, &mut QuickSet::default(), &mut seen);
     let changed = seen.names;
     let slot = |n: &str, copy: Option<usize>| match copy {
         Some(_) => format!("{KEPT}{COPIED}{n}"),
@@ -204,7 +205,7 @@ pub fn undone(
     };
     let straight = changed.iter().filter(|(_, copy)| copy.is_none());
     let mut slots = ToSlot(straight.map(|(n, _)| n.clone()).collect());
-    turn_block(&mut body, &mut HashSet::new(), &mut slots);
+    turn_block(&mut body, &mut QuickSet::default(), &mut slots);
 
     let copied = || changed.iter().filter(|(_, copy)| copy.is_some());
     if copied().next().is_some() {

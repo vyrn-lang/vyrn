@@ -10,8 +10,8 @@
 //! whose module holds the code, so a call, a copy or a release of another entry's value
 //! goes to the host ([`IMPORTS`]), which calls the export of that entry's module.
 
-use std::collections::HashMap;
 use vyrn_frontend::ast::Type;
+use vyrn_frontend::hash::QuickMap;
 
 /// The import module of an entry: `memory`, and `call(name, length, tag, at)`, which calls
 /// the export `name` of the entry that `tag` names. Its arguments lie at `at`, one every
@@ -40,7 +40,7 @@ pub struct Link {
     /// Where its statics begin, a multiple of 16.
     pub base: u32,
     /// The address of each module state an earlier entry holds, by linked name.
-    pub held: HashMap<String, u32>,
+    pub held: QuickMap<String, u32>,
 }
 
 /// What an entry leaves for the next.

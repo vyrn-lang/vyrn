@@ -5,7 +5,7 @@
 //! `vyrn-codegen` and the driver's host, and a unit test reaching for them compiles a
 //! second copy of this crate.
 
-use std::collections::HashMap;
+use vyrn_frontend::hash::QuickMap;
 use vyrn_genwasm::engine;
 
 mod common;
@@ -208,7 +208,7 @@ fn main() -> Int64 {{
 import {{ print }} from \"std/io\"\n",
         source.replace("fn main()", "fn vyrnTestMain()")
     );
-    let files: HashMap<String, String> = STD
+    let files: QuickMap<String, String> = STD
         .iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
@@ -270,7 +270,7 @@ import {{ print }} from \"std/io\"\n",
 /// the refusal name it.
 fn run_without(missing: &str, source: &str) -> Result<i64, String> {
     scratch();
-    let files: HashMap<String, String> = STD
+    let files: QuickMap<String, String> = STD
         .iter()
         .filter(|(k, _)| *k != missing)
         .map(|(k, v)| (k.to_string(), v.to_string()))

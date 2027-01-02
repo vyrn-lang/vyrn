@@ -7,7 +7,7 @@
 //! copy is a read of the original, so the name becomes a borrow of it and its releases go.
 //! No row moves, so nothing the program shows does.
 
-use std::collections::{HashMap, HashSet};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{Capability, Type};
 use vyrn_frontend::core::check::{Flow, Guard};
@@ -40,7 +40,7 @@ pub(super) fn in_place(body: &Body, world: &World) -> Option<Body> {
         in_list(&b.stmts, &owners, &kept, world, &mut found);
         // The copy of a copy waits until the first is a borrow: its original is then
         // the first one's.
-        let names: HashSet<Name> = found.iter().map(|c| c.name).collect();
+        let names: QuickSet<Name> = found.iter().map(|c| c.name).collect();
         found.retain(|c| {
             let root = c.of.root().and_then(|n| owners.owner(n));
             root.is_some_and(|n| !names.contains(&n))
@@ -62,9 +62,9 @@ pub(super) fn in_place(body: &Body, world: &World) -> Option<Body> {
 
 /// The copies no row hands on, stores or returns whole: the only ones worth a closer
 /// look.
-fn kept(body: &Body, world: &World) -> HashSet<Name> {
+fn kept(body: &Body, world: &World) -> QuickSet<Name> {
     let made = rows(&body.stmts).filter_map(|(s, _)| Some(copied(s, body, world)?.name));
-    let mut kept: HashSet<Name> = made.collect();
+    let mut kept: QuickSet<Name> = made.collect();
     if kept.is_empty() {
         return kept;
     }
@@ -89,7 +89,7 @@ fn kept(body: &Body, world: &World) -> HashSet<Name> {
 fn in_list(
     list: &[St],
     owners: &Owners,
-    kept: &HashSet<Name>,
+    kept: &QuickSet<Name>,
     world: &World,
     found: &mut Vec<Copied>,
 ) {
@@ -107,12 +107,12 @@ fn in_list(
 struct Owners<'a> {
     body: &'a Body,
     /// What the row that binds a borrow reads, `None` where a row stores into it.
-    reads: HashMap<Name, Option<Name>>,
+    reads: QuickMap<Name, Option<Name>>,
 }
 
 impl Owners<'_> {
     fn of(body: &Body) -> Owners<'_> {
-        let mut reads = HashMap::new();
+        let mut reads = QuickMap::default();
         for (s, _) in rows(&body.stmts) {
             match s {
                 St::Let(n, Rhs::Read(p)) if body.names[n.index()].borrow => {
@@ -243,16 +243,16 @@ fn unchanged(c: &Copied, used: &[St], owners: &Owners) -> bool {
 /// The names through which a copy is read.
 struct Lent {
     /// The copy, and each borrow of all of it.
-    whole: HashSet<Name>,
+    whole: QuickSet<Name>,
     /// Those, and each borrow of a part.
-    all: HashSet<Name>,
+    all: QuickSet<Name>,
 }
 
 impl Lent {
     fn of(n: Name) -> Lent {
         Lent {
-            whole: HashSet::from([n]),
-            all: HashSet::from([n]),
+            whole: QuickSet::from_iter([n]),
+            all: QuickSet::from_iter([n]),
         }
     }
 
@@ -345,7 +345,7 @@ fn closes(rhs: &Rhs) -> bool {
 
 /// Makes the copy `c` a borrow of its original.
 fn borrow(body: &mut Body, c: Copied) {
-    let mut whole = HashSet::from([c.name]);
+    let mut whole = QuickSet::from_iter([c.name]);
     for (s, _) in rows(&body.stmts) {
         match s {
             St::Let(n, Rhs::Read(Place::Name(m))) if whole.contains(m) => _ = whole.insert(*n),
