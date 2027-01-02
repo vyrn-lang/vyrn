@@ -544,11 +544,11 @@ fn themeOpen(value: String) -> Bool {
     return closes.length > 0
 }
 
-/// The properties the `var()` calls of `value` name.
+/// The properties the `var()` calls of `value` name. CSS reads `VAR(` as `var(`.
 fn themeUses(value: String) -> Array<String> {
     let mut out: Array<String> = []
     let mut first = true
-    for part in value.split("var(") {
+    for part in value.toLower().split("var(") {
         if first == false {
             let mut end = 0
             for b in bytes(part) {
@@ -672,7 +672,7 @@ test "a token reads no property of an axis" {
 }
 
 test "every var() of a value is found" {
-    assertEq(String.join(themeUses("calc(var(--a) + var( --b , 2px))"), " "), "--a --b")
+    assertEq(String.join(themeUses("calc(var(--a) + VAR( --b , 2px))"), " "), "--a --b")
 }
 
 test "contrast is WCAG's" {
