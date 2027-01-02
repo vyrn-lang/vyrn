@@ -194,7 +194,8 @@ fn inkHtml(src: String, inks: Array<Ink>) -> String
 ```
 
 `src` as HTML, each of `inks` in a `<span>` with its class. No span crosses a line, so
-each line is balanced markup.
+each line is balanced markup. Of an ink, what an earlier one covers has no second span, and one
+whose role is none has no colour.
 
 ## inkHtmlBetween
 

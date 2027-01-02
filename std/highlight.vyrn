@@ -1116,7 +1116,8 @@ fn putEscaped(out: modify Array<UInt8>, src: String, from: Int64, stop: Int64) {
 }
 
 /// `src` as HTML, each of `inks` in a `<span>` with its class. No span crosses a line, so
-/// each line is balanced markup.
+/// each line is balanced markup. Of an ink, what an earlier one covers has no second span, and one
+/// whose role is none has no colour.
 export fn inkHtml(src: String, inks: Array<Ink>) -> String {
     return inkHtmlBetween(src, inks, 0, src.byteLength)
 }
@@ -1135,6 +1136,11 @@ export fn inkHtmlBetween(src: String, inks: Array<Ink>, begin: Int64, end: Int64
         let ink = inks[i]
         let start = wholeAt(src, if ink.start < at { at } else { ink.start }, stop)
         let end = wholeAt(src, if ink.stop < stop { ink.stop } else { stop }, stop)
+        i = i + 1
+        // An ink made by hand can lie before the last one, or have a role that is none.
+        if end <= start || ink.role <= 0 || ink.role >= classes.length {
+            continue
+        }
         putEscaped(out, src, at, start)
         out.append(bytes("<span class=\""))
         out.append(bytes(classes[ink.role]))
@@ -1142,7 +1148,6 @@ export fn inkHtmlBetween(src: String, inks: Array<Ink>, begin: Int64, end: Int64
         putEscaped(out, src, start, end)
         out.append(bytes("</span>"))
         at = end
-        i = i + 1
     }
     putEscaped(out, src, at, stop)
     return String.fromBytesOr(out, "")
@@ -1816,4 +1821,21 @@ test "an ink that ends inside a character takes all of it" {
         "<span class=\"n\">\u{e9}</span>a",
     )
     assertEq(inkHtmlBetween("\u{e9}a", [], 1, 3), "a")
+}
+
+test "inks made by hand write each character once" {
+    let src = "abcdef"
+    let cases: Array<Array<Ink>> = [
+        [Ink { start: 0, stop: 2, role: 99 }, Ink { start: 2, stop: 3, role: 0 - 1 }],
+        [Ink { start: 3, stop: 5, role: 1 }, Ink { start: 0, stop: 4, role: 2 }],
+        [Ink { start: 5, stop: 2, role: 1 }, Ink { start: 2, stop: 90, role: 2 }],
+        [Ink { start: 0 - 5, stop: 2, role: 1 }, Ink { start: 2, stop: 2, role: 1 }],
+    ]
+    for inks in cases {
+        let mut seen = ""
+        for part in inkHtml(src, inks).split("<") {
+            seen = seen + part.substring((part.indexOf(">") ?? 0 - 1) + 1, part.byteLength)
+        }
+        assertEq(seen, src)
+    }
 }
