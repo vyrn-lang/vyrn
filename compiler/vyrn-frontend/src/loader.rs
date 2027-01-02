@@ -1652,6 +1652,7 @@ runtime_calls! {
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
     map_probe = "mapProbe" (Addr, I32, I32, I32) -> (I32) for ["Map"];
+    map_own_hash = "mapOwnHash" (I64) -> (I32) for ["Map"];
     /// `_start` calls it first, where the program reaches `mapFind` or one of [`hashers`].
     draw_secret = "drawSecret" () -> () for ["Map", "hash"];
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`

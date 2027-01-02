@@ -11129,10 +11129,7 @@ impl<'p> Fn_<'_, 'p> {
         let ks = mk.stride(self.cx.width);
         let (s, ent, cand) = (b.local(ValType::I32), b.local(ValType::I32), b.addr_local());
         self.call_key_impl(m, b, prelude::Role::Hashable, key_t, &[k], line)?;
-        // As `std/runtime`'s `mapStored` makes it.
-        b.ins(&Instruction::I32WrapI64);
-        b.ins(&Instruction::I32Const(i32::MIN));
-        b.ins(&Instruction::I32Or);
+        b.ins(&Instruction::Call(self.cx.rt.map_own_hash));
         b.ins(&Instruction::LocalTee(idx));
         b.ins(&Instruction::LocalSet(s));
         // A map that never grew has no index to probe.

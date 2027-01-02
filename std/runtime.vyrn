@@ -907,6 +907,12 @@ fn mapStored(h: UInt64) -> Int32 {
     return Int32(UInt32(h) | 0x8000_0000)
 }
 
+/// `map_own_hash`: what a key type's own `hash` answers, as the index stores it. An impl may
+/// leave its low bits alike, and those pick the bucket, so this hashes the answer as an integer.
+export fn mapOwnHash(h: UInt64) -> Int32 {
+    return mapStored(hashInt64V(Int64(h)))
+}
+
 /// Names position `i`, whose hash is `h`, in the first empty of the `nb` buckets
 /// after its hash.
 fn mapPut(idx: Addr, nb: Int32, h: Int32, i: Int32) {

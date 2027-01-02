@@ -97,6 +97,15 @@ fn member(i: Int64, pairs: Array<Array<String>>) -> Member {
     return Member { team: 1, name: name }
 }
 
+/// A key whose own `hash` tells keys apart in its high bits alone.
+type Tall = { n: Int64, name: String }
+
+impl Hashable for Tall {
+    fn hash(self) -> UInt64 {
+        return UInt64(self.n) << 40
+    }
+}
+
 /// The best of three times a map takes to hold `keys` and find each again, in nanoseconds.
 fn spent<K: Hashable + Copy>(keys: Array<K>) -> Int64 {
     let mut best: Int64 = 9223372036854775807
@@ -118,9 +127,9 @@ fn spent<K: Hashable + Copy>(keys: Array<K>) -> Int64 {
     return best
 }
 
-fn judge<K: Hashable + Copy>(name: String, chosen: Array<K>, plain: Array<K>) {
+fn judge(name: String, chosen: Int64, plain: Int64) {
     // A table that puts the 8,192 keys in one run takes hundreds of times as long.
-    print(name + (if spent(chosen) < 20 * spent(plain) { ": held" } else { ": slow" }))
+    print(name + (if chosen < 20 * plain { ": held" } else { ": slow" }))
 }
 
 fn main() -> Int64 {
@@ -134,6 +143,7 @@ fn main() -> Int64 {
     let mut f: Array<Row> = []
     let mut g: Array<Member> = []
     let mut h: Array<Member> = []
+    let mut t: Array<Tall> = []
     for i in 0..n {
         a.push(undone(i))
         b.push(i * 7919)
@@ -144,11 +154,13 @@ fn main() -> Int64 {
         row.last = i * 7919
         f.push(row)
         g.push(member(i, all))
+        t.push(Tall { n: i, name: "\{i}" })
         h.push(Member { team: i, name: all[0][0] + "\{i}" })
     }
-    judge("integers", a, b)
-    judge("words that take a step back", c, d)
-    judge("words that differ in top bits", e, f)
-    judge("records with a text", g, h)
+    judge("integers", spent(a), spent(b))
+    judge("words that take a step back", spent(c), spent(d))
+    judge("words that differ in top bits", spent(e), spent(f))
+    judge("records with a text", spent(g), spent(h))
+    judge("records with a hash of their own", spent(t), spent(h))
     return 0
 }

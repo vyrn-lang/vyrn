@@ -20,7 +20,8 @@ fn chosen_keys_take_a_map_no_longer_than_plain_ones() {
             (norm(&out.stdout), norm(&out.stderr)),
             (
                 "integers: held\nwords that take a step back: held\n\
-                 words that differ in top bits: held\nrecords with a text: held\n"
+                 words that differ in top bits: held\nrecords with a text: held\n\
+                 records with a hash of their own: held\n"
                     .to_string(),
                 String::new()
             )
