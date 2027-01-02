@@ -251,7 +251,7 @@ fn on_stack<T: Target>(params: &[ValType]) -> Result<usize, String> {
 pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
     let (mut locals, ops) = inline::body(m, k)?;
-    let ops = once(ops, &mut locals, ty.params().len());
+    let ops = once(ops, &mut locals, ty.params().len(), |f| m.reads(f));
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
     let ops = sink(ops, locals.len(), ty.params().len());

@@ -718,8 +718,8 @@ impl Mix {
         if deep > 0 && self.1 > 0 && self.below(8) == 0 {
             self.value(f, deep - 1);
             self.value(f, deep - 1);
-            // `long`, which no call has in its place.
-            f.instruction(&I::Call(3));
+            // Functions that no call has in its place: `long` and `reading`.
+            f.instruction(&I::Call(3 + self.below(2) as u32));
             return;
         }
         match self.below(if deep > 0 { 9 } else { 3 }) {
@@ -1239,6 +1239,9 @@ fn module() -> Cases {
     .map(|v| Shape::Constant(1, v));
     // The first case has the index 3.
     add("a long function".into(), long());
+    add("a function that only reads".into(), reading());
+    add("calls that only read".into(), asked());
+    add("a dropped call that fails".into(), dropped());
     for known in [-1, 0, 7, 99, 100, 1 << 40] {
         add(format!("a long function of {known}"), calls(3, known));
     }
@@ -1319,6 +1322,74 @@ fn long() -> Function {
             .instruction(&I::LocalSet(2));
     }
     f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// The first argument for which [`reading`] ends the program.
+const ENDS: i64 = 0x7777;
+
+/// A function that no call has in its place and that gives a sum of what the memory holds.
+fn reading() -> Function {
+    let mut f = Function::new([(1, I64)]);
+    f.instruction(&I::LocalGet(0))
+        .instruction(&I::I64Const(ENDS))
+        .instruction(&I::I64Eq)
+        .instruction(&I::If(BlockType::Empty))
+        .instruction(&I::Unreachable)
+        .instruction(&I::End);
+    for k in 0..40 {
+        f.instruction(&I::LocalGet(k % 2))
+            .instruction(&I::I32WrapI64)
+            .instruction(&I::I32Const(8))
+            .instruction(&I::I32And)
+            .instruction(&I::I64Load(arg(64 + 8 * u64::from(k / 2 % 2))))
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(i64::from(k) * 91 + 3))
+            .instruction(&I::I64Mul)
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2));
+    }
+    f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// The same call of [`reading`] three times, with a store before the last, and one with its
+/// arguments the other way round.
+fn asked() -> Function {
+    let mut f = Function::new([]);
+    let call = |f: &mut Function, a: u32| {
+        f.instruction(&I::LocalGet(a))
+            .instruction(&I::LocalGet(1 - a))
+            .instruction(&I::Call(4));
+    };
+    f.instruction(&I::I32Const(64))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::I64Store(arg(0)));
+    call(&mut f, 0);
+    for a in [0, 1] {
+        call(&mut f, a);
+        f.instruction(&I::I64Const(31))
+            .instruction(&I::I64Mul)
+            .instruction(&I::I64Add);
+    }
+    f.instruction(&I::I32Const(64))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Store(arg(0)));
+    call(&mut f, 0);
+    f.instruction(&I::I64Xor).instruction(&I::End);
+    f
+}
+
+/// A call of [`reading`] that ends the program, though nothing reads what it gives.
+fn dropped() -> Function {
+    let mut f = Function::new([]);
+    for _ in 0..2 {
+        f.instruction(&I::I64Const(ENDS))
+            .instruction(&I::LocalGet(1))
+            .instruction(&I::Call(4))
+            .instruction(&I::Drop);
+    }
+    f.instruction(&I::LocalGet(0)).instruction(&I::End);
     f
 }
 

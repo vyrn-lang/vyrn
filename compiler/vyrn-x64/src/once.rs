@@ -58,6 +58,8 @@ macro_rules! operations {
             GlobalGet,
             /// Whether a value is other than 0.
             Holds,
+            /// What a function gives that only reads.
+            Call,
         }
 
         fn value(op: &Operator) -> Option<(Kind, u8, ValType, u32)> {
@@ -656,10 +658,14 @@ fn ends(ops: &[Operator]) -> Vec<u32> {
 
 /// `ops` without the work done twice. `locals` takes the locals that keep a value longer.
 /// The first `params` hold a value at the start, the others 0.
+///
+/// `reads` gives for a function that only reads how many arguments it takes, at most two, and
+/// its type: it gives the same for the same arguments until the memory changes.
 pub fn once<'a>(
     ops: Vec<Operator<'a>>,
     locals: &mut Vec<ValType>,
     params: usize,
+    reads: impl Fn(u32) -> Option<(usize, ValType)>,
 ) -> Vec<Operator<'a>> {
     let ends = ends(&ops);
     let memory = locals.len() as u32;
@@ -670,6 +676,7 @@ pub fn once<'a>(
             Operator::LocalSet { local_index } | Operator::LocalTee { local_index } => {
                 writes.push((at as u32, *local_index));
             }
+            Operator::Call { function_index } if reads(*function_index).is_some() => {}
             _ if touches(op) => writes.push((at as u32, memory)),
             _ => {}
         }
@@ -820,6 +827,38 @@ pub fn once<'a>(
             s.stored(op, a.n, v.n, offset, bytes, here);
             s.clean = here + 1;
             continue;
+        }
+        if let Operator::Call { function_index } = op {
+            if let Some((takes, ty)) = reads(*function_index) {
+                let b = if takes > 1 { s.pop() } else { NOTHING };
+                let a = if takes > 0 { s.pop() } else { NOTHING };
+                let from = match takes {
+                    0 => Some(here),
+                    1 => a.from,
+                    _ => b.from.and(a.from),
+                };
+                let state = s.now[memory as usize];
+                let (a, b) = ([0, a.n][takes.min(1)], [0, b.n][takes / 2]);
+                let key = (
+                    Kind::Call,
+                    a,
+                    b,
+                    u64::from(*function_index) << 32 | u64::from(state),
+                );
+                let new = !s.known.contains_key(&key);
+                let v = Value {
+                    from,
+                    work: WORTH,
+                    ..NOTHING
+                };
+                s.make(key, ty, v, here);
+                if new {
+                    // It may end the program, or never end, so it is not left out.
+                    s.stack.last_mut().expect("a value").from = None;
+                    s.leave = here;
+                }
+                continue;
+            }
         }
         let whole = match op {
             Operator::I32Const { value } => Some((false, i64::from(*value as u32))),
@@ -1046,6 +1085,11 @@ fn folded(k: Kind, a: i64, b: i64) -> Option<i64> {
         I32GeU | I64GeU => i64::from(ua >= ub),
         _ => return None,
     })
+}
+
+/// Whether `op` may change the memory or a global.
+pub fn writes(op: &Operator) -> bool {
+    store(op).is_some() || touches(op)
 }
 
 /// Whether `op`, which is no store, may change the memory or a global.
@@ -1331,4 +1375,36 @@ fn write<'a>(
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A call that only reads is made again after a write alone, and is made though nothing
+    /// reads what it gives, since it may end the program.
+    #[test]
+    fn a_call_that_only_reads_is_made_once() {
+        let call = Operator::Call { function_index: 7 };
+        let write = Operator::GlobalSet { global_index: 0 };
+        let calls = |between: &[Operator<'static>], reads: bool| {
+            let twice = [Operator::I64Add, Operator::Drop, Operator::End];
+            let ops = [
+                std::slice::from_ref(&call),
+                between,
+                std::slice::from_ref(&call),
+                &twice,
+            ]
+            .concat();
+            let reads = |_| reads.then_some((0, ValType::I64));
+            let left = once(ops, &mut vec![ValType::I64], 0, reads);
+            left.iter()
+                .filter(|op| matches!(op, Operator::Call { .. }))
+                .count()
+        };
+        let writes = [Operator::I32Const { value: 1 }, write];
+        assert_eq!(calls(&[], true), 1);
+        assert_eq!(calls(&writes, true), 2);
+        assert_eq!(calls(&[], false), 2);
+    }
 }

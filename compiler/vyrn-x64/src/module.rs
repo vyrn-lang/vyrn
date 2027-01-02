@@ -28,6 +28,8 @@ pub struct Module<'a> {
     /// The functions after those of the file: each is one of them with some of its arguments
     /// known. By that function and the arguments, its place.
     pub given: Given,
+    /// Whether each only reads ([`Module::reads`]).
+    pub readers: Vec<bool>,
     /// Each of them that may stand in its callers.
     pub small: Vec<Option<Small<'a>>>,
     pub globals: Vec<Global>,
@@ -48,6 +50,7 @@ impl<'a> Module<'a> {
             funcs: Vec::new(),
             bodies: Vec::new(),
             given: Given::default(),
+            readers: Vec::new(),
             small: Vec::new(),
             globals: Vec::new(),
             wide: false,
@@ -123,6 +126,7 @@ impl<'a> Module<'a> {
                 _ => {}
             }
         }
+        m.readers = inline::readers(&m)?;
         m.small = inline::called_once(&m)?
             .into_iter()
             .enumerate()
@@ -130,6 +134,14 @@ impl<'a> Module<'a> {
             .collect::<Result<_, _>>()?;
         inline::specialize(&mut m)?;
         Ok(m)
+    }
+
+    /// How many arguments the function `index` takes and what it gives, if it only reads: it
+    /// gives the same for the same arguments until the memory changes.
+    pub fn reads(&self, index: u32) -> Option<(usize, ValType)> {
+        let k = (index as usize).checked_sub(self.imports.len())?;
+        let ty = self.func_type(index);
+        (self.readers.get(k)?).then(|| (ty.params().len(), ty.results()[0]))
     }
 
     /// The type of the function `index`, an import or the module's own.

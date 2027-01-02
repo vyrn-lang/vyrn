@@ -7,7 +7,7 @@
 
 use crate::choose::start;
 use crate::module::Module;
-use crate::once::once;
+use crate::once::{once, writes};
 use crate::tidy::tidy;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
@@ -180,7 +180,7 @@ fn short<'a>(
     }
     let mut locals = locals(ty.params(), body)?;
     let params = ty.params().len();
-    let ops = once(ops, &mut locals, params);
+    let ops = once(ops, &mut locals, params, |f| m.reads(f));
     let ops = tidy(ops, locals.len(), params);
     Ok(Some((locals, ops)))
 }
@@ -440,4 +440,47 @@ pub fn called_once(m: &Module) -> Result<Vec<bool>, String> {
         }
     }
     Ok(once)
+}
+
+/// For each function whether it only reads: it changes no memory and no global, and calls
+/// only such functions, unless to end the program.
+pub fn readers(m: &Module) -> Result<Vec<bool>, String> {
+    let bad = |e: wasmparser::BinaryReaderError| e.to_string();
+    let own = |index: u32| (index as usize).checked_sub(m.imports.len());
+    let mut all = Vec::new();
+    // For each function, who calls it.
+    let mut callers: Vec<Vec<usize>> = vec![Vec::new(); m.bodies.len()];
+    for (k, body) in m.bodies.iter().enumerate() {
+        let ty = &m.types[m.funcs[k] as usize];
+        let mut reads = ty.params().len() <= 2 && ty.results().len() == 1;
+        let mut ops = body
+            .get_operators_reader()
+            .map_err(bad)?
+            .into_iter()
+            .peekable();
+        while let Some(op) = ops.next().filter(|_| reads) {
+            let op = op.map_err(bad)?;
+            if let Operator::Call { function_index } = op {
+                if matches!(ops.peek(), Some(Ok(Operator::Unreachable))) {
+                    continue;
+                }
+                match own(function_index) {
+                    Some(f) => callers[f].push(k),
+                    None => reads = false,
+                }
+            } else if writes(&op) {
+                reads = false;
+            }
+        }
+        all.push(reads);
+    }
+    let mut wrong: Vec<usize> = (0..all.len()).filter(|k| !all[*k]).collect();
+    while let Some(f) = wrong.pop() {
+        for k in std::mem::take(&mut callers[f]) {
+            if std::mem::take(&mut all[k]) {
+                wrong.push(k);
+            }
+        }
+    }
+    Ok(all)
 }
