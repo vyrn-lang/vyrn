@@ -191,6 +191,9 @@ fn themeFaults(file: ThemeFile) -> Array<String> {
                 "axes.\{axis}: an axis is lower-case letters and digits, since it names a type",
             )
         }
+        if axis == "theme" {
+            out.push("axes.theme: `data-theme` on `<html>` picks the light or the dark scheme")
+        }
         if let Some(a) = file.axes[axis] {
             if a.values.has(a.default) == false {
                 out.push(
@@ -609,6 +612,16 @@ test "a misspelled contrast is refused" {
         "`contrasts` is no field of a theme, which has `tokens`, `axes` and `contrast`",
     )
     assertEq(themeStray("{\"tokens\":{},\"axes\":{},\"contrast\":[]}").length, 0)
+}
+
+test "an axis leaves `data-theme` to the scheme" {
+    let faults = themeFaults(themeOf(
+        "{\"tokens\":{},\"axes\":{\"theme\":{\"default\":\"dark\",\"values\":{\"dark\":{\"--a\":\"1px\"}}}}}",
+    ))
+    assertEq(
+        String.join(faults, "\n"),
+        "axes.theme: `data-theme` on `<html>` picks the light or the dark scheme",
+    )
 }
 
 test "a property has one axis" {
