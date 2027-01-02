@@ -119,6 +119,21 @@ fn a_reserved_word_that_names_a_field_runs_its_tests() {
     assert!(text.contains("3 passed, 0 failed"), "{text}");
 }
 
+/// A `?` hands on a failure of fewer kinds as one of more, a record as one with fewer fields, and
+/// both also to a type's own `Fallible`.
+#[test]
+fn a_question_mark_widens_a_failure_runs_its_tests() {
+    let out = vyrn()
+        .arg("test")
+        .arg("a_question_mark_widens_a_failure.vyrn")
+        .current_dir(check_dir())
+        .output()
+        .expect("run vyrn test");
+    let text = norm(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("4 passed, 0 failed"), "{text}");
+}
+
 /// A projection of a type's own `impl` lends a part: a loop walks it, a call borrows it, and a
 /// function of its name stays another thing.
 #[test]
