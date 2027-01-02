@@ -13027,7 +13027,7 @@ impl StoredFnEffects {
 }
 
 /// Whether two collected fn signatures could describe the same stored value:
-/// structural equality where a `Type::Param` matches anything, because a
+/// structural equality where a parameter, of a type or a size, matches anything, because a
 /// generic function's signatures are collected before substitution.
 pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
     if param_head(a).is_some() || param_head(b).is_some() {
@@ -13066,6 +13066,27 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
             let (x1, x2) = crate::types::result_payloads(a).expect("Result payloads");
             let (y1, y2) = crate::types::result_payloads(b).expect("Result payloads");
             fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2)
+        }
+        (Type::Record(x), Type::Record(y)) => {
+            x.len() == y.len()
+                && (x.iter().zip(y)).all(|(x, y)| x.name == y.name && fn_sigs_match(&x.ty, &y.ty))
+        }
+        (Type::Enum(x), Type::Enum(y)) => {
+            let same = |x: &EnumVariant, y: &EnumVariant| {
+                x.name == y.name
+                    && x.payload.len() == y.payload.len()
+                    && (x.payload.iter().zip(&y.payload)).all(|(x, y)| fn_sigs_match(x, y))
+            };
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Type::App(f, x), Type::App(g, y)) if f == g && x.len() == y.len() => {
+            x.iter().zip(y.iter()).all(|(x, y)| match (x, y) {
+                (Arg::Type(x), Arg::Type(y)) => fn_sigs_match(x, y),
+                (Arg::Const(x), Arg::Const(y)) => {
+                    x == y || x.mentions_param() || y.mentions_param()
+                }
+                _ => x == y,
+            })
         }
         _ => a == b,
     }
