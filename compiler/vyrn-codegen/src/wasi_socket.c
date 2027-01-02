@@ -541,6 +541,13 @@ static int op_write(struct op* q, struct span b) {
     return wait_for(q, h->s, POLLOUT);
 }
 
+/* Says that no more bytes follow, once the writes that wait are out. */
+static int op_finish(struct op* q) {
+    int how = op_write(q, (struct span){(const uint8_t*)"", 0});
+    struct held* h = find(q->of, STREAM);
+    return how == OP_WAITS || !h || !shutdown(h->s, SHUT_SEND) ? how : (q->reply.n = 0, failed(q));
+}
+
 /* Sends the bytes of `b`, then reads what the other side says to them, or `late`
    after `ms` without a byte. The read counts from the last byte sent. */
 static int op_exchange(struct op* q, size_t ms, struct span b) {
@@ -719,11 +726,7 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
     if (is(f[0], "receive")) return op_receive(q);
     if (nf > 4 && is(f[0], "send")) return op_send(q, f);
     if (is(f[0], "close")) return op_close(q);
-    if (is(f[0], "finish")) {
-        struct held* h = find(q->of, STREAM);
-        if (!h) return gone(q);
-        return shutdown(h->s, SHUT_SEND) ? failed(q) : ok(q);
-    }
+    if (is(f[0], "finish")) return op_finish(q);
     return refuse(q, "other", "no such operation");
 }
 

@@ -328,3 +328,49 @@ fn main() -> Int64 {
         "0\n",
     );
 }
+
+/// `finish` comes after the writes that wait: the other side reads them whole, then the end.
+#[test]
+fn a_finish_cuts_no_write_off() {
+    both_say(
+        "net-finish",
+        r#"import { print } from "std/io"
+import { Connection, Listener, NetError, Socket } from "std/sockets"
+import { join, sleep } from "std/task"
+import { Duration } from "std/time/duration"
+let mut ends: Array<Connection> = []
+fn write(n: Int64) -> String {
+    return match await ends[0].write(bytes("w".repeat(n))) {
+        Ok(_) => "written",
+        Err(e) => "\{e}",
+    }
+}
+fn finish() -> String {
+    return match await ends[0].finish() {
+        Ok(_) => "finished",
+        Err(e) => "\{e}",
+    }
+}
+fn run() -> Result<Bool, NetError> {
+    let l = await Listener.open("127.0.0.1", 0)?
+    ends.push(await Connection.open("127.0.0.1", l.port)?)
+    let far = await l.accept()?
+    let w = fork write(30000000)
+    await sleep(Duration.millis(20))
+    let f = fork finish()
+    print((await far.readExactly(30000000)?).length)
+    print((await far.read(1)?).length)
+    print("\{await join(w)}, \{await join(f)}")
+    return Ok(true)
+}
+fn main() -> Int64 {
+    match await run() {
+        Ok(_) => print("done"),
+        Err(e) => print("\{e}"),
+    }
+    return 0
+}
+"#,
+        "30000000\n0\nwritten, finished\ndone\n",
+    );
+}

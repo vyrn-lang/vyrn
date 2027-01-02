@@ -161,6 +161,15 @@ pub enum Undo {
     Tls(u64),
 }
 
+/// What follows a write that is out.
+pub enum After {
+    Nothing,
+    /// The other side has this time to answer the bytes: an exchange goes on as a read.
+    Answer(Duration),
+    /// No more bytes.
+    End,
+}
+
 /// An operation that began: what it still has to do.
 pub enum Act {
     Connect(Socket, SockAddr),
@@ -182,9 +191,7 @@ pub enum Act {
         ticket: u64,
         /// When it ends if no byte moved.
         end: Option<Instant>,
-        /// The time the other side has to answer these bytes: an exchange goes on
-        /// as a read.
-        then: Option<Duration>,
+        then: After,
     },
     Receive(u64),
     /// Reads a closed connection to its end: a client that still sends, such as
@@ -444,7 +451,7 @@ impl Sockets {
                     sent: 0,
                     ticket: 0,
                     end: None,
-                    then: Some(Duration::from_millis(text(2).parse().unwrap_or(0))),
+                    then: After::Answer(Duration::from_millis(text(2).parse().unwrap_or(0))),
                 })
             }
             "enough" => done(match self.open.get_mut(&n) {
@@ -461,7 +468,7 @@ impl Sockets {
                 sent: 0,
                 ticket: 0,
                 end: None,
-                then: None,
+                then: After::Nothing,
             }),
             "receive" => self.go(Act::Receive(n)),
             "send" => done(match self.open.get(&n) {
@@ -475,12 +482,14 @@ impl Sockets {
                 }
                 _ => Err(closed()),
             }),
-            "finish" => done(match self.open.get(&n) {
-                Some(Handle::Stream(s)) => {
-                    let ended = s.socket.shutdown(Shutdown::Write);
-                    ended.map(|()| ok()).map_err(|e| failed(&e))
-                }
-                _ => Err(closed()),
+            // Once the writes that wait are out.
+            "finish" => self.go(Act::Write {
+                conn: n,
+                bytes: Vec::new(),
+                sent: 0,
+                ticket: 0,
+                end: None,
+                then: After::End,
             }),
             "close" => self.close(n),
             "front" => Step::done(self.front(n, &text(2), &text(3))),
@@ -660,15 +669,19 @@ impl Sockets {
                     if !s.writes.is_empty() {
                         self.turns.push(conn);
                     }
-                    if let (Some(limit), true) = (then, sent == bytes.len()) {
-                        return self.go(Act::Read {
+                    return match then {
+                        After::Answer(limit) if sent == bytes.len() => self.go(Act::Read {
                             conn,
                             most: MOST,
                             request: true,
                             end: Some(Instant::now() + limit),
-                        });
-                    }
-                    return Step::done(said);
+                        }),
+                        After::End => Step::done(match s.socket.shutdown(Shutdown::Write) {
+                            Ok(()) => said,
+                            Err(e) => failed(&e),
+                        }),
+                        _ => Step::done(said),
+                    };
                 }
                 if ticket == 0 {
                     self.tickets += 1;
