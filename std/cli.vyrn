@@ -34,6 +34,8 @@
 /// - A refinement type is validated by construction: `--port 99999` reaches
 ///   `Port?(99999)`, and its `None` becomes an `Issue` worded from that type's
 ///   `Schema`, so the parser and the program run one check.
+/// - A `where` on the record or on one of its fields is checked by `validate` once
+///   every option is read, and its `Issue` is the one `validate` gives.
 /// - An option's help text is the `///` on its field, or without one the `///`
 ///   above its named type.
 /// - `--help` is a question about argv, not a value in the record: ask it with
@@ -611,13 +613,44 @@ gen fn cliLocal(p: CliPlan) -> Name {
     return name("v" + p.field)
 }
 
+/// The type the text of `p` is read as. A `where` written on the field itself is
+/// left for `validate`.
+gen fn cliRaw(p: CliPlan, t: TypeCode) -> Code {
+    let node = t.info.shape[p.ty]
+    return if node.predicate == "" { t.nodes[p.ty].code } else { vyrn"\{name(node.kind)}" }
+}
+
+/// The type of the field `p` in the record without rules of its own.
+gen fn cliDraft(p: CliPlan, t: TypeCode) -> Code {
+    let raw = cliRaw(p, t)
+    return if p.kind == "free" {
+        vyrn"Array<\{raw}>"
+    } else if p.optional {
+        vyrn"Option<\{raw}>"
+    } else {
+        raw
+    }
+}
+
+/// Whether the record or a field of it has a `where` of its own.
+gen fn cliRuled(t: TypeInfo, plans: Array<CliPlan>) -> Bool {
+    let mut ruled = t.shape[0].predicate != ""
+    for f in t.shape[0].members {
+        ruled = ruled || t.shape[f.args[0]].predicate != ""
+    }
+    for p in plans {
+        ruled = ruled || t.shape[p.ty].predicate != ""
+    }
+    return ruled
+}
+
 /// One field's contribution to the parse: its local, and the reason it may fail.
 gen fn cliEmitField(p: CliPlan, t: TypeCode) -> Code {
     let v = cliLocal(p)
     if p.kind == "flag" {
         return vyrn"let \{v} = cliFlag(r, \{p.field})"
     }
-    let ty = t.nodes[p.ty].code
+    let ty = cliRaw(p, t)
     let free = p.kind == "free"
     let required = !p.optional
     let Some(base) = p.base else {
@@ -675,6 +708,7 @@ gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
     }
     let mut fields: Array<Code> = []
     let mut given: Array<Code> = []
+    let mut drafts: Array<Code> = []
     for p in plans {
         steps.push(cliEmitField(p, code))
         if p.kind == "value" && !p.optional {
@@ -682,9 +716,21 @@ gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
             given.push(vyrn"let Some(\{v}) = \{v} else { return Invalid(iss) }")
         }
         fields.push(vyrn"\{name(p.field)}: \{cliLocal(p)}")
+        drafts.push(vyrn"\{name(p.field)}: \{cliDraft(p, code)}")
     }
+    // A literal of a record with a rule ends the program where the rule fails.
+    let ruled = cliRuled(t, plans)
+    let draft = name("CliDraft" + t.name)
+    let values = join(fields, vyrn", ")
+    let answer = if ruled {
+        vyrn"validate<\{n}>(\{draft} { \{values} })"
+    } else {
+        vyrn"Valid(\{n} { \{values} })"
+    }
+    let record = if ruled { vyrn"type \{draft} = { \{join(drafts, vyrn", ")} }" } else { vyrn"" }
     return vyrn"""
         \{cliEmitSpec(n, plans)}
+        \{record}
         fn parse\{n}(argv: Array<String>) -> Validation<\{n}> {
             let r = readArgv(cliSpec\{n}(), argv)
             let mut iss: Array<Issue> = cliIssues(r)
@@ -693,7 +739,7 @@ gen fn cliCommand(code: TypeCode, iface: ModuleInterface) -> Code {
                 return Invalid(iss)
             }
             \{join(given, vyrn"\n")}
-            return Valid(\{n} { \{join(fields, vyrn", ")} })
+            return \{answer}
         }
         \{cliEmitHelp(n, cliHelpText(t, plans))}
         """

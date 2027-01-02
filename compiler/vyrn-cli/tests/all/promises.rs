@@ -260,3 +260,44 @@ fn main() -> Int64 {
         assert_eq!(said(&mut c), "true\n");
     }
 }
+
+const CLI: &str = r#"import { cli } from "std/cli"
+import { args } from "std/env"
+import { print } from "std/io"
+"#;
+
+/// A command line that breaks a `where` of the record or of a field is an issue.
+#[test]
+fn a_command_line_that_breaks_a_rule_is_an_issue() {
+    let _end = deadline("a_command_line_that_breaks_a_rule_is_an_issue", 120);
+    let dir = scratch("clirules");
+    let src = r#"@cli
+type Range = {
+    from: Int64,
+    to: Int64 where small: value < 100,
+    files: Array<String> where some: value.length > 0,
+} where ordered: from <= to
+
+fn main() -> Int64 {
+    match parseRange(args()) {
+        Valid(r) => print("\{r.from} to \{r.to}"),
+        Invalid(issues) => {
+            for i in issues {
+                print("\{i.path}: \{i.rule}")
+            }
+        }
+    }
+    return 0
+}
+"#;
+    for (args, want) in [
+        (&["--from", "2", "--to", "5", "a"][..], "2 to 5"),
+        (&["--from", "5", "--to", "2", "a"], ": Range.ordered"),
+        (&["--from", "5", "--to", "200", "a"], "to: Range.to.small"),
+        (&["--from", "2", "--to", "5"], "files: Range.files.some"),
+    ] {
+        for mut c in both(&dir, &format!("{CLI}{src}")) {
+            assert_eq!(said(c.args(args)).trim_end(), want, "{args:?}");
+        }
+    }
+}
