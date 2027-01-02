@@ -1,0 +1,116 @@
+/// Reads STL files, which most programs for 3D printing write. They hold triangles and nothing else: no
+/// colors, no names and no unit.
+
+import { assertEq, panic } from "std/assert"
+import { readUInt } from "std/bytes"
+import { Model, ModelCorner, ModelRefused, corner, look, solidModel } from "std/graphics/model"
+import { Vec3, vec3 } from "std/graphics/vector"
+import { float32FromBits } from "std/numbers"
+import { Words } from "./words"
+
+/// Reads the binary or the written form. The file says no unit, so `unit` is how many meters one of its
+/// numbers is. Most files are in millimeters. Many also have `z` up, which a turn of the model corrects.
+export fn readStl(bytes: Array<UInt8>, unit: Float32 = 0.001) -> Result<Model, ModelRefused> {
+    let places = if isBinary(bytes) { binary(bytes) } else { written(bytes)? }
+    if places.length == 0 {
+        return Err(ModelRefused { place: "file", why: "it holds no triangle" })
+    }
+    let mut corners: Array<ModelCorner> = []
+    let mut order: Array<Int32> = []
+    for t in 0..places.length / 3 {
+        let (a, b, c) = (places[t * 3], places[t * 3 + 1], places[t * 3 + 2])
+        // Many programs leave the normal of the file empty, and the triangle has it anyway.
+        let normal = (b - a).cross(c - a)
+        for p in [a, b, c] {
+            order.push(Int32(corners.length))
+            corners.push(corner(p * unit, normal))
+        }
+    }
+    return solidModel(corners, order, [look(vec3(0.6, 0.6, 0.65))])
+}
+
+/// Whether the file is as long as its count of triangles says. Some binary files start with `solid`,
+/// as the written form does, so its first word does not tell.
+fn isBinary(b: Array<UInt8>) -> Bool {
+    return b.length >= 84 && (b.length - 84) / 50 == Int64(readUInt<32>(b, 80))
+}
+
+fn placeAt(b: Array<UInt8>, at: Int64) -> Vec3 {
+    return vec3(
+        float32FromBits(readUInt<32>(b, at)),
+        float32FromBits(readUInt<32>(b, at + 4)),
+        float32FromBits(readUInt<32>(b, at + 8)),
+    )
+}
+
+/// The corners of a binary file, three for each triangle.
+fn binary(b: Array<UInt8>) -> Array<Vec3> {
+    let mut places: Array<Vec3> = []
+    for t in 0..(b.length - 84) / 50 {
+        for k in 0..3 {
+            places.push(placeAt(b, 96 + t * 50 + k * 12))
+        }
+    }
+    return places
+}
+
+/// The corners of a written file: each follows the word `vertex`.
+fn written(b: Array<UInt8>) -> Result<Array<Vec3>, ModelRefused> {
+    let mut words = Words.of(b)
+    let mut places: Array<Vec3> = []
+    if words.next() != Some("solid") {
+        return Err(ModelRefused { place: "file", why: "it is no STL file, or it ends too soon" })
+    }
+    while true {
+        words.nextLine()
+        if words.atEnd() {
+            break
+        }
+        if words.next() == Some("vertex") {
+            let Some(p) = words.place() else {
+                return Err(ModelRefused {
+                    place: words.spot(),
+                    why: "a corner needs three numbers",
+                })
+            }
+            places.push(p)
+        }
+    }
+    if places.length % 3 != 0 {
+        return Err(ModelRefused { place: "file", why: "its last triangle has no three corners" })
+    }
+    return Ok(places)
+}
+
+test "a binary triangle in millimeters" {
+    let mut b: Array<UInt8> = Array.filled(134, UInt8(0))
+    b[80] = 1
+    // 1000.0 as the bits of a Float32, for the x of the second corner.
+    b[110] = 122
+    b[111] = 68
+    let Ok(m) = readStl(b) else { panic("it was not read") }
+    assertEq(m.parts().corners[1].at, vec3(1.0, 0.0, 0.0))
+    assertEq(m.parts().order, [0, 1, 2])
+}
+
+test "a written triangle in meters" {
+    let text = """solid flag
+facet normal 0 0 1
+  outer loop
+    vertex 0 0 0
+    vertex 1e0 0 0
+    vertex 0 -2.5 0
+  endloop
+endfacet
+endsolid flag
+"""
+    let Ok(m) = readStl(text.bytes(), 1.0) else { panic("it was not read") }
+    assertEq(m.parts().corners.map(c -> c.at.y), [0.0, 0.0, -2.5])
+    assertEq(m.parts().corners[0].normal.z, -2.5)
+}
+
+test "a file that is none is refused" {
+    if let Err(e) = readStl("glTF".bytes()) {
+        assertEq("\{e}", "file: it is no STL file, or it ends too soon")
+    }
+}

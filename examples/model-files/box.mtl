@@ -1,0 +1,6 @@
+newmtl card
+Kd 0.7 0.5 0.3
+Ns 10
+newmtl lid
+Kd 0.1 0.3 0.9
+Ns 200
