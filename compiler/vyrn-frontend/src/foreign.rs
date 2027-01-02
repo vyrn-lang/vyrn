@@ -217,6 +217,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         sum: None,
         limit: None,
         released: false,
+        member_only: false,
         library: None,
         line,
     }

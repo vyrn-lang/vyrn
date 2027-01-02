@@ -1238,6 +1238,7 @@ pub(crate) fn field_text<'a>(
             sum: None,
             limit: None,
             released: false,
+            member_only: false,
             library: None,
             base,
             predicate: Some(p),

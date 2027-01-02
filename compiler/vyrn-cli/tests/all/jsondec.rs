@@ -791,3 +791,38 @@ fn a_maps_schema_says_which_keys_it_takes() {
     }
     assert_eq!(said.matches("propertyNames").count(), 3, "{said}");
 }
+
+/// A literal type that only a union names has no constructor and no predicate of its own,
+/// but a generated decoder asks the predicate of each member.
+#[test]
+fn a_member_that_only_a_union_names_is_decoded() {
+    let dir = common::scratch("jsondec-member-only");
+    let src = dir.join("member.vyrn");
+    let program = r#"
+type Method = "GET" | "POST"
+type Level = 1 | 2 | 3
+type Row = { method: Method, level: Level }
+
+fn said(text: String) -> String {
+    return match fromJson<Row>(text) {
+        Valid(row) => toJson(row),
+        Invalid(_) => "refused",
+    }
+}
+
+fn main() -> Int64 {
+    print(said("{\"method\":\"POST\",\"level\":2}"))
+    print(said("{\"method\":\"PUT\",\"level\":2}"))
+    print(said("{\"method\":\"GET\",\"level\":4}"))
+    return 0
+}
+"#;
+    std::fs::write(&src, common::with_imports(program)).unwrap();
+    let out = vyrn().arg("run").arg(&src).output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "{\"method\":\"POST\",\"level\":2}\nrefused\nrefused\n",
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}

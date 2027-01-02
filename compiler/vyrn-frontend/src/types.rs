@@ -2691,6 +2691,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             sum: None,
             limit: None,
             released: false,
+            member_only: false,
             library: None,
             ..d.clone()
         }),

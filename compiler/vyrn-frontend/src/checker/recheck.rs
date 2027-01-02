@@ -675,6 +675,7 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
         proved,
         written,
         released,
+        member_only,
         sum: _,
         library: _,
         doc: _,
@@ -684,7 +685,7 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
     let _ = write!(
         h,
         "{name}|{exported}|{export_to:?}|{module:?}|{type_params:?}|{type_bounds:?}|{base:?}|\
-         {members:?}|{private_fields:?}|{measure:?}|{proved}|{written:?}|{released}|"
+         {members:?}|{private_fields:?}|{measure:?}|{proved}|{written:?}|{released}|{member_only}|"
     );
     clause_text(h, predicate.as_ref());
     clause_text(h, limit.as_ref());

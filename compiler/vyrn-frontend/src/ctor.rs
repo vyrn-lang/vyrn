@@ -123,7 +123,7 @@ pub fn constructors(types: &[TypeDecl], asked: &QuickSet<String>) -> Vec<Functio
         if by_name.get(i + 1).is_some_and(|d| d.name == decl.name) {
             continue;
         }
-        if decl.predicate.is_none() {
+        if decl.predicate.is_none() || decl.member_only {
             continue;
         }
         // A generic record's functions are generic too. A value type (`Key<m>`)
@@ -165,13 +165,19 @@ pub fn constructors(types: &[TypeDecl], asked: &QuickSet<String>) -> Vec<Functio
     out
 }
 
-/// The types whose rules `fns` ask one at a time, by [`rule_name`].
-pub fn asked(fns: &[Function]) -> QuickSet<String> {
+/// The types whose rules `fns`, which a generator wrote, ask one at a time, by
+/// [`rule_name`]. A type of `types` whose whole predicate they call gets one, also where
+/// only a union names it.
+pub fn asked(fns: &[Function], types: &mut [TypeDecl]) -> QuickSet<String> {
     let mut names = Vec::new();
     for f in fns {
         f.body.spelled(&mut names);
     }
-    (names.into_iter())
+    let called: QuickSet<&str> = names.iter().copied().collect();
+    for d in types.iter_mut().filter(|d| d.member_only) {
+        d.member_only = !called.contains(&*pred_name(&d.name));
+    }
+    (names.iter())
         .filter_map(|n| Some(n.strip_prefix(RULE_PREFIX)?.split_once('$')?.1.to_string()))
         .collect()
 }
@@ -296,6 +302,7 @@ pub(crate) fn refinement(
         sum: None,
         limit: None,
         released: false,
+        member_only: false,
         library: None,
         name,
         exported: false,
@@ -830,17 +837,36 @@ pub fn name_unions(program: &mut Program) {
             .map(|d| d.name.clone())
             .collect();
         let mut made: Vec<TypeDecl> = Vec::new();
+        // Those written on their own, and not as a member of a union.
+        let mut alone: QuickSet<String> = QuickSet::default();
         each_written_type(program, &mut |t, _| {
-            let Type::Literal(l) = t else { return };
-            if !l.fits() {
-                return;
+            let mut name = |t: &mut Type| {
+                let Type::Literal(l) = t else { return None };
+                if !l.fits() {
+                    return None;
+                }
+                let n = l.to_string();
+                if known.insert(n.clone()) {
+                    made.push(number(literal_decl(n.clone(), l)));
+                }
+                *t = Type::Named(n.as_str().into());
+                Some(n)
+            };
+            match t {
+                Type::Union(ms) => ms.iter_mut().for_each(|m| _ = name(m)),
+                t => alone.extend(name(t)),
             }
-            let n = l.to_string();
-            if known.insert(n.clone()) {
-                made.push(number(literal_decl(n.clone(), l)));
-            }
-            *t = Type::Named(n.into());
         });
+        for d in &mut made {
+            d.member_only = !alone.contains(&d.name);
+        }
+        for d in program
+            .type_decls
+            .iter_mut()
+            .filter(|d| alone.contains(&d.name))
+        {
+            d.member_only = false;
+        }
         program.type_decls.extend(made);
     }
     // A union of records stays one: its members are its cases. The table is a

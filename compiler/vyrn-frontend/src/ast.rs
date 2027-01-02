@@ -1119,6 +1119,10 @@ pub struct TypeDecl {
     /// Whether an `impl Owned` states the release of this type. Only
     /// [`crate::types::decl_map`] sets it, as it does `sum`.
     pub released: bool,
+    /// Whether this is a literal type, such as `"GET"`, that the program writes only as a
+    /// member of a union: no value crosses into it, so it has no constructor
+    /// ([`crate::ctor::constructors`]). Only `ctor::name_unions` sets it.
+    pub member_only: bool,
     /// The library of another language that has the record this declares
     /// ([`crate::foreign::place`]).
     pub library: Option<String>,

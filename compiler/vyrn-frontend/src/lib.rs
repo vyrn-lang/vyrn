@@ -195,7 +195,7 @@ pub fn check_and_synthesize(
                 program.type_decls.extend(decls);
                 ctor::record_forms(program, at);
                 ctor::name_unions(program);
-                let asked = ctor::asked(&program.functions[at..]);
+                let asked = ctor::asked(&program.functions[at..], &mut program.type_decls);
                 program
                     .functions
                     .extend(ctor::constructors(&program.type_decls, &asked));
