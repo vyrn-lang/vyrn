@@ -109,6 +109,9 @@ pub struct Judged<'a> {
     cyclic: Vec<bool>,
     /// Every callee the calls resolved to, once.
     callees: Vec<Callee<'a>>,
+    /// Per callee, whether a body a call to it runs awaits or is a member of an `any P`, and
+    /// whether one opens.
+    by_value: Vec<(bool, bool)>,
     /// Per callee, whether a call to it may store into any global.
     stores: Vec<bool>,
     /// Per body, its solved [`Fact`]: the globals it or a callee stores into
@@ -298,16 +301,8 @@ impl Judged<'_> {
     /// ([`StateUse::opens`]), or runs a body that awaits such a call or is a
     /// member of an `any P`.
     fn waits_by_value(&self, c: &Call, k: usize) -> bool {
-        let (Callee::Bodies(idx) | Callee::Dispatched(idx)) = &self.callees[k] else {
-            return c.through.is_some();
-        };
-        c.through.is_some()
-            || idx.iter().any(|j| {
-                let f = self.frames[*j];
-                c.passes && self.solved[*j].2
-                    || vyrn_frontend::any::is_member(&f.name)
-                    || f.calls.iter().any(|c| c.mark.awaits())
-            })
+        let (by_value, opens) = self.by_value[k];
+        c.through.is_some() || by_value || c.passes && opens
     }
 
     /// Each call of frame `i`, run where `at` says, that breaks a waiting
@@ -1131,8 +1126,21 @@ pub fn judge<'a>(
             Callee::Pure | Callee::Empty | Callee::Unknown => false,
         })
         .collect();
+    let awaits = |j: &usize| {
+        let f = frames[*j];
+        vyrn_frontend::any::is_member(&f.name) || f.calls.iter().any(|c| c.mark.awaits())
+    };
+    let by_value = (callees.iter())
+        .map(|c| match c {
+            Callee::Bodies(idx) | Callee::Dispatched(idx) => {
+                (idx.iter().any(awaits), idx.iter().any(|j| solved[*j].2))
+            }
+            _ => (false, false),
+        })
+        .collect();
     Judged {
         effects,
+        by_value,
         unknown,
         empty,
         through: via,

@@ -1396,7 +1396,7 @@ fn build<'a>(
         .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
         .collect();
-    let mut seen: Vec<(vyrn_frontend::ast::Name, String)> = queue
+    let mut seen: vyrn_frontend::hash::QuickSet<(vyrn_frontend::ast::Name, String)> = queue
         .iter()
         .map(|(_, f, _)| (f.name.clone(), String::new()))
         .collect();
@@ -1886,7 +1886,7 @@ fn follow<'a>(
     program: &Program,
     recorded: &checker::Recorded,
     decls: &QuickMap<String, vyrn_frontend::ast::TypeDecl>,
-    seen: &mut Vec<(vyrn_frontend::ast::Name, String)>,
+    seen: &mut vyrn_frontend::hash::QuickSet<(vyrn_frontend::ast::Name, String)>,
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Bound>)>,
     unresolved: &mut Vec<Unresolved>,
 ) {
@@ -1958,7 +1958,7 @@ fn follow<'a>(
         if seen.contains(&key) || program.is_logic(target) {
             continue;
         }
-        seen.push(key);
+        seen.insert(key);
         queue.push_back((id, target, next));
     }
 }

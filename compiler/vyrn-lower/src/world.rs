@@ -1568,8 +1568,7 @@ impl World {
             let mut out = crate::elide::Instances::default();
             for (i, r) in self.fns.rows.iter().enumerate() {
                 if let Some((g, args)) = &r.generic {
-                    let of = out.entry(*g).or_default();
-                    of.push((args.clone(), FnId::nth(i)));
+                    out.entry(*g).or_default().push(args, FnId::nth(i));
                 }
             }
             Arc::new(out)
@@ -1583,7 +1582,7 @@ impl World {
 
     /// The instances of the generic function `g`, each by its type arguments.
     pub(crate) fn instances(&self, g: FnId) -> &[crate::elide::Instance] {
-        self.by_generic().get(&g).map_or(&[], Vec::as_slice)
+        self.by_generic().get(&g).map_or(&[], |c| c.all.as_slice())
     }
 
     /// The rows of the instances of the generic function `g`.

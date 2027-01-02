@@ -1736,6 +1736,92 @@ impl Pending {
     }
 }
 
+/// A list that only grows, each entry found by the hash of its key.
+#[derive(Clone)]
+struct Listed<T> {
+    all: Vec<T>,
+    at: QuickMap<u64, Vec<u32>>,
+}
+
+/// What [`Listed`] finds an entry by: entries with equal keys have equal hashes.
+trait Keyed {
+    fn hashed(&self) -> u64;
+}
+
+impl<T> Default for Listed<T> {
+    fn default() -> Self {
+        Listed {
+            all: Vec::new(),
+            at: QuickMap::default(),
+        }
+    }
+}
+
+impl<T> std::ops::Deref for Listed<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        &self.all
+    }
+}
+
+impl<T: Keyed> Listed<T> {
+    fn push(&mut self, t: T) {
+        let at = self.all.len() as u32;
+        self.at.entry(t.hashed()).or_default().push(at);
+        self.all.push(t);
+    }
+
+    /// The first entry of the hash `hash` that `is` accepts.
+    fn find(&self, hash: u64, is: impl Fn(&T) -> bool) -> Option<&T> {
+        let at = self.at.get(&hash)?;
+        (at.iter().map(|&i| &self.all[i as usize])).find(|t| is(t))
+    }
+
+    /// Takes the entries from `len` on.
+    fn split_off(&mut self, len: usize) -> Vec<T> {
+        let off = self.all.split_off(len);
+        for t in &off {
+            if let Some(at) = self.at.get_mut(&t.hashed()) {
+                at.retain(|&i| (i as usize) < len);
+            }
+        }
+        off
+    }
+}
+
+fn hash_of(key: impl std::hash::Hash) -> u64 {
+    std::hash::BuildHasher::hash_one(&vyrn_frontend::hash::Quickly::default(), key)
+}
+
+impl Key {
+    /// Leaves out the targets, which [`merge`] renumbers.
+    fn hashed(&self) -> u64 {
+        match self {
+            Key::Generic(f, args) => hash_of((0, f, args)),
+            Key::Ho(f, args, _) => hash_of((1, f, args)),
+            Key::Lambda(key, shape, subst, _) => hash_of((2, key, shape, subst)),
+            Key::Turns(n) => hash_of((3, n)),
+        }
+    }
+}
+
+impl Keyed for Pending {
+    fn hashed(&self) -> u64 {
+        self.key.hashed()
+    }
+}
+
+/// One shape body: its function index, key and line.
+type ShapeBody = (u32, ShapeKey, usize);
+
+impl Keyed for ShapeBody {
+    fn hashed(&self) -> u64 {
+        let (walk, ty, holes) = &self.1;
+        hash_of((walk, ty, holes.as_slice()))
+    }
+}
+
 /// The specialization worklist, fed from inside [`Fn_`] and drained by [`compile`].
 ///
 /// A specialization is discovered at a call site, so only a body being lowered can feed it; a
@@ -1743,7 +1829,7 @@ impl Pending {
 /// [`Key`] kinds, so "they feed each other" means appending to the list being read.
 #[derive(Clone, Default)]
 struct Mono {
-    insts: Vec<Pending>,
+    insts: Listed<Pending>,
     done: usize,
 }
 
@@ -1776,10 +1862,9 @@ struct Dispatch {
 /// Every step of the walk is a byte offset from [`layout`], so the walk lives here.
 #[derive(Clone, Default)]
 struct Shapes {
-    /// Each body's function index, key and line, found by a linear scan: a module has tens of
-    /// them. The first `done` are written. A body may reach a type nothing has released yet, so
+    /// Each body. The first `done` are written. A body may reach a type nothing has released yet, so
     /// the driver rereads this every turn, as it does [`Mono`]'s.
-    todo: Vec<(u32, ShapeKey, usize)>,
+    todo: Listed<ShapeBody>,
     done: usize,
 }
 
@@ -1788,7 +1873,7 @@ struct Shapes {
 type ShapeKey = (ShapeWalk, Type, Vec<String>);
 
 /// What a shape body does to each part of a value.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum ShapeWalk {
     /// Releases the heap it owns ([`Fn_::rel_body`]).
     Rel,
@@ -1950,7 +2035,7 @@ struct Added {
     insts: Vec<Pending>,
     fnvals: Vec<FnVal>,
     dispatch: Vec<(Type, Sig)>,
-    shapes: Vec<(u32, ShapeKey, usize)>,
+    shapes: Vec<ShapeBody>,
     forks: Vec<ForkRoot>,
     turns: Vec<turns::Turns>,
 }
@@ -2157,7 +2242,7 @@ fn merge(m: &mut Made<'_>, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, Stri
                 for b in p.binds.values_mut() {
                     target(&funcs, &mut b.target);
                 }
-                match reg.mono.insts.iter().find(|q| q.key == p.key) {
+                match reg.mono.insts.find(p.hashed(), |q| q.key == p.key) {
                     Some(q) => q.sig.index,
                     None => {
                         p.sig.index = m.reserve_func(params, results);
@@ -2183,11 +2268,13 @@ fn merge(m: &mut Made<'_>, cx: &Cx<'_>, e: Emitted) -> Option<Result<Frame, Stri
             }
             Owner::Shape => {
                 let (_, key, line) = shapes.next().expect("an added shape per reservation");
-                match reg.shapes.todo.iter().find(|(_, k, _)| *k == key) {
+                let mut s = (0, key, line);
+                match reg.shapes.todo.find(s.hashed(), |(_, k, _)| *k == s.1) {
                     Some((i, ..)) => *i,
                     None => {
                         let index = m.reserve_func([width.val()], []);
-                        reg.shapes.todo.push((index, key, line));
+                        s.0 = index;
+                        reg.shapes.todo.push(s);
                         index
                     }
                 }
@@ -2800,7 +2887,7 @@ impl<'a> Cx<'a> {
         binds: QuickMap<String, FnBinding>,
         core_key: String,
     ) -> Result<Sig, String> {
-        if let Some(p) = (self.reg.borrow().mono.insts.iter()).find(|p| p.key == key) {
+        if let Some(p) = (self.reg.borrow().mono.insts).find(key.hashed(), |p| p.key == key) {
             return Ok(p.sig.clone());
         }
         let mut s = self.signature(&f, &core_key)?;
@@ -5098,8 +5185,9 @@ impl<'p> Fn_<'_, 'p> {
         };
         let mut reg = self.cx.reg.borrow_mut();
         let s = &mut reg.shapes;
+        let hash = hash_of((walk, &*ty, holes));
         if let Some((i, ..)) =
-            (s.todo.iter()).find(|(_, k, _)| k.0 == walk && k.1 == *ty && k.2 == holes)
+            (s.todo).find(hash, |(_, k, _)| k.0 == walk && k.1 == *ty && k.2 == holes)
         {
             return *i;
         }

@@ -700,7 +700,7 @@ impl Summaries {
             let same = known.map(|k| k.as_ref() == Some(&e));
             if same != Some(false) && !solved.is_empty() {
                 let of = Arc::make_mut(&mut s.instances).entry(f).or_default();
-                of.push((solved, f));
+                of.push(&solved, f);
             }
             if same.is_some() {
                 continue;
@@ -740,10 +740,25 @@ fn part(t: &Term) -> bool {
 /// Per generic function's row, each instance's row under the type arguments
 /// that spell it, by parameter name in the function's order: the body the
 /// emitter runs for a call row whose `solved` they equal.
-pub type Instances = QuickMap<FnId, Vec<Instance>>;
+pub type Instances = QuickMap<FnId, Copies>;
 
 /// An instance's type arguments and its row.
 pub type Instance = (Vec<(String, vyrn_frontend::ast::Bound)>, FnId);
+
+/// The instances of one generic function.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Copies {
+    pub all: Vec<Instance>,
+    /// The first of each list of type arguments.
+    by_args: QuickMap<Vec<(String, vyrn_frontend::ast::Bound)>, FnId>,
+}
+
+impl Copies {
+    pub(crate) fn push(&mut self, args: &[(String, vyrn_frontend::ast::Bound)], f: FnId) {
+        self.by_args.entry(args.to_vec()).or_insert(f);
+        self.all.push((args.to_vec(), f));
+    }
+}
 
 /// [`Summaries`] borrowed: the solver's values while one body is walked.
 #[derive(Clone, Copy)]
@@ -849,8 +864,7 @@ pub(crate) fn runs(instances: &Instances, rhs: &Rhs) -> Option<FnId> {
     if solved.is_empty() {
         return Some(*g);
     }
-    let mut of = instances.get(g)?.iter();
-    of.find(|(args, _)| args == solved).map(|(_, f)| *f)
+    instances.get(g)?.by_args.get(solved).copied()
 }
 
 /// The facts every return and every entry of each body in `bodies` state.
