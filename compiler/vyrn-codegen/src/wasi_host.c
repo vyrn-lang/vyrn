@@ -906,8 +906,10 @@ uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
     rc = vh_mkdir(name) == 0 ? E_SUCCESS : wasi_errno(errno);
 #ifdef _WIN32
     /* The C library says of a path that is too long what it says of a missing directory,
-       and `createDir` would then make each directory above it. */
-    if (rc == E_NOENT && _doserrno == ERROR_FILENAME_EXCED_RANGE) rc = E_IO;
+       and `createDir` would then make each directory above it. A directory's whole path has
+       at most 247 characters, and one past 32,767 has no length here. */
+    DWORD whole = rc == E_NOENT ? GetFullPathNameA(name, 0, NULL, NULL) : 1;
+    if (!whole || whole > 248) rc = E_IO;
 #endif
     free(name);
     return rc;

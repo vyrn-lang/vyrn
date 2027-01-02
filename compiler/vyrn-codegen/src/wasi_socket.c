@@ -207,7 +207,8 @@ union address {
 
 /* The address of the fields `f`, a host as digits and a port or a path and no
    port. Returns its length, 0 with the refusal in `q` where it is none. The C library
-   takes more: it reads port 65616 as 80 and the host `2130706433` as 127.0.0.1. */
+   takes more: it reads the ports 65616 and -65456 as 80 and the host `2130706433` as
+   127.0.0.1. */
 static socklen_t address(struct op* q, struct span host, struct span port, union address* a) {
     memset(a, 0, sizeof *a);
     if (!port.n) {
@@ -222,7 +223,8 @@ static socklen_t address(struct op* q, struct span host, struct span port, union
     struct addrinfo hints = {0}, *ai = NULL;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
-    if (!text(host, h, sizeof h) || !text(port, p, sizeof p) || number(port) > 65535 ||
+    if (!text(host, h, sizeof h) || !text(port, p, sizeof p) ||
+        p[strspn(p, "0123456789")] || number(port) > 65535 ||
         (!strchr(h, ':') && inet_pton(AF_INET, h, &four) != 1) || getaddrinfo(h, p, &hints, &ai) || !ai)
         return refuse(q, "other", "that is no address"), 0;
     socklen_t n = (socklen_t)ai->ai_addrlen;
