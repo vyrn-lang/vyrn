@@ -26,10 +26,10 @@ pub use rules::{Group, Hook, Kind, LISTS};
 
 use crate::ast::{Capability, OPEN_RULE_NAME};
 use crate::diagnostics::Diagnostic;
+use crate::hash::QuickSet;
 use crate::lexer::{self, Hole, Tok, Token};
 use crate::parser::{self, StoreShape};
 use crate::rules::{rule, Rule};
-use std::collections::HashSet;
 
 /// What a rule returns: whether it matched. An `Err` is a refusal; the diagnostic
 /// is in [`Recognizer::refusal`] unless a catch site will discard it.
@@ -120,7 +120,7 @@ pub fn operator_level(tok: &Tok) -> Option<usize> {
 /// The lists of a file, in the order they closed, and the token its value starts at where
 /// the file ends with one: a `.von` file is its imports and then an expression.
 pub fn layout(tokens: &[Token]) -> (Vec<Laid>, Option<u32>) {
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     let read = |tokens, rule: fn(&mut Recognizer) -> R| {
         let mut r = Recognizer::over(tokens, Cx::plain(&answers), &[]);
         r.keep_laid = true;
@@ -191,7 +191,7 @@ pub(crate) struct Run {
 #[derive(Clone, Copy)]
 pub struct Cx<'a> {
     /// The method-form builtin spellings the module answers to, and an `Int` or `UInt` it binds ([`Run::answered`]).
-    pub answers: &'a HashSet<String>,
+    pub answers: &'a QuickSet<String>,
     /// An imported module's parse: each `test` and `bench` block is skipped.
     pub imported: bool,
     /// Each top-level function's body is skipped.
@@ -199,7 +199,7 @@ pub struct Cx<'a> {
 }
 
 impl<'a> Cx<'a> {
-    pub fn plain(answers: &'a HashSet<String>) -> Cx<'a> {
+    pub fn plain(answers: &'a QuickSet<String>) -> Cx<'a> {
         Cx {
             answers,
             imported: false,
@@ -223,14 +223,14 @@ pub struct Recognized {
 
 /// Recognizes a file. `tokens` ends in `Eof`, as [`lexer::lex`] leaves it.
 pub fn recognize(tokens: &[Token]) -> Recognized {
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     run(tokens, Cx::plain(&answers), |r| r._module())
 }
 
 /// Recognizes one expression, the whole of an interpolation hole. A token after
 /// the expression is no refusal here: the file's run states it.
 pub fn recognize_hole(tokens: &[Token]) -> Recognized {
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     run(tokens, Cx::plain(&answers), |r| r._expr())
 }
 
@@ -284,7 +284,7 @@ pub enum Start {
 /// stays unread, so a mistake in it does not drop the function. A `Type` that does not
 /// read has none at all.
 pub fn nodes(tokens: &[Token], start: Start) -> Vec<Spanned> {
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     let cx = Cx {
         skim: true,
         ..Cx::plain(&answers)
@@ -314,7 +314,7 @@ pub fn nodes(tokens: &[Token], start: Start) -> Vec<Spanned> {
 /// The refusal of the first item that does not read. One at the `Eof` token means that the
 /// text ends inside an item.
 pub fn pieces(tokens: &[Token]) -> Result<Vec<(std::ops::Range<usize>, bool)>, Diagnostic> {
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     let mut r = Recognizer::over(tokens, Cx::plain(&answers), &[]);
     let mut out = Vec::new();
     while !matches!(r.peek(), Tok::Eof) {
@@ -385,7 +385,7 @@ pub(crate) fn block(
 }
 
 /// The first refusal of `tokens` read as a code quote's text ([`lexer::lex_quote`]).
-pub(crate) fn quote_refusal(tokens: &[Token], answers: &HashSet<String>) -> Option<Diagnostic> {
+pub(crate) fn quote_refusal(tokens: &[Token], answers: &QuickSet<String>) -> Option<Diagnostic> {
     let mut r = Recognizer::over(tokens, Cx::plain(answers), &[]);
     let _ = r._quote();
     r.sorted_refusals().into_iter().next()
@@ -394,7 +394,7 @@ pub(crate) fn quote_refusal(tokens: &[Token], answers: &HashSet<String>) -> Opti
 /// Reads the one type in `tokens`, or `None`.
 pub(crate) fn read_type<T>(
     tokens: &[Token],
-    answers: &HashSet<String>,
+    answers: &QuickSet<String>,
     read: impl FnOnce(View<'_>) -> T,
 ) -> Option<T> {
     let mut r = Recognizer::over(tokens, Cx::plain(answers), &[]);

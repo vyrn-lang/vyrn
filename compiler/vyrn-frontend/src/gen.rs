@@ -7,8 +7,8 @@
 
 use crate::ast::{Expr, Id, Name, Program};
 use crate::diagnostics::Diagnostic;
+use crate::hash::QuickMap;
 use std::borrow::Cow;
-use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A 1-based line and column, ordered as the source is.
@@ -917,7 +917,7 @@ pub fn linked_module_lit(
     let program = crate::loader::load(source, resolved, opts, &rec, engine)?;
     // Two modules may each export a type of one written name; a reflection
     // spells a type by that name, so two in its closure have no spelling apart.
-    let mut by_written: HashMap<&str, &Option<crate::ast::Name>> = HashMap::new();
+    let mut by_written: QuickMap<&str, &Option<crate::ast::Name>> = QuickMap::default();
     let reflected = crate::schema_reflect::reflected_types(&program);
     for t in reflected.into_iter().filter(|t| !t.name.contains('$')) {
         let spelled = program.spellings.decls.get(&t.name);
@@ -948,7 +948,7 @@ pub fn linked_module_lit(
     // One import specifier per declaring module, so a generator can
     // import a closure type from the module that declares it. The reflected
     // module's own types keep the generator's argument spelling.
-    let mut specifiers: HashMap<Option<Name>, String> = HashMap::new();
+    let mut specifiers: QuickMap<Option<Name>, String> = QuickMap::default();
     specifiers.insert(None, path.to_string());
     for t in &program.type_decls {
         if let Some(key) = &t.module {
@@ -1175,8 +1175,8 @@ pub fn island_verdicts(
         (std_root.filter(|_| crate::loader::in_std(&root, opts))).map(crate::loader::normalize);
     let beside = std_dir.as_deref().unwrap_or(&root);
     let dir = beside.rsplit_once('/').map_or("", |(d, _)| d);
-    let mut seen = std::collections::HashSet::new();
-    let mut maps: HashMap<Option<String>, Vec<crate::lexer::LiteralMap>> = HashMap::new();
+    let mut seen = crate::hash::QuickSet::default();
+    let mut maps: QuickMap<Option<String>, Vec<crate::lexer::LiteralMap>> = QuickMap::default();
     for site in sites {
         if !seen.insert((&site.module, site.line, site.col)) {
             continue;
@@ -1500,7 +1500,7 @@ fn declared<'a>(program: &'a Program, g: &'a str) -> (&'a str, &'a str) {
 fn adopt(
     src: &str,
     (g, name): (&str, &str),
-    folds: HashMap<String, String>,
+    folds: QuickMap<String, String>,
 ) -> Result<Derived, String> {
     let tokens = crate::lexer::lex(src).map_err(|d| {
         format!(
@@ -1516,7 +1516,7 @@ fn adopt(
         ));
     }
     let names = written.functions.iter().map(|f| f.name.as_str());
-    let mut map: HashMap<String, String> = names
+    let mut map: QuickMap<String, String> = names
         .chain(written.type_decls.iter().map(|t| t.name.as_str()))
         .map(|n| (n.to_string(), format!("derive${g}${n}")))
         .collect();

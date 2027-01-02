@@ -6,9 +6,9 @@
 //! A device holds the arrays of a type whose release calls an intrinsic of [`Spec::Away`].
 
 use crate::World;
-use std::collections::{HashMap, HashSet};
 use vyrn_frontend::ast::{Bound, Expr, FnId, NodeId, NodeSet, Program, Type};
 use vyrn_frontend::core::{Arg, Body, Name, Place, Rhs, St, Target, Val};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 use vyrn_frontend::prelude::{intrinsic_op, Away, Spec};
 use vyrn_frontend::project::{walk_bare, walk_block};
 use vyrn_frontend::types;
@@ -16,9 +16,9 @@ use vyrn_frontend::types;
 #[derive(Default)]
 pub struct Sends {
     /// The functions that run a `fn` parameter as a kernel.
-    run: HashSet<FnId>,
+    run: QuickSet<FnId>,
     /// The parameters of a function that a kernel it runs reads, by position.
-    read: HashMap<FnId, Vec<usize>>,
+    read: QuickMap<FnId, Vec<usize>>,
 }
 
 /// The call `s` makes, if any.
@@ -99,8 +99,8 @@ pub fn hosts(b: &Body) -> impl Iterator<Item = &str> {
 /// call. Only a device calls such a host, so a module that has no device holds no code of it.
 ///
 /// It reads the source, because a check builds no body of a std module.
-pub(crate) fn hosts_alone(program: &Program) -> HashSet<String> {
-    let fns: HashSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+pub(crate) fn hosts_alone(program: &Program) -> QuickSet<String> {
+    let fns: QuickSet<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
     let mut hosts = NodeSet::default();
     // Each function named: by which one, and where.
     let mut named: Vec<(Option<&str>, String, NodeId)> = Vec::new();
@@ -130,12 +130,12 @@ pub(crate) fn hosts_alone(program: &Program) -> HashSet<String> {
     for e in (program.globals.iter().map(|g| &g.init)).chain(predicates) {
         walk_bare(&mut e.clone(), &mut |e| read(None, e));
     }
-    let mut alone: HashSet<String> = HashSet::new();
+    let mut alone: QuickSet<String> = QuickSet::default();
     loop {
         let covered = |(of, _, at): &(Option<&str>, String, NodeId)| {
             hosts.contains(at) || of.is_some_and(|f| alone.contains(f))
         };
-        let open: HashSet<&str> = (named.iter())
+        let open: QuickSet<&str> = (named.iter())
             .filter(|n| !covered(n))
             .map(|n| n.1.as_str())
             .collect();

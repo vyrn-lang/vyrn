@@ -125,7 +125,7 @@ impl<'a> Walk<'a> {
                     // No array is longer, whatever the facts leave open.
                     out.iter_mut().for_each(|v| *v = (*v).clamp(0, LENGTHS));
                 }
-                let mut seen = HashSet::new();
+                let mut seen = QuickSet::default();
                 out.retain(|v| seen.insert(*v));
                 out
             })

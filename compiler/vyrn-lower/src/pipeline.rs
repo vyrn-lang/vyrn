@@ -1,8 +1,8 @@
 //! The pipeline every host runs: the frontend's load and check, then this
 //! crate's judgments over the checked program, in one list of diagnostics.
 
-use std::collections::HashSet;
 use std::sync::Arc;
+use vyrn_frontend::hash::QuickSet;
 
 use vyrn_frontend::consteval::ConstVal;
 use vyrn_frontend::diagnostics::Diagnostic;
@@ -403,7 +403,7 @@ fn for_editor(
 /// refusal two runs give is returned once, in the first run's order.
 fn typed_under_each(
     program: &mut ast::Program,
-    refused: &HashSet<String>,
+    refused: &QuickSet<String>,
     record: &checker::Recorded,
 ) -> Vec<Diagnostic> {
     let runs = declarations(&program.functions, |f| f.name.as_str())
@@ -438,8 +438,8 @@ fn typed_under_each(
 fn declarations<T>(
     items: &[T],
     name: impl Fn(&T) -> &str,
-) -> std::collections::HashMap<&str, usize> {
-    let mut n: std::collections::HashMap<&str, usize> = Default::default();
+) -> vyrn_frontend::hash::QuickMap<&str, usize> {
+    let mut n: vyrn_frontend::hash::QuickMap<&str, usize> = Default::default();
     for x in items {
         *n.entry(name(x)).or_default() += 1;
     }
@@ -449,7 +449,7 @@ fn declarations<T>(
 /// Each name's `k`th declaration, or its last, in source order.
 fn kth_of_each<T: Clone>(items: &[T], k: usize, name: impl Fn(&T) -> &str) -> Vec<T> {
     let total = declarations(items, &name);
-    let mut seen: std::collections::HashMap<&str, usize> = Default::default();
+    let mut seen: vyrn_frontend::hash::QuickMap<&str, usize> = Default::default();
     let mut kept = Vec::new();
     for x in items {
         let j = seen.entry(name(x)).or_default();
@@ -473,14 +473,14 @@ fn kth_of_each<T: Clone>(items: &[T], k: usize, name: impl Fn(&T) -> &str) -> Ve
 /// because typing comes before the judgments.
 fn lower_typed(
     program: &mut ast::Program,
-    mut out: HashSet<String>,
+    mut out: QuickSet<String>,
     record: &checker::Recorded,
 ) -> Vec<Diagnostic> {
     // A method of a refused impl is reached by name, or by a call the checker
     // dispatched on its receiver's type key. A receiver typed by a type
     // parameter may dispatch to any key.
     let impls = &program.impls;
-    let refused_method = |out: &HashSet<String>, name: &str, key: Option<&str>| {
+    let refused_method = |out: &QuickSet<String>, name: &str, key: Option<&str>| {
         let refused = |i: &ast::ImplBlock| {
             i.methods.iter().any(|m| m.name == name)
                 && i.member(name).is_some_and(|f| out.contains(&f))
@@ -490,7 +490,7 @@ fn lower_typed(
             None => impls.iter().any(refused),
         }
     };
-    let dispatches = |b: &ast::Block, out: &HashSet<String>| {
+    let dispatches = |b: &ast::Block, out: &QuickSet<String>| {
         let mut hit = false;
         for s in &b.stmts {
             ast::exprs_one(s, &mut |e, _| {

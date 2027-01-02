@@ -13,12 +13,13 @@
 //! ([`crate::ops::Net`]) runs it again when that came. So a read may wait while
 //! a write on the same connection does.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::io::{Error, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+use vyrn_frontend::hash::QuickMap;
 
 use socket2::{Domain, SockAddr, Socket, Type};
 use vyrn_frontend::session::locked;
@@ -241,7 +242,7 @@ pub struct Sockets {
     post: Post,
     next: u64,
     tickets: u64,
-    open: HashMap<u64, Handle>,
+    open: QuickMap<u64, Handle>,
     listened: bool,
     requests: u64,
     /// Whether a newer build replaced the module, which then takes none.
@@ -346,7 +347,7 @@ impl Sockets {
             post,
             next: 0,
             tickets: 0,
-            open: HashMap::new(),
+            open: QuickMap::default(),
             listened: false,
             requests: 0,
             replaced: false,

@@ -1560,7 +1560,7 @@ C has no form for an `Option` of a number, a `Result`, another array as a result
 
 ### Rust crates
 
-`"by": "std/foreign/rust"` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
+A `RustLibrary` of `std/foreign/rust` builds a library from Rust crates with Cargo ([tooling.md](tooling.md), Packages). The declarations are those of C, and more has a form:
 
 ```vyrn
 export extern "regex" type Regex

@@ -2,7 +2,7 @@
 title: "Rust crates"
 description: "Call a Rust crate from Vyrn: name it in vyrn.von, declare its functions, and rustc checks them."
 group: "Other systems"
-order: 7
+order: 8
 ---
 
 ## Name the crate {#name}

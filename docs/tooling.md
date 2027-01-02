@@ -980,7 +980,7 @@ Building a library runs the commands its module answers, so name only a package 
 
 `page` is `true` if a web page gives the library's functions in JavaScript. A module for
 a page may then call them, and `web/wasi-min.js` loads `vyrn-<name>.js` from beside itself, or
-takes the functions from its option `libraries`.
+takes the functions from its option `libraries`. None of them may have `effects waits`.
 
 ### Imports and remote modules
 

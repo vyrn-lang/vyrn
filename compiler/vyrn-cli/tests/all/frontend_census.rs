@@ -139,7 +139,6 @@ fn project_sections() -> Vec<Section> {
     vec![
         sec("const ELEM", Job),
         sec("struct Projection", Shared),
-        sec("fn is_builtin_container", Job),
         sec("struct Expansions", Shared),
         sec("fn site", Job),
         sec("fn inline", Job),

@@ -403,7 +403,7 @@ pub enum Lit {
 
 impl Lit {
     /// The literal with the constants of `subst` in place of its parameters.
-    pub fn closed(&mut self, subst: &std::collections::HashMap<String, crate::ast::Bound>) {
+    pub fn closed(&mut self, subst: &crate::hash::QuickMap<String, crate::ast::Bound>) {
         let Lit::Const(n) = self else { return };
         let of = |p: &str| subst.get(p).and_then(|b| b.norm().cloned());
         let n = n.substitute(&of);
@@ -1622,15 +1622,15 @@ pub struct Body {
     /// refuses. A name read out of a place is the temporary that read made. A
     /// `let` that binds a name to a place read keys that read by the bound
     /// name.
-    pub ends: std::collections::HashMap<(NodeId, Name), Spelled>,
+    pub ends: crate::hash::QuickMap<(NodeId, Name), Spelled>,
     /// The edits that turn a prefix `consume` of a place into a copy, keyed by
     /// the statement, the root name and the hole path the take leaves: empty
     /// where the reader's text does not place the take on one line.
-    pub consumes: std::collections::HashMap<(NodeId, Name, String), Vec<crate::diagnostics::Fix>>,
+    pub consumes: crate::hash::QuickMap<(NodeId, Name, String), Vec<crate::diagnostics::Fix>>,
     /// Where the reader spelled a name a prefix `consume` takes whole, keyed
     /// like [`Body::ends`], which does not hold it: its copy also deletes the
     /// keyword.
-    pub consumed: std::collections::HashMap<(NodeId, Name), Spelled>,
+    pub consumed: crate::hash::QuickMap<(NodeId, Name), Spelled>,
 }
 
 /// The result clause of a declared function at the type arguments of a call
@@ -2107,8 +2107,7 @@ pub struct Facts {
     /// `(match, arm) -> [(binder, holes, kind)]`: the payload binders the
     /// arm's body releases at its end. The kind is the binder type's release
     /// rule, which the interpreter needs; the compiled backends read the type.
-    pub arms:
-        std::collections::HashMap<(NodeId, u32), Vec<(String, Vec<String>, Option<DropKind>)>>,
+    pub arms: crate::hash::QuickMap<(NodeId, u32), Vec<(String, Vec<String>, Option<DropKind>)>>,
     /// The store statements and whether each releases its old value: a
     /// `St::Store`'s `releases` at a [`Site::Node`]. An absent site has no
     /// answer here, and a reader falls back to the plan.

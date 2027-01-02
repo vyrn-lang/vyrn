@@ -46,7 +46,7 @@ pub struct Row {
     /// How each argument crosses, and then the result ([`word`]).
     forms: Vec<String>,
     /// Whether another thread makes the call.
-    waits: bool,
+    pub waits: bool,
 }
 
 /// The name of the function at `k` of the rows.

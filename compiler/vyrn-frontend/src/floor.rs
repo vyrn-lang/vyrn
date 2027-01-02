@@ -183,8 +183,8 @@ pub struct Carried {
 /// A private intrinsic is a detail of its module, so each function of the module
 /// that calls it carries what it does, and [`carried`] names that function at its
 /// caller: `readFile`, not the intrinsic under it.
-pub fn declared_carriers(program: &Program) -> std::collections::HashMap<String, Capability> {
-    let mut out: std::collections::HashMap<String, Capability> =
+pub fn declared_carriers(program: &Program) -> crate::hash::QuickMap<String, Capability> {
+    let mut out: crate::hash::QuickMap<String, Capability> =
         (program.functions.iter().chain(program.intrinsics()))
             .filter_map(|f| {
                 let cap = crate::effects::declared(f)?
@@ -231,7 +231,7 @@ fn hidden(program: &Program) -> Vec<&crate::ast::Function> {
 /// is in. No builtin carries one.
 pub fn call_carrier(
     name: &str,
-    declared: &std::collections::HashMap<String, Capability>,
+    declared: &crate::hash::QuickMap<String, Capability>,
 ) -> Option<Capability> {
     declared.get(name).copied()
 }
@@ -246,7 +246,7 @@ pub fn call_carrier(
 /// `bench` blocks are never built, so neither is scanned.
 pub fn carried(
     program: &mut Program,
-    declared: &std::collections::HashMap<String, Capability>,
+    declared: &crate::hash::QuickMap<String, Capability>,
 ) -> Vec<Carried> {
     let visit = |e: &mut crate::ast::Expr, out: &mut Vec<Carried>| {
         let col = e.col();
@@ -337,15 +337,15 @@ fn locate<'a>(
     &'a Artifact,
     &'a str,
     &'a Carried,
-    std::collections::HashMap<&'a str, &'a str>,
+    crate::hash::QuickMap<&'a str, &'a str>,
 )> {
     let artifact = map.artifact_for(root)?;
     let has = capabilities(artifact.target);
 
     // Breadth-first from the root, recording each module's first parent.
-    let mut parent: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
+    let mut parent: crate::hash::QuickMap<&str, &str> = crate::hash::QuickMap::default();
     let mut order: Vec<&str> = vec![root];
-    let mut seen: std::collections::HashSet<&str> = [root].into_iter().collect();
+    let mut seen: crate::hash::QuickSet<&str> = [root].into_iter().collect();
     let mut i = 0;
     while i < order.len() {
         let key = order[i];
@@ -436,7 +436,7 @@ fn refusal(
     artifact: &Artifact,
     module: &str,
     c: &Carried,
-    parent: &std::collections::HashMap<&str, &str>,
+    parent: &crate::hash::QuickMap<&str, &str>,
     map: &ArtifactMap,
 ) -> Diagnostic {
     // The chain, entry first. An injected module has no parent, so its chain is

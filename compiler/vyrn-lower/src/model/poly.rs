@@ -455,7 +455,7 @@ pub(super) fn quant(
     q: &Bounded,
     slots: &Slots,
     at: &dyn Fn(Name) -> Option<usize>,
-    sub: &HashMap<String, Bound>,
+    sub: &QuickMap<String, Bound>,
 ) -> Option<Quant> {
     let k = slots.bound();
     let by = |n: usize| Some(Val::Name(Name(at(Name(n as u32))? as u32)));
@@ -628,7 +628,8 @@ pub fn post(body: &Body, slots: &Slots) -> Result<Vec<Quant>, Unfit> {
     };
     (body.post.iter())
         .map(|q| {
-            quant(q, slots, &at, &HashMap::new()).ok_or("a result quantifier outside the fragment")
+            quant(q, slots, &at, &QuickMap::default())
+                .ok_or("a result quantifier outside the fragment")
         })
         .collect()
 }

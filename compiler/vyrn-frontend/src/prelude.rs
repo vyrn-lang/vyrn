@@ -2565,7 +2565,7 @@ mod tests {
         let keyed = |f: &Function| {
             use crate::core::check::{carries, frames};
             let (decls, orders) = (
-                std::collections::HashMap::new(),
+                crate::hash::QuickMap::default(),
                 crate::order::Names::default(),
             );
             frames(f, &decls, &orders).is_ok_and(|fs| !fs.is_empty())
@@ -2620,7 +2620,7 @@ mod tests {
         for f in clauses().cloned().chain(members) {
             let f = &f;
             let row = declared_row(&f.name).expect("a builtin's row");
-            let decls = std::collections::HashMap::new();
+            let decls = crate::hash::QuickMap::default();
             let orders = crate::order::Names::default();
             let e = crate::core::check::Ensures::of(f, &decls, &orders, &f.name);
             let e = e.expect("a clause the prover reads");
@@ -2666,7 +2666,7 @@ mod tests {
         fresh += "];\n\n#[rustfmt::skip]\npub static ITEMS: &[(&str, usize, &[&str])] = &[\n";
         for f in methods() {
             let (decls, orders) = (
-                std::collections::HashMap::new(),
+                crate::hash::QuickMap::default(),
                 crate::order::Names::default(),
             );
             for flow in crate::core::check::flows(f, &decls, &orders) {

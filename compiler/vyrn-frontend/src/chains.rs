@@ -5,9 +5,9 @@
 //! no constants of is found too, and who offers the rewrite checks it first.
 
 use crate::ast::{Literal, Values};
+use crate::hash::QuickSet;
 use crate::lexer::{self, Tok, Token, TrivKind};
 use crate::recognizer::{file, Cx, Event, Kind};
-use std::collections::HashSet;
 use std::ops::Range;
 
 /// The fewest branches that make a chain.
@@ -53,7 +53,7 @@ struct Reader<'s> {
     spans: Vec<Range<usize>>,
     comments: Vec<Range<usize>>,
     /// The `if`s that are values.
-    values: HashSet<usize>,
+    values: QuickSet<usize>,
 }
 
 /// The chains of `src`, in order; one may stand inside a branch of another. Text that does
@@ -67,7 +67,7 @@ pub fn find(src: &str) -> Vec<Chain> {
     let comments = comments.into_iter().map(|i| i.span.clone()).collect();
     let spans = tokens.into_iter().map(|i| i.span.clone()).collect();
     let toks = lexer::tokens(scan);
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     let run = file(&toks, Cx::plain(&answers));
     if !run.errors.is_empty() {
         return Vec::new();
@@ -84,7 +84,7 @@ pub fn find(src: &str) -> Vec<Chain> {
         comments,
         values,
     };
-    let mut taken = HashSet::new();
+    let mut taken = QuickSet::default();
     let mut out = Vec::new();
     for i in 0..r.toks.len() {
         // There is no `else match`.
@@ -103,7 +103,7 @@ pub fn find(src: &str) -> Vec<Chain> {
 /// statements before it, which an arm does not.
 fn reads(src: &str, c: &Chain) -> bool {
     let text = [&src[..c.span.start], &c.text, &src[c.span.end..]].concat();
-    let answers = HashSet::new();
+    let answers = QuickSet::default();
     lexer::lex(&text).is_ok_and(|t| file(&t, Cx::plain(&answers)).errors.is_empty())
 }
 
