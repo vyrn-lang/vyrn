@@ -16884,11 +16884,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
         if !(info.borrow || minted || owned) {
             return None;
         }
-        let read = |m: Name| match self.one_let(m) {
-            Some(Rhs::Read(p)) => Some(p),
-            _ => None,
+        let Some(Rhs::Read(place)) = self.one_let(n) else {
+            return None;
         };
-        let place = read(n)?;
         let extent = core_extent(&body.stmts, n, &self.core_w.occurs)?;
         // The name is read through itself and through what still points into it. A scalar
         // copied out that owns no heap holds nothing of it, so the judged rows end at the
@@ -16911,11 +16909,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
             vyrn_frontend::core::names_in(s, &mut ns);
             ns.iter().any(|x| holders.contains(x))
         })?;
-        let extent = &extent[..=last];
-        let mut rebuilt = Vec::new();
-        extent
-            .iter()
-            .for_each(|s| core_written(&body.names, s, false, &mut rebuilt));
         if (self.written_of(n).iter()).any(|(_, c)| !(owned && *c == Some(Capability::Consume)))
             || matches!(place, vyrn_frontend::core::Place::Key(..))
             || (owned && !matches!(place, vyrn_frontend::core::Place::Elem(..)))
@@ -16925,12 +16918,40 @@ impl<'a, 'p> Fn_<'a, 'p> {
         {
             return None;
         }
+        let extent = &extent[..=last];
+        if self.stays_put(place, extent) {
+            return Some(place);
+        }
+        // A branch that ends without a read of the name may write its place.
+        if !extent[last].lists().any(|l| !l.is_empty()) {
+            return None;
+        }
+        let points = |m: Name| {
+            let info = &body.names[m.index()];
+            let ty = &info.ty;
+            let scalar = matches!(self.cx.repr(ty, 0), Ok(Repr::Scalar(_) | Repr::Unit));
+            !info.releases && (self.owns_heap(ty) || !scalar)
+        };
+        let mut holds = vec![n];
+        core_holders(extent, &points, &mut holds);
+        let read = core_while_read(extent, &holds);
+        self.stays_put(place, &read).then_some(place)
+    }
+
+    /// Whether no row of `extent` moves, releases or rebuilds what `place` is part of, through
+    /// each name on its chain ([`Fn_::core_alias`]).
+    fn stays_put(&self, place: &vyrn_frontend::core::Place, extent: &[St]) -> bool {
+        let body = self.body();
+        let mut rebuilt = Vec::new();
+        extent
+            .iter()
+            .for_each(|s| core_written(&body.names, s, false, &mut rebuilt));
         // Each name on the chain is bound once, before the name it reads, so
         // the walk ends within `body.names.len()` steps.
         let mut on = place;
         for _ in 0..body.names.len() {
             let Some((root, path)) = vyrn_lower::kernel::root_of(on) else {
-                return Some(place);
+                return true;
             };
             // A heapless name is a value to the kernel, so nothing refuses a read of it after
             // its root is released: `show(mk()[1])` drops `mk()`'s array before the call.
@@ -16946,14 +16967,14 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     &body.names,
                 )
             {
-                return None;
+                return false;
             }
-            match read(root) {
-                Some(p) => on = p,
-                None => return Some(place),
+            match self.one_let(root) {
+                Some(Rhs::Read(p)) => on = p,
+                _ => return true,
             }
         }
-        None
+        false
     }
 
     /// The name a row binds whole, and the type it is bound as: a move, or the constructor
@@ -20725,6 +20746,51 @@ fn core_extent<'r>(ss: &'r [St], n: Name, occurs: &[u32]) -> Option<&'r [St]> {
         return Some(&ss[at..=end]);
     }
     (ss.iter().flat_map(St::lists)).find_map(|l| core_extent(l, n, occurs))
+}
+
+/// Adds to `holds` each name of `ss` bound from one of them that may point into it: those
+/// `points` holds of.
+fn core_holders(ss: &[St], points: &impl Fn(Name) -> bool, holds: &mut Vec<Name>) {
+    for s in ss {
+        match s {
+            St::Let(m, rhs) if points(*m) => {
+                let mut from = false;
+                rhs.operands(&mut |v, _| {
+                    from |= matches!(v, Val::Name(x) if holds.contains(x));
+                });
+                holds.extend(from.then_some(*m));
+            }
+            St::Store { place, value, .. } if matches!(value, Val::Name(x) if holds.contains(x)) => {
+                holds.extend(vyrn_lower::kernel::root_of(place).map(|(r, _)| r));
+            }
+            St::Switch { on, arms, .. } if matches!(on, Val::Name(x) if holds.contains(x)) => {
+                let binds = arms.iter().flat_map(|a| &a.binds);
+                holds.extend(binds.filter(|b| points(**b)));
+            }
+            _ => {}
+        }
+        s.lists().for_each(|l| core_holders(l, points, holds));
+    }
+}
+
+/// The rows of `ss` up to the last that names one of `holds`, on each branch of that one. A
+/// loop runs its rows again, so it stays whole.
+fn core_while_read(ss: &[St], holds: &[Name]) -> Vec<St> {
+    let last = ss.iter().rposition(|s| {
+        let mut ns = Vec::new();
+        vyrn_frontend::core::names_in(s, &mut ns);
+        ns.iter().any(|x| holds.contains(x))
+    });
+    let Some(last) = last else {
+        return Vec::new();
+    };
+    let mut rows = ss[..=last].to_vec();
+    if !matches!(rows[last], St::Loop { .. }) {
+        for l in rows[last].lists_mut() {
+            *l = core_while_read(l, holds);
+        }
+    }
+    rows
 }
 
 /// The signature of one instance of the generic `f`: its parameters and its

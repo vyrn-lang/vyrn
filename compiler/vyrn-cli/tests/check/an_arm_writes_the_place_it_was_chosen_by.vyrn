@@ -1,0 +1,71 @@
+// A payload is read in place. An arm that no longer reads it may write where it stands.
+import { assertEq } from "std/assert"
+
+type Node = { size: Option<(Float64, Float64)>, name: Option<(String, Int64)>, kids: Array<Int64> }
+type Tree = { nodes: Array<Node>, seen: Int64 }
+
+impl Tree {
+    fn fill(modify self, i: Int64) -> Float64 {
+        if let Some((w, h)) = self.nodes[i].size {
+            return w + h
+        } else {
+            self.nodes[i].size = Some((1.0, 2.0))
+            return self.fill(i)
+        }
+    }
+
+    fn grow(modify self, i: Int64) -> String {
+        let mut out = ""
+        match self.nodes[i].name {
+            Some((s, n)) => {
+                out = "\{s}\{n}"
+                self.nodes.push(Node { size: None, name: None, kids: [] })
+            }
+            None => {
+                self.nodes[i].name = Some(("n\{i}", i))
+                out = self.grow(i)
+            }
+        }
+        return out
+    }
+
+    fn looped(modify self) -> Float64 {
+        let mut t = 0.0
+        for i in 0..self.nodes.length {
+            if let Some((a, b)) = self.nodes[i].size {
+                t += a * b
+            } else {
+                self.seen += 1
+                t += self.fill(i)
+            }
+        }
+        return t
+    }
+
+    fn bad(modify self, i: Int64) -> Float64 {
+        match self.nodes[i].size {
+            Some((w, h)) => {
+                self.nodes[i].size = Some((w * 10.0, h))
+                return w + h
+            }
+            None => { return 0.0 }
+        }
+    }
+}
+
+test "an arm that is done with the payload writes its place" {
+    let n = Node { size: None, name: None, kids: [] }
+    let mut t = Tree {
+        nodes: [n.copy(), Node { size: Some((3.0, 2.0)), name: None, kids: [] }, n],
+        seen: 0,
+    }
+    assertEq(t.fill(0), 3.0)
+    assertEq(t.looped(), 2.0 + 6.0 + 3.0)
+    assertEq(t.seen, 1)
+    assertEq(t.grow(2), "n22")
+    assertEq(t.nodes.length, 4)
+    assertEq(t.bad(1), 5.0)
+    assertEq(t.fill(1), 32.0)
+}
+
+fn main() -> Int64 { return 0 }
