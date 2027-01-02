@@ -43,6 +43,18 @@ impl ConstVal {
     }
 }
 
+/// The text `expr` names or spells, where it does either.
+fn text<'a>(expr: &'a Expr, env: &'a QuickMap<String, ConstVal>) -> Option<&'a str> {
+    match expr {
+        Expr::Str(s, _) => Some(s),
+        Expr::Var { name, .. } => match env.get(name)? {
+            ConstVal::Str(s) => Some(s),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// Evaluates `expr` to a constant in the environment `env` (such as `value`
 /// bound to a candidate). `None` if it is not a compile-time constant: a call,
 /// an unbound variable, a division by zero.
@@ -83,8 +95,13 @@ pub fn eval(expr: &Expr, env: &QuickMap<String, ConstVal>) -> Option<ConstVal> {
                 }
                 _ => {}
             }
-            let (l, r) = (eval(lhs, env)?, eval(rhs, env)?);
             let row = op.row();
+            if let (Some(c @ Cmp::Equal { .. }), Some(a), Some(b)) =
+                (row.cmp, text(lhs, env), text(rhs, env))
+            {
+                return Some(ConstVal::Bool(c.holds(Some(a.cmp(b)))));
+            }
+            let (l, r) = (eval(lhs, env)?, eval(rhs, env)?);
             if let Some(c) = row.cmp {
                 // Only equality folds on booleans and strings.
                 let equal = matches!(c, Cmp::Equal { .. });

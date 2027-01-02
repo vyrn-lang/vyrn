@@ -3082,6 +3082,12 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
             .all(|m| assignable_d(m, to, width, depth + 1, types));
     }
     if let Some(ms) = union_of(to, types) {
+        // Each member of a union with a rule has one, and a type that stands for no other
+        // is none of those. A union of texts has a great many.
+        let plain = || !ruled(from, types) && aliased(from, types).is_none();
+        if ruled(to, types) && plain() {
+            return false;
+        }
         return ms
             .iter()
             .any(|m| assignable_d(from, m, width, depth + 1, types));

@@ -16189,7 +16189,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 }
                 _ => {}
             }
-            return Ok(Type::Named(decl.name.into()));
+            return Ok(Type::Named(decl.name.clone().into()));
         }
         if kind.direct() && self.is_extern(callee) {
             return self.extern_call(m, b, callee, args, line);
@@ -18929,7 +18929,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// The declaration a check row names: `T(v)` of a type with a `where`
     /// clause whose base is one wasm value.
-    fn core_named(&self, callee: &str, kind: Callee) -> Option<TypeDecl> {
+    fn core_named(&self, callee: &str, kind: Callee) -> Option<&'a TypeDecl> {
         let decl = self
             .cx
             .types
@@ -18937,12 +18937,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .filter(|d| d.predicate.is_some())?;
         (matches!(kind, Callee::Named | Callee::Proven)
             && matches!(self.cx.repr(&decl.base, 0), Ok(Repr::Scalar(_))))
-        .then(|| decl.clone())
+        .then_some(decl)
     }
 
     /// The `where` check a validated record owes once made (`core::Builder`'s `bind`): the
     /// declaration, and the made layout `n` its constructor reads in place.
-    fn core_checks_made(&self, rhs: &Rhs) -> Option<(TypeDecl, Name)> {
+    fn core_checks_made(&self, rhs: &Rhs) -> Option<(&'a TypeDecl, Name)> {
         let body = self.body();
         let n = rhs.checks_rule(&body.names)?;
         let Rhs::Call { callee, .. } = rhs else {
@@ -18953,8 +18953,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             .types
             .get(callee)
             .filter(|d| d.predicate.is_some())?;
-        matches!(self.cx.repr(&body.names[n.index()].ty, 0), Ok(Repr::Agg(_)))
-            .then(|| (decl.clone(), n))
+        matches!(self.cx.repr(&body.names[n.index()].ty, 0), Ok(Repr::Agg(_))).then_some((decl, n))
     }
 
     /// The signature this walk calls a [`Callee::Fn`] through; `None` for a callee whose

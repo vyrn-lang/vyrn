@@ -1132,6 +1132,12 @@ pub(crate) fn build_places<'l, 'a>(
         .collect()
 }
 
+/// The place in reading order of each expression of `facts`, by id.
+fn places_of(facts: &NodeTypes<'_>) -> NodeMap<usize> {
+    let ids = facts.exprs.iter().map(|(e, _)| e.id());
+    ids.zip(0..).collect()
+}
+
 /// What a body is built from. The setup of each kind is [`seeded`]'s match.
 enum Source<'s, 'a> {
     /// A function instance.
@@ -1151,6 +1157,8 @@ enum Source<'s, 'a> {
     /// `facts` holds every root's; a refusal belongs to the root it is in.
     Expr {
         facts: &'s NodeTypes<'a>,
+        /// Where each of `facts.exprs` stands ([`places_of`]).
+        at: &'s NodeMap<usize>,
         file: Option<vyrn_frontend::ast::Name>,
         binds: Option<&'s [(String, Type)]>,
         e: &'a Expr,
@@ -2426,18 +2434,24 @@ impl<'a> Builder<'a> {
             Source::Instance(inst) => (&inst.facts, inst.func.module.clone()),
             Source::Block(ob) => (&ob.facts, None),
             Source::Globals(facts) => (*facts, None),
-            Source::Expr { facts, file, e, .. } => {
+            Source::Expr {
+                facts, at, file, e, ..
+            } => {
                 let mut mine = Vec::new();
                 vyrn_frontend::ast::node_ids(e, &mut mine);
+                // A root at a time: a program has as many as it has rules.
+                fn of<T: Clone>(mine: &NodeSet, all: &NodeMap<T>) -> NodeMap<T> {
+                    let rows = mine.iter().filter_map(|n| Some((*n, all.get(n)?.clone())));
+                    rows.collect()
+                }
                 let mine: NodeSet = mine.into_iter().collect();
+                let mut read: Vec<usize> = mine.iter().filter_map(|n| at.get(n)).copied().collect();
+                read.sort_unstable();
                 filtered = NodeTypes {
-                    exprs: facts
-                        .exprs
-                        .iter()
-                        .filter(|(x, _)| mine.contains(&x.id()))
-                        .copied()
-                        .collect(),
-                    ..(*facts).clone()
+                    exprs: read.into_iter().map(|i| facts.exprs[i]).collect(),
+                    types: of(&mine, &facts.types),
+                    produced: of(&mine, &facts.produced),
+                    solved: of(&mine, &facts.solved),
                 };
                 (&filtered, file.clone())
             }
@@ -14870,12 +14884,14 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
         &str,
         Result<Body, Gap>,
     )> = Vec::new();
+    let at_globals = places_of(&lowered.globals);
     for (i, g) in (0..).zip(&program.globals) {
         if node_ty(own, g.init.id()).is_none() {
             continue;
         }
         let source = Source::Expr {
             facts: &lowered.globals,
+            at: &at_globals,
             file: g.module.clone(),
             binds: None,
             e: &g.init,
@@ -15366,6 +15382,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             Err(e) => refuse_gap(e, file, name, &mut r),
         }
     }
+    let at_rules = places_of(&lowered.predicates);
     for (i, d) in (0..).zip(&program.type_decls) {
         let Some(p) = &d.predicate else { continue };
         let binds: Vec<(String, Type)> = (vyrn_frontend::types::predicate_binds(d).into_iter())
@@ -15373,6 +15390,7 @@ pub fn augment(program: &Program, w: &mut World, judging: bool) {
             .collect();
         let source = Source::Expr {
             facts: &lowered.predicates,
+            at: &at_rules,
             file: d.module.clone(),
             binds: Some(&binds),
             e: p,
