@@ -45,8 +45,8 @@
 
 import { join } from "std/generator/code"
 import { panic, assert, assertEq } from "std/assert"
-import { oneLine } from "std/log"
 import { Parse } from "std/parse"
+import { oneLine } from "std/text"
 import { issue } from "std/validation"
 
 /// One declared option, as the generated spec describes it to the walk.

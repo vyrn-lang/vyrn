@@ -5,7 +5,7 @@
 
 import { printError, writeStdout } from "std/io"
 import { appendFile } from "std/files"
-import { stringFromBytes } from "std/text"
+import { controlAt, escaped, oneLine } from "std/text"
 import { assert, assertEq } from "std/assert"
 
 /// The level of a detail only a debugging session needs.
@@ -294,27 +294,6 @@ fn fieldText(value: LogData) -> String {
     }
 }
 
-/// How many bytes the character at `i` of `b` has if it can change how a
-/// terminal or an editor shows the line, and otherwise 0. That is a control character,
-/// U+0080 to U+009F included, a separator of lines or paragraphs, and a mark
-/// that turns the direction of text.
-fn controlAt(b: Array<UInt8>, i: Int64) -> Int64 {
-    return match byteAt(b, i) {
-        0..=31 | 127 => 1,
-        0xC2 => if byteAt(b, i + 1) < 0xA0 { 2 } else { 0 },
-        0xE2 => match byteAt(b, i + 1) {
-            0x80 => if 0xA8 <= byteAt(b, i + 2) <= 0xAE { 3 } else { 0 },
-            0x81 => if 0xA6 <= byteAt(b, i + 2) <= 0xA9 { 3 } else { 0 },
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
-fn byteAt(b: Array<UInt8>, i: Int64) -> UInt8 {
-    return if 0 <= i < b.length { b[i] } else { ' ' }
-}
-
 /// `text`, in quotes if it is empty or holds a space, a quote, `=` or a control
 /// character.
 fn bareOrQuoted(text: String) -> String {
@@ -327,53 +306,6 @@ fn bareOrQuoted(text: String) -> String {
         return text.copy()
     }
     return "\"\{escaped(text, true)}\""
-}
-
-/// `text` without a line break of its own.
-export to "./cli" fn oneLine(text: consume String) -> String {
-    let b = text.bytes()
-    for i in 0..b.length {
-        if controlAt(b, i) != 0 {
-            return escaped(text, false)
-        }
-    }
-    return text
-}
-
-/// `text` with a line break as `\n` and each byte of any other character that
-/// `controlAt` finds as `\x1b`, and for a text in `quotes` a backslash before `"`
-/// and `\`.
-fn escaped(text: String, quotes: Bool) -> String {
-    let hex = "0123456789abcdef"
-    let mut out: Array<UInt8> = []
-    let all = text.bytes()
-    // Where the control character that is being written ends.
-    let mut until = 0
-    for i in 0..all.length {
-        let b = all[i]
-        let more = controlAt(all, i)
-        if more != 0 {
-            until = i + more
-        }
-        let control = i < until
-        if control || quotes && (b == '"' || b == '\\') {
-            out.push('\\')
-        }
-        if b == '\n' {
-            out.push('n')
-        } else if control {
-            out.push('x')
-            out.push(hex[Int64(b >> 4)])
-            out.push(hex[Int64(b & 15)])
-        } else {
-            out.push(b)
-        }
-    }
-    // A String's bytes with ASCII written between them stay UTF-8.
-    return match stringFromBytes(out) {
-        Ok(t) => t,
-        Err(_) => "",
-    }
 }
 
 let mut kept = ""
