@@ -3,9 +3,14 @@
 //!
 //! The generator cache is disabled so a stale entry never masks a regression.
 
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use crate::serving;
 
 use vyrn_frontend::schema::{parse_json, Json};
 
@@ -365,6 +370,107 @@ fn openapi_document_is_wellformed_and_deterministic() {
             .and_then(|i| i.as_str()),
         Some("User")
     );
+}
+
+/// Each path of the document reaches a procedure of the router beside it: of an api
+/// directory with a path rule and a pin of its own, and of one module.
+#[test]
+fn the_openapi_document_names_the_paths_that_are_served() {
+    let dir = fixture();
+    let api = dir.join("api/shop");
+    std::fs::create_dir_all(&api).unwrap();
+    let procedure = "export type Ask = { n: Int64 }\n\
+                     export fn twice(a: Ask) -> Ask {\n    return Ask { n: a.n * 2 }\n}\n\
+                     export fn all() -> Ask {\n    return Ask { n: 1 }\n}\n";
+    write(&dir.join("api/plain.vyrn"), procedure);
+    write(&api.join("orders.vyrn"), "export mut fn wipe() {}\n");
+    write(
+        &dir.join("api/rpc.json"),
+        r#"{ "prefix": "/rpc2", "path": "v1/{module}.{name}", "pin": { "plain/all": "/all" } }"#,
+    );
+    let asked = |server: &str, source: &str| {
+        let root = dir.join("ask.vyrn");
+        let src = r#"import { Request } from "std/http"
+import { print } from "std/io"
+import { JObj } from "std/json"
+import { fieldAt, fieldsOf } from "std/json/decoder"
+import { parseJson } from "std/json/reader"
+import { openapi } from "std/web/openapi"
+import { SERVER } from "std/web/rpc"
+import { openapiJson } from openapi("SOURCE")
+import { rpcHandle } from SERVER("SOURCE")
+
+fn main() -> Int64 {
+    let Ok(doc) = parseJson(openapiJson()) else { return 1 }
+    for p in fieldsOf(fieldAt(fieldsOf(doc), "paths")) {
+        let req = Request { method: "POST", path: p.key.copy(), query: "", headers: [:], body: bytes("{}") }
+        let status = match rpcHandle(req) {
+            Some(r) => r.status,
+            None => 404,
+        }
+        print("\{p.key} \{status}")
+    }
+    return 0
+}
+"#;
+        write(
+            &root,
+            &src.replace("SERVER", server).replace("SOURCE", source),
+        );
+        run(&root)
+    };
+    assert_eq!(
+        asked("rpc", "./api"),
+        "/rpc2/v1/plain.twice 422\n/all 200\n/rpc2/v1/shop/orders.wipe 204\n"
+    );
+    assert_eq!(
+        asked("rpcServer", "./contract"),
+        "/rpc/getUser 422\n/rpc/createUser 422\n/rpc/listTally 200\n/rpc/shape 200\n"
+    );
+}
+
+/// The examples publish a document of the procedures they mount.
+#[test]
+fn the_examples_serve_each_path_of_their_openapi_document() {
+    for example in ["shelf", "bin"] {
+        let root = repo_file(&format!("examples/{example}/server.vyrn"));
+        let mut child = vyrn()
+            .args(["serve", "--port", "0"])
+            .arg(&root)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .expect("serve");
+        let out = serving::drain(child.stdout.take().unwrap());
+        let err = serving::drain(child.stderr.take().unwrap());
+        let port = serving::wait_for_port(&mut child, out, err, Duration::from_secs(60))
+            .unwrap_or_else(|e| panic!("{e}"));
+        let server = serving::Server { child, port };
+        let ask = |method: &str, path: &str| {
+            let mut s = TcpStream::connect(("127.0.0.1", server.port)).expect("connect");
+            write!(
+                s,
+                "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            )
+            .expect("ask");
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).expect("read the answer");
+            answer
+        };
+        let answer = ask("GET", "/openapi.json");
+        let (_, doc) = answer.split_once("\r\n\r\n").expect("a head and a body");
+        let doc = parse_json(doc).expect("the document is JSON");
+        let paths = obj_keys(doc.get("paths").expect("paths"));
+        assert!(paths.len() > 2, "{example}: {paths:?}");
+        for path in paths {
+            let answer = ask("POST", &path);
+            let status = answer.split(' ').nth(1).unwrap_or("");
+            assert!(
+                ["200", "422"].contains(&status),
+                "{example}, {path}: {answer}"
+            );
+        }
+    }
 }
 
 #[test]

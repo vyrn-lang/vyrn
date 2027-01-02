@@ -233,7 +233,7 @@ Each of these is a library of `gen fn`s. The compiler knows none of their domain
 | `std/web/websocket` | The client a `ws` function talks with: `await client.receive()` answers its next `TextMessage` or `BytesMessage`, `None` once it left; `await client.send(m)`, `sendText(s)` and `close(code)`. `client.subscribe(topic)` hears a topic, `publishTo(topic, m)` reaches every client that hears it, `client.publish(topic, m)` every other one. |
 | `std/web/websocket-client` | `await connectWebSocket(url, headers)` opens a `ws://` or `wss://` WebSocket and answers the same `WebSocket`, or a `FetchError`. It keeps the program running until it closes. It runs over `std/sockets`, so a page's artifact cannot hold it. |
 | `std/web/connect-rpc` | `connectServer` and `connectClient`: Connect's unary JSON protocol over HTTP/1. |
-| `std/web/openapi` | `openapi(contract)`: an OpenAPI 3.1 document of the procedures. |
+| `std/web/openapi` | `openapi(source)`: an OpenAPI 3.1 document of the procedures, at the paths where `rpc(source)` mounts an api directory, or `rpcServer(source)` one module. |
 | `std/web/graphql` | `sdl(contract)` writes the SDL; `graphqlServer` executes queries against the procedures. A query is read by `std/web/graphql.syntax`, at run time, and refused with its sentence from `std/web/graphql.errors`. |
 
 ### Generator support

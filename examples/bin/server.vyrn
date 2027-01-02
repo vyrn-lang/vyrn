@@ -15,7 +15,7 @@ import { Request, Response } from "std/http"
 import { rpc } from "std/web/rpc"
 import { rpcHandle } from rpc("./server/api")
 import { openapi } from "std/web/openapi"
-import { openapiJson } from openapi("./server/api/pastes")
+import { openapiJson } from openapi("./server/api")
 import { pages } from "std/web/pages"
 import * as appPages from pages("./app/routes", "", ".")
 import * as rawPages from pages("./server/routes", "", ".")
