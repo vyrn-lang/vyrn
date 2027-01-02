@@ -855,6 +855,12 @@ uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot
     return rc;
 }
 
+/* A time of a file in nanoseconds since 1970, which WASI counts without a sign: an
+   earlier one is 0, as the wasm engine's host answers. */
+static uint64_t nanos(int64_t seconds, int64_t rest) {
+    return seconds < 0 ? 0 : (uint64_t)seconds * 1000000000ull + (uint64_t)rest;
+}
+
 uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapshot__preview1* w,
                                                         uint32_t fd, uint32_t flags,
                                                         guest path, uint32_t len,
@@ -869,14 +875,13 @@ uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapsho
     free(name);
     if (bad) return rc;
 #ifdef _WIN32
-    uint64_t atim = (uint64_t)st.st_atime * 1000000000ull;
-    uint64_t mtim = (uint64_t)st.st_mtime * 1000000000ull;
+    uint64_t atim = nanos(st.st_atime, 0), mtim = nanos(st.st_mtime, 0);
 #elif defined(__APPLE__)
-    uint64_t atim = (uint64_t)st.st_atimespec.tv_sec * 1000000000ull + (uint64_t)st.st_atimespec.tv_nsec;
-    uint64_t mtim = (uint64_t)st.st_mtimespec.tv_sec * 1000000000ull + (uint64_t)st.st_mtimespec.tv_nsec;
+    uint64_t atim = nanos(st.st_atimespec.tv_sec, st.st_atimespec.tv_nsec);
+    uint64_t mtim = nanos(st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec);
 #else
-    uint64_t atim = (uint64_t)st.st_atim.tv_sec * 1000000000ull + (uint64_t)st.st_atim.tv_nsec;
-    uint64_t mtim = (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec;
+    uint64_t atim = nanos(st.st_atim.tv_sec, st.st_atim.tv_nsec);
+    uint64_t mtim = nanos(st.st_mtim.tv_sec, st.st_mtim.tv_nsec);
 #endif
     /* filestat { dev, ino, filetype, nlink, size, atim, mtim, ctim }, eight
        bytes each. The device, the inode and the change time are 0, as the wasm

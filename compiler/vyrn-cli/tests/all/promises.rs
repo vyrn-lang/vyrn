@@ -236,6 +236,29 @@ fn main() -> Int64 {
     }
 }
 
+/// A file from before 1970, as an archive can hold one, has the same time on both hosts.
+#[test]
+fn a_file_from_before_1970_has_one_time() {
+    let _end = deadline("a_file_from_before_1970_has_one_time", 120);
+    let dir = scratch("oldfile");
+    let file = std::fs::File::create(dir.join("old.txt")).unwrap();
+    let day = std::time::Duration::from_secs(86_400);
+    file.set_modified(std::time::UNIX_EPOCH - day).unwrap();
+    let src = r#"import { fileInfo } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(match fileInfo("old.txt") {
+        Ok(info) => "\{info.modifiedMs}",
+        Err(why) => "\{why}",
+    })
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "0\n");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]
