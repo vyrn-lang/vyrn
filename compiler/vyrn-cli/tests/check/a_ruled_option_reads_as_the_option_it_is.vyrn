@@ -1,0 +1,45 @@
+// A `where` rule adds no type of its own: what takes `Option<T>` takes the ruled one.
+import { assertEq } from "std/assert"
+
+type Port = { port: Option<Int64> where match value {
+    Some(p) => p > 0,
+    None => true,
+} }
+
+type Wanted = Option<Int64> where match value {
+    Some(p) => p > 0,
+    None => true,
+}
+
+type Answer = Result<String, Int64> where match value {
+    Ok(s) => s != "",
+    Err(_) => true,
+}
+
+type Kept = { wanted: Wanted, answer: Answer }
+
+fn held<T>(o: Option<T>) -> Bool {
+    return match o {
+        Some(_) => true,
+        None => false,
+    }
+}
+
+fn well<T, E>(r: Result<T, E>) -> Bool {
+    return match r {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+test "its text and a generic call" {
+    assertEq("\{Port { port: Some(3) }}", "Port { port: Some { value: 3 } }")
+    let wanted: Wanted = Some(4)
+    let answer: Answer = Ok("a\{1}")
+    assertEq("\{wanted}", "Some { value: 4 }")
+    assertEq(held(wanted) && well(answer), true)
+    let kept = Kept { wanted: wanted, answer: answer }
+    assertEq("\{kept}", "Kept { wanted: Some { value: 4 }, answer: Ok { value: a1 } }")
+}
+
+fn main() -> Int64 { return 0 }

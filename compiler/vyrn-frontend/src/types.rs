@@ -4401,11 +4401,11 @@ mod json_schema_tests {
 }
 
 /// The argument type `aty` as the parameter type `pty` reads it: a type over a
-/// container counts as that container where `pty` spells one, so
+/// container or a union counts as that one where `pty` spells one, so
 /// [`solve_param`] binds from it.
 pub fn taken_as<'t>(pty: &Type, aty: &'t Type, decls: &'t dyn Decls) -> Cow<'t, Type> {
     match (pty, aty) {
-        (Type::App(..), Type::Named(_)) => resolved(aty, decls),
+        (Type::App(..) | Type::Enum(_), Type::Named(_)) => resolved(aty, decls),
         _ => Cow::Borrowed(aty),
     }
 }

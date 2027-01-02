@@ -12051,14 +12051,14 @@ impl<'a> Checker<'a> {
             }
             _ if crate::types::option_payload(pty).is_some() => {
                 let inner = crate::types::option_payload(pty).expect("an Option payload");
-                match crate::types::option_payload(aty) {
+                match crate::types::option_payload(&crate::types::resolved(aty, self)) {
                     Some(a) => self.unify_at(inner, a, false, subst, line),
                     None => Err(cerr!(line, ExpectedOption, aty)),
                 }
             }
             _ if crate::types::result_payloads(pty).is_some() => {
                 let (pt, pe) = crate::types::result_payloads(pty).expect("Result payloads");
-                match crate::types::result_payloads(aty) {
+                match crate::types::result_payloads(&crate::types::resolved(aty, self)) {
                     Some((at, ae)) => {
                         self.unify_at(pt, at, false, subst, line)?;
                         self.unify_at(pe, ae, false, subst, line)
