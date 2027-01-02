@@ -158,8 +158,7 @@ fn themeProp(s: String) -> Bool {
 /// Everything wrong with `file`, each fault with the place it stands at.
 fn themeFaults(file: ThemeFile) -> Array<String> {
     let mut out: Array<String> = []
-    // What a `var()` may name: a token, or a property some axis sets.
-    let mut known = file.tokens.keys()
+    // The axis of each property: a `var()` names one of these or a token.
     let mut setBy: Map<String, String> = [:]
     for axis in file.axes {
         if let Some(a) = file.axes[axis] {
@@ -171,11 +170,10 @@ fn themeFaults(file: ThemeFile) -> Array<String> {
                 } else {
                     setBy[prop.copy()] = axis.copy()
                 }
-                known.push(prop)
             }
         }
     }
-    themeRuleFaults("tokens", file.tokens, known, out)
+    themeRuleFaults("tokens", file.tokens, file.tokens, setBy, out)
     for token in file.tokens {
         for used in themeUses(file.tokens[token] ?? "") {
             if let Some(axis) = setBy[used] {
@@ -207,7 +205,7 @@ fn themeFaults(file: ThemeFile) -> Array<String> {
                     out.push("\{place}: a value is lower-case letters, digits and `-`")
                 }
                 if let Some(rule) = a.values[value] {
-                    themeRuleFaults(place, rule, known, out)
+                    themeRuleFaults(place, rule, file.tokens, setBy, out)
                     for prop in props {
                         if rule.has(prop) == false {
                             out.push("\{place}: `\{prop}` is missing, which another \{axis} sets")
@@ -268,26 +266,47 @@ fn themeReach(props: Array<String>, file: ThemeFile) -> Array<String> {
     return out
 }
 
-/// Every choice of one value for each axis that sets one of `props`.
-fn themePicks(props: Array<String>, file: ThemeFile) -> Array<Map<String, String>> {
-    let mut out: Array<Map<String, String>> = [[:]]
+/// The axes that set one of `props`.
+fn themeAxes(props: Array<String>, file: ThemeFile) -> Array<String> {
+    let mut out: Array<String> = []
     for axis in file.axes {
         if let Some(a) = file.axes[axis] {
-            let mut sets = false
-            for p in themeProps(a) {
-                sets = sets || props.includes(p)
+            if themeProps(a).any(p -> props.includes(p)) {
+                out.push(axis.copy())
             }
-            if sets {
-                let mut wider: Array<Map<String, String>> = []
-                for pick in out {
-                    for value in a.values {
-                        let mut next = pick.copy()
-                        next[axis.copy()] = value.copy()
-                        wider.push(next)
-                    }
+        }
+    }
+    return out
+}
+
+/// Whether `axes` have more than 65,536 combinations of values, which take seconds to check.
+fn themeWide(axes: Array<String>, file: ThemeFile) -> Bool {
+    let mut count = 1
+    for axis in axes {
+        if let Some(a) = file.axes[axis] {
+            count *= a.values.length
+        }
+        if count > 65536 {
+            return true
+        }
+    }
+    return false
+}
+
+/// Every choice of one value for each of `axes`.
+fn themePicks(axes: Array<String>, file: ThemeFile) -> Array<Map<String, String>> {
+    let mut out: Array<Map<String, String>> = [[:]]
+    for axis in axes {
+        if let Some(a) = file.axes[axis] {
+            let mut wider: Array<Map<String, String>> = []
+            for pick in out {
+                for value in a.values {
+                    let mut next = pick.copy()
+                    next[axis.copy()] = value.copy()
+                    wider.push(next)
                 }
-                out = wider
             }
+            out = wider
         }
     }
     return out
@@ -426,7 +445,14 @@ fn themePairFaults(pair: ThemePair, file: ThemeFile, out: modify Array<String>) 
         }
     }
     let props = themeReach([pair.text.copy(), pair.on.copy(), pair.over.copy()], file)
-    for pick in themePicks(props, file) {
+    let axes = themeAxes(props, file)
+    if themeWide(axes, file) {
+        out.push(
+            "contrast: `\{pair.text}` on `\{pair.on}` depends on \{String.join(axes, ", ")}, which have more than 65536 combinations of values",
+        )
+        return
+    }
+    for pick in themePicks(axes, file) {
         for dark in [false, true] {
             let mut place = "contrast: `\{pair.text}` on `\{pair.on}`"
             for axis in pick {
@@ -473,7 +499,8 @@ fn themeProps(axis: ThemeAxis) -> Array<String> {
 fn themeRuleFaults(
     place: String,
     rule: Map<String, String>,
-    known: Array<String>,
+    tokens: Map<String, String>,
+    setBy: Map<String, String>,
     out: modify Array<String>,
 ) {
     for prop in rule {
@@ -485,7 +512,7 @@ fn themeRuleFaults(
             out.push("\{place}.\{prop}: `\{value}` is not one CSS value")
         }
         for used in themeUses(value) {
-            if known.includes(used) == false {
+            if !tokens.has(used) && !setBy.has(used) {
                 out.push("\{place}.\{prop}: `var(\{used})` names a property this file does not set")
             }
         }
@@ -659,6 +686,20 @@ test "a pair is read under each combination and scheme" {
         String.join(themeFaults(themeOf(text)), "\n"),
         "contrast: `--ui-c` on `--ui-f`, color a, look x, light: #777777 on #ffffff is 4.47 to 1, below 4.50\ncontrast: `--ui-c` on `--ui-f`, color a, look y, light: #777777 on #ffffff is 4.47 to 1, below 4.50",
     )
+}
+
+test "a pair of too many axes is named" {
+    let mut axes = ""
+    let mut text = "light-dark(#000000"
+    for i in 0..17 {
+        axes += "\{if i == 0 { "" } else { "," }}\"a\{i}\":{\"default\":\"x\",\"values\":{\"x\":{\"--p\{i}\":\"#000000\"},\"y\":{\"--p\{i}\":\"#000000\"}}}"
+        text += ",var(--p\{i})"
+    }
+    let faults = themeFaults(themeOf(
+        "{\"tokens\":{\"--w\":\"#ffffff\"},\"axes\":{\{axes},\"b\":{\"default\":\"x\",\"values\":{\"x\":{\"--t\":\"\{text})\"}}}},\"contrast\":[{\"text\":\"--t\",\"on\":\"--w\",\"over\":\"--w\",\"least\":3}]}",
+    ))
+    assertEq(faults.length, 1)
+    assert(faults[0].endsWith("a15, a16, b, which have more than 65536 combinations of values"))
 }
 
 test "two colours side by side are no colour" {
