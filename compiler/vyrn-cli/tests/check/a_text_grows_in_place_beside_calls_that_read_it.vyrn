@@ -1,0 +1,51 @@
+// A call that reads or takes an accumulator keeps no pointer to it, so `+=` still grows it
+// in place.
+
+import { print } from "std/io"
+
+let mut log = ""
+let mut kept: Array<String> = []
+
+fn keep(s: consume String) {
+    kept.push(s)
+}
+
+fn same(s: String) -> String {
+    return s.copy()
+}
+
+fn grow(s: String) -> Int64 {
+    log += "zz"
+    return s.byteLength
+}
+
+fn local(n: Int64) -> String {
+    let mut s = ""
+    for i in 0..n {
+        s += "ab"
+        s += same(s)
+        if s.startsWith("zz") {
+            return "no"
+        }
+        if s.byteLength > 20 {
+            keep(s)
+            s = "q"
+        }
+    }
+    return s
+}
+
+fn main() -> Int64 {
+    for i in 0..3 {
+        log += "ab"
+        kept.push(log.copy())
+        let n = grow(log.copy())
+        log = log + "\{n}" + same(log)
+    }
+    print(log)
+    print(local(5))
+    for s in kept {
+        print(s)
+    }
+    return 0
+}

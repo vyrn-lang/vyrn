@@ -1748,3 +1748,25 @@ fn a_host_finds_an_export_by_the_name_its_module_wrote() {
     let wat = String::from_utf8_lossy(&out.stdout);
     assert!(wat.contains("(export \"refresh\""), "{wat}");
 }
+
+/// Each `s += x` is one append in place, whatever function reads `s` between two of them.
+#[test]
+fn a_text_grows_in_place_beside_calls_that_read_it() {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/check/a_text_grows_in_place_beside_calls_that_read_it.vyrn");
+    let out = |args: &[&str]| {
+        let mut c = vyrn();
+        c.args(args).arg(&file).env("VYRN_LEAK_CHECK", "1");
+        let out = c.output().unwrap();
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
+    };
+    let lowered = out(&["emit-lowered"]);
+    assert_eq!(lowered.matches("@strAppend").count(), 5, "{lowered}");
+    let printed = out(&["run"]);
+    let (log, rest) = printed.split_once('\n').unwrap();
+    assert_eq!(log.len(), 66, "{log}");
+    assert!(
+        rest.starts_with("qabqababqabqabab\nab\nabzz2abzzab\n"),
+        "{rest}"
+    );
+}

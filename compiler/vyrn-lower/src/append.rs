@@ -190,17 +190,14 @@ fn ban_append_expr(e: &Expr, banned: &mut std::collections::HashSet<String>, str
         Expr::Var { .. } => {}
         // A String's fields are integer counts, not borrows.
         Expr::Field { expr, .. } => ban_append_read(expr, banned, strict),
-        // The interpolation desugar's builtins copy their arguments. Only
-        // `@`-names are safe: the lexer cannot produce a leading `@`, so no
-        // local can shadow them with a function value that retains its input.
-        Expr::Call { name, args, .. } if matches!(name.as_str(), "@str" | "@concat") => {
+        // A call reads the buffer, or takes it, and then the name has no value until
+        // a store. What a call lends out of it ends before a store, which frees it.
+        Expr::Call { args, .. } => {
             for a in args {
                 ban_append_read(a, banned, strict);
             }
         }
-        Expr::Call { args, .. }
-        | Expr::TryConstruct { args, .. }
-        | Expr::ArrayLit { elems: args, .. } => {
+        Expr::TryConstruct { args, .. } | Expr::ArrayLit { elems: args, .. } => {
             for a in args {
                 ban_append_expr(a, banned, strict);
             }
