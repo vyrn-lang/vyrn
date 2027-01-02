@@ -994,6 +994,8 @@ static void guarded_turns(void) {
         }
         *sp = g_top;
         *(u32*)mem_at(*w2c_prog_0x5F_vyrn_nesting(&g_inst), 4) = g_depth;
+        /* A trap in this call would jump into the setjmp above, again and again. */
+        if (WASM_RT_SETJMP(g_wasm_rt_jmp_buf)) exit(1);
         if ((int64_t)w2c_prog_0x5F_vyrn_trapped(&g_inst) < 0) exit(g_exit);
     }
 }
