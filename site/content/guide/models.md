@@ -20,7 +20,7 @@ glTF is the common format for 3D models. A `.glb` file holds the shape, the mate
 7. `fox.moving(walk, seconds)` The stance at this time. A motion starts again when it ends.
 8. `fox.put(world.bones` Writes what the GPU needs for one fox in this stance.
 
-The numbers are in meters. `y` is up and `z` is ahead, so `x` is to the left.
+Numbers are in meters, with `y` up and `z` ahead. So x is to the left.
 
 ## Mix two motions {#mix}
 
@@ -61,7 +61,7 @@ See-through parts are drawn in the order of the file. Two of them in one place c
 
 ## Many models at once {#many}
 
-`put` adds one model after another to the same array. One thread moves about 80,000 foxes in a second, so 1,000 foxes take 12 milliseconds of each frame. Use [threads](/guide/threads.html) for a crowd of that size.
+`put` adds one model after another to the same array. One thread moves about 110,000 foxes in a second, so 1,000 foxes take 9 milliseconds of each frame. Use [threads](/guide/threads.html) for a crowd of that size.
 
 ## Files from Blender {#blender}
 
