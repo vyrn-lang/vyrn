@@ -1,0 +1,25 @@
+import { Duration } from "std/time/duration"
+import { First, Second, joinAll, race, sleep } from "std/task"
+
+let mut done: Array<Int64> = []
+
+fn after(ms: Int64, i: Int64) -> Int64 {
+    await sleep(Duration.millis(ms))
+    return i
+}
+
+export extern fn step(i: Int64) {
+    if i % 2 == 0 {
+        let all = await joinAll([fork after(1, i), fork after(1, i + 1), fork after(1, i + 2)])
+        done.append(all)
+    } else {
+        done.push(match await race(fork after(1, i), fork after(1, i + 1)) {
+            First(a) => a,
+            Second(b) => b,
+        })
+    }
+}
+
+export extern fn seen() -> String { return toJson(done) }
+/// Where one task of a race ends for want of memory, the other wins.
+export extern fn sound() -> Bool { return true }

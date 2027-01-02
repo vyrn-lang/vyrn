@@ -134,26 +134,33 @@ fn refusing(wasm: &[u8]) -> Vec<u8> {
     out.finish()
 }
 
-/// What the program printed.
+/// What the host keeps of a running program.
 #[derive(Default)]
-struct Said(String);
+struct Host {
+    printed: String,
+    /// The waits it started, which all end at once, and how many there were.
+    waits: std::collections::VecDeque<i64>,
+    started: i64,
+    /// The steps that ended, by the number the host gave each.
+    ended: Vec<i64>,
+}
 
 /// The few calls of the system that a program of this file makes.
-fn host(linker: &mut Linker<Said>) -> wasmtime::Result<()> {
+fn host(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
     const WASI: &str = "wasi_snapshot_preview1";
-    fn memory(c: &mut Caller<'_, Said>) -> wasmtime::Memory {
+    fn memory(c: &mut Caller<'_, Host>) -> wasmtime::Memory {
         let m = c.get_export("memory").and_then(|e| e.into_memory());
         m.expect("the module exports its memory")
     }
-    let random = |mut c: Caller<'_, Said>, at: i32, n: i32| {
+    let random = |mut c: Caller<'_, Host>, at: i32, n: i32| {
         let at = at as usize;
         memory(&mut c).data_mut(&mut c)[at..at + n as usize].fill(7);
         0
     };
     linker.func_wrap(WASI, "random_get", random)?;
-    let write = |mut c: Caller<'_, Said>, _fd: i32, parts: i32, n: i32, wrote: i32| {
+    let write = |mut c: Caller<'_, Host>, _fd: i32, parts: i32, n: i32, wrote: i32| {
         let mem = memory(&mut c);
-        let word = |c: &Caller<'_, Said>, at: usize| {
+        let word = |c: &Caller<'_, Host>, at: usize| {
             u32::from_le_bytes(mem.data(c)[at..at + 4].try_into().expect("four bytes")) as usize
         };
         let mut all = Vec::new();
@@ -164,25 +171,39 @@ fn host(linker: &mut Linker<Said>) -> wasmtime::Result<()> {
         }
         let wrote = wrote as usize;
         mem.data_mut(&mut c)[wrote..wrote + 4].copy_from_slice(&(all.len() as u32).to_le_bytes());
-        c.data_mut().0 += &String::from_utf8_lossy(&all);
+        c.data_mut().printed += &String::from_utf8_lossy(&all);
         0
     };
     linker.func_wrap(WASI, "fd_write", write)?;
     let exit =
         |code: i32| -> wasmtime::Result<()> { Err(wasmtime::Error::msg(format!("exit {code}"))) };
     linker.func_wrap(WASI, "proc_exit", exit)?;
+    use vyrn_codegen::direct::WAIT_IMPORTS;
+    let sleep = |mut c: Caller<'_, Host>, _ms: i64| {
+        let host = c.data_mut();
+        host.started += 1;
+        host.waits.push_back(host.started);
+        host.started
+    };
+    linker.func_wrap(WAIT_IMPORTS, "sleep", sleep)?;
+    let cancel = |mut c: Caller<'_, Host>, id: i64| c.data_mut().waits.retain(|w| *w != id);
+    linker.func_wrap(WAIT_IMPORTS, "cancel", cancel)?;
+    let done = |mut c: Caller<'_, Host>, task: i64, _status: i32, _result: i64| {
+        c.data_mut().ended.push(task);
+    };
+    linker.func_wrap(WAIT_IMPORTS, "done", done)?;
     Ok(())
 }
 
 /// One running copy of a row's program.
 struct Running {
-    store: Store<Said>,
+    store: Store<Host>,
     inst: Instance,
 }
 
 impl Running {
-    fn of(pre: &InstancePre<Said>) -> Running {
-        let mut store = Store::new(pre.module().engine(), Said::default());
+    fn of(pre: &InstancePre<Host>) -> Running {
+        let mut store = Store::new(pre.module().engine(), Host::default());
         store.set_fuel(20_000_000).expect("fuel is counted");
         let inst = pre.instantiate(&mut store).expect("an instance");
         let mut r = Running { store, inst };
@@ -206,14 +227,54 @@ impl Running {
             Ok(()) => Ok(out.pop()),
             Err(e) => {
                 sp.set(&mut self.store, top).expect("the stack is set");
-                let said = std::mem::take(&mut self.store.data_mut().0);
+                let said = std::mem::take(&mut self.store.data_mut().printed);
                 Err(format!("{said}{e:?}"))
             }
         }
     }
 
+    /// Runs step `i`, and where the program waits, each task that it started. A trap ends the
+    /// task it came in and the others run on, as in a server.
     fn step(&mut self, i: i64) -> Result<(), String> {
-        self.call("step", &[Val::I64(i)]).map(|_| ())
+        let Some(wake) = self.inst.get_func(&mut self.store, "__vyrn_wake") else {
+            return self.call("step", &[Val::I64(i)]).map(|_| ());
+        };
+        let waits = (self.inst.get_func(&mut self.store, "step")).unwrap();
+        let waits = waits.ty(&self.store).params().len() == 2;
+        let number = self.store.data().started + 1;
+        self.store.data_mut().started = number;
+        let args = [Val::I64(number), Val::I64(i)];
+        let mut ran = self.call("step", &args[usize::from(!waits)..]);
+        let mut wrong = None;
+        let takes: Vec<_> = wake.ty(&self.store).params().collect();
+        loop {
+            let trapped = ran.is_err();
+            if let Err(e) = ran {
+                wrong.get_or_insert(e);
+                self.call(vyrn_codegen::direct::TRAPPED_EXPORT, &[])?;
+            }
+            // After a trap the tasks that are ready run in a wake of no operation.
+            let id = match trapped {
+                true => 0,
+                false => match self.store.data_mut().waits.pop_front() {
+                    Some(id) => id,
+                    None => break,
+                },
+            };
+            let args = takes.iter().enumerate().map(|(k, t)| match (k, t) {
+                (0, _) => Val::I64(id),
+                (_, wasmtime::ValType::I64) => Val::I64(0),
+                _ => Val::I32(0),
+            });
+            ran = self.call("__vyrn_wake", &args.collect::<Vec<_>>());
+        }
+        match wrong {
+            Some(e) => Err(e),
+            None if waits && !self.store.data().ended.contains(&number) => {
+                Err("it waits for ever".to_string())
+            }
+            None => Ok(()),
+        }
     }
 
     /// The state as text, after new blocks took each place a freed one left.
@@ -230,6 +291,12 @@ impl Running {
     fn refuse(&mut self, n: i64) {
         let left = self.inst.get_global(&mut self.store, LEFT).unwrap();
         left.set(&mut self.store, Val::I64(n)).unwrap();
+    }
+
+    /// Whether the request was made since.
+    fn refused(&mut self) -> bool {
+        let left = self.inst.get_global(&mut self.store, LEFT).unwrap();
+        left.get(&mut self.store).i64() == Some(0)
     }
 }
 
@@ -254,6 +321,16 @@ fn main() -> Int64 { return 0 }
 /// How many steps a program is taken through.
 const STEPS: i64 = 12;
 
+/// The functions that led to the refused request, the nearest first, out of the trap's text.
+fn asker(trap: &str) -> String {
+    let names = trap
+        .lines()
+        .filter_map(|l| l.split_once("<unknown>!"))
+        .map(|(_, n)| n);
+    let near: Vec<&str> = names.skip(1).take(4).collect();
+    near.join(" < ")
+}
+
 /// Runs the program `at` with each request of each of its steps refused. Returns how many were,
 /// or what was not whole.
 fn check(dir: &Path, engine: &Engine, source: &Path) -> Result<u64, String> {
@@ -264,6 +341,7 @@ fn check(dir: &Path, engine: &Engine, source: &Path) -> Result<u64, String> {
     let built = Command::new(env!("CARGO_BIN_EXE_vyrn"))
         .args(["build", "--target", "wasm", "-o"])
         .args([&wasm, &file])
+        .env("VYRN_WASM_NAMES", "1")
         .output()
         .expect("vyrn build");
     if !built.status.success() {
@@ -296,13 +374,13 @@ fn check(dir: &Path, engine: &Engine, source: &Path) -> Result<u64, String> {
             let mut r = begun()?;
             r.refuse(n);
             let ended = r.step(at);
-            r.refuse(0);
-            if ended.is_ok() {
+            if !r.refused() {
                 break;
             }
+            let asked = asker(&ended.err().unwrap_or_default());
             refused += 1;
             let mut say = |what: String| {
-                wrong.push(format!("{name}, step {at}, request {n}: {what}"));
+                wrong.push(format!("{name}, step {at}, request {n} of {asked}: {what}"));
             };
             let found = match r.seen() {
                 Ok(found) => found,
@@ -347,6 +425,10 @@ const KNOWN: &[(&str, &str)] = &[
         "`copyFrom` frees its block before it has the new one",
     ),
     ("array-insert", "`insertAt` loses the last element"),
+    (
+        "bells",
+        "a bell has a place and no row, so each later ring stops",
+    ),
     ("binary-writer", "a write leaves half a number behind"),
     ("columns", "a row stands in some columns only"),
     ("graph", "a place has a number and no list of links"),
@@ -363,6 +445,10 @@ const KNOWN: &[(&str, &str)] = &[
         "a map that grows says its new size too early",
     ),
     ("metrics", "a map that grows says its new size too early"),
+    (
+        "permits",
+        "a permit is taken, or handed over, before its holder is safe",
+    ),
     ("ruled-record", "a record's rule no longer holds"),
     ("set", "a map that grows says its new size too early"),
     ("slots", "`insert` leaves a value that no handle has"),

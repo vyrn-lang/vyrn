@@ -1,0 +1,27 @@
+import { Duration } from "std/time/duration"
+import { Bell, join, sleep } from "std/task"
+
+let door: Bell = Bell.new()
+let mut open = false
+let mut done: Array<Int64> = []
+
+fn guest(i: Int64) {
+    while !open { await door.wait() }
+    done.push(i)
+}
+
+/// Rings until both came in: a ring that had no memory rings again in the next step.
+export extern fn step(i: Int64) {
+    open = false
+    let first = fork guest(i * 2)
+    let second = fork guest(i * 2 + 1)
+    await sleep(Duration.millis(1))
+    open = true
+    door.ring()
+    await join(first)
+    await join(second)
+}
+
+/// Each guest comes in once or not at all.
+export extern fn sound() -> Bool { return true }
+export extern fn seen() -> String { return toJson(done) }

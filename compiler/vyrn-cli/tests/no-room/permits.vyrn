@@ -1,0 +1,24 @@
+import { Duration } from "std/time/duration"
+import { Permits, permits } from "std/task/permits"
+import { join, sleep } from "std/task"
+
+let gate: Permits = permits(1)
+let mut done: Array<Int64> = []
+
+fn work(i: Int64) {
+    let held = await gate.take()
+    await sleep(Duration.millis(1))
+    done.push(i)
+}
+
+/// Two tasks share the one permit, so the second waits until the first gave it back.
+export extern fn step(i: Int64) {
+    let first = fork work(i * 2)
+    let second = fork work(i * 2 + 1)
+    await join(first)
+    await join(second)
+}
+
+/// Each task does its own work or none. A permit that is lost stops every later step.
+export extern fn sound() -> Bool { return true }
+export extern fn seen() -> String { return toJson(done) }
