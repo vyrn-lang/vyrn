@@ -3430,6 +3430,9 @@ impl<'a> Checker<'a> {
     /// predicate of the named type it flows into. Other values keep the
     /// runtime check; a string literal into an island type is noted.
     fn prove_coercion(&self, expr: &Expr, to: &Type, line: usize) -> Result<(), Diagnostic> {
+        for b in expr.branches() {
+            self.prove_coercion(b, to, b.start().0.max(line))?;
+        }
         self.note_island(expr, to);
         let decl = crate::types::decl_name(to).and_then(|n| self.decl(n));
         let Some(decl) = decl.filter(|d| d.predicate.is_some()) else {
@@ -3487,6 +3490,14 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<(), Diagnostic> {
+        // An arm's names are not in `scope`, so a hole in one could read another name.
+        let branches = match expr {
+            Expr::IfExpr { .. } => expr.branches(),
+            _ => Vec::new(),
+        };
+        for b in branches {
+            self.prove_string_interpolation(b, to, scope, fn_ret, b.start().0.max(line))?;
+        }
         let resolve = |e: &Expr| self.expr(e, scope, None, fn_ret).ok();
         match crate::finite::prove_string_flow(expr, to, self, &resolve) {
             crate::finite::Proof::Witness(witness) => {

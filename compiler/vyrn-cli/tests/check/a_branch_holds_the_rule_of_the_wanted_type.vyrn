@@ -1,0 +1,35 @@
+// A constant in a branch is held to the rule of the type the whole flows into.
+type Tone = String where value =~ "soft|solid"
+type Small = Int64 where 0 <= value < 10
+type Letter = String where value =~ "a|b"
+
+fn show(t: Tone) -> Int64 { return t.byteLength }
+
+fn size(s: Small) -> Int64 { return s }
+
+fn tone(named: Option<Tone>, word: String) -> Tone {
+    let other: Tone = named ?? "other"
+    return if word == "a" {
+        "soft"
+    } else if word == "b" {
+        "bad"
+    } else {
+        "solid"
+    }
+}
+
+fn told(l: Letter, on: Bool) -> Tone {
+    return if on { "so\{l}" } else { "solid" }
+}
+
+fn main() -> Int64 {
+    let on = 3 > 2
+    let a = show(if on { "soft" } else { "nope" })
+    let b = size(if on { 3 } else { 40 })
+    let c: Small = match on {
+        true => 50,
+        false => 1,
+    }
+    let good: Small = if on { 3 } else { 4 }
+    return a + b + c + good
+}

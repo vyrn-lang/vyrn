@@ -4736,6 +4736,22 @@ macro_rules! stmt_slot {
 }
 
 impl Expr {
+    /// The expressions one of which gives the value: each branch of an `if` and each arm of a
+    /// `match` that yields. None where it is neither.
+    pub fn branches(&self) -> Vec<&Expr> {
+        match self {
+            Expr::IfExpr {
+                then_branch,
+                else_branch,
+                ..
+            } => std::iter::once(&**then_branch)
+                .chain(else_branch.as_deref())
+                .collect(),
+            Expr::Match { arms, .. } => arms.iter().filter_map(|a| a.body.as_expr()).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// The types the node itself writes: a call's type arguments and a
     /// lambda's parameter types.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
