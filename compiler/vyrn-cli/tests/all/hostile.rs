@@ -143,3 +143,18 @@ fn json_as_a_type() {
         "match fromJson<Few>(text) { Valid(_) => 1, Invalid(_) => 0 }",
     );
 }
+
+#[test]
+fn json_as_a_union_in_a_union() {
+    grows_with_its_text(
+        "hostile-json-union",
+        r#"type Leaf = { tag: "leaf" }
+type Branch = { next: Option<Tree>, pad: Option<String>, tag: "branch" }
+type Tree = Leaf | Branch"#,
+        &[(
+            "the tag last",
+            r#""{\"next\":".repeat(n / 2000) + "{\"pad\":\"" + "a".repeat(n) + "\",\"tag\":\"branch\"}" + ",\"tag\":\"branch\"}".repeat(n / 2000)"#,
+        )],
+        "match fromJson<Tree>(text) { Valid(_) => 1, Invalid(_) => 0 }",
+    );
+}

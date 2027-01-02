@@ -35,7 +35,15 @@ fn maxDepth() -> Int64 {
 
 /// A reader over `s`, its cursor on the first byte that is not whitespace.
 export fn jsonReader(s: String) -> JsonReader {
-    let mut p = JsonReader { src: s.copy(), n: s.byteLength, pos: 0, depth: 0, err: "" }
+    let mut p = JsonReader {
+        src: s.copy(),
+        n: s.byteLength,
+        pos: 0,
+        depth: 0,
+        err: "",
+        ahead: false,
+        ends: [:],
+    }
     skipWs(p)
     return p
 }
@@ -484,12 +492,13 @@ fn next(p: modify JsonReader, close: Int64, trailing: String, open: String, othe
 
 /// The keys one object has shown. A scan per member would make an N-key object
 /// O(N^2), and a stranger picks the keys, so the set is a `Map`: a defence
-/// against keys made to collide has its one home there. Empty, it allocates
-/// nothing.
-export type JsonKeySet = { keys: Map<String, Bool> }
+/// against keys made to collide has its one home there. The first few keys are
+/// compared one by one in `few`, which costs less than a `Map` of its own for
+/// each small object. Empty, the set allocates nothing.
+export type JsonKeySet = { few: Array<String>, keys: Map<String, Bool> }
 
 export fn jsonKeySet() -> JsonKeySet {
-    return JsonKeySet { keys: [:] }
+    return JsonKeySet { few: [], keys: [:] }
 }
 
 fn ksAdd(s: modify JsonKeySet, key: String) -> Unit {
@@ -499,11 +508,15 @@ fn ksAdd(s: modify JsonKeySet, key: String) -> Unit {
 /// Records `key` in `seen` and answers `true`, or refuses it as a duplicate
 /// and answers `false`.
 export fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: String) -> Bool {
-    if seen.keys.has(key) {
+    if seen.few.any(k -> k == key) || seen.keys.has(key) {
         refuseJsonDuplicate(p, key)
         return false
     }
-    ksAdd(seen, key)
+    if seen.few.length < fewFields() {
+        seen.few.push(key.copy())
+    } else {
+        ksAdd(seen, key)
+    }
     return true
 }
 
@@ -543,9 +556,54 @@ fn parseValue(p: modify JsonReader) -> Json {
     }
 }
 
-/// Reads and drops one value, refusing what `parseJson` refuses.
+/// Reads and drops one value, refusing what `parseJson` refuses. A value that was
+/// read ahead is not read again. Without that, the decoder of a union in a union
+/// reads the innermost one once for each level around it.
 export fn skipJsonValue(p: modify JsonReader) -> Unit {
-    parseValue(p)
+    let from = p.pos
+    if let Some(end) = p.ends[from] {
+        p.pos = end
+        return
+    }
+    match jsonKindAt(p) {
+        '[' => {
+            if enterJsonArray(p) {
+                skipJsonValue(p)
+                while nextJsonItem(p) {
+                    skipJsonValue(p)
+                }
+            }
+        }
+        '{' => {
+            skipObject(p)
+        }
+        _ => {
+            parseValue(p)
+        }
+    }
+    if p.ahead && p.pos - from >= longValue() && jsonRefused(p) == false {
+        p.ends[from] = p.pos
+    }
+}
+
+/// The bytes from which a value read ahead gets an entry in `ends`. To read a
+/// shorter one again costs less than the entry.
+fn longValue() -> Int64 {
+    return 64
+}
+
+fn skipObject(p: modify JsonReader) -> Unit {
+    if enterJsonObject(p) == false {
+        return
+    }
+    let mut seen = jsonKeySet()
+    while admitJsonKey(p, seen, readJsonKey(p)) {
+        readJsonColon(p)
+        skipJsonValue(p)
+        if nextJsonMember(p) == false {
+            return
+        }
+    }
 }
 
 /// Reads an array, the cursor on `[`. A refused array holds what was read.

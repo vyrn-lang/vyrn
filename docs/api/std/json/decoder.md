@@ -257,7 +257,7 @@ fn tagAt(p: modify JsonReader, key: String) -> String
 
 The value of the member `key` of the object at the cursor, a string's text or
 the number or keyword as written, and `""` if it has none. The cursor
-stays, and a document refused on the way is refused again by the decode.
+stays, unless the document is refused on the way.
 
 ## takeIssues
 

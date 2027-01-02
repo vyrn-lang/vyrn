@@ -164,13 +164,14 @@ follows, the cursor on it.
 ## JsonKeySet
 
 ```vyrn
-type JsonKeySet = { keys: Map<String, Bool> }
+type JsonKeySet = { few: Array<String>, keys: Map<String, Bool> }
 ```
 
 The keys one object has shown. A scan per member would make an N-key object
 O(N^2), and a stranger picks the keys, so the set is a `Map`: a defence
-against keys made to collide has its one home there. Empty, it allocates
-nothing.
+against keys made to collide has its one home there. The first few keys are
+compared one by one in `few`, which costs less than a `Map` of its own for
+each small object. Empty, the set allocates nothing.
 
 ## jsonKeySet
 
@@ -201,7 +202,9 @@ Refuses `key` as a repeat of a key its object already holds.
 fn skipJsonValue(p: modify JsonReader) -> Unit
 ```
 
-Reads and drops one value, refusing what `parseJson` refuses.
+Reads and drops one value, refusing what `parseJson` refuses. A value that was
+read ahead is not read again. Without that, the decoder of a union in a union
+reads the innermost one once for each level around it.
 
 ## parseJson
 

@@ -263,42 +263,58 @@ export fn skipMember(p: modify JsonReader, keys: modify JsonKeySet, key: String)
     }
 }
 
+/// Moves the cursor from an object to the value of its member `key` and answers
+/// whether it has one. It refuses what the decode would refuse up to there.
+fn seekMember(p: modify JsonReader, key: String) -> Bool {
+    if jr.enterJsonObject(p) == false {
+        return false
+    }
+    let mut seen = jr.jsonKeySet()
+    while true {
+        let k = jr.readJsonKey(p)
+        if k == key {
+            jr.readJsonColon(p)
+            return jr.jsonRefused(p) == false
+        }
+        if mapMember(p, seen, k) == false {
+            return false
+        }
+        jr.skipJsonValue(p)
+        if jr.nextJsonMember(p) == false {
+            return false
+        }
+    }
+    return false
+}
+
 /// The value of the member `key` of the object at the cursor, a string's text or
 /// the number or keyword as written, and `""` if it has none. The cursor
-/// stays, and a document refused on the way is refused again by the decode.
+/// stays, unless the document is refused on the way.
 export fn tagAt(p: modify JsonReader, key: String) -> String {
     let at = p.pos
     let depth = p.depth
     let mut tag = ""
-    if jr.enterJsonObject(p) {
-        while true {
-            let found = jr.readJsonKey(p) == key
-            jr.readJsonColon(p)
-            if found {
-                let k = jr.jsonKindAt(p)
-                match k {
-                    '"' => {
-                        tag = jr.readJsonString(p)
-                    }
-                    't' => {
-                        tag = jr.readJsonKeyword(p).toString()
-                    }
-                    '0' => {
-                        tag = jr.readJsonNumber(p).toString()
-                    }
-                    _ => {},
-                }
-                break
+    p.ahead = true
+    if seekMember(p, key) {
+        let k = jr.jsonKindAt(p)
+        match k {
+            '"' => {
+                tag = jr.readJsonString(p)
             }
-            jr.skipJsonValue(p)
-            if jr.nextJsonMember(p) == false {
-                break
+            't' => {
+                tag = jr.readJsonKeyword(p).toString()
             }
+            '0' => {
+                tag = jr.readJsonNumber(p).toString()
+            }
+            _ => {},
         }
     }
-    p.pos = at
-    p.depth = depth
-    p.err = ""
+    p.ahead = false
+    if jr.jsonRefused(p) == false {
+        p.pos = at
+        p.depth = depth
+    }
     return tag
 }
 
