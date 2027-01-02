@@ -21,12 +21,13 @@
 
 import { assert, assertEq } from "std/assert"
 import { urlEncode } from "std/encoding"
-import { fireEvent, holdView } from "std/web/dom"
+import { fireEvent, holdView, preventDefault } from "std/web/dom"
 import { Area, Canvas, Color } from "std/graphics/draw"
 import { Font } from "std/graphics/font"
 import { readFileBytes } from "std/files"
 import { Device, Gpu } from "std/gpu"
-import { El, Html, Key, attr, el, keyed, text } from "std/html"
+import { El, Html, Key, attr, el, keyed, on, text } from "std/html"
+import { KeyEvent, onKey } from "std/html/events"
 import { printError } from "std/io"
 import { Cpu, Kernels } from "std/gpu/kernels"
 import {
@@ -130,6 +131,8 @@ export type AppPage = {
     focus: Option<Array<Int64>>,
     held: Option<Array<Int64>>,
     keys: Bool,
+    /// Whether the letter of the last key is not written, because its `keydown` was prevented.
+    muted: Bool,
     x: Float64,
     y: Float64,
     edit: Edit,
@@ -394,6 +397,7 @@ impl AppPage {
             focus: None,
             held: None,
             keys: false,
+            muted: false,
             x: -1.0,
             y: -1.0,
             edit: untouched(),
@@ -913,8 +917,13 @@ impl AppPage {
         return to != was
     }
 
-    /// Writes `said` where the caret is, over what is selected.
+    /// Writes `said` where the caret is, over what is selected. It writes nothing if `said` is the
+    /// letter of a key whose `keydown` a handler prevented, as on a web page.
     fn write(modify self, said: String) {
+        if self.muted {
+            self.muted = false
+            return
+        }
         let Some(path) = self.focus.copy() else { return }
         let b = self.boxAt(path)
         if b >= 0 && self.layout.boxes[b].tag == "select" {
@@ -1024,7 +1033,10 @@ impl AppPage {
         if again {
             more.push(("repeat", "true"))
         }
+        self.muted = false
         if fireEvent(report("keydown", path, true, more)) {
+            // The names of the other keys are longer than the letters.
+            self.muted = key.charCount() == 1
             return
         }
         if self.menu != None && self.menuKey(key) {
@@ -2478,4 +2490,22 @@ test "a click gives the focus to a field that Tab passes by" {
     page.click(5.0, 8.0)
     page.write("a")
     assertEq(page.valueOf(1), "a")
+}
+
+fn noA(e: KeyEvent) {
+    if e.key == "a" {
+        preventDefault()
+    }
+}
+
+test "a key whose keydown is prevented writes no letter" {
+    let mut page = blankPage()
+    let digits = on("keydown", onKey(noA))
+    page.show(el("input", [digits], []))
+    page.key("Tab")
+    for c in ["1", "a", "2"] {
+        page.key(c)
+        page.write(c)
+    }
+    assertEq(page.valueOf(0), "12")
 }
