@@ -22,7 +22,7 @@ import * as _hints from vyxHints("./app/widgets", "", "./vyrn.von")
 
 `vyxHints(dir, kit)` checks components that call those of a shared folder.
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

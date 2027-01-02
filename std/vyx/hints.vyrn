@@ -20,7 +20,7 @@
 ///
 /// `vyxHints(dir, kit)` checks components that call those of a shared folder.
 ///
-/// ```vyrn
+/// ```von
 /// import type { Project } from "std/project"
 ///
 /// Project {

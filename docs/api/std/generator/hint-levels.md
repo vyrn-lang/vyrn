@@ -27,7 +27,7 @@ A project sets levels in the map `hints` of its `vyrn.von`, whose path it passes
 generator. The levels of all libraries stand in that map, so the code of a rule starts with
 a name of its library:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

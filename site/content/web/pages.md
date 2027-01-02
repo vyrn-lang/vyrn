@@ -72,7 +72,7 @@ The router contains one function for each page, such as `hrefUsersId(7)` for `/u
 
 `vyrn dev` serves the project and reloads the page after each save. While the code has an error, the page shows it, and the last working version stays available. The command needs these keys in `vyrn.von`:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

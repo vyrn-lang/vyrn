@@ -508,10 +508,12 @@ fn the_compiler_and_std_accept_the_same_documents() {
         .map(|l| l.split_once(' ').expect("an answer and a document"))
         .map(|(yes, fields)| {
             let head = "import type { Doc, Inner, Either, Left, Right } from \"./doc\"";
+            let fields = fields.replace('⏎', "\n");
             (yes, format!("{head}\n\nDoc {{ {fields} }}\n"))
         })
         .collect();
-    let mut want = String::new();
+    let mut of_compiler = String::new();
+    let mut of_std = String::new();
     let mut compiler = String::new();
     vyrn_lower::read_documents();
     let opts = LoadOptions {
@@ -526,10 +528,11 @@ fn the_compiler_and_std_accept_the_same_documents() {
             .replace('\\', "/");
         let read = vyrn_frontend::document::read(text, &path, &opts, &DiskResolver);
         let line = |yes: bool| format!("{} {text}", if yes { "yes" } else { "no" });
-        want += &line(*yes == "yes");
+        of_compiler += &line(*yes != "no");
+        of_std += &line(*yes == "yes");
         compiler += &line(read.is_ok());
     }
-    assert_eq!(compiler, want, "the compiler");
+    assert_eq!(compiler, of_compiler, "the compiler");
     let program = format!(
         r#"import {{ read }} from "./read"
 import {{ answers }} from read(".", {})
@@ -570,5 +573,5 @@ export gen fn read(dir: String, count: Int64) -> Code {
         .unwrap();
     assert!(out.status.success(), "{}", combined(&out));
     let std = String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n");
-    assert_eq!(std.trim_end(), want.trim_end(), "std/von");
+    assert_eq!(std.trim_end(), of_std.trim_end(), "std/von");
 }

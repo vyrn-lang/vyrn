@@ -9,7 +9,7 @@ order: 1
 
 A single file needs no project. For a larger program, `vyrn new shop` creates a directory with a first file and this `vyrn.von`:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {
@@ -19,7 +19,7 @@ Project {
 
 `main` is the file that commands such as `vyrn run` use if no file is named.
 
-The file holds one value of the type `Project`, which [std/project](/std/project.html) declares. A wrong key or value is an error at its line, and the editor completes each key and explains it. Comments are allowed, and `vyrn fmt` formats the file.
+The file holds one value of the type `Project`, which [std/project](/docs/std/project.html) declares. A wrong key or value is an error at its line, and the editor completes each key and explains it. Comments are allowed, and `vyrn fmt` formats the file.
 
 ## Add a dependency {#deps}
 
@@ -67,7 +67,7 @@ vyrn build src/main.vyrn --set src/shop.pageSize=50
 
 `vyrn.von` changes it for every command. The values under `build` count only when you build the program:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {
@@ -84,7 +84,7 @@ Code behind an `if` that a setting makes false is not in the program.
 
 `toolchain` sets the versions of the tools for native builds:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {
@@ -116,7 +116,7 @@ A module declares a function with `extern "sqlite3" fn`, and clang compares the 
 
 `on` replaces these options on one system:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 import type { CLibrary } from "std/foreign/c"
 
@@ -133,7 +133,7 @@ Project {
 
 Only the project itself can allow C or Rust code. The `libraries` key of a dependency is ignored unless the project names that library as a `Package`, with the dependency's directory or its place on GitHub:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {
@@ -150,7 +150,7 @@ Files from GitHub are fetched once and pinned in `vyrn.lock`. `vyrn update box3d
 
 `audience` assigns directories to one side:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

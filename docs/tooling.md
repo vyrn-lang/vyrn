@@ -633,7 +633,7 @@ bare `return`. It never rewrites a literal.
 `format` in `vyrn.von` changes the rules, and the language server and the
 playground read it too:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {
@@ -855,7 +855,7 @@ The project file is optional; a single file always runs without one. `vyrn` find
 it by walking up from the file (or the working directory). It is a VON document that
 holds one value, a `Project` of `std/project`:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {
@@ -901,7 +901,7 @@ Some keys follow rules that their types do not say:
 `libraries` gives each library a name for `extern "name"` declarations. The type of its record says
 who builds it: a `CLibrary` is built by `std/foreign/c`, the module that declares the type.
 
-```vyrn
+```von
 import type { Project } from "std/project"
 import type { CLibrary } from "std/foreign/c"
 
@@ -927,7 +927,7 @@ Only the root project's `libraries` counts.
 
 A Rust library names its crates:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 import type { RustLibrary } from "std/foreign/rust"
 
@@ -956,7 +956,7 @@ A dependency that has such a library describes it in the `vyrn.von` of its
 directory. The root project allows it by name with a `Package`: the path of that
 directory or its place in a GitHub repository:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

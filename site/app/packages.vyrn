@@ -1,6 +1,5 @@
-import { Json, JsonField, JArr } from "std/json"
-import { parseJson } from "std/json/reader"
-import { fieldsOf, fieldAt, tagOf } from "std/json/decoder"
+import { Artifact, ProjectFile, projects } from "./projects"
+import { projectFiles } from projects("../../examples")
 import { apiHref, apiKnown, apiModules, exportPhrase } from "./docs"
 import { examplesUsing } from "./stdgraph"
 import { blob } from "./repo"
@@ -23,8 +22,6 @@ export type Package = {
     href: String,
 }
 
-export type Artifact = { name: String, entry: String, target: String }
-
 export type PkgLink = { name: String, href: String }
 
 export type Offer = {
@@ -38,20 +35,8 @@ fn examplesDir() -> String {
     return "examples"
 }
 
-let mut slugs: Array<String> = []
-
 fn projectSlugs() -> Array<String> {
-    if slugs.length > 0 {
-        return slugs.copy()
-    }
-    let mut out: Array<String> = []
-    for entry in entriesOf(examplesDir()) {
-        if manifestText(entry).byteLength > 0 {
-            out.push(entry.copy())
-        }
-    }
-    slugs = out.copy()
-    return out
+    return projectFiles().map(p -> p.slug.copy())
 }
 
 let mut files: Map<String, String> = [:]
@@ -68,8 +53,14 @@ fn fileText(path: String) -> String {
     return body
 }
 
-fn manifestText(slug: String) -> String {
-    return fileText(examplesDir() + "/" + slug + "/vyrn.von")
+/// What the project file of `slug` says, and nothing if there is none.
+fn projectOf(slug: String) -> ProjectFile {
+    for p in projectFiles() {
+        if p.slug == slug {
+            return p.copy()
+        }
+    }
+    return ProjectFile { slug: slug.copy(), artifacts: [], oneSided: [] }
 }
 
 export fn packageKnown(slug: String) -> Bool {
@@ -258,25 +249,10 @@ fn isEntry(slug: String, path: String) -> Bool {
     return false
 }
 
-/// Whether the manifest's `audience` keeps `path` to one side of the program, so that
-/// no other project can use it.
+/// Whether the project's `audience` keeps `path` to one side of the program, so that no other
+/// project can use it.
 fn oneSided(slug: String, path: String) -> Bool {
-    for f in manifestFields(slug) {
-        if f.key == "audience" {
-            for side in fieldsOf(f.value) {
-                if side.key != "universal" {
-                    if let JArr(dirs) = side.value {
-                        for d in dirs {
-                            if path.startsWith(tagOf(d) + "/") {
-                                return true
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    return false
+    return projectOf(slug).oneSided.any(folder -> path.startsWith(folder + "/"))
 }
 
 export fn offerOf(slug: String) -> Offer {
@@ -319,56 +295,7 @@ export fn addCommand(slug: String) -> String {
 }
 
 export fn artifactsOf(slug: String) -> Array<Artifact> {
-    let top = manifestFields(slug)
-    let mut out: Array<Artifact> = []
-    for f in top {
-        if f.key == "main" || f.key == "server" {
-            out = withArtifact(
-                out,
-                Artifact { name: f.key.copy(), entry: tagOf(f.value), target: "native" },
-            )
-        }
-        if f.key == "client" {
-            out = withArtifact(
-                out,
-                Artifact { name: f.key.copy(), entry: tagOf(f.value), target: "browser" },
-            )
-        }
-    }
-    for f in top {
-        if f.key == "artifacts" {
-            for a in fieldsOf(f.value) {
-                let inner = fieldsOf(a.value)
-                out = withArtifact(
-                    out,
-                    Artifact {
-                        name: a.key.copy(),
-                        entry: tagOf(fieldAt(inner, "entry")),
-                        target: tagOf(fieldAt(inner, "target")),
-                    },
-                )
-            }
-        }
-    }
-    return out
-}
-
-fn withArtifact(list: Array<Artifact>, one: Artifact) -> Array<Artifact> {
-    let mut out = list.copy()
-    for a in out {
-        if a.entry == one.entry {
-            return out
-        }
-    }
-    out.push(one.copy())
-    return out
-}
-
-fn manifestFields(slug: String) -> Array<JsonField> {
-    return match parseJson(manifestText(slug)) {
-        Ok(j) => fieldsOf(j),
-        Err(why) => [],
-    }
+    return projectOf(slug).artifacts
 }
 
 test "the registry lists projects, and no standard library module is one" {

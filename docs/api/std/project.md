@@ -20,7 +20,7 @@ and `**` matches any number of folders.
 ## Project
 
 ```vyrn
-type Project = { main: String = "", server: String = "", client: String = "", public: String = "", dependencies: Map<String, String> = [:], libraries: Map<String, any Library> = [:], settings: Map<String, String> = [:], build: Build = Build, artifacts: Map<String, Artifact> = [:], audience: Audience = Audience, roles: Map<String, Role> = [:], proved: Array<String> = [], languages: Array<Language> = [], hints: Map<String, Strictness> = [:], stylesheets: Array<String> = [], inputs: Array<String> = [], format: Format = Format, toolchain: Map<Tool, String> = [:] }
+type Project = { main: String = "", server: String = "", client: String = "", public: String = "", dependencies: Map<String, String> = [:], libraries: Map<String, any Library> = [:], settings: Map<String, String> = [:], build: Build = Build {}, artifacts: Map<String, Artifact> = [:], audience: Audience = Audience {}, roles: Map<String, Role> = [:], proved: Array<String> = [], languages: Array<Language> = [], hints: Map<String, Strictness> = [:], stylesheets: Array<String> = [], inputs: Array<String> = [], format: Format = Format {}, toolchain: Map<Tool, String> = [:] }
 ```
 
 What a project says of itself.
@@ -54,7 +54,7 @@ The libraries of other languages that an `extern "name"` declaration may name.
 Values of build settings for every command, each as the source writes it:
 `"std/log.lowest": "Debug"`.
 
-### `build: Build = Build`
+### `build: Build = Build {}`
 
 What only `vyrn build` reads.
 
@@ -62,7 +62,7 @@ What only `vyrn build` reads.
 
 Programs with a name and the place each runs.
 
-### `audience: Audience = Audience`
+### `audience: Audience = Audience {}`
 
 The folders whose modules only the server or only the page may import.
 
@@ -90,7 +90,7 @@ Globs of CSS files that no layout links and whose classes the editor offers.
 
 Globs of other files that a generator reads and the editor watches.
 
-### `format: Format = Format`
+### `format: Format = Format {}`
 
 The rules of `vyrn fmt`.
 
@@ -253,7 +253,7 @@ Whether a body of one statement may share the line of its braces.
 
 ### `braceOnOwnLine: Bool = false`
 
-Whether the `{` after a header of several lines has a line of its own.
+Whether the opening brace after a header of several lines has a line of its own.
 
 ### `blankLines: Bool = true`
 

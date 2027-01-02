@@ -96,7 +96,7 @@ The sentence comes from a JSON file, `ledger.errors/en.json`, next to the gramma
 
 `languages` in `vyrn.von` connects a file ending with the module that reads it:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

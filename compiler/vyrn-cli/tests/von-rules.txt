@@ -1,11 +1,15 @@
 # Documents that the compiler (`vyrn_frontend::document`) and `std/von` read by the same rules, one
-# a line: `yes` or `no`, then the fields of a `Doc` of `von-rules.vyrn`.
+# a line: `yes` or `no`, then the fields of a `Doc` of `von-rules.vyrn`. `⏎` stands for a line end.
+# `gap` is a document that the compiler accepts and `std/von` refuses.
 yes n: 1
 yes n: -1
 yes n: 0
 yes f: 0.5
 yes f: 1.5e-3
 yes s: "text", xs: [1, 2, 3],
+gap type: 1
+yes s: "größe", n: 1
+yes s: """⏎    one⏎    two⏎    """
 yes m: ["a": 1, "b": 2]
 yes m: [:]
 yes xs: []
@@ -16,6 +20,7 @@ no n: 0777
 no n: -07
 no n: 0xff
 no n: 1_000
+no s: "größe", n: 0777
 no f: 00.5
 no n: 1 + 2
 no n: - 1

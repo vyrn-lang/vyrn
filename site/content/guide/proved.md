@@ -9,7 +9,7 @@ order: 6
 
 The `proved` key of `vyrn.von` lists modules in which no check may stay at run time:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

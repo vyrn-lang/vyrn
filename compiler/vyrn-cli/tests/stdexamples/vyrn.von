@@ -1,0 +1,3 @@
+import type { Project } from "std/project"
+
+Project { hints: ["perf/img-size": "off"] }

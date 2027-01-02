@@ -25,7 +25,7 @@
 /// generator. The levels of all libraries stand in that map, so the code of a rule starts with
 /// a name of its library:
 ///
-/// ```vyrn
+/// ```von
 /// import type { Project } from "std/project"
 ///
 /// Project {

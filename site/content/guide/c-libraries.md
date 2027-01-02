@@ -20,7 +20,7 @@ void meter_close(meter *m);
 
 `vyrn.von` gives the library a name and lists its files:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 import type { CLibrary } from "std/foreign/c"
 

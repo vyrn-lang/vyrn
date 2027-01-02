@@ -4589,6 +4589,7 @@ mod tests {
     /// the mtime the read saw; the slack window reads the file again.
     #[test]
     fn a_stylesheet_rewritten_within_the_mtime_slack_is_read_again() {
+        vyrn_lower::read_documents();
         let root = std::env::temp_dir().join(format!("vyrn-lsp-css-{}", std::process::id()));
         std::fs::create_dir_all(root.join("public")).unwrap();
         std::fs::write(

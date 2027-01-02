@@ -405,12 +405,11 @@ fn program(
         ));
     };
     for (i, t) in tokens.iter().enumerate().skip(value) {
-        let after = |tok: &Tok| tokens[i - 1].tok == *tok;
-        let called = matches!(tokens[i - 1].tok, Tok::Ident(_));
+        let before = i.checked_sub(1).map(|i| &tokens[i]);
+        let apart = before.is_some_and(|b| b.tok == Tok::Minus && b.end != (t.line, t.col));
+        let called = before.is_some_and(|b| matches!(b.tok, Tok::Ident(_)));
         let why = match t.tok {
-            Tok::Int(_) | Tok::Float(_)
-                if after(&Tok::Minus) && tokens[i - 1].end != (t.line, t.col) =>
-            {
+            Tok::Int(_) | Tok::Float(_) if apart => {
                 "a document writes the `-` of a number right before it"
             }
             Tok::LParen if !called => "a document writes a value with no parentheses around it",

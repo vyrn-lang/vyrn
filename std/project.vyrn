@@ -137,7 +137,7 @@ export type Format = {
     export trailingComma: Bool = true,
     /// Whether a body of one statement may share the line of its braces.
     export shortBodies: Bool = true,
-    /// Whether the `{` after a header of several lines has a line of its own.
+    /// Whether the opening brace after a header of several lines has a line of its own.
     export braceOnOwnLine: Bool = false,
     /// Whether a blank line stands around a declaration of several lines.
     export blankLines: Bool = true,

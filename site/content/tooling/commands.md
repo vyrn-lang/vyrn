@@ -43,7 +43,7 @@ Variables and functions stay until you leave. These commands start with a colon:
 
 `vyrn fmt` keeps your line breaks and breaks a line that is over 100 columns. A project sets other rules in `vyrn.von`:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

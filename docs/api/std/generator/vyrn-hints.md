@@ -28,7 +28,7 @@ such as `c >= '0' && c <= '9'` count as a constant, because `'0'..='9'` is a pat
 It is a warning unless the project sets another level in its `vyrn.von`
 (`std/generator/hint-levels`), which `vyrnHints("./app", "./vyrn.von")` reads:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 
 Project {

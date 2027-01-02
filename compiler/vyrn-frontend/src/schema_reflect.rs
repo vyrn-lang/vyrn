@@ -1227,6 +1227,10 @@ pub(crate) fn member_text<'a>(
 ) -> String {
     let text = field_text(f, decl, spell);
     match of.field_defaults.iter().find(|(n, _)| *n == f.name) {
+        // The summary of a clause writes a member with no fields by its name alone.
+        Some((_, Expr::StructLit { name, fields, .. })) if fields.is_empty() => {
+            format!("{text} = {name} {{}}")
+        }
         Some((_, value)) => format!("{text} = {}", crate::checker::pred_summary(value)),
         None => text,
     }

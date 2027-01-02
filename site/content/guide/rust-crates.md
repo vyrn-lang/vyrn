@@ -9,7 +9,7 @@ order: 7
 
 `vyrn.von` gives the library a name and says which crate it is:
 
-```vyrn
+```von
 import type { Project } from "std/project"
 import type { RustLibrary } from "std/foreign/rust"
 
