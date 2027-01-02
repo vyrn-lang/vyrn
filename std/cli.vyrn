@@ -472,10 +472,20 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
                     used.push(letter.copy())
                 }
             }
+            let long = "--" + cliKebab(f.name)
+            for p in out {
+                if p.long == long {
+                    panic(
+                        "std/cli: fields `" + p.field + "` and `" + f.name + "` of `" + t.name
+                            + "` are both `" + long
+                            + "`, so no one can set the second. Rename one.",
+                    )
+                }
+            }
             out.push(
                 CliPlan {
                     field: f.name.copy(),
-                    long: "--" + cliKebab(f.name),
+                    long: long,
                     short: short,
                     kind: if flag { "flag" } else { "value" },
                     optional: optional,
@@ -495,7 +505,7 @@ gen fn cliPlansOf(t: TypeInfo, iface: ModuleInterface) -> Array<CliPlan> {
 /// `--help`.
 fn cliDeclaresHelp(plans: Array<CliPlan>) -> Bool {
     for p in plans {
-        if p.field == "help" {
+        if p.long == "--help" {
             return true
         }
     }

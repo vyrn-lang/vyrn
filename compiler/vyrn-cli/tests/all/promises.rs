@@ -301,3 +301,19 @@ fn main() -> Int64 {
         }
     }
 }
+
+/// Two fields that one option would fill are refused: no one could set the second.
+#[test]
+fn a_command_names_each_option_once() {
+    let dir = scratch("clitwice");
+    let src = "@cli\ntype Two = { Port: Int64, port: Int64 }\nfn main() -> Int64 { return 0 }\n";
+    std::fs::write(dir.join("p.vyrn"), format!("{CLI}{src}")).expect("write it");
+    let out = vyrn()
+        .args(["check", "p.vyrn"])
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn check");
+    assert!(!out.status.success());
+    let errs = norm(&out.stderr) + &norm(&out.stdout);
+    assert!(errs.contains("are both `--port`"), "{errs}");
+}
