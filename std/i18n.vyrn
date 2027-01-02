@@ -35,7 +35,7 @@
 ///
 /// A key is the names of its groups and its own, joined by dots, and each is letters,
 /// digits and `_`. `cart.items` makes `tCartItems` and `cartItems`. A key that is a word
-/// of Vyrn or starts with a digit, such as `continue` or `404`, makes `tContinue` alone.
+/// of Vyrn or starts with a digit has the first name alone: `tContinue`, `t404`.
 ///
 /// A message is Unicode MessageFormat 2, read by `std/i18n.syntax`:
 ///
