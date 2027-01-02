@@ -60,26 +60,39 @@ fn a_waiting_program_resumes_at_each_await() {
 #[test]
 fn a_cancelled_wait_releases_every_frame_on_its_path() {
     for name in &waiting() {
-        let bytes = audited(name);
-        let full = run(&bytes, quiet(name, None)).expect("the module runs");
-        let all = norm(&full.stdout);
-        for k in 0..full.wakes.len() {
-            let mut wakes = full.wakes[..=k].to_vec();
-            wakes[k].status = 1;
-            let out = run(&bytes, quiet(name, Some(wakes))).expect("the module runs");
-            let printed = norm(&out.stdout);
-            let full: Vec<&str> = all.lines().collect();
-            assert!(
-                printed.lines().all(|l| full.contains(&l)),
-                "{name} wake {k}: {printed}"
-            );
-            assert_eq!(norm(&out.stderr), "", "{name} wake {k}");
-            assert!(
-                matches!(out.code, 0 | 1),
-                "{name} wake {k}: exit {}",
-                out.code
-            );
-        }
+        cancelled_at_each_wait(name, &audited(name));
+    }
+}
+
+/// A callee that grew what its caller owns leaves the caller the new memory, also when it is
+/// cancelled: the caller's release would free the old memory twice otherwise.
+#[test]
+fn a_cancelled_callee_leaves_its_caller_what_it_grew() {
+    let file = waits_dir().join("grown.vyrn");
+    let name = file.to_str().expect("a path in UTF-8");
+    cancelled_at_each_wait(name, &audited(name));
+}
+
+/// Runs `bytes`, the audited module of `name`, once for each of its waits, with that one cancelled.
+fn cancelled_at_each_wait(name: &str, bytes: &[u8]) {
+    let full = run(bytes, quiet(name, None)).expect("the module runs");
+    let all = norm(&full.stdout);
+    for k in 0..full.wakes.len() {
+        let mut wakes = full.wakes[..=k].to_vec();
+        wakes[k].status = 1;
+        let out = run(bytes, quiet(name, Some(wakes))).expect("the module runs");
+        let printed = norm(&out.stdout);
+        let full: Vec<&str> = all.lines().collect();
+        assert!(
+            printed.lines().all(|l| full.contains(&l)),
+            "{name} wake {k}: {printed}"
+        );
+        assert_eq!(norm(&out.stderr), "", "{name} wake {k}");
+        assert!(
+            matches!(out.code, 0 | 1),
+            "{name} wake {k}: exit {}",
+            out.code
+        );
     }
 }
 

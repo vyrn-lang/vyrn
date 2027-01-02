@@ -1,0 +1,38 @@
+// A callee grows what its caller owns and waits: a cancellation frees it once.
+import { print } from "std/io"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+type Page = { held: Array<Int64>, at: Int64 }
+
+fn grow(held: modify Array<Int64>) -> Int64 {
+    for i in 0..3 {
+        for _ in 0..100 {
+            held.push(i)
+        }
+        await sleep(Duration.millis(1))
+    }
+    return held.length
+}
+
+fn growTwo(a: modify Array<Int64>, b: modify Array<String>) -> Int64 {
+    let n = await grow(a)
+    b.push("\{n}")
+    b.push("\{n + 1}")
+    return n + await grow(a)
+}
+
+fn growField(page: modify Page) -> Int64 {
+    page.at = await grow(page.held)
+    return page.at
+}
+
+fn main() -> Int64 {
+    let mut full = [1, 2, 3]
+    print("\{await grow(full)}")
+    let mut names = ["a\{full.length}"]
+    print("\{await growTwo(full, names)} \{names.length}")
+    let mut page = Page { held: [4], at: 0 }
+    print("\{await growField(page)}")
+    return 0
+}
