@@ -1,0 +1,183 @@
+/// Where a thing is and which way it is turned, for a model, a body, a sound or a camera.
+///
+/// One rule holds for all of them: distances are meters, `x` is left, `y` is up and `z` is ahead. A model in
+/// a glTF file faces the same way.
+
+import { assert, assertEq } from "std/assert"
+import { acos, cos, sin } from "std/math"
+import { Vec3, Vec4 } from "std/graphics/vector"
+
+/// A turn in space. Its four numbers always have the length 1, so they are not open to a program.
+export type Turn = { parts: Vec4 }
+
+/// A place and a turn. A pose has no size, since a body or a sound has none.
+export type Pose = { export at: Vec3, export turn: Turn }
+
+/// The pose at `at`, not turned if `turn` is left out.
+export fn pose(at: Vec3, turn: Turn = Turn.none()) -> Pose { return Pose { at: at, turn: turn } }
+
+impl Turn {
+    /// No turn.
+    fn none() -> Turn { return Turn { parts: [0.0, 0.0, 0.0, 1.0] } }
+
+    /// The turn by `degrees` around `axis`, against the clock if `axis` points to the viewer.
+    fn around(axis: Vec3, degrees: Float32) -> Turn {
+        let half = degrees * 0.008726646
+        let n = axis.unit() * sin(half)
+        return Turn { parts: [n.x, n.y, n.z, cos(half)] }
+    }
+
+    /// The turn of the four numbers of a file, `x`, `y`, `z` and `w`, whose length may be a little off 1.
+    /// No turn if all are 0.
+    fn of(numbers: Vec4) -> Turn {
+        let long = numbers.length()
+        return if long > 0.0 { Turn { parts: numbers * (1.0 / long) } } else { Turn.none() }
+    }
+
+    fn numbers(self) -> Vec4 { return self.parts }
+
+    fn axis(self) -> Vec3 { return [self.parts.x, self.parts.y, self.parts.z] }
+
+    /// The direction `v` after the turn.
+    fn apply(self, v: Vec3) -> Vec3 {
+        let axis = self.axis()
+        let t = axis.cross(v) * 2.0
+        return v + t * self.parts.w + axis.cross(t)
+    }
+
+    /// Where the turn takes the three axes, for which `turnOf` is the way back.
+    fn axes(self) -> (Vec3, Vec3, Vec3) {
+        let (x, y, z, w) = (self.parts.x, self.parts.y, self.parts.z, self.parts.w)
+        let (x2, y2, z2) = (x + x, y + y, z + z)
+        return (
+            [1.0 - y * y2 - z * z2, x * y2 + w * z2, x * z2 - w * y2],
+            [x * y2 - w * z2, 1.0 - x * x2 - z * z2, y * z2 + w * x2],
+            [x * z2 + w * y2, y * z2 - w * x2, 1.0 - x * x2 - y * y2]
+        )
+    }
+
+    /// This turn and then `next`.
+    fn then(self, next: Turn) -> Turn {
+        let (a, b) = (next.axis(), self.axis())
+        let v = b * next.parts.w + a * self.parts.w + a.cross(b)
+        return Turn.of([v.x, v.y, v.z, next.parts.w * self.parts.w - a.dot(b)])
+    }
+
+    /// The turn that undoes this one.
+    fn back(self) -> Turn {
+        let p = self.parts
+        return Turn { parts: [-p.x, -p.y, -p.z, p.w] }
+    }
+
+    /// The turn the part `k` of the way to `other`, on the shorter way, at an even speed.
+    fn mix(self, other: Turn, k: Float32) -> Turn {
+        let d = self.parts.dot(other.parts)
+        let side: Float32 = if d < 0.0 { -1.0 } else { 1.0 }
+        let near = d * side
+        let mut a = 1.0 - k
+        let mut b = k * side
+        if near < 0.95 {
+            let angle = acos(near)
+            let whole = sin(angle)
+            a = sin((1.0 - k) * angle) / whole
+            b = sin(k * angle) / whole * side
+        } else {
+            // A straight way between turns that are close is too fast in the middle by a term of the
+            // angle squared, which is about this. What is left is below 0.001 degrees.
+            let apart = 1.0 - near
+            let square = apart * (2.0 + apart / 3.0)
+            let part = k + k * (k - 0.5) * (k - 1.0) * square / 3.0
+            a = 1.0 - part
+            b = part * side
+        }
+        return Turn.of(self.parts * a + other.parts * b)
+    }
+}
+
+impl Pose {
+    /// At `eye`, and turned so that `at` is ahead.
+    fn looking(eye: Vec3, at: Vec3, up: Vec3) -> Pose {
+        let z = (at - eye).unit()
+        let x = up.cross(z).unit()
+        return Pose { at: eye, turn: turnOf(x, z.cross(x), z) }
+    }
+
+    /// The place in the world of `p`, a place as this thing sees it.
+    fn point(self, p: Vec3) -> Vec3 { return self.turn.apply(p) + self.at }
+
+    /// The place as this thing sees it of `p`, a place in the world.
+    fn local(self, p: Vec3) -> Vec3 { return self.turn.back().apply(p - self.at) }
+
+    fn ahead(self) -> Vec3 { return self.turn.apply([0.0, 0.0, 1.0]) }
+
+    fn up(self) -> Vec3 { return self.turn.apply([0.0, 1.0, 0.0]) }
+
+    /// The pose in the world of a thing that `base` carries: `lamp.on(car)`.
+    fn on(self, base: Pose) -> Pose {
+        return Pose { at: base.point(self.at), turn: self.turn.then(base.turn) }
+    }
+
+    /// The pose the part `k` of the way to `other`, such as between two steps of a simulation.
+    fn mix(self, other: Pose, k: Float32) -> Pose {
+        return Pose { at: self.at.mix(other.at, k), turn: self.turn.mix(other.turn, k) }
+    }
+}
+
+/// The turn that takes the three axes to `x`, `y` and `z`, which stand at right angles.
+export fn turnOf(x: Vec3, y: Vec3, z: Vec3) -> Turn {
+    // The largest of the four numbers comes first, since the others are divided by it.
+    let w = 1.0 + x.x + y.y + z.z
+    if w > 1.0 {
+        return Turn.of([y.z - z.y, z.x - x.z, x.y - y.x, w])
+    }
+    if x.x > y.y && x.x > z.z {
+        return Turn.of([1.0 + x.x - y.y - z.z, y.x + x.y, z.x + x.z, y.z - z.y])
+    }
+    if y.y > z.z {
+        return Turn.of([y.x + x.y, 1.0 + y.y - x.x - z.z, z.y + y.z, z.x - x.z])
+    }
+    return Turn.of([z.x + x.z, z.y + y.z, 1.0 + z.z - x.x - y.y, x.y - y.x])
+}
+
+fn near(a: Vec3, b: Vec3) -> Bool { return (a - b).length() < 0.00001 }
+
+test "a quarter turn around up takes ahead to the left" {
+    let quarter = Turn.around([0.0, 1.0, 0.0], 90.0)
+    assert(near(quarter.apply([0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]))
+    assert(near(quarter.then(quarter).apply([0.0, 0.0, 1.0]), [0.0, 0.0, -1.0]))
+    assert(near(quarter.then(quarter.back()).apply([1.0, 2.0, 3.0]), [1.0, 2.0, 3.0]))
+    let part = Turn.none().mix(quarter, 0.5)
+    assert(near(part.apply([0.0, 0.0, 1.0]), [0.70710678, 0.0, 0.70710678]))
+}
+
+test "the order of two turns counts" {
+    let first = Turn.around([1.0, 0.0, 0.0], 90.0)
+    let second = Turn.around([0.0, 1.0, 0.0], 90.0)
+    let v: Vec3 = [0.0, 1.0, 0.0]
+    assert(near(first.then(second).apply(v), second.apply(first.apply(v))))
+    assert(!near(first.then(second).apply(v), second.then(first).apply(v)))
+}
+
+test "a lamp on a car goes where the car goes" {
+    let car = Pose { at: [10.0, 0.0, 0.0], turn: Turn.around([0.0, 1.0, 0.0], 90.0) }
+    let lamp = pose([0.5, 1.0, 2.0]).on(car)
+    assert(near(lamp.at, [12.0, 1.0, -0.5]))
+    assert(near(car.local(lamp.at), [0.5, 1.0, 2.0]))
+}
+
+test "looking at a place puts it ahead, whatever the direction" {
+    let ways: Array<Vec3> = [
+        [1.0, 0.0, 0.0], [-1.0, 0.0, 0.1], [0.0, 0.0, -1.0], [0.3, 5.0, -0.2],
+        [0.3, -5.0, -0.2], [-3.0, 0.5, -4.0],
+    ]
+    for to in ways {
+        let eye: Vec3 = [1.0, 2.0, 3.0]
+        let seen = Pose.looking(eye, eye + to, [0.0, 1.0, 0.0])
+        assert(near(seen.ahead(), to.unit()))
+        assert(seen.up().y > 0.0)
+    }
+}
+
+test "numbers that are all 0 are no turn" {
+    assertEq(Turn.of([0.0, 0.0, 0.0, 0.0]), Turn.none())
+}

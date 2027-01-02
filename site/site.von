@@ -280,6 +280,7 @@ Site {
                         "gpu/spirv",
                         "gpu/wgsl",
                         "graphics/scene",
+                        "graphics/pose",
                         "graphics/transform",
                         "graphics/vector",
                         "graphics/window",
