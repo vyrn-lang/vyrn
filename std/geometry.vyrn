@@ -255,7 +255,8 @@ impl<T: Real, N: UInt32> Shape for Box<T, N> {
     }
 
     fn hit(self, ray: Ray<T, N>) -> Option<Hit<T, N>> {
-        let Some(far) = boxSpan(self, ray).first() else { return None }
+        let all = boxSpan(self, ray)
+        let Some(far) = all.first() else { return None }
         // The side is the one whose crossing is at `far`.
         let mut side = 0
         for i in 0..Int64(N) {
@@ -265,7 +266,8 @@ impl<T: Real, N: UInt32> Shape for Box<T, N> {
             }
         }
         let at = ray.at(far)
-        let up: T = if at.parts[side] * T.of(2) > self.low.parts[side] + self.high.parts[side] {
+        // Against the ray where it enters, and with it where it leaves.
+        let up: T = if (far == all.enter) == (ray.way.parts[side] < T.of(0)) {
             T.of(1)
         } else {
             T.of(-1)
@@ -446,6 +448,16 @@ test "a ray from the inside meets the surface where it leaves" {
         let Some(h) = hit else { panic("the ray misses") }
         assert(near(h.distance, 1.5))
         assertEq(h.normal, x)
+    }
+}
+
+test "a flat box turns to the ray it is hit by" {
+    let floor = Box { low: [-1.0, 0.0, -1.0], high: [1.0, 0.0, 1.0] }
+    for side in [1.0, -1.0] {
+        let Some(h) = floor.hit(ray([0.0, side * 5.0, 0.0], [0.0, -side, 0.0])) else {
+            panic("the ray misses")
+        }
+        assertEq(h.normal, [0.0, side, 0.0])
     }
 }
 

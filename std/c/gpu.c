@@ -1003,8 +1003,8 @@ static void let_go(struct gpu* g, struct room* r);
 static void end(struct job* j) {
     struct gpu* g = j->on;
     for (uint32_t b = 0; b < VYRN_MOST_SPANS; b++)
-        if (j->rooms[b].size) let_go(g, &j->rooms[b]);
-    if (j->made.size) free_room(g, &j->made);
+        if (j->rooms[b].buffer) let_go(g, &j->rooms[b]);
+    if (j->made.buffer) free_room(g, &j->made);
     memset(j->bound, 0, sizeof j->bound);
     j->loop = NULL;
     j->next = g->spare;
@@ -1521,8 +1521,8 @@ static void merge(const struct vyrn_gpu_span* span, uint32_t b, struct part* par
     }
     const uint32_t join = span->role >> 4 & 15, bytes = join == VYRN_JOIN_PLUS ? span->role >> 8 & 255 : 1;
     const uint32_t step = join == VYRN_JOIN_PLUS ? bytes : 8;
-    for (uint32_t at = 0; at < span->len; at += step) {
-        const uint32_t size = span->len - at < step ? span->len - at : step;
+    for (uint64_t at = 0; at < span->len; at += step) {
+        const size_t size = span->len - at < step ? span->len - at : step;
         uint64_t was = 0, is;
         memcpy(&was, span->at + at, size);
         is = was;

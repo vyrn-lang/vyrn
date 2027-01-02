@@ -21,7 +21,6 @@ struct window {
        its own in. */
     SDL_Renderer* renderer;
     void* view;
-    bool lent;
     /* The renderers of `scene.c` that draw into it, and whether the program let go of it. It lives
        until both are over. */
     int32_t renderers;
@@ -152,7 +151,7 @@ bool vyrn_window_show(int64_t id, const uint32_t* pixels, int64_t n, int32_t wid
         g_why = "the picture has too few pixels";
         return false;
     }
-    if (w->lent) {
+    if (w->renderers) {
         g_why = "a renderer of `std/graphics/scene` shows its pictures in this window";
         return false;
     }
@@ -187,7 +186,6 @@ int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n) {
     /* Wayland has no surface before the window is shown. */
     if (!ok(SDL_ShowWindow(w->on))) return 0;
     const uint32_t props = SDL_GetWindowProperties(w->on);
-    w->lent = true;
     for (size_t i = 0; i < sizeof of / sizeof *of; i++) {
         void* display = SDL_GetPointerProperty(props, of[i].display, NULL);
         if (!display) continue;
@@ -202,7 +200,6 @@ int32_t vyrn_window_native(int64_t id, int64_t* at, int64_t n) {
         at[1] = 0;
         if (at[0]) return VYRN_SYSTEM_MACOS;
     }
-    w->lent = false;
     g_why = "this window system shows no picture of a GPU";
     return 0;
 }

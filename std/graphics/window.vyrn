@@ -324,7 +324,7 @@ fn why() -> String {
 }
 
 /// The system `window` is one of, its display and its number there, for a renderer that shows its own
-/// pictures in it: from here on `show` is false. The system is 0 if none can.
+/// pictures in it. The system is 0 if none can.
 export to "std/graphics/scene" fn native(window: Window) -> (Int32, Int64, Int64) {
     let mut at = [0, 0]
     let system = vyrn_window_native(window.at, at)
