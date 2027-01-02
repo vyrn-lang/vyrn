@@ -462,6 +462,63 @@ export const cases = {
       "a row that goes loses it": [[gone, show("a b")], ["ainner0", "ainner0binner0"]],
     };
   },
+  async "a patched view is the view built anew, over random trees"({ app, h, show, $ }) {
+    const { makePageView, patchPageView, renderTree } = await import("/vyrn-dom.js");
+    let state = 20270102;
+    const upTo = (n) => {
+      state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+      return (state >> 8) % n;
+    };
+    const pick = (list) => list[upTo(list.length)];
+    // Two children of a node may have one key.
+    const tree = (deep, inside) => {
+      if (inside === "select") return h("option", { ...(upTo(2) && { key: pick("abc") }), value: pick("xyz") }, pick("pq"));
+      const kind = upTo(10);
+      if (kind === 0) return pick(["", "one", "<&two"]);
+      if (kind === 1 && inside !== "svg") return { Raw: pick(["<b>r</b>", "s", ""]) };
+      const tag = inside === "svg" ? pick(["g", "circle"]) : pick(["div", "div", "p", "span", "input", "select", "svg", "textarea"]);
+      const attrs = {};
+      if (upTo(3) === 0) attrs.key = pick("abcd");
+      for (const name of ["class", "title", "value", "checked", "disabled", "data-x"]) {
+        if (upTo(4) === 0) attrs[name] = pick("xyz");
+      }
+      const count = tag === "input" || tag === "textarea" || deep === 0 ? 0 : upTo(6);
+      return h(tag, attrs, ...Array.from({ length: count }, () => tree(deep - 1, tag === "g" ? "svg" : tag)));
+    };
+    // What `dom` shows, without the nodes of others. A select whose view names no value is the browser's.
+    const plain = (dom) => {
+      const held = [...(dom.querySelectorAll?.("input,select[value],textarea") ?? [])].map((f) => `${f.value}/${f.checked}`);
+      const copy = dom.cloneNode(true);
+      copy.querySelectorAll?.("i").forEach((i) => i.remove());
+      for (const el of [copy, ...copy.querySelectorAll("*")]) {
+        const attrs = [...el.attributes].map((a) => [a.name, a.value]).sort();
+        for (const [name] of attrs) el.removeAttribute(name);
+        for (const [name, value] of attrs) el.setAttribute(name, value);
+      }
+      return `${copy.outerHTML} ${held}`;
+    };
+    const bad = [];
+    let page = null;
+    for (let round = 0; round < 300; round++) {
+      const t = h("main", {}, ...Array.from({ length: upTo(5) }, () => tree(3)));
+      try { show(t); } catch (e) { bad.push(`${round} ${e.message}`); break; }
+      const json = app.exports.vyrnView();
+      const fresh = renderTree(JSON.parse(json));
+      const live = $("main");
+      if (plain(live) !== plain(fresh)) bad.push(`${round} ${plain(live)}\n  ${plain(fresh)}`);
+      if (page) patchPageView(page, json); else page = makePageView(json);
+      if (plain(page.dom) !== plain(fresh)) bad.push(`page ${round} ${plain(page.dom)}\n  ${plain(fresh)}`);
+      const all = [live, ...live.querySelectorAll("*")];
+      for (const view of [all, [page.dom, ...page.dom.querySelectorAll("*")]]) {
+        const at = pick(view);
+        if (at.closest("i,svg,textarea,select")) continue;
+        at.insertBefore(document.createElement("i"), pick([...at.childNodes, null]));
+      }
+      if (bad.length > 3) break;
+    }
+    return { differ: [bad, []] };
+  },
+
   "what follows a v-if keeps its element when it switches"({ app, $ }) {
     app.exports.showForm("");
     app.rerender();
