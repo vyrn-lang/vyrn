@@ -1547,6 +1547,46 @@ impl Frame {
         }
     }
 
+    /// Ends the lane if a check failed, with the text of the check in the slot `slot`.
+    fn tells(modify self, m: modify Module, slot: Int64) {
+        let (pass, says) = self.failed(m)
+        let to = self.value(
+            m,
+            ACCESS_CHAIN(),
+            m.pointer(STORAGE_BUFFER(), m.held(unsigned(32))),
+            [m.slots, m.index(slot)],
+        )
+        self.ins(ATOMIC_STORE(), [to, m.index(DEVICE_SCOPE()), m.index(0), says])
+        if m.groups.number > 0 {
+            let number = self.value(m, LOAD(), m.held(int64()), [m.groups.number])
+            self.ins(STORE(), [self.shows(m), number])
+        }
+        self.ins(RETURN(), [])
+        self.ins(LABEL(), [pass])
+    }
+
+    /// How many elements `b` has.
+    fn length(modify self, m: modify Module, b: Buffer) -> Int64 {
+        if b.own.length > 0 {
+            return m.index(b.length)
+        }
+        return self.slot(m, b.slot, unsigned(32))
+    }
+
+    /// Joins `v` into the element `i` of `b` with `op`. An array of turns that run one after
+    /// another needs no atomic operation.
+    fn joined(modify self, m: modify Module, b: Buffer, op: BinaryOp, i: Int64, v: Int64) {
+        if b.own.length > 0 && !m.groups.on {
+            let kind = b.element.parts[0].kind.copy()
+            let was = self.load(m, b, i, 0)
+            self.put(m, b, i, 0, self.binary(m, op, kind, was, v))
+        } else {
+            let after = self.first(m)
+            self.join(m, b, codesOf(op).atomic, i, v)
+            self.past(after)
+        }
+    }
+
     /// Opens a block for the first lane of a group, if the row is one that each lane runs.
     fn first(modify self, m: modify Module) -> Int64 {
         if !m.groups.on || self.turn {
@@ -2473,13 +2513,8 @@ impl Frame {
                 self.make(m, to, self.value(m, BITCAST(), m.held(self.values[to].kind), [v]))
             }
             Count(to, array) => {
-                let b = m.buffers[self.arrays[array]].copy()
-                let slot = if b.own.length > 0 {
-                    m.index(b.length)
-                } else {
-                    self.slot(m, b.slot, unsigned(32))
-                }
-                self.make(m, to, self.converted(m, slot, unsigned(32), int64()))
+                let n = self.length(m, m.buffers[self.arrays[array]].copy())
+                self.make(m, to, self.converted(m, n, unsigned(32), int64()))
             }
             Load(to, array, at, part) => {
                 if m.groups.stored[self.arrays[array]] ?? false && !self.turn {
@@ -2498,16 +2533,7 @@ impl Frame {
             Join(op, array, at, value) => {
                 let i = self.place(m, at)
                 let v = self.read(m, value)
-                let b = m.buffers[self.arrays[array]].copy()
-                if b.own.length > 0 && !m.groups.on {
-                    let kind = b.element.parts[0].kind.copy()
-                    let was = self.load(m, b, i, 0)
-                    self.put(m, b, i, 0, self.binary(m, op, kind, was, v))
-                } else {
-                    let after = self.first(m)
-                    self.join(m, b, codesOf(op).atomic, i, v)
-                    self.past(after)
-                }
+                self.joined(m, m.buffers[self.arrays[array]].copy(), op, i, v)
             }
             Set(to, a) => { self.ins(STORE(), [self.variable(m, to), self.read(m, a)]) }
             Nth(to, of, at) => {
@@ -2621,6 +2647,26 @@ impl Frame {
         }
         return goes
     }
+
+    /// Makes the arrays that the turns of function `at` of `code` share, after those it is given.
+    fn takeShared(modify self, m: modify Module, code: CheckedCode, at: Int64) {
+        let mut numbers: Array<Int64> = []
+        for i in 0..self.arrays.length + code.fns[at].shared.length {
+            numbers.push(i)
+        }
+        let mut totals: Map<Int64, Bool> = [:]
+        let mut stored: Map<Int64, Bool> = [:]
+        findTotals(code, at, numbers, code.fns[at].rows, totals)
+        findStored(code, at, numbers, code.fns[at].rows, stored)
+        for own in code.fns[at].shared {
+            let i = self.arrays.length
+            let b = m.own(own.element, own.length, totals[i] ?? false)
+            self.arrays.push(b)
+            if stored[i] ?? false {
+                m.groups.stored[b] = true
+            }
+        }
+    }
 }
 
 /// Whether `rows` may leave the function by a `return`. A failed check is none: it ends the program.
@@ -2667,22 +2713,7 @@ fn written(
     let mut f = frame(at, code.fns[at].results, code.fns[at].values, buffers)
     f.turn = turn
     if code.fns[at].shared.length > 0 {
-        let mut numbers: Array<Int64> = []
-        for i in 0..buffers.length + code.fns[at].shared.length {
-            numbers.push(i)
-        }
-        let mut totals: Map<Int64, Bool> = [:]
-        let mut stored: Map<Int64, Bool> = [:]
-        findTotals(code, at, numbers, code.fns[at].rows, totals)
-        findStored(code, at, numbers, code.fns[at].rows, stored)
-        for own in code.fns[at].shared {
-            let i = f.arrays.length
-            let b = m.own(own.element, own.length, totals[i] ?? false)
-            f.arrays.push(b)
-            if stored[i] ?? false {
-                m.groups.stored[b] = true
-            }
-        }
+        f.takeShared(m, code, at)
     }
     let mut types: Array<Int64> = []
     let mut params: Array<Int64> = []
@@ -2895,6 +2926,15 @@ fn refuseFloats(m: modify Module, code: CheckedCode, at: Int64, rows: Array<Row>
     }
 }
 
+/// Readies `m` for a kernel whose lanes run in groups, and returns the inputs that takes.
+fn grouped(m: modify Module, code: CheckedCode, buffers: Array<Int64>) -> Array<Int64> {
+    m.groups.local = given(m, LOCAL_INDEX(), m.held(unsigned(32)))
+    let mut stored: Map<Int64, Bool> = [:]
+    findStored(code, 0, buffers, code.fns[0].rows, stored)
+    m.groups.stored = stored
+    return [m.groups.local]
+}
+
 /// Writes the entry point: each lane runs the entry of `code` once, with the slots and the
 /// lane, its last parameter, and stores what it answers. Answers the entry point and its input.
 fn enter(m: modify Module, code: CheckedCode) -> (Int64, Array<Int64>) {
@@ -2967,14 +3007,7 @@ fn enter(m: modify Module, code: CheckedCode) -> (Int64, Array<Int64>) {
         ))
     }
     let vector = m.ty(TYPE_VECTOR(), [int, 3])
-    let mut inputs: Array<Int64> = []
-    if m.groups.on {
-        m.groups.local = given(m, LOCAL_INDEX(), int)
-        inputs.push(m.groups.local)
-        let mut stored: Map<Int64, Bool> = [:]
-        findStored(code, 0, buffers, code.fns[0].rows, stored)
-        m.groups.stored = stored
-    }
+    let mut inputs = if m.groups.on { grouped(m, code, buffers) } else { [] }
     let callee = written(m, code, 0, buffers, false)
     let mut f = frame(0, [], [], [])
     let input = given(m, if m.groups.on { WORKGROUP_ID() } else { GLOBAL_INVOCATION_ID() }, vector)
@@ -3021,20 +3054,7 @@ fn enter(m: modify Module, code: CheckedCode) -> (Int64, Array<Int64>) {
     }
     let v = f.value(m, FUNCTION_CALL(), m.answers(code.fns[0].results), args)
     if m.failing[callee] ?? false {
-        let (pass, says) = f.failed(m)
-        let to = f.value(
-            m,
-            ACCESS_CHAIN(),
-            m.pointer(STORAGE_BUFFER(), int),
-            [m.slots, m.index(count + 2)],
-        )
-        f.ins(ATOMIC_STORE(), [to, m.index(DEVICE_SCOPE()), m.index(0), says])
-        if m.groups.number > 0 {
-            let number = f.value(m, LOAD(), m.held(int64()), [m.groups.number])
-            f.ins(STORE(), [f.shows(m), number])
-        }
-        f.ins(RETURN(), [])
-        f.ins(LABEL(), [pass])
+        f.tells(m, count + 2)
     }
     match code.answer {
         Some(element) => {
