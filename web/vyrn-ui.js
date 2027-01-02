@@ -734,13 +734,14 @@ async function copy(btn) {
   const ok = await navigator.clipboard?.writeText(source.textContent.trim()).then(() => true, () => false);
   if (!ok) getSelection().selectAllChildren(source);
   const said = btn.getAttribute(ok ? "data-done" : "data-failed") ?? "";
-  const was = labels.get(btn) ?? { text: btn.textContent };
+  // The nodes themselves come back, because a program that shows them still writes to them.
+  const was = labels.get(btn) ?? { nodes: [...btn.childNodes] };
   clearTimeout(was.timer);
-  btn.textContent = said;
+  btn.replaceChildren(said);
   btn.setAttribute("data-state", ok ? "copied" : "failed");
   announce(said);
   was.timer = setTimeout(() => {
-    btn.textContent = was.text;
+    btn.replaceChildren(...was.nodes);
     btn.removeAttribute("data-state");
     labels.delete(btn);
   }, SPOKEN_MS);

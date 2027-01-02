@@ -937,6 +937,19 @@ try {
         look();
       })`);
       assert.equal(said, true);
+      await goto(url);
+      await run('window.icon = document.querySelector("[data-copy]").appendChild(document.createElement("i"))');
+      await click("[data-copy]");
+      const back = await run(`new Promise((done) => {
+        const button = document.querySelector("[data-copy]");
+        let gone = false;
+        const look = () => {
+          gone ||= !window.icon.isConnected;
+          return (gone && !button.dataset.state) ? done(window.icon.isConnected) : requestAnimationFrame(look);
+        };
+        look();
+      })`);
+      assert.equal(back, true, "what stood in the button comes back");
     });
 
     await test("the list of sections marks the one being read", async () => {
