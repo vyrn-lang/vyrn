@@ -461,7 +461,7 @@ impl AppPage {
         if let Some(menu) = self.menu.copy() {
             let b = self.boxAt(menu.path)
             let many = if b < 0 { 0 } else { self.layout.boxes[b].choices.length }
-            if many <= menu.at {
+            if many <= menu.at || !self.enabled(b) {
                 self.menu = None
             } else {
                 // The wheel moves the list without `at`, so fewer options may end above `first`.
@@ -476,7 +476,7 @@ impl AppPage {
         }
         if let Some(path) = self.focus.copy() {
             let b = self.boxAt(path)
-            if b < 0 {
+            if b < 0 || !self.takesFocus(b) {
                 self.focus = None
             } else if self.writes(b) {
                 let now = self.valueOf(b)
@@ -614,16 +614,18 @@ impl AppPage {
 
     fn enabled(self, b: Int64) -> Bool { return self.attribute(b, "disabled") == None }
 
+    /// The place in the order of Tab that element `b` asks for. Tab passes by one below 0.
+    fn tabIndex(self, b: Int64) -> Option<Int64> {
+        return Int64.parse(self.attribute(b, "tabindex") ?? "")
+    }
+
     fn takesFocus(self, b: Int64) -> Bool {
         let tag = self.layout.boxes[b].tag
-        let asked = self.attribute(b, "tabindex")
-        if asked != None {
-            return asked != Some("-1")
-        }
         return self.enabled(b)
             && self.layout.boxes[b].style.visible
             && (tag =~ "button|input|select|textarea"
-                || (tag == "a" && self.attribute(b, "href") != None))
+                || (tag == "a" && self.attribute(b, "href") != None)
+                || self.tabIndex(b) != None)
     }
 
     /// The element at or around `path` that `is` holds for, or -1.
@@ -951,7 +953,9 @@ impl AppPage {
         let mut all: Array<Int64> = []
         let mut now = -1
         for i in 0..self.layout.boxes.length {
-            if self.layout.boxes[i].tag == "" || !self.takesFocus(i) {
+            if self.layout.boxes[i].tag == ""
+                    || !self.takesFocus(i)
+                    || (self.tabIndex(i) ?? 0) < 0 {
                 continue
             }
             if self.focus == Some(self.layout.boxes[i].path.copy()) {
@@ -2447,4 +2451,31 @@ test "a field whose text got shorter shows all of it" {
     page.scroll(90.0)
     page.show(el("textarea", [attr("value", "one")], []))
     assertEq(page.slid(0).1, 0.0)
+}
+
+test "a field that is off takes no key and no text" {
+    let mut page = blankPage()
+    page.show(el("main", [], [el("input", [], []), el("input", [], [])]))
+    page.key("Tab")
+    page.write("a")
+    page.show(el("main", [], [el("input", [attr("disabled", "")], []), el("input", [], [])]))
+    page.write("b")
+    assertEq("\{page.valueOf(1)} \{page.focus == None}", "a true")
+}
+
+test "a click gives the focus to a field that Tab passes by" {
+    let mut page = blankPage()
+    page.show(el(
+        "main",
+        [],
+        [
+            el("input", [attr("tabindex", "-1")], []),
+            el("button", [attr("disabled", ""), attr("tabindex", "0")], [text("b")]),
+        ],
+    ))
+    page.key("Tab")
+    assertEq(page.focus == None, true)
+    page.click(5.0, 8.0)
+    page.write("a")
+    assertEq(page.valueOf(1), "a")
 }
