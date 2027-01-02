@@ -8,7 +8,9 @@
 /// section 9.5).
 ///
 /// A connection whose response ended stays open for the next request to its
-/// origin, for a minute at most. A server may close one at any moment, so a
+/// origin. None carries a request after it waited for a minute: the next request to
+/// any origin closes it. Nothing closes it before, because a task that waited for the
+/// minute would keep the program running. A server may close one at any moment, so a
 /// connection is asked whether it is still open before it carries a request,
 /// and a request that may be sent twice goes again on a new one if no byte
 /// of an answer came (RFC 9110, section 9.2.2).
