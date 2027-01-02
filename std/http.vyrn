@@ -104,7 +104,8 @@ export type Request = {
 /// empty `contentType` writes no line. A server writes `Content-Length`,
 /// `Transfer-Encoding` and, outside an upgrade, `Connection` from the body it
 /// sends: it leaves a line of these names, or a second `Content-Type`, out.
-/// So a handler may answer with what `fetch` gave it.
+/// So a handler may answer with what `fetch` gave it. A `status` below 200 or above 999
+/// ends no request, so the server answers 500 for it, but for the 101 of a socket.
 export type Response = {
     export status: Int64,
     export contentType: HeaderValue,

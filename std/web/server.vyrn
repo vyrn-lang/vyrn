@@ -815,7 +815,22 @@ fn respond(
     }
     let mut was = mine
     let by = runningTask()
-    if r.status == 101 && asksSocket(by) {
+    let sockets = asksSocket(by)
+    if !endsRequest(r.status) && !(r.status == 101 && sockets) {
+        dropOpening(by)
+        answerEnd(id)
+        return Some(Answered {
+            line: counted(was.line, 500, " (the handler answered with status \{r.status})"),
+            bytes: responseBytes(
+                Response.text(500, "text/plain", "internal error"),
+                today(),
+                bare,
+                keeps,
+            ),
+            rest: consume was.rest,
+        })
+    }
+    if sockets && r.status == 101 {
         answers(was.line, 101, " (socket)")
         await socket(s, h, id, by, r)
         return None
@@ -832,6 +847,13 @@ fn respond(
         bytes: responseBytes(tailed(r, servers[s].tail), today(), bare, stays),
         rest: consume was.rest,
     })
+}
+
+/// Whether `status` is one that a client takes as the end of its request. After one below
+/// 200 it waits for another answer, and one of more digits than three is none (RFC 9110,
+/// section 15).
+fn endsRequest(status: Int64) -> Bool {
+    return 200 <= status && status <= 999
 }
 
 /// Why server `s` refuses `req` before its handler runs, or `None`.

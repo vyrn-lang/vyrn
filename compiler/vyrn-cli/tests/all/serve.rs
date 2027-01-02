@@ -1341,6 +1341,45 @@ fn every_answer_has_its_date() {
     }
 }
 
+/// A client waits for another answer after a status below 200, and reads the body as the
+/// start of it. Such a status, and one that is no three digits, is the handler's fault.
+#[test]
+fn a_status_that_ends_no_request_is_a_500() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    let code = Int64.parse(req.query) ?? 200
+    return Response.text(code, "text/plain", "hello")
+}
+import { Request, Response } from "std/http"
+"#;
+    let s = start_server_on(src, &[]);
+    for (code, status) in [
+        ("100", "500"),
+        ("101", "500"),
+        ("103", "500"),
+        ("0", "500"),
+        ("-7", "500"),
+        ("1000", "500"),
+        ("99999", "500"),
+        ("200", "200"),
+        ("999", "999"),
+    ] {
+        let (line, body) = get(s.server.port, &format!("/?{code}"));
+        assert!(
+            line.starts_with(&format!("HTTP/1.1 {status} ")),
+            "{code}: {line}"
+        );
+        let wanted = if status == "500" {
+            "internal error"
+        } else {
+            "hello"
+        };
+        assert_eq!(body, wanted, "{code}");
+    }
+    let wanted = "GET /?100 -> 500 (the handler answered with status 100)";
+    wait_for(&s.stderr, wanted, Duration::from_secs(5));
+}
+
 #[test]
 fn a_304_carries_its_validators_and_neither_body_nor_content_type() {
     let s = start_server_on(HEADER_SRC, &[]);
