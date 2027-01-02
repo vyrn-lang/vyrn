@@ -572,11 +572,24 @@ export fn openModel(path: String, most: Int64 = 1073741824) -> Result<Model, Mod
     return readGltf(bytes, name -> besides(folder, name), most)
 }
 
+/// The file `name` in `folder`. `None` also for a name that leads out of the folder: a model from a
+/// stranger names these files.
 fn besides(folder: String, name: String) -> Option<Array<UInt8>> {
+    if !staysInside(name) {
+        return None
+    }
     return match readFileBytes("\{folder}\{name}") {
         Ok(bytes) => Some(bytes),
         Err(_) => None,
     }
+}
+
+/// Whether `name`, put behind a folder, is a file in it on every system.
+fn staysInside(name: String) -> Bool {
+    if name.startsWith("/") || name.contains("\\") || name.contains(":") {
+        return false
+    }
+    return !name.split("/").includes("..")
 }
 
 /// The path up to its last `/`, and with it.
@@ -627,4 +640,13 @@ test "the pictures of a model count together" {
         outcome(readGlb(pictured(20), 300000)),
         "images[3]: the picture has more pixels than allowed",
     )
+}
+
+test "a model names no file outside its folder" {
+    for name in ["/etc/passwd", "../a.bin", "a/../../b.bin", "..\\a.bin", "C:/a.bin", "a.bin:b"] {
+        assert(!staysInside(name))
+    }
+    for name in ["a.bin", "./a.bin", "pictures/wall.png", "a..b.bin"] {
+        assert(staysInside(name))
+    }
 }
