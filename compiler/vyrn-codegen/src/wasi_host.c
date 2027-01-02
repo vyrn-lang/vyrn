@@ -136,7 +136,7 @@ static struct desc* g_desc;
 static uint32_t g_ndesc;
 static w2c_prog g_inst;
 /* The module's libraries, `vyrn_foreign`: a call per function it imports, between these two. The
-   first waits until no other thread is in a library and gives the calling instance's memory. */
+   first waits until no other thread is in library `k` and gives the calling instance's memory. */
 #ifdef VYRN_FOREIGN
 static unsigned char* enter_c(void);
 static void leave_c(void);
@@ -147,6 +147,21 @@ static uint64_t g_started;
 /* Whether this thread is a worker. Its instance prints nothing and ends no
    process: a job that traps is run again by the program, which says so. */
 static WASM_RT_THREAD_LOCAL int t_worker;
+#ifdef VYRN_PAR
+/* A worker's own instance. */
+static WASM_RT_THREAD_LOCAL w2c_prog t_inst;
+/* The end of its line that a thread of `hostBeside` holds, or 0. */
+static WASM_RT_THREAD_LOCAL uint32_t t_line;
+#endif
+
+/* The instance this thread runs, whose memory the addresses of its calls lie in. */
+static w2c_prog* mine(void) {
+#ifdef VYRN_PAR
+    if (t_line) return &t_inst;
+#endif
+    return &g_inst;
+}
+
 /* What a turn this thread runs in the program's memory says as it traps, and
    how much of it; NULL outside such a turn. */
 struct said {
@@ -303,7 +318,7 @@ static int64_t fire(void) {
    bounds; every import answers EBADF to NULL, the way the wasm engine's host
    answers a slice it cannot take. */
 static void* mem_at(guest off, uint64_t len) {
-    wasm_rt_memory_t* m = &g_inst.w2c_memory;
+    wasm_rt_memory_t* m = &mine()->w2c_memory;
     if (off > m->size || len > m->size - off) return NULL;
     return m->data + off;
 }
@@ -881,7 +896,7 @@ uint32_t w2c_wasi__snapshot__preview1_random_get(struct w2c_wasi__snapshot__prev
 static int overflowed(int trap) {
     return trap == WASM_RT_TRAP_EXHAUSTION ||
            (trap == WASM_RT_TRAP_OOB &&
-            *w2c_prog_0x5F_stack_pointer(&g_inst) >= g_inst.w2c_memory.size);
+            *w2c_prog_0x5F_stack_pointer(mine()) >= mine()->w2c_memory.size);
 }
 
 #ifdef VYRN_WAKE
@@ -975,7 +990,9 @@ static int deliver_reply(void) {
 #endif
 
 #if defined VYRN_FOREIGN && !defined VYRN_PAR
-static unsigned char* enter_c(void) { return g_inst.w2c_memory.data; }
+static unsigned char* enter_c(void) {
+    return g_inst.w2c_memory.data;
+}
 static void leave_c(void) {}
 #endif
 
@@ -988,6 +1005,7 @@ static void leave_c(void) {}
 static SRWLOCK g_board = SRWLOCK_INIT;
 static CONDITION_VARIABLE g_queued = CONDITION_VARIABLE_INIT;
 static CONDITION_VARIABLE g_ended = CONDITION_VARIABLE_INIT;
+static CONDITION_VARIABLE g_told = CONDITION_VARIABLE_INIT;
 #define LOCK() AcquireSRWLockExclusive(&g_board)
 #define UNLOCK() ReleaseSRWLockExclusive(&g_board)
 #define WAIT(c) SleepConditionVariableSRW(&(c), &g_board, INFINITE, 0)
@@ -998,6 +1016,7 @@ static CONDITION_VARIABLE g_ended = CONDITION_VARIABLE_INIT;
 static pthread_mutex_t g_board = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_queued = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t g_ended = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t g_told = PTHREAD_COND_INITIALIZER;
 #define LOCK() pthread_mutex_lock(&g_board)
 #define UNLOCK() pthread_mutex_unlock(&g_board)
 #define WAIT(c) pthread_cond_wait(&(c), &g_board)
@@ -1006,10 +1025,11 @@ static pthread_cond_t g_ended = PTHREAD_COND_INITIALIZER;
 #endif
 
 /* A job, then its result: a span of one instance's memory, by the address it
-   had there. Only a worker touches a running job. */
+   had there. Only a worker touches a running job. A value sent on a line is a
+   job that is done, for the end `to`. */
 struct job {
     struct job* next;
-    uint32_t id;
+    uint32_t id, to;
     enum { QUEUED, RUNNING, DONE, FAILED } state;
     guest at, len;
     uint8_t* bytes;
@@ -1124,9 +1144,7 @@ static void forget(struct job** at) {
     free(j);
 }
 
-/* The worker's instance, and whether it is made: one that trapped is made
-   again for the next job. */
-static WASM_RT_THREAD_LOCAL w2c_prog t_inst;
+/* Whether `t_inst` is made: one that trapped is made again for the next job. */
 static WASM_RT_THREAD_LOCAL int t_made;
 
 #ifdef VYRN_FOREIGN
@@ -1215,25 +1233,34 @@ static void* work(void* unused) {
     return 0;
 }
 
-/* Starts one more worker. A machine that gives no thread leaves its jobs
-   queued, where `join` hands them back. */
-static void hire(void) {
 #ifdef _WIN32
-    HANDLE t = CreateThread(NULL, VYRN_STACK, work, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
-    if (!t) return;
+typedef DWORD(WINAPI* life)(void*);
+#else
+typedef void* (*life)(void*);
+#endif
+
+/* Starts a thread of a worker's stack; 0 where the machine gives none. */
+static int begin(life f, void* of) {
+#ifdef _WIN32
+    HANDLE t = CreateThread(NULL, VYRN_STACK, f, of, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    if (!t) return 0;
     CloseHandle(t);
+    return 1;
 #else
     pthread_t t;
     pthread_attr_t a;
     pthread_attr_init(&a);
     pthread_attr_setstacksize(&a, VYRN_STACK);
     pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
-    int refused = pthread_create(&t, &a, work, NULL);
+    int refused = pthread_create(&t, &a, f, of);
     pthread_attr_destroy(&a);
-    if (refused) return;
+    return !refused;
 #endif
-    g_hired++;
 }
+
+/* Starts one more worker. A machine that gives no thread leaves its jobs
+   queued, where `join` hands them back. */
+static void hire(void) { g_hired += begin(work, NULL); }
 
 uint32_t w2c_vyrn__par_hostWorkers(struct w2c_vyrn__par* w) {
     (void)w;
@@ -1334,25 +1361,37 @@ uint32_t w2c_vyrn__par_hostTurns(struct w2c_vyrn__par* w, guest block, uint64_t 
 }
 #endif
 
-uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
-    if (t_worker) return 0;
+/* A job of the image from `at` to `end`, or NULL. */
+static struct job* imaged(guest at, guest end) {
     struct job* j = calloc(1, sizeof *j);
     uint8_t* bytes = malloc(end - at);
     const uint8_t* from = mem_at(at, end - at);
     if (!j || !bytes || !from) {
         free(j);
         free(bytes);
-        return 0;
+        return NULL;
     }
     memcpy(bytes, from, end - at);
-    j->id = g_next_job++;
     j->at = at;
     j->len = end - at;
     j->bytes = bytes;
-    LOCK();
+    return j;
+}
+
+/* Puts `j` behind every other job, with the lock held. */
+static void enlist(struct job* j) {
+    j->id = g_next_job++;
     struct job** last = &g_jobs;
     while (*last) last = &(*last)->next;
     *last = j;
+}
+
+uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
+    if (t_worker) return 0;
+    struct job* j = imaged(at, end);
+    if (!j) return 0;
+    LOCK();
+    enlist(j);
     WAKE_ONE(g_queued);
     UNLOCK();
     if (g_hired < w2c_vyrn__par_hostWorkers(w)) hire();
@@ -1361,7 +1400,6 @@ uint32_t w2c_vyrn__par_hostStart(struct w2c_vyrn__par* w, guest at, guest end) {
 
 guest w2c_vyrn__par_hostJoin(struct w2c_vyrn__par* w, uint32_t id) {
     (void)w;
-    if (t_worker) return (guest)-1;
     LOCK();
     struct job** at = job_at(id);
     struct job* j = *at;
@@ -1389,6 +1427,201 @@ guest w2c_vyrn__par_hostTake(struct w2c_vyrn__par* w, uint32_t id, guest to) {
     }
     UNLOCK();
     return from;
+}
+
+/* A line between two threads, whose ends are `2 * k` and `2 * k + 1`. An end
+   that is gone sends and receives no more. */
+struct line {
+    struct line* next;
+    uint32_t k;
+    int gone[2];
+    /* What the thread says as it traps, which the program then ends with. */
+    struct job* trap;
+    /* The thread's job. */
+    struct job* body;
+};
+static struct line* g_lines;
+static uint32_t g_next_line = 1;
+
+static struct line* line_of(uint32_t end) {
+    struct line* l = g_lines;
+    while (l && l->k != end / 2) l = l->next;
+    return l;
+}
+
+/* Ends `end`, with the lock held: nobody receives what was sent to it. */
+static void hang_up(uint32_t end) {
+    struct line* l = line_of(end);
+    if (!l || l->gone[end & 1]) return;
+    l->gone[end & 1] = 1;
+    for (struct job** at = &g_jobs; *at;) {
+        if ((*at)->to == end) forget(at);
+        else at = &(*at)->next;
+    }
+    if (l->gone[0] && l->gone[1]) {
+        struct line** at = &g_lines;
+        while (*at != l) at = &(*at)->next;
+        *at = l->next;
+        if (l->trap) forget(&l->trap);
+        free(l);
+    }
+    WAKE_ALL(g_told);
+}
+
+/* The life of the thread of a line: its job, and its words if that traps. */
+#ifdef _WIN32
+static DWORD WINAPI stay(void* of) {
+    ULONG guarantee = 64 * 1024;
+    SetThreadStackGuarantee(&guarantee);
+#else
+static void* stay(void* of) {
+#endif
+    struct line* l = of;
+    struct job* j = l->body;
+    struct said said = {0};
+    l->body = NULL;
+    t_worker = 1;
+    t_line = l->k * 2 + 1;
+    t_said = &said;
+    wasm_rt_init_thread();
+    WASM_RT_SAVE_STACK_DEPTH();
+    static WASM_RT_THREAD_LOCAL guest top;
+    const wasm_rt_trap_t trap = (wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf);
+    if (trap == WASM_RT_TRAP_NONE) {
+        VYRN_INSTANTIATE(&t_inst);
+        t_made = 1;
+        top = *w2c_prog_0x5F_stack_pointer(&t_inst);
+        guest at = w2c_prog_parRoom(&t_inst, j->len);
+        memcpy(t_inst.w2c_memory.data + at, j->bytes, j->len);
+        w2c_prog_parRun(&t_inst, at, at - j->at);
+    } else if (overflowed(trap) && !said.code) {
+        /* The module says it, and traps again. */
+        *w2c_prog_0x5F_stack_pointer(&t_inst) = top;
+        if (!WASM_RT_SETJMP(g_wasm_rt_jmp_buf)) w2c_prog_0x5F_vyrn_overflow(&t_inst);
+    }
+    if (trap != WASM_RT_TRAP_NONE && !said.code) {
+        /* One the module did not spell. */
+        const char* why = wasm_rt_strerror(trap);
+        free(said.text);
+        said.len = strlen(why) + 8;
+        said.text = malloc(said.len + 1);
+        if (said.text) snprintf(said.text, said.len + 1, "error: %s\n", why);
+    }
+    forget(&j);
+    LOCK();
+    if (trap != WASM_RT_TRAP_NONE && (l = line_of(t_line)) && (j = calloc(1, sizeof *j))) {
+        j->bytes = (uint8_t*)said.text;
+        j->len = said.text ? (guest)said.len : 0;
+        j->state = DONE;
+        l->trap = j;
+        said.text = NULL;
+    }
+    hang_up(t_line);
+    UNLOCK();
+    free(said.text);
+    if (t_made) wasm2c_prog_free(&t_inst);
+    return 0;
+}
+
+/* Runs the image from `at` to `end` on a thread of its own, and returns this
+   side's end of the line to it, or 0. */
+uint32_t w2c_vyrn__par_hostBeside(struct w2c_vyrn__par* w, guest at, guest end) {
+    (void)w;
+    if (t_worker && !t_line) return 0;
+    struct line* l = calloc(1, sizeof *l);
+    struct job* j = imaged(at, end);
+    if (!l || !j) {
+        free(l);
+        if (j) forget(&j);
+        return 0;
+    }
+    l->body = j;
+    LOCK();
+    l->k = g_next_line++;
+    l->next = g_lines;
+    g_lines = l;
+    const uint32_t mine = l->k * 2;
+    if (!begin(stay, l)) {
+        g_lines = l->next;
+        forget(&j);
+        free(l);
+        UNLOCK();
+        return 0;
+    }
+    UNLOCK();
+    return mine;
+}
+
+/* The end of the line that this thread was started with. */
+uint32_t w2c_vyrn__par_hostLine(struct w2c_vyrn__par* w) {
+    (void)w;
+    return t_line;
+}
+
+/* What a call at `end` answers once the thread at the other one trapped: below
+   -1, minus the job that holds its words, less 1. */
+static int32_t told(struct line* l) {
+    struct job* j = l->trap;
+    l->trap = NULL;
+    enlist(j);
+    return -1 - (int32_t)j->id;
+}
+
+/* Sends the image from `at` to `to`: 1, 0 if the other end is gone, or `told`. */
+uint32_t w2c_vyrn__par_hostSend(struct w2c_vyrn__par* w, uint32_t end, guest at, guest to) {
+    (void)w;
+    struct job* j = imaged(at, to);
+    int32_t said = 0;
+    LOCK();
+    struct line* l = line_of(end);
+    if (l && l->trap) {
+        said = told(l);
+    } else if (l && j && !l->gone[(end & 1) ^ 1]) {
+        j->state = DONE;
+        j->to = end ^ 1;
+        enlist(j);
+        j = NULL;
+        said = 1;
+        WAKE_ALL(g_told);
+    }
+    UNLOCK();
+    if (j) forget(&j);
+    return (uint32_t)said;
+}
+
+/* The oldest value sent to `end`, as a job that is done: 0 for none yet, -1 for
+   none any more, or `told`. Waits for one if `patient`. */
+uint32_t w2c_vyrn__par_hostReceive(struct w2c_vyrn__par* w, uint32_t end, uint32_t patient) {
+    (void)w;
+    int32_t said = -1;
+    LOCK();
+    for (struct line* l; (l = line_of(end));) {
+        struct job* j = g_jobs;
+        while (j && j->to != end) j = j->next;
+        if (j) {
+            j->to = 0;
+            said = (int32_t)j->id;
+        } else if (l->trap) {
+            said = told(l);
+        } else if (!l->gone[(end & 1) ^ 1]) {
+            said = 0;
+            if (patient) {
+                WAIT(g_told);
+                continue;
+            }
+        }
+        break;
+    }
+    UNLOCK();
+    return (uint32_t)said;
+}
+
+uint32_t w2c_vyrn__par_hostHangUp(struct w2c_vyrn__par* w, uint32_t end) {
+    (void)w;
+    LOCK();
+    hang_up(end);
+    UNLOCK();
+    return 0;
 }
 #endif
 

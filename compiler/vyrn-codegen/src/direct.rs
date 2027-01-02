@@ -2394,14 +2394,20 @@ pub const PAR_IMPORTS: &str = "vyrn_par";
 pub const PAR_EXPORTS: [&str; 3] = ["parRoom", "parRun", "parEnd"];
 
 /// Each host function `std/parallel` declares, which is its field in [`PAR_IMPORTS`]: how many
-/// workers there are, start a job, join it and take its result.
-pub const PAR_HOST: [&str; 6] = [
+/// workers there are, start a job, join it and take its result. The last five start a thread that
+/// stays, and send and receive on the line to it.
+pub const PAR_HOST: [&str; 11] = [
     "hostWorkers",
     "hostStart",
     "hostJoin",
     "hostTake",
     "hostTurns",
     "hostHalt",
+    "hostBeside",
+    "hostLine",
+    "hostSend",
+    "hostReceive",
+    "hostHangUp",
 ];
 
 /// The export a host's threads run turns by: `(block, lo, hi)`, the turns `lo` up to `hi` of the

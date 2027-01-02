@@ -550,6 +550,11 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     hostTurns: () => 0,
     hostHalt: () => 0,
     hostTake: () => 0,
+    hostBeside: () => 0,
+    hostLine: () => 0,
+    hostSend: () => 0,
+    hostReceive: () => -1,
+    hostHangUp: () => 0,
   };
   // Each request in flight, by its operation's id, with what aborts it.
   const flying = new Map();

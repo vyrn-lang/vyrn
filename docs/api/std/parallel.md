@@ -1,6 +1,7 @@
 # std/parallel
 
-Runs pure functions on several CPU threads, with the results a sequential run gives.
+Runs pure functions on several CPU threads, with the results a sequential run gives, and
+starts a thread that stays and exchanges values with the program.
 
 ## parRoom
 
@@ -89,3 +90,59 @@ fn parallelBoth<A, B>(a: fn() -> A effects alloc + trap + unbounded, b: fn() -> 
 ```
 
 `a()` and `b()`, at the same time if the host has workers.
+
+## Channel
+
+```vyrn
+type Channel<Out, In> = { end: Int32 }
+```
+
+One end of a channel to another thread. It sends values of `Out` and receives values of `In`, each
+a copy, in the order they were sent. Its release tells the other end that this one is gone.
+
+## Channel.send
+
+```vyrn
+fn Channel.send<Out, In>(self: Channel<Out, In>, x: Out) -> Bool
+```
+
+Sends a copy of `x`, and does not wait until it is received. Answers `false` if the other
+end is gone.
+
+## Channel.next
+
+```vyrn
+fn Channel.next<Out, In>(self: Channel<Out, In>) -> Option<In>
+```
+
+The next value the other end sent, or `None` if none has arrived.
+
+## Channel.wait
+
+```vyrn
+fn Channel.wait<Out, In>(self: Channel<Out, In>) -> Option<In>
+```
+
+Waits for the next value the other end sent. `None` says that the other end is gone. No
+other task of the program runs meanwhile.
+
+## beside
+
+```vyrn
+fn beside<Out, In>(body: consume fn(Channel<In, Out>) effects alloc + trap + unbounded + foreign) -> Option<Channel<Out, In>>
+```
+
+Runs `body` on a thread of its own, at the other end of the channel this returns. `None` if the
+host starts no thread, as a web page or a run that is measured.
+
+The thread has a memory of its own, so what `body` captures is copied. It ends when `body`
+returns, or with the program. If it traps, the next call on the program's end of the channel
+ends the program with the same words.
+
+```vyrn
+fn double(channel: Channel<Int64, Int64>) {
+    while let Some(n) = channel.wait() {
+        channel.send(n * 2)
+    }
+}
+```

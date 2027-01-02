@@ -96,7 +96,7 @@
 - [std/narrow-numbers](std/narrow-numbers.md) — Narrow number formats for storage: `Float16`, `BFloat16`, the two FP8
 - [std/numbers](std/numbers.md) — Text to number, correctly rounded, and a float to the shortest text that
 - [std/option](std/option.md) — Absence as a value: `Option<T>` is `Some(T)` or `None`, and no type has
-- [std/parallel](std/parallel.md) — Runs pure functions on several CPU threads, with the results a sequential run gives.
+- [std/parallel](std/parallel.md) — Runs pure functions on several CPU threads, with the results a sequential run gives, and
 - [std/parse](std/parse.md) — `Parse`, the protocol of a type a text can write: a command line option,
 - [std/password](std/password.md) — Password storage: a slow, salted hash that a stolen database does not give
 - [std/process](std/process.md) — Other programs, and the end of this one: `runCommand` starts a program and

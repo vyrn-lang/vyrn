@@ -1,5 +1,6 @@
 /* Traps, for the host that is ready before any program is. An access outside the memory
    and a stack that ran out both fault. The handler runs on a stack of its own. */
+#define _GNU_SOURCE
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -89,6 +90,13 @@ void wasm_rt_init(void) {
     AddVectoredExceptionHandler(1, fault);
 }
 #else
+#ifndef __APPLE__
+/* Whether the first thread is set up. */
+static int g_ready;
+/* The low end of this thread's stack; 0 in the first thread. */
+static _Thread_local uintptr_t t_low;
+#endif
+
 /* Whether the thread ran out of stack at `at`. */
 static int ran_out(const siginfo_t* at) {
 #ifdef __APPLE__
@@ -98,8 +106,11 @@ static int ran_out(const siginfo_t* at) {
     const char* p = at->si_addr;
     return p < top && p >= end - (1 << 20);
 #else
-    /* The room around the memory is mapped and closed. The page below a stack is not mapped. */
-    return at->si_code != SEGV_ACCERR;
+    /* The room around the memory is mapped and closed. The page below the first thread's stack
+       is not mapped, and the one below another thread's is closed too. */
+    if (at->si_code != SEGV_ACCERR) return 1;
+    const uintptr_t p = (uintptr_t)at->si_addr;
+    return t_low && p >= t_low - (1 << 16) && p < t_low + (1 << 16);
 #endif
 }
 
@@ -118,10 +129,21 @@ void wasm_rt_init_thread(void) {
         fputs("host: no stack for a trap\n", stderr);
         exit(1);
     }
+#ifndef __APPLE__
+    pthread_attr_t a;
+    void* low;
+    size_t size;
+    if (!g_ready || pthread_getattr_np(pthread_self(), &a)) return;
+    if (!pthread_attr_getstack(&a, &low, &size)) t_low = (uintptr_t)low;
+    pthread_attr_destroy(&a);
+#endif
 }
 
 void wasm_rt_init(void) {
     wasm_rt_init_thread();
+#ifndef __APPLE__
+    g_ready = 1;
+#endif
     struct sigaction a;
     memset(&a, 0, sizeof a);
     a.sa_flags = SA_SIGINFO | SA_ONSTACK;

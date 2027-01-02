@@ -672,6 +672,35 @@ fn squares(xs: Array<Int64>) -> Array<Int64> {
 - A trap is the one a sequential run reports: the first in the order of the elements.
 - `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
 
+#### A thread that stays
+
+`beside(body)` runs `body` on a thread of its own and returns a `Channel` to it. Each side sends values to the other:
+
+```vyrn
+import { beside, Channel } from "std/parallel"
+
+fn double(channel: Channel<Int64, Int64>) {
+    while let Some(n) = channel.wait() {
+        channel.send(n * 2)
+    }
+}
+
+fn twelve() -> Option<Int64> {
+    let Some(channel) = beside<Int64, Int64>(double) else {
+        return None
+    }
+    channel.send(6)
+    return channel.wait()
+}
+```
+
+- `send(x)` sends a copy and does not wait. It returns `false` if the other side is gone.
+- `next()` returns a value that has arrived, or `None`. `wait()` waits for one, and returns `None` if the other side is gone. The program's other tasks do not run while it waits.
+- A `Channel` that is released tells the other side that this one is gone. So `double` above returns once the program drops its channel. A thread that never returns ends with the program.
+- `body` may also call C libraries (`foreign`), which a job may not. It does not print and reads no file.
+- If the thread traps, the program traps at its next call on the channel, after it has received what the thread sent before.
+- `beside` returns `None` in a browser page and under `vyrn run --profile`.
+
 #### Parallel loops
 
 `parallel i in dev.lanes(n) { .. }` runs its body once for each `i` from 0 up to
@@ -1538,7 +1567,7 @@ The declaration is what the program trusts, so a function or a C type is never e
 - A signature takes no function. A few lines of the project's own C, under `sources`, stand between.
 - `extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` declares a record that C has too, the struct `color`. Its fields are integers, `Float32`, `Float64`, `Bool`, a fixed array of these, and a C record declared above it. They keep the order they are written in, as in C, so an array of them is C's array and crosses without a copy. clang refuses, at the record's line, a field of another name, type or place and a struct with more fields. In Vyrn it is a record as any other: a literal builds it, its fields are read and written, and `==`, `print`, `toJson` and a map's key take it. Only a module that says `export extern "shapes" type` gives it to others.
 - A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
-- A C call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
+- A C call holds its thread, so other tasks wait. Its effect is `foreign`: a job of `std/parallel` and a generator refuse it, and a thread of `beside` may make it.
 - `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it; both need clang, except for the library of `std/gpu`, which `vyrn` holds. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
 
 ## Input and output

@@ -1609,6 +1609,14 @@ a job's image, `parRun` runs it and says where the image of the result starts, a
 says where that ends. The hosts are
 `vyrn_cli::workers` and the `VYRN_PAR` part of `wasi_host.c`.
 
+`beside` sends the image of a closure that never answers. `hostBeside` starts a
+thread for it, outside the count of workers, and returns the program's end of a
+channel: end 2k is the program's and 2k + 1 the thread's. A value sent is an image
+that the host keeps as a finished job, so the receiver takes it as it takes a
+result. `hostReceive` gives the job's id, 0 if nothing is there or the other end
+is gone, and a number below -1 for a trap, whose text is then the image. The
+release of a `Channel` calls `hostHangUp`.
+
 A `parallel` loop is a `St::Loop` whose `lanes` names the turn, the counter, the
 count and the most threads. `vyrn_lower::lanes` states a `Raises::Lane` row
 before each access of an array the turns write, and the program is refused if

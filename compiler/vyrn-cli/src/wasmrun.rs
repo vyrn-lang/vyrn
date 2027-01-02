@@ -1051,10 +1051,20 @@ fn sampled(host: &mut Host) -> Option<&mut Sampler> {
     Some(&mut host.x.sampler.as_mut()?.0)
 }
 
+/// The image from `at` to `end` of the module's memory.
+fn imaged<A: Address>(c: &Caller<'_, Host>, at: A, end: A) -> wasmtime::Result<Image> {
+    let bytes = (c.data().wasi.mem)
+        .and_then(|m| m.data(c).get(at.at()..end.at()))
+        .ok_or_else(|| wasmtime::Error::msg("a job outside memory"))?
+        .to_vec();
+    Ok(Image { at: at.at(), bytes })
+}
+
 /// The host functions of `std/parallel` over [`Extra::crew`].
 fn link_workers<A: Address>(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Result<()> {
     let module = vyrn_codegen::direct::PAR_IMPORTS;
-    let [workers, start, join, take, turns, halt] = vyrn_codegen::direct::PAR_HOST;
+    let [workers, start, join, take, turns, halt, beside, line, send, receive, hang_up] =
+        vyrn_codegen::direct::PAR_HOST;
     let no_job = || wasmtime::Error::msg("no such job");
     linker.func_wrap(module, turns, run_turns::<A>)?;
     linker.func_wrap(module, halt, |mut c: Caller<'_, Host>| -> i32 {
@@ -1072,14 +1082,43 @@ fn link_workers<A: Address>(linker: &mut wasmtime::Linker<Host>) -> wasmtime::Re
         module,
         start,
         move |mut c: Caller<'_, Host>, at: A, end: A| -> wasmtime::Result<i32> {
-            let bytes = (c.data().wasi.mem)
-                .and_then(|m| m.data(&c).get(at.at()..end.at()))
-                .ok_or_else(|| wasmtime::Error::msg("a job outside memory"))?
-                .to_vec();
+            let job = imaged(&c, at, end)?;
             let crew = c.data_mut().x.crew.as_mut();
-            Ok(crew.map_or(0, |crew| crew.start(Image { at: at.at(), bytes })))
+            Ok(crew.map_or(0, |crew| crew.start(job)))
         },
     )?;
+    linker.func_wrap(
+        module,
+        beside,
+        |c: Caller<'_, Host>, at: A, end: A| -> wasmtime::Result<i32> {
+            let job = imaged(&c, at, end)?;
+            Ok((c.data().x.crew.as_ref()).map_or(0, |crew| crew.beside(job)))
+        },
+    )?;
+    linker.func_wrap(module, line, |c: Caller<'_, Host>| -> i32 {
+        c.data().x.crew.as_ref().map_or(0, Crew::line)
+    })?;
+    linker.func_wrap(
+        module,
+        send,
+        |c: Caller<'_, Host>, line: i32, at: A, to: A| -> wasmtime::Result<i32> {
+            let image = imaged(&c, at, to)?;
+            Ok((c.data().x.crew.as_ref()).map_or(0, |crew| crew.send(line, image)))
+        },
+    )?;
+    linker.func_wrap(
+        module,
+        receive,
+        |c: Caller<'_, Host>, line: i32, patient: i32| -> i32 {
+            (c.data().x.crew.as_ref()).map_or(-1, |crew| crew.receive(line, patient != 0))
+        },
+    )?;
+    linker.func_wrap(module, hang_up, |c: Caller<'_, Host>, line: i32| -> i32 {
+        if let Some(crew) = &c.data().x.crew {
+            crew.hang_up(line);
+        }
+        0
+    })?;
     linker.func_wrap(module, join, |mut c: Caller<'_, Host>, id: i32| -> A {
         let size = (c.data_mut().x.crew.as_mut()).and_then(|crew| crew.join(id));
         A::of(size.unwrap_or(usize::MAX))
@@ -1239,32 +1278,58 @@ fn hand(module: Arc<Compiled>) -> Hand {
             None => open(&module, &quiet, None, None).ok()?,
         };
         let end = match wasi::wide(&module.module) {
-            true => run_job::<i64>(&mut store, &inst, job)?,
-            false => run_job::<i32>(&mut store, &inst, job)?,
-        };
+            true => run_job::<i64>(&mut store, &inst, job),
+            false => run_job::<i32>(&mut store, &inst, job),
+        }
+        .ok()?;
         held = Some((store, inst));
         Some(end)
     })
 }
 
-/// Runs one job on a worker's instance: the image of its result, or `None` for a trap.
+/// The life of a thread of `beside`: an instance of its own runs `job`. `Err` is what the program
+/// prints for a trap.
+fn stay(module: &Compiled, side: Crew, job: &Image) -> Result<(), Vec<u8>> {
+    let quiet = Run {
+        capture_stdout: true,
+        capture_stderr: true,
+        ..Run::default()
+    };
+    let (mut store, inst) =
+        open(module, &quiet, None, Some(side)).map_err(|e| trap::line(&e).into_bytes())?;
+    let top = stack_top(&mut store, &inst);
+    let end = match wasi::wide(&module.module) {
+        true => run_job::<i64>(&mut store, &inst, job),
+        false => run_job::<i32>(&mut store, &inst, job),
+    };
+    let Err(e) = end else { return Ok(()) };
+    if let Err(e) = wasi::exit_code(Err(settle(e, &mut store, &inst, top))) {
+        let why = trap::line(&host_trap(&e));
+        store.data_mut().wasi.write_err(why.as_bytes());
+    }
+    Err(store.into_data().wasi.stderr.unwrap_or_default())
+}
+
+/// Runs one job on a worker's instance: the image of its result.
 fn run_job<A: Address>(
     store: &mut Store<Host>,
     inst: &wasmtime::Instance,
     job: &Image,
-) -> Option<Image> {
+) -> wasmtime::Result<Image> {
     let [room, run, end] = vyrn_codegen::direct::PAR_EXPORTS;
-    let room = inst.get_typed_func::<A, A>(&mut *store, room).ok()?;
-    let run = (inst.get_typed_func::<(A, A), A>(&mut *store, run)).ok()?;
-    let end = inst.get_typed_func::<(), A>(&mut *store, end).ok()?;
-    let mem = store.data().wasi.mem?;
-    let at = room.call(&mut *store, A::of(job.bytes.len())).ok()?;
-    mem.write(&mut *store, at.at(), &job.bytes).ok()?;
+    let room = inst.get_typed_func::<A, A>(&mut *store, room)?;
+    let run = inst.get_typed_func::<(A, A), A>(&mut *store, run)?;
+    let end = inst.get_typed_func::<(), A>(&mut *store, end)?;
+    let mem = (store.data().wasi.mem).ok_or_else(|| wasmtime::Error::msg("no memory"))?;
+    let at = room.call(&mut *store, A::of(job.bytes.len()))?;
+    mem.write(&mut *store, at.at(), &job.bytes)?;
     let by = A::of(at.at().wrapping_sub(job.at));
-    let from = run.call(&mut *store, (at, by)).ok()?.at();
-    let to = end.call(&mut *store, ()).ok()?.at();
-    let bytes = mem.data(&*store).get(from..to)?.to_vec();
-    Some(Image { at: from, bytes })
+    let from = run.call(&mut *store, (at, by))?.at();
+    let to = end.call(&mut *store, ())?.at();
+    let bytes = (mem.data(&*store).get(from..to))
+        .ok_or_else(|| wasmtime::Error::msg("a result outside memory"))?
+        .to_vec();
+    Ok(Image { at: from, bytes })
 }
 
 /// One module, translated once and instantiable many times: `--workers N`
@@ -1345,7 +1410,11 @@ impl Compiled {
         Some(Crew::new(
             run.workers.unwrap_or_else(workers::count),
             run.patient,
-            Arc::new(move || hand(module.clone())),
+            Arc::new({
+                let module = module.clone();
+                move || hand(module.clone())
+            }),
+            Arc::new(move |side, job| stay(&module, side, &job)),
         ))
     }
 }

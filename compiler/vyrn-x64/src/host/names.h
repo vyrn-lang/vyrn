@@ -22,6 +22,11 @@
     X(w2c_vyrn__par_hostStart)                          \
     X(w2c_vyrn__par_hostJoin)                           \
     X(w2c_vyrn__par_hostTake)                           \
+    X(w2c_vyrn__par_hostBeside)                         \
+    X(w2c_vyrn__par_hostLine)                           \
+    X(w2c_vyrn__par_hostSend)                           \
+    X(w2c_vyrn__par_hostReceive)                        \
+    X(w2c_vyrn__par_hostHangUp)                         \
     X(w2c_wasi__snapshot__preview1_args_get)            \
     X(w2c_wasi__snapshot__preview1_args_sizes_get)      \
     X(w2c_wasi__snapshot__preview1_clock_time_get)      \
