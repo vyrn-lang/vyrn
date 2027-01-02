@@ -279,6 +279,11 @@ function menuKey(e, item) {
     e.preventDefault();
     return menu.hidePopover();
   }
+  // The browser presses a button with Space, and scrolls the page from a link.
+  if (e.key === " " && item.matches("a")) {
+    e.preventDefault();
+    return item.click();
+  }
   const items = itemsOf(menu);
   const at = items.indexOf(item);
   let to = moveBy(e.key, at, items.length, { vertical: true });
@@ -1089,6 +1094,12 @@ if (typeof document !== "undefined") {
   });
   // The controls hold their first values only after the event.
   document.addEventListener("reset", () => setTimeout(() => (syncChosen(), syncDates(), syncTags(), syncAlls())));
+  // An item that is off keeps the focus and does nothing: no handler below hears of it.
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest?.('[role="menuitem"][aria-disabled="true"]')) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
   document.addEventListener("click", (e) => {
     // A radio that is picked already sends no change event, and closes its panel all the same.
     if (e.target.matches('[type="radio"]') && filteredBy(e.target)) e.target.closest(":popover-open")?.hidePopover();

@@ -338,6 +338,29 @@ try {
           await press(key);
           assert.equal(await shown(`${root} [role=menu]`), false, why);
         }
+        await focus(`${root} [aria-haspopup=menu]`);
+        await press("ArrowDown");
+        await settled();
+        await press("o");
+        await press(" ");
+        assert.deepEqual([await shown(`${root} [role=menu]`), await run("location.hash")], [false, "#first"], "Space follows a link");
+        await run('history.replaceState(null, "", "/")');
+      });
+
+      await test(`std/${kit}: a menu item that is off does nothing`, async () => {
+        await goto(url);
+        await run(`(() => {
+          window.ran = 0;
+          for (const item of document.querySelectorAll("${root} [role=menu]:first-of-type > [role=menuitem]")) {
+            item.setAttribute("aria-disabled", "true");
+            item.addEventListener("click", () => (window.ran += 1));
+          }
+        })()`);
+        await focus(`${root} [aria-haspopup=menu]`);
+        await press("ArrowDown");
+        await settled();
+        for (const key of ["Enter", "o", "Enter", " "]) await press(key);
+        assert.deepEqual([await shown(`${root} [role=menu]`), await focused(), await run("window.ran"), await run("location.hash")], [true, "Open source", 0, ""]);
       });
 
       await test(`std/${kit}: a list inside a menu is worked with the keyboard`, async () => {
