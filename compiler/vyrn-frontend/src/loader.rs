@@ -9077,6 +9077,13 @@ fn link(
         }
         let methods = (m.program.impls.iter()).flat_map(|i| i.methods.iter().chain(&i.places));
         for f in m.program.functions.iter().chain(methods) {
+            if let (true, Some(p)) = (f.is_intrinsic, f.params.iter().find(|p| p.clause.is_some()))
+            {
+                let name = crate::rules::DeclName(&f.name);
+                let why = "the compiler writes its body at the call and checks no clause";
+                let rule = rule!(ClauseEntry, name, why);
+                errors.push(load_error(&m.key, root_key, p.line, rule));
+            }
             let clauses = f.params.iter().filter_map(|p| p.effects.as_ref());
             for words in clauses.chain([&f.effects]) {
                 if let Some(word) = crate::effects::unknown_word(words) {

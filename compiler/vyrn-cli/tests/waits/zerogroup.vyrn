@@ -7,7 +7,8 @@ fn pause(ms: Int64) -> Int64 {
 }
 
 fn main() -> Int64 {
-    let mut g: Group<Int64> = Group.atMost(0)
+    let none: Array<Int64> = []
+    let mut g: Group<Int64> = Group.atMost(none.length)
     await g.room()
     g.add(fork pause(3))
     let rs = await g.join()

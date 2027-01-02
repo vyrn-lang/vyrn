@@ -1,0 +1,3 @@
+an_intrinsic_carries_no_clause_on_a_parameter.vyrn:2:0: `leave` may not carry a `where` clause on a parameter: the compiler writes its body at the call and checks no clause
+an_intrinsic_carries_no_clause_on_a_parameter.vyrn:2:0: `intrinsic fn leave` is declared outside std: only a std module may declare a function the machine supplies
+  fix: declare `leave` with a body

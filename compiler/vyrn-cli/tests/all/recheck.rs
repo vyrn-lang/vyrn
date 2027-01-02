@@ -561,7 +561,7 @@ fn user() -> Int64 { return big(2) + max(1, 2) }
             false,
         ),
         ("st() -> Int64", "st() -> Int64 effects alloc", true),
-        ("value > 0", "value > 5", false),
+        ("value > 0", "value > 5", true),
         ("value > 0", "value > \"a\"", true),
         ("T: Eq", "T", true),
         ("T: Eq", "T: Ord", false),

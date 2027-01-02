@@ -1,0 +1,4 @@
+// The compiler writes the body of an `intrinsic fn` at the call, where no row checks a clause.
+intrinsic fn leave(code: Int64 where value < 256) -> Int64
+
+fn main() -> Int64 { return 0 }

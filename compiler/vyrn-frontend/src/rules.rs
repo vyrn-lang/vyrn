@@ -485,6 +485,8 @@ rules! {
         "no string matches the patterns of `{name}`, so no value of it exists";
     ConstFailsPredicate { cv, name, pred }
         "{cv} does not satisfy `{name}` (predicate `where {pred}` is false)";
+    ConstFailsClause { cv, param, name, pred }
+        "{cv} breaks the `where` clause of parameter `{param}` of `{name}` (`{pred}` is false)";
     ConstFailsRule { cv, rule, name, pred }
         "{cv} does not satisfy `{rule}` of `{name}` (`{pred}` is false)";
     ConstUndecided { cv, name, pred }

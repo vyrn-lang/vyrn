@@ -1,0 +1,25 @@
+// A constant argument is held to the part of the clause that names `value` alone.
+fn open(name: String, w: Int64 where value > 0) -> Int64 { return w }
+
+fn pick<T>(x: consume T, n: Int64 where 0 <= value && value < 4) -> T { return x }
+
+fn at(b: Array<Int64>, i: Int64 where value >= 0 && value < b.length) -> Int64 { return b[i] }
+
+type Box = { n: Int64 }
+
+impl Box {
+    fn grow(self, by: Int64 where value != 0) -> Int64 { return self.n + by }
+}
+
+extern fn host(x: Int64 where value > 0) -> Int64
+
+
+fn main() -> Int64 {
+    let a = open("x", -5)
+    let b = pick("x", 4)
+    let c = at([1], -1)
+    let d = Box { n: 1 }.grow(0)
+    let e = host(if 2 > 1 { 0 } else { 2 })
+    // The call's own check stops this one.
+    return open("x", 1) + at([1], 5)
+}

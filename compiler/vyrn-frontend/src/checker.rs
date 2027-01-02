@@ -3444,6 +3444,58 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Refuses a constant that fails the `where` clause of parameter `i` of the function
+    /// `key`, which the call would stop at. A part that names more than `value` is left to
+    /// the call's own check.
+    fn prove_clause(
+        &self,
+        (key, shown): (&str, &str),
+        i: usize,
+        arg: &Expr,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let f = self.fn_decls.get(key).map(|f| &self.functions[f.index()]);
+        let Some((p, clause)) = f
+            .and_then(|f| f.params.get(i))
+            .and_then(|p| Some((p, p.clause.as_ref()?)))
+        else {
+            return Ok(());
+        };
+        for b in arg.branches() {
+            self.prove_clause((key, shown), i, b, b.start().0.max(line))?;
+        }
+        let Some(cv) = consteval::eval(arg, &HashMap::new()) else {
+            return Ok(());
+        };
+        let env = HashMap::from([("value".to_string(), cv.clone())]);
+        let mut parts: Vec<&Expr> = vec![clause];
+        while let Some(e) = parts.pop() {
+            match e {
+                Expr::Binary {
+                    op: BinOp::And,
+                    lhs,
+                    rhs,
+                    ..
+                } => parts.extend([&**rhs, &**lhs]),
+                e if consteval::eval(e, &env).and_then(consteval::ConstVal::as_bool)
+                    == Some(false) =>
+                {
+                    let (param, pred) = (p.name.as_str(), pred_summary(e));
+                    return Err(cerr!(
+                        line,
+                        ConstFailsClause,
+                        cv,
+                        param,
+                        name = DeclName(shown),
+                        pred
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
     /// The refusal of the constant `expr`, which a rule of `decl` refuses, by that rule.
     fn broken_rule(&self, expr: &Expr, decl: &TypeDecl, line: usize) -> Diagnostic {
         let value = crate::validate::constant_verdict(expr, decl).and_then(|(_, value)| value);
@@ -10811,6 +10863,7 @@ impl<'a> Checker<'a> {
                 // Proved against the solved type, so `f(0)` against a
                 // parameter already pinned to a validated type is refused here.
                 self.prove_coercion(arg, &want, line)?;
+                self.prove_clause((d.key, shown), i, arg, line)?;
                 self.prove_string_interpolation(arg, &want, scope, fn_ret, line)?;
                 atys[i] = aty;
             }
@@ -11187,6 +11240,7 @@ impl<'a> Checker<'a> {
                         return refused();
                     }
                     self.prove_coercion(arg, pty, line)?;
+                    self.prove_clause((d.key, shown), i, arg, line)?;
                     self.prove_string_interpolation(arg, pty, scope, fn_ret, line)?;
                     aty
                 }
