@@ -206,7 +206,7 @@ fn offsetOf(p: modify VonP, line: Int64, col: Int64) -> Int64 {
 }
 
 /// The source text of the number at `line`/`col`, to the first byte that is no
-/// digit, letter, `_`, `.` or sign of a float's exponent. The one place the reader looks past `lex()`:
+/// digit, letter, `_`, `.` of a float or sign of its exponent. The one place the reader looks past `lex()`:
 /// `0777`, `777` and `0x309` lex to the same integer.
 fn rawNumber(p: modify VonP, line: Int64, col: Int64, isFloat: Bool) -> String {
     let start = offsetOf(p, line, col)
@@ -215,7 +215,7 @@ fn rawNumber(p: modify VonP, line: Int64, col: Int64, isFloat: Bool) -> String {
     while i < p.src.length {
         let b = p.src[i]
         let signed = isFloat && i > start && isExponentByte(p.src[i - 1])
-        if isDecimalByte(b)
+        if (isDecimalByte(b) && (isFloat || b != '.'))
                 || b == '_'
                 || (b | 0x20 >= 'a' && b | 0x20 <= 'z')
                 || (signed && isSignByte(b)) {
@@ -271,6 +271,12 @@ fn readNumber(p: modify VonP, sign: String) -> Result<Von, String> {
     let nline = tokLine(p)
     let ncol = tokCol(p)
     let raw = rawNumber(p, nline, ncol, isFloat)
+    if raw == "" {
+        // `lex()` gives `'a'` as the number 97.
+        return Err(
+            "line \{nline}, col \{ncol}: a byte literal is not a VON value \u{2014} write its number, or a string",
+        )
+    }
     let bad = notDecimal(raw, nline, ncol, isFloat)
     if bad != "" {
         return Err(bad)
@@ -1492,6 +1498,14 @@ fn refused() -> Array<Case> {
         Case {
             text: "[1, -9223372036854775809]",
             answer: "line 2, col 6: `-9223372036854775809` is an integer no Vyrn type holds, from -9223372036854775808 to 18446744073709551615",
+        },
+        Case {
+            text: "T { a: 'a' }",
+            answer: "line 2, col 8: a byte literal is not a VON value \u{2014} write its number, or a string",
+        },
+        Case {
+            text: "[1.]",
+            answer: "line 2, col 3: expected `,` or `]` in the array, found `.`",
         },
         Case {
             text: "18446744073709551616",
