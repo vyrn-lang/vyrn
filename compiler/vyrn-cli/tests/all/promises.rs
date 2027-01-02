@@ -247,12 +247,42 @@ import { hashPassword, verifyPassword } from "std/password"
 import { monotonic } from "std/time"
 fn spent(stored: String) -> Int64 {
     let from = monotonic()
-    let _ = verifyPassword("b", stored)
+    let _ = await verifyPassword("b", stored)
     return (monotonic() - from).toMillis()
 }
 fn main() -> Int64 {
-    let stored = hashPassword("a")
-    print("\{spent("") * 4 > spent(stored)}")
+    let stored = await hashPassword("a")
+    print("\{await spent("") * 4 > await spent(stored)}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "true\n");
+    }
+}
+
+/// A server answers other requests while it hashes a password: the timers of another task are
+/// due on both hosts.
+#[test]
+fn a_password_is_hashed_beside_other_tasks() {
+    let _end = deadline("a_password_is_hashed_beside_other_tasks", 120);
+    let dir = scratch("loginbeside");
+    let src = r#"import { print } from "std/io"
+import { hashPassword } from "std/password"
+import { cancel, sleep } from "std/task"
+import { Duration } from "std/time/duration"
+let mut ticks = 0
+fn tick() {
+    for _ in 0..1000 {
+        await sleep(Duration.millis(1))
+        ticks = ticks + 1
+    }
+}
+fn main() -> Int64 {
+    let other = fork tick()
+    let _ = await hashPassword("a")
+    print("\{ticks > 5}")
+    cancel(other)
     return 0
 }
 "#;

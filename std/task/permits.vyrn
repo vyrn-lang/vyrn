@@ -25,8 +25,9 @@ import { Bell, cancel, join, sleep } from "std/task"
 /// A task that waits for a permit.
 type Turn = { number: Int64, bell: Bell }
 
-/// The permits nobody holds, and who waits, the first one first.
-type Gate = { free: Int64, turns: Array<Turn> }
+/// The permits nobody holds, and who waits, the first one first. `newest` gives a permit to
+/// the task that came last.
+type Gate = { free: Int64, turns: Array<Turn>, newest: Bool }
 
 let mut gates: Array<Gate> = []
 let mut turnsGiven: Int64 = 0
@@ -40,19 +41,27 @@ export type Permit = { gate: Int64 }
 
 /// `n` permits.
 export fn permits(n: Int64 where value >= 1) -> Permits {
-    gates.push(Gate { free: n, turns: [] })
+    gates.push(Gate { free: n, turns: [], newest: false })
     return Permits { gate: gates.length - 1 }
 }
 
-/// Hands a permit of `gate` to the task that waits longest, or keeps it.
+/// `n` permits, which go to the task that came last. Requests whose clients left still
+/// wait, and they do not hold up one that comes after them.
+export to "std/password" fn permitsNewestFirst(n: Int64 where value >= 1) -> Permits {
+    gates.push(Gate { free: n, turns: [], newest: true })
+    return Permits { gate: gates.length - 1 }
+}
+
+/// Hands a permit of `gate` to the task whose turn it is, or keeps it.
 fn giveBack(gate: Int64) {
     if gates[gate].turns.length == 0 {
         gates[gate].free = gates[gate].free + 1
         return
     }
     let left = gates[gate].turns.copy()
-    left[0].bell.ring()
-    gates[gate].turns = left.filter(t -> t.number != left[0].number)
+    let next = if gates[gate].newest { left.length - 1 } else { 0 }
+    left[next].bell.ring()
+    gates[gate].turns = left.filter(t -> t.number != left[next].number)
 }
 
 impl Owned for Permit {
@@ -131,4 +140,15 @@ test "no more tasks run than there are permits, in the order they came" {
     assertEq(most, 2)
     assertEq(order, "01234")
     assertEq(gates[p.gate].free, 2)
+}
+
+test "the newest task is the next one" {
+    order = ""
+    let p = permitsNewestFirst(1)
+    let ts = [fork worked(p, 0), fork worked(p, 1), fork worked(p, 2)]
+    for t in consume ts {
+        let _ = await join(t)
+    }
+    assertEq(order, "021")
+    assertEq(gates[p.gate].free, 1)
 }
