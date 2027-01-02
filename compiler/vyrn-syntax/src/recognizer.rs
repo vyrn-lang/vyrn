@@ -31,6 +31,7 @@ const TERMINALS: &[(&str, &str)] = &[
     ("doc", "Tok::Doc(_)"),
     ("plainOrHoled", "Tok::Str(_) | Tok::TemplateStr { .. }"),
     ("splice", "Tok::Ident(w) if w == \"\\0\""),
+    ("word", "t if t.is_word()"),
 ];
 
 /// The rules with a node in the event log. The builder tells every other rule from
@@ -565,6 +566,7 @@ impl Lower<'_> {
             "string" => return Ok("me.string(false)?".into()),
             "tagged" => return Ok("me.string(true)?".into()),
             "splice" => return Ok("me.splice()".into()),
+            "word" => return Ok("me.field_name()".into()),
             _ => {}
         }
         let (_, tok) = (TERMINALS.iter())

@@ -1,0 +1,5 @@
+a_reserved_word_names_a_field_alone.vyrn:3:10: expected identifier, found `type`
+a_reserved_word_names_a_field_alone.vyrn:8:16: expected identifier, found `type`
+a_reserved_word_names_a_field_alone.vyrn:9:9: expected identifier, found `type`
+a_reserved_word_names_a_field_alone.vyrn:11:5: expected identifier, found `return`
+a_reserved_word_names_a_field_alone.vyrn:14:50: unexpected token in expression: `type`

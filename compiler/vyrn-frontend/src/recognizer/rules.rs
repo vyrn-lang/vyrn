@@ -113,6 +113,30 @@ impl Recognizer<'_> {
         Ok(hit)
     }
 
+    fn _field_name(&mut self) -> R {
+        let me = self;
+        let hit = ({
+                let p0 = me.save();
+                ((matches!(me.peek(), t if t.is_word()) && matches!(me.ahead(1), Tok::Colon))
+                    && (me.field_name() || (me.committed(p0) && me.expected("\"_\"")?)))
+                || { me.back(p0); false }
+            })
+            || me._ident()?;
+        Ok(hit)
+    }
+
+    fn _member(&mut self) -> R {
+        let me = self;
+        let hit = ({
+                let p0 = me.save();
+                ((me.no_newline_at(0) && matches!(me.peek(), t if t.is_word()))
+                    && (me.field_name() || (me.committed(p0) && me.expected("\"_\"")?)))
+                || { me.back(p0); false }
+            })
+            || me._ident()?;
+        Ok(hit)
+    }
+
     fn _close(&mut self) -> R {
         let me = self;
         let hit = me.close_gt();
@@ -2837,12 +2861,12 @@ impl Recognizer<'_> {
                 && ((({
                 let p0 = me.save();
                 (me.eat(&Tok::Dot)
-                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    && (me._member()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }) && ({ loop { let p = me.cur; if !({
                 let p0 = me.save();
                 (me.eat(&Tok::Dot)
-                    && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
+                    && (me._member()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
             }) || me.cur == p { break; } } true })) || (me.committed(p0) && me.expected("Dot")?))
                 && ({ let _ = ({
@@ -2942,8 +2966,13 @@ impl Recognizer<'_> {
                     || { me.back(p0); false }
                 })
             ); true })
-                && ({ let _ = me.eat(&Tok::Export); true })
-                && (me._ident()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                && ({ let _ = ({
+                let p0 = me.save();
+                ((matches!(me.peek(), Tok::Export) && matches!(me.ahead(1), t if t.is_word()))
+                    && (me.eat(&Tok::Export) || (me.committed(p0) && me.expected("Export")?)))
+                || { me.back(p0); false }
+            }); true })
+                && (me._field_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
                 && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                 && ((
                 ({
@@ -3677,7 +3706,7 @@ impl Recognizer<'_> {
                     me.eat_if(matches!(me.peek(), Tok::Int(0..)))
                     || ({
                         let p0 = me.save();
-                        (me._ident()?
+                        (me._member()?
                             && ({ let _ = ({
                             let p0 = me.save();
                             (matches!(me.peek(), Tok::Lt)
@@ -4103,7 +4132,7 @@ impl Recognizer<'_> {
         let me = self;
         let hit = ({
             let p0 = me.save();
-            (me._ident()?
+            (me._field_name()?
                 && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                 && (me._expr()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(UnexpectedToken, found = me.found()))?)))
             || { me.back(p0); false }
@@ -4188,16 +4217,13 @@ impl Recognizer<'_> {
     fn _head_field(&mut self) -> R {
         let me = self;
         let hit = ({
-            let p0 = me.save();
-            (me.eat_if(matches!(me.peek(), Tok::Ident(_)))
-                && ({ let _ = ({
                 let p0 = me.save();
-                (me.eat(&Tok::Colon)
+                (me.field_name()
+                    && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                     && (me._head_part()? || (me.committed(p0) && me.expected("\"_\"")?)))
                 || { me.back(p0); false }
-            }); true }))
-            || { me.back(p0); false }
-        });
+            })
+            || me.eat_if(matches!(me.peek(), Tok::Ident(_)));
         Ok(hit)
     }
 
@@ -4443,16 +4469,14 @@ impl Recognizer<'_> {
     fn _pat_field(&mut self) -> R {
         let me = self;
         let hit = ({
-            let p0 = me.save();
-            (me._ident()?
-                && ({ let _ = ({
                 let p0 = me.save();
-                (me.eat(&Tok::Colon)
+                ((matches!(me.peek(), t if t.is_word()) && matches!(me.ahead(1), Tok::Colon))
+                    && (me._field_name()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?))
+                    && (me.eat(&Tok::Colon) || (me.committed(p0) && me.expected("Colon")?))
                     && (me._pattern()? || (me.committed(p0) && me.refuse_past((me.here().0, me.here().1), |me| rule!(ExpectedIdent, found = me.found()))?)))
                 || { me.back(p0); false }
-            }); true }))
-            || { me.back(p0); false }
-        });
+            })
+            || me._ident()?;
         Ok(hit)
     }
 
