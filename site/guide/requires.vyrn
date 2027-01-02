@@ -1,0 +1,32 @@
+import { print } from "std/io"
+
+protocol Priced {
+    fn price(self) -> Int64
+}
+
+protocol Taxed: Priced {
+    fn rate(self) -> Int64
+}
+
+type Tea = { cents: Int64 }
+
+impl Priced for Tea {
+    fn price(self) -> Int64 {
+        return self.cents
+    }
+}
+
+impl Taxed for Tea {
+    fn rate(self) -> Int64 {
+        return 7
+    }
+}
+
+fn total<T: Taxed>(x: T) -> Int64 {
+    return x.price() + x.price() * x.rate() / 100
+}
+
+fn main() -> Int64 {
+    print(total(Tea { cents: 300 }))
+    return 0
+}

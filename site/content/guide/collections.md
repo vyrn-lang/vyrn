@@ -72,6 +72,16 @@ The same form works for a map of arrays:
 
 `Float64` cannot be a key. `NaN` is not equal to itself, and an entry stored under it could not be found again.
 
+## Your type as a key {#keys}
+
+A record can be a key without further code. Write both `impl`s if two different values count as the same key:
+
+[citykey](../../guide/citykey.vyrn)
+
+1. `impl Eq for City` Ignores upper and lower case.
+2. `impl Hashable for City` Equal keys need the same hash, so it ignores case too.
+3. `City("OSLO")` Finds the entry of `Oslo`.
+
 ## Sets {#sets}
 
 A `Set` holds each value once:

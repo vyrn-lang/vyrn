@@ -47,11 +47,46 @@ A type with an `impl Iterate` can be used in `for`:
 1. `fn size` The number of elements.
 2. `fn nth` The element at a position. `read Int64` refers to the element inside `self` without a copy.
 
-| To write | Implement |
-| --- | --- |
-| `for n in x` | `Iterate` |
-| `x[i]` | `Index` |
-| `x.length` | `Length` |
+[Containers of your own](/guide/containers.html) adds indexing and a length.
+
+## Require another protocol {#requires}
+
+A protocol can build on a second one:
+
+[requires](../../guide/requires.vyrn)
+
+1. `protocol Taxed: Priced` A type needs an `impl Priced` before it can have an `impl Taxed`.
+2. `<T: Taxed>` This limit allows the methods of both.
+
+## Functions and constants of a type {#static}
+
+A method without `self` belongs to the type. A protocol can also require a constant:
+
+[makes](../../guide/makes.vyrn)
+
+1. `let SIZE: Int64` Each implementation gives it a value.
+2. `fn empty() -> Self` `Self` is the type that implements the protocol.
+3. `T.empty()` Called on the type parameter.
+4. `several<Packet>(3)` No argument shows the type, so the call names it.
+
+## Two methods with the same name {#same}
+
+If a type has two protocols with a `draw`, the call names the protocol:
+
+[samename](../../guide/samename.vyrn)
+
+1. `t::Screen.draw()` The `draw` of `Screen`.
+
+## An impl without a body {#own-derive}
+
+A protocol can describe how its method is built from the fields of a type:
+
+[ownderive](../../guide/ownderive.vyrn)
+
+1. `derive cost` The rule for all types with fields.
+2. `start => 0` The value before the first field.
+3. `field(sum, x)` Called for each field with the result so far.
+4. `impl Cost for Trip {}` Uses the rule, because it has no `fn cost`.
 
 ## Types a protocol leaves open {#assoc}
 
