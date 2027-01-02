@@ -22,6 +22,8 @@
 /// passed, and each read is recorded as a cache input. Every result, the error
 /// half included, is the caller's.
 
+import { assert } from "std/assert"
+
 /// Nothing is at `path`.
 export type NotFound = { export path: String }
 
@@ -188,13 +190,13 @@ export fn createDir(p: String) -> Result<Bool, FileError> {
     }
 }
 
-/// `createDir` after `p` could not be made for the reason `errno`: the directory
-/// above it first, then `p` again. A path with none above it, `/x` included,
-/// keeps `errno`.
+/// `createDir` after `p` could not be made for the reason `errno`. If that is `noent`
+/// (44), the directory above it first, then `p` again. A path with none above it, `/x`
+/// included, keeps `errno`.
 fn createUnder(p: String, errno: Int64) -> Result<Bool, FileError> {
     let act = "create the directory"
     let cut = p.lastIndexOf("/") ?? 0
-    if cut > 0 {
+    if errno == 44 && cut > 0 {
         if let Ok(parent) = String.slice(p, 0, cut) {
             return match createDir(parent) {
                 Ok(_) => said(makeDir(p), act, p),
@@ -203,6 +205,14 @@ fn createUnder(p: String, errno: Int64) -> Result<Bool, FileError> {
         }
     }
     return Err(failed(errno, act, p))
+}
+
+test "a path that is too long makes none of its directories" {
+    assert(match createDir("wa-long/" + "a/".repeat(3000)) {
+        Ok(_) => false,
+        Err(_) => true,
+    })
+    assert(!exists("wa-long"))
 }
 
 /// What a path names: a directory or a file, its size in bytes, and when it was
