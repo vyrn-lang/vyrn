@@ -127,3 +127,53 @@ done
 "
     );
 }
+
+/// Runs `src` on both hosts, which have to say `want`.
+fn both_say(name: &str, src: &str, want: &str) {
+    let dir = scratch(name);
+    std::fs::write(dir.join("p.vyrn"), src).expect("write the program");
+    let said = on_both_engines(&dir, "p.vyrn");
+    assert_eq!(said, format!("exit Some(0)\n{want}"));
+}
+
+/// A port outside 0 to 65535 and a host that is not plain digits reach nobody, and a name that
+/// is an address in an odd form is looked up as the address it means.
+#[test]
+fn an_address_is_digits_and_a_port_that_exists() {
+    both_say(
+        "net-addresses",
+        r#"import { print } from "std/io"
+import { Datagrams, NetError, lookupHost } from "std/sockets"
+import { Duration } from "std/time/duration"
+fn run() -> Result<Bool, NetError> {
+    for h in ["2130706433", "0177.0.0.1", "127.1", "::ffff:127.0.0.1", "127.0.0.1"] {
+        print(await lookupHost(h)?)
+    }
+    let a = await Datagrams.open("127.0.0.1", 0)?
+    for (host, port) in [
+        ("127.0.0.1", a.port + 65536),
+        ("127.0.0.1", a.port - 65536),
+        ("2130706433", a.port),
+        ("127.0.0.1", a.port),
+    ] {
+        let sent = match await a.send(host, port, bytes("x")) {
+            Ok(_) => true,
+            Err(_) => false,
+        }
+        let came = match await a.receiveWithin(Duration.millis(100))? {
+            Some(_) => true,
+            None => false,
+        }
+        print("\{sent} \{came}")
+    }
+    return Ok(true)
+}
+fn main() -> Int64 {
+    print("\{await run() ?? false}")
+    return 0
+}
+"#,
+        "[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]\n[127.0.0.1]
+false false\nfalse false\nfalse false\ntrue true\ntrue\n",
+    );
+}

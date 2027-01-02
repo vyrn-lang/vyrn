@@ -203,7 +203,8 @@ union address {
 };
 
 /* The address of the fields `f`, a host as digits and a port or a path and no
-   port. Returns its length, 0 with the refusal in `q` where it is none. */
+   port. Returns its length, 0 with the refusal in `q` where it is none. The C library
+   takes more: it reads port 65616 as 80 and the host `2130706433` as 127.0.0.1. */
 static socklen_t address(struct op* q, struct span host, struct span port, union address* a) {
     memset(a, 0, sizeof *a);
     if (!port.n) {
@@ -212,10 +213,12 @@ static socklen_t address(struct op* q, struct span host, struct span port, union
         return sizeof a->un;
     }
     char h[80], p[8];
+    struct in_addr four;
     struct addrinfo hints = {0}, *ai = NULL;
     hints.ai_socktype = SOCK_STREAM;
     hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV;
-    if (!text(host, h, sizeof h) || !text(port, p, sizeof p) || getaddrinfo(h, p, &hints, &ai) || !ai)
+    if (!text(host, h, sizeof h) || !text(port, p, sizeof p) || number(port) > 65535 ||
+        (!strchr(h, ':') && inet_pton(AF_INET, h, &four) != 1) || getaddrinfo(h, p, &hints, &ai) || !ai)
         return refuse(q, "other", "that is no address"), 0;
     socklen_t n = (socklen_t)ai->ai_addrlen;
     memcpy(a, ai->ai_addr, n);
@@ -223,9 +226,10 @@ static socklen_t address(struct op* q, struct span host, struct span port, union
     return n;
 }
 
-/* `a` as its host and its port in the reply. The two are empty for a Unix
-   socket's. An IPv4 address that an IPv6 socket wrote as its own is IPv4. */
-static void named(struct op* q, union address* a, socklen_t n) {
+/* `a` as its host and its port in the reply, or its host alone where `q` looks up
+   a name. The two are empty for a Unix socket's. An IPv4 address that is written as
+   an IPv6 one is IPv4. */
+static void named(struct op* q, union address* a, socklen_t n, int alone) {
     char h[80] = "", p[8] = "";
     if (a->any.sa_family == AF_INET6 && IN6_IS_ADDR_V4MAPPED(&a->v6.sin6_addr)) {
         struct sockaddr_in v4 = {0};
@@ -238,7 +242,7 @@ static void named(struct op* q, union address* a, socklen_t n) {
     if (a->any.sa_family == AF_INET || a->any.sa_family == AF_INET6)
         getnameinfo(&a->any, n, h, sizeof h, p, sizeof p, NI_NUMERICHOST | NI_NUMERICSERV);
     answer(q, h);
-    answer(q, p);
+    if (!alone) answer(q, p);
 }
 
 /* The number in field 1 of `q`'s reply. */
@@ -394,7 +398,7 @@ static int accepted(struct op* q, size_t id, union address* a, socklen_t n) {
     q->undo = undo_accept;
     ok(q);
     answer_number(q, id);
-    named(q, a, n);
+    named(q, a, n, 0);
     return OP_DONE;
 }
 
@@ -574,7 +578,7 @@ static int op_receive(struct op* q) {
 #endif
     if (n < 0) return vyrn_sock_waits() ? wait_for(q, h->s, POLLIN) : failed(q);
     ok(q);
-    named(q, &a, size);
+    named(q, &a, size, 0);
     field(&q->reply, b, (size_t)n);
     return OP_DONE;
 }
@@ -639,7 +643,7 @@ static int op_close(struct op* q) {
 
 /* Adds the addresses of the host in `f` to the reply, in the system's order. */
 static void lookup(struct op* q, struct span* f) {
-    char host[256];
+    char host[256] = "";
     struct addrinfo hints = {0}, *ai = NULL;
     hints.ai_socktype = SOCK_STREAM;
     int e = text(f[1], host, sizeof host) ? getaddrinfo(host, NULL, &hints, &ai) : EAI_NONAME;
@@ -654,8 +658,10 @@ static void lookup(struct op* q, struct span* f) {
         int twice = 0;
         for (struct addrinfo* b = ai; b != a; b = b->ai_next)
             twice |= b->ai_addrlen == a->ai_addrlen && !memcmp(b->ai_addr, a->ai_addr, a->ai_addrlen);
-        char h[80];
-        if (!twice && !getnameinfo(a->ai_addr, (socklen_t)a->ai_addrlen, h, sizeof h, NULL, 0, NI_NUMERICHOST)) answer(q, h);
+        if (twice) continue;
+        union address one = {0};
+        memcpy(&one, a->ai_addr, a->ai_addrlen);
+        named(q, &one, (socklen_t)a->ai_addrlen, 1);
     }
     freeaddrinfo(ai);
 }
@@ -664,12 +670,13 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
     if (nf == 2 && is(f[0], "lookup")) {
         /* An address is its own: only a name may block. */
         union address a;
-        if (!address(q, f[1], (struct span){(const uint8_t*)"0", 1}, &a)) {
+        socklen_t n = address(q, f[1], (struct span){(const uint8_t*)"0", 1}, &a);
+        if (!n) {
             q->reply.n = 0;
             return OP_BLOCKS;
         }
         ok(q);
-        field(&q->reply, f[1].p, f[1].n);
+        named(q, &a, n, 1);
         return OP_DONE;
     }
     if (nf == 3 && is(f[0], "connect")) return op_connect(q, f);

@@ -394,7 +394,10 @@ impl Sockets {
             "lookup" => {
                 let host = text(1).into_owned();
                 match host.parse::<std::net::IpAddr>() {
-                    Ok(_) => Step::done(reply(&[b"ok", host.as_bytes()])),
+                    Ok(ip) => {
+                        let [host, _] = named(Some(SocketAddr::new(ip, 0)));
+                        Step::done(reply(&[b"ok", host.as_bytes()]))
+                    }
                     Err(_) => Step::Runs(Box::new(move |_| lookup(&host))),
                 }
             }
