@@ -921,3 +921,79 @@ fn main() -> Int64 {{
         assert_eq!(run(name, body), format!("error: {want}\n"), "{name}");
     }
 }
+
+/// A member's body that stands at a read or a store stops with the file and the line of its
+/// own `panic`, in std and in a module of the program, never with the line of the site.
+#[test]
+fn a_stop_in_a_member_names_the_line_it_is_written_at() {
+    let dir = common::scratch("nullish-stop");
+    let own = r#"import { panic } from "std/assert"
+
+export type Box = { export vals: Array<Int64> }
+impl Index for Box {
+    fn at(read self, i: Int64) -> read Int64 {
+        if i == 7 {
+            panic("box: read")
+        }
+        return self.vals[i]
+    }
+}
+impl IndexStore for Box {
+    fn atSet(modify self, i: Int64) -> modify Int64 {
+        if i == 7 {
+            panic("box: store")
+        }
+        return self.vals[i]
+    }
+}
+"#;
+    std::fs::write(dir.join("box.vyrn"), own).expect("write box.vyrn");
+    let slots =
+        std::fs::read_to_string(common::examples_dir().join("../std/collections/slots.vyrn"))
+            .expect("std/collections/slots.vyrn");
+    let at = |head: &str| {
+        let rest = slots
+            .lines()
+            .enumerate()
+            .skip_while(|(_, l)| !l.contains(head));
+        rest.skip_while(|(_, l)| !l.contains("panic("))
+            .map(|(i, _)| i + 1)
+            .next()
+            .expect("the member panics")
+    };
+    let dead = "slots: handle is not alive (std/collections/slots.vyrn";
+    for (name, body, want) in [
+        ("read", "print(b[7])", "box: read (box.vyrn:7)".to_string()),
+        ("store", "b[7] = 1", "box: store (box.vyrn:15)".to_string()),
+        (
+            "dead",
+            "print(s[h])",
+            format!("{dead}:{})", at("fn at(read self")),
+        ),
+        (
+            "put",
+            "s[h] = 1",
+            format!("{dead}:{})", at("fn atSet(modify self")),
+        ),
+    ] {
+        let src = format!(
+            r#"import {{ print }} from "std/io"
+import {{ Slots }} from "std/collections/slots"
+import {{ Box }} from "./box"
+fn main() -> Int64 {{
+    let mut b = Box {{ vals: [1, 2, 3] }}
+    let mut s: Slots<Int64> = Slots.new()
+    let h = s.insert(4)
+    s.remove(h)
+    {body}
+    return b.vals[0]
+}}
+"#
+        );
+        let path = dir.join(format!("{name}.vyrn"));
+        std::fs::write(&path, src).expect("write the program");
+        let out = vyrn().arg("run").arg(&path).output().expect("vyrn run");
+        let said = norm(&out.stderr);
+        assert!(said.contains(&want), "{name}: want {want}, got {said}");
+    }
+}

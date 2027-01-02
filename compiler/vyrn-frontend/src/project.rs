@@ -1332,7 +1332,8 @@ pub fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Expr)) {
 }
 
 /// Moves every statement and expression of `b` to `line`, so a refusal of a body that
-/// stands at a site names the site.
+/// stands at a site names the site. A `panic` keeps its line, as it carries the file it
+/// was written in.
 fn moved_to(b: &mut Block, line: usize) {
     crate::body_scope_descent!(MoveVisit, move_block, move_stmt, move_expr, mut);
 
@@ -1344,7 +1345,11 @@ fn moved_to(b: &mut Block, line: usize) {
             s.move_to(self.0);
         }
         fn after_expr(&mut self, e: &mut Expr, _: &HashSet<String>) {
-            e.move_to(self.0);
+            let to = match e {
+                Expr::Call { name, line, .. } if name == crate::ast::PANIC_AT => *line,
+                _ => self.0,
+            };
+            e.move_to(to);
         }
     }
 
