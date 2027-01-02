@@ -1529,7 +1529,7 @@ The declaration is what the program trusts, so a function or a C type is never e
 | `Option<String>` | the same, and `None` is `NULL` |
 | `Array<T>` of a number | two arguments, `const T*` and the number of elements |
 | `modify Array<T>` | two arguments, `T*` and the number of elements. C writes in place and cannot change the length |
-| `modify` of a scalar | `T*`, read and written |
+| `modify` of a scalar | `T*`, read and written: one value in a place of its own, also for `xs[0]`. C that writes more writes over other memory, so lend it the array |
 | `T`, a C type | `T*`, never `NULL` |
 | `Option<T>` | `T*`, and `None` is `NULL` |
 | `modify T`, `modify Option<T>` | `T**` |
