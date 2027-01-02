@@ -905,7 +905,7 @@ impl AppPage {
         if fireEvent(report("wheel", path, true, [("deltaY", Int64(down).toString())])) {
             return false
         }
-        let b = self.around(path, (p, i) -> p.hidden(i) > 0.5)
+        let b = self.around(path, (p, i) -> p.scrolls(i, down))
         if b < 0 {
             return false
         }
@@ -914,7 +914,14 @@ impl AppPage {
         let was = self.layout.scrolled[name] ?? 0.0
         let to = if was + down < 0.0 { 0.0 } else if was + down > most { most } else { was + down }
         self.layout.scrolled[name] = to
-        return to != was
+        return true
+    }
+
+    /// Whether box `b` holds more in the direction of `down`.
+    fn scrolls(self, b: Int64, down: Float64) -> Bool {
+        let most = self.hidden(b)
+        let was = self.layout.scrolled[pathName(self.layout.boxes[b].path)] ?? 0.0
+        return most > 0.5 && ((down > 0.0 && was < most) || (down < 0.0 && was > 0.0))
     }
 
     /// Writes `said` where the caret is, over what is selected. It writes nothing if `said` is the
@@ -2190,7 +2197,8 @@ export fn app(
                 }
             }
             if let Scrolled(_, _, _, down) = e {
-                changed = page.scroll(down * 48.0)
+                // A handler of the wheel may have changed the view without a scroll.
+                page.scroll(down * 48.0)
             }
             if let KeyDown(key, code, with, again) = e {
                 let command = with.control || with.system
@@ -2508,4 +2516,17 @@ test "a key whose keydown is prevented writes no letter" {
         page.write(c)
     }
     assertEq(page.valueOf(0), "12")
+}
+
+test "the wheel scrolls the page once the list under it is at its end" {
+    let mut page = AppPage.of(["nav { height: 50px; overflow: auto }"], blankFont())
+    page.resize(200.0, 100.0)
+    let high = text("line ".repeat(90))
+    let view = el("main", [], [el("nav", [], [el("p", [], [high.copy()])]), el("p", [], [high])])
+    page.show(view.copy())
+    page.move(5.0, 5.0)
+    page.scroll(9999.0)
+    page.show(view.copy())
+    assertEq("\{page.scroll(10.0)} \{page.layout.scrolled[""] ?? 0.0}", "true 10.0")
+    assertEq("\{page.scroll(0.0 / 0.0)} \{page.layout.scrolled[""] ?? 0.0}", "false 10.0")
 }
