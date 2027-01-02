@@ -674,6 +674,10 @@ rules! {
         "a lambda `x -> ..` needs a function type from context: \
         pass it to a `fn`-typed parameter, or write its parameter types \
         (e.g. `let f = (x: Int64) -> x * 2`)";
+    GenericNeedsFnType { name }
+        "`{name}` is generic, and nothing here says which types it takes: pass it to a \
+        `fn`-typed parameter, or annotate the binding \
+        (e.g. `let f: fn(Int64) -> Int64 = {name}`)";
     LambdaParamType { name, t, pty }
         "the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}";
     RecordFailsPredicate { name, pred } "`{name} {{ .. }}` violates `where {pred}`";
@@ -988,8 +992,8 @@ rules! {
         here, so there is no signature to check `{name}` against. Annotate the \
         binding with a type that names `{first}`";
     GenericFnValue { name }
-        "`{name}` is generic and cannot be used as a function \
-        value in v1";
+        "`{name}` is generic and has a parameter that is a function, is not `read` or has a \
+        `where` clause, so it cannot be used as a function value";
     ExternFnValue {}
         "an `extern` function cannot be used as a function \
         value: the host boundary dispatches by name";
@@ -2124,7 +2128,9 @@ rules! {
         {want}";
     ValueParam { owner, a, callee, b }
         "{owner} expects a {a} argument, but `{callee}` will pass it {b}";
-    GenericFnArg { vn } "`{vn}` is generic and cannot be passed as a function value in v1";
+    GenericFnArg { vn }
+        "`{vn}` is generic and has a parameter that is a function, is not `read` or has a \
+        `where` clause, so it cannot be passed as a function value";
     FnArity { vn, got, callee, n, want }
         "`{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument \
         function";

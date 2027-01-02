@@ -6893,10 +6893,15 @@ impl<'a> Checker<'a> {
             }
             // A lambda here has no function type from context: a legal one is
             // taken above or by `call`'s `fn`-typed parameter.
-            Expr::Lambda { params, line, .. } => {
+            Expr::Lambda {
+                params, body, line, ..
+            } => {
                 // With each parameter's type written, the body fixes the rest.
                 let written = params.iter().map(|p| p.ty.clone());
                 let Some(ptys) = written.collect::<Option<Vec<_>>>() else {
+                    if let Some(name) = crate::ast::generic_value(params, body) {
+                        return Err(cerr!(line, GenericNeedsFnType, name = DeclName(name)));
+                    }
                     return Err(cerr!(line, LambdaNeedsFnType));
                 };
                 let sig = Type::Fn(ptys, Box::new(Type::Unit));
