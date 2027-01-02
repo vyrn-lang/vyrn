@@ -166,15 +166,17 @@ impl Declared {
                 b if is_pointer(b) => out.pointers.push(t.name.clone()),
                 Type::Record(fields) if is_placed(fields) => {
                     for f in fields.iter().filter(|f| !out.holds(&f.ty)) {
-                        errors.push(refuse!(
-                            "check",
-                            t.line,
-                            0,
-                            ForeignFieldType,
-                            record = t.name,
-                            field = f.name,
-                            ty = f.ty
-                        ));
+                        let (record, field) = (&t.name, &f.name);
+                        // A field's rule is a type of its own, named so.
+                        let ruled = crate::ast::owned_name(record, field);
+                        errors.push(match &f.ty {
+                            Type::Named(n) if **n == *ruled => {
+                                refuse!("check", t.line, 0, ForeignFieldRule, record, field)
+                            }
+                            ty => {
+                                refuse!("check", t.line, 0, ForeignFieldType, record, field, ty)
+                            }
+                        });
                     }
                     out.records.push((t.name.clone(), fields.clone()));
                 }

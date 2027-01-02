@@ -3269,6 +3269,12 @@ record `{record}` of another language has the field `{field}` of type {ty}, whic
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
 
+## ForeignFieldRule
+
+the field `{field}` of `{record}` has a rule, and a record of another language can have none: the library can write any value there. Check the value where the program uses it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
+
 ## ForeignReturnType
 
 foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an Option of the last three, a foreign record of this module, and nothing)

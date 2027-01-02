@@ -431,6 +431,17 @@ export gen fn library(lib: ForeignLibrary) -> Translation {
     assert_eq!(run(r#""answer":"42""#), ("42\n".to_string(), String::new()));
     let (_, refused) = run(r#""question":"6x9""#);
     assert_eq!(refused, "error: library `deep`: it has one key, `answer`\n");
+    write("vyrn.json", r#"{"libraries":{"deep":{"by":"./none"}}}"#);
+    let out = (vyrn().args(["run", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    let refused = norm(&out.stderr);
+    assert!(
+        refused.starts_with("error: library `deep`: `by` in ")
+            && refused.contains("vyrn.json names `./none`, which cannot be read: "),
+        "{refused}"
+    );
 }
 
 /// A NULL the declaration does not admit, a text that is not UTF-8 and one that

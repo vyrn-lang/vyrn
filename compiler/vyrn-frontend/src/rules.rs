@@ -1646,6 +1646,9 @@ rules! {
         "record `{record}` of another language has the field `{field}` of type {ty}, which has no \
         form there (allowed: integers, Float64, Float32, Bool, a fixed array of these such as \
         Array<Float32, 4>, and a record that is declared the same way above this one)";
+    ForeignFieldRule { record, field }
+        "the field `{field}` of `{record}` has a rule, and a record of another language can have \
+        none: the library can write any value there. Check the value where the program uses it";
     ForeignReturnType { func, ty }
         "foreign function `{func}` returns {ty}, which has no form in another language (allowed: \
         integers, Float64, Float32, Bool, String, Array<UInt8>, a foreign type of this module, an \
