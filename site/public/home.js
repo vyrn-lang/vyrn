@@ -81,49 +81,33 @@ function tips(pane, onView) {
   });
 }
 
-// The recorded refusal is for one number. Each number under the rule's gets the same
-// refusal, and the others get none.
-function ageBox(root, onView) {
-  const input = $("input", root);
-  const [rule, number] = $$(".code .n", root);
-  const least = Number(rule.textContent);
-  const out = $(".out", root);
-  const verdict = $(".no", root);
-  const refusal = out.textContent;
-  const refused = verdict.textContent;
-  const first = number.textContent;
-  const show = () => {
-    const bad = Number(input.value) < least;
-    number.textContent = input.value;
-    root.toggleAttribute("data-good", !bad);
-    verdict.textContent = bad ? refused : "compiles";
-    out.textContent = bad ? refusal.replace(` ${first} does`, ` ${input.value} does`) : "The rule is proved, and the program has no check.";
-  };
-  input.disabled = false;
-  input.addEventListener("input", show);
-  root.style.setProperty("--gate", least / Number(input.max));
-  show();
-  onView(root, (animate) => {
+// What the program shows has one turn each, until a reader uses the list.
+function turns(box, onView) {
+  const names = $$('[name="claim"]', box);
+  onView(box, (animate) => {
     if (!animate) return;
-    let used = false;
-    untilUsed(root, () => { used = true; });
-    const [from, to, t0] = [Number(first), least * 1.5, performance.now() + 900];
-    const step = (now) => {
-      if (used || !root.isConnected) return;
-      const t = Math.min(Math.max((now - t0) / 2400, 0), 1);
-      const value = String(Math.round(from + (to - from) * t));
-      if (value !== input.value) {
-        input.value = value;
-        show();
-      }
-      if (t < 1) requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
+    let at = 0;
+    const timer = setInterval(() => {
+      if (!box.isConnected || at > names.length) return clearInterval(timer);
+      names.forEach((n, i) => { n.checked = i === at; });
+      at += 1;
+    }, 2600);
+    const stop = () => clearInterval(timer);
+    untilUsed(box, stop);
+    $(".claims", box).addEventListener("pointerover", stop, { once: true });
+  });
+}
+
+// A click of a mouse on a name opens its group. A finger and the keyboard only choose it.
+function opens(claim) {
+  $("label", claim).addEventListener("click", (e) => {
+    if (e.detail && matchMedia("(hover: hover)").matches) $("a", claim).click();
   });
 }
 
 export function homeWidgets(root, onView) {
-  for (const box of $$("[data-age]", root)) ageBox(box, onView);
+  for (const box of $$(".top", root)) turns(box, onView);
+  for (const claim of $$(".claim", root)) opens(claim);
   for (const box of $$(".player", root)) player(box.closest('[role="tabpanel"]'), onView);
   for (const box of $$(".tips", root)) tips(box.closest('[role="tabpanel"]'), onView);
   for (const stage of $$(".stage", root)) {
