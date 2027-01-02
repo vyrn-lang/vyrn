@@ -42,8 +42,14 @@ static void done_wait(int64_t ms) {
 /* The operations not yet handed to the event loop, in start order: their ids
    count up. */
 static struct op *g_first, *g_last;
-/* Those that finished, in finishing order. */
+/* Those that finished, in finishing order, and how many. */
 static struct op *g_done_first, **g_done_end = &g_done_first;
+static size_t g_ndone;
+/* How many replies are handed over, beside those the last look found, before the
+   parked operations are looked at while more replies are there: one that never waits
+   holds up none that does. */
+#define TURNS 16
+static size_t g_turns = 1;
 /* The parked operations, which only the event loop's thread reaches. Row `k` of
    `g_polled` is what the operation `g_parked[k]` waits for; row 0 is the socket
    that ends a poll (`wake`). */
@@ -72,6 +78,7 @@ int vyrn_op_blocks(struct op* q, void (*stop)(intptr_t), void (*end)(intptr_t), 
 static void drop_op(struct op* q) {
     if (q->end) q->end(q->on);
     free(q->bytes);
+    free(q->f);
     free(q->reply.p);
     free(q);
 }
@@ -82,6 +89,7 @@ static void finished(struct op* q) {
     q->then = NULL;
     *g_done_end = q;
     g_done_end = &q->then;
+    g_ndone++;
 }
 
 /* Takes `q` out of the operations in flight. Under the lock. */
@@ -171,13 +179,14 @@ static int step(struct op* q) {
     return how;
 }
 
-/* Asks the parked `q` again. */
-static void again(struct op* q) {
+/* Asks the parked `q` again. Returns whether it finished. */
+static int again(struct op* q) {
     unpark(q);
-    if (step(q) != OP_DONE) return;
+    if (step(q) != OP_DONE) return 0;
     LOCK();
     finished(q);
     UNLOCK();
+    return 1;
 }
 
 void vyrn_ops_again(size_t of) {
@@ -185,9 +194,55 @@ void vyrn_ops_again(size_t of) {
         if (g_parked[k]->of == of) again(g_parked[k]);
 }
 
+static struct buf g_kept;
+
+void vyrn_keep(const void* p, size_t n) {
+    if (g_kept.n + n > 1 << 16) vyrn_say();
+    put(&g_kept, p, n);
+}
+
+void vyrn_say(void) {
+    if (!g_kept.n) return;
+    fwrite(g_kept.p, 1, g_kept.n, stderr);
+    fflush(stderr);
+    g_kept.n = 0;
+}
+
+/* How many operations one look at the last poll's rows finishes. With a thousand
+   connections ready at once, a new connection or a timer waits for this many answers,
+   not for a thousand. A smaller number costs speed: a client that waits for each
+   small batch sleeps in between, and waking it makes each send dearer. */
+#define LOOKS 128
+/* The rows up to this one were not looked at since the last poll. A row that moves
+   down into them was looked at, or came later: it waits for nothing that came. */
+static size_t g_look;
+
+/* Asks the operations again that the last poll found ready or whose time is over,
+   until `LOOKS` finished. Returns how many did. */
+static size_t look(void) {
+    size_t done = 0;
+    uint64_t now = vyrn_ms();
+    if (g_look > g_nparked) g_look = g_nparked;
+    while (g_look && done < LOOKS) {
+        size_t k = g_look--;
+        struct op* q = g_parked[k];
+        int came = g_polled[k].revents != 0;
+        g_polled[k].revents = 0;
+        if (came || (q->until && q->until <= now)) done += again(q);
+    }
+    if (done) {
+        LOCK();
+        g_turns = g_ndone + TURNS;
+        UNLOCK();
+    }
+    return done;
+}
+
 /* Waits at most `ms`, for ever where that is negative, for a parked operation's
    socket or for a thread to finish one, and asks what is ready again. */
 static void poll_parked(int64_t ms) {
+    if (look()) return;
+    vyrn_say();
     LOCK();
     g_polling = 1;
     if (g_done_first) ms = 0;
@@ -210,11 +265,13 @@ static void poll_parked(int64_t ms) {
         while (recv(g_wake, b, sizeof b, 0) > 0) {
         }
     }
-    now = vyrn_ms();
-    for (size_t k = g_nparked; k; k--) {
-        struct op* q = g_parked[k];
-        if ((n > 0 && g_polled[k].revents) || (q->until && q->until <= now)) again(q);
-    }
+    if (n <= 0)
+        for (size_t k = 1; k <= g_nparked; k++) g_polled[k].revents = 0;
+    g_look = g_nparked;
+    if (look()) return;
+    LOCK();
+    g_turns = g_ndone + TURNS;
+    UNLOCK();
 }
 
 #ifdef _WIN32
@@ -260,6 +317,8 @@ void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(stru
         started = 1;
     }
 #endif
+    static int says;
+    if (!says) says = !atexit(vyrn_say);
     struct op* q = calloc(1, sizeof *q);
     if (!q || !(q->bytes = malloc(len ? len : 1))) oom();
     memcpy(q->bytes, bytes, len);
@@ -311,6 +370,7 @@ int vyrn_op_cancel(int64_t id) {
             while (*at != q) at = &(*at)->then;
             *at = q->then;
             if (!*at) g_done_end = at;
+            g_ndone--;
             if (q->undo) {
                 q->undo(q);
                 of = q->of;
@@ -326,23 +386,19 @@ int vyrn_op_cancel(int64_t id) {
     return found;
 }
 
-/* How many replies are handed over before the parked operations are looked at
-   while more replies are there: one that never waits holds up none that does. */
-#define TURNS 16
-
 /* The reply that finished first, waited for at most `ms` milliseconds, or
    until one finishes when `ms` is negative. Returns 1 with `*id` and `*reply`,
    which the caller frees; 0 when the time ran out or no operation runs. */
 int vyrn_op_wait(int64_t ms, int64_t* id, uint8_t** reply, size_t* len) {
-    static uint32_t turn;
     uint64_t until = ms > 0 ? vyrn_ms() + (uint64_t)ms : 0;
-    if (g_nparked && ++turn % TURNS == 0) poll_parked(0);
+    if (g_nparked && g_turns && !--g_turns) poll_parked(0);
     LOCK();
     for (int last = 0; g_first; ) {
         struct op* q = g_done_first;
         if (q) {
             g_done_first = q->then;
             if (!q->then) g_done_end = &g_done_first;
+            g_ndone--;
             landed(q);
             UNLOCK();
             *id = q->id;

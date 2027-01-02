@@ -1,0 +1,20 @@
+import { print } from "std/io"
+
+fn same(text: String) -> Bool {
+    let mut low = 0
+    let mut high = text.byteLength - 1
+    while low < high where 0 <= low && high < text.byteLength {
+        if text[low] != text[high] {
+            return false
+        }
+        low += 1
+        high -= 1
+    }
+    return true
+}
+
+fn main() -> Int64 {
+    print(same("level"))
+    print(same("lever"))
+    return 0
+}

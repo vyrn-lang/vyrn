@@ -1,0 +1,31 @@
+import { print } from "std/io"
+
+protocol Cost {
+    fn cost(self) -> Int64
+
+    derive cost {
+        start => 0
+        field(sum, x) => sum + x.cost()
+    }
+}
+
+impl Cost for Int64 {
+    fn cost(self) -> Int64 {
+        return self
+    }
+}
+
+impl Cost for String {
+    fn cost(self) -> Int64 {
+        return 0
+    }
+}
+
+type Trip = { city: String, flight: Int64, hotel: Int64 }
+
+impl Cost for Trip {}
+
+fn main() -> Int64 {
+    print(Trip { city: "Oslo", flight: 120, hotel: 300 }.cost())
+    return 0
+}

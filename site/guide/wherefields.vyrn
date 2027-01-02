@@ -1,0 +1,16 @@
+import { print } from "std/io"
+
+type Stay = {
+    guests: Int64 where value >= 1,
+    arrives: Int64,
+    leaves: Int64,
+} where arrives < leaves
+
+fn nights(stay: Stay) -> Int64 {
+    return stay.leaves - stay.arrives
+}
+
+fn main() -> Int64 {
+    print(nights(Stay { guests: 2, arrives: 10, leaves: 14 }))
+    return 0
+}

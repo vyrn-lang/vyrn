@@ -90,7 +90,7 @@ Small:
 - Delete before you add. Prefer the change that removes a statement of a rule.
 - One home per fact. A rule, a table or a walk lives in one place; a second copy is a defect even when it agrees today.
 - No speculative hook, option or abstraction for a reader that does not exist yet.
-- In Vyrn, if three or more branches compare one value with literals, write a `match`, and join the literals that share a result with `|`. A range is a pattern too (`'0'..='9'`). An `if` chain stays where a branch tests a second value.
+- In Vyrn, if three or more branches compare one value with literals, write a `match`, and join the literals that share a result with `|`. A range is a pattern too (`'0'..='9'`). An `if` chain stays where a branch tests a second value. `vyrn check hints.vyrn` reports such chains.
 - No comment where the code is clear (see Comments).
 - A test asserts one fact. A test that walks the corpus is `#[ignore]`d and named in the gate list.
 - Every file is LF. A CRLF copy breaks the include scans and skews the census counts.
@@ -241,6 +241,7 @@ Pages of the site (`site/content/`) and std's doc comments, whose reader is a us
 - Four shapes turn prose into a template when they repeat: a conclusion after ", so" or ", which"; an absolute for emphasis ("never", "every", "only") that no guarantee backs; "X rather than Y" when no reader assumes Y; a closing reassurance ("and nothing else changes").
 - An example shows one thing, with no second feature beside it. A program of `site/guide/` has its output recorded in a `.stdout` file, which `pagesays` compares with a run.
 - Every code block is a fence that names its language, and what is not code is a list or a table. A page's block without a language stops the site's build. In std's doc comments, `doc::a_code_block_in_std_names_its_language_and_parses` also refuses an indented block and Vyrn that does not parse. A form with a placeholder, such as `<TagName>`, becomes an example with real names. An example in std that imports something compiles on its own, and the files it reads are in `compiler/vyrn-cli/tests/stdexamples` (`doc::an_example_in_std_compiles`).
+- The pages of `site/content/language/` state the rules of the language, one topic on each, and a change to a rule changes its page. Each Vyrn block there is a complete module: `doc::an_example_of_the_language_reference_compiles` checks it beside the files of `tests/languageexamples`.
 - A paragraph has at most 45 words and two pieces of code; a test of `site/app/density.vyrn` counts them. Parallel facts are a table or a list, a fact about one line of a program is a note on that line, and a second operation gets its own example.
 - An ordered list right after a program is its notes when each item starts with a quoted piece of the program. A link to `b.vyrn#a` marks the lines that `b` adds to `a`.
 - A diagram is data in `site/pictures.von`, drawn in the page's colours. Its caption states what it shows, not its subject.

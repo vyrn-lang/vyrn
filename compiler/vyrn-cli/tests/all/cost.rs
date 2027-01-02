@@ -267,7 +267,7 @@ fn the_last_run_shows_beside_the_rows() {
     holds_with("knucleotide-last-run", "examples/knucleotide.vyrn", &dir);
 }
 
-/// `word` renders a number into a String and concatenates: 3 blocks, 40 bytes per call.
+/// `word` renders a number into a String and concatenates: 2 blocks, 48 bytes per call.
 const WORD: &str = "fn word(n: Int64) -> String {
     return \"w\\{n}\"
 }
@@ -295,11 +295,175 @@ fn an_edited_source_makes_the_last_run_stale() {
         .expect("vyrn run --profile");
     assert!(run.status.success(), "{}", norm(&run.stderr));
     let fresh = cost(&file, &dir);
-    assert!(fresh.contains("last run: 3 blocks, 72 bytes"), "{fresh}");
+    assert!(fresh.contains("last run: 2 blocks, 48 bytes"), "{fresh}");
     std::fs::write(&src, format!("{text}\n")).unwrap();
     let stale = cost(&file, &dir);
     assert!(stale.contains("profile: stale"), "{stale}");
     assert!(!stale.contains("last run"), "{stale}");
+}
+
+/// `s += ..` grows the text in the place that keeps it: a local, a `modify` parameter, a
+/// field, an array element and module state. Each of the 5,000 appends allocated a text of its
+/// own before, 36 MB in all, for every place but the local and module state.
+#[test]
+fn an_append_grows_the_text_in_the_place_that_keeps_it() {
+    let (out, blocks) = profiled(
+        "append-places",
+        r#"type Out = { text: String, n: Int64 }
+let mut kept = ""
+fn field(o: modify Out) { o.text += "hello world" }
+fn toState() { kept += "hello world" }
+fn param(s: modify String) { s += "hello world" }
+fn main() -> Int64 {
+    let mut o = Out { text: "", n: 0 }
+    let mut xs = ["", ""]
+    let mut p = ""
+    for i in 0..1000 {
+        field(o)
+        o.text += "hello world"
+        xs[1] += "hello world"
+        toState()
+        param(p)
+    }
+    print("\{o.text.byteLength} \{xs[1].byteLength} \{kept.byteLength} \{p.byteLength}")
+    return 0
+}
+import { print } from "std/io"
+"#,
+    );
+    assert_eq!(out, "22000 11000 11000 11000");
+    assert!(blocks < 100, "{blocks} blocks");
+}
+
+/// `bytes(text)` copies only where the program keeps or changes the bytes, or changes the
+/// text while it reads them.
+#[test]
+fn bytes_that_are_only_read_are_the_texts_own() {
+    let (out, blocks) = profiled(
+        "bytes-read",
+        r#"import { print } from "std/io"
+type Doc = { text: String, n: Int64 }
+fn sum(text: String) -> Int64 {
+    let mut n = 0
+    for b in bytes(text) { n += Int64(b) }
+    return n
+}
+fn field(d: Doc) -> Int64 {
+    let bs = bytes(d.text)
+    return bs.length + Int64(bs[0])
+}
+fn changed(text: String) -> Array<UInt8> {
+    let mut bs = bytes(text)
+    bs[0] = 'z'
+    return bs
+}
+fn while_it_changes(d: modify Doc) -> Int64 {
+    let bs = bytes(d.text)
+    d.text = "-"
+    return Int64(bs[1])
+}
+fn main() -> Int64 {
+    let text = "ab"
+    let mut d = Doc { text: "ab", n: 0 }
+    let mut n = 0
+    for i in 0..1000 { n += sum(text) + field(d) }
+    let kept = changed(text)
+    print("\{n} \{kept[0]} \{text} \{while_it_changes(d)} \{d.text}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(out, "294000 122 ab 98 -");
+    assert!(blocks < 50, "{blocks} blocks");
+}
+
+/// A call in an append that may write the place runs after the sum before it is made.
+#[test]
+fn an_append_to_state_that_a_part_writes_joins_first() {
+    let (out, _) = profiled(
+        "append-state",
+        r#"import { print } from "std/io"
+let mut kept = "k"
+fn grow() -> String {
+    kept += "grown"
+    return "!"
+}
+fn own(s: modify String) -> String {
+    s += "own"
+    return "?"
+}
+fn main() -> Int64 {
+    kept = kept + "a" + grow() + kept
+    let mut t = "t"
+    t = t + "b" + own(t) + t
+    print("\{kept} \{t}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(out, "ka!kgrown tb?town");
+}
+
+/// A part of an append may be the text that grows, and a literal never grows in place.
+#[test]
+fn an_append_reads_its_parts_before_the_text_grows() {
+    let (out, _) = profiled(
+        "append-parts",
+        r#"type Out = { text: String, n: Int64 }
+fn around(s: modify String) { s = s + "a" + s }
+fn twice(s: modify String) { s += s }
+fn field(o: modify Out) { o.text = o.text + "b" + o.text + "c" }
+fn lit(o: modify Out) {
+    o.text = "start"
+    o.text += "!"
+}
+fn pair(xs: modify Array<String>, i: Int64) where i >= 0 && i + 1 < xs.length {
+    xs[i] = xs[i] + xs[i + 1] + xs[i]
+}
+fn main() -> Int64 {
+    let mut p = "p"
+    around(p)
+    twice(p)
+    let mut o = Out { text: "o", n: 0 }
+    field(o)
+    field(o)
+    let texts = o.text.copy()
+    lit(o)
+    let mut xs = ["x", "y", "z"]
+    for i in 0..2 { pair(xs, i) }
+    let mut held = o.text
+    held += "?"
+    held += held
+    print("\{p} \{texts} \{o.text} \{xs[0]} \{xs[1]} \{held}")
+    return 0
+}
+import { print } from "std/io"
+"#,
+    );
+    assert_eq!(out, "pappap obocbobocc start! xyx yzy start!?start!?");
+}
+
+/// What `src` prints under the profiler, and how many blocks it allocated. It leaves none.
+fn profiled(name: &str, src: &str) -> (String, u64) {
+    let dir = profiles(name);
+    let scratch = scratch(&format!("cost-{name}"));
+    let file = scratch.join("program.vyrn");
+    std::fs::write(&file, src).unwrap();
+    let run = vyrn()
+        .env("VYRN_PROFILE_DIR", &*dir)
+        .args(["run", "--profile"])
+        .arg(&file)
+        .output()
+        .expect("vyrn run --profile");
+    let all = format!("{}\n{}", norm(&run.stdout), norm(&run.stderr));
+    assert!(run.status.success(), "{all}");
+    assert!(all.contains("live blocks at exit 0"), "{all}");
+    let blocks = (all.split(" blocks;").next())
+        .and_then(|t| t.rsplit(' ').next())
+        .and_then(|n| n.replace(',', "").parse().ok())
+        .unwrap_or_else(|| panic!("no block count in {all}"));
+    let out = norm(&run.stdout).lines().next().unwrap_or("").to_string();
+    (out, blocks)
 }
 
 /// One goal of a proof, split into cases again and again, stays near the cap

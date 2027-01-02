@@ -5,22 +5,25 @@
 /// element spelled out one level deep.
 gen fn describe(nodes: Array<TypeArgNode>, i: Int64) -> String {
     let n = nodes[i].shape
-    if n.kind == "record" {
-        let mut fields: Array<String> = []
-        for m in n.members {
-            fields.push(m.name + ": " + nodes[m.args[0]].shape.kind)
+    match n.kind {
+        "record" => {
+            let mut fields: Array<String> = []
+            for m in n.members {
+                fields.push(m.name + ": " + nodes[m.args[0]].shape.kind)
+            }
+            return "record { " + String.join(fields, ", ") + " }"
         }
-        return "record { " + String.join(fields, ", ") + " }"
-    }
-    if n.kind == "array" || n.kind == "option" {
-        return n.kind + " of " + nodes[n.args[0]].shape.kind
-    }
-    if n.kind == "union" {
-        let mut arms: Array<String> = []
-        for m in n.members {
-            arms.push(m.name.copy())
+        "array" | "option" => {
+            return n.kind + " of " + nodes[n.args[0]].shape.kind
         }
-        return "union " + String.join(arms, " | ")
+        "union" => {
+            let mut arms: Array<String> = []
+            for m in n.members {
+                arms.push(m.name.copy())
+            }
+            return "union " + String.join(arms, " | ")
+        }
+        _ => {},
     }
     return n.kind.copy()
 }

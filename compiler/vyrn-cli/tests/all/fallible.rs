@@ -255,3 +255,84 @@ import {{ print }} from \"std/io\"\n"
         "`??` works on an Option or a Result, not on Http",
     );
 }
+
+/// A bound asks for an impl that no name in the program spells: `traverse` needs the
+/// `Zip` of what its function returns. Each program spells no other member of that type.
+#[test]
+fn a_bound_links_the_home_that_implements_it() {
+    let option = "fn half(x: Int64) -> Option<Int64> {
+    if x % 2 == 0 { return Some(x / 2) }
+    return None
+}
+";
+    let result = "fn half(x: Int64) -> Result<Int64, String> {
+    if x % 2 == 0 { return Ok(x / 2) }
+    return Err(\"odd\")
+}
+";
+    let traverse = "match [2, 4].traverse(half)";
+    let once = "match once(half)";
+    let once_fn = "fn once<G<_>: Zip>(f: fn(Int64) -> G<Int64>) -> G<Int64> { return f(4) }\n";
+    // The impl of a protocol that requires `Zip` asks for the `Zip` of its type.
+    let mine = |ty| {
+        format!(
+            "protocol Mine: Zip {{}}\nimpl{ty}\n{}",
+            once_fn.replace("Zip", "Mine")
+        )
+    };
+    let arms = [
+        (
+            option,
+            mine(" Mine for Option<_> {}"),
+            "{ Some(v) => print(v), None => print(\"none\"), }",
+        ),
+        (
+            result,
+            mine("<E> Mine for Result<_, E> {}"),
+            "{ Ok(v) => print(v), Err(e) => print(e), }",
+        ),
+    ];
+    let dir = common::scratch("bounds");
+    let lib = dir.join("lib.vyrn");
+    std::fs::write(&lib, format!("export {once_fn}")).unwrap();
+    for (half, mine, arms) in arms {
+        for (head, scrutinee, want) in [
+            ("", traverse, "[1, 2]"),
+            (once_fn, once, "2"),
+            (&mine, once, "2"),
+            ("import { once } from \"./lib\"\n", once, "2"),
+        ] {
+            let src = format!(
+                "import {{ print }} from \"std/io\"\n{head}{half}
+fn main() -> Int64 {{
+    {scrutinee} {arms}
+    return 0
+}}
+"
+            );
+            let path = dir.join("main.vyrn");
+            std::fs::write(&path, &src).unwrap();
+            let out = common::vyrn().arg("run").arg(&path).output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            let err = String::from_utf8_lossy(&out.stderr);
+            assert_eq!(said.trim(), want, "{src}\n{err}");
+        }
+    }
+}
+
+#[test]
+fn an_impl_for_a_generic_type_with_no_arguments_says_so() {
+    let src = "
+protocol Mine { fn mine(self) -> Int64 }
+impl Mine for Option { fn mine(self) -> Int64 { return 1 } }
+fn main() -> Int64 { return 0 }
+";
+    rejects(
+        "bare",
+        src,
+        "`Option` is generic; write `Option<...>` with type arguments",
+    );
+    let (_dir, path) = write("bare", src);
+    let out = vyrn().arg("check").arg(&path).output().unwrap();
+    assert!(!norm(&out.stderr).contains("is not supported"));
+}

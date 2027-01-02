@@ -1,0 +1,10 @@
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    print(1_000_000)
+    print(0xff)
+    print(0b1010)
+    print('A')
+    print(1.5e3)
+    return 0
+}

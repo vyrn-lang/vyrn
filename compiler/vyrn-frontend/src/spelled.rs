@@ -141,7 +141,7 @@ pub fn written(name: &str, args: &mut [Arg]) -> Option<Type> {
 
 /// Why [`written`] gave no type for a name the compiler supplies, or `None` for another
 /// name.
-fn misapplied(name: &str, args: &[Arg]) -> Option<Rule> {
+pub(crate) fn misapplied(name: &str, args: &[Arg]) -> Option<Rule> {
     if !is_built_in(name) {
         return None;
     }

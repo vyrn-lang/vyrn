@@ -771,7 +771,7 @@ rules! {
     ArithMissing { l, r }
         "arithmetic needs matching numeric operands, \
         found {l} and {r}"
-        fix "give a value to use in place of `None`: `(a ?? 0) + b`, or `(m[k] ?? 0) += b` for an entry of a map";
+        fix "give a value to use in place of `None`: `(a ?? 0) + b`, or `m.getOrInsert(k, 0) += b` for an entry of a map";
     RangeEnds { l, r } "`a..b` counts between two integers of one type, found {l} and {r}";
     FloatRemainder { f } "no `%` on {f}; integer remainder only";
     RemainderOperands { l, r } "`%` needs matching integer operands, found {l} and {r}";
@@ -895,7 +895,7 @@ rules! {
     PushReceiver { other } "`push` needs an Array as its first argument, found {other}";
     PushMissing { place, other }
         "`push` needs an Array, and `{place}[..]` is {other}, because the key may be missing"
-        fix "`({place}[..] ?? []).push(..)` adds the key with an empty array if it is missing";
+        fix "`{place}.getOrInsert(.., []).push(..)` adds the key with an empty array if it is missing";
     ArrayOpValue { op, v, elem } "`{op}` value is {v} but the array holds {elem}";
     MapKeyMismatch { key, k } "the map is keyed by {key}, but the key here is {k}";
     IndexReceiver { other } "indexing needs an Array or String, found {other}";
@@ -1301,6 +1301,19 @@ rules! {
     InitializerWaits { callee }
         "a module-state initializer cannot wait, and `{callee}` waits: state is set \
         before `main` runs";
+    MemberGivesValue { member }
+        "`{member}` gives a value, so a change of it would be lost: only a member with \
+        `-> modify T` gives a place to change"
+        fix "give `{member}` a result `-> modify T`, or change a copy and store it";
+    MemberOfGivenPlace { member, first }
+        "`{member}` may not change what `{first}` gives in the same statement: pass what \
+        `{first}` gives to a function with a `modify` parameter, and call `{member}` there";
+    GivenPlaceHolds { member, want, got }
+        "the place that `{member}` gives holds {want}, and the value is {got}";
+    GivenPlaceChanged { place }
+        "`{place}` is changed here while this statement holds one of its entries, which may be \
+        gone after the change"
+        fix "compute the value in a `let` before this statement";
     ModifyNotMut { fname, arg, vn }
         "`{fname}` argument {arg} is `modify`, so `{vn}` must be \
         declared `mut`";
@@ -1547,7 +1560,10 @@ rules! {
         assignable place: a variable (`xs.push(v)`), or a \
         record field or an array element of one (`r.xs.push(v)`, \
         `a[i].xs.push(v)`), not a temporary. \
-        An entry of a map takes a default: `(m[k] ?? []).push(v)`.";
+        `m.getOrInsert(k, []).push(v)` changes an entry of a map.";
+    DefaultNoPlace {}
+        "`a ?? b` is a value, so a change of it would be lost"
+        fix "`m.getOrInsert(k, b)` gives the entry of a map to change, and adds `b` if the key is missing";
     PatRangeEnd { found }
         "a range in a pattern ends at an integer or a byte literal, found {found}";
     UnexpectedToken { found } "unexpected token in expression: {found}";

@@ -485,16 +485,19 @@ fn answerTo(payload: Array<UInt8>) -> CloseCode {
 /// What one frame does: a data frame may end a message, a ping is answered, and
 /// a close closes with the client's code.
 fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) {
-    if opcode == 8 {
-        hangUp(h, answerTo(payload))
-        return
-    }
-    if opcode == 9 {
-        say(h, pongFrame(payload))
-        return
-    }
-    if opcode == 10 {
-        return
+    match opcode {
+        8 => {
+            hangUp(h, answerTo(payload))
+            return
+        }
+        9 => {
+            say(h, pongFrame(payload))
+            return
+        }
+        10 => {
+            return
+        }
+        _ => {},
     }
     // A message starts with its opcode and goes on with 0 (section 5.4).
     if (opcode == 0) == (lines[h].kind == 0) {

@@ -1,0 +1,19 @@
+type Order = { total: Int64 }
+
+impl Order {
+    fn twice(self) -> Int64 {
+        return self.total * 2
+    }
+}
+
+fn main() -> Int64 {
+    let mut order = Order { total: 1 }
+    order.twice() += 1
+    let fixed: Map<String, Int64> = [:]
+    fixed.getOrInsert("a", 0) += 1
+    let mut nested: Map<String, Map<String, Int64>> = [:]
+    nested.getOrInsert("a", [:]).getOrInsert("b", 0) += 1
+    let mut orders: Map<String, Order> = [:]
+    orders.getOrInsert("a", Order { total: 0 }).count += 1
+    return 0
+}

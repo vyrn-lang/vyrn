@@ -1,0 +1,13 @@
+import { print } from "std/io"
+import { syntax } from "std/generator/syntax"
+import { parsePlaylist } from syntax("./playlist.syntax")
+
+fn main() -> Int64 {
+    let text = "# Friday\nplay \"Blue   in Green\" for 5:37"
+    if let Ok(list) = parsePlaylist(text) {
+        for song in list.songs {
+            print("\{song.title.text.text} takes \{song.time.text.text}")
+        }
+    }
+    return 0
+}

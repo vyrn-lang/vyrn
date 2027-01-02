@@ -170,6 +170,7 @@ pub const GEN_ENTRY_MODULE_CODE: &str = "__vyrnGenModuleCode";
 pub const GEN_ENTRY_LEX: &str = "__vyrnGenLex";
 pub const GEN_ENTRY_CODE_RUNS: &str = "__vyrnGenCodeRuns";
 pub const GEN_ENTRY_TEST_IMPORTS: &str = "__vyrnGenTestImports";
+pub const GEN_ENTRY_VALUE_CHAINS: &str = "__vyrnGenValueChains";
 pub const GEN_ENTRY_VYRN_MODULE: &str = "__vyrnGenVyrnModule";
 pub const GEN_ENTRY_VYRN_TYPE: &str = "__vyrnGenVyrnType";
 pub const GEN_ENTRY_TYPE_ARG: &str = "__vyrnGenTypeArg";
@@ -1407,6 +1408,11 @@ fn check_accum_inner(
             }
         }
         let tuple = matches!(imp.ty, Type::Record(_));
+        // `impl P for Option` leaves the type's argument out.
+        let bare = match &imp.ty {
+            Type::Named(n) => crate::spelled::misapplied(n, &[]),
+            _ => None,
+        };
         match crate::types::type_key(&imp.ty) {
             Some(key) if dispatches_on(&imp.ty, &types) && (imp.implied || !tuple) => {
                 // A second impl for one (protocol, type constructor) key is
@@ -1442,6 +1448,10 @@ fn check_accum_inner(
             // An impl that only proves theorems dispatches nothing, so any
             // type the logic reads takes one: `impl LawfulEq for UInt8`.
             _ if imp.methods.is_empty() && imp.places.is_empty() && !imp.proofs.is_empty() => {}
+            _ if bare.is_some() => {
+                let (col, end_col) = imp.head_span();
+                out.extend(bare.map(|rule| cerr!(imp.line; rule).at(col, end_col)));
+            }
             _ => {
                 let named_scalar = match &imp.ty {
                     Type::Named(n) | Type::App(Head::Decl(n), _) => types
@@ -2449,11 +2459,12 @@ struct Checker<'a> {
     /// typed to pick the callee and stands in the arguments too, and typing it twice
     /// at every link would double the work of a chain with its length.
     received: RefCell<Vec<(NodeId, Type)>>,
-    /// The serial [`Checker::rename_apart`] gives the next instantiation.
+    /// The serial [`Checker::rename_apart`] gives the next instantiation of the body
+    /// ([`Checker::reading`]).
     fresh: std::cell::Cell<u32>,
     /// The bounds of each renamed-apart constructor parameter of a call:
     /// inference takes an argument's hole from the impl of one of them.
-    /// Fresh names are never reused, so an entry is never stale.
+    /// A body reuses no fresh name, and the next one starts with none of these.
     ctor_bounds: RefCell<QuickMap<String, Vec<String>>>,
     /// The per-body reuse, on the loading thread's checker when the host
     /// rechecks per function ([`Cx::record_reads`]).
@@ -2930,10 +2941,6 @@ impl<'a> Checker<'a> {
         fn_ret: Option<&Type>,
         line: usize,
     ) -> Result<Option<Type>, Diagnostic> {
-        // Every `a[i]` reaches this; a builtin container leaves here.
-        if crate::project::is_builtin_container(recv) || self.impls.is_empty() {
-            return Ok(None);
-        }
         // The declared type first, because the impl is keyed by its name;
         // then the base, for a validated type.
         let found =
@@ -4128,8 +4135,9 @@ impl<'a> Checker<'a> {
         Ok(())
     }
 
-    /// Checks a type declaration with its const parameters and its bounds in
-    /// scope.
+    /// Checks a type declaration in its module, with its const parameters and
+    /// its bounds in scope. An implied impl its fields rest on reads the private
+    /// fields of that module.
     fn check_type_decl(&self, t: &TypeDecl) -> Result<(), Diagnostic> {
         let outer = std::mem::replace(
             &mut self.frame.borrow_mut().consts,
@@ -4141,10 +4149,11 @@ impl<'a> Checker<'a> {
             }
         }
         let bounds = std::mem::replace(&mut self.frame.borrow_mut().bounds, t.type_bounds.clone());
+        let here = std::mem::replace(&mut self.frame.borrow_mut().here, t.module.clone());
         let r = (self.check_type_params(&t.name, &t.type_params, t.line))
             .and_then(|()| self.check_type_decl_body(t));
         let mut frame = self.frame.borrow_mut();
-        (frame.consts, frame.bounds) = (outer, bounds);
+        (frame.consts, frame.bounds, frame.here) = (outer, bounds, here);
         r
     }
 
@@ -5624,6 +5633,15 @@ impl<'a> Checker<'a> {
                     self.acc.borrow_mut().trapped.push(stmt.id());
                     return Ok(());
                 }
+                let mut steps = base.iter().chain([leaf]);
+                let member = steps.find_map(|s| match s {
+                    Step::Member(at) => Some(at),
+                    _ => None,
+                });
+                if let Some(at) = member {
+                    let rest: Vec<Step> = steps.cloned().collect();
+                    return self.store_member(at, &rest, value, ret, scope, *line);
+                }
                 // The type of the place before each step, then of the place the leaf writes into.
                 let mut tys = vec![b.ty.clone()];
                 for step in base {
@@ -5662,29 +5680,12 @@ impl<'a> Checker<'a> {
                         self.record_store(name, base, leaf, value, &tys, ret, scope);
                         Ok(())
                     }
+                    Step::Member(_) => unreachable!("typed above"),
                     // `name[index] = value`, in place.
                     Step::Index(index) => {
-                        // A builtin container is keyed as its std/types/builtins
-                        // `atSet` states, a user one by what its `atSet` takes,
-                        // looked up by the declared type, which the impl head names.
-                        let mut base_ty = self.base(&bty);
-                        let (key, elem, entry) =
-                            match crate::prelude::keyed(Role::IndexStore, &base_ty) {
-                                _ if base_ty == Type::Err => return Ok(()),
-                                Some((k, i)) => {
-                                    (k.take(&mut base_ty), i.take(&mut base_ty), k.names_entry())
-                                }
-                                None => match self.impls.place(&bty, "atSet") {
-                                    Some((imp, f)) => (
-                                        (f.params.get(1)).map_or(Type::Int, |p| {
-                                            crate::types::under_head(imp, &bty, &p.ty)
-                                        }),
-                                        crate::types::under_head(imp, &bty, &f.ret),
-                                        false,
-                                    ),
-                                    None => return Ok(()),
-                                },
-                            };
+                        let Some((key, elem, entry)) = self.stored_by_index(&bty) else {
+                            return Ok(());
+                        };
                         let i = self.expr(index, scope, Some(&key), Some(ret))?;
                         let fits = match entry {
                             true => self.key_fits(&i, &key),
@@ -5983,6 +5984,24 @@ impl<'a> Checker<'a> {
         Ok(item.take(&mut base))
     }
 
+    /// What `name[index] = value` takes where `name` is a `ty`: the index, the value, and
+    /// whether the index names an entry, which the store may insert. A builtin container is
+    /// keyed as its std/types/builtins `atSet` states, a user one by what its `atSet` takes,
+    /// looked up by the declared type, which the impl head names.
+    fn stored_by_index(&self, ty: &Type) -> Option<(Type, Type, bool)> {
+        let mut base = self.base(ty);
+        if base == Type::Err {
+            return None;
+        }
+        if let Some((k, i)) = crate::prelude::keyed(Role::IndexStore, &base) {
+            return Some((k.take(&mut base), i.take(&mut base), k.names_entry()));
+        }
+        let (imp, f) = self.impls.place(ty, "atSet")?;
+        let under = |t: &Type| crate::types::under_head(imp, ty, t);
+        let key = f.params.get(1).map_or(Type::Int, |p| under(&p.ty));
+        Some((key, under(&f.ret), false))
+    }
+
     /// Types `y`, the place a `modify` projection returns, as a store into it takes
     /// a value: `self.m[k]` of a map reads as the `Option` a lookup answers, and a
     /// store there takes the value and inserts the key.
@@ -6034,6 +6053,12 @@ impl<'a> Checker<'a> {
                     None => self.judged().map(|_| None),
                 },
                 Type::Err => Ok(None),
+                ref t
+                    if let Some(of) = crate::prelude::column(t, field)
+                        && self.at_home(t) =>
+                {
+                    Ok(Some(Type::array(of.clone())))
+                }
                 _ => self.judged().map(|_| None),
             },
             Step::Index(index) => match self.impls.place(ty, "atSet") {
@@ -6053,6 +6078,191 @@ impl<'a> Checker<'a> {
                     unjudged(crate::types::under_head(imp, ty, &f.ret))
                 }
                 None => unjudged(self.builtin_at(ty, index, scope, Some(ret), line)?),
+            },
+            Step::Member(_) => unreachable!("[`Checker::store_member`] types the store"),
+        }
+    }
+
+    /// A store through the member call `at`, which gives a place, into the steps
+    /// `rest` below it: the statements it runs as
+    /// ([`crate::project::Expansions::store_member`]), typed in the source's place.
+    fn store_member(
+        &self,
+        at: &Expr,
+        rest: &[Step],
+        value: &Expr,
+        ret: &Type,
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let Some((member, args)) = crate::project::member_call(at) else {
+            unreachable!("a member step is a member call")
+        };
+        let recv = self.expr(&args[0], scope, None, Some(ret))?;
+        if self.base(&recv) == Type::Err {
+            return Ok(());
+        }
+        self.member_gives(at, &recv, scope, line)?;
+        self.place_mutable(&args[0], scope, line)?;
+        if let Some(next) = rest.iter().find_map(|s| match s {
+            Step::Member(next) => crate::project::member_call(next),
+            _ => None,
+        }) {
+            return Err(cerr!(
+                line,
+                MemberOfGivenPlace,
+                member = next.0,
+                first = member
+            ));
+        }
+        let Some(given) = self.place_result(&recv, member, args, scope, Some(ret), line)? else {
+            return Err(cerr!(line, MemberGivesValue, member));
+        };
+        let before = self.errors.borrow().len();
+        let source = self.given_store(member, &given, rest, value, ret, scope, line);
+        let said = self.errors.borrow().len();
+        let trapped = self.acc.borrow().trapped.len();
+        // The impl of a named type, or of the type it names.
+        let of = match self.impls.place(&recv, member) {
+            Some(_) => recv,
+            None => self.base(&recv),
+        };
+        match (self.expansions).store_member(self.impls, at, rest, value, &of) {
+            Ok(Some(blk)) => {
+                let outer = std::mem::replace(&mut self.frame.borrow_mut().expanding, true);
+                self.block(blk, ret, &mut scope.clone());
+                self.frame.borrow_mut().expanding = outer;
+                // The expansion repeats what the source was refused for, and the source's
+                // statement is the one that stops.
+                if said > before || source.is_err() {
+                    self.errors.borrow_mut().truncate(said);
+                    self.acc.borrow_mut().trapped.truncate(trapped);
+                }
+                source
+            }
+            _ => Err(cerr!(line, MemberGivesValue, member)),
+        }
+    }
+
+    /// Checks a store of `value` at the steps `rest` below the place of type `given` that
+    /// `member` gives, as the source writes it: what stands in the source reads as the
+    /// module that wrote it, and a refusal names the source's line. The statements of the
+    /// expansion read as the member's module.
+    #[allow(clippy::too_many_arguments)]
+    fn given_store(
+        &self,
+        member: &str,
+        given: &Type,
+        rest: &[Step],
+        value: &Expr,
+        ret: &Type,
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let place = Expr::var(crate::project::GIVEN, line);
+        let Some(store) = crate::project::stored_at(&place, rest, value, line) else {
+            unreachable!("a name is a place")
+        };
+        let mut scope = scope.clone();
+        let (ty, mutable, at) = (given.clone(), true, (line, 0));
+        scope.push(QuickMap::from_iter([(
+            crate::project::GIVEN.to_string(),
+            Binding { ty, mutable, at },
+        )]));
+        let mut of = given.clone();
+        for step in rest {
+            let Step::Field(field, _) = step else { break };
+            let found = match self.base(&of) {
+                Type::Err => return Ok(()),
+                Type::Record(fields) => fields.iter().find(|f| &f.name == field).cloned(),
+                _ => None,
+            };
+            match found {
+                Some(f) => of = crate::types::forced(&f.ty),
+                None => return Err(cerr!(line, NoField, ty = of, field)),
+            }
+        }
+        let said = self.errors.borrow().len();
+        self.stmt(&store, ret, &mut scope)?;
+        if self.errors.borrow().len() > said {
+            return Ok(());
+        }
+        let mut to = given.clone();
+        for (i, step) in rest.iter().enumerate() {
+            let Some(read) = self.store_step(&to, step, &scope, ret, line)? else {
+                return Ok(());
+            };
+            // The last step writes, and a map's entry reads as an `Option` of what it takes.
+            to = match step {
+                Step::Index(_) if i + 1 == rest.len() => match self.stored_by_index(&to) {
+                    Some((_, elem, _)) => elem,
+                    None => return Ok(()),
+                },
+                _ => read,
+            };
+        }
+        let got = self.expr(value, &scope, Some(&to), Some(ret))?;
+        if self.coercible(&got, &to) || self.base(&got) == Type::Err {
+            return Ok(());
+        }
+        Err(cerr!(line, GivenPlaceHolds, member, want = to, got))
+    }
+
+    /// Refuses a place `e` to change where a member call on the way gives a value.
+    fn place_given(&self, e: &Expr, scope: &Scope, line: usize) -> Result<(), Diagnostic> {
+        let mut last: Option<&str> = None;
+        let steps = crate::parser::place_steps(e).map_or(Vec::new(), |(_, _, steps)| steps);
+        for step in steps.iter().rev() {
+            let At::Member(at) = step else { continue };
+            let Some((member, args)) = crate::project::member_call(at) else {
+                continue;
+            };
+            let recv = self.expr(&args[0], scope, None, None)?;
+            self.member_gives(at, &recv, scope, line)?;
+            if let Some(after) = last.replace(member) {
+                let first = member;
+                return Err(cerr!(line, MemberOfGivenPlace, member = after, first));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the member `member` of `recv` gives a place to change.
+    fn place_writes(&self, recv: &Type, member: &str) -> bool {
+        (self.impls.place(recv, member))
+            .or_else(|| self.impls.place(&self.base(recv), member))
+            .and_then(|(_, f)| f.params.first())
+            .is_some_and(|p| p.capability == Capability::Modify)
+    }
+
+    /// Refuses a change of the place `e` where its root was declared without `mut`.
+    fn place_mutable(&self, e: &Expr, scope: &Scope, line: usize) -> Result<(), Diagnostic> {
+        match crate::parser::place_steps(e) {
+            Some((_, root, _)) if self.lookup(scope, root).is_some_and(|b| !b.mutable) => {
+                Err(cerr!(line, FieldNotMut, name = root))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Refuses a change of what the member call `at` on a `recv` gives, unless the member
+    /// says `-> modify T`.
+    fn member_gives(
+        &self,
+        at: &Expr,
+        recv: &Type,
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let Some((member, _)) = crate::project::member_call(at) else {
+            return Ok(());
+        };
+        match self.place_writes(recv, member) {
+            true => Ok(()),
+            // A call of no member at all has its own refusal.
+            false => match self.expr(at, scope, None, None)? {
+                Type::Err => Ok(()),
+                _ => Err(cerr!(line, MemberGivesValue, member)),
             },
         }
     }
@@ -6721,6 +6931,12 @@ impl<'a> Checker<'a> {
                     {
                         Ok(Type::Int)
                     }
+                    ref t
+                        if let Some(of) = crate::prelude::column(t, field)
+                            && self.at_home(t) =>
+                    {
+                        Ok(Type::array(of.clone()))
+                    }
                     // Reading a `lazy T` field forces it and yields `T`.
                     Type::Record(rfields) => rfields
                         .iter()
@@ -6942,6 +7158,12 @@ impl<'a> Checker<'a> {
         }
         let ty = d.name.rsplit_once('$').map_or(d.name.as_str(), |(_, t)| t);
         Err(cerr!(line, FieldPrivate, field, ty, verb))
+    }
+
+    /// Whether the code being checked is in the module that declares the built-in type `ty`.
+    fn at_home(&self, ty: &Type) -> bool {
+        let frame = self.frame.borrow();
+        frame.expanding || (self.home_of(ty)).is_some_and(|(_, home)| home == frame.here.as_deref())
     }
 
     /// Whether the function being checked is a member of `imp`.
@@ -9967,6 +10189,7 @@ impl<'a> Checker<'a> {
                 let Some((_, root, _)) = crate::parser::place_steps(&args[0]) else {
                     return Err(cerr!(line, MapRemoveReceiver));
                 };
+                self.place_given(&args[0], scope, line)?;
                 if self.lookup(scope, root).is_some_and(|b| !b.mutable) {
                     return self.judged();
                 }
@@ -10205,6 +10428,9 @@ impl<'a> Checker<'a> {
                 .any(|i| i.places.iter().any(|p| p.name == *name))
         {
             let recv = self.expr(&args[0], scope, None, fn_ret)?;
+            if self.place_writes(&recv, name) {
+                self.place_mutable(&args[0], scope, line)?;
+            }
             if let Some(t) = self.place_result(&recv, name, args, scope, fn_ret, line)? {
                 if self.recording() {
                     if let Ok(Some(p)) = self.expansions.site(
@@ -11318,7 +11544,9 @@ impl<'a> Checker<'a> {
                     } if self.is_capture(name, locals) => {
                         self.fail(match base.first().unwrap_or(leaf) {
                             Step::Field(..) => rule!(LambdaMutatesCapture, name, line),
-                            Step::Index(_) => rule!(LambdaStoresIntoCapture, name, line),
+                            Step::Index(_) | Step::Member(_) => {
+                                rule!(LambdaStoresIntoCapture, name, line)
+                            }
                         });
                     }
                     Stmt::Drop { name, line, id: _ } if self.is_capture(name, locals) => {
@@ -11410,6 +11638,7 @@ impl<'a> Checker<'a> {
             }
             None => return Err(cerr!(line, ModifyTemporary, fname, arg = i + 1)),
         }
+        self.place_given(arg, scope, line)?;
         if self.refinement_over(aty, pty).is_some() {
             return self.check_refined_handoff((key, fname.0), i, aty, pty, line);
         }
@@ -11881,9 +12110,12 @@ impl<'a> Checker<'a> {
         None
     }
 
-    /// Makes `body` the reader of every lookup until the next call, when the
-    /// check records read rows ([`Cx::record_reads`]).
+    /// Starts on `body`: the reader of every lookup until the next call, when the
+    /// check records read rows ([`Cx::record_reads`]). Its fresh names count from
+    /// 0, so its record is the same whatever bodies this checker typed before.
     fn reading(&self, body: SourceBody) {
+        self.fresh.set(0);
+        self.ctor_bounds.borrow_mut().clear();
         self.reader.set(self.record_reads.then_some(body));
     }
 
@@ -11954,6 +12186,7 @@ impl<'a> Checker<'a> {
         let Some((_, root, _)) = crate::parser::place_steps(recv) else {
             return Err(cerr!(line, ArrayOpReceiver, op));
         };
+        self.place_given(recv, scope, line)?;
         let Some(b) = self.lookup(scope, root).filter(|b| b.mutable) else {
             return self.judged();
         };
@@ -13070,6 +13303,24 @@ mod tests {
         let src = "fn id<T>(x: T) -> T { return x; } \
                    fn main() -> Int64 { print(id(\"hi\")); return id(5); }";
         assert!(check_src(src).is_ok());
+    }
+
+    /// A worker types several bodies with one checker, and which ones is up to the
+    /// scheduler.
+    #[test]
+    fn a_refusal_does_not_depend_on_the_bodies_before_it() {
+        let refused = "type G<T> = { width: fn(T) -> Int64 } \
+                       fn w(s: String) -> Int64 { return 1 } \
+                       fn main() -> Int64 { let g = G { width: w } return 0 }";
+        // The heaviest body is the first.
+        let before = "fn id<T>(x: T) -> T { return x } \
+                      fn sum() -> Int64 { return id(1) + id(2) + id(3) + id(4) + id(5) } ";
+        let rule = |src: &str| {
+            let program = parse(lex(src).unwrap()).unwrap();
+            let all = check_accum_inner(&program, false, 0, None).0;
+            format!("{:?}", all.first().map(|d| &d.rule))
+        };
+        assert_eq!(rule(refused), rule(&format!("{before}{refused}")));
     }
 
     #[test]

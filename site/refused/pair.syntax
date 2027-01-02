@@ -1,0 +1,7 @@
+syntax Pair
+
+expect ^Expected(token=token)
+
+Pair = left:Name ',' left:number
+Name = text:[a-z]+
+number = [0-9]+

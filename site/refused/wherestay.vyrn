@@ -1,0 +1,6 @@
+type Stay = { arrives: Int64, leaves: Int64 } where inOrder: arrives < leaves
+
+fn main() -> Int64 {
+    let stay = Stay { arrives: 14, leaves: 10 }
+    return 0
+}
