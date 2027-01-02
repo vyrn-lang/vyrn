@@ -2,25 +2,25 @@
 /// such as `gcd`, and the functions of a pocket calculator.
 ///
 /// `sin(x)` and the others take a `Float64` or a `Float32` and return the same type.
-/// Every function is written in Vyrn and gives the same bits on every engine. The
-/// rounding functions are exact, and each other function states its error in ulps
-/// against the exact result.
+/// Every function is written in Vyrn and gives the same bits on every engine, except that
+/// the sign and the payload of a NaN may differ. The rounding functions are exact, and each
+/// other function states its error in ulps against the exact result.
 ///
 /// On `Float32` these run in a kernel of [`std/gpu`]: `trunc`, `floor`, `ceil`, `round`,
 /// `exp`, `log`, `log2`, `log10`, `sin` and `cos`. A shader may also call `pow`, `tan`,
 /// `atan`, `atan2`, `asin` and `acos`, which divide. `expm1`, `log1p`, `sinh`, `cosh`,
 /// `tanh`, `cbrt` and `hypot` compute with `Float64` on the way, so they run on the CPU only.
 
-import { assert, assertEq } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 
-/// The lesser of two values, `a` if they are equal.
+/// The lesser of two values, `a` if they are equal. NaN if either is NaN.
 export fn min<T: Ord>(a: T, b: T) -> T {
-    return if b < a { b.copy() } else { a.copy() }
+    return if b < a || b != b { b.copy() } else { a.copy() }
 }
 
-/// The greater of two values, `a` if they are equal.
+/// The greater of two values, `a` if they are equal. NaN if either is NaN.
 export fn max<T: Ord>(a: T, b: T) -> T {
-    return if a < b { b.copy() } else { a.copy() }
+    return if a < b || b != b { b.copy() } else { a.copy() }
 }
 
 /// `x` if it lies between `lo` and `hi`, otherwise the nearer of them.
@@ -75,8 +75,8 @@ export fn floorMod(a: Int64, b: Int64 where value > 0) -> Int64 {
     return if r < 0 { r + b } else { r }
 }
 
-/// The greatest number that divides both `a` and `b`, never negative; 0 if
-/// both are 0.
+/// The greatest number that divides both `a` and `b`, 0 if both are 0. It is never
+/// negative, except that 2^63 has no `Int64`, so `gcd(Int64.min, 0)` is the least one.
 export fn gcd(a: Int64, b: Int64) -> Int64 {
     let mut x = a
     let mut y = b
@@ -89,10 +89,18 @@ export fn gcd(a: Int64, b: Int64) -> Int64 {
 }
 
 /// The least number that both `a` and `b` divide, never negative; 0 if
-/// either is 0. Wraps past `Int64`, as `*` does.
+/// either is 0. Stops the program if it is past `Int64`.
 export fn lcm(a: Int64, b: Int64) -> Int64 {
-    let g = gcd(a, b)
-    return if g == 0 { 0 } else { abs(a / g * b) }
+    if a == 0 || b == 0 {
+        return 0
+    }
+    let by = abs(a / gcd(a, b))
+    let to = abs(b)
+    // `abs(Int64.min)` is negative, and 2^63 is past `Int64` itself.
+    if by < 0 || to < 0 || by > 9223372036854775807 / to {
+        panic("the least common multiple is past `Int64`")
+    }
+    return by * to
 }
 
 /// Whether `x` is NaN, the one number that is not equal to itself.
@@ -258,34 +266,32 @@ export fn atan<T: Real>(x: T) -> T { return x.atan() }
 /// `atan2(-0.0, -1.0)` is -pi. NaN in either gives NaN.
 export fn atan2<T: Real>(y: T, x: T) -> T { return y.atan2(x) }
 
-/// The angle whose sine is `x`, within [-pi/2, pi/2]. Within 2 ulps, or 3 as a
-/// `Float32`. NaN outside [-1, 1].
+/// The angle whose sine is `x`, within [-pi/2, pi/2]. Within 3 ulps. NaN outside [-1, 1].
 export fn asin<T: Real>(x: T) -> T { return x.asin() }
 
-/// The angle whose cosine is `x`, within [0, pi]. Within 2 ulps, or 3 as a
-/// `Float32`. NaN outside [-1, 1].
+/// The angle whose cosine is `x`, within [0, pi]. Within 3 ulps. NaN outside [-1, 1].
 export fn acos<T: Real>(x: T) -> T { return x.acos() }
 
-/// `exp(x) - 1`, which keeps its digits if `x` is near zero. Within 2 ulps.
+/// `exp(x) - 1`, which keeps its digits if `x` is near zero. Within 3 ulps.
 export fn expm1<T: Real>(x: T) -> T { return x.expm1() }
 
-/// `log(1 + x)`, which keeps its digits if `x` is near zero. Within 2 ulps.
+/// `log(1 + x)`, which keeps its digits if `x` is near zero. Within 3 ulps.
 export fn log1p<T: Real>(x: T) -> T { return x.log1p() }
 
 /// The hyperbolic sine. Within 3 ulps.
 export fn sinh<T: Real>(x: T) -> T { return x.sinh() }
 
-/// The hyperbolic cosine. Within 2 ulps.
+/// The hyperbolic cosine. Within 3 ulps.
 export fn cosh<T: Real>(x: T) -> T { return x.cosh() }
 
-/// The hyperbolic tangent. Within 3 ulps.
+/// The hyperbolic tangent. Within 4 ulps.
 export fn tanh<T: Real>(x: T) -> T { return x.tanh() }
 
 /// The cube root of `x`, which may be negative. Within 1 ulp.
 export fn cbrt<T: Real>(x: T) -> T { return x.cbrt() }
 
 /// The length of the vector (`x`, `y`), `sqrt(x * x + y * y)` with no overflow
-/// on the way. Within 1 ulp. An infinity in either gives infinity, even beside a NaN.
+/// on the way. Within 2 ulps. An infinity in either gives infinity, even beside a NaN.
 export fn hypot<T: Real>(x: T, y: T) -> T { return x.hypot(y) }
 
 // The `Float64` side.
@@ -535,8 +541,12 @@ fn pow64(x: Float64, y: Float64) -> Float64 {
         }
         let t = ax - 1.0
         let w = (t * t) * (0.5 - t * (0.3333333333333333 - t * 0.25))
-        let u = 1.4426950216293335 * t
-        let v = t * 0.000000019259629911266175 - w * 1.4426950408889634
+        // The head of `t` has 21 bits, so that `u` is exact. A rounding error in `u` would grow with
+        // `y`, to hundreds of ulps.
+        let tH = zeroLo(t)
+        let u = 1.4426950216293335 * tH
+        let v = 1.4426950216293335 * (t - tH) + t * 0.000000019259629911266175
+            - w * 1.4426950408889634
         t1 = zeroLo(u + v)
         t2 = v - (t1 - u)
     } else {
@@ -1446,15 +1456,18 @@ fn atan232(y: Float32, x: Float32) -> Float32 {
     let down = float32Bits(y) >= 2147483648
     // The place in its eighth of the circle, from the nearest axis by `small / big`, and from the
     // diagonal by `(small - big) / (small + big)` where that is the nearer. The sum may pass the
-    // greatest `Float32`, so large numbers are made smaller first.
-    let less: Float32 = if a > 80000000000000000000.0 || b > 80000000000000000000.0 {
+    // greatest `Float32`, so large numbers are made smaller first. Two tiny ones are made larger,
+    // as a product of subnormal numbers has too few bits to compare by.
+    let scale: Float32 = if a > 80000000000000000000.0 || b > 80000000000000000000.0 {
         0.25
+    } else if a < 0.0000000001 && b < 0.0000000001 {
+        4294967296.0
     } else {
         1.0
     }
     let steep = a > b
-    let small = (if steep { b } else { a }) * less
-    let big = (if steep { a } else { b }) * less
+    let small = (if steep { b } else { a }) * scale
+    let big = (if steep { a } else { b }) * scale
     let near = small > big * 0.4142135624 || (small == big && big > 0.0)
     let over = if near { small - big } else { small }
     let under = if near { small + big } else { big }
@@ -1720,6 +1733,8 @@ test "pow is within 1 ulp and exact on whole results" {
     assert(ulpsApart(pow(0.9, 1000.0), float64FromBits(3922615982779712321)) <= 1)
     assert(ulpsApart(pow(1.0000001, 10000000.0), 2.7182816941320818) <= 1)
     assert(ulpsApart(pow(7.0, -2.5), 0.007713560673657699) <= 1)
+    // An exponent past 2^31 makes the error of the logarithm large.
+    assert(ulpsApart(pow(0.9999999, -4294967297.0), float64FromBits(7397390299632065236)) <= 1)
     assert(ulpsApart(pow(-3.0, 5.0), -243.0) <= 1)
     assert(ulpsApart(pow(-0.5, -7.0), -128.0) <= 1)
     assert(ulpsApart(pow(123.456, 7.89), float64FromBits(4853815956115198930)) <= 1)
@@ -1841,6 +1856,16 @@ test "the functions of a `Float32` are as near as they say" {
     }
 }
 
+test "atan2 of subnormal `Float32`s is within 2 ulps" {
+    for a in 0..40 {
+        for b in 0..40 {
+            let (y, x) = (float32FromBits(UInt32(a)), float32FromBits(UInt32(b)))
+            let want = Float32(atan2(Float64(y), Float64(x)))
+            assert(abs(Int64(float32Bits(atan2(y, x))) - Int64(float32Bits(want))) <= 2)
+        }
+    }
+}
+
 test "the rounding functions of a `Float32` are exact" {
     for x in [
         0.0, -0.0, 0.5, -0.5, 1.5, -2.5, 0.49999997, -0.75, 8388607.5, -8388607.5, 16777216.0,
@@ -1856,3 +1881,18 @@ test "the rounding functions of a `Float32` are exact" {
 }
 
 import { float32Bits, float32FromBits, float64Bits, float64FromBits } from "std/numbers"
+
+test "min and max answer NaN wherever it stands" {
+    let nan = 0.0 / 0.0
+    for m in [min(nan, 1.0), min(1.0, nan), max(nan, 1.0), max(1.0, nan)] {
+        assert(isNaN(m))
+    }
+    assertEq(min("b", "a") + max("b", "a"), "ab")
+}
+
+test "lcm is exact up to the greatest Int64" {
+    assertEq(lcm(4, -6), 12)
+    assertEq(lcm(0, 5), 0)
+    assertEq(lcm(9223372036854775807, -1), 9223372036854775807)
+    assertEq(lcm(3037000498, 3037000499), 9223372027889248502)
+}

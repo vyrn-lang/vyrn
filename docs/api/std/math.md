@@ -4,9 +4,9 @@ Numbers: `min`, `max` and `clamp` of any ordered type, whole-number helpers
 such as `gcd`, and the functions of a pocket calculator.
 
 `sin(x)` and the others take a `Float64` or a `Float32` and return the same type.
-Every function is written in Vyrn and gives the same bits on every engine. The
-rounding functions are exact, and each other function states its error in ulps
-against the exact result.
+Every function is written in Vyrn and gives the same bits on every engine, except that
+the sign and the payload of a NaN may differ. The rounding functions are exact, and each
+other function states its error in ulps against the exact result.
 
 On `Float32` these run in a kernel of `std/gpu`: `trunc`, `floor`, `ceil`, `round`,
 `exp`, `log`, `log2`, `log10`, `sin` and `cos`. A shader may also call `pow`, `tan`,
@@ -19,7 +19,7 @@ On `Float32` these run in a kernel of `std/gpu`: `trunc`, `floor`, `ceil`, `roun
 fn min<T>(a: T, b: T) -> T
 ```
 
-The lesser of two values, `a` if they are equal.
+The lesser of two values, `a` if they are equal. NaN if either is NaN.
 
 ## max
 
@@ -27,7 +27,7 @@ The lesser of two values, `a` if they are equal.
 fn max<T>(a: T, b: T) -> T
 ```
 
-The greater of two values, `a` if they are equal.
+The greater of two values, `a` if they are equal. NaN if either is NaN.
 
 ## clamp
 
@@ -76,8 +76,8 @@ What `floorDiv` leaves, from 0 up to `b`: `floorMod(-1, 7)` is 6.
 fn gcd(a: Int64, b: Int64) -> Int64
 ```
 
-The greatest number that divides both `a` and `b`, never negative; 0 if
-both are 0.
+The greatest number that divides both `a` and `b`, 0 if both are 0. It is never
+negative, except that 2^63 has no `Int64`, so `gcd(Int64.min, 0)` is the least one.
 
 ## lcm
 
@@ -86,7 +86,7 @@ fn lcm(a: Int64, b: Int64) -> Int64
 ```
 
 The least number that both `a` and `b` divide, never negative; 0 if
-either is 0. Wraps past `Int64`, as `*` does.
+either is 0. Stops the program if it is past `Int64`.
 
 ## isNaN
 
@@ -264,8 +264,7 @@ the quadrant as C99 states: `atan2(0.0, -1.0)` is pi and
 fn asin<T>(x: T) -> T
 ```
 
-The angle whose sine is `x`, within [-pi/2, pi/2]. Within 2 ulps, or 3 as a
-`Float32`. NaN outside [-1, 1].
+The angle whose sine is `x`, within [-pi/2, pi/2]. Within 3 ulps. NaN outside [-1, 1].
 
 ## acos
 
@@ -273,8 +272,7 @@ The angle whose sine is `x`, within [-pi/2, pi/2]. Within 2 ulps, or 3 as a
 fn acos<T>(x: T) -> T
 ```
 
-The angle whose cosine is `x`, within [0, pi]. Within 2 ulps, or 3 as a
-`Float32`. NaN outside [-1, 1].
+The angle whose cosine is `x`, within [0, pi]. Within 3 ulps. NaN outside [-1, 1].
 
 ## expm1
 
@@ -282,7 +280,7 @@ The angle whose cosine is `x`, within [0, pi]. Within 2 ulps, or 3 as a
 fn expm1<T>(x: T) -> T
 ```
 
-`exp(x) - 1`, which keeps its digits if `x` is near zero. Within 2 ulps.
+`exp(x) - 1`, which keeps its digits if `x` is near zero. Within 3 ulps.
 
 ## log1p
 
@@ -290,7 +288,7 @@ fn expm1<T>(x: T) -> T
 fn log1p<T>(x: T) -> T
 ```
 
-`log(1 + x)`, which keeps its digits if `x` is near zero. Within 2 ulps.
+`log(1 + x)`, which keeps its digits if `x` is near zero. Within 3 ulps.
 
 ## sinh
 
@@ -306,7 +304,7 @@ The hyperbolic sine. Within 3 ulps.
 fn cosh<T>(x: T) -> T
 ```
 
-The hyperbolic cosine. Within 2 ulps.
+The hyperbolic cosine. Within 3 ulps.
 
 ## tanh
 
@@ -314,7 +312,7 @@ The hyperbolic cosine. Within 2 ulps.
 fn tanh<T>(x: T) -> T
 ```
 
-The hyperbolic tangent. Within 3 ulps.
+The hyperbolic tangent. Within 4 ulps.
 
 ## cbrt
 
@@ -331,4 +329,4 @@ fn hypot<T>(x: T, y: T) -> T
 ```
 
 The length of the vector (`x`, `y`), `sqrt(x * x + y * y)` with no overflow
-on the way. Within 1 ulp. An infinity in either gives infinity, even beside a NaN.
+on the way. Within 2 ulps. An infinity in either gives infinity, even beside a NaN.

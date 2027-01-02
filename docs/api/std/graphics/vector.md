@@ -115,6 +115,9 @@ The vector whose parts are all `x`.
 fn Vec.length<T, N: UInt32>(self: Vec<T, N>) -> T
 ```
 
+The root of `self.dot(self)`, so as a `Float32` it is an infinity from about 1.8e19 up, and
+loses its digits below about 1e-19.
+
 ## Vec.unit
 
 ```vyrn

@@ -2,9 +2,9 @@
 ///
 /// A list of numbers is a vector wherever one is expected: `let up: Vec3 = [0.0, 1.0, 0.0]`.
 
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 import { filled } from "std/arrays/fixed"
-import { Real, max as most, min as least } from "std/math"
+import { Real, abs, isNaN, max as most, min as least } from "std/math"
 
 /// `N` numbers of the type `T`. `v.x`, `v.y`, `v.z` and `v.w` are the first four, and a vector has
 /// only those its size holds: `v.z` of a `Vec2` is refused when the program is checked.
@@ -123,10 +123,29 @@ impl<T: Copy, N: UInt32> Vec<T, N> {
 }
 
 impl<T: Real, N: UInt32> Vec<T, N> {
+    /// The root of `self.dot(self)`, so as a `Float32` it is an infinity from about 1.8e19 up, and
+    /// loses its digits below about 1e-19.
     fn length(self) -> T { return self.dot(self).root() }
 
     /// The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
-    fn unit(self) -> Vec<T, N> { return self * (T.of(1) / self.length()) }
+    fn unit(self) -> Vec<T, N> {
+        let long = self.length()
+        let edge = T.of(1073741824)
+        if long * edge > T.of(1) && long < edge {
+            return self * (T.of(1) / long)
+        }
+        // The squares of very small and very large parts have no room in a `T`, so the greatest
+        // part becomes 1 first.
+        let mut big = abs(self.parts[0])
+        for i in 1..Int64(N) {
+            big = most(big, abs(self.parts[i]))
+        }
+        let mut near = self.copy()
+        for i in 0..Int64(N) {
+            near.parts[i] = near.parts[i] / big
+        }
+        return near * (T.of(1) / near.length())
+    }
 }
 
 impl<T: Num> Vec<T, 3> {
@@ -157,6 +176,17 @@ test "each part counts for itself" {
     assertEq(c.length(), 7.0)
     let d: Vec<Int64, 5> = [1, 2, 3, 4, 5]
     assertEq(d.dot(d), 55)
+}
+
+test "a tiny and a huge vector have a unit vector" {
+    for size in [1.0e-44, 1.0e-25, 1.0e-20, 1.0, 1.0e20, 1.0e38] {
+        let v: Vec3 = [0.0, -Float32(size), 0.0]
+        assertEq(v.unit(), [0.0, -1.0, 0.0])
+    }
+    let d: Vec<Float64, 2> = [3.0e200, 4.0e200]
+    assert((d.unit() - [0.6, 0.8]).length() < 1.0e-15)
+    let none: Vec3 = [0.0, 0.0, 0.0]
+    assert(isNaN(none.unit().x))
 }
 
 test "a part is a place" {
