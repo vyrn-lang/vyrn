@@ -28,7 +28,8 @@ export fn headLimit() -> Int64 {
 
 /// The line and the headers of a request, how many bytes of body follow, and
 /// whether its connection stays open for the next one. `target` is the path and the
-/// query as the client wrote them, and `path` and `query` are those of `Request`.
+/// query as the client wrote them, with a byte above ASCII as its escape,
+/// and `path` and `query` are those of `Request`.
 export type RequestHead = {
     export method: String,
     export target: String,
@@ -129,6 +130,28 @@ fn saysAt(text: String, from: Int64, word: String) -> Bool {
     return true
 }
 
+/// `target` with each byte above ASCII as its escape, which a URL has there (RFC 3986,
+/// section 2.1). The access line shows it in a terminal: U+009B starts a command as
+/// ESC [ does, and U+202E turns the direction of the text after it.
+fn ascii(target: consume String) -> String {
+    let b = bytes(target)
+    if b.all(c -> c < 128) {
+        return target
+    }
+    let digits = "0123456789ABCDEF"
+    let mut out: Array<UInt8> = []
+    for c in b {
+        if c < 128 {
+            out.push(c)
+        } else {
+            out.push('%')
+            out.push(digits[Int64(c >> 4)])
+            out.push(digits[Int64(c & 15)])
+        }
+    }
+    return String.fromBytesOr(out, "")
+}
+
 /// The head in the first `end` bytes of `text`.
 fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
     let mut top = placeIn(text, '\r', 0, end)
@@ -137,21 +160,21 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
     }
     let first = placeIn(text, ' ', 0, top)
     let second = placeIn(text, ' ', first + 1, top)
-    if first == 0
+    if !isHeader(text.substring(0, first), "")
             || second <= first + 1
             || second >= top
             || placeIn(text, ' ', second + 1, top) != top
             || !text.substring(second + 1, top).startsWith("HTTP/") {
         return Err(malformed())
     }
-    // No control character stands in the line (RFC 9112, section 3).
-    for i in 0..second {
+    // No control character stands in the target (RFC 9112, section 3).
+    for i in first..second {
         if text[i] < ' ' || text[i] == 127 {
             return Err(malformed())
         }
     }
     let method = text.substring(0, first)
-    let target = text.substring(first + 1, second)
+    let target = ascii(text.substring(first + 1, second))
     let version = text.substring(second + 1, top)
     if version != "HTTP/1.1" && version != "HTTP/1.0" {
         return Err(Refused {
@@ -614,6 +637,18 @@ test "a target is a path and the query after its first question mark" {
     assertEq(split("/a?b?c%61"), "/a b?c%61")
     assertEq(split("/%61/%3Fb"), "/a/%3Fb ")
     assertEq(split("?b"), " b")
+}
+
+test "a request's line has no character that changes how a terminal shows it" {
+    let text = "GET /\u{e9}?q=\u{9b}2J\u{202e}%41 HTTP/1.1"
+    assertEq(match headOf(text, text.byteLength) {
+        Ok(h) => h.target,
+        Err(r) => r.why,
+    }, "/%C3%A9?q=%C2%9B2J%E2%80%AE%41")
+    for method in ["G\u{9b}T", "GET\u{202e}", "G{}T", "(GET)"] {
+        assertEq(refusal("\{method} / HTTP/1.1"), 400)
+    }
+    assertEq(refusal("M-SEARCH * HTTP/1.1"), 0)
 }
 
 /// Whether the connection of a request stays open after its head `text`.
