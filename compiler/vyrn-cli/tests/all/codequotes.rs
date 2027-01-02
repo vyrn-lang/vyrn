@@ -593,6 +593,29 @@ fn a_quote_that_closes_what_it_did_not_open_is_refused() {
     assert!(err.contains("skeleton does not parse"), "{err}");
 }
 
+/// A parameter with a default is an item of a list, so a generator joins written ones
+/// with computed ones, and with none.
+#[test]
+fn a_quoted_parameter_may_have_a_default() {
+    let gen = r#"import { join } from "std/generator/code"
+gen fn made(f: String, names: Array<String>) -> Code {
+    let mut params: Array<Code> = []
+    for n in names {
+        params.push(vyrn"\{name(n)}: Int64")
+    }
+    params.push(vyrn"more: Int64 = here() + 1")
+    return vyrn"export fn \{name(f)}(\{join(params, vyrn", ")}) -> Int64 { return more }"
+}
+export gen fn mk() -> Code {
+    return made("none", []) + vyrn"\n" + made("two", ["a", "b"]) + vyrn"\nfn here() -> Int64 { return 2 }"
+}
+"#;
+    let app = "import { mk } from \"./gen\"\nimport { none, two } from mk()\n\
+               fn main() -> Int64 { return none() * 100 + two(1, 2) * 10 + two(1, 2, more: 4) }\n";
+    let (code, err) = run_gen("param_default", gen, app);
+    assert_eq!(code, Some(334 % 256), "{err}");
+}
+
 /// A multi-line quote drops its closing indentation, a hole alone on its line
 /// takes declarations, and a spliced quote is re-indented to its hole.
 #[test]

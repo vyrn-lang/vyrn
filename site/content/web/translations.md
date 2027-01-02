@@ -33,6 +33,28 @@ Your cart: Hello, Ada! 1 item, 3 items, 5 items
 
 `tGreeting` takes a name, because its message contains `{$name}`.
 
+## The language of each request {#server}
+
+`setLocale` changes the language of the whole program. Use it in a program with one reader, such as a page in the browser. A server has many readers at once, and passes the language with each message:
+
+[translate-server](../../guide/translate-server.vyrn)
+
+1. `Locale` The type of a language, with one value for each file.
+2. `locale: language` The last argument of every message. Without it, a message is in the language of `setLocale`.
+
+```sh
+vyrn serve site/guide/translate-server.vyrn
+```
+
+```console
+$ curl localhost:8080/en
+Hello, Ada!
+$ curl localhost:8080/uk
+Привіт, Ada!
+```
+
+If a request calls `setLocale` and then waits, another request can change the language before the answer is written.
+
 ## Plurals {#plurals}
 
 `.match` selects a text by the plural form of a number, following the rules of each language:
@@ -90,6 +112,7 @@ props { name: String }
 - The translated text comes after what the child already holds, such as an icon.
 - A child for a tag without text closes itself: `<Icon slot="icon"/>` for `{#icon/}`.
 - A missing child and a misspelled `slot` are compile errors.
+- The attribute `:locale` is the language: `<msg.welcome :name="name" :locale="language"/>`.
 
 ## Prices, dates and numbers {#formats}
 
@@ -153,6 +176,7 @@ These are compile errors, with the file and the key:
 - a message that one language has and another does not
 - a message whose parameters or tags differ between languages
 - a tag that is not closed
+- a parameter or a tag with the name `locale`
 - a message with a syntax error
 - a named rule without a message, for a module given to `ruleMessages`
 - a message of a rule that reads a number the rule does not have
