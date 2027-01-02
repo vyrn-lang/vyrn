@@ -358,6 +358,7 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
     let mut cells: Array<SqlValue> = []
     let mut changed = 0
     let mut fault: Option<SqlError> = None
+    let mut listens = false
     while true {
         let came = await next(line)
         // The server says why it closes a connection before it does.
@@ -394,7 +395,12 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
                 }
             }
             'C' => {
-                changed = changedBy(textAt(line.came.bytes, m.from))
+                let tag = textAt(line.came.bytes, m.from)
+                listens = tag == "LISTEN"
+                changed = changedBy(tag)
+            }
+            'H' => {
+                fault = Some(unread("`COPY .. TO STDOUT`"))
             }
             'E' => {
                 fault = Some(refusal(line.came.bytes, m))
@@ -420,7 +426,21 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
     if let Some(e) = fault {
         return Err(e)
     }
+    if listens {
+        // The connection goes to other queries, so it must not go on listening.
+        let mut no: Array<UInt8> = []
+        let at = started(no, 'Q')
+        putText(no, "UNLISTEN *")
+        ended(no, at)
+        await answer(line, no)?
+        return Err(unread("`LISTEN`"))
+    }
     return Ok(answered(columns, cells, changed))
+}
+
+/// The refusal of `what`, whose messages no query reads.
+fn unread(what: String) -> SqlError {
+    return SqlRefused { code: "0A000", why: "\{what} sends what `query` does not read" }
 }
 
 /// Runs `q` on `line`.
@@ -1067,4 +1087,20 @@ test "a reason that is not UTF-8 keeps what is ASCII" {
     why.append(bytes(" refused\u{0}\u{0}"))
     put(early, 'E', why)
     assertEq(await answeredBy(early, []), "password pass? refused (28P01)")
+}
+
+test "a statement whose messages nobody reads is refused" {
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'Z', ['I'])
+    let mut copied: Array<UInt8> = []
+    put(copied, 'H', [0, 0, 1, 0, 0])
+    put(copied, 'd', bytes("1\n"))
+    put(copied, 'c', [])
+    put(copied, 'C', bytes("COPY 1\u{0}"))
+    put(copied, 'Z', ['I'])
+    assertEq(
+        await answeredBy(hello, copied),
+        "`COPY .. TO STDOUT` sends what `query` does not read (0A000)",
+    )
 }
