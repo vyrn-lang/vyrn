@@ -677,12 +677,12 @@ fn told_apart(p: &ProtocolDecl, a: &ImplBlock, b: &ImplBlock) -> bool {
 /// protocol's default. A type neither states is left out. A protocol the bound
 /// names and one it requires share an associated type of one name, so
 /// `V: AddAssign<Other = K>` grants `Add<Other = K>`.
-fn fixed_by(fixes: &[(String, Type)], p: &ProtocolDecl, me: &Type) -> HashMap<String, Bound> {
+fn fixed_by(fixes: &[(String, Arg)], p: &ProtocolDecl, me: &Type) -> HashMap<String, Bound> {
     (p.assoc.iter())
         .filter_map(|(a, d)| {
             let written = fixes.iter().find(|(f, _)| f == a).map(|(_, t)| t.clone());
-            let own = || Some(crate::types::with_self(d.clone()?, me));
-            Some((a.clone(), Bound::Type(written.or_else(own)?)))
+            let own = || Some(Arg::Type(crate::types::with_self(d.clone()?, me)));
+            Some((a.clone(), written.or_else(own)?.into()))
         })
         .collect()
 }
@@ -1014,7 +1014,7 @@ fn check_accum_inner(
         if let Some(p) = decl {
             let declared = &p.assoc;
             for (name, _) in declared.iter().filter(|(_, d)| d.is_none()) {
-                let names = |t: &Type| mentions_param(t, |n| n == name.as_str());
+                let names = |t: &Type| crate::types::names_param(t, name);
                 let by_member =
                     (p.methods.iter()).any(|m| names(&m.ret) || m.params.iter().any(names));
                 if !imp.assoc.iter().any(|(a, _)| a == name) && !by_member {
@@ -1026,6 +1026,11 @@ fn check_accum_inner(
                         ty = imp.ty,
                         name
                     ));
+                }
+            }
+            for (name, to) in &imp.assoc {
+                if let Err(r) = crate::types::assoc_takes(p, name, to) {
+                    out.push(cerr!(imp.line; r));
                 }
             }
             let bound = |n: &String| imp.consts.iter().any(|(c, ..)| c == n);
@@ -3741,6 +3746,11 @@ impl<'a> Checker<'a> {
     fn check_protocol_decl(&self, p: &ProtocolDecl) -> Vec<Diagnostic> {
         let mut errs = Vec::new();
         let ctor = p.is_ctor();
+        for (name, ty) in &p.sizes {
+            if Kind::of_type(ty).int_type().is_none() {
+                errs.push(cerr!(p.line, AssocSizeType, name, ty));
+            }
+        }
         for m in &p.methods {
             let ctors = (ctor.then(|| SELF.to_string()).into_iter())
                 .chain(ctors_of(&m.type_params))
@@ -3772,6 +3782,12 @@ impl<'a> Checker<'a> {
                 if let Err(e) = self.ensure_type_exists(t, m.line) {
                     errs.push(e);
                 }
+                walk_type(t, &mut |t| match t {
+                    Type::Param(n) if p.sizes.iter().any(|(s, _)| n == s) => {
+                        errs.push(cerr!(m.line, ConstAsType, name = n));
+                    }
+                    _ => {}
+                });
             }
             for (k, t) in m.params.iter().enumerate() {
                 let bounded = m.param_effects[k].is_some();
@@ -3908,6 +3924,10 @@ impl<'a> Checker<'a> {
                 if b.fixes[..i].iter().any(|(a, _)| a == assoc) {
                     return Err(cerr!(line, BoundFixesTwice, tp, proto, assoc));
                 }
+                if let Some(Err(rule)) = p.map(|p| crate::types::assoc_takes(p, assoc, t)) {
+                    return Err(cerr!(line; rule));
+                }
+                let Arg::Type(t) = t else { continue };
                 let t = crate::types::with_self(t.clone(), &Type::Int);
                 self.ensure_type_exists(&t, line)?;
             }
@@ -4546,6 +4566,10 @@ impl<'a> Checker<'a> {
             (crate::types::assoc_of(p, imp).into_iter())
                 .filter_map(|(a, t)| match t {
                     Bound::Type(t) => Some((a, Bound::Type(crate::types::under_head(imp, ty, &t)))),
+                    Bound::Const(n) => {
+                        let n = crate::types::const_under_head(imp, ty, &n);
+                        Some((a, Bound::Const(n)))
+                    }
                     _ => None,
                 })
                 .collect()
@@ -4600,7 +4624,7 @@ impl<'a> Checker<'a> {
         ty: &Type,
         base: &Type,
         bound: &str,
-        fixes: &[(String, Type)],
+        fixes: &[(String, Arg)],
         fuel: usize,
     ) -> bool {
         let requires = || {
@@ -9614,13 +9638,11 @@ impl<'a> Checker<'a> {
                     decl.map_or_else(HashMap::new, |p| fixed_by(&[], p, &recv))
                 });
                 let mut assoc = None;
-                let own = |a: &Name| sig.type_params.iter().any(|tp| tp.name == *a);
                 for ty in sig.params.iter().chain(std::iter::once(&sig.ret)) {
-                    walk_type(ty, &mut |t| {
-                        if let Type::Param(a) = t {
-                            if !own(a) && !defaults.contains_key(a.as_str()) {
-                                assoc.get_or_insert_with(|| a.clone());
-                            }
+                    crate::types::each_param(ty, &mut |a| {
+                        let own = sig.type_params.iter().any(|tp| tp.name == *a);
+                        if !own && !defaults.contains_key(a) && a != SELF {
+                            assoc.get_or_insert_with(|| Name::from(a));
                         }
                     });
                 }
@@ -10958,9 +10980,9 @@ impl<'a> Checker<'a> {
                     // declares, `fromJson`'s.
                     for b in bs.iter().filter(|b| !b.protocol.starts_with('@')) {
                         let solved = (!b.fixes.is_empty()).then(|| {
-                            b.map_types(&|t| {
-                                let t = crate::types::substitute(t, &pairs[..]);
-                                crate::types::substitute(&t, &subst)
+                            b.map_args(&|a| {
+                                let a = crate::types::substitute_arg(a, &pairs[..]);
+                                crate::types::substitute_arg(&a, &subst)
                             })
                         });
                         let b = solved.as_ref().unwrap_or(b);
@@ -11748,7 +11770,8 @@ impl<'a> Checker<'a> {
         subst: &mut HashMap<String, Bound>,
         line: usize,
     ) {
-        let Some(bounds) = bounds.filter(|b| b.types().next().is_some()) else {
+        let fixes = |b: &&crate::ast::Bounds| b.values().flatten().any(|b| !b.fixes.is_empty());
+        let Some(bounds) = bounds.filter(fixes) else {
             return;
         };
         let fixing = || {
@@ -11773,11 +11796,20 @@ impl<'a> Checker<'a> {
                 let mut fits = held.iter().filter_map(|has| {
                     let mut solved = subst.clone();
                     for (a, want) in &b.fixes {
-                        let Some(Bound::Type(t)) = has.get(a) else {
-                            return None;
-                        };
-                        let want = crate::types::substitute(want, pairs);
-                        self.unify(&want, t, &mut solved, line).ok()?;
+                        match (crate::types::substitute_arg(want, pairs), has.get(a)?) {
+                            (Arg::Type(want), Bound::Type(t)) => {
+                                self.unify(&want, t, &mut solved, line).ok()?
+                            }
+                            (Arg::Const(want), Bound::Const(n)) => match want.as_param() {
+                                Some(p) if self.open_const(&want) => {
+                                    let held = solved.entry(p.clone());
+                                    let held = held.or_insert(Bound::Const(n.clone()));
+                                    (*held == Bound::Const(n.clone())).then_some(())?
+                                }
+                                _ => (want == *n).then_some(())?,
+                            },
+                            _ => return None,
+                        }
                     }
                     Some(solved)
                 });

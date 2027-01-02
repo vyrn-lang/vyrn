@@ -1,0 +1,9 @@
+a_size_of_a_protocol_is_no_type.vyrn:20:0: `Size` of protocol `Shape` is a constant of `UInt32`, not a type
+a_size_of_a_protocol_is_no_type.vyrn:22:8: `impl Shape for Dot` does not match protocol `Shape`: it declares `fn middle(self) -> Array<Float64, Size>`, this provides `fn middle(self) -> Array<Float64, 2>`
+a_size_of_a_protocol_is_no_type.vyrn:29:8: `impl Shape for Spot` does not match protocol `Shape`: it declares `fn middle(self) -> Array<Float64, 3>`, this provides `fn middle(self) -> Array<Float64, 2>`
+a_size_of_a_protocol_is_no_type.vyrn:34:0: `5000000000` does not fit `UInt32`, the type of the constant `Size`
+a_size_of_a_protocol_is_no_type.vyrn:36:8: `impl Shape for Far` does not match protocol `Shape`: it declares `fn middle(self) -> Array<Float64, 5000000000>`, this provides `fn middle(self) -> Array<Float64, 2>`
+a_size_of_a_protocol_is_no_type.vyrn:8:0: `type Long: String` declares a constant, so it needs an integer type
+a_size_of_a_protocol_is_no_type.vyrn:15:0: `Size` is a constant parameter, not a type
+a_size_of_a_protocol_is_no_type.vyrn:39:0: `Size` of protocol `Shape` is a constant of `UInt32`, not a type
+a_size_of_a_protocol_is_no_type.vyrn:40:0: `Number` of protocol `Shape` is a type, not a constant

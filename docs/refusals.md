@@ -41,6 +41,24 @@ function `{name}` defined twice
 
 [Example](../compiler/vyrn-cli/tests/check/an_associated_type_no_member_names_is_bound_by_the_impl.vyrn)
 
+## AssocIsConst
+
+`{name}` of protocol `{protocol}` is a constant of `{ty}`, not a type
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
+## AssocIsType
+
+`{name}` of protocol `{protocol}` is a type, not a constant
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
+## AssocSizeType
+
+`type {name}: {ty}` declares a constant, so it needs an integer type
+
+[Example](../compiler/vyrn-cli/tests/check/a_size_of_a_protocol_is_no_type.vyrn)
+
 ## AssocConstNotInteger
 
 `let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`

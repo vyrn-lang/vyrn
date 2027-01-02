@@ -215,7 +215,7 @@ impl IntoHole for crate::ast::Bounded {
         for (i, (a, t)) in self.fixes.iter().enumerate() {
             let open = if i == 0 { "<" } else { ", " };
             parts.push(Hole::Text(format!("{open}{a} = ")));
-            parts.push(Hole::Type(t.clone()));
+            parts.push(t.hole());
         }
         parts.push(Hole::Text(">".to_string()));
         Hole::Parts(parts)
@@ -318,6 +318,11 @@ rules! {
     ImplMissesAssociatedType { protocol, ty, name }
         "`impl {protocol} for {ty}` does not bind the associated type `{name}`: \
         add `type {name} = ..` (protocol `{protocol}` declares it)";
+    AssocIsConst { name, protocol, ty }
+        "`{name}` of protocol `{protocol}` is a constant of `{ty}`, not a type";
+    AssocIsType { name, protocol } "`{name}` of protocol `{protocol}` is a type, not a constant";
+    AssocSizeType { name, ty }
+        "`type {name}: {ty}` declares a constant, so it needs an integer type";
     AssocConstNotInteger { name, ty }
         "`let {name}: {ty}` in an impl must fold to an integer constant of `{ty}`";
     AssocConstType { protocol, name, want, got }

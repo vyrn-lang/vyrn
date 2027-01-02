@@ -8413,7 +8413,7 @@ impl NsResolver<'_> {
         for bounds in f.type_bounds.values_mut() {
             for b in bounds.iter_mut() {
                 self.resolve_bound(&mut b.protocol, f.line);
-                for (_, t) in &mut b.fixes {
+                for t in b.fixes.iter_mut().filter_map(|(_, t)| t.ty_mut()) {
                     self.rewrite_type(t);
                 }
             }
@@ -9366,7 +9366,7 @@ fn link(
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
-                    for (_, t) in &b.fixes {
+                    for t in b.fixes.iter().filter_map(|(_, t)| t.ty()) {
                         type_heads(t, &mut |n| check_name(n, f.line, "type", &mut errors));
                     }
                 }
@@ -11789,7 +11789,7 @@ fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &HashSet<String>, v: 
         for bounds in t.type_bounds.values_mut() {
             for b in bounds.iter_mut() {
                 v.bound(&mut b.protocol, t.line);
-                b.fixes.iter_mut().for_each(|(_, t)| v.ty(t));
+                (b.fixes.iter_mut().filter_map(|(_, t)| t.ty_mut())).for_each(|t| v.ty(t));
             }
         }
         let params: HashSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();

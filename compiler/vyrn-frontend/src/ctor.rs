@@ -1257,7 +1257,7 @@ pub fn derive_members(program: &mut Program) {
                 .map(|i| crate::prelude::protocol(i).assoc.clone())
         })
         .unwrap_or_default();
-        let bound = decl_assoc.into_iter().map(|(a, _)| (a, imp.ty.clone()));
+        let bound = (decl_assoc.into_iter()).map(|(a, _)| (a, Arg::Type(imp.ty.clone())));
         imp.assoc = bound.collect();
         imp.derived = true;
         let members = &mut program.functions[next..next + count];
@@ -3041,7 +3041,7 @@ fn named_consts(program: &mut Program) {
     }
     for i in &mut program.impls {
         in_type(&mut i.ty, &i.type_params);
-        for (_, t) in &mut i.assoc {
+        for t in i.assoc.iter_mut().filter_map(|(_, t)| t.ty_mut()) {
             in_type(t, &i.type_params);
         }
     }

@@ -412,6 +412,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             assoc: (p.assoc.iter())
                 .map(|(a, d)| (a.to_string(), d.as_ref().map(Ty::ty)))
                 .collect(),
+            sizes: Vec::new(),
             consts: Vec::new(),
             methods,
             theorems: Vec::new(),

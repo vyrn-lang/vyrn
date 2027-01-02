@@ -1159,6 +1159,30 @@ fn vector_fn(args: &mut Vec<Expr>, name: &str) -> Option<String> {
     Some(vector::call(args, name))
 }
 
+/// Reads the type argument `a` as a constant if it is a name `count` holds for, which no
+/// scope held as the argument was read.
+fn name_const(a: &mut Arg, count: &dyn Fn(&str) -> bool) {
+    if let Arg::Type(Type::Named(n) | Type::Param(n)) = a {
+        if count(n) {
+            *a = Arg::Const(Norm::param(n.to_string()));
+        }
+    }
+}
+
+/// [`name_const`] for each type argument in `t`.
+fn name_consts(t: &mut Type, count: &dyn Fn(&str) -> bool) {
+    crate::types::walk_type_mut(t, &mut |t| {
+        if let Type::App(_, args) = t {
+            if args
+                .iter()
+                .any(|a| matches!(a, Arg::Type(Type::Named(n) | Type::Param(n)) if count(n)))
+            {
+                args.iter_mut().for_each(|a| name_const(a, count));
+            }
+        }
+    });
+}
+
 /// A read of [`Event`]s into the tree. The cursor is `at`.
 struct Build<'a> {
     src: Src<'a>,
@@ -2082,6 +2106,7 @@ impl<'a> Build<'a> {
         self.eat(&Tok::LBrace);
         let mut methods = Vec::new();
         let mut assoc = Vec::new();
+        let mut sizes: Vec<(String, Type)> = Vec::new();
         let mut consts = Vec::new();
         let mut theorems = Vec::new();
         let mut derives = Vec::new();
@@ -2115,6 +2140,9 @@ impl<'a> Build<'a> {
             }
             if self.eat(&Tok::Type) {
                 let name = self.ident();
+                if self.eat(&Tok::Colon) {
+                    sizes.push((name.clone(), self.type_()));
+                }
                 let default = self.eat(&Tok::Eq).then(|| self.type_());
                 assoc.push((name, default));
                 self.eat_semi();
@@ -2195,6 +2223,9 @@ impl<'a> Build<'a> {
             }
             methods.push(sig);
         }
+        for t in methods.iter_mut().flat_map(MethodSig::types_mut) {
+            name_consts(t, &|n| sizes.iter().any(|(s, _)| s == n));
+        }
         ProtocolDecl {
             exported: false,
             export_to: Default::default(),
@@ -2203,6 +2234,7 @@ impl<'a> Build<'a> {
             doc: None,
             requires,
             assoc,
+            sizes,
             consts,
             methods,
             theorems,
@@ -2524,8 +2556,10 @@ impl<'a> Build<'a> {
             if self.eat(&Tok::Type) {
                 let aname = self.ident();
                 self.eat(&Tok::Eq);
-                let bound = self.type_();
-                self.aliases.insert(aname.clone(), bound.clone());
+                let bound = self.fixed();
+                if let Arg::Type(t) = &bound {
+                    self.aliases.insert(aname.clone(), t.clone());
+                }
                 assoc.push((aname, bound));
                 self.eat_semi();
                 continue;
@@ -3127,7 +3161,14 @@ impl<'a> Build<'a> {
             }
         }
         // A bound may name a parameter the binder declares after it.
-        for t in type_bounds.types_mut() {
+        let count = |n: &str| {
+            let named = type_params.iter().find(|tp| tp.name == *n);
+            named.is_some_and(|tp| tp.kind.int_type().is_some())
+        };
+        for (_, a) in (type_bounds.values_mut().flatten()).flat_map(|b| &mut b.fixes) {
+            name_const(a, &count);
+            let Arg::Type(t) = a else { continue };
+            name_consts(t, &count);
             crate::types::walk_type_mut(t, &mut |t| {
                 if let Type::Named(n) = t {
                     if type_params.iter().any(|tp| tp.name == *n) {
@@ -3139,6 +3180,18 @@ impl<'a> Build<'a> {
         (type_params, type_bounds)
     }
 
+    /// What an associated type is fixed to: a type, or the integer of one that is a constant.
+    fn fixed(&mut self) -> Arg {
+        match self.type_() {
+            Type::Param(n) if self.consts.has(&n, false) => Arg::Const(Norm::param(n.to_string())),
+            Type::Literal(l) => match *l {
+                Literal::Int(v) => Arg::Const(Norm::lit(i128::from(v))),
+                l => Arg::Type(Type::Literal(Box::new(l))),
+            },
+            t => Arg::Type(t),
+        }
+    }
+
     /// A bound of a type parameter: `Mul`, or `Mul<Other = K, Output = V>`.
     fn type_bound(&mut self) -> Bounded {
         let mut b = Bounded::plain(self.ident());
@@ -3146,7 +3199,7 @@ impl<'a> Build<'a> {
             while !self.eat_close() {
                 let assoc = self.ident();
                 self.eat(&Tok::Eq);
-                b.fixes.push((assoc, self.type_()));
+                b.fixes.push((assoc, self.fixed()));
                 self.eat(&Tok::Comma);
             }
         }
