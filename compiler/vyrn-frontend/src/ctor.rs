@@ -295,7 +295,7 @@ pub(crate) fn refinement(
         written: None,
         sum: None,
         limit: None,
-        field_defaults: Vec::new(),
+        field_defaults: crate::ast::FieldDefaults::default(),
         released: false,
         library: None,
         name,
@@ -566,7 +566,12 @@ pub fn record_forms(program: &mut Program, at: usize) {
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
     for e in bare
         .chain(rules.iter_mut().flatten().map(|r| &mut **r))
-        .chain(defaults.iter_mut().flatten().map(|(_, e)| e))
+        .chain(
+            defaults
+                .iter_mut()
+                .flat_map(|of| of.iter_mut())
+                .map(|(_, e)| e),
+        )
         .filter(|_| whole)
     {
         record_expr(e, &HashSet::new(), &mut forms);
@@ -702,6 +707,9 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
 /// Gives each record literal the default of each field it leaves out ([`TypeDecl::field_defaults`]),
 /// so every later pass sees the literal whole. A default may itself leave out fields.
 pub fn fill_fields(program: &mut Program) {
+    if (program.type_decls.iter()).all(|d| d.field_defaults.is_empty()) {
+        return;
+    }
     let declared: HashSet<&str> = program.type_decls.iter().map(|d| d.name.as_str()).collect();
     // A member is written `Low {}`, which no local of the function around a literal hides.
     let mut whole = |e: &mut Expr| match e {
@@ -718,14 +726,11 @@ pub fn fill_fields(program: &mut Program) {
     let written: HashMap<String, Vec<(String, Expr)>> = (program.type_decls.iter())
         .filter(|d| !d.field_defaults.is_empty())
         .map(|d| {
-            let mut of = d.field_defaults.clone();
+            let mut of = d.field_defaults.to_vec();
             (of.iter_mut()).for_each(|(_, e)| crate::project::walk_bare(e, &mut whole));
             (d.name.clone(), of)
         })
         .collect();
-    if written.is_empty() {
-        return;
-    }
     let of = |name: &str| written.get(name).map(Vec::as_slice);
     let mut defaults = written.clone();
     for (name, fields) in &mut defaults {
@@ -3345,7 +3350,7 @@ fn written_sites<'f>(
     for d in &mut program.type_decls {
         let line = d.line;
         (d.types_mut()).for_each(|t| walk(t, line, &mut sites));
-        for (_, e) in &mut d.field_defaults {
+        for (_, e) in d.field_defaults.iter_mut() {
             sites_expr(e, &mut HashSet::new(), &mut sites);
         }
     }

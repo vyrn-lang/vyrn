@@ -1385,7 +1385,7 @@ pub(crate) fn walk_program(program: &mut Program, f: &mut impl FnMut(&mut Expr))
         if let Some(p) = &mut t.predicate {
             walk_bare(p, f);
         }
-        for (_, e) in &mut t.field_defaults {
+        for (_, e) in t.field_defaults.iter_mut() {
             walk_bare(e, f);
         }
     }

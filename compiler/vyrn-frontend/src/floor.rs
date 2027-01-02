@@ -294,7 +294,7 @@ pub fn carried(
         if let Some(p) = &mut t.predicate {
             crate::project::walk_bare(p, &mut |e| visit(e, &mut out));
         }
-        for (_, e) in &mut t.field_defaults {
+        for (_, e) in t.field_defaults.iter_mut() {
             crate::project::walk_bare(e, &mut |e| visit(e, &mut out));
         }
     }

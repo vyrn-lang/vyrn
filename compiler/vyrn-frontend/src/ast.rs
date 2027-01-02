@@ -1064,6 +1064,30 @@ pub struct Cases {
     pub sum: Type,
 }
 
+/// The fields that have a default, each with it. Few types have one, so the list stands apart and
+/// a declaration without one holds a pointer's room.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FieldDefaults(Option<Box<Vec<(String, Expr)>>>);
+
+impl From<Vec<(String, Expr)>> for FieldDefaults {
+    fn from(of: Vec<(String, Expr)>) -> Self {
+        FieldDefaults((!of.is_empty()).then(|| Box::new(of)))
+    }
+}
+
+impl std::ops::Deref for FieldDefaults {
+    type Target = [(String, Expr)];
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().map_or(&[], |of| of.as_slice())
+    }
+}
+
+impl std::ops::DerefMut for FieldDefaults {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.0.as_mut().map_or(&mut [], |of| of.as_mut_slice())
+    }
+}
+
 /// A named type: a refinement over a scalar (`base` with a `predicate`) or a
 /// structural type such as a record or an enum.
 #[derive(Debug, Clone, PartialEq)]
@@ -1102,7 +1126,7 @@ pub struct TypeDecl {
     pub private_fields: Private,
     /// The default of each field of its outermost record that has one, `width: Int64 = 100`.
     /// A literal that leaves the field out holds it ([`crate::ctor::fill_fields`]).
-    pub field_defaults: Vec<(String, Expr)>,
+    pub field_defaults: FieldDefaults,
     /// The part of a value that `x.length` reads in a clause: the one its
     /// `impl Length` member's result clause states the length equals, so
     /// `where value == self.data.length` gives `data.length`. `None` without

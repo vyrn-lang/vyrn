@@ -434,7 +434,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         written: None,
         sum: None,
         limit: None,
-        field_defaults: Vec::new(),
+        field_defaults: crate::ast::FieldDefaults::default(),
         released: false,
         library: None,
         name: name.into(),

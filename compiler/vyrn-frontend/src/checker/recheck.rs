@@ -690,7 +690,7 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
         let _ = h.write_str(&unplaced(annotations));
     }
     if !field_defaults.is_empty() {
-        let _ = h.write_str(&unplaced(field_defaults));
+        let _ = h.write_str(&unplaced(&&**field_defaults));
     }
 }
 

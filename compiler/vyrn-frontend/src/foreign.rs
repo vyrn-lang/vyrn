@@ -216,7 +216,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         written: None,
         sum: None,
         limit: None,
-        field_defaults: Vec::new(),
+        field_defaults: crate::ast::FieldDefaults::default(),
         released: false,
         library: None,
         line,

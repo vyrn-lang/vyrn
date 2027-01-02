@@ -4436,7 +4436,7 @@ impl<'a> Checker<'a> {
     /// field's type, which keeps the field's rule. A constant reads no
     /// name, so it means the same in every literal that takes it.
     fn check_field_defaults(&self, t: &TypeDecl, fields: &[Field]) -> Result<(), Diagnostic> {
-        for (field, value) in &t.field_defaults {
+        for (field, value) in t.field_defaults.iter() {
             let Some(f) = fields.iter().find(|f| f.name == *field) else {
                 continue;
             };
@@ -4446,7 +4446,7 @@ impl<'a> Checker<'a> {
                     cerr!(line, FieldDefaultConstant, field).at(col, end.1.saturating_sub(1))
                 );
             }
-            let of = |n: &str| (self.types.get(n)).map(|(_, d)| d.field_defaults.as_slice());
+            let of = |n: &str| (self.types.get(n)).map(|(_, d)| &*d.field_defaults);
             let mut within = vec![(t.name.clone(), field.clone())];
             if !crate::ctor::complete(&mut value.clone(), &of, &mut within) {
                 return Err(cerr!(line, FieldDefaultEndless, field, name = &t.name)

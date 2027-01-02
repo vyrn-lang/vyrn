@@ -666,7 +666,7 @@ fn push_node(
         let doc = doc_in(docs, &m);
         let default = of.zip(ts.first()).and_then(|(d, t)| {
             let mut e = (d.field_defaults.iter().find(|(f, _)| *f == m))?.1.clone();
-            let given = |n: &str| types.get(n).map(|d| d.field_defaults.as_slice());
+            let given = |n: &str| types.get(n).map(|d| &*d.field_defaults);
             let ends =
                 crate::ctor::complete(&mut e, &given, &mut vec![(d.name.clone(), m.clone())]);
             ends.then(|| crate::codec::constant(&e, t, types))?
