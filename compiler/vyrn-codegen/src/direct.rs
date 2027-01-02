@@ -365,16 +365,11 @@ pub fn gen_reach(
 ///
 /// # Errors
 ///
-/// [`GenError::Refused`] when the typed judgment refused the program, whether or not it would
+/// [`GenError::Refused`] when a judgment refused the program, whether or not it would
 /// run, so no engine caches a module for it; [`GenError::Failed`] when a body has no lowering.
 pub fn compile_gen_host(program: &Program) -> Result<Vec<u8>, GenError> {
     let world = vyrn_lower::analyze(program);
-    // The typed judgment's refusals, else the must-use rows: the kernel's
-    // other refusals of a generator's program are not the reader's.
-    let refused = match world.typed_diagnostics() {
-        [] => world.owed_diagnostics(),
-        typed => typed.to_vec(),
-    };
+    let refused = world.stopping();
     match refused.is_empty() {
         true => (compile_inner(program, world, For::Run, &no_translator))
             .map(|made| made.0)

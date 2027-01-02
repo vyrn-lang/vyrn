@@ -278,10 +278,8 @@ pub fn refusals(
 /// Wraps `run`, an engine that compiles and runs a generator, into the engine
 /// a host passes to [`load`], which judges the generator's own program. The
 /// judgments run inside `run`'s compile
-/// (`direct::compile_gen_host`), which refuses the program the typed judgment
-/// refused, or else the program with a must-use row. A program `run` declines
-/// is refused with its must-use rows here, so it is refused whatever serves
-/// it. The kernel's other refusals of a generator's program are not printed.
+/// (`direct::compile_gen_host`), which refuses a program any of them refused. A
+/// program `run` declines is judged here, so it is refused whatever serves it.
 pub fn gen_engine(
     run: impl Fn(&ast::Program, &str, &[ConstVal], &GenInputs<'_>) -> Option<Result<GenOutput, GenError>>
         + Send
@@ -296,7 +294,7 @@ pub fn gen_engine(
 /// The lowering's refusal of a generator's program, which an engine that cannot
 /// run it reports in place of its decline; `None` where the program owes none.
 pub fn gen_refusal(program: &ast::Program) -> Option<GenError> {
-    let owed = crate::analyze(program).owed_diagnostics();
+    let owed = crate::analyze(program).stopping();
     (!owed.is_empty()).then_some(GenError::Refused(owed))
 }
 
