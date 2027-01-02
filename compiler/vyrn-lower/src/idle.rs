@@ -4,8 +4,9 @@
 //! allocate stays, so the program does what it did.
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Type};
-use vyrn_frontend::core::{rows, Arg, Body, Callee, Ctor, Name, Op, Place, Rhs, St, Val};
+use vyrn_frontend::core::{Arg, Body, Callee, Ctor, Name, Op, Place, Rhs, St, Val};
 use vyrn_frontend::effects::{atom, Effect, Effects};
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use crate::decide::{branches, written_if, Known};
 use crate::World;
@@ -31,8 +32,8 @@ pub(crate) fn leave_out_given(world: &World, body: &mut Body, given: Known) {
             f.stmts = ss;
         }
         drop_calls(world, &mut f.stmts, &mut unread);
-        while let Some(n) = unread.pop() {
-            drop_value(world, f, n, &mut unread);
+        while !unread.is_empty() {
+            unread = drop_values(world, f, &unread);
         }
     });
 }
@@ -175,42 +176,80 @@ fn drop_calls(world: &World, ss: &mut Vec<St>, unread: &mut Vec<Name>) {
     });
 }
 
-/// Removes the value `n` of `body` where nothing reads it any more and making and
-/// releasing it do nothing else, and adds the names it was made of to `unread`.
-fn drop_value(world: &World, body: &mut Body, n: Name, unread: &mut Vec<Name>) {
-    // A temporary that only rows of a taken branch store into.
-    let stores = |s: &St| matches!(s, St::Store { place: Place::Name(m), .. } if *m == n);
-    let stored = rows(&body.stmts).filter(|(s, _)| stores(s)).count();
-    if stored > 0 && stored == body.occurrences()[n.index()] as usize {
-        if !body.names[n.index()].heap {
-            unstore(&mut body.stmts, n, unread);
-        }
-        return;
-    }
-    let made = making(&body.stmts, n);
-    let Some(made) = made.filter(|r| makes_only(world, r)) else {
-        return;
-    };
-    let mut releases = 0;
-    for (s, _) in body.stmts.iter().flat_map(St::rows) {
-        releases += u32::from(matches!(s, St::Drop(m, ..) if *m == n));
-    }
-    // Its own row, its releases, and nothing else.
-    if body.occurrences()[n.index()] != 1 + releases
-        || (releases > 0 && !plain(&body.names[n.index()].ty))
-    {
-        return;
-    }
-    unread.extend(names(made));
-    remove(&mut body.stmts, n);
+/// The rows of a frame that give a name its value or release it.
+#[derive(Default)]
+struct Rows<'b> {
+    stores: u32,
+    releases: u32,
+    /// What makes it, where no check stands before it.
+    made: Option<&'b Rhs>,
 }
 
-/// What makes `n`, where no check stands before it.
-fn making(ss: &[St], n: Name) -> Option<&Rhs> {
-    ss.iter().enumerate().find_map(|(i, s)| match s {
-        St::Let(m, rhs) if *m == n => (i == 0 || !matches!(ss[i - 1], St::Check(_))).then_some(rhs),
-        _ => s.lists().find_map(|ss| making(ss, n)),
-    })
+/// Counts in `of` the rows of `ss` that make, store into or release one of its names.
+fn count<'b>(ss: &'b [St], of: &mut QuickMap<Name, Rows<'b>>) {
+    let mut checked = false;
+    for s in ss {
+        let own = std::mem::replace(&mut checked, matches!(s, St::Check(_)));
+        match s {
+            St::Let(n, rhs) if !own => {
+                if let Some(r) = of.get_mut(n) {
+                    r.made = Some(rhs);
+                }
+            }
+            St::Drop(n, ..) => {
+                if let Some(r) = of.get_mut(n) {
+                    r.releases += 1;
+                }
+            }
+            St::Store {
+                place: Place::Name(n),
+                ..
+            } => {
+                if let Some(r) = of.get_mut(n) {
+                    r.stores += 1;
+                }
+            }
+            _ => {}
+        }
+        for inner in s.lists() {
+            count(inner, of);
+        }
+    }
+}
+
+/// Removes each value of `names` that nothing in `body` reads any more, where making and
+/// releasing it do nothing else, and returns the names they were made of. One walk of the
+/// body answers for all of them, so many branches that a constant decides cost no more walks
+/// than one.
+fn drop_values(world: &World, body: &mut Body, names_read: &[Name]) -> Vec<Name> {
+    let mut of: QuickMap<Name, Rows> = (names_read.iter()).map(|n| (*n, Rows::default())).collect();
+    count(&body.stmts, &mut of);
+    let uses = body.occurrences();
+    let (mut stored, mut dropped) = (QuickSet::default(), QuickSet::default());
+    let mut unread = Vec::new();
+    for (n, r) in of {
+        let (uses, name) = (uses[n.index()], &body.names[n.index()]);
+        // A temporary that only rows of a taken branch store into.
+        if r.stores > 0 && r.stores == uses {
+            if !name.heap {
+                stored.insert(n);
+            }
+            continue;
+        }
+        // Its own row, its releases, and nothing else.
+        let unused = uses == 1 + r.releases && (r.releases == 0 || plain(&name.ty));
+        if let Some(made) = r.made.filter(|m| unused && makes_only(world, m)) {
+            unread.extend(names(made));
+            dropped.insert(n);
+        }
+    }
+    if !stored.is_empty() {
+        unstore(&mut body.stmts, &stored, &mut unread);
+    }
+    if !dropped.is_empty() {
+        remove(&mut body.stmts, &dropped);
+    }
+    unread
 }
 
 /// Whether a release of a `ty` only frees memory: no release of the program's own runs.
@@ -265,28 +304,28 @@ fn makes_only(world: &World, rhs: &Rhs) -> bool {
     }
 }
 
-/// Removes the row that makes `n` and every release of it.
-fn remove(ss: &mut Vec<St>, n: Name) {
-    ss.retain(|s| !matches!(s, St::Let(m, _) | St::Drop(m, ..) if *m == n));
+/// Removes the row that makes each of `names` and every release of it.
+fn remove(ss: &mut Vec<St>, names: &QuickSet<Name>) {
+    ss.retain(|s| !matches!(s, St::Let(m, _) | St::Drop(m, ..) if names.contains(m)));
     for s in ss {
-        s.lists_mut().into_iter().for_each(|ss| remove(ss, n));
+        s.lists_mut().into_iter().for_each(|ss| remove(ss, names));
     }
 }
 
-/// Removes every store into `n`, and adds the names stored to `unread`.
-fn unstore(ss: &mut Vec<St>, n: Name, unread: &mut Vec<Name>) {
+/// Removes every store into one of `names`, and adds the names stored to `unread`.
+fn unstore(ss: &mut Vec<St>, names: &QuickSet<Name>, unread: &mut Vec<Name>) {
     let mut checked = false;
     ss.retain_mut(|s| {
         let own = std::mem::replace(&mut checked, matches!(s, St::Check(_)));
         for ss in s.lists_mut() {
-            unstore(ss, n, unread);
+            unstore(ss, names, unread);
         }
         match s {
             St::Store {
                 place: Place::Name(m),
                 value,
                 ..
-            } if *m == n && !own => {
+            } if names.contains(m) && !own => {
                 if let Val::Name(v) = value {
                     unread.push(*v);
                 }

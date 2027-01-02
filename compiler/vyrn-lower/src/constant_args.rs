@@ -8,9 +8,10 @@
 //! that all calls agree with. Sound by induction on a run's steps: the first call that broke
 //! it would be one of these rows.
 
-use vyrn_frontend::ast::{Capability, FnId};
+use vyrn_frontend::ast::{Capability, FnId, Type};
 use vyrn_frontend::core::{rows, Arg, Body, Callee, Ctor, Name, Place, Rhs, St, Target, Val};
 use vyrn_frontend::hash::{QuickMap, QuickSet};
+use vyrn_frontend::types::resolved;
 
 use crate::decide::{assigned, constant, Const};
 use crate::World;
@@ -165,6 +166,10 @@ fn open(
         }
     }
     // A caller without a body here is a module-state initializer or a rule of a type.
+    let decls = world.ownership.proto.types();
+    let takes_fn = |b: &Body| {
+        (b.params.iter()).any(|n| matches!(&*resolved(&b.names[n.index()].ty, decls), Type::Fn(..)))
+    };
     let shown = |f: &FnId| generic.contains(f) || matches!(world.bodies.get(f), Some(Some(_)));
     (bodies.iter())
         .filter(|(f, body)| {
@@ -172,6 +177,7 @@ fn open(
             !body.params.is_empty()
                 && world.called_only.contains(&of)
                 && !hidden.contains(&of)
+                && !takes_fn(body)
                 && world.callers(of).iter().filter(|c| runs(**c)).all(shown)
         })
         .map(|(f, body)| (*f, vec![Given::Open; body.params.len()]))

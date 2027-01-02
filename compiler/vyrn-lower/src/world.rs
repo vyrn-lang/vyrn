@@ -112,7 +112,7 @@ pub struct World {
     private: QuickSet<FnId>,
     /// The declared functions that run only where a call names them: `private`'s, a generic
     /// one, and an `export` of a module whose unreached functions the load drops
-    /// ([`Program::lazy`]). Neither side of a theorem is one, since a build may call it.
+    /// ([`Program::lazy`]). One that takes a function is here too. Neither side of a theorem is one, since a build may call it.
     pub(crate) called_only: QuickSet<FnId>,
     /// The parameters every call gives one constant ([`World::constant_args`]).
     constant_args: OnceLock<crate::constant_args::Fixed>,
@@ -530,25 +530,26 @@ impl World {
                 || f.line == 0
                 || f.name == "main"
                 || f.name.starts_with(RUNTIME_PREFIX)
-                || vyrn_frontend::types::impl_method_member(&f.name).is_some()
-                || f.params.iter().any(fn_param))
+                || vyrn_frontend::types::impl_method_member(&f.name).is_some())
         };
         let dropped = |f: &Function| {
             (f.module.as_ref().zip(program.lazy.as_ref())).is_some_and(|(m, l)| l.contains(&**m))
         };
-        let of = |keep: &dyn Fn(&Function) -> bool| -> QuickSet<FnId> {
-            let kept = |i: &usize| keep(&program.functions[*i]);
-            (0..program.functions.len())
-                .filter(kept)
-                .map(FnId::nth)
-                .collect()
-        };
-        let private = of(&|f| called(f) && !f.exported && f.type_params.is_empty());
-        let mut called_only = of(&|f| {
-            called(f)
-                && (!f.exported || dropped(f))
-                && !vyrn_frontend::loader::called_by_name(&f.name)
-        });
+        let (mut private, mut called_only) = (QuickSet::default(), QuickSet::default());
+        for (i, f) in program.functions.iter().enumerate() {
+            let of_module = !f.exported && f.type_params.is_empty();
+            let named =
+                (!f.exported || dropped(f)) && !vyrn_frontend::loader::called_by_name(&f.name);
+            if !(of_module || named) || !called(f) {
+                continue;
+            }
+            if of_module && !f.params.iter().any(fn_param) {
+                private.insert(FnId::nth(i));
+            }
+            if named {
+                called_only.insert(FnId::nth(i));
+            }
+        }
         for side in program.swaps.iter().flat_map(|s| s.sides) {
             called_only.remove(&side);
         }

@@ -5,6 +5,7 @@
 //! impl an operator calls, and each check a crossing makes. A row it does not know decides
 //! nothing. No arithmetic is folded, because a sum wraps at the width of its type.
 
+use std::sync::Arc;
 use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, NodeId, Program, Type, UnOp};
@@ -33,7 +34,12 @@ pub(crate) enum Const {
 
 /// The names of a frame that hold a constant at the row a walk is at.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Known(QuickMap<Name, Const>);
+pub(crate) struct Known {
+    here: QuickMap<Name, Const>,
+    /// The parameters that hold one in the whole frame, since no row gives them another. They
+    /// stand apart, so a walk that knows nothing else has nothing to forget.
+    always: Arc<QuickMap<Name, Const>>,
+}
 
 /// Whether the constant `c` is a value of `ty` as it stands: a crossing into `ty` checks
 /// nothing and changes nothing.
@@ -107,24 +113,52 @@ pub(crate) fn constant(v: &Val) -> Option<Const> {
 
 impl Known {
     fn forget(&mut self, s: &St) {
-        if !self.0.is_empty() {
-            assigned(s, &mut |n| _ = self.0.remove(&n));
+        if !self.here.is_empty() {
+            assigned(s, &mut |n| _ = self.here.remove(&n));
         }
+    }
+
+    fn of(&self, n: Name) -> Option<&Const> {
+        self.here.get(&n).or_else(|| self.always.get(&n))
     }
 
     /// The constant `v` is.
     pub(crate) fn val(&self, v: &Val) -> Option<Const> {
         match v {
-            Val::Name(n) => self.0.get(n).cloned(),
+            Val::Name(n) => self.of(*n).cloned(),
+            // A text is compared where it stands ([`compared`]), and not copied for it.
+            Val::Lit(Lit::Str(_)) => None,
             Val::Lit(_) => constant(v),
         }
     }
 
-    /// Takes each of `params`, whose constant fits its type, as known from the start of `body`.
+    /// The text that `v` is.
+    fn text<'a>(&'a self, v: &'a Val) -> Option<&'a str> {
+        match v {
+            Val::Lit(Lit::Str(s)) => Some(s),
+            Val::Name(n) => match self.of(*n)? {
+                Const::Text(s) => Some(s),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Takes each of `params` as known in all of `body`, where its constant fits its type and
+    /// no row gives it another value.
     pub(crate) fn start(world: &World, body: &Body, params: &[(Name, Const)]) -> Known {
         let decls = world.ownership.proto.types();
-        let fits = |(n, c): &&(Name, Const)| fits(c, &body.names[n.index()].ty, decls);
-        Known(params.iter().filter(fits).cloned().collect())
+        let mut always: QuickMap<Name, Const> = (params.iter())
+            .filter(|(n, c)| fits(c, &body.names[n.index()].ty, decls))
+            .cloned()
+            .collect();
+        for s in &body.stmts {
+            assigned(s, &mut |n| _ = always.remove(&n));
+        }
+        Known {
+            here: QuickMap::default(),
+            always: always.into(),
+        }
     }
 
     /// Whether the condition `v` holds.
@@ -177,7 +211,7 @@ impl Decide<'_> {
         };
         known.forget(s);
         if let Some(c) = c.filter(|c| fits(c, &body.names[n.index()].ty, self.decls())) {
-            known.0.insert(n, c);
+            known.here.insert(n, c);
         }
     }
 
@@ -263,7 +297,7 @@ impl Decide<'_> {
             if !fits(&c, &body.names[n.index()].ty, self.decls()) {
                 return None;
             }
-            known.0.insert(*n, c);
+            known.here.insert(*n, c);
         }
         match self.run(body, &body.stmts, &mut known, depth + 1)? {
             End::Returns(c) => Some(c),
@@ -281,7 +315,7 @@ impl Decide<'_> {
                     ..
                 } => {
                     self.step(body, s, known, depth);
-                    known.0.get(n)?;
+                    known.of(*n)?;
                     continue;
                 }
                 St::Return { value, .. } => return known.val(value.as_ref()?).map(End::Returns),
@@ -293,7 +327,7 @@ impl Decide<'_> {
                 },
                 St::Block { body, .. } => body,
                 // A function of the program holds nothing to release.
-                St::Drop(n, ..) if matches!(known.0.get(n), Some(Const::Fn(_))) => continue,
+                St::Drop(n, ..) if matches!(known.of(*n), Some(Const::Fn(_))) => continue,
                 St::Switch { on, arms, .. } => &self.arm(body, on, arms, known)?.body,
                 _ => return None,
             };
@@ -331,12 +365,13 @@ fn compared(
 ) -> Option<Const> {
     let holds = op.row().cmp?;
     let [l, r] = vs else { return None };
-    let (a, b) = match (known.val(l)?, known.val(r)?) {
-        (Const::Int(a), Const::Int(b)) => (a, b),
-        (Const::Text(a), Const::Text(b)) if matches!(op, BinOp::Eq | BinOp::NotEq) => {
-            return Some(Const::Bool((a == b) == (op == BinOp::Eq)))
+    if matches!(op, BinOp::Eq | BinOp::NotEq) {
+        if let (Some(a), Some(b)) = (known.text(l), known.text(r)) {
+            return Some(Const::Bool((a == b) == (op == BinOp::Eq)));
         }
-        _ => return None,
+    }
+    let (Const::Int(a), Const::Int(b)) = (known.val(l)?, known.val(r)?) else {
+        return None;
     };
     let ordered = (a >= 0 && b >= 0) || signed(l).or(signed(r)) == Some(true);
     ordered.then(|| Const::Bool(holds.holds(Some(a.cmp(&b)))))
