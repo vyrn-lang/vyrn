@@ -487,7 +487,8 @@ export fn splitRows(d: FileDiff, h: Hunk) -> Array<SplitRow> {
     return out
 }
 
-/// The text after the change with the rows of `h` as they were before it.
+/// The text after the change with the rows of `h` as they were before it. Of a patch, it is
+/// the lines that the patch shows.
 export fn withoutHunk(d: FileDiff, h: Hunk) -> String {
     let mut out: Array<String> = []
     // Whether the line written last has no newline after it.
@@ -678,6 +679,12 @@ fn patchPlace(first: Int64, count: Int64) -> String {
     }
 }
 
+/// A number in a hunk's line. Two of them have a sum.
+fn placeNumber(word: String) -> Option<Int64> {
+    let n = Int64.parse(word)?
+    return if n >= 0 && n <= 4611686018427387903 { Some(n) } else { None }
+}
+
 /// The numbers after `mark` in a hunk's line, `-3,7` as 3 and 7, or None.
 fn placeOf(line: String, mark: String) -> Option<Mark> {
     if let Some(at) = line.indexOf(" " + mark) {
@@ -689,8 +696,8 @@ fn placeOf(line: String, mark: String) -> Option<Mark> {
         } else {
             "1"
         }
-        if let Some(first) = Int64.parse(word.substring(0, comma)) {
-            if let Some(n) = Int64.parse(count) {
+        if let Some(first) = placeNumber(word.substring(0, comma)) {
+            if let Some(n) = placeNumber(count) {
                 return Some(Mark { start: if n == 0 { first + 1 } else { first }, stop: n })
             }
         }
@@ -919,7 +926,7 @@ export fn patchFiles(text: String) -> Array<FileDiff> {
                             to: at,
                             oldFirst: a.start,
                             newFirst: b.start,
-                            skipped: a.start - next,
+                            skipped: if a.start > next { a.start - next } else { 0 },
                             heading: rest.substring(end + 2, rest.byteLength).trim(),
                         })
                         next = a.start + a.stop
@@ -1265,6 +1272,19 @@ test "the file after a hunk cut short is a file of its own" {
     )
     assertEq(read.length, 2)
     assertEq("\{read[0].name} \{read[1].name}", "x n")
+}
+
+test "no line of a hunk has a number below 0, and none are skipped twice" {
+    let head = "--- a/x\n+++ b/x\n"
+    for hunk in [
+        "@@ --9223372036854775808,0 +1 @@\n+a\n",
+        "@@ -9223372036854775807,9 +1 @@\n+a\n",
+        "@@ -1 +1,-5 @@\n-a\n",
+    ] {
+        assertEq(patchFiles(head + hunk)[0].hunks.length, 0)
+    }
+    let back = patchFiles(head + "@@ -9 +9 @@\n-a\n+b\n@@ -1 +1 @@\n-a\n+b\n")[0]
+    assertEq(back.hunks[1].skipped, 0)
 }
 
 test "a header that names nothing, and a letter where a sign belongs, are read past" {
