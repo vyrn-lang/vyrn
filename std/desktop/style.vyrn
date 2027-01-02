@@ -209,8 +209,8 @@ type Compound = {
 
 type Wanted = { name: String, value: Option<String> }
 
-/// `:is(..)` or, if `against`, `:not(..)`.
-type Group = { against: Bool, picks: Array<Compound> }
+/// `:is(..)`, `:where(..)` if it is `light`, or `:not(..)` if it is `against`.
+type Group = { against: Bool, light: Bool, picks: Array<Compound> }
 
 type Declared = { name: String, value: String, urgent: Bool }
 
@@ -677,7 +677,11 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
                         let Some(inner) = compound(one, false) else { return None }
                         picks.push(inner)
                     }
-                    p.groups.push(Group { against: name == "not", picks: picks })
+                    p.groups.push(Group {
+                        against: name == "not",
+                        light: name == "where",
+                        picks: picks,
+                    })
                     i = end
                 } else if known(name) {
                     p.states.push(name)
@@ -691,7 +695,7 @@ fn compound(text: String, child: Bool) -> Option<Compound> {
     return Some(p)
 }
 
-/// How much a compound weighs: ids over classes over tags.
+/// How much a compound weighs: ids over classes over tags. A `:where(..)` weighs nothing.
 fn heft(p: Compound) -> Int64 {
     let mut w = (p.classes.length + p.attrs.length + p.states.length) * 1000
         + (if p.tag == "" { 0 } else { 1 })
@@ -703,7 +707,7 @@ fn heft(p: Compound) -> Int64 {
     for g in p.groups {
         let mut most = 0
         for one in g.picks {
-            if heft(one) > most {
+            if !g.light && heft(one) > most {
                 most = heft(one)
             }
         }
@@ -1834,4 +1838,68 @@ test "any property may be the parent's" {
         "true true true 5.0 true",
     )
     assertEq("\{s.borderColor == around.borderColor}", "false")
+}
+
+/// What the rules `css` give `<p class="a" title="a > b">` in `main`, in a light window of 800 by 600:
+/// what of it is not as it is without them.
+fn looks(css: String) -> String {
+    let mut sheet = Sheet.read([css.copy()])
+    let screen = Screen { wide: 800.0, high: 600.0, dark: false }
+    let mut main = elementOf("main", [])
+    main.states.push("root")
+    let around = sheet.styleOf([main.copy()], Style.of(), screen)
+    let p = elementOf("p", [("class", "a"), ("title", "a > b")])
+    let s = sheet.styleOf([main, p], around, screen)
+    let mut out: Array<String> = []
+    for (name, size) in [("width", s.width.copy()), ("height", s.height.copy())] {
+        if let Some(l) = size {
+            out.push("\{name} \{l.px + l.part * 1000.0}")
+        }
+    }
+    for i in 0..4 {
+        if s.border[i] > 0.0 {
+            out.push(
+                "\{["top", "right", "bottom", "left"][i]} \{s.border[i]} \{tint(s.borderColor)}",
+            )
+        }
+    }
+    if s.back.alpha > 0 {
+        out.push("background \{tint(s.back)}")
+    }
+    for (name, x, usual) in [
+        ("padding", s.padding[3].px, 0.0),
+        ("opacity", s.opacity, 1.0),
+        ("weight", Float64(s.weight), 400.0),
+        ("size", s.size, 16.0),
+        ("line", s.line * s.size, 1.25 * s.size),
+    ] {
+        if x != usual {
+            out.push("\{name} \{x}")
+        }
+    }
+    return "\{String.join(out, ", ")}\{if sheet.refused == [] { "" } else { " refused: \{sheet.refused}" }}"
+}
+
+fn tint(c: Color) -> String { return "\{c.red} \{c.green} \{c.blue}" }
+
+/// Rules and what Chrome makes of them, in two lines for each. To add a case, leave its second line
+/// out and run `PLACES=write node --test web/test/desktop-places.test.mjs`.
+fn cases() -> String {
+    return """
+:where(.a) { width: 1px } p { width: 2px }
+width 2.0
+
+:is(.a) { width: 1px } p { width: 2px }
+width 1.0
+
+p:where(:not(.b), #x) { width: 1px } p { width: 2px }
+width 2.0
+"""
+}
+
+test "a rule gives what Chrome makes of it" {
+    for one in cases().trim().split("\n\n") {
+        let lines = one.split("\n")
+        assertEq("\{lines[0]}\n\{looks(lines[0])}", one)
+    }
 }
