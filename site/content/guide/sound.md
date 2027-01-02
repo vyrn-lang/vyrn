@@ -84,6 +84,48 @@ With `headphones: true` each sound goes through recordings of real ears, so you 
 
 Where the sound is not mixed on a thread of its own, the head is a simple ball, because the recordings take too long there.
 
+## Rooms, walls and doors {#rooms}
+
+A program lists what stands in its world, and the mixer finds out how each sound reaches the listener:
+
+```vyrn
+import { Box } from "std/geometry"
+import { Turn, pose } from "std/graphics/pose"
+import { Mixer } from "std/sound"
+import { Material, Solid, Space } from "std/sound/space"
+
+fn enter(mixer: modify Mixer) -> Solid {
+    let mut space = Space.of()
+    space.add(Box { low: [-5.0, -0.2, 0.0], high: [5.0, 0.0, 8.0] }, Material.wood())
+    space.add(Box { low: [-5.0, 0.0, 8.0], high: [0.0, 3.0, 8.2] }, Material.brick())
+    let door = space.add(
+        Box { low: [0.0, 0.0, 0.0], high: [1.0, 2.1, 0.05] },
+        Material.wood(),
+        pose([0.0, 0.0, 8.0]),
+    )
+    mixer.goThrough(space)
+    return door
+}
+```
+
+The mixer sends rays from the listener's head 20 times a second. They find the ways around corners and through doors, what comes through the walls, and how long the place echoes. You describe no room and set no echo.
+
+Move a solid to open a door. Its box turns around its own zero, which is the hinge here:
+
+```vyrn
+mixer.moveSolid(door, pose([0.0, 0.0, 8.0], Turn.around([0.0, 1.0, 0.0], 90.0)))
+```
+
+A solid is a `Box`, a `Ball`, a `Capsule` or a `Triangle`. Simple shapes are enough: use one box for a wall, and leave out chairs and cups.
+
+A material says what share of low, middle and high tones it takes at each bounce, and what share comes through:
+
+```vyrn
+let glass = Material { soak: [0.25, 0.1, 0.03], pass: [0.003, 0.001, 0.0005] }
+```
+
+The rays run on a thread of their own. In a web page they run in the worker that mixes.
+
 ## Groups {#groups}
 
 A group holds sounds that change together:

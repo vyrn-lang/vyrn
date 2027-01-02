@@ -153,7 +153,7 @@ A sound that plays, or has played.
 ## Mixer
 
 ```vyrn
-type Mixer = { changes: Array<Change>, playing: Map<Int64, Known>, clips: Int64, groups: Array<Bool>, voices: Int64, most: Int64, eared: Bool, engine: Option<Engine>, number: Int64 }
+type Mixer = { changes: Array<Change>, playing: Map<Int64, Known>, clips: Int64, groups: Array<Bool>, voices: Int64, most: Int64, eared: Bool, solids: Int64, engine: Option<Engine>, number: Int64 }
 ```
 
 Plays sounds together. The speakers, or `take`, move it on.
@@ -165,6 +165,10 @@ Whether each group is paused.
 ### `eared: Bool`
 
 Whether the engine has the recordings of ears.
+
+### `solids: Int64`
+
+How many solids the space has.
 
 ### `engine: Option<Engine>`
 
@@ -277,6 +281,24 @@ fn Mixer.listen(modify self: Mixer, head: Pose, headphones: Bool = false, going:
 Says where the listener's head is and where it looks, and how fast it moves. With `headphones`
 each sound goes through recordings of real ears, so front, behind, above and below differ.
 Without, it goes from one speaker to the other.
+
+## Mixer.goThrough
+
+```vyrn
+fn Mixer.goThrough(modify self: Mixer, space: consume Space) -> Unit
+```
+
+Sends the sounds that have a place through `space` from now on: around its corners, through its
+doors and walls, and back from them as an echo. It takes the place of the space before. The echo
+passes the volume of a group and not its effects.
+
+## Mixer.moveSolid
+
+```vyrn
+fn Mixer.moveSolid(modify self: Mixer, solid: Solid, at: Pose) -> Unit
+```
+
+Moves a solid of the space, such as a door that opens.
 
 ## Mixer.start
 

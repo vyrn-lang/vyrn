@@ -70,6 +70,29 @@ fn a_sound_at_a_place_is_heard_from_there() {
     assert!(ahead[0] > behind[0] * 1.2, "{ahead:?} {behind:?}");
 }
 
+/// The mixing thread asks a thread of its own how a sound arrives, and the room's echo is heard.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_closed_room_echoes_and_the_open_air_does_not() {
+    let Some((prints, frames)) = played("sound-rooms", "rooms.vyrn", &[]) else {
+        return;
+    };
+    assert_eq!(prints, "");
+    // How long each noise is louder than a hundredth.
+    let loud: Vec<usize> = (frames.iter().enumerate())
+        .filter(|(_, frame)| frame[0].abs() > 0.01)
+        .map(|(at, _)| at)
+        .collect();
+    let parts: Vec<usize> = (loud.chunk_by(|a, b| b - a < 4800))
+        .map(|part| part[part.len() - 1] - part[0])
+        .collect();
+    let [open, closed] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    assert!(open <= 9600, "{open}");
+    assert!(closed > 14400, "{closed}");
+}
+
 /// The level and length of each part of `samples` that is not silent.
 fn parts(samples: &[f32]) -> Vec<(f32, usize)> {
     (samples.chunk_by(|a, b| a == b))

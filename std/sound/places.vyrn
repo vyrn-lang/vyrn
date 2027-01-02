@@ -199,7 +199,9 @@ impl Ear {
 export type Spot = {
     export at: Vec3,
     export going: Vec3,
-    near: Float32,
+    /// Where it seems to be, which a wall or a door may change.
+    export seems: Vec3,
+    export near: Float32,
     far: Float32,
     export left: Ear,
     export right: Ear,
@@ -218,6 +220,7 @@ impl Spot {
         return Spot {
             at: at,
             going: going,
+            seems: at,
             near: near,
             far: far,
             left: freshEar(),
@@ -231,7 +234,7 @@ impl Spot {
     /// The volume at the head: all of it up to `near`, about half at twice that, and nothing from `far`
     /// on.
     fn loudness(self, head: Vec3) -> Float32 {
-        let d = (self.at - head).length()
+        let d = (self.seems - head).length()
         if d >= self.far { return 0.0 }
         let r = d * d / (self.far * self.far)
         return self.near / max(d, self.near) * (1.0 - r * r)
@@ -247,7 +250,7 @@ impl Spot {
         volume: Float32,
         start: Option<Float32>
     ) -> Float64 {
-        let from = by.head.local(self.at)
+        let from = by.head.local(self.seems)
         let d = from.length()
         let way: Vec3 = if d > 0.001 { from * (1.0 / d) } else { [0.0, 0.0, 1.0] }
         let gain = volume * self.loudness(by.head.at)
@@ -262,7 +265,7 @@ impl Spot {
         self.right.follow(right, !self.aimed, start)
         self.aimed = true
         if d <= 0.001 { return 1.0 }
-        let line = (self.at - by.head.at) * (1.0 / d)
+        let line = (self.seems - by.head.at) * (1.0 / d)
         // Nothing is faster than nine tenths of the speed of sound.
         let least = soundSpeed() * 0.1
         let toward = max(soundSpeed() + by.going.dot(line), least)

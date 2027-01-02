@@ -30,6 +30,7 @@
 
 import { assert, assertEq, panic } from "std/assert"
 import { readUInt, writeUInt } from "std/bytes"
+import { Box } from "std/geometry"
 import { Pose, Turn, pose } from "std/graphics/pose"
 import { Vec3 } from "std/graphics/vector"
 import { float32FromBits } from "std/numbers"
@@ -38,6 +39,9 @@ import {
     sampleAt, silence, weights,
 } from "std/sound/samples"
 import { Ear, Ears, Hearer, Spot, hearer, recorded } from "std/sound/places"
+import { Echoes, Path, Ringing } from "std/sound/echoes"
+import { Found, Look, Rays, Scout, Seen, Shift, Sounding, looked, looks } from "std/sound/rays"
+import { Material, Solid, Space } from "std/sound/space"
 import { Duration } from "std/time/duration"
 
 /// One or two rows of samples, each from -1 to 1, and how many a second has. An empty `right` means
@@ -265,6 +269,11 @@ type Listened = { hearer: Hearer }
 
 type EarsSet = { ears: Ears }
 
+/// The sounds go through another space now.
+type Entered = { scout: any Scout, echoes: any Ringing }
+
+type Shifted = { shift: Shift }
+
 type Louder = { id: Int64, volume: Float32 }
 
 type Faster = { id: Int64, speed: Float64 }
@@ -283,6 +292,8 @@ export to "std/sound/speakers" type Change =
         | Moved
         | Listened
         | EarsSet
+        | Entered
+        | Shifted
         | Louder
         | Faster
         | Stopped
@@ -301,6 +312,8 @@ export type Mixer = {
     most: Int64,
     /// Whether the engine has the recordings of ears.
     eared: Bool,
+    /// How many solids the space has.
+    solids: Int64,
     /// What makes the sound if no other thread does.
     engine: Option<Engine>,
     /// The number the speakers know it by, or 0 before they first play it.
@@ -334,6 +347,7 @@ impl Mixer {
             voices: 0,
             most: most,
             eared: false,
+            solids: 0,
             engine: None,
             number: 0,
         }
@@ -450,6 +464,24 @@ impl Mixer {
         } })
     }
 
+    /// Sends the sounds that have a place through `space` from now on: around its corners, through its
+    /// doors and walls, and back from them as an echo. It takes the place of the space before. The echo
+    /// passes the volume of a group and not its effects.
+    fn goThrough(modify self, space: consume Space) {
+        self.solids = space.walls.length
+        self.changes.push(Entered { scout: Rays.of(space.walls), echoes: Echoes.of() })
+    }
+
+    /// Moves a solid of the space, such as a door that opens.
+    fn moveSolid(modify self, solid: Solid, at: Pose) {
+        if solid.n >= self.solids {
+            panic("the solid is of another space")
+        }
+        self.changes.push(Shifted {
+            shift: Shift { n: solid.n, at: pose(usablePlace(at.at), at.turn) },
+        })
+    }
+
     fn start(
         modify self,
         clip: Clip,
@@ -481,6 +513,7 @@ impl Mixer {
             mixed: false,
             loud: 0.0,
             spot: spot,
+            path: [],
         } })
         return Playing { id: self.voices }
     }
@@ -655,6 +688,8 @@ type Voice = {
     loud: Float32,
     /// Its place in the world, or none.
     spot: Array<Spot>,
+    /// Its way through the space, or none.
+    path: Array<Path>,
 }
 
 /// A group. Its volume goes to 0 in a pause, and then its sounds stand still.
@@ -686,6 +721,26 @@ type Live = {
     hearer: Hearer,
     limiter: Limiter,
     turn: Int64,
+    /// The echoes, or none before the mixer has a space.
+    echoes: Array<any Ringing>,
+}
+
+/// The space as the engine knows it. Its own scout says at once how a new sound arrives. Another one
+/// looks around, here or on a thread of its own.
+type Around = {
+    scout: any Scout,
+    /// What the last look found.
+    last: Array<Found>,
+    /// Where the sounds were that it was asked for.
+    asked: Array<Sounding>,
+    /// What the next look has to hear first.
+    entered: Array<any Scout>,
+    shifts: Array<Shift>,
+    /// What moved and `scout` has not heard of yet.
+    moved: Array<Shift>,
+    /// Blocks since the last look, and whether its answer has not come yet.
+    since: Int64,
+    waits: Bool,
 }
 
 export to "std/sound/speakers" type Engine = {
@@ -694,6 +749,12 @@ export to "std/sound/speakers" type Engine = {
     taps: Array<Float32>,
     most: Int64,
     ears: Ears,
+    /// The space, or none.
+    around: Array<Around>,
+    /// What looks around, if no other thread does.
+    looker: Array<any Scout>,
+    /// Whether another thread does.
+    export away: Bool,
     /// The sounds that ended since somebody last asked.
     export ended: Array<Int64>,
 }
@@ -709,6 +770,7 @@ impl Engine {
             hearer: hearer(),
             limiter: Limiter.of(),
             turn: 0,
+            echoes: [],
         }
         return Engine {
             rows: [],
@@ -716,6 +778,9 @@ impl Engine {
             taps: weights(),
             most: most,
             ears: Ears.none(),
+            around: [],
+            looker: [],
+            away: false,
             ended: [],
         }
     }
@@ -741,19 +806,31 @@ impl Engine {
             Started(voice) => {
                 self.live.voices.push(voice)
                 self.live.turn = 0
+                self.enters(self.live.voices.length - 1)
             },
             Moved(id, at, going) => {
                 if let Some(i) = self.find(id) {
                     if self.live.voices[i].spot.length == 0 {
                         self.live.voices[i].spot = [Spot.of(at, going, 1.0, 100.0)]
+                        self.enters(i)
                     } else {
                         self.live.voices[i].spot[0].at = at
                         self.live.voices[i].spot[0].going = going
+                        if self.live.voices[i].path.length == 0 {
+                            self.live.voices[i].spot[0].seems = at
+                        }
                     }
                 }
             },
             Listened(by) => { self.live.hearer = by },
             EarsSet(ears) => { self.ears = ears },
+            Entered(scout, echoes) => self.enter(scout, echoes),
+            Shifted(shift) => {
+                if self.around.length > 0 {
+                    self.around[0].moved.push(shift)
+                    self.around[0].shifts.push(shift)
+                }
+            },
             Louder(id, volume) => {
                 if let Some(i) = self.find(id) { self.live.voices[i].volume = volume }
             },
@@ -766,6 +843,122 @@ impl Engine {
                     self.live.voices[i].fadeBy = if blocks < 1.0 { 1.0 } else { 1.0 / blocks }
                 }
             },
+        }
+    }
+
+    fn enter(modify self, scout: consume any Scout, echoes: consume any Ringing) {
+        if self.around.length == 0 {
+            self.live.echoes = [echoes]
+            self.around = [Around {
+                scout: scout.copy(),
+                last: [],
+                asked: [],
+                entered: [scout],
+                shifts: [],
+                moved: [],
+                since: pause(1),
+                waits: false,
+            }]
+            for i in 0..self.live.voices.length { self.enters(i) }
+            return
+        }
+        self.around[0].scout = scout.copy()
+        self.around[0].last = []
+        self.around[0].entered = [scout]
+        self.around[0].shifts = []
+        self.around[0].moved = []
+        self.around[0].since = pause(1)
+    }
+
+    /// Gives a sound with a place its way, as well as it is known before a look: straight or through the
+    /// walls, with the echo of what is nearest to it.
+    fn enters(modify self, i: Int64) {
+        if self.around.length == 0 || self.live.voices[i].spot.length == 0 {
+            return
+        }
+        let at = self.live.voices[i].spot[0].at
+        let mut like: Option<Found> = None
+        let mut near: Float32 = 1000000.0
+        for k in 0..self.around[0].last.length {
+            let d = (self.around[0].asked[k].at - at).length()
+            if d < near {
+                near = d
+                like = Some(self.around[0].last[k].copy())
+            }
+        }
+        if self.around[0].moved.length > 0 {
+            self.around[0].scout.shift(self.around[0].moved)
+            self.around[0].moved = []
+        }
+        let tones = self.around[0].scout.straight(at, self.live.hearer.head.at)
+        self.live.voices[i].path = [Path.of(tones, like)]
+        // The next look is soon if the last ones were rare.
+        if self.around[0].since > pause(2) {
+            self.around[0].since = pause(2)
+        }
+    }
+
+    /// Whether the mixer has a space to look around in.
+    fn spaced(self) -> Bool { return self.around.length > 0 }
+
+    /// The next look, if it is time for one.
+    fn ask(modify self) -> Option<Look> {
+        if self.around.length == 0 || self.around[0].waits {
+            return None
+        }
+        // The head itself is asked for too: a sound that starts takes its echo over.
+        let ear = self.live.hearer.head.at
+        let mut sounds = [Sounding { id: 0, at: ear }]
+        for v in self.live.voices {
+            if v.mixed || !v.started {
+                for spot in v.spot { sounds.push(Sounding { id: v.id, at: spot.at }) }
+            }
+        }
+        if self.around[0].since < pause(sounds.length) {
+            return None
+        }
+        self.around[0].since = 0
+        self.around[0].waits = true
+        self.around[0].asked = sounds.copy()
+        let look = Look {
+            ear: ear,
+            sounds: sounds,
+            entered: self.around[0].entered.copy(),
+            shifts: self.around[0].shifts.copy(),
+        }
+        self.around[0].entered = []
+        self.around[0].shifts = []
+        return Some(look)
+    }
+
+    /// Takes in what a look found.
+    fn told(modify self, seen: consume Seen) {
+        if self.around.length == 0 {
+            return
+        }
+        self.around[0].waits = false
+        // What comes from the space before is old.
+        if self.around[0].entered.length > 0 {
+            return
+        }
+        for found in seen.sounds {
+            if let Some(i) = self.find(found.id) {
+                if self.live.voices[i].path.length > 0 {
+                    self.live.voices[i].path[0].told(found)
+                }
+            }
+        }
+        self.live.echoes[0].from(consume seen.sides)
+        self.around[0].last = consume seen.sounds
+    }
+
+    /// Looks around here, if it is time and no other thread does.
+    fn lookHere(modify self) {
+        if self.away {
+            return
+        }
+        if let Some(look) = self.ask() {
+            self.told(looked(self.looker, look))
         }
     }
 
@@ -790,6 +983,10 @@ impl Engine {
         let mut out: Array<Float32> = []
         let before = self.ended.length
         for _ in 0..(n + blockFrames() - 1) / blockFrames() {
+            self.lookHere()
+            if self.around.length > 0 {
+                self.around[0].since += 1
+            }
             block(self.rows, self.live, self.taps, self.ears, self.most, out, self.ended)
         }
         if self.ended.length > before {
@@ -848,6 +1045,12 @@ fn streamOf(source: consume any Source) -> Row {
         source: [source],
         converter: if rate == mixerRate() { [] } else { [Converter.of(rate, mixerRate())] },
     }
+}
+
+/// Blocks between two looks that ask for `sounds` sounds, the head among them: few while nothing plays.
+fn pause(sounds: Int64) -> Int64 {
+    let often = if sounds > 1 { looks() } else { 2 }
+    return mixerRate() / blockFrames() / often
 }
 
 /// Whether the sounds of a group stand still.
@@ -909,7 +1112,16 @@ fn block(
         let clip = live.voices[i].clip
         let bus = live.voices[i].group
         let ends = if live.voices[i].spot.length > 0 {
-            placed(rows[clip], live.voices[i], live.buses[bus], live.hearer, ears, taps, piece)
+            placed(
+                rows[clip],
+                live.voices[i],
+                live.buses[bus],
+                live.hearer,
+                ears,
+                live.echoes,
+                taps,
+                piece,
+            )
         } else {
             sounded(rows[clip], live.voices[i], live.buses[bus], taps, piece)
         }
@@ -922,11 +1134,18 @@ fn block(
     if over {
         live.voices = live.voices.filter(v -> v.clip >= 0)
     }
+    let mut left = silence(blockFrames())
+    let mut right = silence(blockFrames())
+    if live.echoes.length > 0 {
+        live.echoes[0].ring(live.hearer.head, left, right)
+        addTo(live.buses[0].left, left, 1.0, 1.0)
+        addTo(live.buses[0].right, right, 1.0, 1.0)
+        wipe(left)
+        wipe(right)
+    }
     for b in 1..live.buses.length {
         group(live.buses, b)
     }
-    let mut left = silence(blockFrames())
-    let mut right = silence(blockFrames())
     for e in 0..live.buses[0].effects.length {
         affect(live.buses[0], e)
     }
@@ -1031,9 +1250,11 @@ fn placed(
     bus: modify Bus,
     by: Hearer,
     ears: Ears,
+    echoes: modify Array<any Ringing>,
     taps: Array<Float32>,
     piece: modify Array<Float32>,
 ) -> Bool {
+    for k in 0..v.path.length { v.spot[0].seems = v.path[0].seems(v.spot[0].at) }
     let softly = v.repeat || row.source.length > 0
     // A sound that plays already goes on as loud as it was.
     let start: Option<Float32> = if v.started || softly { Some(v.gain) } else { None }
@@ -1041,20 +1262,27 @@ fn placed(
     v.started = true
     let fade = faded(v)
     // What nobody hears goes on at its own speed, without the Doppler effect.
-    let heard = v.spot[0].left.hears() || v.spot[0].right.hears()
+    let sent = bus.now * v.spot[0].near * (if v.mixed { v.volume } else { 0.0 })
+    let rings = v.path.length > 0 && (sent > 0.0 || v.path[0].rings())
+    let heard = rings || v.spot[0].left.hears() || v.spot[0].right.hears()
     let step = if heard { v.speed * higher } else { v.speed }
     let end = v.at + step * 64.0
     feed(row, taps, Int64(v.at) - 128, Int64(end) + 16)
     if heard {
         let base = v.at - Float64(row.first)
+        read(piece, row, base, step, v.repeat, v.spot[0].left)
+        if v.path.length > 0 {
+            v.path[0].reach(piece, echoes[0], sent, (fade, v.fade))
+        }
         if by.headphones {
-            read(piece, row, base, step, v.repeat, v.spot[0].left)
             v.spot[0].left.pass(piece, ears)
             addTo(bus.left, piece, v.spot[0].left.wasGain * fade, v.spot[0].left.gain * v.fade)
             read(piece, row, base, step, v.repeat, v.spot[0].right)
+            if v.path.length > 0 {
+                v.path[0].reachRight(piece)
+            }
             v.spot[0].right.pass(piece, ears)
         } else {
-            read(piece, row, base, step, v.repeat, v.spot[0].left)
             addTo(bus.left, piece, v.spot[0].left.wasGain * fade, v.spot[0].left.gain * v.fade)
         }
         addTo(bus.right, piece, v.spot[0].right.wasGain * fade, v.spot[0].right.gain * v.fade)
@@ -1128,6 +1356,62 @@ test "a sound to the left is louder there, and it is silent from far on" {
     let away = mixer.take(4800)
     assertEq(away[9000], 0.0)
     assert(mixer.isPlaying(bird))
+}
+
+/// A closed room from -2 to 2 and 3 high, whose north wall has a gap of 1 m at `x` from 0 to 1.
+fn room() -> Space {
+    let mut space = Space.of()
+    let walls: Array<Box<Float32, 3>> = [
+        Box { low: [-8.0, -0.2, -3.0], high: [8.0, 0.0, 10.0] },
+        Box { low: [-8.0, 3.0, -3.0], high: [8.0, 3.2, 10.0] },
+        Box { low: [-2.2, 0.0, -2.2], high: [-2.0, 3.0, 2.0] },
+        Box { low: [2.0, 0.0, -2.2], high: [2.2, 3.0, 2.0] },
+        Box { low: [-2.2, 0.0, -2.2], high: [2.2, 3.0, -2.0] },
+        Box { low: [-8.0, 0.0, 2.0], high: [0.0, 3.0, 2.2] },
+        Box { low: [1.0, 0.0, 2.0], high: [8.0, 3.0, 2.2] },
+    ]
+    for wall in walls { space.add(wall, Material.brick()) }
+    return space
+}
+
+test "a wall muffles a sound, and a door that opens lets it in from its side" {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(noise(48000))
+    let mut space = room()
+    let door = space.add(
+        Box { low: [0.0, 0.0, 0.0], high: [1.0, 3.0, 0.2] },
+        Material.brick(),
+        pose([0.0, 0.0, 2.0]),
+    )
+    mixer.goThrough(space)
+    mixer.listen(pose([-1.0, 1.5, 0.0]))
+    // It is ahead, behind the wall.
+    mixer.playAt(clip, [-1.0, 1.5, 4.0], repeat: true)
+    mixer.take(96000)
+    let (shut, _) = strengths(mixer.take(48000))
+    mixer.moveSolid(door, pose([0.0, 0.0, 2.0], Turn.around([0.0, 1.0, 0.0], -90.0)))
+    mixer.take(96000)
+    let (left, right) = strengths(mixer.take(48000))
+    assert(left > shut * 5.0)
+    assert(left > right)
+    mixer.moveSolid(door, pose([0.0, 0.0, 2.0]))
+    mixer.take(96000)
+    let (again, _) = strengths(mixer.take(48000))
+    assert(again < left * 0.2)
+}
+
+test "a closed room rings after a short sound, and the open air does not" {
+    for (walls, rings) in [(room(), true), (Space.of(), false)] {
+        let mut mixer = Mixer.of()
+        let clip = mixer.add(noise(960))
+        mixer.goThrough(walls.copy())
+        mixer.listen(pose([-1.0, 1.5, 0.0]))
+        mixer.take(4800)
+        mixer.playAt(clip, [1.0, 1.5, 0.0])
+        mixer.take(4800)
+        let (left, _) = strengths(mixer.take(4800))
+        assertEq(left > 0.01, rings)
+    }
 }
 
 test "a listener that turns round hears the sound on the other side" {

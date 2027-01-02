@@ -1,4 +1,4 @@
-// The speakers of a page in headless Chrome: `steps.vyrn` and `places.vyrn` of `compiler/vyrn-cli/tests/sound`, with
+// The speakers of a page in headless Chrome: `steps.vyrn`, `places.vyrn` and `rooms.vyrn` of `compiler/vyrn-cli/tests/sound`, with
 // the worker that mixes and without it. The worklet sends each block it plays to the page too, which is what a user hears.
 //
 // Needs the release `vyrn` (`cargo build --release -p vyrn-cli`) and Chrome, at `$CHROME` or its usual place.
@@ -29,6 +29,7 @@ const served = {
   "/vyrn-sound.js": await script("vyrn-sound.js"),
   "/steps.wasm": await built("steps"),
   "/places.wasm": await built("places"),
+  "/rooms.wasm": await built("rooms"),
 };
 await rm(scratch, { recursive: true });
 
@@ -64,7 +65,16 @@ async function play(worker, name) {
     sounds.at(-1)[0] += l;
     sounds.at(-1)[1] += r;
   }
-  return { stdout, levels, sounds };
+  // How long each sound is louder than a hundredth.
+  const lengths = [];
+  let last = -Infinity, first = 0;
+  for (const [from, left] of blocks) left.forEach((x, i) => {
+    if (Math.abs(x) <= 0.01) return;
+    if (from + i - last > 4800) { first = from + i; lengths.push(0); }
+    last = from + i;
+    lengths[lengths.length - 1] = last - first;
+  });
+  return { stdout, levels, sounds, lengths };
 }
 
 const skip = mayLackChrome();
@@ -77,7 +87,7 @@ if (!skip) {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   await withPage(async ({ goto, run }) => {
     for (const worker of [true, false]) {
-      for (const name of ["steps", "places"]) {
+      for (const name of ["steps", "places", "rooms"]) {
         await goto(`http://127.0.0.1:${server.address().port}/`);
         results[`${name} ${worker}`] = await run(`(${play})(${worker}, "${name}")`);
       }
@@ -115,5 +125,15 @@ test("a sound at a place is heard from there, by recorded ears if a worker mixes
     assert.ok(left[0] > left[1] * 2, `${left}`);
     const more = ahead[0] / behind[0];
     assert.ok(worker ? more > 1.1 : more > 0.9 && more < 1.1, `${more}`);
+  }
+});
+
+test("a closed room echoes and the open air does not, with and without a worker", { skip }, () => {
+  for (const worker of [true, false]) {
+    const { stdout, lengths } = results[`rooms ${worker}`];
+    assert.equal(stdout, "");
+    assert.equal(lengths.length, 2, `${lengths}`);
+    assert.ok(lengths[0] < 9600 * 1.3, `${lengths}`);
+    assert.ok(lengths[1] > 14400, `${lengths}`);
   }
 });

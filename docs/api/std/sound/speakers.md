@@ -6,6 +6,9 @@ A program calls `speakers.play(mixer)` once a frame. That sends what the program
 mixer to a thread of its own, which mixes 20 to 40 ms ahead of what is heard. So the sound goes
 on if a frame takes long.
 
+A third thread looks around in the space of the mixer, if it has one. In a page the worker that mixes
+does that too.
+
 Where no thread can start, as under `vyrn run --profile`, `play` itself mixes 100 ms ahead. A
 frame that takes longer is then heard as a pause.
 

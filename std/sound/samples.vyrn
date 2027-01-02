@@ -1,5 +1,5 @@
 /// The arithmetic of `std/sound` on rows of samples.
-export module to "std/sound/places", "std/sound", "std/sound/speakers", "std/sound/vorbis-packets", "std/sound/flac"
+export module to "std/sound/places", "std/sound/echoes", "std/sound", "std/sound/speakers", "std/sound/vorbis-packets", "std/sound/flac"
 
 import { assert } from "std/assert"
 import { min, pi, sin } from "std/math"

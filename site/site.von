@@ -305,6 +305,7 @@ Site {
                         "simd",
                         "sockets",
                         "sound",
+                        "sound/space",
                         "sound/speakers",
                         "sound/flac",
                         "sound/mp3",

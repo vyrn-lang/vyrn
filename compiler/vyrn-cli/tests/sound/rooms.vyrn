@@ -1,0 +1,49 @@
+// Plays a noise of 200 ms in the open, and then one in a closed room of brick, where it echoes.
+// `all/sound.rs` and `web/test/sound.test.mjs` look at what was heard.
+import { Box } from "std/geometry"
+import { pose } from "std/graphics/pose"
+import { print } from "std/io"
+import { Mixer, Sound } from "std/sound"
+import { Material, Space } from "std/sound/space"
+import { Speakers } from "std/sound/speakers"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+import { noise } from "./noises"
+
+/// A room 6 m wide, 3 m high and 6 m deep.
+fn room() -> Space {
+    let mut space = Space.of()
+    let walls: Array<Box<Float32, 3>> = [
+        Box { low: [-3.2, -0.2, -3.2], high: [3.2, 0.0, 3.2] },
+        Box { low: [-3.2, 3.0, -3.2], high: [3.2, 3.2, 3.2] },
+        Box { low: [-3.2, 0.0, -3.2], high: [-3.0, 3.0, 3.2] },
+        Box { low: [3.0, 0.0, -3.2], high: [3.2, 3.0, 3.2] },
+        Box { low: [-3.0, 0.0, -3.2], high: [3.0, 3.0, -3.0] },
+        Box { low: [-3.0, 0.0, 3.0], high: [3.0, 3.0, 3.2] },
+    ]
+    for wall in walls { space.add(wall, Material.brick()) }
+    return space
+}
+
+fn rooms(speakers: Speakers) {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(noise())
+    mixer.listen(pose([0.0, 1.5, 0.0]))
+    for inside in [false, true] {
+        mixer.goThrough(if inside { room() } else { Space.of() })
+        speakers.play(mixer)
+        await sleep(Duration.millis(200))
+        mixer.playAt(clip, [1.0, 1.5, 1.0])
+        await speakers.finish(mixer)
+        await sleep(Duration.millis(400))
+        speakers.play(mixer)
+    }
+}
+
+fn main() -> Int64 {
+    match Speakers.open() {
+        Ok(speakers) => await rooms(speakers),
+        Err(e) => print(e),
+    }
+    return 0
+}

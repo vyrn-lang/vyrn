@@ -4,20 +4,11 @@
 import { print } from "std/io"
 import { pose } from "std/graphics/pose"
 import { Vec3 } from "std/graphics/vector"
-import { Mixer, Sound } from "std/sound"
+import { Mixer } from "std/sound"
 import { Speakers } from "std/sound/speakers"
 import { sleep } from "std/task"
 import { Duration } from "std/time/duration"
-
-fn noise() -> Sound {
-    let mut seed: UInt64 = 1
-    let mut out: Array<Float32> = []
-    for _ in 0..9600 {
-        seed = seed * 6364136223846793005 + 1442695040888963407
-        out.push(Float32(Int64(seed >> 33) % 2001 - 1000) / 8000.0)
-    }
-    return Sound.mono(48000, out)
-}
+import { noise } from "./noises"
 
 fn places(speakers: Speakers) {
     let mut mixer = Mixer.of()
