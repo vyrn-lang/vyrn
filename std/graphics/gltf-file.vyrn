@@ -1,0 +1,512 @@
+/// The parts of a glTF 2.0 file, for `std/graphics/gltf`: its JSON, and the numbers and pictures that it
+/// names, from one `.glb` file or from a `.gltf` file with others beside it.
+
+import { assert, assertEq } from "std/assert"
+import { readUInt } from "std/bytes"
+import { base64DecodeBytes, urlDecode } from "std/encoding"
+import { ModelRefused } from "std/graphics/model"
+import { float32FromBits } from "std/numbers"
+
+// The names in these records are the format's. What a file has beyond them is left out.
+
+type Buffer = { uri: Option<String>, byteLength: Int64 }
+
+type BufferView = {
+    buffer: Int64,
+    byteOffset: Option<Int64>,
+    byteLength: Int64,
+    byteStride: Option<Int64>,
+}
+
+type SparsePlaces = { bufferView: Int64, byteOffset: Option<Int64>, componentType: Int64 }
+
+type SparseValues = { bufferView: Int64, byteOffset: Option<Int64> }
+
+/// Items that differ from the rest of an accessor: how many, which ones, and what they are.
+type Sparse = { count: Int64, indices: SparsePlaces, values: SparseValues }
+
+type Accessor = {
+    bufferView: Option<Int64>,
+    byteOffset: Option<Int64>,
+    componentType: Int64,
+    normalized: Option<Bool>,
+    count: Int64,
+    type: String,
+    sparse: Option<Sparse>,
+}
+
+export type Primitive = {
+    export attributes: Map<String, Int64>,
+    export indices: Option<Int64>,
+    export material: Option<Int64>,
+    export mode: Option<Int64>,
+}
+
+export type Mesh = { export primitives: Array<Primitive> }
+
+export type Node = {
+    export name: Option<String>,
+    export children: Option<Array<Int64>>,
+    export mesh: Option<Int64>,
+    export skin: Option<Int64>,
+    export matrix: Option<Array<Float32>>,
+    export translation: Option<Array<Float32>>,
+    export rotation: Option<Array<Float32>>,
+    export scale: Option<Array<Float32>>,
+}
+
+export type Skin = { export inverseBindMatrices: Option<Int64>, export joints: Array<Int64> }
+
+export type UsedTexture = { export index: Int64, export texCoord: Option<Int64> }
+
+export type Metal = {
+    export baseColorFactor: Option<Array<Float32>>,
+    export baseColorTexture: Option<UsedTexture>,
+    export metallicFactor: Option<Float32>,
+    export roughnessFactor: Option<Float32>,
+    export metallicRoughnessTexture: Option<UsedTexture>,
+}
+
+export type Material = {
+    export pbrMetallicRoughness: Option<Metal>,
+    export normalTexture: Option<UsedTexture>,
+    export occlusionTexture: Option<UsedTexture>,
+    export emissiveTexture: Option<UsedTexture>,
+    export emissiveFactor: Option<Array<Float32>>,
+    export alphaMode: Option<String>,
+    export alphaCutoff: Option<Float32>,
+    export doubleSided: Option<Bool>,
+}
+
+/// How a picture goes on outside 0 to 1: 33071 is its edge, and any other number starts it again.
+export type Wrap = { export wrapS: Option<Int64> }
+
+export type Texture = { export source: Option<Int64>, export sampler: Option<Int64> }
+
+type Picture = { bufferView: Option<Int64>, uri: Option<String> }
+
+export type Target = { export node: Option<Int64>, export path: String }
+
+export type Channel = { export sampler: Int64, export target: Target }
+
+export type Sampler = {
+    export input: Int64,
+    export output: Int64,
+    export interpolation: Option<String>,
+}
+
+export type Animation = {
+    export name: Option<String>,
+    export channels: Array<Channel>,
+    export samplers: Array<Sampler>,
+}
+
+type Scene = { nodes: Option<Array<Int64>> }
+
+/// The JSON of a file.
+export type Gltf = {
+    buffers: Option<Array<Buffer>>,
+    bufferViews: Option<Array<BufferView>>,
+    accessors: Option<Array<Accessor>>,
+    images: Option<Array<Picture>>,
+    scene: Option<Int64>,
+    scenes: Option<Array<Scene>>,
+    extensionsRequired: Option<Array<String>>,
+    export meshes: Option<Array<Mesh>>,
+    export nodes: Option<Array<Node>>,
+    export skins: Option<Array<Skin>>,
+    export materials: Option<Array<Material>>,
+    export textures: Option<Array<Texture>>,
+    export samplers: Option<Array<Wrap>>,
+    export animations: Option<Array<Animation>>,
+}
+
+/// A file with the bytes of all its buffers in one array. Buffer `i` starts at `starts[i]` and has
+/// `lengths[i]` bytes, which `bytes` holds.
+export type GltfFile = {
+    export json: Gltf,
+    export bytes: Array<UInt8>,
+    starts: Array<Int64>,
+    lengths: Array<Int64>,
+}
+
+/// Numbers in `bytes`: `wide` in each of `count` items, which lie `stride` bytes apart. The last
+/// one ends inside `bytes`. `shares` is whether whole numbers stand for parts of 1.
+export type Numbers = {
+    at: Int64,
+    export count: Int64,
+    wide: Int64,
+    stride: Int64,
+    form: Int64,
+    shares: Bool,
+}
+
+fn refused<T>(place: consume String, why: consume String) -> Result<T, ModelRefused> {
+    return Err(ModelRefused { place: place, why: why })
+}
+
+/// The bytes of a number of the kind `form`, or 0 for none of glTF's.
+fn sizeOf(form: Int64) -> Int64 {
+    return match form {
+        5120 | 5121 => 1,
+        5122 | 5123 => 2,
+        5125 | 5126 => 4,
+        _ => 0,
+    }
+}
+
+/// How many numbers an item of the type `name` has, or 0 for a type that no part of a model uses.
+fn wideOf(name: String) -> Int64 {
+    return match name {
+        "SCALAR" => 1,
+        "VEC2" => 2,
+        "VEC3" => 3,
+        "VEC4" => 4,
+        "MAT4" => 16,
+        _ => 0,
+    }
+}
+
+/// The item `i` of the list that the file calls `place`.
+export fn item<T>(list: Option<Array<T>>, i: Int64, place: String) -> Result<T, ModelRefused> {
+    if let Some(xs) = list {
+        if i >= 0 && i < xs.length {
+            return Ok(xs[i].copy())
+        }
+    }
+    return refused("\{place}[\{i}]", "the file has no such item")
+}
+
+/// The JSON of `text`, if the file needs nothing that is not read.
+fn jsonOf(text: String) -> Result<Gltf, ModelRefused> {
+    let read = fromJson<Gltf>(text)
+    if let Invalid(issues) = read {
+        return refused("json \{issues[0].path}", issues[0].message())
+    }
+    let Valid(json) = read else { return refused("json", "it is not read") }
+    for needs in json.extensionsRequired ?? [] {
+        // Smaller numbers for places and directions are read for every file.
+        if needs != "KHR_mesh_quantization" {
+            return refused("extensionsRequired", "\{needs} is not read")
+        }
+    }
+    return Ok(json)
+}
+
+/// Whether the bytes are a `.glb` file, in which everything lies. Otherwise they may be JSON.
+fn isGlb(bytes: Array<UInt8>) -> Bool {
+    return bytes.length >= 20 && readUInt<32>(bytes, 0) == 0x4654_6c67
+}
+
+/// The bytes of the JSON in a file, and where the first buffer of a `.glb` starts.
+fn jsonPart(bytes: Array<UInt8>) -> Result<(Int64, Int64), ModelRefused> {
+    let version = readUInt<32>(bytes, 4)
+    if version != 2 {
+        return refused("file", "its version is \{version}, and 2 is read")
+    }
+    let size = Int64(readUInt<32>(bytes, 12))
+    if size > bytes.length - 20 || readUInt<32>(bytes, 16) != 0x4e4f_534a {
+        return refused("file", "it ends inside its JSON")
+    }
+    let from = 28 + size
+    return Ok((size, if from > bytes.length { bytes.length } else { from }))
+}
+
+/// The JSON of a file alone, without the bytes it names.
+export fn gltfJson(bytes: Array<UInt8>) -> Result<Gltf, ModelRefused> {
+    if !isGlb(bytes) {
+        return jsonOf(String.fromBytesOr(bytes.copy(), ""))
+    }
+    let (size, _) = jsonPart(bytes)?
+    return jsonOf(String.fromBytesOr(bytes.slice(20, 20 + size), ""))
+}
+
+/// The bytes that a link of the file stands for: what it spells itself, or the file `beside` it.
+fn linked(
+    uri: String,
+    place: String,
+    beside: fn(String) -> Option<Array<UInt8>>,
+) -> Result<Array<UInt8>, ModelRefused> {
+    if uri.startsWith("data:") {
+        let parts = uri.split(";base64,")
+        if parts.length != 2 {
+            return refused(place.copy(), "its bytes are not written in base64")
+        }
+        let Some(bytes) = base64DecodeBytes(parts[1]) else {
+            return refused(place.copy(), "its base64 is damaged")
+        }
+        return Ok(bytes)
+    }
+    let name = urlDecode(uri) ?? uri.copy()
+    let Some(bytes) = beside(name) else {
+        return refused(place.copy(), "the file \{name} is not there")
+    }
+    return Ok(bytes)
+}
+
+/// Opens a file and the ones it names, which `beside` reads.
+export fn opened(
+    file: consume Array<UInt8>,
+    beside: fn(String) -> Option<Array<UInt8>>,
+) -> Result<GltfFile, ModelRefused> {
+    let json = gltfJson(file)?
+    let mut bytes = file
+    let mut inside = -1
+    if isGlb(bytes) {
+        let (_, from) = jsonPart(bytes)?
+        inside = from
+    }
+    let mut starts: Array<Int64> = []
+    let mut lengths: Array<Int64> = []
+    let glb = bytes.length
+    for i in 0..(json.buffers ?? []).length {
+        let buffer = item(json.buffers, i, "buffers")?
+        let place = "buffers[\{i}]"
+        let mut room = glb - inside
+        if let Some(uri) = buffer.uri {
+            starts.push(bytes.length)
+            bytes.append(linked(uri, place, beside)?)
+            room = bytes.length - starts[i]
+        } else if i == 0 && inside >= 0 {
+            starts.push(inside)
+        } else {
+            return refused(place.copy(), "it has no bytes")
+        }
+        if buffer.byteLength < 0 || buffer.byteLength > room {
+            return refused(
+                place.copy(),
+                "it has \{room} bytes, and \{buffer.byteLength} are stated",
+            )
+        }
+        lengths.push(buffer.byteLength)
+    }
+    return Ok(GltfFile { json: json, bytes: bytes, starts: starts, lengths: lengths })
+}
+
+/// Bytes of a file that lie in its buffers, and how far apart its items are, or 0 for no gaps.
+type Part = { at: Int64, length: Int64, stride: Int64 }
+
+impl GltfFile {
+    fn part(self, i: Int64) -> Result<Part, ModelRefused> {
+        let view = item(self.json.bufferViews, i, "bufferViews")?
+        let place = "bufferViews[\{i}]"
+        if view.buffer < 0 || view.buffer >= self.starts.length {
+            return refused(place.copy(), "the file has no buffer \{view.buffer}")
+        }
+        let from = view.byteOffset ?? 0
+        let room = self.lengths[view.buffer]
+        if from < 0 || view.byteLength < 0 || from > room || view.byteLength > room - from {
+            return refused(place.copy(), "it ends past its buffer")
+        }
+        return Ok(Part {
+            at: self.starts[view.buffer] + from,
+            length: view.byteLength,
+            stride: view.byteStride ?? 0,
+        })
+    }
+
+    /// The items of an accessor, each of `wide` numbers, for what the file calls `role`.
+    fn row(modify self, i: Int64, wide: Int64, role: String) -> Result<Numbers, ModelRefused> {
+        let a = item(self.json.accessors, i, "accessors")?
+        let place = "accessors[\{i}]"
+        let size = sizeOf(a.componentType)
+        if size == 0 || wideOf(a.type) != wide {
+            return refused(
+                place.copy(),
+                "\{role} needs \{wide} numbers in an item, and it has \{a.type}",
+            )
+        }
+        let whole = Numbers {
+            at: 0,
+            count: a.count,
+            wide: wide,
+            stride: size * wide,
+            form: a.componentType,
+            shares: a.normalized ?? false,
+        }
+        let row = match a.bufferView {
+            Some(n) => fits(self.part(n)?, a.byteOffset ?? 0, whole, place)?,
+            None => self.zeros(whole, place)?,
+        }
+        let Some(sparse) = a.sparse else { return Ok(row) }
+        return self.changed(row, sparse, place)
+    }
+
+    /// A row of zeros, which an accessor without bytes stands for.
+    fn zeros(modify self, r: Numbers, place: String) -> Result<Numbers, ModelRefused> {
+        // No byte of the file pays for these, so a small file could ask for any number.
+        if r.count < 0 || r.count > 1 << 24 || self.bytes.length + r.count * r.stride > 1 << 30 {
+            return refused(place.copy(), "it has no bytes for its \{r.count} items")
+        }
+        let mut row = r
+        row.at = self.bytes.length
+        self.bytes.append(Array.filled(row.count * row.stride, UInt8(0)))
+        return Ok(row)
+    }
+
+    /// A copy of `r` in which the items that `s` names are replaced.
+    fn changed(modify self, r: Numbers, s: Sparse, place: String) -> Result<Numbers, ModelRefused> {
+        let one = Numbers { at: 0, count: s.count, wide: 1, stride: 0, form: 0, shares: false }
+        let mut which = one
+        which.form = s.indices.componentType
+        which.stride = sizeOf(which.form)
+        if which.stride == 0 {
+            return refused(place.copy(), "its changed items have no places")
+        }
+        which = fits(self.part(s.indices.bufferView)?, s.indices.byteOffset ?? 0, which, place)?
+        let long = sizeOf(r.form) * r.wide
+        let mut from = one
+        from.wide = r.wide
+        from.form = r.form
+        from.stride = long
+        from = fits(self.part(s.values.bufferView)?, s.values.byteOffset ?? 0, from, place)?
+        let mut row = r
+        row.at = self.bytes.length
+        row.stride = long
+        self.bytes.reserve(r.count * long)
+        for i in 0..r.count {
+            for k in 0..long {
+                self.bytes.push(self.bytes[r.at + i * r.stride + k])
+            }
+        }
+        for i in 0..which.count {
+            let to = wholeAt(self.bytes, which, i, 0)
+            if to < 0 || to >= r.count {
+                return refused(place.copy(), "it changes the item \{to} of \{r.count}")
+            }
+            for k in 0..long {
+                self.bytes[row.at + to * long + k] = self.bytes[from.at + i * from.stride + k]
+            }
+        }
+        return Ok(row)
+    }
+
+    /// The nodes that the file's scene starts from. `None` for every node that no other one carries.
+    fn firstNodes(self) -> Option<Array<Int64>> {
+        let scenes = self.json.scenes.copy()?
+        let at = self.json.scene ?? 0
+        return if at >= 0 && at < scenes.length { scenes[at].nodes.copy() } else { None }
+    }
+
+    /// The pictures' files, in the order of the numbers that a texture names.
+    fn pictures(
+        self,
+        beside: fn(String) -> Option<Array<UInt8>>
+    ) -> Result<Array<Array<UInt8>>, ModelRefused> {
+        let mut all: Array<Array<UInt8>> = []
+        for p in self.json.images ?? [] {
+            let place = "images[\{all.length}]"
+            if let Some(uri) = p.uri {
+                all.push(linked(uri, place, beside)?)
+            } else if let Some(v) = p.bufferView {
+                let part = self.part(v)?
+                all.push(self.bytes.slice(part.at, part.at + part.length))
+            } else {
+                return refused(place.copy(), "it has no bytes")
+            }
+        }
+        return Ok(all)
+    }
+}
+
+/// The row `r` at the byte `skip` of a part that holds all of it.
+fn fits(p: Part, skip: Int64, r: Numbers, place: String) -> Result<Numbers, ModelRefused> {
+    let item = r.stride
+    let stride = if p.stride > 0 { p.stride } else { item }
+    let most = 1 << 32
+    if skip < 0
+            || skip > p.length
+            || r.count < 0
+            || r.count > most
+            || stride > most
+            || stride < item
+            || r.count > 0 && (r.count - 1) * stride + item > p.length - skip {
+        return refused(place.copy(), "it ends past its bytes")
+    }
+    let mut row = r
+    row.at = p.at + skip
+    row.stride = stride
+    return Ok(row)
+}
+
+/// The number `k` of the item `i`.
+export fn numberAt(bytes: Array<UInt8>, r: Numbers, i: Int64, k: Int64) -> Float32 {
+    let at = r.at + i * r.stride
+    return match r.form {
+        5126 => float32FromBits(readUInt<32>(bytes, at + k * 4)),
+        5125 => Float32(readUInt<32>(bytes, at + k * 4)),
+        5123 => share(Int64(readUInt<16>(bytes, at + k * 2)), 65535.0, r.shares),
+        5121 => share(Int64(bytes[at + k]), 255.0, r.shares),
+        5122 => share(signed(Int64(readUInt<16>(bytes, at + k * 2)), 65536), 32767.0, r.shares),
+        _ => share(signed(Int64(bytes[at + k]), 256), 127.0, r.shares),
+    }
+}
+
+fn signed(n: Int64, all: Int64) -> Int64 { return if n * 2 >= all { n - all } else { n } }
+
+fn share(n: Int64, most: Float32, is: Bool) -> Float32 {
+    let x = Float32(n)
+    if !is {
+        return x
+    }
+    return if x < 0.0 - most { -1.0 } else { x / most }
+}
+
+/// The number `k` of the item `i` as a whole one, or -1 if it is not stored as one.
+export fn wholeAt(bytes: Array<UInt8>, r: Numbers, i: Int64, k: Int64) -> Int64 {
+    let at = r.at + i * r.stride
+    return match r.form {
+        5125 => Int64(readUInt<32>(bytes, at + k * 4)),
+        5123 => Int64(readUInt<16>(bytes, at + k * 2)),
+        5121 => Int64(bytes[at + k]),
+        _ => -1,
+    }
+}
+
+fn noFile(name: String) -> Option<Array<UInt8>> { return None }
+
+fn withAccessor(accessor: String) -> Array<UInt8> {
+    // Six bytes: the numbers 1, 2, 3, 4 and the places 2 and 0.
+    return """{"buffers": [{"byteLength": 6, "uri": "data:;base64,AQIDBAIA"}],
+        "bufferViews": [{"buffer": 0, "byteLength": 4}, {"buffer": 0, "byteOffset": 4, "byteLength": 2}],
+        "accessors": [\{accessor}]}""".bytes()
+}
+
+fn itemsOf(accessor: String) -> Result<String, ModelRefused> {
+    let mut file = opened(withAccessor(accessor), noFile)?
+    let r = file.row(0, 1, "a test")?
+    let mut all: Array<Int64> = []
+    for i in 0..r.count {
+        all.push(wholeAt(file.bytes, r, i, 0))
+    }
+    return Ok("\{all}")
+}
+
+fn wholes(accessor: String) -> String {
+    return match itemsOf(accessor) {
+        Ok(all) => all,
+        Err(e) => "\{e}",
+    }
+}
+
+test "the items of an accessor are its bytes, zeros, or either with some changed" {
+    let form = "\"componentType\": 5121, \"type\": \"SCALAR\""
+    let changes = """ "sparse": {"count": 2, "indices": {"bufferView": 1, "componentType": 5121},
+        "values": {"bufferView": 0, "byteOffset": 2}}"""
+    assertEq(wholes("{\{form}, \"bufferView\": 0, \"count\": 4}"), "[1, 2, 3, 4]")
+    assertEq(wholes("{\{form}, \"count\": 3}"), "[0, 0, 0]")
+    assertEq(wholes("{\{form}, \"count\": 3, \{changes}}"), "[4, 0, 3]")
+    assertEq(wholes("{\{form}, \"bufferView\": 0, \"count\": 4, \{changes}}"), "[4, 2, 3, 4]")
+}
+
+test "an accessor that reaches past its bytes is refused" {
+    let form = "\"componentType\": 5121, \"type\": \"SCALAR\""
+    assertEq(
+        wholes("{\{form}, \"bufferView\": 0, \"count\": 5}"),
+        "accessors[0]: it ends past its bytes",
+    )
+    assertEq(
+        wholes("{\{form}, \"count\": 99999999}"),
+        "accessors[0]: it has no bytes for its 99999999 items",
+    )
+}

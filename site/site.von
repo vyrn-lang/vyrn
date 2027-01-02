@@ -281,6 +281,8 @@ Site {
                         "gpu/wgsl",
                         "graphics/scene",
                         "graphics/pose",
+                        "graphics/gltf",
+                        "graphics/gltf-file",
                         "graphics/model",
                         "graphics/transform",
                         "graphics/vector",
