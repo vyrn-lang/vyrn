@@ -1098,9 +1098,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
     /* The C library says of a path that is too long what it says of a missing directory,
        and `createDir` would then make each directory above it. A directory's whole path has
        at most 247 characters, and one past 32,767 has no length here. */
-    WCHAR* w = wide(name);
-    DWORD whole = rc == E_NOENT ? GetFullPathNameW(w, 0, NULL, NULL) : 1;
-    free(w);
+    WCHAR* wname = wide(name);
+    DWORD whole = rc == E_NOENT ? GetFullPathNameW(wname, 0, NULL, NULL) : 1;
+    free(wname);
     if (!whole || whole > 248) rc = E_IO;
 #endif
     free(name);

@@ -25,7 +25,6 @@ fn main() -> Int64 {
     show("removeFile", removeFile(""))
     show("removeDir", removeDir(""))
     show("createDir", createDir(""))
-    show("createDir", createDir("/never"))
     show("fileInfo", fileInfo(""))
     show("listDir", listDir(""))
     print("exists: \{exists("")}")

@@ -38,9 +38,12 @@ A path can be absolute, or relative to the folder where the program is started. 
 If a program works on files or names from strangers, lock it into one folder:
 
 ```console
-$ vyrn run --dir data app.vyrn
-error: `/etc/hosts` is outside the folder this program is locked into
+$ vyrn run --dir site/guide site/guide/files.vyrn
+error: `notes.tmp.txt` is outside the folder this program is locked into
+error: `missing.txt` is outside the folder this program is locked into
 ```
+
+This is the program from above. Its paths still start at the folder where you run it, so they lie outside `site/guide`.
 
 - `..` and links do not lead out of the folder.
 - The program cannot start other programs or call C libraries.
