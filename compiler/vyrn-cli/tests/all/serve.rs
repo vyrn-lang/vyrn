@@ -1318,6 +1318,29 @@ fn the_response_header_map_reaches_the_wire() {
     assert!(raw.contains("\r\nContent-Type: text/plain\r\n"), "{raw}");
 }
 
+/// Every answer says when it was made (RFC 9110, section 6.6.1): a handler's, a refusal
+/// and a stream's.
+#[test]
+fn every_answer_has_its_date() {
+    let s = start_server_on(SSE_SRC, &[]);
+    for (ask, status) in [
+        ("GET /steps HTTP/1.1\r\nHost: localhost", "200"),
+        ("GET /empty HTTP/1.1\r\nHost: localhost", "204"),
+        ("HEAD /live HTTP/1.1\r\nHost: localhost", "200"),
+        ("GET /steps HTTP/1.1\r\nHost: evil.example", "403"),
+        ("GET", "400"),
+    ] {
+        let (line, raw) = request_raw(
+            s.server.port,
+            &format!("{ask}\r\nConnection: close\r\n\r\n"),
+        );
+        assert!(line.contains(status), "{raw}");
+        let dates: Vec<&str> = raw.lines().filter(|l| l.starts_with("Date: ")).collect();
+        assert_eq!(dates.len(), 1, "{raw}");
+        assert!(dates[0].ends_with(" GMT"), "{raw}");
+    }
+}
+
 #[test]
 fn a_304_carries_its_validators_and_neither_body_nor_content_type() {
     let s = start_server_on(HEADER_SRC, &[]);

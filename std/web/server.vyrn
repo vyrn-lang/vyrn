@@ -77,7 +77,7 @@ import { cancel, race, runningTask, settled, sleep, stopTask, timeout } from "st
 import { print, printError } from "std/io"
 import { stringFromBytes } from "std/text"
 import { cli, wantsHelp } from "std/cli"
-import { monotonic } from "std/time"
+import { formatHttp, monotonic, now } from "std/time"
 
 /// Where to listen. `host` is an address of this machine: `127.0.0.1` reaches
 /// it from this machine alone, `0.0.0.0` from the network. Port 0 takes a free
@@ -196,6 +196,22 @@ let mut requests: Int64 = 0
 /// The task that asks silent WebSocket clients whether they are there, 0 while
 /// no socket is open.
 let mut beating: Int64 = 0
+
+/// The second since 1970 that `dated` names in the form of a `Date` header. One text serves
+/// every answer of its second.
+let mut second: Int64 = -1
+
+let mut dated = ""
+
+/// The time of an answer, which every one carries (RFC 9110, section 6.6.1).
+fn today() -> String {
+    let at = now()
+    if second != at / 1000 {
+        second = at / 1000
+        dated = formatHttp(at)
+    }
+    return dated.copy()
+}
 
 /// How many requests each status answered.
 let mut answered: Map<Int64, Int64> = [:]
@@ -493,7 +509,7 @@ fn connection(s: Int64, c: consume String, client: consume ClientAddress) {
             dropOpening(held[h].talk)
             answers(a.line, r.status, "")
             let stays = a.keeps && !stopping
-            open = await send(c, responseBytes(r, a.bare, stays)) && stays
+            open = await send(c, responseBytes(r, today(), a.bare, stays)) && stays
             sent = consume a.rest
             limit = servers[s].limits.idle.copy()
         }
@@ -581,7 +597,7 @@ fn converse(
                 if let Refused(status, text, method, target) = why {
                     answers("\{method} \{target} ->", status, "")
                     let r = Response.text(status, "text/plain", text)
-                    await send(c, responseBytes(r, false, false))
+                    await send(c, responseBytes(r, today(), false, false))
                 }
                 return
             },
@@ -752,7 +768,11 @@ fn respond(
     if let Some(why) = await unwelcome(s, req) {
         let said = counted(line, 403, " (\{why})")
         let r = Response.text(403, "text/plain", "cross-origin request refused")
-        return Some(Answered { bytes: responseBytes(r, bare, keeps), line: said, rest: rest })
+        return Some(Answered {
+            bytes: responseBytes(r, today(), bare, keeps),
+            line: said,
+            rest: rest,
+        })
     }
     if servers[s].front {
         let f = await askSocket(field("front") + field(c) + field(req.method), bytes(target))
@@ -767,7 +787,7 @@ fn respond(
             )
             return Some(Answered {
                 line: counted(line, r.status, " (static)"),
-                bytes: responseBytes(tailed(r, servers[s].tail), bare, keeps),
+                bytes: responseBytes(tailed(r, servers[s].tail), today(), bare, keeps),
                 rest: rest,
             })
         }
@@ -809,7 +829,7 @@ fn respond(
     let stays = keeps && !stopping
     return Some(Answered {
         line: counted(was.line, r.status, ""),
-        bytes: responseBytes(tailed(r, servers[s].tail), bare, stays),
+        bytes: responseBytes(tailed(r, servers[s].tail), today(), bare, stays),
         rest: consume was.rest,
     })
 }
@@ -862,7 +882,7 @@ fn validates(name: String) -> Bool {
 fn stream(c: String, id: Int64, r: Response, line: String, bare: Bool) {
     if let Some(first) = answerNext(id) {
         answers(line, r.status, " (stream)")
-        let mut b = streamBytes(r, bare)
+        let mut b = streamBytes(r, today(), bare)
         if bare {
             await send(c, b)
             return
@@ -877,7 +897,7 @@ fn stream(c: String, id: Int64, r: Response, line: String, bare: Bool) {
         }
     } else {
         answers(line, 204, " (stream)")
-        await send(c, responseBytes(Response.bytes(204, "", []), false, false))
+        await send(c, responseBytes(Response.bytes(204, "", []), today(), false, false))
     }
 }
 
@@ -890,7 +910,7 @@ fn socket(s: Int64, h: Handle<Held>, id: Int64, by: Int64, r: Response) {
     let limits = String.fromBytesOr(r.body, "").split(" ")
     let code = CloseCode?(Int64.parse(limits[0]) ?? 0) ?? 1000
     let most = if limits.length > 1 { Int64.parse(limits[1]) ?? 0 } else { 0 }
-    if !await send(c, streamBytes(r, false)) {
+    if !await send(c, streamBytes(r, today(), false)) {
         dropOpening(by)
         return
     }

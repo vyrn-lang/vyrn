@@ -309,9 +309,13 @@ fn serverLine(name: String, code: Int64) -> Bool {
 }
 
 /// The status line of `r`, its content type and its headers, each line ended,
-/// without the ones only the server writes.
-fn opening(r: Response) -> String {
+/// without the ones only the server writes. `date` is the time of the answer, unless the
+/// response has a `Date` of its own, as one that `fetch` gave has.
+fn opening(r: Response, date: String) -> String {
     let mut out = "HTTP/1.1 \{r.status} \{reason(r.status)}\r\n"
+    if isNone(r.header("date")) {
+        out = out + "Date: \{date}\r\n"
+    }
     if r.contentType != "" {
         out = out + "Content-Type: \{r.contentType}\r\n"
     }
@@ -326,10 +330,15 @@ fn opening(r: Response) -> String {
 /// The bytes of the whole response `r`, which says where its connection closes
 /// after it. `bare` is a `HEAD`'s: it is answered with the length of the body and
 /// no body (RFC 9110, section 9.3.2), and a 204 or a 304
-/// with neither (sections 8.6 and 15.4.5).
-export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<UInt8> {
+/// with neither (sections 8.6 and 15.4.5). `date` is as in `opening`.
+export fn responseBytes(
+    r: consume Response,
+    date: String,
+    bare: Bool,
+    keeps: Bool,
+) -> Array<UInt8> {
     let empty = r.status == 204 || r.status == 304
-    let mut head = opening(r)
+    let mut head = opening(r, date)
     if !empty {
         head = head + "Content-Length: \{r.body.length}\r\n"
     }
@@ -346,11 +355,11 @@ export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<U
 /// of events starts with unless the answer is `bare`, as in `responseBytes`. No length:
 /// the stream ends with its connection. A 101's headers stand alone, because WebSocket
 /// frames follow them.
-export fn streamBytes(r: Response, bare: Bool) -> Array<UInt8> {
+export fn streamBytes(r: Response, date: String, bare: Bool) -> Array<UInt8> {
     if r.status == 101 {
-        return bytes(opening(r) + "\r\n")
+        return bytes(opening(r, date) + "\r\n")
     }
-    let mut out = bytes(opening(r) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+    let mut out = bytes(opening(r, date) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
     if !bare {
         out.append(r.body.copy())
     }
@@ -657,25 +666,33 @@ test "a response says its length, and a HEAD has no body" {
         .with("Set-Cookie", "a=1")
         .with("Set-Cookie", "b=2")
     assertEq(
-        String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
+        String.fromBytesOr(responseBytes(r.copy(), "D", false, false), ""),
+        "HTTP/1.1 200 OK\r\nDate: D\r\nContent-Type: text/plain\r\nSet-Cookie: a=1\r\nSet-Cookie: b=2\r\nContent-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assert(
-        String.fromBytesOr(responseBytes(r.copy(), true, false), "")
+        String.fromBytesOr(responseBytes(r.copy(), "D", true, false), "")
             .endsWith("Content-Length: 3\r\nConnection: close\r\n\r\n"),
     )
     let none = Response.bytes(204, "", [])
     assertEq(
-        String.fromBytesOr(responseBytes(none, false, false), ""),
-        "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n",
+        String.fromBytesOr(responseBytes(none, "D", false, false), ""),
+        "HTTP/1.1 204 No Content\r\nDate: D\r\nConnection: close\r\n\r\n",
     )
     assertEq(
-        String.fromBytesOr(responseBytes(Response.text(304, "", "x"), false, true), ""),
-        "HTTP/1.1 304 Not Modified\r\n\r\n",
+        String.fromBytesOr(responseBytes(Response.text(304, "", "x"), "D", false, true), ""),
+        "HTTP/1.1 304 Not Modified\r\nDate: D\r\n\r\n",
     )
     assert(
-        String.fromBytesOr(responseBytes(r.copy(), false, true), "")
+        String.fromBytesOr(responseBytes(r.copy(), "D", false, true), "")
             .endsWith("Content-Length: 3\r\n\r\nhey"),
+    )
+}
+
+test "a response keeps the date it has" {
+    let r = Response.text(204, "", "").with("date", "then")
+    assertEq(
+        String.fromBytesOr(responseBytes(r, "now", false, true), ""),
+        "HTTP/1.1 204 No Content\r\ndate: then\r\n\r\n",
     )
 }
 
@@ -686,20 +703,20 @@ test "only the server writes the lines that frame a response" {
         .with("Connection", "keep-alive").with("Content-Type", "text/html").with("X-A", "1")
     let framed = "Content-Type: text/plain\r\nX-A: 1\r\n"
     assertEq(
-        String.fromBytesOr(responseBytes(r.copy(), false, false), ""),
-        "HTTP/1.1 200 OK\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
+        String.fromBytesOr(responseBytes(r.copy(), "D", false, false), ""),
+        "HTTP/1.1 200 OK\r\nDate: D\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assertEq(
-        String.fromBytesOr(streamBytes(r, false), ""),
-        "HTTP/1.1 200 OK\r\n\{framed}Cache-Control: no-store\r\nConnection: close\r\n\r\nhey",
+        String.fromBytesOr(streamBytes(r, "D", false), ""),
+        "HTTP/1.1 200 OK\r\nDate: D\r\n\{framed}Cache-Control: no-store\r\nConnection: close\r\n\r\nhey",
     )
     let up = Response.text(101, "", "")
         .with("Upgrade", "websocket")
         .with("Connection", "Upgrade")
         .with("Content-Length", "2")
     assertEq(
-        String.fromBytesOr(streamBytes(up, false), ""),
-        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
+        String.fromBytesOr(streamBytes(up, "D", false), ""),
+        "HTTP/1.1 101 Switching Protocols\r\nDate: D\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
     )
 }
 
