@@ -9,7 +9,7 @@
 import { assert, assertEq } from "std/assert"
 import { Damaged, TooLarge, swapped } from "std/bytes"
 import { BitReader, Lowest, first, rest } from "std/bytes/bits"
-import { min } from "std/math"
+import { max, min } from "std/math"
 import { isSome } from "std/option"
 import { monotonic } from "std/time"
 
@@ -434,7 +434,9 @@ fn block(
         + 7 * counts[18] + size(literals, own) + size(distances, far)
     let fixedSize = size(literals, fixed) + size(distances, same)
     let raw = end - start
-    let rawSize = raw * 8 + 40 * (raw / 65535 + 1)
+    // All three start with 3 bits, which no size here counts. A stored block then fills its byte and
+    // states its length in 4 more. Each further one takes 5 bytes.
+    let rawSize = (-(b.count + 3) & 7) + 32 + 8 * raw + 40 * (max(raw - 1, 0) / 65535)
     let final = if last { 1 } else { 0 }
     if rawSize <= ownSize + more && rawSize <= fixedSize + more {
         stored(b, data, start, end, last)
@@ -1202,6 +1204,13 @@ test "data comes back as it was" {
     }
     assert(gzip(bytes("a".repeat(100000))).length < 150)
     assert(gzip(noise(200000)).length < 200100)
+}
+
+test "data that does not compress grows by 5 bytes for each 32 KiB at most" {
+    for n in 0..300 {
+        assert(deflate(noise(n)).length <= n + 5)
+    }
+    assert(deflate(noise(70000)).length <= 70000 + 15)
 }
 
 test "the checksum is the common one" {
