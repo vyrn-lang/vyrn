@@ -173,7 +173,7 @@ fn asked<A: Places>(like: Option<A>, p: Addr, question: Int32, at: Int64, count:
 }
 
 /// Opens a region over `a`, which stays where it is until [`close`].
-export fn open<A: Places>(a: modify A) {
+export to "std/runtime" fn open<A: Places>(a: modify A) {
     a.reset()
     start(addr(a), a.room(), (p, question, at, count) -> {
         let like: Option<A> = None
@@ -182,7 +182,7 @@ export fn open<A: Places>(a: modify A) {
 }
 
 /// Opens a region with an `else` over `a`.
-export fn openElse<A: Places>(a: modify A) {
+export to "std/runtime" fn openElse<A: Places>(a: modify A) {
     open(a)
     store32At(loadAddr(regionWord()) & -256, "Region.orElse", 1)
 }
@@ -190,18 +190,18 @@ export fn openElse<A: Places>(a: modify A) {
 /// Whether a region with an `else` ends with room to spare. Nobody knows before it
 /// has run, so the compiler proves both sides. The emitter runs the first, and the
 /// second where [`allocate`] finds no room.
-export fn attempt() -> Bool {
+export to "std/runtime" fn attempt() -> Bool {
     return loadAddr(regionWord()) != -1
 }
 
 /// The empty `Option` for a value like `like`.
-export fn unset<T>(like: T) -> Option<T> {
+export to "std/runtime" fn unset<T>(like: T) -> Option<T> {
     return None
 }
 
 /// Ends the region of the buffer `r` and every one inside it, with all that was
 /// allocated in it: nothing outside has any of it yet.
-export fn abandon(r: Addr) {
+export to "std/runtime" fn abandon(r: Addr) {
     storeAddr(regionWord(), loadAddrAt(r, "Region.outer"))
     release(loadAddrAt(r, "Region.block"))
 }
@@ -244,7 +244,7 @@ fn start(
 
 /// Ends the region that `word` names, and nothing where it has ended: a `return`
 /// ends it before it frees the allocator.
-export fn close(word: Addr) {
+export to "std/runtime" fn close(word: Addr) {
     if loadAddr(regionWord()) != word {
         return
     }
@@ -320,7 +320,7 @@ fn raise(r: Addr, high: Int64, end: Int64) {
 }
 
 /// `malloc` in a program that uses a region with an allocator.
-export fn allocate(n: Int64) -> Addr {
+export to "std/runtime" fn allocate(n: Int64) -> Addr {
     let r = loadAddr(regionWord()) & -256
     if r == 0 {
         return heapMalloc(n)
@@ -372,7 +372,7 @@ fn settle(r: Addr, at: Int64, count: Int64, high: Int64) {
 }
 
 /// `free` in a program that uses a region with an allocator.
-export fn release(p: Addr) {
+export to "std/runtime" fn release(p: Addr) {
     if p == 0 {
         return
     }

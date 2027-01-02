@@ -1057,6 +1057,7 @@ fn exported_only_to(
 ) -> Rule {
     let importers = importers(to, exporter, importer, opts);
     let target = spoken(importer, exporter, opts);
+    let name = unprefixed(name);
     rule!(ExportedOnlyTo, name, target, importers)
 }
 

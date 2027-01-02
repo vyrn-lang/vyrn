@@ -177,3 +177,20 @@ fn main() -> Int64 {{
         }
     }
 }
+
+/// What the compiler calls to open, fill and end a region takes bare addresses, so no program
+/// can import it.
+#[test]
+fn the_functions_over_addresses_are_closed_to_programs() {
+    let dir = scratch("allocator-doors");
+    for name in ["open", "abandon", "close", "allocate", "release"] {
+        let file = dir.join("door.vyrn");
+        let src = format!(
+            "import {{ {name} }} from \"std/allocators\"\nfn main() -> Int64 {{ return 0 }}\n"
+        );
+        std::fs::write(&file, src).expect("write the program");
+        let (code, _, says) = run(&file);
+        assert_eq!(code, Some(1), "{name}: {says}");
+        assert!(says.contains(&format!("`{name}`")), "{name}: {says}");
+    }
+}
