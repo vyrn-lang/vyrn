@@ -1,0 +1,2 @@
+an_alias_says_what_it_builds.vyrn:11:17: type parameter `N` is both 2 and 3
+an_alias_says_what_it_builds.vyrn:12:12: `area` argument 1 expects Ball<Float64, 2>, found Ball<Int8, 3>

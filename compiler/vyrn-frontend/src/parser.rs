@@ -5214,6 +5214,7 @@ impl<'a> Build<'a> {
         if tag == "template" {
             return Expr::StructLit {
                 id: Id::NEW,
+                alias: None,
                 name: "Template".to_string(),
                 fields: vec![
                     ("parts".to_string(), wrap(parts_lit)),
@@ -5347,6 +5348,7 @@ impl<'a> Build<'a> {
         });
         Expr::StructLit {
             id: Id::NEW,
+            alias: None,
             name,
             fields,
             line,

@@ -10988,10 +10988,7 @@ impl<'a> Builder<'a> {
                 Ok(Rhs::Make(Ctor::Array, vs))
             }
             Expr::StructLit {
-                name,
-                fields,
-                line,
-                id: _,
+                name, fields, line, ..
             } => {
                 let ty = self.ty_of(e).ok();
                 if let Some(to) = &ty {

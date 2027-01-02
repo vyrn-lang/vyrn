@@ -4280,6 +4280,9 @@ pub enum Expr {
     /// `User { name: 1, age: 30 }`.
     StructLit {
         name: String,
+        /// The alias of the record with arguments the program built it by, `Ids` of
+        /// `type Ids = Page<Int64>`: the value takes the arguments the alias writes.
+        alias: Option<String>,
         fields: Vec<(String, Expr)>,
         line: usize,
         id: Id,
@@ -4724,6 +4727,7 @@ impl Expr {
         let fields = parts.into_iter().enumerate();
         Expr::StructLit {
             id: Id::NEW,
+            alias: None,
             name: TUPLE.to_string(),
             fields: fields.map(|(i, e)| (i.to_string(), e)).collect(),
             line,

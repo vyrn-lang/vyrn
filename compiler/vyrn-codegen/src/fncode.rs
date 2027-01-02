@@ -3031,6 +3031,7 @@ impl<'p, 'b> Frame<'_, 'p, 'b> {
 fn record(name: &str, fields: Vec<(&str, Expr)>) -> Expr {
     Expr::StructLit {
         id: Id::NEW,
+        alias: None,
         name: name.to_string(),
         fields: (fields.into_iter())
             .map(|(n, e)| (n.to_string(), e))

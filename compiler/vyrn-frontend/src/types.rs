@@ -952,6 +952,7 @@ pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
     };
     Expr::StructLit {
         id: Id::NEW,
+        alias: None,
         name: "Schema".to_string(),
         fields: vec![
             ("name".to_string(), Expr::str(decl.written())),

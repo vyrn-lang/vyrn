@@ -232,8 +232,12 @@ fn expr(e: &Expr, depth: usize, sp: &Spellings, out: &mut String) {
             out.push(')');
         }
         Expr::StructLit {
-            name: n, fields, ..
+            name: n,
+            alias,
+            fields,
+            ..
         } => {
+            let n = alias.as_ref().unwrap_or(n);
             out.push_str(&format!("{} {{ ", name(n, sp)));
             for (i, (f, v)) in fields.iter().enumerate() {
                 if i > 0 {

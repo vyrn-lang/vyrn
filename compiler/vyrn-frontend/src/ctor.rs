@@ -480,7 +480,7 @@ impl RecordVisit for RecordForms<'_> {
         if !fits {
             return true;
         }
-        let (id, name, line, mut fields) = match std::mem::replace(e, Expr::int(0)) {
+        let (id, name, line, alias, mut fields) = match std::mem::replace(e, Expr::int(0)) {
             Expr::Call {
                 id,
                 name,
@@ -489,15 +489,16 @@ impl RecordVisit for RecordForms<'_> {
                 ..
             } => {
                 let names = open().map(|f| f.name.clone());
-                (id, name, line, names.zip(args).collect())
+                (id, name, line, None, names.zip(args).collect())
             }
-            Expr::Var { id, name, line } => (id, name, line, Vec::new()),
+            Expr::Var { id, name, line } => (id, name, line, None, Vec::new()),
             Expr::StructLit {
                 id,
                 name,
+                alias,
                 fields,
                 line,
-            } => (id, name, line, fields),
+            } => (id, name, line, alias, fields),
             _ => unreachable!("matched above"),
         };
         for f in shape {
@@ -511,6 +512,7 @@ impl RecordVisit for RecordForms<'_> {
         *e = Expr::StructLit {
             id,
             name,
+            alias,
             fields,
             line,
         };
@@ -662,9 +664,9 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
         .map(|f| f.name.to_string())
         .collect();
     let mut build = |e: &mut Expr| match e {
-        Expr::StructLit { name, .. } => {
+        Expr::StructLit { name, alias, .. } => {
             if let Some((r, _)) = record(name) {
-                *name = r;
+                *alias = Some(std::mem::replace(name, r));
             }
         }
         Expr::Call {
@@ -1427,6 +1429,7 @@ fn forwarded_to(
                 .collect();
             let case = Expr::StructLit {
                 id: Id::NEW,
+                alias: None,
                 name: crate::types::decl_name(m).unwrap_or_default().to_string(),
                 fields,
                 line,
@@ -1638,6 +1641,7 @@ fn any_arm(
         });
         let value = Expr::StructLit {
             id: Id::NEW,
+            alias: None,
             name: case.to_string(),
             fields: vec![(crate::any::VALUE.to_string(), Expr::var("@one", line))],
             line,

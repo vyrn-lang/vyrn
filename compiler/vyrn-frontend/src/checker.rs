@@ -6699,6 +6699,7 @@ impl<'a> Checker<'a> {
             Expr::Try { expr, line, id: _ } => self.check_try(expr, *line, scope, fn_ret),
             Expr::StructLit {
                 name,
+                alias,
                 fields,
                 line,
                 id: _,
@@ -6710,7 +6711,15 @@ impl<'a> Checker<'a> {
                     .and_then(|u| Some((u, crate::types::case_named(u, name, self)?)))
                     .filter(|_| !ruled());
                 let want = case.as_ref().map(|(_, m)| m).or(expected);
-                let got = self.check_struct_lit(expr, name, fields, *line, scope, want, fn_ret)?;
+                let got = self.check_struct_lit(
+                    (expr, alias.as_deref()),
+                    name,
+                    fields,
+                    *line,
+                    scope,
+                    want,
+                    fn_ret,
+                )?;
                 Ok(match case {
                     Some((u, _)) if !self.has_open(u) && self.assignable(&got, u) => u.clone(),
                     _ => got,
@@ -7013,10 +7022,11 @@ impl<'a> Checker<'a> {
 
     /// Checks `Name { field: expr, ... }`, solving a generic record's
     /// parameters. An unknown or non-record type, or a field unknown, repeated
-    /// or missing, is [`Checker::judged`].
+    /// or missing, is [`Checker::judged`]. A literal written by an alias of the record takes
+    /// the arguments the alias writes.
     fn check_struct_lit(
         &self,
-        lit: &Expr,
+        (lit, alias): (&Expr, Option<&str>),
         name: &str,
         fields: &[(String, Expr)],
         line: usize,
@@ -7049,6 +7059,21 @@ impl<'a> Checker<'a> {
         // The record's parameters are renamed apart from the enclosing
         // function's, as a callee's are ([`Checker::check_declared_call`]).
         let pairs = self.rename_apart(decl.map_or(&[][..], |d| &d.type_params));
+        // What the alias applies the record to, its own parameters renamed apart too.
+        let applied = (alias.and_then(|a| self.decl(a))).map(|a| {
+            // An alias of a record is the union of it alone.
+            let of = match &a.base {
+                Type::Union(members) if members.len() == 1 => &members[0],
+                of => of,
+            };
+            crate::types::substitute(of, &self.rename_apart(&a.type_params)[..])
+        });
+        if let Some(Type::App(_, args)) = &applied {
+            let fixed = (pairs.iter().zip(args.iter()))
+                .map(|((_, f), arg)| (f.clone(), Bound::from(arg.clone())))
+                .filter(|(_, arg)| !self.mentions_open_param(arg));
+            subst.extend(fixed);
+        }
         // The expected type seeds the solve: a field may not determine its
         // parameter (`[]` for `Array<T>`, or `Handle<T>`, which stores no `T`).
         if !pairs.is_empty() {
@@ -7099,6 +7124,7 @@ impl<'a> Checker<'a> {
                 if let Some(rule) = broken.and_then(|r| r.name) {
                     pred = format!("{rule}: {pred}");
                 }
+                let name = alias.unwrap_or(name);
                 return Err(cerr!(line, RecordFailsPredicate, name, pred));
             }
         }
@@ -7136,7 +7162,16 @@ impl<'a> Checker<'a> {
         if self.recording() {
             self.note_subst(name, &subst, &pairs);
         }
-        Ok(Type::App(Head::Decl(name.into()), args.into()))
+        let built = Type::App(Head::Decl(name.into()), args.into());
+        // An alias may write one parameter twice, `Square<T>` of `Pair<T, T>`.
+        if let Some(applied) = applied {
+            let mut own = HashMap::new();
+            crate::types::solve_param(&applied, &built, &mut own);
+            if crate::types::substitute(&applied, &own) != built {
+                return Err(cerr!(line, Expected, pty = applied, aty = built));
+            }
+        }
+        Ok(built)
     }
 
     /// Checks `expr?` and returns the payload type. `expr`'s type implements
