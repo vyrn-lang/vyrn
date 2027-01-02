@@ -885,6 +885,9 @@ test "a text whose closer repeats its opener ends at that closer" {
         ["sh", "<<'END'\nit's\n END.\nENDS\nEND", "\necho 'c'"],
         ["sh", "<<-END\nit's\n\tEND", "\necho 'c'"],
         ["sh", "<< \"END\"\nit's\nEND", "\necho 'c'"],
+        ["toml", "'''x ' y \" z'''", "\nb = 'c'"],
+        ["toml", "'''\n'\n'''", "\nb = 'c'"],
+        ["cpp", "1'000'000", "; f('c');"],
         ["markdown", "````\n```\n`\n````", "\n`c`"],
         ["markdown", "~~~~\n~~~\n~~~~", "\n`c`"],
     ] {

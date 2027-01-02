@@ -450,7 +450,7 @@ fn nameStop(names: ByteSet, src: String, from: Int64, stop: Int64) -> Int64 {
     return i
 }
 
-/// Where the number that starts at `from` ends: `0x1f`, `1_000`, `2.5e-3`, `10px`.
+/// Where the number that starts at `from` ends: `0x1f`, `1_000`, `1'000`, `2.5e-3`, `10px`.
 fn numberStop(src: String, from: Int64, stop: Int64) -> Int64 {
     let mut i = from
     while i < stop {
@@ -462,7 +462,13 @@ fn numberStop(src: String, from: Int64, stop: Int64) -> Int64 {
             && isInkDigit(src[i + 1])
             && isInkDigit(src[from])
             && !(from + 1 < stop && src[from + 1] == 'x')
-        if !isInkLetter(b) && !isInkDigit(b) && !point && !sign {
+        // With a digit on both sides, a quote opens no text in any language.
+        let apart = b == '\''
+            && i > from
+            && isInkDigit(src[i - 1])
+            && i + 1 < stop
+            && isInkDigit(src[i + 1])
+        if !isInkLetter(b) && !isInkDigit(b) && !point && !sign && !apart {
             break
         }
         i = i + 1
