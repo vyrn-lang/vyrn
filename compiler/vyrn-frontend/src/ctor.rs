@@ -1599,13 +1599,13 @@ fn forwarded_to(
     decl.methods.iter().map(member).collect()
 }
 
-/// What a derivation folds over: each record the type is, its name and its
-/// fields, leaving out a field whose type has one value, as the record's
+/// What a derivation folds over: each record the type is, its linked name, the name its
+/// module wrote, which a derivation reads, and its fields, leaving out a field whose type has one value, as the record's
 /// literal does.
 struct Shape {
     /// Whether a value is matched to tell which case it is.
     union: bool,
-    cases: Vec<(String, Vec<String>)>,
+    cases: Vec<(String, String, Vec<String>)>,
 }
 
 impl Shape {
@@ -1617,11 +1617,12 @@ impl Shape {
             fields.into_iter().map(|f| f.name).collect()
         };
         let cases = match &td.base {
-            t @ Type::Record(_) => vec![(td.name.clone(), stored(t))],
+            t @ Type::Record(_) => vec![(td.name.clone(), td.written().into(), stored(t))],
             t => (crate::types::written_cases(t, types)?.iter())
                 .map(|m| {
                     let name = crate::types::decl_name(m).unwrap_or_default();
-                    (name.to_string(), stored(m))
+                    let written = types.decl(name).map_or(name, TypeDecl::written);
+                    (name.to_string(), written.to_string(), stored(m))
                 })
                 .collect(),
         };
@@ -2009,8 +2010,8 @@ fn derived_member(
     let this = || Expr::var("self", line);
     let that = |o: &str| Expr::var(o, line);
     let body = match &shape.cases[..] {
-        [(name, fields)] if !shape.union => fold(
-            name,
+        [(_, written, fields)] if !shape.union => fold(
+            written,
             0,
             (fields.iter())
                 .map(|f| {
@@ -2059,7 +2060,7 @@ fn derived_member(
             if let (Some(o), Some(c)) = (other.as_deref(), apart) {
                 if c.binders.len() > 1 {
                     let arms = (variants.iter().enumerate())
-                        .map(|(t, (name, fields))| {
+                        .map(|(t, (name, _, fields))| {
                             crate::ast::MatchArm::new(
                                 pattern(name, binders("z", fields)),
                                 crate::ast::ArmBody::Expr(Expr::int(t as i64)),
@@ -2074,13 +2075,13 @@ fn derived_member(
                 }
             }
             let arms = (variants.iter().enumerate())
-                .map(|(t, (name, fields))| {
+                .map(|(t, (name, written, fields))| {
                     let xs = binders("x", fields);
                     let body = match (other.as_deref(), apart) {
-                        (None, _) => fold(name, t, payload(fields, &xs, None)),
+                        (None, _) => fold(written, t, payload(fields, &xs, None)),
                         (Some(o), apart) => {
                             let ys = binders("y", fields);
-                            let same = fold(name, t, payload(fields, &xs, Some(&ys)));
+                            let same = fold(written, t, payload(fields, &xs, Some(&ys)));
                             let mut inner = vec![arm(pattern(name, ys), same)];
                             if let Some(c) = apart {
                                 let tags = [Expr::int(t as i64), Expr::var(that_tag, line)];

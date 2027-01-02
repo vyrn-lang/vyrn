@@ -1,0 +1,15 @@
+// std/regex declares a `Row` of its own, so the link renames one of the two.
+import { Regex } from "std/regex"
+import { assertEq } from "std/assert"
+
+type Row = { a: Int64 }
+type Gap = { b: Int64 }
+type Line = Row | Gap
+
+test "the text says the written name" {
+    let line: Line = Row { a: 2 }
+    assertEq("\{Row { a: 1 }} \{line}", "Row { a: 1 } Row { a: 2 }")
+    assertEq(match Regex.compile("a") { Ok(_) => true, Err(_) => false }, true)
+}
+
+fn main() -> Int64 { return 0 }
