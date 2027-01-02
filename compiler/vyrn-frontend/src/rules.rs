@@ -635,6 +635,11 @@ rules! {
     PredicateCalls { kind, name }
         "{kind} predicate for `{name}` may call only a `-> Bool` function of \
         its own module, passing its binds";
+    PredicateBacktracks { kind, name }
+        "{kind} predicate for `{name}` has a pattern with a backreference, an atomic group or a \
+        possessive repeat: its search can take so long that it stops the program, and a rule \
+        meets text from outside. Write a rule without it, and use `=~` with this pattern in a \
+        function";
     PredicateImpure { name, chain, reason }
         "the predicate for `{name}` is not comptime-pure: it calls {chain}, which {reason}";
     PredicateNotBool { kind, name, pty } "{kind} predicate for `{name}` must be Bool, found {pty}";

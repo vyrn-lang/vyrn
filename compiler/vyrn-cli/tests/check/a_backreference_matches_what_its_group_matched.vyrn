@@ -1,0 +1,17 @@
+import { print } from "std/io"
+import { assert } from "std/assert"
+
+fn doubled(s: String) -> Bool { return s =~ "(\\w+)-\\1" }
+
+fn main() -> Int64 {
+    print("\{doubled("ab-ab")}")
+    return 0
+}
+
+test "a backreference matches its group's text" {
+    assert(doubled("ab-ab"))
+    assert(!doubled("ab-abc"))
+    assert(!doubled("xy-yx"))
+    assert("aaab" =~ "a*+b")
+    assert(!("aaa" =~ "a*+a"))
+}

@@ -1,0 +1,13 @@
+// A search for a backreference can stop the program, so a rule, which meets the text of a
+// request, takes only a pattern that reads each byte once.
+type Doubled = String where value =~ "(\\w+)-\\1"
+
+type Short = String
+    where value.byteLength < 100
+        && value =~ "a*+b"
+
+type Pair = { key: String, text: String } where text =~ "(?>a|ab)c" && key.byteLength > 0
+
+type Plain = String where value =~ "\\w+-\\w+"
+
+fn main() -> Int64 { return 0 }

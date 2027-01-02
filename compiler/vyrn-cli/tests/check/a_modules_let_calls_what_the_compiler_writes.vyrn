@@ -1,9 +1,7 @@
-// The initializer of a module's `let` and the rule of a type link the same runtime modules
-// that a function's body does.
+// The initializer of a module's `let` links the same runtime modules that a function's body does.
 import { assertEq } from "std/assert"
 
 type Config = { a: Option<Int64> }
-type Twice = String where value =~ "(a|b)\\1"
 
 let once = fromJson<Config>("{}")
 let text = toJson(Config { a: Some(3) })
@@ -16,8 +14,6 @@ test "each is ready before the first test" {
     }, 1)
     assertEq(text, "{\"a\":3}")
     assertEq(twice, true)
-    assertEq(Twice?("aa") != None, true)
-    assertEq(Twice?("ab") == None, true)
 }
 
 fn main() -> Int64 { return 0 }

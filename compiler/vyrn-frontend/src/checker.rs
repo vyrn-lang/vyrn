@@ -4634,6 +4634,20 @@ impl<'a> Checker<'a> {
         if !consteval::calls(pred).is_some_and(|cs| cs.into_iter().all(allowed)) {
             return Err(cerr!(t.line, PredicateCalls, kind, name = decl));
         }
+        // A rule meets text from outside, and a search that gives up stops the program.
+        let mut slow = None;
+        crate::ast::each_expr_in(pred, &mut |e| {
+            if let Expr::Binary { op, rhs, line, .. } = e {
+                let slows = matches!(&**rhs, Expr::Str(p, _) if crate::regex::backtracks(p));
+                if *op == BinOp::Match && slows {
+                    slow.get_or_insert(*line);
+                }
+            }
+            true
+        });
+        if let Some(line) = slow {
+            return Err(cerr!(line, PredicateBacktracks, kind, name = decl));
+        }
         let mut scope = Scope::closed();
         for (name, ty) in binds {
             scope[0].insert(

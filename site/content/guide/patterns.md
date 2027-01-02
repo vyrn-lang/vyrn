@@ -44,6 +44,6 @@ The time of a search grows linearly with the length of the text. Patterns with o
 | atomic group | `(?>a+)` |
 | possessive repeat | `a++` |
 
-They are matched by backtracking, and the program stops if the search exceeds a limit of steps. Avoid them in patterns that run on input from users.
+They are matched by backtracking, and the program stops if the search exceeds a limit of steps. Avoid them in patterns that run on input from users. The `where` rule of a type cannot contain them.
 
 [std/regex](/docs/std/regex.html) lists the syntax.
