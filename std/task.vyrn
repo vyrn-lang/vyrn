@@ -460,6 +460,7 @@ type Run = {
     holder: Int64,
     state: Int32,
     watch: Int64,
+    outer: Int64,
 }
 
 /// An operation a task waits on: its id, the task, what the wake delivered (a
@@ -650,6 +651,7 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
         holder: 0,
         state: 2,
         watch: 0,
+        outer: 0,
     })
     running = started
     return was
@@ -657,7 +659,9 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
 
 /// A task `fork` starts with its root `root` over its block `block`, which
 /// runs from here to its first wait: the root calls this before the call's
-/// first step, and `taskForked` after it. Returns the task that ran before.
+/// first step, and `taskForked` after it. A release may fork while its own task
+/// is cancelled, which cancels none of the new task's waits. Returns the task that
+/// ran before.
 fn taskFork(root: Int32, block: Addr) -> Int64 {
     let was = running
     started = started + 1
@@ -671,7 +675,9 @@ fn taskFork(root: Int32, block: Addr) -> Int64 {
         holder: was,
         state: 2,
         watch: 0,
+        outer: cancelling,
     })
+    cancelling = 0
     running = started
     return was
 }
@@ -691,6 +697,10 @@ fn taskHold(id: Int64) {
 fn taskForked(was: Int64, st: Addr) -> Int64 {
     let id = running
     running = was
+    let i = taskAt(id)
+    if i < runs.length {
+        cancelling = runs[i].outer
+    }
     if UAddr(st) < 2 {
         taskEnd(id, Int32(st))
     }

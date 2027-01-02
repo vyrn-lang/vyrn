@@ -6,7 +6,11 @@ export module to "std/database/mysql", "std/database/postgres"
 import {
     Rows, SqlConstraint, SqlError, SqlMismatch, SqlOffline, SqlQuery, SqlRefused, sql, sqlName,
 } from "std/database/sql"
-import { Fault, Line, Place, Speaks, keep, lineOf, seatIn } from "std/database/connection"
+import {
+    Fault, Line, Place, Speaks, keep, lineOf, seatIn, stopSeatIn,
+} from "std/database/connection"
+import { timeout } from "std/task"
+import { Duration } from "std/time/duration"
 
 /// Which queries a value of a database runs: those of its pool, or those of
 /// transaction `change`, which is the `depth`th inside another.
@@ -28,6 +32,39 @@ export to "std/database/postgres", "std/database/mysql" protocol SpeaksSql {
     fn seated(self, s: consume Seat) -> Self
     /// Runs one statement on `line`.
     fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError>
+    /// Tells the server, on a connection of its own, to stop the query that
+    /// runs on the connection it calls `key`.
+    fn stop(consume self, key: consume Array<UInt8>) -> Result<Bool, SqlError>
+}
+
+/// A query whose answer is under way on the connection `key`. If its task is
+/// cancelled, the release tells the server to stop it. That connection closes
+/// with the task, so no query of another task is on it.
+export to "std/database/postgres", "std/database/mysql" type Running<S: SpeaksSql> = {
+    export db: S,
+    export key: Array<UInt8>,
+    export over: Bool,
+}
+
+impl<S: SpeaksSql> Owned for Running<S> {
+    fn release(consume self) {
+        if !self.over && self.key.length > 0 {
+            let _ = fork stopped(self.db.seated(self.db.seat()), self.key.copy())
+        }
+    }
+}
+
+/// Stops the query, or gives up in 10 seconds: nobody waits for it.
+fn stopped<S: SpeaksSql>(db: consume S, key: consume Array<UInt8>) -> Bool {
+    return (await timeout(Duration.seconds(10), fork stoppedInTurn(db, key))).isSuccess()
+}
+
+fn stoppedInTurn<S: SpeaksSql>(
+    db: consume S,
+    key: consume Array<UInt8>,
+) -> Result<Bool, SqlError> {
+    let permit = await stopSeatIn(db.seat().pool)
+    return await db.stop(key)
 }
 
 export to "std/database/postgres", "std/database/mysql" fn faultOf(e: consume SqlError) -> Fault {
@@ -47,7 +84,9 @@ fn errorOf(f: consume Fault) -> SqlError {
     }
 }
 
-fn held<T>(r: consume Result<T, Fault>) -> Result<T, SqlError> {
+export to "std/database/postgres", "std/database/mysql" fn held<T>(
+    r: consume Result<T, Fault>,
+) -> Result<T, SqlError> {
     return match r {
         Ok(x) => Ok(x),
         Err(f) => Err(errorOf(f)),
@@ -55,8 +94,9 @@ fn held<T>(r: consume Result<T, Fault>) -> Result<T, SqlError> {
 }
 
 /// A transaction that runs: its connection, and none while one of its queries
-/// has it.
-type Open = { number: Int64, line: Array<Line> }
+/// has it. `depth` is that of its innermost part that runs: a savepoint undoes all
+/// that came after it, so only the queries of that part may come.
+type Open = { number: Int64, line: Array<Line>, depth: Int64 }
 
 let mut changes: Array<Open> = []
 let mut changesMade: Int64 = 0
@@ -92,7 +132,7 @@ export to "std/database/postgres", "std/database/mysql" fn queried<S: Speaks + S
 ) -> Result<Rows, SqlError> {
     let seat = db.seat()
     if seat.change != 0 {
-        let mut line = taken(seat.change)?
+        let mut line = taken(seat.change, seat.depth)?
         let r = await db.ask(line, q)
         let i = changeAt(seat.change)
         if i >= 0 {
@@ -129,9 +169,13 @@ export to "std/database/postgres", "std/database/mysql" fn changed<S: Speaks + S
     changesMade = changesMade + 1
     let change = Change { number: changesMade }
     let number = change.number
-    changes.push(Open { number: number, line: [line] })
+    changes.push(Open { number: number, line: [line], depth: 1 })
     let done = await work(db.seated(Seat { pool: seat.pool, change: number, depth: 1 }))
-    let mut end = taken(number)?
+    let last = taken(number, 1)
+    if !last.isSuccess() && !done.isSuccess() {
+        return done
+    }
+    let mut end = last?
     // PostgreSQL answers a COMMIT of a failed transaction by undoing it, and
     // calls that no error.
     let failed = end.state == 'E'
@@ -166,13 +210,16 @@ fn partOf<S: Speaks + SpeaksSql, T>(
     let seat = db.seat()
     let depth = seat.depth
     let inner = db.seated(Seat { pool: seat.pool, change: seat.change, depth: depth + 1 })
-    await queried(inner, savepoint("SAVEPOINT", depth))?
+    await queried(db, savepoint("SAVEPOINT", depth))?
+    deepen(seat.change, depth + 1)
     let done = await work(inner)
     let kept = done.isSuccess() && !failedChange(seat.change)
     if !kept {
         await queried(inner, savepoint("ROLLBACK TO SAVEPOINT", depth))?
     }
     await queried(inner, savepoint("RELEASE SAVEPOINT", depth))?
+    // A part that did not get here stays open, and then nothing of the whole holds.
+    deepen(seat.change, depth)
     if done.isSuccess() && !kept {
         return Err(undone())
     }
@@ -193,11 +240,25 @@ fn failedChange(number: Int64) -> Bool {
     return i < 0 || changes[i].line.length == 0 || changes[i].line[0].state == 'E'
 }
 
-/// Takes the connection of transaction `number` for one query.
-fn taken(number: Int64) -> Result<Line, SqlError> {
+/// Says that the innermost part of transaction `number` is the `depth`th.
+fn deepen(number: Int64, depth: Int64) {
+    let i = changeAt(number)
+    if i >= 0 {
+        changes[i].depth = depth
+    }
+}
+
+/// Takes the connection of transaction `number` for one query of its `depth`th part.
+fn taken(number: Int64, depth: Int64) -> Result<Line, SqlError> {
     let i = changeAt(number)
     if i < 0 {
         return Err(SqlRefused { code: "25P01", why: "the transaction has ended" })
+    }
+    if changes[i].depth != depth {
+        return Err(SqlRefused {
+            code: "25001",
+            why: "another part of the transaction has not ended",
+        })
     }
     return match changes[i].line.pop() {
         Some(l) => Ok(l),

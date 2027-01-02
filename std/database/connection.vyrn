@@ -9,6 +9,7 @@ import { urlDecode } from "std/encoding"
 import { Connection, NetError, NetworkFault, Socket } from "std/sockets"
 import { Permit, Permits, permits } from "std/task/permits"
 import { timeout } from "std/task"
+import { stringFromBytes } from "std/text"
 import { monotonic } from "std/time"
 import { TlsConnection } from "std/tls"
 
@@ -83,8 +84,10 @@ impl Inbox {
     }
 }
 
-/// The bytes of `b` from `from` to `to` as text, or "" if the bytes are not UTF-8.
-/// The server says where a text stands, so one past the end of `b` is cut there.
+/// The bytes of `b` from `from` to `to` as text. If they are not UTF-8, as when a
+/// server cuts its message or speaks before it knows the client's encoding, each
+/// byte of no character is a `?`. The server says where a text stands, so one past the
+/// end of `b` is cut there.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" fn textOf(
     b: Array<UInt8>,
     from: Int64,
@@ -94,7 +97,32 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     if from < 0 || end < from {
         return ""
     }
-    return String.fromBytesOr(b.slice(from, end), "")
+    let part = b.slice(from, end)
+    return match stringFromBytes(part) {
+        Ok(s) => s,
+        Err(_) => patched(part),
+    }
+}
+
+/// `b` as text, with a `?` for each byte that is in no character.
+fn patched(b: Array<UInt8>) -> String {
+    let mut out = ""
+    let mut i = 0
+    while i < b.length {
+        let mut size = 1
+        let mut c = "?"
+        for n in 1..5 {
+            if c == "?" && i + n <= b.length {
+                if let Ok(s) = stringFromBytes(b.slice(i, i + n)) {
+                    c = s
+                    size = n
+                }
+            }
+        }
+        out = out + c
+        i = i + size
+    }
+    return out
 }
 
 /// Whether `host` is this machine, or the path of a Unix socket.
@@ -228,12 +256,14 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
 /// each query it has seen. `state` is where the connection stands: `I` outside
 /// a transaction, `T` in one, `E` in one that failed, and 0 while an answer is
 /// under way, so a connection whose answer was cut off is never used again.
+/// `key` is what the server calls the connection, to stop its query by, or empty.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" type Line = {
     export wire: any Wire,
     export came: Inbox,
     export known: Map<String, Int64>,
     export state: UInt8,
     export used: Duration,
+    export key: Array<UInt8>,
 }
 
 /// Why no connection was made: the server's code, or "" if no server
@@ -253,8 +283,15 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     fn works(self, line: modify Line) -> Bool
 }
 
-/// A database's connections that no query uses, and the permits for all.
-type Pool = { place: Result<Place, String>, seats: Permits, idle: Array<Line>, closed: Bool }
+/// A database's connections that no query uses, the permits for all, and as many
+/// for those that stop a query.
+type Pool = {
+    place: Result<Place, String>,
+    seats: Permits,
+    stops: Permits,
+    idle: Array<Line>,
+    closed: Bool,
+}
 
 let mut pools: Array<Pool> = []
 
@@ -263,7 +300,15 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     place: consume Result<Place, String>,
     most: Int64 where value >= 1,
 ) -> Int64 {
-    pools.push(Pool { place: place, seats: permits(most), idle: [], closed: false })
+    pools.push(
+        Pool {
+            place: place,
+            seats: permits(most),
+            stops: permits(most),
+            idle: [],
+            closed: false,
+        },
+    )
     return pools.length - 1
 }
 
@@ -275,6 +320,11 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
         return Err(Fault { code: "", why: "the database was closed" })
     }
     return Ok(await pools[pool].seats.copy().take())
+}
+
+/// Waits until `pool` may open one more connection that stops a query.
+export to "std/database/pool" fn stopSeatIn(pool: Int64) -> Permit {
+    return await pools[pool].stops.copy().take()
 }
 
 /// How long a connection may stay unused before it is tried
@@ -318,7 +368,10 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     }
 }
 
-fn placeOf(pool: Int64) -> Result<Place, Fault> {
+/// Where the connections of `pool` go.
+export to "std/database/postgres", "std/database/mysql" fn placeOf(
+    pool: Int64,
+) -> Result<Place, Fault> {
     return match pools[pool].place {
         Ok(p) => Ok(p.copy()),
         Err(why) => Err(Fault { code: "", why: why.copy() }),
@@ -359,6 +412,7 @@ test "a text of a message that is cut short ends with it" {
     assertEq(textOf(b, 1, 9), "bc")
     assertEq(textOf(b, 9, 12), "")
     assertEq(textOf(b, 2, 1), "")
+    assertEq(textOf([255, '?', 195, 169, 'a', 195], 0, 6), "??éa?")
 }
 
 test "an address is read part by part" {

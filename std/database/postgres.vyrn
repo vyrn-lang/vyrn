@@ -27,7 +27,7 @@
 import { Duration } from "std/time/duration"
 import { assert, assertEq } from "std/assert"
 import { readUIntBig } from "std/bytes"
-import { base64DecodeBytes, base64Encode } from "std/encoding"
+import { base64DecodeBytes, base64Encode, hexEncode } from "std/encoding"
 import { Sha256, hmac, randomBytes, sha256, timingSafeEqual } from "std/crypto"
 import { Listener, NetError } from "std/sockets"
 import {
@@ -35,12 +35,15 @@ import {
     SqlOffline,
     SqlQuery, SqlRefused, SqlText, SqlValue, answered, sql,
 } from "std/database/sql"
-import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/database/pool"
-import { join, timeout } from "std/task"
+import {
+    Running, Seat, SpeaksSql, changed, faultOf, held, queried, seatOf,
+} from "std/database/pool"
+import { cancel, join, sleep, timeout } from "std/task"
+import { stringFromBytes } from "std/text"
 import { monotonic } from "std/time"
 import {
     Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire,
-    parseAddress, textOf,
+    parseAddress, placeOf, textOf,
 } from "std/database/connection"
 
 /// One message of the server: its kind and where its body stands in `came`.
@@ -110,7 +113,11 @@ fn textAt(b: Array<UInt8>, from: Int64) -> String {
     while to < b.length && b[to] != 0 {
         to = to + 1
     }
-    return String.fromBytesOr(b.slice(from, to), "")
+    return textOf(b, from, to)
+}
+
+fn strange() -> SqlError {
+    return SqlOffline("the server does not speak the PostgreSQL protocol")
 }
 
 /// Takes the next message, once the whole of it came.
@@ -119,7 +126,7 @@ fn next(line: modify Line) -> Result<Message, SqlError> {
     online(head)?
     let size = int32At(line.came.bytes, line.came.at + 1)
     if size < 4 {
-        return Err(SqlOffline("the server does not speak the PostgreSQL protocol"))
+        return Err(strange())
     }
     let whole = await line.came.need(line.wire, size + 1)
     online(whole)?
@@ -202,7 +209,11 @@ fn valueAt(b: Array<UInt8>, from: Int64, to: Int64, kind: Int64) -> SqlValue {
         }
         return SqlBytes(out)
     }
-    let s = String.fromBytesOr(b.slice(from, to), "")
+    // A `SET client_encoding` may leave text that is not UTF-8.
+    let part = b.slice(from, to)
+    let Ok(s) = stringFromBytes(part) else {
+        return SqlBytes(part)
+    }
     if kind == 700 || kind == 701 {
         if let Some(x) = Float64.parse(s) {
             return SqlFloat(x)
@@ -347,6 +358,7 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
     let mut cells: Array<SqlValue> = []
     let mut changed = 0
     let mut fault: Option<SqlError> = None
+    let mut listens = false
     while true {
         let came = await next(line)
         // The server says why it closes a connection before it does.
@@ -360,10 +372,10 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
                 for kind in kinds {
                     let size = int32At(line.came.bytes, i)
                     i = i + 4
-                    if size < 0 {
-                        cells.push(SqlNull)
-                    } else if i + size > m.to {
+                    if i > m.to || size > m.to - i {
                         return Err(SqlOffline("the server sent a row that ends early"))
+                    } else if size < 0 {
+                        cells.push(SqlNull)
                     } else {
                         cells.push(valueAt(line.came.bytes, i, i + size, kind))
                         i = i + size
@@ -374,14 +386,21 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
                 let mut i = m.from + 2
                 for _ in 0..int16At(line.came.bytes, m.from) {
                     let name = textAt(line.came.bytes, i)
-                    i = i + name.byteLength + 1
+                    i = i + name.byteLength + 19
+                    if i > m.to {
+                        return Err(strange())
+                    }
                     columns.push(name)
-                    kinds.push(int32At(line.came.bytes, i + 6))
-                    i = i + 18
+                    kinds.push(int32At(line.came.bytes, i - 12))
                 }
             }
             'C' => {
-                changed = changedBy(textAt(line.came.bytes, m.from))
+                let tag = textAt(line.came.bytes, m.from)
+                listens = tag == "LISTEN"
+                changed = changedBy(tag)
+            }
+            'H' => {
+                fault = Some(unread("`COPY .. TO STDOUT`"))
             }
             'E' => {
                 fault = Some(refusal(line.came.bytes, m))
@@ -407,7 +426,21 @@ fn answer(line: modify Line, out: Array<UInt8>) -> Result<Rows, SqlError> {
     if let Some(e) = fault {
         return Err(e)
     }
+    if listens {
+        // The connection goes to other queries, so it must not go on listening.
+        let mut no: Array<UInt8> = []
+        let at = started(no, 'Q')
+        putText(no, "UNLISTEN *")
+        ended(no, at)
+        await answer(line, no)?
+        return Err(unread("`LISTEN`"))
+    }
     return Ok(answered(columns, cells, changed))
+}
+
+/// The refusal of `what`, whose messages no query reads.
+fn unread(what: String) -> SqlError {
+    return SqlRefused { code: "0A000", why: "\{what} sends what `query` does not read" }
 }
 
 /// Runs `q` on `line`.
@@ -540,14 +573,21 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
     let nonce = base64Encode(randomBytes(18))
     let mut server: Array<UInt8> = []
     let mut proved = false
+    let mut welcome = false
     while true {
         let m = await next(line)?
         if m.kind == 'E' {
             return Err(refusal(line.came.bytes, m))
         }
         if m.kind == 'Z' && m.to > m.from {
+            if !welcome {
+                return Err(strange())
+            }
             line.state = line.came.bytes[m.from]
             return Ok(true)
+        }
+        if m.kind == 'K' {
+            line.key = line.came.bytes.slice(m.from, m.to)
         }
         if m.kind != 'R' {
             continue
@@ -561,6 +601,7 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
                 if server.length > 0 && !proved {
                     return Err(SqlOffline("the server did not prove that it knows the password"))
                 }
+                welcome = true
                 continue
             }
             3 => {
@@ -618,16 +659,22 @@ fn admitted(line: modify Line, p: Place) -> Result<Bool, SqlError> {
     return Ok(false)
 }
 
+/// Connects to `p`, encrypted as it wants.
+fn reached(p: Place) -> Result<any Wire, SqlError> {
+    let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
+    return await secured(online(await openWire(at, p.port))?, p)
+}
+
 /// Connects to `p` and logs in.
 fn entered(p: consume Place) -> Result<Line, SqlError> {
-    let at = if p.host.startsWith("/") { "\{p.host}/.s.PGSQL.\{p.port}" } else { p.host.copy() }
-    let wire = await secured(online(await openWire(at, p.port))?, p)?
+    let wire = await reached(p)?
     let mut line = Line {
         wire: wire,
         came: Inbox.empty(),
         known: [:],
         state: 0,
         used: Duration.nanos(0),
+        key: [],
     }
     let mut out: Array<UInt8> = []
     putInt32(out, 0)
@@ -655,7 +702,7 @@ fn secured(wire: consume any Wire, p: Place) -> Result<any Wire, SqlError> {
     // else, who hopes to have it read as if it were encrypted.
     let said = online(await wire.read(65536))?
     if said.length != 1 {
-        return Err(SqlOffline("the server does not speak the PostgreSQL protocol"))
+        return Err(strange())
     }
     if said[0] == 'S' {
         return online(await wire.encrypted(p.host, p.roots))
@@ -733,7 +780,26 @@ impl SpeaksSql for Postgres {
     }
 
     fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
-        return await ran(line, q)
+        let mut running = Running {
+            db: Postgres { seat: self.seat.copy() },
+            key: line.key.copy(),
+            over: false,
+        }
+        let r = await ran(line, q)
+        running.over = true
+        return r
+    }
+
+    fn stop(consume self, key: consume Array<UInt8>) -> Result<Bool, SqlError> {
+        let wire = await reached(held(placeOf(self.seat.pool))?)?
+        let mut out: Array<UInt8> = []
+        putInt32(out, 8 + key.length)
+        putInt32(out, 80877102)
+        out.append(key)
+        online(await wire.write(out))?
+        // The server closes once it has passed the request on.
+        online(await wire.read(1))?
+        return Ok(true)
     }
 }
 
@@ -870,6 +936,7 @@ test "a column's text is read as its type" {
     assertEq(read("\\x00ff", 17), "2 bytes, the last 255")
     assertEq(read("f", 16), "bool false")
     assertEq(read("1.50", 1700), "text 1.50")
+    assertEq(said(valueAt(['a', 233], 0, 2, 25)), "2 bytes, the last 233")
     assertEq(changedBy("INSERT 0 5"), 5)
     assertEq(changedBy("SELECT 5") + changedBy("CREATE TABLE"), 0)
 }
@@ -930,4 +997,187 @@ test "an answer in pieces, a refusal and a lost connection" {
     assertEq(told[1], "taken: Key 1 (23505)")
     assertEq(told[2], "the server closed the connection")
     assert((await join(server)).isSuccess())
+}
+
+/// A server that never answers the first query, and takes one more connection:
+/// what that says first.
+fn stopsAsked(l: consume Listener) -> Result<Array<UInt8>, NetError> {
+    let c = await l.accept()?
+    await c.read(4096)?
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'K', [0, 0, 0, 7, 1, 2, 3, 4])
+    put(hello, 'Z', ['I'])
+    await c.write(hello)?
+    await c.read(4096)?
+    let second = await l.accept()?
+    return await second.read(4096)
+}
+
+test "a query that its task gave up is stopped on the server" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        assert(false)
+        return
+    }
+    let db = Postgres.at("postgres://ada@127.0.0.1:\{l.port}/app", 1)
+    let server = fork stopsAsked(l)
+    let slow = fork db.query(sql"SELECT pg_sleep(60)")
+    assert(!(await timeout(Duration.millis(50), slow)).isSuccess())
+    let Some(heard) = await timeout(Duration.seconds(2), server) else {
+        assert(false)
+        return
+    }
+    assertEq(hexEncode(heard ?? []), "0000001004d2162e0000000701020304")
+}
+
+/// A server that answers the login of each client with `hello` and its query
+/// with `says`.
+fn saying(l: consume Listener, hello: consume Array<UInt8>, says: consume Array<UInt8>) -> Int64 {
+    while true {
+        let Ok(c) = await l.accept() else {
+            break
+        }
+        for b in [hello.copy(), says.copy()] {
+            let _ = await c.read(4096)
+            let _ = await c.write(b)
+        }
+    }
+    return 0
+}
+
+/// What a query answers if the server says `says` to it, and `hello` before.
+fn answeredBy(hello: consume Array<UInt8>, says: consume Array<UInt8>) -> String {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        return "no port"
+    }
+    let db = Postgres.at("postgres://ada:pw@127.0.0.1:\{l.port}/app", 1)
+    let server = fork saying(l, hello, says)
+    let r = await db.query(sql"SELECT 1")
+    cancel(server)
+    return match r {
+        Ok(rows) => "\{rows.length} rows",
+        Err(e) => e.toString(),
+    }
+}
+
+test "a message shorter than it says is an error" {
+    let strange = "the server does not speak the PostgreSQL protocol"
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'Z', ['I'])
+    let names: Array<Array<UInt8>> = [[], [0, 1], [0, 1, 'n'], [255, 255, 'n', 0, 0, 0]]
+    for body in names {
+        let mut says: Array<UInt8> = []
+        put(says, 'T', body.copy())
+        put(says, 'Z', ['I'])
+        assertEq(await answeredBy(hello.copy(), says), strange)
+    }
+    let mut says: Array<UInt8> = []
+    put(says, 'T', [0, 1, 'n', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23, 0, 4, 0, 0, 0, 0, 0, 0])
+    put(says, 'D', [0, 1])
+    // What follows would read as the size of a value that is NULL.
+    says.append([255, 255, 255, 255])
+    assertEq(await answeredBy(hello.copy(), says), "the server sent a row that ends early")
+    // A server that skips its proof has let nobody in.
+    let mut early: Array<UInt8> = []
+    put(early, 'Z', ['I'])
+    assertEq(await answeredBy(early, []), strange)
+}
+
+test "a reason that is not UTF-8 keeps what is ASCII" {
+    let mut early: Array<UInt8> = []
+    let mut why = bytes("SFATAL\u{0}C28P01\u{0}Mpassword pass")
+    why.push(233)
+    why.append(bytes(" refused\u{0}\u{0}"))
+    put(early, 'E', why)
+    assertEq(await answeredBy(early, []), "password pass? refused (28P01)")
+}
+
+test "a statement whose messages nobody reads is refused" {
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'Z', ['I'])
+    let mut copied: Array<UInt8> = []
+    put(copied, 'H', [0, 0, 1, 0, 0])
+    put(copied, 'd', bytes("1\n"))
+    put(copied, 'c', [])
+    put(copied, 'C', bytes("COPY 1\u{0}"))
+    put(copied, 'Z', ['I'])
+    assertEq(
+        await answeredBy(hello, copied),
+        "`COPY .. TO STDOUT` sends what `query` does not read (0A000)",
+    )
+}
+
+/// A server for one connection that takes every statement: what it heard.
+fn agreeing(l: consume Listener) -> String {
+    let Ok(c) = await l.accept() else {
+        return ""
+    }
+    let mut heard = ""
+    let mut hello: Array<UInt8> = []
+    put(hello, 'R', [0, 0, 0, 0])
+    put(hello, 'Z', ['I'])
+    let _ = await c.read(4096)
+    let _ = await c.write(hello)
+    while true {
+        let b = await c.read(4096) ?? []
+        if b.length == 0 {
+            return heard
+        }
+        let said = String.fromBytesOr(b.map(x -> if x > 127 { UInt8(0) } else { x }), "")
+        for word in [
+            "BEGIN", "RELEASE", "ROLLBACK TO", "ROLLBACK", "SAVEPOINT", "COMMIT", "ONE", "TWO",
+        ] {
+            if said.contains(word) {
+                heard = heard + word + ";"
+                break
+            }
+        }
+        let ends = heard.endsWith("COMMIT;") || heard.endsWith("ROLLBACK;")
+        let mut ok: Array<UInt8> = []
+        put(ok, 'C', bytes("SELECT 0\u{0}"))
+        put(ok, 'Z', [if ends { 'I' } else { 'T' }])
+        let _ = await c.write(ok)
+    }
+    return heard
+}
+
+/// A part of `t` that waits after its query, and then fails or not.
+fn part(t: consume Postgres, q: consume SqlQuery, good: Bool) -> String {
+    let r = await t.transaction(p -> {
+        await p.query(q)?
+        await sleep(Duration.millis(20))
+        return if good { Ok(0) } else { Err(SqlOffline("its own")) }
+    })
+    return match r {
+        Ok(_) => "",
+        Err(e) => e.toString(),
+    }
+}
+
+test "two parts of a transaction at once do not undo each other" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        assert(false)
+        return
+    }
+    let db = Postgres.at("postgres://ada@127.0.0.1:\{l.port}/app", 1)
+    let server = fork agreeing(l)
+    let busy = "another part of the transaction has not ended (25001)"
+    let r = await db.transaction(t -> {
+        let one = fork part(t.copy(), sql"ONE", false)
+        await sleep(Duration.millis(10))
+        assertEq(await part(t.copy(), sql"TWO", true), busy)
+        assert(!(await t.query(sql"TWO")).isSuccess())
+        assertEq(await join(one), "its own")
+        assertEq(await part(t.copy(), sql"TWO", true), "")
+        // A part that is given up leaves the whole undone.
+        assert(
+            !(await timeout(Duration.millis(5), fork part(t.copy(), sql"ONE", true))).isSuccess(),
+        )
+        return Ok(0)
+    })
+    assert(!r.isSuccess())
+    // A statement that the connection knows is sent without its text.
+    assertEq(await join(server), "BEGIN;SAVEPOINT;ONE;ROLLBACK TO;RELEASE;TWO;")
 }

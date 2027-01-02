@@ -870,3 +870,43 @@ fn a_command_names_each_option_once() {
     let errs = norm(&out.stderr) + &norm(&out.stdout);
     assert!(errs.contains("are both `--port`"), "{errs}");
 }
+
+/// A release may fork a task while its own task is cancelled: that task waits for tasks of its
+/// own and runs to its end.
+#[test]
+fn a_task_that_a_release_forks_runs_to_its_end() {
+    let _end = deadline("a_task_that_a_release_forks", 120);
+    let dir = scratch("releaseforks");
+    let src = r#"import { print } from "std/io"
+import { Duration } from "std/time/duration"
+import { sleep, timeout } from "std/task"
+
+type Guard = { what: String }
+
+impl Owned for Guard {
+    fn release(consume self) {
+        let _ = fork goodbye(self.what.copy())
+    }
+}
+
+fn goodbye(what: String) -> Int64 {
+    await timeout(Duration.seconds(5), fork sleep(Duration.millis(1)))
+    print("\{what} is closed")
+    return 0
+}
+
+fn slow() -> Int64 {
+    let g = Guard { what: "the door" }
+    await sleep(Duration.seconds(5))
+    return g.what.byteLength
+}
+
+fn main() -> Int64 {
+    await timeout(Duration.millis(1), fork slow())
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "the door is closed\n");
+    }
+}

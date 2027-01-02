@@ -38,12 +38,14 @@ import {
     SqlOffline,
     SqlQuery, SqlRefused, SqlText, SqlValue, answered, misplaced, sql,
 } from "std/database/sql"
-import { Seat, SpeaksSql, changed, faultOf, queried, seatOf } from "std/database/pool"
-import { join, sleep } from "std/task"
+import {
+    Running, Seat, SpeaksSql, changed, faultOf, held, queried, seatOf,
+} from "std/database/pool"
+import { join, sleep, timeout } from "std/task"
 import { stringFromBytes } from "std/text"
 import {
     Fault, Inbox, Line, Place, Speaks, Wire, closePool, encryptedBy, isLocal, newPool, openWire,
-    parseAddress, textOf,
+    parseAddress, placeOf, textOf,
 } from "std/database/connection"
 
 fn online<T>(r: consume Result<T, NetError>) -> Result<T, SqlError> {
@@ -221,7 +223,9 @@ fn refusal(line: modify Line, m: Message, before: UInt8) -> SqlError {
     let marked = intAt(line.came.bytes, m.at + 3, 1) == 35
     let state = if marked { textOf(line.came.bytes, m.at + 4, m.at + 9) } else { "" }
     let why = textOf(line.came.bytes, m.at + (if marked { 9 } else { 3 }), m.end)
-    if state.startsWith("08") {
+    // 08 is a lost connection, and MariaDB says 1927 before it closes one that
+    // somebody killed.
+    if state.startsWith("08") || code == 1927 {
         return SqlOffline("\{why} (\{code})")
     }
     line.state = if code == deadlock() && before == 'T' { 'E' } else { before }
@@ -634,6 +638,13 @@ fn hasCode(e: SqlError, code: String) -> Bool {
 /// Runs the query `q` on `line`.
 fn ran(line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
     let text = q.marked("?", false)
+    // The server would run it outside the transaction, where nothing undoes it.
+    if line.state == 'E' && text != "ROLLBACK" {
+        return Err(SqlRefused {
+            code: deadlock().toString(),
+            why: "a deadlock undid the transaction, so no more of it runs",
+        })
+    }
     if q.values.length > 65535 {
         return Err(SqlRefused {
             code: "1390",
@@ -674,8 +685,14 @@ fn asText(line: modify Line, text: String) -> Result<Rows, SqlError> {
 }
 
 /// What the server says first: the bytes a login is proved with, how it wants
-/// one proved, and whether it can encrypt.
-type Greeting = { nonce: Array<UInt8>, method: String, encrypts: Bool, number: Int64 }
+/// one proved, whether it can encrypt, and its number for the connection.
+type Greeting = {
+    nonce: Array<UInt8>,
+    method: String,
+    encrypts: Bool,
+    number: Int64,
+    key: Array<UInt8>,
+}
 
 /// What this driver can do, by the protocol's bits: answers in the new form, a
 /// database at the login, TLS, transactions, long passwords and flags, a
@@ -715,6 +732,7 @@ fn greeted(line: modify Line) -> Result<Greeting, SqlError> {
         method: textAt(b, second + 13),
         encrypts: can & 2048 != 0,
         number: m.number,
+        key: b.slice(i + 1, i + 5),
     })
 }
 
@@ -780,6 +798,7 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
         known: [:],
         state: 0,
         used: Duration.nanos(0),
+        key: [],
     }
     let mut hello = await greeted(line)?
     let mut can = abilities()
@@ -800,6 +819,7 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
             known: [:],
             state: 0,
             used: Duration.nanos(0),
+            key: [],
         }
     } else if p.encrypted == "always" {
         return Err(SqlOffline(
@@ -820,6 +840,7 @@ fn entered(p: consume Place) -> Result<Line, SqlError> {
     putText(login, method)
     await say(line, hello.number, login)?
     await admitted(line, p, method, hello.nonce)?
+    line.key = hello.key.copy()
     let set = sql"SET sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES'), autocommit = 1"
     await asText(line, set.marked("?", false))?
     return Ok(line)
@@ -1115,7 +1136,20 @@ impl SpeaksSql for MySql {
     }
 
     fn ask(self, line: modify Line, q: SqlQuery) -> Result<Rows, SqlError> {
-        return await ran(line, q)
+        let mut running = Running {
+            db: MySql { seat: self.seat.copy() },
+            key: line.key.copy(),
+            over: false,
+        }
+        let r = await ran(line, q)
+        running.over = true
+        return r
+    }
+
+    fn stop(consume self, key: consume Array<UInt8>) -> Result<Bool, SqlError> {
+        let mut line = await entered(held(placeOf(self.seat.pool))?)?
+        await asText(line, "KILL QUERY \{intAt(key, 0, 4)}")?
+        return Ok(true)
     }
 }
 
@@ -1290,10 +1324,8 @@ fn columnOf(name: String, kind: UInt8) -> Array<UInt8> {
     return b
 }
 
-/// A server that logs a client in, answers one query with a row, refuses the
-/// next and then closes. It answers what the client said.
-fn served(l: consume Listener) -> Result<Array<UInt8>, NetError> {
-    let c = await l.accept()?
+/// Logs a client in as connection 1, and answers what it said.
+fn welcomed(c: Connection) -> Result<Array<UInt8>, NetError> {
     let mut hello: Array<UInt8> = [10]
     putText(hello, "8.0.0")
     putInt(hello, 1, 4)
@@ -1311,11 +1343,19 @@ fn served(l: consume Listener) -> Result<Array<UInt8>, NetError> {
     hello.push(0)
     putText(hello, "caching_sha2_password")
     await dripped(c, packets(0, [hello]))?
-    let mut heard = await c.read(65536)?
+    let heard = await c.read(65536)?
     let ok: Array<UInt8> = [0, 0, 0, 2, 0, 0, 0]
     await dripped(c, packets(2, [[1, 3], ok.copy()]))?
     await c.read(65536)?
     await dripped(c, packets(1, [ok]))?
+    return Ok(heard)
+}
+
+/// A server that logs a client in, answers one query with a row, refuses the
+/// next and then closes. It answers what the client said.
+fn served(l: consume Listener) -> Result<Array<UInt8>, NetError> {
+    let c = await l.accept()?
+    let mut heard = await welcomed(c)?
     // The query has no hole for the one place: the driver forgets it and says why.
     await c.read(65536)?
     await dripped(c, packets(1, [[0, 5, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0], columnOf("?", 253)]))?
@@ -1375,4 +1415,63 @@ test "an answer in pieces, a refusal and a lost connection" {
     run.append(bytes("x"))
     assertEq(hexEncode(heard.slice(heard.length - run.length)), hexEncode(run))
     db.close()
+}
+
+/// A server that never answers the first query, and logs in one more client:
+/// what that asks.
+fn stopsAsked(l: consume Listener) -> Result<Array<UInt8>, NetError> {
+    let c = await l.accept()?
+    await welcomed(c)?
+    await c.read(65536)?
+    let second = await l.accept()?
+    await welcomed(second)?
+    return await second.read(65536)
+}
+
+test "a query that its task gave up is stopped on the server" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let db = MySql.at("mysql://ada:secret@127.0.0.1:\{l.port}/app", 1)
+    let server = fork stopsAsked(l)
+    let slow = fork db.query(sql"SELECT SLEEP(60)")
+    assert(!(await timeout(Duration.millis(100), slow)).isSuccess())
+    let Some(heard) = await timeout(Duration.seconds(2), server) else {
+        panic("nothing stops the query")
+    }
+    assertEq(String.fromBytesOr((heard ?? []).slice(5), ""), "KILL QUERY 1")
+}
+
+test "after a deadlock no query of the transaction runs, and none after a kill" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let Ok(wire) = await openWire("127.0.0.1", l.port) else {
+        panic("no connection")
+    }
+    let mut line = Line {
+        wire: wire,
+        came: Inbox.empty(),
+        known: [:],
+        state: 0,
+        used: Duration.nanos(0),
+        key: [],
+    }
+    line.came.bytes = [255, 189, 4]
+    let e = refusal(line, Message { at: 0, end: 3, number: 1 }, 'T')
+    assert(hasCode(e, "1213"))
+    line.came.bytes = [255, 135, 7]
+    line.state = 0
+    let killed = refusal(line, Message { at: 0, end: 3, number: 1 }, 'I')
+    assert(line.state == 0 && !hasCode(killed, "1927"))
+    line.state = 'E'
+    // The server never answers, so a query that is sent waits.
+    let next = await timeout(Duration.millis(100), fork lastOf(line))
+    assert(next ?? "" =~ "a deadlock undid the transaction.*")
+}
+
+/// What `line` answers to one more query.
+fn lastOf(line: consume Line) -> String {
+    let mut l = line
+    return told(await ran(l, sql"INSERT INTO t VALUES (1)"))
 }
