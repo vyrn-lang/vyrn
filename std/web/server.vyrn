@@ -802,8 +802,7 @@ fn respond(
     }
     dropOpening(by)
     if answerStreams(id) {
-        answers(was.line, r.status, " (stream)")
-        await stream(c, id, r)
+        await stream(c, id, r, was.line, bare)
         return None
     }
     answerEnd(id)
@@ -857,12 +856,17 @@ fn validates(name: String) -> Bool {
     return n == "etag" || n == "last-modified"
 }
 
-/// Writes the head `r` and each frame of request `id`'s stream. One with no
-/// frame answers 204, which tells an `EventSource` not to connect again (HTML
-/// standard, section 9.2.5).
-fn stream(c: String, id: Int64, r: Response) {
+/// Writes the head `r` and each frame of request `id`'s stream, whose line on standard
+/// error is `line`. One with no frame answers 204, which tells an `EventSource` not to
+/// connect again (HTML standard, section 9.2.5). A `bare` answer is the head alone.
+fn stream(c: String, id: Int64, r: Response, line: String, bare: Bool) {
     if let Some(first) = answerNext(id) {
-        let mut b = streamBytes(r)
+        answers(line, r.status, " (stream)")
+        let mut b = streamBytes(r, bare)
+        if bare {
+            await send(c, b)
+            return
+        }
         b.append(bytes(first))
         while await send(c, b) && !stopping {
             if let Some(next) = answerNext(id) {
@@ -872,6 +876,7 @@ fn stream(c: String, id: Int64, r: Response) {
             }
         }
     } else {
+        answers(line, 204, " (stream)")
         await send(c, responseBytes(Response.bytes(204, "", []), false, false))
     }
 }
@@ -885,7 +890,7 @@ fn socket(s: Int64, h: Handle<Held>, id: Int64, by: Int64, r: Response) {
     let limits = String.fromBytesOr(r.body, "").split(" ")
     let code = CloseCode?(Int64.parse(limits[0]) ?? 0) ?? 1000
     let most = if limits.length > 1 { Int64.parse(limits[1]) ?? 0 } else { 0 }
-    if !await send(c, streamBytes(r)) {
+    if !await send(c, streamBytes(r, false)) {
         dropOpening(by)
         return
     }

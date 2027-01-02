@@ -1455,12 +1455,18 @@ fn production_stops(port: u16) {
 /// passes, and returns the connection still open. The deadline keeps an endless
 /// stream from hanging the suite.
 fn open_stream(port: u16, path: &str, want: usize) -> (TcpStream, String) {
+    open_stream_as("GET", port, path, want)
+}
+
+fn open_stream_as(method: &str, port: u16, path: &str, want: usize) -> (TcpStream, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream.set_read_timeout(Some(Duration::from_secs(5))).ok();
     stream
         .write_all(
-            format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n")
-                .as_bytes(),
+            format!(
+                "{method} {path} HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n"
+            )
+            .as_bytes(),
         )
         .expect("write request");
     stream.flush().ok();
@@ -1507,6 +1513,34 @@ fn a_stream_answers_with_frames_and_no_content_length() {
             "and the second:\n{after}"
         );
         drop(live);
+    }
+}
+
+/// A `HEAD` of an endless stream is its head (RFC 9110, section 9.3.2), and the producer
+/// stops after the frame that decides the status.
+#[test]
+fn a_head_of_a_stream_is_answered_with_its_head() {
+    for s in servers(SSE_SRC) {
+        let ask = |path: &str| {
+            let (_, raw) = open_stream_as("HEAD", s.server.port, path, 1 << 16);
+            raw
+        };
+        let live = ask("/live");
+        assert!(live.starts_with("HTTP/1.1 200 OK\r\n"), "{live}");
+        assert!(live.ends_with("\r\n\r\n"), "a body after the head:\n{live}");
+        let (_, steps) = get(s.server.port, "/steps");
+        assert_eq!(steps, "1", "steps of the feed");
+        assert!(ask("/empty").starts_with("HTTP/1.1 204 "));
+        wait_for(
+            &s.stderr,
+            "HEAD /live -> 200 (stream)",
+            Duration::from_secs(5),
+        );
+        wait_for(
+            &s.stderr,
+            "HEAD /empty -> 204 (stream)",
+            Duration::from_secs(5),
+        );
     }
 }
 

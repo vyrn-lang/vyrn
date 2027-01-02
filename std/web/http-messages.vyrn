@@ -343,14 +343,17 @@ export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<U
 }
 
 /// The bytes that open a stream: `r`'s headers, then its body, which a stream
-/// of events starts with. No length: the stream ends with its connection. A
-/// 101's headers stand alone, because WebSocket frames follow them.
-export fn streamBytes(r: Response) -> Array<UInt8> {
+/// of events starts with unless the answer is `bare`, as in `responseBytes`. No length:
+/// the stream ends with its connection. A 101's headers stand alone, because WebSocket
+/// frames follow them.
+export fn streamBytes(r: Response, bare: Bool) -> Array<UInt8> {
     if r.status == 101 {
         return bytes(opening(r) + "\r\n")
     }
     let mut out = bytes(opening(r) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
-    out.append(r.body.copy())
+    if !bare {
+        out.append(r.body.copy())
+    }
     return out
 }
 
@@ -687,7 +690,7 @@ test "only the server writes the lines that frame a response" {
         "HTTP/1.1 200 OK\r\n\{framed}Content-Length: 3\r\nConnection: close\r\n\r\nhey",
     )
     assertEq(
-        String.fromBytesOr(streamBytes(r), ""),
+        String.fromBytesOr(streamBytes(r, false), ""),
         "HTTP/1.1 200 OK\r\n\{framed}Cache-Control: no-store\r\nConnection: close\r\n\r\nhey",
     )
     let up = Response.text(101, "", "")
@@ -695,7 +698,7 @@ test "only the server writes the lines that frame a response" {
         .with("Connection", "Upgrade")
         .with("Content-Length", "2")
     assertEq(
-        String.fromBytesOr(streamBytes(up), ""),
+        String.fromBytesOr(streamBytes(up, false), ""),
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n",
     )
 }
