@@ -67,7 +67,8 @@ A text as it is, without quotes or escapes.
 type LogNumber = { digits: String }
 ```
 
-A finite number, in decimal.
+A finite number, in decimal. `with` makes a `LogText` of one whose digits are no
+JSON number, so a sink can write them as they are.
 
 ## LogFlag
 

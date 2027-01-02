@@ -49,4 +49,5 @@ fn csrfValid(key: CsrfKey, session: String, token: String) -> Bool
 ```
 
 Whether `token` is one `csrfToken` made with `key` for `session` and its time
-has not run out.
+has not run out. An empty `session` has no valid token: it names every visitor
+without a session, so one visitor's token would serve for all.

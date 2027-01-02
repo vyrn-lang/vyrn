@@ -149,7 +149,7 @@
 - [std/web/forms](std/web/forms.md) — The form a request sends: its text fields and its uploaded files.
 - [std/web/graphql](std/web/graphql.md) — The contract as a GraphQL SDL document, built on
 - [std/web/live-routes](std/web/live-routes.md) — Streams at a URL: `sse` mounts a feed as server-sent events, `ws` a function
-- [std/web/openapi](std/web/openapi.md) — The contract as an OpenAPI 3.1 document, built from
+- [std/web/openapi](std/web/openapi.md) — The procedures that `std/web/rpc` mounts as an OpenAPI 3.1 document.
 - [std/web/pages](std/web/pages.md) — File-based routing as a generator: `pages(dir)` scans a
 - [std/web/routes](std/web/routes.md) — The REST projection: hand-written routes over the same
 - [std/web/rpc](std/web/rpc.md) — Typed RPC as a library, built on generator imports.

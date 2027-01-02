@@ -56,14 +56,17 @@ matches on `loadFile` instead.
 ## writeAtomic
 
 ```vyrn
-fn writeAtomic(path: String, content: String) -> Result<Bool, FileError>
+fn writeAtomic(path: String, content: String, durable: Bool = false) -> Result<Bool, FileError>
 ```
 
 Writes `content` to `path` atomically, through a temp in the same directory.
 A failed write leaves `path` untouched. A host effect, so generators and
 comptime code cannot call it.
 
-The temp is `<path>.tmp.<seed>` with a per-call seed, so concurrent writers
-never share a temp; the last rename wins. A failure removes the temp; a
-crash can leave one behind. Only the owner can read the temp. The file keeps
-the permissions it had, and a new one gets the usual ones.
+The temp is `.tmp.<seed>` with a per-call seed, so concurrent writers never
+share a temp; the last rename wins. A failure removes the temp; a crash can
+leave one behind. Only the owner can read the temp. The file keeps the
+permissions it had, and a new one gets the usual ones.
+
+With `durable`, an `Ok` means that `content` is on the disk, and a power cut at any
+time leaves the whole old file or the whole new one.

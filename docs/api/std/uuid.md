@@ -39,10 +39,11 @@ A version 4 id: 122 random bits.
 fn Uuid.ordered() -> Uuid
 ```
 
-A version 7 id: the time in milliseconds, then 74 random bits. Ids sort
-as text by that time, so a database index grows at its end; the ids of
-one millisecond are in no order. An id shows when it was made, so use `random` if
-that is a secret.
+A version 7 id: the time to 1/4096 of a millisecond, then 62 random bits. Ids
+sort as text by that time, so a database index grows at its end. Two ids are in no
+order if the clock showed the same time for both, as a web page's does for a whole
+millisecond, and in the wrong one if it was set back between them. An id shows when
+it was made, so use `random` if that is a secret.
 
 ## Uuid.parse
 
