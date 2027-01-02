@@ -395,7 +395,7 @@ impl S3 {
         if r.status != 200 {
             return Err(refusal(r))
         }
-        return Ok(listing(String.fromBytesOr(r.body, "")))
+        return listing(String.fromBytesOr(r.body, ""), from)
     }
 
     /// An address where anyone reads the file `key` for the next `time`,
@@ -533,7 +533,18 @@ fn done(r: consume Result<Response, S3Error>) -> Result<Bool, S3Error> {
     return if answer.status >= 200 && answer.status < 300 { Ok(true) } else { Err(refusal(answer)) }
 }
 
-fn listing(xml: String) -> S3Listing {
+/// An answer with a good status that is not what the request asks for.
+fn unclear(why: String) -> S3Error {
+    return S3Refused { status: 200, code: "", why: "the store's answer \{why}" }
+}
+
+/// The files in `xml`, the answer to the request for those after `from`. An answer
+/// that is cut off, or that is no listing, is an error: a program that takes it for
+/// an empty bucket may delete its own copy.
+fn listing(xml: String, from: String) -> Result<S3Listing, S3Error> {
+    if !xml.contains("</ListBucketResult>") {
+        return Err(unclear("is no whole listing"))
+    }
     let mut files: Array<S3Info> = []
     let parts = xml.split("<Contents>")
     for i in 1..parts.length {
@@ -547,7 +558,17 @@ fn listing(xml: String) -> S3Listing {
         })
     }
     let next = plain(inside(xml, "NextContinuationToken"))
-    return S3Listing { files: files, next: if next == "" { None } else { Some(next) } }
+    if next == "" {
+        return if inside(xml, "IsTruncated") == "true" {
+            Err(unclear("leaves out files and does not say where they start"))
+        } else {
+            Ok(S3Listing { files: files, next: None })
+        }
+    }
+    if next == from {
+        return Err(unclear("leads back to itself"))
+    }
+    return Ok(S3Listing { files: files, next: Some(next) })
 }
 
 /// The bucket of the examples in Amazon's guide to signatures.
@@ -655,16 +676,18 @@ test "a bucket or a region cannot name another host" {
 }
 
 test "a listing and a refusal are read" {
-    let l = listing(
-        "<R><Contents><Key>a+b%2Bc%26.txt</Key><LastModified>2024</LastModified><ETag>&quot;e1&quot;</ETag><Size>7</Size></Contents><Contents><Key>z</Key><Size>0</Size></Contents><NextContinuationToken>t&amp;1</NextContinuationToken></R>",
-    )
+    let Ok(l) = listing(
+        "<ListBucketResult><EncodingType>url</EncodingType><Contents><Key>a+b%2Bc%26.txt</Key><LastModified>2024</LastModified><ETag>&quot;e1&quot;</ETag><Size>7</Size></Contents><Contents><Key>z</Key><Size>0</Size></Contents><NextContinuationToken>t&amp;1</NextContinuationToken></ListBucketResult>",
+        "",
+    ) else {
+        panic("no listing")
+    }
     assertEq(l.files.length, 2)
     assertEq(
         "\{l.files[0].key} \{l.files[0].size} \{l.files[0].etag} \{l.files[0].changed}",
         "a b+c&.txt 7 e1 2024",
     )
     assertEq(l.next ?? "", "t&1")
-    assertEq(listing("<R></R>").files.length, 0)
     let r = Response.text(
         403,
         "application/xml",
@@ -699,6 +722,38 @@ test "a listing and a refusal are read" {
 test "the time of a signature has no part of a second" {
     assertEq(stampOf(fromMillis(1369353600000)), "20130524T000000Z")
     assertEq(stampOf(fromMillis(1369353600740)), "20130524T000000Z")
+}
+
+/// What is read from a listing that holds `body`, asked for from `t`.
+fn listed(body: String) -> String {
+    return match listing("<ListBucketResult>\{body}</ListBucketResult>", "t") {
+        Ok(l) => "\{String.join(l.files.map(f -> "[\{f.key}]\{f.size} "), "")}then \{l.next ?? "no more"}",
+        Err(e) => e.toString(),
+    }
+}
+
+test "an answer that is no whole listing is no empty bucket" {
+    let said = "the store's answer is no whole listing"
+    let whole = "<ListBucketResult><Contents><Key>a</Key><Size>1</Size></Contents>"
+    for xml in ["", "<html>Sign in</html>", whole] {
+        assertEq(match listing(xml, "") {
+            Ok(_) => "a listing",
+            Err(e) => e.toString(),
+        }, said)
+    }
+    assertEq(listed(""), "then no more")
+}
+
+test "a listing goes on until the store says it ends" {
+    let more = "<IsTruncated>true</IsTruncated>"
+    assertEq(
+        listed("\{more}<NextMarker>a</NextMarker>"),
+        "the store's answer leaves out files and does not say where they start",
+    )
+    assertEq(
+        listed("\{more}<NextContinuationToken>t</NextContinuationToken>"),
+        "the store's answer leads back to itself",
+    )
 }
 
 /// A store that gives each of `answers` to one request, and the first line of each
