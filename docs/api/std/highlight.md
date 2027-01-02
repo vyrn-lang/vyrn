@@ -37,7 +37,21 @@ a text that paints itself, opens another context (`to`) or closes this one (`bac
 Of the rules that match at a place, the longest text wins. `like` takes over another
 context, and `to` and `like` reach another language as `css/code`, which is how a page
 holds a script. A rule with `through` ends everything its context holds, so `</script`
-closes an open string of the script. The text is read once from start to end, and nothing in it is refused.
+closes an open string of the script.
+
+A rule can keep a part of what opens a context, for a closer that repeats it. `tag` lists the
+characters of that part, which follow `text`, or is `name` for a name, and `then` is the text
+after it. In the context, a rule with `same` finds the part again between its `text`, which may
+be empty, and its `then`. This reads Rust's `r##"a "b""##` and a shell's `<<END`:
+
+```json
+{ "text": "r", "tag": "#", "then": "\"", "to": "raw" }
+{ "text": "\"", "same": true, "back": true }
+{ "text": "<<", "tag": "name", "to": "here" }
+{ "text": "", "same": true, "when": "first space", "back": true }
+```
+
+The text is read once from start to end, and nothing in it is refused.
 
 An editor keeps a `Reading` for each line and colours a line on its own with `readOn`:
 an edit is done once a line ends in the `Reading` it ended in before.
@@ -69,7 +83,7 @@ A name a text's language goes by, its start context, and whether it is a file's 
 ## Languages
 
 ```vyrn
-type Languages = { pool: String, names: Array<LanguageName>, contexts: Array<InkContext>, rules: Array<InkRule>, words: Array<InkWord>, slots: Array<Int64> }
+type Languages = { pool: String, names: Array<LanguageName>, contexts: Array<InkContext>, rules: Array<InkRule>, tags: Array<InkTag>, words: Array<InkWord>, slots: Array<Int64> }
 ```
 
 Every language of a folder, as `languagesIn` writes it.
@@ -180,7 +194,8 @@ fn inkHtml(src: String, inks: Array<Ink>) -> String
 ```
 
 `src` as HTML, each of `inks` in a `<span>` with its class. No span crosses a line, so
-each line is balanced markup.
+each line is balanced markup. Of an ink, what an earlier one covers has no second span, and one
+whose role is none has no colour.
 
 ## inkHtmlBetween
 

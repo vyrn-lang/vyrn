@@ -10,7 +10,13 @@
         "keyword": "alignas alignof catch class co_await co_return co_yield concept consteval constexpr constinit decltype delete explicit export final friend import module mutable namespace new noexcept operator override private protected public requires static_assert static_cast dynamic_cast reinterpret_cast const_cast template this throw try typename using virtual",
         "type": "char8_t char16_t char32_t wchar_t",
         "number": "nullptr"
-      }
-    }
+      },
+      "rules": [
+        { "text": "R\"", "tag": "name", "then": "(", "to": "raw" },
+        { "text": "LR\"", "tag": "name", "then": "(", "to": "raw" },
+        { "text": "u8R\"", "tag": "name", "then": "(", "to": "raw" }
+      ]
+    },
+    "raw": { "paint": "string", "rules": [{"text": ")", "same": true, "then": "\"", "back": true}] }
   }
 }

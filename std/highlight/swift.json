@@ -19,6 +19,8 @@
         { "text": "//", "to": "text/line" },
         { "text": "\"", "to": "string" },
         { "text": "\"\"\"", "to": "text3" },
+        { "text": "#", "tag": "#", "then": "\"", "to": "raw" },
+        { "text": "#\"\"\"", "to": "raw3" },
         { "text": "/*", "to": "text/nested" },
         { "text": "(", "to": "round" },
         { "text": "@", "when": "letter", "paint": "function", "name": "function" },
@@ -38,6 +40,8 @@
         { "text": "\\(", "paint": "mark", "to": "hole" }
       ]
     },
+    "raw": { "paint": "string", "line": true, "rules": [{"text": "\"#", "same": true, "back": true}] },
+    "raw3": { "paint": "string", "rules": [{"text": "\"\"\"#", "back": true}] },
     "text3": {
       "paint": "string",
       "escape": "\\",

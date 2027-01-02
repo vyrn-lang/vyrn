@@ -250,6 +250,10 @@ try {
       }
     }
 
+    await test("no rule keeps a word that only std/vyx reads, since a browser drops such a rule", () => {
+      assert.equal(html.match(/[^{}]*:global\([^{}]*/g), null);
+    });
+
     await test("a file's own icon is an image that runs nothing", async () => {
       assert.deepEqual(await run(`(() => {
         const inside = (of) => [...document.querySelectorAll('[data-of="' + of + '"] :is(img, .own).icon')].map((el) => el.localName);

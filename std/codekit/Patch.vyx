@@ -12,9 +12,27 @@ props {
     /// The svg of each file that has an icon of its own, by path.
     icons: Map<String, String> = [:],
 }
+
+/// A file of the patch, by its place in it, and the id of its diff.
+type Place = { at: Int64, id: String }
+
+/// The place of each file and its id, which is `diffId`'s, as the tree links to. A patch can change
+/// a file twice, and then a later one ends in `_` and a number. No `diffId` has that, since each
+/// has an even count of `_`.
+fn placesOf(files: Array<FileDiff>) -> Array<Place> {
+    let mut seen: Map<String, Int64> = [:]
+    let mut out: Array<Place> = []
+    for f in files {
+        let id = diffId(f.name)
+        let n = (seen[id] ?? 0) + 1
+        out.push(Place { at: out.length, id: if n == 1 { id.copy() } else { "\{id}_\{n}" } })
+        seen[id] = n
+    }
+    return out
+}
 </script>
 <template>
-<Inks :palette="palette"><div class="patch"><div class="side"><p>{{ counted(files.length, "file") }} <span class="more">+{{ countIn(files, '+') }}</span> <span class="less">−{{ countIn(files, '-') }}</span></p><FileTree label="Files changed" :nodes="patchTree(files)" to="#" filter="Filter files" :icons="icons"/></div><div class="list"><div v-for="f in files" :key="f.name" class="one" :id="diffId(f.name)"><Diff :diff="f" :split="split" :icons="icons"/></div></div></div></Inks>
+<Inks :palette="palette"><div class="patch"><div class="side"><p>{{ counted(files.length, "file") }} <span class="more">+{{ countIn(files, '+') }}</span> <span class="less">−{{ countIn(files, '-') }}</span></p><FileTree label="Files changed" :nodes="patchTree(files)" to="#" filter="Filter files" :icons="icons"/></div><div class="list"><div v-for="p in placesOf(files)" :key="p.id" class="one" :id="p.id"><Diff :diff="files[p.at]" :split="split" :icons="icons"/></div></div></div></Inks>
 </template>
 <style>
 .patch { display: grid; grid-template-columns: minmax(12rem, 18rem) minmax(0, 1fr); gap: 1rem; align-items: start; }

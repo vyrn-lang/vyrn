@@ -320,3 +320,65 @@ fn read(report: String) -> Int64 {
         "read(text)",
     );
 }
+
+#[test]
+fn code_of_openers() {
+    grows_with_its_text(
+        "hostile-code",
+        r#"import { inksOf, languagesIn } from "std/highlight"
+import { languages } from languagesIn("std/highlight")
+
+/// The coloured parts of `text` in each of some languages, and one more.
+fn parts(text: String) -> Int64 {
+    let all = languages()
+    let mut n = 1
+    for lang in ["swift", "rust", "sh", "md", "tsx", "html"] {
+        n = n + inksOf(all, lang, text).length
+    }
+    return n
+}"#,
+        &[
+            ("raw strings", r##""#".repeat(n)"##),
+            ("type arguments", r#""a<".repeat(n / 2)"#),
+            ("heredocs", r#""<<a\n".repeat(n / 4)"#),
+            ("fences", r#""````\n```\n".repeat(n / 9)"#),
+            ("holes in strings", r#""\"$(".repeat(n / 3)"#),
+            ("scripts", r#""<script>`${".repeat(n / 11)"#),
+        ],
+        "parts(text)",
+    );
+}
+
+#[test]
+fn a_patch_as_html() {
+    grows_with_its_text(
+        "hostile-patch",
+        r#"import { diffMarkup } from "std/codekit"
+import { markupString } from "std/html"
+import { patchFiles } from "std/text/diff"
+
+/// The size of the HTML of each file of the patch `text`.
+fn written(text: String) -> Int64 {
+    let mut n = 0
+    for d in patchFiles(text) {
+        n = n + markupString(diffMarkup(d, true, "Undo")).byteLength
+    }
+    return n
+}"#,
+        &[
+            (
+                "hunks",
+                r#""--- a/x.rs\n+++ b/x.rs\n" + "@@ -1 +1 @@\n-a\n+b\n".repeat(n / 19)"#,
+            ),
+            (
+                "one long line",
+                r#""--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@\n-" + "a b ".repeat(n / 8) + "\n+" + "a c ".repeat(n / 8) + "\n""#,
+            ),
+            (
+                "headings",
+                r#""--- a/x.rs\n+++ b/x.rs\n@@ -1 +1 @@ " + "<".repeat(n) + "\n-a\n+b\n""#,
+            ),
+        ],
+        "written(text)",
+    );
+}
