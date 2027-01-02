@@ -43,6 +43,9 @@
 
 import { join } from "std/generator/code"
 import { readFile } from "std/files"
+import { JNull } from "std/json"
+import { fieldsOf } from "std/json/decoder"
+import { parseJson } from "std/json/reader"
 import { reportHere, Severity, Error } from "std/generator/diagnostics"
 import { assert, assertEq } from "std/assert"
 import { floor, pow, round } from "std/math"
@@ -63,7 +66,7 @@ type ThemeFile = {
 export gen fn theme(path: String) -> Code {
     return match readFile(path) {
         Ok(text) => match fromJson<ThemeFile>(text) {
-            Valid(file) => themeModule(path, file),
+            Valid(file) => themeModule(path, file, themeStray(text)),
             Invalid(issues) => reportHere(
                 Error,
                 "theme: \{path}: \{issues[0].path}: \{issues[0].message()}",
@@ -73,8 +76,21 @@ export gen fn theme(path: String) -> Code {
     }
 }
 
-gen fn themeModule(path: String, file: ThemeFile) -> Code {
-    let faults = themeFaults(file)
+/// Each field of the file that a theme has not, such as a misspelled `contrast`, which would
+/// turn the check off.
+fn themeStray(text: String) -> Array<String> {
+    let mut out: Array<String> = []
+    for f in fieldsOf(parseJson(text) ?? JNull) {
+        if !(f.key =~ "tokens|axes|contrast") {
+            out.push("`\{f.key}` is no field of a theme, which has `tokens`, `axes` and `contrast`")
+        }
+    }
+    return out
+}
+
+gen fn themeModule(path: String, file: ThemeFile, stray: consume Array<String>) -> Code {
+    let mut faults = stray
+    faults.append(themeFaults(file))
     if faults.length > 0 {
         let mut said: Array<Code> = []
         for f in faults {
@@ -574,6 +590,15 @@ test "a value stays inside its declaration" {
     }
     assert(themeOpen("light-dark(#fff, rgb(0 0 0 / 50%))") == false)
     assert(themeOpen("[full-start] minmax(1rem, 1fr) [full-end]") == false)
+}
+
+test "a misspelled contrast is refused" {
+    let text = "{\"tokens\":{},\"axes\":{},\"contrasts\":[]}"
+    assertEq(
+        String.join(themeStray(text), "\n"),
+        "`contrasts` is no field of a theme, which has `tokens`, `axes` and `contrast`",
+    )
+    assertEq(themeStray("{\"tokens\":{},\"axes\":{},\"contrast\":[]}").length, 0)
 }
 
 test "a property has one axis" {
