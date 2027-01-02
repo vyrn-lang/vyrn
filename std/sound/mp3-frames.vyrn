@@ -5,9 +5,9 @@
 export module to "std/sound/mp3"
 
 import { readUIntBig } from "std/bytes"
+import { BitReader, Highest, first, rest } from "std/bytes/bits"
 import { cos, exp, max, min, pi, pow, sin } from "std/math"
 import { isNone } from "std/option"
-import { HighBits } from "std/sound/high-bits"
 
 type F4 = Simd<Float32, 4>
 
@@ -263,8 +263,8 @@ impl Mp3Decoder {
         let head = h.at + 4 + (if h.checked { 2 } else { 0 })
         let body = head + sideSize(h)
         if body > h.at + h.size { return out }
-        let mut side = HighBits { data: self.data.slice(head, body), at: 0, end: (body - head) * 8 }
-        let back = side.take(if h.full { 9 } else { 8 })
+        let mut side: BitReader<Highest> = BitReader { place: head * 8, end: body * 8 }
+        let back = side.take(self.data, if h.full { 9 } else { 8 })
         let granules = self.granulesOf(h, side)
         let have = self.past.length
         let mut bytes = consume self.past
@@ -272,16 +272,19 @@ impl Mp3Decoder {
         self.past = bytes.slice(max(0, bytes.length - 511))
         let channels = if h.mono { 1 } else { 2 }
         if back > have || granules.length < count * channels { return out }
-        let mut bits = HighBits { end: bytes.length * 8, at: (have - back) * 8, data: bytes }
+        let mut bits: BitReader<Highest> = BitReader {
+            place: (have - back) * 8,
+            end: bytes.length * 8,
+        }
         for g in 0..count {
             for c in 0..channels {
                 let gr = granules[g * channels + c]
-                let end = bits.at + gr.bits
-                if end > bits.end { return out }
+                if gr.bits > bits.left() { return out }
+                let end = bits.place + gr.bits
                 wipe(self.rows[c].lines)
-                let scales = self.scales(h, gr, bits, c)
-                self.values(gr, scales, bits, end, c)
-                bits.at = end
+                let scales = self.scales(h, gr, bits, bytes, c)
+                self.values(gr, scales, bits, bytes, end, c)
+                bits.place = end
             }
             if !h.mono {
                 if h.strength {
@@ -297,23 +300,23 @@ impl Mp3Decoder {
     }
 
     /// The side table of a frame: one entry for each channel of each granule, or fewer if it is damaged.
-    fn granulesOf(self, h: Head, side: modify HighBits) -> Array<Granule> {
+    fn granulesOf(self, h: Head, side: modify BitReader<Highest>) -> Array<Granule> {
         let channels = if h.mono { 1 } else { 2 }
         let count = if h.full { channels * 2 } else { channels }
         let mut reuse: Array<Int64> = []
         if h.full {
-            let _ = side.take(if h.mono { 5 } else { 3 })
-            for _ in 0..channels { reuse.push(side.take(4)) }
+            let _ = side.take(self.data, if h.mono { 5 } else { 3 })
+            for _ in 0..channels { reuse.push(side.take(self.data, 4)) }
         } else {
-            let _ = side.take(channels)
+            let _ = side.take(self.data, channels)
         }
         let mut out: Array<Granule> = []
         for i in 0..count {
-            let bits = side.take(12)
-            let pairs = side.take(9)
+            let bits = side.take(self.data, 12)
+            let pairs = side.take(self.data, 9)
             if pairs > 288 { return out }
-            let gain = side.take(8)
-            let packed = side.take(if h.full { 4 } else { 9 })
+            let gain = side.take(self.data, 8)
+            let packed = side.take(self.data, if h.full { 4 } else { 9 })
             let mut kind = 0
             let mut mixed = false
             let mut tables: Array<Int64> = []
@@ -321,27 +324,27 @@ impl Mp3Decoder {
             let mut below = [0, 0, 0]
             let mut long = 22
             let mut short = 0
-            if side.take(1) == 1 {
-                kind = side.take(2)
+            if side.take(self.data, 1) == 1 {
+                kind = side.take(self.data, 2)
                 if kind == 0 { return out }
-                mixed = side.take(1) == 1
-                tables = [side.take(5), side.take(5), 0]
-                below = [side.take(3), side.take(3), side.take(3)]
+                mixed = side.take(self.data, 1) == 1
+                tables = [side.take(self.data, 5), side.take(self.data, 5), 0]
+                below = [side.take(self.data, 3), side.take(self.data, 3), side.take(self.data, 3)]
                 regions = [if kind == 2 && !mixed { 8 } else { 7 }, 255, 255]
                 if kind == 2 {
                     long = if !mixed { 0 } else if h.full { 8 } else { 6 }
                     short = if mixed { 30 } else { 39 }
                 }
             } else {
-                tables = [side.take(5), side.take(5), side.take(5)]
-                regions = [side.take(4), side.take(3), 255]
+                tables = [side.take(self.data, 5), side.take(self.data, 5), side.take(self.data, 5)]
+                regions = [side.take(self.data, 4), side.take(self.data, 3), 255]
             }
             let mut widths: Array<Int64> = []
             for k in 0..long { widths.push(self.tables.long[h.rate * 22 + k]) }
             for k in 0..short { widths.push(self.tables.short[h.rate * 13 + (39 - short + k) / 3]) }
-            let raised = if h.full { side.take(1) == 1 } else { packed >= 500 }
-            let coarse = side.take(1) == 1
-            let quads = side.take(1)
+            let raised = if h.full { side.take(self.data, 1) == 1 } else { packed >= 500 }
+            let coarse = side.take(self.data, 1) == 1
+            let quads = side.take(self.data, 1)
             // Only the second granule takes scale factors of the first, and only one with long blocks.
             let again = if h.full && i >= channels && kind != 2 { reuse[i - channels] } else { 0 }
             out.push(Granule {
@@ -371,7 +374,8 @@ impl Mp3Decoder {
         modify self,
         h: Head,
         gr: Granule,
-        bits: modify HighBits,
+        bits: modify BitReader<Highest>,
+        data: Array<UInt8>,
         c: Int64
     ) -> Array<Float32> {
         let mut shares = (if gr.short == 0 { 0 } else if gr.long > 0 { 28 } else { 56 })
@@ -404,7 +408,7 @@ impl Mp3Decoder {
             let keep = gr.again >> (3 - part) & 1 == 1
             for k in at..min(at + n, 39) {
                 if !keep {
-                    let s = bits.take(sizes[part])
+                    let s = bits.take(data, sizes[part])
                     // In the formats with half the rate the highest place is none.
                     self.rows[c].places[k] = if !h.full
                             && sizes[part] > 0
@@ -438,11 +442,11 @@ impl Mp3Decoder {
         modify self,
         gr: Granule,
         scales: Array<Float32>,
-        bits: HighBits,
+        bits: modify BitReader<Highest>,
+        data: Array<UInt8>,
         end: Int64,
         c: Int64
     ) {
-        let mut at = bits.at
         let mut to = 0
         let mut band = 0
         let mut left = gr.widths[0] / 2
@@ -460,39 +464,48 @@ impl Mp3Decoder {
                 }
             }
             left -= 1
-            if at > end { break }
+            if bits.place > end { break }
             let table = gr.tables[area]
             let start = self.tables.starts[table]
+            // One word holds both: their code of at most 19 bits, and 13 more bits and a sign for each.
+            let mut word = bits.word(data)
             let mut w = 5
-            let mut leaf = Int64(self.tables.codes[start + bits.ahead(at, w)])
+            let mut leaf = Int64(self.tables.codes[start + first<Highest>(word, w)])
             while leaf < 0 {
-                at += w
+                word = rest<Highest>(word, w)
+                bits.skip(w)
                 w = leaf & 7
-                leaf = Int64(self.tables.codes[start + bits.ahead(at, w) - (leaf >> 3)])
+                leaf = Int64(self.tables.codes[start + first<Highest>(word, w) - (leaf >> 3)])
             }
-            at += leaf >> 8
+            word = rest<Highest>(word, leaf >> 8)
+            bits.skip(leaf >> 8)
             for k in 0..2 {
                 let mut v = leaf >> (k * 4) & 15
                 if v == 15 && self.tables.extra[table] > 0 {
-                    v += bits.ahead(at, self.tables.extra[table])
-                    at += self.tables.extra[table]
+                    v += first<Highest>(word, self.tables.extra[table])
+                    word = rest<Highest>(word, self.tables.extra[table])
+                    bits.skip(self.tables.extra[table])
                 }
                 if v != 0 {
                     let x = self.tables.powers[v] * scales[band]
-                    self.rows[c].lines[to + k] = if bits.ahead(at, 1) == 1 { -x } else { x }
-                    at += 1
+                    self.rows[c].lines[to + k] = if first<Highest>(word, 1) == 1 { -x } else { x }
+                    word = rest<Highest>(word, 1)
+                    bits.skip(1)
                 }
             }
             to += 2
         }
         while to + 4 <= 576 {
             let base = gr.quads * 28
-            let mut leaf = self.tables.quads[base + bits.ahead(at, 4)]
+            let mut word = bits.word(data)
+            let mut leaf = self.tables.quads[base + first<Highest>(word, 4)]
             if leaf & 8 == 0 {
-                leaf = self.tables.quads[base + (leaf >> 3) + bits.ahead(at + 4, leaf & 3)]
+                let more = first<Highest>(rest<Highest>(word, 4), leaf & 3)
+                leaf = self.tables.quads[base + (leaf >> 3) + more]
             }
-            at += leaf & 7
-            if at > end { break }
+            word = rest<Highest>(word, leaf & 7)
+            bits.skip(leaf & 7)
+            if bits.place > end { break }
             for k in 0..4 {
                 if k % 2 == 0 {
                     if left == 0 {
@@ -503,12 +516,13 @@ impl Mp3Decoder {
                     left -= 1
                 }
                 if leaf & 128 >> k != 0 {
-                    self.rows[c].lines[to + k] = if bits.ahead(at, 1) == 1 {
+                    self.rows[c].lines[to + k] = if first<Highest>(word, 1) == 1 {
                         -scales[band]
                     } else {
                         scales[band]
                     }
-                    at += 1
+                    word = rest<Highest>(word, 1)
+                    bits.skip(1)
                 }
             }
             to += 4
