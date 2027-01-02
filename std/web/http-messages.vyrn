@@ -16,8 +16,9 @@ import { assert, assertEq } from "std/assert"
 
 /// Why a request has no response, for `std/fetch` to say: its URL is none,
 /// nothing answered or the answer broke off, the server is not who its
-/// certificate has to name, or what came is no HTTP response.
-export type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse"
+/// certificate has to name, what came is no HTTP response, or its body is larger
+/// than the program takes.
+export type NoReply = "badUrl" | "unreachable" | "untrusted" | "badResponse" | "tooLarge"
 
 /// The most bytes a request's line and headers may take.
 export fn headLimit() -> Int64 {

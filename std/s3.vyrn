@@ -27,8 +27,8 @@ import { assert, assertEq, panic } from "std/assert"
 import { hexEncode, urlDecode, urlEncode } from "std/encoding"
 import { Hmac, Sha256, hmac, sha256 } from "std/crypto"
 import {
-    BadResponse, BadUrl, FetchError, FetchRequest, TooManyRedirects, Unreachable, Untrusted,
-    fetchOnce,
+    BadResponse, BadUrl, BodyTooLarge, FetchError, FetchRequest, TooManyRedirects, Unreachable,
+    Untrusted, fetchOnce,
 } from "std/fetch"
 import { Header, HeaderValue, Response, headerOf } from "std/http"
 import { Listener, NetError } from "std/sockets"
@@ -242,7 +242,8 @@ impl S3 {
             if turn > 0 {
                 await sleep(Duration.millis(100 << turn))
             }
-            match await fetchOnce(self.request(a, now())?) {
+            // A file is as large as the program stored it, and 4 GiB is all its memory.
+            match await fetchOnce(self.request(a, now())?, most: 1 << 32) {
                 Ok(r) => {
                     if !isBusy(r.status) || turn == 2 {
                         return Ok(r)
@@ -261,6 +262,9 @@ impl S3 {
                         }
                         BadResponse | TooManyRedirects => {
                             return Err(S3Offline("\{self.host} does not speak HTTP"))
+                        }
+                        BodyTooLarge => {
+                            return Err(S3Offline("the answer of \{self.host} is above 4 GiB"))
                         }
                     }
                 }

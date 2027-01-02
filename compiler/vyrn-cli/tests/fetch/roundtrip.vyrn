@@ -2,7 +2,7 @@
 // `upstream` and gives `closed` a port nothing listens on; the ports here are
 // placeholders it replaces.
 import { Duration } from "std/time/duration"
-import { fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse, TooManyRedirects } from "std/fetch"
+import { fetch, fetchText, FetchRequest, FetchError, BadUrl, Unreachable, Untrusted, BadResponse, TooManyRedirects, BodyTooLarge } from "std/fetch"
 import { timeout } from "std/task"
 import { Header } from "std/http"
 
@@ -16,6 +16,7 @@ fn why(e: FetchError) -> String {
         Untrusted => "untrusted",
         BadResponse => "a bad response",
         TooManyRedirects => "too many redirects",
+        BodyTooLarge => "too large",
     }
 }
 
