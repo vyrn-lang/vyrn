@@ -18,12 +18,17 @@
 ///
 /// A metric is declared once, by a `let` of a module, and shown from its first
 /// number on. A second declaration of a name is the same metric if it says the
-/// same, and otherwise traps. Each set of labels is a series of its own that
-/// stays until the program ends, so a label takes few values: a route, not a
-/// user's id.
+/// same, and otherwise traps. A name that the page already has traps too: a
+/// histogram `wait` writes `wait_count`, and the server `http_requests_total`.
+///
+/// Each set of labels is a series of its own that stays until the program ends,
+/// so a label takes few values: a route, not a user's id. A metric keeps its
+/// first 2,000 series, each with at most 4,096 bytes of labels, and the rest
+/// count together as one with the label `overflow="true"`.
 
-import { assertEq, panic } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 import { Response } from "std/http"
+import { isFinite } from "std/math"
 import { Asc, sort } from "std/sorting"
 import { serverStats } from "std/web/server"
 
@@ -50,6 +55,31 @@ type Metric = {
 
 let mut metrics: Array<Metric> = []
 
+/// The names that `serverText` writes.
+let serverNames: Array<String> = [
+    "http_connections",
+    "http_requests_active",
+    "http_requests_total",
+    "http_handler_seconds",
+    "http_handler_seconds_sum",
+    "http_handler_seconds_count",
+]
+
+/// How many series a metric keeps apart. OpenTelemetry's libraries choose the same.
+let mostSeries = 2000
+
+/// How many bytes the labels of one series have at most, as the text form writes them.
+let mostLabelBytes = 4096
+
+/// The names that a metric `name` of this kind writes on the page.
+fn written(name: String, kind: String) -> Array<String> {
+    return if kind == "histogram" {
+        [name.copy(), name + "_bucket", name + "_sum", name + "_count"]
+    } else {
+        [name.copy()]
+    }
+}
+
 /// The place in `metrics` of the metric this declares.
 fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>) -> Int64 {
     for i in 0..metrics.length {
@@ -58,6 +88,20 @@ fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>)
                 panic("the metric \{name} is declared twice, each time differently")
             }
             return i
+        }
+    }
+    for n in written(name, kind) {
+        for taken in serverNames {
+            if n == taken {
+                panic("the name \{n} is one of the server's own metrics")
+            }
+        }
+        for m in metrics {
+            for other in written(m.name, m.kind) {
+                if n == other {
+                    panic("the metrics \{m.name} and \{name} both write \{n}")
+                }
+            }
         }
     }
     metrics.push(Metric {
@@ -70,6 +114,17 @@ fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>)
     return metrics.length - 1
 }
 
+/// The key in metric `at` of the series with `labels`: that of the series which
+/// gathers the rest, if the metric has no room for one more.
+fn seriesOf(at: Int64, labels: Labels) -> String {
+    if metrics[at].kind == "histogram" && labels.has("le") {
+        panic("the histogram \{metrics[at].name} writes the label `le` itself")
+    }
+    let key = labelText(labels)
+    let fits = key.byteLength <= mostLabelBytes && metrics[at].series.length < mostSeries
+    return if fits || metrics[at].series.has(key) { key } else { "overflow=\"true\"" }
+}
+
 /// The value of the series `key` of metric `at`, which starts at 0.
 fn valueOf(at: Int64, key: String) -> Float64 {
     return match metrics[at].series[key] {
@@ -80,7 +135,7 @@ fn valueOf(at: Int64, key: String) -> Float64 {
 
 /// Makes the value of the series of metric `at` with `labels` larger by `n`.
 fn grow(at: Int64, n: Float64, labels: Labels) {
-    let key = labelText(labels)
+    let key = seriesOf(at, labels)
     let value = valueOf(at, key) + n
     metrics[at].series[key] = Series { value: value, buckets: [] }
 }
@@ -114,7 +169,7 @@ impl Gauge {
 
     /// Makes the series with `labels` be `v`.
     fn set(self, v: Float64, labels: Labels = [:]) {
-        metrics[self.at].series[labelText(labels)] = Series { value: v, buckets: [] }
+        metrics[self.at].series[seriesOf(self.at, labels)] = Series { value: v, buckets: [] }
     }
 
     /// Adds `n`, which may be below 0, to the series with `labels`.
@@ -129,30 +184,33 @@ export type Histogram = { at: Int64 }
 
 impl Histogram {
     /// The histogram `name`; `help` says what it observes. `bounds` holds the
-    /// upper bound of each bucket, in rising order; one more bucket takes what lies
-    /// above the last. Left out, they suit a time in seconds, from 5 milliseconds
+    /// upper bound of each bucket, finite and in rising order; one more bucket takes
+    /// what lies above the last. Left out, they suit a time in seconds, from 5 milliseconds
     /// to 10 seconds, as Prometheus's own clients choose them.
     fn of(
         name: MetricName,
         help: String,
         bounds: Array<Float64> = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0],
     ) -> Histogram {
-        for i in 1..bounds.length {
-            if !(bounds[i - 1] < bounds[i]) {
+        for i in 0..bounds.length {
+            if !isFinite(bounds[i]) {
+                panic("the histogram \{name} has the bound \{bounds[i]}, which is not finite")
+            }
+            if i > 0 && bounds[i - 1] >= bounds[i] {
                 panic("the bounds of the histogram \{name} do not rise")
             }
         }
         return Histogram { at: declare(name, "histogram", help, bounds) }
     }
 
-    /// Adds the observation `v` to the series with `labels`.
+    /// Adds the observation `v` to the series with `labels`. NaN lies above each bound.
     fn observe(self, v: Float64, labels: Labels = [:]) {
         let bounds = metrics[self.at].bounds.copy()
         let mut bucket = 0
-        while bucket < bounds.length && v > bounds[bucket] {
+        while bucket < bounds.length && !(v <= bounds[bucket]) {
             bucket = bucket + 1
         }
-        let key = labelText(labels)
+        let key = seriesOf(self.at, labels)
         let mut buckets = match metrics[self.at].series[key] {
             Some(s) => s.buckets.copy(),
             None => [],
@@ -167,11 +225,12 @@ impl Histogram {
 }
 
 /// `labels` as `a="1",b="2"`, by name. A name that Prometheus does not take traps,
-/// because one such name makes the whole page unreadable.
+/// because one such name makes the whole page unreadable. It keeps those with `__` in
+/// front to itself: `__name__` is the metric's.
 fn labelText(labels: Labels) -> String {
     let mut out: Array<String> = []
     for name in sort<Asc<String>>(labels.keys()) {
-        if !(name =~ "[a-zA-Z_][a-zA-Z0-9_]*") {
+        if !(name =~ "[a-zA-Z_][a-zA-Z0-9_]*") || name.startsWith("__") {
             panic("`\{name}` is no name of a label")
         }
         let v = (labels[name] ?? "")
@@ -257,6 +316,9 @@ fn serverText() -> String {
 
 /// The answer to a request for the metrics: those of the server, then the
 /// program's own.
+///
+/// Under `vyrn serve --workers` each worker counts its own requests, and the
+/// page shows those of the worker that answers it.
 export fn metricsPage() -> Response {
     return Response.text(
         200,
@@ -293,4 +355,55 @@ test "each kind has its text" {
     assertEq(lines[from + 7], "wait_seconds_bucket{q=\"1\",le=\"+Inf\"} 2")
     assertEq(lines[from + 8], "wait_seconds_sum{q=\"1\"} 60.25")
     assertEq(lines[from + 9], "wait_seconds_count{q=\"1\"} 2")
+}
+
+test "the series past the limit count as one" {
+    let hits = Counter.of("hits_total", "Hits")
+    let queue = Gauge.of("queue", "Jobs that wait")
+    let sizes = Histogram.of("sizes", "Sizes", [1.0])
+    for i in 0..3000 {
+        hits.add(1.0, ["path": "/\{i}"])
+        queue.set(Float64(i), ["path": "/\{i}"])
+        sizes.observe(2.0, ["path": "/\{i}"])
+    }
+    hits.add(1.0, ["path": "/7"])
+    for m in [hits.at, queue.at, sizes.at] {
+        assertEq(metrics[m].series.length, 2001)
+    }
+    assertEq(valueOf(hits.at, "path=\"/7\""), 2.0)
+    assertEq(valueOf(hits.at, "overflow=\"true\""), 1000.0)
+    assertEq(valueOf(queue.at, "overflow=\"true\""), 2999.0)
+    assertEq(valueOf(sizes.at, "overflow=\"true\""), 2000.0)
+}
+
+test "a series with long labels counts with the rest" {
+    let bodies = Counter.of("bodies_total", "Bodies")
+    bodies.add(1.0, ["a": "x".repeat(4092)])
+    bodies.add(1.0, ["a": "x".repeat(4093)])
+    bodies.add(1.0, ["a": "\n".repeat(4000)])
+    assertEq(metrics[bodies.at].series.length, 2)
+    assertEq(valueOf(bodies.at, "overflow=\"true\""), 2.0)
+}
+
+test "NaN lies above each bound" {
+    let odd = Histogram.of("odd", "Odd numbers", [-1.0, 1.0])
+    let zero = 0.0
+    for v in [zero / zero, 1.0 / zero, -1.0 / zero, -zero, 1.0] {
+        odd.observe(v)
+    }
+    let buckets = match metrics[odd.at].series[""] {
+        Some(s) => s.buckets.copy(),
+        None => [],
+    }
+    assertEq(buckets, [1, 2, 2])
+}
+
+test "the names of the server are those it writes" {
+    let known = String.join(serverNames, " ") + " "
+    for line in serverText().lines() {
+        let words = line.replace("# TYPE ", "").split(" ")
+        if words[0] != "#" {
+            assert(" \{known}".contains(" \{words[0]} "))
+        }
+    }
 }
