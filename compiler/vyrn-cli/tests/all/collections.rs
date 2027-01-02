@@ -52,3 +52,51 @@ fn main() -> Int64 {
         "Some { value: Job { day: 1 } }\n{Cell { day: 2 }}\n[Tagged { day: 3 }]\nRow { day: 4 }\nRow { day: 5 }\n"
     );
 }
+
+/// Holds `src` to print `before` and then end with an error that says `says`.
+fn ends(src: &str, says: &str) {
+    let dir = scratch("collections");
+    std::fs::write(dir.join("main.vyrn"), src).expect("write the program");
+    common::ends(&dir, says);
+}
+
+/// The memory of an ended stream goes to the next one, which may be another client's.
+#[test]
+fn a_copy_of_an_ended_stream_reads_no_other_stream() {
+    ends(
+        r#"import { print } from "std/io"
+import { fromArray, keep, keptEnd, keptNext } from "std/stream"
+
+fn main() -> Int64 {
+    let mine = keep(fromArray(["a", "b"]))
+    let copied = mine.copy()
+    keptEnd(mine)
+    let other = keep(fromArray(["secret"]))
+    print("before")
+    print(keptNext(copied) ?? "nothing")
+    keptEnd(other)
+    return 0
+}
+"#,
+        "handle is not alive",
+    );
+}
+
+#[test]
+fn a_kept_stream_is_ended_once() {
+    ends(
+        r#"import { print } from "std/io"
+import { fromArray, keep, keptEnd } from "std/stream"
+
+fn main() -> Int64 {
+    let mine = keep(fromArray(["a", "b"]))
+    let copied = mine.copy()
+    keptEnd(mine)
+    print("before")
+    keptEnd(copied)
+    return 0
+}
+"#,
+        "handle is not alive",
+    );
+}

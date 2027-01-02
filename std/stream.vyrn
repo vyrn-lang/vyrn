@@ -220,23 +220,24 @@ export fn merge<T>(a: consume Stream<T>, b: consume Stream<T>) -> Stream<T> {
 }
 
 /// A stream of text that module state may hold, which no must-use value may be:
-/// the address of its box. `keptEnd` owes it the close.
-export type Kept = { at: Int64 }
+/// a cursor with the stream behind it. `keptEnd` owes it the close. Every copy is
+/// dead after that, and a use of one stops the program.
+export type Kept = { cursor: Cursor }
 
 /// Keeps `s` until `keptEnd`.
 export fn keep(s: consume Stream<String>) -> Kept {
-    return Kept { at: boxStream(s) }
+    return Kept { cursor: newCursor(0, boxStream(s)) }
 }
 
 /// The next element of the kept stream, or `None` at its end.
 export fn keptNext(k: Kept) -> Option<String> {
-    let next: Option<String> = pullAt(k.at)
+    let next: Option<String> = pullAt(srcOf(k.cursor))
     return next
 }
 
 /// Closes the kept stream. No copy of `k` may be read after it.
 export fn keptEnd(k: consume Kept) {
-    let s: Stream<String> = unboxStream(k.at)
+    let s: Stream<String> = unboxStream(takeCursor(k.cursor))
     close(s)
 }
 
