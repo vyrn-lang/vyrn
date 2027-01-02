@@ -85,12 +85,13 @@ document.addEventListener("vyrn:nav-end", () => {
   announce(document.title);
 });
 
-let navigatorAsked = false;
+// A failed load leaves hard navigation, which works. A second call loads nothing more.
+const loadNavigator = () => import("./vyrn-nav.js").catch(() => {});
+// The browser takes Back between entries of the navigator for a move within this page, so
+// after a reload the address would change and the page would not.
+if (history.state?.vyrnEntry) loadNavigator();
 for (const kind of ["pointerover", "touchstart", "focusin"]) {
   document.addEventListener(kind, (e) => {
-    if (navigatorAsked || !(e.target.closest && e.target.closest("a[href]"))) return;
-    navigatorAsked = true;
-    // A failed load leaves hard navigation, which works.
-    import("./vyrn-nav.js").catch(() => {});
+    if (e.target.closest?.("a[href]")) loadNavigator();
   }, { passive: true });
 }
