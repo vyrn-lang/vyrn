@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest]
+        os: [windows-latest, macos-latest]
     defaults:
       run:
         shell: bash
@@ -42,4 +42,4 @@ jobs:
       - name: The tests of servers, files and programs
         run: |
           cd compiler && sh ../scripts/ci/nextest.sh debug run --no-fail-fast \
-            -E 'package(vyrn-cli) & test(/^(process|net|hostile|promises)::/)'
+            -E 'package(vyrn-cli) & test(/^(process|net|hostile|promises|folders|clib|waits)::/)'
