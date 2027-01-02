@@ -62,7 +62,7 @@ use vyrn_frontend::rules::Rule;
 use crate::rules::exit_words;
 
 mod state;
-use state::{Fork, State};
+use state::State;
 
 /// A release the plan owes and did not place: `name` is still held where the
 /// exit at `site` runs, or on one edge of the join at `site`, or at the end
@@ -895,7 +895,7 @@ fn run(
         };
         let filled = k.params_filled(&st, RETURNS);
         k.also(filled);
-        let live = st.live();
+        let live = k.leaving(&st);
         let ended = k.scope_end(&mut st, &live, End::Exit(Exit::Block, site));
         k.also(ended);
     }
@@ -1955,7 +1955,7 @@ impl<'b> Kernel<'b> {
     /// Every name in `names` still held is a leak where the scope ends:
     /// refused when judging, recorded and released when placing. Every
     /// caller passes `names` in creation order (`bound_here`, `bound_inside`,
-    /// [`State::live`], an arm's binders).
+    /// [`Kernel::leaving`], an arm's binders).
     fn scope_end(&mut self, st: &mut State, names: &[Name], end: End) -> Result<(), Refusal> {
         self.ending.set(true);
         let mark = self.missing.len();
@@ -1968,6 +1968,13 @@ impl<'b> Kernel<'b> {
         }
         self.ending.set(false);
         out
+    }
+
+    /// The names `st` holds that a way out of the frame releases or refuses,
+    /// in creation order. Any other name leaves with the path.
+    fn leaving(&self, st: &State) -> Vec<Name> {
+        let owed = |n: &Name| self.releases(*n) || self.body.owes(*n).is_some();
+        st.live().filter(owed).collect()
     }
 
     /// Refuses an exit with a `modify` parameter, or a part of one, still
@@ -2621,7 +2628,7 @@ impl<'b> Kernel<'b> {
         self.stmts(&c.rows, &mut edge)?;
         self.here = c.line;
         self.params_filled(&edge, "a cancelled wait ends the function")?;
-        let live = edge.live();
+        let live = self.leaving(&edge);
         self.scope_end(&mut edge, &live, End::Exit(Exit::Cancel, c.site))?;
         (self.here, self.stmt, self.by) = (row.0, row.1, row.2);
         self.takes.set(row.3);
@@ -3096,9 +3103,9 @@ impl<'b> Kernel<'b> {
             } => {
                 self.read(st, cond)?;
                 self.branch(st, |k, entry| {
-                    let mut a = entry.arm();
+                    let mut a = entry.clone();
                     k.stmts_at(then, &mut a, End::Edge(*site, 0))?;
-                    let mut b = entry.arm();
+                    let mut b = entry.clone();
                     k.stmts_at(els, &mut b, End::Edge(*site, 1))?;
                     Ok((vec![a, b], *site))
                 })?;
@@ -3140,7 +3147,7 @@ impl<'b> Kernel<'b> {
                             test,
                             ..
                         } = arm;
-                        let mut a = entry.arm();
+                        let mut a = entry.clone();
                         // A take of an entry the map does not hold leaves no hole: the
                         // arm of the miss reads the map whole. The arms agree again
                         // where they join, before the store.
@@ -3185,7 +3192,7 @@ impl<'b> Kernel<'b> {
                         }
                         outs.push(a);
                     }
-                    k.mirror_payloads(entry.entry(), on, arms, &mut outs);
+                    k.mirror_payloads(entry, on, arms, &mut outs);
                     Ok((outs, join))
                 })?;
             }
@@ -3245,7 +3252,7 @@ impl<'b> Kernel<'b> {
                     // builder states its drops before the `break`.
                     let sites = &ctx.break_sites;
                     self.equalize(&mut ctx.breaks, &|i| (sites[i], 0));
-                    *st = self.join(&ctx.breaks)?.settle(&ctx.entry);
+                    *st = self.join(&ctx.breaks)?;
                 }
             }
             // Outside a loop the path ends; `typed::loops` refuses it.
@@ -3282,7 +3289,7 @@ impl<'b> Kernel<'b> {
                 let exit = if *is_try { Exit::Try } else { Exit::Return };
                 let filled = self.params_filled(st, RETURNS);
                 self.also(filled);
-                let live = st.live();
+                let live = self.leaving(st);
                 self.scope_end(st, &live, End::Exit(exit, *site))?;
                 st.ended = true;
             }
@@ -3300,29 +3307,18 @@ impl<'b> Kernel<'b> {
     /// a name another holds, the holding edges release it into the plan's
     /// edge table. In judging mode `join` refuses the disagreement.
     /// Walks a branch's arms from `st` and joins them into `st`. `walk`
-    /// walks each arm from [`Fork::arm`] and returns the edges in arm order,
+    /// walks each arm from a copy of it and returns the edges in arm order,
     /// with the node that keys their rows. On a refusal, `st` is the entry,
     /// as if no arm had run.
     fn branch(
         &mut self,
         st: &mut State,
-        walk: impl FnOnce(&mut Self, &Fork) -> Result<(Vec<State>, NodeId), Refusal>,
+        walk: impl FnOnce(&mut Self, &State) -> Result<(Vec<State>, NodeId), Refusal>,
     ) -> Result<(), Refusal> {
-        let fork = Fork::new(st);
-        let joined = walk(self, &fork).and_then(|(mut edges, site)| {
-            self.equalize(&mut edges, &|i| (site, i as u32));
-            self.join(&edges)
-        });
-        match joined {
-            Ok(j) => {
-                *st = fork.join(j);
-                Ok(())
-            }
-            Err(r) => {
-                *st = fork.undo();
-                Err(r)
-            }
-        }
+        let (mut edges, site) = walk(self, st)?;
+        self.equalize(&mut edges, &|i| (site, i as u32));
+        *st = self.join(&edges)?;
+        Ok(())
     }
 
     /// Rule N at a join: each live edge of `edges` releases what another

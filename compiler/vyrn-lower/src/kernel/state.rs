@@ -1,13 +1,10 @@
-//! The kernel's state at one point of its walk, and the fork a branch makes
-//! of it.
+//! The kernel's state at one point of its walk.
 //!
-//! A [`State`] is a stack of layers: its own entries over the state it forked
-//! from. An `if` or a `match` shares its entry ([`Fork::new`]) and walks each
-//! arm in a child of it ([`Fork::arm`]), so an arm costs what it changes, not
-//! the names in scope. The join's result is a child of the entry too, and
-//! [`Fork::join`] writes it back into the entry. A read looks a name up layer
-//! by layer, so it costs the forks open around the walk. Two states that
-//! share a layer can differ only in the layers above it ([`State::differs`]).
+//! A [`State`] is a few [`Table`]s, and a table is a tree whose nodes its
+//! copies share. An `if` or a `match` walks each arm in a copy of its entry, so
+//! an arm costs what it changes, not the names in scope, and a read costs the
+//! same however many branches are open around it. Two states can differ only in
+//! the nodes they do not share ([`State::differs`]).
 
 use std::rc::Rc;
 
@@ -31,38 +28,156 @@ pub(super) type Dead = (usize, String, String, bool);
 /// in the take's place)`.
 pub(super) type HoleTaken = (Name, String, usize, Vec<Fix>);
 
-/// One layer's entries of a table, ascending by name: `None` removes the
-/// parent's entry. The root layer holds no `None`.
-#[derive(Clone, Debug)]
-struct Table<V>(Vec<(Name, Option<V>)>);
+/// How many entries a node of a [`Table`] holds, as a power of two.
+const BITS: u32 = 4;
+const WIDTH: usize = 1 << BITS;
 
-impl<V> Default for Table<V> {
-    fn default() -> Self {
-        Table(Vec::new())
+/// A node: the entries of `WIDTH` names, or the nodes below it.
+#[derive(Clone, Debug)]
+enum Node<V> {
+    Leaf([Option<V>; WIDTH]),
+    Inner([Option<Rc<Node<V>>>; WIDTH]),
+}
+
+impl<V> Node<V> {
+    fn new(height: u32) -> Rc<Node<V>> {
+        Rc::new(match height {
+            0 => Node::Leaf(std::array::from_fn(|_| None)),
+            _ => Node::Inner(std::array::from_fn(|_| None)),
+        })
+    }
+
+    /// The first entry at `from` or after it, both counted from this node's
+    /// first name.
+    fn next(&self, height: u32, from: u32) -> Option<(u32, &V)> {
+        let first = from >> (height * BITS);
+        (first..WIDTH as u32).find_map(|i| match self {
+            Node::Leaf(vs) => Some((i, vs[i as usize].as_ref()?)),
+            Node::Inner(below) => {
+                let base = i << (height * BITS);
+                let node = below[i as usize].as_ref()?;
+                let (n, v) = node.next(height - 1, from.saturating_sub(base))?;
+                Some((base + n, v))
+            }
+        })
     }
 }
 
-impl<V> Table<V> {
-    fn get(&self, n: Name) -> Option<&Option<V>> {
-        let i = self.0.binary_search_by_key(&n, |e| e.0).ok()?;
-        Some(&self.0[i].1)
+/// An entry per name: a tree of [`Node`]s indexed by the name's digits. A copy
+/// shares every node, and a write copies the nodes on its path that another
+/// table shares.
+#[derive(Clone, Debug)]
+struct Table<V> {
+    root: Option<Rc<Node<V>>>,
+    /// How many levels of [`Node::Inner`] stand over the leaves.
+    height: u32,
+}
+
+impl<V> Default for Table<V> {
+    fn default() -> Self {
+        let (root, height) = (None, 0);
+        Table { root, height }
+    }
+}
+
+impl<V: Clone> Table<V> {
+    /// Whether the tree is high enough to hold `n`.
+    fn spans(&self, n: Name) -> bool {
+        u64::from(n.0) >> ((self.height + 1) * BITS) == 0
     }
 
-    /// Sets `n`'s entry; `None` removes it. The root has no parent to
-    /// shadow, so a removal there drops the entry.
-    fn put(&mut self, root: bool, n: Name, v: Option<V>) {
-        match (self.0.binary_search_by_key(&n, |e| e.0), v) {
-            (Ok(i), None) if root => {
-                self.0.remove(i);
+    fn get(&self, n: Name) -> Option<&V> {
+        let mut node = self.root.as_ref().filter(|_| self.spans(n))?;
+        let mut shift = self.height * BITS;
+        loop {
+            let i = (n.0 >> shift) as usize % WIDTH;
+            match &**node {
+                Node::Leaf(vs) => return vs[i].as_ref(),
+                Node::Inner(below) => node = below[i].as_ref()?,
             }
-            (Ok(i), v) => self.0[i].1 = v,
-            (Err(_), None) if root => {}
-            (Err(i), v) => self.0.insert(i, (n, v)),
+            shift -= BITS;
         }
     }
 
-    fn keys(&self) -> impl Iterator<Item = Name> + '_ {
-        self.0.iter().map(|e| e.0)
+    /// Sets `n`'s entry; `None` removes it.
+    fn put(&mut self, n: Name, v: Option<V>) {
+        if v.is_none() && self.get(n).is_none() {
+            return;
+        }
+        while !self.spans(n) {
+            self.height += 1;
+            if let Some(low) = self.root.take() {
+                let mut up = [const { None }; WIDTH];
+                up[0] = Some(low);
+                self.root = Some(Rc::new(Node::Inner(up)));
+            }
+        }
+        let mut height = self.height;
+        let mut at = &mut self.root;
+        loop {
+            let node = at.get_or_insert_with(|| Node::new(height));
+            let i = (n.0 >> (height * BITS)) as usize % WIDTH;
+            match Rc::make_mut(node) {
+                Node::Leaf(vs) => {
+                    vs[i] = v;
+                    return;
+                }
+                Node::Inner(below) => at = &mut below[i],
+            }
+            height -= 1;
+        }
+    }
+
+    /// Every entry, ascending by name.
+    fn iter(&self) -> impl Iterator<Item = (Name, &V)> {
+        let from = move |n: u32| self.root.as_ref()?.next(self.height, n);
+        std::iter::successors(from(0), move |(n, _)| {
+            let n = n + 1;
+            from(n).filter(|_| self.spans(Name(n)))
+        })
+        .map(|(n, v)| (Name(n), v))
+    }
+
+    /// Adds every name either table has an entry for in a node they do not
+    /// share: any other name reads alike in both.
+    fn unshared(&self, other: &Table<V>, out: &mut Vec<Name>) {
+        type Side<'a, V> = (Option<&'a Rc<Node<V>>>, u32);
+        fn walk<V>(a: Side<V>, b: Side<V>, base: u32, out: &mut Vec<Name>) {
+            let alike = match (a.0, b.0) {
+                (Some(x), Some(y)) => Rc::ptr_eq(x, y),
+                (None, None) => true,
+                _ => false,
+            };
+            if alike {
+                return;
+            }
+            // The part `i` of a side at `height`: a lower tree is the first part
+            // of a tree as high as the other.
+            let height = a.1.max(b.1);
+            fn part<V>(s: Side<'_, V>, height: u32, i: usize) -> Side<'_, V> {
+                if s.1 < height {
+                    return (s.0.filter(|_| i == 0), s.1);
+                }
+                match s.0.map(|n| &**n) {
+                    Some(Node::Inner(below)) => (below[i].as_ref(), height - 1),
+                    _ => (None, height - 1),
+                }
+            }
+            let has = |s: Side<V>, i: usize| match s.0.map(|n| &**n) {
+                Some(Node::Leaf(vs)) => vs[i].is_some(),
+                _ => false,
+            };
+            for i in 0..WIDTH {
+                let n = base + ((i as u32) << (height * BITS));
+                match height {
+                    0 if has(a, i) || has(b, i) => out.push(Name(n)),
+                    0 => {}
+                    _ => walk(part(a, height, i), part(b, height, i), n, out),
+                }
+            }
+        }
+        let (a, b) = (self.root.as_ref(), other.root.as_ref());
+        walk((a, self.height), (b, other.height), 0, out);
     }
 }
 
@@ -71,182 +186,69 @@ impl<V> Table<V> {
 /// ended.
 #[derive(Clone, Debug, Default)]
 pub(super) struct State {
-    /// The state this one forked from; `None` at the root.
-    parent: Option<Rc<State>>,
     /// Every name not [`Own::Gone`]: gone is absence, static is
     /// [`Own::Static`].
     held: Table<Own>,
     /// What consumed each name.
-    taker: Table<Taken>,
+    taker: Table<Rc<Taken>>,
     /// The sub-places taken out of each held name, sorted.
-    holes: Table<Vec<String>>,
-    /// Where each hole was taken, appended in this layer. Wording only.
-    taken_at: Vec<HoleTaken>,
+    holes: Table<Rc<Vec<String>>>,
+    /// Where each name's holes were taken, in order. Wording only.
+    taken_at: Table<Rc<Vec<HoleTaken>>>,
     /// For an alias whose place was written. A later read is refused.
-    dead: Table<Dead>,
+    dead: Table<Rc<Dead>>,
     /// What each alias reads, set by the `let` that reads the place or the
     /// store that rebinds a borrow's binding.
-    alias: Table<Sources>,
+    alias: Table<Rc<Sources>>,
     /// The path returned, broke, continued or trapped: it reaches no join.
     pub(super) ended: bool,
 }
 
-/// The state at a branch, shared by the states its arms walk.
-pub(super) struct Fork(Rc<State>);
-
-impl Fork {
-    /// Takes `st` as the entry of a branch; `st` is empty until
-    /// [`Fork::join`] or [`Fork::undo`] gives it back.
-    pub(super) fn new(st: &mut State) -> Fork {
-        Fork(Rc::new(std::mem::take(st)))
-    }
-
-    pub(super) fn entry(&self) -> &State {
-        &self.0
-    }
-
-    /// The state an arm starts from: a child of the entry.
-    pub(super) fn arm(&self) -> State {
-        State {
-            parent: Some(Rc::clone(&self.0)),
-            ended: self.0.ended,
-            ..State::default()
-        }
-    }
-
-    /// The state after the branch, from the join of its arms' states.
-    pub(super) fn join(self, joined: State) -> State {
-        drop(self.0);
-        joined.fold()
-    }
-
-    /// The entry as it was at the fork, for a branch an arm refused.
-    pub(super) fn undo(self) -> State {
-        unshare(self.0)
-    }
+/// The names `tables` lists, ascending, each once.
+fn touched(tables: impl FnOnce(&mut Vec<Name>)) -> Vec<Name> {
+    let mut out = Vec::new();
+    tables(&mut out);
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 impl State {
-    /// Writes a child of an entry back into the entry: the result has the
-    /// entry's layers and this state's facts. The entry is copied only if a
-    /// state the walk kept (a `break`'s) still shares it.
-    fn fold(mut self) -> State {
-        let Some(parent) = self.parent.take() else {
-            return self;
-        };
-        let mut entry = unshare(parent);
-        entry.absorb(self);
-        entry
-    }
-
-    /// Folds layers until this state's parent is `base`'s, or it is the
-    /// root: a state built from states a loop kept is as deep as the loop's
-    /// entry again.
-    pub(super) fn settle(mut self, base: &State) -> State {
-        while self.parent.is_some() && !same(&self.parent, &base.parent) {
-            self = self.fold();
-        }
-        self
-    }
-
-    /// Applies `layer`'s entries over this state's own, for [`State::fold`].
-    fn absorb(&mut self, layer: State) {
-        let root = self.parent.is_none();
-        for (n, v) in layer.held.0 {
-            self.held.put(root, n, v);
-        }
-        for (n, v) in layer.taker.0 {
-            self.taker.put(root, n, v);
-        }
-        for (n, v) in layer.holes.0 {
-            self.holes.put(root, n, v);
-        }
-        for (n, v) in layer.dead.0 {
-            self.dead.put(root, n, v);
-        }
-        for (n, v) in layer.alias.0 {
-            self.alias.put(root, n, v);
-        }
-        self.taken_at.extend(layer.taken_at);
-        self.ended = layer.ended;
-    }
-
-    /// This state and the states it forked from, closest first.
-    fn layers(&self) -> impl Iterator<Item = &State> {
-        std::iter::successors(Some(self), |s| s.parent.as_deref())
-    }
-
-    /// The entry for `n` in the table `of` reads, from the closest layer that
-    /// has one.
-    fn get<V>(&self, of: fn(&State) -> &Table<V>, n: Name) -> Option<&V> {
-        let layer = self.layers().find_map(|s| of(s).get(n))?;
-        layer.as_ref()
-    }
-
-    /// The layers of `self` above the closest layer it shares with `other`.
-    fn above<'s>(&'s self, other: &State) -> impl Iterator<Item = &'s State> {
-        let depth = |s: &State| s.layers().count();
-        let (mine, theirs) = (depth(self), depth(other));
-        let (mut a, mut b) = (self.layers(), other.layers());
-        a.by_ref().take(mine.saturating_sub(theirs)).for_each(drop);
-        b.by_ref().take(theirs.saturating_sub(mine)).for_each(drop);
-        let shared = a.zip(b).find(|(x, y)| std::ptr::eq(*x, *y)).map(|(x, _)| x);
-        self.layers()
-            .take_while(move |s| !shared.is_some_and(|x| std::ptr::eq(*s, x)))
-    }
-
-    /// Every name `keys` lists from a layer of `self` or `other` above the one
-    /// they share, ascending: any other name reads alike in both.
-    fn touched(&self, other: &State, keys: impl Fn(&State, &mut Vec<Name>)) -> Vec<Name> {
-        let mut out = Vec::new();
-        for s in self.above(other).chain(other.above(self)) {
-            keys(s, &mut out);
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
     pub(super) fn own(&self, n: Name) -> Own {
-        self.get(|s| &s.held, n).copied().unwrap_or(Own::Gone)
+        self.held.get(n).copied().unwrap_or(Own::Gone)
     }
 
     pub(super) fn set_own(&mut self, n: Name, o: Own) {
         if self.own(n) != o {
-            let root = self.parent.is_none();
-            self.held.put(root, n, (o != Own::Gone).then_some(o));
+            self.held.put(n, (o != Own::Gone).then_some(o));
         }
     }
 
     /// The names not gone, ascending, which is creation order.
-    pub(super) fn live(&self) -> Vec<Name> {
-        let mut out: Vec<Name> = (self.layers()).flat_map(|s| s.held.keys()).collect();
-        out.sort_unstable();
-        out.dedup();
-        out.retain(|n| self.own(*n) != Own::Gone);
-        out
+    pub(super) fn live(&self) -> impl Iterator<Item = Name> + '_ {
+        self.held.iter().map(|(n, _)| n)
     }
 
     pub(super) fn taker(&self, n: Name) -> Option<&Taken> {
-        self.get(|s| &s.taker, n)
+        self.taker.get(n).map(|t| &**t)
     }
 
     pub(super) fn set_taker(&mut self, n: Name, t: Option<Taken>) {
         if t.is_some() || self.taker(n).is_some() {
-            self.taker.put(self.parent.is_none(), n, t);
+            self.taker.put(n, t.map(Rc::new));
         }
     }
 
     /// The holes taken out of `n`, sorted.
     pub(super) fn holes(&self, n: Name) -> &[String] {
-        self.get(|s| &s.holes, n).map_or(&[], Vec::as_slice)
+        self.holes.get(n).map_or(&[], |hs| hs.as_slice())
     }
 
     pub(super) fn add_hole(&mut self, n: Name, path: String) {
         let mut hs = self.holes(n).to_vec();
         hs.push(path);
         hs.sort();
-        self.holes.put(self.parent.is_none(), n, Some(hs));
+        self.holes.put(n, Some(Rc::new(hs)));
     }
 
     /// Keeps the holes of `n` that `keep` accepts.
@@ -258,27 +260,28 @@ impl State {
             .filter(|h| keep(h))
             .cloned()
             .collect();
-        let root = self.parent.is_none();
-        self.holes.put(root, n, (!hs.is_empty()).then_some(hs));
+        self.holes.put(n, (!hs.is_empty()).then(|| Rc::new(hs)));
     }
 
     pub(super) fn hole_taken(&mut self, at: HoleTaken) {
-        self.taken_at.push(at);
+        let n = at.0;
+        let mut all = self.taken_at.get(n).map_or_else(Vec::new, |t| t.to_vec());
+        all.push(at);
+        self.taken_at.put(n, Some(Rc::new(all)));
     }
 
     /// The last take of the hole `path` in `n`.
     pub(super) fn hole_take(&self, n: Name, path: &str) -> Option<&HoleTaken> {
-        (self.layers())
-            .find_map(|s| (s.taken_at.iter().rev()).find(|(h, p, ..)| *h == n && p == path))
+        (self.taken_at.get(n)?.iter().rev()).find(|(_, p, ..)| p == path)
     }
 
     pub(super) fn dead(&self, n: Name) -> Option<&Dead> {
-        self.get(|s| &s.dead, n)
+        self.dead.get(n).map(|d| &**d)
     }
 
     pub(super) fn set_dead(&mut self, n: Name, d: Option<Dead>) {
         if d.is_some() || self.dead(n).is_some() {
-            self.dead.put(self.parent.is_none(), n, d);
+            self.dead.put(n, d.map(Rc::new));
         }
     }
 
@@ -289,12 +292,12 @@ impl State {
 
     /// Every place `n` may read.
     pub(super) fn reads(&self, n: Name) -> Option<&Sources> {
-        self.get(|s| &s.alias, n)
+        self.alias.get(n).map(|a| &**a)
     }
 
     pub(super) fn set_alias(&mut self, n: Name, reads: Option<Sources>) {
         if reads.is_some() || self.alias(n).is_some() {
-            self.alias.put(self.parent.is_none(), n, reads);
+            self.alias.put(n, reads.map(Rc::new));
         }
     }
 
@@ -326,16 +329,9 @@ impl State {
         true
     }
 
-    /// Every alias and a place it reads, in no fixed order: each layer's
-    /// entries that no closer layer shadows.
+    /// Every alias and a place it reads, ascending by alias.
     pub(super) fn aliases(&self) -> impl Iterator<Item = (Name, &Alias)> {
-        (self.layers().enumerate()).flat_map(move |(i, s)| {
-            (s.alias.0.iter()).flat_map(move |(n, reads)| {
-                let shadowed = self.layers().take(i).any(|c| c.alias.get(*n).is_some());
-                let reads = reads.as_ref().filter(|_| !shadowed);
-                (reads.into_iter().flat_map(Sources::iter)).map(|a| (*n, a))
-            })
-        })
+        (self.alias.iter()).flat_map(|(n, reads)| reads.iter().map(move |a| (n, a)))
     }
 
     /// Every name whose facts differ between `self` and `other`, ascending:
@@ -343,10 +339,10 @@ impl State {
     /// have alike agrees at a join and a back edge, and changes nothing at a
     /// join or an edge.
     pub(super) fn differs(&self, other: &State) -> Vec<Name> {
-        let mut out = self.touched(other, |s, out| {
-            out.extend(s.held.keys());
-            out.extend(s.taker.keys());
-            out.extend(s.holes.keys());
+        let mut out = touched(|out| {
+            self.held.unshared(&other.held, out);
+            self.taker.unshared(&other.taker, out);
+            self.holes.unshared(&other.holes, out);
         });
         out.retain(|n| {
             self.own(*n) != other.own(*n)
@@ -359,13 +355,13 @@ impl State {
     /// Adds every place an alias reads in `other` and every dead alias: one
     /// ended or bound on any edge of a join is so after it.
     pub(super) fn merge_aliases(&mut self, other: &State) {
-        for n in self.touched(other, |s, out| out.extend(s.dead.keys())) {
+        for n in touched(|out| self.dead.unshared(&other.dead, out)) {
             if let (None, Some(d)) = (self.dead(n), other.dead(n)) {
                 let d = d.clone();
                 self.set_dead(n, Some(d));
             }
         }
-        for n in self.touched(other, |s, out| out.extend(s.alias.keys())) {
+        for n in touched(|out| self.alias.unshared(&other.alias, out)) {
             self.add_reads(n, other);
         }
     }
@@ -375,37 +371,22 @@ impl State {
     /// there. Returns whether anything changed.
     pub(super) fn widen(&mut self, at: &State) -> bool {
         let mut changed = false;
-        for n in self.touched(at, |s, out| out.extend(s.held.keys())) {
+        for n in touched(|out| self.held.unshared(&at.held, out)) {
             if self.own(n) == Own::Static && at.own(n) == Own::Held {
                 self.set_own(n, Own::Held);
                 changed = true;
             }
         }
-        for n in self.touched(at, |s, out| out.extend(s.dead.keys())) {
+        for n in touched(|out| self.dead.unshared(&at.dead, out)) {
             if let (None, Some(d)) = (self.dead(n), at.dead(n)) {
                 let d = d.clone();
                 self.set_dead(n, Some(d));
                 changed = true;
             }
         }
-        let entry = |n: &Name| self.alias(*n).is_some();
-        for n in self.touched(at, |s, out| out.extend(s.alias.keys().filter(entry))) {
-            changed |= self.add_reads(n, at);
+        for n in touched(|out| self.alias.unshared(&at.alias, out)) {
+            changed |= self.alias(n).is_some() && self.add_reads(n, at);
         }
         changed
-    }
-}
-
-/// The state behind `st`, copied only if another state still shares it.
-fn unshare(st: Rc<State>) -> State {
-    Rc::try_unwrap(st).unwrap_or_else(|shared| (*shared).clone())
-}
-
-/// Whether two parents are the same layer.
-fn same(a: &Option<Rc<State>>, b: &Option<Rc<State>>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-        (None, None) => true,
-        _ => false,
     }
 }
