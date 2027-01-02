@@ -1,0 +1,48 @@
+// A wait inside the loop may be cancelled, and a cancelled task disposes of all it
+// holds: the elements no turn reached too.
+import { cancel, join, sleep } from "std/task"
+import { Duration } from "std/time/duration"
+import { assertEq } from "std/assert"
+
+type Held = { name: String }
+
+impl MustUse for Held {}
+
+impl Held {
+    fn end(consume self) -> Int64 {
+        let n = self.name.byteLength
+        let me = self
+        drop me
+        return n
+    }
+}
+
+fn held(n: Int64) -> Array<Held> {
+    let mut hs: Array<Held> = []
+    for k in 0..n {
+        hs.push(Held { name: "held \{k}" })
+    }
+    return hs
+}
+
+fn endAll(hs: consume Array<Held>, pause: Int64) -> Int64 {
+    let mut sum = 0
+    for h in consume hs {
+        sum += h.end()
+        await sleep(Duration.millis(pause))
+    }
+    return sum
+}
+
+test "every element is ended, a wait after each" {
+    let t = fork endAll(held(3), 1)
+    assertEq(await join(t), 18)
+}
+
+test "a cancelled loop disposes of the rest" {
+    let t = fork endAll(held(3), 1000)
+    cancel(t)
+    await sleep(Duration.millis(1))
+}
+
+fn main() -> Int64 { return 0 }

@@ -4201,7 +4201,7 @@ impl<'a> Builder<'a> {
         line: usize,
         out: &mut Vec<St>,
     ) -> Result<(), Gap> {
-        self.leave_loops(out);
+        self.leave_loops(Exit::Return, out);
         self.drops_at_but(Exit::Return, site, self.reads_out_of(&v), out)?;
         out.push(St::Return {
             value: v,
@@ -5424,7 +5424,7 @@ impl<'a> Builder<'a> {
             }
             Stmt::Break { line, id: _ } => {
                 if let Some(Some(u)) = self.frame.walks.last().cloned() {
-                    self.release_unreached(&u, out);
+                    self.release_unreached(&u, Exit::Break, out);
                 }
                 self.edge_drops(sid, 0, out)?;
                 self.drops_at(Exit::Break, sid, out)?;
@@ -6143,9 +6143,9 @@ impl<'a> Builder<'a> {
 
     /// The rows a `return` or a `?` runs for every enclosing `for`, innermost
     /// first: the elements no turn reached, then the stream it walks, closed.
-    fn leave_loops(&mut self, out: &mut Vec<St>) {
+    fn leave_loops(&mut self, by: Exit, out: &mut Vec<St>) {
         for u in self.frame.walks.clone().iter().rev().flatten() {
-            self.release_unreached(u, out);
+            self.release_unreached(u, by, out);
         }
         for it in self.frame.stream_loops.iter().rev() {
             if self.body.names[it.index()].releases {
@@ -6156,8 +6156,9 @@ impl<'a> Builder<'a> {
 
     /// Releases the elements of `u`'s container from its counter to its
     /// length, which no turn bound: the rows a `return`, a `?` or a `break`
-    /// runs before its own. The element the turn bound is the body's.
-    fn release_unreached(&mut self, u: &Unreached, out: &mut Vec<St>) {
+    /// runs before its own. The element the turn bound is the body's. A cancelled wait, where
+    /// `by` is [`Exit::Cancel`], disposes of a must-use element too, as of all the task holds.
+    fn release_unreached(&mut self, u: &Unreached, by: Exit, out: &mut Vec<St>) {
         let c = self.temp(Type::Bool, u.line);
         let mut l = vec![
             St::Let(
@@ -6179,7 +6180,9 @@ impl<'a> Builder<'a> {
             },
         ];
         let e = self.temp(u.elem.clone(), u.line);
-        if let Some((v, of)) = &u.words {
+        if by == Exit::Cancel {
+            self.body.names[e.index()].for_consume = true;
+        } else if let Some((v, of)) = &u.words {
             self.body.names[e.index()].path = Some(v.clone());
             self.body.names[e.index()].unreached = Some(of.clone());
         }
@@ -10514,7 +10517,7 @@ impl<'a> Builder<'a> {
     fn leave_cancel(&mut self, call: &Expr, held: usize) -> Result<Await, Gap> {
         let site = call.id();
         let mut rows = Vec::new();
-        self.leave_loops(&mut rows);
+        self.leave_loops(Exit::Cancel, &mut rows);
         for &t in &self.frame.held[..held] {
             if self.body.names[t.index()].binding.is_none() {
                 rows.push(St::Drop(t, Site::None, 0, None));
@@ -10582,7 +10585,7 @@ impl<'a> Builder<'a> {
     /// loops, the held temporaries, then the plan's releases. A keyed
     /// temporary (a scrutinee) is the plan's.
     fn leave_try(&mut self, tid: NodeId, out: &mut Vec<St>) -> Result<(), Gap> {
-        self.leave_loops(out);
+        self.leave_loops(Exit::Try, out);
         for &t in &self.frame.held {
             if self.body.names[t.index()].binding.is_none() {
                 out.push(St::Drop(t, Site::None, 0, None));
