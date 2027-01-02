@@ -647,6 +647,26 @@ fn a_metric_that_contradicts_itself_traps() {
             "`page name` is no name of a label",
         ),
         (
+            "metricderived",
+            "    Histogram.of(\"x\", \"one\").observe(1.0)\n    Counter.of(\"x_count\", \"two\").add()\n",
+            "the metrics x and x_count both write x_count",
+        ),
+        (
+            "metricderivedfirst",
+            "    Gauge.of(\"x_bucket\", \"two\").set(1.0)\n    Histogram.of(\"x\", \"one\").observe(1.0)\n",
+            "the metrics x_bucket and x both write x_bucket",
+        ),
+        (
+            "metricserver",
+            "    Counter.of(\"http_requests_total\", \"one\").add()\n",
+            "the name http_requests_total is one of the server's own metrics",
+        ),
+        (
+            "metricserversum",
+            "    Gauge.of(\"http_handler_seconds_sum\", \"one\").set(1.0)\n",
+            "the name http_handler_seconds_sum is one of the server's own metrics",
+        ),
+        (
             "metricname",
             "    Gauge.of(\"x\", \"one\").set(1.0, [\"__name__\": \"a\"])\n",
             "`__name__` is no name of a label",

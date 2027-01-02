@@ -18,13 +18,15 @@
 ///
 /// A metric is declared once, by a `let` of a module, and shown from its first
 /// number on. A second declaration of a name is the same metric if it says the
-/// same, and otherwise traps. Each set of labels is a series of its own that
-/// stays until the program ends, so a label takes few values: a route, not a
-/// user's id. A metric keeps its first 2,000 series, each with at most 4,096
-/// bytes of labels, and the rest count together as one with the label
-/// `overflow="true"`.
+/// same, and otherwise traps. A name that the page already has traps too: a
+/// histogram `wait` writes `wait_count`, and the server `http_requests_total`.
+///
+/// Each set of labels is a series of its own that stays until the program ends,
+/// so a label takes few values: a route, not a user's id. A metric keeps its
+/// first 2,000 series, each with at most 4,096 bytes of labels, and the rest
+/// count together as one with the label `overflow="true"`.
 
-import { assertEq, panic } from "std/assert"
+import { assert, assertEq, panic } from "std/assert"
 import { Response } from "std/http"
 import { isFinite } from "std/math"
 import { Asc, sort } from "std/sorting"
@@ -53,11 +55,30 @@ type Metric = {
 
 let mut metrics: Array<Metric> = []
 
+/// The names that `serverText` writes.
+let serverNames: Array<String> = [
+    "http_connections",
+    "http_requests_active",
+    "http_requests_total",
+    "http_handler_seconds",
+    "http_handler_seconds_sum",
+    "http_handler_seconds_count",
+]
+
 /// How many series a metric keeps apart. OpenTelemetry's libraries choose the same.
 let mostSeries = 2000
 
 /// How many bytes the labels of one series have at most, as the text form writes them.
 let mostLabelBytes = 4096
+
+/// The names that a metric `name` of this kind writes on the page.
+fn written(name: String, kind: String) -> Array<String> {
+    return if kind == "histogram" {
+        [name.copy(), name + "_bucket", name + "_sum", name + "_count"]
+    } else {
+        [name.copy()]
+    }
+}
 
 /// The place in `metrics` of the metric this declares.
 fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>) -> Int64 {
@@ -67,6 +88,20 @@ fn declare(name: MetricName, kind: String, help: String, bounds: Array<Float64>)
                 panic("the metric \{name} is declared twice, each time differently")
             }
             return i
+        }
+    }
+    for n in written(name, kind) {
+        for taken in serverNames {
+            if n == taken {
+                panic("the name \{n} is one of the server's own metrics")
+            }
+        }
+        for m in metrics {
+            for other in written(m.name, m.kind) {
+                if n == other {
+                    panic("the metrics \{m.name} and \{name} both write \{n}")
+                }
+            }
         }
     }
     metrics.push(Metric {
@@ -358,4 +393,14 @@ test "NaN lies above each bound" {
         None => [],
     }
     assertEq(buckets, [1, 2, 2])
+}
+
+test "the names of the server are those it writes" {
+    let known = String.join(serverNames, " ") + " "
+    for line in serverText().lines() {
+        let words = line.replace("# TYPE ", "").split(" ")
+        if words[0] != "#" {
+            assert(" \{known}".contains(" \{words[0]} "))
+        }
+    }
 }
