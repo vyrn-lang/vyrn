@@ -1,0 +1,5 @@
+a_vector_is_stored_into_an_array_it_may_change.vyrn:6:5: `Simd<Int64, 2>.store` argument 1 is `modify`, so `ks` must be declared `mut`
+a_vector_is_stored_into_an_array_it_may_change.vyrn:15:5: `Simd<Int64, 2>.store` argument 1 is `modify`, so `fixed` must be declared `mut`
+a_vector_is_stored_into_an_array_it_may_change.vyrn:17:5: `Simd<Int64, 2>.store` argument 1 is `modify` and needs exactly Array<Int64>, found Array<Small> (width subtyping is read-only: a wider record could lose fields on write-back)
+a_vector_is_stored_into_an_array_it_may_change.vyrn:19:5: `Simd<Int64, 2>.store` argument 1 takes Array<Int64> to write, and a write could break the rule of `Pair`
+  fix: state the rule of `Pair` in the result clause of `Simd<Int64, 2>.store`, or write into a copy of type Array<Int64>

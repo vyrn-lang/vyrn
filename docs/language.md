@@ -963,7 +963,7 @@ fn sum<T: Num, N: UInt32>(xs: Array<T>) -> T {
 }
 ```
 
-- `splat(x)` repeats one number, `of([..])` takes them all, and `load(xs, i)` and `store(xs, i, v)` move `N` elements of an array behind one bounds check.
+- `splat(x)` repeats one number, `of([..])` takes them all, and `load(xs, i)` and `store(xs, i, v)` move `N` elements of an array behind one bounds check. `store` writes `xs` as a `modify` parameter does: `xs` is declared `mut`, and its elements have no `where` rule.
 - `v.lane(i)` reads one number and `v.replaceLane(i, x)` gives a vector with one changed. A constant `i` is one instruction. A variable `i` is checked as an array index is, and goes through memory.
 - `min` and `max` take every number type. `sqrt`, `ceil`, `floor`, `trunc` and `nearest` take floats.
 - Integers have `&`, `|` and `^`, and no `/`, because no target has an instruction for it.

@@ -101,11 +101,11 @@ fn the_same_four_elements_read_scalarly_cost_four_checks() {
 #[test]
 fn a_vector_store_is_bounds_checked_once_and_not_per_lane() {
     let body = wat_func_containing(
-        "fn write(xs: Array<Float32>, i: Int64) {\n\
+        "fn write(xs: modify Array<Float32>, i: Int64) {\n\
          Simd<Float32, 4>.store(xs, i, Simd<Float32, 4>.splat(1.0))\n\
          }\n\
          fn main() -> Int64 {\n\
-         let xs: Array<Float32> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n\
+         let mut xs: Array<Float32> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]\n\
          write(xs, 0)\n\
          print(xs[0])\n\
          return 0\n\
