@@ -302,6 +302,35 @@ fn main() -> Int64 {
     }
 }
 
+/// The help's second column starts at one place for names of any letters.
+#[test]
+fn the_help_of_a_command_keeps_its_columns() {
+    let _end = deadline("the_help_of_a_command_keeps_its_columns", 120);
+    let dir = scratch("clihelp");
+    let src = r#"@cli
+type Sizes = {
+    /// @1
+    höhe: Int64,
+    /// @2
+    wide: Int64,
+}
+
+fn main() -> Int64 {
+    print(helpSizes())
+    return 0
+}
+"#;
+    for mut c in both(&dir, &format!("{CLI}{src}")) {
+        let out = said(&mut c);
+        let at: Vec<usize> = out
+            .lines()
+            .filter_map(|l| l.chars().position(|c| c == '@'))
+            .collect();
+        assert_eq!(at.len(), 2, "{out}");
+        assert_eq!(at[0], at[1], "{out}");
+    }
+}
+
 /// Two fields that one option would fill are refused: no one could set the second.
 #[test]
 fn a_command_names_each_option_once() {

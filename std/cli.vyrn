@@ -552,8 +552,9 @@ fn cliHelpText(t: TypeInfo, plans: Array<CliPlan>) -> String {
     }
     let mut width = 0
     for l in lefts {
-        if l.byteLength > width {
-            width = l.byteLength
+        let chars = l.chars().length
+        if chars > width {
+            width = chars
         }
     }
     let mut usage = "Usage: " + cliKebab(t.name) + " [options]"
@@ -575,7 +576,7 @@ fn cliHelpText(t: TypeInfo, plans: Array<CliPlan>) -> String {
         if rights[i] == "" {
             out.push(lefts[i].copy())
         } else {
-            out.push(lefts[i].padEnd(width + 2, " ") + rights[i])
+            out.push(lefts[i] + " ".repeat(width + 2 - lefts[i].chars().length) + rights[i])
         }
         i = i + 1
     }
