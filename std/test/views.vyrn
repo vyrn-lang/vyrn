@@ -19,7 +19,8 @@
 /// outwards, then the view renders again. A click on a submit button sends its form, a
 /// click on a checkbox turns it over, and a disabled control does nothing. What only a
 /// browser has is not here: layout, focus, scripts, following a link, and the check of a
-/// form's fields, so a form whose `required` field is empty is sent.
+/// form's fields, so a form whose `required` field is empty is sent. Nor is the markup of a
+/// `Raw`: its text is read, but no selector finds its elements.
 ///
 /// A selector is CSS's: `button`, `#total`, `.row`, `[name=title]`, `ul > li`,
 /// `form input` and a list of them joined by `,`. `button:has-text("Save")` is a button
@@ -30,6 +31,9 @@ import {
     A, Attr, Cls, El, Empty, Html, Id, Key, On, Raw, Text, attr, cls, el, empty, markupString, on,
     text, toHtmlString,
 } from "std/html"
+import {
+    OpInsert, OpMove, OpRemove, OpReplace, OpSetAttrs, OpSetText, PatchOp, diff,
+} from "std/html/diff"
 import { fireEvent, patchView, preventDefault } from "std/web/dom"
 import { SubmitEvent, fieldOf, onInput, onKey, onMouse, onPlain, onSubmit } from "std/html/events"
 import { urlEncode } from "std/encoding"
@@ -74,6 +78,9 @@ let mut now: Html = empty()
 /// By the path of the control.
 let mut left: Map<String, Left> = [:]
 
+/// The edits the page went through since the event being sent was fired.
+let mut edits: Array<PatchOp> = []
+
 /// Shows what `view` makes, and shows it anew after each event. What the test left in
 /// the controls of an earlier view is gone, and so is its components' state.
 export fn showView(view: consume fn() -> Html) {
@@ -88,14 +95,80 @@ export fn showView(view: consume fn() -> Html) {
 /// Shows the view anew, after the program's state changed without an event.
 export fn renderAgain() {
     let make = render.copy()
-    now = make()
+    let next = make()
+    let ops = diff(now, next)
+    now = next
     patchView(now.copy())
-    for place in left.keys() {
-        if let Some(l) = left[place] {
-            if spoken(nodeAt(l.path), l.name) != l.said {
-                left.remove(place)
+    left = carried(left, ops)
+    edits.append(ops)
+}
+
+/// What the test left in the controls, after `ops` changed the page: it goes where its
+/// control went, and ends with it or when the view says another value.
+fn carried(was: Map<String, Left>, ops: Array<PatchOp>) -> Map<String, Left> {
+    let mut out: Map<String, Left> = [:]
+    for place in was.keys() {
+        if let Some(l) = was[place] {
+            if let Some(path) = followed(l.path, ops) {
+                if spoken(nodeAt(path), l.name) == l.said {
+                    out[placeAt(path)] = Left {
+                        path: path,
+                        name: l.name.copy(),
+                        value: l.value.copy(),
+                        said: l.said.copy(),
+                    }
+                }
             }
         }
+    }
+    return out
+}
+
+/// Where the element at `path` is after `ops`, or `None` where they took it out.
+fn followed(path: Array<Int64>, ops: Array<PatchOp>) -> Option<Array<Int64>> {
+    let mut at = path.copy()
+    for op in ops {
+        match op {
+            OpSetText(_, _) => {}
+            OpSetAttrs(_, _, _) => {}
+            OpReplace(whole, _) => {
+                if isUnder(at, whole) {
+                    return None
+                }
+            }
+            OpRemove(parent, i) => {
+                let d = parent.length
+                if at.length > d && isUnder(at, parent) {
+                    if at[d] == i {
+                        return None
+                    }
+                    at[d] = if at[d] > i { at[d] - 1 } else { at[d] }
+                }
+            }
+            OpInsert(parent, i, _) => {
+                let d = parent.length
+                if at.length > d && isUnder(at, parent) && at[d] >= i {
+                    at[d] = at[d] + 1
+                }
+            }
+            OpMove(parent, from, to) => {
+                let d = parent.length
+                if at.length > d && isUnder(at, parent) {
+                    let out = if at[d] > from { at[d] - 1 } else { at[d] }
+                    at[d] = if at[d] == from { to } else if out >= to { out + 1 } else { out }
+                }
+            }
+        }
+    }
+    return Some(at)
+}
+
+/// The element `e` as the page shows it after the event that was sent last, if it is still
+/// there. The code that ran on the event may have changed it.
+fn after(e: Element) -> Option<Element> {
+    return match followed(e.path, edits) {
+        Some(path) => Some(Element { path: path.copy(), node: nodeAt(path) }),
+        None => None,
     }
 }
 
@@ -242,8 +315,9 @@ fn part(name: String, value: String) -> String {
     return "\{name}=\{urlEncode(value)}"
 }
 
-/// Runs the handlers of `event` from `e` outwards and shows the view anew. Whether the
-/// code kept the browser from what it does on the event.
+/// Runs the handlers of `event` from `e` outwards and shows the view anew. They read
+/// `parts`, and what `e` holds as in a browser. Whether the code kept the browser from what
+/// it does on the event.
 fn send(event: String, e: Element, parts: Array<String>) -> Bool {
     let mut report = [
         part("event", event),
@@ -253,129 +327,319 @@ fn send(event: String, e: Element, parts: Array<String>) -> Bool {
     for p in parts {
         report.push(p.copy())
     }
+    // The first of a name counts, so `parts` go before these.
+    report.push(part("value", valueIn(e)))
+    report.push("checked=\{turns(e) && checked(e)}")
+    edits = []
     let prevented = fireEvent(String.join(report, "&"))
     renderAgain()
     return prevented
 }
 
+/// Whether `e` is a checkbox or a radio button.
+fn turns(e: Element) -> Bool {
+    let kind = kindOf(e)
+    return kind == "checkbox" || kind == "radio"
+}
+
+/// The `value` an event on `e` carries.
+fn valueIn(e: Element) -> String {
+    return match tagOf(e.node) {
+        "input" => if turns(e) { said(e.node, "value") ?? "on" } else { held(e) },
+        "select" | "textarea" => held(e),
+        "button" => said(e.node, "value") ?? "",
+        "option" => optionValue(e.node),
+        _ => "",
+    }
+}
+
 fn click(e: Element) {
-    let target = match closest(e.path, ["button", "input", "label", "select", "textarea"]) {
+    let target = match closest(e.path, ["a", "button", "input", "label", "select", "textarea"]) {
         Some(t) => t,
         None => e.copy(),
     }
     if isOff(target) {
         return
     }
-    let kind = kindOf(target)
-    let turns = kind == "checkbox" || kind == "radio" && !checked(target)
-    let form = closest(target.path, ["form"])
+    // A checkbox is turned over before the code hears the click, and back if the code asks.
+    let before = left.copy()
+    let turned = turns(target) && !(kindOf(target) == "radio" && checked(target))
+    if turned {
+        turn(target)
+    }
     if send("click", e, ["button=0"]) {
+        if turned {
+            left = carried(before, edits)
+        }
         return
     }
-    if turns {
-        turn(target, form)
-    } else if kind == "submit" {
-        if let Some(f) = form {
-            submit(f, Some(target))
+    // What the code changed counts: a button it turned off or took out sends nothing.
+    let Some(t) = after(target) else {
+        return
+    }
+    if turned {
+        changed(t)
+        return
+    }
+    if isOff(t) {
+        return
+    }
+    match kindOf(t) {
+        "submit" | "image" => {
+            if let Some(f) = formOf(t) {
+                submit(f, Some(t))
+            }
         }
-    } else if tagOf(target.node) == "label" {
-        if let Some(c) = labelled(target) {
-            click(c)
+        "reset" => {
+            if let Some(f) = formOf(t) {
+                for c in controlsOf(f) {
+                    left.remove(placeOf(c))
+                }
+                let _ = send("reset", f, [])
+            }
+        }
+        _ => {
+            if tagOf(t.node) == "label" {
+                if let Some(c) = labelled(t) {
+                    click(c)
+                }
+            }
         }
     }
 }
 
-/// Turns a checkbox over, or a radio button on and the others of its name off.
-fn turn(e: Element, form: Option<Element>) {
+/// Turns a checkbox over, or a radio button on and the others of its group off: those of
+/// its name in its form. One without a name is alone.
+fn turn(e: Element) {
     let on = !checked(e)
-    if kindOf(e) == "radio" {
-        let from = match form {
-            Some(f) => f.path.copy(),
-            None => [],
-        }
-        let name = said(e.node, "name")
-        for other in findAll("input[type=radio]") {
-            if isUnder(other.path, from) && (said(other.node, "name") ?? "") == (name ?? "") {
+    let name = said(e.node, "name") ?? ""
+    if kindOf(e) == "radio" && name != "" {
+        let form = placeOfForm(e)
+        for other in elementsIn(page()) {
+            if kindOf(other) == "radio"
+                    && (said(other.node, "name") ?? "") == name
+                    && placeOfForm(other) == form {
                 leave(other, "false", "checked")
             }
         }
     }
     leave(e, "\{on}", "checked")
-    changed(e, said(e.node, "value") ?? "on", on)
 }
 
-fn changed(e: Element, value: String, on: Bool) {
-    let parts = [part("value", value), "checked=\{on}"]
-    let _ = send("input", e, parts)
-    let _ = send("change", e, parts)
+/// Tells the code that `e` holds another value.
+fn changed(e: Element) {
+    let _ = send("input", e, [])
+    if let Some(a) = after(e) {
+        let _ = send("change", a, [])
+    }
 }
 
 /// Types into `e`, or says why nobody could.
 fn fill(e: Element, value: String) -> Option<String> {
     let tag = tagOf(e.node)
     let kind = kindOf(e)
-    if tag != "input" && tag != "textarea" && tag != "select"
-            || kind == "checkbox"
-            || kind == "radio"
-            || kind == "submit" {
-        return Some("nobody types into `<\{tag}>`")
+    let typed = match tag {
+        "textarea" | "select" => true,
+        "input" => match kind {
+            "checkbox" | "radio" | "hidden" | "file" => false,
+            "submit" | "image" | "button" | "reset" => false,
+            _ => true,
+        },
+        _ => false,
     }
-    if tag == "select" && !optionsOf(e).includes(value) {
-        return Some("the `select` has no option `\{value}`")
+    if !typed {
+        return Some(match said(e.node, "type") {
+            Some(k) => "nobody types into `<\{tag} type=\"\{k}\">`",
+            None => "nobody types into `<\{tag}>`",
+        })
     }
     if isOff(e) {
         return Some("the control is disabled")
     }
-    leave(e, value, "value")
-    changed(e, value, false)
+    if tag == "select" {
+        let same = optionsOf(e).filter(o -> o.value == value)
+        if same.length == 0 {
+            return Some("the `select` has no option `\{value}`")
+        }
+        if same.filter(o -> !o.off).length == 0 {
+            return Some("the option `\{value}` is disabled")
+        }
+        leave(e, value, "value")
+    } else {
+        if isSome(said(e.node, "readonly")) {
+            return Some("the control is read only")
+        }
+        let line = if tag == "input" {
+            value.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+        } else {
+            value.copy()
+        }
+        leave(e, shortened(line, said(e.node, "maxlength")), "value")
+    }
+    changed(e)
     return None
+}
+
+/// The start of `value` that fits `maxlength`, which counts UTF-16 units.
+fn shortened(value: String, maxlength: Option<String>) -> String {
+    let most = Int64.parse(maxlength ?? "") ?? -1
+    if most < 0 {
+        return value.copy()
+    }
+    let mut units = 0
+    for i in 0..value.byteLength {
+        // A character of four bytes takes two units, and a byte inside one takes none.
+        units = units + match value[i] {
+            0x80..=0xbf => 0,
+            0xf0..=0xff => 2,
+            _ => 1,
+        }
+        if units > most {
+            return value.substring(0, i)
+        }
+    }
+    return value.copy()
+}
+
+/// The kinds of `input` in which `Enter` sends the form, and which keep a form without a
+/// button from being sent if it has two of them.
+fn isLine(e: Element) -> Bool {
+    if tagOf(e.node) != "input" {
+        return false
+    }
+    return match kindOf(e) {
+        "checkbox" | "radio" | "hidden" | "file" | "range" | "color" => false,
+        "submit" | "image" | "button" | "reset" => false,
+        _ => true,
+    }
 }
 
 fn press(e: Element, key: String) {
     if isOff(e) {
         return
     }
-    let form = closest(e.path, ["form"])
     let prevented = send("keydown", e, [part("key", key)])
+    let Some(at) = after(e) else {
+        return
+    }
+    let mut last = Some(at.path.copy())
     if !prevented && key == "Enter" {
-        if kindOf(e) == "submit" || tagOf(e.node) == "button" {
-            click(e)
-        } else if tagOf(e.node) == "input" {
-            if let Some(f) = form {
-                submit(f, None)
-            }
+        edits = []
+        enter(at)
+        last = followed(at.path, edits)
+    }
+    if let Some(path) = last {
+        let _ = send("keyup", Element { path: path.copy(), node: nodeAt(path) }, [part("key", key)])
+    }
+}
+
+/// What `Enter` does in `e`: it clicks a button, or the button that sends the form of `e`.
+/// A form without one is sent if `e` is its only line of text.
+fn enter(e: Element) {
+    let tag = tagOf(e.node)
+    if tag == "button"
+            || tag == "input" && ["submit", "image", "button", "reset"].includes(kindOf(e)) {
+        click(e)
+        return
+    }
+    if tag != "input" {
+        return
+    }
+    let Some(f) = formOf(e) else {
+        return
+    }
+    let controls = controlsOf(f)
+    for c in controls {
+        if kindOf(c) == "submit" || kindOf(c) == "image" {
+            click(c)
+            return
         }
     }
-    let _ = send("keyup", e, [part("key", key)])
+    if isLine(e) && controls.filter(c -> isLine(c)).length == 1 {
+        submit(f, None)
+    }
 }
 
 /// Sends the form `f`, by the button `by` where one was clicked.
 fn submit(f: Element, by: Option<Element>) {
     let mut parts: Array<String> = []
-    for c in elementsIn(f) {
-        let kind = kindOf(c)
-        let tag = tagOf(c.node)
+    for c in controlsOf(f) {
+        let name = said(c.node, "name") ?? ""
         let clicked = match by {
             Some(b) => placeOf(b) == placeOf(c),
             None => false,
         }
-        let takes = match kind {
-            "checkbox" | "radio" => checked(c),
-            "submit" => clicked,
-            "button" | "reset" | "image" | "file" => false,
-            _ => tag == "input" || tag == "select" || tag == "textarea",
-        }
-        let name = said(c.node, "name") ?? ""
-        if takes && name != "" && !isOff(c) {
-            let value = if kind == "checkbox" || kind == "radio" {
-                said(c.node, "value") ?? "on"
-            } else {
-                held(c)
+        if !isOff(c) {
+            if clicked && kindOf(c) == "image" {
+                let dot = if name == "" { "" } else { "." }
+                parts.push(field("\{name}\{dot}x", "0"))
+                parts.push(field("\{name}\{dot}y", "0"))
+            } else if name != "" {
+                for value in sentBy(c, clicked) {
+                    parts.push(field(name, value))
+                }
             }
-            parts.push(part("field", "\{part("name", name)}&\{part("value", value)}"))
         }
     }
     let _ = send("submit", f, parts)
+}
+
+fn field(name: String, value: String) -> String {
+    return part("field", "\{part("name", name)}&\{part("value", value)}")
+}
+
+/// The values the control `c` puts into its form.
+fn sentBy(c: Element, clicked: Bool) -> Array<String> {
+    return match tagOf(c.node) {
+        "select" => chosen(c),
+        "textarea" => [held(c)],
+        _ => match kindOf(c) {
+            "checkbox" | "radio" => if checked(c) { [valueIn(c)] } else { [] },
+            "submit" => if clicked { [said(c.node, "value") ?? ""] } else { [] },
+            "button" | "reset" | "image" | "file" => [],
+            _ => [held(c)],
+        },
+    }
+}
+
+fn page() -> Element {
+    return Element { path: [], node: now.copy() }
+}
+
+/// The form `c` belongs to: the one its attribute `form` names, or the one around it.
+fn formOf(c: Element) -> Option<Element> {
+    let Some(id) = said(c.node, "form") else {
+        return closest(c.path, ["form"])
+    }
+    for e in elementsIn(page()) {
+        if (said(e.node, "id") ?? "") == id {
+            return if tagOf(e.node) == "form" { Some(e.copy()) } else { None }
+        }
+    }
+    return None
+}
+
+fn placeOfForm(c: Element) -> Option<String> {
+    return match formOf(c) {
+        Some(f) => Some(placeOf(f)),
+        None => None,
+    }
+}
+
+/// The controls of the form `f`, in the order of the page.
+fn controlsOf(f: Element) -> Array<Element> {
+    let place = placeOf(f)
+    let mut out: Array<Element> = []
+    for e in elementsIn(page()) {
+        if ["input", "select", "textarea", "button"].includes(tagOf(e.node)) {
+            if let Some(its) = placeOfForm(e) {
+                if its == place {
+                    out.push(e.copy())
+                }
+            }
+        }
+    }
+    return out
 }
 
 /// `e` and every element in it, in the order of the page.
@@ -411,30 +675,36 @@ fn isUnder(path: Array<Int64>, from: Array<Int64>) -> Bool {
 
 /// The nearest element with one of `tags` at `path` or around it.
 fn closest(path: Array<Int64>, tags: Array<String>) -> Option<Element> {
-    let mut out: Option<Element> = None
-    let mut at = now.copy()
-    let mut done: Array<Int64> = []
-    for i in 0..path.length + 1 {
-        if tags.includes(tagOf(at)) {
-            out = Some(Element { path: done.copy(), node: at.copy() })
-        }
-        if i < path.length {
-            let kids = kidsOf(at)
-            if path[i] < 0 || path[i] >= kids.length {
-                return None
-            }
-            at = kids[path[i]].copy()
-            done.push(path[i])
-        }
+    let deep = reach(now, path, 0, tags)
+    if deep < 0 {
+        return None
     }
-    return out
+    let mut out: Array<Int64> = []
+    for i in 0..deep {
+        out.push(path[i])
+    }
+    return Some(Element { path: out.copy(), node: nodeAt(out) })
+}
+
+/// How many steps of `path` lead from `h` to the nearest element with one of `tags`, or -1.
+fn reach(h: Html, path: Array<Int64>, deep: Int64, tags: Array<String>) -> Int64 {
+    if let El(tag, _, kids) = h {
+        if deep < path.length && path[deep] >= 0 && path[deep] < kids.length {
+            let below = reach(kids[path[deep]], path, deep + 1, tags)
+            if below >= 0 {
+                return below
+            }
+        }
+        return if tags.includes(tag) { deep } else { -1 }
+    }
+    return -1
 }
 
 /// The control a label names, or the first one in it.
 fn labelled(label: Element) -> Option<Element> {
     let name = said(label.node, "for")
     let among = if isSome(name) {
-        elementsIn(Element { path: [], node: now.copy() })
+        elementsIn(page())
     } else {
         elementsIn(label)
     }
@@ -503,54 +773,185 @@ fn textIn(h: Html) -> String {
     }
 }
 
+/// The text of `markup`: no tags, no comments, and each character reference as its character.
 fn untagged(markup: String) -> String {
+    let b = bytes(markup)
+    let mut out: Array<UInt8> = []
+    let mut i = 0
+    while i < b.length {
+        if b[i] == '<'
+                && i + 3 < b.length
+                && b[i + 1] == '!'
+                && b[i + 2] == '-'
+                && b[i + 3] == '-' {
+            i = i + 4
+            while i < b.length
+                    && !(b[i] == '>' && b[i - 1] == '-' && b[i - 2] == '-') {
+                i = i + 1
+            }
+            i = i + 1
+        } else if b[i] == '<'
+                && i + 1 < b.length
+                && (isLetter(b[i + 1]) || b[i + 1] == '/' || b[i + 1] == '!') {
+            // A `>` in a quoted value ends no tag.
+            let mut quote: UInt8 = 0
+            while i < b.length && (quote != 0 || b[i] != '>') {
+                if quote != 0 {
+                    quote = if b[i] == quote { 0 } else { quote }
+                } else if b[i] == '"' || b[i] == '\'' {
+                    quote = b[i]
+                }
+                i = i + 1
+            }
+            i = i + 1
+        } else {
+            out.push(b[i])
+            i = i + 1
+        }
+    }
+    return unescaped(String.fromBytesOr(out, ""))
+}
+
+fn isSpace(c: UInt8) -> Bool {
+    return c == ' ' || c >= 9 && c <= 13 && c != 11
+}
+
+fn isLetter(c: UInt8) -> Bool {
+    return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+/// The references an escape writes. Another name stays as it is written.
+fn unescaped(s: String) -> String {
+    let pieces = s.split("&")
     let mut out = ""
-    for piece in markup.split("<") {
-        let end = piece.indexOf(">")
-        out = out + match end {
-            Some(i) => piece.substring(i + 1),
-            None => piece.copy(),
+    for i in 0..pieces.length {
+        if i == 0 {
+            out = pieces[i].copy()
+        } else {
+            let end = pieces[i].indexOf(";") ?? -1
+            let known = if end > 0 { reference(pieces[i].substring(0, end)) } else { None }
+            out = out + match known {
+                Some(c) => c + pieces[i].substring(end + 1),
+                None => "&" + pieces[i],
+            }
         }
     }
     return out
 }
 
+fn reference(name: String) -> Option<String> {
+    return match name {
+        "amp" => Some("&"),
+        "lt" => Some("<"),
+        "gt" => Some(">"),
+        "quot" => Some("\""),
+        "apos" => Some("'"),
+        "nbsp" => Some("\u{a0}"),
+        _ => if name.startsWith("#") { numbered(name.substring(1)) } else { None },
+    }
+}
+
+/// The character of `#65` or `#x41`, without the `#`.
+fn numbered(digits: String) -> Option<String> {
+    let hex = digits.startsWith("x") || digits.startsWith("X")
+    let base = if hex { 16 } else { 10 }
+    let b = bytes(if hex { digits.substring(1) } else { digits.copy() })
+    let mut code = 0
+    for c in b {
+        let d = match c {
+            '0'..='9' => Int64(c - '0'),
+            'a'..='f' => Int64(c - 'a') + 10,
+            'A'..='F' => Int64(c - 'A') + 10,
+            _ => 99,
+        }
+        if d >= base || code > 0x10ffff {
+            return None
+        }
+        code = code * base + d
+    }
+    return if b.length == 0 { None } else { Some(scalar(code)) }
+}
+
+/// The text of the code point `c`; U+FFFD where it is no character, as HTML has it.
+fn scalar(c: Int64) -> String {
+    let tail = UInt8(0x80 | c & 0x3f)
+    let second = UInt8(0x80 | c >> 6 & 0x3f)
+    let b: Array<UInt8> = match c {
+        1..=0x7f => [UInt8(c)],
+        0x80..=0x7ff => [UInt8(0xc0 | c >> 6), tail],
+        0x800..=0xffff => [UInt8(0xe0 | c >> 12), second, tail],
+        0x10000..=0x10ffff => [UInt8(0xf0 | c >> 18), UInt8(0x80 | c >> 12 & 0x3f), second, tail],
+        _ => [],
+    }
+    return if b.length == 0 { "\u{fffd}" } else { String.fromBytesOr(b, "\u{fffd}") }
+}
+
 /// What a click on `e` does: an `input`'s `type`, or `submit` for a button that sends.
 fn kindOf(e: Element) -> String {
-    let kind = said(e.node, "type")
+    let kind = (said(e.node, "type") ?? "").toLower()
     return match tagOf(e.node) {
-        "button" => kind ?? "submit",
-        "input" => if (kind ?? "") == "image" { "submit" } else { kind ?? "text" },
+        "button" => match kind {
+            "button" | "reset" => kind,
+            _ => "submit",
+        },
+        "input" => if kind == "" { "text" } else { kind },
         _ => "",
     }
 }
 
-/// Whether `e` is disabled, by itself or by a `fieldset` around it.
+/// Whether the control `e` is disabled, by itself or by a `fieldset` around it.
 fn isOff(e: Element) -> Bool {
-    if isSome(said(e.node, "disabled")) {
-        return true
+    return ["button", "input", "select", "textarea"].includes(tagOf(e.node))
+        && (isSome(said(e.node, "disabled")) || isBarred(now, e.path, 0))
+}
+
+/// Whether a disabled `fieldset` holds what is at `path` from `h`. Its first `legend` is
+/// free of it.
+fn isBarred(h: Html, path: Array<Int64>, deep: Int64) -> Bool {
+    if let El(tag, _, kids) = h {
+        if deep < path.length && path[deep] >= 0 && path[deep] < kids.length {
+            let at = path[deep]
+            if tag == "fieldset" && isSome(said(h, "disabled")) && at != firstLegend(kids) {
+                return true
+            }
+            return isBarred(kids[at], path, deep + 1)
+        }
     }
-    return match closest(e.path, ["fieldset"]) {
-        Some(f) => isSome(said(f.node, "disabled")),
-        None => false,
+    return false
+}
+
+fn firstLegend(kids: Array<Html>) -> Int64 {
+    for i in 0..kids.length {
+        if tagOf(kids[i]) == "legend" {
+            return i
+        }
     }
+    return -1
 }
 
 fn placeOf(e: Element) -> String {
-    return String.join(e.path.map(i -> "\{i}"), ".")
+    return placeAt(e.path)
+}
+
+fn placeAt(path: Array<Int64>) -> String {
+    return String.join(path.map(i -> "\{i}"), ".")
 }
 
 /// The element at `path`, or an empty node.
 fn nodeAt(path: Array<Int64>) -> Html {
-    let mut at = now.copy()
-    for i in path {
-        let kids = kidsOf(at)
-        if i >= kids.length || i < 0 {
-            return empty()
-        }
-        at = kids[i].copy()
+    return nodeBelow(now, path, 0)
+}
+
+fn nodeBelow(h: Html, path: Array<Int64>, deep: Int64) -> Html {
+    if deep == path.length {
+        return h.copy()
     }
-    return at
+    if let El(_, _, kids) = h {
+        if path[deep] >= 0 && path[deep] < kids.length {
+            return nodeBelow(kids[path[deep]], path, deep + 1)
+        }
+    }
+    return empty()
 }
 
 /// The attribute `name` of `h` as one text, which tells a missing one from an empty one.
@@ -580,39 +981,77 @@ fn leftIn(e: Element) -> Option<String> {
 }
 
 fn held(e: Element) -> String {
+    if tagOf(e.node) == "select" {
+        for o in picked(e) {
+            return o.value.copy()
+        }
+        return ""
+    }
     if let Some(v) = leftIn(e) {
         return v.copy()
     }
-    if tagOf(e.node) == "textarea" {
-        return textIn(e.node)
-    }
-    if tagOf(e.node) != "select" {
-        return said(e.node, "value") ?? ""
-    }
-    if let Some(v) = said(e.node, "value") {
-        return v.copy()
-    }
-    for o in elementsIn(e) {
-        if tagOf(o.node) == "option" && isSome(said(o.node, "selected")) {
-            return optionValue(o)
-        }
-    }
-    let all = optionsOf(e)
-    return if all.length > 0 { all[0].copy() } else { "" }
+    return if tagOf(e.node) == "textarea" { textIn(e.node) } else { said(e.node, "value") ?? "" }
 }
 
-fn optionValue(o: Element) -> String {
-    return said(o.node, "value") ?? textIn(o.node)
-}
+/// An option of a `select`: what it sends, and whether nobody can choose it.
+type Choice = { value: String, off: Bool, selected: Bool }
 
-fn optionsOf(e: Element) -> Array<String> {
-    let mut out: Array<String> = []
-    for o in elementsIn(e) {
-        if tagOf(o.node) == "option" {
-            out.push(optionValue(o))
-        }
-    }
+fn optionsOf(select: Element) -> Array<Choice> {
+    let mut out: Array<Choice> = []
+    offer(select.node, false, out)
     return out
+}
+
+fn offer(h: Html, off: Bool, out: modify Array<Choice>) {
+    if let El(_, _, kids) = h {
+        for k in kids {
+            let barred = off || isSome(said(k, "disabled"))
+            if tagOf(k) == "option" {
+                out.push(Choice {
+                    value: optionValue(k),
+                    off: barred,
+                    selected: isSome(said(k, "selected")),
+                })
+            } else {
+                offer(k, barred, out)
+            }
+        }
+    }
+}
+
+/// A text stands in an option without the spaces around it, and with one for a run of them.
+fn optionValue(option: Html) -> String {
+    return said(option, "value") ?? String.join(textIn(option).splitWhitespace(), " ")
+}
+
+/// The options of a `select` that are chosen: by the test, by the view, or else the first
+/// one that can be.
+fn picked(select: Element) -> Array<Choice> {
+    let all = optionsOf(select)
+    if let Some(v) = leftIn(select) {
+        let same = all.filter(o -> o.value == v)
+        if same.length > 0 {
+            return [same[0].copy()]
+        }
+    }
+    if let Some(v) = said(select.node, "value") {
+        let same = all.filter(o -> o.value == v)
+        return if same.length > 0 { [same[0].copy()] } else { [] }
+    }
+    let marked = all.filter(o -> o.selected)
+    if isSome(said(select.node, "multiple")) {
+        return marked
+    }
+    if marked.length > 0 {
+        return [marked[marked.length - 1].copy()]
+    }
+    let free = all.filter(o -> !o.off)
+    return if free.length > 0 { [free[0].copy()] } else { [] }
+}
+
+/// The values a `select` sends.
+fn chosen(select: Element) -> Array<String> {
+    return picked(select).filter(o -> !o.off).map(o -> o.value.copy())
 }
 
 fn checked(e: Element) -> Bool {
@@ -664,7 +1103,7 @@ fn meets(h: Html, step: Step) -> Bool {
                 Some(v) => v == value,
                 None => false,
             },
-            Class(name) => (said(h, "class") ?? "").split(" ").includes(name),
+            Class(name) => (said(h, "class") ?? "").splitWhitespace().includes(name),
             Says(part) => textIn(h).contains(part),
         }
         if !ok {
@@ -682,7 +1121,7 @@ fn stepsOf(selector: String) -> Array<Step> {
     let mut first = true
     let mut child = false
     while i < b.length {
-        if b[i] == ' ' || b[i] == '\n' {
+        if isSpace(b[i]) {
             i = i + 1
         } else if b[i] == '>' && !first && !child {
             child = true
@@ -692,6 +1131,9 @@ fn stepsOf(selector: String) -> Array<Step> {
             first = true
             i = i + 1
         } else {
+            if !first && !child && !isSpace(b[i - 1]) {
+                noSelector(selector)
+            }
             let start = i
             let tag = word(selector, b, i)
             i = i + tag.byteLength
@@ -914,7 +1356,7 @@ test "a form is filled and sent as in a browser" {
     submit(at("form"), None)
     assertEq(
         String.join(heard, ";"),
-        "click;sent Milk on m main;key Enter;sent Milk on m -;sent Milk - m -",
+        "click;sent Milk on m main;key Enter;click;sent Milk on m main;sent Milk - m -",
     )
 }
 
@@ -925,4 +1367,235 @@ test "code may keep the browser from sending a form" {
     assertEq(heard.length, 0)
     let _ = send("submit", at("form"), [])
     assertEq(heard.length, 1)
+}
+
+/// A form `#f` with `inside` in it and `beside` after it. It hears what is sent under the
+/// names `a`, `b`, `c` and `d`.
+fn around(inside: consume Array<Html>, beside: consume Array<Html>) -> Html {
+    let mut all = [el("form", [attr("id", "f"), on("submit", onSubmit(e -> namesSent(e)))], inside)]
+    all.append(beside)
+    return el("main", [], all)
+}
+
+fn namesSent(e: SubmitEvent) {
+    let mut got: Array<String> = []
+    for name in ["a", "b", "c", "d"] {
+        if let Some(v) = fieldOf(e, name) {
+            got.push("\{name}=\{v}")
+        }
+    }
+    hear("{\{String.join(got, " ")}}")
+}
+
+fn input(attrs: consume Array<Attr>) -> Html {
+    return el("input", attrs, [])
+}
+
+fn named(name: consume String, kind: consume String, more: consume Array<Attr>) -> Html {
+    let mut all = [attr("name", name), attr("type", kind), attr("value", "1")]
+    all.append(more)
+    return input(all)
+}
+
+/// What was heard since the last call.
+fn heardNow() -> String {
+    let out = String.join(heard, ";")
+    heard = []
+    return out
+}
+
+fn loud(id: consume String) -> Array<Attr> {
+    let word = id.copy()
+    return [attr("id", id), on("click", onPlain(() -> hear(word)))]
+}
+
+fn barred() -> Html {
+    return el("fieldset", [attr("disabled", "")], [
+        el("legend", [], [el("button", loud("first"), [])]),
+        el("legend", [], [el("button", loud("second"), [])]),
+        el("fieldset", [], [el("button", loud("inner"), [])]),
+        el("div", loud("div"), []),
+    ])
+}
+
+test "a disabled fieldset turns off the controls in it, but not its first legend" {
+    showView(barred)
+    let _ = heardNow()
+    for id in ["first", "second", "inner", "div"] {
+        click(at("#\{id}"))
+    }
+    assertEq(heardNow(), "first;div")
+}
+
+test "radio buttons are a group by their name and form" {
+    showView(() -> around(
+        [named("a", "radio", [attr("checked", "")]), named("", "radio", [attr("checked", "")])],
+        [named("a", "radio", [attr("id", "b")]), named("", "radio", [attr("id", "d")])],
+    ))
+    click(at("#b"))
+    click(at("#d"))
+    assertEq(findAll("input").filter(e -> checked(e)).length, 4)
+}
+
+test "a control may stand outside its form" {
+    showView(() -> around([named("a", "text", [])], [
+        named("b", "hidden", [attr("form", "f")]),
+        named("c", "submit", [attr("form", "f")]),
+        named("d", "submit", []),
+    ]))
+    let _ = heardNow()
+    click(at("[name=c]"))
+    click(at("[name=d]"))
+    assertEq(heardNow(), "{a=1 b=1 c=1}")
+}
+
+test "Enter clicks the button that sends, or sends a form of one line" {
+    showView(() -> around([named("a", "text", []), named("b", "text", [])], []))
+    let _ = heardNow()
+    press(at("[name=a]"), "Enter")
+    assertEq(heardNow(), "")
+    showView(() -> around([named("a", "text", []), named("b", "checkbox", [])], []))
+    press(at("[name=b]"), "Enter")
+    assertEq(heardNow(), "")
+    press(at("[name=a]"), "Enter")
+    assertEq(heardNow(), "{a=1}")
+    showView(
+        () -> around([named("a", "text", []), named("b", "submit", [attr("disabled", "")])], []),
+    )
+    press(at("[name=a]"), "Enter")
+    assertEq(heardNow(), "")
+    showView(() -> around([named("a", "text", []), named("b", "submit", [])], []))
+    press(at("[name=a]"), "Enter")
+    assertEq(heardNow(), "{a=1 b=1}")
+}
+
+test "nobody types what the control would not take" {
+    showView(() -> el("main", [], [
+        named("a", "text", [attr("readonly", "")]),
+        named("b", "hidden", []),
+        named("c", "text", [attr("maxlength", "3")]),
+    ]))
+    assertEq(fill(at("[name=a]"), "x") ?? "", "the control is read only")
+    assertEq(fill(at("[name=b]"), "x") ?? "", "nobody types into `<input type=\"hidden\">`")
+    assertEq(held(at("[name=a]")), "1")
+    assert(isNone(fill(at("[name=c]"), "a\u{1f600}bcd")))
+    assertEq(held(at("[name=c]")), "a\u{1f600}")
+    assert(isNone(fill(at("[name=c]"), "a\r\nb")))
+    assertEq(held(at("[name=c]")), "a b")
+}
+
+fn option(attrs: consume Array<Attr>, words: consume String) -> Html {
+    return el("option", attrs, [text(words)])
+}
+
+fn menu(name: consume String, attrs: consume Array<Attr>, options: consume Array<Html>) -> Html {
+    let mut all = [attr("name", name)]
+    all.append(attrs)
+    return el("select", all, options)
+}
+
+test "a select sends the option a browser would" {
+    let off = attr("disabled", "")
+    showView(() -> around([
+        menu("a", [], [option([off.copy()], "A"), option([], "  Milk \n  B "), option([], "C")]),
+        menu("b", [attr("multiple", "")], [option([], "x")]),
+        menu("c", [], [option([off.copy(), attr("selected", "")], "x")]),
+        menu("d", [], [
+            el("optgroup", [off.copy()], [option([], "h")]),
+            option([attr("selected", "")], "i"),
+            option([attr("selected", "")], "j"),
+        ]),
+    ], []))
+    let _ = heardNow()
+    submit(at("form"), None)
+    assertEq(heardNow(), "{a=Milk B d=j}")
+    assertEq(fill(at("[name=d]"), "h") ?? "", "the option `h` is disabled")
+    assertEq(fill(at("[name=d]"), "z") ?? "", "the `select` has no option `z`")
+}
+
+let mut stage: String = ""
+
+fn goTo(to: String) {
+    stage = to.copy()
+}
+
+fn boxes() -> Html {
+    return around([
+        named("a", "CheckBox", [on("click", onInput(e -> hear("\{e.checked}")))]),
+        named("b", "checkbox", [on("click", onPlain(() -> preventDefault()))]),
+    ], [])
+}
+
+/// A form whose button brings on the stage `to`.
+fn staged(to: consume String) -> Html {
+    return match stage {
+        "gone" => empty(),
+        _ => around([
+            input([attr("name", "b"), attr("value", if stage == "other" { "2" } else { "1" })]),
+            named("a", if stage == "button" { "button" } else { "submit" }, [
+                if stage == "off" { attr("disabled", "") } else { attr("title", "") },
+                on("click", onPlain(() -> goTo(to))),
+            ]),
+        ], []),
+    }
+}
+
+test "a handler of a click sees the new state and decides what follows" {
+    showView(boxes)
+    let _ = heardNow()
+    click(at("[name=a]"))
+    click(at("[name=b]"))
+    assertEq(heardNow(), "true")
+    assert(checked(at("[name=a]")) && !checked(at("[name=b]")))
+    for (to, want) in [("gone", ""), ("off", ""), ("button", ""), ("other", "{a=1 b=2}")] {
+        stage = ""
+        let next = to.copy()
+        showView(() -> staged(next.copy()))
+        click(at("[name=a]"))
+        assertEq(heardNow(), want)
+    }
+}
+
+test "a reset button and a picture that sends" {
+    showView(() -> around([
+        named("a", "text", []), named("b", "reset", []), named("c", "image", []),
+    ], []))
+    assert(isNone(fill(at("[name=a]"), "x")))
+    click(at("[name=b]"))
+    assertEq(held(at("[name=a]")), "1")
+    let _ = heardNow()
+    click(at("[name=c]"))
+    assertEq(heardNow(), "{a=1}")
+}
+
+fn keyed() -> Html {
+    return el("ul", [], stage.split(",").map(k -> el("li", [Key(k.copy())], [
+        input([attr("name", k.copy())]),
+    ])))
+}
+
+test "what was typed stays with its control when that moves" {
+    stage = "k1,k2"
+    showView(keyed)
+    assert(isNone(fill(at("[name=k2]"), "typed")))
+    stage = "k0,k2,k1"
+    renderAgain()
+    assertEq(String.join(findAll("input").map(e -> held(e)), "|"), "|typed|")
+    stage = "k0,k1"
+    renderAgain()
+    assertEq(String.join(findAll("input").map(e -> held(e)), "|"), "|")
+}
+
+test "the text of markup is what a browser shows" {
+    assertEq(untagged("a &amp; b<!-- c > d --><i title=\"x>y\">z</i>"), "a & bz")
+    assertEq(
+        untagged("1 < 2 &lt;b&gt; &#8364;&#x1F600;&#xD800; &no; & &#x;"),
+        "1 < 2 <b> \u{20ac}\u{1f600}\u{fffd} &no; & &#x;",
+    )
+    assertEq(untagged("<!-- open"), "")
+}
+
+test "white space of any kind parts classes and steps" {
+    showView(() -> el("ul", [cls("a\tb\nc")], [el("li", [], [])]))
+    assertEq(countAll("\tul.b.c >\r\n li"), 1)
 }
