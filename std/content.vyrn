@@ -524,7 +524,8 @@ fn blockOf(text: String) -> ContentBlock {
         return Prose(text.copy())
     }
     let target = text.substring(mid + 2, text.byteLength - 1)
-    if target.contains(":") || target.startsWith("/") || target.startsWith("#") {
+    let bare = target =~ "[^ \t\n<\\\\]+"
+    if !bare || target.contains(":") || target.startsWith("/") || target.startsWith("#") {
         return Prose(text.copy())
     }
     return Embed(text.substring(1, mid), target)
@@ -577,6 +578,9 @@ test "only a lone link to a file embeds it" {
         "[a](/b.html)",
         "[a](https://b.c)",
         "[a](#b)",
+        "[a]()",
+        "[a](b.vyrn \"c\")",
+        "[a](<b c.vyrn>)",
         "[a](b.vyrn) and",
         "[a](b.md) [c](d.md)",
         "a",
