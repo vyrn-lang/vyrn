@@ -76,7 +76,7 @@ pub struct Program {
 unsafe impl Send for Program {}
 
 fn head() -> *const Head {
-    let at = super::code as *const () as usize;
+    let at = crate::code::code as *const () as usize;
     at.next_multiple_of(64) as *const Head
 }
 
@@ -153,16 +153,36 @@ impl Program {
         Ok(made)
     }
 
-    /// Calls the export `number`. `words` holds its arguments, and then its number if it gives one.
-    /// `take` gets any other result.
+    /// Calls the function `k`, and gives its number, or what stands there if it has none.
     #[inline]
-    pub fn call(
+    pub fn number<const N: usize>(&mut self, k: usize, mut words: [u64; N]) -> Result<u64, Failed> {
+        self.enter(k + 2, &mut words, &mut |_, _, _| {})?;
+        Ok(words[0])
+    }
+
+    /// Calls the function `k`, and gives what `read` makes of its result: whether that is the one of
+    /// `Ok` or `Some`, its address, and how many elements stand there. `None` if it has none.
+    #[inline]
+    pub fn maybe<const N: usize, T>(
         &mut self,
-        number: usize,
-        words: &mut [u64],
-        take: &mut Take<'_>,
-    ) -> Result<(), Failed> {
-        self.enter(number + 2, words, take)
+        k: usize,
+        mut words: [u64; N],
+        read: impl Fn(bool, *const u8, usize) -> T,
+    ) -> Result<Option<T>, Failed> {
+        let mut out = None;
+        self.enter(k + 2, &mut words, &mut |good, at, n| out = Some(read(good, at, n)))?;
+        Ok(out)
+    }
+
+    /// As [`Program::maybe`], for a function that always has a result.
+    #[inline]
+    pub fn value<const N: usize, T>(
+        &mut self,
+        k: usize,
+        words: [u64; N],
+        read: impl Fn(bool, *const u8, usize) -> T,
+    ) -> Result<T, Failed> {
+        self.maybe(k, words, read).map(|out| out.expect("the function hands its result over"))
     }
 
     #[inline]
@@ -198,6 +218,16 @@ impl Drop for Program {
     fn drop(&mut self) {
         system::release(self.at.memory.wrapping_sub(ROOM as usize), WIDEST + 2 * ROOM);
     }
+}
+
+/// The one value that the code hands over.
+///
+/// # Safety
+///
+/// It must stand there, and be as Rust lays out a `T`.
+pub unsafe fn one<T: Copy>(at: *const u8) -> T {
+    // SAFETY: the caller says so.
+    unsafe { at.cast::<T>().read_unaligned() }
 }
 
 /// The `count` elements that the code hands over.
@@ -323,6 +353,20 @@ pub unsafe extern "C" fn random(at: *mut Instance, to: u64, count: u64) -> u32 {
     if ok { 0 } else { 29 }
 }
 
+/// The code has no environment: what its runtime looks for there is for a program of its own.
+pub unsafe extern "C" fn no_names(at: *mut Instance, count: u64, bytes: u64) -> u32 {
+    // SAFETY: as in `fd_write`.
+    unsafe {
+        (*at).memory.add(count as usize).cast::<u64>().write(0);
+        (*at).memory.add(bytes as usize).cast::<u64>().write(0);
+    }
+    0
+}
+
+pub unsafe extern "C" fn names(_: *mut Instance, _names: u64, _bytes: u64) -> u32 {
+    0
+}
+
 /// `vyrn_hand` of `std/runtime/foreign`: a result.
 pub unsafe extern "C" fn hand(at: *mut Instance, good: u32, from: u64, count: u64) {
     // SAFETY: the address is one of the code's memory, and `take` lives until the call ends.
@@ -332,6 +376,11 @@ pub unsafe extern "C" fn hand(at: *mut Instance, good: u32, from: u64, count: u6
             (*take)(good != 0, from, count as usize);
         }
     }
+}
+
+/// `vyrn_adopt` of `std/runtime/foreign`: what is lent to a function stays the caller's.
+pub unsafe extern "C" fn adopt(_: *mut Instance, _at: u64, _count: u64, _release: u64, _number: u64) -> u64 {
+    0
 }
 
 /// `vyrn_take` of `std/runtime/foreign`: copies an argument into the code's memory.

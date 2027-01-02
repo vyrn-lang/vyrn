@@ -1,0 +1,8 @@
+import { readFile } from "std/files"
+
+export fn size(path: String) -> Int64 {
+    return match readFile(path) {
+        Ok(s) => s.byteLength,
+        Err(_) => 0,
+    }
+}

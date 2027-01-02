@@ -1,0 +1,121 @@
+/// What `app` calls: a function for each way a value crosses.
+
+import { now } from "std/time"
+import { randomSeed } from "std/random"
+import { print } from "std/io"
+import { Share, Spot } from "./area"
+
+export type Line = { export cents: Int64, export count: Int64 where value > 0 }
+
+/// Plain numbers, whose fields stand in memory by size.
+export type Mixed = { export on: Bool, export big: Int64, export half: Float32, export low: Int16 }
+
+/// A record in a record, each with a rule.
+export type Parcel = { export line: Line, export spot: Spot, export type: Int32 }
+
+export type Name = String where value.byteLength > 0
+
+let mut calls = 0
+
+/// What an order costs, less `percent`.
+///
+/// It counts its calls.
+export fn total(
+    lines: Array<Line>,
+    percent: Int64 where value >= 0 && value <= 100,
+) -> Int64 {
+    calls += 1
+    let mut sum = 0
+    for line in lines { sum += line.cents * line.count }
+    return sum - sum * percent / 100
+}
+
+export fn howOften() -> Int64 { return calls }
+
+export fn forget() { calls = 0 }
+
+export fn every(
+    a: Int8,
+    b: UInt8,
+    c: Int16,
+    d: UInt32,
+    e: UInt64,
+    f: Float32,
+    g: Float64,
+    h: Bool,
+    i: Int32,
+    j: Int64,
+) -> String {
+    return "\{a} \{b} \{c} \{d} \{e} \{f} \{g} \{h} \{i} \{j}"
+}
+
+export fn least() -> Int8 { return -128 }
+
+export fn most() -> UInt64 { return 18446744073709551615 }
+
+export fn half(x: Float32) -> Float32 { return x / 2.0 }
+
+export fn not(x: Bool) -> Bool { return !x }
+
+export fn greet(name: Name) -> String { return "hello \{name}" }
+
+export fn firstWord(text: String) -> Option<String> {
+    for w in text.split(" ") {
+        if w != "" { return Some(w.copy()) }
+    }
+    return None
+}
+
+export fn orElse(a: Option<String>, b: Option<Int64>, c: Option<Float32>) -> String {
+    return "\{a ?? "nobody"} \{b ?? -1} \{c ?? 0.5}"
+}
+
+export fn parse(text: String) -> Result<Int64, String> {
+    return match Int64.parse(text) {
+        Some(n) => Ok(n),
+        None => Err("`\{text}` is no number"),
+    }
+}
+
+export fn check(n: Int64) -> Result<Bool, Mixed> {
+    if n > 0 { return Ok(true) }
+    return Err(Mixed { on: true, big: n, half: 0.5, low: -3 })
+}
+
+export fn turned(x: Mixed) -> Mixed {
+    return Mixed { on: !x.on, big: -x.big, half: -x.half, low: -x.low }
+}
+
+export fn turnedAll(all: Array<Mixed>) -> Array<Mixed> { return all.map(turned) }
+
+export fn sent(p: Parcel) -> Parcel { return p }
+
+export fn spots(n: Int64) -> Array<Spot> {
+    let mut out: Array<Spot> = []
+    for i in 0..n {
+        out.push(Spot { small: UInt8(i), share: 0.5, place: [1.0, 2.0, Float32(i)] })
+    }
+    return out
+}
+
+export fn doubled(all: Array<Float64>) -> Array<Float64> { return all.map(x -> x * 2.0) }
+
+export fn bytesOf(text: String) -> Array<UInt8> { return bytes(text).copy() }
+
+export fn share(x: Share) -> Share { return x / 2.0 }
+
+export fn at(all: Array<Int64>, i: Int64) -> Int64 { return all[i] }
+
+export fn divided(a: Int64, b: Int64) -> Int64 { return a / b }
+
+export fn say(text: String) { print(text) }
+
+/// More than one block of memory.
+export fn large(n: Int64) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for i in 0..n { out.push(i) }
+    return out
+}
+
+/// The clock and random numbers come from the system.
+export fn ticket() -> Int64 { return now() ^ randomSeed() }
