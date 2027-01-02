@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04-arm]
+        os: [macos-latest, ubuntu-24.04-arm]
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -38,6 +38,4 @@ jobs:
           (cd compiler && cargo build --release --locked -p vyrn-cli)
           cp compiler/target/release/vyrn try-out/vyrn-main
       - name: Speed
-        run: lscpu | grep -i model; python3 try/speed.py 100 try-out/vyrn-main try-out/vyrn-new try-out/vyrn-new+0 try-out/vyrn-new+16 try-out/vyrn-new+32 try-out/vyrn-new+48
-        env:
-          TRY_ONLY: huffman brainfuck calculator wordcount lrucache nbody
+        run: python3 try/speed.py 100 try-out/vyrn-main try-out/vyrn-new try-out/vyrn-new+0
