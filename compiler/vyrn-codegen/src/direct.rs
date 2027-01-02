@@ -5742,7 +5742,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok(ty)
     }
 
-    /// `bytes(s)` and `bytes(s, start, end)`: a call to `std/runtime`'s `bytesOf`, which copies.
+    /// `bytes(s)` and `bytes(s, start, end)`: a call to `std/runtime`'s `arrPart`, which copies.
     /// The one-argument form is the range `0..s.byteLength`. `row` is the three-argument form's
     /// check, which runs here before the copy; `None` when a pass proved it.
     fn bytes_of(
@@ -5758,8 +5758,37 @@ impl<'p> Fn_<'_, 'p> {
             signed: false,
         });
         self.str_range(m, b, "bytes", row, args, line)?;
-        b.ins(&Instruction::Call(self.cx.rt.bytes_of));
+        b.addr(1);
+        b.ins(&Instruction::Call(self.cx.rt.arr_part));
         Ok(ty)
+    }
+
+    /// `copiedPart(xs, start, end)`: `std/runtime`'s `arrPart`, then the copy of what each
+    /// element owns.
+    fn copied_part(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        xs: &Val,
+        args: &[(Val, Capability)],
+        line: usize,
+    ) -> Result<Type, String> {
+        let aty = self.core_ty(xs, &Type::Int);
+        let Some(elem) = self.cx.resolve(&aty).into_array() else {
+            return unsupported(&format!("a part of `{aty}`"), line);
+        };
+        let stride = self.stride(&elem, line)? as i32;
+        self.core_val(m, b, xs, &aty, line)?;
+        for k in [1, 2] {
+            self.core_arg(m, b, "a part", args, k, Some(&Type::Int), line)?;
+        }
+        b.addr(stride as u32);
+        b.ins(&Instruction::Call(self.cx.rt.arr_part));
+        let to = b.addr_local();
+        b.ins(&Instruction::LocalSet(to));
+        self.arr_elems(m, b, false, to, stride, &elem, line)?;
+        b.ins(&Instruction::LocalGet(to));
+        Ok(Type::array(elem))
     }
 
     /// `stringOf(s, start, end)`: `std/runtime`'s `strOf` after the range check `row`, which
@@ -16255,6 +16284,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         };
                         self.core_val(m, b, v, &aty, line)?;
                         self.stream_from_array(b, &inner, line)
+                    }
+                    (vyrn_lower::core::COPIED_PART, [(v, _), _, _]) => {
+                        self.copied_part(m, b, v, args, line)
                     }
                     ("fromStep", [_, _, _]) => self.stream_from_step(m, b, args, line),
                     // The element type is the row's result: an address is an `Int64` and

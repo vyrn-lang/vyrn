@@ -3375,6 +3375,106 @@ import { print } from "std/io"
     assert_eq!(audited_run("copyparts", src), (Some(0), want.to_string()));
 }
 
+// A part of an array is copied as the whole is: what each element owns gets heap of its
+// own, and a part with an `impl Copy` is copied by it, once.
+#[test]
+fn a_part_of_an_array_copies_what_each_element_owns() {
+    let src = r#"import { print } from "std/io"
+
+type Tag = { n: Int64, name: String }
+
+impl Copy for Tag {
+    fn copy(self) -> Tag {
+        print("copy \{self.n}")
+        return Tag { n: self.n + 100, name: self.name.copy() }
+    }
+}
+
+type Held = { tag: Tag, more: Array<String> }
+type Dot = {}
+type Many = { xs: Array<Int64> }
+type Shape = Dot | Many
+
+fn part<T>(xs: Array<T>, from: Int64, to: Int64) -> Array<T> {
+    return if 0 <= from && from <= to && to <= xs.length { xs.slice(from, to) } else { [] }
+}
+
+fn main() -> Int64 {
+    let held = [
+        Held { tag: Tag { n: 5, name: "x" }, more: ["p", "q\{1}"] },
+        Held { tag: Tag { n: 6, name: "y" }, more: [] },
+    ]
+    let h = part(held, 0, 1)
+    print("\{h.length} \{h[0].tag.n} \{h[0].more[1]} \{held[0].tag.n}")
+    let mut words = ["one\{1}", "two", "three"]
+    words = words.slice(1)
+    words[0] = words[0] + "+"
+    words.push("four")
+    print(String.join(words, ","))
+    words = part(words, 1, 1)
+    words.push("again")
+    print(String.join(words, ","))
+    let shapes: Array<Shape> = [Dot {}, Many { xs: [1, 2, 3] }]
+    for s in part(shapes, 0, 2) {
+        print(match s { Dot => 0, Many { xs } => xs.length })
+    }
+    let maps = part([["k": "a"], ["j": "b\{2}"]], 1, 2)
+    print(maps[0]["j"] ?? "none")
+    let n = words.length
+    let calls = [() -> n, () -> n + 1].slice(1)
+    let call = calls[0]
+    print(call())
+    let b = "hello".bytes()
+    print("\{b.slice(1, 3)[1]} \{b.slice(5).length} \{"".bytes().length}")
+    return 0
+}
+"#;
+    let want = "copy 5\n1 105 q1 5\ntwo+,three,four\nagain\n0\n3\nb2\n2\n108 0 0\n";
+    assert_eq!(audited_run("copiedpart", src), (Some(0), want.to_string()));
+}
+
+// The bytes of the part are one `memory.copy`, which costs wasmtime one unit of fuel a byte.
+// A turn of a loop for each element costs more than ten.
+#[test]
+fn a_part_of_an_array_is_copied_in_one_block() {
+    let src = r#"import { print } from "std/io"
+import { args } from "std/env"
+
+fn main() -> Int64 {
+    let xs = Array.filled(100000, UInt8(7))
+    let end = if args().length > 0 { 100000 } else { 0 }
+    print(xs.slice(0, end).length)
+    return 0
+}
+"#;
+    let dir = std::env::temp_dir().join(format!("vyrn-part-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (file, log) = (dir.join("m.vyrn"), dir.join("fuel"));
+    std::fs::write(&file, src).unwrap();
+    let spent = |args: &[&str]| -> u64 {
+        let _ = std::fs::remove_file(&log);
+        let o = Command::new(env!("CARGO_BIN_EXE_vyrn"))
+            .env("VYRN_FUEL", &log)
+            .arg("run")
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("vyrn run");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        let row = std::fs::read_to_string(&log).expect("the fuel log");
+        (row.trim().rsplit('\t').next())
+            .and_then(|n| n.parse().ok())
+            .expect("a count of fuel")
+    };
+    let (none, all) = (spent(&[]), spent(&["all"]));
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(
+        all - none < 2 * 100_000,
+        "{} units for 100000 bytes",
+        all - none
+    );
+}
+
 // `T: Copy` is met by every type the language copies, with no `impl Copy`.
 #[test]
 fn a_copy_bound_copies_any_type() {

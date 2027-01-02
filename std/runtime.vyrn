@@ -1297,13 +1297,16 @@ export fn arrClear(h: Addr) {
     }
 }
 
-/// `bytes(s, from, to)`: the string's bytes `from..to`, copied into a fresh
-/// `Array<UInt8>`, returned as its block. The caller guarantees
-/// `0 <= from <= to <= s.byteLength`.
-export fn bytesOf(s: Addr, from: Int64, to: Int64) -> Addr {
+/// The elements `from..to` of the block `x`, an array's or a String's, copied
+/// into a fresh array block. The emitter copies what the elements own. The
+/// caller guarantees `0 <= from <= to <= x.length`.
+export fn arrPart(x: Addr, from: Int64, to: Int64, stride: Addr) -> Addr {
     let n = to - from
-    let h = arrBlock(n, 1)
-    copy(h + 16, s + 16 + Addr(from), Addr(n))
+    if n == 0 {
+        return 0
+    }
+    let h = arrBlock(n, stride)
+    copy(h + 16, x + 16 + Addr(from) * stride, Addr(n) * stride)
     store64At(h, "Array.len", UInt64(n))
     return h
 }

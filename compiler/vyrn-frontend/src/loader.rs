@@ -1681,8 +1681,9 @@ runtime_calls! {
     arr_append = "arrAppend" (Addr; 3) -> (Addr) for ["append"];
     arr_copy_from = "arrCopyFrom" (Addr; 3) -> (Addr) for ["copyFrom"];
     arr_clear = "arrClear" (Addr) -> () for ["clear"];
-    // `bytes(s, from, to)`: the triple's slot leads.
-    bytes_of = "bytesOf" (Addr, I64, I64) -> (Addr) for ["bytes"];
+    /// A part of an array or of a String's bytes, as a fresh array: the block, the range
+    /// and the stride.
+    arr_part = "arrPart" (Addr, I64, I64, Addr) -> (Addr) for ["bytes", "copiedPart"];
     /// `stringOf`'s copy, a flat `Option<Int64>` as its two words.
     str_of = "strOf" (Addr, I64, I64) -> (I64, I64) for ["stringOf"];
     // The I/O family this emitter calls; the builtins route to their own functions

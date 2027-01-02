@@ -905,6 +905,9 @@ pub fn written_row(callee: &str) -> &str {
 /// which states no clause either.
 pub const COPY_FROM_PARTS: &str = "@copyFromParts";
 
+/// `std/arrays`'s copy of a part of an array. It copies each element as [`COPY`] does.
+pub const COPIED_PART: &str = "copiedPart";
+
 /// The row [`builtin_rows`] holds for `name`. A routed name has a row per
 /// route; a generator host's build takes [`vyrn_frontend::loader::routed_builtin`]'s.
 pub fn builtin_row(name: &str, gen_host: bool) -> Option<&'static Spec> {
@@ -13225,9 +13228,11 @@ pub fn copied<'a>(s: &St, names: &'a [NameInfo], f: &mut dyn FnMut(&'a NameInfo)
             kind: Callee::Builtin | Callee::Reserved,
             ..
         } => match (callee.as_str(), args.as_slice()) {
-            (COPY | COPY_PARTS | "@copyFrom" | COPY_FROM_PARTS | "@keys" | "@toArray", _) => {
-                f(&names[n.index()])
-            }
+            (
+                COPY | COPY_PARTS | "@copyFrom" | COPY_FROM_PARTS | COPIED_PART | "@keys"
+                | "@toArray",
+                _,
+            ) => f(&names[n.index()]),
             ("@tally", [_, (Arg::Val(k), _), ..]) => of(k).into_iter().for_each(f),
             _ => {}
         },

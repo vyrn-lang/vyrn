@@ -2053,6 +2053,9 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
         let mut rows = vec![
             op("print", Spec::Renders(Unit)),
             op("numberAt", Spec::Loads),
+            // It checks no range: the clauses of `Array.slice`, its one caller, hold it
+            // inside the array.
+            op("copiedPart", Spec::Builds),
             op("num$float32Bits", Spec::Bits(Float32, uint(32))),
             op("num$float32FromBits", Spec::Bits(uint(32), Float32)),
             op("num$float64Bits", Spec::Bits(Float, uint(64))),

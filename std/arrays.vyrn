@@ -5,6 +5,11 @@
 
 import { assert, assertEq } from "std/assert"
 
+/// Copies of the elements of `xs` from `start` up to `end`: their bytes in one
+/// block, then what each element owns. It does not check the range.
+intrinsic fn copiedPart<T>(xs: Array<T>, start: Int64, end: Int64) -> Array<T>
+    where value.length == end - start
+
 impl Mappable for Array<_> {
     /// Applies `f` to every element, collecting the results into a new array.
     fn map<A, B>(self: Array<A>, f: fn(A) -> B) -> Array<B> where value.length == self.length {
@@ -278,14 +283,7 @@ impl<T> Array<T> {
         start: Int64 where 0 <= value <= self.length,
         end: Int64 where start <= value <= self.length = self.length
     ) -> Array<T> where value.length == end - start {
-        let mut out: Array<T> = []
-        out.reserve(end - start)
-        let mut i = start
-        while i < end where start <= i <= end && out.length == i - start {
-            out.push(self[i].copy())
-            i = i + 1
-        }
-        return out
+        return copiedPart(self, start, end)
     }
 
     /// `n` copies of `v`. Past the first 256 it copies them a block at a time.
