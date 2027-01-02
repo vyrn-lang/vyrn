@@ -48,6 +48,7 @@ import { fieldsOf } from "std/json/decoder"
 import { parseJson } from "std/json/reader"
 import { reportHere, Severity, Error } from "std/generator/diagnostics"
 import { assert, assertEq } from "std/assert"
+import { isNone } from "std/option"
 import { floor, pow, round } from "std/math"
 
 type ThemeAxis = { default: String, values: Map<String, Map<String, String>> }
@@ -306,7 +307,7 @@ fn themeUnder(prop: String, file: ThemeFile, pick: Map<String, String>) -> Optio
     return None
 }
 
-/// The arguments of `value` if it is a call of `name`.
+/// The arguments of `value` if it is one call of `name` and nothing else.
 fn themeCall(name: String, value: String) -> Option<Array<String>> {
     if value.startsWith(name + "(") == false || value.endsWith(")") == false {
         return None
@@ -320,6 +321,9 @@ fn themeCall(name: String, value: String) -> Option<Array<String>> {
             depth = depth + 1
         } else if b == ')' {
             depth = depth - 1
+            if depth == 0 && at + 1 < value.byteLength {
+                return None
+            }
         }
         if (b == ',' && depth == 1) || (b == ')' && depth == 0) {
             out.push((value.slice(from, at) ?? "").trim())
@@ -636,6 +640,12 @@ test "a pair is read under each combination and scheme" {
         String.join(themeFaults(themeOf(text)), "\n"),
         "contrast: `--ui-c` on `--ui-f`, color a, look x, light: #777777 on #ffffff is 4.47 to 1, below 4.50\ncontrast: `--ui-c` on `--ui-f`, color a, look y, light: #777777 on #ffffff is 4.47 to 1, below 4.50",
     )
+}
+
+test "two colours side by side are no colour" {
+    assert(isNone(themeCall("var", "var(--a) var(--b)")))
+    let args = themeCall("light-dark", "light-dark(rgb(0 0 0), var(--b))") ?? []
+    assertEq(String.join(args, "|"), "rgb(0 0 0)|var(--b)")
 }
 
 test "a colour that reaches itself is no colour" {
