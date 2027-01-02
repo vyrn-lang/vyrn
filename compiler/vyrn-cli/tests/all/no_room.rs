@@ -425,10 +425,6 @@ const KNOWN: &[(&str, &str)] = &[
         "`copyFrom` frees its block before it has the new one",
     ),
     ("array-insert", "`insertAt` loses the last element"),
-    (
-        "bells",
-        "a bell has a place and no row, so each later ring stops",
-    ),
     ("binary-writer", "a write leaves half a number behind"),
     ("columns", "a row stands in some columns only"),
     ("graph", "a place has a number and no list of links"),
@@ -445,10 +441,6 @@ const KNOWN: &[(&str, &str)] = &[
         "a map that grows says its new size too early",
     ),
     ("metrics", "a map that grows says its new size too early"),
-    (
-        "permits",
-        "a permit is taken, or handed over, before its holder is safe",
-    ),
     ("ruled-record", "a record's rule no longer holds"),
     ("set", "a map that grows says its new size too early"),
     ("slots", "`insert` leaves a value that no handle has"),
