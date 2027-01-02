@@ -210,9 +210,9 @@ owns the made value: it releases the value where the block ends, or as soon as
 the expression is done if its result owns no memory, such as a number. Write
 `m[k].copy() ?? []` for a value to keep or change.
 
-`(m[k] ?? []).push(v)` copies nothing: the array leaves the map, or the default
-is made, and the grown array is stored back. The default runs only if the key
-is missing, so no code reads the entry while it is out.
+`m.getOrInsert(k, []).push(v)` copies nothing: the array grows in its entry.
+The entry is found before the statement changes it, so a value that changes the
+map is refused there. Compute it in a `let` first.
 
 A value read out of a place is an alias of that place. `let a = b.xs[0]`
 followed by a store of `a`, or by `consume a.name`, is refused, because `b.xs`

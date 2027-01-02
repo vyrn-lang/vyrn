@@ -334,7 +334,7 @@ allocator (4.4).
   is S2 or a grow; `stringOf` is S3; `bytes` is a loop of `pushWithin` or one
   P7 over the bytes. Replaces `strNew`, `strConcat`, `strAppend`, `strOf`,
   `bytesOf` (runtime.vyrn 560-1075) and `direct.rs` `str_range`,
-  `str_from_bytes`, `str_value`, `str_dup`, `str_append_shadow` and kin
+  `str_from_bytes`, `str_value`, `str_dup` and kin
   (about 270 lines by span).
 - Streams and tasks: `Box<T>` holds a stream where `boxStream` returns an
   address today, and a task's block. A task's result slot is `Option<T>`,

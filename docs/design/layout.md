@@ -103,7 +103,7 @@ rows from `VYRN_WASM_MANIFEST=write`.
 | keys | map_keys 40 | mapKeysCopy | 27 | 3: jsondecode knucleotide regexredux |
 | tally, tallyBytes | map_tally 74, map_tally_bytes 110 | mapFind, mapPut | 5 | 1: knucleotide |
 | String + and interpolation | str_join 54, str_bin 12 | strConcat | 103 (lower bound) | 3: fasta knucleotide regexredux |
-| String accumulator | append_in_place 77 | strAppend | with + | with + |
+| String accumulator | str_append 27 | strAppend | with + | with + |
 | bytes | bytes_of 20 | bytesOf | 68 | 5: fasta knucleotide mandelbrot regexredux revcomp |
 | stringOf | string_of 22 | strOf | 39 | 2: knucleotide regexredux |
 | stringFromBytes | string_from_bytes 25, str_from_bytes 34 | strFromBytes | 61 | 3: fasta knucleotide regexredux |
@@ -245,7 +245,7 @@ acceptance of the loss.
 | S2 | std/runtime's array, map, small-array and string functions take typed headers and read fields. arrPush(dst, src, stride) drops its dst: the emitter passes the same address twice today. | std/runtime 97 to 2 (the NUL and the + 9 block size stay as the String rule). Runtime lines about equal. | Manifest: rows move where a call loses an operand; each class explained from one wasm2wat diff. Fuel equal or lower per program, re-pinned. Allocs equal. |
 | S3 | The toy: the five typed intrinsics, then push on Array<T> as pushV<T> routed from std/methods. | arr_rebuild's push arm and push_elem (about 60 Rust lines) go; runtime about +15. | Fuel per program within 0.1 percent or a stated Fuel-Budget with the bench gain beside it; bench table interleaved, best of 5, noise band stated, on both engines (wasmtime and wasm2c); allocs equal; the 132 moved rows explained by class. Stop and report if the bench loses. |
 | S4 | The rest of the array family: pop, swapRemove, replace, reserve, clear, append, copyFrom, SmallArray push, toArray. | pop_at 58, swap_remove_at 40, replace_at 36, arr_rebuild 114, sa_to_array 43: about 290 Rust lines go, runtime about +90. | As S3. Witnesses w1 and w2 in C:/t/proof/witness/ stay accepted; postulates.tsv unchanged (the clauses stay on the intrinsic declarations). |
-| S5 | String family: +, accumulator append, bytes, stringOf, stringFromBytes, slice. | str_join 54, append_in_place 77, bytes_of 20, string_of 22, string_from_bytes 25, str_range 54: about 250 Rust lines, most becomes thin glue over existing runtime functions. | As S3; 103 or more manifest rows. |
+| S5 | String family: +, accumulator append, bytes, stringOf, stringFromBytes, slice. | str_join 54, str_append 27, bytes_of 20, string_of 22, string_from_bytes 25, str_range 54: about 250 Rust lines, most becomes thin glue over existing runtime functions. | As S3; 103 or more manifest rows. |
 | S6 | Map family. Needs D8 answered. | map_* about 560 Rust lines, MapKey's 6 key-column statements go to one runtime declaration. | As S3, with k-nucleotide's bench as the deciding number. |
 | later | Stream, fn value and task-block headers as declarations; copy_body and rel_body keep deriving per type and read named fields. | R2's remaining stream and task literals. | Manifest equal. |
 

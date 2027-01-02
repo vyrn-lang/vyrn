@@ -501,9 +501,6 @@ impl Impls {
     }
 
     pub fn place(&self, ty: &Type, name: &str) -> Option<(&ImplBlock, &Function)> {
-        if crate::project::is_builtin_container(ty) {
-            return None;
-        }
         (self.of_key(&type_key(ty)?))
             .find_map(|i| Some((i, i.places.iter().find(|f| f.name == name)?)))
     }

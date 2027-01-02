@@ -3774,11 +3774,13 @@ pub struct Block {
 }
 
 /// The step a [`Stmt::Store`] writes through: a field, at the slot of the
-/// name it spells, or an element.
+/// name it spells, an element, or the place a member gives, as the call the
+/// source writes: `t.entry(k)`, whose receiver is all that stands before it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
     Field(String, Id),
     Index(Expr),
+    Member(Expr),
 }
 
 /// A [`Step`] borrowed from a place written as an expression (`a.f[i]`).
@@ -3786,6 +3788,7 @@ pub enum Step {
 pub enum At<'a> {
     Field(&'a str, Id),
     Index(&'a Expr),
+    Member(&'a Expr),
 }
 
 impl Step {
@@ -3793,6 +3796,7 @@ impl Step {
         match self {
             Step::Field(f, id) => At::Field(f, *id),
             Step::Index(e) => At::Index(e),
+            Step::Member(e) => At::Member(e),
         }
     }
 }
@@ -3802,6 +3806,7 @@ impl At<'_> {
         match self {
             At::Field(f, id) => Step::Field(f.to_string(), id),
             At::Index(e) => Step::Index(e.clone()),
+            At::Member(e) => Step::Member(e.clone()),
         }
     }
 }
@@ -4715,26 +4720,11 @@ impl Expr {
         }
     }
 
-    /// The left side of a parsed `a ?? b`: a `match` whose success arm answers its
+    /// Whether this is a parsed `a ?? b`: a `match` whose success arm answers its
     /// own binder, which only the parser's desugar names [`Expr::KEPT`].
-    pub fn as_or_default(&self) -> Option<&Expr> {
-        match self {
-            Expr::Match {
-                scrutinee, arms, ..
-            } if matches!(&arms[..], [MatchArm { pattern: Pattern::Success(b), .. }, _] if b.name == Self::KEPT) => {
-                Some(scrutinee)
-            }
-            _ => None,
-        }
-    }
-
-    /// [`Expr::as_or_default`], to write.
-    pub fn as_or_default_mut(&mut self) -> Option<&mut Expr> {
-        self.as_or_default()?;
-        match self {
-            Expr::Match { scrutinee, .. } => Some(scrutinee),
-            _ => None,
-        }
+    pub fn is_or_default(&self) -> bool {
+        matches!(self, Expr::Match { arms, .. }
+            if matches!(&arms[..], [MatchArm { pattern: Pattern::Success(b), .. }, _] if b.name == Self::KEPT))
     }
 
     /// The binder of the value `a ?? b` keeps of `a`.
@@ -5244,8 +5234,8 @@ impl Numbering {
                 base, leaf, value, ..
             } => {
                 for step in base.iter_mut().chain([leaf]) {
-                    if let Step::Index(index) = step {
-                        self.expr(index);
+                    if let Step::Index(e) | Step::Member(e) = step {
+                        self.expr(e);
                     }
                 }
                 self.expr(value);
@@ -5609,8 +5599,11 @@ macro_rules! body_scope_descent {
                     base, leaf, value, ..
                 } => {
                     for step in base.into_iter().chain([leaf]) {
-                        if let $crate::ast::Step::Index(index) = step {
-                            $ex(index, locals, v);
+                        match step {
+                            $crate::ast::Step::Field(..) => {}
+                            $crate::ast::Step::Index(e) | $crate::ast::Step::Member(e) => {
+                                $ex(e, locals, v);
+                            }
                         }
                     }
                     $ex(value, locals, v);

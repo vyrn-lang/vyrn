@@ -1,0 +1,6 @@
+an_entry_may_not_go_while_a_statement_changes_it.vyrn:15:0: `m` is changed here while this statement holds one of its entries, which may be gone after the change
+  fix: compute the value in a `let` before this statement
+an_entry_may_not_go_while_a_statement_changes_it.vyrn:23:0: `orders` is changed here while this statement holds one of its entries, which may be gone after the change
+  fix: compute the value in a `let` before this statement
+an_entry_may_not_go_while_a_statement_changes_it.vyrn:24:0: `kept` is changed here while this statement holds one of its entries, which may be gone after the change
+  fix: compute the value in a `let` before this statement

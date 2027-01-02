@@ -28,10 +28,7 @@ const FORM_COLUMNS: &[(&str, &[&str])] = &[
     ),
     (
         "lower",
-        &[
-            "vyrn-lower/src/lib.rs",
-            "vyrn-lower/src/core.rs",
-        ],
+        &["vyrn-lower/src/lib.rs", "vyrn-lower/src/core.rs"],
     ),
     ("shared", &["vyrn-codegen/src/lib.rs"]),
     ("wasm", &["vyrn-codegen/src/direct.rs"]),

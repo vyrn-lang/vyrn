@@ -813,6 +813,20 @@ pub static TYPE_HOMES: &[(&str, &str)] = include!(concat!(env!("OUT_DIR"), "/typ
 /// Each [`TYPE_HOMES`] type its home declares `export type`, sorted.
 static TYPE_HOME_NAMED: &[&str] = include!(concat!(env!("OUT_DIR"), "/type_home_named.rs"));
 
+/// The type of the elements of the column `field` of the built-in type `ty`, which its
+/// layout states as `field: Addr<V>` ([`layouts::COLUMNS`]). Only the type's home names one,
+/// as `self.field.nth(i)`, and no test guards the position.
+pub fn column<'a>(ty: &'a Type, field: &str) -> Option<&'a Type> {
+    let Type::App(Head::Intrinsic(head), args) = ty else {
+        return None;
+    };
+    let (.., arg) = (layouts::COLUMNS.iter()).find(|(t, f, _)| *t == head.name() && *f == field)?;
+    match args.get(*arg)? {
+        crate::ast::Arg::Type(t) => Some(t),
+        _ => None,
+    }
+}
+
 /// Whether a mention links the home of the [`TYPE_HOMES`] type `t`: a program
 /// may hold a value of it with no import. An import names any other declared
 /// type (`Response`), so its home is loaded wherever a value of it is, and a
@@ -1949,6 +1963,11 @@ impl IntrinsicOp {
     }
 }
 
+/// The operations whose result is a position in the first argument, which holds until that
+/// argument changes: `std/map`'s `find` and `insert`. The ownership judgment reads such a
+/// result as a borrow.
+pub const POSITIONS: [&str; 2] = ["find", "insert"];
+
 /// The machine operation of each `intrinsic fn`, by its linked name: the
 /// emitter's one table of them (`vyrn_lower::core::builtin_rows`). The std
 /// declaration is the call's signature, doc and effects; the row is what the
@@ -2025,6 +2044,8 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("runLanes", Spec::Kernels),
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
+            op("find", Spec::Finds),
+            op("insert", Spec::Removes),
             op("arraySend", Spec::Away(Away::Send)),
             op("askDevice", Spec::Away(Away::Ask)),
             op("arrayHome", Spec::Away(Away::Home)),
@@ -2963,7 +2984,8 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
     /// read from source because the parser skips them.
     #[test]
     fn the_layouts_are_fresh() {
-        let mut types: Vec<(String, Vec<(String, String)>)> = Vec::new();
+        type Declared = (String, Vec<String>, Vec<(String, String)>);
+        let mut types: Vec<Declared> = Vec::new();
         for (_, src) in std_files() {
             // Without the comment lines, so a field may have a note of its own.
             let code: Vec<&str> = (src.lines())
@@ -2989,13 +3011,26 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                     .map(|f| f.split_once(':').expect("a field `name: Type`"))
                     .map(|(n, ty)| (n.trim().to_string(), ty.trim().to_string()))
                     .collect();
-                types.push((name, fields));
+                let params = (head.split_once('<').map_or("", |(_, p)| p))
+                    .split([',', '>'])
+                    .map(|p| p.split(':').next().unwrap_or(p).trim().to_string())
+                    .collect();
+                types.push((name, params, fields));
             }
         }
         types.sort();
         let mut out = String::from(LAYOUTS_HEADER);
         let mut named = String::new();
-        for (name, fields) in types {
+        let mut columns = String::new();
+        for (name, params, fields) in types {
+            for (f, ty) in &fields {
+                let of = (ty.strip_prefix("Addr<")).and_then(|t| t.strip_suffix('>'));
+                if let Some(of) = of {
+                    let arg = params.iter().position(|p| p == of);
+                    let arg = arg.expect("a column holds a type parameter");
+                    columns.push_str(&format!("    (\"{name}\", \"{f}\", {arg}),\n"));
+                }
+            }
             let snake: String = (name.chars().enumerate())
                 .flat_map(|(i, c)| {
                     let cut = (i > 0 && c.is_ascii_uppercase()).then_some('_');
@@ -3016,7 +3051,9 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
                         .and_then(|r| r.strip_suffix('>')?.split_once(", "))
                         .map(|(of, n)| (of, leaf(of), n));
                     match (leaf(ty), run) {
-                        _ if ty == "Addr" => "LayoutPart::Addr".to_string(),
+                        _ if ty == "Addr" || ty.starts_with("Addr<") => {
+                            "LayoutPart::Addr".to_string()
+                        }
                         (_, Some(("Addr", _, n))) => format!("LayoutPart::Addrs({n})"),
                         (Some(l), _) => format!("LayoutPart::One({l})"),
                         (_, Some((_, Some(l), n))) => format!("LayoutPart::Many({l}, {n})"),
@@ -3054,6 +3091,13 @@ pub static KEYED: &[(&str, &str, Part, Part)] = &[{}];
         );
         out.push_str("pub const NAMED: &[(&str, &[&str], &[LayoutPart])] = &[\n");
         out.push_str(&named);
+        out.push_str("];\n");
+        out.push_str(
+            "\n/// Each field that holds the address of a column, `vals: Addr<V>`: the type, the\n\
+             /// field, and which type argument the column's elements have.\n",
+        );
+        out.push_str("pub const COLUMNS: &[(&str, &str, usize)] = &[\n");
+        out.push_str(&columns);
         out.push_str("];\n");
         pin_table("src/prelude/layouts.rs", &out);
     }
@@ -3179,7 +3223,8 @@ pub static BUILT_IN: &[(&str, &str)] = &[";
                 "Foldable",
                 "Zip",
                 "Chain",
-                "Traverse"
+                "Traverse",
+                "GetOrInsert",
             ]
         );
         let p = prelude();

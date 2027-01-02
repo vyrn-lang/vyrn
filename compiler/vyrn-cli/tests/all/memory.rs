@@ -5514,7 +5514,7 @@ fn places() -> Unit {
     rows[m].push(inc(m))
     let mut held: Map<Int64, Array<Int64>> = [0: [1], 1: [2]]
     m = 0
-    (held[m] ?? []).push(inc(m))
+    held.getOrInsert(m, []).push(inc(m))
     xs.push(xs.pop() ?? 0)
     print("\{picked} \{xs[1]} \{xs[2]} \{passed} \{rows[0].length} \{rows[1].length}")
     print("\{(held[0] ?? []).length} \{(held[1] ?? []).length} \{xs.length}")

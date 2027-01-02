@@ -10846,6 +10846,55 @@ impl<'p> Fn_<'_, 'p> {
         Ok(mty.clone())
     }
 
+    /// `insert(m, miss, k, v)` of `std/map`: an entry for the key `k`, which the map at `hdr`
+    /// does not hold, with a copy of the key and the value `v`. `miss` is what `find` answered.
+    /// Pushes the position.
+    #[allow(clippy::too_many_arguments)]
+    fn map_insert(
+        &mut self,
+        m: &mut Log,
+        b: &mut Frame,
+        hdr: u32,
+        mty: &Type,
+        miss: &Val,
+        key: &Val,
+        value: &Val,
+        line: usize,
+    ) -> Result<Type, String> {
+        let Some((key_t, val)) = self.cx.resolve(mty).into_map() else {
+            return unsupported(&format!("`insert` on `{mty}`"), line);
+        };
+        let (k, l, mk) = self.map_key_local(m, b, mty, key, line)?;
+        let r = self.cx.repr(&val, line)?;
+        let Some(v) = r.val(self.cx.width) else {
+            return unsupported("a Map of Unit", line);
+        };
+        let v = b.local(v);
+        self.core_val(m, b, value, &val, line)?;
+        b.ins(&Instruction::LocalSet(v));
+        let idx = b.local(ValType::I32);
+        self.core_val(m, b, miss, &Type::Int, line)?;
+        b.ins(&Instruction::I32WrapI64);
+        b.ins(&Instruction::LocalSet(idx));
+        let esz = self.stride(&val, line)? as i32;
+        self.map_append(b, hdr, &l, idx, mk, esz);
+        self.map_store_key(m, b, k, mk, &key_t, true, line)?;
+        self.map_val_addr(b, hdr, &l, idx, esz);
+        b.ins(&Instruction::LocalGet(v));
+        match &r {
+            Repr::Scalar(_) => {
+                b.ins(&self.cx.store(&val, 0));
+            }
+            Repr::Agg(vl) => {
+                b.copy(vl.size);
+            }
+            Repr::Unit => return unsupported("a Map of Unit", line),
+        }
+        b.ins(&Instruction::LocalGet(idx));
+        b.ins(&Instruction::I64ExtendI32S);
+        Ok(Type::Int)
+    }
+
     /// `m[k] = v`: update in place on a hit, append on a miss. `hdr` holds the header address.
     /// The caller decides `drop_old`, whether the store may release the old value, because a
     /// value that names the map could name the bytes this frees.
@@ -11321,9 +11370,7 @@ impl<'p> Fn_<'_, 'p> {
         Ok((k, l, mk))
     }
 
-    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack. Where the
-    /// row `takes` the entry, its owner frees the box of a value wider than a word, so
-    /// the box is one of its own.
+    /// `m[k]`: an `Option<V>`, never a trap. The map's address is on the stack.
     fn map_at(
         &mut self,
         m: &mut Log,
@@ -11331,7 +11378,6 @@ impl<'p> Fn_<'_, 'p> {
         mty: &Type,
         val: &Type,
         key: &Val,
-        takes: bool,
         line: usize,
     ) -> Result<Type, String> {
         let esz = self.stride(val, line)? as i32;
@@ -11372,17 +11418,7 @@ impl<'p> Fn_<'_, 'p> {
             Word::Boxed => {
                 b.ins(&Instruction::LocalGet(b.base()));
                 self.map_val_addr(b, hdr, &l, idx, esz);
-                match takes {
-                    true => {
-                        if !matches!(self.cx.repr(val, line)?, Repr::Agg(_)) {
-                            b.ins(&self.cx.load(val, 0));
-                        }
-                        self.box_value(b, val, line)?;
-                    }
-                    false => {
-                        b.i64_of_addr();
-                    }
-                }
+                b.i64_of_addr();
                 b.ins(&Instruction::I64Store(at(off + ol.fields[1])));
             }
             _ => {
@@ -13802,8 +13838,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     n,
                     rhs @ (Rhs::Call { .. }
                     | Rhs::Prim(..)
-                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))
-                    | Rhs::Take(vyrn_frontend::core::Place::Key(..))),
+                    | Rhs::Read(vyrn_frontend::core::Place::Key(..))),
                 ) if self.core_agg_call(rhs) => {
                     let line = body.names[n.index()].line;
                     if self.core_flat(n) {
@@ -13876,8 +13911,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 line,
                             )?;
                         }
-                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
-                        | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
+                        Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
                             let (mty, off) = self.core_addr(m, b, base, line)?;
                             self.core_step(b, off);
                             let mty = self.cx.resolve(&mty);
@@ -13885,8 +13919,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 return internal("a key read of no map", line);
                             };
                             let val = val.clone();
-                            let takes = matches!(rhs, Rhs::Take(_));
-                            self.map_at(m, b, &mty, &val, k, takes, line)?;
+                            self.map_at(m, b, &mty, &val, k, line)?;
                         }
                         Rhs::Prim(op, vs, _) => _ = self.core_prim(m, b, op, vs, line)?,
                         _ => return internal("an aggregate row that is no call", line),
@@ -14664,6 +14697,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 Some(Spec::Removes) => at
                     .clone()
                     .ok_or_else(|| defect("a removal the checker did not type", line)),
+                Some(Spec::Finds) if callee == "find" => Ok(Type::Int),
                 Some(Spec::Finds) => Ok(Type::Bool),
                 Some(Spec::Barrier) => at
                     .clone()
@@ -15895,6 +15929,11 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 b.ins(&Instruction::LocalSet(hdr));
                 let (idx, ..) = self.map_find(m, b, hdr, &mty, kv, line)?;
                 b.ins(&Instruction::LocalGet(idx));
+                // `std/map`'s `find` answers the position, or the hash a miss stored.
+                if callee == "find" {
+                    b.ins(&Instruction::I64ExtendI32S);
+                    return Ok(Type::Int);
+                }
                 b.ins(&Instruction::I32Const(0));
                 b.ins(&Instruction::I32GeS);
                 return Ok(Type::Bool);
@@ -16315,6 +16354,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 self.replace_at(m, b, slot, aty, row, i, v, line)
             }
             ("@remove", [(k, _)]) => self.map_remove(m, b, slot, aty, k, line),
+            ("insert", [(miss, _), (k, _), (v, _)]) => {
+                self.map_insert(m, b, slot, aty, miss, k, v, line)
+            }
             _ => internal(&format!("`{callee}` at this arity"), line),
         }
     }
@@ -16368,12 +16410,21 @@ impl<'a, 'p> Fn_<'a, 'p> {
             // hands a `for` the byte widened.
             At::Elem(base, i) => {
                 let walk = self.core_seq(m, b, base, line)?;
-                let row = core_check(
-                    &mut self.core_w,
-                    line,
-                    |g| matches!(g, Guard::Index(p, v) if p == &**base && v == i),
-                )?;
-                let row = self.row(m, b, row);
+                let column = match &**base {
+                    At::Field(of, f) => self.core_column(of, f, line)?.is_some(),
+                    _ => false,
+                };
+                let row = match column {
+                    true => None,
+                    false => {
+                        let row = core_check(
+                            &mut self.core_w,
+                            line,
+                            |g| matches!(g, Guard::Index(p, v) if p == &**base && v == i),
+                        )?;
+                        self.row(m, b, row)
+                    }
+                };
                 self.core_val(m, b, i, &Type::Int, line)?;
                 let ix = b.local(ValType::I64);
                 b.ins(&Instruction::LocalSet(ix));
@@ -16406,6 +16457,25 @@ impl<'a, 'p> Fn_<'a, 'p> {
         if let Some(walk) = core_header(&self.core_w, base) {
             return Ok(walk);
         }
+        // A column of a built-in type: its elements, with no header before them. Only the
+        // type's home names one, at a position it knows, so no test reads the length.
+        if let vyrn_frontend::core::Place::Field(of, f) = base {
+            if let Some((elem, field)) = self.core_column(of, f, line)? {
+                let (_, off) = self.core_addr(m, b, of, line)?;
+                let data = b.addr_local();
+                b.load_addr(off.unwrap_or(0) + field);
+                b.ins(&Instruction::LocalSet(data));
+                return Ok(Walk {
+                    data,
+                    skip: 0,
+                    len: b.local(ValType::I64),
+                    stride: self.stride(&elem, line)?,
+                    elem,
+                    byte: false,
+                    holes: None,
+                });
+            }
+        }
         let ty = match self.core_place_ty(base) {
             Some(t) if self.cx.represented(&t).array_of().is_some() => {
                 self.core_read(m, b, base, line)?
@@ -16417,6 +16487,29 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
         };
         self.walk(b, &ty, line)
+    }
+
+    /// The type of the elements of the column `f` of the value at `of`
+    /// ([`vyrn_frontend::prelude::column`]), and the offset of the field that holds its
+    /// address.
+    fn core_column(
+        &self,
+        of: &vyrn_frontend::core::Place,
+        f: &str,
+        line: usize,
+    ) -> Result<Option<(Type, u32)>, String> {
+        let Some(ty) = self.core_place_ty(of) else {
+            return Ok(None);
+        };
+        let ty = self.cx.resolved(&ty);
+        let Some(elem) = vyrn_frontend::prelude::column(&ty, f) else {
+            return Ok(None);
+        };
+        let (_, names, _) = (vyrn_frontend::prelude::layouts::NAMED.iter())
+            .find(|(t, ..)| matches!(&*ty, Type::App(Head::Intrinsic(h), _) if h.name() == *t))
+            .ok_or_else(|| defect("a column of a type with no layout", line))?;
+        let at = names.iter().position(|n| *n == f).unwrap_or(0);
+        Ok(Some((elem.clone(), self.cx.layout(&ty, line)?.fields[at])))
     }
 
     /// Adds a field step's offset to the address on the stack. An aggregate field needs
@@ -16440,6 +16533,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
             At::Field(base, f) => {
                 let bty = self.core_place_ty(base)?;
+                if let Some(t) = vyrn_frontend::prelude::column(&self.cx.resolved(&bty), f) {
+                    return Some(Type::array(t.clone()));
+                }
                 if let Some(t) = length_ty(f, &self.cx.resolved(&bty)) {
                     return Some(t);
                 }
@@ -19539,8 +19635,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                                 s.params.len() == args.len() && s.ret.layout().is_some()
                             }))
             }
-            Rhs::Read(vyrn_frontend::core::Place::Key(base, k))
-            | Rhs::Take(vyrn_frontend::core::Place::Key(base, k)) => {
+            Rhs::Read(vyrn_frontend::core::Place::Key(base, k)) => {
                 (self.core_val_readable(k) || self.core_layout_name(k))
                     && matches!(
                         self.core_place_ty(base).map(|t| self.cx.resolve(&t)),
@@ -19610,7 +19705,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             Arg::Val(Val::Lit(_)) => return None,
         };
         let agg = match (callee, &*self.cx.resolved(&ty)) {
-            ("@remove", Type::App(Head::Intrinsic(Intrinsic::Map), _)) => false,
+            ("@remove" | "insert", Type::App(Head::Intrinsic(Intrinsic::Map), _)) => false,
             (
                 "@pop",
                 Type::App(Head::Intrinsic(Intrinsic::Array), _)
@@ -19622,7 +19717,8 @@ impl<'a, 'p> Fn_<'a, 'p> {
             _ => return None,
         };
         let arity = vyrn_frontend::prelude::signature(callee).map(|f| f.params.len());
-        (readable && self.core_args_readable(rest) && arity == Some(args.len())).then_some(agg)
+        let fits = arity.is_none_or(|n| n == args.len());
+        (readable && self.core_args_readable(rest) && fits).then_some(agg)
     }
 
     /// Whether `ss[i]` is an append ([`vyrn_lower::core::APPEND`]) whose result the store after
