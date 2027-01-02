@@ -107,3 +107,20 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn metrics_of_a_long_label() {
+    grows_with_its_text(
+        "hostile-metrics",
+        r#"import { Counter, metricsText } from "std/metrics"
+
+let hits = Counter.of("hits_total", "Hits")
+
+fn page(text: String) -> Int64 {
+    hits.add(1.0, ["path": text.copy()])
+    return metricsText().byteLength
+}"#,
+        &[("escapes", r#""\"\\\n".repeat(n / 3)"#)],
+        "page(text)",
+    );
+}
