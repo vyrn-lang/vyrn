@@ -154,6 +154,12 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     let slash = main.indexOf("/") ?? main.byteLength
     let who = main.substring(0, slash)
     let at = who.lastIndexOf("@") ?? -1
+    let after = whole.substring(slash)
+    if at < 0 && after.substring(0, after.indexOf("=") ?? after.byteLength).contains("@") {
+        return Err(
+            "the address has its `@` after a `/` or `?`: in a password, write these as `%2F` and `%3F`",
+        )
+    }
     let login = if at < 0 { "" } else { who.substring(0, at) }
     let site = who.substring(at + 1)
     let colon = login.indexOf(":") ?? login.byteLength
@@ -167,6 +173,11 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     }
     let host = site.substring(0, cut)
     let bracketed = host.startsWith("[") && host.endsWith("]")
+    if host.contains(":") && !bracketed {
+        return Err(
+            "the host of the address has a `:`: an IPv6 address stands in brackets, as in `[::1]`",
+        )
+    }
     let mut asks: Map<String, String> = [:]
     for f in whole.substring(if mark < whole.byteLength { mark + 1 } else { mark }).split("&") {
         let eq = f.indexOf("=") ?? f.byteLength
@@ -372,6 +383,17 @@ test "an address is read part by part" {
     assertEq(shown("db://h:x/app"), "the address has no port number after its `:`")
     assertEq(shown("db://h:/app"), "the address has no port number after its `:`")
     assertEq(shown("db://h%zz"), "the address has a `%` that no two hexadecimal digits follow")
+    // An error holds no part of a password that stands where the host or the path does.
+    let slash =
+        "the address has its `@` after a `/` or `?`: in a password, write these as `%2F` and `%3F`"
+    assertEq(shown("db://:12/secret@h"), slash)
+    assertEq(shown("db://ada:12?secret@h/app"), slash)
+    assertEq(shown("db://ada:x@h/a@b?x=c@d"), "db|ada|x|h|0|a@b|c@d")
+    assertEq(shown("db://h/app?x=c@d"), "db|||h|0|app|c@d")
+    let colon =
+        "the host of the address has a `:`: an IPv6 address stands in brackets, as in `[::1]`"
+    assertEq(shown("db://fe80::1/app"), colon)
+    assertEq(shown("db://ada:secret:12/app"), colon)
     assertEq(shown("http://h"), "the address does not start with `db://`")
     assert(isLocal("127.0.0.1") && isLocal("/run/x") && !isLocal("db.example"))
     // A name that only starts as an address of this machine.
