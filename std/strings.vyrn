@@ -613,13 +613,20 @@ fn findPlain(s: String, needle: String, from: Int64 where value >= 0) -> Option<
     let n = s.byteLength
     let nl = needle.byteLength
     let mut i = from
+    if nl == 0 {
+        return if i <= n { Some(i) } else { None }
+    }
+    // Most places differ in the first byte, so one test each passes them.
+    let first = needle[0]
     while i <= n - nl {
-        let mut j = 0
-        while j < nl && s[i + j] == needle[j] {
-            j = j + 1
-        }
-        if j == nl {
-            return Some(i)
+        if s[i] == first {
+            let mut j = 1
+            while j < nl && s[i + j] == needle[j] {
+                j = j + 1
+            }
+            if j == nl {
+                return Some(i)
+            }
         }
         i = i + 1
     }

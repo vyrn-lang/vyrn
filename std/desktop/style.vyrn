@@ -567,16 +567,22 @@ fn judged(query: String, screen: Screen) -> Option<Bool> {
             }
             _ => {
                 let Some(l) = length(value, 16.0, screen) else { return None }
-                if name == "min-width" {
-                    all = all && screen.wide >= l.px
-                } else if name == "max-width" {
-                    all = all && screen.wide <= l.px
-                } else if name == "min-height" {
-                    all = all && screen.high >= l.px
-                } else if name == "max-height" {
-                    all = all && screen.high <= l.px
-                } else {
-                    return None
+                match name {
+                    "min-width" => {
+                        all = all && screen.wide >= l.px
+                    }
+                    "max-width" => {
+                        all = all && screen.wide <= l.px
+                    }
+                    "min-height" => {
+                        all = all && screen.high >= l.px
+                    }
+                    "max-height" => {
+                        all = all && screen.high <= l.px
+                    }
+                    _ => {
+                        return None
+                    }
                 }
             }
         }

@@ -1,0 +1,26 @@
+type Order = { total: Int64 }
+let mut kept: Map<String, Int64> = [:]
+fn forget() -> Int64 {
+    let gone = kept.remove("a")
+    return 1
+}
+fn drain(m: modify Map<String, Order>) -> Int64 {
+    let gone = m.remove("a")
+    return 1
+}
+fn add(order: modify Order, n: Int64) {
+    order.total += n
+}
+fn stored(m: modify Map<String, Array<String>>) {
+    m.getOrInsert("a", []).push(renamed(m))
+}
+fn renamed(m: modify Map<String, Array<String>>) -> String {
+    let gone = m.remove("a")
+    return "b"
+}
+fn main() -> Int64 {
+    let mut orders: Map<String, Order> = [:]
+    add(orders.getOrInsert("a", Order { total: 0 }), drain(orders))
+    kept.getOrInsert("a", 0) = forget()
+    return 0
+}

@@ -107,8 +107,8 @@ Why a query gave no answer.
 type SqlQuery = { text: String, places: Array<Int64>, values: Array<SqlValue> }
 ```
 
-A query or a part of one: its SQL, the byte where each value goes, and the
-values. `sql` makes one.
+A query or a part of one: its SQL with a `?` for each value, the byte where each of
+these stands, and the values. `sql` makes one.
 
 ## ToSql
 

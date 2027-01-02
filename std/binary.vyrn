@@ -1,0 +1,329 @@
+/// A reader and a writer for binary files and messages: each keeps its position, so a format is
+/// read and written in the order it is described.
+
+import { assert, assertEq } from "std/assert"
+import { readUInt, readUIntBig, swapped } from "std/bytes"
+import { float32Bits, float32FromBits, float64Bits, float64FromBits } from "std/numbers"
+
+/// The lowest byte of a number comes first, as in most files: GLB, WAV, ZIP, BMP.
+export type Little = {}
+
+/// The highest byte of a number comes first, as in PNG, JPEG and the network's own formats.
+export type Big = {}
+
+/// The order of the bytes of a number.
+export type ByteOrder = Little | Big
+
+/// A read asked for more bytes than are left. `at` is where it began.
+export type EndOfBytes = { export at: Int64, export wanted: Int64, export left: Int64 }
+
+/// `bytes wanted at byte 12: 4, left: 2`.
+impl Show for EndOfBytes {
+    fn toString(self) -> String {
+        return "bytes wanted at byte \{self.at}: \{self.wanted}, left: \{self.left}"
+    }
+}
+
+/// Bytes and the position of the next one to read. The reader owns the bytes: `consume r.bytes`
+/// takes them back.
+///
+/// ```vyrn
+/// import { ByteReader, EndOfBytes, Little } from "std/binary"
+///
+/// type Head = { version: UInt32, length: UInt32 }
+///
+/// fn head(file: consume Array<UInt8>) -> Result<Head, EndOfBytes> {
+///     let mut r = ByteReader.of(file, Little)
+///     r.skip(4)?
+///     return Ok(Head { version: r.read<UInt32>()?, length: r.read<UInt32>()? })
+/// }
+/// ```
+///
+/// `r.order = Big` changes the byte order of the reads that follow.
+export type ByteReader = { export bytes: Array<UInt8>, export order: ByteOrder, at: Int64 }
+
+/// Bytes that grow at the end.
+///
+/// ```vyrn
+/// import { Big, ByteWriter } from "std/binary"
+///
+/// fn chunk(name: Array<UInt8>, body: Array<UInt8>) -> Array<UInt8> {
+///     let mut w = ByteWriter.of(Big)
+///     w.write(UInt32(body.length))
+///     w.writeBytes(name)
+///     w.writeBytes(body)
+///     return consume w.bytes
+/// }
+/// ```
+///
+/// A size that is known only at the end goes over its place with `writeUInt` of `std/bytes`.
+export type ByteWriter = { export bytes: Array<UInt8>, export order: ByteOrder }
+
+/// A type with one form in bytes: every integer, `Float32`, `Float64`, and a type of your own.
+///
+/// ```vyrn
+/// import { Binary, ByteReader, ByteWriter, EndOfBytes } from "std/binary"
+///
+/// type Corner = { x: Float32, y: Float32 }
+///
+/// impl Binary for Corner {
+///     fn readFrom(r: modify ByteReader) -> Result<Corner, EndOfBytes> {
+///         return Ok(Corner { x: r.read<Float32>()?, y: r.read<Float32>()? })
+///     }
+///
+///     fn writeTo(self, w: modify ByteWriter) {
+///         w.write(self.x)
+///         w.write(self.y)
+///     }
+/// }
+///
+/// fn corners(r: modify ByteReader) -> Result<Array<Corner>, EndOfBytes> {
+///     let n = r.read<UInt16>()?
+///     return r.readMany<Corner>(Int64(n))
+/// }
+/// ```
+export protocol Binary {
+    fn readFrom(r: modify ByteReader) -> Result<Self, EndOfBytes>
+
+    fn writeTo(self, w: modify ByteWriter)
+}
+
+impl<N: UInt32> Binary for UInt<N> {
+    fn readFrom(r: modify ByteReader) -> Result<UInt<N>, EndOfBytes> {
+        let at = r.at
+        if at + N / 8 > r.bytes.length {
+            return Err(EndOfBytes { at: at, wanted: N / 8, left: r.left() })
+        }
+        r.at = at + N / 8
+        return Ok(match r.order {
+            Little => readUInt<N>(r.bytes, at),
+            Big => readUIntBig<N>(r.bytes, at),
+        })
+    }
+
+    fn writeTo(self, w: modify ByteWriter) {
+        let n = match w.order {
+            Little => self,
+            Big => swapped(self),
+        }
+        for k in 0..N / 8 {
+            w.bytes.push(UInt8(n >> UInt<N>(k * 8) & 255))
+        }
+    }
+}
+
+impl<N: UInt32> Binary for Int<N> {
+    fn readFrom(r: modify ByteReader) -> Result<Int<N>, EndOfBytes> {
+        return Ok(Int<N>(r.read<UInt<N>>()?))
+    }
+
+    fn writeTo(self, w: modify ByteWriter) {
+        w.write(UInt<N>(self))
+    }
+}
+
+impl Binary for Float32 {
+    fn readFrom(r: modify ByteReader) -> Result<Float32, EndOfBytes> {
+        return Ok(float32FromBits(r.read<UInt32>()?))
+    }
+
+    fn writeTo(self, w: modify ByteWriter) {
+        w.write(float32Bits(self))
+    }
+}
+
+impl Binary for Float64 {
+    fn readFrom(r: modify ByteReader) -> Result<Float64, EndOfBytes> {
+        return Ok(float64FromBits(r.read<UInt64>()?))
+    }
+
+    fn writeTo(self, w: modify ByteWriter) {
+        w.write(float64Bits(self))
+    }
+}
+
+impl ByteReader {
+    /// A reader at the first of `bytes`.
+    fn of(bytes: consume Array<UInt8>, order: ByteOrder) -> ByteReader {
+        return ByteReader { bytes: bytes, order: order, at: 0 }
+    }
+
+    /// The position of the next byte, counted from the first.
+    fn position(self) -> Int64 {
+        return self.at
+    }
+
+    /// How many bytes are left.
+    fn left(self) -> Int64 {
+        return self.bytes.length - self.at
+    }
+
+    /// Goes to byte `to`, which may be the end, and returns the position it left.
+    fn goTo(modify self, to: Int64) -> Result<Int64, EndOfBytes> {
+        let from = self.at
+        if to < 0 || to > self.bytes.length {
+            return Err(EndOfBytes { at: to, wanted: 1, left: 0 })
+        }
+        self.at = to
+        return Ok(from)
+    }
+
+    /// Passes over `n` bytes and returns the position of the first of them.
+    fn skip(modify self, n: Int64) -> Result<Int64, EndOfBytes> {
+        let from = self.at
+        if n < 0 || n > self.left() {
+            return Err(EndOfBytes { at: from, wanted: n, left: self.left() })
+        }
+        self.at = from + n
+        return Ok(from)
+    }
+
+    /// The next value, of the type written at the call: `r.read<UInt16>()`. If the bytes end
+    /// inside it, the position stays at its first byte.
+    fn read<T: Binary>(modify self) -> Result<T, EndOfBytes> {
+        let from = self.at
+        let got: Result<T, EndOfBytes> = T.readFrom(self)
+        if let Err(_) = got {
+            self.at = from
+        }
+        return got
+    }
+
+    /// The next `n` values, with nothing between them. If the bytes end inside them, the position
+    /// stays at the first. An `n` below 0, as a damaged file may hold, is an error too.
+    fn readMany<T: Binary>(modify self, n: Int64) -> Result<Array<T>, EndOfBytes> {
+        let from = self.at
+        if n < 0 {
+            return Err(EndOfBytes { at: from, wanted: n, left: self.left() })
+        }
+        let mut out: Array<T> = []
+        for _ in 0..n {
+            let got: Result<T, EndOfBytes> = T.readFrom(self)
+            if let Err(_) = got {
+                self.at = from
+            }
+            out.push(got?)
+        }
+        return Ok(out)
+    }
+
+    /// The next `n` bytes.
+    fn readBytes(modify self, n: Int64) -> Result<Array<UInt8>, EndOfBytes> {
+        let from = self.skip(n)?
+        return Ok(self.bytes.slice(from, from + n))
+    }
+}
+
+impl ByteWriter {
+    /// A writer with no bytes yet.
+    fn of(order: ByteOrder) -> ByteWriter {
+        return ByteWriter { bytes: [], order: order }
+    }
+
+    /// Adds the bytes of `x`.
+    fn write<T: Binary>(modify self, x: T) {
+        x.writeTo(self)
+    }
+
+    /// Adds the bytes of each of `xs`, with nothing between them.
+    fn writeMany<T: Binary>(modify self, xs: Array<T>) {
+        for x in xs {
+            x.writeTo(self)
+        }
+    }
+
+    /// Adds `b`.
+    fn writeBytes(modify self, b: Array<UInt8>) {
+        self.bytes.append(b.copy())
+    }
+
+    /// Adds bytes `by` until the length is a multiple of `size`.
+    fn fillTo(modify self, size: Int64 where value > 0, by: UInt8 = 0) {
+        while self.bytes.length % size != 0 {
+            self.bytes.push(by)
+        }
+    }
+}
+
+test "what a writer wrote a reader reads, in both orders" {
+    for order in [Little, Big] {
+        let mut w = ByteWriter.of(order)
+        w.write(UInt8(200))
+        w.write(UInt32(0xdead_beef))
+        w.write(Int16(-2))
+        w.write(-5)
+        w.write(Float32(1.5))
+        w.write(-0.1)
+        w.writeMany<UInt16>([1, 2, 3])
+        w.writeBytes([9, 8])
+        let size = w.bytes.length
+        let mut r = ByteReader.of(consume w.bytes, order)
+        assertEq(r.read<UInt8>() ?? 0, 200)
+        assertEq(r.read<UInt32>() ?? 0, 0xdead_beef)
+        assertEq(r.read<Int16>() ?? 0, -2)
+        assertEq(r.read<Int64>() ?? 0, -5)
+        assertEq(r.read<Float32>() ?? 0.0, 1.5)
+        assertEq(r.read<Float64>() ?? 0.0, -0.1)
+        assertEq(r.readMany<UInt16>(3) ?? [], [1, 2, 3])
+        assertEq(r.readBytes(2) ?? [], [9, 8])
+        assertEq((r.position(), r.left()), (size, 0))
+    }
+}
+
+test "the order says which byte comes first" {
+    let mut w = ByteWriter.of(Little)
+    w.write(UInt16(0x0102))
+    w.order = Big
+    w.write(UInt16(0x0102))
+    w.fillTo(8, 255)
+    w.fillTo(8)
+    assertEq(w.bytes, [2, 1, 1, 2, 255, 255, 255, 255])
+}
+
+test "a read past the end says what is missing, and stays where it was" {
+    let mut r = ByteReader.of([1, 2, 3, 4, 5, 6], Little)
+    let _ = r.skip(4)
+    if let Err(e) = r.read<UInt32>() {
+        assertEq(e.toString(), "bytes wanted at byte 4: 4, left: 2")
+    } else {
+        assert(false)
+    }
+    assertEq(r.position(), 4)
+    for n in [-1, 3, 1 << 62] {
+        assertEq(r.skip(n) ?? -1, -1)
+        assertEq(r.readBytes(n) ?? [9], [9])
+    }
+    for n in [-3, 1 << 62] {
+        assertEq(r.readMany<UInt8>(n) ?? [9], [9])
+        assertEq(r.position(), 4)
+    }
+    assertEq(r.goTo(0) ?? -1, 4)
+    assertEq(r.goTo(7) ?? -1, -1)
+    assertEq(r.goTo(-1) ?? -1, -1)
+    assertEq(r.read<UInt16>() ?? 0, 0x0201)
+    assertEq(r.goTo(6) ?? -1, 2)
+    assertEq(r.left(), 0)
+}
+
+/// Two numbers, as a type of a program's own reads them.
+type Pair = { a: UInt16, b: UInt16 }
+
+impl Binary for Pair {
+    fn readFrom(r: modify ByteReader) -> Result<Pair, EndOfBytes> {
+        return Ok(Pair { a: r.read<UInt16>()?, b: r.read<UInt16>()? })
+    }
+
+    fn writeTo(self, w: modify ByteWriter) {
+        w.writeMany([self.a, self.b])
+    }
+}
+
+test "a record that is cut off leaves the position at its first byte" {
+    let mut r = ByteReader.of([1, 0, 2, 0, 3, 0], Little)
+    assertEq(r.readMany<Pair>(1) ?? [], [Pair { a: 1, b: 2 }])
+    assertEq(r.read<Pair>() ?? Pair { a: 9, b: 9 }, Pair { a: 9, b: 9 })
+    assertEq(r.position(), 4)
+    assertEq(r.goTo(0) ?? -1, 4)
+    assertEq(r.readMany<Pair>(2) ?? [], [])
+    assertEq(r.position(), 0)
+}

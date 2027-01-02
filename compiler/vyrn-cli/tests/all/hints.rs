@@ -1,6 +1,6 @@
 //! The checking libraries through the `vyrn` binary: `std/generator/hint-levels`
-//! (configuration and waivers) and `std/vyx/hints` (rules for `.vyx`
-//! components). Neither is a compiler feature. The last tests hold that: a hint
+//! (configuration and waivers), `std/vyx/hints` (rules for `.vyx`
+//! components) and `std/generator/vyrn-hints` (a rule for Vyrn code). None is a compiler feature. The last tests hold that: a hint
 //! library outside `std`, over a format that is neither `.vyx` nor Vyrn, gets
 //! the same configuration and waivers from the same two imports.
 
@@ -227,6 +227,91 @@ fn a_broken_hints_config_is_a_refusal_not_a_silent_no_op() {
         "{}",
         r.stderr
     );
+}
+
+/// A function with the chain `style/if-chain` finds, its first `if` at 2:5.
+const CHAIN: &str = "fn size(n: Int64) -> Int64 {
+    if n == 1 { return 10 }
+    if n == 2 { return 20 }
+    if n == 3 { return 30 }
+    return 0
+}
+";
+
+/// A project of one module under `code`, whose `app.vyrn` asks for the rule of
+/// `std/generator/vyrn-hints` with the arguments `args`.
+fn vyrn_project(tag: &str, code: &str, args: &str, manifest: &str) -> PathBuf {
+    let dir = scratch(tag);
+    std::fs::create_dir_all(dir.join("code/deep")).unwrap();
+    std::fs::write(dir.join("code/deep/size.vyrn"), code).unwrap();
+    std::fs::write(dir.join("vyrn.json"), manifest).unwrap();
+    let app = format!(
+        "import {{ vyrnHints }} from \"std/generator/vyrn-hints\"\n\
+         import * as _hints from vyrnHints({args})\n"
+    );
+    std::fs::write(dir.join("app.vyrn"), app).unwrap();
+    dir
+}
+
+#[test]
+fn a_chain_is_reported_only_where_a_project_asks() {
+    let dir = vyrn_project("chain", CHAIN, "\"./code\"", "{}");
+    let r = run_in(&dir, "check", "app.vyrn");
+    assert_eq!(r.code, 0, "a warning:\n{}", r.stderr);
+    let want = "deep/size.vyrn:2:5: warning: style/if-chain: 3 branches compare `n`";
+    assert!(r.stderr.contains(want), "{}", r.stderr);
+    let r = run_in(&dir, "check", "code/deep/size.vyrn");
+    assert_eq!((r.code, r.stderr.as_str()), (0, ""));
+}
+
+#[test]
+fn a_project_sets_the_level_of_a_chain_and_waives_one() {
+    let args = "\"./code\", \"./vyrn.json\"";
+    let level = |l: &str| format!("{{ \"hints\": {{ \"style/if-chain\": \"{l}\" }} }}");
+    let dir = vyrn_project("chainerror", CHAIN, args, &level("error"));
+    let r = run_in(&dir, "check", "app.vyrn");
+    assert_ne!(r.code, 0, "{}", r.stderr);
+    assert!(r.stderr.contains("style/if-chain"), "{}", r.stderr);
+    let dir = vyrn_project("chainoff", CHAIN, args, &level("off"));
+    let r = run_in(&dir, "check", "app.vyrn");
+    assert_eq!((r.code, r.stderr.as_str()), (0, ""));
+    let waived = CHAIN.replacen(
+        "    if",
+        "    // vyrn-ignore style/if-chain: why\n    if",
+        1,
+    );
+    let dir = vyrn_project("chainwaived", &waived, args, &level("error"));
+    let r = run_in(&dir, "check", "app.vyrn");
+    assert_eq!((r.code, r.stderr.as_str()), (0, ""));
+    // No advice on half a file: its own check says what is wrong.
+    let dir = vyrn_project(
+        "chainbroken",
+        &format!("{CHAIN}fn ("),
+        args,
+        &level("error"),
+    );
+    let r = run_in(&dir, "check", "app.vyrn");
+    assert_eq!((r.code, r.stderr.as_str()), (0, ""));
+    let dir = vyrn_project("chainconfig", CHAIN, "\"./code\", \"./none.json\"", "{}");
+    let r = run_in(&dir, "check", "app.vyrn");
+    assert_ne!(r.code, 0, "{}", r.stderr);
+    assert!(
+        r.stderr.contains("cannot read the hints config"),
+        "{}",
+        r.stderr
+    );
+}
+
+/// `hints.vyrn` at the root asks for the rule over std, the examples and the site.
+#[test]
+fn this_repository_has_no_finding_of_its_own_rules() {
+    let out = vyrn()
+        .args(["check", "--deny-warnings", "hints.vyrn"])
+        .current_dir(repo_dir("."))
+        .output()
+        .expect("run vyrn");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(out.status.success() && said.is_empty(), "{said}");
 }
 
 #[test]

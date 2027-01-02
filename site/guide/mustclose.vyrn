@@ -1,0 +1,17 @@
+import { print } from "std/io"
+
+type Transfer = { from: String }
+
+impl MustUse for Transfer {}
+
+impl Transfer {
+    fn commit(consume self) {
+        print("done: \{self.from}")
+    }
+}
+
+fn main() -> Int64 {
+    let t = Transfer { from: "Ada" }
+    t.commit()
+    return 0
+}

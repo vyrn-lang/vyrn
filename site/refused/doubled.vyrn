@@ -1,0 +1,7 @@
+export fn title() -> String {
+    return "Double it"
+}
+
+export fn rum(n: Int64) -> Int64 {
+    return n * 2
+}

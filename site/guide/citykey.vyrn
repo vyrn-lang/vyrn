@@ -1,0 +1,22 @@
+import { print } from "std/io"
+
+type City = { name: String }
+
+impl Eq for City {
+    fn eq(self, other: City) -> Bool {
+        return self.name.toLower() == other.name.toLower()
+    }
+}
+
+impl Hashable for City {
+    fn hash(self) -> UInt64 {
+        return self.name.toLower().hash()
+    }
+}
+
+fn main() -> Int64 {
+    let mut visits: Map<City, Int64> = [:]
+    visits[City("Oslo")] = 2
+    print(visits[City("OSLO")] ?? 0)
+    return 0
+}

@@ -67,6 +67,22 @@ export fn fieldCount(f: Fields) -> Int64 {
     return f.spans.length
 }
 
+/// Whether field `k` is the text `s`.
+export fn fieldIs(f: Fields, k: Int64, s: String) -> Bool {
+    if k < 0 || k >= f.spans.length || f.spans[k].end - f.spans[k].start != s.byteLength {
+        return false
+    }
+    let at = f.spans[k].start
+    let mut i = 0
+    while i < s.byteLength {
+        if f.data[at + i] != s[i] {
+            return false
+        }
+        i = i + 1
+    }
+    return true
+}
+
 /// The bytes of field `k`, or an empty array if there is no such field.
 export fn fieldBytes(f: Fields, k: Int64) -> Array<UInt8> {
     let mut out: Array<UInt8> = []
@@ -91,6 +107,12 @@ test "fields pack and unpack" {
     if let Some(f) = unpacked(packed(field("a:b") + field(""), [0, 255])) {
         assertEq(fieldCount(f), 3)
         assertEq(fieldText(f, 0), "a:b")
+        assert(
+            fieldIs(f, 0, "a:b")
+                && !fieldIs(f, 0, "a:c")
+                && !fieldIs(f, 0, "a")
+                && !fieldIs(f, 9, ""),
+        )
         assertEq(fieldText(f, 1), "")
         assertEq(fieldBytes(f, 2).length, 2)
         assertEq(fieldText(f, 2), "")

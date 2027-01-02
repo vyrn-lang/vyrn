@@ -59,6 +59,9 @@ intrinsic fn testImports(src: String) -> Array<Int64> effects genOnly
 /// The coloured parts of the Vyrn text `src`, in order. A text that does not lex has none.
 intrinsic fn codeRuns(src: String) -> Array<CodeRun> effects genOnly
 
+/// The `if` chains of the Vyrn text `src` that compare one value with constants, in order. A text that does not parse has none.
+intrinsic fn valueChains(src: String) -> Array<ValueChain> effects genOnly
+
 /// The parser of the `.syntax` grammar at `path`, or a report of why the grammar has none.
 intrinsic fn syntaxParser(path: String) -> Code effects genOnly
 

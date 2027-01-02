@@ -1,7 +1,8 @@
 /// Policy for checking libraries: per-project rule levels and per-line waivers.
 ///
 /// A rule is a `code`, a string this module never interprets; an input file is
-/// text with lines. `std/vyx/hints` uses only this public surface.
+/// text with lines. `std/vyx/hints` and `std/generator/vyrn-hints` use only this public
+/// surface.
 ///
 /// A library's rules record [`Finding`]s as data; [`reports`] applies the
 /// project's levels and waivers once and returns the reports:
@@ -43,6 +44,7 @@ import { Json, emit, JNull, JBool, JNum, JStr, JArr, JObj } from "std/json"
 import { parseJson } from "std/json/reader"
 import { fieldsOf, tagOf } from "std/json/decoder"
 import { assert, assertEq } from "std/assert"
+import { readFile } from "std/files"
 
 /// Per-code severity overrides, as parallel arrays (a code and its level word).
 export type HintPolicy = { codes: Array<String>, levels: Array<String> }
@@ -103,6 +105,23 @@ export fn policyOf(configText: String, key: String) -> Result<HintPolicy, String
         }
     }
     return Ok(HintPolicy { codes: codes, levels: levels })
+}
+
+/// The policy of a generator's `config` input, a JSON file with a `"hints"` object, or the
+/// empty one where `config` is `""`. `Err` if the file cannot be read or [`policyOf`]
+/// refuses it: a generator reports it and checks nothing.
+export gen fn policyIn(config: String) -> Result<HintPolicy, String> {
+    if config == "" {
+        return Ok(noPolicy())
+    }
+    let text = readFile(config) ?? ""
+    if text == "" {
+        return Err("cannot read the hints config `\{config}`")
+    }
+    return match policyOf(text, "hints") {
+        Ok(p) => Ok(p),
+        Err(e) => Err("`\{config}` is not a usable hints config \u{2014} \{e}"),
+    }
 }
 
 /// The level `code` runs at under `p`: its configured word, or the word for

@@ -44,10 +44,8 @@ export fn writeUInt<N: UInt32>(
     n: UInt<N>,
 )
         where b.length == old(b.length) {
-    let mut left = n
     for k in 0..N / 8 {
-        b[at + k] = UInt8(left & 255)
-        left = left >> 8
+        b[at + k] = UInt8(n >> UInt<N>(k * 8) & 255)
     }
 }
 
@@ -66,6 +64,10 @@ test "a number is read and written in both byte orders at any offset" {
     writeUInt<32>(b, 1, 0x0403_0201)
     writeUIntBig<16>(b, 7, 0x0708)
     assertEq(b, [0, 1, 2, 3, 4, 0, 0, 7, 8])
+    writeUInt<8>(b, 0, 5)
+    writeUIntBig<8>(b, 5, 6)
+    assertEq(b, [5, 1, 2, 3, 4, 6, 0, 7, 8])
+    writeUInt<16>(b, 5, 0)
     assertEq(readUInt<32>(b, 1), 0x0403_0201)
     assertEq(readUIntBig<32>(b, 1), 0x0102_0304)
     assertEq(readUInt<8>(b, 8), 8)

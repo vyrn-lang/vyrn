@@ -7,7 +7,6 @@
 //! because the checker types every expression against its destination.
 
 pub mod answers;
-pub mod append;
 pub mod bodyproof;
 pub mod canon;
 pub mod check;
@@ -618,7 +617,8 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// has a user one. `project::site` expands once, so every engine walks
     /// the same nodes.
     fn site(&mut self, e: &Expr, method: &str, args: &[Expr]) {
-        if args.is_empty() || self.impls.is_empty() {
+        // A store through a member runs as its own expansion, which the statement follows.
+        if args.is_empty() || self.impls.is_empty() || self.expansions.stored(e).is_some() {
             return;
         }
         let Some(recv) = self.recorded(&args[0]) else {

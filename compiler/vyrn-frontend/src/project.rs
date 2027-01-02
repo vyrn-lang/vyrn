@@ -42,6 +42,10 @@ pub fn is_place_read(e: &Expr) -> bool {
 /// place it is given, as a call's `read` parameter does.
 pub const OPERAND: &str = "@p";
 
+/// What the name of a temporary for a `consume` argument of an inlined projection
+/// starts with.
+const TAKEN: &str = "@c";
+
 /// One access site's lowering: statements to run first, then the place.
 #[derive(Debug, Clone)]
 pub struct Projection {
@@ -73,13 +77,6 @@ pub fn arms(e: &Expr) -> Vec<&Expr> {
         Some((_, [a, b])) => [arms(a), arms(b)].concat(),
         None => vec![e],
     }
-}
-
-/// Whether `ty` indexes through the seeded row rather than a user `impl`:
-/// std/types/builtins implements `Index` for it. It allocates nothing, because
-/// every `a[i]` asks it.
-pub fn is_builtin_container(ty: &Type) -> bool {
-    *ty == Type::Err || crate::prelude::keyed(crate::prelude::Role::Index, ty).is_some()
 }
 
 /// The projection expansions of one compile: one tree per access site, which
@@ -264,23 +261,44 @@ fn memo<T>(
     Ok(tree)
 }
 
-/// The operands of each `x[i]` step of the place `recv` a program wrote, the
-/// last step first, with the number of steps after it.
-fn indexed(recv: &Expr) -> impl Iterator<Item = (usize, &[Expr])> {
+/// The member and the operands of each step of the place `recv` a program wrote
+/// that a projection may give, `x[i]` or `x.entry(k)`, the last step first, with
+/// the number of steps after it.
+fn given(recv: &Expr) -> impl Iterator<Item = (usize, &str, &[Expr])> {
     fn base<'e>(e: &&'e Expr) -> Option<&'e Expr> {
         match *e {
             Expr::Field { expr, .. } => Some(expr),
             Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
                 args.first()
             }
-            _ => None,
+            _ => member_call(e).and_then(|(_, args)| args.first()),
         }
     }
     (std::iter::successors(Some(recv), base).enumerate()).filter_map(|(after, e)| match e {
-        Expr::Call { name, args, .. } if name == AT && args.len() == 2 => Some((after, &args[..])),
-        _ => None,
+        Expr::Call { name, args, .. } if name == AT && args.len() == 2 => {
+            Some((after, "atSet", &args[..]))
+        }
+        _ => member_call(e).map(|(name, args)| (after, name, args)),
     })
 }
+
+/// The member and the operands of `e`, where it is the call `x.entry(k)` of a
+/// member that may give a place.
+pub fn member_call(e: &Expr) -> Option<(&str, &[Expr])> {
+    match e {
+        Expr::Call {
+            name,
+            args,
+            form: crate::ast::CallForm::Method,
+            ..
+        } if !name.starts_with('@') && !args.is_empty() => Some((name, args)),
+        _ => None,
+    }
+}
+
+/// The name a statement's value reads the place its member gives by, in
+/// [`Step::Member`]'s store.
+pub const GIVEN: &str = "@given";
 
 impl Expansions {
     /// Returns the expansion an access site lowers through. `None` means the site keeps its
@@ -542,6 +560,7 @@ impl Expansions {
                     temps.push(Stmt::let_(tmp.clone(), i.clone(), line));
                     Expr::call(AT, vec![e, Expr::var(tmp, line)], line)
                 }
+                Step::Member(_) => unreachable!("a store through a member is [`store_member`]'s"),
             });
         let Some(p) = self.site_at(
             index.id(),
@@ -599,6 +618,71 @@ impl Expansions {
         Ok(Some(blk))
     }
 
+    /// Returns the statements a store into the place the member call `at` gives
+    /// runs as: what the member does first, then the store of `value` at the
+    /// steps `rest` below that place. `value` reads the place as [`GIVEN`].
+    /// `None` where no member of the receiver's type `ty` gives a place to write.
+    pub fn store_member(
+        &self,
+        impls: &Impls,
+        at: &Expr,
+        rest: &[Step],
+        value: &Expr,
+        ty: &Type,
+    ) -> Result<Option<&'static Block>, String> {
+        if let Some(b) = self.stored(at) {
+            return Ok(Some(b));
+        }
+        let Some((name, args)) = member_call(at) else {
+            return Ok(None);
+        };
+        let writes = |m: &Member| {
+            (m.f.params.first()).is_some_and(|p| p.capability == crate::ast::Capability::Modify)
+        };
+        if !member(impls, Some(ty), name).is_some_and(|(_, m)| writes(&m)) {
+            return Ok(None);
+        }
+        let line = at.line();
+        let site = self.site_at(at.id(), impls, Some(ty), name, &args[0], &args[1..], line)?;
+        let Some(p) = site else {
+            return Ok(None);
+        };
+        // A member that gives what another member gives stores through that one, and
+        // `value` reads the place by what the last of them gives.
+        let inner = (crate::parser::place_steps(&p.place))
+            .is_some_and(|(_, _, steps)| steps.iter().any(|s| matches!(s, At::Member(_))));
+        let (mut to, mut below) = (Expr::var(GIVEN, line), p.place.clone());
+        if inner {
+            to = p.place.clone();
+            crate::parser::once_given(&mut below);
+        }
+        let Some(store) = stored_at(&to, rest, value, line) else {
+            return Ok(None);
+        };
+        let mut last = Block {
+            id: Id::NEW,
+            stmts: vec![store],
+        };
+        subst_block(
+            &mut last,
+            &QuickMap::from_iter([(GIVEN.to_string(), below)]),
+        );
+        let mut stmts = p.prologue.clone();
+        stmts.append(&mut last.stmts);
+        let mut t = self.write();
+        let id = Id::NEW;
+        let blk = t.expand(
+            at.id(),
+            line,
+            |_| Ok(Block { id, stmts }),
+            |b, n| n.block(b),
+        )?;
+        if self.shared {
+            t.stores.insert(at.id(), blk);
+        }
+        Ok(Some(blk))
+    }
+
     /// Returns the `atSet` expansion a removal's receiver `recv` lowers through, and
     /// the number of path steps after the projected one. The projected step is the
     /// last one that indexes a user container; the expansion's place, with those
@@ -611,9 +695,9 @@ impl Expansions {
         ty: impl Fn(&Expr) -> Option<Type>,
         line: usize,
     ) -> Result<Option<(usize, &'static Projection)>, String> {
-        for (after, args) in indexed(recv) {
+        for (after, member, args) in given(recv) {
             if let Some(t) = ty(&args[0]) {
-                let site = self.site(impls, Some(&t), "atSet", &args[0], &args[1..], line)?;
+                let site = self.site(impls, Some(&t), member, &args[0], &args[1..], line)?;
                 if let Some(p) = site {
                     return Ok(Some((after, p)));
                 }
@@ -631,9 +715,9 @@ impl Expansions {
         recv: &Expr,
         ty: impl Fn(&Expr) -> Option<Type>,
     ) -> Option<&'static Projection> {
-        indexed(recv).find_map(|(_, args)| {
-            let (key, _) = member(impls, Some(&ty(&args[0])?), "atSet")?;
-            let at = (args[0].id(), key, "atSet".to_string());
+        given(recv).find_map(|(_, name, args)| {
+            let (key, _) = member(impls, Some(&ty(&args[0])?), name)?;
+            let at = (args[0].id(), key, name.to_string());
             self.read().sites.get(&at).copied()
         })
     }
@@ -652,7 +736,7 @@ impl Expansions {
             .chain([leaf])
             .enumerate()
             .find_map(|(k, s)| match s {
-                Step::Index(i) => self.stored(i).map(|b| (k, b)),
+                Step::Index(i) | Step::Member(i) => self.stored(i).map(|b| (k, b)),
                 Step::Field(..) => None,
             })
     }
@@ -687,7 +771,7 @@ impl Expansions {
 
 /// The store of `value` at the steps `rest` below `place`. Where an `if` picks
 /// the place, each arm stores into its own. `None` where a place has no address.
-fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
+pub(crate) fn stored_at(place: &Expr, rest: &[Step], value: &Expr, line: usize) -> Option<Stmt> {
     if let Some((cond, [a, b])) = choice(place) {
         let arm = |p| {
             Some(Block {
@@ -763,6 +847,17 @@ impl Member<'_> {
         let mut solved: QuickMap<String, Bound> = QuickMap::default();
         crate::types::solve_param(&imp.ty, recv, &mut solved);
         Some(crate::types::substitute(&self.f.ret, &solved))
+    }
+
+    /// The type of a parameter declared as `ty`, where the receiver's type fixes it: an
+    /// argument bound before the body is checked against it, as at a call.
+    fn takes(&self, ty: &Type) -> Option<Type> {
+        let (imp, recv) = self.of.as_ref()?;
+        let mut solved: QuickMap<String, Bound> = QuickMap::default();
+        crate::types::solve_param(&imp.ty, recv, &mut solved);
+        let mut open = false;
+        crate::types::each_param(ty, &mut |n| open |= !solved.contains_key(n));
+        (!open).then(|| crate::types::substitute(ty, &solved))
     }
 
     /// Writes the impl's type parameters in `body` as what the receiver's type
@@ -845,6 +940,10 @@ fn substituted(
         ));
     }
     let mut body = f.body.written().expect("a projection is written").clone();
+    // Another module's lines are none of the caller's file.
+    if f.module.is_some() {
+        moved_to(&mut body, line);
+    }
     // One tag per inline: the prologue lands in the caller's block, so
     // `s[j] = s[k]` would otherwise bind one name twice and read the wrong
     // element.
@@ -873,11 +972,23 @@ fn substituted(
     settle(&mut place, once("self"), later, tag, line, &mut prologue);
     map.insert("self".to_string(), place);
     for (i, (p, a)) in f.params[1..].iter().zip(args).enumerate() {
-        if once(&p.name) && !args[i..].iter().any(calls) {
+        let ty = m.takes(&p.ty);
+        // A declared type may have a rule, which the binding checks as a call does.
+        let ruled = matches!(ty, Some(Type::Named(_)));
+        if once(&p.name) && !ruled && !args[i..].iter().any(calls) {
             map.insert(p.name.to_string(), a.clone());
         } else {
-            let tmp = format!("{OPERAND}{tag}.{}", p.name);
-            prologue.push(Stmt::let_(tmp.clone(), a.clone(), line));
+            // The body takes a `consume` argument over, as a `let` does.
+            let kind = match p.capability {
+                crate::ast::Capability::Consume => TAKEN,
+                _ => OPERAND,
+            };
+            let tmp = format!("{kind}{tag}.{}", p.name);
+            let mut held = Stmt::let_(tmp.clone(), a.clone(), line);
+            if let Stmt::Let { ty: t, .. } = &mut held {
+                *t = ty;
+            }
+            prologue.push(held);
             map.insert(p.name.to_string(), Expr::var(tmp, line));
         }
     }
@@ -1223,6 +1334,31 @@ pub fn walk_block(b: &mut Block, f: &mut impl FnMut(&mut Expr)) {
     expr_block(b, &mut crate::hash::QuickSet::default(), &mut Innermost(f));
 }
 
+/// Moves every statement and expression of `b` to `line`, so a refusal of a body that
+/// stands at a site names the site. A `panic` keeps its line, as it carries the file it
+/// was written in.
+fn moved_to(b: &mut Block, line: usize) {
+    crate::body_scope_descent!(MoveVisit, move_block, move_stmt, move_expr, mut);
+
+    struct To(usize);
+
+    impl MoveVisit for To {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &QuickSet<String>) {
+            s.move_to(self.0);
+        }
+        fn after_expr(&mut self, e: &mut Expr, _: &QuickSet<String>) {
+            let to = match e {
+                Expr::Call { name, line, .. } if name == crate::ast::PANIC_AT => *line,
+                _ => self.0,
+            };
+            e.move_to(to);
+        }
+    }
+
+    move_block(b, &mut QuickSet::default(), &mut To(line));
+}
+
 /// [`walk_block`] over every expression a program holds: functions, impl
 /// methods and `place` members (never in `Program::functions`), tests,
 /// benches, module-state initializers and refinement predicates.
@@ -1312,7 +1448,8 @@ pub fn place_root(e: &Expr) -> Option<String> {
         Expr::Call { name, args, .. } if (name == AT || name == ELEM) && args.len() == 2 => {
             place_root(&args[0])
         }
-        _ => None,
+        // What another member gives of a place below the root.
+        _ => member_call(e).and_then(|(_, args)| place_root(&args[0])),
     }
 }
 
@@ -1379,6 +1516,9 @@ pub fn path_text(root: &str, steps: &[Step]) -> String {
         match step {
             Step::Field(f, _) => text.push_str(&format!(".{f}")),
             Step::Index(i) => text.push_str(&format!("[{}]", index_text(Some(i)))),
+            Step::Member(at) => {
+                text.extend(member_call(at).map(|(name, _)| format!(".{name}(..)")));
+            }
         }
     }
     text

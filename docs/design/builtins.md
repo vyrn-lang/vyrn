@@ -207,8 +207,8 @@ UTF-8 validity and the absence of NUL are kept by construction: S2 appends a
 whole String, S3 cuts at character boundaries, and bytes enter a String only
 through `stringFromBytes`, which validates. A literal's `byteCapacity` reads
 as its `byteLength`, so S2 on a literal never has room and the grow path
-copies it. That deletes the ownership word `@strAppend` carries today
-(`Spec::Rebuilds` doc, prelude.rs 1438) [design].
+copies it. `@strAppend` works this way: the store after it releases what the
+place held, so the runtime may grow that buffer, and no ownership word exists.
 
 Over a single value, for streams, tasks and the allocator:
 
@@ -334,7 +334,7 @@ allocator (4.4).
   is S2 or a grow; `stringOf` is S3; `bytes` is a loop of `pushWithin` or one
   P7 over the bytes. Replaces `strNew`, `strConcat`, `strAppend`, `strOf`,
   `bytesOf` (runtime.vyrn 560-1075) and `direct.rs` `str_range`,
-  `str_from_bytes`, `str_value`, `str_dup`, `str_append_shadow` and kin
+  `str_from_bytes`, `str_value`, `str_dup` and kin
   (about 270 lines by span).
 - Streams and tasks: `Box<T>` holds a stream where `boxStream` returns an
   address today, and a task's block. A task's result slot is `Option<T>`,

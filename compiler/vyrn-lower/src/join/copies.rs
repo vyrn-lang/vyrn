@@ -2,7 +2,8 @@
 //!
 //! A copy says of itself what it is: a builtin's clause states that the answer is its
 //! argument ([`Flow::Same`]), or the items a walk of its argument meets
-//! ([`vyrn_frontend::prelude::items`]). While nothing changes the original, a read of the
+//! ([`vyrn_frontend::prelude::items`]), and a builtin's row states that the answer is its
+//! argument's block at another type ([`vyrn_frontend::prelude::views`]). While nothing changes the original, a read of the
 //! copy is a read of the original, so the name becomes a borrow of it and its releases go.
 //! No row moves, so nothing the program shows does.
 
@@ -156,8 +157,9 @@ fn copied(s: &St, body: &Body, world: &World) -> Option<Copied> {
     if !info.releases || !info.copies.is_empty() || !info.runs.is_empty() {
         return None;
     }
-    let (from, items) = match prelude::flows(callee) {
-        [Flow::Same { from }] => (*from, false),
+    let (from, items) = match (prelude::flows(callee), prelude::views(callee, args.len())) {
+        ([Flow::Same { from }], _) => (*from, false),
+        (_, Some(from)) => (from, false),
         _ => (prelude::items(callee)?, true),
     };
     let of = match args.get(from)? {
@@ -351,7 +353,7 @@ fn borrow(body: &mut Body, c: Copied) {
         }
     }
     let info = &mut body.names[c.name.index()];
-    (info.borrow, info.releases, info.grows) = (true, false, false);
+    (info.borrow, info.releases) = (true, false);
     if let Some(ty) = &c.walked {
         for n in whole {
             let info = &mut body.names[n.index()];

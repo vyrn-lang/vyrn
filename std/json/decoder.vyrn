@@ -276,12 +276,17 @@ export fn tagAt(p: modify JsonReader, key: String) -> String {
             jr.readJsonColon(p)
             if found {
                 let k = jr.jsonKindAt(p)
-                if k == '"' {
-                    tag = jr.readJsonString(p)
-                } else if k == 't' {
-                    tag = jr.readJsonKeyword(p).toString()
-                } else if k == '0' {
-                    tag = jr.readJsonNumber(p).toString()
+                match k {
+                    '"' => {
+                        tag = jr.readJsonString(p)
+                    }
+                    't' => {
+                        tag = jr.readJsonKeyword(p).toString()
+                    }
+                    '0' => {
+                        tag = jr.readJsonNumber(p).toString()
+                    }
+                    _ => {},
                 }
                 break
             }
@@ -684,9 +689,10 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             \{jsonRecordBody(t, t.nodes[n.args[0]].shape, Some(i))}
             """
     }
-    if n.kind == "where" || n.kind == "union" || n.kind == "literal" {
-        let holds = jsonHolds(n)
-        return vyrn"""
+    match n.kind {
+        "where" | "union" | "literal" => {
+            let holds = jsonHolds(n)
+            return vyrn"""
             let mut out: Array<\{ty}> = []
             for b in \{jsonDecoder(t, n.args[0])}(p, path, seg, idx, iss) {
                 if \{holds} {
@@ -697,29 +703,29 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             }
             return out
             """
-    }
-    if n.kind == "record" {
-        let expect = expectLine(vyrn"'{'", "object")
-        return vyrn"""
+        }
+        "record" => {
+            let expect = expectLine(vyrn"'{'", "object")
+            return vyrn"""
             let mut out: Array<\{ty}> = []
             \{expect}
             \{jsonRecordBody(t, n, None)}
             """
-    }
-    // Each element decodes at `path[i]`; a bad element is an issue, not a
-    // missing array.
-    if n.kind == "array" {
-        let expect = expectLine(vyrn"'['", "array")
-        let item = t.nodes[n.args[0]].code
-        let mut count = vyrn""
-        let mut counted = vyrn""
-        let mut end = vyrn"out.push(acc)"
-        if let Some(size) = jsonFixed(n) {
-            count = vyrn"let mut n = 0"
-            counted = vyrn"n = i"
-            end = jsonFixedEnd(name("a" + n.name), item, size)
         }
-        return vyrn"""
+        // Each element decodes at `path[i]`; a bad element is an issue, not a
+        // missing array.
+        "array" => {
+            let expect = expectLine(vyrn"'['", "array")
+            let item = t.nodes[n.args[0]].code
+            let mut count = vyrn""
+            let mut counted = vyrn""
+            let mut end = vyrn"out.push(acc)"
+            if let Some(size) = jsonFixed(n) {
+                count = vyrn"let mut n = 0"
+                counted = vyrn"n = i"
+                end = jsonFixedEnd(name("a" + n.name), item, size)
+            }
+            return vyrn"""
             let mut out: Array<\{ty}> = []
             \{expect}
             let here = VyrnRd_pathAt(path, seg, idx)
@@ -741,23 +747,23 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             \{end}
             return out
             """
-    }
-    // Document order becomes insertion order; the reader refuses a repeated
-    // key. Any other key than a `String` must be the text its value writes, and a
-    // refused key's value is read past.
-    if n.kind == "map" {
-        let val = jsonDecoder(t, n.args[1])
-        let mut put = vyrn"""
+        }
+        // Document order becomes insertion order; the reader refuses a repeated
+        // key. Any other key than a `String` must be the text its value writes, and a
+        // refused key's value is read past.
+        "map" => {
+            let val = jsonDecoder(t, n.args[1])
+            let mut put = vyrn"""
             for x in \{val}(p, here, key, 0 - 1, iss) {
                 m[key.copy()] = x
             }
             """
-        let kind = t.nodes[n.args[0]].shape
-        if kind.kind != "String" {
-            let mut read = vyrn"let kn = \{jsonReadKey(kind.kind)}"
-            if kind.args.length > 0 {
-                let base = t.nodes[kind.args[0]]
-                read = vyrn"""
+            let kind = t.nodes[n.args[0]].shape
+            if kind.kind != "String" {
+                let mut read = vyrn"let kn = \{jsonReadKey(kind.kind)}"
+                if kind.args.length > 0 {
+                    let base = t.nodes[kind.args[0]]
+                    read = vyrn"""
                     let mut kn: Array<\{t.nodes[n.args[0]].code}> = []
                     for n in \{jsonReadKey(base.shape.kind)} {
                         let b = \{jsonNarrow(base.shape.kind)}
@@ -768,15 +774,15 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                         }
                     }
                     """
-            } else if isNarrow(kind.kind) {
-                read = vyrn"""
+                } else if isNarrow(kind.kind) {
+                    read = vyrn"""
                     let mut kn: Array<\{t.nodes[n.args[0]].code}> = []
                     for n in \{jsonReadKey(kind.kind)} {
                         kn.push(\{jsonNarrow(kind.kind)})
                     }
                     """
-            }
-            put = vyrn"""
+                }
+                put = vyrn"""
                 \{read}
                 if kn.length == 1 {
                     for x in \{val}(p, here, key, 0 - 1, iss) {
@@ -786,9 +792,9 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                     VyrnRd_skipValue(p)
                 }
                 """
-        }
-        let expect = expectLine(vyrn"'{'", "object")
-        return vyrn"""
+            }
+            let expect = expectLine(vyrn"'{'", "object")
+            return vyrn"""
             let mut out: Array<\{ty}> = []
             \{expect}
             let here = VyrnRd_pathAt(path, seg, idx)
@@ -808,9 +814,9 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             out.push(m)
             return out
             """
-    }
-    if n.kind == "option" {
-        return vyrn"""
+        }
+        "option" => {
+            return vyrn"""
             let mut out: Array<\{ty}> = []
             if VyrnRd_readNull(p) {
                 out.push(None)
@@ -821,6 +827,8 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             }
             return out
             """
+        }
+        _ => {},
     }
     if n.kind == "cases" && n.predicate != "" {
         return jsonTaggedBody(t, i)

@@ -145,14 +145,11 @@ fn unescaped(text: String) -> String {
             start = i
             continue
         }
-        let named = if c == 'n' {
-            "\n"
-        } else if c == 't' {
-            "\t"
-        } else if c == 'r' {
-            "\r"
-        } else {
-            ""
+        let named = match c {
+            'n' => "\n",
+            't' => "\t",
+            'r' => "\r",
+            _ => "",
         }
         out = out + named
         // Any other escaped character opens the next slice as itself.
@@ -682,16 +679,12 @@ fn frontGroups(c: Measure, total: Int64, best: Int64) -> Array<NumGroup> {
 }
 
 fn srcHref(program: String, engine: String) -> String {
-    if engine == "c" {
-        return ghBlob("bench/harness/c/" + program + ".c")
+    return match engine {
+        "c" => ghBlob("bench/harness/c/" + program + ".c"),
+        "rust" => ghBlob("bench/harness/rust/" + program + ".rs"),
+        "js" | "bun" => ghBlob("bench/harness/js/" + program + ".js"),
+        _ => openHref(ghBlob("examples/" + program + ".vyrn")),
     }
-    if engine == "rust" {
-        return ghBlob("bench/harness/rust/" + program + ".rs")
-    }
-    if engine == "js" || engine == "bun" {
-        return ghBlob("bench/harness/js/" + program + ".js")
-    }
-    return openHref(ghBlob("examples/" + program + ".vyrn"))
 }
 
 /// The engine Vyrn native is held against: Rust, or the fastest engine that is not Vyrn if Rust does not run the program.
