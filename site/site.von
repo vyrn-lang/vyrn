@@ -298,6 +298,7 @@ Site {
                         "sockets",
                         "sound",
                         "sound/speakers",
+                        "sound/flac",
                         "sound/mp3",
                         "sound/vorbis",
                         "sorting",

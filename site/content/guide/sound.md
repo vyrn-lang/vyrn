@@ -94,7 +94,7 @@ let Ok(steps) = VorbisFile.sound(file) else { return 1 }
 let step = mixer.add(steps)
 ```
 
-MP3 files are read in the same way, with `Mp3File` from `std/sound/mp3`.
+MP3 and FLAC files are read in the same way, with `Mp3File` from `std/sound/mp3` and `FlacFile` from `std/sound/flac`.
 
 ## Effects and sound of your own {#own}
 

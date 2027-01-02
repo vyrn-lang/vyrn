@@ -1,0 +1,51 @@
+// Reads `tone.flac`, which holds 440 Hz at 0.5 on the left and 660 Hz at 0.25 on the right, at 16,000
+// frames a second in blocks of 576. Then reads it damaged in many ways.
+import { readFileBytes } from "std/files"
+import { print } from "std/io"
+import { FlacFile } from "std/sound/flac"
+import { damaged, farthest, starts } from "./tones"
+
+fn main() -> Int64 {
+    let Ok(data) = readFileBytes("tone.flac") else {
+        return 1
+    }
+    let Ok(sound) = FlacFile.sound(data.copy()) else {
+        return 2
+    }
+    print("\{sound.rate} \{sound.left.length} \{sound.right.length}")
+    print(farthest(sound.left, 440.0, 0.5) < 0.0001)
+    print(farthest(sound.right, 660.0, 0.25) < 0.0001)
+    let Ok(once) = FlacFile.open(data.copy()) else {
+        return 5
+    }
+    let Ok(again) = FlacFile.open(data.copy(), again: true) else {
+        return 6
+    }
+    print("\{starts(once, 100)} \{starts(again, 100) > 2}")
+    let mut played = 0
+    for round in 0..300 {
+        if let Ok(_) = FlacFile.sound(damaged(data, round)) {
+            played += 1
+        }
+    }
+    print(played > 0)
+    // One damaged block is silent, and the sound after it keeps its time.
+    let mut hurt = data.copy()
+    let middle = hurt.length / 2
+    hurt[middle] = hurt[middle] ^ 1
+    let Ok(rest) = FlacFile.sound(hurt) else {
+        return 3
+    }
+    let mut same = 0
+    for k in 0..sound.left.length {
+        if rest.left[k] == sound.left[k] && rest.right[k] == sound.right[k] {
+            same += 1
+        }
+    }
+    print("\{rest.left.length} \{same >= 4800 - 576 && same < 4800}")
+    match FlacFile.open([1, 2, 3]) {
+        Ok(_) => print("read"),
+        Err(why) => print("\{why}"),
+    }
+    return 0
+}

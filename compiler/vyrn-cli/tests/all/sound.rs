@@ -118,3 +118,14 @@ fn an_mp3_file_is_read() {
          the file is no MP3 file, or a damaged one\n"
     );
 }
+
+/// A FLAC file is read exactly, a damaged block is silent and moves nothing after it, and no damage
+/// traps.
+#[test]
+fn a_flac_file_is_read() {
+    assert_eq!(
+        printed("flac.vyrn"),
+        "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n4800 true\n\
+         the file is no FLAC file, or a damaged one\n"
+    );
+}

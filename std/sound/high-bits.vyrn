@@ -1,0 +1,32 @@
+/// Bits of a file whose bytes start with their highest bit.
+export module to "std/sound/mp3-frames", "std/sound/flac"
+
+import { readUIntBig } from "std/bytes"
+
+/// Bits of some bytes, the highest of each first. After `end` they are 0.
+export type HighBits = { export data: Array<UInt8>, export at: Int64, export end: Int64 }
+
+impl HighBits {
+    fn take(modify self, n: Int64) -> Int64 {
+        let from = self.at
+        self.at += n
+        return if n == 0 || self.at > self.end { 0 } else { self.ahead(from, n) }
+    }
+
+    /// The `n` bits from `at` on, up to 32, without taking them.
+    fn ahead(self, at: Int64, n: Int64) -> Int64 {
+        let b = at >> 3
+        if b >= 0 && b + 8 <= self.data.length {
+            return Int64(readUIntBig<64>(self.data, b) << UInt64(at & 7) >> UInt64(64 - n))
+        }
+        let mut v = 0
+        for k in 0..5 {
+            v = v << 8 | (if b + k >= 0 && b + k < self.data.length {
+                Int64(self.data[b + k])
+            } else {
+                0
+            })
+        }
+        return v >> (40 - (at & 7) - n) & ((1 << n) - 1)
+    }
+}

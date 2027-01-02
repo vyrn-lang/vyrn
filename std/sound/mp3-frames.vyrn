@@ -4,39 +4,11 @@
 /// (CC0, named in THIRD-PARTY-NOTICES.md).
 export module to "std/sound/mp3"
 
-import { readUIntBig } from "std/bytes"
 import { cos, exp, max, min, pi, pow, sin } from "std/math"
 import { isNone } from "std/option"
+import { HighBits } from "std/sound/high-bits"
 
 type F4 = Simd<Float32, 4>
-
-/// Bits of some bytes, the highest of each first. After `end` they are 0.
-type HighBits = { data: Array<UInt8>, at: Int64, end: Int64 }
-
-impl HighBits {
-    fn take(modify self, n: Int64) -> Int64 {
-        let from = self.at
-        self.at += n
-        return if n == 0 || self.at > self.end { 0 } else { self.ahead(from, n) }
-    }
-
-    /// The `n` bits from `at` on, up to 32, without taking them.
-    fn ahead(self, at: Int64, n: Int64) -> Int64 {
-        let b = at >> 3
-        if b >= 0 && b + 8 <= self.data.length {
-            return Int64(readUIntBig<64>(self.data, b) << UInt64(at & 7) >> UInt64(64 - n))
-        }
-        let mut v = 0
-        for k in 0..5 {
-            v = v << 8 | (if b + k >= 0 && b + k < self.data.length {
-                Int64(self.data[b + k])
-            } else {
-                0
-            })
-        }
-        return v >> (40 - (at & 7) - n) & ((1 << n) - 1)
-    }
-}
 
 /// What the four bytes before a frame say.
 type Head = {
