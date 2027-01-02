@@ -158,3 +158,22 @@ type Tree = Leaf | Branch"#,
         "match fromJson<Tree>(text) { Valid(_) => 1, Invalid(_) => 0 }",
     );
 }
+
+#[test]
+fn json_with_sorted_keys() {
+    grows_with_its_text(
+        "hostile-json-sorted",
+        r#"import { emit, sortKeys, JNull } from "std/json"
+import { parseJson } from "std/json/reader"
+
+fn fields(n: Int64) -> String {
+    let mut keys: Array<String> = []
+    for i in 0..n / 10 {
+        keys.push("\"k\{i * 7919 % 99991}\":1")
+    }
+    return "{" + String.join(keys, ",") + "}"
+}"#,
+        &[("many fields", "fields(n)")],
+        "emit(sortKeys(parseJson(text) ?? JNull)).byteLength",
+    );
+}
