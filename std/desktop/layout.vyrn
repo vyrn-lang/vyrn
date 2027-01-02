@@ -738,6 +738,18 @@ impl PlacedView {
                 for k in run {
                     self.flowing(k, line, page)
                 }
+                // A space after a space is none, so an element that starts with one starts after it.
+                for s in 0..line.flow.spans.length {
+                    let n = line.flow.spans[s].from
+                    if n > 0
+                            && n + 1 < line.flow.spans[s].to
+                            && line.flow.pieces[n].blank
+                            && line.flow.pieces[n].to > 0
+                            && (line.flow.pieces[n - 1].blank
+                                || line.flow.pieces[n - 1].space > 0.0) {
+                        line.flow.spans[s].from = n + 1
+                    }
+                }
                 for n in 1..line.flow.pieces.length {
                     line.flow.pieces[n].tied = self.tied(
                         line.flow.pieces[n - 1],
@@ -764,6 +776,8 @@ impl PlacedView {
     /// may end in it.
     fn flowing(modify self, k: Int64, line: modify Box, page: Canvas) {
         let size = self.boxes[k].style.size
+        // Letters of no size still have words.
+        let per = if size > 0.0 { size } else { 1.0 }
         if self.boxes[k].measured >= 0 {
             let text = self.boxes[k].text.copy()
             let face = self.boxes[k].face
@@ -785,9 +799,9 @@ impl PlacedView {
                     if self.boxes[k].style.nowrap {
                         1e12
                     } else {
-                        self.paragraphs[p].widest(size) + 0.01
+                        self.paragraphs[p].widest(per) + 0.01
                     },
-                    size,
+                    per,
                 ) {
                     let whole = l.from == 0 && from + l.to + 1 >= to
                     let end = if from + l.to < to && raw[from + l.to] == ' ' {
@@ -804,7 +818,7 @@ impl PlacedView {
                         } else {
                             self.measured(face, text.slice(from + l.from, from + end) ?? "", page)
                         },
-                        wide: l.width,
+                        wide: if size > 0.0 { l.width } else { 0.0 },
                         space: if end > l.to { space } else { 0.0 },
                         blank: l.to == l.from,
                         tied: false,
@@ -849,7 +863,7 @@ impl PlacedView {
             line.flow.pieces.append(self.boxes[one].flow.pieces.copy())
             line.kids.append(self.boxes[one].kids.copy())
         }
-        if kids.length == 0 {
+        if line.flow.pieces.length == from {
             line.flow.pieces.push(Piece {
                 box: k,
                 from: 0,
@@ -1475,7 +1489,7 @@ impl PlacedView {
             area: Area {
                 x: from,
                 y: 0.0 - up - over,
-                wide: to - from,
+                wide: bigger(to - from, 0.0),
                 high: up + down + over + under,
             },
             starts: starts,
@@ -2011,8 +2025,8 @@ impl PlacedView {
         let inside = Area {
             x: area.x + border[3],
             y: area.y + border[0],
-            wide: area.wide - border[1] - border[3],
-            high: area.high - border[0] - border[2],
+            wide: bigger(area.wide - border[1] - border[3], 0.0),
+            high: bigger(area.high - border[0] - border[2], 0.0),
         }
         let mut cut = clip
         let mut up = 0.0
@@ -2491,6 +2505,10 @@ fn cases() -> String {
 <div class=o>one <div class=a>tip</div>line</div>
 0 0 400 20, 30 20 30 20
 
+b { font-size: 40px }
+<p class=p>abcdefghijklmnopqrstuvwxyz abcdefghi <b> jkl</b></p>
+0 0 400 60, 0 20 60 40
+
 .p { width: 200px } p { display: block }
 <p class=p>see the <a>page about all of the settings</a> for more</p>
 0 0 200 60, 0 0 190 40
@@ -2569,6 +2587,27 @@ test "a text is measured in its own font, and once" {
     placed.paragraphs.push(page.measured(fonts[0].face, "a mark"))
     placed.show(many, sheet, screen, at, fonts, page)
     assertEq(placed.paragraphs.length, 5001)
+}
+
+test "letters of no size and elements without any stand in a line" {
+    assertEq(
+        places(
+            "p { font-size: 0 } b { font-size: 0; padding: 0 5px }",
+            "<p>a b<b>c d</b></p><p>x</p>",
+        ),
+        "0 0 400 0, 0 0 10 0, 0 0 400 0",
+    )
+    let mut page = Canvas.of()
+    let fonts = [Weighted { family: "", weight: 400, face: page.font(halfWide()) }]
+    let mut sheet = Sheet.read(["main { display: block } s { margin: -50px }"])
+    let mut all = PlacedView.of()
+    let at = Pointed { over: None, focus: None, pressed: false, keys: false }
+    let screen = Screen { wide: 400.0, high: 600.0, dark: false }
+    let view = el("main", [], [text("a"), el("b", [], [text("")]), el("u", [], [el("s", [], [])])])
+    all.show(view, sheet, screen, at, fonts, page)
+    for b in all.boxes {
+        assertEq(b.area.wide >= 0.0, true)
+    }
 }
 
 test "a number that HTML does not take is as if it were not there" {

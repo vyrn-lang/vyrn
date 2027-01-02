@@ -711,6 +711,9 @@ impl Sheet {
         if style.leading >= 0.0 && style.size > 0.0 {
             style.line = style.leading / style.size
         }
+        if style.line * style.size > most(style.line * style.size) {
+            style.line = most(style.line * style.size) / style.size
+        }
         for i in 0..4 {
             if !style.lined[i] {
                 style.border[i] = 0.0
