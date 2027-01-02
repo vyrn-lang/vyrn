@@ -1005,19 +1005,21 @@ fn graphql_sdl_answers_the_awkward_contract_instead_of_emitting_an_invalid_docum
     );
 
     // 5. A name reserved by the target grammar: `__` is the introspection prefix.
-    let text = gql_refusal(
-        "export type __Secret = { a: Int64 }\n\
-         export fn getSecret() -> __Secret { return __Secret { a: 1 } }\n",
-    );
-    assert!(
-        text.contains("reserved for introspection"),
-        "the reserved prefix is not reported:\n{text}"
-    );
-    assert_eq!(
-        text.matches("reserved for introspection").count(),
-        1,
-        "one mistake, one diagnostic:\n{text}"
-    );
+    for (ty, field, procedure) in [
+        ("__Secret", "a", "getSecret"),
+        ("Secret", "__a", "getSecret"),
+        ("Secret", "a", "__getSecret"),
+    ] {
+        let text = gql_refusal(&format!(
+            "export type {ty} = {{ {field}: Int64 }}\n\
+             export fn {procedure}() -> {ty} {{ return {ty} {{ {field}: 1 }} }}\n",
+        ));
+        assert_eq!(
+            text.matches("reserved for introspection").count(),
+            1,
+            "one mistake, one diagnostic:\n{text}"
+        );
+    }
 
     // 6. Names differing only by case are distinct in GraphQL: the check is a
     //    collision check, not a similarity check.

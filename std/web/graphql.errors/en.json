@@ -3,6 +3,7 @@
   "argumentColon": "argument `{$name}`: expected `:`",
   "argumentName": "expected an argument name",
   "argumentsUnclosed": "unterminated argument list: expected `)`",
+  "blockString": "a block string, in three quotes, is not supported",
   "duplicateArgument": "duplicate argument `{$name}`",
   "duplicateKey": "duplicate response key `{$key}` in a selection set",
   "fieldName": "expected a field name in a selection set",

@@ -30,7 +30,7 @@ GqlSelection = key:gqlName (':' (name:gqlName / ^AliasField(alias=key)))? args:G
 GqlArgs = '(' (!')' !eof (args:GqlArgument / ^ArgumentName))* (')' / ^ArgumentsUnclosed)
 GqlArgument = name:gqlName (':' / ^ArgumentColon(name=name)) value:GqlValue
 
-GqlValue = '$' ^Variable(name=found) / gqlString / GqlList / GqlObject / gqlNumber / gqlName / ^NoValue
+GqlValue = '$' ^Variable(name=found) / '"""' ^BlockString / gqlString / GqlList / GqlObject / gqlNumber / gqlName / ^NoValue
 nest GqlList = '[' (!']' !eof items:GqlValue)* (']' / ^ListUnclosed)
 nest GqlObject = '{' (!'}' !eof (fields:GqlObjectField / ^ObjectFieldName))* ('}' / ^ObjectUnclosed)
 GqlObjectField = name:gqlName (':' / ^ObjectColon(field=name)) value:GqlValue

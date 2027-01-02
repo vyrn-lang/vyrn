@@ -427,12 +427,13 @@ gen fn gqlDefine(defs: modify Array<GqlDef>, name: String, from: String) -> Code
 }
 
 /// Reports a name starting with `__`, reserved for introspection. Checked once
-/// per declaration, so a record and its `Input` twin get one diagnostic.
+/// per declaration, field and procedure, so a record and its `Input` twin get one
+/// diagnostic.
 gen fn gqlReservedName(name: String) -> Code {
     if name.startsWith("__") {
         return reportHere(
             Error,
-            "the GraphQL document would define `\{name}` \u{2014} a name beginning with `__` is reserved for introspection, so rename the contract's type",
+            "the GraphQL document would define `\{name}` \u{2014} a name beginning with `__` is reserved for introspection, so rename it in the contract",
         )
     }
     return vyrn""
@@ -516,6 +517,9 @@ export gen fn sdl(contract: String) -> Code {
         doc = doc + gqlTypeSdl(t, iface)
         let dname = t.name
         diags = diags + gqlReservedName(dname)
+        for m in gqlMembers(t, iface) {
+            diags = diags + gqlReservedName(m.name)
+        }
         for n in gqlDeclNames(t, iface) {
             let from = if n == dname {
                 "the contract's type `\{dname}`"
@@ -529,6 +533,7 @@ export gen fn sdl(contract: String) -> Code {
     let mut queries = ""
     let mut mutations = ""
     for f in iface.functions {
+        diags = diags + gqlReservedName(f.name)
         if gqlRootOf(f) == "mutation" {
             mutations = mutations + gqlRootField(f, iface)
         } else {
@@ -575,6 +580,7 @@ fn gqlSay(row: gq.Row) -> String {
         gq.ArgumentColon(name) => say.tArgumentColon__En(name),
         gq.ArgumentName => say.tArgumentName__En(),
         gq.ArgumentsUnclosed => say.tArgumentsUnclosed__En(),
+        gq.BlockString => say.tBlockString__En(),
         gq.DuplicateArgument(name) => say.tDuplicateArgument__En(name),
         gq.DuplicateKey(key) => say.tDuplicateKey__En(key),
         gq.GqlExpected(token) => say.tGqlExpected__En(token),
@@ -1609,6 +1615,13 @@ test "gqlParseQuery reads an alias as the response key, not as the field" {
     assertEq(q.sels[0].key, "recent")
     assertEq(q.sels[0].name, "browse")
     assertEq(q.sels[0].subs[0].key, "books")
+}
+
+test "gqlParseQuery refuses a block string and reads an empty one" {
+    assertEq(gqlParseQuery("{ a(b: [\"\", \"\"]) }").err, "")
+    for text in ["\"\"\"x\"\"\"", "\"\"\"\"\"\""] {
+        assertEq(gqlParseQuery("{ a(b: [\{text}]) }").err, gqlSay(gq.BlockString))
+    }
 }
 
 test "gqlParseQuery reads arguments as the JSON tree fromJson decodes" {
