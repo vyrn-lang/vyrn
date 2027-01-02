@@ -396,6 +396,15 @@ export to "std/web/websocket-client" fn socketOver(w: WebSocket) {
     }
 }
 
+/// Waits until `w` is closed, by whomever.
+export to "std/web/websocket-client" fn socketShut(w: WebSocket) {
+    let h = w.line
+    while lines.alive(h) && isNone(lines[h].code) {
+        let news = lines[h].outward.copy()
+        await news.wait()
+    }
+}
+
 /// The client is gone, and no frame reaches it.
 export fn socketGone(client: WebSocket) {
     if lines.alive(client.line) {
