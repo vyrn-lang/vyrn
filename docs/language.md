@@ -1599,7 +1599,7 @@ extern "regex" impl Regex {
 
 ### A module as a library
 
-An artifact with `target: "library"` is a package of another language, which the module `by` names writes: `std/foreign/rust` writes a Rust crate ([tooling.md](tooling.md), Packages). The package has each function that the entry marks `export`.
+An artifact can be a package of another language, which the module that declares its record writes: a `RustCrate` of `std/foreign/rust` is a Rust crate ([tooling.md](tooling.md), Packages). The package has each function that the entry marks `export`.
 
 - A parameter is a number, a `Bool`, a `String`, an `Option` of one of these, a record whose fields are exported and hold numbers, `Bool`s, fixed arrays of these or such records, or an `Array` of numbers or of such a record. A result is also an `Option` or a `Result` of all these, or nothing. Anything else is refused at the function, as are type parameters, `modify` and a function that waits.
 - Each rule of a parameter, of its fields and of its elements is checked at the call.

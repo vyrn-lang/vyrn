@@ -26,10 +26,11 @@ export fn total(lines: Array<Line>, percent: Int64 where 0 <= value <= 100) -> I
 
 ```von
 import type { Project } from "std/project"
+import type { RustCrate } from "std/foreign/rust"
 
 Project {
     artifacts: [
-        "pricing": Artifact { entry: "pricing.vyrn", target: "library", by: "std/foreign/rust" },
+        "pricing": RustCrate { entry: "pricing.vyrn" },
     ],
 }
 ```

@@ -426,10 +426,10 @@ result that is no number goes to `vyrn_hand(instance, good, from, count)`: `coun
 type ExportedLibrary = { name: String, file: String, state: Bool, records: Array<Shape>, functions: Array<ExportedFunction>, code: Array<MachineCode> }
 ```
 
-A library that programs of another language use, and the entry of an artifact with the target
-`library` in `vyrn.von`. `file` is the entry as the project names it.
+A library that programs of another language use, and the `entry` of a `Product` in `vyrn.von`
+that is no `Artifact`. `file` is the entry as the project names it.
 
-The module that `by` of the artifact names exports
+The module that declares the product's record exports
 `gen fn exports(lib: ExportedLibrary) -> Translation`, which answers the `package` of that
 language.
 

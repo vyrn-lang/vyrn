@@ -1422,7 +1422,7 @@ into a new host, which the cache keeps, and `vyrn-x64` calls each function direc
 `--clang`, `wasi_host_c` writes each call. `vyrn run` links the objects into a shared library
 and calls it through `dlopen`, one call at a time.
 
-For a WebAssembly module (`host` is `wasm`) the module `by` answers steps that write such a module,
+For a WebAssembly module (`host` is `wasm`) the library's module answers steps that write such a module,
 or none if JavaScript gives the functions. `join::joined` puts each into the program's own. The
 library was linked for its place, after the program's data and its table (`join::place`, which
 rounds up, so a changed program seldom links it again). So only the indices of functions, globals
@@ -1451,7 +1451,7 @@ writes a call of `vyrn_begin` between the checks of the parameters' rules and th
 function: a failure before it frees the copied arguments through the last function of the root, and
 the value goes on.
 
-`exports` of the module `by` gets the functions, the records and the code as the value
+`exports` of the module that declares the artifact's record gets the functions, the records and the code as the value
 `ExportedLibrary`. `std/foreign/rust` writes the code as assembly text and adds `rust-program.rs`, a
 small host: the memory, with room around it as in `program.h`, and the functions the code calls.
 

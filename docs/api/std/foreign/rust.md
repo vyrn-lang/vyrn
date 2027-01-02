@@ -81,3 +81,15 @@ needs Rust's target `wasm32-wasip1`.
 ### `on: Map<Host, RustLibrary> = [:]`
 
 What differs on a system. An array that is given there replaces the one above.
+
+## RustCrate
+
+```vyrn
+type RustCrate = { entry: String }
+```
+
+A crate that holds the exported functions of a Vyrn module, for programs written in Rust.
+
+### `entry: String`
+
+The module, whose exported functions are methods in the crate.

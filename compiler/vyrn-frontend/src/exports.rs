@@ -1,8 +1,8 @@
-//! An artifact with the target `library`: what its entry exports to another language.
+//! An artifact that is a package of another language: what its entry exports to another language.
 //!
 //! A program of that language calls functions of numbers alone. [`of`] writes the root of a second
 //! load, a module that imports what the entry exports and has one such function for each of its
-//! functions. The module `by` of the artifact (`std/foreign`) writes the other side from the
+//! functions. The module that declares the artifact's record (`std/foreign`) writes the other side from the
 //! [`Export`]s.
 //!
 //! The numbers of an argument are those of its [`Form`]: a `Value` is itself, and a `Text` its

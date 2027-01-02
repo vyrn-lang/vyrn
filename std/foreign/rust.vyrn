@@ -7,7 +7,7 @@
 /// A name follows the style of each language: `isMatch` calls `is_match`, and the field `maxSpeed`
 /// of a record is `max_speed`. A type keeps its name.
 
-import { Library, Host } from "std/project"
+import { Library, Host, Product } from "std/project"
 import { readFile } from "std/files"
 import {
     Advice,
@@ -1090,3 +1090,11 @@ export type RustLibrary = {
 }
 
 impl Library for RustLibrary {}
+
+/// A crate that holds the exported functions of a Vyrn module, for programs written in Rust.
+export type RustCrate = {
+    /// The module, whose exported functions are methods in the crate.
+    export entry: String,
+}
+
+impl Product for RustCrate {}

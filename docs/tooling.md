@@ -979,15 +979,16 @@ submodule are not fetched. The pin covers the library's files only: a module of 
 import of its own.
 Building a library runs the commands its module answers, so name only a package you trust.
 
-An artifact with the target `library` is a package of another language that holds the entry's
-exported functions:
+An artifact can also be a package of another language that holds the entry's exported functions. The
+type of its record says who writes it: a `RustCrate` is written by `std/foreign/rust`.
 
 ```von
 import type { Project } from "std/project"
+import type { RustCrate } from "std/foreign/rust"
 
 Project {
     artifacts: [
-        "pricing": Artifact { entry: "pricing.vyrn", target: "library", by: "std/foreign/rust" },
+        "pricing": RustCrate { entry: "pricing.vyrn" },
     ],
 }
 ```
@@ -996,7 +997,8 @@ Project {
 `std/foreign/rust` has machine code for x86-64 and ARM on Linux, macOS and Windows, and needs no
 Vyrn to build. A file whose first line does not say that `vyrn build` wrote it is never written
 over, and one that stays the same keeps its time. `--target`, `--native-target` and `--clang` do
-not apply. A module of the project can write another language: it exports
+not apply. A module of the project can write another language: it declares a record with
+`impl Product`, the protocol of `std/project`, and a field `entry`, and exports
 `gen fn exports(lib: ExportedLibrary) -> Translation`, whose argument `std/foreign` describes.
 
 `page` is `true` if a web page can have the library. A Rust crate then becomes part of the page's

@@ -1472,7 +1472,7 @@ pub fn foreign_library(
 ) -> Result<String, String> {
     let key = crate::loader::resolve_spec(by, importer, linker.1)?;
     (linker.2.read(&key))
-        .map_err(|e| format!("`by` in {importer} names `{by}`, which cannot be read: {e}"))?;
+        .map_err(|e| format!("{importer} has a record of `{by}`, which cannot be read: {e}"))?;
     let to = (key.as_str(), name);
     written_by(program, to, lib, true, engine, Some(linker)).map_err(|f| match f {
         Unanswered::Refused(d) => d.render(),

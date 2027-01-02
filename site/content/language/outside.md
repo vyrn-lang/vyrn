@@ -142,9 +142,9 @@ A call of a library is refused in `std/parallel` and in a generator.
 
 ## Vyrn as a library {#exports}
 
-An artifact of `vyrn.von` with the target `library` is a package of another language.
+An artifact of `vyrn.von` can be a package of another language.
 
-The artifact's field `by` names the module that writes the package, such as `std/foreign/rust`.
+The type of its record says who writes it: `RustCrate` of `std/foreign/rust` is a crate for Rust programs.
 
 - The package has each function that the entry exports, without its `export to` ones.
 - A parameter is a number, a `Bool`, a `String`, an `Option` of these, a record of numbers, or an array of numbers or of such a record.

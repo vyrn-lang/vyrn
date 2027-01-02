@@ -20,7 +20,7 @@ and `**` matches any number of folders.
 ## Project
 
 ```vyrn
-type Project = { main: String = "", server: String = "", client: String = "", public: String = "", dependencies: Map<String, String> = [:], libraries: Map<String, any Library> = [:], settings: Map<String, String> = [:], build: Build = Build {}, artifacts: Map<String, Artifact> = [:], audience: Audience = Audience {}, roles: Map<String, Role> = [:], proved: Array<String> = [], languages: Array<Language> = [], hints: Map<String, Strictness> = [:], stylesheets: Array<String> = [], inputs: Array<String> = [], format: Format = Format {}, toolchain: Map<Tool, String> = [:] }
+type Project = { main: String = "", server: String = "", client: String = "", public: String = "", dependencies: Map<String, String> = [:], libraries: Map<String, any Library> = [:], settings: Map<String, String> = [:], build: Build = Build {}, artifacts: Map<String, any Product> = [:], audience: Audience = Audience {}, roles: Map<String, Role> = [:], proved: Array<String> = [], languages: Array<Language> = [], hints: Map<String, Strictness> = [:], stylesheets: Array<String> = [], inputs: Array<String> = [], format: Format = Format {}, toolchain: Map<Tool, String> = [:] }
 ```
 
 What a project says of itself.
@@ -58,9 +58,10 @@ Values of build settings for every command, each as the source writes it:
 
 What only `vyrn build` reads.
 
-### `artifacts: Map<String, Artifact> = [:]`
+### `artifacts: Map<String, any Product> = [:]`
 
-Programs with a name and the place each runs.
+What `vyrn build` makes, by name: an `Artifact` for a program and the place it runs, or a
+record of another module, such as `RustCrate` of `std/foreign/rust`.
 
 ### `audience: Audience = Audience {}`
 
@@ -114,23 +115,27 @@ Values of build settings, over those of `Project.settings`.
 
 The x86-64 processor a native program is built for, by its level, or `"native"` for this machine.
 
+## Product
+
+```vyrn
+protocol Product
+```
+
+What a project builds from one of its modules, `entry`. An `Artifact` is a program. A record of
+another module with an `impl` of this is a package of another language, which that module
+writes: a `RustCrate` of `std/foreign/rust`, or a record of the project's own.
+
 ## Artifact
 
 ```vyrn
-type Artifact = { entry: String, target: "native" | "wasi" | "browser" | "library", by: String = "" }
+type Artifact = { entry: String, target: "native" | "wasi" | "browser" }
 ```
 
 One program of a project.
 
-### `target: "native" | "wasi" | "browser" | "library"`
+### `target: "native" | "wasi" | "browser"`
 
-The machine itself, WebAssembly with files, a web page, or a package of another language that
-holds the exported functions of `entry`.
-
-### `by: String = ""`
-
-The module that writes the package of a `"library"`, such as `"std/foreign/rust"`. Only such
-an artifact has one.
+The machine itself, WebAssembly with files, or a web page.
 
 ## Audience
 
