@@ -934,15 +934,17 @@ fn under_head(imp: &ImplBlock, recv: &Type, ty: &Type) -> Type {
 
 /// The inclusive `(min, max)` a `where` predicate implies, from `value OP N`
 /// comparisons in either order under `&&`. `N` may be negated or a byte
-/// literal; any other clause contributes no bound.
-pub fn predicate_bounds(pred: &Expr) -> (Option<i64>, Option<i64>) {
+/// literal; any other clause contributes no bound, and neither does one of `base`
+/// that no `Int64` holds.
+pub fn predicate_bounds(pred: &Expr, base: &Type) -> (Option<i64>, Option<i64>) {
     if let Expr::Binary { op, lhs, rhs, .. } = pred {
         if *op == BinOp::And {
-            let (l0, l1) = predicate_bounds(lhs);
-            let (r0, r1) = predicate_bounds(rhs);
+            let (l0, l1) = predicate_bounds(lhs, base);
+            let (r0, r1) = predicate_bounds(rhs, base);
             return (l0.or(r0), l1.or(r1));
         }
         return match value_cmp(*op, lhs, rhs, is_value, int_lit) {
+            Some((_, n)) if is_wrapped(n, base) => (None, None),
             Some((c, n)) => c.bounds(n),
             None => (None, None),
         };
@@ -986,7 +988,7 @@ fn value_cmp<T>(
     lhs: &Expr,
     rhs: &Expr,
     is_v: fn(&Expr) -> bool,
-    lit: fn(&Expr) -> Option<T>,
+    lit: impl Fn(&Expr) -> Option<T>,
 ) -> Option<(Cmp, T)> {
     let c = op.compare()?;
     match (lhs, rhs) {
@@ -1127,8 +1129,8 @@ fn base_spelling(ty: &Type) -> &'static str {
 }
 
 /// The numbers `rule` states about a value, under the names [`schema_struct_lit`] gives them.
-pub fn rule_values(rule: &Expr) -> Vec<(&'static str, i64)> {
-    let (min, max) = predicate_bounds(rule);
+pub fn rule_values(rule: &Expr, base: &Type) -> Vec<(&'static str, i64)> {
+    let (min, max) = predicate_bounds(rule, base);
     let (min_length, max_length) = predicate_length_bounds(rule);
     let all = [
         ("min", min),
@@ -1144,7 +1146,7 @@ pub fn rule_values(rule: &Expr) -> Vec<(&'static str, i64)> {
 /// name, base spelling, `///` doc, and what its `where` predicate implies.
 pub fn schema_struct_lit(decl: &TypeDecl) -> Expr {
     let pred = decl.predicate.as_deref();
-    let (min, max) = pred.map_or((None, None), |p| predicate_bounds(p));
+    let (min, max) = pred.map_or((None, None), |p| predicate_bounds(p, &decl.base));
     let (min_len, max_len) = pred.map_or((None, None), |p| predicate_length_bounds(p));
     let multiple_of = pred.and_then(predicate_multiple_of);
     let pattern = pred.and_then(predicate_pattern);
@@ -1542,7 +1544,7 @@ fn decl_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
         Type::IntN { bits, signed } => {
             let mut cs = Vec::new();
             let complete = pred
-                .map(|p| collect_constraints(p, &mut cs))
+                .map(|p| collect_constraints(p, &decl.base, &mut cs))
                 .unwrap_or(true);
             let s = intn_schema(*bits, *signed, &cs);
             if complete {
@@ -1669,7 +1671,7 @@ fn scalar_with_constraints(tyname: &str, pred: Option<&Expr>) -> String {
     let mut parts = vec![format!("\"type\":\"{tyname}\"")];
     if let Some(p) = pred {
         let mut cs = Vec::new();
-        let complete = collect_constraints(p, &mut cs);
+        let complete = collect_constraints(p, &Type::Int, &mut cs);
         for (k, v) in cs {
             parts.push(format!("\"{k}\":{v}"));
         }
@@ -1722,27 +1724,27 @@ fn record_schema(fields: &[Field], docs: &[MemberDoc], cx: &mut SchemaCx) -> Str
 
 /// Collects a `where` predicate's numeric constraints (bounds, `multipleOf`,
 /// `not: {const}`) under `&&`, returning whether it was captured in full.
-fn collect_constraints(pred: &Expr, out: &mut Vec<(String, String)>) -> bool {
+fn collect_constraints(pred: &Expr, base: &Type, out: &mut Vec<(String, String)>) -> bool {
     let Expr::Binary { op, lhs, rhs, .. } = pred else {
         return false;
     };
     match op {
         BinOp::And => {
-            let a = collect_constraints(lhs, out);
-            let b = collect_constraints(rhs, out);
+            let a = collect_constraints(lhs, base, out);
+            let b = collect_constraints(rhs, base, out);
             a && b
         }
         // Only `value % K == 0` maps, to `multipleOf`.
         BinOp::Eq => {
             if let Expr::Binary {
                 op: BinOp::Rem,
-                lhs: base,
+                lhs: of,
                 rhs: k,
                 ..
             } = &**lhs
             {
-                if is_value(base) && is_zero(rhs) {
-                    if let Some(kv) = num_lit(k) {
+                if is_value(of) && is_zero(rhs) {
+                    if let Some(kv) = num_lit(k, base) {
                         out.push(("multipleOf".to_string(), kv));
                         return true;
                     }
@@ -1752,8 +1754,8 @@ fn collect_constraints(pred: &Expr, out: &mut Vec<(String, String)>) -> bool {
         }
         BinOp::NotEq => {
             let lit = match (&**lhs, &**rhs) {
-                (l, r) if is_value(l) => num_lit(r),
-                (l, r) if is_value(r) => num_lit(l),
+                (l, r) if is_value(l) => num_lit(r, base),
+                (l, r) if is_value(r) => num_lit(l, base),
                 _ => None,
             };
             match lit {
@@ -1764,7 +1766,7 @@ fn collect_constraints(pred: &Expr, out: &mut Vec<(String, String)>) -> bool {
                 None => false,
             }
         }
-        _ => match value_cmp(*op, lhs, rhs, is_value, num_lit) {
+        _ => match value_cmp(*op, lhs, rhs, is_value, |e| num_lit(e, base)) {
             Some((Cmp::Order { strict, flipped }, n)) => {
                 let key = match (flipped, strict) {
                     (false, false) => "minimum",
@@ -1792,9 +1794,23 @@ fn is_zero(e: &Expr) -> bool {
     matches!(e, Expr::Int(0, _)) || matches!(e, Expr::Float(f, _) if *f == 0.0)
 }
 
-/// A numeric literal, possibly negated, as a JSON number.
-fn num_lit(e: &Expr) -> Option<String> {
+/// Whether `n`, which an integer literal holds, is the two's complement of a `UInt64`
+/// above 2^63 - 1.
+fn is_wrapped(n: i64, base: &Type) -> bool {
+    n < 0
+        && matches!(
+            base,
+            Type::IntN {
+                bits: 64,
+                signed: false
+            }
+        )
+}
+
+/// A numeric literal of `base`, possibly negated, as a JSON number.
+fn num_lit(e: &Expr, base: &Type) -> Option<String> {
     match e {
+        Expr::Int(n, _) if is_wrapped(*n, base) => Some((*n as u64).to_string()),
         Expr::Int(n, _) => Some(n.to_string()),
         // A literal is finite, so `{}` is valid JSON.
         Expr::Float(f, _) => Some(format!("{f}")),

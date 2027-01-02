@@ -7616,9 +7616,9 @@ impl<'a> Builder<'a> {
             _ => None,
         };
         let rule = rule.and_then(|d| d.predicate.as_ref());
-        // A rule's bound is an `Int64`, which spells no upper half of a `UInt64`.
-        let rule = rule.filter(|_| end <= 1 << 63);
-        let (min, max) = rule.map_or((None, None), |r| vyrn_frontend::types::predicate_bounds(r));
+        let (min, max) = rule.map_or((None, None), |r| {
+            vyrn_frontend::types::predicate_bounds(r, rt)
+        });
         let (min, max) = (min.map(i128::from), max.map(i128::from));
         Some((
             lo.max(min.unwrap_or(lo)),

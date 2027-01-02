@@ -1076,7 +1076,7 @@ fn rule_lits(decl: &TypeDecl, call: impl Fn(usize) -> String) -> Vec<Expr> {
             Type::Record(_) => crate::ctor::rule_reads(decl, r.holds),
             _ => Vec::new(),
         };
-        let values = crate::types::rule_values(r.holds);
+        let values = crate::types::rule_values(r.holds, &decl.base);
         let traps = crate::ctor::rule_traps(r.holds);
         let pattern = crate::types::predicate_pattern(r.holds).unwrap_or_default();
         rule_lit(

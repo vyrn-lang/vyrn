@@ -1,0 +1,14 @@
+// A `UInt64` bound above 2^63 - 1 is the number the rule writes, in the JSON schema too.
+// `schemaOf` gives an `Int64`, so it leaves out a bound that no `Int64` holds.
+import { assertEq } from "std/assert"
+
+type Big = UInt64 where value <= 18_000_000_000_000_000_000 && value >= 3
+
+test "the bound of a schema" {
+    let end = ",\"type\":\"integer\",\"minimum\":3,\"maximum\":18000000000000000000}"
+    assertEq(jsonSchema<Big>().endsWith(end), true)
+    assertEq(schemaOf<Big>().max, None)
+    assertEq(schemaOf<Big>().min, Some(3))
+}
+
+fn main() -> Int64 { return 0 }
