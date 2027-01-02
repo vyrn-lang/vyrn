@@ -1,0 +1,6 @@
+<template>
+<table class="month"></table>
+</template>
+<style>
+.month { border-collapse: collapse }
+</style>

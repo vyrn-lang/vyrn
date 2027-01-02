@@ -1,0 +1,6 @@
+<template>
+<button class="press"><Mark/><slot/></button>
+</template>
+<style>
+.press { color: light-dark(#111111, #eeeeee) }
+</style>
