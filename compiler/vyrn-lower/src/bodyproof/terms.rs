@@ -186,15 +186,13 @@ impl<'a> Walk<'a> {
         // What a fact says already, and an order of two numbers that holds,
         // add only rows to each search.
         let says = b.poly.plus(&a.poly, -1);
-        let old = |f: &(ExprId, Fact)| match &f.1 {
-            Fact::Le(.., d) => **d == says,
-            _ => false,
-        };
-        if says.ts.is_empty() && says.c >= 0 || self.facts.iter().any(old) {
+        if says.ts.is_empty() && says.c >= 0 || self.order_of.contains_key(&says) {
             return;
         }
+        let says = Rc::new(says);
+        self.order_of.insert(says.clone(), self.facts.len());
         self.facts
-            .push((proof, Fact::Le(a.clone(), b.clone(), Rc::new(says))));
+            .push((proof, Fact::Le(a.clone(), b.clone(), says)));
     }
 
     /// Both orders of a proof of `a <= b && b <= a`.

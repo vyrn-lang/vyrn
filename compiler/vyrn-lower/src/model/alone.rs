@@ -23,8 +23,8 @@ pub fn alone(ss: &[Stmt], pre: &[Poly], row: &[Site], test: usize) -> (Vec<Stmt>
     cut(only(ss, row), pre, test)
 }
 
-/// [`alone`] in pieces, one for each of the outermost rows that holds a goal:
-/// that row and what comes since the last loop or branch before it. A claim
+/// [`alone`] in pieces, one for each loop or branch that holds a goal, with what
+/// comes since the one before it, and one for the goals between two of them. A claim
 /// holds from every state its facts allow, so with the facts of what the rows
 /// before write gone, a goal shown of a piece holds of every run that gets to
 /// it. `always` is what holds of every state of a run. `None` where the one piece
@@ -39,8 +39,18 @@ pub fn pieces(
     let turns = |s: &Stmt| matches!(s, Stmt::Loop { .. } | Stmt::Ite(..));
     let (mut from, mut split, mut out) = (0, false, Vec::new());
     let mut gone = BTreeSet::new();
+    // The last row that holds a goal since `from`: its piece has every goal
+    // before it too.
+    let mut goal = None;
     for (i, s) in ss.iter().enumerate() {
         if asks(std::slice::from_ref(s)) {
+            split |= from > 0 || i + 1 < ss.len();
+            goal = Some(i);
+        }
+        if !turns(s) && i + 1 < ss.len() {
+            continue;
+        }
+        if let Some(goal) = goal.take() {
             let mut pre = pre.to_vec();
             pre.retain(|p| {
                 let mut of = BTreeSet::new();
@@ -48,13 +58,10 @@ pub fn pieces(
                 of.is_disjoint(&gone)
             });
             pre.extend_from_slice(always);
-            split |= from > 0 || i + 1 < ss.len();
-            out.push(cut(ss[from..=i].to_vec(), &pre, test));
+            out.push(cut(ss[from..=goal].to_vec(), &pre, test));
         }
-        if turns(s) {
-            ss[from..=i].iter().for_each(|s| writes(s, &mut gone));
-            from = i + 1;
-        }
+        ss[from..=i].iter().for_each(|s| writes(s, &mut gone));
+        from = i + 1;
     }
     split.then_some(out)
 }

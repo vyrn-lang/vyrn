@@ -6,10 +6,11 @@ impl<'a> Walk<'a> {
     /// `a <= b` where a fact says it, word for word or as a sum.
     pub(super) fn said_by(&mut self, a: &Val, b: &Val) -> Option<ExprId> {
         let says = b.poly.plus(&a.poly, -1);
-        let (i, p, same) = (self.facts.iter().enumerate()).find_map(|(i, (p, f))| match f {
-            Fact::Le(l, h, d) if **d == says => Some((i, *p, l.e == a.e && h.e == b.e)),
-            _ => None,
-        })?;
+        let i = *self.order_of.get(&says)?;
+        let (p, Fact::Le(l, h, _)) = &self.facts[i] else {
+            return None;
+        };
+        let (p, same) = (*p, l.e == a.e && h.e == b.e);
         match same {
             true => Some(p),
             false => self.sum(a, b, 1, &vec![(1, vec![0])], &[i], &[says]),

@@ -284,43 +284,63 @@ pub fn certificate(hs: &[Poly], g: &Poly, reach: Reach) -> Option<PCert> {
 pub(crate) fn scaled(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
     // A search asks the same elimination again on each path that reaches
     // the same premises, and each attempt of a body asks them anew.
-    type Key = (Vec<Poly>, Poly, Reach);
     thread_local! {
-        static SEEN: std::cell::RefCell<vyrn_logic::FxMap<Key, Option<(i128, PCert)>>> =
-            std::cell::RefCell::new(vyrn_logic::FxMap::default());
+        static SEEN: std::cell::RefCell<Seen> = Default::default();
     }
-    let key = (hs.to_vec(), g.clone(), reach);
-    if let Some(r) = SEEN.with(|s| s.borrow().get(&key).cloned()) {
-        return r;
-    }
-    let r = eliminated(hs, g, reach);
-    SEEN.with(|s| {
-        let mut s = s.borrow_mut();
-        if s.len() >= 1 << 14 {
-            s.clear();
+    SEEN.with_borrow_mut(|s| {
+        if s.answers.len() >= 1 << 14 {
+            *s = Seen::default();
         }
-        s.insert(key, r.clone());
-    });
-    r
+        let key: Key = (hs.iter().map(|h| s.number(h)).collect(), s.number(g), reach);
+        if let Some(r) = s.answers.get(&key) {
+            return r.clone();
+        }
+        let r = eliminated(hs, &key.0, g, reach);
+        s.answers.insert(key, r.clone());
+        r
+    })
 }
 
-/// [`scaled`], found anew.
-fn eliminated(hs: &[Poly], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
+/// A question to [`scaled`], by the numbers of its polynomials.
+type Key = (Box<[u32]>, u32, Reach);
+
+/// The questions [`scaled`] answered. Most share their premises, so each
+/// polynomial is kept once, under its number.
+#[derive(Default)]
+struct Seen {
+    numbers: vyrn_logic::FxMap<Poly, u32>,
+    answers: vyrn_logic::FxMap<Key, Option<(i128, PCert)>>,
+}
+
+impl Seen {
+    fn number(&mut self, p: &Poly) -> u32 {
+        if let Some(n) = self.numbers.get(p) {
+            return *n;
+        }
+        let n = self.numbers.len() as u32;
+        self.numbers.insert(p.clone(), n);
+        n
+    }
+}
+
+/// [`scaled`], found anew. Two premises are the same where their `numbers` are.
+fn eliminated(hs: &[Poly], numbers: &[u32], g: &Poly, reach: Reach) -> Option<(i128, PCert)> {
     let linear = reach == Reach::Linear;
     if linear && !g.linear() {
         return None;
     }
     // A premise stated twice adds only rows to the elimination.
-    let first = |i: usize| !hs[..i].contains(&hs[i]);
+    let mut met = vyrn_logic::FxSet::default();
+    let first: Vec<bool> = numbers.iter().map(|n| met.insert(*n)).collect();
     let mut ps: Vec<(Vec<usize>, Poly)> = (hs.iter().enumerate())
-        .filter(|(i, h)| first(*i) && (!linear || h.linear()))
+        .filter(|(i, h)| first[*i] && (!linear || h.linear()))
         .map(|(i, h)| (vec![i], h.clone()))
         .collect();
     if reach == Reach::Bounds {
         // A range's constant near 2^63 squared passes `i128`, and bounds
         // nothing a smaller premise does not.
         let small: Vec<usize> = (0..hs.len())
-            .filter(|&i| first(i) && hs[i].linear() && hs[i].c.abs() < 1 << 62)
+            .filter(|&i| first[i] && hs[i].linear() && hs[i].c.abs() < 1 << 62)
             .collect();
         // A product helps only where its nonlinear monomials meet those the
         // goal or a premise names, or a product so kept: no other row
@@ -1627,25 +1647,16 @@ fn candidates(
                 }
                 // An entry the loop already keeps is no candidate: the
                 // invariant would state it twice.
-                c.retain(|l| !inv.contains(l));
-                let mut seen = Vec::with_capacity(c.len());
-                c.retain(|l| match seen.contains(l) {
-                    true => false,
-                    false => {
-                        seen.push(l.clone());
-                        true
-                    }
-                });
+                let mut seen: vyrn_logic::FxSet<&Poly> = inv.iter().collect();
+                let new: Vec<bool> = c.iter().map(|l| seen.insert(l)).collect();
+                let mut new = new.into_iter();
+                c.retain(|_| new.next() == Some(true));
                 // What the loop leaves: the walk's facts at its head, what it
                 // kept in step and the test that ends it, which the next
                 // loop's turns keep where it writes none of them.
                 if whole {
                     known.retain(|l| stays(l));
-                    for l in heads.iter().cloned().chain(pairs).chain(exit(body)) {
-                        if !known.contains(&l) {
-                            known.push(l);
-                        }
-                    }
+                    learn(known, heads.iter().cloned().chain(pairs).chain(exit(body)));
                 }
                 let at = cands.len();
                 cands.push(Vec::new());
@@ -1705,15 +1716,21 @@ fn candidates(
             // What a body assumes on its way, a callee's result clause or an
             // entry fact its callers show, is known where it is assumed.
             Stmt::Assume(ps, _) if whole => {
-                for p in ps.iter().filter(|p| !p.ts.is_empty()) {
-                    if !known.contains(p) {
-                        known.push(p.clone());
-                    }
-                }
+                learn(known, ps.iter().filter(|p| !p.ts.is_empty()).cloned());
             }
             _ => {}
         }
     }
+}
+
+/// Adds each of `new` that `known` has not.
+fn learn(known: &mut Vec<Poly>, new: impl Iterator<Item = Poly>) {
+    let mut new = new.peekable();
+    if new.peek().is_none() {
+        return;
+    }
+    let mut has: vyrn_logic::FxSet<Poly> = known.iter().cloned().collect();
+    known.extend(new.filter(|p| has.insert(p.clone())));
 }
 
 /// Whether `p` is the length of an array.

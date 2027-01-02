@@ -241,7 +241,11 @@ impl<'a> Walk<'a> {
     pub(super) fn scoped<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let (facts, said) = (self.facts.len(), self.said.len());
         let out = f(self);
-        self.facts.truncate(facts);
+        for (_, f) in self.facts.drain(facts..) {
+            if let Fact::Le(.., says) = f {
+                self.order_of.remove(&says);
+            }
+        }
         self.quiet = self.quiet.min(facts);
         self.said.truncate(said);
         out
