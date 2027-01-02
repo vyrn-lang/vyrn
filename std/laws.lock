@@ -61,6 +61,7 @@ codekit	fileTree
 codekit	patchTree
 codekit	fileHref
 collections/columns	columns
+collections/slots	identityOf
 components	oneGroup
 components	looseChoices
 components	headedGroups
@@ -431,6 +432,7 @@ json/decoder	tagAt
 json/decoder	pushTag
 json/decoder	takeIssues
 json/decoder	putIssues
+json/decoder	dropIssues
 json/decoder	dString
 json/decoder	dBool
 json/decoder	dInt
@@ -967,6 +969,10 @@ validation	pushRule
 validation	pushCheck
 validation	issuesOf
 validation	fieldPath
+validation	keyPath
+validation	shownKey
+validation	mostIssues
+validation	putUnder
 validation	validators
 validation	ruleChecks
 validation	ruleLists

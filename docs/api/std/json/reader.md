@@ -202,7 +202,7 @@ and answers `false`.
 fn duplicateJsonKey(key: String) -> String
 ```
 
-The sentence that refuses `key` as a repeat.
+The sentence that refuses `key` as a repeat. It shows at most 64 bytes of it.
 
 ## refuseJsonDuplicate
 

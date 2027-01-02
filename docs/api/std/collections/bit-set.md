@@ -10,7 +10,9 @@ type BitSet = { words: Array<UInt64> }
 
 Whole numbers, each held once. It has the members of `Set<Int64>` and is faster, but its
 memory grows with the largest number and not with how many there are: a set that holds
-8,000,000 takes a megabyte. Use `Set` for numbers that are large and few.
+8,000,000 takes a megabyte, and one that holds 8,000,000,000 takes a gigabyte. Use `Set`
+for numbers that are large and few. Check a number from outside before you add it, or one
+number can take all the memory of the program.
 
 Bit `k % 64` of `words[k / 64]` says whether `k` is in the set.
 
@@ -28,7 +30,8 @@ The numbers of `xs`.
 fn BitSet.add(modify self: BitSet, k: Int64 where value >= 0) -> Bool
 ```
 
-Adds `k` and returns whether it was absent.
+Adds `k` and returns whether it was absent. A number of 17,179,869,056 or more stops
+the program, because no array has room for its bit.
 
 ## BitSet.remove
 

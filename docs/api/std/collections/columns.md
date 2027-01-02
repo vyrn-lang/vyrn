@@ -18,7 +18,8 @@ export type Body = { x: Float64, mass: Float64 }
 - `pushT(c, v)`: appends the row `v` to `c` in place. The pushes are one
   group of stores, so the rule is checked once, after the last column
   grows, and the check is proved.
-- `tAt(c, i)`: row `i` read back as a `T`.
+- `tAt(c, i)`: row `i` read back as a `T`. A column does not keep a `where` rule of
+  `T`, so a write such as `c.f[i] = v` can break it, and `tAt` then stops the program.
 
 `c.f.length` counts the rows. Because of the rule, a loop bounded by one
 column's length indexes every column with no bounds check. A walk over one
@@ -31,4 +32,5 @@ of records reads the whole row.
 fn columns(t: TypeCode, iface: ModuleInterface) -> Code
 ```
 
-Writes the column layout of the record type it annotates.
+Writes the column layout of the record type it annotates: one with a field, no type
+parameter and a name that begins with a capital letter.

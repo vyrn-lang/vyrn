@@ -16,9 +16,9 @@ fn changes(before: String, after: String) -> String {
 changed line keeps.
 
 Lines that occur once in both texts anchor the comparison, and between two anchors it is
-the shortest one (Myers, 1986). Past `mostEdits` changes between two anchors that search
-stops, and what is there counts as replaced. The result is right either way: it only
-shows more lines than it has to.
+the shortest one (Myers, 1986). Past 1,000 changes between two anchors it goes on from the
+furthest place it reached, so its time grows with the length of the texts. The result is
+right either way: it only shows more lines than it has to.
 
 ## DiffRow
 
@@ -54,7 +54,8 @@ What became of a file.
 type FileDiff = { name: String, was: String, change: FileChange, binary: Bool, oldLines: Array<String>, newLines: Array<String>, oldCut: Bool, newCut: Bool, rows: Array<DiffRow>, hunks: Array<Hunk> }
 ```
 
-One file's changes. `was` is its name before. The lines are all of a text for `fileDiff`,
+One file's changes. `was` is its name before. A file that is "added" and has another `was`
+is a copy of that one. The lines are all of a text for `fileDiff`,
 and the ones the patch shows for `patchFiles`. `binary` says that the patch shows none.
 `oldCut` and `newCut` say that the last line of a text has no newline after it.
 
@@ -98,8 +99,9 @@ fn fileDiff(name: String, before: String, after: String, around: Int64 where val
 ```
 
 The changes from the text `before` to the text `after` of the file `name`, with `around`
-lines before and after each. A file with no text before is new, and one with none after
-is deleted.
+lines before and after each. A file with no text before is "added". One with no text after
+is "modified", because its patch would delete an empty file that is still there: a program
+that deleted the file sets `change` to "deleted".
 
 ## hunksOf
 
@@ -132,7 +134,8 @@ change removes stand beside the ones it adds.
 fn withoutHunk(d: FileDiff, h: Hunk) -> String
 ```
 
-The text after the change with the rows of `h` as they were before it.
+The text after the change with the rows of `h` as they were before it. Of a patch, it is
+the lines that the patch shows.
 
 ## WordMarks
 

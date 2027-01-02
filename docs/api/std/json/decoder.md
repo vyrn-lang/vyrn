@@ -14,7 +14,8 @@ empty means the issue is already recorded. `Option<T>` cannot serve: with
 byte for byte. A refused document yields its `json.parse` Issue alone, and a
 record's Issues follow its members' declaration order, whatever the
 document's key order. Once a document has 1,000 Issues, the rest of its
-arrays and maps is read for its grammar alone.
+arrays and maps is read for its grammar alone. A path and a message show a
+long key or tag as `shownKey` does.
 
 The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 read a `Json` from `parseJson`.
@@ -116,23 +117,24 @@ fn pathAt(path: String, seg: String, idx: Int64) -> String
 ```
 
 The path of a value a decoder reads: `path` itself when `idx` is `-2`,
-`path[idx]` for an element, and `path.seg` for a member when `idx` is `-1`.
+`path[idx]` for an element, `path.seg` for a member when `idx` is `-1`, and
+`seg` as `keyPath` shows it for the entry of a map when `idx` is `-3`.
 A decoder builds it only for an Issue or for its own members, so a value
 that decodes builds no path.
 
-Every record in an array copies the array's path, and a stranger chooses the
-keys in it. So a value whose path would pass 1,000 bytes has the path of the
-nearest value around it that stays below.
+Every record in an array copies the array's path, and a stranger chooses how deep
+its arrays and maps nest. So a path of more than 1,000 bytes grows no more: what lies
+below it has that path and an ellipsis.
 
 ## full
 
 ```vyrn
-fn full(iss: Array<Issue>) -> Bool
+fn full(p: JsonReader, iss: Array<Issue>) -> Bool
 ```
 
-Whether `iss` holds as many Issues as one document may cause. The elements
-and entries that follow are then read past: a wrong one of 3 bytes causes an
-Issue for each member of its type.
+Whether the document has caused as many Issues as one may, those of
+`dropIssues` included. The elements and entries that follow are then read
+past: a wrong one of 3 bytes causes an Issue for each member of its type.
 
 ## openDoc
 
@@ -295,10 +297,19 @@ in declaration order with `putIssues`.
 ## putIssues
 
 ```vyrn
-fn putIssues(iss: modify Array<Issue>, late: Array<Issue>, a: Int64, b: Int64) -> Unit
+fn putIssues(iss: modify Array<Issue>, late: modify Array<Issue>, a: Int64, b: Int64) -> Unit
 ```
 
-Appends `late[a..b]`, end excluded, to `iss`.
+Moves `late[a..b]`, end excluded, to the end of `iss`.
+
+## dropIssues
+
+```vyrn
+fn dropIssues(p: modify JsonReader, iss: modify Array<Issue>, base: Int64) -> Unit
+```
+
+Removes `iss[base..]`, the Issues of a value another Issue stands for. They
+still count for `full`: a small object can cause a thousand.
 
 ## dString
 

@@ -40,6 +40,14 @@ A rule that may trap, as `value[0] == 'a'` may on an empty array, is checked onl
 if each rule before it holds. A rule of a record is checked if the fields it
 reads are valid, whatever the others are.
 
+An answer to a stranger has a largest size. `validate` and `fromJson` stop at about
+1,000 issues, enough for a person to see what is wrong with a large import. A path
+and a message show a key of a `Map` up to its first 64 bytes, which hold a UUID or a
+SHA-256 in hexadecimal, and then an ellipsis. Two longer keys that start alike have
+one path. `checkRules` shortens keys too, and lists every rule. A path is the names of
+fields and keys with a `.` between them, `[3]` for an element and `["a.b"]` for a key
+that is empty or has a `.` or a `[`.
+
 ## issue
 
 ```vyrn
@@ -79,6 +87,43 @@ fn fieldPath(path: String, name: String) -> String
 ```
 
 `path` and the field `name` below it.
+
+## keyPath
+
+```vyrn
+fn keyPath(path: String, key: String) -> String
+```
+
+`path` and the entry `key` of a `Map` below it, as `shownKey` shows it: `hosts.main`,
+and `hosts["a.b"]` for a key that is empty or has a `.` or a `[`. So two places never
+share a path, unless `shownKey` cuts both keys to one text.
+
+## shownKey
+
+```vyrn
+fn shownKey(key: String) -> String
+```
+
+`key` as an issue shows it: whole up to 64 bytes, and otherwise its first characters
+in at most 64 bytes and an ellipsis. The sender chooses a key, and each issue below it
+holds a copy.
+
+## mostIssues
+
+```vyrn
+fn mostIssues() -> Int64
+```
+
+How many issues a value may cause before the rest of its arrays and maps is skipped.
+
+## putUnder
+
+```vyrn
+fn putUnder(out: modify Array<RuleCheck>, start: Int64, place: String) -> Unit
+```
+
+Puts `place` before the path of each rule in `out` from `start` on. So a map builds
+no path for an entry that reports nothing.
 
 ## validators
 

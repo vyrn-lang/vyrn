@@ -19,9 +19,11 @@ and `(?'n'..)` name a group, and `(?#..)` is a comment.
 The flags `i` (ASCII case folding), `s` (`.` takes `\n` and `\r`) and `m` hold
 for the rest of a group after `(?ims-ims)`, or inside `(?ims-ims:..)`, and the
 empty pattern matches the empty string. A pattern with no backreference is a
-Thompson NFA with no backtracking, so the time is linear in the pattern size times
-the input. A search runs it as two lazy DFAs, one forward to a match's end and one
-back to its start: one table read per byte.
+Thompson NFA with no backtracking, so the time of one search is linear in the
+pattern size times the text it reads. A search runs it as two lazy DFAs, one forward
+to a match's end and one back to its start: one table read per byte. It reads on
+until no match it prefers is possible, so `count` and `replaceAll` of `a*b|a` read a
+run of `a` to its end for each `a` in it, which takes the square of its length.
 
 `\1` to `\99`, `\gN` and `\g{N}` refer to a group by number, `\g{-N}` to the Nth
 group opened before it, and `\k<n>`, `\k'n'`, `\k{n}` and `(?P=n)` by name. A
@@ -33,8 +35,8 @@ makes it possessive, an atomic group around it. A search of a pattern with a
 backreference, an atomic group or a possessive repeat backtracks from each
 offset in turn, which takes time exponential in the pattern in the worst case,
 so one call of `find`, `count`, `replaceAll` or `captures` takes at most
-1000000 steps and 1000 more per byte of the haystack, and past them it traps
-with `a backtracking pattern ran past its step budget of N steps`. A repeat
+1000000 steps and 1000 more per byte of the haystack, where 8 bytes a
+backreference compares are one step, and past them it traps with `a backtracking pattern ran past its step budget of N steps`. A repeat
 that comes back to its loop at the offset it left it ends there, as a thread
 the NFA drops.
 
@@ -44,9 +46,9 @@ or a line's under `m`; `\A` and `\z` are the text's ends, and `\Z` is the end
 or a final `\n`. `\b` is a word boundary and `\B` any other position, `\<` and
 `\b{start}` a word's start, `\>` and `\b{end}` its end, and `\b{start-half}` and
 `\b{end-half}` the side of each that is not a word character. A search of a pattern
-with an assertion first runs one pass per lookaround body over the text, and then
-the NFA, not the lazy DFAs: the time stays linear. A capturing group inside a
-lookaround is refused.
+with an assertion steps the NFA, not the lazy DFAs, beside one pass per lookaround
+body over the text the search reads: the time stays linear. A capturing group inside
+a lookaround is refused.
 
 `captures` gives a match's groups, numbered from 1 in the order of their `(`;
 `(?:..)` and `(?i:..)` do not count. `group` and `named` read one.
@@ -110,8 +112,9 @@ often: the whole cost of a pattern is paid here.
 fn Regex.find(self: Regex, hay: String, from: Int64 = 0) -> Option<Match>
 ```
 
-The first match at or after `from`, or `None`. It reads `hay` from `from` to the
-match's end, and back to its start.
+The first match at or after `from`, or `None`. A match starts at a character, so a
+`from` inside one searches from the next. It reads `hay` from there to the match's
+end, and back to its start.
 
 ## Regex.count
 
@@ -120,7 +123,9 @@ fn Regex.count(self: Regex, hay: String) -> Int64
 ```
 
 How many non-overlapping matches there are in `hay`: `aa` in `aaa` is one. An
-empty match advances by one byte.
+empty match advances by one character. Each match is a search of its own, so a
+pattern that reads far past its matches, as `a*b|a` does, takes the square of the
+time.
 
 ## Regex.replaceAll
 

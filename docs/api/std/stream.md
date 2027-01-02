@@ -106,11 +106,12 @@ holds one box. Wrap an endless side in `take` first.
 ## Kept
 
 ```vyrn
-type Kept = { at: Int64 }
+type Kept = { cursor: Cursor }
 ```
 
 A stream of text that module state may hold, which no must-use value may be:
-the address of its box. `keptEnd` owes it the close.
+a cursor with the stream behind it. `keptEnd` owes it the close. Every copy is
+dead after that, and a use of one stops the program.
 
 ## keep
 

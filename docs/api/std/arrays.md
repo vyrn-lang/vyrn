@@ -70,8 +70,8 @@ impl Traverse for Array<_>
 Applies `f` to every element and collects the results inside `G`:
 `G.zipWith` decides how two results combine, so a traverse into
 `Option` yields `None` if any result is `None`, and one into
-`Validation` gathers every `Issue`. A lambda reads its arguments, so
-each step copies the results so far: quadratic in the length.
+`Validation` gathers every `Issue`. `f` runs once for each element, in
+order. The results are copied about `log2 n` times.
 
 ## Mappable for BoundedArray<_, N>
 
@@ -151,8 +151,9 @@ fn Array.sortWith<T>(self: Array<T>, cmp: fn(T, T) -> Int64) -> Array<T>
 ```
 
 A stable sorted copy, ordered by a comparator: negative puts `a` before `b`,
-positive after, zero keeps arrival order. A merge sort: about `n log2 n`
-calls of `cmp`, and `n - 1` if `self` is in order.
+positive after, zero keeps arrival order. Compare with `<` and answer -1, 0 or
+1: a difference `a - b` wraps for numbers far apart and then has the wrong sign.
+A merge sort: about `n log2 n` calls of `cmp`, and `n - 1` if `self` is in order.
 
 ## Array.sortBy
 
@@ -161,7 +162,9 @@ fn Array.sortBy<T, K>(self: Array<T>, key: fn(T) -> K) -> Array<T>
 ```
 
 A stable sorted copy, ascending by a key of any ordered type. `key`
-runs once per element; the sort is `sortWith`'s.
+runs once per element; the sort is `sortWith`'s. For the largest first, call
+`reversed` on the result: a key `-x` is wrong for the smallest `Int64`, which has
+no opposite.
 
 ## Array.slice
 

@@ -15,3 +15,4 @@ summary: allocating rows 1 (0 in loops), growing rows 0 (0 in loops), copies 0 (
   viaFirst: trap-free: no, it calls `first` at line 44, which is not trap-free; kernel: yes, emulated Int64
   doubled: trap-free: no, it matches a pattern that backtracks at line 48; kernel: no, it matches a pattern that backtracks at line 48
   main: trap-free: no, it calls `fails` at line 53, which is not trap-free; kernel: no, its effect set is alloc, write-output, extern, trap
+  Option.eq: trap-free: yes; kernel: no, `self` is Option<Bool>, no integer, Float32, Bool, record of them or read array of either

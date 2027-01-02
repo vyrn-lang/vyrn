@@ -46,7 +46,8 @@ fn base64Decode(s: String) -> Option<String>
 
 Base64 text back to a `String`; `None` unless the length is a multiple of four,
 every digit is in the alphabet, padding is `=` or `==` in the final group only,
-and the bytes are valid UTF-8.
+the bits that the padding cuts off are zero (so `QR==` is no second way to write
+`QQ==`), and the bytes are valid UTF-8.
 
 ## base64DecodeBytes
 
@@ -71,8 +72,8 @@ and `_` for `+` and `/`, and no padding (RFC 4648 section 5).
 fn base64UrlDecode(s: String) -> Option<Array<UInt8>>
 ```
 
-The bytes `base64UrlEncode` wrote as `s`; `None` on any other digit, padding
-included, or an impossible length.
+The bytes `base64UrlEncode` wrote as `s`; `None` for any text it does not write:
+another digit, padding, an impossible length, or bits after the last byte.
 
 ## urlEncode
 
