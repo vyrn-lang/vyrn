@@ -76,17 +76,17 @@ fn parsed(text: String) -> Result<Map<String, String>, String> {
             if v.next < 0 {
                 return Err("line \{start}: the quote is not closed")
             }
-            let rest = blanks(text, v.next)
-            if rest < text.byteLength
-                    && text[rest] != '\n'
-                    && text[rest] != '#' {
-                return Err("line \{start}: text after the closing quote")
-            }
             while at < v.next {
                 if text[at] == '\n' {
                     row = row + 1
                 }
                 at = at + 1
+            }
+            let rest = blanks(text, v.next)
+            if rest < text.byteLength
+                    && text[rest] != '\n'
+                    && text[rest] != '#' {
+                return Err("line \{row}: text after the closing quote")
             }
             out[name] = consume v.text
         }
@@ -234,6 +234,7 @@ test "a line that sets nothing is refused by its number" {
     assertEq(told("1A=1"), "line 1: expected `NAME=value`")
     assertEq(told("A=\"x\ny\"\nB='open\n"), "line 3: the quote is not closed")
     assertEq(told("A='x' y"), "line 1: text after the closing quote")
+    assertEq(told("A='x\n\nx' y"), "line 3: text after the closing quote")
     assert(match readEnvFile("no/such.env") {
         Ok(_) => false,
         Err(_) => true,
