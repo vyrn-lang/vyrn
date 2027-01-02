@@ -947,7 +947,9 @@ fn vhElemRules(
         // sec/blank-target. Browsers imply `noopener`; the rule is about the
         // referrer the new document receives.
         if a.name.text == "target" && vyxDyn(a) == false && v.text == "_blank" {
-            if vhValue(attrs, "rel").toAsciiLower().contains("noreferrer") == false {
+            // What a `:rel` gives is known only when the page renders.
+            if attrs.any(x -> vyxDyn(x) && x.name.text == "rel") == false
+                    && vhValue(attrs, "rel").toAsciiLower().contains("noreferrer") == false {
                 out.push(vhFound(
                     src,
                     v.at,
@@ -1696,6 +1698,9 @@ test "target=_blank without noreferrer fires" {
         ) == false,
     )
     assert(fires("<a href=\"/x\" target=\"_self\">x</a>", "sec/blank-target") == false)
+    assert(
+        fires("<a href=\"/x\" target=\"_blank\" :rel=\"r\">x</a>", "sec/blank-target") == false,
+    )
 }
 
 test "an empty control fires; content or an aria-label names it" {
