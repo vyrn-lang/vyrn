@@ -1818,15 +1818,15 @@ fn readFileBytesGenAt(path: Addr) -> Result<Int64, Int64> {
     return Ok(Int64(UAddr(buf)))
 }
 
-/// `write_file_bytes`: the only file writer. Creates the file, truncates it or
-/// with `append` starts at its end, and writes every byte; `Ok` carries 1 (`true`). The descriptor is closed on every path, and a
-/// failed close fails the write.
-fn writeBytesAt(path: Addr, p: Addr, n: Addr, append: Bool) -> Result<Int64, Int64> {
-    let fd = if append { openAt(path, 1, 64, 1) } else { openAt(path, 9, 64, 0) }
+/// `write_file_bytes`: the only file writer. Opens the file with `oflags` and
+/// `fdFlags` and writes every byte; `Ok` carries 1 (`true`). The descriptor is
+/// closed on every path, and a failed close fails the write.
+fn writeBytesAt(path: Addr, b: Addr, oflags: Int32, fdFlags: Int32) -> Result<Int64, Int64> {
+    let fd = openAt(path, oflags, 64, fdFlags)
     if fd < 0 {
         return failed()
     }
-    let wst = writeAll(fd, p, n)
+    let wst = writeAll(fd, b + 16, Addr(load64At(b, "Array.len")))
     let cst = fdClose(fd)
     if (cst | wst) != 0 {
         return Err(Int64(if wst != 0 { wst } else { cst }))
@@ -1834,16 +1834,14 @@ fn writeBytesAt(path: Addr, p: Addr, n: Addr, append: Bool) -> Result<Int64, Int
     return Ok(1)
 }
 
-/// `std/files`'s `writeFile`: the array's elements and length.
-export fn writeFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
-    let h = addr(b)
-    return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), false))
-}
-
-/// `std/files`'s `appendFile`.
-export fn appendFileBytesV(path: String, b: Array<UInt8>) -> Result<Bool, Int64> {
-    let h = addr(b)
-    return adopt(writeBytesAt(addr(path), h + 16, Addr(load64At(h, "Array.len")), true))
+/// `std/files`'s `writeBytes`.
+export fn writeFileBytesV(
+    path: String,
+    b: Array<UInt8>,
+    oflags: Int32,
+    fdFlags: Int32,
+) -> Result<Bool, Int64> {
+    return adopt(writeBytesAt(addr(path), addr(b), oflags, fdFlags))
 }
 
 /// `writeStdout(bytes)`: `print` for bytes, through the same buffered writer.

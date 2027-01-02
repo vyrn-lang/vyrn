@@ -609,6 +609,53 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
     leave(code);
 }
 
+#ifndef _WIN32
+/* The files `path_open` created with OFLAGS_EXCL, which WASI gives no mode: each
+   is a temp that only its owner reads. `path_rename` gives it the mode of the
+   file it replaces, or the usual one. The twin is `Wasi::temps` in `wasi.rs`.
+   A new file on Windows has the rights of its directory, and a temp too. */
+static char** g_temps;
+static size_t g_ntemps;
+
+static int temp_new(const char* name) {
+    char** all = realloc(g_temps, (g_ntemps + 1) * sizeof *g_temps);
+    if (!all) return 0;
+    g_temps = all;
+    char* own = malloc(strlen(name) + 1);
+    if (!own) return 0;
+    strcpy(own, name);
+    g_temps[g_ntemps++] = own;
+    return 1;
+}
+
+/* Whether `name` is a temp, which it is no longer after this. */
+static int temp_take(const char* name) {
+    for (size_t i = 0; i < g_ntemps; i++) {
+        if (strcmp(g_temps[i], name) != 0) continue;
+        free(g_temps[i]);
+        g_temps[i] = g_temps[--g_ntemps];
+        return 1;
+    }
+    return 0;
+}
+
+/* Gives the temp `from` the mode it has to have at `to`. */
+static int temp_mode(const char* from, const char* to) {
+    struct stat st;
+    mode_t mode;
+    if (stat(to, &st) == 0) {
+        mode = st.st_mode & 0777;
+    } else {
+        /* The mask can only be read by a write. 077 in between takes rights from
+           a file another thread creates, and gives none. */
+        mode_t mask = umask(077);
+        umask(mask);
+        mode = 0666 & ~mask;
+    }
+    return chmod(from, mode);
+}
+#endif
+
 uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__preview1* w,
                                                 uint32_t dirfd, uint32_t dirflags,
                                                 guest path, uint32_t path_len,
@@ -649,9 +696,21 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
     if (oflags & OFLAGS_CREAT) flags |= O_CREAT;
     if (oflags & OFLAGS_EXCL) flags |= O_CREAT | O_EXCL;
     if (oflags & OFLAGS_TRUNC) flags |= O_TRUNC;
-    int fd = vh_open(name, flags | VH_BINARY, 0666);
+#ifdef _WIN32
+    int mode = 0666;
+#else
+    int mode = oflags & OFLAGS_EXCL ? 0600 : 0666;
+#endif
+    int fd = vh_open(name, flags | VH_BINARY, mode);
+    int failed = fd < 0 ? wasi_errno(errno) : E_SUCCESS;
+#ifndef _WIN32
+    if (fd >= 0 && (oflags & OFLAGS_EXCL) && !temp_new(name)) {
+        vh_close(fd);
+        failed = E_IO;
+    }
+#endif
     free(name);
-    if (fd < 0) return wasi_errno(errno);
+    if (failed) return failed;
     uint32_t g = desc_new();
     g_desc[g - (PREOPEN_FD + 1)].kind = 1;
     g_desc[g - (PREOPEN_FD + 1)].fd = fd;
@@ -683,7 +742,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
                                                                         : E_IO;
         }
 #else
-        rc = rename(from, to) == 0 ? E_SUCCESS : wasi_errno(errno);
+        rc = temp_take(from) && temp_mode(from, to) != 0 ? wasi_errno(errno)
+           : rename(from, to) == 0                       ? E_SUCCESS
+                                                         : wasi_errno(errno);
 #endif
     }
     free(from);
