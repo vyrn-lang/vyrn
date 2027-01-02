@@ -9479,12 +9479,32 @@ fn link(
 /// or a cut body holds ([`crate::prelude::TYPE_HOME_FNS`]). A dot call whose
 /// receiver's syntax fixes another home's type ([`Keys::receiver`]) links
 /// only that home, because a home implements only its own types.
+/// A bound on a type parameter asks for an impl that no name in the program may
+/// spell: `xs.traverse(f)` needs the `Zip` of whatever `f` returns. So a bound of a
+/// declared function, or of a protocol member that a home answers, links each home
+/// that implements the protocol ([`crate::prelude::implementers`]).
 fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
     let mut heads = Vec::new();
     let keys = Keys::declared(modules);
     let homed = |k: &str| crate::prelude::TYPE_HOMES.iter().any(|(t, _)| *t == k);
+    let link = |t: &'static str, heads: &mut Vec<&'static str>| {
+        if !heads.contains(&t) {
+            heads.push(t);
+        }
+    };
+    let ask = |bound: &str, heads: &mut Vec<&'static str>| {
+        crate::prelude::implementers(bound).for_each(|t| link(t, heads));
+    };
     for m in modules {
         let p = &m.program;
+        // A member of a prelude protocol asks where it is called, below.
+        let given = |n: &str| crate::prelude::protocol_named(&p.protocols, n).is_some();
+        let own = |f: &&Function| !f.name.split_once('$').is_some_and(|(n, _)| given(n));
+        for b in (p.functions.iter().filter(own)).flat_map(|f| f.type_bounds.values().flatten()) {
+            if given(&b.protocol) {
+                ask(&b.protocol, &mut heads);
+            }
+        }
         let fns = (p.functions.iter())
             .chain(
                 p.impls
@@ -9529,6 +9549,7 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                 });
                 k.as_ref().map(|k| k.as_deref() != Some(t))
             };
+            let asks = crate::prelude::member_bounds(name).next().is_some();
             for (t, _) in crate::prelude::TYPE_HOMES {
                 let owns = || {
                     crate::prelude::TYPE_HOME_FNS
@@ -9536,8 +9557,9 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
                         .is_ok()
                         && other(t) != Some(true)
                 };
-                if !heads.contains(t) && (head == Some(*t) || owns()) {
-                    heads.push(*t);
+                if (asks || !heads.contains(t)) && (head == Some(*t) || owns()) {
+                    link(t, &mut heads);
+                    crate::prelude::member_bounds(name).for_each(|b| ask(b, &mut heads));
                 }
             }
             true
@@ -9555,9 +9577,8 @@ fn home_mentions(modules: &[Module]) -> Vec<&'static str> {
         for (of, f) in dotted {
             let answers = |(t, g): &&(&str, &str)| *g == f && (of.is_empty() || *t == of);
             for (t, _) in crate::prelude::TYPE_HOME_FNS.iter().filter(answers) {
-                if !heads.contains(t) {
-                    heads.push(*t);
-                }
+                link(t, &mut heads);
+                crate::prelude::member_bounds(f).for_each(|b| ask(b, &mut heads));
             }
         }
     }
