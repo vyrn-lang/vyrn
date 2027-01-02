@@ -183,7 +183,8 @@ async function foreignLibraries(module, hooks, host) {
       libraries[name] = load ? await load({ ...host, named: hooks[name] }) : {};
     }
     k = past(past(k + 4)) + 1;
-    out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => 0);
+    // `false` becomes the 0 of every number, a `BigInt` too.
+    out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => false);
   }
   return out;
 }

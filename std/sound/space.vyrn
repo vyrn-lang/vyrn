@@ -1,0 +1,218 @@
+/// The rooms, walls and doors that a mixer of `std/sound` sends its sounds through.
+///
+/// A program lists what stands in its world and of what material it is. `mixer.goThrough(space)` then
+/// sends rays from the listener's head. They find how each sound arrives: straight, around a corner,
+/// through a door or through a wall, and how long it echoes. No room is described as such.
+///
+/// ```vyrn
+/// import { Box } from "std/geometry"
+/// import { Turn, pose } from "std/graphics/pose"
+/// import { Mixer } from "std/sound"
+/// import { SoundMaterial, Solid, Space } from "std/sound/space"
+///
+/// fn enter(mixer: modify Mixer) -> Solid {
+///     let mut space = Space.of()
+///     space.add(Box { low: [-5.0, -0.2, 0.0], high: [5.0, 0.0, 8.0] }, SoundMaterial.wood())
+///     space.add(Box { low: [-5.0, 0.0, 8.0], high: [0.0, 3.0, 8.2] }, SoundMaterial.brick())
+///     let door = space.add(
+///         Box { low: [0.0, 0.0, 0.0], high: [1.0, 2.1, 0.05] },
+///         SoundMaterial.wood(),
+///         pose([0.0, 0.0, 8.0]),
+///     )
+///     mixer.goThrough(space)
+///     return door
+/// }
+///
+/// fn open(mixer: modify Mixer, door: Solid) {
+///     mixer.moveSolid(door, pose([0.0, 0.0, 8.0], Turn.around([0.0, 1.0, 0.0], 90.0)))
+/// }
+/// ```
+///
+/// Places are meters, as for the mixer. Simple shapes are enough: a wall is a box, and a chair is not
+/// heard. The mixer looks around 20 times a second, so a door is heard to open a moment after it does.
+
+import { assert, panic } from "std/assert"
+import { Ball, Box, Capsule, Hit, Ray, Shape, Triangle, ray } from "std/geometry"
+import { Pose, Turn, pose } from "std/graphics/pose"
+import { Vec3 } from "std/graphics/vector"
+import { isNone } from "std/option"
+
+/// The share of a sound's energy for low, middle and high tones: 250 Hz, 1 kHz and 4 kHz. `soak` is what
+/// a surface takes at each bounce, and `pass` what comes through to the other side.
+export type SoundMaterial = { export soak: Vec3, export pass: Vec3 }
+
+/// Typical values of tables for building. A material of a program's own is as good.
+impl SoundMaterial {
+    fn concrete() -> SoundMaterial {
+        return SoundMaterial { soak: [0.01, 0.02, 0.04], pass: [0.0001, 0.00001, 0.000001] }
+    }
+
+    fn brick() -> SoundMaterial {
+        return SoundMaterial { soak: [0.03, 0.04, 0.07], pass: [0.0001, 0.00002, 0.000002] }
+    }
+
+    fn plaster() -> SoundMaterial {
+        return SoundMaterial { soak: [0.1, 0.05, 0.09], pass: [0.003, 0.0002, 0.00005] }
+    }
+
+    fn wood() -> SoundMaterial {
+        return SoundMaterial { soak: [0.12, 0.08, 0.08], pass: [0.01, 0.003, 0.001] }
+    }
+
+    fn carpet() -> SoundMaterial {
+        return SoundMaterial { soak: [0.1, 0.37, 0.65], pass: [0.01, 0.003, 0.001] }
+    }
+
+    fn curtain() -> SoundMaterial {
+        return SoundMaterial { soak: [0.3, 0.7, 0.65], pass: [0.5, 0.3, 0.1] }
+    }
+
+    fn grass() -> SoundMaterial {
+        return SoundMaterial { soak: [0.15, 0.5, 0.7], pass: [0.0, 0.0, 0.0] }
+    }
+}
+
+/// A shape that stands in a space. Triangles are the surface of a closed body: their normals point out of it.
+export type SolidShape =
+    Box<Float32, 3> | Ball<Float32, 3> | Capsule<Float32, 3> | Triangle<Float32>
+
+/// A solid of a space, to move it with `mixer.moveSolid`.
+export type Solid = { export n: Int64 }
+
+/// What stands in the world.
+export type Space = { export walls: Array<Wall> }
+
+impl Space {
+    /// A space with nothing in it: sounds go straight and nothing echoes.
+    fn of() -> Space { return Space { walls: [] } }
+
+    /// Adds a solid. Its shape is turned and moved by `at`, so a door is a box with its hinge at 0.
+    fn add(
+        modify self,
+        form: consume SolidShape,
+        of: SoundMaterial,
+        at: Pose = pose([0.0, 0.0, 0.0])
+    ) -> Solid {
+        self.walls.push(Wall { body: Body.of(form, at), of: of })
+        return Solid { n: self.walls.length - 1 }
+    }
+}
+
+export to "std/sound", "std/sound/rays" type Wall = { export body: Body, export of: SoundMaterial }
+
+/// A form where it stands.
+export to "std/sound", "std/sound/rays" type Body = {
+    form: SolidShape,
+    at: Pose,
+    /// The form as it is moved by `at`, which is where it stands unless it is turned.
+    there: SolidShape,
+    turned: Bool,
+    box: Box<Float32, 3>,
+}
+
+impl Body {
+    fn of(form: consume SolidShape, at: Pose) -> Body {
+        let turned = at.turn.axis().length() > 0.000001
+        let whole = formBounds(form)
+        let mut box = Box.around(at.point(whole.low))
+        for k in 1..8 {
+            let corner: Vec3 = [
+                if k & 1 == 0 { whole.low.x } else { whole.high.x },
+                if k & 2 == 0 { whole.low.y } else { whole.high.y },
+                if k & 4 == 0 { whole.low.z } else { whole.high.z },
+            ]
+            box = box.with(Box.around(at.point(corner)))
+        }
+        return Body { form: form, at: at, there: formMoved(form, at.at), turned: turned, box: box }
+    }
+
+    /// The same form at another place.
+    fn moved(self, at: Pose) -> Body { return Body.of(self.form.copy(), at) }
+}
+
+impl Shape for Body {
+    type Number = Float32
+    type Size = 3
+
+    fn nearest(self, p: Vec3) -> Vec3 {
+        return self.at.point(formNearest(self.form, self.at.local(p)))
+    }
+
+    fn hit(self, by: Ray<Float32, 3>) -> Option<Hit<Float32, 3>> {
+        if !self.turned {
+            return formHit(self.there, by)
+        }
+        let way = self.at.turn.back().apply(by.direction())
+        let Some(met) = formHit(self.form, ray(self.at.local(by.at(0.0)), way)) else {
+            return None
+        }
+        return Some(Hit {
+            distance: met.distance,
+            at: self.at.point(met.at),
+            normal: self.at.turn.apply(met.normal),
+        })
+    }
+
+    fn bounds(self) -> Box<Float32, 3> { return self.box }
+}
+
+fn formMoved(form: SolidShape, by: Vec3) -> SolidShape {
+    return match form {
+        Box(low, high) => Box { low: low + by, high: high + by },
+        Ball(at, radius) => Ball { at: at + by, radius: radius },
+        Capsule(a, b, radius) => Capsule { a: a + by, b: b + by, radius: radius },
+        Triangle(a, b, c) => Triangle { a: a + by, b: b + by, c: c + by },
+    }
+}
+
+fn formNearest(form: SolidShape, p: Vec3) -> Vec3 {
+    return match form {
+        Box(low, high) => Box { low: low, high: high }.nearest(p),
+        Ball(at, radius) => Ball { at: at, radius: radius }.nearest(p),
+        Capsule(a, b, radius) => Capsule { a: a, b: b, radius: radius }.nearest(p),
+        Triangle(a, b, c) => Triangle { a: a, b: b, c: c }.nearest(p),
+    }
+}
+
+fn formHit(form: SolidShape, by: Ray<Float32, 3>) -> Option<Hit<Float32, 3>> {
+    return match form {
+        Box(low, high) => Box { low: low, high: high }.hit(by),
+        Ball(at, radius) => Ball { at: at, radius: radius }.hit(by),
+        Capsule(a, b, radius) => Capsule { a: a, b: b, radius: radius }.hit(by),
+        Triangle(a, b, c) => Triangle { a: a, b: b, c: c }.hit(by),
+    }
+}
+
+fn formBounds(form: SolidShape) -> Box<Float32, 3> {
+    return match form {
+        Box(low, high) => Box { low: low, high: high },
+        Ball(at, radius) => Ball { at: at, radius: radius }.bounds(),
+        Capsule(a, b, radius) => Capsule { a: a, b: b, radius: radius }.bounds(),
+        Triangle(a, b, c) => Triangle { a: a, b: b, c: c }.bounds(),
+    }
+}
+
+test "a solid is met where it stands, turned or not" {
+    let box: Box<Float32, 3> = Box { low: [0.0, 0.0, 0.0], high: [2.0, 2.0, 0.1] }
+    let ball: Ball<Float32, 3> = Ball { at: [1.0, 1.0, 0.0], radius: 0.5 }
+    let pill: Capsule<Float32, 3> = Capsule { a: [1.0, 0.0, 0.0], b: [1.0, 2.0, 0.0], radius: 0.5 }
+    let flat: Triangle<Float32> = Triangle {
+        a: [0.0, 0.0, 0.0],
+        b: [1.0, 2.0, 0.0],
+        c: [2.0, 0.0, 0.0],
+    }
+    let forms: Array<(SolidShape, Float32)> = [(box, 5.0), (ball, 4.5), (pill, 4.5), (flat, 5.0)]
+    for (form, far) in forms {
+        // Straight ahead, and then a quarter to the left.
+        let ahead = Body.of(form.copy(), pose([-1.0, 0.0, 5.0]))
+        let Some(met) = ahead.hit(ray([0.0, 1.0, 0.0], [0.0, 0.0, 1.0])) else { panic("missed") }
+        assert(near(met.distance, far) && near(met.normal.z, -1.0))
+        let aside = ahead.moved(pose([5.0, 0.0, 1.0], Turn.around([0.0, 1.0, 0.0], 90.0)))
+        let Some(other) = aside.hit(ray([0.0, 1.0, 0.0], [1.0, 0.0, 0.0])) else { panic("missed") }
+        assert(near(other.distance, far) && near(other.normal.x, -1.0))
+        assert(aside.bounds().grown(0.01).holds(other.at))
+        assert(isNone(aside.hit(ray([0.0, 1.0, 0.0], [0.0, 0.0, 1.0]))))
+    }
+}
+
+fn near(a: Float32, b: Float32) -> Bool { return a - b < 0.001 && b - a < 0.001 }

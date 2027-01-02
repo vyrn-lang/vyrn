@@ -2580,6 +2580,35 @@ impl Regex {
         return nextMatch(self, raw, from, se)
     }
 
+    /// A text the pattern matches, for a test. `pick(n)` chooses one of `n` ways to go on, a
+    /// number from 0 to `n - 1`, and 0 leads to the shortest text. A pattern with an
+    /// assertion, a backreference or an atomic group may not match the text: test it.
+    fn example(self, pick: fn(Int64) -> Int64) -> String {
+        let p = self.fwd
+        let far = stepsToEnd(p)
+        let mut out: Array<UInt8> = []
+        let mut pc = patternStart(self)
+        let mut left = exampleSteps
+        while pc >= 0 && pc < p.op.length && p.op[pc] != opMatch {
+            left -= 1
+            if p.op[pc] == opSplit {
+                let near = if far[p.a[pc]] <= far[p.b[pc]] { p.a[pc] } else { p.b[pc] }
+                let other = p.a[pc] + p.b[pc] - near
+                pc = if left > 0 && pick(2) == 1 { other } else { near }
+            } else {
+                if p.op[pc] == opClass {
+                    let options = bytesOf(p.cls[pc])
+                    if options.length == 0 {
+                        break
+                    }
+                    out.push(options[pick(options.length)])
+                }
+                pc = p.b[pc]
+            }
+        }
+        return String.fromBytesOr(out, "")
+    }
+
     /// How many non-overlapping matches there are in `hay`: `aa` in `aaa` is one. An
     /// empty match advances by one byte.
     fn count(self, hay: String) -> Int64 {
@@ -2672,6 +2701,66 @@ impl Captures {
 fn patternStart(re: Regex) -> Int64 {
     let p = re.fwd
     return if p.start >= 0 && p.start < p.a.length { p.a[p.start] } else { 0 - 1 }
+}
+
+/// The steps of an example after which it takes the shortest way to its end.
+let exampleSteps = 400
+
+/// How far each pc is from a match: 1 for an instruction, and 8 for one that takes a byte.
+/// The nearer way is strictly nearer at each step, so following it ends.
+fn stepsToEnd(p: Program) -> Array<Int64> {
+    let none = p.op.length * 8 + 1
+    let mut far: Array<Int64> = []
+    for o in p.op {
+        far.push(if o == opMatch { 0 } else { none })
+    }
+    let mut moved = true
+    while moved {
+        moved = false
+        let mut pc = p.op.length - 1
+        while pc >= 0 {
+            let mut d = far[pc]
+            if p.op[pc] != opMatch {
+                let step = if p.op[pc] == opClass { 8 } else { 1 }
+                if p.b[pc] >= 0 && p.b[pc] < far.length && far[p.b[pc]] + step < d {
+                    d = far[p.b[pc]] + step
+                }
+                if p.op[pc] == opSplit
+                        && p.a[pc] >= 0
+                        && p.a[pc] < far.length
+                        && far[p.a[pc]] + 1 < d {
+                    d = far[p.a[pc]] + 1
+                }
+            }
+            if d < far[pc] {
+                far[pc] = d
+                moved = true
+            }
+            pc -= 1
+        }
+    }
+    return far
+}
+
+/// The bytes of `s`, letters and digits first and then the others that print.
+fn bytesOf(s: ByteSet) -> Array<UInt8> {
+    let mut out: Array<UInt8> = []
+    let mut seen = noBytes()
+    for from in [97, 48, 65, 32, 0] {
+        let to = match from {
+            48 => 57,
+            32 => 126,
+            0 => 255,
+            _ => from + 25,
+        }
+        for c in from..to + 1 {
+            if hasByte(s, c) && !hasByte(seen, c) {
+                addByte(seen, c)
+                out.push(UInt8(c))
+            }
+        }
+    }
+    return out
 }
 
 /// The group spans of the match `m` of `re`: a Thompson simulation from its start
@@ -3813,5 +3902,18 @@ test "a backtracking search of a regular pattern finds what the NFA finds" {
             from = from + 1
         }
         round = round + 1
+    }
+}
+
+test "an example matches its pattern, the shortest one first" {
+    for p in ["^a+b$", "^[a-z]{2,4}-\\d+$", "^(x|yz)*é?$", "^[^a-c]$"] {
+        let re = match Regex.compile(p) {
+            Ok(r) => r,
+            Err(w) => panic("compile: \{w}"),
+        }
+        let least = re.example(n -> 0)
+        let most = re.example(n -> n - 1)
+        assertEq(re.count(least) + re.count(most), 2)
+        assert(least.byteLength <= most.byteLength)
     }
 }

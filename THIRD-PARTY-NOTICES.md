@@ -160,6 +160,19 @@ transforms, are those of [minimp3](https://github.com/lieff/minimp3).
     worldwide. This software is distributed without any warranty.
     See <http://creativecommons.org/publicdomain/zero/1.0/>.
 
+## MIT KEMAR recordings of ears
+
+`std/sound/ears.txt` is made from the head-related transfer functions of a KEMAR
+dummy head, measured by Bill Gardner and Keith Martin at the MIT Media Lab. A
+program that plays sounds at places carries them.
+
+    This data is Copyright 1994 by the MIT Media Laboratory. It is provided free
+    with no restrictions on use, provided the authors are cited when the data is
+    used in any research or commercial application.
+
+    Bill Gardner <billg@media.mit.edu>
+    Keith Martin <kdm@media.mit.edu>
+
 ## The fox of examples/fox
 
 `examples/fox/fox.glb` is the model Fox of Khronos' glTF sample assets

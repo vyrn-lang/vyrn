@@ -1,0 +1,19 @@
+import { print } from "std/io"
+
+protocol Greet {
+    fn greet(self) -> String
+}
+
+type Pet = { n: Int64 }
+
+impl Greet for Pet {
+    fn greet() -> String {
+        return "woof"
+    }
+}
+
+fn main() -> Int64 {
+    let pet = Pet { n: 1 }
+    print(pet.greet())
+    return 0
+}

@@ -37,8 +37,11 @@ Each item was checked against main at cbe254f on 2026-12-17, with `vyrn` built f
 
 - A difference with a lower bound is not exact for `Int64`. Open: `fn f(n: Pos) -> Nat { return Nat(n - 1) }`, with `Pos` `value > 0` and `Nat` `value >= 0`, keeps the check: `vyrn why --cost` says "`n` is a parameter, so the function cannot know what its callers pass". `x - c`, with `c > 0`, is exact where the lower bound shows `x >= MIN + c`; no upper bound is needed. `x + c` is symmetric.
 
+- The proofs of a long function take seconds. Open: `compiler/vyrn-cli/tests/fuzzing` writes a `main` of about 100 lines with nested `if`, `for` and `while` over one array that takes up to 3.4 s to compile, in `bodyproof::Walk::path`, and 0.1 s with `VYRN_CHECKS=keep`.
+
 ## Lowering
 
+- A binding of a union of values with rules cannot start from a call that returns one member. Open: with `type Soft = "soft"`, `type Solid = "solid"`, `type Kind = Soft | Solid` and `fn one() -> Soft`, `let x: Kind = one()` in a `match` arm passes `vyrn check`, and `vyrn run` says "direct backend: no lowering for the body". `let x: String = one()` runs.
 - A generic refinement type. Open: `type NonEmpty<T> = Array<T> where value.length > 0` is refused with "`NonEmpty` is a refinement type, so it takes no type parameter `T`". `ctor::constructors` writes the check of a generic record alone.
 - A plain record as a field of a generic record with a rule. Open: with `type Two<T> = { a: T, n: Int64 } where n <= 3`, `type Plain = { a: String, n: Int64 }` and `type Box = { two: Two<String> }`, `Box { two: p }` for a `p: Plain` is refused with "expected Two<String>, found Plain". It is accepted, and its rule checked at run time, where `Two` takes no parameter, and `f(p)` for a `Two<String>` parameter is accepted in both.
 - An operator coerces no variable into a refinement operand. Open: with `type Pos = Int64 where value > 0` and `impl Mul for M { fn mul(self, k: Pos) -> M { .. } }` as `M`'s one impl, `m.mul(n)` for an `n: Int64` checks `n` at run time as any argument, and `m * n` is refused with "no `impl Mul for M` takes Int64". A literal works in both. `Checker::read_literal` is where the operand would be read; the core then has to check it where it lowers the operator.

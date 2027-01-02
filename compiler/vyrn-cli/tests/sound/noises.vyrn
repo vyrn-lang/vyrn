@@ -1,0 +1,12 @@
+import { Sound } from "std/sound"
+
+/// A noise of 200 ms.
+export fn noise() -> Sound {
+    let mut seed: UInt64 = 1
+    let mut out: Array<Float32> = []
+    for _ in 0..9600 {
+        seed = seed * 6364136223846793005 + 1442695040888963407
+        out.push(Float32(Int64(seed >> 33) % 2001 - 1000) / 8000.0)
+    }
+    return Sound.mono(48000, out)
+}

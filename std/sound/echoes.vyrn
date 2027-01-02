@@ -1,0 +1,396 @@
+/// The echoes of a space. Four rooms ring for a fixed time each, and six delays play the first echo from
+/// each side of the world. A sound goes into the two rooms whose times are next to its own, so no room
+/// changes while it rings.
+export module to "std/sound"
+
+import { Pose } from "std/graphics/pose"
+import { Vec3 } from "std/graphics/vector"
+import { clamp, log10, pow } from "std/math"
+import { Found, EchoSide } from "std/sound/rays"
+import { addTo, blockFrames, closer, silence, wipe } from "std/sound/samples"
+
+/// A room of eight delays that feed each other.
+type Ring = {
+    lines: Array<Float32>,
+    starts: Array<Int64>,
+    lengths: Array<Int64>,
+    keep: Array<Float32>,
+    at: Int64,
+    gain: Float32,
+    /// Frames until nothing is heard of it, unless a sound goes in.
+    left: Int64,
+    rings: Float64,
+}
+
+/// Seconds each room rings.
+fn seconds() -> Array<Float64> { return [0.2, 0.6, 1.8, 5.4] }
+
+impl Ring {
+    fn of(k: Int64) -> Ring {
+        let rings = seconds()[k]
+        let way = 700.0 + Float64(k) * 350.0
+        let mut starts: Array<Int64> = []
+        let mut lengths: Array<Int64> = []
+        let mut keep: Array<Float32> = []
+        let mut total = 0
+        let mut power = 0.0
+        let spread: Array<Float64> = [0.61, 0.73, 0.83, 0.94, 1.07, 1.21, 1.37, 1.53]
+        for s in spread {
+            let n = Int64(way * s) | 1
+            starts.push(total)
+            lengths.push(n)
+            let g = pow(10.0, -3.0 * Float64(n) / 48000.0 / rings)
+            keep.push(Float32(g))
+            power += 1.0 / (1.0 - g * g) / 8.0
+            total += n
+        }
+        let nothing: Float32 = 0.0
+        return Ring {
+            lines: Array.filled(total, nothing),
+            starts: starts,
+            lengths: lengths,
+            keep: keep,
+            at: 0,
+            gain: Float32(1.0 / (power * 4.0).sqrt()),
+            left: 0,
+            rings: rings,
+        }
+    }
+
+    fn ring(
+        modify self,
+        dry: Array<Float32>,
+        left: modify Array<Float32>,
+        right: modify Array<Float32>
+    ) {
+        if dry.any(x -> x != 0.0) {
+            // After twice its time an echo is 120 dB below the sound.
+            self.left = Int64(self.rings * 2.0 * 48000.0)
+        } else if self.left <= 0 {
+            return
+        }
+        self.left -= dry.length
+        let mut out: Array<Float32> = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        for k in 0..dry.length {
+            let t = self.at + k
+            let mut sum: Float32 = 0.0
+            for i in 0..8 {
+                let v = self.lines[self.starts[i] + t % self.lengths[i]] * self.keep[i]
+                out[i] = v
+                sum += v
+            }
+            let part = sum * 0.25
+            for i in 0..8 {
+                self.lines[self.starts[i] + t % self.lengths[i]] = out[i] - part
+                    + (if i & 2 == 0 { dry[k] } else { -dry[k] })
+            }
+            left[k] += (out[0] - out[2] + out[4] - out[6]) * self.gain
+            right[k] += (out[1] - out[3] + out[5] - out[7]) * self.gain
+        }
+        self.at += dry.length
+        if self.left <= 0 {
+            wipe(self.lines)
+        }
+    }
+}
+
+/// How much energy of an echo of `seconds` goes into each of the four.
+fn shares(seconds: Float32) -> Array<Float32> {
+    let mut out: Array<Float32> = [0.0, 0.0, 0.0, 0.0]
+    let s = clamp(Float64(seconds), 0.2, 5.4)
+    let x = clamp(log10(s / 0.2) / log10(3.0), 0.0, 2.9999)
+    let i = Int64(x)
+    let b = Float32(x - Float64(i))
+    out[i] = 1.0 - b
+    out[i + 1] = b
+    return out
+}
+
+/// An echo from one side. A new delay takes over from the old one evenly.
+type Tap = { late: Int64, next: Int64, over: Float32, left: Float32, right: Float32 }
+
+/// The six first echoes, out of one line of samples.
+type Firsts = { line: Array<Float32>, taps: Array<Tap>, at: Int64 }
+
+impl Firsts {
+    fn none() -> Firsts {
+        let nothing: Float32 = 0.0
+        return Firsts {
+            line: Array.filled(8192, nothing),
+            taps: Array.filled(6, Tap { late: 400, next: 400, over: 0.0, left: 0.0, right: 0.0 }),
+            at: 0,
+        }
+    }
+
+    /// `side` is where the echo comes from: 1 at the left ear and -1 at the right.
+    fn set(modify self, k: Int64, late: Float32, gain: Float32, side: Float32) {
+        let n = clamp(Int64(late * 48000.0), 48, 7000)
+        if self.taps[k].over == 0.0 && (n - self.taps[k].late > 40 || self.taps[k].late - n > 40) {
+            self.taps[k].next = n
+        }
+        self.taps[k].left += (gain * (side * 0.45 + 0.5).sqrt() - self.taps[k].left) * 0.3
+        self.taps[k].right += (gain * (0.5 - side * 0.45).sqrt() - self.taps[k].right) * 0.3
+    }
+
+    fn ring(
+        modify self,
+        dry: Array<Float32>,
+        left: modify Array<Float32>,
+        right: modify Array<Float32>
+    ) {
+        for k in 0..dry.length { self.line[(self.at + k) & 8191] = dry[k] }
+        for e in 0..6 {
+            let tap = self.taps[e].copy()
+            let step: Float32 = if tap.next != tap.late { 0.0008 } else { 0.0 }
+            let mut over = tap.over
+            for k in 0..dry.length {
+                let t = self.at + k
+                let mut v = self.line[(t - tap.late) & 8191]
+                if step > 0.0 {
+                    over = if over + step > 1.0 { 1.0 } else { over + step }
+                    v += (self.line[(t - tap.next) & 8191] - v) * over
+                }
+                left[k] += v * tap.left
+                right[k] += v * tap.right
+            }
+            if over >= 1.0 {
+                self.taps[e].late = tap.next
+                over = 0.0
+            }
+            self.taps[e].over = over
+        }
+        self.at += dry.length
+    }
+}
+
+/// What of a sound goes into the echoes: the first ones, then the four rooms for the low, middle and high
+/// tones.
+export fn sends(found: Found) -> Array<Float32> {
+    let whole = found.echo.y + 0.000000001
+    // What came early is not in the rooms too.
+    let rest = 1.0 - found.early / whole * 0.8
+    let part: Float32 = if rest > 0.05 { rest } else { 0.05 }
+    let mut out: Array<Float32> = [found.early.sqrt()]
+    for tone in 0..3 {
+        for share in shares(found.rings.parts[tone]) {
+            out.push((share * found.echo.parts[tone] * part).sqrt())
+        }
+    }
+    return out
+}
+
+/// What rings. Only `Echoes` does, and a program without a space leaves it out.
+export protocol Ringing {
+    /// Takes in from where the first echoes come.
+    fn from(modify self, sides: consume Array<EchoSide>)
+
+    /// Sends the tones of a sound into the echoes, from the shares `was` evenly to `now`.
+    fn hear(modify self, tones: Tones, was: Array<Float32>, now: Array<Float32>)
+
+    /// Adds what rings to both sides, as a head at `head` hears it, and makes room for the next block.
+    fn ring(
+        modify self,
+        head: Pose,
+        left: modify Array<Float32>,
+        right: modify Array<Float32>
+    )
+}
+
+/// The echoes of a mixer, and what goes into them in this block.
+export type Echoes = {
+    rings: Array<Ring>,
+    sends: Array<Array<Float32>>,
+    firsts: Firsts,
+    first: Array<Float32>,
+    sides: Array<EchoSide>,
+}
+
+impl Echoes {
+    fn of() -> Echoes {
+        let n = blockFrames()
+        return Echoes {
+            rings: [Ring.of(0), Ring.of(1), Ring.of(2), Ring.of(3)],
+            sends: [silence(n), silence(n), silence(n), silence(n)],
+            firsts: Firsts.none(),
+            first: silence(n),
+            sides: [],
+        }
+    }
+}
+
+impl Ringing for Echoes {
+    fn from(modify self, sides: consume Array<EchoSide>) { self.sides = sides }
+
+    fn hear(modify self, tones: Tones, was: Array<Float32>, now: Array<Float32>) {
+        // The first echoes lose high tones as the sound does in the room.
+        addTo(self.first, tones.low, was[0], now[0])
+        addTo(self.first, tones.middle, was[0], now[0])
+        addTo(self.first, tones.high, was[0] * 0.6, now[0] * 0.6)
+        for k in 0..4 {
+            addTo(self.sends[k], tones.low, was[1 + k], now[1 + k])
+            addTo(self.sends[k], tones.middle, was[5 + k], now[5 + k])
+            addTo(self.sends[k], tones.high, was[9 + k], now[9 + k])
+        }
+    }
+
+    fn ring(
+        modify self,
+        head: Pose,
+        left: modify Array<Float32>,
+        right: modify Array<Float32>
+    ) {
+        for k in 0..4 {
+            self.rings[k].ring(self.sends[k], left, right)
+            wipe(self.sends[k])
+        }
+        let mut sum: Float32 = 0.000000001
+        for s in self.sides { sum += s.energy }
+        for s in 0..self.sides.length {
+            let from = self.sides[s]
+            self.firsts.set(
+                s,
+                from.late / (from.energy + 0.000000001) / 343.0,
+                (from.energy / sum).sqrt(),
+                head.turn.back().apply(sideWay(s)).x,
+            )
+        }
+        self.firsts.ring(self.first, left, right)
+        wipe(self.first)
+    }
+}
+
+/// The direction of each side.
+fn sideWay(s: Int64) -> Vec3 {
+    let k: Float32 = if s & 1 == 0 { 1.0 } else { -1.0 }
+    return if s < 2 { [k, 0.0, 0.0] } else if s < 4 { [0.0, 0.0, k] } else { [0.0, k, 0.0] }
+}
+
+/// A piece of a sound in three parts: below 480 Hz, up to 3 kHz, and above.
+export type Tones = {
+    export low: Array<Float32>,
+    export middle: Array<Float32>,
+    export high: Array<Float32>,
+}
+
+/// Splits a sound into its tones. It holds what the filters were at.
+export type Splitter = { a: Float32, b: Float32 }
+
+impl Splitter {
+    fn of() -> Splitter { return Splitter { a: 0.0, b: 0.0 } }
+
+    fn split(modify self, piece: Array<Float32>) -> Tones {
+        let n = blockFrames()
+        let mut out = Tones { low: silence(n), middle: silence(n), high: silence(n) }
+        let mut a = self.a
+        let mut b = self.b
+        for i in 0..piece.length {
+            a += (piece[i] - a) * 0.0634
+            b += (piece[i] - b) * 0.325
+            out.low[i] = a
+            out.middle[i] = b - a
+            out.high[i] = piece[i] - b
+        }
+        self.a = a
+        self.b = b
+        return out
+    }
+}
+
+/// The way of a sound to the ear, as the last look found it and as it is heard by now.
+export type Path = {
+    aside: Vec3,
+    tones: Array<Float32>,
+    sends: Array<Float32>,
+    asideNow: Vec3,
+    tonesWas: Array<Float32>,
+    tonesNow: Array<Float32>,
+    sendsNow: Array<Float32>,
+    /// How loud it goes into the echoes.
+    loud: Float32,
+    left: Splitter,
+    right: Splitter,
+    /// Whether a look has told of it.
+    found: Bool,
+}
+
+impl Path {
+    /// A way that lets through `tones` of the energy, with the echo of a sound nearby.
+    fn of(tones: Vec3, like: Option<Found>) -> Path {
+        let now = amounts(tones)
+        let nothing: Float32 = 0.0
+        let into = match like {
+            Some(found) => sends(found),
+            None => Array.filled(13, nothing),
+        }
+        return Path {
+            aside: [0.0, 0.0, 0.0],
+            tones: now.copy(),
+            sends: into.copy(),
+            asideNow: [0.0, 0.0, 0.0],
+            tonesWas: now.copy(),
+            tonesNow: now,
+            sendsNow: into,
+            loud: 0.0,
+            left: Splitter.of(),
+            right: Splitter.of(),
+            found: false,
+        }
+    }
+
+    fn told(modify self, found: Found) {
+        self.aside = found.aside
+        self.tones = amounts(found.tones)
+        self.sends = sends(found)
+        if !self.found && self.loud == 0.0 {
+            self.asideNow = self.aside
+            self.tonesNow = self.tones.copy()
+            self.sendsNow = self.sends.copy()
+        }
+        self.found = true
+    }
+
+    /// A sound that another door lets in moves there in a tenth of a second.
+    fn seems(modify self, at: Vec3) -> Vec3 {
+        self.asideNow = self.asideNow.mix(self.aside, 0.03)
+        return at + self.asideNow
+    }
+
+    /// Whether its echo is heard.
+    fn rings(self) -> Bool { return self.loud > 0.00003 }
+
+    /// Lets through of `piece` what comes to the left ear, and sends the whole into the echoes as loud
+    /// as `loud`, with the sound's `fade` before and after. Call it before `reachRight`.
+    fn reach(
+        modify self,
+        piece: modify Array<Float32>,
+        echoes: modify any Ringing,
+        loud: Float32,
+        fade: (Float32, Float32)
+    ) {
+        let tones = self.left.split(piece)
+        let was = self.sendsNow.map(x -> x * self.loud * fade.0)
+        for k in 0..13 { self.sendsNow[k] += (self.sends[k] - self.sendsNow[k]) * 0.03 }
+        self.loud = closer(self.loud, loud)
+        echoes.hear(tones, was, self.sendsNow.map(x -> x * self.loud * fade.1))
+        self.tonesWas = self.tonesNow.copy()
+        for k in 0..3 { self.tonesNow[k] += (self.tones[k] - self.tonesNow[k]) * 0.03 }
+        joined(tones, piece, self.tonesWas, self.tonesNow)
+    }
+
+    /// Lets through what comes to the right ear, as `reach` did for the left one.
+    fn reachRight(modify self, piece: modify Array<Float32>) {
+        joined(self.right.split(piece), piece, self.tonesWas, self.tonesNow)
+    }
+}
+
+/// Puts the tones together in `piece`, each as loud as `was` and then evenly as `now`.
+fn joined(tones: Tones, piece: modify Array<Float32>, was: Array<Float32>, now: Array<Float32>) {
+    wipe(piece)
+    addTo(piece, tones.low, was[0], now[0])
+    addTo(piece, tones.middle, was[1], now[1])
+    addTo(piece, tones.high, was[2], now[2])
+}
+
+fn amounts(energy: Vec3) -> Array<Float32> {
+    return [energy.x.sqrt(), energy.y.sqrt(), energy.z.sqrt()]
+}

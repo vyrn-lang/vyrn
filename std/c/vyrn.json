@@ -4,6 +4,10 @@
             "by": "std/foreign/c", "headers": ["gpu.h"], "include": ["."], "sources": ["gpu.c"], "page": true,
             "on": { "linux": { "link": ["dl"] } }
         },
+        "microphone": {
+            "by": "std/foreign/c", "headers": ["microphone.h"], "include": ["."], "sources": ["microphone.c"], "page": true,
+            "on": { "linux": { "link": ["dl"] } }
+        },
         "scene": {
             "by": "std/foreign/c", "headers": ["scene.h"], "include": ["."], "sources": ["scene.c"],
             "on": { "linux": { "link": ["m"] } }

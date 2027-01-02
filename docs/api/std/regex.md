@@ -113,6 +113,16 @@ fn Regex.find(self: Regex, hay: String, from: Int64 = 0) -> Option<Match>
 The first match at or after `from`, or `None`. It reads `hay` from `from` to the
 match's end, and back to its start.
 
+## Regex.example
+
+```vyrn
+fn Regex.example(self: Regex, pick: fn(Int64) -> Int64) -> String
+```
+
+A text the pattern matches, for a test. `pick(n)` chooses one of `n` ways to go on, a
+number from 0 to `n - 1`, and 0 leads to the shortest text. A pattern with an
+assertion, a backreference or an atomic group may not match the text: test it.
+
 ## Regex.count
 
 ```vyrn

@@ -2099,6 +2099,10 @@ pub fn intrinsic_ops() -> &'static [IntrinsicOp] {
             op("places$moveInto", Spec::Blocks),
             op("translated", Spec::Translated),
             op("translates", Spec::Translates),
+            op(
+                "values$anyValue",
+                Spec::Written(crate::loader::VALUE_MAKERS),
+            ),
             op("runLanes", Spec::Kernels),
             op("laneTurns", Spec::DeviceTurns),
             op("claim", Spec::Claims),
@@ -2430,6 +2434,9 @@ pub enum Spec {
     /// `std/generator/checked-code`'s `translates(f, with)`: whether the translator `with` takes `f`, which only
     /// a claim of a `where` clause asks.
     Translates,
+    /// A call of what the generator this names writes for the call's type argument
+    /// ([`crate::gen::derive`]), as `toJson`'s is.
+    Written(&'static str),
     /// `std/gpu`'s `runLanes(n, device, how, f, code, host)`: the results of a device's lanes of `f`,
     /// which `code` computes, or an empty array with room for them where none ran it. `host` is
     /// the library's function that passes the work to the device.

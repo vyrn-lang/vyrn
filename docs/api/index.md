@@ -129,8 +129,10 @@
 - [std/sorting](std/sorting.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/sound](std/sound.md) — Sounds, and a mixer that plays many at once. `std/sound/speakers` lets them be heard.
 - [std/sound/flac](std/sound/flac.md) — FLAC files: music and sounds stored without any loss.
+- [std/sound/microphone](std/sound/microphone.md) — The machine's microphone, whose sound a program gets as samples.
 - [std/sound/mp3](std/sound/mp3.md) — Reads music and short sounds from MP3 files: layer III of MPEG 1, 2 and 2.5.
 - [std/sound/sound-files](std/sound/sound-files.md) — Reads sound files of any format that std reads: WAV, Ogg Vorbis, MP3 and FLAC.
+- [std/sound/space](std/sound/space.md) — The rooms, walls and doors that a mixer of `std/sound` sends its sounds through.
 - [std/sound/speakers](std/sound/speakers.md) — The machine's speakers, which play what a mixer of `std/sound` makes.
 - [std/sound/vorbis](std/sound/vorbis.md) — Ogg Vorbis files, read from the Vorbis I specification.
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
@@ -140,6 +142,7 @@
 - [std/test](std/test.md) — How `vyrn test` runs a test: marks that skip, retry or time one, and hooks around each.
 - [std/test/benchmark](std/test/benchmark.md) — The runtime the `vyrn bench` transform links against.
 - [std/test/snapshot](std/test/snapshot.md) — Compares a test's text with the one a file keeps, and shows what changed.
+- [std/test/values](std/test/values.md) — Values that a `test` block asks for instead of writing them.
 - [std/test/views](std/test/views.md) — Tests of a view without a browser: show it, find its elements, click and type, and
 - [std/text](std/text.md) — UTF-8 decoding and byte-offset line and column, in Vyrn.
 - [std/text/diff](std/text/diff.md) — What changed between two texts: lines, words, and patches as git writes them.

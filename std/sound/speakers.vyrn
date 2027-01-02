@@ -4,6 +4,9 @@
 /// mixer to a thread of its own, which mixes 20 to 40 ms ahead of what is heard. So the sound goes
 /// on if a frame takes long.
 ///
+/// A third thread looks around in the space of the mixer, if it has one. In a page the worker that mixes
+/// does that too.
+///
 /// Where no thread can start, as under `vyrn run --profile`, `play` itself mixes 100 ms ahead. A
 /// frame that takes longer is then heard as a pause.
 ///
@@ -16,9 +19,11 @@
 
 import { beside, Channel, channelOf } from "std/parallel"
 import { panic } from "std/assert"
+import { isNone } from "std/option"
 import {
     asked, Change, unfinished, Engine, numbered, Mixer, mixerRate, forget, rewritten,
 } from "std/sound"
+import { Glance, Scout, Seen, looked } from "std/sound/rays"
 import { sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import { Duration } from "std/time/duration"
@@ -86,13 +91,15 @@ type Desk = {
     ending: Array<Ending>,
     /// Whether the last frame it mixed was silent.
     silent: Bool,
+    /// Who looks around in the space of the mixer. None before it has one.
+    looker: Option<Channel<Glance, Seen>>,
 }
 
 /// Sounds whose last frame is before frame `at`.
 type Ending = { at: Int64, sounds: Array<Int64> }
 
 fn emptyDesk() -> Desk {
-    return Desk { mixer: 0, engine: Engine.of(1), ending: [], silent: true }
+    return Desk { mixer: 0, engine: Engine.of(1), ending: [], silent: true, looker: None }
 }
 
 /// Takes in what the program asked. Returns false if it closed the speakers.
@@ -105,12 +112,40 @@ fn hear(desk: modify Desk, channel: Channel<Ended, Asked>) -> Bool {
             desk.mixer = asked.mixer
             desk.engine = Engine.of(asked.most)
             desk.ending = []
+            // An answer for the mixer before is for none of this one's sounds.
+            desk.looker = None
         }
         if asked.mixer == desk.mixer {
             desk.engine.change(consume asked.changes)
         }
     }
     return true
+}
+
+/// The life of the thread that looks around.
+fn looking(channel: Channel<Seen, Glance>) {
+    let mut scout: Array<any Scout> = []
+    while let Some(look) = channel.wait() {
+        channel.send(looked(scout, look))
+    }
+}
+
+/// Asks for the next look when it is time, and takes in what the last one found.
+fn lookAround(desk: modify Desk) {
+    if !desk.engine.spaced() {
+        return
+    }
+    if isNone(desk.looker) {
+        desk.looker = beside<Glance, Seen>(looking)
+    }
+    let Some(channel) = desk.looker else { return }
+    desk.engine.away = true
+    while let Some(seen) = channel.next() {
+        desk.engine.told(seen)
+    }
+    if let Some(look) = desk.engine.ask() {
+        channel.send(look)
+    }
 }
 
 /// Mixes the next `n` frames, and tells the program which sounds were heard to their end.
@@ -144,6 +179,7 @@ fn mixing(channel: Channel<Ended, Asked>, id: Int64) {
             vyrn_sound_close(id)
             return
         }
+        lookAround(desk)
         mix(desk, channel, id, n)
     }
 }

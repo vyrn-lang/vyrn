@@ -57,6 +57,6 @@ fn wood(scene: Scene, c: Corner, pixel: Pixel) -> Ink {
 
 ## A complete game {#game}
 
-[Rocks](https://github.com/vyrn-lang/vyrn/tree/main/examples/rocks) is a small game with shadows. Its rules, its shaders and its loop are three files.
+[Rocks](https://github.com/vyrn-lang/vyrn/tree/main/examples/rocks) is a small game with shadows. Its rules, its shaders, its sounds and its loop are four files.
 
 [3D models](/guide/models.html) come from files. Physics is not part of std.

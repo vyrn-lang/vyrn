@@ -1,0 +1,1 @@
+an_impl_without_the_self_its_protocol_takes.vyrn:10:8: `impl Greet for Pet` does not match protocol `Greet`: it declares `fn greet(self) -> String`, this provides `fn greet() -> String`

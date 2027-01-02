@@ -35,7 +35,13 @@ pub(crate) struct Tc<'a> {
     /// A union-find forest of expressions proved equal.
     eqv: FxMap<ExprId, ExprId>,
     failed: FxSet<(ExprId, ExprId)>,
+    /// The calls of [`Tc::whnf_core`] that have not returned.
+    deep: u32,
 }
+
+/// The most calls of [`Tc::whnf_core`] inside one another before a check gives up. A term that
+/// needs more would end the process at the end of its stack.
+const DEEPEST: u32 = 50_000;
 
 enum Lazy {
     Done(bool),
@@ -55,6 +61,7 @@ impl<'a> Tc<'a> {
             stuck: FxSet::default(),
             eqv: FxMap::default(),
             failed: FxSet::default(),
+            deep: 0,
         }
     }
 
@@ -362,7 +369,23 @@ impl<'a> Tc<'a> {
         if let Some(&r) = self.core_cache.get(&e) {
             return Ok(r);
         }
-        let r = match self.node(e) {
+        // A recursion over a large literal runs in unary, one call inside another.
+        self.deep += 1;
+        let r = match self.deep > DEEPEST {
+            true => Err(KernelError::Deep),
+            false => self.head(e, cheap),
+        };
+        self.deep -= 1;
+        let r = r?;
+        if !cheap {
+            self.core_cache.insert(e, r);
+        }
+        Ok(r)
+    }
+
+    /// [`Tc::whnf_core`] of an application, a `let` or a projection no cache holds.
+    fn head(&mut self, e: ExprId, cheap: bool) -> Res<ExprId> {
+        Ok(match self.node(e) {
             Expr::Let(_, v, b) => {
                 let x = self.env.store.instantiate(b, &[v]);
                 self.whnf_core(x, cheap)?
@@ -393,11 +416,7 @@ impl<'a> Tc<'a> {
                     self.whnf_core(r, cheap)?
                 }
             }
-        };
-        if !cheap {
-            self.core_cache.insert(e, r);
-        }
-        Ok(r)
+        })
     }
 
     fn reduce_proj(&mut self, i: u32, x: ExprId, cheap: bool) -> Res<Option<ExprId>> {

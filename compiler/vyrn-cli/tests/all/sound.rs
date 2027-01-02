@@ -9,6 +9,12 @@ use std::path::Path;
 
 /// What `tests/sound/steps.vyrn` prints with the variables `set`, and the left samples it played.
 fn heard(tag: &str, set: &[(&str, &str)]) -> Option<(String, Vec<f32>)> {
+    let (prints, frames) = played(tag, "steps.vyrn", set)?;
+    Some((prints, frames.iter().map(|frame| frame[0]).collect()))
+}
+
+/// What the program `name` of tests/sound prints, and the frames it played.
+fn played(tag: &str, name: &str, set: &[(&str, &str)]) -> Option<(String, Vec<[f32; 2]>)> {
     let clang = vyrn_codegen::toolchain::find_clang();
     let clang = require_tools("clang", "CLANG", clang)?;
     let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sound");
@@ -20,17 +26,73 @@ fn heard(tag: &str, set: &[(&str, &str)]) -> Option<(String, Vec<f32>)> {
         .expect("run clang");
     assert!(built.status.success(), "{}", norm(&built.stderr));
     let file = dir.join("heard");
-    let out = (vyrn().arg("run").arg(from.join("steps.vyrn")))
+    let out = (vyrn().arg("run").arg(from.join(name)))
         .env("LD_LIBRARY_PATH", &*dir)
         .env("HEARD", &file)
         .envs(set.iter().copied())
         .output()
         .expect("run vyrn");
     let bytes = std::fs::read(&file).unwrap_or_default();
-    let left = (bytes.as_chunks::<8>().0.iter())
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+    let sample = |b: &[u8]| f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+    let frames = (bytes.as_chunks::<8>().0.iter())
+        .map(|b| [sample(&b[..4]), sample(&b[4..])])
         .collect();
-    Some((norm(&out.stdout), left))
+    Some((norm(&out.stdout), frames))
+}
+
+/// The thread that mixes gets the recordings of ears, and tells ahead from behind by them.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_sound_at_a_place_is_heard_from_there() {
+    let Some((prints, frames)) = played("sound-places", "places.vyrn", &[]) else {
+        return;
+    };
+    assert_eq!(prints, "");
+    // The strength of each side in each sound. Between two sounds are some 2,400 silent frames.
+    let mut sounds: Vec<[f32; 2]> = Vec::new();
+    let mut silent = usize::MAX;
+    for frame in frames {
+        if frame == [0.0, 0.0] {
+            silent = silent.saturating_add(1);
+            continue;
+        }
+        if silent > 1000 {
+            sounds.push([0.0, 0.0]);
+        }
+        silent = 0;
+        let last = sounds.last_mut().expect("a sound");
+        last[0] += frame[0] * frame[0];
+        last[1] += frame[1] * frame[1];
+    }
+    let [left, ahead, behind] = sounds[..] else {
+        panic!("{sounds:?}");
+    };
+    assert!(left[0] > left[1] * 8.0, "{left:?}");
+    assert!((ahead[0] / ahead[1] - 1.0).abs() < 0.01, "{ahead:?}");
+    assert!(ahead[0] > behind[0] * 1.2, "{ahead:?} {behind:?}");
+}
+
+/// The mixing thread asks a thread of its own how a sound arrives, and the room's echo is heard.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_closed_room_echoes_and_the_open_air_does_not() {
+    let Some((prints, frames)) = played("sound-rooms", "rooms.vyrn", &[]) else {
+        return;
+    };
+    assert_eq!(prints, "");
+    // How long each noise is louder than a hundredth.
+    let loud: Vec<usize> = (frames.iter().enumerate())
+        .filter(|(_, frame)| frame[0].abs() > 0.01)
+        .map(|(at, _)| at)
+        .collect();
+    let parts: Vec<usize> = (loud.chunk_by(|a, b| b - a < 4800))
+        .map(|part| part[part.len() - 1] - part[0])
+        .collect();
+    let [open, closed] = parts[..] else {
+        panic!("{parts:?}");
+    };
+    assert!(open <= 9600, "{open}");
+    assert!(closed > 14400, "{closed}");
 }
 
 /// The level and length of each part of `samples` that is not silent.
@@ -142,4 +204,25 @@ fn a_sound_file_of_any_format_is_read() {
          the sound takes more memory than allowed\n8000 4 4\n\
          the file is no WAV, Ogg Vorbis, MP3 or FLAC file\n"
     );
+}
+
+/// Of 600,000 samples that waited, the last ten seconds are kept: 480,000, from sample 120,000 on.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_microphone_gives_what_it_heard_last() {
+    let Some((prints, _)) = played("sound-record", "record.vyrn", &[]) else {
+        return;
+    };
+    let first = (120_000 % 1024) as f32 / 1024.0;
+    let used = "the program has the microphone open already";
+    assert_eq!(prints, format!("{used}\ntrue\n480000 {first}\n"));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn a_refused_microphone_says_why() {
+    let Some((prints, _)) = played("sound-deaf", "record.vyrn", &[("REFUSE", "1")]) else {
+        return;
+    };
+    assert_eq!(prints, "there is no microphone: the fake refuses\n");
 }
