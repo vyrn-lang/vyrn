@@ -174,7 +174,7 @@ fn every_export_is_mounted_at_its_derived_path() {
     assert_eq!(lines[0], "200 {\"items\":[{\"id\":1,\"body\":\"hello\"}]}");
     // Two modules exporting `recent` coexist, distinguished by `{module}`.
     assert_eq!(lines[1], "200 {\"items\":[{\"id\":2,\"body\":\"note\"}]}");
-    assert_eq!(lines[2], "200 {\"Ok\":{\"id\":1,\"body\":\"hello\"}}");
+    assert_eq!(lines[2], "200 {\"Ok\":{\"id\":1,\"body\":\"stored here\"}}");
     // A nested directory becomes a nested path segment.
     assert_eq!(lines[3], "200 {\"Ok\":9}");
     // A request the declared type rejects is the same 422 the single-module

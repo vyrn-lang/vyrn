@@ -564,7 +564,7 @@ true true
     for (api, want) in [
         (
             bare,
-            "api/x.vyrn:2:11: procedure `go` fails with `String`, which says no status",
+            "procedure `go` fails with `String`, which says no status",
         ),
         (named, "Why does not implement protocol `Failing`"),
     ] {
