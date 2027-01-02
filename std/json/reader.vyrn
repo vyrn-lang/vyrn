@@ -505,11 +505,9 @@ fn ksAdd(s: modify JsonKeySet, key: String) -> Unit {
     s.keys[key.copy()] = true
 }
 
-/// Records `key` in `seen` and answers `true`, or refuses it as a duplicate
-/// and answers `false`.
-export fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: String) -> Bool {
+/// Records `key` in `seen` and answers whether it was not there before.
+export fn addJsonKey(seen: modify JsonKeySet, key: String) -> Bool {
     if seen.few.any(k -> k == key) || seen.keys.has(key) {
-        refuseJsonDuplicate(p, key)
         return false
     }
     if seen.few.length < fewFields() {
@@ -520,9 +518,24 @@ export fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: Strin
     return true
 }
 
+/// Records `key` in `seen` and answers `true`, or refuses it as a duplicate
+/// and answers `false`.
+export fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: String) -> Bool {
+    if addJsonKey(seen, key) {
+        return true
+    }
+    refuseJsonDuplicate(p, key)
+    return false
+}
+
+/// The sentence that refuses `key` as a repeat.
+export fn duplicateJsonKey(key: String) -> String {
+    return "duplicate object key: " + key
+}
+
 /// Refuses `key` as a repeat of a key its object already holds.
 export fn refuseJsonDuplicate(p: modify JsonReader, key: String) -> Unit {
-    refuse(p, 0, "duplicate object key: " + key)
+    refuse(p, 0, duplicateJsonKey(key))
 }
 
 /// Reads one value into a tree. `depth` is checked in `enter`, the one place.

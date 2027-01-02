@@ -179,6 +179,14 @@ each small object. Empty, the set allocates nothing.
 fn jsonKeySet() -> JsonKeySet
 ```
 
+## addJsonKey
+
+```vyrn
+fn addJsonKey(seen: modify JsonKeySet, key: String) -> Bool
+```
+
+Records `key` in `seen` and answers whether it was not there before.
+
 ## admitJsonKey
 
 ```vyrn
@@ -187,6 +195,14 @@ fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: String) -> B
 
 Records `key` in `seen` and answers `true`, or refuses it as a duplicate
 and answers `false`.
+
+## duplicateJsonKey
+
+```vyrn
+fn duplicateJsonKey(key: String) -> String
+```
+
+The sentence that refuses `key` as a repeat.
 
 ## refuseJsonDuplicate
 

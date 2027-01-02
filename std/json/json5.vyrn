@@ -6,14 +6,15 @@
 ///
 /// The reader writes every number in its strict spelling (`0x1A` -> `26`,
 /// `.5` -> `0.5`, `+5` -> `5`), so `emit` writes strict JSON for any tree it
-/// builds; there is no JSON5 writer. It refuses
-/// `Infinity`, `NaN` and a hex literal past `Int64`, because none has an exact
-/// strict spelling. An unquoted key is an ASCII identifier (`$`, `_`, letters,
-/// digits); quote any other key.
+/// builds; there is no JSON5 writer. It refuses `Infinity`, `NaN` and a hex
+/// literal past `Int64`, because none has an exact strict spelling, and a
+/// repeated key, as `parseJson` does. An unquoted key is an ASCII identifier
+/// (`$`, `_`, letters, digits); quote any other key.
 
 import {
     Json, JsonField, emit, jsonEq, JNull, JBool, JsonNumber, JNum, JStr, JArr, JObj,
 } from "std/json"
+import { addJsonKey, duplicateJsonKey, jsonKeySet } from "std/json/reader"
 import { assert, assertEq } from "std/assert"
 
 type P5 = { src: Array<UInt8>, n: Int64, pos: Int64, line: Int64, col: Int64 }
@@ -441,6 +442,7 @@ fn parseValue5(p: modify P5, depth: Int64) -> Result<Json, String> {
     if b == '{' {
         step(p)
         let mut fs: Array<JsonField> = []
+        let mut seen = jsonKeySet()
         let _ = skipGap(p)?
         if cur(p) == '}' {
             step(p)
@@ -456,6 +458,9 @@ fn parseValue5(p: modify P5, depth: Int64) -> Result<Json, String> {
                 parseString5(p, kb)?
             } else {
                 parseIdentKey(p)?
+            }
+            if addJsonKey(seen, key) == false {
+                return Err(errAt(p, duplicateJsonKey(key)))
             }
             let _ = skipGap(p)?
             if cur(p) != ':' {
@@ -627,6 +632,14 @@ test "the named refusals, and the strictness holes stay closed" {
     assert(parseErr("{a:1} extra") != "parsed")
     assert(parseErr("'unterminated") != "parsed")
     assert(parseErr("/* open") != "parsed")
+}
+
+test "a repeated key is refused, however it is spelled" {
+    assertEq(parseErr("{a: 1, 'a': 2}"), "line 1, col 11: duplicate object key: a")
+    assertEq(
+        emit(parsed("{a: {a: 1}, A: [{a: 1}, {a: 2}]}")),
+        "{\"a\":{\"a\":1},\"A\":[{\"a\":1},{\"a\":2}]}",
+    )
 }
 
 test "a NUL escape decodes" {
