@@ -4,7 +4,7 @@ import { pageHeadOf } from "../../nav"
 import { blob } from "../../repo"
 import { apiModules } from "../../docs"
 import { searchRows, searchGroups, edgeCount, leafCount } from "../../stdgraph"
-import { chapters } from "../../guide"
+import { areaChapters } from "../../guide"
 import { Icon } from "../../icons"
 import { areaTree } from "../../docshell"
 import { NavNode } from "std/components"
@@ -71,8 +71,8 @@ fn commands() -> Array<Command> {
             <ul class="cards areas">
                 <li>
                     <h3><Icon name="bytesize:book"/> The language</h3>
-                    <p>{{ chapters().length }} chapters in reading order. Every code block is a program this site compiled and ran while it built.</p>
-                    <p class="ctarow"><a class="cta" href="/guide.html">Read the guide</a></p>
+                    <p>{{ areaChapters("/language").length }} pages with the rules, one topic on each. The guide explains the same features step by step.</p>
+                    <p class="ctarow"><a class="cta" href="/language.html">Read the rules</a></p>
                 </li>
                 <li>
                     <h3><Icon name="bytesize:code"/> The standard library</h3>
