@@ -62,7 +62,9 @@ fn parsed(text: String) -> Result<Map<String, String>, String> {
             if from + 6 < end
                     && (text.slice(from, from + 6) ?? "") == "export"
                     && blank(text[from + 6]) {
-                from = blanks(text, from + 6)
+                // `export = x` sets a variable of that name.
+                let after = blanks(text, from + 6)
+                from = if after < end && text[after] == '=' { from } else { after }
             }
             let mut to = from
             while to < end && text[to] != '=' {
@@ -215,6 +217,7 @@ test "names, values, comments and quotes" {
     )
     assertEq(told("A='x \\n # y' # c\nB=\"q\\\"\\n\\$z\"\nA=2"), "A=[2] B=[q\"\n\\$z]")
     assertEq(told("K=\"one\ntwo\"\nL=3"), "K=[one\ntwo] L=[3]")
+    assertEq(told("export = 1\nexport\tA=2"), "export=[1] A=[2]")
     assertEq(told(""), "")
     assertEq(told("\u{FEFF}A=1"), "A=[1]")
 }
