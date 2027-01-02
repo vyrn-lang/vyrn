@@ -131,3 +131,24 @@ fn size(text: String) -> Int64 {
         "size(text)",
     );
 }
+
+#[test]
+fn a_file_of_settings() {
+    grows_with_its_text(
+        "hostile-dotenv",
+        r#"import { parseEnvFile } from "std/dotenv"
+fn size(text: String) -> Int64 {
+    return match parseEnvFile(text) { Ok(m) => m.length + 1, Err(why) => why.byteLength }
+}"#,
+        &[
+            ("blanks", r#"" ".repeat(n)"#),
+            ("open quotes", r#""A=\"\n".repeat(n / 4) + "B=\"""#),
+            ("signs after a name", r##""A=" + "# ".repeat(n / 2)"##),
+            ("escapes", r#""A=\"" + "\\n".repeat(n / 2) + "\"""#),
+            ("one name again", r#""A=1\n".repeat(n / 4)"#),
+            ("a name without an end", r#""a".repeat(n)"#),
+            ("returns", r#""A=1\r".repeat(n / 4)"#),
+        ],
+        "size(text)",
+    );
+}
