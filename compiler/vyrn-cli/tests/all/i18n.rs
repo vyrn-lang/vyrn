@@ -68,7 +68,7 @@ fn emit_gen_shows_the_synthesized_translation_module() {
     assert!(
         src.contains("export type TransKey = String where value =~ \"(")
             && src.contains("home\\\\.title")
-            && src.contains("cart\\\\.items"),
+            && !src.contains("cart\\\\.items"),
         "TransKey finite regex:\n{src}"
     );
 
@@ -626,6 +626,25 @@ fn a_message_with_an_argument_or_a_tag_named_locale_is_refused() {
             "{err}"
         );
     }
+}
+
+/// `t` answers with a text, so it takes no key whose message needs a value.
+#[test]
+fn a_key_whose_message_takes_a_value_is_no_key_of_t() {
+    let locales = [("en", r#"{ "hi": "Hello, {$name}!", "ok": "{#b}Yes{/b}" }"#)];
+    let out = printed(
+        "tkey",
+        &locales,
+        "fn main() -> Int64 { print(t.t(\"ok\")) print(\"\\{t.transKey(\"hi\") == None}\") return 0 }\n",
+    );
+    assert_eq!(out.unwrap(), "Yes\ntrue\n");
+    let err = printed(
+        "tkeyarg",
+        &locales,
+        "fn main() -> Int64 { print(t.t(\"hi\")) return 0 }\n",
+    )
+    .unwrap_err();
+    assert!(err.contains("\"hi\" does not satisfy"), "{err}");
 }
 
 #[test]

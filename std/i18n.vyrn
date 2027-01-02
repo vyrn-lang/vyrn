@@ -9,10 +9,10 @@
 /// that the locales agree, compiles each message to a Vyrn function body
 /// and returns the module as `Code` (`vyrn emit-gen <file>` shows it). The
 /// module holds `Locale` (one variant per file), `setLocale`/`locale`,
-/// `TransKey` (the finite type of every dotted key), one function per key with
-/// arguments taken from the message and the base-locale message as its doc,
-/// `t(key)`, and `transKey(s)`, which checks a runtime `String` against the
-/// key set.
+/// `TransKey` (the finite type of the dotted keys whose messages take no value), one
+/// function per key with arguments taken from the message and the base-locale message as
+/// its doc, `t(key)`, and `transKey(s)`, which checks a runtime `String` against that
+/// key set. If every message takes a value, the module has none of these three.
 ///
 /// Each function takes the language as its last argument, `locale: Locale = locale()`.
 /// `setLocale` changes the default, which the whole program shares, so it is for a
@@ -1510,16 +1510,11 @@ gen fn buildModule(set: Locales) -> Code {
         decls.push(vyrn"export type \{locale} = {}")
     }
     let first = name(localeName(set.tags[0]))
-    let mut keySet: Array<String> = []
-    for e in base.entries {
-        keySet.push(regexEscapeKey(e.key))
-    }
     decls.push(vyrn"""
         export type Locale = \{join(locales, vyrn" | ")}
         let mut currentLocale: Locale = \{first}
         export fn setLocale(l: Locale) { currentLocale = l }
         export fn locale() -> Locale { return currentLocale }
-        export type TransKey = String where value =~ \{"(" + String.join(keySet, "|") + ")"}
         """)
     decls.push(buildSelectTypes(base, set.msgs[0]))
     let mut keys: Array<String> = []
@@ -1531,7 +1526,6 @@ gen fn buildModule(set: Locales) -> Code {
     }
     decls.append(shared)
     decls.push(buildT(set))
-    decls.push(buildTransKey(base))
     return join(decls, vyrn"\n") + vyrn"\n"
 }
 
@@ -1555,26 +1549,6 @@ gen fn buildSelectTypes(base: LocaleData, read: Array<Message>) -> Code {
         ki = ki + 1
     }
     return join(decls, vyrn"\n")
-}
-
-/// Emits `transKey(s)`: `Some(s)` when `s` is a key, else `None`, as an if
-/// chain over the finite key set.
-gen fn buildTransKey(base: LocaleData) -> Code {
-    let mut tests: Array<Code> = []
-    for e in base.entries {
-        tests.push(vyrn"""
-            if s == \{e.key} {
-                return Some(\{e.key})
-            }
-            """)
-    }
-    let body = join(tests, vyrn"\n")
-    return vyrn"""
-        export fn transKey(s: String) -> Option<TransKey> {
-            \{body}
-            return None
-        }
-        """
 }
 
 /// The type of select argument `arg` of `key`: `TStatusState`.
@@ -1818,42 +1792,51 @@ gen fn docComment(msg: String) -> String {
     return String.fromBytesOr(out, msg)
 }
 
-/// Emits `t(key)`: the text in `locale` of a key that takes no argument but tags,
-/// and the raw pattern of a key that takes one.
+/// Emits `TransKey`, the keys whose messages take no argument but tags, with `t(key)`,
+/// the text of such a key in `locale`, and `transKey(s)`, which reads one. A module with
+/// no such key has none of them.
 gen fn buildT(set: Locales) -> Code {
     let base = set.datas[0]
-    let mut tests: Array<Code> = []
+    let mut keySet: Array<String> = []
+    let mut texts: Array<Code> = []
+    let mut found: Array<Code> = []
     let mut ki = 0
     while ki < base.entries.length {
-        let e = base.entries[ki]
+        let key = base.entries[ki].key
         if untagged(set.msgs[0][ki].args).length == 0 {
             let mut arms: Array<Code> = []
             let mut li = 0
             while li < set.tags.length {
-                let text = set.msgs[li][entryIndex(set.datas[li], e.key)].text
+                let text = set.msgs[li][entryIndex(set.datas[li], key)].text
                 arms.push(vyrn"\{name(localeName(set.tags[li]))} => \{text}")
                 li = li + 1
             }
-            let texts = join(arms, vyrn", ")
-            tests.push(vyrn"""
-                if key == \{e.key} {
-                    return match locale { \{texts} }
+            keySet.push(regexEscapeKey(key))
+            texts.push(vyrn"""
+                if key == \{key} {
+                    return match locale { \{join(arms, vyrn", ")} }
                 }
                 """)
-        } else {
-            tests.push(vyrn"""
-                if key == \{e.key} {
-                    return \{e.value}
+            found.push(vyrn"""
+                if s == \{key} {
+                    return Some(\{key})
                 }
                 """)
         }
         ki = ki + 1
     }
-    let body = join(tests, vyrn"\n")
+    if keySet.length == 0 {
+        return vyrn""
+    }
     return vyrn"""
+        export type TransKey = String where value =~ \{"(" + String.join(keySet, "|") + ")"}
         export fn t(key: TransKey, locale: Locale = locale()) -> String {
-            \{body}
+            \{join(texts, vyrn"\n")}
             return key.copy()
+        }
+        export fn transKey(s: String) -> Option<TransKey> {
+            \{join(found, vyrn"\n")}
+            return None
         }
         """
 }
