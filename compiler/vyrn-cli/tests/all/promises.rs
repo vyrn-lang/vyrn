@@ -976,3 +976,61 @@ fn main() -> Int64 {
         assert_eq!(said(&mut c), "the door is closed\n");
     }
 }
+
+/// Its door closes, a kept connection and a handler in the middle of its work end, and another
+/// server of the program answers on.
+#[test]
+fn a_cancelled_server_holds_no_program_open() {
+    let _end = deadline("a_cancelled_server_holds_no_program_open", 60);
+    let src = r#"import { Duration } from "std/time/duration"
+import { fetchText } from "std/fetch"
+import { Request, Response } from "std/http"
+import { print } from "std/io"
+import { Connection, Listener } from "std/sockets"
+import { cancel, sleep } from "std/task"
+import { Listen, serve } from "std/web/server"
+
+fn page(req: Request) -> Response {
+    if req.path == "/slow" { await sleep(Duration.seconds(50)) }
+    return Response.text(200, "text/plain", "hi")
+}
+
+fn serving(port: Int64) -> Int64 {
+    return await serve(page, Listen { host: "127.0.0.1", port: port })
+}
+
+fn freePort() -> Int64 {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else { return 0 }
+    return l.port
+}
+
+fn asked(port: Int64, path: String) -> String {
+    return await fetchText("http://127.0.0.1:\{port}\{path}") ?? "nothing"
+}
+
+fn main() -> Int64 {
+    let one = await freePort()
+    let first = fork serving(one)
+    await sleep(Duration.millis(20))
+    let two = await freePort()
+    let second = fork serving(two)
+    await sleep(Duration.millis(20))
+    let slow = fork asked(one, "/slow")
+    print("\{await asked(one, "/")} \{await asked(two, "/")}")
+    cancel(first)
+    await sleep(Duration.millis(100))
+    let door = match await Connection.open("127.0.0.1", one) {
+        Ok(_) => "open",
+        Err(_) => "closed",
+    }
+    print("\{door} \{await asked(two, "/")}")
+    cancel(slow)
+    cancel(second)
+    return 0
+}
+"#;
+    let dir = scratch("cancelledserver");
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "hi hi\nclosed hi\n");
+    }
+}
