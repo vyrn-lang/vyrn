@@ -638,6 +638,33 @@ fn twTokenRegex(
     return out
 }
 
+/// A name that two keys of the theme give would have two rules, and each would undo a part of
+/// the other. `hover` and `focus` are prefixes before any breakpoint.
+fn twTwiceErrors(
+    vocab: Array<TwClassDef>,
+    breakpoints: Array<TwPair>,
+    out: modify Array<String>,
+) {
+    let mut seen: Map<String, Bool> = [:]
+    for c in vocab {
+        if seen.has(c.name) {
+            out.push(
+                "the theme derives the class `\{c.name}` twice, from two keys or from one that a utility has already \u{2014} rename the key",
+            )
+        }
+        seen[c.name.copy()] = true
+    }
+    let mut prefixes = ["hover", "focus"]
+    for bp in breakpoints {
+        if prefixes.includes(bp.token) {
+            out.push(
+                "the prefix `\{bp.token}:` is taken, so no breakpoint can have it \u{2014} rename the key",
+            )
+        }
+        prefixes.push(bp.token.copy())
+    }
+}
+
 /// Every check on a value, class name, safelisted name and breakpoint key.
 /// `twBuildModule`, the only producer of CSS and the token types, runs it first.
 fn twSheetSafetyErrors(
@@ -652,6 +679,7 @@ fn twSheetSafetyErrors(
     twUnsafeSafelistErrors(safelist, out)
     twUnsafeBreakpointErrors(breakpoints, out)
     twUnknownWidthErrors(breakpoints, out)
+    twTwiceErrors(vocab, breakpoints, out)
     return out
 }
 
@@ -966,6 +994,17 @@ test "twUnsafeValueErrors names a CSS-injecting leaf value by key" {
     let mut none: Array<String> = []
     twUnsafeValueErrors(ok, none)
     assertEq(none.length, 0)
+}
+
+test "a name that two keys give is refused" {
+    let t = twParseTheme(
+        "{ \"colors\": { \"sm\": \"#0f0\", \"center\": \"#f00\", \"a\": { \"b\": \"red\" }, \"a-b\": \"blue\" }, \"fontSize\": { \"sm\": \"1rem\" }, \"breakpoints\": { \"hover\": \"1px\" } }",
+    )
+    let found = twSheetSafetyErrors(t, twBuildVocab(t), twAxisOf(t, "breakpoints"), [])
+    assertEq(
+        found.map(e -> e.split("`")[1].copy()),
+        ["bg-a-b", "text-a-b", "border-a-b", "text-sm", "text-center", "hover:"],
+    )
 }
 
 test "twUnsafeBreakpointErrors names a forging breakpoint key" {
