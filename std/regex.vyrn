@@ -1835,10 +1835,20 @@ fn addThread(re: Program, list: modify Array<Int64>, sc: modify Scan, pc: Int64)
 }
 
 /// The class and match pcs after the pcs `list` take byte `c` into offset `sc.at`,
-/// in order; a leftmost-first scan drops each pc after the first match.
-fn stepList(re: Program, list: Array<Int64>, c: Int64, sc: modify Scan) -> Array<Int64> {
+/// in order, less what the closure reaches through `barred`, a pc or -1; a
+/// leftmost-first scan drops each pc after the first match.
+fn stepList(
+    re: Program,
+    list: Array<Int64>,
+    c: Int64,
+    sc: modify Scan,
+    barred: Int64,
+) -> Array<Int64> {
     let mut next: Array<Int64> = []
     sc.gen = sc.gen + 1
+    if barred >= 0 && barred < sc.mark.length {
+        sc.mark[barred] = sc.gen
+    }
     let mut j = 0
     while j < list.length {
         addThread(re, next, sc, follow(re, list[j], c))
@@ -2080,7 +2090,10 @@ fn matchStart(
 }
 
 /// The end of the match the pcs `list` at offset `from` reach, stepping them to the
-/// end of `hay` or until none is left: the latest offset a pc matches at, or `end`.
+/// end of `hay` or until none is left: the latest offset a pc matches at, or `end`. The
+/// loop `build` puts first stands at every byte, and an assertion can hold inside a
+/// character where it fails at its first byte, as `(?!^)` does, so no match starts
+/// inside one.
 fn listEnd(
     re: Program,
     hay: Array<UInt8>,
@@ -2094,7 +2107,8 @@ fn listEnd(
     let mut i = from
     while i >= 0 && i < hay.length && pcs.length > 0 {
         sc.at = i + 1
-        pcs = stepList(re, pcs, Int64(hay[i]), sc)
+        let barred = if i + 1 < hay.length && isInside(hay[i + 1]) { re.a[re.start] } else { 0 - 1 }
+        pcs = stepList(re, pcs, Int64(hay[i]), sc, barred)
         i = i + 1
         if listAccepts(re, pcs) {
             last = i
@@ -2119,7 +2133,7 @@ fn listStart(
     let mut i = from
     while i > to && i <= hay.length && pcs.length > 0 {
         sc.at = i - 1
-        pcs = stepList(rev, pcs, Int64(hay[i - 1]), sc)
+        pcs = stepList(rev, pcs, Int64(hay[i - 1]), sc, 0 - 1)
         i = i - 1
         if listAccepts(rev, pcs) {
             least = i
@@ -2144,7 +2158,7 @@ fn passStep(
     if c < 0 {
         sc.gen = sc.gen + 1
     } else {
-        next = stepList(re, list, c, sc)
+        next = stepList(re, list, c, sc, 0 - 1)
     }
     addThread(re, next, sc, start)
     return next
@@ -2494,7 +2508,7 @@ fn dropChoices(bt: modify Back) {
 }
 
 /// [`nextMatch`] for a pattern the NFA cannot match: a backtracking run from each
-/// offset in turn, the first that matches. It traps once the search's steps pass
+/// character in turn, the first that matches. It traps once the search's steps pass
 /// its budget.
 fn backMatch(re: Regex, hay: Array<UInt8>, from: Int64, bt: modify Back) -> Option<Match> {
     let start = patternStart(re)
@@ -2510,7 +2524,7 @@ fn backMatch(re: Regex, hay: Array<UInt8>, from: Int64, bt: modify Back) -> Opti
             return Some(Match { at: at, end: end })
         }
         trapPastBudget(bt)
-        at = at + 1
+        at = charFrom(hay, at + 1)
     }
     return None
 }
@@ -2572,16 +2586,17 @@ impl Regex {
         }
     }
 
-    /// The first match at or after `from`, or `None`. It reads `hay` from `from` to the
-    /// match's end, and back to its start.
+    /// The first match at or after `from`, or `None`. A match starts at a character, so a
+    /// `from` inside one searches from the next. It reads `hay` from there to the match's
+    /// end, and back to its start.
     fn find(self, hay: String, from: Int64 = 0) -> Option<Match> {
         let raw = bytes(hay)
         let mut se = newSearch(self, raw, dfaCap)
-        return nextMatch(self, raw, from, se)
+        return nextMatch(self, raw, charFrom(raw, from), se)
     }
 
     /// How many non-overlapping matches there are in `hay`: `aa` in `aaa` is one. An
-    /// empty match advances by one byte.
+    /// empty match advances by one character.
     fn count(self, hay: String) -> Int64 {
         let raw = bytes(hay)
         let mut se = newSearch(self, raw, dfaCap)
@@ -2589,7 +2604,7 @@ impl Regex {
         let mut i = 0
         while let Some(m) = nextMatch(self, raw, i, se) {
             n = n + 1
-            i = if m.end > m.at { m.end } else { m.at + 1 }
+            i = charFrom(raw, if m.end > m.at { m.end } else { m.at + 1 })
         }
         return n
     }
@@ -2605,7 +2620,7 @@ impl Regex {
         while let Some(m) = nextMatch(self, raw, i, se) {
             out = out + hay.substring(kept, m.at) + with
             kept = m.end
-            i = if m.end > m.at { m.end } else { m.at + 1 }
+            i = charFrom(raw, if m.end > m.at { m.end } else { m.at + 1 })
         }
         return out + hay.substring(kept, raw.length)
     }
@@ -2615,7 +2630,7 @@ impl Regex {
     fn captures(self, hay: String, from: Int64 = 0) -> Option<Captures> {
         let raw = bytes(hay)
         let mut se = newSearch(self, raw, dfaCap)
-        if let Some(m) = nextMatch(self, raw, from, se) {
+        if let Some(m) = nextMatch(self, raw, charFrom(raw, from), se) {
             let spans = if self.backtrack {
                 se.back.caps.copy()
             } else {
@@ -2625,6 +2640,21 @@ impl Regex {
         }
         return None
     }
+}
+
+/// The offset of the first character of `hay` at or after `from`, its length for
+/// none, or a `from` past it.
+fn charFrom(hay: Array<UInt8>, from: Int64) -> Int64 {
+    let mut i = from
+    while i >= 0 && i < hay.length && isInside(hay[i]) {
+        i = i + 1
+    }
+    return i
+}
+
+/// Whether the byte `c` continues a character of UTF-8 and starts none.
+fn isInside(c: UInt8) -> Bool {
+    return c >= 128 && c < 192
 }
 
 /// A match and the span of each group of its pattern that took part in it.
@@ -3055,6 +3085,36 @@ test "find says where, and searching from there finds the next" {
     }
 }
 
+fn rxOf(pattern: String) -> Regex {
+    return match Regex.compile(pattern) {
+        Ok(r) => r,
+        Err(w) => panic("`\{pattern}`: \{w}"),
+    }
+}
+
+test "a match stands between characters, whatever member finds it" {
+    // `\u{e9}` is two bytes, and offset 2 is inside it.
+    let hay = "a\u{e9}b"
+    for p in ["x*", "(?!^)", "\\B", "(?!a)x*", "(?<!a)", "(?>x*)", "(.?+)(?:\\1|x)"] {
+        let re = rxOf(p)
+        let mut found = 0
+        let mut from = 0
+        while let Some(m) = re.find(hay, from) {
+            assert(m.at != 2 && m.end != 2)
+            if let Some(c) = re.captures(hay, from) {
+                assertEq(spanText(c.group(0)), spanText(Some(m)))
+            }
+            found = found + 1
+            from = m.at + 1
+        }
+        assertEq(re.count(hay), found)
+        assertEq(re.replaceAll(hay, "-").split("-").length, found + 1)
+    }
+    assertEq(rxOf("x*").count("\u{e9}"), 2)
+    assertEq(rxOf("x*").replaceAll("\u{e9}\u{1f600}", "-"), "-\u{e9}-\u{1f600}-")
+    assertEq(spanText(rxOf("x*").find("\u{e9}", 1)), "2..2")
+}
+
 test "a count repeats its term" {
     let re = match Regex.compile("a{2,3}") {
         Ok(r) => r,
@@ -3425,7 +3485,8 @@ test "a search finds the match a backtracking search finds from each offset" {
         let mut ends: Array<Int64> = []
         let mut i = 0
         while i <= raw.length {
-            ends.push(backtrackAt(re, first, raw, i))
+            // No match starts inside a character.
+            ends.push(if charFrom(raw, i) == i { backtrackAt(re, first, raw, i) } else { 0 - 1 })
             i = i + 1
         }
         // The whole table, the two fixed states alone, and one state more: the
@@ -3449,7 +3510,7 @@ test "a search finds the match a backtracking search finds from each offset" {
                         panic("`\{pattern}` on `\{hay}` from \{from}: missed \{at}")
                     }
                 }
-                from = from + 1
+                from = charFrom(raw, from + 1)
             }
             k = k + 1
         }
@@ -3700,7 +3761,7 @@ fn backVerdicts(re: Regex, hay: String) -> Array<String> {
             if end >= 0 {
                 want = "\{at}..\{end} \{spansText(caps)}"
             }
-            at = at + 1
+            at = charFrom(raw, at + 1)
         }
         let got = match backMatch(re, raw, from, bt) {
             Some(m) => "\{m.at}..\{m.end} \{spansText(bt.caps)}",
@@ -3708,7 +3769,7 @@ fn backVerdicts(re: Regex, hay: String) -> Array<String> {
         }
         out.push(want)
         out.push(got)
-        from = from + 1
+        from = charFrom(raw, from + 1)
     }
     return out
 }
@@ -3749,7 +3810,7 @@ test "a backtracking search finds the match a recursive oracle finds" {
     let mut seed = 11
     let mut round = 0
     let mut verdicts = 0
-    while round < 600 {
+    while round < 800 {
         let pattern = if round % 2 == 0 { genBackPattern(seed) } else { genAtomPattern(seed) }
         let re = match Regex.compile(pattern) {
             Ok(r) => r,
