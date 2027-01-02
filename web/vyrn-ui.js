@@ -857,7 +857,12 @@ function firstDay(lang) {
 
 const langOf = (el) => {
   const lang = el.closest("[lang]")?.lang;
-  return lang && Intl.DateTimeFormat.supportedLocalesOf(lang).length > 0 ? lang : navigator.language;
+  try {
+    if (lang && Intl.DateTimeFormat.supportedLocalesOf(lang).length > 0) return lang;
+  } catch {
+    // A `lang` that is no language tag, such as `en_US`, names none.
+  }
+  return navigator.language;
 };
 
 const today = () => {

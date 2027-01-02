@@ -829,6 +829,12 @@ try {
       assert.equal(await run('document.querySelector("#day").validationMessage'), "This day is taken.");
     });
 
+    await test("a calendar of a page whose lang is no language tag speaks the browser's", async () => {
+      await goto(url);
+      for (const lang of ["de", "en_US"]) await run(`document.documentElement.lang = "${lang}"; document.dispatchEvent(new Event("vyrn:nav-end"))`);
+      assert.equal(await run('document.querySelector("[data-kit=components] [data-dates] h2").textContent'), "December 2026");
+    });
+
     await test("a date picker opens on its day, fills its field and gives the focus back", async () => {
       await goto(url);
       await focus("[popovertarget=due-calendar]");
