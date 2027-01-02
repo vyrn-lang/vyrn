@@ -1,28 +1,22 @@
 # std/graphics/vector
 
-Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
+Points, directions and colors: one type `Vec<T, N>` of `N` numbers, for the CPU, a kernel or a shader.
 
-## Vector
+A list of numbers is a vector wherever one is expected: `let up: Vec3 = [0.0, 1.0, 0.0]`.
+
+## Vec
 
 ```vyrn
-protocol Vector { fn part(self, i: Int64) -> Float32; fn of(f: fn(Int64) -> Float32) -> Self }
+type Vec<T, N: UInt32> = { parts: Array<T, N> }
 ```
 
-What the shapes of `std/geometry` ask of a place: `Vec2` is one in a plane and `Vec3` one in space. A
-program's own type may be one too.
-
-### `fn part(self, i: Int64) -> Float32`
-
-Part `i`, from 0.
-
-### `fn of(f: fn(Int64) -> Float32) -> Self`
-
-The place whose part `i` is `f(i)`.
+`N` numbers of the type `T`. `v.x`, `v.y`, `v.z` and `v.w` are the first four, and a vector has
+only those its size holds: `v.z` of a `Vec2` is refused when the program is checked.
 
 ## Vec2
 
 ```vyrn
-type Vec2 = { x: Float32, y: Float32 }
+type Vec2 = Vec<Float32, 2>
 ```
 
 A pair, such as a place in a picture.
@@ -30,7 +24,7 @@ A pair, such as a place in a picture.
 ## Vec3
 
 ```vyrn
-type Vec3 = { x: Float32, y: Float32, z: Float32 }
+type Vec3 = Vec<Float32, 3>
 ```
 
 A place or a direction in space, or a color as its red, green and blue.
@@ -38,129 +32,101 @@ A place or a direction in space, or a color as its red, green and blue.
 ## Vec4
 
 ```vyrn
-type Vec4 = { x: Float32, y: Float32, z: Float32, w: Float32 }
+type Vec4 = Vec<Float32, 4>
 ```
 
 A place with its divisor `w`, or a color with its alpha.
 
-## vec2
+## Vec.x
 
 ```vyrn
-fn vec2(x: Float32, y: Float32) -> Vec2
+fn Vec.x<T, N: UInt32>(modify self: Vec<T, N>) -> modify T
 ```
 
-## vec3
+## Vec.y
 
 ```vyrn
-fn vec3(x: Float32, y: Float32, z: Float32) -> Vec3
+fn Vec.y<T, N: UInt32>(modify self: Vec<T, N>) -> modify T
 ```
 
-## vec4
+## Vec.z
 
 ```vyrn
-fn vec4(x: Float32, y: Float32, z: Float32, w: Float32) -> Vec4
+fn Vec.z<T, N: UInt32>(modify self: Vec<T, N>) -> modify T
 ```
 
-## Vec2.times
+## Vec.w
 
 ```vyrn
-fn Vec2.times(self: Vec2, other: Vec2) -> Vec2
+fn Vec.w<T, N: UInt32>(modify self: Vec<T, N>) -> modify T
 ```
 
-Each part times the same part of `other`, as a colored light does with a color.
-
-## Vec2.dot
+## Vec.min
 
 ```vyrn
-fn Vec2.dot(self: Vec2, other: Vec2) -> Float32
+fn Vec.min<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
 ```
 
-## Vec2.length
+The lesser of each part and the same part of `other`.
+
+## Vec.max
 
 ```vyrn
-fn Vec2.length(self: Vec2) -> Float32
+fn Vec.max<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
 ```
 
-## Vec2.unit
+The greater of each part and the same part of `other`.
+
+## Vec.times
 
 ```vyrn
-fn Vec2.unit(self: Vec2) -> Vec2
-```
-
-The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
-
-## Vec2.mix
-
-```vyrn
-fn Vec2.mix(self: Vec2, other: Vec2, k: Float32) -> Vec2
-```
-
-The vector the part `k` of the way to `other`.
-
-## Vec3.times
-
-```vyrn
-fn Vec3.times(self: Vec3, other: Vec3) -> Vec3
+fn Vec.times<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> Vec<T, N>
 ```
 
 Each part times the same part of `other`, as a colored light does with a color.
 
-## Vec3.dot
+## Vec.dot
 
 ```vyrn
-fn Vec3.dot(self: Vec3, other: Vec3) -> Float32
+fn Vec.dot<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>) -> T
 ```
 
 Above 0 if both point to one side. That of two unit vectors is the cosine of their angle.
 
-## Vec3.cross
+## Vec.mix
 
 ```vyrn
-fn Vec3.cross(self: Vec3, other: Vec3) -> Vec3
+fn Vec.mix<T, N: UInt32>(self: Vec<T, N>, other: Vec<T, N>, k: T) -> Vec<T, N>
 ```
 
-The vector at a right angle to both. It points to the viewer if `other` is a turn of `self` against the clock.
+The vector the part `k` of the way to `other`.
 
-## Vec3.length
+## Vec.all
 
 ```vyrn
-fn Vec3.length(self: Vec3) -> Float32
+fn Vec.all<T, N: UInt32>(x: T) -> Vec<T, N>
 ```
 
-## Vec3.unit
+The vector whose parts are all `x`.
+
+## Vec.length
 
 ```vyrn
-fn Vec3.unit(self: Vec3) -> Vec3
+fn Vec.length<T, N: UInt32>(self: Vec<T, N>) -> T
+```
+
+## Vec.unit
+
+```vyrn
+fn Vec.unit<T, N: UInt32>(self: Vec<T, N>) -> Vec<T, N>
 ```
 
 The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
 
-## Vec3.mix
+## Vec.cross
 
 ```vyrn
-fn Vec3.mix(self: Vec3, other: Vec3, k: Float32) -> Vec3
+fn Vec.cross<T>(self: Vec<T, 3>, other: Vec<T, 3>) -> Vec<T, 3>
 ```
 
-The vector the part `k` of the way to `other`.
-
-## Vec4.times
-
-```vyrn
-fn Vec4.times(self: Vec4, other: Vec4) -> Vec4
-```
-
-Each part times the same part of `other`, as a colored light does with a color.
-
-## Vec4.dot
-
-```vyrn
-fn Vec4.dot(self: Vec4, other: Vec4) -> Float32
-```
-
-## Vec4.mix
-
-```vyrn
-fn Vec4.mix(self: Vec4, other: Vec4, k: Float32) -> Vec4
-```
-
-The vector the part `k` of the way to `other`.
+The vector at a right angle to both. It points to the viewer if `other` is a turn of `self` against the clock.

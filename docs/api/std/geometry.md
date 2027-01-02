@@ -2,34 +2,35 @@
 
 Shapes in a plane and in space: the nearest place of one to a point, where a ray meets it, and the box around it.
 
-Most shapes take the type of their places: a `Ball<Vec2>` is a circle and a `Ball<Vec3>` a ball.
-`std/geometry/nearby` searches many shapes at once.
+Each shape is generic over its number `T` and its size `N`, and has an everyday name for a plane and
+for space: `Circle` and `Sphere` are both a `Ball`. `std/geometry/nearby` searches many shapes at once.
 
 ## Shape
 
 ```vyrn
-protocol Shape { fn nearest(self, p: Place) -> Place; fn hit(self, ray: Ray<Place>) -> Option<Hit<Place>>; fn bounds(self) -> Box<Place> }
+protocol Shape { fn nearest(self, p: Vec<Number, Size>) -> Vec<Number, Size>; fn hit(self, ray: Ray<Number, Size>) -> Option<Hit<Number, Size>>; fn bounds(self) -> Box<Number, Size> }
 ```
 
-A shape that ends on every side, whose places are of the type `Place`. A program's own type may be one.
+A shape that ends on every side. `Number` is the type of its numbers and `Size` how many a place has.
+A program's own type may be a shape: its functions say what both are.
 
-### `fn nearest(self, p: Place) -> Place`
+### `fn nearest(self, p: Vec<Number, Size>) -> Vec<Number, Size>`
 
 The place of the shape nearest to `p`: `p` itself if it lies inside.
 
-### `fn hit(self, ray: Ray<Place>) -> Option<Hit<Place>>`
+### `fn hit(self, ray: Ray<Number, Size>) -> Option<Hit<Number, Size>>`
 
 Where `ray` first meets the surface, or `None` if it never does. A ray that starts inside
 meets the surface where it leaves.
 
-### `fn bounds(self) -> Box<Place>`
+### `fn bounds(self) -> Box<Number, Size>`
 
 The smallest box that holds the shape.
 
 ## Ray
 
 ```vyrn
-type Ray<V> = { from: V, way: V }
+type Ray<T, N: UInt32> = { from: Vec<T, N>, way: Vec<T, N> }
 ```
 
 A line from one place on and on. Made by `ray(..)` or `Ray.between(..)`.
@@ -37,7 +38,7 @@ A line from one place on and on. Made by `ray(..)` or `Ray.between(..)`.
 ## Hit
 
 ```vyrn
-type Hit<V> = { distance: Float32, at: V, normal: V }
+type Hit<T, N: UInt32> = { distance: T, at: Vec<T, N>, normal: Vec<T, N> }
 ```
 
 Where a ray meets a surface. `normal` has length 1 and points out of the shape.
@@ -45,23 +46,47 @@ Where a ray meets a surface. `normal` has length 1 and points out of the shape.
 ## Ball
 
 ```vyrn
-type Ball<V> = { at: V, radius: Float32 }
+type Ball<T, N: UInt32> = { at: Vec<T, N>, radius: T }
 ```
 
-A circle or a ball.
+Every place at most `radius` from `at`: a `Circle` in a plane and a `Sphere` in space.
+
+## Circle
+
+```vyrn
+type Circle<T> = Ball<T, 2>
+```
+
+A `Ball` in a plane.
+
+## Sphere
+
+```vyrn
+type Sphere<T> = Ball<T, 3>
+```
+
+A `Ball` in space.
 
 ## Box
 
 ```vyrn
-type Box<V> = { low: V, high: V }
+type Box<T, N: UInt32> = { low: Vec<T, N>, high: Vec<T, N> }
 ```
 
-A rectangle or a box whose sides follow the axes, from its lowest corner to its highest.
+A box whose sides follow the axes, from its lowest corner to its highest. In a plane it is a `Rectangle`.
+
+## Rectangle
+
+```vyrn
+type Rectangle<T> = Box<T, 2>
+```
+
+A `Box` in a plane.
 
 ## Capsule
 
 ```vyrn
-type Capsule<V> = { a: V, b: V, radius: Float32 }
+type Capsule<T, N: UInt32> = { a: Vec<T, N>, b: Vec<T, N>, radius: T }
 ```
 
 Every place within `radius` of the line from `a` to `b`: the line itself if `radius` is 0.
@@ -69,7 +94,7 @@ Every place within `radius` of the line from `a` to `b`: the line itself if `rad
 ## Triangle
 
 ```vyrn
-type Triangle = { a: Vec3, b: Vec3, c: Vec3 }
+type Triangle<T> = { a: Vec<T, 3>, b: Vec<T, 3>, c: Vec<T, 3> }
 ```
 
 A flat triangle in space. Its normal points to the viewer if `a`, `b` and `c` go against the clock.
@@ -77,15 +102,15 @@ A flat triangle in space. Its normal points to the viewer if `a`, `b` and `c` go
 ## Plane
 
 ```vyrn
-type Plane = { normal: Vec3, height: Float32 }
+type Plane<T, N: UInt32> = { normal: Vec<T, N>, height: T }
 ```
 
-The half of space at and below a flat surface. Made by `plane(..)`.
+The side of a straight edge: half of a plane if `N` is 2, and half of space if it is 3. Made by `plane(..)`.
 
 ## ray
 
 ```vyrn
-fn ray<V>(from: V, along: V) -> Ray<V>
+fn ray<T, N: UInt32>(from: Vec<T, N>, along: Vec<T, N>) -> Ray<T, N>
 ```
 
 The ray from `from` in the direction `along`, which may have any length but 0.
@@ -93,7 +118,7 @@ The ray from `from` in the direction `along`, which may have any length but 0.
 ## Ray.between
 
 ```vyrn
-fn Ray.between<V>(from: V, to: V) -> Ray<V>
+fn Ray.between<T, N: UInt32>(from: Vec<T, N>, to: Vec<T, N>) -> Ray<T, N>
 ```
 
 The ray from `from` through `to`.
@@ -101,7 +126,7 @@ The ray from `from` through `to`.
 ## Ray.at
 
 ```vyrn
-fn Ray.at<V>(self: Ray<V>, distance: Float32) -> V
+fn Ray.at<T, N: UInt32>(self: Ray<T, N>, distance: T) -> Vec<T, N>
 ```
 
 The place `distance` along the ray. That at 0 is its start.
@@ -109,7 +134,7 @@ The place `distance` along the ray. That at 0 is its start.
 ## Ray.direction
 
 ```vyrn
-fn Ray.direction<V>(self: Ray<V>) -> V
+fn Ray.direction<T, N: UInt32>(self: Ray<T, N>) -> Vec<T, N>
 ```
 
 Its direction, of length 1.
@@ -117,7 +142,7 @@ Its direction, of length 1.
 ## plane
 
 ```vyrn
-fn plane(at: Vec3, normal: Vec3) -> Plane
+fn plane<T, N: UInt32>(at: Vec<T, N>, normal: Vec<T, N>) -> Plane<T, N>
 ```
 
 The half of space below the surface through `at` whose upper side `normal` points to.
@@ -125,7 +150,7 @@ The half of space below the surface through `at` whose upper side `normal` point
 ## Plane.above
 
 ```vyrn
-fn Plane.above(self: Plane, p: Vec3) -> Float32
+fn Plane.above<T, N: UInt32>(self: Plane<T, N>, p: Vec<T, N>) -> T
 ```
 
 How far `p` is above the surface, or below it if less than 0.
@@ -133,7 +158,7 @@ How far `p` is above the surface, or below it if less than 0.
 ## Plane.nearest
 
 ```vyrn
-fn Plane.nearest(self: Plane, p: Vec3) -> Vec3
+fn Plane.nearest<T, N: UInt32>(self: Plane<T, N>, p: Vec<T, N>) -> Vec<T, N>
 ```
 
 `p` itself if it is at or below the surface, otherwise the place of the surface nearest to it.
@@ -141,7 +166,7 @@ fn Plane.nearest(self: Plane, p: Vec3) -> Vec3
 ## Plane.hit
 
 ```vyrn
-fn Plane.hit(self: Plane, ray: Ray<Vec3>) -> Option<Hit<Vec3>>
+fn Plane.hit<T, N: UInt32>(self: Plane<T, N>, ray: Ray<T, N>) -> Option<Hit<T, N>>
 ```
 
 Where `ray` meets the surface, from either side.
@@ -149,7 +174,7 @@ Where `ray` meets the surface, from either side.
 ## distance
 
 ```vyrn
-fn distance<S, V>(shape: S, p: V) -> Float32
+fn distance<S, T, N: UInt32>(shape: S, p: Vec<T, N>) -> T
 ```
 
 How far `p` is from `shape`: 0 inside it.
@@ -157,7 +182,7 @@ How far `p` is from `shape`: 0 inside it.
 ## touches
 
 ```vyrn
-fn touches<S, V>(shape: S, ball: Ball<V>) -> Bool
+fn touches<S, T, N: UInt32>(shape: S, ball: Ball<T, N>) -> Bool
 ```
 
 Whether `ball` and `shape` have a place in common.
@@ -165,7 +190,7 @@ Whether `ball` and `shape` have a place in common.
 ## Box.around
 
 ```vyrn
-fn Box.around<V>(p: V) -> Box<V>
+fn Box.around<T, N: UInt32>(p: Vec<T, N>) -> Box<T, N>
 ```
 
 The box of one place.
@@ -173,7 +198,7 @@ The box of one place.
 ## Box.with
 
 ```vyrn
-fn Box.with<V>(self: Box<V>, other: Box<V>) -> Box<V>
+fn Box.with<T, N: UInt32>(self: Box<T, N>, other: Box<T, N>) -> Box<T, N>
 ```
 
 The smallest box that holds both.
@@ -181,7 +206,7 @@ The smallest box that holds both.
 ## Box.grown
 
 ```vyrn
-fn Box.grown<V>(self: Box<V>, by: Float32) -> Box<V>
+fn Box.grown<T, N: UInt32>(self: Box<T, N>, by: T) -> Box<T, N>
 ```
 
 The box with each side moved out by `by`.
@@ -189,13 +214,13 @@ The box with each side moved out by `by`.
 ## Box.middle
 
 ```vyrn
-fn Box.middle<V>(self: Box<V>) -> V
+fn Box.middle<T, N: UInt32>(self: Box<T, N>) -> Vec<T, N>
 ```
 
 ## Box.holds
 
 ```vyrn
-fn Box.holds<V>(self: Box<V>, p: V) -> Bool
+fn Box.holds<T, N: UInt32>(self: Box<T, N>, p: Vec<T, N>) -> Bool
 ```
 
 Whether `p` is inside or on the edge.
@@ -203,7 +228,7 @@ Whether `p` is inside or on the edge.
 ## Box.meets
 
 ```vyrn
-fn Box.meets<V>(self: Box<V>, other: Box<V>) -> Bool
+fn Box.meets<T, N: UInt32>(self: Box<T, N>, other: Box<T, N>) -> Bool
 ```
 
 Whether both have a place in common. An edge counts.

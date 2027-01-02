@@ -1461,26 +1461,43 @@ impl Frame {
         return m.ty(TYPE_VECTOR(), [m.held(Float32Kind {}), 4])
     }
 
-    /// The place that ends `given`, whose fields go by name: w, x, y, z.
-    fn placed(modify self, m: modify Module, given: Array<Int64>) -> Int64 {
-        let n = given.length - 4
-        let xyzw = [
-            self.read(m, given[n + 1]),
-            self.read(m, given[n + 2]),
-            self.read(m, given[n + 3]),
-            self.read(m, given[n]),
-        ]
-        return self.value(m, COMPOSITE_CONSTRUCT(), self.four(m), xyzw)
+    /// The numbers the value `v` is made of: itself, or each of a fixed array.
+    fn numbers(modify self, m: modify Module, v: Int64) -> Array<Int64> {
+        let has = self.read(m, v)
+        let Some(count) = self.values[v].many else { return [has] }
+        let one = m.held(self.values[v].kind)
+        let mut out: Array<Int64> = []
+        for i in 0..count {
+            out.push(self.value(m, COMPOSITE_EXTRACT(), one, [has, i]))
+        }
+        return out
     }
 
-    /// The value `v` as a shader hands it on.
-    fn sent(modify self, m: modify Module, v: Int64, kind: Kind) -> Int64 {
-        let has = self.read(m, v)
-        return if isBool(kind) {
-            self.value(m, SELECT(), m.held(unsigned(32)), [has, m.index(1), m.index(0)])
-        } else {
-            has
+    /// The place `v`, a `Vec4`.
+    fn placed(modify self, m: modify Module, v: Int64) -> Int64 {
+        return self.value(m, COMPOSITE_CONSTRUCT(), self.four(m), self.numbers(m, v))
+    }
+
+    /// The numbers of `values` as a shader hands them on, each of its own kind in `kinds`.
+    fn sent(
+        modify self,
+        m: modify Module,
+        values: Array<Int64>,
+        kinds: Array<Kind>
+    ) -> Array<Int64> {
+        let mut out: Array<Int64> = []
+        for v in values {
+            for has in self.numbers(m, v) {
+                out.push(
+                    if isBool(kinds[out.length]) {
+                        self.value(m, SELECT(), m.held(unsigned(32)), [has, m.index(1), m.index(0)])
+                    } else {
+                        has
+                    },
+                )
+            }
         }
+        return out
     }
 
     /// The `Int64` `v` as an index, or `most` if it is outside 0 to `most`.
@@ -2343,9 +2360,8 @@ impl Frame {
                 [both, place, LEVEL(), m.constant(Float32Kind {}, 0)],
             )
         }
-        // The fields of a `Vec4` go by name: w, x, y, z.
         let mut parts: Array<Int64> = []
-        for i in [3, 0, 1, 2] {
+        for i in 0..4 {
             parts.push(self.value(m, COMPOSITE_EXTRACT(), float, [got, i]))
         }
         return self.value(m, COMPOSITE_CONSTRUCT(), m.answers(code.fns[callee].results), parts)
@@ -3637,7 +3653,7 @@ fn bind(m: modify Module, code: CheckedCode, at: Int64) -> Array<Int64> {
 }
 
 /// The shader of one corner: what the function `at` does before its row `over`, a call with `given`.
-/// The last four of these are the place, whose fields go by name: w, x, y, z.
+/// The last of these is the place, and the numbers of the others have the kinds `kinds`.
 fn corners(
     m: modify Module,
     code: CheckedCode,
@@ -3653,12 +3669,13 @@ fn corners(
     let corner = f.value(m, LOAD(), int, [index])
     give(m, f, code, at, f.converted(m, corner, unsigned(32), int64()))
     f.rows(m, code, code.fns[at].rows.slice(0, over))
-    let n = kinds.length
     let place = m.port(OUTPUT(), f.four(m), BUILT_IN(), POSITION())
     let outs = ports(m, OUTPUT(), kinds, 0)
-    f.ins(STORE(), [place, f.placed(m, given)])
-    for i in 0..n {
-        f.ins(STORE(), [outs[i], f.sent(m, given[i], kinds[i])])
+    let last = given.length - 1
+    f.ins(STORE(), [place, f.placed(m, given[last])])
+    let sent = f.sent(m, given.slice(0, last), kinds)
+    for i in 0..sent.length {
+        f.ins(STORE(), [outs[i], sent[i]])
     }
     f.ins(RETURN(), [])
     return Shader {
@@ -3859,7 +3876,8 @@ fn patches(
     f.ins(STORE(), [spot, origin])
     f.make(m, chosen.to, own)
     f.rows(m, code, rows.slice(chosen.row + 1, over))
-    f.ins(STORE(), [spot, f.placed(m, given)])
+    f.ins(STORE(), [spot, f.placed(m, given[given.length - 1])])
+    let sent = f.sent(m, given.slice(0, given.length - 1), kinds)
     for i in 0..kinds.length {
         let to = f.value(
             m,
@@ -3867,7 +3885,7 @@ fn patches(
             m.pointer(OUTPUT(), m.held(between(kinds[i]))),
             [outs[i], mine],
         )
-        f.ins(STORE(), [to, f.sent(m, given[i], kinds[i])])
+        f.ins(STORE(), [to, sent[i]])
     }
     f.ins(BRANCH(), [end])
     f.ins(LABEL(), [end])
@@ -3910,10 +3928,9 @@ fn halves(
     let int = m.held(unsigned(32))
     let mut kinds: Array<Kind> = []
     for v in taken {
-        if code.fns[at].values[v].many != None {
-            m.refuse(refused(at, 0, "a fixed array that one shader hands to the next"))
+        for _ in 0..code.fns[at].values[v].many ?? 1 {
+            kinds.push(code.fns[at].values[v].kind.copy())
         }
-        kinds.push(code.fns[at].values[v].kind.copy())
     }
 
     let mut all: Array<Shader> = []
@@ -3931,11 +3948,26 @@ fn halves(
 
     let mut g = frame(at, [], code.fns[at].values, buffers)
     give(m, g, code, at, m.constant(int64(), 0))
-    let n = taken.length
     let ins = ports(m, INPUT(), kinds, 0)
-    for i in 0..n {
-        let v = g.value(m, LOAD(), m.held(between(kinds[i])), [ins[i]])
-        g.make(m, taken[i], if isBool(kinds[i]) { g.truth(m, v) } else { v })
+    let mut next = 0
+    for v in taken {
+        let value = code.fns[at].values[v]
+        let mut numbers: Array<Int64> = []
+        for _ in 0..value.many ?? 1 {
+            let got = g.value(m, LOAD(), m.held(between(value.kind)), [ins[next]])
+            numbers.push(if isBool(value.kind) { g.truth(m, got) } else { got })
+            next += 1
+        }
+        let whole = m.heldAs(value.kind, value.many)
+        g.make(
+            m,
+            v,
+            if value.many == None {
+                numbers[0]
+            } else {
+                g.value(m, COMPOSITE_CONSTRUCT(), whole, numbers)
+            },
+        )
     }
     m.stage.coord = m.port(INPUT(), four, BUILT_IN(), FRAGMENT_COORD())
     m.stage.front = m.port(INPUT(), m.bool(), BUILT_IN(), FRONT_FACING())
@@ -3945,9 +3977,9 @@ fn halves(
     if let Return(values) = rows[last].does {
         ink = values.copy()
     }
-    // The parts of an `Ink`: alpha, then red, green and blue, then w, x, y and z of what goes into the
-    // fourth, the second and the third picture, and whether the pixel is kept.
-    let kept = g.read(m, ink[16])
+    // The parts of an `Ink`: alpha, the color, what goes into the fourth, the second and the third
+    // picture, and whether the pixel is kept.
+    let kept = g.read(m, ink[5])
     let gone = m.id()
     let keep = m.id()
     g.ins(SELECTION_MERGE(), [keep, 0])
@@ -3956,16 +3988,16 @@ fn halves(
     g.ins(KILL(), [])
     g.ins(LABEL(), [keep])
     let mut names = joined([m.stage.coord, m.stage.front], ins)
-    let parts = [[1, 2, 3, 0], [9, 10, 11, 8], [13, 14, 15, 12], [5, 6, 7, 4]]
+    let colors = [
+        joined(g.numbers(m, ink[1]), [g.read(m, ink[0])]),
+        g.numbers(m, ink[3]),
+        g.numbers(m, ink[4]),
+        g.numbers(m, ink[2]),
+    ]
     let bright = g.value(m, BITCAST(), float, [pushed(m, g, 2)])
-    for i in 0..parts.length {
+    for i in 0..colors.length {
         let to = m.port(OUTPUT(), four, LOCATION(), i)
-        let mut rgba = [
-            g.read(m, ink[parts[i][0]]),
-            g.read(m, ink[parts[i][1]]),
-            g.read(m, ink[parts[i][2]]),
-            g.read(m, ink[parts[i][3]]),
-        ]
+        let mut rgba = colors[i].copy()
         if i == 0 {
             for k in 0..3 {
                 rgba[k] = g.value(m, F_MUL(), float, [rgba[k], bright])

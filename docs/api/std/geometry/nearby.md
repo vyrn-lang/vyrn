@@ -5,11 +5,11 @@ Finds which of many shapes are near a place, within a box or first on a ray, wit
 ## Nearby
 
 ```vyrn
-type Nearby<S, V> = { shapes: Array<S>, order: Array<Int32>, boxes: Array<Box<V>> }
+type Nearby<S, T, N: UInt32> = { shapes: Array<S>, order: Array<Int32>, boxes: Array<Box<T, N>> }
 ```
 
 Shapes in an order that a search is quick in. Each answer names a shape by its index in the array
-given to `Nearby.of`. Places are shapes too, so `Nearby.of(places)` works for an `Array<Vec2>`.
+given to `Nearby.of`. Places are shapes too, so `Nearby.of(places)` works too.
 
 Every node of the tree holds a run of `order`, whose first half is its first child's and whose
 second half is its second's. The children of node `i` are `2 * i + 1` and `2 * i + 2`, and `boxes`
@@ -18,7 +18,7 @@ holds the box around each node's shapes.
 ## Near
 
 ```vyrn
-type Near<V> = { index: Int64, distance: Float32, at: V }
+type Near<T, N: UInt32> = { index: Int64, distance: T, at: Vec<T, N> }
 ```
 
 A shape that a search found: its index, how far it is, and its nearest place.
@@ -26,7 +26,7 @@ A shape that a search found: its index, how far it is, and its nearest place.
 ## Met
 
 ```vyrn
-type Met<V> = { index: Int64, hit: Hit<V> }
+type Met<T, N: UInt32> = { index: Int64, hit: Hit<T, N> }
 ```
 
 The first shape a ray meets, and where.
@@ -34,7 +34,7 @@ The first shape a ray meets, and where.
 ## Nearby.of
 
 ```vyrn
-fn Nearby.of<S, V>(shapes: consume Array<S>) -> Nearby<S, V>
+fn Nearby.of<S, T, N: UInt32>(shapes: consume Array<S>) -> Nearby<S, T, N>
 ```
 
 Puts `shapes` in order, in about `n log n` steps.
@@ -42,7 +42,7 @@ Puts `shapes` in order, in about `n log n` steps.
 ## Nearby.moved
 
 ```vyrn
-fn Nearby.moved<S, V>(modify self: Nearby<S, V>, shapes: consume Array<S>) -> Unit
+fn Nearby.moved<S, T, N: UInt32>(modify self: Nearby<S, T, N>, shapes: consume Array<S>) -> Unit
 ```
 
 Takes `shapes` in place of the ones it has, in the same order, after they moved. It is several
@@ -51,13 +51,13 @@ times as quick as `Nearby.of`, and a search stays quick while neighbors stay nea
 ## Nearby.measure
 
 ```vyrn
-fn Nearby.measure<S, V>(modify self: Nearby<S, V>) -> Unit
+fn Nearby.measure<S, T, N: UInt32>(modify self: Nearby<S, T, N>) -> Unit
 ```
 
 ## Nearby.nearest
 
 ```vyrn
-fn Nearby.nearest<S, V>(self: Nearby<S, V>, p: V) -> Option<Near<V>>
+fn Nearby.nearest<S, T, N: UInt32>(self: Nearby<S, T, N>, p: Vec<T, N>) -> Option<Near<T, N>>
 ```
 
 The shape nearest to `p`, or `None` if there are none.
@@ -65,7 +65,7 @@ The shape nearest to `p`, or `None` if there are none.
 ## Nearby.nearestOf
 
 ```vyrn
-fn Nearby.nearestOf<S, V>(self: Nearby<S, V>, p: V, count: Int64) -> Array<Near<V>>
+fn Nearby.nearestOf<S, T, N: UInt32>(self: Nearby<S, T, N>, p: Vec<T, N>, count: Int64) -> Array<Near<T, N>>
 ```
 
 The `count` shapes nearest to `p`, the nearest first, or all of them if there are fewer.
@@ -73,7 +73,7 @@ The `count` shapes nearest to `p`, the nearest first, or all of them if there ar
 ## Nearby.within
 
 ```vyrn
-fn Nearby.within<S, V>(self: Nearby<S, V>, p: V, radius: Float32) -> Array<Near<V>>
+fn Nearby.within<S, T, N: UInt32>(self: Nearby<S, T, N>, p: Vec<T, N>, radius: T) -> Array<Near<T, N>>
 ```
 
 Every shape at most `radius` from `p`, in no special order.
@@ -81,7 +81,7 @@ Every shape at most `radius` from `p`, in no special order.
 ## Nearby.meeting
 
 ```vyrn
-fn Nearby.meeting<S, V>(self: Nearby<S, V>, box: Box<V>) -> Array<Int64>
+fn Nearby.meeting<S, T, N: UInt32>(self: Nearby<S, T, N>, box: Box<T, N>) -> Array<Int64>
 ```
 
 Every shape whose box has a place in common with `box`, in no special order.
@@ -89,7 +89,7 @@ Every shape whose box has a place in common with `box`, in no special order.
 ## Nearby.first
 
 ```vyrn
-fn Nearby.first<S, V>(self: Nearby<S, V>, ray: Ray<V>, far: Float32 = float32FromBits(..)) -> Option<Met<V>>
+fn Nearby.first<S, T, N: UInt32>(self: Nearby<S, T, N>, ray: Ray<T, N>, far: T = of(..) / of(..)) -> Option<Met<T, N>>
 ```
 
 The first shape `ray` meets that is at most `far` away.

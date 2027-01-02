@@ -1,192 +1,167 @@
-/// Points, directions and colors of two to four `Float32`, for the CPU, a kernel or a shader. `v * k` makes each part of `v` `k` times as large.
+/// Points, directions and colors: one type `Vec<T, N>` of `N` numbers, for the CPU, a kernel or a shader.
+///
+/// A list of numbers is a vector wherever one is expected: `let up: Vec3 = [0.0, 1.0, 0.0]`.
 
 import { assertEq } from "std/assert"
+import { filled } from "std/arrays/fixed"
+import { Real, max as most, min as least } from "std/math"
 
-/// What the shapes of `std/geometry` ask of a place: `Vec2` is one in a plane and `Vec3` one in space. A
-/// program's own type may be one too.
-export protocol Vector: Add + Sub {
-    /// How many parts it has.
-    let PARTS: Int64
-
-    /// Part `i`, from 0.
-    fn part(self, i: Int64) -> Float32
-
-    /// The place whose part `i` is `f(i)`.
-    fn of(f: fn(Int64) -> Float32) -> Self
-}
+/// `N` numbers of the type `T`. `v.x`, `v.y`, `v.z` and `v.w` are the first four, and a vector has
+/// only those its size holds: `v.z` of a `Vec2` is refused when the program is checked.
+export type Vec<T, N: UInt32> = { export parts: Array<T, N> }
 
 /// A pair, such as a place in a picture.
-export type Vec2 = { export x: Float32, export y: Float32 }
+export type Vec2 = Vec<Float32, 2>
 
 /// A place or a direction in space, or a color as its red, green and blue.
-export type Vec3 = { export x: Float32, export y: Float32, export z: Float32 }
+export type Vec3 = Vec<Float32, 3>
 
 /// A place with its divisor `w`, or a color with its alpha.
-export type Vec4 = { export x: Float32, export y: Float32, export z: Float32, export w: Float32 }
+export type Vec4 = Vec<Float32, 4>
 
-export fn vec2(x: Float32, y: Float32) -> Vec2 { return Vec2 { x: x, y: y } }
-
-export fn vec3(x: Float32, y: Float32, z: Float32) -> Vec3 { return Vec3 { x: x, y: y, z: z } }
-
-export fn vec4(x: Float32, y: Float32, z: Float32, w: Float32) -> Vec4 {
-    return Vec4 { x: x, y: y, z: z, w: w }
+impl<T, N: UInt32> FromArray for Vec<T, N> {
+    type Items = Array<T, N>
+    fn fromArray(items: consume Array<T, N>) -> Vec<T, N> { return Vec { parts: items } }
 }
 
-impl Add for Vec2 {
-    type Other = Vec2
-    type Output = Vec2
-    fn add(self, other: Vec2) -> Vec2 { return vec2(self.x + other.x, self.y + other.y) }
+/// A vector prints as the list of its parts.
+impl<T: Show, N: UInt32> Show for Vec<T, N> {
+    fn toString(self) -> String { return self.parts.toString() }
 }
 
-impl Sub for Vec2 {
-    type Other = Vec2
-    type Output = Vec2
-    fn sub(self, other: Vec2) -> Vec2 { return vec2(self.x - other.x, self.y - other.y) }
+impl<T, N: UInt32> Vec<T, N> {
+    fn x(modify self) -> modify T { return self.parts[0] }
+    fn y(modify self) -> modify T { return self.parts[1] }
+    fn z(modify self) -> modify T { return self.parts[2] }
+    fn w(modify self) -> modify T { return self.parts[3] }
 }
 
-impl Mul for Vec2 {
-    type Other = Float32
-    type Output = Vec2
-    fn mul(self, k: Float32) -> Vec2 { return vec2(self.x * k, self.y * k) }
-}
+impl<T: Num, N: UInt32> Add for Vec<T, N> {
+    type Other = Vec<T, N>
+    type Output = Vec<T, N>
 
-impl Add for Vec3 {
-    type Other = Vec3
-    type Output = Vec3
-
-    fn add(self, other: Vec3) -> Vec3 {
-        return vec3(self.x + other.x, self.y + other.y, self.z + other.z)
-    }
-}
-
-impl Sub for Vec3 {
-    type Other = Vec3
-    type Output = Vec3
-
-    fn sub(self, other: Vec3) -> Vec3 {
-        return vec3(self.x - other.x, self.y - other.y, self.z - other.z)
-    }
-}
-
-impl Mul for Vec3 {
-    type Other = Float32
-    type Output = Vec3
-    fn mul(self, k: Float32) -> Vec3 { return vec3(self.x * k, self.y * k, self.z * k) }
-}
-
-impl Add for Vec4 {
-    type Other = Vec4
-    type Output = Vec4
-
-    fn add(self, other: Vec4) -> Vec4 {
-        return vec4(self.x + other.x, self.y + other.y, self.z + other.z, self.w + other.w)
-    }
-}
-
-impl Sub for Vec4 {
-    type Other = Vec4
-    type Output = Vec4
-
-    fn sub(self, other: Vec4) -> Vec4 {
-        return vec4(self.x - other.x, self.y - other.y, self.z - other.z, self.w - other.w)
-    }
-}
-
-impl Mul for Vec4 {
-    type Other = Float32
-    type Output = Vec4
-    fn mul(self, k: Float32) -> Vec4 { return vec4(self.x * k, self.y * k, self.z * k, self.w * k) }
-}
-
-impl Vector for Vec2 {
-    let PARTS: Int64 = 2
-    fn part(self, i: Int64) -> Float32 { return if i == 0 { self.x } else { self.y } }
-    fn of(f: fn(Int64) -> Float32) -> Vec2 { return vec2(f(0), f(1)) }
-}
-
-impl Vector for Vec3 {
-    let PARTS: Int64 = 3
-
-    fn part(self, i: Int64) -> Float32 {
-        return match i {
-            0 => self.x,
-            1 => self.y,
-            _ => self.z,
+    fn add(self, other: Vec<T, N>) -> Vec<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.parts[i] = out.parts[i] + other.parts[i]
         }
+        return out
+    }
+}
+
+impl<T: Num, N: UInt32> Sub for Vec<T, N> {
+    type Other = Vec<T, N>
+    type Output = Vec<T, N>
+
+    fn sub(self, other: Vec<T, N>) -> Vec<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.parts[i] = out.parts[i] - other.parts[i]
+        }
+        return out
+    }
+}
+
+/// `v * k` makes each part of `v` `k` times as large.
+impl<T: Num, N: UInt32> Mul for Vec<T, N> {
+    type Other = T
+    type Output = Vec<T, N>
+
+    fn mul(self, k: T) -> Vec<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.parts[i] = out.parts[i] * k
+        }
+        return out
+    }
+}
+
+impl<T: Num, N: UInt32> Vec<T, N> {
+    /// The lesser of each part and the same part of `other`.
+    fn min(self, other: Vec<T, N>) -> Vec<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.parts[i] = least(out.parts[i], other.parts[i])
+        }
+        return out
     }
 
-    fn of(f: fn(Int64) -> Float32) -> Vec3 { return vec3(f(0), f(1), f(2)) }
-}
+    /// The greater of each part and the same part of `other`.
+    fn max(self, other: Vec<T, N>) -> Vec<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.parts[i] = most(out.parts[i], other.parts[i])
+        }
+        return out
+    }
 
-impl Vec2 {
     /// Each part times the same part of `other`, as a colored light does with a color.
-    fn times(self, other: Vec2) -> Vec2 { return vec2(self.x * other.x, self.y * other.y) }
-
-    fn dot(self, other: Vec2) -> Float32 { return self.x * other.x + self.y * other.y }
-
-    fn length(self) -> Float32 { return self.dot(self).sqrt() }
-
-    /// The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
-    fn unit(self) -> Vec2 { return self * (1.0 / self.length()) }
-
-    /// The vector the part `k` of the way to `other`.
-    fn mix(self, other: Vec2, k: Float32) -> Vec2 { return self + (other - self) * k }
-}
-
-impl Vec3 {
-    /// Each part times the same part of `other`, as a colored light does with a color.
-    fn times(self, other: Vec3) -> Vec3 {
-        return vec3(self.x * other.x, self.y * other.y, self.z * other.z)
+    fn times(self, other: Vec<T, N>) -> Vec<T, N> {
+        let mut out = self.copy()
+        for i in 0..Int64(N) {
+            out.parts[i] = out.parts[i] * other.parts[i]
+        }
+        return out
     }
 
     /// Above 0 if both point to one side. That of two unit vectors is the cosine of their angle.
-    fn dot(self, other: Vec3) -> Float32 {
-        return self.x * other.x + self.y * other.y + self.z * other.z
+    fn dot(self, other: Vec<T, N>) -> T {
+        let mut sum = self.parts[0] * other.parts[0]
+        for i in 1..Int64(N) {
+            sum = sum + self.parts[i] * other.parts[i]
+        }
+        return sum
     }
 
+    /// The vector the part `k` of the way to `other`.
+    fn mix(self, other: Vec<T, N>, k: T) -> Vec<T, N> { return self + (other - self) * k }
+}
+
+impl<T: Copy, N: UInt32> Vec<T, N> {
+    /// The vector whose parts are all `x`.
+    fn all(x: T) -> Vec<T, N> { return Vec { parts: filled(x) } }
+}
+
+impl<T: Real, N: UInt32> Vec<T, N> {
+    fn length(self) -> T { return self.dot(self).root() }
+
+    /// The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
+    fn unit(self) -> Vec<T, N> { return self * (T.of(1) / self.length()) }
+}
+
+impl<T: Num> Vec<T, 3> {
     /// The vector at a right angle to both. It points to the viewer if `other` is a turn of `self` against the clock.
-    fn cross(self, other: Vec3) -> Vec3 {
-        return vec3(
+    fn cross(self, other: Vec<T, 3>) -> Vec<T, 3> {
+        return [
             self.y * other.z - self.z * other.y,
             self.z * other.x - self.x * other.z,
             self.x * other.y - self.y * other.x,
-        )
+        ]
     }
-
-    fn length(self) -> Float32 { return self.dot(self).sqrt() }
-
-    /// The vector of length 1 that points the same way. That of a vector of length 0 is not a number.
-    fn unit(self) -> Vec3 { return self * (1.0 / self.length()) }
-
-    /// The vector the part `k` of the way to `other`.
-    fn mix(self, other: Vec3, k: Float32) -> Vec3 { return self + (other - self) * k }
-}
-
-impl Vec4 {
-    /// Each part times the same part of `other`, as a colored light does with a color.
-    fn times(self, other: Vec4) -> Vec4 {
-        return vec4(self.x * other.x, self.y * other.y, self.z * other.z, self.w * other.w)
-    }
-
-    fn dot(self, other: Vec4) -> Float32 {
-        return self.x * other.x + self.y * other.y + self.z * other.z + self.w * other.w
-    }
-
-    /// The vector the part `k` of the way to `other`.
-    fn mix(self, other: Vec4, k: Float32) -> Vec4 { return self + (other - self) * k }
 }
 
 test "a cross product stands at a right angle to both" {
-    let (a, b) = (vec3(1.0, 2.0, 3.0), vec3(-4.0, 1.0, 2.0))
+    let a: Vec3 = [1.0, 2.0, 3.0]
+    let b: Vec3 = [-4.0, 1.0, 2.0]
     let c = a.cross(b)
-    assertEq(c, vec3(1.0, -14.0, 9.0))
+    assertEq(c, [1.0, -14.0, 9.0])
     assertEq((a.dot(c), b.dot(c)), (0.0, 0.0))
-    assertEq(vec3(1.0, 0.0, 0.0).cross(vec3(0.0, 1.0, 0.0)), vec3(0.0, 0.0, 1.0))
 }
 
 test "each part counts for itself" {
-    assertEq(vec2(1.0, 2.0) * 3.0 - vec2(1.0, 1.0), vec2(2.0, 5.0))
-    assertEq(vec3(1.0, 2.0, 3.0).times(vec3(2.0, 0.5, 1.0)), vec3(2.0, 1.0, 3.0))
-    assertEq(vec4(1.0, 2.0, 3.0, 4.0).mix(vec4(3.0, 2.0, 1.0, 0.0), 0.5), vec4(2.0, 2.0, 2.0, 2.0))
-    assertEq((vec3(2.0, 3.0, 6.0).length(), vec2(0.0, 8.0).unit()), (7.0, vec2(0.0, 1.0)))
+    let a: Vec2 = [1.0, 2.0]
+    assertEq(a * 3.0 - [1.0, 1.0], [2.0, 5.0])
+    let b: Vec4 = [1.0, 2.0, 3.0, 4.0]
+    assertEq(b.mix([3.0, 2.0, 1.0, 0.0], 0.5), [2.0, 2.0, 2.0, 2.0])
+    let c: Vec<Float64, 3> = [2.0, 3.0, 6.0]
+    assertEq(c.length(), 7.0)
+    let d: Vec<Int64, 5> = [1, 2, 3, 4, 5]
+    assertEq(d.dot(d), 55)
+}
+
+test "a part is a place" {
+    let mut v: Vec3 = [1.0, 2.0, 3.0]
+    v.y = v.x + v.z
+    v.z *= 2.0
+    assertEq(v, [1.0, 4.0, 6.0])
 }

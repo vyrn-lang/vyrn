@@ -2,7 +2,7 @@
 import { print } from "std/io"
 import { Gpu } from "std/gpu"
 import { Ink, Pixel, Placed, Renderer, Size, Triangle, flat, ink } from "std/graphics/scene"
-import { Vec4, vec3 } from "std/graphics/vector"
+import { Vec4 } from "std/graphics/vector"
 
 /// A page of `across` by `across` patches, each a grid of 7 by 4 cells of two triangles.
 type Page = { across: Int64, corners: Int64, odd: Array<Bool>, bad: Int64 }
@@ -30,7 +30,7 @@ fn corner(page: Page, patch: Int64, i: Int64) -> Corner {
 }
 
 fn color(page: Page, c: Corner, pixel: Pixel) -> Ink {
-    return ink(vec3(0.0, c.u, if c.odd { 1.0 } else { 0.0 }))
+    return ink([0.0, c.u, if c.odd { 1.0 } else { 0.0 }])
 }
 
 /// Counts the pixels whose patch is not the one that lies there.
@@ -57,7 +57,7 @@ fn main() -> Int64 {
     // The last draw has 160,000 patches, more than one command takes.
     for across in [1, 2, 8, 64, 400] {
         if let Some(frame) = renderer.next() {
-            frame.background(vec3(1.0, 0.0, 0.0))
+            frame.background([1.0, 0.0, 0.0])
             frame.draw(all, across * across, Page { across: across, corners: 40, odd: [false, true], bad: 0 })
         }
         let pixels = renderer.pixels() ?? []

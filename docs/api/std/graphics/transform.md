@@ -3,36 +3,29 @@
 How a thing is moved, turned and stretched: one value that takes each of its points to where it is drawn.
 
 A program that only moves and turns things needs a `Pose`. A `Transform` can also stretch and lean, a
-shader reads it, and it takes 48 bytes.
+shader reads it, and that of a thing in space takes 48 bytes as `Transform<Float32, 3>`.
 
 ## Transform
 
 ```vyrn
-type Transform = { x: Vec4, y: Vec4, z: Vec4 }
+type Transform<T, N: UInt32> = { rows: Array<Vec<T, N + 1>, N> }
 ```
 
-Three rows of a matrix. Row `x` gives the `x` of a point's new place, and its `w` is added.
+The `N` rows of a matrix. Row 0 gives the `x` of a point's new place, row 1 its `y`, and so on. The
+last number of a row is added.
 
 ## Transform.none
 
 ```vyrn
-fn Transform.none() -> Transform
+fn Transform.none<T, N: UInt32>() -> Transform<T, N>
 ```
 
 The transform that changes nothing.
 
-## Transform.axes
-
-```vyrn
-fn Transform.axes(x: Vec3, y: Vec3, z: Vec3, by: Vec3 = vec3(..)) -> Transform
-```
-
-Takes the points 1 along `x`, `y` and `z` to the vectors `x`, `y` and `z`, and then moves by `by`.
-
 ## Transform.move
 
 ```vyrn
-fn Transform.move(by: Vec3) -> Transform
+fn Transform.move<T, N: UInt32>(by: Vec<T, N>) -> Transform<T, N>
 ```
 
 Moves by `by`.
@@ -40,15 +33,23 @@ Moves by `by`.
 ## Transform.stretch
 
 ```vyrn
-fn Transform.stretch(by: Vec3) -> Transform
+fn Transform.stretch<T, N: UInt32>(by: Vec<T, N>) -> Transform<T, N>
 ```
 
 Makes things `by.x` times as large along `x`, and so on.
 
+## Transform.axes
+
+```vyrn
+fn Transform.axes<T, N: UInt32>(to: Array<Vec<T, N>, N>, by: Vec<T, N> = all(..)) -> Transform<T, N>
+```
+
+Takes the point 1 along `x` to `to[0]`, the one 1 along `y` to `to[1]`, and so on, and then moves by `by`.
+
 ## Transform.point
 
 ```vyrn
-fn Transform.point(self: Transform, p: Vec3) -> Vec3
+fn Transform.point<T, N: UInt32>(self: Transform<T, N>, p: Vec<T, N>) -> Vec<T, N>
 ```
 
 Where the point `p` goes.
@@ -56,42 +57,24 @@ Where the point `p` goes.
 ## Transform.direction
 
 ```vyrn
-fn Transform.direction(self: Transform, v: Vec3) -> Vec3
+fn Transform.direction<T, N: UInt32>(self: Transform<T, N>, v: Vec<T, N>) -> Vec<T, N>
 ```
 
 The way from one point to another after the transform, if `v` was the way before. Moving both
 changes nothing.
 
-## Transform.normal
-
-```vyrn
-fn Transform.normal(self: Transform, n: Vec3) -> Vec3
-```
-
-The direction that stands on a surface after the transform, for one that stood on it before.
-Its length changes.
-
 ## Transform.then
 
 ```vyrn
-fn Transform.then(self: Transform, next: Transform) -> Transform
+fn Transform.then<T, N: UInt32>(self: Transform<T, N>, next: Transform<T, N>) -> Transform<T, N>
 ```
 
 This transform and then `next`.
 
-## Transform.volume
-
-```vyrn
-fn Transform.volume(self: Transform) -> Float32
-```
-
-How many times as large the transform makes a volume. Less than 0 if it also mirrors, and 0 if
-it makes everything flat.
-
 ## Transform.back
 
 ```vyrn
-fn Transform.back(self: Transform) -> Option<Transform>
+fn Transform.back<T, N: UInt32>(self: Transform<T, N>) -> Option<Transform<T, N>>
 ```
 
 The transform that undoes this one, or `None` if this one makes everything flat.
@@ -99,7 +82,7 @@ The transform that undoes this one, or `None` if this one makes everything flat.
 ## Transform.times
 
 ```vyrn
-fn Transform.times(self: Transform, k: Float32) -> Transform
+fn Transform.times<T, N: UInt32>(self: Transform<T, N>, k: T) -> Transform<T, N>
 ```
 
 The transform `k` times as large, to add up to a mean with others.
@@ -107,5 +90,23 @@ The transform `k` times as large, to add up to a mean with others.
 ## Transform.plus
 
 ```vyrn
-fn Transform.plus(self: Transform, other: Transform) -> Transform
+fn Transform.plus<T, N: UInt32>(self: Transform<T, N>, other: Transform<T, N>) -> Transform<T, N>
 ```
+
+## Transform.normal
+
+```vyrn
+fn Transform.normal<T>(self: Transform<T, 3>, n: Vec<T, 3>) -> Vec<T, 3>
+```
+
+The direction that stands on a surface after the transform, for one that stood on it before.
+Its length changes.
+
+## Transform.volume
+
+```vyrn
+fn Transform.volume<T>(self: Transform<T, 3>) -> T
+```
+
+How many times as large the transform makes a volume. Less than 0 if it also mirrors, and 0 if
+it makes everything flat.

@@ -9,7 +9,7 @@ import { Gpu, sharedDevice } from "std/gpu"
 import { Box, Ray, ray } from "std/geometry"
 import { abs, max, tan } from "std/math"
 import { shader, shaders } from "std/gpu/spirv"
-import { Vec3, Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Vec3, Vec4 } from "std/graphics/vector"
 import { Window, keepWindow, lightOf, native, pixelsOf, windowReason } from "std/graphics/window"
 
 extern "scene" fn vyrn_scene_error() -> Array<UInt8>
@@ -125,7 +125,7 @@ export type Ink = {
 /// The color `color`, its parts from 0 to 1 in linear light. `alpha` counts in a pipeline that is
 /// `seeThrough` or `glowing`.
 export fn ink(color: Vec3, alpha: Float32 = 1.0) -> Ink {
-    let none = vec4(0.0, 0.0, 0.0, 0.0)
+    let none: Vec4 = [0.0, 0.0, 0.0, 0.0]
     return Ink { color: color, alpha: alpha, kept: true, second: none, third: none, fourth: none }
 }
 
@@ -135,8 +135,8 @@ impl Ink {
     fn beside(
         self,
         second: Vec4,
-        third: Vec4 = vec4(0.0, 0.0, 0.0, 0.0),
-        fourth: Vec4 = vec4(0.0, 0.0, 0.0, 0.0)
+        third: Vec4 = [0.0, 0.0, 0.0, 0.0],
+        fourth: Vec4 = [0.0, 0.0, 0.0, 0.0]
     ) -> Ink {
         return Ink {
             color: self.color,
@@ -151,9 +151,9 @@ impl Ink {
 
 /// No color: the pixel keeps what it had.
 export fn nothing() -> Ink {
-    let none = vec4(0.0, 0.0, 0.0, 0.0)
+    let none: Vec4 = [0.0, 0.0, 0.0, 0.0]
     return Ink {
-        color: vec3(0.0, 0.0, 0.0),
+        color: [0.0, 0.0, 0.0],
         alpha: 0.0,
         kept: false,
         second: none,
@@ -169,9 +169,9 @@ fn slopeX(v: Float32) -> Float32 { return v * 0.0 }
 
 fn slopeY(v: Float32) -> Float32 { return v * 0.0 }
 
-fn sampled(n: UInt32, x: Float32, y: Float32) -> Vec4 { return vec4(0.0, 0.0, 0.0, 1.0) }
+fn sampled(n: UInt32, x: Float32, y: Float32) -> Vec4 { return [0.0, 0.0, 0.0, 1.0] }
 
-fn sampledSharp(n: UInt32, x: Float32, y: Float32) -> Vec4 { return vec4(0.0, 0.0, 0.0, 1.0) }
+fn sampledSharp(n: UInt32, x: Float32, y: Float32) -> Vec4 { return [0.0, 0.0, 0.0, 1.0] }
 
 fn pixel() -> Pixel { return Pixel { x: 0.0, y: 0.0, front: true } }
 
@@ -636,11 +636,11 @@ impl Frame {
 export type View = { right: Vec4, up: Vec4, deep: Vec4, away: Vec4 }
 
 fn row(axis: Vec3, eye: Vec3, k: Float32) -> Vec4 {
-    return vec4(axis.x * k, axis.y * k, axis.z * k, 0.0 - axis.dot(eye) * k)
+    return [axis.x * k, axis.y * k, axis.z * k, 0.0 - axis.dot(eye) * k]
 }
 
 // Whether all of `box` is where the plane `side` is below 0.
-fn beyond(side: Vec4, box: Box<Vec3>) -> Bool {
+fn beyond(side: Vec4, box: Box<Float32, 3>) -> Bool {
     let most = max(side.x * box.low.x, side.x * box.high.x)
         + max(side.y * box.low.y, side.y * box.high.y)
         + max(side.z * box.low.z, side.z * box.high.z)
@@ -664,7 +664,7 @@ impl View {
         return View {
             right: row(right, eye, k / ratio),
             up: row(right.cross(ahead), eye, k),
-            deep: vec4(0.0, 0.0, 0.0, near),
+            deep: [0.0, 0.0, 0.0, near],
             away: row(ahead, eye, 1.0),
         }
     }
@@ -678,24 +678,26 @@ impl View {
         return View {
             right: row(right, eye, 2.0 / wide),
             up: row(right.cross(ahead), eye, 2.0 / high),
-            deep: vec4(far.x, far.y, far.z, far.w + 1.0),
-            away: vec4(0.0, 0.0, 0.0, 1.0),
+            deep: [far.x, far.y, far.z, far.w + 1.0],
+            away: [0.0, 0.0, 0.0, 1.0],
         }
     }
 
     /// The place of the point `p` on the screen.
     fn place(self, p: Vec3) -> Vec4 {
-        let q = vec4(p.x, p.y, p.z, 1.0)
-        return vec4(self.right.dot(q), self.up.dot(q), self.deep.dot(q), self.away.dot(q))
+        let q: Vec4 = [p.x, p.y, p.z, 1.0]
+        return [self.right.dot(q), self.up.dot(q), self.deep.dot(q), self.away.dot(q)]
     }
 
     /// The ray of all places seen at `x` and `y` of the screen, both from -1 to 1 as `place` gives
     /// them, from the nearest: what is under the mouse is the first thing this ray meets.
-    fn ray(self, x: Float32, y: Float32) -> Ray<Vec3> {
+    fn ray(self, x: Float32, y: Float32) -> Ray<Float32, 3> {
         // Each such place is on three planes: one through the eye along `x`, one along `y`, and for the
         // start the one where the view begins.
         let (a, b, c) = (self.right - self.away * x, self.up - self.away * y, self.deep - self.away)
-        let (n, m, k) = (vec3(a.x, a.y, a.z), vec3(b.x, b.y, b.z), vec3(c.x, c.y, c.z))
+        let n: Vec3 = [a.x, a.y, a.z]
+        let m: Vec3 = [b.x, b.y, b.z]
+        let k: Vec3 = [c.x, c.y, c.z]
         let along = n.cross(m)
         let size = along.dot(k)
         let start = (m.cross(k) * a.w + k.cross(n) * b.w + along * c.w) * (0.0 - 1.0 / size)
@@ -705,7 +707,7 @@ impl View {
 
     /// Whether any of `box` may be on the screen. `false` is certain, so a program draws only what
     /// this is true for.
-    fn sees(self, box: Box<Vec3>) -> Bool {
+    fn sees(self, box: Box<Float32, 3>) -> Bool {
         return !(beyond(self.away - self.right, box)
             || beyond(self.away + self.right, box)
             || beyond(self.away - self.up, box)
@@ -717,47 +719,47 @@ impl View {
 
 /// A place on the screen by itself, for a picture with no depth: `x` from -1 on the left to 1, `y` from
 /// -1 at the bottom to 1.
-export fn flat(x: Float32, y: Float32) -> Vec4 { return vec4(x, y, 0.5, 1.0) }
+export fn flat(x: Float32, y: Float32) -> Vec4 { return [x, y, 0.5, 1.0] }
 
 test "a view puts what it looks at in the middle, and near things in front" {
     let view = View.from(
-        vec3(0.0, 0.0, 5.0),
-        vec3(0.0, 0.0, 0.0),
-        vec3(0.0, 1.0, 0.0),
+        [0.0, 0.0, 5.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
         90.0,
         2.0,
         0.5,
     )
-    let middle = view.place(vec3(0.0, 0.0, 0.0))
+    let middle = view.place([0.0, 0.0, 0.0])
     assertEq((middle.x, middle.y, middle.w), (0.0, 0.0, 5.0))
     // A depth is 1 at `near` and falls to 0 far away.
-    assertEq(view.place(vec3(0.0, 0.0, 4.5)).w, 0.5)
+    assertEq(view.place([0.0, 0.0, 4.5]).w, 0.5)
     assertEq(middle.z / middle.w, 0.1)
     // At 90 degrees the eye sees as far up as ahead, and twice as far aside.
-    let corner = view.place(vec3(10.0, 5.0, 0.0))
+    let corner = view.place([10.0, 5.0, 0.0])
     assert(abs(Float64(corner.x / corner.w) - 1.0) < 0.000001)
     assert(abs(Float64(corner.y / corner.w) - 1.0) < 0.000001)
 }
 
 test "a flat view shows its box" {
     let view = View.flat(
-        vec3(0.0, 10.0, 0.0),
-        vec3(0.0, 0.0, 0.0),
-        vec3(0.0, 0.0, -1.0),
+        [0.0, 10.0, 0.0],
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, -1.0],
         4.0,
         8.0,
         20.0,
     )
-    assertEq(view.place(vec3(2.0, 10.0, -4.0)), vec4(1.0, 1.0, 1.0, 1.0))
-    assertEq(view.place(vec3(-2.0, -10.0, 4.0)), vec4(-1.0, -1.0, 0.0, 1.0))
+    assertEq(view.place([2.0, 10.0, -4.0]), [1.0, 1.0, 1.0, 1.0])
+    assertEq(view.place([-2.0, -10.0, 4.0]), [-1.0, -1.0, 0.0, 1.0])
 }
 
 test "the ray of a place on the screen passes through all that is seen there" {
-    let eye = vec3(1.0, 2.0, 5.0)
-    let up = vec3(0.0, 1.0, 0.0)
+    let eye: Vec3 = [1.0, 2.0, 5.0]
+    let up: Vec3 = [0.0, 1.0, 0.0]
     for view in [
-        View.from(eye, vec3(0.0, 0.0, 0.0), up, 60.0, 1.5),
-        View.flat(eye, vec3(0.0, 0.0, 0.0), up, 4.0, 3.0, 20.0),
+        View.from(eye, [0.0, 0.0, 0.0], up, 60.0, 1.5),
+        View.flat(eye, [0.0, 0.0, 0.0], up, 4.0, 3.0, 20.0),
     ] {
         let places: Array<Float32> = [1.0, 7.0]
         for far in places {
@@ -774,19 +776,19 @@ test "the ray of a place on the screen passes through all that is seen there" {
 
 test "a view does not see what is beside, behind or too near" {
     let view = View.from(
-        vec3(0.0, 0.0, 0.0),
-        vec3(0.0, 0.0, 1.0),
-        vec3(0.0, 1.0, 0.0),
+        [0.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        [0.0, 1.0, 0.0],
         90.0,
         1.0,
     )
     let box = (at: Vec3) -> Box.around(at).grown(1.0)
-    assert(view.sees(box(vec3(0.0, 0.0, 10.0))))
-    assert(view.sees(box(vec3(10.5, 0.0, 10.0))))
-    assert(!view.sees(box(vec3(13.0, 0.0, 10.0))))
-    assert(!view.sees(box(vec3(0.0, -13.0, 10.0))))
-    assert(!view.sees(box(vec3(0.0, 0.0, -10.0))))
-    assert(!view.sees(Box.around(vec3(0.0, 0.0, 0.05))))
+    assert(view.sees(box([0.0, 0.0, 10.0])))
+    assert(view.sees(box([10.5, 0.0, 10.0])))
+    assert(!view.sees(box([13.0, 0.0, 10.0])))
+    assert(!view.sees(box([0.0, -13.0, 10.0])))
+    assert(!view.sees(box([0.0, 0.0, -10.0])))
+    assert(!view.sees(Box.around([0.0, 0.0, 0.05])))
 }
 
 test "a style keeps what each word adds" {
