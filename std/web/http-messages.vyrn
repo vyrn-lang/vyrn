@@ -496,6 +496,10 @@ export fn inbound(b: Array<UInt8>, from: Int64, masked: Bool) -> Result<Option<F
     if n > messageLimit() {
         return Err(1009)
     }
+    // A length stands in the fewest bytes that hold it (section 5.2).
+    if wide == 2 && n < 126 || wide == 8 && n < 65536 {
+        return Err(1002)
+    }
     let mask = from + head
     let start = if masked { mask + 4 } else { mask }
     if b.length < start + n {
@@ -772,6 +776,9 @@ test "a client's frame is unmasked, waited for, or refused" {
     for start in [[129, 2], [193, 130], [131, 130], [9, 130], [137, 254]] {
         assertEq(refused([UInt8(start[0]), UInt8(start[1]), 0, 0]), 1002)
     }
+    assertEq(refused([129, 254, 0, 125, 1, 2, 3, 4]), 1002)
+    assertEq(refused([129, 255, 0, 0, 0, 0, 0, 0, 255, 255, 1, 2, 3, 4]), 1002)
+    assertEq(refused([129, 254, 0, 126, 1, 2, 3, 4]), 0)
     assertEq(refused([129, 255, 127, 0, 0, 0, 0, 0, 0, 0]), 1009)
 }
 
