@@ -66,6 +66,7 @@ export fn exchange(
                     if no.heard || !isRepeatable(method) {
                         return Err(no.why.copy())
                     }
+                    break
                 },
             }
         }
@@ -346,18 +347,18 @@ fn hexOf(s: String) -> Option<Int64> {
 /// its own, because its value holds commas (RFC 9110, section 5.3).
 fn combined(lines: Array<Header>) -> Array<Header> {
     let mut out: Array<Header> = []
-    let mut values: Array<String> = []
+    let mut values: Array<Array<String>> = []
     let mut names: Array<String> = []
     for h in lines.sortBy(h -> h.name.copy()) {
         if names.length > 0 && names[names.length - 1] == h.name && h.name != "set-cookie" {
-            values[values.length - 1] = "\{values[values.length - 1]}, \{h.value}"
+            values[values.length - 1].push(h.value.copy())
         } else {
             names.push(h.name.copy())
-            values.push(h.value.copy())
+            values.push([h.value.copy()])
         }
     }
     for i in 0..names.length {
-        if let Some(h) = headerOf(names[i], values[i]) {
+        if let Some(h) = headerOf(names[i], String.join(values[i], ", ")) {
             out.push(h)
         }
     }
