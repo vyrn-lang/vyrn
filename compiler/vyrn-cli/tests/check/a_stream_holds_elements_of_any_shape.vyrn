@@ -1,0 +1,52 @@
+// An element of two words, of one, a record with text and a union, each through every adaptor.
+import { print } from "std/io"
+import { fromArray, merge, take } from "std/stream"
+type Row = { name: String }
+type Big = { name: String, n: Int64, m: Int32 }
+type Two = { a: Int64, b: Int64 }
+type Tiny = { a: Int8 }
+
+fn rows(n: Int64) -> Array<Row> {
+    let mut o: Array<Row> = []
+    for i in 0..n { o.push(Row { name: "p\{i}" }) }
+    return o
+}
+
+fn go<T: Show>(make: fn() -> Array<T>) {
+    for x in take(fromArray(make()), 2) { print("\{x}") }
+    for x in take(merge(fromArray(make()), fromArray(make())), 3) { print("\{x}") }
+    for x in fromArray(make()).filter(x -> true).map(x -> "\{x}") { print(x) }
+    let mut out: Array<T> = []
+    for x in fromArray(make()).filter(x -> true) { out.push(x.copy()) }
+    for x in fromArray(make()) {
+        let y = x.copy()
+        out.push(y)
+        out.push(x)
+    }
+    print("\{out}")
+}
+
+fn nested() -> Array<Array<String>> {
+    let mut o: Array<Array<String>> = []
+    o.push(["q".copy()])
+    o.push([])
+    return o
+}
+
+test "a stream holds elements of any shape" {
+    go(() -> rows(3))
+    go(() -> [Big { name: "a".copy(), n: 1, m: 2 }, Big { name: "b".copy(), n: 3, m: 4 }])
+    go(() -> [Two { a: 1, b: 2 }, Two { a: 3, b: 4 }])
+    go(() -> [Tiny { a: 1 }, Tiny { a: 3 }])
+    go(() -> [("x".copy(), 1), ("y".copy(), 2)])
+    go(() -> ["x".copy(), "y".copy()])
+    go(() -> [1.5, 2.5])
+    go(() -> [Some(1), None])
+    go(() -> [Some("q".copy()), None])
+    go(() -> nested())
+    go(() -> [true, false])
+}
+
+fn main() -> Int64 {
+    return 0
+}
