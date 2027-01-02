@@ -1033,7 +1033,7 @@ fn bounds_by(m: &Module, name: &str) -> bool {
     let laws = p.protocols.iter().flat_map(|p| &p.theorems);
     let mut theorems = p.theorems.iter().chain(&p.lemmas).chain(laws);
     (p.functions.iter().chain(methods)).any(|f| bound(&f.type_bounds))
-        || p.impls.iter().any(|i| i.protocol == name)
+        || (p.impls.iter()).any(|i| i.protocol == name || bound(&i.type_bounds))
         || (p.protocols.iter()).any(|p| {
             p.requires.iter().any(|r| r == name) || p.methods.iter().any(|s| bound(&s.type_bounds))
         })
@@ -12089,7 +12089,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
         rewrite_function(f, rn);
     }
     for im in &mut p.impls {
-        rn.protocol(&mut im.protocol);
+        im.protocols_mut().for_each(|p| rn.protocol(p));
         im.types_mut().for_each(|t| rewrite_type(t, map));
         for m in &mut im.methods {
             rewrite_function(m, rn);

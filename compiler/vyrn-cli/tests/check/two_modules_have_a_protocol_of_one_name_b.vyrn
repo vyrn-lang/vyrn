@@ -1,0 +1,9 @@
+export protocol Sized {
+    fn big(self) -> Int64
+}
+
+impl Sized for String {
+    fn big(self) -> Int64 {
+        return self.byteLength
+    }
+}

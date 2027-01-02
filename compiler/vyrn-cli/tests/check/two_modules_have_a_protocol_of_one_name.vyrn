@@ -1,0 +1,30 @@
+// The bound of an impl names the protocol of the module that the import names.
+import { Sized } from "./two_modules_have_a_protocol_of_one_name_a"
+import { Sized as Large } from "./two_modules_have_a_protocol_of_one_name_b"
+
+type Box<T> = { v: T }
+
+impl<T: Sized> Sized for Box<T> {
+    fn size(self) -> Int64 {
+        return self.v.size()
+    }
+}
+
+impl<T: Large> Large for Box<T> {
+    fn big(self) -> Int64 {
+        return self.v.big()
+    }
+}
+
+fn sizeOf<U: Sized>(a: U) -> Int64 {
+    return a.size()
+}
+
+fn bigOf<U: Large>(a: U) -> Int64 {
+    return a.big()
+}
+
+test "each bound has its own protocol" {
+    assertEq(sizeOf(Box { v: 3 }), b: 3)
+    assertEq(bigOf(Box { v: "ab" }), b: 2)
+}

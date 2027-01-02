@@ -8947,7 +8947,7 @@ impl<'a> Checker<'a> {
             let f = declared
                 .or_else(|| self.cx.intrinsics.iter().find(|f| f.name == callee))
                 .or_else(|| crate::prelude::signature(callee))?;
-            let params = f.params.iter().enumerate();
+            let params = written_params(f).enumerate();
             let passed = |k: usize| {
                 let short = self
                     .fn_decls

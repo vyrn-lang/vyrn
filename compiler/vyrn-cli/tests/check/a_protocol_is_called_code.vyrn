@@ -1,0 +1,26 @@
+// `Code` is also the type of quoted code, which a protocol does not touch.
+protocol Code {
+    fn code(self) -> Int64
+}
+
+impl Code for Int64 {
+    fn code(self) -> Int64 {
+        return self
+    }
+}
+
+type Box<T> = { v: T }
+
+impl<T: Code> Code for Box<T> {
+    fn code(self) -> Int64 {
+        return self.v.code()
+    }
+}
+
+fn codeOf<U: Code>(a: U) -> Int64 {
+    return a.code()
+}
+
+test "a generic impl answers its bound" {
+    assertEq(codeOf(Box { v: 3 }), 3)
+}

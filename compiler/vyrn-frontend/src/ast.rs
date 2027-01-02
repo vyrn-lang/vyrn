@@ -1770,9 +1770,19 @@ impl ImplBlock {
         self.protocol == PARTS
     }
 
-    /// The types the impl itself writes: its head's and each binding's.
+    /// The types the impl itself writes: its head's, each binding's and those its bounds
+    /// fix.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
-        std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().filter_map(|(_, t)| t.ty_mut()))
+        let bindings = self.assoc.iter_mut().filter_map(|(_, t)| t.ty_mut());
+        std::iter::once(&mut self.ty)
+            .chain(bindings)
+            .chain(self.type_bounds.types_mut())
+    }
+
+    /// Every protocol the impl names: its own, and those of its parameters' bounds.
+    pub fn protocols_mut(&mut self) -> impl Iterator<Item = &mut String> {
+        let bounds = self.type_bounds.values_mut().flatten();
+        std::iter::once(&mut self.protocol).chain(bounds.map(|b| &mut b.protocol))
     }
 
     /// Whether the impl serves the type `ty`, which has the constructor of its head: the
