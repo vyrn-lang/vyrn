@@ -1,0 +1,15 @@
+// Each start rule has a literal type of its own, and one module may use both.
+import { assertEq } from "std/assert"
+import { syntax } from "std/generator/syntax"
+import { OneText, parsedOne, TwoText, parsedTwo } from syntax(
+    "./a_grammar_with_two_start_rules.syntax",
+)
+
+test "both types and both trees" {
+    let one: OneText = "aa a"
+    let two: TwoText = "bb"
+    assertEq(parsedOne(one).text.length, 2)
+    assertEq(parsedTwo(two).text.length, 1)
+}
+
+fn main() -> Int64 { return 0 }

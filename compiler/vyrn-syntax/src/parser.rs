@@ -94,6 +94,10 @@ pub fn parser(g: &Grammar) -> Result<(String, Vec<Island>), Refused> {
     Ok((w.finish(&rules), islands))
 }
 
+/// The import that the declarations of each [`Island`] of a module read, which a loader
+/// writes once.
+pub const ISLAND_IMPORT: &str = "\nimport { panic } from \"std/assert\"\n";
+
 /// A start rule's island: the refinement type `<Start>Text` whose value the rule
 /// accepts, the names its declarations bind, and the module text that declares
 /// them beside [`parser`]'s, which a loader adds only for a module that names one.
@@ -814,8 +818,6 @@ impl Writer<'_> {
         let (name, island) = (type_name(&rule.name), island_type(&rule.name));
         let decls = format!(
             "
-import {{ panic }} from \"std/assert\"
-
 /// Whether `parse{name}` accepts `text`.
 export fn is{name}(text: String) -> Bool {{
     return match parse{name}(text) {{

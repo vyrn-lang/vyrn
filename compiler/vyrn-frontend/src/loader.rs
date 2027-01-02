@@ -2956,6 +2956,9 @@ fn load_modules(
                             || imp.namespace.as_ref().is_some_and(qualified)
                     };
                     g.written.islands.retain(|i| i.names.iter().any(spelled));
+                    if !g.written.islands.is_empty() {
+                        g.written.source.push_str(vyrn_syntax::ISLAND_IMPORT);
+                    }
                     for i in &g.written.islands {
                         g.written.source.push_str(&i.decls);
                     }

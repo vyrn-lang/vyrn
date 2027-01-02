@@ -1,0 +1,10 @@
+syntax Two
+
+expect ^Expected(token=token)
+
+trivia = [ ]*
+
+One = many text:as until eof
+Two = many text:bs until eof
+as = 'a'+
+bs = 'b'+
