@@ -34,8 +34,10 @@ A generator of numbers. A copy of it gives the same numbers again.
 fn randomSeed() -> Int64
 ```
 
-An unpredictable seed from the host CSPRNG. A host effect, so generators and
-comptime code cannot call it.
+A seed for `Rng` from the host CSPRNG. `VYRN_FIXED_SEED` in the environment
+makes every call answer that one number, so a run can repeat. Take a secret,
+or a name that must be new, from `randomBytes` of `std/crypto`. A host effect,
+so generators and comptime code cannot call it.
 
 ## Rng.seeded
 
@@ -61,7 +63,7 @@ fn Rng.between(modify self: Rng, lo: Int64, hi: Int64) -> Int64
 ```
 
 A number from `lo` to `hi`, both included, or `lo` if `hi` is below it.
-Modulo reduction, so a very wide range has a slight low bias.
+Each is as likely as the next.
 
 ## Rng.shuffle
 

@@ -27,7 +27,8 @@ fn fnv1aOf(data: Array<UInt8>) -> UInt64 {
 /// whole fills blocks of 64: one set bit, zeros, and the length in bits.
 export fn shaPadding(length: Int64) -> Array<UInt8> {
     let mut out: Array<UInt8> = [128]
-    while (length + out.length) % 64 != 56 {
+    // `&` and not `%`: a sum that wraps is negative, and its `%` is never 56.
+    while (length + out.length) & 63 != 56 {
         out.push(0)
     }
     let bits: UInt64 = UInt64(length) * 8
@@ -172,4 +173,12 @@ test "a built-in key's hash, called by name, is the mix its map uses" {
     assertEq("ab".hash(), fnv1a("ab"))
     let k: Int64 = 1
     assertEq(k.hash(), 6238072747940578789)
+}
+
+test "the padding ends for every length" {
+    assertEq(shaPadding(0).length, 64)
+    assertEq(shaPadding(55).length, 9)
+    assertEq(shaPadding(56).length, 72)
+    assertEq(shaPadding(-100).length, 36)
+    assertEq(shaPadding(9223372036854775807).length, 65)
 }

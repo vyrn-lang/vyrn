@@ -251,7 +251,8 @@ fn toNvFp4(xs: Array<Float32, 16>) -> NvFp4Block
 The NVFP4 block of `xs`. The scale is the largest magnitude divided by 6,
 rounded to UE4M3 and saturated; each element is its value divided by the
 scale, rounded to E2M1 and saturated. An infinity counts as the largest
-finite `Float32`, and a NaN sets the scale to 127 and every element to 0.
+finite `Float32`, and a NaN sets the scale to 127 and every element to 0. A
+scale that rounds to 0 makes every element 0.
 
 ## packInt4
 

@@ -47,7 +47,8 @@ export fn writeUInt<N: UInt32>(
     let mut left = n
     for k in 0..N / 8 {
         b[at + k] = UInt8(left & 255)
-        left = left >> 8
+        // Two shifts, because a number of 8 bits cannot be shifted by 8.
+        left = left >> 4 >> 4
     }
 }
 
@@ -72,6 +73,13 @@ test "a number is read and written in both byte orders at any offset" {
     assertEq(readUInt<16>(b, 7), 0x0807)
     assertEq(readUIntBig<64>(b, 1), 0x0102_0304_0000_0708)
     assertEq(readUInt<64>(b, 1), 0x0807_0000_0403_0201)
+}
+
+test "a number of one byte is written in both byte orders" {
+    let mut b: Array<UInt8> = [0, 0, 0]
+    writeUInt<8>(b, 0, 255)
+    writeUIntBig<8>(b, 2, 128)
+    assertEq(b, [255, 0, 128])
 }
 
 test "a swap turns the bytes of every size around" {

@@ -637,14 +637,14 @@ gen fn placesFn(
     for o in fractions {
         if !done.includes(o.value) {
             done.push(o.value.copy())
-            let mut codes: Array<String> = []
+            let mut codes: Array<Code> = []
             for other in fractions {
                 if other.value == o.value {
-                    codes.push(other.name.copy())
+                    codes.push(vyrn"code == \{other.name}")
                 }
             }
             tests.push(vyrn"""
-                if \{String.join(codes, " ")}.contains(code) {
+                if \{join(codes, vyrn" || ")} {
                     return \{Int64.parse(o.value) ?? 2}
                 }
                 """)

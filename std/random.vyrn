@@ -26,8 +26,10 @@ export type Rng = { state: UInt64 }
 /// The host CSPRNG; honours `VYRN_FIXED_SEED` under the parity harness.
 intrinsic fn hostRandomSeed() -> Int64 effects random
 
-/// An unpredictable seed from the host CSPRNG. A host effect, so generators and
-/// comptime code cannot call it.
+/// A seed for `Rng` from the host CSPRNG. `VYRN_FIXED_SEED` in the environment
+/// makes every call answer that one number, so a run can repeat. Take a secret,
+/// or a name that must be new, from `randomBytes` of `std/crypto`. A host effect,
+/// so generators and comptime code cannot call it.
 export fn randomSeed() -> Int64 {
     return hostRandomSeed()
 }
@@ -54,18 +56,28 @@ impl Rng {
     }
 
     /// A number from `lo` to `hi`, both included, or `lo` if `hi` is below it.
-    /// Modulo reduction, so a very wide range has a slight low bias.
+    /// Each is as likely as the next.
     fn between(modify self, lo: Int64, hi: Int64) -> Int64 {
         if hi <= lo {
             return lo
         }
         // `hi - lo + 1` reaches 2^64. That wraps to 0, which means the full range:
-        // every draw lands inside it and the reduction is skipped.
+        // every draw lands inside it.
         let span: UInt64 = (UInt64(hi) - UInt64(lo)) + 1
-        let u = UInt64(self.next())
+        let mut u = UInt64(self.next())
+        if span != 0 {
+            let mut left = u % span
+            // The last run of `span` numbers below 2^64 may be cut short, and its first
+            // numbers would come too often: a draw in it is drawn again.
+            while u - left > 0 - span {
+                u = UInt64(self.next())
+                left = u % span
+            }
+            u = left
+        }
         // The offset add may wrap: for the full range `lo + u` crosses the sign
         // boundary as the value it names does.
-        return lo + Int64(if span == 0 { u } else { u % span })
+        return lo + Int64(u)
     }
 
     /// Puts the elements of `xs` in a random order.
@@ -126,4 +138,16 @@ test "a shuffle keeps every element, and a seed its order" {
     let mut none: Array<Int64> = []
     one.shuffle(none)
     assertEq(none.length, 0)
+}
+
+test "a wide range is drawn evenly" {
+    // Two thirds of 2^64: with a plain `%` the lowest third came in half of the draws.
+    let mut rng = Rng.seeded(1)
+    let low = -6148914691236517205
+    let mut lowest = 0
+    for _ in 0..30000 {
+        let x = rng.between(low, 6148914691236517205)
+        if x < low / 3 { lowest += 1 }
+    }
+    assert(9500 < lowest && lowest < 10500)
 }

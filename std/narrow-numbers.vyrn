@@ -91,6 +91,11 @@ fn narrow(x: Int64, f: Format, s: Int64, sat: Bool) -> Int64 {
     if ef != 0 {
         e = ef - 127
         sig = sig | 8388608
+    } else if sig != 0 {
+        // The scale of a block may lift a subnormal to a normal element.
+        let up = sig.clz() - 40
+        e = e - up
+        sig = sig << up
     }
     let mut eq = emin
     if e > emin {
@@ -354,23 +359,31 @@ fn mxValue(v: Float32, k: Int64) -> Float32 {
     return v * scale
 }
 
+/// The byte that holds the lowest bit of 6-bit code `i`, which is 6i / 8. Four
+/// codes fill three bytes. 6i itself can wrap to the place of another code.
+fn byte6(i: Int64) -> Int64 {
+    return (i >> 2) * 3 + (((i & 3) * 6) >> 3)
+}
+
 /// Code `i` of a stream of 6-bit codes: code `i` is at bits 6i to 6i + 5, and
 /// bit `j` is in bit `j % 8` of byte `j / 8`.
 fn code6(b: read Array<UInt8, 24>, i: Int64) -> Int64 {
-    let at = 6 * i
-    let mut w = Int64(b[at >> 3]) >> (at & 7)
-    if (at & 7) > 2 {
-        w = w | (Int64(b[(at >> 3) + 1]) << (8 - (at & 7)))
+    let at = byte6(i)
+    let low = (i & 3) * 6 & 7
+    let mut w = Int64(b[at]) >> low
+    if low > 2 {
+        w = w | (Int64(b[at + 1]) << (8 - low))
     }
     return w & 63
 }
 
 /// Writes code `i`, which is still 0, into a stream of 6-bit codes.
 fn setCode6(b: modify Array<UInt8, 24>, i: Int64, c: Int64) {
-    let at = 6 * i
-    b[at >> 3] = b[at >> 3] | UInt8(c << (at & 7))
-    if (at & 7) > 2 {
-        b[(at >> 3) + 1] = b[(at >> 3) + 1] | UInt8(c >> (8 - (at & 7)))
+    let at = byte6(i)
+    let low = (i & 3) * 6 & 7
+    b[at] = b[at] | UInt8(c << low)
+    if low > 2 {
+        b[at + 1] = b[at + 1] | UInt8(c >> (8 - low))
     }
 }
 
@@ -530,19 +543,21 @@ export type NvFp4Block = { ue4m3: UInt8, e2m1: Array<UInt8, 8> }
 
 impl Block for NvFp4Block {
     fn valueAt(self, i: Int64) -> Float32 {
+        // Read first, so that an index out of range stops the program for a NaN scale too.
+        let code = nibble(self.e2m1[i >> 1], i)
         let k = Int64(self.ue4m3) & 127
         if k == 127 {
             return float32FromBits(2143289344)
         }
-        let scale = decode(k, e4m3())
-        return decode(nibble(self.e2m1[i >> 1], i), e2m1()) * scale
+        return decode(code, e2m1()) * decode(k, e4m3())
     }
 }
 
 /// The NVFP4 block of `xs`. The scale is the largest magnitude divided by 6,
 /// rounded to UE4M3 and saturated; each element is its value divided by the
 /// scale, rounded to E2M1 and saturated. An infinity counts as the largest
-/// finite `Float32`, and a NaN sets the scale to 127 and every element to 0.
+/// finite `Float32`, and a NaN sets the scale to 127 and every element to 0. A
+/// scale that rounds to 0 makes every element 0.
 export fn toNvFp4(xs: read Array<Float32, 16>) -> NvFp4Block {
     let mut top: Int64 = 0
     for x in xs {
@@ -689,11 +704,15 @@ test "the scalar formats round, overflow and keep a NaN's class" {
     assertEq(Float8E5M2 { e5m2: 123 }.toFloat32(), Float32(57344.0))
 }
 
-test "an MX block shares the scale of its largest magnitude" {
-    let mut xs: Array<Float32, 32> = [
+fn zeros() -> Array<Float32, 32> {
+    return [
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
     ]
+}
+
+test "an MX block shares the scale of its largest magnitude" {
+    let mut xs = zeros()
     xs[0] = 1.0
     xs[1] = -0.5
     xs[30] = 3.0
@@ -727,6 +746,16 @@ test "an MX block shares the scale of its largest magnitude" {
     assertEq(float32Bits(MxBlock<E5M2>.of(xs).valueAt(0)), 2143289344)
 }
 
+test "a 6-bit code past the block is at no byte of it" {
+    for i in 0..32 {
+        assertEq(byte6(i), 6 * i / 8)
+    }
+    // 6 times the second wraps to 2, and 6 times the last to 0.
+    for i in [32, 3074457345618258603, 9223372036854775807, -1, -9223372036854775808] {
+        assert(byte6(i) < 0 || byte6(i) >= 24)
+    }
+}
+
 test "an NVFP4 block scales by its largest magnitude over 6" {
     let mut xs: Array<Float32, 16> = [
         0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
@@ -754,3 +783,11 @@ test "Int4 values pack two to a byte and wrap" {
 }
 
 import { float32Bits, float32FromBits } from "std/numbers"
+
+test "a block of subnormal numbers holds them" {
+    // 2^-128, which E2M1 holds exactly in a block of that scale.
+    let least = float32FromBits(2097152)
+    let mut xs = zeros()
+    for i in 0..32 { xs[i] = least }
+    assertEq(float32Bits(MxBlock<E2M1>.of(xs).valueAt(0)), float32Bits(least))
+}
