@@ -161,6 +161,15 @@ pub enum Undo {
     Tls(u64),
 }
 
+/// What follows a write that is out.
+pub enum After {
+    Nothing,
+    /// The other side has this time to answer the bytes: an exchange goes on as a read.
+    Answer(Duration),
+    /// No more bytes.
+    End,
+}
+
 /// An operation that began: what it still has to do.
 pub enum Act {
     Connect(Socket, SockAddr),
@@ -182,9 +191,7 @@ pub enum Act {
         ticket: u64,
         /// When it ends if no byte moved.
         end: Option<Instant>,
-        /// The time the other side has to answer these bytes: an exchange goes on
-        /// as a read.
-        then: Option<Duration>,
+        then: After,
     },
     Receive(u64),
     /// Reads a closed connection to its end: a client that still sends, such as
@@ -232,6 +239,9 @@ const SILENCE: Duration = Duration::from_millis(500);
 /// How long an operation waits where the system can say no time: out of
 /// descriptors, or a Unix socket's queue is full.
 const PAUSE: Duration = Duration::from_millis(10);
+/// How many pieces of 4 KiB a closed connection reads before the others get their
+/// turn: a client that sends faster than that ends no such loop.
+const GULPS: usize = 16;
 /// The most bytes one send takes. Windows takes all it is given while there is any
 /// room, and a write then shows nothing of how the other side reads.
 const PIECE: usize = if cfg!(windows) { 1 << 16 } else { usize::MAX };
@@ -312,6 +322,11 @@ fn internet(host: &str, port: &str) -> Result<SocketAddr, Vec<u8>> {
 /// The address that a host and a port name, or a path and no port.
 fn address(host: &str, port: &str) -> Result<SockAddr, Vec<u8>> {
     match port {
+        // Linux listens at these too, where no file says who may connect.
+        "" if host.is_empty() || host.contains('\0') => {
+            let why = "a socket's path is not empty, short and without NUL";
+            Err(refusal("other", why))
+        }
         "" => SockAddr::unix(host).map_err(|e| failed(&e)),
         _ => internet(host, port).map(SockAddr::from),
     }
@@ -394,7 +409,10 @@ impl Sockets {
             "lookup" => {
                 let host = text(1).into_owned();
                 match host.parse::<std::net::IpAddr>() {
-                    Ok(_) => Step::done(reply(&[b"ok", host.as_bytes()])),
+                    Ok(ip) => {
+                        let [host, _] = named(Some(SocketAddr::new(ip, 0)));
+                        Step::done(reply(&[b"ok", host.as_bytes()]))
+                    }
                     Err(_) => Step::Runs(Box::new(move |_| lookup(&host))),
                 }
             }
@@ -433,7 +451,7 @@ impl Sockets {
                     sent: 0,
                     ticket: 0,
                     end: None,
-                    then: Some(Duration::from_millis(text(2).parse().unwrap_or(0))),
+                    then: After::Answer(Duration::from_millis(text(2).parse().unwrap_or(0))),
                 })
             }
             "enough" => done(match self.open.get_mut(&n) {
@@ -450,7 +468,7 @@ impl Sockets {
                 sent: 0,
                 ticket: 0,
                 end: None,
-                then: None,
+                then: After::Nothing,
             }),
             "receive" => self.go(Act::Receive(n)),
             "send" => done(match self.open.get(&n) {
@@ -464,12 +482,14 @@ impl Sockets {
                 }
                 _ => Err(closed()),
             }),
-            "finish" => done(match self.open.get(&n) {
-                Some(Handle::Stream(s)) => {
-                    let ended = s.socket.shutdown(Shutdown::Write);
-                    ended.map(|()| ok()).map_err(|e| failed(&e))
-                }
-                _ => Err(closed()),
+            // Once the writes that wait are out.
+            "finish" => self.go(Act::Write {
+                conn: n,
+                bytes: Vec::new(),
+                sent: 0,
+                ticket: 0,
+                end: None,
+                then: After::End,
             }),
             "close" => self.close(n),
             "front" => Step::done(self.front(n, &text(2), &text(3))),
@@ -504,6 +524,7 @@ impl Sockets {
                     Err(e) if unix_queue_full(&e, &a) => pause(Act::Connect(s, a)),
                     Err(e) if connecting(&e) => wait(fd(&s), For::Room, Act::Connect(s, a)),
                     Err(e) if !connected(&e) => Step::done(failed(&e)),
+                    _ if to_itself(&s) => Step::done(refusal("refused", "nothing listens there")),
                     _ => {
                         let _ = s.set_tcp_nodelay(true);
                         let id = self.hold(Handle::Stream(Stream {
@@ -648,15 +669,19 @@ impl Sockets {
                     if !s.writes.is_empty() {
                         self.turns.push(conn);
                     }
-                    if let (Some(limit), true) = (then, sent == bytes.len()) {
-                        return self.go(Act::Read {
+                    return match then {
+                        After::Answer(limit) if sent == bytes.len() => self.go(Act::Read {
                             conn,
                             most: MOST,
                             request: true,
                             end: Some(Instant::now() + limit),
-                        });
-                    }
-                    return Step::done(said);
+                        }),
+                        After::End => Step::done(match s.socket.shutdown(Shutdown::Write) {
+                            Ok(()) => said,
+                            Err(e) => failed(&e),
+                        }),
+                        _ => Step::done(said),
+                    };
                 }
                 if ticket == 0 {
                     self.tickets += 1;
@@ -708,23 +733,25 @@ impl Sockets {
                 let mut b = [0; 4096];
                 let now = Instant::now();
                 let mut came = !began;
-                loop {
+                if now >= end {
+                    return Step::done(ok());
+                }
+                for _ in 0..GULPS {
                     match (&socket).read(&mut b) {
-                        Ok(1..) if now < end => came = true,
-                        Err(e) if waits(&e) && came && now < end => {
-                            return Step::Waits(Wait {
-                                on: Some((fd(&socket), For::Input)),
-                                until: Some(end.min(now + SILENCE)),
-                                act: Act::Linger {
-                                    socket,
-                                    end,
-                                    began: true,
-                                },
-                            })
-                        }
+                        Ok(1..) => came = true,
+                        Err(e) if waits(&e) && came => break,
                         _ => return Step::done(ok()),
                     }
                 }
+                Step::Waits(Wait {
+                    on: Some((fd(&socket), For::Input)),
+                    until: Some(end.min(now + SILENCE)),
+                    act: Act::Linger {
+                        socket,
+                        end,
+                        began: true,
+                    },
+                })
             }
             Act::Answer(r) => Step::done(r),
         }
@@ -971,6 +998,14 @@ fn connecting(e: &Error) -> bool {
 /// Whether `e` says that the socket is connected already.
 fn connected(e: &Error) -> bool {
     e.raw_os_error() == Some(CONNECT.1)
+}
+
+/// Whether `s` is connected to itself: the system gave it the port it asked for, where
+/// nothing listens, as its own.
+fn to_itself(s: &Socket) -> bool {
+    let of = |a: std::io::Result<SockAddr>| a.ok().and_then(|a| a.as_socket());
+    let own = of(s.local_addr());
+    own.is_some() && own == of(s.peer_addr())
 }
 
 /// Whether a Unix socket's server has too many connections waiting, for which

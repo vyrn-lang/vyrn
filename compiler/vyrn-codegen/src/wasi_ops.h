@@ -15,6 +15,7 @@ typedef WSAPOLLFD poll_t;
 #define SHUT_BOTH SD_BOTH
 #define SHUT_SEND SD_SEND
 #else
+#include <arpa/inet.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <poll.h>
