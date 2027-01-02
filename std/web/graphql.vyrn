@@ -1168,20 +1168,37 @@ fn gqlValidate(
     return ""
 }
 
+/// How many fields `sels` selects, those of each subselection included.
+fn gqlSelected(sels: Array<GqlSel>) -> Int64 {
+    let mut n = sels.length
+    for s in sels {
+        n = n + gqlSelected(s.subs)
+    }
+    return n
+}
+
 /// Answers one GraphQL request body with the two baked tables: `resolve`
 /// (root, field, args -> the encoded value or why not) and `schema`, the type
 /// graph. The whole tree is validated before any procedure runs, so a typo'd
 /// subfield of a `mut fn` never performs the mutation. Each root field then
 /// completes on its own: a fault puts its message in `errors` at its path and
-/// leaves the siblings in `data`. Argument decode faults surface per field.
+/// leaves the siblings in `data`. Argument decode faults surface per field. An operation
+/// that selects more than `most` fields is refused whole.
 export fn gqlAnswer(
     body: String,
     resolve: fn(String, String, Array<JsonField>) -> Result<Json, String>,
     schema: fn(String, String) -> String,
+    most: Int64 = 1000,
 ) -> Response {
     let q = gqlParseQuery(gqlQueryText(body))
     if q.err != "" {
         return gqlReply(gqlErrorBody(q.err))
+    }
+    let selected = gqlSelected(q.sels)
+    if selected > most {
+        return gqlReply(gqlErrorBody(
+            "The operation selects \{selected} fields, and this server answers at most \{most}.",
+        ))
     }
     let rootType = gqlRootType(q.root)
     let bad = gqlValidate(rootType, q.sels, schema)
@@ -1447,20 +1464,22 @@ gen fn gqlSchemaArm(typeName: String, ms: Array<GqlMember>) -> Code {
 }
 
 /// Emits a module exposing `graphqlHandle(req: Request) -> Option<Response>`,
-/// answering `POST /graphql` for the contract `sdl(contract)` documents. It mounts
+/// answering `POST /graphql` for the contract `sdl(contract)` documents. It refuses an
+/// operation that selects more than `most` fields at all depths together, because an alias
+/// makes a small query ask for one field many times. It mounts
 /// beside `rpcHandle` and `connectHandle`. The generator and its module link into
 /// one flat namespace, so the generator is not named `graphqlHandle`.
-export gen fn graphqlServer(contract: String) -> Code {
+export gen fn graphqlServer(contract: String, most: Int64 = 1000) -> Code {
     let m = moduleCode(contract)
     // The executor emits `toJson` per procedure, so it applies the rule the RPC
     // and REST surfaces do; `sdl` reads spellings only and needs no check.
     return match validateContract(m.iface) {
         Some(err) => err,
-        None => gqlServerModule(m, contract),
+        None => gqlServerModule(m, contract, most),
     }
 }
 
-gen fn gqlServerModule(m: ModuleCode, contract: String) -> Code {
+gen fn gqlServerModule(m: ModuleCode, contract: String, most: Int64) -> Code {
     return importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
         import { Json, JsonField, JNull, JBool } from "std/json"
@@ -1478,7 +1497,7 @@ gen fn gqlServerModule(m: ModuleCode, contract: String) -> Code {
             if req.method != "POST" {
                 return Some(Response.text(405, "text/plain", "method not allowed"))
             }
-            return Some(gqlAnswer(req.bodyText() ?? "", gqlResolve, gqlSchema))
+            return Some(gqlAnswer(req.bodyText() ?? "", gqlResolve, gqlSchema, \{most}))
         }
 
         """
@@ -1791,6 +1810,15 @@ test "validation descends: a typo two levels down refuses before any resolver ru
     )
     assert((deep.bodyText() ?? "").contains("Unknown argument `first` on field `books`."))
     assert((deep.bodyText() ?? "").contains("RAN") == false)
+}
+
+test "an operation of more fields than the limit is refused before any resolver runs" {
+    let asked = "{ browse { books { a: title b: title } } }"
+    let over = gqlAnswer(asked, gqlSpyResolve, gqlExecTestSchema, 3).bodyText() ?? ""
+    assert(over.contains("selects 4 fields, and this server answers at most 3."))
+    assert(!over.contains("RAN"))
+    let at = gqlAnswer(asked, gqlSpyResolve, gqlExecTestSchema, 4).bodyText() ?? ""
+    assert(at.contains("RAN"))
 }
 
 test "a valid operation still reaches its resolvers" {
