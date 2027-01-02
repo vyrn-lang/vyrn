@@ -9611,6 +9611,8 @@ fn link(
         }
     }
     let mut program = merged.expect("root module was loaded");
+    // Room for what comes, and not for twice the root's own declarations.
+    program.type_decls.reserve_exact(extra_types.len());
     program.type_decls.extend(extra_types);
     program.logic = (logic_key.as_deref()).map(|k| (k != root_key).then(|| Name::from(k)));
     let proofs_only = |module: &Option<Name>, d: &Diagnostic| {
@@ -9638,14 +9640,15 @@ fn link(
         .filter(|f| once(f))
         .map(|f| f.name.to_string())
         .collect();
+    program.functions.reserve_exact(extra_fns.len());
     program.functions.extend(
         extra_fns
             .into_iter()
             .filter(|f| !(once(f) && !seen.insert(f.name.to_string()))),
     );
     // An intrinsic's declaration types its calls; no pass lowers it.
-    let (intrinsics, functions) = (program.functions.drain(..)).partition(|f| f.is_intrinsic);
-    (program.intrinsics, program.functions) = (Some(intrinsics), functions);
+    let intrinsics = (program.functions.extract_if(.., |f| f.is_intrinsic)).collect();
+    program.intrinsics = Some(intrinsics);
     for f in &mut program.functions {
         let last = f.params.last();
         f.caller_line = last
