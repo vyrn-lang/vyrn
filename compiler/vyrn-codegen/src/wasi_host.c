@@ -666,40 +666,52 @@ void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1*
 
 #ifndef _WIN32
 /* The files `path_open` created with OFLAGS_EXCL, which WASI gives no mode: each
-   is a temp that only its owner reads. `path_rename` gives it the mode of the
-   file it replaces, or the usual one. The twin is `Wasi::temps` in `wasi.rs`.
+   is a temp that only its owner reads. `path_rename` gives it the owner and the
+   mode of the file it replaces, or the usual mode, through `fd`: the name may be
+   another file by then. The twin is `Wasi::temps` in `wasi.rs`.
    A new file on Windows has the rights of its directory, and a temp too. */
-static char** g_temps;
+struct temp {
+    char* name;
+    int fd;
+};
+static struct temp* g_temps;
 static size_t g_ntemps;
 
-static int temp_new(const char* name) {
-    char** all = realloc(g_temps, (g_ntemps + 1) * sizeof *g_temps);
+static int temp_new(const char* name, int fd) {
+    struct temp* all = realloc(g_temps, (g_ntemps + 1) * sizeof *g_temps);
     if (!all) return 0;
     g_temps = all;
-    char* own = malloc(strlen(name) + 1);
-    if (!own) return 0;
-    strcpy(own, name);
-    g_temps[g_ntemps++] = own;
+    struct temp t = {strdup(name), fcntl(fd, F_DUPFD_CLOEXEC, 0)};
+    if (!t.name || t.fd < 0) {
+        free(t.name);
+        if (t.fd >= 0) close(t.fd);
+        return 0;
+    }
+    g_temps[g_ntemps++] = t;
     return 1;
 }
 
-/* Whether `name` is a temp, which it is no longer after this. */
+/* The descriptor of the temp `name`, which is no temp after this, or -1. */
 static int temp_take(const char* name) {
     for (size_t i = 0; i < g_ntemps; i++) {
-        if (strcmp(g_temps[i], name) != 0) continue;
-        free(g_temps[i]);
+        if (strcmp(g_temps[i].name, name) != 0) continue;
+        int fd = g_temps[i].fd;
+        free(g_temps[i].name);
         g_temps[i] = g_temps[--g_ntemps];
-        return 1;
+        return fd;
     }
-    return 0;
+    return -1;
 }
 
-/* Gives the temp `from` the mode it has to have at `to`. */
-static int temp_mode(const char* from, const char* to) {
+/* Gives the temp `fd` what it has to have at `to`. */
+static int temp_mode(int fd, const char* to) {
     struct stat st;
     mode_t mode;
     if (stat(to, &st) == 0) {
         mode = st.st_mode & 0777;
+        /* Only root gives a file away. Without the group of the old file, what that
+           group may do is not for the group this one has. */
+        if (fchown(fd, st.st_uid, st.st_gid) && fchown(fd, (uid_t)-1, st.st_gid)) mode &= ~070;
     } else {
         /* The mask can only be read by a write. 077 in between takes rights from
            a file another thread creates, and gives none. */
@@ -707,7 +719,7 @@ static int temp_mode(const char* from, const char* to) {
         umask(mask);
         mode = 0666 & ~mask;
     }
-    return chmod(from, mode);
+    return fchmod(fd, mode);
 }
 #endif
 
@@ -761,7 +773,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_open(struct w2c_wasi__snapshot__previ
     int fd = vh_open(name, flags | VH_BINARY, mode);
     int failed = fd < 0 ? wasi_errno(errno) : E_SUCCESS;
 #ifndef _WIN32
-    if (fd >= 0 && (oflags & OFLAGS_EXCL) && !temp_new(name)) {
+    if (fd >= 0 && (oflags & OFLAGS_EXCL) && !temp_new(name, fd)) {
         vh_close(fd);
         failed = E_IO;
     }
@@ -799,9 +811,10 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
                                                                         : E_IO;
         }
 #else
-        rc = temp_take(from) && temp_mode(from, to) != 0 ? wasi_errno(errno)
-           : rename(from, to) == 0                       ? E_SUCCESS
-                                                         : wasi_errno(errno);
+        int temp = temp_take(from);
+        int bad = temp >= 0 && temp_mode(temp, to) != 0;
+        rc = bad || rename(from, to) != 0 ? wasi_errno(errno) : E_SUCCESS;
+        if (temp >= 0) close(temp);
 #endif
     }
     free(from);
@@ -850,6 +863,10 @@ uint32_t w2c_wasi__snapshot__preview1_path_unlink_file(struct w2c_wasi__snapshot
     uint32_t rc;
     char* name = named(fd, path, len, &rc);
     if (!name) return rc;
+#ifndef _WIN32
+    int temp = temp_take(name);
+    if (temp >= 0) close(temp);
+#endif
     rc = vh_unlink(name) == 0 ? E_SUCCESS : wasi_errno(errno);
     free(name);
     return rc;

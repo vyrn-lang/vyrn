@@ -87,9 +87,10 @@ pub struct Wasi {
     /// them. The cookie is an index into it.
     dirs: QuickMap<i32, Vec<(Vec<u8>, u8)>>,
     /// The files `path_open` created with [`OFLAGS_EXCL`], which WASI gives no mode: each is a
-    /// temp that only its owner reads. `path_rename` gives it the mode of the file it replaces,
-    /// or the usual one. The twin is `g_temps` in `wasi_host.c`.
-    temps: Vec<PathBuf>,
+    /// temp that only its owner reads. `path_rename` gives it the owner and the mode of the
+    /// file it replaces, or the usual mode, through the open file: the name may be another
+    /// file by then. The twin is `g_temps` in `wasi_host.c`.
+    temps: Vec<(PathBuf, std::fs::File)>,
     next_fd: i32,
     started: std::time::Instant,
     /// Set by [`instantiate`] before `_start` runs.
@@ -144,6 +145,12 @@ impl Wasi {
             started: std::time::Instant::now(),
             mem: None,
         }
+    }
+
+    /// The temp at `path`, which is no temp after this.
+    fn take_temp(&mut self, path: &Path) -> Option<std::fs::File> {
+        let i = self.temps.iter().position(|(t, _)| t == path)?;
+        Some(self.temps.swap_remove(i).1)
     }
 
     /// Appends to standard error, or writes it through.
@@ -487,10 +494,10 @@ fn os_random(buf: &mut [u8]) -> bool {
     }
 }
 
-/// Gives the temp `from` the mode it has to have at `to`.
+/// Gives `temp` what it has to have at `to`.
 #[cfg(unix)]
-fn temp_mode(from: &Path, to: &Path) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
+fn temp_mode(temp: &std::fs::File, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{fchown, MetadataExt, PermissionsExt};
     extern "C" {
         #[cfg(target_os = "macos")]
         fn umask(mask: u16) -> u16;
@@ -498,7 +505,14 @@ fn temp_mode(from: &Path, to: &Path) -> std::io::Result<()> {
         fn umask(mask: u32) -> u32;
     }
     let mode = match std::fs::metadata(to) {
-        Ok(there) => there.permissions().mode() & 0o777,
+        Ok(there) => {
+            let (owner, group) = (there.uid(), Some(there.gid()));
+            let given = fchown(temp, Some(owner), group).or_else(|_| fchown(temp, None, group));
+            // Only root gives a file away. Without the group of the old file, what that group
+            // may do is not for the group this one has.
+            let mask = if given.is_ok() { 0o777 } else { 0o707 };
+            there.permissions().mode() & mask
+        }
         // The mask can only be read by a write. 077 in between takes rights from a file
         // another thread creates, and gives none.
         Err(_) => unsafe {
@@ -507,12 +521,12 @@ fn temp_mode(from: &Path, to: &Path) -> std::io::Result<()> {
             0o666 & !u32::from(mask)
         },
     };
-    std::fs::set_permissions(from, std::fs::Permissions::from_mode(mode))
+    temp.set_permissions(std::fs::Permissions::from_mode(mode))
 }
 
 /// A new file on Windows has the rights of its directory, and a temp too.
 #[cfg(not(unix))]
-fn temp_mode(_from: &Path, _to: &Path) -> std::io::Result<()> {
+fn temp_mode(_temp: &std::fs::File, _to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
@@ -808,7 +822,10 @@ fn link<X: 'static, A: Address>(
             match opts.open(&full) {
                 Ok(f) => {
                     if temp {
-                        host.temps.push(full.clone());
+                        match f.try_clone() {
+                            Ok(own) => host.temps.push((full.clone(), own)),
+                            Err(e) => return errno(&e),
+                        }
                     }
                     // A directory opens as a file on some hosts; the `wasmtime`
                     // CLI refuses it with EISDIR.
@@ -848,8 +865,7 @@ fn link<X: 'static, A: Address>(
             let to = at_path(data, &rename_root, new_fd, new, new_len);
             match (from, to) {
                 (Ok(from), Ok(to)) => {
-                    let temp = host.temps.iter().position(|t| *t == from);
-                    let ready = match temp.map(|i| host.temps.swap_remove(i)) {
+                    let ready = match host.take_temp(&from) {
                         Some(temp) => temp_mode(&temp, &to),
                         None => Ok(()),
                     };
@@ -877,8 +893,13 @@ fn link<X: 'static, A: Address>(
             wasi,
             name,
             move |mut caller: Caller<'_, Guest<X>>, fd: i32, path: A, len: i32| -> i32 {
-                let (data, _) = guest(&mut caller);
-                match at_path(data, &root, fd, path, len).map(|p| call(&p)) {
+                let (data, host) = guest(&mut caller);
+                let at = at_path(data, &root, fd, path, len);
+                let done = at.map(|p| {
+                    drop(host.take_temp(&p));
+                    call(&p)
+                });
+                match done {
                     Ok(Ok(())) => SUCCESS,
                     Ok(Err(e)) => errno(&e),
                     Err(e) => e,

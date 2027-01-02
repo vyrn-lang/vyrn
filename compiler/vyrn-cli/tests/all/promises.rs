@@ -259,6 +259,70 @@ fn main() -> Int64 {
     }
 }
 
+/// `writeAtomic` keeps the owner and the group of the file too. Only root can give a file away.
+#[cfg(unix)]
+#[test]
+fn an_atomic_write_keeps_the_owner_of_the_file() {
+    use std::os::unix::fs::{chown, MetadataExt};
+    let _end = deadline("an_atomic_write_keeps_the_owner", 120);
+    let dir = scratch("atomicowner");
+    let at = dir.join("secret.json");
+    std::fs::write(&at, "old").unwrap();
+    if chown(&at, Some(1), Some(1)).is_err() {
+        eprintln!("NOTE: not root, so who owns a saved file is not tested");
+        return;
+    }
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+fn main() -> Int64 {
+    let _ = writeAtomic("secret.json", "{}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        chown(&at, Some(1), Some(1)).unwrap();
+        said(&mut c);
+        let now = std::fs::metadata(&at).unwrap();
+        assert_eq!((now.uid(), now.gid(), now.size()), (1, 1, 2));
+    }
+}
+
+/// Who may write in the directory puts a link in the place of the temp while it is written. The
+/// file that the link names keeps its mode.
+#[cfg(unix)]
+#[test]
+fn an_atomic_write_changes_no_other_file() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let _end = deadline("an_atomic_write_changes_no_other_file", 120);
+    let dir = scratch("atomiclink");
+    let victim = dir.join("victim.txt");
+    let open = dir.join("open");
+    std::fs::create_dir(&open).unwrap();
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+fn main() -> Int64 {
+    let _ = writeAtomic("open/a.txt", "x".repeat(300000000))
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        std::fs::write(&victim, "private").unwrap();
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = open.join("link");
+        symlink(&victim, &link).unwrap();
+        let mut child = c.spawn().expect("start it");
+        let mut swapped = false;
+        while !swapped && child.try_wait().unwrap().is_none() {
+            swapped = (std::fs::read_dir(&open).unwrap().flatten())
+                .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+                .any(|e| std::fs::rename(&link, e.path()).is_ok());
+        }
+        child.wait().unwrap();
+        assert!(swapped, "the temp was never seen");
+        let mode = std::fs::metadata(&victim).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_file(open.join("a.txt")).unwrap();
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]
