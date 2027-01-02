@@ -107,3 +107,16 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn a_uuid_of_any_length() {
+    grows_with_its_text(
+        "hostile-uuid",
+        r#"import { Uuid } from "std/uuid""#,
+        &[
+            ("letters", r#""A".repeat(n)"#),
+            ("hyphens", r#""-".repeat(n)"#),
+        ],
+        "match Uuid.parse(text) { Some(_) => 0, None => 1 }",
+    );
+}
