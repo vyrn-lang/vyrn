@@ -743,12 +743,13 @@ fn patchName(line: String) -> Option<String> {
 /// `name` in git's quotes if it holds a byte that would end its line or its quotes, and as it
 /// is otherwise.
 fn quoted(name: String) -> String {
+    let letters = "abtnvfr"
     let mut out: Array<UInt8> = ['"']
     for b in bytes(name) {
         match b {
             7..=13 => {
                 out.push('\\')
-                out.push("abtnvfr" [Int64(b) - 7])
+                out.push(letters[Int64(b) - 7])
             }
             '"' | '\\' => {
                 out.push('\\')
