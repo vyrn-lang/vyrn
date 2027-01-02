@@ -40,9 +40,10 @@
 ///   `.row:hover` becomes `.row[data-v-<id>]:hover`.
 /// - The root of a child component also carries its caller's id. The caller styles that root
 ///   and nothing inside it.
-/// - `:global(s)` is written as `s`, and the selector has no scope from there on.
-/// - The rules inside `@media` and `@supports` are scoped. Every other at-rule, such as
-///   `@keyframes`, is copied as written.
+/// - `:global(s)` is written as `s`, and the selector has no scope from there on. Inside brackets,
+///   as in `.row:has(:global(.icon))`, only the part in it has none.
+/// - The rules inside `@media`, `@supports`, `@container`, `@layer` and `@starting-style` are
+///   scoped. Every other at-rule, such as `@keyframes`, is copied as written.
 /// - A CSS syntax error is refused at its line and column.
 ///
 /// The compiler checks the classes of a component with a `<style>` block. It warns of a class
@@ -2181,12 +2182,12 @@ fn vyxScopeRule(r: vx.VyxCssRule, scope: String) -> String {
     return vyxScopeSelector(r.selector.text, scope) + " {" + r.decls.text + "}"
 }
 
-/// The at-rule `a`. The rules inside `@media` and `@supports` are scoped; any other
+/// The at-rule `a`. The rules inside one that holds rules for elements are scoped; any other
 /// at-rule, `@keyframes` among them, is copied as written, so its names stay global.
 fn vyxScopeAt(a: vx.VyxCssAt, ba: Array<UInt8>, scope: String) -> String {
-    let scoped = a.name.text == "media" || a.name.text == "supports"
+    let holders = ["media", "supports", "container", "layer", "starting-style"]
     if let Some(b) = a.block {
-        if scoped {
+        if holders.includes(a.name.text) {
             let prelude = match a.prelude {
                 Some(p) => p.text.copy(),
                 None => "",
@@ -2210,31 +2211,63 @@ fn vyxScopeAt(a: vx.VyxCssAt, ba: Array<UInt8>, scope: String) -> String {
 /// `:global(...)`, the compound before the first one takes the attribute, and each
 /// `:global(x)` becomes `x`; a selector that starts with one stays global.
 fn vyxScopeSelector(sel: String, scope: String) -> String {
+    let mut out: Array<String> = []
+    for listed in vyxSelectors(sel) {
+        for one in vyxOneGlobal(listed) {
+            out.push(vyxScopeOne(one, scope))
+        }
+    }
+    return String.join(out, ", ")
+}
+
+/// The selectors of the list `sel`.
+fn vyxSelectors(sel: String) -> Array<String> {
     let ba = bytes(sel)
     let mut out: Array<String> = []
     let mut from = 0
-    let mut i = 0
-    while i <= ba.length {
-        if i == ba.length || (ba[i] == ',' && vyxCssDepth(ba, i) == 0) {
-            out.push(vyxScopeOne(vyxSlice(ba, from, i).trim(), scope))
+    for i in 0..ba.length + 1 {
+        if i == ba.length || (ba[i] == ',' && vyxCssIn(ba, i).depth == 0) {
+            out.push(vyxSlice(ba, from, i).trim())
             from = i + 1
         }
-        i = i + 1
     }
-    return String.join(out, ", ")
+    return out
+}
+
+/// The selector `sel` once for each selector in the first `:global(a, b)` outside brackets that
+/// lists some, and so on for the next one: `.x :global(a), .x :global(b)`. Joined as written, the
+/// list would end the selector after `a`.
+fn vyxOneGlobal(sel: String) -> Array<String> {
+    let ba = bytes(sel)
+    let mut g = vyxGlobalAt(ba, 0, false)
+    while g >= 0 {
+        let close = vyxGlobalEnd(ba, g)
+        let each = vyxSelectors(vyxSlice(ba, g + 8, close))
+        if each.length > 1 {
+            let mut out: Array<String> = []
+            for one in each {
+                out.append(vyxOneGlobal(
+                    vyxSlice(ba, 0, g + 8) + one + vyxSlice(ba, close, ba.length),
+                ))
+            }
+            return out
+        }
+        g = vyxGlobalAt(ba, close, false)
+    }
+    return [sel.copy()]
 }
 
 /// One complex selector `sel`, scoped as [`vyxScopeSelector`] says.
 fn vyxScopeOne(sel: String, scope: String) -> String {
     let ba = bytes(sel)
-    let g = vyxGlobalAt(ba, 0)
+    let g = vyxGlobalAt(ba, 0, false)
     let headEnd = if g >= 0 { g } else { ba.length }
     // A combinator before a `:global` joins it to the compound that takes the attribute.
     let mut coreEnd = headEnd
     while coreEnd > 0 && vyxCssJoins(ba[coreEnd - 1]) {
         coreEnd = coreEnd - 1
     }
-    let core = vyxSlice(ba, 0, coreEnd)
+    let core = vyxUnwrapGlobals(vyxSlice(ba, 0, coreEnd))
     let tail = vyxUnwrapGlobals(vyxSlice(ba, headEnd, ba.length))
     if core.byteLength == 0 {
         return tail
@@ -2244,7 +2277,7 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let mut start = 0
     let mut k = 0
     while k < cb.length {
-        if vyxCssJoins(cb[k]) && vyxCssDepth(cb, k) == 0 {
+        if vyxCssJoins(cb[k]) && vyxCssIn(cb, k).depth == 0 {
             start = k + 1
         }
         k = k + 1
@@ -2252,7 +2285,7 @@ fn vyxScopeOne(sel: String, scope: String) -> String {
     let mut at = cb.length
     let mut j = cb.length - 1
     while j >= start {
-        if cb[j] == ':' && vyxCssDepth(cb, j) == 0 {
+        if cb[j] == ':' && vyxCssIn(cb, j).depth == 0 {
             at = j
         }
         j = j - 1
@@ -2266,8 +2299,11 @@ fn vyxCssJoins(c: UInt8) -> Bool {
     return c == ' ' || c == '>' || c == '+' || c == '~' || c == '\t' || c == '\r' || c == '\n'
 }
 
-/// How many brackets, parentheses and quotes enclose byte `at` of `ba`.
-fn vyxCssDepth(ba: Array<UInt8>, at: Int64) -> Int64 {
+/// What encloses a byte of a selector: how many brackets, parentheses and quotes, and whether a
+/// quote does.
+type VyxCssIn = { depth: Int64, quoted: Bool }
+
+fn vyxCssIn(ba: Array<UInt8>, at: Int64) -> VyxCssIn {
     let mut depth = 0
     let mut quote: UInt8 = 0
     let mut i = 0
@@ -2290,35 +2326,49 @@ fn vyxCssDepth(ba: Array<UInt8>, at: Int64) -> Int64 {
         }
         i = i + 1
     }
-    return depth
+    return VyxCssIn { depth: depth, quoted: quote != 0 }
 }
 
-/// The offset of the first `:global(` of `ba` at or after `from`, outside brackets,
-/// or -1.
-fn vyxGlobalAt(ba: Array<UInt8>, from: Int64) -> Int64 {
+/// The offset of the first `:global(` of `ba` at or after `from`, or -1: outside quotes, and
+/// outside brackets too unless `inside`.
+fn vyxGlobalAt(ba: Array<UInt8>, from: Int64, inside: Bool) -> Int64 {
     let mut at = vyxFind(ba, bytes(":global("), from)
-    while at >= 0 && vyxCssDepth(ba, at) != 0 {
+    while at >= 0 {
+        let around = vyxCssIn(ba, at)
+        if around.depth == 0 || (inside && around.quoted == false) {
+            return at
+        }
         at = vyxFind(ba, bytes(":global("), at + 1)
     }
-    return at
+    return -1
 }
 
-/// `s` with each `:global(x)` written as `x`.
+/// The offset of the `)` that ends the `:global(` at `g`, or the end.
+fn vyxGlobalEnd(ba: Array<UInt8>, g: Int64) -> Int64 {
+    let inner = vyxCssIn(ba, g).depth + 1
+    let mut close = g + 8
+    while close < ba.length && (ba[close] != ')' || vyxCssIn(ba, close).depth != inner) {
+        close = close + 1
+    }
+    return close
+}
+
+/// `s` with each `:global(x)` written as `x`, also in `:has(..)`, where a list of selectors
+/// becomes `:is(a, b)`.
 fn vyxUnwrapGlobals(s: String) -> String {
     let ba = bytes(s)
     let mut out = ""
     let mut from = 0
-    let mut g = vyxGlobalAt(ba, 0)
+    let mut g = vyxGlobalAt(ba, 0, true)
     while g >= 0 {
-        let open = g + 8
-        let mut close = open
-        while close < ba.length
-                && (ba[close] != ')' || vyxCssDepth(ba, close) != 1 + vyxCssDepth(ba, g)) {
-            close = close + 1
-        }
-        out = out + vyxSlice(ba, from, g) + vyxSlice(ba, open, close)
+        let close = vyxGlobalEnd(ba, g)
+        let inner = vyxSlice(ba, g + 8, close)
+        let each = vyxSelectors(inner)
+        out = out
+            + vyxSlice(ba, from, g)
+            + (if each.length > 1 { ":is(" + inner + ")" } else { inner })
         from = if close < ba.length { close + 1 } else { close }
-        g = vyxGlobalAt(ba, from)
+        g = vyxGlobalAt(ba, from, true)
     }
     return out + vyxSlice(ba, from, ba.length)
 }
@@ -6093,6 +6143,49 @@ test "a combinator before a global part stays between it and the scoped one" {
     assert(vyxScopeSelector(".a > :global(.b > .c:hover)", "s") == ".a[s] > .b > .c:hover")
     assert(vyxScopeSelector(".a:hover :global(b)", "s") == ".a[s]:hover b")
     assert(vyxScopeSelector(".a + .b", "s") == ".a + .b[s]")
+}
+
+test "a list in a global part keeps the scope before each of its selectors" {
+    assertEq(vyxScopeSelector(".a :global(.b, .c > i) em", "s"), ".a[s] .b em, .a[s] .c > i em")
+    assertEq(vyxScopeSelector(":global(.b, .c)", "s"), ".b, .c")
+    assertEq(vyxScopeSelector(".a :global(:is(.b, .c))", "s"), ".a[s] :is(.b, .c)")
+}
+
+test "a global part inside brackets is written without its mark" {
+    assertEq(vyxScopeSelector(".a:has(:global(.b))", "s"), ".a[s]:has(.b)")
+    assertEq(
+        vyxScopeSelector(".a:has(> :global(.b, .c)):hover", "s"),
+        ".a[s]:has(> :is(.b, .c)):hover",
+    )
+    assertEq(vyxScopeSelector(".a[title=\":global(b)\"]", "s"), ".a[title=\":global(b)\"][s]")
+}
+
+/// The rules of the style block `css`, scoped by `s`.
+fn vyxScopedCss(css: String) -> String {
+    let src = "<template><p/></template>\n<style>" + css + "</style>"
+    if let Ok(file) = vx.parseVyxFile(src) {
+        if let Some(st) = file.style {
+            return vyxScopeItems(st.body.items, bytes(src), "s")
+        }
+    }
+    return "no style"
+}
+
+test "the rules in each at-rule that holds rules for elements are scoped" {
+    for name in [
+        "media x",
+        "supports (a: b)",
+        "container (b > 1rem)",
+        "layer c",
+        "starting-style",
+    ] {
+        assertEq(
+            vyxScopedCss("@\{name} { .row { a: b; } }"),
+            "@\{name} {\n.row[s] { a: b; }\n}\n",
+        )
+    }
+    assertEq(vyxScopedCss("@layer a, b;"), "@layer a, b;\n")
+    assertEq(vyxScopedCss("@keyframes k { to { a: b; } }"), "@keyframes k { to { a: b; } }\n")
 }
 
 test "an odd double quote in text content is a character, not a string" {
