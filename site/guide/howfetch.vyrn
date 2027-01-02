@@ -1,5 +1,6 @@
 import { Duration } from "std/time/duration"
 import { fetch, fetchText, FetchRequest } from "std/fetch"
+import { Header } from "std/http"
 import { timeout } from "std/task"
 import { print } from "std/io"
 
@@ -19,7 +20,7 @@ fn add(server: String, text: String) -> Int64 {
     let req = FetchRequest {
         method: "POST",
         url: server + "/notes",
-        headers: [],
+        headers: [Header { name: "Content-Type", value: "application/json" }],
         body: bytes(toJson(NewNote { text: text.copy() })),
     }
     return match await fetch(req) {
