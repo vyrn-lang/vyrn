@@ -1,0 +1,8 @@
+// `|` joins types, also where the parameter takes a number.
+type Outer<N: UInt32> = { p: Array<Int64, N> }
+type Deep<N: UInt32> = { o: Option<Outer<N | 1>> }
+type Both<N: UInt32> = { o: Option<Outer<N & 1>> }
+
+fn main() -> Int64 {
+    return 0
+}

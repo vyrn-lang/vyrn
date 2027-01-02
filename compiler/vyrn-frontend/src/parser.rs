@@ -3167,8 +3167,11 @@ impl<'a> Build<'a> {
             Tok::Ident(_) if *self.peek_next() == Tok::Dot && op(self.peek_nth(3)) => {
                 Arg::Const(self.const_sum())
             }
+            // `N | 1` and `N & 1` are types to the grammar, and the checker refuses the `N` in one.
             Tok::Ident(n)
-                if self.consts.has(n, false) && matches!(self.event(), Event::Bound(_)) =>
+                if self.consts.has(n, false)
+                    && matches!(self.event(), Event::Bound(_))
+                    && !matches!(self.peek_next(), Tok::Pipe | Tok::Amp) =>
             {
                 Arg::Const(Norm::param(self.ident()))
             }
