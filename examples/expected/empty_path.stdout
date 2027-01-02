@@ -8,7 +8,6 @@ fsyncFile: cannot find ``
 removeFile: answered
 removeDir: answered
 createDir: cannot find ``
-createDir: access to `/never` is denied
 fileInfo: cannot find ``
 listDir: cannot find ``
 exists: false
