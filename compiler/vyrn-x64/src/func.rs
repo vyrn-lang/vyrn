@@ -798,6 +798,9 @@ impl<T: Target> Gen<'_, '_, T> {
         let Some(Operator::Br { relative_depth }) = ops.get(from + n).filter(|_| n <= AHEAD) else {
             return Ok(false);
         };
+        // The code after the jump still has the values under the block, which the jump on
+        // may take.
+        let stack = self.stack.clone();
         self.stack.truncate(height);
         self.recount();
         let inside = self.blocks.split_off(k);
@@ -809,6 +812,8 @@ impl<T: Target> Gen<'_, '_, T> {
             self.op(&ops[from + n])?;
         }
         self.blocks.extend(inside);
+        self.stack = stack;
+        self.recount();
         Ok(true)
     }
 
@@ -1506,9 +1511,14 @@ impl<T: Target> Gen<'_, '_, T> {
     }
 
     fn call(&mut self, symbol: u32, params: usize, results: &[ValType]) -> Result<(), String> {
-        self.spill_temps_below(params);
         let first = self.around.partition_point(|a| a.0 < self.at);
         let past = self.around.partition_point(|a| a.0 <= self.at);
+        // A local that is read for the last time before this call may still wait on the stack,
+        // in the slot that one of these is saved to.
+        for k in first..past {
+            self.vacate(Home::Slot(self.around[k].2));
+        }
+        self.spill_temps_below(params);
         for k in first..past {
             let (_, l, slot) = self.around[k];
             let to = self.local_slot(slot);

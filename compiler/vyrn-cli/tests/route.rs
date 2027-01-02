@@ -401,6 +401,62 @@ fn main() -> Int64 {
     quick_build_is_whole(&path);
 }
 
+/// An address that is read for the last time before a call waits in its slot, and the call
+/// saves a register there: the second `copy` of `kept` then shares its array.
+#[test]
+fn a_quick_build_keeps_what_waits_in_a_slot() {
+    if vyrn_x64::target::Arch::HERE.is_none() {
+        eprintln!("SKIP: vyrn-x64 writes no program for this machine");
+        return;
+    }
+    let dir = scratch("quick-waits");
+    let path = dir.join("waits.vyrn");
+    std::fs::write(
+        &path,
+        "import { print } from \"std/io\"
+
+type Small = {
+    a: Float64,
+    b: Float64,
+    list: Array<Int64>,
+}
+
+type Names = {
+    names: Array<String>,
+}
+
+type Large = {
+    rows: Array<Array<Int32>>,
+    one: Small,
+    two: Small,
+}
+
+type Any = Small | Names | Large
+
+fn main() -> Int64 {
+    let mut kept: Small = Small { a: 1.0, b: 1.0, list: [2] }
+    for i in 0..1 {
+        if i == 0 {
+            let mut all: Array<Any> = [Small { a: 3.5, b: 0.1, list: [i] }, Large { rows: [[Int32(3)], [Int32(0)]], one: kept.copy(), two: kept.copy() }]
+        }
+    }
+    kept.list[kept.list.length - 1] += 1
+    for i in 0..1 {
+        let lanes = Simd<Float64, 2>.of([1.0, 1.0])
+        for k in 0..2 {
+            let y = lanes.lane(k)
+            print(y)
+        }
+    }
+    print(kept.list)
+    return 0
+}
+",
+    )
+    .unwrap();
+    quick_build_is_whole(&path);
+}
+
 fn quick_build_is_whole(path: &Path) {
     let dirs = [scratch("quick-one"), scratch("quick-four")];
     let build = |dir: &Path, threads: &str| {
