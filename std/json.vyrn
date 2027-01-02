@@ -663,6 +663,9 @@ gen fn jsonEncoderBody(t: TypeArg, i: Int64) -> Code {
         "where" | "union" | "literal" => {
             return jsonEncoderBody(t, n.args[0])
         }
+        "form" => {
+            return vyrn"\{jsonEncoder(t, n.args[0])}(out, VyrnTf_\{name(n.name)}(v))"
+        }
         "record" => {
             return jsonFields(t, n, false)
         }

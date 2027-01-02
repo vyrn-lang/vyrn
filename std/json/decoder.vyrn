@@ -698,6 +698,24 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
             return out
             """
     }
+    // The type's own `ofForm` says which values of its form are one of it.
+    if n.kind == "form" {
+        return vyrn"""
+            let mut out: Array<\{ty}> = []
+            let before = iss.length
+            for f in \{jsonDecoder(t, n.args[0])}(p, path, seg, idx, iss) {
+                // A list that lost a bad element is not what the text says.
+                if iss.length > before {
+                    return out
+                }
+                match VyrnOf_\{name(n.name)}(f) {
+                    Some(x) => out.push(x),
+                    None => VyrnVd_pushRule(iss, VyrnRd_pathAt(path, seg, idx), \{n.predicate}, [:]),
+                }
+            }
+            return out
+            """
+    }
     if n.kind == "record" {
         let expect = expectLine(vyrn"'{'", "object")
         return vyrn"""

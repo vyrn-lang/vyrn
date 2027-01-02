@@ -169,11 +169,7 @@ pub fn module_lit(
     origins: &Origins,
     kind: Reflect,
 ) -> Expr {
-    let types: HashMap<String, TypeDecl> = program
-        .type_decls
-        .iter()
-        .map(|t| (t.name.clone(), t.clone()))
-        .collect();
+    let types = crate::types::decl_map(program);
 
     let roots: Vec<&Function> = (program.functions.iter())
         .chain(program.intrinsics.iter().flatten())
@@ -415,19 +411,30 @@ fn fn_info_lit(
     )
 }
 
-/// Returns the first part of `ty` that cannot cross the wire, or `""`:
+/// Returns why `ty` cannot cross the wire, as a clause that names the part, or `""`:
 /// [`crate::codec`]'s verdict, the rule `toJson` and `fromJson` use, so a
 /// generator need not scan spellings for `fn(`.
 ///
 /// `decode` picks the direction: a parameter is decoded, a return encoded, and
-/// the two differ (a fixed `Array<T, N>` encodes but cannot be decoded).
+/// the two differ (a fixed `Array<T, N>` encodes but cannot be decoded). The
+/// reflected module is the program's root, and the verdict is for its code.
 fn uncodable_of(ty: &Type, types: &HashMap<String, TypeDecl>, decode: bool) -> String {
-    let r = if decode {
-        crate::codec::decodable(ty, types)
-    } else {
-        crate::codec::encodable(ty, types)
+    let types = crate::types::Read {
+        types,
+        module: None,
     };
-    r.err().unwrap_or_default()
+    let r = if decode {
+        crate::codec::decodable(ty, &types)
+    } else {
+        crate::codec::encodable(ty, &types)
+    };
+    let Err(off) = r else {
+        return String::new();
+    };
+    match crate::codec::shut(ty, &types) {
+        Some(why) => why.clause(),
+        None => format!("`{off}` cannot cross a JSON wire"),
+    }
 }
 
 fn type_info_lit(
@@ -805,6 +812,11 @@ pub(crate) const RULE: &str = "VyrnWp_";
 /// by the rule's place, `_` and the name of the type's node.
 const ONE_RULE: &str = "VyrnWr_";
 
+/// The placeholder prefixes of the two members of a type's `impl JsonForm`
+/// ([`crate::ast::Form`]), followed by the name of the type's node.
+const TO_FORM: &str = "VyrnTf_";
+const OF_FORM: &str = "VyrnOf_";
+
 /// The placeholder prefix of a variant whose linked name no source spells
 /// ([`TypeDecl::written`]), followed by its union's node and its index.
 const CTOR: &str = "VyrnVn_";
@@ -871,7 +883,8 @@ impl ArgWalk<'_> {
         let i = self.nodes.len();
         self.nodes.push(none());
         self.at.insert(key.clone(), (i, ty.clone()));
-        if let Some(decl) = self.refined(ty) {
+        let formed = !self.whole && crate::types::form_of(ty, self.types).is_some();
+        if let Some(decl) = self.refined(ty).filter(|_| !formed) {
             let base = self.node(&crate::types::resolved(ty, self.types))?;
             // A union's value holds where one member's predicate does.
             if !decl.members.is_empty() {
@@ -920,6 +933,7 @@ impl ArgWalk<'_> {
         let tuple = matches!(&*resolved, Type::Record(fs) if crate::ast::positional(fs));
         let wire = match (&*resolved, tuple && self.whole) {
             (Type::Record(fs), true) => Wire::Record(fs.clone()),
+            _ if self.whole => crate::codec::structure(ty, self.types, false).ok()?,
             _ => crate::codec::wire(ty, self.types, false).ok()?,
         };
         let (kind, args, mut members): (String, Vec<usize>, Vec<(String, Vec<usize>)>) = match wire
@@ -950,6 +964,16 @@ impl ArgWalk<'_> {
                 }
                 let kind = if tuple { "tuple" } else { "record" };
                 (kind.into(), Vec::new(), ms)
+            }
+            Wire::Form(form) => {
+                let node = node_name(&key);
+                if let Some((f, _)) = crate::types::form_of(ty, self.types) {
+                    self.folds.insert(format!("{TO_FORM}{node}"), f.to.clone());
+                    self.folds.insert(format!("{OF_FORM}{node}"), f.of.clone());
+                }
+                let name = crate::types::written_name(ty, self.types);
+                tagged = name.unwrap_or_default().to_string();
+                ("form".into(), vec![self.node(&form)?], Vec::new())
             }
             Wire::Result(ok, err) => {
                 let sum = crate::sums::result();
@@ -1246,6 +1270,7 @@ pub(crate) fn field_text<'a>(
             sum: None,
             limit: None,
             released: false,
+            form: None,
             library: None,
             base,
             predicate: Some(p),

@@ -1611,6 +1611,7 @@ fn check_accum_inner(
             .filter(|(_, d)| matches!(d.base, Type::Union(_)))
             .map(|(_, d)| (d.name.as_str(), Default::default()))
             .collect(),
+        forms: crate::types::forms(program),
         contracts: &contracts,
         all_bounds: &all_bounds,
         param_orders: &program.param_orders,
@@ -2389,6 +2390,8 @@ struct Cx<'a> {
     /// The cases of each union declaration, built at the first ask
     /// ([`Decls::joined`]).
     joined: HashMap<&'a str, std::sync::OnceLock<Option<Cases>>>,
+    /// The JSON each `impl JsonForm` states ([`Decls::form`]).
+    forms: HashMap<String, std::sync::Arc<crate::ast::Form>>,
     contracts: &'a HashMap<String, ContractDecl>,
     /// Function name to (type parameter to bounds).
     all_bounds: &'a HashMap<&'a str, &'a crate::ast::Bounds>,
@@ -2836,6 +2839,10 @@ impl Decls for Checker<'_> {
     fn released(&self, d: &TypeDecl) -> bool {
         self.impls
             .declares(crate::prelude::Role::Owned.name(), &d.name)
+    }
+
+    fn form<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a std::sync::Arc<crate::ast::Form>> {
+        self.forms.get(&d.name)
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -10528,6 +10535,14 @@ impl<'a> Checker<'a> {
             if let Err(off) = crate::codec::encodable(&at, self) {
                 if let Some(p) = crate::any::inside(&at, self) {
                     return Err(cerr!(line, AnyUncoded, shown = name, p, ty = at));
+                }
+                if let Some(why) = crate::codec::shut(&at, self) {
+                    return Err(Diagnostic::refusal(
+                        line,
+                        0,
+                        "check",
+                        why.rule(name, "encode"),
+                    ));
                 }
                 return Err(cerr!(line, ToJsonUncodable, off));
             }

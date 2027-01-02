@@ -1,7 +1,9 @@
 import { print } from "std/io"
-import { Json, JStr } from "std/json"
+import { JBool, JStr } from "std/json"
+type Flag = JBool | JStr
 fn main() -> Int64 {
-    print(toJson(JStr("q")))
-    match fromJson<Json>("{\"JBool\":true}") { Valid(v) => print(toJson(v)), Invalid(i) => print(i[0].message()) }
+    let f: Flag = JStr("q")
+    print(toJson(f))
+    match fromJson<Flag>("{\"JBool\":{\"value\":true}}") { Valid(v) => print(toJson(v)), Invalid(i) => print(i[0].message()) }
     return 0
 }

@@ -1457,15 +1457,19 @@ fn judged<'e>(facts: &NodeTypes<'e>, own: &Ownership, sp: &Speech, islanded: boo
 fn unbound(facts: &NodeTypes<'_>, own: &Ownership, program: &Program, sp: &Speech) -> Vec<Said> {
     use vyrn_frontend::prelude::{signature, DECODABLE};
     let decls = own.proto.types();
+    let reads = sp.reads(decls);
     let fails = |t: &Type, bound: &str| {
-        bound == DECODABLE && vyrn_frontend::codec::decodable(t, decls).is_err()
+        bound == DECODABLE && vyrn_frontend::codec::decodable(t, &reads).is_err()
     };
     let sentence = |shown: &str, t: &Type| {
         if let Some(p) = vyrn_frontend::any::inside(t, decls) {
             return rule!(AnyUncoded, shown, p, ty = t.clone());
         }
+        if let Some(why) = vyrn_frontend::codec::shut(t, &reads) {
+            return why.rule(shown, "decode into");
+        }
         // The codec names the offender by its declaration where it has one.
-        let off = match vyrn_frontend::codec::decodable(t, decls) {
+        let off = match vyrn_frontend::codec::decodable(t, &reads) {
             Err(off) => sp.name(&off),
             Ok(()) => sp.ty(t).to_string(),
         };

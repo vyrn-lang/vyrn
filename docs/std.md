@@ -166,6 +166,7 @@ The compiler injects these declarations into every program, so a file names them
 |---|---|
 | `std/json` | The `Json` tree, `emit`, `emitPretty`, `jsonEq`, `sortKeys`. `j.tryField(k)` and `j[i]` read in place, and objects keep field order. A number is a `JsonNumber`, exact as written: build one with `JsonNumber.of(42)` or `JsonNumber.parse("1.50")`, read it with `toInt64`, `toFloat64` or `toString`. A program that only writes JSON links no parser. |
 | `std/json/reader` | `parseJson`: strict JSON. Commas are required, trailing commas and duplicate keys are refused, and every error starts `line N, col M:`. The `JsonReader` functions it reads with are exported, so `fromJson` reads the same grammar. |
+| `std/json/form` | `JsonForm`, the protocol of a type that chooses what it is in JSON. |
 | `std/json/json5` | `parseJson5` into the same tree. There is no JSON5 writer. |
 | `std/validation` | `issue.message()`, `issue(path, rule, text)` for an issue a program words itself, and the generators behind `validate`, `checkRules` and `rulesOf`. |
 | `std/json/decoder` | The untyped half of `fromJson`, and the tree accessors (`fieldsOf`, `fieldAt`, `itemsOf`) for a parsed `Json`. The compiler generates the typed half per target type; it reads the document once and builds no `Json` tree. |

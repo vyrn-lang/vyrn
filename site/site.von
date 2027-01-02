@@ -176,6 +176,7 @@ Site {
                         "i18n/message-values",
                         "json",
                         "json/decoder",
+                        "json/form",
                         "json/reader",
                         "map",
                         "math",

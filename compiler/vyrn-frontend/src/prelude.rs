@@ -418,6 +418,7 @@ pub fn protocol(i: usize) -> &'static ProtocolDecl {
             theorems: Vec::new(),
             derives: Vec::new(),
             operators: Vec::new(),
+            json: false,
             line: p.line,
         }
     })

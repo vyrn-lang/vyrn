@@ -43,7 +43,7 @@ fn isNamedType(spelling: String, iface: ModuleInterface) -> Bool {
 
 /// The serializability rule, stated once: "" when a value of `spelling` can
 /// cross the wire, else the clause saying why. `uncodable` is the reflected
-/// verdict for the end asked about (`ParamInfo.uncodable` or `FnInfo.retUncodable`).
+/// clause for the end asked about (`ParamInfo.uncodable` or `FnInfo.retUncodable`).
 /// A `Unit` return (spelled "") sends nothing: the server's 204.
 ///
 /// Three refusals, in order:
@@ -62,7 +62,7 @@ fn rpcWhyNotSerializable(spelling: String, uncodable: String, iface: ModuleInter
         return "a procedure answers all at once, and a stream is still producing \u{2014} publish a feed with `sse` or `ws` from a dotted projection module beside the procedures"
     }
     if uncodable != "" {
-        return "`\{uncodable}` cannot cross a JSON wire"
+        return uncodable.copy()
     }
     if isNamedType(spelling, iface) == false {
         return "it must be a type the contract exports by name \u{2014} wrap it in a record, which is what keeps the wire an object and the payload versionable"

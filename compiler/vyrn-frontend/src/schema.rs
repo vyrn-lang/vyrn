@@ -436,6 +436,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         sum: None,
         limit: None,
         released: false,
+        form: None,
         library: None,
         name: name.into(),
         exported: false,

@@ -1066,6 +1066,16 @@ pub struct Cases {
     pub sum: Type,
 }
 
+/// An `impl JsonForm for head`: a value of `head` is one of `form` in JSON.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Form {
+    pub head: Type,
+    pub form: Type,
+    /// The linked names of its members `toForm` and `ofForm`.
+    pub to: String,
+    pub of: String,
+}
+
 /// A named type: a refinement over a scalar (`base` with a `predicate`) or a
 /// structural type such as a record or an enum.
 #[derive(Debug, Clone, PartialEq)]
@@ -1121,6 +1131,9 @@ pub struct TypeDecl {
     /// Whether an `impl Owned` states the release of this type. Only
     /// [`crate::types::decl_map`] sets it, as it does `sum`.
     pub released: bool,
+    /// What a value of this type is in JSON, where an `impl JsonForm` states it. Only
+    /// [`crate::types::decl_map`] sets it, as it does `sum`.
+    pub form: Option<std::sync::Arc<Form>>,
     /// The library of another language that has the record this declares
     /// ([`crate::foreign::place`]).
     pub library: Option<String>,
@@ -1334,6 +1347,9 @@ pub struct ProtocolDecl {
     /// written and the call it stands for. Only the prelude's protocols state
     /// any ([`crate::prelude::OPERATORS`]).
     pub operators: Vec<(Expr, Expr)>,
+    /// Whether it is the `JsonForm` of std/json/form, whatever the link calls it: its impls
+    /// state the JSON of their types ([`Form`]). Only the loader sets it.
+    pub json: bool,
     pub line: usize,
 }
 

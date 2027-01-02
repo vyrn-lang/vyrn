@@ -2165,6 +2165,15 @@ rules! {
         {p}`, and JSON cannot say which"
         fix "write a record of what `{p}` answers"
         fix "declare a union of the types, `type U = A | B`, whose JSON names each";
+    JsonPrivateField { shown, does, off, field }
+        "`{shown}` cannot {does} `{off}`: its field `{field}` is private to its module, and the \
+        type has no `impl JsonForm`"
+        fix "say in its module what the type is in JSON, with `impl JsonForm for {off}` of \
+        `std/json/form`, or `export` the field";
+    JsonFormInUnion { shown, does, off, member }
+        "`{shown}` cannot {does} the union `{off}`: JSON has a case by its fields, and its case \
+        `{member}` has an `impl JsonForm` instead"
+        fix "hold the `{member}` in a field of a record, and make that record the case";
     NotCodable { shown, off } "`{shown}` cannot decode into `{off}` (not a codable type)";
     NotMakeable { name, off }
         "`{name}` cannot make a value of `{off}`: it makes numbers, `Bool`, `String`, and \

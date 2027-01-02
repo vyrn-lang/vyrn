@@ -565,8 +565,8 @@ fn main() -> Int64 { show(t.En) show(t.Uk) show(t.DeCH) return 0 }
 fn signed_up(tag: &str, edit: fn(String) -> String) -> Result<String, String> {
     let dir = scratch(tag);
     let signup = "export type Age = Int64 where adult: value >= 18\n\
-                  export type SignUp = {\n    name: String where filled: value.byteLength > 0 where value.byteLength < 9,\n\
-                  age: Age,\n    seats: Int64 where available: 1 <= value <= 8,\n    from: Int64,\n    until: Int64,\n\
+                  export type SignUp = {\n    export name: String where filled: value.byteLength > 0 where value.byteLength < 9,\n\
+                  export age: Age,\n    export seats: Int64 where available: 1 <= value <= 8,\n    export from: Int64,\n    export until: Int64,\n\
                   } where inOrder: from < until\n";
     let rules = |adult: &str, filled: &str, seats: &str, order: &str, invalid: &str| {
         format!(

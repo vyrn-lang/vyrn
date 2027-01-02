@@ -1,0 +1,50 @@
+// A form is asked wherever the type stands, and another impl's form may hold it.
+import { Cents, cents, Box, box } from "./a_type_chooses_what_it_is_in_json_lib"
+import { Duration } from "std/time/duration"
+
+type Item = {
+    name: String,
+    price: Cents,
+    old: Option<Cents>,
+    packed: Box<Cents>,
+    each: Map<String, Cents>,
+}
+
+fn item() -> Item {
+    return Item {
+        name: "tea",
+        price: cents(150),
+        old: None,
+        packed: box(cents(9)),
+        each: ["a": cents(1)],
+    }
+}
+
+test "toJson writes the form, and fromJson reads it" {
+    let text = toJson(item())
+    assertEq(text, "{\"name\":\"tea\",\"price\":\"150\",\"packed\":[\"9\"],\"each\":{\"a\":\"1\"}}")
+    match fromJson<Item>(text) {
+        Valid(back) => assertEq(toJson(back), text),
+        Invalid(_) => assert(false),
+    }
+    assertEq(toJson(Duration.seconds(90)), "\"90 s\"")
+}
+
+test "a form that is no value of the type is an issue at its place" {
+    let bad = "{\"name\":\"tea\",\"price\":\"-1\",\"packed\":[\"x\"],\"each\":{\"a\":7}}"
+    match fromJson<Item>(bad) {
+        Valid(_) => assert(false),
+        Invalid(issues) => {
+            let mut found: Array<String> = []
+            for i in issues {
+                found.push("\{i.path} \{i.rule}")
+            }
+            assertEq(found, ["price Cents", "packed[0] Cents", "each.a json.type"])
+        }
+    }
+}
+
+test "the schema is the form's" {
+    assert(jsonSchema<Cents>().contains("\"type\":\"string\""))
+    assert(jsonSchema<Box<Int64>>().contains("\"type\":\"array\""))
+}

@@ -1689,6 +1689,10 @@ extern "regex" impl Regex {
 | `rulesOf<T>()` | The same list with no value: every `holds` is `None`. |
 | `fromJson<T>(s)` | `Validation<T>`. Runs every `where` clause, ignores unknown fields, and reports every problem with its path. An `Array<T, N>` takes exactly `N` elements. A union decodes its base and holds where one member's rule does; its issue names the union. |
 
+- A record is its fields in JSON. A module that `toJson`, `fromJson` or `jsonSchema` is called in needs to see each of them: a type with a private field of another module is refused, because its reader could make a value that the module never makes.
+- `impl JsonForm for T` of `std/json/form` says what a `T` is in JSON instead: `type Form` is any type that has JSON, `toForm` writes it and `ofForm` reads it. With `None`, `fromJson` reports an issue whose rule is the name of the type. The form holds wherever a `T` stands, except as a case of a union: the tag names a case by its record.
+- `Duration`, `Instant`, `Decimal` and `BigInt` are text in JSON: `"90 s"`, `"2027-01-02T04:30:00Z"`, `"1.50"`, `"12"`.
+
 `std/files/safe-writes` persists a typed value: `writeAtomic(path, toJson(value))` replaces the file whole, and `loadFile<T>(path, s -> fromJson<T>(s))` answers `Missing`, `Unreadable(why)`, `Corrupt(issues)` or `Loaded(value)`.
 
 `vyrn serve` runs a program that declares `fn handle(req: Request) -> Response`, and `vyrn build` makes a native server of one that declares no `main`. A `main` starts a server itself with `await serve(handle, at)` from `std/web/server`. `Request` and `Response` are records of `std/http`; a body is an `Array<UInt8>`, request header names are lowercase, and a response's headers are a list, so a name may repeat.

@@ -15,6 +15,7 @@ use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::consteval::{self, ConstVal};
+use crate::rules::{rule, Rule};
 use crate::types::{only_value, Decls};
 
 /// Escapes a string into a JSON string body, without the quotes: `\" \\ \n
@@ -76,6 +77,8 @@ pub enum Wire {
     /// value is its record; else it is `{"Circle":{..}}`, and `"Circle"` for a
     /// record with no field.
     Cases(Vec<Type>, Option<String>),
+    /// A type with an `impl JsonForm`: what the impl's type `Form` is. Carries that type.
+    Form(Type),
 }
 
 /// Returns the wire form of `ty`, or `Err` with the resolved type that has
@@ -100,6 +103,18 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
             wire(inner, types, decode)
         };
     }
+    if let Some((_, form)) = crate::types::form_of(ty, types) {
+        // An absent field and a value whose form is absent would read alike.
+        return match crate::types::option_payload(&crate::types::resolve(&form, types)) {
+            Some(_) => Err(ty.clone()),
+            None => Ok(Wire::Form(form)),
+        };
+    }
+    structure(ty, types, decode)
+}
+
+/// [`wire`] of what `ty` is built of, whatever JSON an `impl JsonForm` states for it.
+pub fn structure(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
     // A nested `Option` has no wire form: a double `null` has two readings. An
     // `Option` of a `Result` or a union does: neither is ever `null`.
     if let Some(inner) = crate::types::option_payload(ty) {
@@ -122,6 +137,10 @@ pub fn wire(ty: &Type, types: &dyn Decls, decode: bool) -> Result<Wire, Type> {
         return Ok(Wire::Result(t.clone(), e.clone()));
     }
     if let Some(ms) = crate::types::written_cases(ty, types) {
+        // A member is written by its fields.
+        if ms.iter().any(|m| crate::types::form_of(m, types).is_some()) {
+            return Err(ty.clone());
+        }
         let tag = crate::types::tag_field(&ms, types);
         // Two members of one written name, from two modules, would share a tag.
         let name = |m: &Type| crate::types::written_name(m, types).map(str::to_string);
@@ -215,6 +234,7 @@ pub fn constant(e: &Expr, ty: &Type, types: &dyn Decls) -> Option<String> {
             };
             Some(object(name, constant(x, &ty, types)?))
         }
+        Wire::Form(_) => None,
         Wire::Cases(ms, tag) => {
             let name = match e {
                 Expr::StructLit { name, .. } => name,
@@ -313,6 +333,75 @@ pub fn decodable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
     codable(ty, types, Walk::Decode, &mut Vec::new())
 }
 
+/// Why the type `off` has no JSON, where more is to say than that.
+pub enum Shut {
+    /// Its field is private to its module.
+    Private { off: String, field: String },
+    /// It is a union, and its member states a form.
+    FormedCase { off: String, member: String },
+}
+
+impl Shut {
+    /// What `toJson` or `fromJson`, which `shown` names, says. `does` is what the call does
+    /// with a type.
+    pub fn rule(self, shown: &str, does: &str) -> Rule {
+        match self {
+            Shut::Private { off, field } => rule!(JsonPrivateField, shown, does, off, field),
+            Shut::FormedCase { off, member } => rule!(JsonFormInUnion, shown, does, off, member),
+        }
+    }
+
+    /// The same as a clause of a generator's sentence.
+    pub fn clause(&self) -> String {
+        match self {
+            Shut::Private { off, field } => format!(
+                "the field `{field}` of `{off}` is private to its module, so `export` it or \
+                 write `impl JsonForm for {off}`"
+            ),
+            Shut::FormedCase { off, member } => {
+                format!("the case `{member}` of `{off}` has an `impl JsonForm`")
+            }
+        }
+    }
+}
+
+/// The first [`Shut`] type in `ty`.
+pub fn shut(ty: &Type, types: &dyn Decls) -> Option<Shut> {
+    let (mut work, mut seen) = (vec![ty.clone()], Vec::new());
+    while let Some(t) = work.pop() {
+        let mut named = Vec::new();
+        crate::types::walk_type(&t, &mut |t| {
+            if matches!(t, Type::Named(_) | Type::App(Head::Decl(_), _)) && !seen.contains(t) {
+                named.push(t.clone());
+            }
+        });
+        for t in named {
+            let Some(d) = crate::types::decl_name(&t).and_then(|n| types.decl(n)) else {
+                continue;
+            };
+            let off = d.written().to_string();
+            if let Some(d) = crate::types::hides(&t, types) {
+                return Some(Shut::Private {
+                    off: d.written().to_string(),
+                    field: d.first_private_field()?.to_string(),
+                });
+            }
+            let cases = crate::types::written_cases(&t, types).unwrap_or_default();
+            let formed = |m: &&Type| crate::types::form_of(m, types).is_some();
+            if let Some(m) = cases.iter().find(formed) {
+                let member = crate::types::written_name(m, types)?.to_string();
+                return Some(Shut::FormedCase { off, member });
+            }
+            work.push(match crate::types::form_of(&t, types) {
+                Some((_, form)) => form,
+                None => d.base.clone(),
+            });
+            seen.push(t);
+        }
+    }
+    None
+}
+
 /// Checks that `anyValue` can make a `ty`, or names the first type it cannot make: what
 /// [`decodable`] admits, and a tuple.
 pub fn makeable(ty: &Type, types: &dyn Decls) -> Result<(), String> {
@@ -335,6 +424,10 @@ fn codable(ty: &Type, types: &dyn Decls, walk: Walk, seen: &mut Vec<String>) -> 
     let display = type_display(ty);
     if is_validation(ty) {
         return Err("Validation".to_string());
+    }
+    // A decoder builds the record and an encoder reads each field, for the module that asks.
+    if walk != Walk::Make && crate::types::hides(ty, types).is_some() {
+        return Err(display);
     }
     // A type that resolves through a name can be self-referential
     // (`type Node = { kids: Array<Node> }`), so the walk guards on the spelling
@@ -388,7 +481,11 @@ fn codable_wire(
             }
         }
     }
-    match wire(ty, types, walk != Walk::Encode) {
+    let of = match walk {
+        Walk::Make => structure,
+        _ => wire,
+    };
+    match of(ty, types, walk != Walk::Encode) {
         Err(_) => Err(display.to_string()),
         Ok(
             Wire::Int | Wire::IntN { .. } | Wire::Float | Wire::Float32 | Wire::Bool | Wire::Str,
@@ -397,7 +494,8 @@ fn codable_wire(
             Wire::Option(inner)
             | Wire::Array(inner)
             | Wire::FixedArray(inner, _)
-            | Wire::Map(_, inner),
+            | Wire::Map(_, inner)
+            | Wire::Form(inner),
         ) => codable(&inner, types, walk, seen),
         Ok(Wire::Record(fields)) => {
             for f in &fields {
@@ -506,6 +604,7 @@ mod tests {
             sum: None,
             limit: None,
             released: false,
+            form: None,
             library: None,
             name: name.to_string(),
             exported: false,
@@ -664,6 +763,7 @@ mod tests {
                 sum: None,
                 limit: None,
                 released: false,
+                form: None,
                 library: None,
                 name: "MaybeInt".to_string(),
                 exported: false,
@@ -706,6 +806,7 @@ mod tests {
                 sum: None,
                 limit: None,
                 released: false,
+                form: None,
                 library: None,
                 name: "L".to_string(),
                 exported: false,

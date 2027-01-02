@@ -49,45 +49,20 @@ fn to_json_refuses_a_float_that_is_no_json_number() {
     }
 }
 
-/// `fromJson` fills private fields, so the types of a `JsonNumber` alone keep a decoded one
-/// valid: with no bound on the places, a document of 85 bytes made `emit` write 300 MB.
+/// A decoded `Json` would hold any number a document spells: with no bound on the places,
+/// one of 85 bytes made `emit` write 300 MB.
 #[test]
-fn a_decoded_json_number_is_one_json_can_hold() {
-    let placed = |digits: &str, places: &str| {
-        format!("{{\"PlacedNumber\":{{\"digits\":{digits},\"places\":{places}}}}}")
-    };
-    let written = |text: &str| format!("{{\"WrittenNumber\":{{\"text\":\"{text}\"}}}}");
-    let forms = [
-        (placed("12", "1"), "1.2"),
-        (placed("12", "300000000"), "refused"),
-        (placed("12", "256"), "refused"),
-        (placed("12", "-1"), "refused"),
-        (written("1e3"), "1e3"),
-        (written("1,2"), "refused"),
-    ];
-    let mut src = String::from(
-        "import { print } from \"std/io\"\nimport { Json, emit } from \"std/json\"\n\
-         type Box = { x: Json }\n\
-         fn show(s: String) {\n    match fromJson<Box>(s) {\n        Valid(b) => print(emit(b.x)),\n        \
-         Invalid(e) => print(\"refused\"),\n    }\n}\nfn main() -> Int64 {\n",
-    );
-    for (form, _) in &forms {
-        let doc = format!("{{\"x\":{{\"JNum\":{{\"value\":{{\"form\":{form}}}}}}}}}");
-        src += &format!("    show({doc:?})\n");
-    }
-    src += "    return 0\n}\n";
+fn a_json_value_is_parsed_and_not_decoded() {
+    let src = "import { Json } from \"std/json\"\ntype Box = { x: Json }\n\
+               fn main() -> Int64 {\n    let b = fromJson<Box>(\"{}\")\n    return 0\n}\n";
     let dir = common::scratch("json-decoded-number");
     let file = dir.join("main.vyrn");
     std::fs::write(&file, src).unwrap();
-    let out = vyrn().arg("run").arg(&file).output().expect("vyrn run");
-    let want: Vec<&str> = forms.iter().map(|(_, want)| *want).collect();
-    assert_eq!(
-        String::from_utf8_lossy(&out.stdout)
-            .lines()
-            .collect::<Vec<_>>(),
-        want,
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+    let out = vyrn().arg("check").arg(&file).output().expect("vyrn check");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        said.contains("`fromJson` cannot decode into `JsonNumber`: its field `form` is"),
+        "{said}"
     );
 }
 

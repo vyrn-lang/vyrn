@@ -1347,7 +1347,7 @@ pub fn unruled(ty: &Type, types: &dyn Decls) -> Option<Type> {
         return unruled(t, types);
     }
     let decl = decl_name(ty).and_then(|n| types.decl(n));
-    if decl.is_some_and(|d| holds_itself(&d.name, types)) {
+    if decl.is_some_and(|d| holds_itself(&d.name, types)) || form_of(ty, types).is_some() {
         return None;
     }
     let r = resolve(ty, types);
@@ -1434,6 +1434,7 @@ fn wire_schema(ty: &Type, docs: &[MemberDoc], cx: &mut SchemaCx) -> String {
             let err = of(sum.failure(), &err, cx);
             format!("{{\"oneOf\":[{ok},{err}]}}")
         }
+        Ok(Wire::Form(form)) => type_schema(&form, cx),
         Ok(Wire::Cases(ms, tag)) => cases_schema(&ms, tag.is_some(), cx),
         // No wire form: `{}`, "anything".
         Err(_) => "{}".to_string(),
@@ -1525,6 +1526,9 @@ fn described(schema: String, doc: Option<&str>) -> String {
 
 /// [`named_schema`] without the declaration's own doc.
 fn decl_schema(decl: &TypeDecl, cx: &mut SchemaCx) -> String {
+    if let Some(f) = cx.types.form(decl) {
+        return type_schema(&f.form, cx);
+    }
     if let Some(ls) = (decl.predicate.as_ref())
         .and_then(|p| predicate_literals(p, &resolve(&decl.base, cx.types)))
     {
@@ -2548,6 +2552,11 @@ pub trait Decls {
         d.released
     }
 
+    /// The JSON that an `impl JsonForm` states for `d`.
+    fn form<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a std::sync::Arc<crate::ast::Form>> {
+        d.form.as_ref()
+    }
+
     /// Notes that [`assignable`] or [`interchangeable`] took a record of type
     /// `from` where a record of type `to` is expected, by width or by an equal
     /// field set. The checker records each pair ([`record_node`]).
@@ -2621,6 +2630,10 @@ impl<T: Decls + ?Sized> Decls for &T {
         (**self).released(d)
     }
 
+    fn form<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a std::sync::Arc<crate::ast::Form>> {
+        (**self).form(d)
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
     }
@@ -2659,6 +2672,10 @@ impl Decls for Read<'_> {
 
     fn released(&self, d: &TypeDecl) -> bool {
         self.types.released(d)
+    }
+
+    fn form<'a>(&'a self, d: &'a TypeDecl) -> Option<&'a std::sync::Arc<crate::ast::Form>> {
+        self.types.form(d)
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -2827,7 +2844,82 @@ pub fn decl_map(p: &crate::ast::Program) -> HashMap<String, TypeDecl> {
             d.released = true;
         }
     }
+    for (name, form) in forms(p) {
+        if let Some(d) = table.get_mut(&name) {
+            d.form = Some(form);
+        }
+    }
     table
+}
+
+/// The JSON form of each declaration that an impl of `JsonForm` in `p` states one for, by the
+/// declaration's name.
+pub fn forms(p: &crate::ast::Program) -> HashMap<String, std::sync::Arc<crate::ast::Form>> {
+    let Some(protocol) = p.protocols.iter().find(|p| p.json) else {
+        return HashMap::new();
+    };
+    let of = |i: &crate::ast::ImplBlock| {
+        let (key, form) = (type_key(&i.ty)?, i.assoc.iter().find_map(|(_, t)| t.ty())?);
+        let member = |m: &str| impl_method_name(&protocol.name, &key, m);
+        let form = crate::ast::Form {
+            head: i.ty.clone(),
+            form: form.clone(),
+            to: member("toForm"),
+            of: member("ofForm"),
+        };
+        Some((key.to_string(), std::sync::Arc::new(form)))
+    };
+    let impls = p.impls.iter().filter(|i| i.protocol == protocol.name);
+    impls.filter_map(of).collect()
+}
+
+/// What the name `ty` is declared as, one step, unless that is a union.
+fn under(ty: &Type, types: &dyn Decls) -> Option<Type> {
+    let d = types.decl(decl_name(ty)?)?;
+    (d.sum.is_none() && d.members.is_empty()).then(|| based(ty, types, |_| true))?
+}
+
+/// The impl that states the JSON of `ty` or of the type it is another name of, and the
+/// type that stands for it there. A type with a rule of its own has none: its rule is
+/// asked of the value.
+pub fn form_of(ty: &Type, types: &dyn Decls) -> Option<(std::sync::Arc<crate::ast::Form>, Type)> {
+    let mut ty = ty.clone();
+    for _ in 0..MAX_DEPTH {
+        if ty.is_string() {
+            return None;
+        }
+        let d = types.decl(decl_name(&ty)?)?;
+        if let Some(f) = types.form(d) {
+            let mut solved = HashMap::new();
+            solve_param(&f.head, &ty, &mut solved);
+            return Some((f.clone(), substitute(&f.form, &solved)));
+        }
+        if d.predicate.is_some() {
+            return None;
+        }
+        ty = under(&ty, types)?;
+    }
+    None
+}
+
+/// The declaration whose private field JSON would read or write for a value of `ty`, by
+/// that name or as another name of it. `None` where the code being read may name each.
+pub fn hides<'a>(ty: &Type, types: &'a dyn Decls) -> Option<&'a TypeDecl> {
+    let mut ty = ty.clone();
+    for _ in 0..MAX_DEPTH {
+        if ty.is_string() {
+            return None;
+        }
+        let d = types.decl(decl_name(&ty)?)?;
+        if types.form(d).is_some() {
+            return None;
+        }
+        if d.first_private_field().is_some() && !types.reads_private(d) {
+            return Some(d);
+        }
+        ty = under(&ty, types)?;
+    }
+    None
 }
 
 /// The cases of the union of records `d` declares, for a table to hold
@@ -2927,6 +3019,13 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             sum: None,
             limit: None,
             released: false,
+            form: form_of(ty, types).map(|(f, form)| {
+                std::sync::Arc::new(crate::ast::Form {
+                    head: ty.clone(),
+                    form,
+                    ..(*f).clone()
+                })
+            }),
             library: None,
             ..d.clone()
         }),

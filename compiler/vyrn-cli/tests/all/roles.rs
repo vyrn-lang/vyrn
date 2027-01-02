@@ -350,3 +350,38 @@ fn an_ordinary_vyrn_page_still_satisfies_the_contract() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// A request fills each field of its type, so a private one of another module stops the
+/// procedure, and the sentence says which field and what to write.
+#[test]
+fn a_procedure_cannot_take_a_type_with_a_private_field() {
+    let dir = scratch("private-field");
+    write(&dir, "wire.vyrn", "export type Req = { id: Int64 }\n");
+    write(
+        &dir,
+        "api.vyrn",
+        "import { Req } from \"./wire\"\n\
+         export type Ans = { export n: Int64 }\n\
+         export fn go(req: Req) -> Ans {\n    return Ans { n: 1 }\n}\n",
+    );
+    write(
+        &dir,
+        "main.vyrn",
+        "import { rpcServer } from \"std/web/rpc\"\n\
+         import { rpcHandle } from rpcServer(\"./api\")\n\
+         fn main() -> Int64 {\n    return 0\n}\n",
+    );
+    let out = vyrn()
+        .arg("check")
+        .arg(dir.join("main.vyrn"))
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(
+            "procedure `go` takes `Req`, which cannot cross the wire: the field `id` of `Req` is \
+             private to its module, so `export` it or write `impl JsonForm for Req`"
+        ),
+        "{err}"
+    );
+}

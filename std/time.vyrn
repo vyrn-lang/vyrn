@@ -6,6 +6,7 @@
 /// too, and it reads UTC: `std/time/zone` gives the clocks of a time zone. No locale.
 
 import { Duration } from "std/time/duration"
+import { JsonForm } from "std/json/form"
 import { assertEq } from "std/assert"
 import { floorDiv, floorMod } from "std/math"
 
@@ -415,6 +416,19 @@ export fn parseHttp(s: String) -> Option<Instant> {
 
 /// `i + Duration.hours(2)` is the instant two hours after `i`. A part of a
 /// millisecond is dropped.
+/// The ISO 8601 text of `formatIso`, and any that `parseIso` reads.
+impl JsonForm for Instant {
+    type Form = String
+
+    fn toForm(self) -> String {
+        return formatIso(self)
+    }
+
+    fn ofForm(form: consume String) -> Option<Instant> {
+        return parseIso(form)
+    }
+}
+
 impl Add for Instant {
     type Other = Duration
 

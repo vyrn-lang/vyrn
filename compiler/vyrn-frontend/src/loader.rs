@@ -1274,6 +1274,10 @@ fn home(m: &Module) -> &str {
 /// `link`'s uniqueness check never reports a module the user did not import.
 pub const RT_PREFIX: &str = "json$";
 
+/// The module of std that declares `JsonForm` and no other protocol, by which the compiler
+/// knows the protocol ([`crate::ast::ProtocolDecl::json`]).
+const JSON_FORM: &str = "json/form.vyrn";
+
 /// The module the `toJson` desugar links: `std/json`'s value tree and writer.
 const RT_JSON_SPEC: &str = "std/json";
 
@@ -9697,7 +9701,11 @@ fn link(
     let mut extra_globals = Vec::new();
     let mut module_hashes = BTreeMap::new();
     let mut unclosed = BTreeSet::new();
-    for m in modules {
+    let json_form = (opts.std_root.as_deref()).map(|root| normalize(root) + "/" + JSON_FORM);
+    for mut m in modules {
+        if json_form.as_deref() == Some(m.key.as_str()) {
+            (m.program.protocols.iter_mut()).for_each(|p| p.json = true);
+        }
         unclosed.extend(
             m.unclosed
                 .then(|| generated_importer(&m.key).unwrap_or(&m.key).to_string()),

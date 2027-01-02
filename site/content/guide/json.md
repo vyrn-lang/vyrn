@@ -23,6 +23,7 @@ Records, unions, arrays and maps can be written as JSON and read from it:
 | an `Option` field that is `None` | the field is left out |
 | a union case with fields | `{"Paid":{"seats":3}}` |
 | a union case without fields | `"Free"` |
+| a `Duration`, `Instant`, `Decimal` or `BigInt` | text, such as `"90 s"` |
 
 Fields of the JSON that the type does not have are ignored.
 
@@ -39,6 +40,31 @@ type Shape = Circle | Square
 ```
 
 The field is filled in when a value is built. `Circle(2)` has the kind `"circle"`.
+
+## A form of your own {#form}
+
+`toJson` and `fromJson` refuse a type whose fields are private to another module. Such a type chooses what it is in JSON with `impl JsonForm`:
+
+```vyrn
+import { JsonForm } from "std/json/form"
+
+export type Celsius = { tenths: Int64 }
+
+impl JsonForm for Celsius {
+    type Form = Int64
+
+    fn toForm(self) -> Int64 {
+        return self.tenths
+    }
+
+    fn ofForm(form: consume Int64) -> Option<Celsius> {
+        if form < -2731 { return None }
+        return Some(Celsius { tenths: form })
+    }
+}
+```
+
+With `None`, `fromJson` reports a problem at that place.
 
 ## A JSON Schema from a type {#schema}
 

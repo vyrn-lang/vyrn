@@ -1,0 +1,9 @@
+export type Admin = { name: String, export since: Int64 }
+
+export fn adminsJson(s: String) -> Bool {
+    // The module may name its own fields.
+    return match fromJson<Array<Admin>>(s) {
+        Valid(all) => toJson(all) == s,
+        Invalid(_) => false,
+    }
+}

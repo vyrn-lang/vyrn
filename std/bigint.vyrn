@@ -7,6 +7,7 @@
 
 import { panic, assert, assertEq } from "std/assert"
 import { Figures } from "std/i18n/message-values"
+import { JsonForm } from "std/json/form"
 import { Parse } from "std/parse"
 
 /// An integer of any size.
@@ -205,6 +206,19 @@ impl BigInt {
     /// Whether the number is below zero.
     fn isNegative(self) -> Bool {
         return self.negative
+    }
+}
+
+/// Its text, which holds every digit: a JSON number is a `Float64` to most readers.
+impl JsonForm for BigInt {
+    type Form = String
+
+    fn toForm(self) -> String {
+        return self.toString()
+    }
+
+    fn ofForm(form: consume String) -> Option<BigInt> {
+        return BigInt.parse(form)
     }
 }
 

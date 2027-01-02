@@ -12,6 +12,7 @@
 /// ```
 
 import { assert, assertEq, panic } from "std/assert"
+import { JsonForm } from "std/json/form"
 
 /// A length of time to the nanosecond, up to 292 years, or as far below zero.
 /// A sum, a difference or a product past that traps.
@@ -126,6 +127,47 @@ impl Show for Duration {
     }
 }
 
+/// The text that `toString` writes, `90 s` or `1500 ms`.
+impl JsonForm for Duration {
+    type Form = String
+
+    fn toForm(self) -> String {
+        return self.toString()
+    }
+
+    fn ofForm(form: consume String) -> Option<Duration> {
+        return ofText(form)
+    }
+}
+
+/// The duration whose text is `s`: a whole number, a space and `ns`, `us`, `ms` or `s`.
+fn ofText(s: String) -> Option<Duration> {
+    let start = if s.byteLength > 0 && s[0] == '-' { 1 } else { 0 }
+    let mut i = start
+    // Below zero, where one value more fits.
+    let least: Int64 = 1 << 63
+    let mut n = 0
+    while i < s.byteLength && s[i] >= '0' && s[i] <= '9' {
+        let digit = Int64(s[i] - '0')
+        if n < (least + digit) / 10 {
+            return None
+        }
+        n = n * 10 - digit
+        i = i + 1
+    }
+    let unit = match s.substring(i, s.byteLength) {
+        " ns" => 1,
+        " us" => 1000,
+        " ms" => 1000000,
+        " s" => 1000000000,
+        _ => 0,
+    }
+    if i == start || unit == 0 || n < least / unit || start == 0 && n * unit == least {
+        return None
+    }
+    return Some(Duration { ns: if start == 1 { n * unit } else { -(n * unit) } })
+}
+
 test "the units agree" {
     assertEq(Duration.days(1), Duration.hours(24))
     assertEq(Duration.hours(1), Duration.minutes(60))
@@ -145,6 +187,26 @@ test "durations add, subtract, scale and compare" {
     assertEq(Duration.seconds(1) - Duration.millis(1500), Duration.millis(-500))
     assertEq(Duration.millis(100) * 4, Duration.millis(400))
     assert(Duration.seconds(30) < Duration.minutes(1))
+}
+
+test "a duration is the text it prints, read back" {
+    for ns in [0, 7, -7, 1500000000, 90000000000, 9223372036854775807, 1 << 63] {
+        assertEq(ofText(Duration.nanos(ns).toString()), Some(Duration.nanos(ns)))
+    }
+    for bad in [
+        "",
+        "-",
+        "5",
+        "5s",
+        " s",
+        "5 h",
+        "+5 s",
+        "5  s",
+        "9223372037 s",
+        "9223372036854775808 ns",
+    ] {
+        assertEq(ofText(bad), None)
+    }
 }
 
 test "a duration prints in the largest unit that is whole" {

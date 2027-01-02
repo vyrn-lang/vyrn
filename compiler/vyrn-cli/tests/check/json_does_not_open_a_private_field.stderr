@@ -1,0 +1,6 @@
+json_does_not_open_a_private_field.vyrn:9:12: `fromJson` cannot decode into `Admin`: its field `name` is private to its module, and the type has no `impl JsonForm`
+  fix: say in its module what the type is in JSON, with `impl JsonForm for Admin` of `std/json/form`, or `export` the field
+json_does_not_open_a_private_field.vyrn:13:12: `toJson` cannot encode `Admin`: its field `name` is private to its module, and the type has no `impl JsonForm`
+  fix: say in its module what the type is in JSON, with `impl JsonForm for Admin` of `std/json/form`, or `export` the field
+json_does_not_open_a_private_field.vyrn:17:12: `toJson` cannot encode the union `Pause`: JSON has a case by its fields, and its case `Duration` has an `impl JsonForm` instead
+  fix: hold the `Duration` in a field of a record, and make that record the case

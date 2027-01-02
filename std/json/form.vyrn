@@ -1,0 +1,35 @@
+/// `JsonForm`, the protocol of a type that chooses what it is in JSON.
+///
+/// JSON is made of the fields of a record. A type with private fields has no such
+/// JSON outside of its module: its reader could make a value that the module never
+/// makes. Such a type says with an `impl` what stands for a value:
+///
+/// ```vyrn
+/// export type Celsius = { tenths: Int64 }
+///
+/// impl JsonForm for Celsius {
+///     type Form = Float64
+///     fn toForm(self) -> Float64 {
+///         return Float64(self.tenths) / 10.0
+///     }
+///     fn ofForm(form: consume Float64) -> Option<Celsius> {
+///         return celsius(form)
+///     }
+/// }
+/// ```
+///
+/// `toJson` writes the form, `fromJson` reads it, and `jsonSchema` describes it, also
+/// where the type is a part of another one.
+
+/// What a value of this type is in JSON.
+export protocol JsonForm {
+    /// Any type that has JSON, such as a `String`, a number or a record.
+    type Form
+
+    /// The form of this value.
+    fn toForm(self) -> Form
+
+    /// The value whose form is `form`. With `None`, `fromJson` reports an issue, whose rule
+    /// is the name of the type.
+    fn ofForm(form: consume Form) -> Option<Self>
+}

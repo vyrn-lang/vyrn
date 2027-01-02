@@ -1,0 +1,43 @@
+import { JsonForm } from "std/json/form"
+
+export type Cents = { count: Int64 }
+
+export fn cents(n: Int64) -> Cents {
+    return Cents { count: n }
+}
+
+impl JsonForm for Cents {
+    type Form = String
+
+    fn toForm(self) -> String {
+        return self.count.toString()
+    }
+
+    fn ofForm(form: consume String) -> Option<Cents> {
+        return match Int64.parse(form) {
+            Some(n) => if n < 0 { None } else { Some(Cents { count: n }) },
+            None => None,
+        }
+    }
+}
+
+export type Box<T> = { held: T }
+
+export fn box<T>(v: consume T) -> Box<T> {
+    return Box { held: v }
+}
+
+impl<T: Copy> JsonForm for Box<T> {
+    type Form = Array<T>
+
+    fn toForm(self) -> Array<T> {
+        return [self.held.copy()]
+    }
+
+    fn ofForm(form: consume Array<T>) -> Option<Box<T>> {
+        for x in consume form {
+            return Some(Box { held: x })
+        }
+        return None
+    }
+}

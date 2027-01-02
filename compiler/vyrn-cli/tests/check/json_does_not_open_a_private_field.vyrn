@@ -1,0 +1,22 @@
+import { Admin, adminsJson } from "./json_does_not_open_a_private_field_lib"
+import { Duration } from "std/time/duration"
+
+type Team = { lead: Option<Admin> }
+
+type Pause = Duration
+
+fn read(body: String) -> Validation<Team> {
+    return fromJson<Team>(body)
+}
+
+fn write(a: Admin) -> String {
+    return toJson([a])
+}
+
+fn waits(p: Pause) -> String {
+    return toJson(p)
+}
+
+fn main() -> Int64 {
+    return if adminsJson("[]") { 0 } else { 1 }
+}

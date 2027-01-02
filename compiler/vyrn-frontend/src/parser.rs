@@ -2268,6 +2268,7 @@ impl<'a> Build<'a> {
             theorems,
             derives,
             operators,
+            json: false,
             line,
         }
     }
@@ -3041,6 +3042,7 @@ impl<'a> Build<'a> {
                     sum: None,
                     limit: None,
                     released: false,
+                    form: None,
                     library: None,
                     exported: false,
                     export_to: Default::default(),
@@ -3068,6 +3070,7 @@ impl<'a> Build<'a> {
                 sum: None,
                 limit: t.limit,
                 released: false,
+                form: None,
                 library: None,
                 name,
                 exported: false,

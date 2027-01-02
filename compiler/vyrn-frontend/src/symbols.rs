@@ -634,10 +634,10 @@ pub fn analyze_judged(
     analyze_inner(source, Some(linker), engine, Some(judge))
 }
 
-/// Rewrites a foreign-file diagnostic so it shows in the root document without
-/// a wrong anchor. A generated module is named as a reader sees its key.
-fn adopt_foreign(mut d: Diagnostic) -> Diagnostic {
-    if let Some(file) = d.file.take() {
+/// Rewrites a diagnostic of a file other than `root` so it shows in the root document
+/// without a wrong anchor. A generated module is named as a reader sees its key.
+fn adopt_foreign(mut d: Diagnostic, root: Option<&str>) -> Diagnostic {
+    if let Some(file) = d.file.take().filter(|f| Some(f.as_str()) != root) {
         let file = crate::loader::shown_key(&file, None);
         d.message = format!("in {file}: {}", d.message);
         d.line = 0;
@@ -739,6 +739,7 @@ fn analyze_inner(
         }
     }
 
+    let root = linker.map(|(path, ..)| path);
     let braced = braced_names(&tokens);
 
     let (program, parse_errors) = parser::parse_accum(tokens);
@@ -775,7 +776,7 @@ fn analyze_inner(
                     if d.from_generated {
                         remapped.push(d);
                     } else {
-                        diags.push(adopt_foreign(d));
+                        diags.push(adopt_foreign(d, root));
                     }
                 }
                 match loaded {
@@ -788,7 +789,7 @@ fn analyze_inner(
                             if d.from_generated {
                                 remapped.push(d);
                             } else {
-                                diags.push(adopt_foreign(d));
+                                diags.push(adopt_foreign(d, root));
                             }
                         }
                         None
@@ -843,7 +844,7 @@ fn analyze_inner(
                 if !origins.is_empty() && origins.remap(&mut d) {
                     remapped.push(d);
                 } else {
-                    diags.push(adopt_foreign(d));
+                    diags.push(adopt_foreign(d, root));
                 }
             }
             binders

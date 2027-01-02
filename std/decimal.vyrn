@@ -8,6 +8,7 @@
 import { panic, assert, assertEq } from "std/assert"
 import { BigInt } from "std/bigint"
 import { Figures } from "std/i18n/message-values"
+import { JsonForm } from "std/json/form"
 import { Parse } from "std/parse"
 
 /// A decimal number. `1.5` and `1.50` are one number, so `toString` writes the
@@ -155,6 +156,19 @@ impl Decimal {
     fn unitsAt(self, scale: Int64) -> BigInt {
         let more = scale - self.scale
         return if more > 0 { self.units * BigInt.of(10).pow(more) } else { self.units.copy() }
+    }
+}
+
+/// Its text, which holds every digit: a JSON number is a `Float64` to most readers.
+impl JsonForm for Decimal {
+    type Form = String
+
+    fn toForm(self) -> String {
+        return self.toString()
+    }
+
+    fn ofForm(form: consume String) -> Option<Decimal> {
+        return Decimal.parse(form)
     }
 }
 
