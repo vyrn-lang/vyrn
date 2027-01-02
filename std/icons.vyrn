@@ -20,6 +20,10 @@
 /// `<svg>` sized `1em`, in `currentColor`, and `aria-hidden`. Two names that
 /// camel-case to one identifier are refused.
 ///
+/// A body is someone else's markup in your page, so only what draws is read: shapes,
+/// gradients, filters and animations whose addresses stay inside the icon. An icon that
+/// holds a script, a style sheet, text, a link, a picture or an `on..` attribute is refused.
+///
 /// A template's `<Icon name="ui:github"/>` needs a project provider module:
 ///
 /// ```vyrn
@@ -41,6 +45,8 @@ import {
     el, toHtmlString, Html, Attr, Cls, Id, A, On, Key, TrustedMarkup, Empty, Text, Raw, El,
 } from "std/html"
 import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { syntax } from "std/generator/syntax"
+import * as svg from syntax("./icons.syntax")
 import { assert, assertEq } from "std/assert"
 import { readFile } from "std/files"
 
@@ -388,7 +394,7 @@ gen fn glyphSource(
     col: Int64,
     errs: modify Array<IconErr>,
 ) -> Code {
-    let found = resolveGlyph(coll, want, 0)
+    let found = drawnOf(resolveGlyph(coll, want, 0), want, path)
     if found.error != "" {
         errs.push(iconErr(anchorFile, path, line, col, found.error))
         return vyrn""
@@ -402,6 +408,95 @@ gen fn glyphSource(
         }
 
         """
+}
+
+/// `found` with its body as std/icons writes it, or the reason why it does not.
+fn drawnOf(found: consume Found, want: String, path: String) -> Found {
+    if found.error != "" {
+        return found
+    }
+    return match bodyMarkup(found.body) {
+        Ok(markup) => Found { box: found.box.copy(), body: markup, error: "" },
+        Err(why) => notFound("`\{want}` in `\{path}` \{why}"),
+    }
+}
+
+/// The markup of an icon's `body`, or why std/icons does not draw it. The page trusts what
+/// this gives and the body is someone else's text, so only what it names here passes.
+fn bodyMarkup(body: String) -> Result<String, String> {
+    let tags = bodyTags(body)?
+    let mut out = ""
+    let mut open: Array<String> = []
+    for t in tags {
+        let tag = t.tag.text
+        if !isShape(tag) {
+            return Err("holds `<\{tag}>`, which std/icons does not draw")
+        }
+        if let Some(slash) = t.closes {
+            if open.length == 0 || open[open.length - 1] != tag {
+                return Err("closes a `<\{tag}>` that is not open there")
+            }
+            open.pop()
+            out += "</\{tag}>"
+        } else {
+            out += "<\{tag}"
+            for a in t.attrs {
+                // A `data-` attribute draws nothing, and it may steer a script of the page.
+                if a.name.text.toLower().startsWith("data-") {
+                    continue
+                }
+                if !isPaint(a.name.text, a.text.text) {
+                    return Err(
+                        "holds `\{a.name.text}=\"\{a.text.text}\"`, which could run code or load a file",
+                    )
+                }
+                out += " \{a.name.text}=\"\{a.text.text}\""
+            }
+            if let Some(slash) = t.alone {
+                out += "/>"
+            } else {
+                out += ">"
+                open.push(tag.copy())
+            }
+        }
+    }
+    if open.length > 0 {
+        return Err("does not close its `<\{open[open.length - 1]}>`")
+    }
+    return Ok(out)
+}
+
+fn bodyTags(body: String) -> Result<Array<svg.IconTag>, String> {
+    return match svg.parseIconBody(body) {
+        Ok(read) => Ok(read.tags.copy()),
+        Err(rows) => Err(
+            "is no SVG that std/icons draws: line \{rows[0].line}, column \{rows[0].col} of its body",
+        ),
+    }
+}
+
+/// Whether the element `tag` draws, or names something to draw with. None of these holds HTML,
+/// runs code or leads to another page.
+fn isShape(tag: String) -> Bool {
+    return tag =~ "animate(Motion|Transform)?|circle|clipPath|defs|ellipse|fe[A-Z][A-Za-z]+|filter|g|line|linearGradient|marker|mask|mpath|path|pattern|polygon|polyline|radialGradient|rect|set|stop|switch|symbol|text|textPath|tspan|use|view"
+}
+
+/// Whether an attribute only says how to draw: it handles no event, and it names and animates
+/// no address but a place inside the icon. A browser reads an attribute's name and CSS in any
+/// case, and CSS spells a letter as `\` and its number, so a value holds no `\`.
+fn isPaint(name: String, value: String) -> Bool {
+    let low = name.toLower()
+    if low.startsWith("on") || value.contains("\\") || value.contains("'") {
+        return false
+    }
+    if low.endsWith("href") {
+        return value.startsWith("#")
+    }
+    if low == "attributename" {
+        return value =~ "[A-Za-z-]+" && value.toLower() != "href"
+    }
+    // Each `url(` is one of `url(#`.
+    return value.toLower().split("url(").length == value.split("url(#").length
 }
 
 fn qualified(coll: Collection, want: String) -> String {
@@ -903,7 +998,7 @@ test "the collection's licence is the generated header's own line" {
 }
 
 test "a collection that declares no terms says so rather than saying nothing" {
-    let src = moduleText("{\"icons\":{\"a\":{\"body\":\"<a/>\"}}}", "bare", "a", "", 0, 0)
+    let src = moduleText("{\"icons\":{\"a\":{\"body\":\"<g/>\"}}}", "bare", "a", "", 0, 0)
     assert(src.contains("/// License: not declared in the collection file"))
 }
 
@@ -994,7 +1089,7 @@ test "an entry origin reaches the viewBox" {
 
 test "the collection's own origin is inherited when the entry has none" {
     let src = moduleText(
-        "{\"prefix\":\"o\",\"left\":1,\"top\":4,\"icons\":{\"a\":{\"body\":\"<a/>\"}}}",
+        "{\"prefix\":\"o\",\"left\":1,\"top\":4,\"icons\":{\"a\":{\"body\":\"<g/>\"}}}",
         "o",
         "a",
         "",
@@ -1006,7 +1101,7 @@ test "the collection's own origin is inherited when the entry has none" {
 
 test "an alias may re-origin as well as resize" {
     let src = moduleText(
-        "{\"prefix\":\"o\",\"icons\":{\"p\":{\"body\":\"<p/>\",\"left\":9}},\"aliases\":{\"q\":{\"parent\":\"p\",\"top\":5}}}",
+        "{\"prefix\":\"o\",\"icons\":{\"p\":{\"body\":\"<g/>\",\"left\":9}},\"aliases\":{\"q\":{\"parent\":\"p\",\"top\":5}}}",
         "o",
         "q",
         "",
@@ -1096,4 +1191,52 @@ test "a decorative glyph stays hidden and a labelled one is named" {
         toHtmlString(iconAttrs(named, "2em", "Search", "find"))
             == "<svg viewBox=\"0 0 16 16\" width=\"2em\" height=\"2em\" role=\"img\" aria-label=\"Search\" class=\"find\"><path/></svg>",
     )
+}
+
+/// The module of a set whose icon `it` has `body`.
+gen fn bodyText(body: String) -> String {
+    let set = toJson(["icons": ["it": ["body": body.copy()]]])
+    return moduleText(set, "set", "it", "", 0, 0)
+}
+
+test "an icon that runs code or loads a file is refused" {
+    for body in [
+        "</svg><script>alert(1)</script><svg>",
+        "<script>alert(1)</script>",
+        "<foreignObject/>",
+        "<a href=\"#a\"/>",
+        "<image href=\"https://evil.test/p.png\"/>",
+        "<path onload=\"alert(1)\"/>",
+        "<path ONLOAD=\"alert(1)\"/>",
+        "<use href=\"https://evil.test/p.svg#a\"/>",
+        "<use HREF=\"data:image/svg+xml,x#a\"/>",
+        "<set attributeName=\"href\" to=\"https://evil.test/p.svg#a\"/>",
+        "<path fill=\"url(https://evil.test/p.svg#a)\"/>",
+        "<path fill=\"URL(https://evil.test/p.svg#a)\"/>",
+        "<path fill=\"u\\72l(https://evil.test/p.svg#a)\"/>",
+        "<path fill=\"url('https://evil.test/p.svg#a')\"/>",
+        "<path d=\"M0 0\">&lt;",
+        "<g>text</g>",
+        "<g>",
+        "</g>",
+        "<g></path>",
+        "<path d=M0/>",
+    ] {
+        let src = bodyText(body)
+        assertEq(src.startsWith("refused set:1:1 `it` in `set` "), true)
+        assertEq(src.contains("export fn"), false)
+    }
+}
+
+test "an icon that only draws keeps its body" {
+    let body = "<defs><path id=\"a\" d=\"M0 0h4\"/></defs><g fill=\"#f00\" style=\"mask-type:alpha\"><use href=\"#a\"/><animate attributeName=\"d\" begin=\"0;a.end+1s\" values=\"M0 0;M1 1\"/></g>"
+    let src = bodyText(
+        "<!-- x --><title>An icon</title>\n" + body.replace("<g ", "<g data-nav-swap=\"main\" "),
+    )
+    assert(src.contains(body.replace("\"", "\\\"")))
+}
+
+test "ten thousand groups inside each other are one icon" {
+    let src = bodyText("<g>".repeat(10000) + "</g>".repeat(10000))
+    assertEq(src.contains("refused"), false)
 }
