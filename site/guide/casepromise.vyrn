@@ -1,0 +1,19 @@
+import { print } from "std/io"
+
+fn firstLarge(xs: Array<Int64>) -> Option<Int64>
+        where value == Some(i) ==> i >= 0 && i < xs.length {
+    for i in 0..xs.length {
+        if xs[i] > 100 {
+            return Some(i)
+        }
+    }
+    return None
+}
+
+fn main() -> Int64 {
+    let xs = [20, 150, 300]
+    if let Some(i) = firstLarge(xs) {
+        print("\{xs[i]} at \{i}")
+    }
+    return 0
+}

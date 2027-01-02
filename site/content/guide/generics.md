@@ -2,7 +2,7 @@
 title: "Generics"
 description: "Functions and types with type parameters, limits on those parameters, and sizes as part of a type."
 group: "Abstractions"
-order: 3
+order: 4
 ---
 
 ## Type parameters {#generics}

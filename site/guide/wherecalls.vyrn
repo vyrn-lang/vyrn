@@ -1,0 +1,21 @@
+import { print } from "std/io"
+
+fn evenDigits(text: String) -> Bool {
+    let mut sum = 0
+    for b in text.bytes() {
+        if b < '0' || b > '9' {
+            return false
+        }
+        sum += Int64(b - '0')
+    }
+    return sum % 2 == 0
+}
+
+type Voucher = String where evenDigits(value)
+
+fn main() -> Int64 {
+    for text in ["1234", "1235", "12a"] {
+        print(Voucher?(text))
+    }
+    return 0
+}
