@@ -85,7 +85,8 @@ fn fuzz(what: &str, one: impl Fn(&mut Random, &Path) -> Result<(), String> + Syn
                         let mut all = failures_of.lock().expect("no thread panics here");
                         let first = why.lines().next().unwrap_or_default().to_string();
                         let kept = dir.join(format!("{what}-failure-{}.vyrn", all.len()));
-                        all.entry(first).or_insert_with(|| {
+                        all.entry(first).or_insert_with_key(|first| {
+                            println!("{}: {first}", kept.display());
                             std::fs::copy(&file, &kept).expect("the failing program is kept");
                             kept
                         });
@@ -319,11 +320,17 @@ const ENDLESS: i32 = -999;
 /// The run that removes no check, and looks for values that no one released.
 const KEPT: &str = "every check kept";
 
+/// The release build that looks for them too.
+const AUDITED: &str = "the release build that looks for leaks";
+
 /// Runs the program at `file` on the wasm engine, which counts the checks it removed, with
-/// every check, and as machine code. `Ok(false)`: `vyrn check` refuses it.
+/// every check, and as the machine code of each kind of build. `Ok(false)`: `vyrn check` refuses it.
 fn agrees(file: &Path) -> Result<bool, String> {
     let checked = ran(vyrn().arg("check").arg(file), file);
-    if checked.code == Some(1) && !checked.err.contains("panicked") {
+    let ours = ["panicked", "internal error"]
+        .iter()
+        .any(|w| checked.err.contains(w));
+    if checked.code == Some(1) && !ours {
         return Ok(false);
     }
     let log = file.with_extension("log");
@@ -331,45 +338,43 @@ fn agrees(file: &Path) -> Result<bool, String> {
     let _ = (std::fs::remove_file(&log), std::fs::remove_file(&exe));
     if checked.code != Some(0) {
         return Err(format!(
-            "the check ends with {:?}: {}",
-            checked.code, checked.err
+            "the check ends with {:?}: {}\n{}",
+            checked.code,
+            told(&checked),
+            checked.err
         ));
     }
-    let mut runs = vec![
-        (
-            "the engine",
-            ran(vyrn().env("VYRN_CHECKS", &log).arg("run").arg(file), file),
-        ),
-        (
-            KEPT,
-            ran(
-                vyrn()
-                    .env("VYRN_CHECKS", "keep")
-                    .env("VYRN_LEAK_CHECK", "1")
-                    .arg("run")
-                    .arg(file),
-                file,
-            ),
-        ),
-    ];
-    let built = ran(
-        vyrn()
-            .args(["build", "--quick"])
-            .arg(file)
-            .arg("-o")
-            .arg(&exe),
-        file,
-    );
-    runs.push(match built.code {
-        Some(0) => (
-            "machine code",
-            ran(&mut std::process::Command::new(&exe), file),
-        ),
-        _ => ("the build", built),
-    });
+    let engine = ran(vyrn().env("VYRN_CHECKS", &log).arg("run").arg(file), file);
+    // A program that does not end in time says nothing, and would take the time of hundreds.
+    if engine.code == Some(ENDLESS) {
+        return Ok(true);
+    }
+    let mut kept = vyrn();
+    kept.env("VYRN_CHECKS", "keep").env("VYRN_LEAK_CHECK", "1");
+    let kept = ran(kept.arg("run").arg(file), file);
+    let mut runs = vec![("the engine", engine), (KEPT, kept)];
+    for (what, how, audit) in [
+        ("the quick build", &["build", "--quick"][..], "0"),
+        ("the release build", &["build"], "0"),
+        (AUDITED, &["build"], "1"),
+    ] {
+        let mut build = vyrn();
+        build.env("VYRN_LEAK_CHECK", audit).args(how);
+        let built = ran(build.arg(file).arg("-o").arg(&exe), file);
+        // Each engine may end with the same internal error, and their agreement would hide
+        // it: a program that the check accepts is one that builds.
+        if built.code != Some(0) {
+            let whole = std::fs::read_to_string(file).is_ok_and(|s| s.contains("fn main("));
+            return match whole {
+                true => Err(format!("{what} fails: {}\n{}", told(&built), built.err)),
+                false => Ok(false),
+            };
+        }
+        runs.push((what, ran(&mut std::process::Command::new(&exe), file)));
+    }
     // The allocator that looks for leaks takes long where much is live.
-    runs.retain(|(what, run)| *what != KEPT || run.code != Some(ENDLESS));
-    let (first, rest) = runs.split_first().expect("three runs");
+    runs.retain(|(what, run)| ![KEPT, AUDITED].contains(what) || run.code != Some(ENDLESS));
+    let (first, rest) = runs.split_first().expect("five runs");
     for (what, run) in rest {
         if *run != first.1 {
             return Err(format!(
@@ -383,6 +388,9 @@ fn agrees(file: &Path) -> Result<bool, String> {
             ));
         }
     }
+    if first.1.out.contains(programs::WRONG) {
+        return Err(programs::WRONG.to_string());
+    }
     match first.1.code {
         Some(0 | 1) => Ok(true),
         code => Err(format!(
@@ -394,28 +402,30 @@ fn agrees(file: &Path) -> Result<bool, String> {
 
 /// What differs, in words without numbers, so that one fault is one failure.
 fn kind(a: &Ran, b: &Ran) -> String {
-    let line = |r: &Ran| {
-        let l = r
-            .err
-            .lines()
-            .find(|l| !l.trim().is_empty())
-            .unwrap_or("no error");
-        l.chars()
-            .filter(|c| !c.is_ascii_digit())
-            .take(120)
-            .collect::<String>()
-    };
     match (a.code == b.code, a.err == b.err) {
         (true, true) => "what they print".to_string(),
-        _ => format!("`{}` and `{}`", line(a), line(b)),
+        _ => format!("`{}` and `{}`", told(a), told(b)),
     }
 }
 
-/// `src` without each line or block it fails without.
+/// The first line of its error, without numbers.
+fn told(r: &Ran) -> String {
+    let line = r.err.lines().find(|l| !l.trim().is_empty());
+    (line.unwrap_or("no error").chars())
+        .filter(|c| !c.is_ascii_digit())
+        .take(120)
+        .collect()
+}
+
+/// How long one failing program is made smaller.
+const SMALLER: Duration = Duration::from_secs(90);
+
+/// `src` without each line or block it fails without, as far as [`SMALLER`] goes.
 fn smaller(src: &str, file: &Path, fails: impl Fn() -> bool) -> String {
     let mut lines: Vec<String> = src.lines().map(str::to_string).collect();
     let mut at = lines.len();
-    while at > 0 {
+    let until = Instant::now() + SMALLER;
+    while at > 0 && Instant::now() < until {
         at -= 1;
         if lines[at].ends_with(programs::STEP) {
             continue;
