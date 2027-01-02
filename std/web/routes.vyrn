@@ -1247,7 +1247,7 @@ gen fn httpModule(m: ModuleCode, module: String) -> Code {
 /// The request whose target is `target`, as the server reads it off the wire.
 fn httpAsked(target: String) -> Request {
     let head = bytes("GET \{target} HTTP/1.1")
-    return match parseHead(head, head.length) {
+    return match parseHead(head, 0, head.length) {
         Ok(h) => Request {
             method: h.method.copy(),
             path: h.path.copy(),
