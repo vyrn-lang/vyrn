@@ -1,7 +1,7 @@
 import { Gpu } from "std/gpu"
 import { Cpu, Kernels } from "std/gpu/kernels"
 
-type Point = { x: Int64, y: Option<Int64> }
+type Point = { x: Int64, y: Option<Float64> }
 
 fn point(i: Int64) -> Point {
     return Point { x: i, y: None }

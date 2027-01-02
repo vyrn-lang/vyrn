@@ -24,7 +24,7 @@ summary: allocating rows 4 (0 in loops), growing rows 0 (0 in loops), copies 0 (
     ensures by <= result (inferred); each return shows it
   capped: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
     ensures result <= n and result <= to and result >= 0 and n <= result (inferred); each return shows it
-  clauses: trap-free: no, it calls `next` at line 42, which is not trap-free; kernel: no, `xs` is Array<Int64, 3>, no integer, Float32, Bool, record of them or read array of either
+  clauses: trap-free: no, it calls `next` at line 42, which is not trap-free; kernel: yes, emulated Int64
   nth: trap-free: yes, the logic kernel proves its removed check; kernel: yes, emulated Int64
     requires i >= 1 and xs.length >= 1 (inferred); every caller shows it: `main`
   main: trap-free: no, it leaves an argument of `at` to its default at line 54, which is not trap-free; kernel: no, its effect set is alloc
