@@ -143,6 +143,10 @@ too: only a program that did not start is an `Err`, and one that wrote more than
 that cancels the wait kills the program. It kills that one alone: a program
 it started runs on, and nobody reads what that one writes.
 
+The wait also lasts until no program holds the two outputs. So a program left in
+the background holds it up, unless its own outputs lead elsewhere:
+`server > log 2>&1 &`.
+
 ## exit
 
 ```vyrn
@@ -189,4 +193,5 @@ fn stopSignal() -> StopSignal
 Waits until the program is asked to stop, and answers how. While a task
 waits here, the request does not end the program; the next one does, unless
 a task waits again. So a program may finish its work after the first Ctrl+C,
-and a second one still ends it.
+and a second one still ends it. A request that came for a wait that was
+cancelled goes to the next call.

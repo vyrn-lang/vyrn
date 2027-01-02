@@ -1,0 +1,2 @@
+a_literal_of_another_length_is_no_value_of_a_fixed_one.vyrn:9:24: `Spot<2>` takes 2 elements, and this literal has 3
+a_literal_of_another_length_is_no_value_of_a_fixed_one.vyrn:10:25: array elements must share a type: expected Float64, found String

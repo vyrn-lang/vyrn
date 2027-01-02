@@ -34,6 +34,12 @@ export gen fn columns(t: TypeCode, iface: ModuleInterface) -> Code {
                 + "`, which is no record type, so there is nothing to lay out.",
         )
     }
+    if t.info.shape[0].members.length == 0 {
+        panic(
+            "std/collections/columns: `@columns` sits on `" + t.info.name
+                + "`, which has no field, so there is no column to lay out.",
+        )
+    }
     return columnsOf(t)
 }
 
@@ -53,7 +59,6 @@ gen fn columnsOf(t: TypeCode) -> Code {
     let first = name(t.info.shape[0].members[0].name)
     let mut decl: Array<Code> = []
     let mut rule: Array<Code> = []
-    let mut names: Array<Code> = []
     let mut empty: Array<Code> = []
     let mut pushes: Array<Code> = []
     let mut reads: Array<Code> = []
@@ -64,26 +69,20 @@ gen fn columnsOf(t: TypeCode) -> Code {
         if f.name != t.info.shape[0].members[0].name {
             rule.push(vyrn"\{first}.length == \{col}.length")
         }
-        names.push(vyrn"\{col}: \{col}")
-        empty.push(vyrn"""
-            let mut \{col}: \{ty} = []
-            \{col}.reserve(capacity)
-            """)
+        // No local of the field's name, which could hide `capacity`.
+        empty.push(vyrn"\{col}: [].reserve(capacity)")
         pushes.push(vyrn"c.\{col}.push(v.\{col}.copy())")
         reads.push(vyrn"\{col}: c.\{col}[i].copy()")
     }
     let fields = join(decl, vyrn", ")
     let layout = columnsType(cols, fields, rule)
-    let fill = join(empty, vyrn"
-")
-    let built = join(names, vyrn", ")
+    let built = join(empty, vyrn", ")
     let stores = join(pushes, vyrn"
 ")
     let read = join(reads, vyrn", ")
     return vyrn"""
         \{layout}
         fn \{make}(capacity: Int64) -> \{cols} {
-            \{fill}
             return \{cols} { \{built} }
         }
         fn \{push}(c: modify \{cols}, v: \{row}) {

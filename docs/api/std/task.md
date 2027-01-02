@@ -120,7 +120,9 @@ fn stopTask(task: Int64) -> Unit
 ```
 
 Cancels task `task`, whose number `runningTask` answered there, where it
-waits. One that ended is left as it is. Does not wait.
+waits. The running task and one that is starting it with `fork` do not wait:
+they go on to their next wait and end there. One that ended is left as it
+is. Does not wait.
 
 ## Bell
 

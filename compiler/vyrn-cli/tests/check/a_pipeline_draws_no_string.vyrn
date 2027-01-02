@@ -1,6 +1,6 @@
 import { Gpu } from "std/gpu"
 import { Ink, Pixel, Placed, Renderer, ink } from "std/graphics/scene"
-import { Vec4, vec3, vec4 } from "std/graphics/vector"
+import { Vec4 } from "std/graphics/vector"
 
 type Corner = { at: Vec4, across: Float32 }
 
@@ -11,10 +11,10 @@ impl Placed for Corner {
 fn corner(scene: read String, i: Int64) -> Corner {
     let x = Float32(i % 2)
     let y = Float32(i / 2)
-    return Corner { at: vec4(x, y, 0.5, 1.0), across: x }
+    return Corner { at: [x, y, 0.5, 1.0], across: x }
 }
 
-fn color(scene: read String, c: Corner, pixel: Pixel) -> Ink { return ink(vec3(c.across, 0.0, 0.0)) }
+fn color(scene: read String, c: Corner, pixel: Pixel) -> Ink { return ink([c.across, 0.0, 0.0]) }
 
 fn main() -> Int64 {
     let Some(gpu) = Gpu.open() else { return 1 }

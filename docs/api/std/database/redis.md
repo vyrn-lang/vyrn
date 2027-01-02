@@ -110,7 +110,7 @@ task may hold it, and each copy means the same connections.
 ## Redis.at
 
 ```vyrn
-fn Redis.at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> Redis
+fn Redis.at(address: String, most: Int64 where value >= 1 = 10, roots: Option<String> = None) -> Redis
 ```
 
 The server at `address`, such as `redis://user:password@host:6379/0`,
@@ -145,7 +145,8 @@ fn Redis.pipeline(self: Redis, commands: Array<Array<String>>) -> Result<Array<R
 ```
 
 Runs each of `commands`, sent together, and answers in their order. One
-that the server refuses has a `RedisRefused` for its answer.
+that the server refuses has a `RedisRefused` for its answer. `WAIT` and
+`WAITAOF` belong here, after the writes they wait for.
 
 ## Redis.together
 
@@ -175,7 +176,7 @@ The bytes that `key` holds, or `None`.
 ## Redis.set
 
 ```vyrn
-fn Redis.set<B>(self: Redis, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError>
+fn Redis.set<B: Bytes>(self: Redis, key: String, value: B, time: Option<Duration> = None) -> Result<Bool, RedisError>
 ```
 
 Keeps `value`, text or bytes, under `key`, for `time` if it is given.

@@ -1,0 +1,1 @@
+error: a device cannot run the lambda of line 7: it has a `Option<String>`, which no kernel holds

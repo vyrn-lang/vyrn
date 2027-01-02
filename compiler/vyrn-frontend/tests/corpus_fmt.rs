@@ -95,7 +95,8 @@ fn corpus_fmt_is_idempotent() {
         let style = Style::of_manifest(&format!("{{\"format\": {rules}}}")).expect("the rules");
         for f in corpus() {
             let src = read_lf(&f);
-            let once = vyrn_frontend::fmt(&src, &style).expect("fmt");
+            let once = vyrn_frontend::fmt(&src, &style)
+                .unwrap_or_else(|e| panic!("{}, by {rules}: {e:?}", f.display()));
             let twice = vyrn_frontend::fmt(&once, &style).expect("fmt again");
             assert_eq!(once, twice, "{}, by {rules}", f.display());
         }

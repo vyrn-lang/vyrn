@@ -191,7 +191,10 @@ impl Lay<'_> {
                 .line
                 .saturating_sub(self.items[i - 1].end_line)
                 .min(2) as u8;
-            let own = self.tok(i - 1).is_none() || (self.tok(i).is_none() && gap > 0);
+            // A string on the line of the name before it may be a tagged template.
+            let tag = matches!(self.tok(i - 1), Some(Tok::Ident(_)))
+                && matches!(self.tok(i), Some(Tok::Str(_) | Tok::TemplateStr { .. }));
+            let own = self.tok(i - 1).is_none() || self.tok(i).is_none() || tag;
             self.out.nl[i] = match self.style.breaks {
                 Breaks::Keep => gap,
                 // A blank line stays; a line break is laid out again.

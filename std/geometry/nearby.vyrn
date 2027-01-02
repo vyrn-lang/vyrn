@@ -1,0 +1,444 @@
+/// Finds which of many shapes are near a place, within a box or first on a ray, without looking at each.
+
+import { assert, assertEq, panic } from "std/assert"
+import { Box, Hit, Ray, Shape, Sphere, begins, distance } from "std/geometry"
+import { Vec } from "std/graphics/vector"
+import { Real, max, min } from "std/math"
+
+/// Shapes in an order that a search is quick in. Each answer names a shape by its index in the array
+/// given to `Nearby.of`. Places are shapes too, so `Nearby.of(places)` works too. No search finds a
+/// shape with a number that is a NaN, and it hides no other.
+///
+/// Every node of the tree holds a run of `order`, whose first half is its first child's and whose
+/// second half is its second's. The children of node `i` are `2 * i + 1` and `2 * i + 2`, and `boxes`
+/// holds the box around each node's shapes.
+export type Nearby<S, T, N: UInt32> = {
+    shapes: Array<S>,
+    order: Array<Int32>,
+    boxes: Array<Box<T, N>>,
+}
+
+/// A shape that a search found: its index, how far it is, and its nearest place.
+export type Near<T, N: UInt32> = { export index: Int64, export distance: T, export at: Vec<T, N> }
+
+/// The first shape a ray meets, and where.
+export type Met<T, N: UInt32> = { export index: Int64, export hit: Hit<T, N> }
+
+// A node holds no more shapes than this unless it has children.
+fn leaf() -> Int64 { return 8 }
+
+// The middle of a shape's box, and the shape's index.
+type Item<T, N: UInt32> = { at: Vec<T, N>, index: Int32 }
+
+impl<S: Shape<Number = T, Size = N>, T: Real, N: UInt32> Nearby<S, T, N> {
+    /// Puts `shapes` in order, in about `n log n` steps.
+    fn of(shapes: consume Array<S>) -> Nearby<S, T, N> {
+        let mut items: Array<Item<T, N>> = []
+        items.reserve(shapes.length)
+        for i in 0..shapes.length {
+            items.push(Item { at: shapes[i].bounds().middle(), index: Int32(i) })
+        }
+        arrange(items, 0, items.length)
+        let mut out: Nearby<S, T, N> = Nearby {
+            shapes: shapes,
+            order: items.map(item -> item.index),
+            boxes: [],
+        }
+        out.measure()
+        return out
+    }
+
+    /// Takes `shapes` in place of the ones it has, in the same order, after they moved. It is several
+    /// times as quick as `Nearby.of`, and a search stays quick while neighbors stay near each other.
+    fn moved(modify self, shapes: consume Array<S>) {
+        if shapes.length != self.shapes.length {
+            panic("`moved` takes \{self.shapes.length} shapes, and got \{shapes.length}")
+        }
+        self.shapes = shapes
+        self.measure()
+    }
+
+    fn measure(modify self) {
+        self.boxes.clear()
+        if self.shapes.length == 0 {
+            return
+        }
+        let mut nodes = 1
+        while self.shapes.length > nodes * leaf() {
+            nodes = nodes * 2
+        }
+        for _ in 0..(nodes * 2 - 1) {
+            self.boxes.push(nowhere())
+        }
+        box(self, 0, 0, self.shapes.length)
+    }
+
+    /// The shape nearest to `p`, or `None` if there are none.
+    fn nearest(self, p: Vec<T, N>) -> Option<Near<T, N>> {
+        let mut found = self.nearestOf(p, 1)
+        return found.pop()
+    }
+
+    /// The `count` shapes nearest to `p`, the nearest first, or all of them if there are fewer.
+    fn nearestOf(self, p: Vec<T, N>, count: Int64) -> Array<Near<T, N>> {
+        let mut found: Array<Near<T, N>> = []
+        if count > 0 && self.shapes.length > 0 {
+            closest(self, p, count, 0, 0, self.shapes.length, found)
+            for i in 0..found.length {
+                found[i].distance = found[i].distance.root()
+            }
+        }
+        return found
+    }
+
+    /// Every shape at most `radius` from `p`, in no special order.
+    fn within(self, p: Vec<T, N>, radius: T) -> Array<Near<T, N>> {
+        let mut found: Array<Near<T, N>> = []
+        if self.shapes.length > 0 {
+            inside(self, p, radius, 0, 0, self.shapes.length, found)
+        }
+        return found
+    }
+
+    /// Every shape whose box has a place in common with `box`, in no special order.
+    fn meeting(self, box: Box<T, N>) -> Array<Int64> {
+        let mut found: Array<Int64> = []
+        if self.shapes.length > 0 {
+            meet(self, box, 0, 0, self.shapes.length, found)
+        }
+        return found
+    }
+
+    /// The first shape `ray` meets that is at most `far` away.
+    fn first(self, ray: Ray<T, N>, far: T = T.of(1) / T.of(0)) -> Option<Met<T, N>> {
+        let mut seen: Option<Met<T, N>> = None
+        let mut most = far.copy()
+        if self.shapes.length > 0 {
+            look(self, ray, 0, 0, self.shapes.length, most, seen)
+        }
+        return seen
+    }
+}
+
+// Orders `items[lo..hi]` so that each node's first half lies on one side of its second half, along
+// the longest side of the box around their middles.
+fn arrange<T: Real, N: UInt32>(items: modify Array<Item<T, N>>, lo: Int64, hi: Int64) {
+    if hi - lo <= leaf() {
+        return
+    }
+    let mut axis = 0
+    let mut long = T.of(-1)
+    for k in 0..Int64(N) {
+        let mut low = items[lo].at.parts[k].copy()
+        let mut high = low.copy()
+        for i in lo..hi {
+            let x = items[i].at.parts[k].copy()
+            low = min(low, x)
+            high = max(high, x)
+        }
+        if high - low > long {
+            long = high - low
+            axis = k
+        }
+    }
+    let middle = (lo + hi) / 2
+    halve(items, lo, hi, middle, axis)
+    arrange(items, lo, middle)
+    arrange(items, middle, hi)
+}
+
+// Moves `items[lo..hi]` so that none before `middle` has a greater part `axis` than any from it on.
+fn halve<T: Real, N: UInt32>(
+    items: modify Array<Item<T, N>>,
+    lo: Int64,
+    hi: Int64,
+    middle: Int64,
+    axis: Int64,
+) {
+    let mut from = lo
+    let mut to = hi - 1
+    while from < to {
+        let pivot = items[(from + to) / 2].at.parts[axis].copy()
+        let mut i = from
+        let mut j = to
+        while i <= j {
+            while items[i].at.parts[axis] < pivot {
+                i += 1
+            }
+            while pivot < items[j].at.parts[axis] {
+                j -= 1
+            }
+            if i <= j {
+                swap(items, i, j)
+                i += 1
+                j -= 1
+            }
+        }
+        if middle <= j {
+            to = j
+        } else if middle >= i {
+            from = i
+        } else {
+            return
+        }
+    }
+}
+
+fn swap<A: Copy>(xs: modify Array<A>, i: Int64, j: Int64) {
+    let x = xs[i].copy()
+    xs[i] = xs[j].copy()
+    xs[j] = x
+}
+
+// The box that holds no place.
+fn nowhere<T: Real, N: UInt32>() -> Box<T, N> {
+    let far = T.of(1) / T.of(0)
+    return Box { low: Vec.all(far), high: Vec.all(-far) }
+}
+
+// Fills in the box of `node`, which holds `order[lo..hi]`, and of each node below it.
+fn box<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
+    t: modify Nearby<S, T, N>,
+    node: Int64,
+    lo: Int64,
+    hi: Int64,
+) {
+    if hi - lo <= leaf() {
+        // `with` keeps the number of `all` where the other is a NaN.
+        let mut all: Box<T, N> = nowhere()
+        for i in lo..hi {
+            all = all.with(t.shapes[Int64(t.order[i])].bounds())
+        }
+        t.boxes[node] = all
+        return
+    }
+    let middle = (lo + hi) / 2
+    box(t, node * 2 + 1, lo, middle)
+    box(t, node * 2 + 2, middle, hi)
+    t.boxes[node] = t.boxes[node * 2 + 1].with(t.boxes[node * 2 + 2])
+}
+
+// How far `p` is from `box`, squared.
+fn apart<T: Real, N: UInt32>(box: Box<T, N>, p: Vec<T, N>) -> T {
+    let mut sum = T.of(0)
+    for i in 0..Int64(N) {
+        let d = max(max(box.low.parts[i] - p.parts[i], p.parts[i] - box.high.parts[i]), T.of(0))
+        sum += d * d
+    }
+    return sum
+}
+
+// Whether a shape at the distance `d` is among the `count` nearest when `found` holds those so far.
+// One at a NaN is not.
+fn counts<T: Real, N: UInt32>(found: Array<Near<T, N>>, count: Int64, d: T) -> Bool {
+    return d == d && (found.length < count || d < found[found.length - 1].distance)
+}
+
+fn closest<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
+    t: Nearby<S, T, N>,
+    p: Vec<T, N>,
+    count: Int64,
+    node: Int64,
+    lo: Int64,
+    hi: Int64,
+    found: modify Array<Near<T, N>>,
+) {
+    if hi - lo <= leaf() {
+        for i in lo..hi {
+            let index = Int64(t.order[i])
+            let at = t.shapes[index].nearest(p)
+            let off = p - at
+            let d = off.dot(off)
+            if !counts(found, count, d) {
+                continue
+            }
+            if found.length == count {
+                let _ = found.pop()
+            }
+            found.push(Near { index: index, distance: d, at: at })
+            let mut k = found.length - 1
+            while k > 0 && found[k].distance < found[k - 1].distance decreases k {
+                swap(found, k, k - 1)
+                k -= 1
+            }
+        }
+        return
+    }
+    let middle = (lo + hi) / 2
+    let (a, b) = (apart(t.boxes[node * 2 + 1], p), apart(t.boxes[node * 2 + 2], p))
+    // The nearer half first, since it may rule out the other.
+    if a <= b && counts(found, count, a) {
+        closest(t, p, count, node * 2 + 1, lo, middle, found)
+    }
+    if counts(found, count, b) {
+        closest(t, p, count, node * 2 + 2, middle, hi, found)
+    }
+    if b < a && counts(found, count, a) {
+        closest(t, p, count, node * 2 + 1, lo, middle, found)
+    }
+}
+
+fn inside<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
+    t: Nearby<S, T, N>,
+    p: Vec<T, N>,
+    radius: T,
+    node: Int64,
+    lo: Int64,
+    hi: Int64,
+    found: modify Array<Near<T, N>>,
+) {
+    if !(apart(t.boxes[node], p) <= radius * radius) {
+        return
+    }
+    if hi - lo <= leaf() {
+        for i in lo..hi {
+            let index = Int64(t.order[i])
+            let at = t.shapes[index].nearest(p)
+            let d = (p - at).length()
+            if d <= radius {
+                found.push(Near { index: index, distance: d, at: at })
+            }
+        }
+        return
+    }
+    let middle = (lo + hi) / 2
+    inside(t, p, radius, node * 2 + 1, lo, middle, found)
+    inside(t, p, radius, node * 2 + 2, middle, hi, found)
+}
+
+fn meet<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
+    t: Nearby<S, T, N>,
+    box: Box<T, N>,
+    node: Int64,
+    lo: Int64,
+    hi: Int64,
+    found: modify Array<Int64>,
+) {
+    if !t.boxes[node].meets(box) {
+        return
+    }
+    if hi - lo <= leaf() {
+        for i in lo..hi {
+            let index = Int64(t.order[i])
+            if t.shapes[index].bounds().meets(box) {
+                found.push(index)
+            }
+        }
+        return
+    }
+    let middle = (lo + hi) / 2
+    meet(t, box, node * 2 + 1, lo, middle, found)
+    meet(t, box, node * 2 + 2, middle, hi, found)
+}
+
+// Whether a box that begins at `a` may hold a hit before `most`. One the ray misses is at infinity.
+fn inReach<T: Real>(a: T, most: T) -> Bool { return a <= most && a - a == T.of(0) }
+
+fn look<S: Shape<Number = T, Size = N>, T: Real, N: UInt32>(
+    t: Nearby<S, T, N>,
+    ray: Ray<T, N>,
+    node: Int64,
+    lo: Int64,
+    hi: Int64,
+    most: modify T,
+    seen: modify Option<Met<T, N>>,
+) {
+    if hi - lo <= leaf() {
+        for i in lo..hi {
+            let index = Int64(t.order[i])
+            if let Some(hit) = t.shapes[index].hit(ray) {
+                if hit.distance <= most {
+                    most = hit.distance
+                    seen = Some(Met { index: index, hit: hit })
+                }
+            }
+        }
+        return
+    }
+    let middle = (lo + hi) / 2
+    let (a, b) = (begins(t.boxes[node * 2 + 1], ray), begins(t.boxes[node * 2 + 2], ray))
+    if a <= b && inReach(a, most) {
+        look(t, ray, node * 2 + 1, lo, middle, most, seen)
+    }
+    if inReach(b, most) {
+        look(t, ray, node * 2 + 2, middle, hi, most, seen)
+    }
+    if b < a && inReach(a, most) {
+        look(t, ray, node * 2 + 1, lo, middle, most, seen)
+    }
+}
+
+type Place = Vec<Float64, 3>
+
+// Places that look random, the same on each run.
+fn scattered(count: Int64) -> Array<Place> {
+    let part = (i: Int64) -> Float64(i * 7919 % 1009) / 1009.0
+    let mut out: Array<Place> = []
+    for i in 0..count {
+        out.push([part(i * 3 + 1), part(i * i + 7), part(i * 5 + i / 9)])
+    }
+    return out
+}
+
+test "a search finds what looking at each shape finds" {
+    for count in [0, 1, 2, 8, 9, 17, 300] {
+        let balls = scattered(count).map(at -> Sphere { at: at, radius: 0.03 })
+        let near = Nearby.of(balls.copy())
+        for p in scattered(40).map(p -> p * 1.3) {
+            let mut all: Array<Float64> = balls.map(b -> distance(b, p))
+            all = all.sortBy(d -> d)
+            let found = near.nearestOf(p, 5)
+            assertEq(found.length, min(count, 5))
+            for i in 0..found.length {
+                assertEq(found[i].distance, all[i])
+            }
+            assertEq(near.within(p, 0.2).length, all.filter(d -> d <= 0.2).length)
+            let box = Box.around(p).grown(0.1)
+            assertEq(near.meeting(box).length, balls.filter(b -> b.bounds().meets(box)).length)
+            let line = Ray.between(p, [0.5, 0.5, 0.5])
+            let mut first = 1000.0
+            for b in balls {
+                if let Some(hit) = b.hit(line) {
+                    first = min(first, hit.distance)
+                }
+            }
+            match near.first(line) {
+                Some(seen) => { assertEq(seen.hit.distance, first) }
+                None => { assertEq(first, 1000.0) }
+            }
+        }
+    }
+}
+
+test "a shape at no place is not found, and hides no other" {
+    let nan = 0.0 / 0.0
+    for lost in 0..20 {
+        let mut places = scattered(20)
+        places[lost].x = nan
+        let near = Nearby.of(places.copy())
+        let balls = Nearby.of(places.map(p -> Sphere { at: p, radius: 0.01 }))
+        for i in 0..20 {
+            let found = near.nearestOf(places[i], 20)
+            assertEq(found.length, if i == lost { 0 } else { 19 })
+            let alone = near.nearest(places[i]).map(n -> n.distance)
+            assertEq(alone, if i == lost { None } else { Some(0.0) })
+            assertEq(near.within(places[i], 9.0).length, if i == lost { 0 } else { 19 })
+            let line = Ray.between(places[i] - [0.0, 0.0, 0.5], places[i])
+            assertEq(balls.first(line, 0.5) == None, i == lost)
+        }
+        assertEq(near.meeting(Box { low: [0.0, 0.0, 0.0], high: [1.0, 1.0, 1.0] }).length, 19)
+    }
+}
+
+test "shapes that moved are found at their new places" {
+    let mut near = Nearby.of(scattered(100))
+    near.moved(scattered(100).map(p -> p + [10.0, 0.0, 0.0]))
+    assert(near.within([0.5, 0.5, 0.5], 2.0).length == 0)
+    assertEq(near.within([10.5, 0.5, 0.5], 2.0).length, 100)
+}
+
+test "a search in a plane works the same" {
+    let places: Array<Vec<Float64, 2>> = [[0.0, 0.0], [3.0, 0.0], [0.0, 5.0]]
+    let near = Nearby.of(places)
+    assertEq(near.nearest([2.0, 1.0]).map(n -> n.index), Some(1))
+}

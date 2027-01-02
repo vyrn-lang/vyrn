@@ -35,6 +35,7 @@
 //     onStdout: line => ..., onStderr: line => ...,   // optional, per-chunk
 //     stdin: "one line then another",              // optional; EOF without it
 //     libraries: { mylib: ({ memory, wait }) => functions },   // optional; `foreignLibraries` below
+//     start: false,                                    // optional; a second instance, which runs no `main`
 //     gpu: "off",                                  // optional; or a part of a GPU's name
 //     extern: {                                        // optional
 //       jsLog: (msg) => console.log(msg),              //   String param decoded
@@ -177,7 +178,8 @@ async function foreignLibraries(module, hooks, host) {
     const [name, field] = [parts[k], parts[k + 1]];
     if (!libraries[name]) {
       const own = hooks.libraries?.[name];
-      const load = own ?? (await import(`./vyrn-${name}.js`).catch(() => null))?.library;
+      // A second instance has only the libraries it was given.
+      const load = own ?? (hooks.start === false ? null : (await import(`./vyrn-${name}.js`).catch(() => null))?.library);
       libraries[name] = load ? await load({ ...host, named: hooks[name] }) : {};
     }
     k = past(past(k + 4)) + 1;
@@ -300,10 +302,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       const view = new DataView(memory.buffer);
       let ns;
       if (clockId === 0) {
-        ns =
-          typeof hooks.fixedTime === "number" || typeof hooks.fixedTime === "bigint"
-            ? BigInt(hooks.fixedTime) * 1000000n // ms -> ns
-            : BigInt(Math.round(Date.now() * 1e6));
+        // ms -> ns as a BigInt: above 2^53 a Number rounds into the millisecond before.
+        const fixed = typeof hooks.fixedTime === "number" || typeof hooks.fixedTime === "bigint";
+        ns = BigInt(fixed ? hooks.fixedTime : Date.now()) * 1000000n;
       } else {
         ns = BigInt(Math.round(performance.now() * 1e6));
       }
@@ -404,7 +405,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   // wrapped so it sees decoded values: a `String` param occupies two wasm slots
   // (ptr, len) and arrives as a JS string, an `Int64`/`UInt64` as a `BigInt`,
   // everything else as a number or a boolean.
-  const module = await WebAssembly.compile(wasmBytes);
+  const module = wasmBytes instanceof WebAssembly.Module ? wasmBytes : await WebAssembly.compile(wasmBytes);
   const abi = readAbi(module);
   const externHooks = hooks.extern || {};
   const wanted = WebAssembly.Module.imports(module)
@@ -414,6 +415,12 @@ export async function runVyrn(wasmBytes, hooks = {}) {
   for (const field of wanted) {
     const fn = externHooks[field];
     if (typeof fn !== "function") {
+      if (hooks.start === false) {
+        vyrn[field] = () => {
+          throw new Error(`a second instance has no \`vyrn.${field}\``);
+        };
+        continue;
+      }
       const provided = Object.keys(externHooks);
       throw new Error(
         `module imports extern \`vyrn.${field}\`, but no such function was ` +
@@ -541,14 +548,49 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       else t.reject(new Error(`the task an export started was cancelled`));
     },
   };
+  // A channel of `std/parallel` to another instance of the module: the port between the two, and
+  // the values that came. A value that is taken has a number, as the result of a job has.
+  const lines = new Map();
+  const landed = new Map();
+  let nextLine = 1, nextValue = 1;
+  const line = (port) => {
+    const came = [];
+    port.onmessage = ({ data }) => came.push(data);
+    lines.set(nextLine, { port, came });
+    return nextLine++;
+  };
   // One worker is none: the module then runs every job itself.
   const vyrnPar = {
     hostWorkers: () => 1,
     hostStart: () => 0,
-    hostJoin: () => -1,
+    hostJoin: (id) => landed.get(id)?.bytes.length ?? -1,
     hostTurns: () => 0,
     hostHalt: () => 0,
-    hostTake: () => 0,
+    hostTake: (id, to) => {
+      const { at, bytes } = landed.get(id);
+      landed.delete(id);
+      new Uint8Array(memory.buffer).set(bytes, to);
+      return at;
+    },
+    hostBeside: () => 0,
+    hostLine: () => 0,
+    hostSend: (end, at, to) => {
+      const bytes = new Uint8Array(memory.buffer).slice(at, to);
+      lines.get(end).port.postMessage({ at, bytes }, [bytes.buffer]);
+      return 1;
+    },
+    // A page may not stand still, so nothing that has not come is waited for.
+    hostReceive: (end, patient) => {
+      const { came } = lines.get(end);
+      if (!came.length) return patient ? -1 : 0;
+      landed.set(nextValue, came.shift());
+      return nextValue++;
+    },
+    hostHangUp: (end) => {
+      lines.get(end)?.port.close();
+      lines.delete(end);
+      return 0;
+    },
   };
   // Each request in flight, by its operation's id, with what aborts it.
   const flying = new Map();
@@ -567,7 +609,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     settled.then(() => waited.delete(number));
     return number;
   };
-  const vyrnForeign = await foreignLibraries(module, hooks, { memory: () => memory, wait });
+  const vyrnForeign = await foreignLibraries(module, hooks, { memory: () => memory, wait, module, line });
   const instance = await WebAssembly.instantiate(module, {
     vyrn_foreign: vyrnForeign,
     wasi_snapshot_preview1: wasi,
@@ -917,8 +959,10 @@ export async function runVyrn(wasmBytes, hooks = {}) {
       : new Promise((resolve, reject) => settling.push({ resolve, reject }));
   let exitCode = 0;
   try {
-    guarded(() => instance.exports._start());
-    await settle();
+    if (hooks.start !== false) {
+      guarded(() => instance.exports._start());
+      await settle();
+    }
   } catch (e) {
     if (e instanceof VyrnExit) {
       exitCode = e.code;

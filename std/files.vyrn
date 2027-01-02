@@ -22,6 +22,8 @@
 /// passed, and each read is recorded as a cache input. Every result, the error
 /// half included, is the caller's.
 
+import { assert } from "std/assert"
+
 /// Nothing is at `path`.
 export type NotFound = { export path: String }
 
@@ -34,8 +36,9 @@ export type NotText = { export path: String }
 /// `path` is on another device than the file to rename.
 export type AcrossDevices = { export path: String }
 
-/// Anything else: the disk is full, a directory is where a file has to be, or a
-/// directory to remove is not empty. `act` is what failed, such as `read`.
+/// Anything else: the disk is full, a file to read has 1 GiB or more, a directory is
+/// where a file has to be, or a directory to remove is not empty. `act` is what failed,
+/// such as `read`.
 export type FileFault = { export path: String, export act: String }
 
 /// Why a file or a directory could not be used. It prints as a sentence that
@@ -90,6 +93,9 @@ intrinsic fn writeBytes(
     fdFlags: Int32,
 ) -> Result<Bool, Int64> effects fsWrite
 
+/// Writes the bytes of `from` to `to`. An errno below 0 is about `from`.
+intrinsic fn copyAt(from: String, to: String) -> Result<Bool, Int64> effects fsRead + fsWrite
+
 intrinsic fn renameAt(from: String, to: String) -> Result<Bool, Int64> effects fsWrite
 
 intrinsic fn fsyncAt(p: String) -> Result<Bool, Int64> effects fsWrite
@@ -131,12 +137,13 @@ export fn writeFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
 
 /// Creates the file at `p`, which only its owner may read, and writes `text`. A
 /// file that is there is an `Err`. `renameFile` then gives it the mode of the file
-/// it replaces, or the usual one.
+/// it replaces, or the usual one. An error names that file, `target`.
 export to "std/files/safe-writes" fn createPrivate(
     p: String,
+    target: String,
     text: String,
 ) -> Result<Bool, FileError> {
-    return said(writeBytes(p, text.bytes(), 5, 0), "create", p)
+    return said(writeBytes(p, text.bytes(), 5, 0), "write", target)
 }
 
 /// Writes `b`, text or bytes, at the end of the file at `p`, which is created if
@@ -145,12 +152,17 @@ export fn appendFile<B: Bytes>(p: String, b: B) -> Result<Bool, FileError> {
     return said(writeBytes(p, b.bytes(), 1, 1), "write", p)
 }
 
-/// Creates or truncates the file `to` and writes the bytes of `from` to it.
-/// The whole file is held in memory between the two.
+/// Creates or truncates the file `to` and writes the bytes of `from` to it. A file that
+/// this creates may be read, written and run by whom `from` may, less what the system
+/// takes from every new file. The whole file is held in memory between the two.
 export fn copyFile(from: String, to: String) -> Result<Bool, FileError> {
-    return match readFileBytes(from) {
-        Ok(b) => writeFile(to, b),
-        Err(why) => Err(why),
+    return match copyAt(from, to) {
+        Ok(done) => Ok(done),
+        Err(errno) => Err(if errno < 0 {
+            failed(0 - errno, "read", from)
+        } else {
+            failed(errno, "write", to)
+        }),
     }
 }
 
@@ -163,7 +175,8 @@ export fn renameFile(from: String, to: String) -> Result<Bool, FileError> {
     }
 }
 
-/// Flushes the file at `p` to the disk.
+/// Flushes the file at `p` to the disk. Of a directory it flushes the names, so a file
+/// that was created, renamed or removed there stays so after a power cut.
 export fn fsyncFile(p: String) -> Result<Bool, FileError> {
     return said(fsyncAt(p), "write", p)
 }
@@ -188,13 +201,13 @@ export fn createDir(p: String) -> Result<Bool, FileError> {
     }
 }
 
-/// `createDir` after `p` could not be made for the reason `errno`: the directory
-/// above it first, then `p` again. A path with none above it, `/x` included,
-/// keeps `errno`.
+/// `createDir` after `p` could not be made for the reason `errno`. If that is `noent`
+/// (44), the directory above it first, then `p` again. A path with none above it, `/x`
+/// included, keeps `errno`.
 fn createUnder(p: String, errno: Int64) -> Result<Bool, FileError> {
     let act = "create the directory"
     let cut = p.lastIndexOf("/") ?? 0
-    if cut > 0 {
+    if errno == 44 && cut > 0 {
         if let Ok(parent) = String.slice(p, 0, cut) {
             return match createDir(parent) {
                 Ok(_) => said(makeDir(p), act, p),
@@ -203,6 +216,15 @@ fn createUnder(p: String, errno: Int64) -> Result<Bool, FileError> {
         }
     }
     return Err(failed(errno, act, p))
+}
+
+test "a path that is too long makes none of its directories" {
+    // Windows takes 32,767 characters.
+    assert(match createDir("wa-long/" + "a/".repeat(20000)) {
+        Ok(_) => false,
+        Err(_) => true,
+    })
+    assert(!exists("wa-long"))
 }
 
 /// What a path names: a directory or a file, its size in bytes, and when it was

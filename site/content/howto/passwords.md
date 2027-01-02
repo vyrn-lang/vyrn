@@ -9,10 +9,14 @@ order: 3
 
 [passwords](../../guide/passwords.vyrn)
 
-1. `let stored = hashPassword(` The text to store in the database: the hash, a random salt and the cost settings.
-2. `verifyPassword("correct horse", stored)` Reads the salt and the settings from the stored text.
+1. `let stored = await hashPassword(` The text to store in the database: the hash, a random salt and the cost settings.
+2. `await verifyPassword("correct horse", stored)` Reads the salt and the settings from the stored text.
 
 The hash is Argon2id. Libraries of other languages read the same format.
+
+Hashing takes about 70 ms of one processor core. A server answers other requests meanwhile, and hashes one password at a time, so limit how many logins one address may send.
+
+If no user has the name, call `verifyPassword(typed, "")`. It takes as long as a wrong password and answers `false`.
 
 One hash fills 19 MiB of memory twice, and an attacker with a stolen database has to do that work for each guess. `sha256` is fast to compute and is not suited to passwords.
 

@@ -3,9 +3,9 @@
 /// level that is written and the sink it goes to. The build setting `lowest`
 /// leaves the calls below a level out of the program.
 
-import { print, printError } from "std/io"
+import { printError, writeStdout } from "std/io"
 import { appendFile } from "std/files"
-import { stringFromBytes } from "std/text"
+import { controlAt, escaped, oneLine } from "std/text/escapes"
 import { assert, assertEq } from "std/assert"
 
 /// The level of a detail only a debugging session needs.
@@ -39,7 +39,8 @@ fn rank(level: Level) -> Int64 {
 /// A text as it is, without quotes or escapes.
 export type LogText = { export value: String }
 
-/// A finite number, in decimal.
+/// A finite number, in decimal. `with` makes a `LogText` of one whose digits are no
+/// JSON number, so a sink can write them as they are.
 export type LogNumber = { export digits: String }
 
 /// A `Bool`.
@@ -102,11 +103,10 @@ impl<T: LogValue> LogValue for Option<T> {
     }
 }
 
-/// A float's text: `inf` and `nan` are no `LogNumber`, since formats such as JSON
-/// have none for them.
+/// `text` as a number if the whole of it spells one in JSON, and otherwise as a text:
+/// `inf` and `NaN` are no numbers there, and what a type of yours says may be anything.
 fn number(text: consume String) -> LogData {
-    let last = text[text.byteLength - 1]
-    if last >= '0' && last <= '9' {
+    if text =~ "-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?" {
         return LogNumber { digits: text }
     }
     return LogText { value: text }
@@ -173,7 +173,9 @@ export type Stdout = {}
 
 impl LogSink for Stdout {
     fn write(self, line: LogLine) {
-        print(line.text())
+        // The line and its newline are one write, so the buffer of standard output is never
+        // sent with half a line while another process writes to the same place.
+        writeStdout((line.text() + "\n").bytes())
     }
 }
 
@@ -184,7 +186,7 @@ export type LogFile = { export path: String }
 impl LogSink for LogFile {
     fn write(self, line: LogLine) {
         if let Err(why) = appendFile(self.path, line.text() + "\n") {
-            printError("\{line.text()} (\{why})")
+            printError("\{line.text()} (\{oneLine(why.toString())})")
         }
     }
 }
@@ -262,7 +264,10 @@ impl Logger {
     /// `log.with("user", 42).info("signed in")` writes
     /// `[INFO] api: signed in user=42`.
     fn with<V: LogValue>(self, key: consume String, value: V) -> Logger {
-        let data = value.logValue()
+        let mut data = value.logValue()
+        if let LogNumber { digits } = data {
+            data = number(digits.copy())
+        }
         let text = " \{bareOrQuoted(key)}=\{fieldText(data)}"
         let mut fields = self.fields.copy()
         fields.push(LogField { key: key, value: data, text: text })
@@ -289,27 +294,6 @@ fn fieldText(value: LogData) -> String {
     }
 }
 
-/// How many bytes the character at `i` of `b` has if it can change how a
-/// terminal or an editor shows the line, and otherwise 0. That is a control character,
-/// U+0080 to U+009F included, a separator of lines or paragraphs, and a mark
-/// that turns the direction of text.
-fn controlAt(b: Array<UInt8>, i: Int64) -> Int64 {
-    return match byteAt(b, i) {
-        0..=31 | 127 => 1,
-        0xC2 => if byteAt(b, i + 1) < 0xA0 { 2 } else { 0 },
-        0xE2 => match byteAt(b, i + 1) {
-            0x80 => if 0xA8 <= byteAt(b, i + 2) <= 0xAE { 3 } else { 0 },
-            0x81 => if 0xA6 <= byteAt(b, i + 2) <= 0xA9 { 3 } else { 0 },
-            _ => 0,
-        },
-        _ => 0,
-    }
-}
-
-fn byteAt(b: Array<UInt8>, i: Int64) -> UInt8 {
-    return if 0 <= i < b.length { b[i] } else { ' ' }
-}
-
 /// `text`, in quotes if it is empty or holds a space, a quote, `=` or a control
 /// character.
 fn bareOrQuoted(text: String) -> String {
@@ -322,53 +306,6 @@ fn bareOrQuoted(text: String) -> String {
         return text.copy()
     }
     return "\"\{escaped(text, true)}\""
-}
-
-/// `text` without a line break of its own.
-fn oneLine(text: consume String) -> String {
-    let b = text.bytes()
-    for i in 0..b.length {
-        if controlAt(b, i) != 0 {
-            return escaped(text, false)
-        }
-    }
-    return text
-}
-
-/// `text` with a line break as `\n` and each byte of any other character that
-/// `controlAt` finds as `\x1b`, and for a text in `quotes` a backslash before `"`
-/// and `\`.
-fn escaped(text: String, quotes: Bool) -> String {
-    let hex = "0123456789abcdef"
-    let mut out: Array<UInt8> = []
-    let all = text.bytes()
-    // Where the control character that is being written ends.
-    let mut until = 0
-    for i in 0..all.length {
-        let b = all[i]
-        let more = controlAt(all, i)
-        if more != 0 {
-            until = i + more
-        }
-        let control = i < until
-        if control || quotes && (b == '"' || b == '\\') {
-            out.push('\\')
-        }
-        if b == '\n' {
-            out.push('n')
-        } else if control {
-            out.push('x')
-            out.push(hex[Int64(b >> 4)])
-            out.push(hex[Int64(b & 15)])
-        } else {
-            out.push(b)
-        }
-    }
-    // A String's bytes with ASCII written between them stay UTF-8.
-    return match stringFromBytes(out) {
-        Ok(t) => t,
-        Err(_) => "",
-    }
 }
 
 let mut kept = ""
@@ -433,5 +370,25 @@ test "no character that a terminal or an editor acts on is written" {
     // Letters whose first bytes are the same stay as they are.
     for text in ["\u{a0}\u{e9}", "\u{2026}", "\u{2070}", "\u{20ac}"] {
         assertEq(oneLine(text.copy()), text)
+    }
+}
+
+/// A price as the client wrote it.
+type Price = { text: String }
+
+impl LogValue for Price {
+    fn logValue(self) -> LogData {
+        return LogNumber { digits: self.text.copy() }
+    }
+}
+
+test "digits that are no number are a text, so they add no member to a JSON line" {
+    for odd in ["1,\"admin\":true", "1\n[INFO] a: b", "01", "1.", ".5", "+1", "0x1", "-", ""] {
+        let log = logger("a").with("price", Price { text: odd.copy() })
+        assert(log.fields[0].value == LogText { value: odd })
+    }
+    for good in ["0", "-0.0", "12.50", "1.0e-300", "5E+2"] {
+        let log = logger("a").with("price", Price { text: good.copy() })
+        assert(log.fields[0].value == LogNumber { digits: good })
     }
 }

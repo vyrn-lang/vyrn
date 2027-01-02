@@ -8,6 +8,10 @@
             "by": "std/foreign/c", "headers": ["scene.h"], "include": ["."], "sources": ["scene.c"],
             "on": { "linux": { "link": ["m"] } }
         },
+        "sound": {
+            "by": "std/foreign/c", "headers": ["sound.h"], "include": ["."], "sources": ["sound.c"], "page": true,
+            "on": { "linux": { "link": ["dl"] } }
+        },
         "sqlite": {
             "by": "std/foreign/c", "headers": ["sqlite.h"], "include": ["."], "sources": ["sqlite.c"], "link": ["sqlite3"],
             "on": { "windows": { "link": ["winsqlite3"] } }

@@ -29,6 +29,14 @@ fn heaped<T, N: UInt32>(items: consume BoundedArray<T, N>, more: UInt32) -> Arra
 
 Moves the elements of `items` into an array on the heap, with room for `more` after them.
 
+## filled
+
+```vyrn
+fn filled<T: Copy, N: UInt32>(x: T) -> Array<T, N>
+```
+
+An inline array with a copy of `x` as each element: `let seen: Array<Bool, 64> = filled(false)`.
+
 ## append
 
 ```vyrn

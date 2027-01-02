@@ -11,20 +11,24 @@
 #endif
 #include <stdint.h>
 
+/* The statements that a connection keeps for the next queries of their texts. */
+typedef struct vyrn_statements vyrn_statements;
+
 /* Opens the database at `path` with SQLite's OPEN `flags`. */
-int vyrn_sqlite_open(const char *path, int flags, sqlite3 **db);
+int vyrn_sqlite_open(const char *path, int flags, sqlite3 **db, vyrn_statements **kept);
 
 /* Closes `db` and every statement it kept. */
-void vyrn_sqlite_close(sqlite3 *db);
+void vyrn_sqlite_close(sqlite3 *db, vyrn_statements *kept);
 
-/* A statement of the first query in `sql`, and in `used` where the next one
- * starts. `st` is NULL where the text holds none. A statement of the same text
- * that `vyrn_sqlite_done` kept is taken again. */
-int vyrn_sqlite_prepare(sqlite3 *db, const uint8_t *sql, int64_t length,
-                        int64_t *used, sqlite3_stmt **st);
+/* Prepares the one statement of `sql`, or takes one of the same text from `kept`. `*st` is
+ * NULL if the text holds blanks and comments alone. `*several` is set if anything but those
+ * stands beside the statement. */
+int vyrn_sqlite_prepare(sqlite3 *db, vyrn_statements *kept, const uint8_t *sql, int64_t length,
+                        int32_t *several, sqlite3_stmt **st);
 
-/* Keeps `st` for the next query of its text, or frees it where enough are kept. */
-void vyrn_sqlite_done(sqlite3 *db, sqlite3_stmt *st);
+/* Keeps `st` for the next query of its text, in place of the one used longest ago where
+ * enough are kept. */
+void vyrn_sqlite_done(vyrn_statements *kept, sqlite3_stmt *st);
 
 /* The value of parameter `at`, copied. */
 int vyrn_sqlite_text(sqlite3_stmt *st, int at, const uint8_t *text, int64_t length);

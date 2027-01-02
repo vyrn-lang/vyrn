@@ -100,6 +100,7 @@ mod rustlib;
 mod serve;
 mod settings;
 mod simd;
+mod sound;
 mod std_names;
 mod std_suite;
 mod stdnames;

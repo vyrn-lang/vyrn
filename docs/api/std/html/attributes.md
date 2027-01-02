@@ -38,7 +38,7 @@ A value an attribute can hold. `None` leaves the attribute out.
 ## bindAttr
 
 ```vyrn
-fn bindAttr<T>(out: modify Array<Attr>, name: consume String, value: T) -> Unit
+fn bindAttr<T: AttrText>(out: modify Array<Attr>, name: consume String, value: T) -> Unit
 ```
 
 Adds `name` with the text of `value` to `out`, or nothing if it has no text.

@@ -208,7 +208,7 @@ How far a line of `face` reaches above its baseline and below it, at `size`.
 ## Canvas.paint
 
 ```vyrn
-fn Canvas.paint<D>(self: Canvas, dev: D) -> Array<UInt32>
+fn Canvas.paint<D: Kernels>(self: Canvas, dev: D) -> Array<UInt32>
 ```
 
 The pixels, each `0xRRGGBB`, in rows of `wide`: a kernel of `dev` computes them.

@@ -1,0 +1,50 @@
+// Reads one tone from each format by the same two calls.
+import { readFileBytes } from "std/files"
+import { print } from "std/io"
+import { Sound, Source } from "std/sound"
+import { openMusic, readSound } from "std/sound/sound-files"
+import { farthest } from "./tones"
+
+fn main() -> Int64 {
+    for name in ["tone.ogg", "tone.mp3", "tone.flac"] {
+        let Ok(file) = readFileBytes(name) else {
+            return 1
+        }
+        let Ok(sound) = readSound(file.copy()) else {
+            return 2
+        }
+        // Two rows of 4,800 samples of four bytes.
+        match readSound(file.copy(), most: 38399) {
+            Ok(_) => print("read"),
+            Err(why) => print("\{why}"),
+        }
+        let Ok(opened) = openMusic(file) else {
+            return 3
+        }
+        let mut music = opened
+        let mut frames = 0
+        while true {
+            let piece = music.next()
+            if piece.length == 0 {
+                break
+            }
+            frames += piece.length / 2
+        }
+        let close = farthest(sound.right, 660.0, 0.25) < 0.04
+        print("\{name} \{sound.left.length} \{close} \{music.rate()} \{frames}")
+    }
+    let Ok(opened) = openMusic(Sound.mono(8000, [0.5, -0.5]).toWav(), again: true) else {
+        return 4
+    }
+    match readSound(Sound.mono(8000, [0.5, -0.5]).toWav(), most: 7) {
+        Ok(_) => print("read"),
+        Err(why) => print("\{why}"),
+    }
+    let mut short = opened
+    print("\{short.rate()} \{short.next().length} \{short.next().length}")
+    match readSound("a letter".bytes()) {
+        Ok(_) => print("read"),
+        Err(why) => print("\{why}"),
+    }
+    return 0
+}

@@ -71,7 +71,10 @@ next, says where it ends. `hostJoin` answers -1 for a job that trapped or that
 no worker took, and the program runs that job itself. A program with a
 `parallel` loop also imports `hostTurns(block, n, jobs, room, own) -> done` and `hostHalt() -> 0`,
 and exports `__vyrn_turns(block, from, to)`, which runs those turns of the loop in `block`.
-A host without threads answers 0 to `hostTurns`, and the loop runs in order. `vyrn run`, `serve`,
+A host without threads answers 0 to `hostTurns`, and the loop runs in order.
+A program that calls `beside` also imports `hostBeside(at, end) -> channel`, `hostLine() -> channel`,
+`hostSend(channel, at, end) -> sent`, `hostReceive(channel, wait) -> id` and `hostHangUp(channel) -> 0`.
+A host without threads answers 0 to `hostBeside`. `vyrn run`, `serve`,
 `test` and a native binary start up to `VYRN_WORKERS` threads, by default as
 many as the machine runs at once. A run that counts (`--profile`, `VYRN_FUEL`)
 starts none, and neither do the shim and a generator, which answer 1 worker.
@@ -577,6 +580,8 @@ takes the next connection. Startup refuses it, naming the call path, if `handle`
 state, through a call or a function value too. `main` runs once, and each instance
 starts from a copy of the memory it leaves, so state that `handle` only reads is the same in all of them.
 So the server needs about that much memory for each worker.
+The server's own numbers are the exception to this: each worker counts its own requests,
+and `metricsPage()` and `serverStats()` show one worker.
 Startup also refuses a program that, before it serves, leaves a file or a connection open or calls a C library, as `std/gpu` does, because a copy of the memory does not hold those. The run queue and the connections `fetch` keeps are each instance's own and do not count. Printing and file I/O do not block workers; each output
 line stays atomic.
 
@@ -693,6 +698,10 @@ an exported theorem by its statement and a protocol with the laws it states,
 and reads a parse, not a checked program. Output is byte-stable: every list is
 sorted, newlines are LF. The default output is `docs/api/`; `--std` documents
 the standard library.
+
+`index.md` lists the pages a run wrote. The next run removes those that no module has
+any more and says how many. A file the index does not list is your own: the run leaves
+it, and refuses, before it writes anything, to put a page in its place.
 
 `--verify` writes nothing and exits 1 if the output directory differs from what
 would be generated. CI runs `vyrn doc --std -o ../docs/api --verify`, so a
@@ -1362,6 +1371,8 @@ a dependency.
   promise of the result, settled when its task ends.
 - `vyrn-gpu.js`: runs kernels of `std/gpu` on the page's GPU through WebGPU. `wasi-min.js` loads it
   for a module that asks for a GPU. If the file or the GPU is missing, `Gpu.open()` is `None`.
+- `vyrn-sound.js`: the speakers of `std/sound/speakers`, and the worker that mixes for them.
+  `wasi-min.js` loads it for a module that plays sound.
 - `vyrn-dom.js`: applies the patch stream `std/html` computes in wasm.
 - `vyrn-nav.js`: soft navigation between server-rendered pages.
 - `vyrn-ui.js`: keys for `role="tablist"` and `role="menu"`, copy buttons (`data-copy`),

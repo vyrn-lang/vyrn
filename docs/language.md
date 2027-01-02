@@ -234,7 +234,7 @@ export fn sql(parts: Array<String>, holes: consume Array<Query>) -> Query { .. }
 | `Array<T, N>` | Fixed length `N`, inline. `[]` is an `Array<T, 0>` where one is expected. |
 | `BoundedArray<T, N>` | Up to `N` elements in the value itself, with a length and no heap. It has the interface of `Array<T>` for `push`, `pop`, `swapRemove`, `replace`, `[i]` and `for`; a `push` past `N` elements stops the program. A local whose elements pass the frame limit, `trap::FRAME_LIMIT`, is refused (`InlineTooLarge`). `SmallArray<T, N>` of `std/collections/small-array` starts in one and moves its elements to the heap past `N`. |
 
-- An array literal is the array its place expects. `let xs = [1, 2]` states no type, so the uses of `xs` in the body decide: it is an `Array<Int64>` where one needs a growable array, as `xs.push(3)`, `sum(xs)` for a parameter `Array<Int64>`, `return xs` and `xs = [1, 2, 3]` and `xs.map(f)` do, and an inline `Array<Int64, 2>`, with no allocation, where none does. `let mut out = []` takes its element from the first such use, `out.push(1)`, and is refused where none fixes one. The elements keep their own type: a use that needs an `Array<UInt8>` is refused, so annotate the `let`. Rows of several lengths, `[[1, 2], [3]]`, are growable (`examples/growable.vyrn`). Where a type with a `FromItems` impl is expected, the literal builds that type: `let s: Set<Int64> = [1, 2]` (`examples/arrayliterals.vyrn`).
+- An array literal is the array its place expects. `let xs = [1, 2]` states no type, so the uses of `xs` in the body decide: it is an `Array<Int64>` where one needs a growable array, as `xs.push(3)`, `sum(xs)` for a parameter `Array<Int64>`, `return xs` and `xs = [1, 2, 3]` and `xs.map(f)` do, and an inline `Array<Int64, 2>`, with no allocation, where none does. `let mut out = []` takes its element from the first such use, `out.push(1)`, and is refused where none fixes one. The elements keep their own type: a use that needs an `Array<UInt8>` is refused, so annotate the `let`. Rows of several lengths, `[[1, 2], [3]]`, are growable (`examples/growable.vyrn`). Where a type with a `FromItems` or a `FromArray` impl is expected, the literal builds that type: `let s: Set<Int64> = [1, 2]`, `let up: Vec3 = [0.0, 1.0, 0.0]` (`examples/arrayliterals.vyrn`).
 - `xs[i]` reads and `xs[i] = v` writes in place on a `mut` binding. The index is checked, and an out-of-range index traps.
 - `xs.length` is the element count.
 - `xs.push(v)` appends. `xs.pop()` answers `Option<T>`. `xs.swapRemove(i)` removes element `i` and moves the last one into its place. `xs.replace(i, v)` stores `v` at element `i` and answers the element it displaced, which the caller owns; an out-of-range `i` traps as `xs[i]` does.
@@ -463,7 +463,7 @@ fn step(x: Int64) -> Int64 where small(x) ==> small(value) {
 - `==` and `!=` between a constant and a value whose rule the constant fails are refused, because the answer never changes: ``a `Method` is never "get" (predicate `where value == "GET" || value == "POST"` is false), so this comparison is always `false` ``. The rule holds for every refinement type: `0 != p` for a `Port` too.
 - A union has no name of its own, so it has no constructor and no `?` form. An alias of one is transparent: `Open` and `Port | Age` assign to each other. A `where` over a union is refused, as over any non-scalar base.
 - A join decays to its base in every pass after the checker. So where a join meets a written union the boundary check runs, and a `let mut` binding of a join holds its base.
-- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. It names a type with its arguments too, and may take its own: `type Row = Array<Float32, 4>`, `type Vec<N: UInt32> = Array<Float32, N>` (`examples/shortnames.vyrn`). It names another alias too, but not itself, and not a type with a `where`. An alias of a record with arguments builds the record: after `type Names = Bag<String>`, `Names { .. }` is a `Bag<String>` and `Names.of(xs)` calls `Bag`'s `of`. An alias of a union with arguments is that union, with its methods. An alias of a number converts as the number does: after `type Id = Int64`, `Id(x)` is `Int64(x)`. No other alias has a constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
+- An alias without `where` is transparent: `type Id = Int64` names `Int64`, and each value assigns to the other. It names a type with its arguments too, and may take its own: `type Row = Array<Float32, 4>`, `type Vec<N: UInt32> = Array<Float32, N>` (`examples/shortnames.vyrn`). It names another alias too, but not itself, and not a type with a `where`. An alias of a record with arguments builds the record: after `type Names = Bag<String>`, `Names { .. }` is a `Bag<String>` and `Names.of(xs)` calls `Bag`'s `of`. Each argument the alias writes holds, so after `type Circle<T> = Ball<T, 2>` a `Circle { .. }` with a place of 3 numbers is refused. A message and a hover name such a type by its alias, `Circle<Float64>`. An alias of a union with arguments is that union, with its methods. An alias of a number converts as the number does: after `type Id = Int64`, `Id(x)` is `Int64(x)`. No other alias has a constructor. A distinct type is a refinement type, or a generic record applied to another argument (see Records). A record with one field is not distinct: it fits wherever a record with that one field is wanted.
 - A `String` type whose patterns no string matches, such as `"a^b"`, is refused at its declaration: no value of it exists.
 - A `String` type whose regular expression denotes a finite language is a finite string type. A pattern with an assertion is a regular language like any other, so it takes part in the proofs below. An interpolation whose holes are all finite types has a finite type too, and assigning it to a refinement type over `String` is proven by automaton containment at compile time, or refused with the key that escapes.
 
@@ -557,7 +557,7 @@ Waiting code runs the same on every engine. A `main` that waits is the first tas
 - `std/sockets` waits for sockets: `Connection.open(host, port)`, `c.read(most)`, `c.write(bytes)`, `Listener.open(host, port)` and `l.accept()` for TCP, `openPath(path)` for a Unix socket, `Datagrams` for UDP and `lookupHost(name)`. Each answers a `Result` whose error is a `NetError`. A read that a `timeout` cancels, or `c.readWithin(limit, most)`, leaves the connection and its bytes as they were. `c.directions()` gives the two directions to two tasks. `any Socket` holds a `Connection` or a `TlsConnection` of `std/tls`, and an import of `Socket` brings the methods of both. The release of a connection, a listener or a `Datagrams` closes it.
 - `connectWebSocket(url, headers)` from `std/web/websocket-client` opens a WebSocket and waits for its handshake: `Ok` of the `WebSocket` a server's `ws` function gets, or `Err` of a `FetchError`. An open socket is a task that runs, so the program does not end before `close`.
 - `runCommand(c)` from `std/process` starts a program and waits until it ends: `Ok` of a `CommandOutput` with its exit code and what it wrote, or `Err` of a `CommandError` (`CommandMissing`, `CommandDenied`, `CommandFailed`) where it did not start. No shell reads the arguments. A cancelled wait kills the program.
-- `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again.
+- `stopSignal()` from `std/process` waits until the program is asked to stop, by Ctrl+C or SIGTERM. While a task waits there, the request does not end the program; the next one does, unless a task waits again. A request that came for a wait that was cancelled goes to the next call.
 - What `print` wrote shows before the program waits, and after each wake.
 
 #### Tasks
@@ -673,6 +673,35 @@ fn squares(xs: Array<Int64>) -> Array<Int64> {
 - A trap is the one a sequential run reports: the first in the order of the elements.
 - `workers()` is the number of threads the host offers. `VYRN_WORKERS` sets it; the default is what the machine has. A browser page, a generator and a job itself have one, and then every call runs where it stands.
 
+#### A thread that stays
+
+`beside(body)` runs `body` on a thread of its own and returns a `Channel` to it. Each side sends values to the other:
+
+```vyrn
+import { beside, Channel } from "std/parallel"
+
+fn double(channel: Channel<Int64, Int64>) {
+    while let Some(n) = channel.wait() {
+        channel.send(n * 2)
+    }
+}
+
+fn twelve() -> Option<Int64> {
+    let Some(channel) = beside<Int64, Int64>(double) else {
+        return None
+    }
+    channel.send(6)
+    return channel.wait()
+}
+```
+
+- `send(x)` sends a copy and does not wait. It returns `false` if the other side is gone.
+- `next()` returns a value that has arrived, or `None`. `wait()` waits for one, and returns `None` if the other side is gone. The program's other tasks do not run while it waits.
+- A `Channel` that is released tells the other side that this one is gone. So `double` above returns once the program drops its channel. A thread that never returns ends with the program.
+- `body` may also call C libraries (`foreign`), which a job may not. It does not print and reads no file.
+- If the thread traps, the program traps at its next call on the channel, after it has received what the thread sent before.
+- `beside` returns `None` in a browser page and under `vyrn run --profile`.
+
 #### Parallel loops
 
 `parallel i in dev.lanes(n) { .. }` runs its body once for each `i` from 0 up to
@@ -781,8 +810,36 @@ A turn may not read a written array through a name from before the loop, as `row
 after `let row = rows[0]`, because another turn may write what it reads. Copy the
 element first: `let row = rows[0].copy()`.
 
-A loop inside another runs on a CPU only: an `await parallel` loop that a GPU may
-run and that holds another is refused.
+On a GPU, the turns of an inner loop run at once too, and a fixed array that the
+outer turn makes is memory they share. Here each block of 4,096 numbers gets a
+table of its own:
+
+```vyrn
+import { filled } from "std/arrays/fixed"
+import { Device } from "std/gpu"
+import { DeviceArray, Kernels } from "std/gpu/kernels"
+
+fn tables(dev: Device, xs: DeviceArray<Int32>, out: modify DeviceArray<Int32>) {
+    await parallel g in dev.lanes(xs.length / 4096) {
+        let mut seen: Array<Int32, 256> = filled(Int32(0))
+        parallel i in dev.lanes(4096) {
+            seen[Int64(xs[g * 4096 + i]) & 255] += 1
+        }
+        parallel i in dev.lanes(256) {
+            out[g * 256 + i] = seen[i]
+        }
+    }
+}
+```
+
+The inner loops wait for nothing outside the turn, so they have no `await`. The
+rules for a write are the ones above: a turn writes its own elements or adds to a
+total. A parallel loop inside an inner one runs its turns in order on a GPU.
+Inner loops of this kind are faster on a GPU if the outer loop has up to about a
+thousand turns. With more, `for` inside is faster (`docs/design/devices.md`).
+`vyrn check` refuses an inner loop that a GPU may run if it reads an element
+through a name from before it, as `row` after `let row = kept[g]`. Write
+`let row = kept[g].copy()` instead.
 
 The threads read and write the arrays where they are. The loop runs its first
 turns on the thread that reached it, to see how long they take, and wakes other
@@ -824,7 +881,7 @@ writes no state by its name, and a function may not be lent state as `modify` if
 array of the function's own and store it afterwards.
 
 The arrays the loop reads and writes are copied to the GPU, and those it writes
-are copied back. A `DeviceArray` the loop reads is there already. Outside a kernel `await a.get(i)`
+are copied back. A `DeviceArray` the loop reads is there already, and one it writes stays there. Outside a kernel `await a.get(i)`
 reads one of its elements and `await a.toArray()` all, and `a[i]` is refused. A turn may do
 what a function passed to `dev.fill` may, so it allocates nothing, and the
 elements it reads and writes are integers, `Bool` or, on a
@@ -929,7 +986,7 @@ fn area(width: Int64, height: Int64) -> Int64 {
 - A type's own functions live in an `impl T { .. }` block in the module that declares `T`, or for a type the compiler supplies the std module that declares it `intrinsic type` (`ArrayN` and `BoundedArray` have the home of `Array`). A function whose first parameter is `self` is a method, called `x.f(a)`; any other is static, called `T.f(a)`: `Int64.parse(s)`, `Point.origin()`. A generic type may write its arguments, `Row<Int64, 4>.width()`, for a function whose arguments do not fix them (`examples/typefunctions.vyrn`). Neither needs an import. `T.f(x, a)` calls a method too, and `x::T.f(a)` names the block.
 - `x.f(a)` reaches only a function of `x`'s type's blocks or a member of a protocol the calling module sees, never a plain function: write `f(x, a)`. A generic receiver reaches only its bounds' members.
 - Two functions of one name in the blocks of one type, an `impl T` outside the module that declares `T`, and a method named like a field of `T` are refused.
-- `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred. `x.f<T>(..)` writes the parameters that the type of `x` does not give, for a function of its `impl` block; a protocol's member and a built-in one take none.
+- `f<T>(..)` passes type arguments explicitly. A partial list is legal; the rest are inferred. `x.f<T>(..)` writes the parameters that the type of `x` does not give, for a function of its `impl` block and for a protocol's member, as in `dev.sort<Asc<Person, age>>(people)`. A built-in member takes none.
 - An argument may have its parameter's name: `connect(host: "a", port: 80)`. Arguments with names come after those without, in any order, and run in the order they are written, as the fields of a record do. A default between two given arguments may be left out where it is a number or a `Bool`: `f(1, last: 2)`. The names are those of the declaration the call is checked against: for a protocol's member the protocol's, not the impl's. A name no parameter has, one given twice and a parameter with no argument are refused. A function value, a constructor and an annotation take no names (`site/guide/argument-names.vyrn`).
 - A parameter may have a default, `fn connect(host: String, port: Int64 = 80)`, and a call may leave out its last arguments: `connect("a")`. The default is an expression of the function's own module. It runs at each call that leaves the argument out, after the arguments before it, and may read them: `path: String = "/\{port}"`. A `where` clause comes before it, `n: Int64 where value > 0 = 4`, and checks it. Every parameter after one with a default has a default, and a `modify` parameter has none. A type's own functions and std's take defaults too (`s.slice(3)`); an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one do not. A call that leaves an argument out has the clauses of the call that writes it, except that an implication or an `all(..)` in the result's clause is a fact of the caller only where each default left out is a number or a `Bool`. As a value the function takes every argument (`examples/defaults.vyrn`).
 - `mut fn` declares that a function changes state. Nothing checks it; `std/web/graphql` reads it to tell a mutation from a query.
@@ -953,7 +1010,7 @@ The words are the ones a `fn` parameter's bound uses ([Function types](#function
 - A function without the clause has the effects its body has, and nothing is checked.
 - A call of a `fn` parameter with no bound of its own counts what every function of that type in the program does. So `fn f(g: fn(Int64) -> Int64, n: Int64) -> Int64 effects trap { return g(n) }` is accepted in one program and refused in another. A bound on `g`, `g: fn(Int64) -> Int64 effects trap`, makes the clause hold in every program, and each call of `f` is then checked against it. A library should state the bound.
 - A generic function is checked at each type the program uses it with, and the first type that does more is reported.
-- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU. `lane` is the effect of reading what a device holds, as `a[i]` of a `DeviceArray` does. Only a function given to a parameter whose bound has `lane`, as `fill`'s has, and a turn of an `await parallel` loop may have it: `main`, a `test`, an `export extern fn` and the first value of module state may not.
+- A failed check, such as an index out of bounds, is no effect. `unbounded` is the effect of a loop with no bound and of recursion. `device` is the effect of work that a GPU does if the program has one, otherwise the CPU. `lane` is the effect of reading or writing what a device holds, as `a[i]` and `a[i] = x` of a `DeviceArray` do. Only a function given to a parameter whose bound has `lane`, as `fill`'s has, and a turn of an `await parallel` loop may have it: `main`, a `test`, an `export extern fn` and the first value of module state may not.
 - A method, an `export extern fn` and a protocol's member take the clause too. An `extern fn` of the host does not, and one of a library takes `effects waits` alone (C libraries, below).
 - A protocol's member with the clause, `fn score(self) -> Int64 effects pure`, limits the member of every impl. An impl needs no clause of its own, and one it writes may allow less, never more. An impl that does more is refused at its own function: `` `Places.place` has effects of at most `alloc`, `trap`, `unbounded` in every impl, and `Loud.place` also has `write-output` ``.
 - A default argument runs at the call, so its effects are the caller's.
@@ -1091,7 +1148,7 @@ fn nameOf(u: consume User) -> String {
 ## Failure
 
 - `expr?` resolves through `Fallible`: it yields the operand's success payload, or returns its failure from the enclosing function. The function's result type implements `Fallible` too, with a `Failure` the operand's is assignable to, and its `fail` builds the returned value. The failure itself is never converted.
-- `Option` and `Result` implement `Fallible` in `std/option` and `std/result`: `Some` and `Ok` succeed, `None` fails with `Unit` and `Err(e)` with `e`. So `?` on a `Result<T, E>` in a function that returns `Result<U, E>` returns its `Err`, and `?` on an `Option` in a function that returns `Result` is refused. A `Unit` failure has no value to hand on, so it goes only into a result whose failing variant carries nothing.
+- `Option` and `Result` implement `Fallible` in `std/option` and `std/result`: `Some` and `Ok` succeed, `None` fails with `Unit` and `Err(e)` with `e`. So `?` on a `Result<T, E>` in a function that returns `Result<U, E>` returns its `Err`. The function may also return a wider failure, such as a union that `E` is one case of, and then the `Err` holds `e` as that type. A `?` on an `Option` in a function that returns `Result` is refused. A `Unit` failure has no value to hand on, so it goes only into a result whose failing variant carries nothing.
 - A call whose failure nothing reads is refused. A statement or a `match` arm used as one that yields a `Result`, or a value of any type whose `Fallible` failure is not `Unit`, is written with `?`, matched, or bound to `_` to say it is ignored: `let _ = removeFile(tmp)`. An `Option` carries no failure, so `m.remove(k)` stands alone.
 - `a ?? b` yields `a`'s success payload, or `b`. It works on `Option` and `Result`, and `b` may be `panic(..)`.
 - `panic(msg)`, imported from `std/assert`, ends the program with `error: msg (file:line)` on standard error and exit code 1. It is for a case that cannot happen. Nothing unwinds and nothing catches a panic.
@@ -1189,6 +1246,7 @@ fn label<T: Pretty>(x: T) -> String {
 - A bound may fix its protocol's associated types: `fn scale<V: Mul<Other = K, Output = V>, K>(v: V, k: K) -> V { return v * k }` scales any `V` by its own `K`. One the bound leaves out is its default. A bound fixes a type of any protocol, a program's own included, by the name the protocol declares, and the same name in a protocol it requires: `V: AddAssign<Other = K>` grants `Add<Other = K>`. The argument's impl must fix each type to the same one; a caller's own parameter must carry a bound that does. A parameter only a bound names is solved from that impl: `fn first<S: Source<Item = T>, T>(s: S) -> T`. Two bounds of one protocol are told apart by the operand (`examples/twotypes.vyrn`). A theorem takes no member and no law from such a bound.
 - A type may have several impls of one protocol whose members take different operands: `impl Mul for Mat` with `fn mul(self, other: Mat) -> Mat` and another with `fn mul(self, v: Vec3) -> Vec3`. The operand's type picks the impl, in `m * v` and in `m.mul(v)`. A literal whose own type no impl takes picks the one operand type that holds it: `x * 300` runs the impl by `Int32` beside one by `UInt8`. Where two hold it, as both hold `2`, the call is refused and names them, whichever order they are written in. Two impls that take one operand type, and an impl whose operand is a type parameter beside another, are refused. A projection has one impl per type.
 - A protocol may declare an associated type, `type Output`, that each impl fixes: `type Output = Int64`. A method signature names it, and an impl whose member names it fixes it by that member: `fn success(self) -> Int64` fixes `Output` to `Int64`. An impl fixes it once: a member that names it with another type than the `type` line or an earlier member is refused (`compiler/vyrn-cli/tests/check/a_member_holds_the_associated_type_its_impl_binds.vyrn`, `an_impl_fixes_an_associated_type_once.vyrn`).
+- An associated type may be a constant of an integer type, `type Size: UInt32`, which a signature uses as a size: `fn middle(self) -> Array<Number, Size>`. An impl fixes it by a member or by `type Size = 2`, and a bound fixes it or reads it by a name: `fn size<S: Shape<Size = N>, N: UInt32>(s: S) -> Int64 { return Int64(N) }` (`examples/protocolsizes.vyrn`).
 - A protocol may declare an associated constant, `let SIZE: Int64`, and each impl binds it with a value: `let SIZE: Int64 = 16`. The value folds at compile time to an integer that fits the type the protocol declares, which is an integer type. An impl that leaves one unbound, or binds one the protocol does not declare, is refused.
 - A function with a parameter `B: Block` may write `B.SIZE` as a type's constant argument: `fn pad<B: Block>(b: B) -> SmallArray<UInt8, B.SIZE>`. A call takes the value the impl of `B`'s solution binds, and the instance it builds is checked as a written `SmallArray<UInt8, 16>` is. `B.SIZE` is a constant like `N`, so `SmallArray<UInt8, B.SIZE + 1>` is written as `SmallArray<UInt8, N + 1>` is. A body reads `B.SIZE` as an `Int64` value, as it reads `N`. A caller with its own parameter `C: Block` satisfies the bound and passes `C.SIZE` on: `fn outer<C: Block>(c: C)` may call `pad(c)` and name `SmallArray<UInt8, C.SIZE>`.
 - A refinement type's home may implement a protocol for it. Dispatch is static, by the type the checker gives the value, so a `Port` renders by its own `impl Show` and an `Int64` by `Int64`'s.
@@ -1250,6 +1308,7 @@ An impl of `MustUse`, `Owned` or `Copy` is declared in the module that declares 
 | `NegAssign`, `BitNotAssign` | `fn negAssign(modify self)`, `bitNotAssign` | `-a` and `~a` in place, on a temporary. |
 | `FromString` | `fn fromString(s: consume String) -> Self` | A string literal where a type that implements it is expected: an annotated `let`, an argument, a return value, a record field, an element. `let n: Name = "x"` is `Name.fromString("x")`, which owns the literal. A literal expected as a type parameter `T: FromString` is a `T`, and each instance calls its own impl member, as `T.fromString("x")` does. An operand of `+`, an interpolated literal and a literal typed by nothing stay `String`. A member whose body is `return s` builds nothing, so its literal costs no call: `std/strings` implements it so for `String`. |
 | `FromItems` | `type Item`, `fn fromItems<N: UInt32>(items: consume Array<Item, N>) -> Self` | An array literal where a type that implements it is expected. `let s: Set<Int64> = [1, 2]` calls `Set`'s `fromItems` with an inline array, which allocates nothing, and each element is expected to be an `Item`. `std/collections/set` implements it for `Set`. An array type builds its literals itself. |
+| `FromArray` | `type Items`, `fn fromArray(items: consume Items) -> Self` | An array literal where a type that takes one length is expected: with `type Items = Array<T, N>` for a `Vec<T, N>`, `let p: Vec2 = [1.0, 2.0]` builds one and three numbers are refused. `std/graphics/vector` implements it for `Vec`. |
 | `FromNat` | `fn fromNat(n: Nat) -> Self` | An integer literal where a type that implements it is expected, and an operand of an operator whose other operand has that type: `oddSum(k) + 1`. `Nat` is std/logic's. `std/types/builtins` implements it for the numbers, whose literals are typed as before; a program implements it only for a type that itself exists only in proofs, because a run-time natural number does not exist. |
 | `Bytes` | `fn bytes(self) -> Array<UInt8> where value.length == self.byteLength`, `fn byteLength(self) -> Int64` | The byte view of a `String`: `bytes(s)` and `s.byteLength`, and a clause's `byteLength` is a length as `length` is. `std/types/builtins` implements it for `String`; on a user type `s.bytes()` calls its member, and `x.byteLength` is not read through it. |
 | `Length` | `fn length(self) -> Int64` | `x.length` on a user type, which then has no field `length`. A member's result clause states what callers know, `where value == self.data.length`, and is what a clause's `x.length` reads. |
@@ -1301,7 +1360,7 @@ impl Index for Window {
 // w[2] reads self.data[self.start + 2] in place
 ```
 
-- A type's own `impl` may have projections too, without a protocol. They only read: `fn parts(self) -> read Parts { return self.inner }` in `impl Model` lends the parts, so `m.parts().names[0]` and `for n in m.parts().names` copy nothing, and `inner` stays private. A name that a prelude protocol projects, such as `at`, belongs in an `impl` of that protocol.
+- A type's own `impl` may have projections too, without a protocol. `fn parts(self) -> read Parts { return self.inner }` in `impl Model` lends the parts to read, so `m.parts().names[0]` and `for n in m.parts().names` copy nothing, and `inner` stays private. A name that a prelude protocol projects, such as `at`, belongs in an `impl` of that protocol. One that may be changed too is a named part, below.
 - The body of a projection may read the type parameters of its impl, as `N` in `impl<T, N: UInt32> Index for Ring<T, N>` (`examples/sizedplaces.vyrn`).
 - A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
 - The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.
@@ -1314,6 +1373,27 @@ impl Index for Window {
 - `atSet` may change `self` before its `return`, so a container may add a missing key when it is written, and `c[k].push(v)` works on it.
 - A result `-> read Option<T>` whose body tests for a miss is optional, and needs a name of its own. It is consumed only by `if let Some(v) = x.tryAt(h) { .. } else { .. }`, which reads the element in place on a hit and builds no `Option`.
 - A protocol may declare a projection requirement; the impl satisfies it with a projection of the same name, receiver and signature.
+
+### Named parts
+
+A function of an `impl` of a type, with no protocol, may give a place inside `self`. It is a named part of the type, read and changed as a field is:
+
+```vyrn
+type Point<T, N: UInt32> = { parts: Array<T, N> }
+
+impl<T, N: UInt32> Point<T, N> {
+    fn x(modify self) -> modify T {
+        return self.parts[0]
+    }
+}
+// p.x reads self.parts[0] in place, and p.x = 4.0 writes it.
+```
+
+- It takes `modify self` alone, gives `-> modify T`, and its body is one `return` of a field or an element of `self`. It may go through another named part.
+- It is written without parentheses, and a value held without `mut` is read only.
+- Its name is that of no field. Another `impl` of the type may add parts with other names.
+- It reads as the module that wrote it, so its place may be a private field.
+- A part of an array with a size exists if the array is long enough: `p.z` of a `Point<Float32, 2>` is refused when the program is checked (`examples/namedparts.vyrn`).
 
 ## Modules and imports
 
@@ -1529,7 +1609,7 @@ The declaration is what the program trusts, so a function or a C type is never e
 | `Option<String>` | the same, and `None` is `NULL` |
 | `Array<T>` of a number | two arguments, `const T*` and the number of elements |
 | `modify Array<T>` | two arguments, `T*` and the number of elements. C writes in place and cannot change the length |
-| `modify` of a scalar | `T*`, read and written |
+| `modify` of a scalar | `T*`, read and written: one value in a place of its own, also for `xs[0]`. C that writes more writes over other memory, so lend it the array |
 | `T`, a C type | `T*`, never `NULL` |
 | `Option<T>` | `T*`, and `None` is `NULL` |
 | `modify T`, `modify Option<T>` | `T**` |
@@ -1550,8 +1630,8 @@ C has no form for an `Option` of a number, a `Result`, another array as a result
 - C may keep a function pointer or call it from another thread, and no declaration shows it. Such a call ends the program with a message. So does a `NULL` for a parameter that is no `Option`.
 - `extern "shapes" type color = { r: UInt8, g: UInt8, b: UInt8, a: UInt8 }` declares a record that C has too, the struct `color`. Its fields are integers, `Float32`, `Float64`, `Bool`, a fixed array of these, and a C record declared above it. They keep the order they are written in, as in C, so an array of them is C's array and crosses without a copy. clang refuses, at the record's line, a field of another name, type or place and a struct with more fields. In Vyrn it is a record as any other: a literal builds it, its fields are read and written, and `==`, `print`, `toJson` and a map's key take it. Only a module that says `export extern "shapes" type` gives it to others.
 - A C record fits no other record, and no other record fits it, even one with the same fields: a record of Vyrn has its fields in the order that takes the least memory (`compiler/vyrn-cli/tests/check/a_record_of_c_fits_no_other_record.vyrn`). Build the one from the fields of the other.
-- A call holds its thread, so other tasks wait. Its effect is `foreign`: `std/parallel` and a generator refuse it.
-- `extern "work" fn compress(data: Array<UInt8>) -> Int64 effects waits` makes each call on another thread. The call waits, so it is written `await compress(data)`, other tasks run meanwhile, and `both` runs two such calls at once. It costs about 25 microseconds more than a direct call, so it is for a function that takes longer than that.
+- A call holds its thread, so other tasks wait. Its effect is `foreign`: a job of `std/parallel` and a generator refuse it, and a thread of `beside` may make it. One thread at a time is in a C library, so a long call holds up other calls of the same library alone.
+- `extern "work" fn compress(data: Array<UInt8>) -> Int64 effects waits` makes each call on another thread. The call waits, so it is written `await compress(data)`, other tasks run meanwhile, and `both` runs two such calls at once. It costs about 25 microseconds more than a direct call, so it is for a function that takes longer than that. `errno` crosses with the call, there and back. What else C keeps for a thread, such as the text of `dlerror`, does not: read it in a C function of the project that makes both calls.
 - The function that waits keeps what it lends until the call ends: a `modify` argument is written nowhere else, and module state is passed as a `.copy()`. Nothing can stop a library, so a task cancelled during the call ends when the call does, and a program that ends waits for it in `vyrn run`.
 - Such a function takes no function parameter. Calls of one library may then run at the same time, and from different threads. C cannot say whether it allows that, so read its documentation before you write the clause.
 - `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.

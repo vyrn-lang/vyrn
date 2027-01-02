@@ -7,8 +7,8 @@ away.
 import { hashPassword, verifyPassword } from "std/password"
 
 fn main() -> Int64 {
-    let stored = hashPassword("correct horse")
-    return if verifyPassword("correct horse", stored) { 0 } else { 1 }
+    let stored = await hashPassword("correct horse")
+    return if await verifyPassword("correct horse", stored) { 0 } else { 1 }
 }
 ```
 
@@ -16,18 +16,21 @@ The hash is Argon2id (RFC 9106), written as the `$argon2id$..` text other
 libraries read and write. It names its own cost and salt, so a program that
 raises the cost still verifies the passwords it stored before.
 
+Hashing waits, so a server answers other requests meanwhile. The hashes of a program
+run one after another: limit how many logins one address may send.
+
 ## HashMemory
 
 ```vyrn
-type HashMemory = Int64 where 8 <= value && value <= 2000000
+type HashMemory = Int64 where 8 <= value && value <= 1048576
 ```
 
-The memory a hash fills, in KiB.
+The memory a hash fills, in KiB: at most 1 GiB.
 
 ## HashPasses
 
 ```vyrn
-type HashPasses = Int64 where 1 <= value && value <= 1000000
+type HashPasses = Int64 where 1 <= value && value <= 524288
 ```
 
 How often a hash fills its memory.
@@ -38,7 +41,8 @@ How often a hash fills its memory.
 type HashCost = { memory: HashMemory, passes: HashPasses }
 ```
 
-The work one hash takes, for the server and for each guess of an attacker.
+The work one hash takes, for the server and for each guess of an attacker. It fills
+at most 4 GiB in all, which is libsodium's "sensitive" cost and takes seconds.
 
 ## hashCost
 

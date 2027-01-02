@@ -1,0 +1,40 @@
+import { print } from "std/io"
+import { Duration } from "std/time/duration"
+import { runningTask, settled, sleep, stopTask } from "std/task"
+
+let mut first = 0
+
+/// Stops itself in its first step or in a later one: the values it holds stay until its next wait.
+fn itself(late: Bool, held: consume Array<Int64>) -> Int64 {
+    if late {
+        await sleep(Duration.millis(1))
+    }
+    stopTask(runningTask())
+    let other = Array.filled(40, 7)
+    print("still here with \{held[39]} and \{other[39]}")
+    await sleep(Duration.seconds(3600))
+    print("no")
+    return held[0]
+}
+
+fn child() -> Int64 {
+    stopTask(first)
+    await sleep(Duration.millis(1))
+    return 4
+}
+
+/// Is stopped by the task it is starting.
+fn parent() -> Int64 {
+    first = runningTask()
+    let t = fork child()
+    print("after the fork")
+    return await settled(t) ?? 5
+}
+
+fn main() -> Int64 {
+    for late in [false, true] {
+        print("\{await settled(fork itself(late, Array.filled(40, 5)))}")
+    }
+    print("\{await settled(fork parent())}")
+    return 0
+}

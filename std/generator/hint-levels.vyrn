@@ -68,12 +68,15 @@ export fn noPolicy() -> HintPolicy {
 /// Reads a policy from the top-level `key` of `configText`.
 ///
 /// `Ok(noPolicy())` when the key is absent. `Err` when the document does not
-/// parse, the key is not an object of strings, or a level is not `off`,
+/// parse or is no object, the key is not an object of strings, or a level is not `off`,
 /// `warning` or `error`.
 export fn policyOf(configText: String, key: String) -> Result<HintPolicy, String> {
     let doc = parseJson(configText)?
     let mut found = false
     let mut section: Json = JNull
+    if isObject(doc) == false {
+        return Err("the document is not an object, so it can hold no `\{key}`")
+    }
     let top = fieldsOf(doc)
     for f in top {
         if f.key == key {
@@ -274,15 +277,16 @@ export fn unusedWaivers(p: HintPolicy, src: String, findings: Array<Finding>) ->
     let mut i = 0
     while i <= n {
         if i == n || src[i] == '\n' {
-            let code = waiverCode(src.substring(start, i))
-            if code != "" && covers(p, findings, code, lineNo) == false {
-                out.push(Finding {
-                    code: "hint/unused-waiver",
-                    dflt: Warning,
-                    line: lineNo,
-                    col: 0,
-                    message: "`vyrn-ignore \{code}` waives nothing here \u{2014} the finding it covered is gone, so the marker now misleads; delete it",
-                })
+            for code in waiverCodes(src.substring(start, i)) {
+                if covers(p, findings, code, lineNo) == false {
+                    out.push(Finding {
+                        code: "hint/unused-waiver",
+                        dflt: Warning,
+                        line: lineNo,
+                        col: 0,
+                        message: "`vyrn-ignore \{code}` waives nothing here \u{2014} the finding it covered is gone, so the marker now misleads; delete it",
+                    })
+                }
             }
             lineNo = lineNo + 1
             start = i + 1
@@ -305,8 +309,9 @@ fn covers(p: HintPolicy, findings: Array<Finding>, code: String, line: Int64) ->
     return false
 }
 
-/// The code of the first `vyrn-ignore <code>` marker on `line`, or `""`.
-fn waiverCode(line: String) -> String {
+/// The code of each `vyrn-ignore <code>` marker on `line`, in order.
+fn waiverCodes(line: String) -> Array<String> {
+    let mut out: Array<String> = []
     let marker = "vyrn-ignore "
     let n = line.byteLength
     let m = marker.byteLength
@@ -323,12 +328,12 @@ fn waiverCode(line: String) -> String {
                 e = e + 1
             }
             if e > i + m {
-                return line.substring(i + m, e)
+                out.push(line.substring(i + m, e))
             }
         }
         i = i + 1
     }
-    return ""
+    return out
 }
 
 /// Whether the byte at `at` could continue a rule code.
@@ -418,6 +423,9 @@ test "a malformed config is refused, never a silent no-op" {
     assert(refusal("{\"hints\": {\"a/b\": \"loud\"}}").contains("`hints.a/b` is \"loud\""))
     assert(refusal("{\"hints\": {\"a/b\": 1}}").contains("a level is `off`"))
     assert(refusal("{\"hints\": [1]}").contains("not an object of rule levels"))
+    for text in ["[]", "1", "null", "\"hints\""] {
+        assert(refusal(text).contains("is not an object"))
+    }
 }
 
 /// The text of the one report `p` lets `code` at `line`, `col` earn in `src`,
@@ -461,6 +469,15 @@ test "a marker is unused unless a finding of its code that is on sits on its lin
         message: "m",
     }]
     assertEq(unusedWaivers(noPolicy(), src, elsewhere)[0].code, "hint/unused-waiver")
+}
+
+test "each marker of a line is judged" {
+    let src = "x // vyrn-ignore a/b vyrn-ignore c/d\n"
+    let at: Array<Finding> = [Finding { code: "a/b", dflt: Warning, line: 1, col: 1, message: "m" }]
+    let unused = unusedWaivers(noPolicy(), src, at)
+    assertEq(unused.length, 1)
+    assert(unused[0].message.contains("c/d"))
+    assertEq(unusedWaivers(noPolicy(), src, []).length, 2)
 }
 
 test "a waiver on the line, or the line above, drops that one report" {

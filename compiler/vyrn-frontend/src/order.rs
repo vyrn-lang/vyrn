@@ -622,6 +622,35 @@ pub fn name(program: &mut Program) -> Vec<(usize, Rule)> {
             param_orders.insert(f.name.to_string(), written);
         }
     }
+    // So are those of a protocol's member, in its signature and in each impl's.
+    // An operand's type is part of the member's name ([`ImplBlock::member`]).
+    let mut renamed: QuickMap<String, String> = QuickMap::default();
+    for i in program.impls.iter_mut() {
+        let named = |i: &crate::ast::ImplBlock| -> Vec<Option<String>> {
+            i.methods.iter().map(|m| i.member(&m.name)).collect()
+        };
+        let before = named(i);
+        for f in i.methods.iter_mut().chain(&mut i.places) {
+            let b = f.type_bounds.clone();
+            crate::ctor::each_type_of(f, &mut |t, line| each(t, line, &|p| orders(&b, p)));
+        }
+        let moved = before.into_iter().zip(named(i));
+        renamed.extend(moved.filter_map(|(a, b)| a.zip(b).filter(|(a, b)| a != b)));
+    }
+    for f in program.functions.iter_mut() {
+        if let Some(to) = renamed.get(&*f.name) {
+            if let Some(o) = param_orders.remove(&*f.name) {
+                param_orders.insert(to.clone(), o);
+            }
+            f.name = to.as_str().into();
+        }
+    }
+    for m in (program.protocols.iter_mut()).flat_map(|p| &mut p.methods) {
+        let (b, line) = (m.type_bounds.clone(), m.line);
+        for t in m.types_mut() {
+            crate::types::walk_type_mut(t, &mut |t| each(t, line, &|p| orders(&b, p)));
+        }
+    }
     crate::ctor::each_written_type(program, &mut |t, line| each(t, line, &|_| false));
     program.param_orders = param_orders;
     refused

@@ -6,11 +6,9 @@
 
 import { assert, assertEq } from "std/assert"
 import { Big, ByteWriter } from "std/binary"
-import { readUIntBig } from "std/bytes"
-import { Damaged, InflateError, TooLarge, crc32, deflate, inflate } from "std/compression/deflate"
-
-/// A picture: `high` rows of `wide` pixels `0xAARRGGBB`, from the top.
-export type Png = { export wide: Int64, export high: Int64, export pixels: Array<UInt32> }
+import { Damaged, TooLarge, readUIntBig } from "std/bytes"
+import { adler32, crc32, deflate, unzlib } from "std/compression/deflate"
+import { Image, ImageError } from "std/graphics/image"
 
 fn signature() -> Array<UInt8> { return [137, 80, 78, 71, 13, 10, 26, 10] }
 
@@ -99,22 +97,35 @@ fn unfilter(raw: modify Array<UInt8>, at: Int64, len: Int64, back: Int64, first:
     if kind > 4 {
         return false
     }
-    if kind == 0 {
-        return true
+    // The three common filters have loops of their own, which read nothing they do not need.
+    let end = at + 1 + len
+    match kind {
+        0 => {}
+        1 => {
+            for i in at + 1 + back..end {
+                raw[i] = UInt8(Int64(raw[i]) + Int64(raw[i - back]) & 255)
+            }
+        }
+        2 => {
+            for i in at + 1..if first { at + 1 } else { end } {
+                raw[i] = UInt8(Int64(raw[i]) + Int64(raw[i - len - 1]) & 255)
+            }
+        }
+        _ => unfilterBoth(raw, at, len, back, first),
     }
+    return true
+}
+
+/// Undoes the filters 3 and 4, which look at the left and above.
+fn unfilterBoth(raw: modify Array<UInt8>, at: Int64, len: Int64, back: Int64, first: Bool) {
+    let mean = raw[at] == 3
     for i in at + 1..at + 1 + len {
         let left = if i - back > at { Int64(raw[i - back]) } else { 0 }
         let up = if first { 0 } else { Int64(raw[i - len - 1]) }
         let corner = if first || i - back <= at { 0 } else { Int64(raw[i - back - len - 1]) }
-        let add = match kind {
-            1 => left,
-            2 => up,
-            3 => (left + up) / 2,
-            _ => guess(left, up, corner),
-        }
+        let add = if mean { (left + up) / 2 } else { guess(left, up, corner) }
         raw[i] = UInt8(Int64(raw[i]) + add & 255)
     }
-    return true
 }
 
 /// The part `n` of the row after `at`, as it stands, of 16 bits the upper 8.
@@ -178,7 +189,7 @@ fn cleared(raw: Array<UInt8>, at: Int64, n: Int64, head: Head, side: Side) -> Bo
 export fn readPng(
     data: Array<UInt8>,
     most: Int64 where value >= 0 = 67108864,
-) -> Result<Png, InflateError> {
+) -> Result<Image, ImageError> {
     let start = signature()
     if data.length < 8 || data.slice(0, 8) != start {
         return Err(Damaged)
@@ -239,7 +250,7 @@ export fn readPng(
     return unpacked(of, packed, side)
 }
 
-fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Png, InflateError> {
+fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Image, ImageError> {
     let mut size = 0
     for p in passesOf(head) {
         let wide = steps(head.wide, p.x, p.right)
@@ -247,11 +258,9 @@ fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Png, Inflate
             size += (head.row(wide) + 1) * steps(head.high, p.y, p.down)
         }
     }
-    // Two bytes of zlib's come before the data, and its checksum after.
-    if packed.length < 2 || packed[0] & 15 != 8 {
-        return Err(Damaged)
-    }
-    let mut raw = inflate(packed.slice(2, packed.length), size)?
+    // Data for more rows than the head states is damage: the picture itself is not too large.
+    let Ok(stated) = unzlib(packed, size) else { return Err(Damaged) }
+    let mut raw = stated
     if raw.length != size {
         return Err(Damaged)
     }
@@ -260,6 +269,8 @@ fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Png, Inflate
         pixels.push(0)
     }
     let back = if head.row(1) > 1 { head.row(1) } else { 1 }
+    // Most files have three or four colors of 8 bits, and no color that is clear.
+    let plain = head.depth == 8 && head.color & 3 == 2 && side.clear.length == 0
     let mut at = 0
     for p in passesOf(head) {
         let wide = steps(head.wide, p.x, p.right)
@@ -268,14 +279,24 @@ fn unpacked(head: Head, packed: Array<UInt8>, side: Side) -> Result<Png, Inflate
             if !unfilter(raw, at, len, back, y == 0) {
                 return Err(Damaged)
             }
-            for x in 0..wide {
+            if plain {
+                for x in 0..wide {
+                    let i = at + 1 + x * back
+                    pixels[(p.y + y * p.down) * head.wide + p.x + x * p.right] =
+                        (if back == 4 { UInt32(raw[i + 3]) << 24 } else { 0xff00_0000 })
+                            | UInt32(raw[i]) << 16
+                            | UInt32(raw[i + 1]) << 8
+                            | UInt32(raw[i + 2])
+                }
+            }
+            for x in 0..if plain { 0 } else { wide } {
                 let Some(color) = pixelAt(raw, at + 1, x, head, side) else { return Err(Damaged) }
                 pixels[(p.y + y * p.down) * head.wide + p.x + x * p.right] = color
             }
             at += len + 1
         }
     }
-    return Ok(Png { wide: head.wide, high: head.high, pixels: pixels })
+    return Ok(Image { wide: head.wide, high: head.high, pixels: pixels })
 }
 
 fn writeChunk(out: modify ByteWriter, name: UInt32, body: Array<UInt8>) {
@@ -297,8 +318,6 @@ export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UIn
     head.writeBytes([8, 6, 0, 0, 0])
     // Each part as its difference to the pixel on the left, which packs well.
     let mut raw: Array<UInt8> = []
-    let mut a = 1
-    let mut b = 0
     for y in 0..high {
         raw.push(1)
         let mut left: UInt32 = 0
@@ -312,14 +331,10 @@ export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UIn
             left = v
         }
     }
-    for v in raw {
-        a = (a + Int64(v)) % 65521
-        b = (b + a) % 65521
-    }
     let mut packed = ByteWriter.of(Big)
     packed.writeBytes([0x78, 0x01])
     packed.writeBytes(deflate(raw))
-    packed.write(UInt32(b << 16 | a))
+    packed.write(UInt32(adler32(raw)))
     let mut out = ByteWriter.of(Big)
     out.writeBytes(signature())
     writeChunk(out, 0x4948_4452, head.bytes)
@@ -341,16 +356,51 @@ test "a picture comes back as it was written" {
     assertEq(back.pixels, pixels)
 }
 
+test "a picture whose data has another checksum or header is refused" {
+    // The bytes of the pixels' zlib form: its header and its checksum.
+    for (at, v) in [(0, 9), (1, 2), (-4, 1)] {
+        let file = png([1, 2, 3, 4], 2)
+        let len = wordAt(file, 33)
+        let mut packed = file.slice(41, 41 + len)
+        let i = if at < 0 { len + at } else { at }
+        packed[i] = packed[i] ^ UInt8(v)
+        let mut bent = ByteWriter.of(Big)
+        bent.writeBytes(file.slice(0, 33))
+        writeChunk(bent, 0x4944_4154, packed)
+        writeChunk(bent, 0x4945_4e44, [])
+        assertEq(why(readPng(bent.bytes)), "the picture is damaged")
+        assertEq(why(readPng(file)), "")
+    }
+}
+
+test "a picture with data for more rows than it has is damaged" {
+    let mut file = png([1, 2, 3, 4], 2)
+    file[23] = 1
+    let mut bent = ByteWriter.of(Big)
+    bent.writeBytes(file.slice(0, 29))
+    bent.write(crc32(file.slice(12, 29)))
+    bent.writeBytes(file.slice(33, file.length))
+    assertEq(why(readPng(bent.bytes)), "the picture is damaged")
+}
+
+/// Why a picture was not read, or nothing.
+fn why(got: Result<Image, ImageError>) -> String {
+    return match got {
+        Ok(_) => "",
+        Err(e) => e.reason(),
+    }
+}
+
 test "a damaged or a large picture is refused" {
     let mut file = png([1, 2, 3, 4], 2)
     if let Err(why) = readPng(file, 3) {
-        assertEq(why.reason(), "the data is larger than allowed")
+        assertEq(why.reason(), "the picture has more pixels than allowed")
     } else {
         assert(false)
     }
     file[20] = 9
     if let Err(why) = readPng(file) {
-        assertEq(why.reason(), "the compressed data is damaged")
+        assertEq(why.reason(), "the picture is damaged")
     } else {
         assert(false)
     }

@@ -44,6 +44,26 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 /// Collisions that have been reviewed and kept, with why.
 const REVIEWED: &[(&str, &str)] = &[
     (
+        "Channel",
+        "std/graphics/gltf-file's part of a motion, glTF's own word, and std/parallel's line to a thread; a program that needs both renames one",
+    ),
+    (
+        "Shape",
+        "std/geometry's protocol of shapes and std/foreign's record a library of another language takes; a program that needs both renames one",
+    ),
+    (
+        "Answer",
+        "std/generator/checked-code's and std/foreign's result of a function; a translator and a module that builds libraries each read one",
+    ),
+    (
+        "Box",
+        "std/geometry's shape and std/desktop/layout's place of a widget; a program that needs both renames one",
+    ),
+    (
+        "Triangle",
+        "std/geometry's shape and std/graphics/scene's numbers of three corners; a program that needs both renames one",
+    ),
+    (
         "Binary",
         "std/binary's protocol of what has a form in bytes and std/generator/checked-code's operation with two sides, which only a generator reads",
     ),
@@ -58,6 +78,10 @@ const REVIEWED: &[(&str, &str)] = &[
     (
         "Frame",
         "std/web/http-messages's message of a WebSocket and std/graphics/scene's picture being drawn; a program that needs both renames one",
+    ),
+    (
+        "Group",
+        "std/task's tasks that end together and std/sound's sounds that share a volume; a program that needs both renames one",
     ),
     (
         "Ink",

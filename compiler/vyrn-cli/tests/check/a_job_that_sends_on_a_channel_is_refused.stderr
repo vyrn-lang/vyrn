@@ -1,0 +1,2 @@
+a_job_that_sends_on_a_channel_is_refused.vyrn:8:0: `parallelMap` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `foreign`; the lambda calls a function of another language at line 8 via `Channel.send`
+  fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

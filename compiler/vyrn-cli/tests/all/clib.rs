@@ -44,9 +44,11 @@ two 3
 
 /// What `tests/clib/waits.vyrn` prints.
 const WAITS: &str = "\
+40 texts
 another task runs
 4.0
 [2, 4] world none
+-1 7
 ";
 
 fn library() -> std::path::PathBuf {
@@ -270,6 +272,163 @@ fn a_library_brings_its_own_c() {
     assert!(refused.contains("no library `one`"), "{refused}");
 }
 
+/// A project of two libraries: a call into `waits` ends once one into `marks` says so, or after
+/// ten seconds.
+fn two_libraries(dir: &Path) {
+    for (name, text) in [
+        ("waits.h", "int waited(void);\n"),
+        (
+            "waits.c",
+            r#"#include "waits.h"
+#include <time.h>
+volatile int inside, told;
+int waited(void) {
+    time_t start = time(NULL);
+    inside = 1;
+    while (!told && time(NULL) - start < 10) {}
+    return told;
+}
+"#,
+        ),
+        ("marks.h", "int seen(void);\nvoid mark(void);\n"),
+        (
+            "marks.c",
+            r#"#include "marks.h"
+extern volatile int inside, told;
+int seen(void) { return inside; }
+void mark(void) { told = 1; }
+"#,
+        ),
+        (
+            "vyrn.json",
+            r#"{"libraries":{
+"waits":{"by":"std/foreign/c","headers":["waits.h"],"include":["."],"sources":["waits.c"]},
+"marks":{"by":"std/foreign/c","headers":["marks.h"],"include":["."],"sources":["marks.c"]}}}"#,
+        ),
+        (
+            "main.vyrn",
+            r#"import { print } from "std/io"
+import { beside } from "std/parallel"
+
+extern "waits" fn waited() -> Int32
+extern "marks" fn seen() -> Int32
+extern "marks" fn mark()
+
+fn main() -> Int64 {
+    let Some(line) = beside<Int64, Int32>(line -> {
+        line.send(waited())
+    }) else {
+        return 1
+    }
+    while seen() == 0 {}
+    mark()
+    print(line.wait() ?? -1)
+    return 0
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).expect("write a file");
+    }
+}
+
+/// A project of one library that two threads call, each lending it a function that reads the
+/// thread's own array. `most` is how many calls ran at once.
+fn one_library(dir: &Path) {
+    for (name, text) in [
+        (
+            "solo.h",
+            "#include <stdint.h>\nint64_t each(int64_t n, int64_t (*of)(int64_t));\nint most(void);\n",
+        ),
+        (
+            "solo.c",
+            r#"#include "solo.h"
+static volatile int inside, top;
+int64_t each(int64_t n, int64_t (*of)(int64_t)) {
+    int64_t sum = 0;
+    inside++;
+    for (int64_t i = 0; i < n; i++) {
+        if (inside > top) top = inside;
+        sum += of(i % 3);
+    }
+    inside--;
+    return sum;
+}
+int most(void) { return top; }
+"#,
+        ),
+        (
+            "vyrn.json",
+            r#"{"libraries":{
+"solo":{"by":"std/foreign/c","headers":["solo.h"],"include":["."],"sources":["solo.c"]}}}"#,
+        ),
+        (
+            "main.vyrn",
+            r#"import { print } from "std/io"
+import { beside } from "std/parallel"
+
+extern "solo" fn each(n: Int64, of: fn(Int64) -> Int64) -> Int64
+extern "solo" fn most() -> Int32
+
+fn sums(own: Array<Int64>) -> Int64 {
+    let mut sum = 0
+    for _ in 0..200 {
+        sum += each(300, i -> own[i])
+    }
+    return sum
+}
+
+fn main() -> Int64 {
+    let Some(line) = beside<Int64, Int64>(line -> {
+        line.send(sums([1, 2, 3]))
+    }) else {
+        return 1
+    }
+    print(sums([10, 20, 30]))
+    print(line.wait() ?? -1)
+    print(most())
+    return 0
+}
+"#,
+        ),
+    ] {
+        std::fs::write(dir.join(name), text).expect("write a file");
+    }
+}
+
+const ONE: &str = "1200000\n120000\n1\n";
+
+#[test]
+fn two_threads_take_turns_in_one_library() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-one");
+    one_library(&dir);
+    let out = (vyrn().args(["run", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        (norm(&out.stdout), norm(&out.stderr)),
+        (ONE.into(), String::new())
+    );
+}
+
+/// One thread at a time is in a library, and a call into one holds up no other library.
+#[test]
+fn a_long_call_holds_its_own_library_alone() {
+    let Some(()) = clang() else { return };
+    let dir = scratch("clib-two");
+    two_libraries(&dir);
+    let out = (vyrn().args(["run", "main.vyrn"]))
+        .current_dir(&dir)
+        .output()
+        .expect("run vyrn");
+    assert_eq!(
+        (norm(&out.stdout), norm(&out.stderr)),
+        ("1\n".into(), String::new())
+    );
+}
+
 #[test]
 #[ignore = "needs clang, wasm2c and simde"]
 fn a_native_binary_calls_the_library() {
@@ -285,12 +444,21 @@ fn a_native_binary_calls_the_library() {
     };
     let dir = scratch("clib-native");
     let exe = dir.join("main.exe");
+    let two = scratch("clib-two-native");
+    two_libraries(&two);
+    let one = scratch("clib-one-native");
+    one_library(&one);
     for by in [None, Some("--clang")] {
-        for (program, prints) in [("main.vyrn", PRINTS), ("lent.vyrn", LENT)] {
+        for (from, program, prints) in [
+            (library(), "main.vyrn", PRINTS),
+            (library(), "lent.vyrn", LENT),
+            (two.to_path_buf(), "main.vyrn", "1\n"),
+            (one.to_path_buf(), "main.vyrn", ONE),
+        ] {
             let built = (vyrn().args(["build", program, "-o"]).arg(&exe).args(by))
                 .env("VYRN_WASM2C", &w2c)
                 .env("VYRN_SIMDE", &simde)
-                .current_dir(library())
+                .current_dir(from)
                 .output()
                 .expect("run vyrn build");
             assert!(built.status.success(), "{}", norm(&built.stderr));
@@ -525,6 +693,25 @@ fn clang_holds_a_record_to_the_header() {
             "{fields}:\n{said}"
         );
     }
+}
+
+/// A field in the padding between two others moves none and leaves the size as it is, and its value
+/// would be lost.
+#[test]
+fn clang_refuses_a_record_that_leaves_out_a_field() {
+    let Some(()) = clang() else { return };
+    let program = "extern \"shapes\" type mixed = { s: Float32, m: Float64, tag: Int8 }\n\
+        // `on` stands between these two.\n\
+        extern \"shapes\" type body = { first: mixed, axes: Array<Float32, 3>, owner: Int64 }\n\
+        extern \"shapes\" fn body_weight(b: body) -> Float64\n\
+        fn main() -> Int64 {\n    let m = mixed { s: 1.0, m: 1.0, tag: 1 }\n    \
+        body_weight(body { first: m, axes: [1.0, 1.0, 1.0], owner: 0 })\n    return 0\n}\n";
+    let (ok, said) = said("clib-gap", program, &["run"]);
+    assert!(!ok, "a body with no `on` runs");
+    assert!(
+        said.contains("main.vyrn:3:") && said.contains("VYRN_HAS_NO_MORE_FIELDS(body"),
+        "{said}"
+    );
 }
 
 /// The module `by` names says which keys a library has, and a project may bring its own.

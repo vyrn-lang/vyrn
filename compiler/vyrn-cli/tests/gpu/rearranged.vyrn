@@ -1,0 +1,97 @@
+//! `scan`, `filter` and `sort` of a device, each against the same work in order on the CPU.
+
+import { print } from "std/io"
+import { Device, Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+import { Rearranges } from "std/gpu/rearrange"
+import { Asc, Desc, sort, Then } from "std/sorting"
+
+type Person = { age: Int32, id: Int64 }
+
+fn mixed(i: Int64) -> Int64 {
+    return (i * 2654435761 + 12345) % 1000003
+}
+
+/// How many elements differ from what they are in order.
+fn wrong(dev: Device, n: Int64) -> Int64 {
+    let mut bad = 0
+    let limit = 1009
+    let xs = await dev.keep(n, i -> mixed(i))
+    let scanned = await dev.scan(xs, (a, b) -> (a + b) % limit)
+    let sums = await scanned.toArray()
+    let filtered = await dev.filter(xs, x -> x % 3 == limit % 3)
+    let kept = await filtered.toArray()
+    let mut sum = 0
+    let mut at = 0
+    for i in 0..n {
+        sum = if i == 0 { mixed(0) } else { (sum + mixed(i)) % limit }
+        if sums[i] != sum {
+            bad += 1
+        }
+        if mixed(i) % 3 == limit % 3 {
+            if at >= kept.length || kept[at] != mixed(i) {
+                bad += 1
+            }
+            at += 1
+        }
+    }
+    if at != kept.length || sums.length != n {
+        bad += 1
+    }
+    let sorted = await dev.sort<Asc<Int64>>(xs)
+    let there = await sorted.toArray()
+    let here = sort<Asc<Int64>>(await xs.toArray())
+    for i in 0..n {
+        if here[i] != there[i] {
+            bad += 1
+        }
+    }
+    // Equal ages keep the order they had, so the ids of one age rise.
+    let people = await dev.keep(n, i -> Person { age: Int32(mixed(i) % 90), id: i })
+    let byAge = await dev.sort<Desc<Asc<Person, age>>>(people)
+    let ps = await byAge.toArray()
+    for i in 1..n {
+        let a = ps[i - 1]
+        let b = ps[i]
+        if a.age < b.age || a.age == b.age && a.id > b.id {
+            bad += 1
+        }
+    }
+    return bad
+}
+
+/// A fold that depends on where each run begins: every device has the same runs.
+fn uneven(dev: Device, n: Int64) -> Int64 {
+    let xs = await dev.keep(n, i -> mixed(i))
+    let folds = await dev.scan(xs, (a, b) -> a * 3 - b)
+    return await dev.reduceKept(folds, 0, (a, b) -> a ^ b)
+}
+
+/// No order changes the array it is given, and one it gave is an array like any other.
+fn chained(dev: Device, n: Int64) -> Int64 {
+    let xs = await dev.keep(n, i -> n - i)
+    let sorted = await dev.sort<Asc<Int64>>(xs)
+    let even = await dev.filter(sorted, x -> x % 2 == 0)
+    let sums = await dev.scan(even, (a, b) -> a + b)
+    let all = await dev.reduceKept(sums, 0, (a, b) -> a + b)
+    return all + await xs.get(0)
+}
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    for n in [0, 1, 2, 31, 32, 33, 64, 65, 257, 5000] {
+        print("\{n}: \{await wrong(dev, n)}")
+    }
+    print("\{await chained(dev, 700)}")
+    print("\{await uneven(dev, 64)} \{await uneven(dev, 65)} \{await uneven(dev, 9000)}")
+    let words = await Cpu.threads().keep(40, i -> "w\{i * 7 % 40}")
+    let ordered = Cpu.threads().sort<Asc<String>>(words)
+    let long = Cpu.threads().filter(ordered, w -> w.byteLength > 2)
+    let joined = Cpu.threads().scan(long, (a, b) -> if b > a { b.copy() } else { a.copy() })
+    let texts = await joined.toArray()
+    print("\{texts.length} \{texts[0]} \{texts[29]}")
+    let bad = await dev.keep(300, i -> i)
+    let trapped = await dev.scan(bad, (a, b) -> a + 7 / (299 - b))
+    print("\{trapped.length}")
+    return 0
+}

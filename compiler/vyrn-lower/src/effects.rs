@@ -864,14 +864,14 @@ fn late(frames: &[&Walked], resolved: &[Vec<usize>], callees: &[Callee]) -> Vec<
 /// Walks every frame of `bodies`, on every thread. A body's lambdas are
 /// joined only when their frames are in `bodies`, and each comes after the
 /// frame that builds it, as [`Body::frames`] lists them. A call of a function in
-/// `waits` names its instance ([`Call::instance`]).
-fn walk_frames(bodies: &[&Body], own: &Owned, waits: &QuickSet<&str>) -> Vec<Walked> {
+/// `differs` names its instance ([`Call::instance`]).
+fn walk_frames(bodies: &[&Body], own: &Owned, differs: &QuickSet<&str>) -> Vec<Walked> {
     let mut out = vyrn_frontend::par::in_parallel(
         bodies,
         // A frame's walk takes about 3 us on `site/export.vyrn`; each weighs one.
         |_| 1,
         || (),
-        |_, b| walk(b, own, Some(waits)).out,
+        |_, b| walk(b, own, Some(differs)).out,
     );
     let index: QuickMap<*const Body, usize> = bodies
         .iter()
@@ -1227,9 +1227,9 @@ pub fn first_stored(b: &Body, own: &Owned) -> Option<String> {
 }
 
 /// Walks the frame `b`: its own statements and its names' releases.
-fn walk<'a>(b: &'a Body, own: &'a Owned, waits: Option<&'a QuickSet<&'a str>>) -> Walk<'a> {
+fn walk<'a>(b: &'a Body, own: &'a Owned, differs: Option<&'a QuickSet<&'a str>>) -> Walk<'a> {
     let mut w = Walk::new(b, own.types());
-    w.waits = waits;
+    w.differs = differs;
     w.out.bounds = b.bounds.clone();
     for ((line, _), at) in &b.indexed {
         w.call(
@@ -1301,9 +1301,9 @@ struct Walk<'a> {
     bounded: Vec<&'a [St]>,
     /// The line of the region with an `else` the row before opened.
     opened: Option<usize>,
-    /// The generic functions that write `await`, whose calls name the instance
-    /// they run.
-    waits: Option<&'a QuickSet<&'a str>>,
+    /// The generic functions whose instances may differ in effects: a bound calls
+    /// the impl of each one's type, and `await` may wait or not.
+    differs: Option<&'a QuickSet<&'a str>>,
     out: Walked,
 }
 
@@ -1314,7 +1314,7 @@ impl<'a> Walk<'a> {
             decls,
             bounded: Vec::new(),
             opened: None,
-            waits: None,
+            differs: None,
             out: Walked {
                 name: body.name.as_str().into(),
                 own: Effects::PURE,
@@ -1462,8 +1462,8 @@ impl<'a> Walk<'a> {
         let passes = mark != Mark::None && self.passes(args, targets);
         let value = kind.value().map(|n| &self.body.names[n.index()]);
         let (through, most) = (value.map(|i| i.ty.clone()), value.and_then(|i| i.most));
-        let waits = self.waits.is_some_and(|w| w.contains(callee.as_str()));
-        let instance = (waits && !solved.is_empty()).then(|| {
+        let differs = self.differs.is_some_and(|d| d.contains(callee.as_str()));
+        let instance = (differs && !solved.is_empty()).then(|| {
             let given: Vec<_> = solved.iter().map(|(_, t)| t.clone()).collect();
             crate::spell(callee, &given).into()
         });
@@ -1905,11 +1905,12 @@ pub(crate) fn judge_built<R>(
     let mut named: Vec<(&str, usize)> = (tops.iter().zip(&top))
         .map(|((name, _), at)| (*name, *at))
         .collect();
-    let waits: QuickSet<&str> = (program.functions.iter())
-        .filter(|f| !f.type_params.is_empty() && f.writes_await())
+    let differs: QuickSet<&str> = (program.functions.iter())
+        .filter(|f| !f.type_params.is_empty())
+        .filter(|f| f.type_bounds.iter().next().is_some() || f.writes_await())
         .map(|f| f.name.as_str())
         .collect();
-    let mut built = walk_frames(&refs, &own.proto, &waits);
+    let mut built = walk_frames(&refs, &own.proto, &differs);
     // A global that is no `mut` binding is never lent, so no answer reads its uses.
     let constant: QuickSet<&str> = (program.globals.iter())
         .filter(|g| !g.mutable)
@@ -1931,7 +1932,7 @@ pub(crate) fn judge_built<R>(
         }
         frames.extend(walked.iter());
     }
-    let alone = walk_frames(outside, &own.proto, &waits);
+    let alone = walk_frames(outside, &own.proto, &differs);
     frames.extend(alone.iter());
     named.sort_by_key(|n| n.0);
     let at: Vec<usize> = named.iter().map(|n| n.1).collect();

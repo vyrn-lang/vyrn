@@ -1,0 +1,108 @@
+import { assertEq, panic } from "std/assert"
+
+type Late = { by: String }
+type Lost = { place: String }
+type Small = Late | Lost
+type Torn = { at: Int64 }
+type Wide = Torn | Lost | Late
+type Brief = { by: String, more: String }
+
+fn small(n: Int64) -> Result<String, Small> {
+    return match n {
+        0 => Ok("came \{n}"),
+        1 => Err(Late { by: "\{n} day" }),
+        _ => Err(Lost { place: "at \{n}" }),
+    }
+}
+
+fn one(n: Int64) -> Result<Int64, Late> {
+    return if n > 0 { Err(Late { by: "one \{n}" }) } else { Ok(n) }
+}
+
+fn wide(n: Int64) -> Result<String, Wide> {
+    let keep = "kept \{n}"
+    if n == 9 { return Err(Torn { at: n }) }
+    let got = small(n)?
+    return Ok("\{got}, \{keep}")
+}
+
+fn case(n: Int64) -> Result<Int64, Wide> { return Ok(one(n)? + 1) }
+
+fn brief(n: Int64) -> Result<Int64, Brief> {
+    return if n > 0 { Err(Brief { by: "b\{n}", more: "m\{n}" }) } else { Ok(n) }
+}
+
+fn less(n: Int64) -> Result<Int64, Late> { return Ok(brief(n)? + 1) }
+
+fn told<T>(r: Result<T, Wide>) -> String {
+    return match r {
+        Ok(_) => "ok",
+        Err(Torn { at }) => "torn \{at}",
+        Err(Lost { place }) => "lost \{place}",
+        Err(Late { by }) => "late \{by}",
+    }
+}
+
+test "a failure of fewer kinds leaves as one of more" {
+    assertEq(
+        [told(wide(0)), told(wide(1)), told(wide(2)), told(wide(9))],
+        ["ok", "late 1 day", "lost at 2", "torn 9"],
+    )
+}
+
+test "a failure that is one kind leaves as a union" {
+    assertEq([told(case(0)), told(case(3))], ["ok", "late one 3"])
+}
+
+test "a failure with more fields leaves as one with fewer" {
+    if let Err(e) = less(2) { assertEq(e.by, "b2") }
+}
+
+type Done = { n: Int64 }
+type Not = { why: Wide }
+type Answer = Done | Not
+
+impl Fallible for Answer {
+    type Output = Int64
+    type Failure = Wide
+
+    fn isSuccess(self) -> Bool {
+        return match self {
+            Done(_) => true,
+            Not(_) => false,
+        }
+    }
+
+    fn success(self) -> Output {
+        return match self {
+            Done(d) => d,
+            Not(_) => panic("no"),
+        }
+    }
+
+    fn failure(self) -> Failure {
+        return match self {
+            Not(w) => w.copy(),
+            Done(_) => panic("no"),
+        }
+    }
+
+    fn fail(f: consume Failure) -> Answer { return Not { why: f } }
+}
+
+fn answer(n: Int64) -> Answer { return Done { n: one(n)? + 1 } }
+
+fn heard(a: Answer) -> String {
+    return match a {
+        Done(_) => "done",
+        Not(w) => match w {
+            Late(l) => l.copy(),
+            Lost(_) => "lost",
+            Torn(_) => "torn",
+        },
+    }
+}
+
+test "a type of the program takes a wider failure too" {
+    assertEq(heard(answer(4)), "one 4")
+}

@@ -434,7 +434,7 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String 
         );
         calls.push_str(&format!(
             "const void* vyrn_callback(uint64_t number, void** program) {{\n    \
-             *program = &g_inst;\n{lent}    return NULL;\n}}\n"
+             *program = caller();\n{lent}    return NULL;\n}}\n"
         ));
     }
     // The stack pointer is an address.
@@ -477,7 +477,7 @@ fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
     let r = r.replace("u64", back);
     format!(
         "{back} {f}(unsigned char*{theirs});\n{ret} {sym}({own}) {{\n    (void)a0;\n    \
-         {r}{f}(enter_c(){given});\n    leave_c();\n{result}}}\n"
+         {r}{f}(caller()->w2c_memory.data{given});\n{result}}}\n"
     )
 }
 

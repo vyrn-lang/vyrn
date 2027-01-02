@@ -1,0 +1,1172 @@
+/// The decoder of `std/sound/mp3`: layer III of MPEG 1, 2 and 2.5, from frames to samples.
+///
+/// The tables at the end, and the order of the steps in the two transforms, are those of minimp3
+/// (CC0, named in THIRD-PARTY-NOTICES.md).
+export module to "std/sound/mp3"
+
+import { readUIntBig } from "std/bytes"
+import { BitReader, Highest, first, rest } from "std/bytes/bits"
+import { cos, exp, max, min, pi, pow, sin } from "std/math"
+import { isNone } from "std/option"
+
+type F4 = Simd<Float32, 4>
+
+/// What the four bytes before a frame say.
+type Head = {
+    at: Int64,
+    size: Int64,
+    full: Bool,
+    rate: Int64,
+    hertz: Int64,
+    mono: Bool,
+    sums: Bool,
+    strength: Bool,
+    checked: Bool,
+}
+
+/// Half a frame, or a whole one of the formats with half the rate, for one channel.
+type Granule = {
+    bits: Int64,
+    pairs: Int64,
+    gain: Int64,
+    packed: Int64,
+    kind: Int64,
+    mixed: Bool,
+    long: Int64,
+    short: Int64,
+    widths: Array<Int64>,
+    tables: Array<Int64>,
+    regions: Array<Int64>,
+    below: Array<Int64>,
+    raised: Bool,
+    coarse: Bool,
+    quads: Int64,
+    again: Int64,
+}
+
+/// What lasts from one frame to the next for a channel.
+type Row = { lines: Array<Float32>, overlap: Array<Float32>, places: Array<Int64> }
+
+type Tables = {
+    codes: Array<Int16>,
+    starts: Array<Int64>,
+    extra: Array<Int64>,
+    quads: Array<Int64>,
+    powers: Array<Float32>,
+    long: Array<Int64>,
+    short: Array<Int64>,
+    shares: Array<Int64>,
+    packing: Array<Int64>,
+    window: Array<Float32>,
+    secants: Array<Float32>,
+    /// The cosine and sine of each of the 9 and of the 3 turns, then the two windows of 18.
+    nine: Array<Float32>,
+    three: Array<Float32>,
+    slopes: Array<Array<Float32>>,
+    soft: Array<Float32>,
+}
+
+export type Mp3Decoder = {
+    data: Array<UInt8>, at: Int64, first: Head, tables: Tables, rows: Array<Row>,
+    /// The last bytes of the frames before, where the next one may start.
+    past: Array<UInt8>,
+    /// The state of the filter, 15 rows of 64, and the 18 rows made from it.
+    filter: Array<Float32>,
+    start: Int64, skip: Int64, total: Int64, given: Int64, dropped: Int64, again: Bool,
+    export channels: Int64, export hertz: Int64,
+}
+
+fn zeros(n: Int64) -> Array<Float32> {
+    let none: Float32 = 0.0
+    return Array.filled(n, none)
+}
+
+/// Two to the power of `quarters` / 4.
+fn quarterPower(quarters: Int64) -> Float32 {
+    return Float32(exp(Float64(quarters) * 0.17328679513998632))
+}
+
+fn headAt(data: Array<UInt8>, at: Int64) -> Option<Head> {
+    if at < 0 || at + 4 > data.length || data[at] != 255 { return None }
+    let (b, c, d) = (Int64(data[at + 1]), Int64(data[at + 2]), Int64(data[at + 3]))
+    let (full, half) = (b & 0xf8 == 0xf8, b & 0xf8 == 0xf0)
+    let known = full || half || b & 0xf8 == 0xe0
+    let (speed, pace) = (c >> 4, c >> 2 & 3)
+    if !known || b & 6 != 2 || speed == 0 || speed == 15 || pace == 3 { return None }
+    let hertz = (if pace == 0 {
+        44100
+    } else if pace == 1 {
+        48000
+    } else {
+        32000
+    }) >> (if full { 0 } else if half { 1 } else { 2 })
+    let wide = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    let slow = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    let kilobits = if full { wide[speed] } else { slow[speed] }
+    let size = (if full { 144000 } else { 72000 }) * kilobits / hertz + (c >> 1 & 1)
+    let rate = max(0, pace + (if full { 6 } else if half { 3 } else { 0 }) - 1)
+    return Some(Head {
+        at: at, size: size, full: full, rate: rate, hertz: hertz, mono: d & 0xc0 == 0xc0,
+        sums: d & 0xe0 == 0x60, strength: d & 0xd0 == 0x50, checked: b & 1 == 0,
+    })
+}
+
+/// Whether two frames can be of one file.
+fn alike(a: Head, b: Head) -> Bool { return a.full == b.full && a.hertz == b.hertz }
+
+/// The first frame from `at` on that others follow, or that ends the file. With `like` it is one like that.
+fn frameFrom(data: Array<UInt8>, at: Int64, like: Option<Head>) -> Option<Head> {
+    let mut p = at
+    while p + 4 <= data.length {
+        if let Some(h) = headAt(data, p) {
+            let fits = match like {
+                Some(a) => alike(a, h),
+                None => true,
+            }
+            if fits && p + h.size <= data.length && followed(data, h, p != at || isNone(like)) {
+                return Some(h)
+            }
+        }
+        p += 1
+    }
+    return None
+}
+
+/// Whether frames like `h` follow it. Where a frame is expected, `strict` is false, and it is enough
+/// that it is one.
+fn followed(data: Array<UInt8>, h: Head, strict: Bool) -> Bool {
+    if !strict { return true }
+    let mut at = h.at + h.size
+    for k in 0..4 {
+        if at + 4 > data.length || data[at] == 84 || data[at] == 0 { return k > 0 || h.at == 0 }
+        let Some(next) = headAt(data, at) else { return false }
+        if !alike(h, next) { return false }
+        at += next.size
+    }
+    return true
+}
+
+/// The bytes of the head's side table.
+fn sideSize(h: Head) -> Int64 {
+    return if h.full { if h.mono { 17 } else { 32 } } else if h.mono { 9 } else { 17 }
+}
+
+impl Mp3Decoder {
+    fn open(file: consume Array<UInt8>, again: Bool) -> Option<Mp3Decoder> {
+        let data = file
+        // A tag at the start says how long it is, 7 bits a byte.
+        let mut at = 0
+        if data.length > 10 && data[0] == 73 && data[1] == 68 && data[2] == 51 {
+            at = 10 + (Int64(data[6] & 127) << 21
+                | Int64(data[7] & 127) << 14
+                | Int64(data[8] & 127) << 7
+                | Int64(data[9] & 127))
+        }
+        let Some(first) = frameFrom(data, at, None) else { return None }
+        let size = if first.full { 1152 } else { 576 }
+        let mut start = first.at
+        let mut skip = 0
+        let mut trim = 0
+        let mut told = 0
+        // The first frame may hold no sound but how many samples the encoder added at both ends.
+        let note = first.at + 4 + (if first.checked { 2 } else { 0 }) + sideSize(first)
+        if isWord(data, note, "Xing") || isWord(data, note, "Info") {
+            start = first.at + first.size
+            let has = Int64(data[note + 7])
+            if has & 1 == 1 && note + 12 <= data.length {
+                told = Int64(readUIntBig<32>(data, note + 8))
+            }
+            let encoder = note + 8 + (has & 1) * 4 + (has >> 1 & 1) * 4 + (has >> 2 & 1) * 100
+                + (has >> 3 & 1) * 4
+            if encoder + 24 <= data.length
+                    && (isWord(data, encoder, "LAME")
+                        || isWord(data, encoder, "Lavc")
+                        || isWord(data, encoder, "Lavf")) {
+                let (a, b, c) = (
+                    Int64(data[encoder + 21]),
+                    Int64(data[encoder + 22]),
+                    Int64(data[encoder + 23])
+                )
+                skip = a << 4 | b >> 4
+                trim = (b & 15) << 8 | c
+                // The decoder's own delay.
+                skip += 529
+                trim = max(0, trim - 529)
+            }
+        }
+        let mut frames = 0
+        let mut channels = 1
+        let mut p = start
+        while true {
+            let Some(h) = frameFrom(data, p, Some(first)) else { break }
+            frames += 1
+            // A file may go from one channel to two.
+            if !h.mono { channels = 2 }
+            p = h.at + h.size
+        }
+        if frames == 0 { return None }
+        // A file that lost its end lost what the encoder added there.
+        if frames < told { trim = 0 }
+        let tables = tablesOf()
+        return Some(Mp3Decoder {
+            data: data,
+            at: start,
+            first: first,
+            tables: tables,
+            rows: [emptyRow(), emptyRow()],
+            past: [],
+            filter: zeros(33 * 64),
+            start: start,
+            skip: skip,
+            total: max(0, frames * size - skip - trim),
+            given: 0,
+            dropped: 0,
+            again: again,
+            channels: channels,
+            hertz: first.hertz,
+        })
+    }
+
+    fn frames(self) -> Int64 { return self.total }
+
+    /// The next frames, left and right in turn, or none at the end.
+    fn next(modify self) -> Array<Float32> {
+        while true {
+            while self.given < self.total {
+                let Some(h) = frameFrom(self.data, self.at, Some(self.first)) else { break }
+                self.at = h.at + h.size
+                let mut out = self.frame(h)
+                let mut n = out.length / 2
+                let lost = min(n, self.skip - self.dropped)
+                self.dropped += lost
+                let keep = min(n - lost, self.total - self.given)
+                if keep > 0 {
+                    self.given += keep
+                    return if keep == n { out } else { out.slice(lost * 2, (lost + keep) * 2) }
+                }
+            }
+            if !self.again || self.given == 0 { return [] }
+            self.at = self.start
+            self.given = 0
+            self.dropped = 0
+            self.past = []
+            self.rows = [emptyRow(), emptyRow()]
+            self.filter = zeros(33 * 64)
+        }
+        return []
+    }
+
+    /// The samples of a frame. One that is damaged, or whose start is missing, is silent.
+    fn frame(modify self, h: Head) -> Array<Float32> {
+        let count = if h.full { 2 } else { 1 }
+        let mut out = zeros(count * 1152)
+        let head = h.at + 4 + (if h.checked { 2 } else { 0 })
+        let body = head + sideSize(h)
+        if body > h.at + h.size { return out }
+        let mut side: BitReader<Highest> = BitReader { place: head * 8, end: body * 8 }
+        let back = side.take(self.data, if h.full { 9 } else { 8 })
+        let granules = self.granulesOf(h, side)
+        let have = self.past.length
+        let mut bytes = consume self.past
+        for k in body..h.at + h.size { bytes.push(self.data[k]) }
+        self.past = bytes.slice(max(0, bytes.length - 511))
+        let channels = if h.mono { 1 } else { 2 }
+        if back > have || granules.length < count * channels { return out }
+        let mut bits: BitReader<Highest> = BitReader {
+            place: (have - back) * 8,
+            end: bytes.length * 8,
+        }
+        for g in 0..count {
+            for c in 0..channels {
+                let gr = granules[g * channels + c]
+                if gr.bits > bits.left() { return out }
+                let end = bits.place + gr.bits
+                wipe(self.rows[c].lines)
+                let scales = self.scales(h, gr, bits, bytes, c)
+                self.values(gr, scales, bits, bytes, end, c)
+                bits.place = end
+            }
+            if !h.mono {
+                if h.strength {
+                    self.strengths(h, granules[g * 2], granules[g * 2 + 1].packed & 1)
+                } else if h.sums {
+                    sums(self.rows, 0, 576)
+                }
+            }
+            for c in 0..channels { self.waves(h, granules[g * channels + c], c) }
+            self.join(h.mono, out, g * 1152)
+        }
+        return out
+    }
+
+    /// The side table of a frame: one entry for each channel of each granule, or fewer if it is damaged.
+    fn granulesOf(self, h: Head, side: modify BitReader<Highest>) -> Array<Granule> {
+        let channels = if h.mono { 1 } else { 2 }
+        let count = if h.full { channels * 2 } else { channels }
+        let mut reuse: Array<Int64> = []
+        if h.full {
+            let _ = side.take(self.data, if h.mono { 5 } else { 3 })
+            for _ in 0..channels { reuse.push(side.take(self.data, 4)) }
+        } else {
+            let _ = side.take(self.data, channels)
+        }
+        let mut out: Array<Granule> = []
+        for i in 0..count {
+            let bits = side.take(self.data, 12)
+            let pairs = side.take(self.data, 9)
+            if pairs > 288 { return out }
+            let gain = side.take(self.data, 8)
+            let packed = side.take(self.data, if h.full { 4 } else { 9 })
+            let mut kind = 0
+            let mut mixed = false
+            let mut tables: Array<Int64> = []
+            let mut regions: Array<Int64> = []
+            let mut below = [0, 0, 0]
+            let mut long = 22
+            let mut short = 0
+            if side.take(self.data, 1) == 1 {
+                kind = side.take(self.data, 2)
+                if kind == 0 { return out }
+                mixed = side.take(self.data, 1) == 1
+                tables = [side.take(self.data, 5), side.take(self.data, 5), 0]
+                below = [side.take(self.data, 3), side.take(self.data, 3), side.take(self.data, 3)]
+                regions = [if kind == 2 && !mixed { 8 } else { 7 }, 255, 255]
+                if kind == 2 {
+                    long = if !mixed { 0 } else if h.full { 8 } else { 6 }
+                    short = if mixed { 30 } else { 39 }
+                }
+            } else {
+                tables = [side.take(self.data, 5), side.take(self.data, 5), side.take(self.data, 5)]
+                regions = [side.take(self.data, 4), side.take(self.data, 3), 255]
+            }
+            let mut widths: Array<Int64> = []
+            for k in 0..long { widths.push(self.tables.long[h.rate * 22 + k]) }
+            for k in 0..short { widths.push(self.tables.short[h.rate * 13 + (39 - short + k) / 3]) }
+            let raised = if h.full { side.take(self.data, 1) == 1 } else { packed >= 500 }
+            let coarse = side.take(self.data, 1) == 1
+            let quads = side.take(self.data, 1)
+            // Only the second granule takes scale factors of the first, and only one with long blocks.
+            let again = if h.full && i >= channels && kind != 2 { reuse[i - channels] } else { 0 }
+            out.push(Granule {
+                bits: bits,
+                pairs: pairs,
+                gain: gain,
+                packed: packed,
+                kind: kind,
+                mixed: mixed,
+                long: long,
+                short: short,
+                widths: widths,
+                tables: tables,
+                regions: regions,
+                below: below,
+                raised: raised,
+                coarse: coarse,
+                quads: quads,
+                again: again,
+            })
+        }
+        return out
+    }
+
+    /// How loud each band is.
+    fn scales(
+        modify self,
+        h: Head,
+        gr: Granule,
+        bits: modify BitReader<Highest>,
+        data: Array<UInt8>,
+        c: Int64
+    ) -> Array<Float32> {
+        let mut shares = (if gr.short == 0 { 0 } else if gr.long > 0 { 28 } else { 56 })
+        let mut sizes = [0, 0, 0, 0]
+        if h.full {
+            let sizesOf = [0, 1, 2, 3, 12, 5, 6, 7, 9, 10, 11, 13, 14, 15, 18, 19]
+            let both = sizesOf[gr.packed]
+            sizes = [both >> 2, both >> 2, both & 3, both & 3]
+        } else {
+            let second = h.strength && c == 1
+            let mut rest = gr.packed >> (if second { 1 } else { 0 })
+            let mut k = if second { 12 } else { 0 }
+            while rest >= 0 && k < 24 {
+                let mut by = 1
+                for j in 0..4 {
+                    let base = self.tables.packing[k + 3 - j]
+                    sizes[3 - j] = rest / by % base
+                    by = by * base
+                }
+                rest -= by
+                k += 4
+            }
+            shares += k
+        }
+        let mut factors = Array.filled(40, 0)
+        let mut at = 0
+        for part in 0..4 {
+            let n = if shares + part < 84 { self.tables.shares[shares + part] } else { 0 }
+            if n == 0 { break }
+            let keep = gr.again >> (3 - part) & 1 == 1
+            for k in at..min(at + n, 39) {
+                if !keep {
+                    let s = bits.take(data, sizes[part])
+                    // In the formats with half the rate the highest place is none.
+                    self.rows[c].places[k] = if !h.full
+                            && sizes[part] > 0
+                            && s == (1 << sizes[part]) - 1 {
+                        255
+                    } else {
+                        s
+                    }
+                    factors[k] = s
+                } else {
+                    factors[k] = self.rows[c].places[k]
+                }
+            }
+            at += n
+        }
+        for k in min(at, 39)..40 { factors[k] = 0 }
+        let step = if gr.coarse { 2 } else { 1 }
+        for k in 0..gr.short {
+            factors[gr.long + k] += gr.below[k % 3] * (if gr.coarse { 2 } else { 4 })
+        }
+        if gr.short == 0 && gr.raised {
+            let more = [1, 1, 1, 1, 2, 2, 3, 3, 3, 2]
+            for k in 0..10 { factors[11 + k] += more[k] }
+        }
+        let gain = gr.gain - 214 - (if h.sums { 2 } else { 0 })
+        return factors.slice(0, gr.long + gr.short).map(f -> quarterPower(gain - f * 2 * step))
+    }
+
+    /// Reads the 576 values of a channel: pairs, then fours of at most 1, then zeros.
+    fn values(
+        modify self,
+        gr: Granule,
+        scales: Array<Float32>,
+        bits: modify BitReader<Highest>,
+        data: Array<UInt8>,
+        end: Int64,
+        c: Int64
+    ) {
+        let mut to = 0
+        let mut band = 0
+        let mut left = gr.widths[0] / 2
+        let mut area = 0
+        let mut bands = gr.regions[0] + 1
+        for _ in 0..gr.pairs {
+            if left == 0 {
+                band += 1
+                if band >= gr.widths.length { break }
+                left = gr.widths[band] / 2
+                bands -= 1
+                if bands == 0 && area < 2 {
+                    area += 1
+                    bands = gr.regions[area] + 1
+                }
+            }
+            left -= 1
+            if bits.place > end { break }
+            let table = gr.tables[area]
+            let start = self.tables.starts[table]
+            // One word holds both: their code of at most 19 bits, and 13 more bits and a sign for each.
+            let mut word = bits.word(data)
+            let mut w = 5
+            let mut leaf = Int64(self.tables.codes[start + first<Highest>(word, w)])
+            while leaf < 0 {
+                word = rest<Highest>(word, w)
+                bits.skip(w)
+                w = leaf & 7
+                leaf = Int64(self.tables.codes[start + first<Highest>(word, w) - (leaf >> 3)])
+            }
+            word = rest<Highest>(word, leaf >> 8)
+            bits.skip(leaf >> 8)
+            for k in 0..2 {
+                let mut v = leaf >> (k * 4) & 15
+                if v == 15 && self.tables.extra[table] > 0 {
+                    v += first<Highest>(word, self.tables.extra[table])
+                    word = rest<Highest>(word, self.tables.extra[table])
+                    bits.skip(self.tables.extra[table])
+                }
+                if v != 0 {
+                    let x = self.tables.powers[v] * scales[band]
+                    self.rows[c].lines[to + k] = if first<Highest>(word, 1) == 1 { -x } else { x }
+                    word = rest<Highest>(word, 1)
+                    bits.skip(1)
+                }
+            }
+            to += 2
+        }
+        while to + 4 <= 576 {
+            let base = gr.quads * 28
+            let mut word = bits.word(data)
+            let mut leaf = self.tables.quads[base + first<Highest>(word, 4)]
+            if leaf & 8 == 0 {
+                let more = first<Highest>(rest<Highest>(word, 4), leaf & 3)
+                leaf = self.tables.quads[base + (leaf >> 3) + more]
+            }
+            word = rest<Highest>(word, leaf & 7)
+            bits.skip(leaf & 7)
+            if bits.place > end { break }
+            for k in 0..4 {
+                if k % 2 == 0 {
+                    if left == 0 {
+                        band += 1
+                        if band >= gr.widths.length { return }
+                        left = gr.widths[band] / 2
+                    }
+                    left -= 1
+                }
+                if leaf & 128 >> k != 0 {
+                    self.rows[c].lines[to + k] = if first<Highest>(word, 1) == 1 {
+                        -scales[band]
+                    } else {
+                        scales[band]
+                    }
+                    word = rest<Highest>(word, 1)
+                    bits.skip(1)
+                }
+            }
+            to += 4
+        }
+    }
+
+    /// Places each band between left and right where only its sum is stored.
+    fn strengths(modify self, h: Head, gr: Granule, halves: Int64) {
+        let n = gr.widths.length
+        // The last band that the right channel has for itself, for each of the three short blocks.
+        let mut last = [-1, -1, -1]
+        let mut at = 0
+        for b in 0..n {
+            for k in at..at + gr.widths[b] {
+                if self.rows[1].lines[k] != 0.0 { last[b % 3] = b }
+            }
+            at += gr.widths[b]
+        }
+        if gr.long > 0 {
+            let most = max(max(last[0], last[1]), last[2])
+            last = [most, most, most]
+        }
+        let blocks = if gr.short > 0 { 3 } else { 1 }
+        for b in 0..blocks {
+            let top = n - blocks + b
+            let before = top - blocks
+            self.rows[1].places[top] = if last[b] >= before {
+                if h.full { 3 } else { 0 }
+            } else {
+                self.rows[1].places[before]
+            }
+        }
+        let also = self.data[h.at + 3] & 32 != 0
+        at = 0
+        for b in 0..n {
+            let w = gr.widths[b]
+            let place = self.rows[1].places[b]
+            if b > last[b % 3] && place < (if h.full { 7 } else { 64 }) {
+                let all: Float32 = if also { 1.41421356 } else { 1.0 }
+                let mut l: Float32 = 1.0
+                let mut r: Float32 = 1.0
+                if h.full {
+                    let t = Float64(place) * pi() / 12.0
+                    l = Float32(sin(t) / (sin(t) + cos(t)))
+                    r = Float32(cos(t) / (sin(t) + cos(t)))
+                } else {
+                    r = quarterPower(0 - ((place + 1) >> 1 << halves))
+                    if place & 1 == 1 {
+                        l = r
+                        r = 1.0
+                    }
+                }
+                for k in at..at + w {
+                    let x = self.rows[0].lines[k] * all
+                    self.rows[0].lines[k] = x * l
+                    self.rows[1].lines[k] = x * r
+                }
+            } else if also {
+                sums(self.rows, at, at + w)
+            }
+            at += w
+        }
+    }
+
+    /// From values to 18 samples of each of the 32 bands.
+    fn waves(modify self, h: Head, gr: Granule, c: Int64) {
+        // A file at 8,000 Hz has twice as many long bands below its short ones.
+        let low = if h.hertz == 8000 { 4 } else { 2 }
+        let long = if gr.kind != 2 { 32 } else if gr.mixed { low } else { 0 }
+        if gr.kind == 2 { self.reorder(gr, long * 18, c) }
+        for b in 1..(if gr.kind == 2 { long } else { 32 }) {
+            for k in 0..8 {
+                let (u, d) = (self.rows[c].lines[b * 18 + k], self.rows[c].lines[b * 18 - 1 - k])
+                let (a, s) = (self.tables.soft[k], self.tables.soft[8 + k])
+                self.rows[c].lines[b * 18 + k] = u * a - d * s
+                self.rows[c].lines[b * 18 - 1 - k] = u * s + d * a
+            }
+        }
+        for b in 0..32 {
+            if b < long {
+                longWave(
+                    self.rows[c],
+                    b,
+                    self.tables.nine,
+                    self.tables.slopes[
+                        if gr.kind == 2 || gr.mixed && b < low { 0 } else { gr.kind }
+                    ],
+                )
+            } else {
+                shortWaves(self.rows[c], b, self.tables.three)
+            }
+            if b % 2 == 1 {
+                let mut k = 1
+                while k < 18 {
+                    self.rows[c].lines[b * 18 + k] = -self.rows[c].lines[b * 18 + k]
+                    k += 2
+                }
+            }
+        }
+    }
+
+    /// Puts the three short blocks of a band side by side.
+    fn reorder(modify self, gr: Granule, from: Int64, c: Int64) {
+        let was = self.rows[c].lines.copy()
+        let mut at = from
+        let mut b = gr.long
+        while b + 2 < gr.widths.length {
+            let w = gr.widths[b]
+            for k in 0..w {
+                for j in 0..3 { self.rows[c].lines[at + k * 3 + j] = was[at + k + j * w] }
+            }
+            at += w * 3
+            b += 3
+        }
+    }
+
+    /// Joins the 32 bands into 576 samples a side, added to `out` from `at` on.
+    fn join(modify self, mono: Bool, out: modify Array<Float32>, at: Int64) {
+        for c in 0..if mono { 1 } else { 2 } { cosines(self.rows[c].lines, self.tables.secants) }
+        let right = if mono { 0 } else { 1 }
+        let mut slot = 0
+        while slot < 18 {
+            twoSlots(
+                self.filter,
+                self.rows[0].lines,
+                self.rows[right].lines,
+                self.tables.window,
+                slot,
+                out,
+                at + slot * 64,
+            )
+            slot += 2
+        }
+        for k in 0..15 * 64 { self.filter[k] = self.filter[18 * 64 + k] }
+    }
+}
+
+/// Whether `word` is at `at`, with 4 more bytes after it.
+fn isWord(data: Array<UInt8>, at: Int64, word: String) -> Bool {
+    return at + 8 <= data.length && data.slice(at, at + 4) == word.bytes()
+}
+
+fn emptyRow() -> Row {
+    return Row { lines: zeros(576), overlap: zeros(288), places: Array.filled(40, 0) }
+}
+
+fn wipe(xs: modify Array<Float32>) {
+    for k in 0..xs.length { xs[k] = 0.0 }
+}
+
+/// Turns sum and difference into left and right.
+fn sums(rows: modify Array<Row>, from: Int64, to: Int64) {
+    for k in from..to {
+        let (a, b) = (rows[0].lines[k], rows[1].lines[k])
+        rows[0].lines[k] = a + b
+        rows[1].lines[k] = a - b
+    }
+}
+
+fn nineCosines(y: modify Array<Float32>) {
+    let half: Float32 = 0.5
+    let (a0, a2, a4, a6, a8) = (y[0], y[2], y[4], y[6], y[8])
+    let (a1, a3, a5, a7) = (y[1], y[3] * 0.86602540, y[5], y[7])
+    let t = a0 + a6 * half
+    let u = a0 - a6
+    let t4 = (a4 + a2) * 0.93969262
+    let t2 = (a8 + a2) * 0.76604444
+    let s6 = (a4 - a8) * 0.17364818
+    let s4 = a4 + a8 - a2
+    let s2 = u - s4 * half
+    y[4] = s4 + u
+    let b8 = t - t2 + s6
+    let b0 = t - t4 + t2
+    let b4 = t + t4 - s6
+    let v0 = (a5 + a1) * 0.98480775
+    let v4 = (a5 - a7) * 0.34202014
+    let v2 = (a1 + a7) * 0.64278761
+    let b1 = (a1 - a5 - a7) * 0.86602540
+    let b5 = v0 - a3 - v2
+    let b7 = v4 - a3 - v0
+    let b3 = v4 + a3 - v2
+    y[0] = b4 - b7
+    y[1] = s2 + b1
+    y[2] = b0 - b3
+    y[3] = b8 + b5
+    y[5] = b8 - b5
+    y[6] = b0 + b3
+    y[7] = s2 - b1
+    y[8] = b4 + b7
+}
+
+/// The inverse transform of band `b` with one long block, over the end of the last one.
+fn longWave(row: modify Row, b: Int64, turns: Array<Float32>, slope: Array<Float32>) {
+    let at = b * 18
+    let mut co = zeros(9)
+    let mut si = zeros(9)
+    co[0] = -row.lines[at]
+    si[0] = row.lines[at + 17]
+    for i in 0..4 {
+        let (p, q) = (row.lines[at + 4 * i + 1], row.lines[at + 4 * i + 2])
+        let (r, s) = (row.lines[at + 4 * i + 3], row.lines[at + 4 * i + 4])
+        si[8 - 2 * i] = p - q
+        co[1 + 2 * i] = p + q
+        si[7 - 2 * i] = s - r
+        co[2 + 2 * i] = -(r + s)
+    }
+    nineCosines(co)
+    nineCosines(si)
+    for i in 0..9 {
+        let s = if i % 2 == 1 { -si[i] } else { si[i] }
+        let old = row.overlap[b * 9 + i]
+        let sum = co[i] * turns[9 + i] + s * turns[i]
+        row.overlap[b * 9 + i] = co[i] * turns[i] - s * turns[9 + i]
+        row.lines[at + i] = old * slope[i] - sum * slope[9 + i]
+        row.lines[at + 17 - i] = old * slope[9 + i] + sum * slope[i]
+    }
+}
+
+/// The same with three short blocks, one after the other.
+fn shortWaves(row: modify Row, b: Int64, turns: Array<Float32>) {
+    let at = b * 18
+    let x = row.lines.slice(at, at + 18)
+    for k in 0..6 { row.lines[at + k] = row.overlap[b * 9 + k] }
+    let half: Float32 = 0.5
+    for j in 0..3 {
+        let (c0, c1, c2) = (-x[j], x[6 + j] + x[3 + j], x[12 + j] + x[9 + j])
+        let (s0, s1, s2) = (x[15 + j], x[12 + j] - x[9 + j], x[6 + j] - x[3 + j])
+        let (cm, ca) = (c1 * 0.86602540, c0 - c2 * half)
+        let (sm, sa) = (s1 * 0.86602540, s0 - s2 * half)
+        let co = [ca + cm, c0 + c2, ca - cm]
+        let si = [sa + sm, -(s0 + s2), sa - sm]
+        for i in 0..3 {
+            let old = row.overlap[b * 9 + 6 + i]
+            let sum = co[i] * turns[3 + i] + si[i] * turns[i]
+            row.overlap[b * 9 + 6 + i] = co[i] * turns[i] - si[i] * turns[3 + i]
+            let first = old * turns[2 - i] - sum * turns[5 - i]
+            let second = old * turns[5 - i] + sum * turns[2 - i]
+            if j < 2 {
+                row.lines[at + 6 + j * 6 + i] = first
+                row.lines[at + 11 + j * 6 - i] = second
+            } else {
+                row.overlap[b * 9 + i] = first
+                row.overlap[b * 9 + 5 - i] = second
+            }
+        }
+    }
+}
+
+/// The cosine transform over the 32 bands, for each of the 18 times.
+fn cosines(y: modify Array<Float32>, secants: Array<Float32>) {
+    let mut t = zeros(32)
+    for k in 0..18 {
+        for i in 0..8 {
+            let (x0, x1) = (y[k + i * 18], y[k + (15 - i) * 18])
+            let (x2, x3) = (y[k + (16 + i) * 18], y[k + (31 - i) * 18])
+            let (t0, t1) = (x0 + x3, x1 + x2)
+            let (t2, t3) = ((x1 - x2) * secants[3 * i], (x0 - x3) * secants[3 * i + 1])
+            t[i] = t0 + t1
+            t[8 + i] = (t0 - t1) * secants[3 * i + 2]
+            t[16 + i] = t3 + t2
+            t[24 + i] = (t3 - t2) * secants[3 * i + 2]
+        }
+        for r in 0..4 {
+            let x = r * 8
+            let (a7, b0) = (t[x] - t[x + 7], t[x] + t[x + 7])
+            let (a6, b1) = (t[x + 1] - t[x + 6], t[x + 1] + t[x + 6])
+            let (a5, b2) = (t[x + 2] - t[x + 5], t[x + 2] + t[x + 5])
+            let (a4, b3) = (t[x + 3] - t[x + 4], t[x + 3] + t[x + 4])
+            let (c4, c0) = (b0 - b3, b0 + b3)
+            let (c3, c1) = (b1 - b2, b1 + b2)
+            let d3 = (c3 + c4) * 0.70710677
+            let d6 = (a5 + a6) * 0.70710677
+            // A turn by an eighth of a half circle.
+            let e7 = a6 + a7
+            let e5 = a4 + a5 - e7 * 0.198912367
+            let f7 = e7 + e5 * 0.382683432
+            let f5 = e5 - f7 * 0.198912367
+            let (g0, g1) = (a7 - d6, a7 + d6)
+            t[x] = c0 + c1
+            t[x + 1] = (g1 + f7) * 0.50979561
+            t[x + 2] = (c4 + d3) * 0.54119611
+            t[x + 3] = (g0 - f5) * 0.60134488
+            t[x + 4] = (c0 - c1) * 0.70710677
+            t[x + 5] = (g0 + f5) * 0.89997619
+            t[x + 6] = (c4 - d3) * 1.30656302
+            t[x + 7] = (g1 - f7) * 2.56291556
+        }
+        for i in 0..8 {
+            let last = i == 7
+            let at = k + i * 72
+            let b1: Float32 = if last { 0.0 } else { t[8 + i + 1] }
+            let b3: Float32 = if last { 0.0 } else { t[24 + i + 1] }
+            let b2: Float32 = if last { 0.0 } else { t[16 + i + 1] }
+            y[at] = t[i]
+            y[at + 18] = t[16 + i] + t[24 + i] + b3
+            y[at + 36] = t[8 + i] + b1
+            y[at + 54] = b2 + t[24 + i] + b3
+        }
+    }
+}
+
+/// Two samples in the middle of the window, where it is its own mirror.
+fn middle(z: Array<Float32>, at: Int64) -> (Float32, Float32) {
+    let a = (z[at + 896] - z[at]) * 29.0 + (z[at + 64] + z[at + 832]) * 213.0
+        + (z[at + 768] - z[at + 128]) * 459.0
+        + (z[at + 192] + z[at + 704]) * 2037.0 + (z[at + 640] - z[at + 256]) * 5153.0
+        + (z[at + 320] + z[at + 576]) * 6574.0
+        + (z[at + 512] - z[at + 384]) * 37489.0 + z[at + 448] * 75038.0
+    let b = z[at + 898] * 104.0 + z[at + 770] * 1567.0 + z[at + 642] * 9727.0
+        + z[at + 514] * 64019.0
+        - z[at + 386] * 9975.0 - z[at + 258] * 45.0 + z[at + 130] * 146.0 - z[at + 2] * 5.0
+    return (a / 32768.0, b / 32768.0)
+}
+
+/// Makes the 64 samples a side of two times from `slot` on.
+fn twoSlots(
+    z: modify Array<Float32>,
+    left: Array<Float32>,
+    right: Array<Float32>,
+    window: Array<Float32>,
+    slot: Int64,
+    out: modify Array<Float32>,
+    to: Int64,
+) {
+    let base = slot * 64
+    let line = base + 15 * 64
+    for k in 0..2 {
+        let p = line + 60 + k * 64
+        z[p] = left[slot + k + 288]
+        z[p + 1] = right[slot + k + 288]
+        z[p + 2] = left[slot + k]
+        z[p + 3] = right[slot + k]
+    }
+    for side in 0..2 {
+        for k in 0..2 {
+            let (a, b) = middle(z, base + 60 + k * 64 + side)
+            out[to + k * 64 + side] = a
+            out[to + k * 64 + 32 + side] = b
+        }
+    }
+    let small: Float32 = 0.000030517578125
+    let mut w = 0
+    let mut i = 14
+    while i >= 0 {
+        let at = line + 4 * i
+        let (high, low) = (slot + 18 * (31 - i), slot + 18 * (1 + i))
+        z[at] = left[high]
+        z[at + 1] = right[high]
+        z[at + 2] = left[high + 1]
+        z[at + 3] = right[high + 1]
+        z[at + 64] = left[low + 1]
+        z[at + 65] = right[low + 1]
+        z[at - 62] = left[low]
+        z[at - 61] = right[low]
+        let mut a = F4.splat(0.0)
+        let mut b = F4.splat(0.0)
+        for k in 0..8 {
+            let (w0, w1) = (F4.splat(window[w]), F4.splat(window[w + 1]))
+            let (x, y) = (F4.load(z, at - k * 64), F4.load(z, at - (15 - k) * 64))
+            b = b + x * w1 + y * w0
+            a = if k % 2 == 0 { a + x * w0 - y * w1 } else { a + y * w1 - x * w0 }
+            w += 2
+        }
+        a = a * F4.splat(small)
+        b = b * F4.splat(small)
+        for side in 0..2 {
+            out[to + (15 - i) * 2 + side] = a.lane(side)
+            out[to + (17 + i) * 2 + side] = b.lane(side)
+            out[to + (47 - i) * 2 + side] = a.lane(2 + side)
+            out[to + (49 + i) * 2 + side] = b.lane(2 + side)
+        }
+        i -= 1
+    }
+}
+
+fn tablesOf() -> Tables {
+    let mut powers: Array<Float32> = []
+    for k in 0..8207 { powers.push(Float32(pow(Float64(k), 4.0 / 3.0))) }
+    let mut nine: Array<Float32> = []
+    let mut plain: Array<Float32> = []
+    for k in 0..9 { nine.push(Float32(cos(Float64(17 - 2 * k) * pi() / 72.0 + 0.0))) }
+    for k in 0..9 { nine.push(Float32(sin(Float64(17 - 2 * k) * pi() / 72.0))) }
+    for k in 0..9 { plain.push(Float32(cos(Float64(2 * k + 1) * pi() / 72.0))) }
+    for k in 0..9 { plain.push(Float32(sin(Float64(2 * k + 1) * pi() / 72.0))) }
+    let mut three: Array<Float32> = []
+    for k in 0..3 { three.push(Float32(cos(Float64(5 - 2 * k) * pi() / 24.0))) }
+    for k in 0..3 { three.push(Float32(sin(Float64(5 - 2 * k) * pi() / 24.0))) }
+    let one: Float32 = 1.0
+    let none: Float32 = 0.0
+    // The slope into and out of short blocks is short itself.
+    let mut brief = Array.filled(6, one)
+    for k in 0..3 { brief.push(three[2 - k]) }
+    for _ in 0..6 { brief.push(none) }
+    for k in 0..3 { brief.push(three[5 - k]) }
+    let mut soft: Array<Float32> = []
+    let lean = [-0.6, -0.535, -0.33, -0.185, -0.095, -0.041, -0.0142, -0.0037]
+    for c in lean { soft.push(Float32(1.0 / (1.0 + c * c).sqrt())) }
+    for c in lean { soft.push(Float32(-c / (1.0 + c * c).sqrt())) }
+    return Tables {
+        codes: pairCodes(),
+        starts: pairStarts(),
+        extra: extraBits(),
+        quads: quadCodes(),
+        powers: powers,
+        long: longBands(),
+        short: shortBands(),
+        shares: sharers(),
+        packing: packing(),
+        window: filterWindow(),
+        secants: secants(),
+        nine: nine,
+        three: three,
+        slopes: [plain.copy(), plain.copy(), plain.copy(), brief],
+        soft: soft,
+    }
+}
+
+/// The codes of pairs of values, as trees of 5 bits and then up to 7 a step. A link is negative: how far
+/// on its table is, times 8, and its bits. A leaf is the bits it takes, and then two values of 4 bits.
+fn pairCodes() -> Array<Int16> {
+    let digits = pairDigits().bytes()
+    let mut out: Array<Int16> = []
+    for k in 0..digits.length / 4 {
+        let mut v = 0
+        for d in 0..4 {
+            let c = Int64(digits[k * 4 + d])
+            v = v << 4 | (if c > 57 { c - 87 } else { c - 48 })
+        }
+        out.push(Int16(if v > 32767 { v - 65536 } else { v }))
+    }
+    return out
+}
+
+/// The 2,164 numbers of `pairCodes`, each as four digits of base 16.
+fn pairDigits() -> String {
+    return String.join([
+        "000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "000000000000000000000000000000000000000000000311031103110311031003100310031002010201",
+        "020102010201020102010201010001000100010001000100010001000100010001000100010001000100",
+        "0100ff010521051205020311031103110311031003100310031003010301030103010100010001000100",
+        "01000100010001000100010001000100010001000100010001220120ff01052105120502030103010301",
+        "030102110211021102110211021102110211021002100210021002100210021002100200020002000200",
+        "020002000200020001220120ff03fec2fea1fe9103110311031103110310031003100310030103010301",
+        "030101000100010001000100010001000100010001000100010001000100010001000333033202230223",
+        "011301130113011302310230020302220121011201200102ff02fee10531051305220520042104210412",
+        "041204020402031003100310031002110211021102110211021102110211030103010301030103000300",
+        "03000300023302300132013201230103ff04fe63fe23fde20512fdc10411041103100310031003100301",
+        "0301030103010100010001000100010001000100010001000100010001000100010001000100fe81fe71",
+        "045304440452042503510351031503150450044303050305043404330155015401450135034203240241",
+        "0241021402140204020403400332032303300231023102130213020302220121012101200102ff04fe53",
+        "fe13fdd10421042104120412021102110211021102110211021102110310031003100310030103010301",
+        "030102000200020002000200020002000200fe820435fe61045204250450035103510315031504430434",
+        "040504330342034202550245015401540153014403240341021402140340030403320323033103130330",
+        "0303012201220122012201200102ff03fea3fe62fe41fe3105310513fe21052205200421042104120412",
+        "040204020311031103110311031003100310031003010301030103010300030003000300fec103530335",
+        "feb103440352032503510155015401450150021502150243024302340234030503400242022402330204",
+        "014101140132012301300103ff05fdc4fd23fcc2fca1fc91041104110310031003100310030103010301",
+        "03010100010001000100010001000100010001000100010001000100010001000100fe01fdf1fde10574",
+        "054705650556057305370564fdd105360472047204270427054605700407040704260426055405530460",
+        "0460053505440371037103710371017701760167017501570166015501450317031704630462fd410451",
+        "0415fd31036103610316031603060306045004050152012501430134fce1fcd103410314030403320323",
+        "0330014201240133014002310213020302220121011201200102ff05fdf3fda3fd53fd03fcc1fcb20512",
+        "042104210520050203110311031103110310031003100310030103010301030102000200020002000200",
+        "0200020002000577057605670557056605740547fe010565055604730473043704370464046405540545",
+        "055305350372037203720372032703270327032704460446047004700175015502170217037103070363",
+        "03360306fdb101440152fd6103510226022603620360026102610125015002160216031503430305fd11",
+        "034203240134013303410314034003040232023202230223013101130230020301220122ff04fe73fe23",
+        "fdd3fd92fd73fd31fd21fd12053105130522042104210412041205200502040004000311031103110311",
+        "03100310031003100301030103010301fe81046704750457046604740447045603650365037303730437",
+        "0455037203720177017603270364034603710317fe310363033601700107035403450344fde102620262",
+        "022602260160015002160216036103060353033503520325025102150243023403050340024202420224",
+        "02240241024101330114013201230204023001030103ff06f7c5f635f534f4a3f462f441f43104110411",
+        "041004100301030103010301010001000100010001000100010001000100010001000100010001000100",
+        "0100fd01fbe4fb43fb03fab2fa83fa43fa01f9f2f9d2f9b2f991f982f962f942f921f912f8f1f8e2f8c2",
+        "f8a2061df881f871f861f85106c306c2062c06b5f84106c1061cf831060cf821f81106b3063bf80106b2",
+        "f7f1064af7e10649f7d1052b052b05b105b1051b051b06b0060b066906a406a3063a0695065905a205a2",
+        "052a052afcf4fc33fc7204ff04fe04fd04ee04fc04ed04fb04bf04ec04cdfc4103ce03ce03dd03ddfc51",
+        "02df01de01de01ef01cf01fa019efbf103eb03be03f9039f03ae03db03bd01af01dc04f8048f04ccfb61",
+        "04e8fb51037f037f03ad03ad04da04cb04bc046f03f603f601ea01e901f701e7038e03f503d9039d035f",
+        "037e03ca03bb03f4034ffac1033f02f302f303d8038d01ac016e02f2022ffa9102f001e601c9039c03e5",
+        "02ba02ba03d7037d02e402e4038c036d02e302e3029b029b03b903aa01f1011f010f010f02ab025e024e",
+        "02c802d6023e012e012e02e202e001e1011e020e02d5025d02c7027c02d402b8028b024d02a9029a02c6",
+        "016c01d3023d02b701d201d2012d01d1017b017b02c5025c029902a7013c013c027a027901b401b401d0",
+        "010d01a8018a01c4014c01b6016b015b0198018901c0014b01a6016a0197018801a5015a019601870178",
+        "0177016705a1051af6c1050af6b10539f6a1f69105920529f68105830538f671f661f651049104910419",
+        "041905900509058405480527f64104820482042804280481048101a00186016801940193018501580176",
+        "017501570166017401470165015601370164014605730572047104710417041705550570050705630536",
+        "055405450562052605530318031803180318048004800408040804610461041604160460046004060406",
+        "f4b104520425045003510351031503150443043404050442042404330341034101350144021402140340",
+        "0304033203230231023102130230020302220121011201200102ff06fb65f9d5f8d4f834f7b4f733f6e3",
+        "f693f653f612f5f2f5d1f5c2f5a105220521051205200502031103110311031104100410040104010300",
+        "030003000300fd02fce2fcc2fca2fc81fc71fc61fc51fc41fc31fc21fc11fc01fbf1fbe1fbd206bc066f",
+        "fbb1fba1065f06e7067e06ca06ac06bbfb9106f4064f06f3063f068d066e06f2062ffb8106f1061f06c9",
+        "069c06e506ba06ab065e06d7067d06e4064e06c8068c06e306d6066d063e06b9069b06e206aa062e06e1",
+        "061efb7106d5065d02ff02fe02ef02fd01ee01ee02df02fc02cf02ed02de02fb01bf01bf02ec02ce01dd",
+        "01fa01af01eb01be01dc01cd01f9019f01ae01db01bd01f8018f01cc01e9019e01f7017f01da01ad01cb",
+        "01f601f602ea02f001e8018e01f501d9019d01d801e6010f01e0010efa61fa51054dfa41fa31fa21053d",
+        "052dfa1105d105b7057b051dfa01055c05a8058a05c4054c05b6056bf9f105c3053c05a7057a056af9e1",
+        "042c042c05c205b501c7017c01d401b8018b01a9019a01c6016c01d301d201d001c5010d019901c0010c",
+        "01b0055b05c105980589051c05b4054b05a605b30597043b043b0579058805b205a5042b042b055a05b1",
+        "041b041b050b0596056905a4054a0587057805a3043a043a0495045904a2042a04a1041af85104860468",
+        "0494044904930439f8410485045801a0010a017701900492047604670429031903190491040904840448",
+        "047504570483043804660474038203820328032803810381031803180447048004080465045604730437",
+        "0464037203270346037103550317f6f1036301700107033603540345036203260361f6a1035301600106",
+        "021602160335034402520252022502250251025102150215035003050243024302340242022402330114",
+        "01140241024001320123020402300131013101130103ff05fc84f7f6f5c4f4f4f473f431f42104110411",
+        "041004100301030103010301010001000100010001000100010001000100010001000100010001000100",
+        "0100fe01fdf1fde1fdd105fafdc1fdb105f805f7057f05f6056f03ff03ff03ff03ff05f5055f04f404f4",
+        "044f044f043f043f040f040f05f3fda4032f032f032f032f01fe01ef01fd01df01fc01cf01fb01bf01af",
+        "01f9019f018ffd22fcf204eefcd104eb04dcfcc104ea04ccfcb1fca104acfc9104e503db03db02ecfd01",
+        "01ed01ed01ce01dd019e019e02ae029d01de01be01cd01bd01da01ad01e701ca019c01d704f204f003f1",
+        "03f1031f031ffc05fb04fa54f9d3f973f923f8e3f8a2f873f83304e904e905cb05bc05e8058e05d9057e",
+        "05bb05d8058d05e6046e046e04c904c905ba05ab055e057d04e404e4054e05c8048c048c04e304e304d6",
+        "04d6056d05b9fa81041e044dfa7104b7fa61033e033e04e0040e04d5045d04c7047c04d404b8019b01aa",
+        "018b019a017b010d04a904c6046c04d304c5045c03d003d004a8048a049904c4046b04a703c303c3f991",
+        "03c1030cf981022e022e03e203e101b5019801890197033d03d2032d031d03b3f93102d102d101790188",
+        "034c03b6033c037a02c202c2032c035b031c03c003b4034b03a6036a023b023bf88102b2022b02b101a5",
+        "015a021b021b03b0030b0396036903a4034a03870378023a023a03a3039502a202a2f5f1061af5e10649",
+        "f5d10676052a052a05a105a106a0060a0693063906850658059205920529052906670690059105910519",
+        "051906090684064806570683063806660682052805280674064705810581051805180508050806800665",
+        "057305730537053706560664057205720527052706460655057005700471047104710471015901860168",
+        "0177019401750417f541f531f521042604610416f5110435f50104520425031503150451045001070163",
+        "013601540145016201600106015301440443043404050442042404330341034103140314044004040332",
+        "033203230323023102310213021303300303022202220121011201200102ff03fec3fe83fe42fe22fe03",
+        "04ff04fffcd5fb65fa55f924f894f814f773f733f6e3f692f673f631f62205210512f601041104110410",
+        "0410040104010400040003fe03ef03fd03df03fc03cf03fb03bf02af02af03fa03f9029f029f028f028f",
+        "03f803f7027f027f02f602f6026f026f02f5025f02f4024f02f3023f02f2022f021f021f03f1030ffdc1",
+        "fd93fd53fd1301f0fdb202ee02ed02de02ec03ce03dd03eb03be03dc03cd03ea03ae03db03bd03cc03e9",
+        "039e03da03ad03cb03bc03e8038e03d9039d03e7037e03cafbd1fbc1fbb2056efb91059c05e505ab055e",
+        "fb81057d054e05c8058cfb7105e305d6056d053e05b9059b05aa052e05e1051e05d5055d05c7057c05d4",
+        "05b8058b01ac01bb01d8018d02e0020e01d001d001e601c901ba01d701e401e2054d05a9059a05c6056c",
+        "05d3053d05d2052d05d105b7057b051d05c5055c05a8058a059905c4054c05b6056bfa6105c3053c05a7",
+        "057a05c2052c05b5055b05c1010d01c005980589051c05b4f95105b3f94105a1044b044b05a6056a0597",
+        "0579f9310509043b043b0488048805b205a5042b042b055a05b1051b059604690469044a044a010c01b0",
+        "010b01a0010a0190f8a1047804a3043a0495045904a2042a041a048604680477049404490493043901a4",
+        "018704850458049204760467042904910419048404480475045704830438046604820428048104740447",
+        "0418f791046504560471f781033703370473047203270327018001080170010703640346035503170363",
+        "0336035403450362032603610316f6f103530335034401600106035203250351f6a10215021503430334",
+        "015001050242022402330241021402140340030402320232022302230131011302300203012201220120",
+        "0102",
+    ], "")
+}
+
+/// Where the codes of each of the 32 tables start.
+fn pairStarts() -> Array<Int64> {
+    return [
+        0, 32, 64, 98, 0, 132, 180, 218, 292, 364, 426, 538, 648, 746, 0, 1126, 1460, 1460, 1460,
+        1460, 1460, 1460, 1460, 1460, 1842, 1842, 1842, 1842, 1842, 1842, 1842, 1842,
+    ]
+}
+
+/// How many bits more a value of 15 has, for each table.
+fn extraBits() -> Array<Int64> {
+    return [
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3, 4, 6, 8, 10, 13, 4, 5, 6, 7, 8,
+        9, 11, 13,
+    ]
+}
+
+/// The codes of four values of at most 1, with a second table from 28 on.
+fn quadCodes() -> Array<Int64> {
+    return [
+        130, 162, 193, 209, 44, 28, 76, 140, 9, 9, 9, 9, 9, 9, 9, 9, 190, 254, 222, 238, 126, 94,
+        157, 157, 109, 61, 173, 205,
+        252, 236, 220, 204, 188, 172, 156, 140, 124, 108, 92, 76, 60, 44, 28, 12,
+    ]
+}
+
+/// The widths of the 22 long bands, for each of eight rates.
+fn longBands() -> Array<Int64> {
+    return [
+        6, 6, 6, 6, 6, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 38, 46, 52, 60, 68, 58, 54, 12, 12,
+        12, 12, 12, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 76, 90, 2, 2, 2, 2, 2, 6, 6, 6, 6, 6,
+        6, 8, 10, 12, 14, 16, 20, 24, 28, 32, 38, 46, 52, 60, 68, 58, 54, 6, 6, 6, 6, 6, 6, 8,
+        10, 12, 14, 16, 18, 22, 26, 32, 38, 46, 54, 62, 70, 76, 36, 6, 6, 6, 6, 6, 6, 8, 10, 12,
+        14, 16, 20, 24, 28, 32, 38, 46, 52, 60, 68, 58, 54, 4, 4, 4, 4, 4, 4, 6, 6, 8, 8, 10, 12,
+        16, 20, 24, 28, 34, 42, 50, 54, 76, 158, 4, 4, 4, 4, 4, 4, 6, 6, 6, 8, 10, 12, 16, 18,
+        22, 28, 34, 40, 46, 54, 54, 192, 4, 4, 4, 4, 4, 4, 6, 6, 8, 10, 12, 16, 20, 24, 30, 38,
+        46, 56, 68, 84, 102, 26,
+    ]
+}
+
+/// The widths of the 13 short bands, for each of eight rates.
+fn shortBands() -> Array<Int64> {
+    return [
+        4, 4, 4, 6, 8, 10, 12, 14, 18, 24, 30, 40, 18, 8, 8, 8, 12, 16, 20, 24, 28, 36, 2, 2, 2,
+        26, 4, 4, 4, 6, 6, 8, 10, 14, 18, 26, 32, 42, 18, 4, 4, 4, 6, 8, 10, 12, 14, 18, 24, 32,
+        44, 12, 4, 4, 4, 6, 8, 10, 12, 14, 18, 24, 30, 40, 18, 4, 4, 4, 4, 6, 8, 10, 12, 14, 18,
+        22, 30, 56, 4, 4, 4, 4, 6, 6, 10, 12, 14, 16, 20, 26, 66, 4, 4, 4, 4, 6, 8, 12, 16, 20,
+        26, 34, 42, 12,
+    ]
+}
+
+/// How many bands share a size of scale factors: 28 numbers for long, for mixed and for short blocks.
+fn sharers() -> Array<Int64> {
+    return [
+        6, 5, 5, 5, 6, 5, 5, 5, 6, 5, 7, 3, 11, 10, 0, 0, 7, 7, 7, 0, 6, 6, 6, 3, 8, 8, 5, 0, 8,
+        9, 6, 12, 6, 9, 9, 9, 6, 9, 12, 6, 15, 18, 0, 0, 6, 15, 12, 0, 6, 12, 9, 6, 6, 18, 9, 0,
+        9, 9, 6, 12, 9, 9, 9, 9, 9, 9, 12, 6, 18, 18, 0, 0, 12, 12, 12, 0, 12, 9, 9, 6, 15, 12,
+        9, 0,
+    ]
+}
+
+/// How the sizes of scale factors are packed in the formats with half the rate.
+fn packing() -> Array<Int64> {
+    return [
+        5, 5, 4, 4, 5, 5, 4, 1, 4, 3, 1, 1, 5, 6, 6, 1, 4, 4, 4, 1, 4, 3, 1, 1,
+    ]
+}
+
+/// The window of the filter that joins 32 bands.
+fn filterWindow() -> Array<Float32> {
+    return [
+        -1.0, 26.0, -31.0, 208.0, 218.0, 401.0, -519.0, 2063.0, 2000.0, 4788.0, -5517.0, 7134.0,
+        5959.0, 35640.0, -39336.0, 74992.0, -1.0, 24.0, -35.0, 202.0, 222.0, 347.0, -581.0,
+        2080.0, 1952.0, 4425.0, -5879.0, 7640.0, 5288.0, 33791.0, -41176.0, 74856.0, -1.0, 21.0,
+        -38.0, 196.0, 225.0, 294.0, -645.0, 2087.0, 1893.0, 4063.0, -6237.0, 8092.0, 4561.0,
+        31947.0, -43006.0, 74630.0, -1.0, 19.0, -41.0, 190.0, 227.0, 244.0, -711.0, 2085.0,
+        1822.0, 3705.0, -6589.0, 8492.0, 3776.0, 30112.0, -44821.0, 74313.0, -1.0, 17.0, -45.0,
+        183.0, 228.0, 197.0, -779.0, 2075.0, 1739.0, 3351.0, -6935.0, 8840.0, 2935.0, 28289.0,
+        -46617.0, 73908.0, -1.0, 16.0, -49.0, 176.0, 228.0, 153.0, -848.0, 2057.0, 1644.0,
+        3004.0, -7271.0, 9139.0, 2037.0, 26482.0, -48390.0, 73415.0, -2.0, 14.0, -53.0, 169.0,
+        227.0, 111.0, -919.0, 2032.0, 1535.0, 2663.0, -7597.0, 9389.0, 1082.0, 24694.0, -50137.0,
+        72835.0, -2.0, 13.0, -58.0, 161.0, 224.0, 72.0, -991.0, 2001.0, 1414.0, 2330.0, -7910.0,
+        9592.0, 70.0, 22929.0, -51853.0, 72169.0, -2.0, 11.0, -63.0, 154.0, 221.0, 36.0, -1064.0,
+        1962.0, 1280.0, 2006.0, -8209.0, 9750.0, -998.0, 21189.0, -53534.0, 71420.0, -2.0, 10.0,
+        -68.0, 147.0, 215.0, 2.0, -1137.0, 1919.0, 1131.0, 1692.0, -8491.0, 9863.0, -2122.0,
+        19478.0, -55178.0, 70590.0, -3.0, 9.0, -73.0, 139.0, 208.0, -29.0, -1210.0, 1870.0,
+        970.0, 1388.0, -8755.0, 9935.0, -3300.0, 17799.0, -56778.0, 69679.0, -3.0, 8.0, -79.0,
+        132.0, 200.0, -57.0, -1283.0, 1817.0, 794.0, 1095.0, -8998.0, 9966.0, -4533.0, 16155.0,
+        -58333.0, 68692.0, -4.0, 7.0, -85.0, 125.0, 189.0, -83.0, -1356.0, 1759.0, 605.0, 814.0,
+        -9219.0, 9959.0, -5818.0, 14548.0, -59838.0, 67629.0, -4.0, 7.0, -91.0, 117.0, 177.0,
+        -106.0, -1428.0, 1698.0, 402.0, 545.0, -9416.0, 9916.0, -7154.0, 12980.0, -61289.0,
+        66494.0, -5.0, 6.0, -97.0, 111.0, 163.0, -127.0, -1498.0, 1634.0, 185.0, 288.0, -9585.0,
+        9838.0, -8540.0, 11455.0, -62684.0, 65290.0,
+    ]
+}
+
+/// The secants of the cosine transform.
+fn secants() -> Array<Float32> {
+    return [
+        10.19000816, 0.50060302, 0.50241929, 3.40760851, 0.50547093, 0.52249861, 2.05778098,
+        0.51544732, 0.56694406, 1.48416460, 0.53104258, 0.64682180, 1.16943991, 0.55310392,
+        0.78815460, 0.97256821, 0.58293498, 1.06067765, 0.83934963, 0.62250412, 1.72244716,
+        0.74453628, 0.67480832, 5.10114861,
+    ]
+}

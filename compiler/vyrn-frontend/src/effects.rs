@@ -148,7 +148,7 @@ impl Effect {
             Effect::Process => "runs programs or takes signals",
             Effect::Unbounded => "loops with no bound",
             Effect::Device => "may run on a device",
-            Effect::Lane => "reads what a device holds",
+            Effect::Lane => "reads or writes what a device holds",
         }
     }
 

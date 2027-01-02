@@ -1366,7 +1366,7 @@ pub fn is_fenced(spec: &str) -> bool {
 /// ([`is_fenced`]), one that `export module to` closes, and an editor companion, such as
 /// `std/vyx.editor`, are not in them.
 pub fn documented(spec: &str, source: &str) -> bool {
-    let closed = |line: &str| line.starts_with("export module to ");
+    let closed = |line: &str| line.starts_with("export module to");
     !is_fenced(spec) && !spec.contains('.') && !source.lines().any(closed)
 }
 
@@ -1691,6 +1691,7 @@ runtime_calls! {
     write_all = "writeAll" (I32, Addr, Addr) -> (I32);
     print_str = "printStr" (Addr) -> ();
     now_millis = "nowMillis" (Addr) -> (I64) for ["hostNowMillis"];
+    now_ticks = "nowTicks" (Addr) -> (I64) for ["hostNowTicks"];
     mono_nanos = "monoNanos" (Addr) -> (I64) for ["hostMonotonicNanos"];
     random_seed = "randomSeedV" (Addr) -> (I64) for ["hostRandomSeed"];
     open_at = "openAt" (Addr, I32, I64, I32) -> (I32) for [];
@@ -1729,9 +1730,9 @@ pub fn hashers() -> impl Iterator<Item = &'static str> {
 /// The module of the host's waits and the run queue.
 pub const TASK_SPEC: &str = "std/task";
 
-/// The modules whose state serves one instance and that no result shows: the run queue, and
-/// the open connections of the HTTP client.
-pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client"];
+/// The modules whose state serves one instance and that no result shows: the run queue, the
+/// open connections of the HTTP client, and the transactions of SQLite that run.
+pub const INSTANCE_STATE: &[&str] = &[TASK_SPEC, "std/web/http-client", "std/database/sqlite"];
 
 /// The worker instances, whose copies between memories need the primitives.
 pub const PAR_SPEC: &str = "std/parallel";
@@ -6537,13 +6538,14 @@ const ABSENT: &str = "absent";
 /// The cache entry format tag, bumped when an entry's meaning changes.
 /// [`read_cache_entry`] rejects any other tag as a miss, so the generator re-runs
 /// and overwrites the entry.
-const CACHE_ENTRY_TAG: &str = "v10";
+const CACHE_ENTRY_TAG: &str = "v11";
 
 /// Formats this compiler wrote before [`CACHE_ENTRY_TAG`]. Such an entry is
 /// stale, not foreign, so it is ignored without a warning.
-const SUPERSEDED_ENTRY_TAGS: &[&str] = &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9"];
+const SUPERSEDED_ENTRY_TAGS: &[&str] =
+    &["v1", "v2", "v3", "v4", "v5", "v6", "v7", "v8", "v9", "v10"];
 
-/// Serializes a cache entry: `v10 <tag> <N>`, then `path<TAB>hash` lines, each
+/// Serializes a cache entry: `v11 <tag> <N>`, then `path<TAB>hash` lines, each
 /// with `<TAB>stamp` where `stamps` holds one; then `-`, or the count of `gens`
 /// and one `name<TAB>params<TAB>ret` line per gen fn, `ret` `-` for `Code`, each
 /// `export to` path after another tab; then the span table and the reports
@@ -8533,7 +8535,7 @@ impl NsResolver<'_> {
         for bounds in f.type_bounds.values_mut() {
             for b in bounds.iter_mut() {
                 self.resolve_bound(&mut b.protocol, f.line);
-                for (_, t) in &mut b.fixes {
+                for t in b.fixes.iter_mut().filter_map(|(_, t)| t.ty_mut()) {
                     self.rewrite_type(t);
                 }
             }
@@ -9485,7 +9487,7 @@ fn link(
             for bounds in f.type_bounds.values() {
                 for b in bounds {
                     check_name(&b.protocol, f.line, "protocol", &mut errors);
-                    for (_, t) in &b.fixes {
+                    for t in b.fixes.iter().filter_map(|(_, t)| t.ty()) {
                         type_heads(t, &mut |n| check_name(n, f.line, "type", &mut errors));
                     }
                 }
@@ -10886,6 +10888,52 @@ fn drop_unreached(
     program.functions = functions.filter_map(|(f, k)| k.then_some(f)).collect();
 }
 
+/// Writes each named part the checker met as the place it is, `v.parts[0]` for `v.x`: every pass
+/// after it reads and stores a place it knows.
+fn write_parts(p: &mut Program, record: &crate::checker::Recorded) {
+    let (parts, stores) = (&record.parts, &record.part_stores);
+    if parts.is_empty() && stores.is_empty() {
+        return;
+    }
+    crate::body_scope_descent!(PartVisit, part_block, part_stmt, part_expr, mut);
+    struct Parts<'a>(&'a NodeMap<Expr>, &'a NodeMap<(Vec<Step>, Step)>);
+    impl PartVisit for Parts<'_> {
+        const SCOPED: bool = false;
+        fn stmt(&mut self, s: &mut Stmt, _: &QuickSet<String>) {
+            if let Stmt::Store { base, leaf, id, .. } = s {
+                if let Some((b, l)) = self.1.get(&id.0) {
+                    (*base, *leaf) = (b.clone(), l.clone());
+                }
+            }
+        }
+        fn expr(&mut self, e: &mut Expr, _: &QuickSet<String>) -> bool {
+            while let Some(place) = self.0.get(&e.id()) {
+                *e = place.clone();
+            }
+            true
+        }
+    }
+    let mut visit = Parts(parts, stores);
+    let impls = (p.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
+    let bodies = (p.functions.iter_mut().chain(impls)).filter_map(|f| f.body.written_mut());
+    let blocks = (p.tests.iter_mut().chain(&mut p.benches)).map(|t| &mut t.body);
+    for b in bodies.chain(blocks) {
+        part_block(b, &mut QuickSet::default(), &mut visit);
+    }
+    let predicates = (p.type_decls.iter_mut()).filter_map(|t| t.predicate.as_deref_mut());
+    for e in (p.globals.iter_mut().map(|g| &mut g.init)).chain(predicates) {
+        part_expr(e, &QuickSet::default(), &mut visit);
+    }
+    let nodes = parts.keys().chain(stores.keys());
+    let units: QuickSet<u32> =
+        (nodes.map(|n| n.unit()).filter(|u| *u >= NodeId::EXPANDED)).collect();
+    if !units.is_empty() {
+        (p.expansions).rewrite(&units, |b| {
+            part_block(b, &mut QuickSet::default(), &mut visit)
+        });
+    }
+}
+
 /// Writes the callee of each call the checker resolved to another name, by
 /// call node, into the call: `x.f()` calls `T.f` or `x::T.f()` does, which a
 /// `Method` call then names, and `f(a)` calls `f`'s short function. Where each
@@ -10893,6 +10941,7 @@ fn drop_unreached(
 /// `f` itself, so it is the call that writes them. A statement the parser made
 /// a store of the call ([`Stmt::stored_call`]) is the call.
 pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Recorded) {
+    write_parts(p, record);
     let (callees, placed) = (&record.owned, &record.placed);
     if callees.is_empty() && placed.is_empty() {
         return;
@@ -11905,7 +11954,7 @@ fn theorems_mut<V: TheoremRefs>(p: &mut Program, imported: &QuickSet<String>, v:
         for bounds in t.type_bounds.values_mut() {
             for b in bounds.iter_mut() {
                 v.bound(&mut b.protocol, t.line);
-                b.fixes.iter_mut().for_each(|(_, t)| v.ty(t));
+                (b.fixes.iter_mut().filter_map(|(_, t)| t.ty_mut())).for_each(|t| v.ty(t));
             }
         }
         let params: QuickSet<String> = t.params.iter().map(|p| p.name.to_string()).collect();
@@ -12453,7 +12502,7 @@ mod tests {
             ],
             reports: vec![Report {
                 offset: 24,
-                line: "warning C:/p/in.txt:1:1 a\tb".to_string(),
+                line: "warning\0C:/p/in.txt:1:1\0a\tb".to_string(),
             }],
             grammars: vec!["C:/p/a:b.syntax".to_string()],
             islands: vec![Island {
@@ -12550,9 +12599,13 @@ mod tests {
         spelled.source = format!("// {}/app\n", DIRS[0]);
         assert!(render(&spelled).is_none());
         let mut reported = written(DIRS[0]);
-        let line = format!("warning {}/app/a.txt:1:1 x", DIRS[0]);
-        reported.reports = vec![Report { offset: 0, line }];
-        assert!(render(&reported).is_none());
+        let mut says = |line: String| {
+            reported.reports = vec![Report { offset: 0, line }];
+            render(&reported)
+        };
+        let place = format!("{}/app/a.txt:1:1", DIRS[0]);
+        assert!(says(format!("warning\0{place}\0x")).is_some());
+        assert!(says(format!("warning\0-\0see {place}")).is_none());
     }
 
     /// A folder's own name may hold a mark a path starts after.

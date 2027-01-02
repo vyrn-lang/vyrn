@@ -65,7 +65,7 @@ one of a message. Compare two with `timingSafeEqual`.
 ## hmac
 
 ```vyrn
-fn hmac<H>(key: Array<UInt8>) -> Hmac<H>
+fn hmac<H: Hasher>(key: Array<UInt8>) -> Hmac<H>
 ```
 
 The HMAC under `key` before any input. `key` has any length, and one as long
@@ -74,7 +74,7 @@ as the hash gives its full strength.
 ## Hmac.update
 
 ```vyrn
-fn Hmac.update<H>(modify self: Hmac<H>, data: Array<UInt8>) -> Unit
+fn Hmac.update<H: Hasher>(modify self: Hmac<H>, data: Array<UInt8>) -> Unit
 ```
 
 Takes `data` as the next part of the message.
@@ -82,7 +82,7 @@ Takes `data` as the next part of the message.
 ## Hmac.finish
 
 ```vyrn
-fn Hmac.finish<H>(consume self: Hmac<H>) -> Array<UInt8>
+fn Hmac.finish<H: Hasher>(consume self: Hmac<H>) -> Array<UInt8>
 ```
 
 The HMAC of every part, in order.

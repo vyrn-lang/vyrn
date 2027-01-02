@@ -465,10 +465,15 @@ fn run_corpus() {
         "calls the judgment could not attribute; the first: {}",
         unknown.keys().next().map(String::as_str).unwrap_or("none")
     );
-    // An empty set is an answer, not a hole.
-    const EMPTY_SETS: usize = 3;
+    // An empty set is an answer, not a hole: a program with tasks and nothing to undo after a
+    // trap, a server with no `f` of its own, and two pages that ask for no news. Each body
+    // counts once, in however many programs it is.
+    const EMPTY_SETS: usize = 4;
+    let bodies: BTreeSet<&str> = (empty_sets.iter())
+        .filter_map(|s| s.split_once(':').map(|(_, body)| body))
+        .collect();
     assert_eq!(
-        empty_sets.len(),
+        bodies.len(),
         EMPTY_SETS,
         "calls through a function value no value of which exists in their program:\n{}",
         empty_sets.join("\n")

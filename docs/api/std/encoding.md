@@ -7,7 +7,7 @@ Hex, base64 and percent encoding over UTF-8 bytes. These are the
 ## hexEncode
 
 ```vyrn
-fn hexEncode<B>(data: B) -> String
+fn hexEncode<B: Bytes>(data: B) -> String
 ```
 
 Bytes that are not text, such as a digest, as lowercase hex.
@@ -33,7 +33,7 @@ either case.
 ## base64Encode
 
 ```vyrn
-fn base64Encode<B>(data: B) -> String
+fn base64Encode<B: Bytes>(data: B) -> String
 ```
 
 Base64 of bytes that are not text, such as a digest: they can hold a NUL and need not be UTF-8.

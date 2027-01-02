@@ -1,0 +1,587 @@
+/// The lossless half of WebP (VP8L, RFC 9649), which also holds the transparency of a lossy picture.
+export module to "std/graphics/webp"
+
+import { Damaged, Unsupported } from "std/bytes"
+import { BitReader, Lowest, rest } from "std/bytes/bits"
+import { addTable, entryOf, freeValues, lengthCounts } from "std/compression/deflate"
+import { ImageError } from "std/graphics/image"
+
+// ---- codes ----
+
+/// The bits that the first look into a table takes. A longer code takes a second look.
+fn firstBits() -> Int64 { return 8 }
+
+/// The next symbol of the code whose table starts at `code`.
+fn symbol(
+    s: modify BitReader<Lowest>,
+    data: Array<UInt8>,
+    table: Array<UInt32>,
+    code: Int64,
+) -> Int64 {
+    let e = entryOf(table, code, s.word(data), firstBits())
+    s.skip(e & 15)
+    return e >> 8
+}
+
+/// Adds the table of a code to `table` if `keep`. Answers `false` if the lengths form no code: two
+/// codes start alike, or some bits start none.
+fn addCode(table: modify Array<UInt32>, lengths: Array<Int64>, keep: Bool) -> Bool {
+    let counts = lengthCounts(lengths)
+    if lengths.length - counts[0] == 1 {
+        // The one symbol takes no bits.
+        for s in 0..lengths.length {
+            if keep && lengths[s] > 0 {
+                table.append(Array.filled(1 << firstBits(), UInt32(s << 8)))
+            }
+        }
+        return true
+    }
+    if freeValues(counts) != 0 {
+        return false
+    }
+    if keep {
+        addTable(table, lengths, counts, firstBits())
+    }
+    return true
+}
+
+/// The order in which a code states the lengths of its length codes.
+fn lengthOrder() -> Array<Int64, 19> {
+    return [17, 18, 0, 1, 2, 3, 4, 5, 16, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+}
+
+/// Reads a code of `symbols` symbols and adds its table to `table` if `keep`. Answers `false` if it is
+/// damaged.
+fn readCode(
+    s: modify BitReader<Lowest>,
+    data: Array<UInt8>,
+    table: modify Array<UInt32>,
+    symbols: Int64,
+    keep: Bool,
+) -> Bool {
+    // Up to the last symbol that the code states. The others have no code.
+    let mut lengths: Array<Int64> = []
+    if s.take(data, 1) == 1 {
+        // One or two symbols, as they are. One that does not exist has no code.
+        let two = s.take(data, 1) == 1
+        let short = s.take(data, 1) == 0
+        for n in 0..if two { 2 } else { 1 } {
+            let v = s.take(data, if short && n == 0 { 1 } else { 8 })
+            while v < symbols && lengths.length <= v {
+                lengths.push(0)
+            }
+            if v < symbols {
+                lengths[v] = 1
+            }
+        }
+        return addCode(table, lengths, keep)
+    }
+    let order = lengthOrder()
+    let mut own = Array.filled(19, 0)
+    for k in 0..s.take(data, 4) + 4 {
+        own[order[k]] = s.take(data, 3)
+    }
+    let mut lengthTable: Array<UInt32> = []
+    if !addCode(lengthTable, own, true) {
+        return false
+    }
+    // How many lengths are stated. The rest are 0.
+    let mut left = symbols
+    if s.take(data, 1) == 1 {
+        let n = 2 + 2 * s.take(data, 3)
+        left = 2 + s.take(data, n)
+        if left > symbols {
+            return false
+        }
+    }
+    let mut old = 8
+    while lengths.length < symbols && left > 0 {
+        left -= 1
+        let v = symbol(s, data, lengthTable, 0)
+        if v < 16 {
+            lengths.push(v)
+            old = if v > 0 { v } else { old }
+        } else {
+            let n = match v {
+                16 => 3 + s.take(data, 2),
+                17 => 3 + s.take(data, 3),
+                _ => 11 + s.take(data, 7),
+            }
+            if lengths.length + n > symbols {
+                return false
+            }
+            for _ in 0..n {
+                lengths.push(if v == 16 { old } else { 0 })
+            }
+        }
+    }
+    return addCode(table, lengths, keep)
+}
+
+/// The codes of a picture. A group is five codes: of green, lengths and remembered colors, of red, of
+/// blue, of alpha and of distances. `starts` holds where the table of each code starts, and `groups`
+/// the group of each square of `1 << shift` pixels, `across` in a row, or nothing for one group.
+type Codes = {
+    table: Array<UInt32>,
+    starts: Array<Int64>,
+    groups: Array<UInt32>,
+    shift: Int64,
+    across: Int64,
+}
+
+/// How many squares of `1 << shift` cover `n`.
+fn squares(n: Int64, shift: Int64) -> Int64 { return n + (1 << shift) - 1 >> shift }
+
+/// Reads the codes of a picture of `wide` by `high` pixels. `main` is whether it is the picture itself,
+/// which alone has more than one group.
+fn readCodes(
+    s: modify BitReader<Lowest>,
+    data: Array<UInt8>,
+    wide: Int64,
+    high: Int64,
+    remembered: Int64,
+    main: Bool,
+) -> Result<Codes, ImageError> {
+    let mut codes = Codes { table: [], starts: [], groups: [], shift: 0, across: 0 }
+    let mut count = 1
+    if main && s.take(data, 1) == 1 {
+        codes.shift = 2 + s.take(data, 3)
+        codes.across = squares(wide, codes.shift)
+        codes.groups = readPixels(s, data, codes.across, squares(high, codes.shift), false)?
+        for i in 0..codes.groups.length {
+            let g = codes.groups[i] >> 8 & 0xffff
+            codes.groups[i] = g
+            count = if Int64(g) >= count { Int64(g) + 1 } else { count }
+        }
+    }
+    // A group that no square uses is read and not kept, so a small file cannot ask for many tables.
+    let mut used = Array.filled(count, codes.groups.length == 0)
+    let mut many = 0
+    for g in codes.groups {
+        many += if used[Int64(g)] { 0 } else { 1 }
+        used[Int64(g)] = true
+    }
+    // Each group in use takes 5 KB of tables, and a file states one in 20 bits. Up to 6,553 groups are fine
+    // in any picture, of which Google's encoder makes at most 2,600. Beyond, the tables take no more than the
+    // pixels do.
+    if many * 5 << firstBits() > (1 << 23) + wide * high {
+        return Err(Unsupported { what: "more groups of codes than its size explains" })
+    }
+    for g in 0..count {
+        for symbols in [280 + remembered, 256, 256, 256, 40] {
+            codes.starts.push(codes.table.length)
+            if s.left() < 0 || !readCode(s, data, codes.table, symbols, used[g]) {
+                return Err(Damaged)
+            }
+        }
+    }
+    return Ok(codes)
+}
+
+// ---- pixels ----
+
+/// The first 120 distances lead to pixels near by: `up << 4 | 8 - left` of each.
+fn nearPlaces() -> Array<Int64> {
+    return [
+        24, 7, 23, 25, 40, 6, 39, 41, 22, 26, 38, 42, 56, 5, 55, 57, 21, 27, 54, 58, 37, 43, 72, 4,
+        71,
+        73, 20, 28, 53, 59, 70, 74, 36, 44, 88, 69, 75, 52, 60, 3, 87, 89, 19, 29, 86, 90, 35, 45,
+        68,
+        76, 85, 91, 51, 61, 104, 2, 103, 105, 18, 30, 102, 106, 34, 46, 84, 92, 67, 77, 101, 107,
+        50,
+        62, 120, 1, 119, 121, 83, 93, 17, 31, 100, 108, 66, 78, 118, 122, 33, 47, 117, 123, 49, 63,
+        99,
+        109, 82, 94, 0, 116, 124, 65, 79, 16, 32, 98, 110, 48, 115, 125, 81, 95, 64, 114, 126, 97,
+        111,
+        80, 113, 127, 96, 112,
+    ]
+}
+
+/// The length or distance that the symbol `v` starts.
+fn spread(s: modify BitReader<Lowest>, data: Array<UInt8>, v: Int64) -> Int64 {
+    if v < 4 {
+        return v + 1
+    }
+    let more = v - 2 >> 1
+    return (2 + (v & 1) << more) + s.take(data, more) + 1
+}
+
+/// How many pixels back a distance leads in rows of `wide`.
+fn back(distance: Int64, wide: Int64, places: Array<Int64>) -> Int64 {
+    if distance > 120 {
+        return distance - 120
+    }
+    let near = places[distance - 1]
+    let n = (near >> 4) * wide + 8 - (near & 15)
+    return if n > 0 { n } else { 1 }
+}
+
+/// Where a remembered color is kept among `1 << 32 - shift`.
+fn place(color: UInt32, shift: UInt32) -> Int64 { return Int64(color * 0x1e35_a7bd >> shift) }
+
+/// Reads `wide` by `high` pixels. `main` is whether they are the picture itself and not a part that
+/// says how to read it.
+fn readPixels(
+    s: modify BitReader<Lowest>,
+    data: Array<UInt8>,
+    wide: Int64,
+    high: Int64,
+    main: Bool,
+) -> Result<Array<UInt32>, ImageError> {
+    let mut keep = 0
+    if s.take(data, 1) == 1 {
+        keep = s.take(data, 4)
+        if keep < 1 || keep > 11 {
+            return Err(Damaged)
+        }
+    }
+    let remembered = if keep > 0 { 1 << keep } else { 0 }
+    let codes = readCodes(s, data, wide, high, remembered, main)?
+    let hash = UInt32(32 - keep & 31)
+    let places = nearPlaces()
+    let mut colors: Array<UInt32> = Array.filled(remembered, UInt32(0))
+    // The pixels before this one are in `colors`.
+    let mut known = 0
+    let total = wide * high
+    let mut out: Array<UInt32> = Array.filled(total, UInt32(0))
+    let many = codes.groups.length > 0
+    let mut g = 0
+    let mut green = 0
+    let mut red = 0
+    let mut blue = 0
+    let mut alpha = 0
+    let mut at = 0
+    let mut x = 0
+    let mut y = 0
+    // The pixel of this row at which another group may start.
+    let mut next = 0
+    while at < total {
+        if x >= next {
+            if s.left() < 0 {
+                return Err(Damaged)
+            }
+            if many {
+                g = Int64(codes.groups[(y >> codes.shift) * codes.across + (x >> codes.shift)]) * 5
+                next = (x >> codes.shift) + 1 << codes.shift
+            } else {
+                next = wide
+            }
+            green = codes.starts[g]
+            red = codes.starts[g + 1]
+            blue = codes.starts[g + 2]
+            alpha = codes.starts[g + 3]
+        }
+        let mut word = s.word(data)
+        let e = entryOf(codes.table, green, word, firstBits())
+        let v = e >> 8
+        let mut n = 1
+        if v < 256 {
+            word = rest<Lowest>(word, e & 15)
+            let r = entryOf(codes.table, red, word, firstBits())
+            word = rest<Lowest>(word, r & 15)
+            let b = entryOf(codes.table, blue, word, firstBits())
+            let bits = (e & 15) + (r & 15) + (b & 15)
+            s.skip(bits)
+            // Three codes of 15 bits leave too few in the word for a fourth.
+            word = if bits > 42 { s.word(data) } else { rest<Lowest>(word, b & 15) }
+            let a = entryOf(codes.table, alpha, word, firstBits())
+            s.skip(a & 15)
+            out[at] = UInt32(a >> 8 << 24 | r >> 8 << 16 | v << 8 | b >> 8)
+        } else if v < 280 {
+            s.skip(e & 15)
+            n = spread(s, data, v - 256)
+            let distance = spread(s, data, symbol(s, data, codes.table, codes.starts[g + 4]))
+            let far = back(distance, wide, places)
+            if far > at || n > total - at {
+                return Err(Damaged)
+            }
+            // A copy may reach into itself, which repeats its pixels.
+            for i in at..at + n {
+                out[i] = out[i - far]
+            }
+        } else {
+            s.skip(e & 15)
+            while known < at {
+                let c = out[known]
+                colors[place(c, hash)] = c
+                known += 1
+            }
+            out[at] = colors[v - 280]
+        }
+        at += n
+        x += n
+        if x >= wide {
+            y += x / wide
+            x = x % wide
+            next = 0
+        } else if n > 1 {
+            next = 0
+        }
+    }
+    return if s.left() < 0 { Err(Damaged) } else { Ok(out) }
+}
+
+// ---- transforms ----
+
+/// What was done to the pixels to make them smaller: 0 for a guess from the pixels before, 1 for
+/// colors that follow green, 2 for green taken off red and blue, 3 for a palette. `side` holds its
+/// numbers, one for each square of `1 << shift` pixels, or the palette.
+type Transform = { kind: Int64, shift: Int64, wide: Int64, side: Array<UInt32> }
+
+/// Adds two colors, each part by itself.
+fn plus(a: UInt32, b: UInt32) -> UInt32 {
+    return (a & 0xff00_ff00) + (b & 0xff00_ff00) & 0xff00_ff00
+        | (a & 0x00ff_00ff) + (b & 0x00ff_00ff) & 0x00ff_00ff
+}
+
+/// The color halfway between two.
+fn half(a: UInt32, b: UInt32) -> UInt32 { return (a & b) + (((a ^ b) & 0xfefe_fefe) >> 1) }
+
+fn clipped(v: Int64) -> Int64 { return if v < 0 { 0 } else if v > 255 { 255 } else { v } }
+
+fn part(color: UInt32, shift: UInt32) -> Int64 { return Int64(color >> shift & 255) }
+
+fn far(a: Int64, b: Int64) -> Int64 { return if a > b { a - b } else { b - a } }
+
+/// The one of `left` and `up` that is nearer to `left + up - corner`.
+fn nearer(left: UInt32, up: UInt32, corner: UInt32) -> UInt32 {
+    let mut more = 0
+    for shift in [0, 8, 16, 24] {
+        let c = part(corner, UInt32(shift))
+        more += far(part(left, UInt32(shift)), c) - far(part(up, UInt32(shift)), c)
+    }
+    return if more <= 0 { up } else { left }
+}
+
+/// `left + up - corner`, each part by itself and within 0 to 255.
+fn slope(left: UInt32, up: UInt32, corner: UInt32) -> UInt32 {
+    let mut out = 0
+    for shift in [24, 16, 8, 0] {
+        let s = UInt32(shift)
+        out = out << 8 | clipped(part(left, s) + part(up, s) - part(corner, s))
+    }
+    return UInt32(out)
+}
+
+/// `middle` and half of what it is above `corner`, each part by itself and within 0 to 255.
+fn halfSlope(middle: UInt32, corner: UInt32) -> UInt32 {
+    let mut out = 0
+    for shift in [24, 16, 8, 0] {
+        let m = part(middle, UInt32(shift))
+        out = out << 8 | clipped(m + (m - part(corner, UInt32(shift))) / 2)
+    }
+    return UInt32(out)
+}
+
+/// Adds the guess of kind `kind` to the pixels `from` to `to` of one row, which is not the first.
+/// Right of the last pixel above lies the first of this row.
+fn unguess(px: modify Array<UInt32>, kind: UInt32, from: Int64, to: Int64, wide: Int64) {
+    let mut left = px[from - 1]
+    match kind {
+        1 => {
+            for i in from..to {
+                left = plus(px[i], left)
+                px[i] = left
+            }
+        }
+        2 => {
+            for i in from..to {
+                px[i] = plus(px[i], px[i - wide])
+            }
+        }
+        3 => {
+            for i in from..to {
+                px[i] = plus(px[i], px[i - wide + 1])
+            }
+        }
+        4 => {
+            for i in from..to {
+                px[i] = plus(px[i], px[i - wide - 1])
+            }
+        }
+        5 => {
+            for i in from..to {
+                left = plus(px[i], half(half(left, px[i - wide + 1]), px[i - wide]))
+                px[i] = left
+            }
+        }
+        6 => {
+            for i in from..to {
+                left = plus(px[i], half(left, px[i - wide - 1]))
+                px[i] = left
+            }
+        }
+        7 => {
+            for i in from..to {
+                left = plus(px[i], half(left, px[i - wide]))
+                px[i] = left
+            }
+        }
+        8 => {
+            for i in from..to {
+                px[i] = plus(px[i], half(px[i - wide - 1], px[i - wide]))
+            }
+        }
+        9 => {
+            for i in from..to {
+                px[i] = plus(px[i], half(px[i - wide], px[i - wide + 1]))
+            }
+        }
+        10 => {
+            for i in from..to {
+                let near = half(left, px[i - wide - 1])
+                left = plus(px[i], half(near, half(px[i - wide], px[i - wide + 1])))
+                px[i] = left
+            }
+        }
+        11 => {
+            for i in from..to {
+                left = plus(px[i], nearer(left, px[i - wide], px[i - wide - 1]))
+                px[i] = left
+            }
+        }
+        12 => {
+            for i in from..to {
+                left = plus(px[i], slope(left, px[i - wide], px[i - wide - 1]))
+                px[i] = left
+            }
+        }
+        13 => {
+            for i in from..to {
+                left = plus(px[i], halfSlope(half(left, px[i - wide]), px[i - wide - 1]))
+                px[i] = left
+            }
+        }
+        _ => {
+            for i in from..to {
+                px[i] = plus(px[i], 0xff00_0000)
+            }
+        }
+    }
+}
+
+/// Undoes the guesses. The first pixel is guessed black, the first row from the left and the first
+/// column from above.
+fn unguessAll(px: modify Array<UInt32>, t: Transform) {
+    let wide = t.wide
+    let across = squares(wide, t.shift)
+    px[0] = plus(px[0], 0xff00_0000)
+    unguess(px, 1, 1, wide, wide)
+    for y in 1..px.length / wide {
+        let row = y * wide
+        px[row] = plus(px[row], px[row - wide])
+        for n in 0..across {
+            let from = if n == 0 { 1 } else { n << t.shift }
+            let to = if n + 1 == across { wide } else { n + 1 << t.shift }
+            let kind = t.side[(y >> t.shift) * across + n] >> 8 & 15
+            unguess(px, kind, row + from, row + to, wide)
+        }
+    }
+}
+
+/// `a * b / 32` of the lowest 8 bits of each with their sign.
+fn scaled(a: UInt32, b: UInt32) -> Int32 {
+    return Int32(Int8(a & 255)) * Int32(Int8(b & 255)) >> 5
+}
+
+/// Adds to red and blue what follows from green, and to blue what follows from red.
+fn uncorrelate(px: modify Array<UInt32>, t: Transform) {
+    let across = squares(t.wide, t.shift)
+    for y in 0..px.length / t.wide {
+        for n in 0..across {
+            let m = t.side[(y >> t.shift) * across + n]
+            let to = if n + 1 == across { t.wide } else { n + 1 << t.shift }
+            for i in y * t.wide + (n << t.shift)..y * t.wide + to {
+                let c = px[i]
+                let red = (c >> 16) + UInt32(scaled(m, c >> 8)) & 255
+                let blue = c + UInt32(scaled(m >> 8, c >> 8)) + UInt32(scaled(m >> 16, red)) & 255
+                px[i] = c & 0xff00_ff00 | red << 16 | blue
+            }
+        }
+    }
+}
+
+/// The colors of the palette that the green parts of `px` number. Up to 16 colors, a part holds
+/// several numbers, the first one lowest. A number past the palette is a clear pixel.
+fn unindex(px: Array<UInt32>, t: Transform, high: Int64) -> Array<UInt32> {
+    let bits = UInt32(8 >> t.shift)
+    let inPart = (1 << t.shift) - 1
+    let across = squares(t.wide, t.shift)
+    // Every number of these bits has a color.
+    let mut palette: Array<UInt32> = Array.filled(256, UInt32(0))
+    let mut color: UInt32 = 0
+    for i in 0..t.side.length {
+        color = plus(color, t.side[i])
+        palette[i] = color
+    }
+    let mut out: Array<UInt32> = Array.filled(t.wide * high, UInt32(0))
+    for y in 0..high {
+        let mut held: UInt32 = 0
+        for x in 0..t.wide {
+            if x & inPart == 0 {
+                held = px[y * across + (x >> t.shift)] >> 8 & 255
+            }
+            out[y * t.wide + x] = palette[Int64(held & (1 << bits) - 1)]
+            held = if bits < 8 { held >> bits } else { held }
+        }
+    }
+    return out
+}
+
+/// The pixels `0xAARRGGBB` of the lossless picture of `wide` by `high` in the bytes `at` to `end` of
+/// `data`, which has no header.
+export fn readLossless(
+    data: Array<UInt8>,
+    at: Int64,
+    end: Int64,
+    wide: Int64,
+    high: Int64,
+) -> Result<Array<UInt32>, ImageError> {
+    let mut s: BitReader<Lowest> = BitReader { place: at * 8, end: end * 8 }
+    let mut done: Array<Transform> = []
+    // The palette may put several pixels in one.
+    let mut across = wide
+    while s.take(data, 1) == 1 {
+        let kind = s.take(data, 2)
+        for t in done {
+            if t.kind == kind {
+                return Err(Damaged)
+            }
+        }
+        let mut t = Transform { kind: kind, shift: 0, wide: across, side: [] }
+        if kind < 2 {
+            t.shift = 2 + s.take(data, 3)
+            let down = squares(high, t.shift)
+            t.side = readPixels(s, data, squares(across, t.shift), down, false)?
+        } else if kind == 3 {
+            let colors = s.take(data, 8) + 1
+            t.shift = if colors > 16 {
+                0
+            } else if colors > 4 {
+                1
+            } else if colors > 2 {
+                2
+            } else {
+                3
+            }
+            across = squares(across, t.shift)
+            t.side = readPixels(s, data, colors, 1, false)?
+        }
+        done.push(t)
+    }
+    let mut px = readPixels(s, data, across, high, true)?
+    while let Some(t) = done.pop() {
+        match t.kind {
+            0 => unguessAll(px, t),
+            1 => uncorrelate(px, t),
+            2 => {
+                for i in 0..px.length {
+                    let green = px[i] >> 8 & 255
+                    px[i] = plus(px[i], green << 16 | green)
+                }
+            }
+            _ => { px = unindex(px, t, high) }
+        }
+    }
+    return Ok(px)
+}

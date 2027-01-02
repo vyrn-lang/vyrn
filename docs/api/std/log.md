@@ -67,7 +67,8 @@ A text as it is, without quotes or escapes.
 type LogNumber = { digits: String }
 ```
 
-A finite number, in decimal.
+A finite number, in decimal. `with` makes a `LogText` of one whose digits are no
+JSON number, so a sink can write them as they are.
 
 ## LogFlag
 
@@ -254,7 +255,7 @@ Writes `m` at the error level.
 ## Logger.with
 
 ```vyrn
-fn Logger.with<V>(self: Logger, key: consume String, value: V) -> Logger
+fn Logger.with<V: LogValue>(self: Logger, key: consume String, value: V) -> Logger
 ```
 
 This logger with one more field on each line:

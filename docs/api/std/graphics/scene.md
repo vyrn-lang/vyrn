@@ -122,7 +122,7 @@ The color `color`, its parts from 0 to 1 in linear light. `alpha` counts in a pi
 ## Ink.beside
 
 ```vyrn
-fn Ink.beside(self: Ink, second: Vec4, third: Vec4 = vec4(..), fourth: Vec4 = vec4(..)) -> Ink
+fn Ink.beside(self: Ink, second: Vec4, third: Vec4 = [..], fourth: Vec4 = [..]) -> Ink
 ```
 
 The same color, with numbers for the pictures after the first that `frame.intoAll` names. The
@@ -284,7 +284,7 @@ Draws on a GPU, into a window or into a picture of its own.
 fn Renderer.of<F>(gpu: Gpu<F>, window: Window, samples: Samples = 4, sync: Sync = "on", bright: Bool = false) -> Result<Renderer, SceneRefused>
 ```
 
-A renderer that draws into `window`. `window.show` is false from here on. If the program lets go of
+A renderer that draws into `window`. `window.show` is false while it lives. If the program lets go of
 the window first, it closes for the user, and the renderer's frames are shown to no one.
 With `bright`, a part of a color above 1 is brighter than white, up to `headroom`, if the screen
 has HDR. Otherwise it is as bright as 1.
@@ -301,7 +301,7 @@ a side is longer than the GPU's pictures may be, which is 4096 pixels or more.
 ## Renderer.pipeline
 
 ```vyrn
-fn Renderer.pipeline<S, C>(self: Renderer, corner: fn(S, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.pipeline<S, C: Placed>(self: Renderer, corner: fn(S, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline, which takes the driver some milliseconds, up to about 100, so do it before the first frame.
@@ -309,7 +309,7 @@ Makes a pipeline, which takes the driver some milliseconds, up to about 100, so 
 ## Renderer.patches
 
 ```vyrn
-fn Renderer.patches<S, C>(self: Renderer, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
+fn Renderer.patches<S, C: Placed>(self: Renderer, size: fn(S, Int64) -> Size effects trap + lane, joins: fn(S, Int64, Int64) -> Triangle effects trap + lane, corner: fn(S, Int64, Int64) -> C effects trap + lane, color: fn(S, C, Pixel) -> Ink effects trap + lane, style: DrawStyle = solid(..)) -> Result<Pipeline<S, C>, SceneRefused>
 ```
 
 Makes a pipeline that draws patches, small meshes whose triangles share corners. `size` says how
@@ -502,6 +502,24 @@ fn View.place(self: View, p: Vec3) -> Vec4
 ```
 
 The place of the point `p` on the screen.
+
+## View.ray
+
+```vyrn
+fn View.ray(self: View, x: Float32, y: Float32) -> Ray<Float32, 3>
+```
+
+The ray of all places seen at `x` and `y` of the screen, both from -1 to 1 as `place` gives
+them, from the nearest: what is under the mouse is the first thing this ray meets.
+
+## View.sees
+
+```vyrn
+fn View.sees(self: View, box: Box<Float32, 3>) -> Bool
+```
+
+Whether any of `box` may be on the screen. `false` is certain, so a program draws only what
+this is true for.
 
 ## flat
 

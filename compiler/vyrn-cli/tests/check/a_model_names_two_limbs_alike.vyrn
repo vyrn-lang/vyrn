@@ -1,0 +1,4 @@
+import { modelNames } from "std/graphics/model-names"
+import { joint, motion } from modelNames("./a_model_names_two_limbs_alike.gltf")
+
+fn main() -> Int64 { return joint("leg") + joint("tail") + motion("walk") }

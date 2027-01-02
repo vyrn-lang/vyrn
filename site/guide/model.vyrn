@@ -1,0 +1,61 @@
+import { Gpu } from "std/gpu"
+import { openModel } from "std/graphics/gltf"
+import { Bones, limb } from "std/graphics/model"
+import { Light, ModelSurface, ShownModel, shown } from "std/graphics/model-drawing"
+import { Turn, pose } from "std/graphics/pose"
+import { Ink, Pixel, Renderer, View, ink } from "std/graphics/scene"
+import { Vec3 } from "std/graphics/vector"
+import { Closed, Window, windowEvents } from "std/graphics/window"
+import { Duration } from "std/time/duration"
+
+type World = { view: View, eye: Vec3, light: Light, fox: ShownModel, bones: Bones }
+
+fn corner(world: World, i: Int64) -> ModelSurface {
+    return world.fox.corner(i, world.bones, 0, world.view)
+}
+
+fn color(world: World, s: ModelSurface, pixel: Pixel) -> Ink {
+    let matter = world.fox.matter(s, pixel)
+    return ink(matter.lit(s.world, world.eye, world.light))
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(window) = Window.open("Fox", 640, 400) else { return 1 }
+    let Ok(renderer) = Renderer.of(gpu, window) else { return 1 }
+    let Ok(fox) = openModel("fox.glb") else { return 1 }
+    let Ok(onGpu) = shown(gpu, renderer, fox) else { return 1 }
+    let Ok(pipeline) = renderer.pipeline(corner, color) else { return 1 }
+
+    let eye: Vec3 = [1.5, 1.0, 2.0]
+    let up: Vec3 = [0.0, 1.0, 0.0]
+    let light = Light {
+        toward: [0.5, 0.7, 0.5],
+        sun: [3.0, 2.8, 2.4],
+        sky: [0.5, 0.6, 0.8],
+        ground: [0.2, 0.2, 0.1],
+    }
+    let mut world = World {
+        view: View.from(eye, [0.0, 0.4, 0.0], up, 40.0, 1.6),
+        eye: eye,
+        light: light,
+        fox: onGpu,
+        bones: [],
+    }
+    let place = limb(pose([0.0, 0.0, 0.0], Turn.around(up, 20.0)), [0.01, 0.01, 0.01])
+    let walk = fox.motion("Walk") ?? 0
+    let mut seconds: Float32 = 0.0
+    while let Some(frame) = renderer.next() {
+        for event in windowEvents(Duration.millis(0)) {
+            if let Closed = event.what {
+                return 0
+            }
+        }
+        seconds += frame.step
+        world.bones = []
+        fox.put(world.bones, fox.moving(walk, seconds), place)
+        frame.background([0.4, 0.5, 0.7])
+        frame.draw(pipeline, world.fox.corners, world)
+    }
+    return 1
+}

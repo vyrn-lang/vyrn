@@ -1,0 +1,134 @@
+---
+title: "Sound"
+description: "Play sounds and music, change their volume and speed, and make sound of your own."
+group: "Other systems"
+order: 8
+---
+
+## Play a sound {#play}
+
+This program plays a bell:
+
+[sound](../../guide/sound.vyrn)
+
+1. `Sound.mono(48000, samples)` A sound from numbers between -1 and 1, of which a second has 48,000.
+2. `Speakers.open()` The speakers of the system. They close when `speakers` goes out of scope.
+3. `mixer.add(` Takes the sound in once. After that you can play it many times.
+4. `mixer.play(` Starts it. It can start again before the first one ends.
+5. `await speakers.finish(mixer)` Waits until the sound was heard, because the program ends after it.
+
+`Sound.wav` reads a WAV file:
+
+```vyrn
+let Ok(file) = readFileBytes("shot.wav") else { return 1 }
+let Ok(shot) = Sound.wav(file) else { return 1 }
+```
+
+The program needs SDL 3 on the machine where it runs. A build does not need it. If it is missing, `Speakers.open` returns the error `NoSoundLibrary`.
+
+## In a game or an app {#frames}
+
+Call `speakers.play(mixer)` once in each frame:
+
+```vyrn
+while running {
+    if fired {
+        mixer.play(shot, volume: 0.8)
+    }
+    speakers.play(mixer)
+    // draw the frame
+}
+```
+
+It hands what you asked for to another thread, which makes the sound. So a frame that takes long does not stop the sound.
+
+## Change what plays {#change}
+
+`mixer.play` returns the sound that plays:
+
+```vyrn
+let engine = mixer.play(motor, repeat: true)
+mixer.setSpeed(engine, 1.5)
+mixer.setVolume(engine, 0.4)
+mixer.stop(engine, fade: Duration.millis(300))
+```
+
+At a speed of 2 the sound is one octave higher and takes half the time. These changes take a few milliseconds, so you hear no click.
+
+A mixer plays at most 64 sounds at once. If there are more, it chooses by `priority`, and then by how loud they are:
+
+```vyrn
+mixer.play(voice, priority: 10)
+```
+
+## Groups {#groups}
+
+A group holds sounds that change together:
+
+```vyrn
+let music = mixer.group(volume: 0.5)
+mixer.play(song, group: music, repeat: true)
+mixer.pause(music)
+mixer.resume(music)
+mixer.setGroup(music, 0.2)
+```
+
+## Music from a file {#music}
+
+`openMusic` opens an Ogg Vorbis, MP3, FLAC or WAV file. All but WAV are decoded while they play, so a long song takes little memory beyond its file:
+
+```vyrn
+import { openMusic, readSound } from "std/sound/sound-files"
+
+let Ok(file) = readFileBytes("music.ogg") else { return 1 }
+let Ok(song) = openMusic(file, again: true) else { return 1 }
+let playing = mixer.stream(song, volume: 0.5, group: music)
+```
+
+With `again: true` the song starts anew at its end.
+
+A short sound is decoded once and then played as a clip:
+
+```vyrn
+let Ok(steps) = readFileBytes("steps.mp3") else { return 1 }
+let Ok(sound) = readSound(steps) else { return 1 }
+let step = mixer.add(sound)
+```
+
+`std/sound/sound-files` brings a reader for every format. If a program needs only one, it is smaller with the module of that format, such as `std/sound/vorbis`.
+
+## Effects and sound of your own {#own}
+
+An effect changes what a group plays. This one makes it quieter on the right:
+
+```vyrn
+type ToLeft = {}
+
+impl Effect for ToLeft {
+    fn apply(modify self, left: modify Array<Float32>, right: modify Array<Float32>) {
+        for i in 0..right.length {
+            right[i] = right[i] * 0.3
+        }
+    }
+}
+
+mixer.addEffect(music, ToLeft {})
+```
+
+A `Source` makes its sound while it plays, such as a synthesizer. `mixer.stream(source)` plays it. The page of [std/sound](/docs/std/sound.html) has an example.
+
+## Test without speakers {#test}
+
+`mixer.take(n)` returns the next `n` frames instead of playing them, left and right in turn:
+
+```vyrn
+test "a shot is heard" {
+    let mut mixer = Mixer.of()
+    mixer.play(mixer.add(bell(880.0)))
+    assert(mixer.take(480).any(x -> x > 0.1))
+}
+```
+
+## In a web page {#web}
+
+The same program plays in a [web page](/guide/webassembly.html). Serve `vyrn-sound.js` beside `wasi-min.js`. A browser plays nothing before the user's first click or key, and the sounds wait for it.

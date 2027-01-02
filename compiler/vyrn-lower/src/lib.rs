@@ -843,13 +843,14 @@ impl<'a, 'r> Walk<'a, 'r> {
                     .collect()
             })
             .unwrap_or_default();
-        let solved = member_args(
+        let mut solved = member_args(
             target,
             tys.collect::<Vec<_>>(),
             self.recorded(e).as_ref(),
             &checked,
             self.decls,
         );
+        solve_consts(target, self.impls, &mut solved);
         self.calls.push((f, solved));
     }
 
@@ -880,6 +881,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.decls,
         );
         solved.extend(on);
+        solve_consts(target, self.impls, &mut solved);
         self.calls.push((callee, solved));
     }
 
@@ -1020,9 +1022,16 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 // checker types as a call of `Fallible$Key$success`, adds an
                 // instance to the worklist.
                 if matches!(e, Expr::Call { .. } | Expr::Try { .. }) {
-                    let written: Vec<(String, Bound)> = (at.iter())
+                    let mut written: Vec<(String, Bound)> = (at.iter())
                         .map(|(p, t)| (vyrn_frontend::ast::written_param(p).to_string(), t.clone()))
                         .collect();
+                    // The chain fixes a caller's `V`, and its impl then `V.SIZE`.
+                    for i in 0..written.len() {
+                        let of = |o: &str| written.iter().find(|(p, _)| p == o).map(|(_, t)| t);
+                        if let Some(size) = const_of(&written[i].0, of, self.impls) {
+                            written[i].1 = size;
+                        }
+                    }
                     self.calls
                         .push((callee.clone(), written.iter().cloned().collect()));
                     if !written.is_empty() {
@@ -1062,11 +1071,11 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 self.close(e);
                 return false;
             }
-            // The literal of a type with a `FromItems` impl is a call.
+            // The literal of a type with a `FromItems` or a `FromArray` impl is a call.
             Expr::ArrayLit { .. }
-                if self
-                    .impls
-                    .any_of(vyrn_frontend::prelude::Role::FromItems.name()) =>
+                if vyrn_frontend::prelude::FROM_LITERAL
+                    .iter()
+                    .any(|r| self.impls.any_of(r.name())) =>
             {
                 let ty = self.recorded(e);
                 if let Some(call) = ty.and_then(|t| self.expansions.from_items_at(e, &t)) {
@@ -1835,6 +1844,37 @@ pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Ro
     })
 }
 
+/// Solves each parameter `B.SIZE` of `target` from what `solved` gives `B` ([`const_of`]). No
+/// argument's type names such a parameter.
+pub(crate) fn solve_consts(
+    target: &Function,
+    impls: &vyrn_frontend::types::Impls,
+    solved: &mut QuickMap<String, Bound>,
+) {
+    for p in &target.type_params {
+        if let Some(size) = const_of(&p.name, |o| solved.get(o), impls) {
+            solved.insert(p.name.clone(), size);
+        }
+    }
+}
+
+/// What the parameter `p` is if it is a `B.SIZE` and `of` gives `B`: the constant that the impl of
+/// `B`'s type binds ([`vyrn_frontend::types::Impls::assoc_const`]), or the caller's own `C.SIZE` if
+/// `B` is the caller's parameter `C`.
+fn const_of<'b>(
+    p: &str,
+    of: impl Fn(&str) -> Option<&'b Bound>,
+    impls: &vyrn_frontend::types::Impls,
+) -> Option<Bound> {
+    use vyrn_frontend::norm::Norm;
+    let (owner, name) = p.split_once('.')?;
+    Some(Bound::Const(match of(owner)? {
+        Bound::Type(Type::Param(c)) => Norm::param(format!("{c}.{name}")),
+        Bound::Type(t) => Norm::lit(impls.assoc_const(t, name)?.ok()?),
+        _ => return None,
+    }))
+}
+
 /// The type arguments of `target`, an impl member, at a call whose
 /// arguments, the receiver first, have the types `args` and whose result
 /// has the type `ret`.
@@ -1872,6 +1912,14 @@ pub(crate) fn member_args<'t>(
             r,
             &mut solved,
         );
+    }
+    // A parameter no argument fixes, an order's or one the body alone names,
+    // is the call's to write. The member's own parameters are its last, and
+    // the checker's solution ends with them.
+    let declared = (target.type_params.iter()).filter(|p| !p.name.contains('.'));
+    let given = checked.iter().filter(|(p, _)| !p.contains('.'));
+    for (p, (_, b)) in declared.rev().zip(given.rev()) {
+        solved.entry(p.name.clone()).or_insert_with(|| b.clone());
     }
     solved
 }

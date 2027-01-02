@@ -13,8 +13,14 @@ export to "std/generator/syntax" type SyntaxHole = { name: String, value: String
 /// What a refusal with `row` says, on one line. `catalogue` holds one
 /// `Row=sentence` line per entry of the grammar's `<stem>.errors/en.json`, as the
 /// parser's writer read it. In a sentence `{$name}` is a hole and a backslash
-/// escapes the next character. A row with no line reads as the row and its holes.
+/// escapes the next character. A row with no line, and one whose sentence comes out
+/// empty, reads as the row and its holes.
 export gen fn syntaxSentence(row: SyntaxRow, catalogue: String) -> String {
+    let said = sentenceOf(row, catalogue)
+    return if said.trim() == "" { sentenceOf(row, "") } else { said }
+}
+
+gen fn sentenceOf(row: SyntaxRow, catalogue: String) -> String {
     let b = bytes(catalogue)
     let key = bytes(row.name + "=")
     let mut out: Array<UInt8> = []
@@ -95,4 +101,15 @@ gen fn syntaxEntry(b: Array<UInt8>, key: Array<UInt8>) -> Int64 {
     return -1
 }
 
+test "a refusal whose sentence is empty reads as its row" {
+    let row = SyntaxRow { name: "Four", holes: [SyntaxHole { name: "f", value: "q" }] }
+    for catalogue in ["Four=\n", "Four= \n", "Four=", ""] {
+        assertEq(syntaxSentence(row, catalogue), "Four(f=q)")
+    }
+    let blank = SyntaxRow { name: "Four", holes: [SyntaxHole { name: "f", value: " " }] }
+    assertEq(syntaxSentence(blank, "Four={$f}\n"), "Four(f= )")
+    assertEq(syntaxSentence(row, "Four=no {$f}\n"), "no q")
+}
+
+import { assertEq } from "std/assert"
 import { stringFromBytes } from "std/text"

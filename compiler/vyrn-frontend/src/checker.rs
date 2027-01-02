@@ -677,12 +677,12 @@ fn told_apart(p: &ProtocolDecl, a: &ImplBlock, b: &ImplBlock) -> bool {
 /// protocol's default. A type neither states is left out. A protocol the bound
 /// names and one it requires share an associated type of one name, so
 /// `V: AddAssign<Other = K>` grants `Add<Other = K>`.
-fn fixed_by(fixes: &[(String, Type)], p: &ProtocolDecl, me: &Type) -> QuickMap<String, Bound> {
+fn fixed_by(fixes: &[(String, Arg)], p: &ProtocolDecl, me: &Type) -> QuickMap<String, Bound> {
     (p.assoc.iter())
         .filter_map(|(a, d)| {
             let written = fixes.iter().find(|(f, _)| f == a).map(|(_, t)| t.clone());
-            let own = || Some(crate::types::with_self(d.clone()?, me));
-            Some((a.clone(), Bound::Type(written.or_else(own)?)))
+            let own = || Some(Arg::Type(crate::types::with_self(d.clone()?, me)));
+            Some((a.clone(), written.or_else(own)?.into()))
         })
         .collect()
 }
@@ -896,12 +896,13 @@ fn check_accum_inner(
         .filter(|f| !f.name.starts_with(crate::ctor::PREFIX) && !f.is_short())
         .filter_map(|f| {
             let (ty, name) = crate::ast::owner_of(program.spellings.written(&f.name))?;
-            Some((f, std::borrow::Cow::from(ty), name, false))
+            Some((f, std::borrow::Cow::from(ty), name, None))
         });
     let places = (program.impls.iter().filter(|i| i.is_own())).flat_map(|i| {
         let key = crate::types::type_key(&i.ty);
         let ty = key.map(|k| program.spellings.written(&k).to_string());
-        (i.places.iter()).filter_map(move |f| Some((f, ty.clone()?.into(), f.name.as_str(), true)))
+        (i.places.iter())
+            .filter_map(move |f| Some((f, ty.clone()?.into(), f.name.as_str(), Some(i))))
     });
     let mut placed: QuickSet<(&Option<Name>, String)> = QuickSet::default();
     for (f, ty, name, place) in functions.chain(places) {
@@ -938,16 +939,14 @@ fn check_accum_inner(
             }
         } else if decl.is_some_and(|(_, d)| field(d)) {
             rule!(OwnedNamesField, ty, name)
-        } else if !place {
-            continue;
-        } else {
+        } else if let Some(imp) = place {
             let owned = crate::ast::owned_name(ty, name);
             let same =
                 |g: &&Function| g.module == f.module && program.spellings.written(&g.name) == owned;
             if let Some(protocol) = crate::prelude::projecting(name) {
                 rule!(OwnProjectionOfProtocol, ty, name, protocol)
-            } else if f.params[0].capability != Capability::Read {
-                rule!(OwnProjectionWrites, ty, name)
+            } else if imp.holds_parts() && !crate::project::is_part(f) {
+                rule!(PartShape, name)
             } else if f.params.iter().any(|p| p.default.is_some()) {
                 rule!(ParamDefault)
             } else if program.functions.iter().any(|g| same(&g))
@@ -957,6 +956,8 @@ fn check_accum_inner(
             } else {
                 continue;
             }
+        } else {
+            continue;
         };
         let (col, end_col) = f.name_span(&program.spellings);
         out.push(
@@ -1013,7 +1014,7 @@ fn check_accum_inner(
         if let Some(p) = decl {
             let declared = &p.assoc;
             for (name, _) in declared.iter().filter(|(_, d)| d.is_none()) {
-                let names = |t: &Type| mentions_param(t, |n| n == name.as_str());
+                let names = |t: &Type| crate::types::names_param(t, name);
                 let by_member =
                     (p.methods.iter()).any(|m| names(&m.ret) || m.params.iter().any(names));
                 if !imp.assoc.iter().any(|(a, _)| a == name) && !by_member {
@@ -1025,6 +1026,11 @@ fn check_accum_inner(
                         ty = imp.ty,
                         name
                     ));
+                }
+            }
+            for (name, to) in &imp.assoc {
+                if let Err(r) = crate::types::assoc_takes(p, name, to) {
+                    out.push(cerr!(imp.line; r));
                 }
             }
             let bound = |n: &String| imp.consts.iter().any(|(c, ..)| c == n);
@@ -1568,6 +1574,10 @@ fn check_accum_inner(
         spellings: &program.spellings,
         protocol_places: &protocol_places,
         impls: &program.impls,
+        part_names: (program.impls.iter())
+            .filter(|i| i.holds_parts())
+            .flat_map(|i| i.places.iter().map(|f| f.name.as_str()))
+            .collect(),
         expansions: &program.expansions,
         extern_fns: &extern_fns,
         gen_fns: &gen_fns,
@@ -2210,6 +2220,11 @@ pub struct Recorded {
     /// Where the arguments of each call that names some go, keyed by the call
     /// node, which the driver writes into the call.
     pub placed: NodeMap<Placed>,
+    /// The place each read of a named part is, `v.parts[0]` for `v.x`, keyed by the field's node,
+    /// which the driver writes in its stead.
+    pub parts: NodeMap<Expr>,
+    /// The steps and the leaf of each store through a named part, keyed by the statement.
+    pub part_stores: NodeMap<(Vec<Step>, Step)>,
     /// Per record node ([`crate::types::record_node`]), each node whose place
     /// a value of it took ([`Decls::coerced`]). A value changes its record
     /// type nowhere else, so check elision closes a record's facts over these
@@ -2249,6 +2264,8 @@ impl Recorded {
         self.trapped.extend(tail.trapped);
         self.owned.extend(tail.owned);
         self.placed.extend(tail.placed);
+        self.parts.extend(tail.parts);
+        self.part_stores.extend(tail.part_stores);
         for (from, tos) in tail.coercions {
             self.coercions.entry(from).or_default().extend(tos);
         }
@@ -2336,6 +2353,8 @@ struct Cx<'a> {
     protocol_places: &'a crate::hash::QuickSet<String>,
     /// Every `impl` block, by type key.
     impls: &'a crate::types::Impls,
+    /// The name of each named part of a type ([`crate::ast::PARTS`]).
+    part_names: QuickSet<&'a str>,
     /// The program's projection expansions, which the checker makes.
     expansions: &'a crate::project::Expansions,
     /// The program's [`Host`].
@@ -2483,6 +2502,8 @@ struct Checker<'a> {
     /// typed to pick the callee and stands in the arguments too, and typing it twice
     /// at every link would double the work of a chain with its length.
     received: RefCell<Vec<(NodeId, Type)>>,
+    /// The named parts whose places are being typed, outermost first, each by its address.
+    open_parts: RefCell<Vec<usize>>,
     /// The serial [`Checker::rename_apart`] gives the next instantiation of the body
     /// ([`Checker::reading`]).
     fresh: std::cell::Cell<u32>,
@@ -2835,6 +2856,7 @@ impl<'a> Checker<'a> {
             pending_subst: Default::default(),
             pending_call: Default::default(),
             received: Default::default(),
+            open_parts: Default::default(),
             fresh: Default::default(),
             ctor_bounds: Default::default(),
             recheck: None,
@@ -3730,6 +3752,11 @@ impl<'a> Checker<'a> {
     fn check_protocol_decl(&self, p: &ProtocolDecl) -> Vec<Diagnostic> {
         let mut errs = Vec::new();
         let ctor = p.is_ctor();
+        for (name, ty) in &p.sizes {
+            if Kind::of_type(ty).int_type().is_none() {
+                errs.push(cerr!(p.line, AssocSizeType, name, ty));
+            }
+        }
         for m in &p.methods {
             let ctors = (ctor.then(|| SELF.to_string()).into_iter())
                 .chain(ctors_of(&m.type_params))
@@ -3761,6 +3788,12 @@ impl<'a> Checker<'a> {
                 if let Err(e) = self.ensure_type_exists(t, m.line) {
                     errs.push(e);
                 }
+                walk_type(t, &mut |t| match t {
+                    Type::Param(n) if p.sizes.iter().any(|(s, _)| n == s) => {
+                        errs.push(cerr!(m.line, ConstAsType, name = n));
+                    }
+                    _ => {}
+                });
             }
             for (k, t) in m.params.iter().enumerate() {
                 let bounded = m.param_effects[k].is_some();
@@ -3897,6 +3930,10 @@ impl<'a> Checker<'a> {
                 if b.fixes[..i].iter().any(|(a, _)| a == assoc) {
                     return Err(cerr!(line, BoundFixesTwice, tp, proto, assoc));
                 }
+                if let Some(Err(rule)) = p.map(|p| crate::types::assoc_takes(p, assoc, t)) {
+                    return Err(cerr!(line; rule));
+                }
+                let Arg::Type(t) = t else { continue };
                 let t = crate::types::with_self(t.clone(), &Type::Int);
                 self.ensure_type_exists(&t, line)?;
             }
@@ -4537,6 +4574,10 @@ impl<'a> Checker<'a> {
             (crate::types::assoc_of(p, imp).into_iter())
                 .filter_map(|(a, t)| match t {
                     Bound::Type(t) => Some((a, Bound::Type(crate::types::under_head(imp, ty, &t)))),
+                    Bound::Const(n) => {
+                        let n = crate::types::const_under_head(imp, ty, &n);
+                        Some((a, Bound::Const(n)))
+                    }
                     _ => None,
                 })
                 .collect()
@@ -4591,7 +4632,7 @@ impl<'a> Checker<'a> {
         ty: &Type,
         base: &Type,
         bound: &str,
-        fixes: &[(String, Type)],
+        fixes: &[(String, Arg)],
         fuel: usize,
     ) -> bool {
         let requires = || {
@@ -5382,22 +5423,33 @@ impl<'a> Checker<'a> {
 
     /// The `fromItems` of the impl through which an array literal expected as
     /// `ty` builds it, and the impl's type arguments, up to the first that
-    /// `ty` leaves open. `None` where no impl is for `ty`.
-    fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>)> {
-        let role = crate::prelude::Role::FromItems;
-        if !self.impls.has_member(role.name(), ty, role.member(0)) {
-            return None;
-        }
+    /// `ty` leaves open, and how many elements it takes if `ty` fixes that. `None` where no impl
+    /// is for `ty`.
+    #[allow(clippy::type_complexity)]
+    fn from_items(&self, ty: &Type) -> Option<(String, Vec<Arg>, Option<i128>)> {
+        let has = |r: &Role| self.impls.has_member(r.name(), ty, r.member(0));
+        let role = crate::prelude::FROM_LITERAL.into_iter().find(has)?;
         let key = crate::types::type_key(ty)?;
         let imp = (self.impls.of_key(&key)).find(|i| i.protocol == role.name())?;
         let mut solved = QuickMap::default();
         crate::types::solve_param(&imp.ty, ty, &mut solved);
+        let takes = imp.methods.iter().find(|m| m.name == role.member(0))?;
+        let takes = match takes.params.first()?.ty.as_intrinsic() {
+            Some((Intrinsic::ArrayN, _, n)) => match n.as_param() {
+                Some(p) => match solved.get(p.as_str()) {
+                    Some(Bound::Const(n)) => n.constant(),
+                    _ => None,
+                },
+                None => n.constant(),
+            },
+            _ => None,
+        };
         let given = |tp: &TypeParam| match solved.remove(&tp.name)? {
             Bound::Type(t) if !self.open_params(&t).is_empty() => None,
             b => b.arg(),
         };
         let args = imp.type_params.iter().map_while(given).collect();
-        Some((imp.member(role.member(0))?, args))
+        Some((imp.member(role.member(0))?, args, takes))
     }
 
     /// Whether an integer literal expected as `ty` builds it through its
@@ -5659,6 +5711,9 @@ impl<'a> Checker<'a> {
                     self.acc.borrow_mut().trapped.push(stmt.id());
                     return Ok(());
                 }
+                if let Some(stored) = self.store_parts(stmt, &b.ty, scope, ret)? {
+                    return self.stmt(&stored, ret, scope);
+                }
                 let mut steps = base.iter().chain([leaf]);
                 let member = steps.find_map(|s| match s {
                     Step::Member(at) => Some(at),
@@ -5682,7 +5737,7 @@ impl<'a> Checker<'a> {
                 match leaf {
                     Step::Field(field, at) => {
                         self.note_member(&bty, *line, *at);
-                        self.field_visible(&bty, field, "write", *line)?;
+                        self.store_visible(&bty, field, *at, *line)?;
                         let ruled = crate::types::ruled(&bty, self);
                         let Some(fty) = crate::types::record_fields(&bty, self).and_then(|fs| {
                             fs.iter().find(|f| &f.name == field).map(|f| f.ty.clone())
@@ -6054,6 +6109,145 @@ impl<'a> Checker<'a> {
         self.record_type(y, &item);
     }
 
+    /// The type of the named part `field` of `recv`, a value of `ty`: the place its member
+    /// returns, typed here and written for the node `at` ([`Recorded::parts`]). `None` where `ty`
+    /// has none of the name.
+    #[allow(clippy::too_many_arguments)]
+    fn named_part(
+        &self,
+        ty: &Type,
+        field: &str,
+        at: NodeId,
+        recv: &Expr,
+        scope: &Scope,
+        fn_ret: Option<&Type>,
+        line: usize,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let Some((_, part)) = self.impls.part(ty, field) else {
+            return Ok(None);
+        };
+        let part = std::ptr::from_ref(part) as usize;
+        if self.open_parts.borrow().contains(&part) {
+            return Err(cerr!(line, PartOfItself, name = field));
+        }
+        let place = (self.expansions).part(self.impls, ty, field, at, recv, line);
+        let Some(place) = place else { return Ok(None) };
+        self.open_parts.borrow_mut().push(part);
+        let mut found = Type::Err;
+        let mut past = None;
+        let mut itself = None;
+        self.record_desugar(scope, |c, sc| match c.expr(place, sc, None, fn_ret) {
+            Ok(t) => {
+                found = t;
+                past = c.past_end(place, sc, fn_ret);
+            }
+            Err(d) => itself = matches!(d.rule, Some(Rule::PartOfItself { .. })).then_some(d),
+        });
+        self.open_parts.borrow_mut().pop();
+        if let Some(d) = itself {
+            return Err(d);
+        }
+        if let Some(len) = past {
+            return Err(cerr!(line, PartOutside, name = field, ty, len));
+        }
+        if let Some(r) = &mut self.acc.borrow_mut().record {
+            r.parts.insert(at, place.clone());
+        }
+        Ok(Some(found))
+    }
+
+    /// The length of the inline array that `place` names an element past the end of, by a constant.
+    fn past_end(&self, place: &Expr, scope: &Scope, fn_ret: Option<&Type>) -> Option<i128> {
+        let Expr::Call { name, args, .. } = place else {
+            return None;
+        };
+        let (crate::project::AT, [base, Expr::Int(i, ..)]) = (name.as_str(), args.as_slice())
+        else {
+            return None;
+        };
+        let t = self.expr(base, scope, None, fn_ret).ok()?;
+        let t = self.base(&t);
+        let (Intrinsic::ArrayN, _, n) = t.as_intrinsic()? else {
+            return None;
+        };
+        n.constant().filter(|n| *n <= i128::from(*i))
+    }
+
+    /// The store `stmt`, through a place of type `ty`, with the first named part among its steps
+    /// written as the place it is ([`Recorded::part_stores`]). `None` where no step names one.
+    fn store_parts(
+        &self,
+        stmt: &Stmt,
+        ty: &Type,
+        scope: &Scope,
+        ret: &Type,
+    ) -> Result<Option<Stmt>, Diagnostic> {
+        let Stmt::Store {
+            name,
+            base,
+            leaf,
+            value,
+            line,
+            id,
+        } = stmt
+        else {
+            return Ok(None);
+        };
+        let parts =
+            |s: &Step| matches!(s, Step::Field(f, _) if self.part_names.contains(f.as_str()));
+        if !base.iter().chain([leaf]).any(parts) {
+            return Ok(None);
+        }
+        let mut ty = ty.clone();
+        let mut recv = Expr::var(name.clone(), *line);
+        for (i, step) in base.iter().chain([leaf]).enumerate() {
+            if let Step::Field(field, at) = step {
+                let anchor = id.0;
+                let found = self.named_part(&ty, field, anchor, &recv, scope, Some(ret), *line)?;
+                if found.is_some() {
+                    self.note_member(&ty, *line, *at);
+                    let place = (self.expansions)
+                        .part(self.impls, &ty, field, anchor, &recv, *line)
+                        .expect("it was just expanded");
+                    let (_, _, steps) =
+                        crate::parser::place_steps(place).expect("a named part is a place");
+                    // A step the part writes names no column: the part's module may name it.
+                    let steps = steps.into_iter().map(|s| match s.to_step() {
+                        Step::Field(f, _) => Step::Field(f, Id::NEW),
+                        s => s,
+                    });
+                    let mut steps: Vec<Step> =
+                        (steps.chain(base.iter().chain([leaf]).skip(i + 1).cloned())).collect();
+                    let leaf = steps.pop().expect("a place has a step");
+                    if let Some(r) = &mut self.acc.borrow_mut().record {
+                        r.part_stores.insert(id.0, (steps.clone(), leaf.clone()));
+                    }
+                    return Ok(Some(Stmt::Store {
+                        name: name.clone(),
+                        base: steps,
+                        leaf,
+                        value: value.clone(),
+                        line: *line,
+                        id: *id,
+                    }));
+                }
+            }
+            if i < base.len() && !matches!(step, Step::Member(_)) {
+                let Some(next) = self.store_step(&ty, step, scope, ret, *line)? else {
+                    return Ok(None);
+                };
+                ty = next;
+            }
+            recv = match step {
+                Step::Field(f, _) => Expr::field(recv, f.as_str(), *line),
+                Step::Index(i) => Expr::call(crate::project::AT, vec![recv, i.clone()], *line),
+                // [`Checker::store_member`] stores below what the member gives.
+                Step::Member(_) => return Ok(None),
+            };
+        }
+        Ok(None)
+    }
+
     /// The type of the place `step` names inside a place of type `ty`, on the
     /// way to a store's leaf. `None` where the typed judgment states the
     /// refusal (a field the type has not, a part of an unjudged type). A map
@@ -6070,7 +6264,7 @@ impl<'a> Checker<'a> {
         let unjudged = |t: Type| Ok((t != Type::Err).then_some(t));
         if let Step::Field(field, at) = step {
             self.note_member(ty, line, *at);
-            self.field_visible(ty, field, "write", line)?;
+            self.store_visible(ty, field, *at, line)?;
         }
         match step {
             Step::Field(field, _) => match self.base(ty) {
@@ -6196,8 +6390,14 @@ impl<'a> Checker<'a> {
             Binding { ty, mutable, at },
         )]));
         let mut of = given.clone();
+        // A named part is typed as the place it is, by the store itself.
+        let mut part = false;
         for step in rest {
             let Step::Field(field, _) = step else { break };
+            part = self.impls.part(&of, field).is_some();
+            if part {
+                break;
+            }
             let found = match self.base(&of) {
                 Type::Err => return Ok(()),
                 Type::Record(fields) => fields.iter().find(|f| &f.name == field).cloned(),
@@ -6210,7 +6410,7 @@ impl<'a> Checker<'a> {
         }
         let said = self.errors.borrow().len();
         self.stmt(&store, ret, &mut scope)?;
-        if self.errors.borrow().len() > said {
+        if part || self.errors.borrow().len() > said {
             return Ok(());
         }
         let mut to = given.clone();
@@ -6910,6 +7110,7 @@ impl<'a> Checker<'a> {
             Expr::Try { expr, line, id: _ } => self.check_try(expr, *line, scope, fn_ret),
             Expr::StructLit {
                 name,
+                alias,
                 fields,
                 line,
                 id: _,
@@ -6921,7 +7122,15 @@ impl<'a> Checker<'a> {
                     .and_then(|u| Some((u, crate::types::case_named(u, name, self)?)))
                     .filter(|_| !ruled());
                 let want = case.as_ref().map(|(_, m)| m).or(expected);
-                let got = self.check_struct_lit(expr, name, fields, *line, scope, want, fn_ret)?;
+                let got = self.check_struct_lit(
+                    (expr, alias.as_deref()),
+                    name,
+                    fields,
+                    *line,
+                    scope,
+                    want,
+                    fn_ret,
+                )?;
                 Ok(match case {
                     Some((u, _)) if !self.has_open(u) && self.assignable(&got, u) => u.clone(),
                     _ => got,
@@ -6935,6 +7144,9 @@ impl<'a> Checker<'a> {
             } => {
                 let ety = self.expr(expr, scope, None, fn_ret)?;
                 self.note_member(&ety, *line, *id);
+                if let Some(t) = self.named_part(&ety, field, id.0, expr, scope, fn_ret, *line)? {
+                    return Ok(t);
+                }
                 self.field_visible(&ety, field, "read", *line)?;
                 // `x.length` on a type with an `impl Length` calls its member,
                 // and the type has no field of that name (`LengthFieldAndImpl`).
@@ -7000,9 +7212,13 @@ impl<'a> Checker<'a> {
                 Ok(Type::option(Type::Named(name.clone().into())))
             }
             Expr::ArrayLit { elems, line, id: _ } => {
-                if let Some((ty, (callee, args))) =
+                if let Some((ty, (callee, args, takes))) =
                     expected.and_then(|t| Some((t, self.from_items(t)?)))
                 {
+                    if let Some(takes) = takes.filter(|n| *n != elems.len() as i128) {
+                        let has = elems.len();
+                        return Err(cerr!(line, LiteralLength, ty, takes, has));
+                    }
                     let call = self.expansions.from_items(expr, ty, callee, args);
                     return self.expr(call, scope, Some(ty), fn_ret);
                 }
@@ -7050,8 +7266,9 @@ impl<'a> Checker<'a> {
                 };
                 let first = self.expr(&elems[lead], scope, hint, fn_ret)?;
                 // An open parameter settles nothing; the first element does.
+                let settles = |t: &Type| type_still_open(t) && !type_still_open(&first);
                 let mut elem_ty = match elem_expected {
-                    Some(t) if self.is_open_param(&t) => first.clone(),
+                    Some(t) if self.is_open_param(&t) || settles(&t) => first.clone(),
                     other => other.unwrap_or(first.clone()),
                 };
                 // The lead is not typed twice: that doubles what it records.
@@ -7156,6 +7373,14 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// [`Checker::field_visible`] of a step of a store, which a named part writes with no column.
+    fn store_visible(&self, ty: &Type, field: &str, at: Id, line: usize) -> Result<(), Diagnostic> {
+        match at.col() {
+            0 => Ok(()),
+            _ => self.field_visible(ty, field, "write", line),
+        }
+    }
+
     /// Refuses `verb` on field `field` of `ty` where the field is private and
     /// this module is not the one that declares `ty`. Code a generator wrote
     /// reads as its own module, which a banner names.
@@ -7236,10 +7461,11 @@ impl<'a> Checker<'a> {
 
     /// Checks `Name { field: expr, ... }`, solving a generic record's
     /// parameters. An unknown or non-record type, or a field unknown, repeated
-    /// or missing, is [`Checker::judged`].
+    /// or missing, is [`Checker::judged`]. A literal written by an alias of the record takes
+    /// the arguments the alias writes.
     fn check_struct_lit(
         &self,
-        lit: &Expr,
+        (lit, alias): (&Expr, Option<&str>),
         name: &str,
         fields: &[(String, Expr)],
         line: usize,
@@ -7272,6 +7498,21 @@ impl<'a> Checker<'a> {
         // The record's parameters are renamed apart from the enclosing
         // function's, as a callee's are ([`Checker::check_declared_call`]).
         let pairs = self.rename_apart(decl.map_or(&[][..], |d| &d.type_params));
+        // What the alias applies the record to, its own parameters renamed apart too.
+        let applied = (alias.and_then(|a| self.decl(a))).map(|a| {
+            // An alias of a record is the union of it alone.
+            let of = match &a.base {
+                Type::Union(members) if members.len() == 1 => &members[0],
+                of => of,
+            };
+            crate::types::substitute(of, &self.rename_apart(&a.type_params)[..])
+        });
+        if let Some(Type::App(_, args)) = &applied {
+            let fixed = (pairs.iter().zip(args.iter()))
+                .map(|((_, f), arg)| (f.clone(), Bound::from(arg.clone())))
+                .filter(|(_, arg)| !self.mentions_open_param(arg));
+            subst.extend(fixed);
+        }
         // The expected type seeds the solve: a field may not determine its
         // parameter (`[]` for `Array<T>`, or `Handle<T>`, which stores no `T`).
         if !pairs.is_empty() {
@@ -7322,6 +7563,7 @@ impl<'a> Checker<'a> {
                 if let Some(rule) = broken.and_then(|r| r.name) {
                     pred = format!("{rule}: {pred}");
                 }
+                let name = alias.unwrap_or(name);
                 return Err(cerr!(line, RecordFailsPredicate, name, pred));
             }
         }
@@ -7359,7 +7601,16 @@ impl<'a> Checker<'a> {
         if self.recording() {
             self.note_subst(name, &subst, &pairs);
         }
-        Ok(Type::App(Head::Decl(name.into()), args.into()))
+        let built = Type::App(Head::Decl(name.into()), args.into());
+        // An alias may write one parameter twice, `Square<T>` of `Pair<T, T>`.
+        if let Some(applied) = applied {
+            let mut own = QuickMap::default();
+            crate::types::solve_param(&applied, &built, &mut own);
+            if crate::types::substitute(&applied, &own) != built {
+                return Err(cerr!(line, Expected, pty = applied, aty = built));
+            }
+        }
+        Ok(built)
     }
 
     /// Checks `expr?` and returns the payload type. `expr`'s type implements
@@ -8999,7 +9250,16 @@ impl<'a> Checker<'a> {
                         let call = (args, true);
                         self.call_declared(row, call, written, line, scope, expected, fn_ret)
                     }
-                    None => self.method_call(name, Some(p), args, scope, expected, fn_ret, line),
+                    None => self.method_call(
+                        name,
+                        Some(p),
+                        written,
+                        args,
+                        scope,
+                        expected,
+                        fn_ret,
+                        line,
+                    ),
                 };
             };
             self.owned_method(callee, &key, name, line)?;
@@ -9158,7 +9418,7 @@ impl<'a> Checker<'a> {
             let own = crate::prelude::gives(&crate::types::resolved(&recv, self), name)
                 && self.protocol_methods.get(name).nth(1).is_none();
             if !own && self.calls_method(name, dot, Some(&recv)) {
-                return self.method_call(name, None, args, scope, expected, fn_ret, line);
+                return self.method_call(name, None, written, args, scope, expected, fn_ret, line);
             }
         }
         self.call_declared(name, (args, dot), written, line, scope, expected, fn_ret)
@@ -9464,6 +9724,7 @@ impl<'a> Checker<'a> {
         &self,
         name: &str,
         via: Option<&str>,
+        given_types: &[Arg],
         args: &[Expr],
         scope: &Scope,
         expected: Option<&Type>,
@@ -9626,13 +9887,11 @@ impl<'a> Checker<'a> {
                     decl.map_or_else(QuickMap::default, |p| fixed_by(&[], p, &recv))
                 });
                 let mut assoc = None;
-                let own = |a: &Name| sig.type_params.iter().any(|tp| tp.name == *a);
                 for ty in sig.params.iter().chain(std::iter::once(&sig.ret)) {
-                    walk_type(ty, &mut |t| {
-                        if let Type::Param(a) = t {
-                            if !own(a) && !defaults.contains_key(a.as_str()) {
-                                assoc.get_or_insert_with(|| a.clone());
-                            }
+                    crate::types::each_param(ty, &mut |a| {
+                        let own = sig.type_params.iter().any(|tp| tp.name == *a);
+                        if !own && !defaults.contains_key(a) && a != SELF {
+                            assoc.get_or_insert_with(|| Name::from(a));
                         }
                     });
                 }
@@ -9668,8 +9927,8 @@ impl<'a> Checker<'a> {
                         caps: Some(&caps),
                         bounds: Some(&bounds),
                         recv: Some(&recv),
-                        written: &[],
-                        dot: false,
+                        written: given_types,
+                        dot: true,
                     },
                     args,
                     scope,
@@ -9684,7 +9943,15 @@ impl<'a> Checker<'a> {
         if proto == Role::Show.name()
             && crate::types::renders_written(self.impls, &recv, &self.base(&recv))
         {
-            return self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line);
+            return self.check_signature_call(
+                &sig,
+                &recv,
+                given_types,
+                args,
+                scope,
+                (expected, fn_ret),
+                line,
+            );
         }
         match crate::types::type_key(&recv) {
             Some(key) if self.implements(&proto, &key) => {
@@ -9746,8 +10013,8 @@ impl<'a> Checker<'a> {
                         caps: mcaps.as_ref(),
                         bounds: self.all_bounds.get(mangled.as_str()).copied(),
                         recv: Some(&recv),
-                        written: &[],
-                        dot: false,
+                        written: given_types,
+                        dot: true,
                     },
                     args,
                     scope,
@@ -9764,6 +10031,10 @@ impl<'a> Checker<'a> {
             // as its declaration in std/types/builtins types it; the core lowers
             // the call as the member's operator or form.
             _ if crate::prelude::built_in(&proto, &self.base(&recv)) => {
+                if !given_types.is_empty() {
+                    let shown = crate::prelude::method_surface(name);
+                    return Err(cerr!(line, NoTypeParams, shown));
+                }
                 let base = self.base(&recv);
                 let key = crate::types::built_in_key(&base);
                 let f = key.and_then(|k| crate::prelude::built_in_member_of(&proto, k, name));
@@ -9772,9 +10043,15 @@ impl<'a> Checker<'a> {
             }
             // An implied impl's member is typed by the protocol's
             // declaration: its body is written once this check has asked.
-            _ if self.has_impl(&proto, &recv) => {
-                self.check_signature_call(&sig, &recv, args, scope, (expected, fn_ret), line)
-            }
+            _ if self.has_impl(&proto, &recv) => self.check_signature_call(
+                &sig,
+                &recv,
+                given_types,
+                args,
+                scope,
+                (expected, fn_ret),
+                line,
+            ),
             // `any::declare` refused the type, so its members have no impl.
             _ if crate::any::of(&recv) == Some(&*proto) => Ok(Type::Err),
             _ => Err(cerr!(line, NotImplemented, recv, proto, name)),
@@ -9787,6 +10064,7 @@ impl<'a> Checker<'a> {
         &self,
         sig: &crate::ast::MethodSig,
         recv: &Type,
+        given_types: &[Arg],
         args: &[Expr],
         scope: &Scope,
         (expected, fn_ret): (Option<&Type>, Option<&Type>),
@@ -9805,8 +10083,8 @@ impl<'a> Checker<'a> {
                 caps: Some(&sig.caps()),
                 bounds: Some(&sig.type_bounds.map_types(selfed)),
                 recv: Some(recv),
-                written: &[],
-                dot: false,
+                written: given_types,
+                dot: true,
             },
             args,
             scope,
@@ -9869,9 +10147,16 @@ impl<'a> Checker<'a> {
         expected: Option<&Type>,
         fn_ret: Option<&Type>,
     ) -> Result<Type, Diagnostic> {
-        // A protocol's member and a built-in one take every type from their
-        // arguments, so one written would look honoured.
+        // A protocol's member may declare types of its own. A built-in one takes every type from
+        // its arguments, so one written would look honoured.
         if dot && !written.is_empty() && crate::ast::owner_of(name).is_none() {
+            let recv = match self.protocol_methods.contains(name) {
+                true => self.receiver(&args[0], scope, fn_ret).ok(),
+                false => None,
+            };
+            if self.calls_method(name, dot, recv.as_ref()) {
+                return self.method_call(name, None, written, args, scope, expected, fn_ret, line);
+            }
             let shown = crate::prelude::method_surface(name);
             return Err(cerr!(line, NoTypeParams, shown));
         }
@@ -10442,10 +10727,10 @@ impl<'a> Checker<'a> {
         let recv = (dot && self.sig(name).is_some() && self.protocol_methods.contains(name))
             .then(|| self.expr(args.first()?, scope, None, fn_ret).ok())
             .flatten();
-        // A member takes no type argument, so `schemaOf<T>()` is the built-in.
+        // Of a built-in function and a member, type arguments name the function: `schemaOf<T>()`.
         let built_in = !written.is_empty() && crate::prelude::plain_row(name, self.intrinsics);
         if !built_in && self.calls_method(name, dot, recv.as_ref()) {
-            return self.method_call(name, None, args, scope, expected, fn_ret, line);
+            return self.method_call(name, None, written, args, scope, expected, fn_ret, line);
         }
 
         // `x.f(..)` naming a projection on `x`'s type is an access, typed as
@@ -10639,6 +10924,16 @@ impl<'a> Checker<'a> {
                 subst.insert(f.clone(), a.clone().into());
             }
             let mut atys: Vec<Type> = vec![Type::Err; args.len()];
+            // What the call is for, which an array literal is read at where no argument says
+            // more: `let b: Box<Float32, 3> = Box.around([0.0, 0.0, 1.0])`.
+            let asked = std::cell::OnceCell::new();
+            let asked_for = || {
+                let want = expected.filter(|t| !type_still_open(t))?;
+                let mut from: QuickMap<String, Bound> = QuickMap::default();
+                self.unify(ret, want, &mut from, line).ok()?;
+                from.retain(|_, t| !still_open(t));
+                Some(from)
+            };
             // Pass 1: the non-`fn` arguments bind first, so the lambda in
             // `map<T, U>(xs: Array<T>, f: fn(T) -> U)` sees a concrete `T` and
             // its body infers `U`.
@@ -10655,7 +10950,12 @@ impl<'a> Checker<'a> {
                 }
                 // The parameter type is the expectation, so a bare `None`,
                 // `Ok`, `Err` or `[]` types from it.
-                let want = crate::types::substitute(pty, &subst);
+                let mut want = crate::types::substitute(pty, &subst);
+                if is_literal(arg) && type_still_open(&want) {
+                    if let Some(from) = asked.get_or_init(asked_for) {
+                        want = crate::types::substitute(&want, from);
+                    }
+                }
                 // An unsolved bare parameter is no expectation: a `match`
                 // would unify its arms against `T`. Other shapes still name
                 // their constructor.
@@ -10937,9 +11237,9 @@ impl<'a> Checker<'a> {
                     // declares, `fromJson`'s.
                     for b in bs.iter().filter(|b| !b.protocol.starts_with('@')) {
                         let solved = (!b.fixes.is_empty()).then(|| {
-                            b.map_types(&|t| {
-                                let t = crate::types::substitute(t, &pairs[..]);
-                                crate::types::substitute(&t, &subst)
+                            b.map_args(&|a| {
+                                let a = crate::types::substitute_arg(a, &pairs[..]);
+                                crate::types::substitute_arg(&a, &subst)
                             })
                         });
                         let b = solved.as_ref().unwrap_or(b);
@@ -11730,7 +12030,8 @@ impl<'a> Checker<'a> {
         subst: &mut QuickMap<String, Bound>,
         line: usize,
     ) {
-        let Some(bounds) = bounds.filter(|b| b.types().next().is_some()) else {
+        let fixes = |b: &&crate::ast::Bounds| b.values().flatten().any(|b| !b.fixes.is_empty());
+        let Some(bounds) = bounds.filter(fixes) else {
             return;
         };
         let fixing = || {
@@ -11755,11 +12056,20 @@ impl<'a> Checker<'a> {
                 let mut fits = held.iter().filter_map(|has| {
                     let mut solved = subst.clone();
                     for (a, want) in &b.fixes {
-                        let Some(Bound::Type(t)) = has.get(a) else {
-                            return None;
-                        };
-                        let want = crate::types::substitute(want, pairs);
-                        self.unify(&want, t, &mut solved, line).ok()?;
+                        match (crate::types::substitute_arg(want, pairs), has.get(a)?) {
+                            (Arg::Type(want), Bound::Type(t)) => {
+                                self.unify(&want, t, &mut solved, line).ok()?
+                            }
+                            (Arg::Const(want), Bound::Const(n)) => match want.as_param() {
+                                Some(p) if self.open_const(&want) => {
+                                    let held = solved.entry(p.clone());
+                                    let held = held.or_insert(Bound::Const(n.clone()));
+                                    (*held == Bound::Const(n.clone())).then_some(())?
+                                }
+                                _ => (want == *n).then_some(())?,
+                            },
+                            _ => return None,
+                        }
                     }
                     Some(solved)
                 });
@@ -12339,13 +12649,21 @@ fn mentions_param(ty: &Type, is: impl Fn(&str) -> bool) -> bool {
 /// Whether `b` mentions a parameter that a call or a literal around it renamed
 /// apart ([`Checker::rename_apart`]) and has not solved.
 fn still_open(b: &Bound) -> bool {
-    let mut found = false;
-    let mut see = |n: &str| found |= n.contains('\'');
     match b {
-        Bound::Type(t) => crate::types::each_param(t, &mut see),
-        Bound::Const(n) => n.each_param(&mut |p| see(p)),
-        _ => {}
+        Bound::Type(t) => type_still_open(t),
+        Bound::Const(n) => {
+            let mut found = false;
+            n.each_param(&mut |p| found |= p.contains('\''));
+            found
+        }
+        _ => false,
     }
+}
+
+/// [`still_open`] of a type.
+fn type_still_open(t: &Type) -> bool {
+    let mut found = false;
+    crate::types::each_param(t, &mut |p| found |= p.contains('\''));
     found
 }
 
@@ -12709,7 +13027,7 @@ impl StoredFnEffects {
 }
 
 /// Whether two collected fn signatures could describe the same stored value:
-/// structural equality where a `Type::Param` matches anything, because a
+/// structural equality where a parameter, of a type or a size, matches anything, because a
 /// generic function's signatures are collected before substitution.
 pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
     if param_head(a).is_some() || param_head(b).is_some() {
@@ -12748,6 +13066,27 @@ pub fn fn_sigs_match(a: &Type, b: &Type) -> bool {
             let (x1, x2) = crate::types::result_payloads(a).expect("Result payloads");
             let (y1, y2) = crate::types::result_payloads(b).expect("Result payloads");
             fn_sigs_match(x1, y1) && fn_sigs_match(x2, y2)
+        }
+        (Type::Record(x), Type::Record(y)) => {
+            x.len() == y.len()
+                && (x.iter().zip(y)).all(|(x, y)| x.name == y.name && fn_sigs_match(&x.ty, &y.ty))
+        }
+        (Type::Enum(x), Type::Enum(y)) => {
+            let same = |x: &EnumVariant, y: &EnumVariant| {
+                x.name == y.name
+                    && x.payload.len() == y.payload.len()
+                    && (x.payload.iter().zip(&y.payload)).all(|(x, y)| fn_sigs_match(x, y))
+            };
+            x.len() == y.len() && x.iter().zip(y).all(|(x, y)| same(x, y))
+        }
+        (Type::App(f, x), Type::App(g, y)) if f == g && x.len() == y.len() => {
+            x.iter().zip(y.iter()).all(|(x, y)| match (x, y) {
+                (Arg::Type(x), Arg::Type(y)) => fn_sigs_match(x, y),
+                (Arg::Const(x), Arg::Const(y)) => {
+                    x == y || x.mentions_param() || y.mentions_param()
+                }
+                _ => x == y,
+            })
         }
         _ => a == b,
     }

@@ -37,10 +37,10 @@ page and a wasm module do not.
 ## Sqlite
 
 ```vyrn
-type Sqlite = { at: sqlite3 }
+type Sqlite = { db: Handle, number: Int64 }
 ```
 
-An open database. Its release closes it.
+An open database and its number among those the program opened. Its release closes it.
 
 ## Sqlite.open
 

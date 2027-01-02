@@ -5,7 +5,7 @@ import { onInput } from "std/html/events"
 import { Html, attr, el, on, text } from "std/html"
 import { Cpu } from "std/gpu/kernels"
 import { round } from "std/math"
-import { Png } from "std/graphics/png"
+import { Image } from "std/graphics/image"
 import { Modifiers } from "std/graphics/window"
 
 let mut note = "AV AVO\nOO"
@@ -100,7 +100,7 @@ fn main() -> Int64 {
     // Red beside what is not seen: no dark edge comes between them.
     page.picture(
         "two.png",
-        Png {
+        Image {
             wide: 4,
             high: 2,
             pixels: [0xffff0000, 0xffff0000, 0, 0, 0xffff0000, 0xffff0000, 0, 0],

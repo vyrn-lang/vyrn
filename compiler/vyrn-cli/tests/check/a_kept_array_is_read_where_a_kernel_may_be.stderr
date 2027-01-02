@@ -1,8 +1,10 @@
-a_kept_array_is_read_where_a_kernel_may_be.vyrn:27:0: this test reads what a device holds, and only a kernel may; `test` calls `summed` at line 27, which reads what a device holds at line 9
-  fix: read it in a function or loop the device runs, or with a call that waits, such as `await a.get(i)`
-a_kept_array_is_read_where_a_kernel_may_be.vyrn:34:0: the turns of this `parallel` loop run at once, so their effects are at most `alloc`, `trap`, `unbounded`, and a turn also has `lane`
+a_kept_array_is_read_where_a_kernel_may_be.vyrn:27:0: this test reads or writes what a device holds, and only a kernel may; `test` calls `summed` at line 27, which reads or writes what a device holds at line 9
+  fix: do it in a function or loop the device runs, or read with a call that waits, such as `await a.get(i)`
+a_kept_array_is_read_where_a_kernel_may_be.vyrn:33:0: this test reads or writes what a device holds, and only a kernel may
+  fix: do it in a function or loop the device runs, or read with a call that waits, such as `await a.get(i)`
+a_kept_array_is_read_where_a_kernel_may_be.vyrn:41:0: the turns of this `parallel` loop run at once, so their effects are at most `alloc`, `trap`, `unbounded`, and a turn also has `lane`
   fix: do that work before or after the loop
-a_kept_array_is_read_where_a_kernel_may_be.vyrn:35:0: `main` reads what a device holds, and only a kernel may
-  fix: read it in a function or loop the device runs, or with a call that waits, such as `await a.get(i)`
-a_kept_array_is_read_where_a_kernel_may_be.vyrn:37:0: `reduce` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `lane`; the lambda reads what a device holds at line 37
+a_kept_array_is_read_where_a_kernel_may_be.vyrn:42:0: `main` reads or writes what a device holds, and only a kernel may
+  fix: do it in a function or loop the device runs, or read with a call that waits, such as `await a.get(i)`
+a_kept_array_is_read_where_a_kernel_may_be.vyrn:44:0: `reduce` takes a `f` whose effects are at most `alloc`, `trap`, `unbounded`, and the function given here also has `lane`; the lambda reads or writes what a device holds at line 44
   fix: do that work before or after the call, or give a parameter passed on here an `effects` clause of its own

@@ -33,10 +33,10 @@ and a forked task may hold it.
 ## Permit
 
 ```vyrn
-type Permit = { gate: Int64 }
+type Permit = { gate: Int64, undo: Undo }
 ```
 
-One permit. Its release gives it back.
+One permit. Its release gives it back, and so does a trap of the task that took it.
 
 ## permits
 

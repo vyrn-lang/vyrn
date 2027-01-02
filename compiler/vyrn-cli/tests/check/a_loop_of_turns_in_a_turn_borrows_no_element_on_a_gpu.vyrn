@@ -1,0 +1,15 @@
+import { Gpu } from "std/gpu"
+import { Cpu, Kernels } from "std/gpu/kernels"
+
+type P = { x: Int64, y: Int64 }
+
+fn main() -> Int64 {
+    let dev = Gpu.open() ?? Cpu.threads()
+    let ps = [P { x: 1, y: 2 }, P { x: 3, y: 4 }]
+    let mut xs = [1, 2, 3, 4]
+    await parallel g in dev.lanes(2) {
+        let p = ps[g]
+        parallel i in dev.lanes(2) { xs[g * 2 + i] = p.x + i }
+    }
+    return xs[0]
+}

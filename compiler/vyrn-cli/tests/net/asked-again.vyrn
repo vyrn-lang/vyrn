@@ -1,0 +1,44 @@
+// std/tls against the server of `tests/all/net.rs` that asks for a new handshake while the
+// program writes more than it takes. The test writes its port and its root here.
+import { Duration } from "std/time/duration"
+import { print } from "std/io"
+import { Connection, Directions, NetError, Output, Socket } from "std/sockets"
+import { join, sleep } from "std/task"
+import { TlsConnection } from "std/tls"
+
+fn port() -> Int64 {
+    return 1
+}
+
+fn pour(o: consume any Output) -> Result<Bool, NetError> {
+    return await o.write(bytes("much\n".repeat(1600000)))
+}
+
+fn all() -> Result<String, NetError> {
+    let c = await TlsConnection.over(
+        await Connection.open("127.0.0.1", port())?,
+        "127.0.0.1",
+        Some("PEM"),
+    )?
+    await c.write(bytes("go\n"))?
+    // The request for a handshake and the line both wait here when the read starts.
+    await sleep(Duration.seconds(2))
+    let Directions { input, output } = c.directions()
+    let t = fork pour(consume output)
+    await sleep(Duration.millis(200))
+    let first = await input.readWithin(Duration.millis(500), 100)?
+    // The server takes the rest from here, and may then refuse to go on.
+    let _ = await join(t)
+    return Ok(match first {
+        Some(b) => "heard " + String.fromBytesOr(b, "?").trim(),
+        None => "nothing came in time",
+    })
+}
+
+fn main() -> Int64 {
+    match await all() {
+        Ok(said) => print(said),
+        Err(e) => print("failed: \{e}"),
+    }
+    return 0
+}

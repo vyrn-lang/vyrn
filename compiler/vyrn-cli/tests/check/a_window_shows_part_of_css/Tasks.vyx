@@ -4,7 +4,7 @@ props { title: String }
 <template>
 <main class="page">
   <h1>{{ title }}</h1>
-  <img src="a.jpg"/>
+  <img src="a.gif"/>
   <input type="range"/>
   <input :type="title"/>
   <select multiple><option>a</option></select>

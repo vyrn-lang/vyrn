@@ -928,7 +928,7 @@ fn analyze_inner(
     for imp in &member_src.impls {
         let module = imp.module.as_deref();
         let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
-        for m in own_projections(imp) {
+        for m in own_projections(imp).filter(|_| !imp.holds_parts()) {
             let (_, name) = ast::owner_of(&m.name).expect("an owned name");
             let at = word_on_line(tokens, name, m.line);
             let decl = MethodDecl {
@@ -1033,6 +1033,27 @@ fn analyze_inner(
                 });
             }
         }
+    }
+    // A named part reads as a field does.
+    let parts = member_src.impls.iter().filter(|i| i.holds_parts());
+    for (imp, f) in parts.flat_map(|i| i.places.iter().map(move |f| (i, f))) {
+        let Some(of) = declared_name(&imp.ty) else {
+            continue;
+        };
+        let module = imp.module.as_deref();
+        let tokens = lexed.entry(module).or_insert_with(|| lex_module(module));
+        let say = signature_speech(&spellings, &[&f.ret], &[]);
+        record_fields.push(RecordField {
+            of: of.to_string(),
+            ty: f.ret.clone(),
+            site: word_on_line(tokens, &f.name, f.line).map(|at| site_in(module, at)),
+            completion: Completion {
+                label: f.name.to_string(),
+                kind: SymbolKind::Field,
+                detail: format!("{}: {}", f.name, say.ty(&f.ret)),
+                doc: f.doc.clone(),
+            },
+        });
     }
 
     // Enumerate each finite string type's language once, up to the cap,
@@ -2867,7 +2888,14 @@ fn decl_symbols(
             // That the compiler supplies it changes nothing for one who uses it.
             let detail = match crate::prelude::stated_text(&t.name) {
                 Some(d) => format!("type {d}"),
-                None => format!("type {}{}", t.name, binder(&t.type_params)),
+                None => {
+                    let say = signature_speech(sp, &[], &[&t.name]);
+                    format!(
+                        "type {}{}",
+                        t.name,
+                        binder(&t.type_params, &Default::default(), &say)
+                    )
+                }
             };
             let s = sym(&t.name, SymbolKind::Type, t.line, detail, t.doc.clone());
             out.push(one(Of::Type, s));
@@ -3599,7 +3627,8 @@ pub(crate) fn function_detail(f: &Function, sp: &Spellings) -> String {
 
 /// [`function_detail`] of a projection of [`own_projections`].
 fn projection_detail(f: &Function, sp: &Spellings) -> String {
-    member_detail(f, sp, "read ")
+    let writes = f.params[0].capability == ast::Capability::Modify;
+    member_detail(f, sp, if writes { "modify " } else { "read " })
 }
 
 /// The projections `imp` holds where it is a type's own `impl`, under the names the type's
@@ -3649,12 +3678,7 @@ fn member_detail(f: &Function, sp: &Spellings, lends: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let tp = if f.type_params.is_empty() {
-        String::new()
-    } else {
-        let tps: Vec<String> = f.type_params.iter().map(|tp| tp.to_string()).collect();
-        format!("<{}>", tps.join(", "))
-    };
+    let tp = binder(&f.type_params, &f.type_bounds, &say);
     // `extern fn`, `export extern fn` and `mut fn` show
     // their markers: the boundary crossing and its direction, and what makes a
     // procedure a Mutation.
@@ -3772,8 +3796,9 @@ fn method_sig(m: &MethodSig, say: &Speech) -> String {
         format!("{name}{}", cap(held, format!("{}{most}", say.ty(t))))
     }));
     format!(
-        "fn {}({}) -> {}{}",
+        "fn {}{}({}) -> {}{}",
         m.name,
+        binder(&m.type_params, &m.type_bounds, say),
         ps.join(", "),
         say.ty(&m.ret).to_string(),
         effects_clause(&m.effects)
@@ -3835,18 +3860,55 @@ pub(crate) fn protocol_detail(p: &ProtocolDecl, sp: &Spellings) -> String {
     }
 }
 
-/// `<K, V>`, or nothing for a type without parameters.
-fn binder(params: &[ast::TypeParam]) -> String {
+/// `<K: Hashable + Ord, V = Int64>`, each parameter with its bounds in `bounds` and
+/// its default, or nothing for a declaration without parameters.
+fn binder(params: &[ast::TypeParam], bounds: &ast::Bounds, say: &Speech) -> String {
     if params.is_empty() {
         return String::new();
     }
-    let ps: Vec<String> = params.iter().map(|p| p.to_string()).collect();
+    let bound = |b: &ast::Bounded| {
+        let fixes = (b.fixes.iter())
+            .map(|(a, t)| match t.ty() {
+                Some(ty) => format!("{a} = {}", say.ty(ty)),
+                None => format!("{a} = {t}"),
+            })
+            .collect::<Vec<_>>();
+        match fixes.is_empty() {
+            true => say.name(&b.protocol).to_string(),
+            false => format!("{}<{}>", say.name(&b.protocol), fixes.join(", ")),
+        }
+    };
+    let ps: Vec<String> = (params.iter())
+        .map(|p| match bounds.get(&p.name) {
+            Some(bs) if !bs.is_empty() => {
+                let bs: Vec<String> = bs.iter().map(bound).collect();
+                let default = (p.default.as_ref()).map_or(String::new(), |d| format!(" = {d}"));
+                format!("{}: {}{default}", p.name, bs.join(" + "))
+            }
+            _ => p.to_string(),
+        })
+        .collect();
     format!("<{}>", ps.join(", "))
 }
 
 pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -> String {
+    // An alias is not what it names: `type Circle<T> = Ball<T, 2>`.
+    let others;
+    let sp = match sp.aliases.iter().any(|a| a.name == t.name) {
+        true => {
+            let mut without = sp.clone();
+            without.aliases.retain(|a| a.name != t.name);
+            others = without;
+            &others
+        }
+        false => sp,
+    };
     let say = signature_speech(sp, &[&t.base], &[&t.name]);
-    let name = format!("{}{}", say.name(&t.name), binder(&t.type_params));
+    let name = format!(
+        "{}{}",
+        say.name(&t.name),
+        binder(&t.type_params, &t.type_bounds, &say)
+    );
     // The part of the `where` that limits the parameters shows for every type.
     let limit = (t.limit.as_ref())
         .map(|l| format!(" where {}", crate::checker::pred_summary(l)))
@@ -4101,11 +4163,12 @@ pub fn module_doc(source: &str) -> ModuleDoc {
         crate::prelude::protocol_named(&[], p).is_some_and(|i| crate::prelude::PROTOCOLS[i].ctor)
     };
     for imp in program.impls.iter().filter(|i| ctor(&i.protocol)) {
-        let binder: Vec<String> = imp.type_params.iter().map(|tp| tp.to_string()).collect();
-        let binder = match binder.is_empty() {
-            true => String::new(),
-            false => format!("<{}>", binder.join(", ")),
-        };
+        let spellings = Spellings::default();
+        let binder = binder(
+            &imp.type_params,
+            &imp.type_bounds,
+            &signature_speech(&spellings, &[], &[]),
+        );
         let members = (imp.methods.iter())
             .filter_map(|m| Some((function_detail(m, &Spellings::default()), m.doc.clone()?)));
         exports.push(DocExport {

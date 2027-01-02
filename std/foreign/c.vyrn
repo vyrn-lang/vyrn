@@ -255,6 +255,13 @@ fn checked(r: Shape) -> String {
     let at = "#line \{r.line} \{quoted(r.file)}\n"
     return String.join(r.members.map(m -> at + checkedMember(r.name, m)))
         + "\{at}_Static_assert(sizeof(\{r.name}) == \{r.size} && _Alignof(\{r.name}) <= 8, \"\{r.name} has other fields in C\");\n"
+        + "\{at}VYRN_HAS_NO_MORE_FIELDS(\{r.name}, \{String.join(r.members.map(none), ", ")});\n"
+}
+
+/// The start of a member that is nothing.
+fn none(m: Member) -> String {
+    if let RecordKind(_) = m.kind { return "{0}" }
+    return if m.count == 0 { "0" } else { "{0}" }
 }
 
 fn checkedMember(record: String, m: Member) -> String {
@@ -283,7 +290,8 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
     let mut slot = 0
     let mut functions = ""
     let mut lent = ""
-    let mut copied = false
+    // Another thread may be gone or make the next call before the program reads the text.
+    let mut copied = c.waits
     for a in c.args {
         b.arg(a, slot)
         if let Callback(number, args, result) = a {
@@ -307,9 +315,9 @@ fn written(c: ForeignCall, loaded: Bool) -> String {
         \{functions}VYRN_UNUSED static inline const char* \{c.entry}_call(unsigned char* m, uint64_t* s) {
         (void)m;
         (void)s;
-        \{b.before}\{if inside { "vyrn_lent++;\n" } else { "" }}#line \{c.line} \{quoted(c.file)}
+        \{b.before}\{if inside { "++*vyrn_lent();\n" } else { "" }}#line \{c.line} \{quoted(c.file)}
         \{value};
-        \{if inside { "vyrn_lent--;\n" } else { "" }}\{check}\{b.after}\{result}return 0;
+        \{if inside { "--*vyrn_lent();\n" } else { "" }}\{check}\{b.after}\{result}return 0;
         }
         \{entry(c, loaded, lent)}
 
@@ -459,11 +467,11 @@ fn entry(c: ForeignCall, loaded: Bool, lent: String) -> String {
     if c.waits {
         return "uint64_t \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; uint64_t job = vyrn_later(\{c.entry}_call, m, s, \{all.length}); if (!job) vyrn_stop(VYRN_MEMORY); return job; }"
     }
-    return "\{ty} \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; vyrn_made(\{c.entry}_call(m, s)); return \{back}; }"
+    return "\{ty} \{c.entry}(unsigned char* m\{params}) { uint64_t s[] = { \{String.join(slots, ", ")} }; vyrn_enter(); const char* why = \{c.entry}_call(m, s); vyrn_exit(); vyrn_made(why); return \{back}; }"
 }
 
 /// The statement that makes the `call` of `c`, what checks its type, and what hands its result
-/// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot`
+/// back. `copied` says whether a text it answers may end with the call. `slot`
 /// follows those of the arguments.
 fn made(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
     let name = named(c.callee)

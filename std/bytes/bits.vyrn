@@ -1,0 +1,138 @@
+/// Numbers of any count of bits in an array of bytes, for std's readers of packed files.
+///
+/// A reader holds the place of its next bit and where it stops, and no bits that it loaded ahead. So
+/// its place may be read, moved and kept at any time. Each read takes the array as an argument.
+///
+/// A loop that reads several small numbers takes them from one `word` with `first` and `rest`, and then
+/// moves on once with `skip`.
+export module to
+    "std/compression/deflate",
+    "std/compression/zstd",
+    "std/graphics/webp/lossless",
+    "std/sound/flac",
+    "std/sound/mp3-frames",
+    "std/sound/vorbis-packets"
+
+import { assertEq } from "std/assert"
+import { readUInt, swapped } from "std/bytes"
+
+/// Bits from the first byte on, the lowest of each byte first. The first bit of a number is its lowest.
+export type Lowest = {}
+
+/// Bits from the first byte on, the highest of each byte first. The first bit of a number is its highest.
+export type Highest = {}
+
+/// Bits from the last byte back, the highest of each byte first. The first bit of a number is its
+/// highest.
+export type Backwards = {}
+
+/// The order in which a reader takes bits.
+export type BitOrder = Lowest | Highest | Backwards
+
+/// Where the next bit is and where the last one ends, both counted in bits from the lowest bit of byte 0,
+/// or from its highest for `Highest`.
+export type BitReader<O: BitOrder> = { export place: Int64, export end: Int64 }
+
+/// The 8 bytes from `at` on as a number, the first one lowest. Those outside the array are 0.
+fn bytesFrom(data: Array<UInt8>, at: Int64) -> UInt64 {
+    if at >= 0 && at <= data.length - 8 {
+        return readUInt<64>(data, at)
+    }
+    let mut word: UInt64 = 0
+    for k in 0..8 {
+        let i = at + k
+        if i >= 0 && i < data.length {
+            word = word | UInt64(data[i]) << UInt64(8 * k)
+        }
+    }
+    return word
+}
+
+/// The number in the first `n` bits of `word`.
+export fn first<O: BitOrder>(word: UInt64, n: Int64 where 0 <= value <= 57) -> Int64 {
+    return match O {
+        Lowest => Int64(word & (1 << UInt64(n)) - 1),
+        Highest | Backwards => Int64(word >> 1 >> UInt64(63 - n)),
+    }
+}
+
+/// `word` without its first `n` bits.
+export fn rest<O: BitOrder>(word: UInt64, n: Int64 where 0 <= value <= 57) -> UInt64 {
+    return match O {
+        Lowest => word >> UInt64(n),
+        Highest | Backwards => word << UInt64(n),
+    }
+}
+
+impl<O: BitOrder> BitReader<O> {
+    /// The next 57 bits or more, for `first` and `rest`. Bits outside the array are 0, and those past
+    /// `end` are what the array holds there.
+    fn word(self, data: Array<UInt8>) -> UInt64 {
+        let at = self.place >> 3
+        return match O {
+            Lowest => bytesFrom(data, at) >> UInt64(self.place & 7),
+            Highest => swapped(bytesFrom(data, at)) << UInt64(self.place & 7),
+            // The byte with the next bit is the last one of the word.
+            Backwards => bytesFrom(data, (self.place + 7 >> 3) - 8) << UInt64(-self.place & 7),
+        }
+    }
+
+    /// Moves on by `n` bits.
+    fn skip(modify self, n: Int64) {
+        self.place += match O {
+            Lowest | Highest => n,
+            Backwards => -n,
+        }
+    }
+
+    /// The number in the next `n` bits.
+    fn take(modify self, data: Array<UInt8>, n: Int64 where 0 <= value <= 57) -> Int64 {
+        let v = first<O>(self.word(data), n)
+        self.skip(n)
+        return v
+    }
+
+    /// The first byte that starts at the next bit or after it.
+    fn nextByte(self) -> Int64 { return self.place + 7 >> 3 }
+
+    /// How many bits are left, or a number below 0 if more were taken than there are.
+    fn left(self) -> Int64 {
+        return match O {
+            Lowest | Highest => self.end - self.place,
+            Backwards => self.place - self.end,
+        }
+    }
+}
+
+/// The numbers in the next `sizes` bits of a reader from `place` to `end`, and then how many bits are left.
+fn numbers<O: BitOrder>(place: Int64, end: Int64, sizes: Array<Int64>) -> Array<Int64> {
+    let data: Array<UInt8> = [0b1010_0110, 0b1100_0001, 0b0000_0011]
+    let mut s: BitReader<O> = BitReader { place: place, end: end }
+    let mut out = sizes.map(n -> s.take(data, n))
+    out.push(s.left())
+    return out
+}
+
+fn lowest(place: Int64, end: Int64, sizes: Array<Int64>) -> Array<Int64> {
+    return numbers<Lowest>(place, end, sizes)
+}
+
+fn highest(place: Int64, end: Int64, sizes: Array<Int64>) -> Array<Int64> {
+    return numbers<Highest>(place, end, sizes)
+}
+
+fn backwards(place: Int64, end: Int64, sizes: Array<Int64>) -> Array<Int64> {
+    return numbers<Backwards>(place, end, sizes)
+}
+
+test "each order takes the numbers that lie in the bytes" {
+    assertEq(lowest(0, 24, [3, 9, 0, 12]), [0b110, 0b0_0011_0100, 0, 0b11_1100, 0])
+    assertEq(highest(0, 24, [3, 9, 0, 12]), [0b101, 0b0_0110_1100, 0, 0b1_0000_0011, 0])
+    assertEq(backwards(18, 0, [3, 9, 0, 6]), [0b111, 0b1_0000_0110, 0, 0b10_0110, 0])
+}
+
+test "past the array all bits are 0, and the reader says how many it took" {
+    assertEq(lowest(20, 24, [8, 57, 1]), [0, 0, 0, -62])
+    assertEq(highest(20, 24, [8, 57, 1]), [0b0011_0000, 0, 0, -62])
+    assertEq(backwards(4, 0, [8, 57, 1]), [0b0110_0000, 0, 0, -62])
+}
