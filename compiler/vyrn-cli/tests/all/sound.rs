@@ -129,3 +129,14 @@ fn a_flac_file_is_read() {
          the file is no FLAC file, or a damaged one\n"
     );
 }
+
+/// One call reads each format, told by the first bytes, and one plays it as music.
+#[test]
+fn a_sound_file_of_any_format_is_read() {
+    assert_eq!(
+        printed("files.vyrn"),
+        "tone.ogg 4800 true 16000 4800\ntone.mp3 4800 true 16000 4800\n\
+         tone.flac 4800 true 16000 4800\n8000 4 4\n\
+         the file is no WAV, Ogg Vorbis, MP3 or FLAC file\n"
+    );
+}

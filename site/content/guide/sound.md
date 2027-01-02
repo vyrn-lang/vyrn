@@ -75,26 +75,27 @@ mixer.setGroup(music, 0.2)
 
 ## Music from a file {#music}
 
-Music is read from an Ogg Vorbis file while it plays, so a long song takes little memory beyond its file:
+`openMusic` opens an Ogg Vorbis, MP3, FLAC or WAV file. All but WAV are decoded while they play, so a long song takes little memory beyond its file:
 
 ```vyrn
-import { VorbisFile } from "std/sound/vorbis"
+import { openMusic, readSound } from "std/sound/sound-files"
 
 let Ok(file) = readFileBytes("music.ogg") else { return 1 }
-let Ok(song) = VorbisFile.open(file, again: true) else { return 1 }
+let Ok(song) = openMusic(file, again: true) else { return 1 }
 let playing = mixer.stream(song, volume: 0.5, group: music)
 ```
 
 With `again: true` the song starts anew at its end.
 
-A short sound in this format is decoded once and then played as a clip:
+A short sound is decoded once and then played as a clip:
 
 ```vyrn
-let Ok(steps) = VorbisFile.sound(file) else { return 1 }
-let step = mixer.add(steps)
+let Ok(steps) = readFileBytes("steps.mp3") else { return 1 }
+let Ok(sound) = readSound(steps) else { return 1 }
+let step = mixer.add(sound)
 ```
 
-MP3 and FLAC files are read in the same way, with `Mp3File` from `std/sound/mp3` and `FlacFile` from `std/sound/flac`.
+`std/sound/sound-files` brings a reader for every format. If a program needs only one, it is smaller with the module of that format, such as `VorbisFile` from `std/sound/vorbis`.
 
 ## Effects and sound of your own {#own}
 

@@ -1,0 +1,100 @@
+/// Reads sound files of any format that std reads: WAV, Ogg Vorbis, MP3 and FLAC.
+///
+/// The first bytes say which format it is, so the name of a file does not matter.
+///
+/// ```vyrn
+/// import { readFileBytes } from "std/files"
+/// import { Mixer } from "std/sound"
+/// import { openMusic, readSound } from "std/sound/sound-files"
+///
+/// fn start(mixer: modify Mixer) -> Bool {
+///     let Ok(song) = readFileBytes("music.ogg") else { return false }
+///     let Ok(music) = openMusic(song, again: true) else { return false }
+///     mixer.stream(music, volume: 0.5)
+///
+///     let Ok(file) = readFileBytes("step.wav") else { return false }
+///     let Ok(step) = readSound(file) else { return false }
+///     mixer.play(mixer.add(step))
+///     return true
+/// }
+/// ```
+///
+/// A program that needs only one format can import the module of that format instead. It is smaller
+/// then, because this module brings every reader.
+
+import { readUIntBig } from "std/bytes"
+import { min } from "std/math"
+import { NotSound, Sound, Source } from "std/sound"
+import { FlacFile } from "std/sound/flac"
+import { Mp3File } from "std/sound/mp3"
+import { VorbisFile } from "std/sound/vorbis"
+
+/// Reads the whole of a short file, to play it as a clip.
+export fn readSound(file: consume Array<UInt8>) -> Result<Sound, NotSound> {
+    return match formatOf(file) {
+        Wav => Sound.wav(file),
+        Vorbis => VorbisFile.sound(file),
+        Flac => FlacFile.sound(file),
+        Mp3 => Mp3File.sound(file),
+        Other => Err(unknown()),
+    }
+}
+
+/// Opens a file for `mixer.stream`. It is decoded while it plays, and starts anew at its end if `again`
+/// is true. A WAV file is decoded at once.
+export fn openMusic(
+    file: consume Array<UInt8>,
+    again: Bool = false,
+) -> Result<any Source, NotSound> {
+    match formatOf(file) {
+        Wav => { return Ok(Clip { sound: Sound.wav(file)?, at: 0, again: again }) }
+        Vorbis => { return Ok(VorbisFile.open(file, again)?) }
+        Flac => { return Ok(FlacFile.open(file, again)?) }
+        Mp3 => { return Ok(Mp3File.open(file, again)?) }
+        Other => { return Err(unknown()) }
+    }
+}
+
+type Wav = {}
+type Vorbis = {}
+type Flac = {}
+type Mp3 = {}
+type Other = {}
+type Format = Wav | Vorbis | Flac | Mp3 | Other
+
+fn formatOf(file: Array<UInt8>) -> Format {
+    if file.length < 4 { return Other }
+    let name = readUIntBig<32>(file, 0)
+    if name == 0x52494646 { return Wav }
+    if name == 0x4f676753 { return Vorbis }
+    if name == 0x664c6143 { return Flac }
+    // A tag with the title, or the first frame.
+    if name >> 8 == 0x494433 || name >> 21 == 0x7ff { return Mp3 }
+    return Other
+}
+
+fn unknown() -> NotSound {
+    return NotSound { why: "the file is no WAV, Ogg Vorbis, MP3 or FLAC file" }
+}
+
+/// A sound played as a source.
+type Clip = { sound: Sound, at: Int64, again: Bool }
+
+impl Source for Clip {
+    fn rate(self) -> Int64 { return self.sound.rate }
+
+    fn next(modify self) -> Array<Float32> {
+        let all = self.sound.left.length
+        if self.at == all && self.again { self.at = 0 }
+        let end = min(self.at + 4096, all)
+        let mut out: Array<Float32> = []
+        for k in self.at..end {
+            out.push(self.sound.left[k])
+            out.push(
+                if self.sound.right.length > 0 { self.sound.right[k] } else { self.sound.left[k] },
+            )
+        }
+        self.at = end
+        return out
+    }
+}

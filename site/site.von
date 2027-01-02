@@ -300,6 +300,7 @@ Site {
                         "sound/speakers",
                         "sound/flac",
                         "sound/mp3",
+                        "sound/sound-files",
                         "sound/vorbis",
                         "sorting",
                         "task",
