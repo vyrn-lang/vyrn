@@ -53,27 +53,30 @@ fn symbol(space: &str, name: &str) -> String {
 
 /// Returns the program of the module `wasm` as an executable: a host with the module's
 /// code behind it, made on up to `threads` threads. The bytes do not depend on that number.
-/// Of each pair in `hosts`, the first is for addresses of 32 bits and the second for 64. The
-/// first pair serves most programs, and the second those that call what it lacks. `stack` is what a worker's stack holds, and `missing` words the end of a
-/// program that calls a function only a browser page has.
+/// The first of `hosts` serves most programs, and the second those that call what it lacks.
+/// Both are for addresses of 64 bits. `stack` is what a worker's stack holds, and `missing`
+/// words the end of a program that calls a function only a browser page has.
 ///
 /// # Errors
 ///
 /// What in the module the generator, or this host, does not take.
 pub fn finish(
-    hosts: [[&[u8]; 2]; 2],
+    hosts: [&[u8]; 2],
     wasm: &[u8],
     threads: usize,
     stack: u64,
     missing: impl Fn(&str) -> String,
 ) -> Result<Vec<u8>, String> {
     let m = Module::read(wasm)?;
-    let mut host = Host::read(hosts[0][usize::from(m.wide)])?;
+    if !m.wide {
+        return Err("addresses of 32 bits".into());
+    }
+    let mut host = Host::read(hosts[0])?;
     let lacks = |i: &crate::module::Import| {
         i.space != PAGE && !host.symbols.contains_key(symbol(i.space, i.name).as_str())
     };
     if m.imports.iter().any(lacks) {
-        host = Host::read(hosts[1][usize::from(m.wide)])?;
+        host = Host::read(hosts[1])?;
     }
     match host.arch {
         Arch::X64 => finish_for::<X64>(&host, &m, threads, stack, missing),

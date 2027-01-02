@@ -149,5 +149,5 @@ case ":${PATH}:" in
 esac
 
 say ""
-say "vyrn run, check, test and build --target wasm need nothing else."
-say "vyrn build (a native binary) also needs clang, wabt's wasm2c and simde; vyrn deps shows where it finds each."
+say "vyrn run, check, test and build need nothing else."
+say "A project with C libraries of its own also needs clang; vyrn deps shows where it finds it."

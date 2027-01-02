@@ -200,9 +200,8 @@ jobs:
         #   vyrn build --target wasm  the direct wasm backend, which
         #                           needs no clang, no wasi sysroot
         #                           and no builtins — hence no skip and no
-        #                           reason to state one. `vyrn build` NATIVE is
-        #                           the one thing not tested here, because it
-        #                           needs clang on PATH and the notes say so.
+        #                           reason to state one.
+        #   vyrn build              the native program, which needs no clang either.
         #                           The module is RUN, not stat'ed: `test -s
         #                           hello.wasm` passed for any nonempty file,
         #                           while the notes promise a working wasm
@@ -236,6 +235,8 @@ jobs:
           want="HELLO FROM THE RELEASE ARCHIVE"
           test "$("$vyrn" run hello.vyrn)" = "$want"
           "$vyrn" fmt --check hello.vyrn
+          "$vyrn" build hello.vyrn -o hello.exe
+          test "$(./hello.exe)" = "$want"
           "$vyrn" build hello.vyrn --target wasm -o hello.wasm
           test -s hello.wasm
           cat > wasi-run.mjs <<'EOF'
@@ -383,7 +384,7 @@ jobs:
 
           VS Code support: download `vyrn-vscode-<version>.vsix` below and run `code --install-extension vyrn-vscode-<version>.vsix`. One file for every platform. It needs the `vyrn-lsp` server, which ships inside the archives above and beside `vyrn` — so an install through the script or the archive already has it.
 
-          `vyrn run`, `vyrn check`, `vyrn test` and `vyrn build --target wasm` need nothing beyond this archive. `vyrn build` (native) needs `clang` on `PATH`.
+          `vyrn run`, `vyrn check`, `vyrn test` and `vyrn build` need nothing beyond this archive. A project with C libraries of its own needs `clang` on `PATH`.
           EOF
           sed -i "s|__REPO__|${GITHUB_REPOSITORY}|g" notes.md
           if grep -q __REPO__ notes.md; then echo "notes.md still holds __REPO__"; exit 1; fi
