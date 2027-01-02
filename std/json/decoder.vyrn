@@ -12,7 +12,8 @@
 /// byte for byte. A refused document yields its `json.parse` Issue alone, and a
 /// record's Issues follow its members' declaration order, whatever the
 /// document's key order. Once a document has 1,000 Issues, the rest of its
-/// arrays and maps is read for its grammar alone.
+/// arrays and maps is read for its grammar alone. A path and a message show a
+/// long key or tag as `shownKey` does.
 ///
 /// The tree accessors (`fieldsOf`, `fieldAt` and the rest) serve programs that
 /// read a `Json` from `parseJson`.
@@ -22,7 +23,9 @@ import { JsonKeySet } from "std/json/reader"
 import * as jr from "std/json/reader"
 import { digits, parseFloat32Range, signed } from "std/numbers"
 import { arm, ifChain, ifChainOr, isIntegerKind, join } from "std/generator/code"
-import { fieldPath, issue, ruleCalls, ruleSteps } from "std/validation"
+import {
+    fieldPath, issue, keyPath, mostIssues, ruleCalls, ruleSteps, shownKey,
+} from "std/validation"
 import { assertEq } from "std/assert"
 
 /// An object's fields in document order, or `[]` for anything else.
@@ -129,28 +132,32 @@ export fn indexPath(parent: String, i: Int64) -> String {
 }
 
 /// The path of a value a decoder reads: `path` itself when `idx` is `-2`,
-/// `path[idx]` for an element, and `path.seg` for a member when `idx` is `-1`.
+/// `path[idx]` for an element, `path.seg` for a member when `idx` is `-1`, and
+/// `seg` as `keyPath` shows it for the entry of a map when `idx` is `-3`.
 /// A decoder builds it only for an Issue or for its own members, so a value
 /// that decodes builds no path.
 ///
-/// Every record in an array copies the array's path, and a stranger chooses the
-/// keys in it. So a value whose path would pass 1,000 bytes has the path of the
-/// nearest value around it that stays below.
+/// Every record in an array copies the array's path, and a stranger chooses how deep
+/// its arrays and maps nest. So a path of more than 1,000 bytes grows no more: what lies
+/// below it has that path and an ellipsis.
 export fn pathAt(path: String, seg: String, idx: Int64) -> String {
-    if idx == -2 || path.byteLength + seg.byteLength > 1000 {
+    if idx == -2 {
         return path.copy()
+    }
+    if path.byteLength > 1000 {
+        return if path.endsWith("\u{2026}") { path.copy() } else { path + "\u{2026}" }
     }
     if idx >= 0 {
         return indexPath(path, idx)
     }
-    return fieldPath(path, seg)
+    return if idx == -3 { keyPath(path, seg) } else { fieldPath(path, seg) }
 }
 
 /// Whether `iss` holds as many Issues as one document may cause. The elements
 /// and entries that follow are then read past: a wrong one of 3 bytes causes an
 /// Issue for each member of its type.
 export fn full(iss: Array<Issue>) -> Bool {
-    return iss.length >= 1000
+    return iss.length >= mostIssues()
 }
 
 // The reader the generated decoders call. Generated source spells only this
@@ -341,7 +348,7 @@ export fn pushTag(
     tag: String,
 ) -> Unit {
     if tag != "" {
-        pushType(iss, path, expected, "`\{tag}`")
+        pushType(iss, path, expected, "`\{shownKey(tag)}`")
         return
     }
     let at = p.pos
@@ -539,7 +546,7 @@ export fn keyInt(key: String, path: String, iss: modify Array<Issue>, bits: Int6
             return [n]
         }
     }
-    pushType(iss, fieldPath(path, key), "an `Int\{bits}` as a key", "\"\{key}\"")
+    pushType(iss, keyPath(path, key), "an `Int\{bits}` as a key", "\"\{shownKey(key)}\"")
     return []
 }
 
@@ -554,7 +561,7 @@ export fn keyUInt(
             return [n]
         }
     }
-    pushType(iss, fieldPath(path, key), "a `UInt\{bits}` as a key", "\"\{key}\"")
+    pushType(iss, keyPath(path, key), "a `UInt\{bits}` as a key", "\"\{shownKey(key)}\"")
     return []
 }
 
@@ -562,7 +569,7 @@ export fn keyBool(key: String, path: String, iss: modify Array<Issue>) -> Array<
     if key == "true" || key == "false" {
         return [key == "true"]
     }
-    pushType(iss, fieldPath(path, key), "`true` or `false` as a key", "\"\{key}\"")
+    pushType(iss, keyPath(path, key), "`true` or `false` as a key", "\"\{shownKey(key)}\"")
     return []
 }
 
@@ -823,7 +830,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
         "map" => {
             let val = jsonDecoder(t, n.args[1])
             let mut put = vyrn"""
-            for x in \{val}(p, here, key, 0 - 1, iss) {
+            for x in \{val}(p, here, key, 0 - 3, iss) {
                 m[key.copy()] = x
             }
             """
@@ -839,7 +846,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                         if \{jsonHolds(kind)} {
                             kn.push(b)
                         } else {
-                            \{jsonRules(kind, vyrn"VyrnVd_fieldPath(here, key)")}
+                            \{jsonRules(kind, vyrn"VyrnVd_keyPath(here, key)")}
                         }
                     }
                     """
@@ -854,7 +861,7 @@ gen fn jsonDecoderBody(t: TypeArg, i: Int64) -> Code {
                 put = vyrn"""
                 \{read}
                 if kn.length == 1 {
-                    for x in \{val}(p, here, key, 0 - 1, iss) {
+                    for x in \{val}(p, here, key, 0 - 3, iss) {
                         m[kn[0].copy()] = x
                     }
                 } else {
@@ -1340,11 +1347,25 @@ test "a wrong kind is a type issue, and the value is read past" {
     assertEq(closeDoc(p).length, 0)
 }
 
-test "a path stops before it passes 1,000 bytes" {
-    let key = "k".repeat(1001)
-    assertEq(pathAt("a", key, 0 - 1), "a")
-    assertEq(pathAt("a", "b", 0 - 1), "a.b")
-    assertEq(pathAt(key, "", 3), key)
+test "a path of more than 1,000 bytes grows no more" {
+    let most = "k".repeat(1000)
+    let over = pathAt(most, "a", 0 - 1)
+    assertEq(over, most + ".a")
+    assertEq(pathAt(over, "b", 0 - 1), over + "\u{2026}")
+    assertEq(pathAt(pathAt(over, "b", 0 - 1), "", 3), over + "\u{2026}")
+}
+
+test "a long key is cut in a path and in a message" {
+    let key = "9".repeat(65)
+    let cut = "9".repeat(64) + "\u{2026}"
+    assertEq(pathAt("a", key, 0 - 3), "a." + cut)
+    let mut iss: Array<Issue> = []
+    assertEq(keyInt(key, "a", iss, 64).length, 0)
+    assertEq(iss[0].path, "a." + cut)
+    assertEq(iss[0].message(), "expected an `Int64` as a key, found \"\{cut}\"")
+    let mut p = openDoc("{}")
+    pushTag(p, iss, "", "tag", "one of `a`", key)
+    assertEq(iss[1].message(), "expected one of `a`, found `\{cut}`")
 }
 
 test "paths compose the canonical way" {

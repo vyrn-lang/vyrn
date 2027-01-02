@@ -263,6 +263,44 @@ fn a_checked_value_of_many_faults() {
 }
 
 #[test]
+fn json_of_long_keys_and_tags() {
+    answers_in_few_bytes(
+        "hostile-json-answer",
+        &format!(
+            r#"{ISSUES}
+type A = {{ tag: "a", n: Int64 }}
+type B = {{ tag: "b", n: Int64 }}
+type Tagged = A | B
+
+fn answer(shape: String, text: String) -> Int64 {{
+    return match shape {{
+        "numbers as keys" => sent(fromJson<Map<Int64, Int64>>(text)),
+        "tags" => sent(fromJson<Array<Tagged>>(text)),
+        _ => sent(fromJson<Map<String, Array<Port>>>(text)),
+    }}
+}}"#
+        ),
+        &[
+            (
+                "wrong elements",
+                r#""{\"" + "k".repeat(900) + "\":[" + "0,".repeat(n / 2) + "0]}""#,
+            ),
+            (
+                "one key twice",
+                r#""{\"" + "k".repeat(n / 2) + "\":[],\"" + "k".repeat(n / 2) + "\":[]}""#,
+            ),
+            ("numbers as keys", r#""{\"" + "k".repeat(n) + "\":1}""#),
+            (
+                "tags",
+                r#""[" + ("{\"tag\":\"" + "k".repeat(n / 1000) + "\"},").repeat(1000) + "1]""#,
+            ),
+        ],
+        "answer(shape, text)",
+        200_000,
+    );
+}
+
+#[test]
 fn json5_as_a_tree() {
     grows_with_its_text(
         "hostile-json5",

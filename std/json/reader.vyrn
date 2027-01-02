@@ -24,6 +24,7 @@ import {
     emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj,
 } from "std/json"
 import { assert, assertEq, panic } from "std/assert"
+import { shownKey } from "std/validation"
 
 /// The deepest nesting the reader accepts. Past the engine's call cap the
 /// recursion traps, which no `Err` arm catches. Each level costs about two
@@ -528,9 +529,9 @@ export fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: Strin
     return false
 }
 
-/// The sentence that refuses `key` as a repeat.
+/// The sentence that refuses `key` as a repeat. It shows at most 64 bytes of it.
 export fn duplicateJsonKey(key: String) -> String {
-    return "duplicate object key: " + key
+    return "duplicate object key: " + shownKey(key)
 }
 
 /// Refuses `key` as a repeat of a key its object already holds.
@@ -773,6 +774,11 @@ test "rejects a missing comma between members" {
 
 test "rejects a duplicate object key, naming it" {
     assertEq(parseErr("{ \"a\": 1, \"a\": 2 }"), "line 1, col 14: duplicate object key: a")
+    let member = "\"" + "k".repeat(65) + "\":1"
+    assertEq(
+        parseErr("{\{member},\{member}}"),
+        "line 1, col 139: duplicate object key: " + "k".repeat(64) + "\u{2026}",
+    )
 }
 
 test "rejects an invalid number" {

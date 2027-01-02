@@ -24,7 +24,7 @@ Records, unions, arrays and maps can be written as JSON and read from it:
 | a union case with fields | `{"Paid":{"seats":3}}` |
 | a union case without fields | `"Free"` |
 
-Fields of the JSON that the type does not have are ignored. Once a document has 1,000 issues, the remaining elements of its arrays and maps are not checked.
+Fields of the JSON that the type does not have are ignored. Once a document has 1,000 issues, the remaining elements of its arrays and maps are not checked. An issue shows a map key of more than 64 bytes by its first 64 bytes and `…`.
 
 ## A tag inside the object {#tag}
 
