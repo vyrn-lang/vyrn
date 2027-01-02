@@ -260,3 +260,24 @@ fn main() -> Int64 {
         assert_eq!(said(&mut c), "true\n");
     }
 }
+
+/// A line that a `LogFile` cannot write is one line on standard error, whatever its path is.
+#[test]
+fn a_lost_log_line_is_one_line() {
+    let _end = deadline("a_lost_log_line_is_one_line", 120);
+    let dir = scratch("lostline");
+    let src = r#"import { logger, setLogging, Info, LogFile } from "std/log"
+fn main() -> Int64 {
+    setLogging(Info, LogFile { path: "none/a\n[INFO] b: forged" })
+    logger("a").info("lost")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        let out = c.output().expect("run it");
+        assert_eq!(
+            norm(&out.stderr),
+            "[INFO] a: lost (cannot find `none/a\\n[INFO] b: forged`)\n"
+        );
+    }
+}

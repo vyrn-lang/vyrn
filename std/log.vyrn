@@ -184,7 +184,7 @@ export type LogFile = { export path: String }
 impl LogSink for LogFile {
     fn write(self, line: LogLine) {
         if let Err(why) = appendFile(self.path, line.text() + "\n") {
-            printError("\{line.text()} (\{why})")
+            printError("\{line.text()} (\{oneLine(why.toString())})")
         }
     }
 }
