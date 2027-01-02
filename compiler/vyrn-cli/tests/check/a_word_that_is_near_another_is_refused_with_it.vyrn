@@ -1,0 +1,12 @@
+type Encoding = "utf-8" | "utf-16le" | "koi8-u" | "windows-1250" | "windows-1251" | "windows-1252" | "ibm866" | "macintosh" | "big5"
+
+fn of(e: Encoding) -> String {
+    return e
+}
+
+fn main() -> Int64 {
+    let a = of("windows-1215")
+    let b = of("UTF-8")
+    let c = of("latin")
+    return 0
+}

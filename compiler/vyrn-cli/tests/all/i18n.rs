@@ -644,7 +644,7 @@ fn a_key_whose_message_takes_a_value_is_no_key_of_t() {
         "fn main() -> Int64 { print(t.t(\"hi\")) return 0 }\n",
     )
     .unwrap_err();
-    assert!(err.contains("\"hi\" does not satisfy"), "{err}");
+    assert!(err.contains("\"hi\" is not a value of `TransKey`"), "{err}");
 }
 
 /// What a translation file names is refused at its message, and never in the written code.

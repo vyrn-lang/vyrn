@@ -3423,7 +3423,10 @@ impl<'a> Checker<'a> {
         let name = &decl.name;
         match (value, broken.and_then(|r| r.name)) {
             (Some(cv), Some(rule)) => cerr!(line, ConstFailsRule, cv, rule, name, pred),
-            (Some(cv), None) => cerr!(line, ConstFailsPredicate, cv, name, pred),
+            (Some(cv), None) => match member_hint(&cv, decl) {
+                Some(hint) => cerr!(line, ConstNoMember, cv, name, hint),
+                None => cerr!(line, ConstFailsPredicate, cv, name, pred),
+            },
             (None, Some(rule)) => cerr!(line, ValueFailsRule, rule, name, pred),
             (None, None) => cerr!(line, ValueFailsPredicate, name, pred),
         }
@@ -12554,6 +12557,35 @@ pub fn rules_summary(rules: &Rules) -> String {
         out.push_str(&pred_summary(rule.holds));
     }
     out
+}
+
+/// What a text that is none of the texts of `decl` may stand for: the nearest one, or the
+/// first few. `None` if `decl` has too many to list.
+fn member_hint(cv: &consteval::ConstVal, decl: &TypeDecl) -> Option<String> {
+    const SHOWN: usize = 8;
+    let consteval::ConstVal::Str(text) = cv else {
+        return None;
+    };
+    let all = crate::finite::enumerate_type(decl, 256)?;
+    let text = text.to_lowercase();
+    let near = (all.iter())
+        .map(|m| (crate::contracts::edit_distance(&text, &m.to_lowercase()), m))
+        .filter(|(d, m)| *d <= crate::contracts::NEAR_THRESHOLD && *d < m.len())
+        .min_by_key(|(d, _)| *d);
+    if let Some((_, m)) = near {
+        return Some(format!("Did you mean {m:?}?"));
+    }
+    let shown: Vec<String> = all.iter().take(SHOWN).map(|m| format!("{m:?}")).collect();
+    let more = match all.len().saturating_sub(SHOWN) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let are = if all.len() == 1 {
+        "only value is"
+    } else {
+        "values are"
+    };
+    Some(format!("Its {are} {}{more}", shown.join(", ")))
 }
 
 /// A one-line rendering of a predicate for diagnostics.

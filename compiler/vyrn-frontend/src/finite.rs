@@ -22,7 +22,7 @@
 
 use crate::hash::QuickMap;
 
-use crate::ast::{BinOp, Expr, Type, TypeDecl};
+use crate::ast::{BinOp, Expr, Literal, Type, TypeDecl};
 use crate::consteval::{self, ConstVal};
 use crate::regex::{self, ConcatPiece, Dfa};
 use crate::types::Decls;
@@ -267,9 +267,22 @@ pub fn string_flow_proven(
     matches!(prove_string_flow(expr, to, types, resolve), Proof::Proven)
 }
 
-/// Returns the language of a finite string type for LSP completion; `None`
-/// if it is not one or has more than `cap` members.
+/// The texts of a finite string type, those of a union of literals in the order it states
+/// them; `None` if it is not one or has more than `cap` members.
 pub fn enumerate_type(decl: &TypeDecl, cap: usize) -> Option<Vec<String>> {
+    let literals =
+        (decl.predicate.as_ref()).and_then(|p| crate::types::predicate_literals(p, &decl.base));
+    if let Some(all) = literals {
+        let text = |l| match l {
+            Literal::Str(s) => Some(s),
+            Literal::Int(_) | Literal::Bool(_) => None,
+        };
+        return if all.len() > cap {
+            None
+        } else {
+            all.into_iter().map(text).collect()
+        };
+    }
     memo_enum(decl, cap, false)
 }
 

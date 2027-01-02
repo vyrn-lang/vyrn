@@ -15,7 +15,7 @@ use crate::ast::{
 };
 use crate::checker;
 use crate::diagnostics::Diagnostic;
-use crate::lexer::{self, Tok};
+use crate::lexer::{self, Tok, Token};
 use crate::parser;
 use crate::schema_reflect::field_text;
 use crate::symbolmap::MappedSymbol;
@@ -139,7 +139,7 @@ pub struct Analysis {
     pub finite_string_types: Vec<(String, Vec<String>)>,
     /// Top-level function name to parameter types, so string-literal completion
     /// finds the expected type at a call argument.
-    pub fn_param_types: Vec<(String, Vec<Type>)>,
+    pub fn_param_types: Vec<(String, Vec<(String, Type)>)>,
     /// Every sequence validated string type: an infinite
     /// space-separated sequence over a finite alphabet, such as `UtilityClasses`. Maps it to
     /// its single-token alphabet, taken from the DFA the compiler checks against,
@@ -1075,7 +1075,10 @@ fn analyze_inner(
         .map(|f| {
             (
                 f.name.to_string(),
-                f.params.iter().map(|p| p.ty.clone()).collect(),
+                f.params
+                    .iter()
+                    .map(|p| (p.name.to_string(), p.ty.clone()))
+                    .collect(),
             )
         })
         .collect();
@@ -2510,6 +2513,15 @@ fn expected_string_type(
         }
     }
 
+    // `label: "..."` names the parameter.
+    let label = match &toks[..str_idx] {
+        [.., Token {
+            tok: Tok::Ident(l), ..
+        }, Token {
+            tok: Tok::Colon, ..
+        }] => Some(&**l),
+        _ => None,
+    };
     // Case B: a call argument. Scan left to the enclosing `(`, counting top-level
     // commas for the argument index; the callee is the identifier before `(`.
     let mut depth = 0i32;
@@ -2523,14 +2535,7 @@ fn expected_string_type(
                 if depth == 0 {
                     if i >= 1 {
                         if let Tok::Ident(callee) = &toks[i - 1].tok {
-                            let params = analysis
-                                .fn_param_types
-                                .iter()
-                                .find(|(n, _)| *callee == *n)
-                                .map(|(_, p)| p)?;
-                            if let Some(Type::Named(tn)) = params.get(arg_index) {
-                                return Some(tn.to_string());
-                            }
+                            return param_type(analysis, callee, arg_index, label);
                         }
                     }
                     return None;
@@ -2542,6 +2547,26 @@ fn expected_string_type(
         }
     }
     None
+}
+
+/// The listed string type of a parameter of `callee`: the one named `label`, otherwise the
+/// one at `at`. A function of another module may have a prefix before a `$` in its name.
+fn param_type(analysis: &Analysis, callee: &str, at: usize, label: Option<&str>) -> Option<String> {
+    (analysis.fn_param_types.iter())
+        .filter(|(n, _)| n.rsplit('$').next() == Some(callee))
+        .filter_map(|(_, params)| match label {
+            Some(l) => params.iter().find(|(n, _)| n == l),
+            None => params.get(at),
+        })
+        .filter_map(|(_, ty)| match ty {
+            Type::Named(n) => Some(n.to_string()),
+            _ => None,
+        })
+        .find(|n| {
+            let mut listed =
+                (analysis.finite_string_types.iter()).chain(&analysis.sequence_string_types);
+            listed.any(|(t, _)| t == n)
+        })
 }
 
 /// The identifier before the nearest dot at or before the cursor on `line`: the
@@ -5353,6 +5378,17 @@ mod tests {
         let items = string_literal_completions(&analyze(&src), &src, 3, 32);
         let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
         assert_eq!(labels, vec!["nav.about.label", "nav.home.label"]);
+    }
+
+    #[test]
+    fn string_literal_completion_lists_a_union_of_literals_at_a_named_argument() {
+        let src = "type Way = \"up\" | \"down\"\n\
+                   fn go(n: Int64, way: Way = \"up\") -> Int64 { return n }\n\
+                   fn main() -> Int64 { return go(1, way: \"\") }";
+        let col = src.lines().nth(2).unwrap().find("\"\"").unwrap() + 2;
+        let items = string_literal_completions(&analyze(src), src, 3, col);
+        let labels: Vec<&str> = items.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, vec!["up", "down"]);
     }
 
     #[test]

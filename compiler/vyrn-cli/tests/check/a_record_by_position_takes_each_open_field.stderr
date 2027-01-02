@@ -3,5 +3,5 @@ a_record_by_position_takes_each_open_field.vyrn:7:13: `P` expects 2 argument(s),
 a_record_by_position_takes_each_open_field.vyrn:8:13: `C` expects 1 argument(s), got 2
 a_record_by_position_takes_each_open_field.vyrn:9:13: argument expects Int64, found String
 a_record_by_position_takes_each_open_field.vyrn:10:13: unknown variable `P`
-a_record_by_position_takes_each_open_field.vyrn:11:13: "d" does not satisfy `"c"` (predicate `where value == "c"` is false)
+a_record_by_position_takes_each_open_field.vyrn:11:13: "d" is not a value of `"c"`. Its only value is "c"
 a_record_by_position_takes_each_open_field.vyrn:12:13: `Odd { .. }` violates `where n % 2 == 1`

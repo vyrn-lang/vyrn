@@ -2492,7 +2492,7 @@ fn a_styled_component_states_its_variants_and_serves_the_theme_once() {
     );
     assert!(!ok, "an unknown colour compiled:\n{out}");
     assert!(
-        out.contains("c/Page.vyx:5:") && out.contains("does not satisfy `Color`"),
+        out.contains("c/Page.vyx:5:") && out.contains("is not a value of `Color`"),
         "{out}"
     );
 }
@@ -2525,7 +2525,7 @@ fn a_field_has_a_name_and_points_at_its_notes() {
         (
             "uikitkind",
             r#"<Input label="a" name="b" kind="emial"/>"#,
-            "does not satisfy `FieldKind`",
+            "is not a value of `FieldKind`",
         ),
         (
             "uikitdate",

@@ -482,6 +482,7 @@ rules! {
         "no string matches the patterns of `{name}`, so no value of it exists";
     ConstFailsPredicate { cv, name, pred }
         "{cv} does not satisfy `{name}` (predicate `where {pred}` is false)";
+    ConstNoMember { cv, name, hint } "{cv} is not a value of `{name}`. {hint}";
     ConstFailsRule { cv, rule, name, pred }
         "{cv} does not satisfy `{rule}` of `{name}` (`{pred}` is false)";
     ConstUndecided { cv, name, pred }

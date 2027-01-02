@@ -1,0 +1,3 @@
+a_word_that_is_near_another_is_refused_with_it.vyrn:8:13: "windows-1215" is not a value of `Encoding`. Did you mean "windows-1251"?
+a_word_that_is_near_another_is_refused_with_it.vyrn:9:13: "UTF-8" is not a value of `Encoding`. Did you mean "utf-8"?
+a_word_that_is_near_another_is_refused_with_it.vyrn:10:13: "latin" is not a value of `Encoding`. Its values are "utf-8", "utf-16le", "koi8-u", "windows-1250", "windows-1251", "windows-1252", "ibm866", "macintosh" and 1 more
