@@ -553,7 +553,11 @@ fn begin(r: modify Reader, src: String, at: Int64) -> UInt8 {
             r.nodes[r.tip].mark = b
             r.nodes[r.tip].level = same
             r.nodes[r.tip].offset = indent
-            r.nodes[r.tip].info = plain(info.substring(0, info.indexOf(" ") ?? info.byteLength))
+            let mut word = 0
+            while word < info.byteLength && !isBlank(info[word]) {
+                word = word + 1
+            }
+            r.nodes[r.tip].info = plain(info.substring(0, word))
             return 'F'
         }
     }
@@ -1918,6 +1922,7 @@ test "blocks nest, and a list is loose if a blank line parts its items" {
     assertEq(html("3. a\n\n4. b\n"), "<ol start=\"3\"><li><p>a</p></li><li><p>b</p></li></ol>")
     assertEq(html("> a\nb\n>\n> - c\n"), "<blockquote><p>a\nb</p><ul><li>c</li></ul></blockquote>")
     assertEq(html(""), "")
+    assertEq(html("```js\ttitle\n```"), "<pre><code class=\"language-js\"></code></pre>")
     assertEq(html("```js\na < b\n\n"), "<pre><code class=\"language-js\">a &lt; b\n\n</code></pre>")
 }
 
