@@ -10,7 +10,7 @@ use crate::serving;
 use vyrn_cli::wasmrun::custom_section;
 use vyrn_lower::profile::Profile;
 
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -382,6 +382,122 @@ fn requests_that_come_together_cost_what_they_do_apart() {
     let apart = takes(32, 1000);
     let together = takes(1, 32000);
     assert!(together < 5 * apart, "{together:?} against {apart:?}");
+}
+
+/// A page of another origin sends a server no change and opens no WebSocket, on a public
+/// address as on the loopback one, unless `trusts` names it.
+#[test]
+fn a_page_of_another_origin_changes_nothing_and_opens_no_socket() {
+    let src = r#"
+import { Request, Response } from "std/http"
+import { SocketRoute, mount } from "std/web/routes"
+import { ws } from "std/web/live-routes"
+import { WebSocket } from "std/web/websocket"
+import { serveArgs } from "std/web/server"
+
+fn talk(client: WebSocket, req: Request, ps: Map<String, String>) {}
+
+fn sockets() -> Array<SocketRoute> {
+    return [ws("/talk", talk)]
+}
+
+fn handle(req: Request) -> Response {
+    return mount(req, [], [], sockets()) ?? Response.text(200, "text/plain", "changed")
+}
+
+fn main() -> Int64 {
+    return await serveArgs(
+        handle,
+        (req, origin) -> origin == "https://login.example" && req.path == "/login",
+    )
+}
+"#;
+    let form = "Content-Type: application/x-www-form-urlencoded\r\n";
+    let text = "Content-Type: text/plain\r\n";
+    let upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\n\
+                   Sec-WebSocket-Version: 13\r\n\
+                   Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+    let evil = "Origin: https://evil.example\r\n";
+    let sibling = "Origin: http://localhost:1\r\n";
+    let login = "Origin: https://login.example\r\n";
+    let own = "Origin: http://{host}\r\n";
+    let cross = "Sec-Fetch-Site: cross-site\r\n";
+    let same = "Sec-Fetch-Site: same-origin\r\n";
+    let asked: [(&str, &str, &[&str], u16); 15] = [
+        (
+            "a form of another site",
+            "POST /",
+            &[form, evil, cross],
+            403,
+        ),
+        ("text of another site", "POST /", &[text, evil, cross], 403),
+        (
+            "a browser that names no origin",
+            "POST /",
+            &[form, cross],
+            403,
+        ),
+        ("another site without HTTPS here", "DELETE /", &[evil], 403),
+        (
+            "a page without an origin",
+            "POST /",
+            &[form, "Origin: null\r\n"],
+            403,
+        ),
+        (
+            "a sibling",
+            "POST /",
+            &[form, sibling, "Sec-Fetch-Site: same-site\r\n"],
+            403,
+        ),
+        ("a link of another site", "GET /", &[cross], 200),
+        ("the own page", "POST /", &[form, own, same], 200),
+        ("the own page without HTTPS", "POST /", &[form, own], 200),
+        ("no browser", "POST /", &[form], 200),
+        ("a trusted site", "POST /login", &[form, login, cross], 200),
+        (
+            "a trusted site elsewhere",
+            "POST /",
+            &[form, login, cross],
+            403,
+        ),
+        (
+            "a socket of another site",
+            "GET /talk",
+            &[upgrade, evil],
+            403,
+        ),
+        (
+            "a socket of the own page",
+            "GET /talk",
+            &[upgrade, own],
+            101,
+        ),
+        ("a socket of no browser", "GET /talk", &[upgrade], 101),
+    ];
+    let mut wrong = String::new();
+    for address in ["127.0.0.1", "0.0.0.0"] {
+        let file = write_temp_source(src);
+        let mut run = common::vyrn();
+        run.arg("run").arg(&file.path).args(["--host", address]);
+        let s = listening(&mut run, vec![file]);
+        let port = s.server.port;
+        for (who, line, headers, want) in asked {
+            let host = format!("localhost:{port}");
+            let headers = headers.concat().replace("{host}", &host);
+            let mut client = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            write!(client, "{line} HTTP/1.1\r\nHost: {host}\r\n{headers}\r\n").expect("ask");
+            let mut status = String::new();
+            BufReader::new(client)
+                .read_line(&mut status)
+                .expect("read the answer");
+            let status = status.trim_end();
+            if !status.starts_with(&format!("HTTP/1.1 {want} ")) {
+                wrong += &format!("{address}, {who}: {status}, not {want}\n");
+            }
+        }
+    }
+    assert_eq!(wrong, "");
 }
 
 /// A program may run two servers, and each answers with its own handler.

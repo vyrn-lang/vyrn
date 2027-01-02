@@ -27,6 +27,30 @@
 /// it has, and `serve` returns 0. A handler that waits after 10 seconds is
 /// cancelled and answers 503. A second Ctrl+C ends the program at once.
 ///
+/// The server answers 403, before the handler runs, to a request that a browser sends for
+/// a page of another origin, if its method is not `GET`, `HEAD` or `OPTIONS` or it opens a
+/// WebSocket. Such a page would act with the reader's cookies. A client that is no browser
+/// passes. An API that other sites may call names them in `trusts`:
+///
+/// ```vyrn
+/// import { Request, Response } from "std/http"
+/// import { serveArgs } from "std/web/server"
+///
+/// fn handle(req: Request) -> Response {
+///     return Response.text(200, "text/plain", "signed in")
+/// }
+///
+/// fn main() -> Int64 {
+///     return await serveArgs(handle, (req, origin) -> origin == "https://login.example")
+/// }
+/// ```
+///
+/// `trusts` also names the site itself behind a proxy that sends another `Host` than the
+/// browser did. A handler that changes something on a `GET` has no such protection.
+///
+/// On a loopback address every request needs a `Host` of that address, and a `GET` with
+/// another site's `Origin` is refused too.
+///
 /// A program that calls `serve` needs the `socket` and `process` capabilities,
 /// which a page's artifact lacks.
 
@@ -36,8 +60,8 @@ import { Handle, Slots } from "std/collections/slots"
 import { args } from "std/env"
 import { Request, Response } from "std/http"
 import {
-    CloseCode, RequestHead, Refused, foreign, headEnd, headLimit, headTooLarge, malformed,
-    parseHead, part, responseBytes, streamBytes,
+    CloseCode, RequestHead, Refused, fromElsewhere, headEnd, headLimit, headTooLarge, malformed,
+    misnamed, parseHead, part, responseBytes, streamBytes,
 } from "std/web/http-messages"
 import { NetError, askSocket, lookupHost, netReply } from "std/sockets"
 import { Fields, field, fieldBytes, fieldIs, fieldText } from "std/runtime/host-fields"
@@ -92,12 +116,23 @@ export fn usualLimits() -> Limits {
     }
 }
 
-/// What a server knows for every connection: the handler, its limits, whether
+/// Whether a page of `origin` may send a request that the server refuses otherwise. The
+/// origin is as the browser writes it, such as `https://shop.example`, or `null` for a
+/// page whose origin the browser does not name.
+export type Trusts = fn(Request, String) -> Bool
+
+/// The `Trusts` of a server that only its own pages may change.
+fn noOrigin(req: Request, origin: String) -> Bool {
+    return false
+}
+
+/// What a server knows for every connection: the handler, whom it trusts, its limits, whether
 /// only this machine reaches it, whether the host answers some requests itself,
 /// and what the host appends to each HTML page, "" for nothing. Only `vyrn dev`
 /// does either.
 type Server = {
     run: fn(Request) -> Response,
+    trusts: Trusts,
     limits: Limits,
     local: Bool,
     front: Bool,
@@ -242,9 +277,14 @@ fn listening(at: Listen) -> Result<Fields, NetError> {
 
 /// Listens at `at` and answers each request with `handler` until the program is
 /// asked to stop, then returns 0. If it cannot listen, it says why on
-/// standard error and returns 1. Both are exit codes.
-export fn serve(handler: consume fn(Request) -> Response, at: Listen) -> Int64 {
-    return await serveWithin(handler, at, usualLimits())
+/// standard error and returns 1. Both are exit codes. Pages of an origin that `trusts`
+/// accepts may send what the server takes from its own pages alone otherwise.
+export fn serve(
+    handler: consume fn(Request) -> Response,
+    at: Listen,
+    trusts: consume Trusts = noOrigin,
+) -> Int64 {
+    return await serveWithin(handler, at, usualLimits(), trusts)
 }
 
 /// `serve` with limits of the program's own, such as a larger body for uploads. A
@@ -254,6 +294,7 @@ export fn serveWithin(
     handler: consume fn(Request) -> Response,
     at: Listen,
     limits: Limits,
+    trusts: consume Trusts = noOrigin,
 ) -> Int64 {
     let none = Duration.nanos(0)
     if limits.request <= none || limits.idle <= none || limits.write <= none {
@@ -263,7 +304,7 @@ export fn serveWithin(
         return 1
     }
     match await listening(at) {
-        Ok(on) => { await answerAll(handler, at, limits, on) },
+        Ok(on) => { await answerAll(handler, trusts, at, limits, on) },
         Err(why) => {
             printError("error: cannot listen on \{at.host}:\{at.port}: \{why}")
             return 1
@@ -274,12 +315,19 @@ export fn serveWithin(
 
 /// Answers each request that comes to the door `on` with `handler` until the
 /// program is asked to stop.
-fn answerAll(handler: consume fn(Request) -> Response, at: Listen, limits: Limits, on: Fields) {
+fn answerAll(
+    handler: consume fn(Request) -> Response,
+    trusts: consume Trusts,
+    at: Listen,
+    limits: Limits,
+    on: Fields,
+) {
     let local = at.host.startsWith("127.") || at.host == "::1" || at.host == "localhost"
     let front = fieldText(on, 3) == "front"
     let s = servers.length
     servers.push(Server {
         run: handler,
+        trusts: trusts,
         limits: limits.copy(),
         local: local,
         front: front,
@@ -371,7 +419,10 @@ type ByteCount = Int64 where value >= 0
 /// ADDRESS`, `127.0.0.1` without it, and `--max-body BYTES`, 8 MiB without it. Any other
 /// argument is refused with exit code 2, and `--help` lists the three. A program with a
 /// `handle` and no `main` starts here.
-export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
+export fn serveArgs(
+    handler: consume fn(Request) -> Response,
+    trusts: consume Trusts = noOrigin,
+) -> Int64 {
     let argv = args()
     if wantsHelp(argv) {
         print(helpServe())
@@ -391,6 +442,7 @@ export fn serveArgs(handler: consume fn(Request) -> Response) -> Int64 {
                 handler,
                 Listen { host: consume s.host ?? "127.0.0.1", port: s.port ?? 8080 },
                 limits,
+                trusts,
             )
             // The program is the server: a task a handler left running ends with it.
             exit(code)
@@ -697,12 +749,10 @@ fn respond(
 ) -> Option<Answered> {
     let bare = req.method == "HEAD"
     let line = "\{req.method} \{target} ->"
-    if servers[s].local {
-        if let Some(why) = foreign(req.headers) {
-            let said = counted(line, 403, " (\{why})")
-            let r = Response.text(403, "text/plain", "cross-origin request refused")
-            return Some(Answered { bytes: responseBytes(r, bare, keeps), line: said, rest: rest })
-        }
+    if let Some(why) = await unwelcome(s, req) {
+        let said = counted(line, 403, " (\{why})")
+        let r = Response.text(403, "text/plain", "cross-origin request refused")
+        return Some(Answered { bytes: responseBytes(r, bare, keeps), line: said, rest: rest })
     }
     if servers[s].front {
         let f = await askSocket(field("front") + field(c) + field(req.method), bytes(target))
@@ -758,6 +808,25 @@ fn respond(
         bytes: responseBytes(tailed(r, servers[s].tail), bare, stays),
         rest: consume was.rest,
     })
+}
+
+/// Why server `s` refuses `req` before its handler runs, or `None`.
+fn unwelcome(s: Int64, req: Request) -> Option<String> {
+    let local = servers[s].local
+    if local {
+        if let Some(why) = misnamed(req.headers) {
+            return Some(why)
+        }
+    }
+    let Some(origin) = fromElsewhere(req.method, req.headers, local) else {
+        return None
+    }
+    let trusts = servers[s].trusts.copy()
+    return if await trusts(req, origin) {
+        None
+    } else {
+        Some("cross-origin request from `\{origin}` refused")
+    }
 }
 
 /// Whether the content type `kind` is HTML's, with or without a charset.
