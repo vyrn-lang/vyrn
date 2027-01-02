@@ -190,18 +190,19 @@ def example(name: str, fixture_n: int, timing_n: int, note: str, without: tuple[
 # the recording machine. The fixture
 # N is the committed corpus size and never moves.
 PROGRAMS: list[Program] = [
-    Program("nbody", "nbody-1000.expected", 1000, 25_000_000, n_let="steps"),
-    Program("spectralnorm", "spectralnorm-100.expected", 100, 5500, n_let="order"),
-    Program("fannkuch", "fannkuch-7.expected", 7, 11, n_let="order"),
-    Program("binarytrees", "binarytrees-10.expected", 10, 18, n_let="order"),
-    Program("fasta", "fasta-1000.expected", 1000, 5_000_000, n_let="order"),
+    # The site shows each note under the program's numbers.
+    Program("nbody", "nbody-1000.expected", 1000, 25_000_000, n_let="steps", note="N is the number of time steps"),
+    Program("spectralnorm", "spectralnorm-100.expected", 100, 5500, n_let="order", note="N is the side of the matrix"),
+    Program("fannkuch", "fannkuch-7.expected", 7, 11, n_let="order", note="N is the length of the permutations"),
+    Program("binarytrees", "binarytrees-10.expected", 10, 18, n_let="order", note="N is the depth of the deepest tree kept"),
+    Program("fasta", "fasta-1000.expected", 1000, 5_000_000, n_let="order", note="The output has ten times N bases"),
     Program(
         "revcomp",
         "revcomp-1000.expected",
         1000,
         4_000_000,
         stdin_fasta_n=4_000_000,
-        note="N is the fasta n; reverse-complement reads all 10n bases",
+        note="The input has ten times N bases",
     ),
     Program(
         "knucleotide",
@@ -209,50 +210,17 @@ PROGRAMS: list[Program] = [
         1000,
         400_000,
         stdin_fasta_n=400_000,
-        note=(
-            "N is the fasta n; k-nucleotide reads the 5n-base THREE sequence. "
-            "This N was three orders of magnitude below the others while `Map` "
-            "lookup was a linear scan and the program was quadratic in the "
-            "number of distinct keys. Every map has a hash index and the key "
-            "is an integer, so the reason is gone — and the "
-            "old N left the row at 7 ms, close enough to the process floor "
-            "that its cells drifted by multiples between runs while every "
-            "other row held inside five per cent"
-        ),
+        note="The input has ten times N bases, and the program counts in the third sequence, which is half of them",
     ),
-    Program("pidigits", "pidigits-27.expected", 27, 12000, n_let="order"),
-    # `mandelbrot` has NO `n_let`: the harness rewrites a `let` to set N, and
-    # this program's output is a binary PBM whose header states its own
-    # dimensions, so the fixture size and the timing size are the same 200 and
-    # the row would have nothing to rewrite.
-    Program(
-        "mandelbrot",
-        "mandelbrot-200.expected",
-        200,
-        4000,
-        n_let="order",
-        note=(
-            "writes a binary PBM through `writeStdout`. The fixture "
-            "stays at 200 because a PBM states its own dimensions; the timing N "
-            "is 4,000 so the row lands in the same 0.5-5 s band as the others "
-            "rather than at the process floor, where a scheduler hiccup is a "
-            "multiple"
-        ),
-    ),
+    Program("pidigits", "pidigits-27.expected", 27, 12000, n_let="order", note="N is the number of digits"),
+    Program("mandelbrot", "mandelbrot-200.expected", 200, 4000, n_let="order", note="N is the side of the picture"),
     Program(
         "regexredux",
         "regexredux-1000.expected",
         1000,
         100_000,
         stdin_fasta_n=100_000,
-        note=(
-            "N is the fasta n. The engine is `std/regex`, written in Vyrn and "
-            "run by all three backends. The timing N is 100,000 — a "
-            "hundred times the fixture — so the row lands in the same 0.5-5 s "
-            "band as the others; at the fixture size the whole run was 17 ms, "
-            "close enough to the process floor that a scheduler hiccup showed "
-            "up as a multiple"
-        ),
+        note="The input has ten times N bases",
     ),
     Program(
         "jsondecode",
