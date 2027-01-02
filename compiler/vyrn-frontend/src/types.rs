@@ -1737,6 +1737,12 @@ pub const MONO_DEPTH_LIMIT: usize = 64;
 /// nested d deep has 2^d leaves. About a thousand times the corpus's largest.
 pub const MONO_SIZE_LIMIT: usize = 65_536;
 
+/// The most copies one generic function may have, one per list of type
+/// arguments. Small types do not bound it: a function that calls the next with
+/// two new types has 2^n copies n calls down. 33,000 copies take about 13 s and
+/// 2 GB to build. The corpus has none near it.
+pub const MONO_COPIES_LIMIT: usize = 65_536;
+
 /// How many parts `ty` has once every named type is expanded, or `None` past
 /// `budget`; the walk stops there. A name that recurs at the same
 /// [`type_depth`] (`Node` in `Node`) counts as a leaf; `P<X>` in `P<P<X>>` does

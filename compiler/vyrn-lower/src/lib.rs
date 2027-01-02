@@ -65,7 +65,8 @@ use vyrn_frontend::checker;
 use vyrn_frontend::own::DropKind;
 use vyrn_frontend::session::locked;
 use vyrn_frontend::types::{
-    expanded_size, mentions_param, substitute, type_depth, MONO_DEPTH_LIMIT, MONO_SIZE_LIMIT,
+    expanded_size, mentions_param, substitute, type_depth, MONO_COPIES_LIMIT, MONO_DEPTH_LIMIT,
+    MONO_SIZE_LIMIT,
 };
 
 /// The version line `vyrn emit-lowered` prints above the named core. It
@@ -312,6 +313,9 @@ pub enum Why {
     UnsolvedParameter,
     /// [`MONO_DEPTH_LIMIT`] or [`MONO_SIZE_LIMIT`] refused the instantiation.
     PastTheLimit,
+    /// The callee has [`MONO_COPIES_LIMIT`] copies already. The worklist ends
+    /// there, and the lowering holds no generic instance.
+    TooManyCopies,
 }
 
 impl std::fmt::Display for Why {
@@ -320,6 +324,7 @@ impl std::fmt::Display for Why {
             Why::NotAFunction => "the callee is not a function of this program",
             Why::UnsolvedParameter => "the checker left a type parameter for a backend to solve",
             Why::PastTheLimit => "the instantiation passes the monomorphization limit",
+            Why::TooManyCopies => "the callee has as many copies as a function may",
         })
     }
 }
@@ -1396,10 +1401,12 @@ fn build<'a>(
         .filter(|(_, f)| f.type_params.is_empty() && !f.is_extern && !program.is_logic(f))
         .map(|(i, f)| (FnId::nth(i), f, Vec::new()))
         .collect();
-    let mut seen: vyrn_frontend::hash::QuickSet<(vyrn_frontend::ast::Name, String)> = queue
-        .iter()
-        .map(|(_, f, _)| (f.name.clone(), String::new()))
-        .collect();
+    let mut seen = Seen {
+        keys: (queue.iter())
+            .map(|(_, f, _)| (f.name.clone(), String::new()))
+            .collect(),
+        copies: QuickMap::default(),
+    };
 
     let mut instances: Vec<Instance<'a>> = Vec::new();
     let mut unresolved: Vec<Unresolved> = Vec::new();
@@ -1539,7 +1546,11 @@ fn build<'a>(
     // queue, so a body queued after the wave waits for the next one.
     let mut ahead: VecDeque<Walked> = VecDeque::new();
     let swaps = swaps::Patterns::of(program, |f| walk_of(recorded, program, f, &[], given).calls);
+    let full = |u: &[Unresolved]| u.last().is_some_and(|u| u.why == Why::TooManyCopies);
     while let Some((func_id, func, type_args)) = queue.pop_front() {
+        if full(&unresolved) {
+            break;
+        }
         let subst = subst_of(func, &type_args);
         let flat: QuickMap<String, Bound> = subst.clone().into_iter().collect();
 
@@ -1648,6 +1659,10 @@ fn build<'a>(
 
     if let Some(ws) = walks {
         ws.close();
+    }
+    if full(&unresolved) {
+        // The program is refused, so no pass after this one builds the copies.
+        instances.retain(|i| i.type_args.is_empty());
     }
     Lowered {
         instances,
@@ -1876,6 +1891,13 @@ pub(crate) fn member_args<'t>(
     solved
 }
 
+/// What the worklist has queued.
+struct Seen {
+    keys: vyrn_frontend::hash::QuickSet<(vyrn_frontend::ast::Name, String)>,
+    /// How many lists of type arguments each generic function has in `keys`.
+    copies: QuickMap<FnId, usize>,
+}
+
 /// Turns the generic calls one body made into instantiations on the worklist,
 /// for every root.
 #[allow(clippy::too_many_arguments)]
@@ -1886,7 +1908,7 @@ fn follow<'a>(
     program: &Program,
     recorded: &checker::Recorded,
     decls: &QuickMap<String, vyrn_frontend::ast::TypeDecl>,
-    seen: &mut vyrn_frontend::hash::QuickSet<(vyrn_frontend::ast::Name, String)>,
+    seen: &mut Seen,
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Bound>)>,
     unresolved: &mut Vec<Unresolved>,
 ) {
@@ -1955,10 +1977,18 @@ fn follow<'a>(
                 .collect::<Vec<_>>()
                 .join(","),
         );
-        if seen.contains(&key) || program.is_logic(target) {
+        if seen.keys.contains(&key) || program.is_logic(target) {
             continue;
         }
-        seen.insert(key);
+        if !next.is_empty() {
+            let copies = seen.copies.entry(id).or_default();
+            if *copies == MONO_COPIES_LIMIT {
+                stop(Why::TooManyCopies, target.line, next);
+                return;
+            }
+            *copies += 1;
+        }
+        seen.keys.insert(key);
         queue.push_back((id, target, next));
     }
 }
