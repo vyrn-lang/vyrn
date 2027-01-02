@@ -10,15 +10,15 @@ through a door or through a wall, and how long it echoes. No room is described a
 import { Box } from "std/geometry"
 import { Turn, pose } from "std/graphics/pose"
 import { Mixer } from "std/sound"
-import { Material, Solid, Space } from "std/sound/space"
+import { SoundMaterial, Solid, Space } from "std/sound/space"
 
 fn enter(mixer: modify Mixer) -> Solid {
     let mut space = Space.of()
-    space.add(Box { low: [-5.0, -0.2, 0.0], high: [5.0, 0.0, 8.0] }, Material.wood())
-    space.add(Box { low: [-5.0, 0.0, 8.0], high: [0.0, 3.0, 8.2] }, Material.brick())
+    space.add(Box { low: [-5.0, -0.2, 0.0], high: [5.0, 0.0, 8.0] }, SoundMaterial.wood())
+    space.add(Box { low: [-5.0, 0.0, 8.0], high: [0.0, 3.0, 8.2] }, SoundMaterial.brick())
     let door = space.add(
         Box { low: [0.0, 0.0, 0.0], high: [1.0, 2.1, 0.05] },
-        Material.wood(),
+        SoundMaterial.wood(),
         pose([0.0, 0.0, 8.0]),
     )
     mixer.goThrough(space)
@@ -33,55 +33,55 @@ fn open(mixer: modify Mixer, door: Solid) {
 Places are meters, as for the mixer. Simple shapes are enough: a wall is a box, and a chair is not
 heard. The mixer looks around 20 times a second, so a door is heard to open a moment after it does.
 
-## Material
+## SoundMaterial
 
 ```vyrn
-type Material = { soak: Vec3, pass: Vec3 }
+type SoundMaterial = { soak: Vec3, pass: Vec3 }
 ```
 
 The share of a sound's energy for low, middle and high tones: 250 Hz, 1 kHz and 4 kHz. `soak` is what
 a surface takes at each bounce, and `pass` what comes through to the other side.
 
-## Material.concrete
+## SoundMaterial.concrete
 
 ```vyrn
-fn Material.concrete() -> Material
+fn SoundMaterial.concrete() -> SoundMaterial
 ```
 
-## Material.brick
+## SoundMaterial.brick
 
 ```vyrn
-fn Material.brick() -> Material
+fn SoundMaterial.brick() -> SoundMaterial
 ```
 
-## Material.plaster
+## SoundMaterial.plaster
 
 ```vyrn
-fn Material.plaster() -> Material
+fn SoundMaterial.plaster() -> SoundMaterial
 ```
 
-## Material.wood
+## SoundMaterial.wood
 
 ```vyrn
-fn Material.wood() -> Material
+fn SoundMaterial.wood() -> SoundMaterial
 ```
 
-## Material.carpet
+## SoundMaterial.carpet
 
 ```vyrn
-fn Material.carpet() -> Material
+fn SoundMaterial.carpet() -> SoundMaterial
 ```
 
-## Material.curtain
+## SoundMaterial.curtain
 
 ```vyrn
-fn Material.curtain() -> Material
+fn SoundMaterial.curtain() -> SoundMaterial
 ```
 
-## Material.grass
+## SoundMaterial.grass
 
 ```vyrn
-fn Material.grass() -> Material
+fn SoundMaterial.grass() -> SoundMaterial
 ```
 
 ## SolidShape
@@ -119,7 +119,7 @@ A space with nothing in it: sounds go straight and nothing echoes.
 ## Space.add
 
 ```vyrn
-fn Space.add(modify self: Space, form: consume SolidShape, of: Material, at: Pose = pose(..)) -> Solid
+fn Space.add(modify self: Space, form: consume SolidShape, of: SoundMaterial, at: Pose = pose(..)) -> Solid
 ```
 
 Adds a solid. Its shape is turned and moved by `at`, so a door is a box with its hinge at 0.

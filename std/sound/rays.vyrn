@@ -12,7 +12,7 @@ import { Nearby } from "std/geometry/nearby"
 import { Pose } from "std/graphics/pose"
 import { Vec3 } from "std/graphics/vector"
 import { clamp, cos, exp, log10, max, min, pi, sin, tanh } from "std/math"
-import { Body, Material, Wall } from "std/sound/space"
+import { Body, SoundMaterial, Wall } from "std/sound/space"
 
 /// Looks in a second.
 export fn looks() -> Int64 { return 20 }
@@ -27,7 +27,7 @@ export type Shift = { export n: Int64, export at: Pose }
 type Walls = {
     near: Nearby<Body, Float32, 3>,
     bodies: Array<Body>,
-    made: Array<Material>,
+    made: Array<SoundMaterial>,
     around: Box<Float32, 3>,
 }
 
@@ -100,17 +100,17 @@ export protocol Scout {
     fn straight(self, at: Vec3, ear: Vec3) -> Vec3
 
     /// Takes in where things are, looks around, and returns how each sound arrives.
-    fn look(modify self, asked: consume Look) -> Seen
+    fn look(modify self, asked: consume Glance) -> Seen
 }
 
 /// Lets a scout look, the one before or a new one.
-export fn looked(scout: modify Array<any Scout>, asked: consume Look) -> Seen {
+export fn looked(scout: modify Array<any Scout>, asked: consume Glance) -> Seen {
     for next in asked.entered { scout = [next.copy()] }
     return if scout.length > 0 { scout[0].look(asked) } else { Seen { sounds: [], sides: [] } }
 }
 
 /// What a look is asked: the sounds that play, and what became of the space since the last one.
-export type Look = {
+export type Glance = {
     export ear: Vec3,
     export sounds: Array<Sounding>,
     /// Who looks from now on, in a new space, or none.
@@ -705,7 +705,7 @@ impl Scout for Rays {
         return if self.walls.clear(at, ear) { Vec3.all(1.0) } else { self.walls.through(ear, at) }
     }
 
-    fn look(modify self, asked: consume Look) -> Seen {
+    fn look(modify self, asked: consume Glance) -> Seen {
         self.shift(asked.shifts)
         self.follow(asked.sounds)
         let ear = asked.ear

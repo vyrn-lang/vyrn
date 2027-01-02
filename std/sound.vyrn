@@ -40,8 +40,8 @@ import {
 } from "std/sound/samples"
 import { Ear, Ears, Hearer, Spot, hearer, recorded } from "std/sound/places"
 import { Echoes, Path, Ringing } from "std/sound/echoes"
-import { Found, Look, Rays, Scout, Seen, Shift, Sounding, looked, looks } from "std/sound/rays"
-import { Material, Solid, Space } from "std/sound/space"
+import { Found, Glance, Rays, Scout, Seen, Shift, Sounding, looked, looks } from "std/sound/rays"
+import { SoundMaterial, Solid, Space } from "std/sound/space"
 import { Duration } from "std/time/duration"
 
 /// One or two rows of samples, each from -1 to 1, and how many a second has. An empty `right` means
@@ -902,7 +902,7 @@ impl Engine {
     fn spaced(self) -> Bool { return self.around.length > 0 }
 
     /// The next look, if it is time for one.
-    fn ask(modify self) -> Option<Look> {
+    fn ask(modify self) -> Option<Glance> {
         if self.around.length == 0 || self.around[0].waits {
             return None
         }
@@ -920,7 +920,7 @@ impl Engine {
         self.around[0].since = 0
         self.around[0].waits = true
         self.around[0].asked = sounds.copy()
-        let look = Look {
+        let look = Glance {
             ear: ear,
             sounds: sounds,
             entered: self.around[0].entered.copy(),
@@ -1370,7 +1370,7 @@ fn room() -> Space {
         Box { low: [-8.0, 0.0, 2.0], high: [0.0, 3.0, 2.2] },
         Box { low: [1.0, 0.0, 2.0], high: [8.0, 3.0, 2.2] },
     ]
-    for wall in walls { space.add(wall, Material.brick()) }
+    for wall in walls { space.add(wall, SoundMaterial.brick()) }
     return space
 }
 
@@ -1380,7 +1380,7 @@ test "a wall muffles a sound, and a door that opens lets it in from its side" {
     let mut space = room()
     let door = space.add(
         Box { low: [0.0, 0.0, 0.0], high: [1.0, 3.0, 0.2] },
-        Material.brick(),
+        SoundMaterial.brick(),
         pose([0.0, 0.0, 2.0]),
     )
     mixer.goThrough(space)

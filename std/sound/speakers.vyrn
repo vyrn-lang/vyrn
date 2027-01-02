@@ -23,7 +23,7 @@ import { isNone } from "std/option"
 import {
     asked, Change, unfinished, Engine, numbered, Mixer, mixerRate, forget, rewritten,
 } from "std/sound"
-import { Look, Scout, Seen, looked } from "std/sound/rays"
+import { Glance, Scout, Seen, looked } from "std/sound/rays"
 import { sleep } from "std/task"
 import { stringFromBytes } from "std/text"
 import { Duration } from "std/time/duration"
@@ -92,7 +92,7 @@ type Desk = {
     /// Whether the last frame it mixed was silent.
     silent: Bool,
     /// Who looks around in the space of the mixer. None before it has one.
-    looker: Option<Channel<Look, Seen>>,
+    looker: Option<Channel<Glance, Seen>>,
 }
 
 /// Sounds whose last frame is before frame `at`.
@@ -123,7 +123,7 @@ fn hear(desk: modify Desk, channel: Channel<Ended, Asked>) -> Bool {
 }
 
 /// The life of the thread that looks around.
-fn looking(channel: Channel<Seen, Look>) {
+fn looking(channel: Channel<Seen, Glance>) {
     let mut scout: Array<any Scout> = []
     while let Some(look) = channel.wait() {
         channel.send(looked(scout, look))
@@ -136,7 +136,7 @@ fn lookAround(desk: modify Desk) {
         return
     }
     if isNone(desk.looker) {
-        desk.looker = beside<Look, Seen>(looking)
+        desk.looker = beside<Glance, Seen>(looking)
     }
     let Some(channel) = desk.looker else { return }
     desk.engine.away = true

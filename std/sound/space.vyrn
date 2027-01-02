@@ -8,15 +8,15 @@
 /// import { Box } from "std/geometry"
 /// import { Turn, pose } from "std/graphics/pose"
 /// import { Mixer } from "std/sound"
-/// import { Material, Solid, Space } from "std/sound/space"
+/// import { SoundMaterial, Solid, Space } from "std/sound/space"
 ///
 /// fn enter(mixer: modify Mixer) -> Solid {
 ///     let mut space = Space.of()
-///     space.add(Box { low: [-5.0, -0.2, 0.0], high: [5.0, 0.0, 8.0] }, Material.wood())
-///     space.add(Box { low: [-5.0, 0.0, 8.0], high: [0.0, 3.0, 8.2] }, Material.brick())
+///     space.add(Box { low: [-5.0, -0.2, 0.0], high: [5.0, 0.0, 8.0] }, SoundMaterial.wood())
+///     space.add(Box { low: [-5.0, 0.0, 8.0], high: [0.0, 3.0, 8.2] }, SoundMaterial.brick())
 ///     let door = space.add(
 ///         Box { low: [0.0, 0.0, 0.0], high: [1.0, 2.1, 0.05] },
-///         Material.wood(),
+///         SoundMaterial.wood(),
 ///         pose([0.0, 0.0, 8.0]),
 ///     )
 ///     mixer.goThrough(space)
@@ -39,36 +39,36 @@ import { isNone } from "std/option"
 
 /// The share of a sound's energy for low, middle and high tones: 250 Hz, 1 kHz and 4 kHz. `soak` is what
 /// a surface takes at each bounce, and `pass` what comes through to the other side.
-export type Material = { export soak: Vec3, export pass: Vec3 }
+export type SoundMaterial = { export soak: Vec3, export pass: Vec3 }
 
 /// Typical values of tables for building. A material of a program's own is as good.
-impl Material {
-    fn concrete() -> Material {
-        return Material { soak: [0.01, 0.02, 0.04], pass: [0.0001, 0.00001, 0.000001] }
+impl SoundMaterial {
+    fn concrete() -> SoundMaterial {
+        return SoundMaterial { soak: [0.01, 0.02, 0.04], pass: [0.0001, 0.00001, 0.000001] }
     }
 
-    fn brick() -> Material {
-        return Material { soak: [0.03, 0.04, 0.07], pass: [0.0001, 0.00002, 0.000002] }
+    fn brick() -> SoundMaterial {
+        return SoundMaterial { soak: [0.03, 0.04, 0.07], pass: [0.0001, 0.00002, 0.000002] }
     }
 
-    fn plaster() -> Material {
-        return Material { soak: [0.1, 0.05, 0.09], pass: [0.003, 0.0002, 0.00005] }
+    fn plaster() -> SoundMaterial {
+        return SoundMaterial { soak: [0.1, 0.05, 0.09], pass: [0.003, 0.0002, 0.00005] }
     }
 
-    fn wood() -> Material {
-        return Material { soak: [0.12, 0.08, 0.08], pass: [0.01, 0.003, 0.001] }
+    fn wood() -> SoundMaterial {
+        return SoundMaterial { soak: [0.12, 0.08, 0.08], pass: [0.01, 0.003, 0.001] }
     }
 
-    fn carpet() -> Material {
-        return Material { soak: [0.1, 0.37, 0.65], pass: [0.01, 0.003, 0.001] }
+    fn carpet() -> SoundMaterial {
+        return SoundMaterial { soak: [0.1, 0.37, 0.65], pass: [0.01, 0.003, 0.001] }
     }
 
-    fn curtain() -> Material {
-        return Material { soak: [0.3, 0.7, 0.65], pass: [0.5, 0.3, 0.1] }
+    fn curtain() -> SoundMaterial {
+        return SoundMaterial { soak: [0.3, 0.7, 0.65], pass: [0.5, 0.3, 0.1] }
     }
 
-    fn grass() -> Material {
-        return Material { soak: [0.15, 0.5, 0.7], pass: [0.0, 0.0, 0.0] }
+    fn grass() -> SoundMaterial {
+        return SoundMaterial { soak: [0.15, 0.5, 0.7], pass: [0.0, 0.0, 0.0] }
     }
 }
 
@@ -90,7 +90,7 @@ impl Space {
     fn add(
         modify self,
         form: consume SolidShape,
-        of: Material,
+        of: SoundMaterial,
         at: Pose = pose([0.0, 0.0, 0.0])
     ) -> Solid {
         self.walls.push(Wall { body: Body.of(form, at), of: of })
@@ -98,7 +98,7 @@ impl Space {
     }
 }
 
-export to "std/sound", "std/sound/rays" type Wall = { export body: Body, export of: Material }
+export to "std/sound", "std/sound/rays" type Wall = { export body: Body, export of: SoundMaterial }
 
 /// A form where it stands.
 export to "std/sound", "std/sound/rays" type Body = {

@@ -4,7 +4,7 @@ import { Box } from "std/geometry"
 import { pose } from "std/graphics/pose"
 import { print } from "std/io"
 import { Mixer, Sound } from "std/sound"
-import { Material, Space } from "std/sound/space"
+import { SoundMaterial, Space } from "std/sound/space"
 import { Speakers } from "std/sound/speakers"
 import { sleep } from "std/task"
 import { Duration } from "std/time/duration"
@@ -21,7 +21,7 @@ fn room() -> Space {
         Box { low: [-3.0, 0.0, -3.2], high: [3.0, 3.0, -3.0] },
         Box { low: [-3.0, 0.0, 3.0], high: [3.0, 3.0, 3.2] },
     ]
-    for wall in walls { space.add(wall, Material.brick()) }
+    for wall in walls { space.add(wall, SoundMaterial.brick()) }
     return space
 }
 
