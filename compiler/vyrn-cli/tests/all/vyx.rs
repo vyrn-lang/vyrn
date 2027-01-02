@@ -2165,6 +2165,19 @@ fn a_child_of_a_message_is_the_tag_it_names() {
     assert_eq!(out.trim(), format!("{en}\n{uk}"));
 }
 
+/// The tag of a message takes the language as the function does, with children or without.
+#[test]
+fn a_message_in_a_template_takes_its_language() {
+    let call = r#"<main><msg.hello :n="n" who="Ada"/>, <msg.hello :locale="msg.Uk" :n="n" who="Ada"/>, <msg.accept :locale="msg.Uk"><i slot="icon"/><a slot="terms"></a><b slot="privacy"></b></msg.accept></main>"#;
+    let (ok, out) = run_app(&messages_project("msglocale", call));
+    assert!(ok, "{out}");
+    let uk = "<i></i> <b>Policy</b>, <a>umovy</a>";
+    assert_eq!(
+        out.trim(),
+        format!("<main>Hello Ada, 1,234 new, Vitaju Ada, 1\u{a0}234, {uk}</main>\n<main>Vitaju Ada, 5, Vitaju Ada, 5, {uk}</main>")
+    );
+}
+
 /// The messages lie outside the folder of components, which the checks may not read.
 #[test]
 fn the_checks_of_templates_read_no_folder_of_messages() {
@@ -2191,6 +2204,13 @@ fn a_call_of_a_message_is_refused_in_its_file() {
             "msgunknown",
             format!(r#"<p><msg.accept><a slot="trms"></a>{both}</msg.accept></p>"#),
             "`accept` has no parameter `trms`",
+        ),
+        (
+            "msgslotlocale",
+            format!(
+                r#"<p><msg.accept><a slot="locale"></a><a slot="terms"></a>{both}</msg.accept></p>"#
+            ),
+            "`accept` argument 4 expects Locale, found fn(Array<Html>) -> Html",
         ),
         (
             "msgclosed",
