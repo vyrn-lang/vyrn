@@ -1,0 +1,63 @@
+import { assertEq } from "std/assert"
+
+type Crate = { name: String, more: Array<String> }
+
+fn good(n: Int64) -> Array<Result<String, Int64>> {
+    let mut all: Array<Result<String, Int64>> = []
+    for i in 0..5 { all.push(if i == n { Err(i) } else { Ok("v\{i}") }) }
+    return all
+}
+
+fn taken(xs: consume Array<Result<String, Int64>>) -> Result<Array<String>, Int64> {
+    let mut out: Array<String> = []
+    for x in consume xs {
+        match x {
+            Ok(p) => out.push(p),
+            Err(e) => { return Err(e) }
+        }
+    }
+    return Ok(out)
+}
+
+fn tried(xs: consume Array<Result<String, Int64>>) -> Result<Array<String>, Int64> {
+    let mut out: Array<String> = []
+    for x in consume xs { out.push(x?) }
+    return Ok(out)
+}
+
+fn some(xs: consume Array<Option<String>>) -> Array<String> {
+    let mut out: Array<String> = []
+    for x in consume xs {
+        if out.length == 2 { break }
+        if let Some(p) = x { out.push(p) }
+    }
+    return out
+}
+
+fn parts(xs: consume Array<Crate>) -> Array<String> {
+    let mut out: Array<String> = []
+    for x in consume xs {
+        if x.name == "b" { continue }
+        out.append(consume x.more)
+    }
+    return out
+}
+
+test "a loop that takes its array hands on what a match finds in an element" {
+    assertEq(taken(good(9)) ?? [], ["v0", "v1", "v2", "v3", "v4"])
+    assertEq(taken(good(2)) ?? ["no"], ["no"])
+}
+
+test "a loop that takes its array unwraps each element" {
+    assertEq(tried(good(9)) ?? [], ["v0", "v1", "v2", "v3", "v4"])
+    assertEq(tried(good(3)) ?? ["no"], ["no"])
+}
+
+test "a loop that leaves early releases the rest" {
+    assertEq(some([Some("a\{1}"), None, Some("b\{2}"), Some("c\{3}"), None]), ["a1", "b2"])
+}
+
+test "a loop that takes its array hands on a field of an element" {
+    let xs = ["a", "b", "c"].map(n -> Crate { name: n.copy(), more: ["\{n}1", "\{n}2"] })
+    assertEq(parts(xs), ["a1", "a2", "c1", "c2"])
+}

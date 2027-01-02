@@ -355,14 +355,15 @@ fn a_fresh_key_snapshot_is_released() {
 
 /// `for x in consume xs` takes the container, and the loop gives it back where
 /// it ends. That release is the core's own statement, not a row, so the plan
-/// places nothing and `Facts::loop_gives_back` names the loop.
+/// places only the element's and `Facts::loop_gives_back` names the loop.
 #[test]
 fn a_consuming_loop_gives_its_container_back_at_the_loop() {
     let src = "fn make() -> Array<String> { let mut o: Array<String> = [];                o.push(\"a\"); return o; }                fn main() -> Int64 { let xs = make(); let mut n = 0;                for x in consume xs { n = n + Int64(x.byteLength); } return n; }";
     let (w, _) = analyze_world(src);
-    assert!(
-        placed(&w, "main").is_empty(),
-        "the `let` is moved into the loop, so no exit row names it"
+    // The body's end releases the element, a String, and no exit row names the moved `let`.
+    assert_eq!(
+        placed(&w, "main").into_values().collect::<Vec<_>>(),
+        vec![DropKind::FreeArr]
     );
     let facts = (w.facts.as_ref()).expect("the placer folded the core's answers");
     assert_eq!(
@@ -370,9 +371,10 @@ fn a_consuming_loop_gives_its_container_back_at_the_loop() {
         1,
         "the core names the one loop that gives its container back"
     );
-    assert!(
-        facts.loop_buffer_only.is_empty(),
-        "nothing left through the loop variable, so the release walks the whole container"
+    assert_eq!(
+        facts.loop_buffer_only.len(),
+        1,
+        "each turn owns its element, so the container's release frees the buffer alone"
     );
 }
 

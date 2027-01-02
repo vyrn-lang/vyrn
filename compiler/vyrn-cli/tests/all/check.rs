@@ -119,6 +119,20 @@ fn a_reserved_word_that_names_a_field_runs_its_tests() {
     assert!(text.contains("3 passed, 0 failed"), "{text}");
 }
 
+/// `for x in consume xs` owns each element, so a `match` or a `?` in the body takes it apart.
+#[test]
+fn a_loop_that_takes_its_array_runs_its_tests() {
+    let out = vyrn()
+        .arg("test")
+        .arg("a_loop_that_takes_its_array_owns_each_element.vyrn")
+        .current_dir(check_dir())
+        .output()
+        .expect("run vyrn test");
+    let text = norm(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("4 passed, 0 failed"), "{text}");
+}
+
 /// A `?` hands on a failure of fewer kinds as one of more, a record as one with fewer fields, and
 /// both also to a type's own `Fallible`.
 #[test]
