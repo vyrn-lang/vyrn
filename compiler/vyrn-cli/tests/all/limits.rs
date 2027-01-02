@@ -659,7 +659,7 @@ fn a_function_with_too_many_copies_is_refused_by_check_and_by_the_backends() {
         src += &format!("type T{t}<T> = {{ a: T }}\n");
     }
     for f in 0..3 {
-        src += &format!("fn f{f}<T>(x: T) -> Int64 {{\n    var n = 0\n");
+        src += &format!("fn f{f}<T>(x: T) -> Int64 {{\n    let mut n = 0\n");
         for t in 0..41 {
             src += &format!("    n += f{}(T{t} {{ a: x.copy() }})\n", f + 1);
         }
