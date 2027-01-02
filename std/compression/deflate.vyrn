@@ -978,13 +978,17 @@ export fn crc32(data: Array<UInt8>) -> UInt32 {
 
 /// The CRC-32 of the bytes of `data` from `from` on.
 fn crcOf(data: Array<UInt8>, from: Int64) -> UInt32 {
-    let mut table: Array<UInt32> = []
-    for i in 0..256 {
-        let mut c = UInt32(i)
-        for k in 0..8 {
-            c = if c & 1 == 1 { 0xedb8_8320 ^ c >> 1 } else { c >> 1 }
+    // The entry of a number with several bits is that of its lowest bit and that of the rest.
+    let mut table: Array<UInt32> = Array.filled(256, UInt32(0))
+    let mut one: UInt32 = 1
+    for k in 0..8 {
+        one = if one & 1 == 1 { 0xedb8_8320 ^ one >> 1 } else { one >> 1 }
+        let bit = 128 >> k
+        let mut i = bit
+        while i < 256 {
+            table[i] = one ^ table[i - bit]
+            i += 2 * bit
         }
-        table.push(c)
     }
     let mut c: UInt32 = 0xffff_ffff
     for i in from..data.length {
@@ -1179,4 +1183,24 @@ test "a code costs in step with the bits that state it, however long its codes" 
     let short =
         "001000000000000011000000101100000000000000000000001101011111111000111011110110110001101111"
     assert(cost(packed(long, 2000), 1) < 6 * cost(packed(short, 2000), 1))
+}
+
+test "the checksum of nothing costs as much as that of a few hundred bytes" {
+    let some: Array<UInt8> = Array.filled(4096, UInt8(1))
+    let mut empty = 1 << 62
+    let mut full = 1 << 62
+    for _ in 0..50 {
+        let a = monotonic()
+        for _ in 0..100 {
+            assertEq(crc32([]), 0)
+        }
+        let b = monotonic()
+        for _ in 0..100 {
+            assert(crc32(some) != 0)
+        }
+        let c = monotonic()
+        empty = if (b - a).toNanos() < empty { (b - a).toNanos() } else { empty }
+        full = if (c - b).toNanos() < full { (c - b).toNanos() } else { full }
+    }
+    assert(empty * 8 < full)
 }
