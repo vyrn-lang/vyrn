@@ -43,6 +43,7 @@
 
 import { join } from "std/generator/code"
 import { panic, assert, assertEq } from "std/assert"
+import { oneLine } from "std/log"
 import { Parse } from "std/parse"
 import { issue } from "std/validation"
 
@@ -112,7 +113,7 @@ export to "./cli" fn readArgv(opts: Array<CliOpt>, argv: Array<String>) -> CliRe
             }
             let at = cliOptAt(opts, name)
             if at < 0 {
-                iss.push(issue("", "cli.unknown", "unknown option `" + name + "`"))
+                iss.push(issue("", "cli.unknown", "unknown option `" + oneLine(name) + "`"))
             } else if opts[at].takesValue {
                 if inlined {
                     hits.push(CliHit { field: opts[at].field.copy(), value: inlineValue.copy() })
@@ -230,7 +231,11 @@ export to "./cli" fn cliFree<T: Parse>(
 
 /// A positional its type refused.
 export to "./cli" fn cliRefusedFree(field: String, text: String, want: String) -> Issue {
-    return issue(field, "cli.invalid", "argument `" + text + "` is refused: expects " + want)
+    return issue(
+        field,
+        "cli.invalid",
+        "argument `" + oneLine(text.copy()) + "` is refused: expects " + want,
+    )
 }
 
 /// A value the field's own type refused. `want` is that type's rule, worded from
@@ -241,7 +246,7 @@ export to "./cli" fn cliRefused(field: String, long: String, want: String) -> Is
 
 /// A free argument in a command that declares no positionals.
 export to "./cli" fn cliUnexpected(value: String) -> Issue {
-    return issue("", "cli.unexpected", "unexpected argument `" + value + "`")
+    return issue("", "cli.unexpected", "unexpected argument `" + oneLine(value.copy()) + "`")
 }
 
 /// One option, fully decided: what it is called, what it holds, and what its
@@ -760,6 +765,19 @@ test "a value with no value, and a flag with one" {
     let b = readArgv(twoOpts(), ["--verbose=1"])
     assertEq(b.issues.length, 1)
     assertEq(b.issues[0].message(), "option `--verbose` takes no value")
+}
+
+test "an argument cannot act on the terminal that its refusal is written to" {
+    let text = "--a\u{1b}[31m\n"
+    let shown = "`--a\\x1b[31m\\n`"
+    for i in readArgv(twoOpts(), [text.copy()]).issues {
+        assertEq(i.message(), "unknown option " + shown)
+    }
+    assertEq(cliUnexpected(text).message(), "unexpected argument " + shown)
+    assertEq(
+        cliRefusedFree("n", text, "text").message(),
+        "argument " + shown + " is refused: expects text",
+    )
 }
 
 test "the terminator ends option parsing" {
