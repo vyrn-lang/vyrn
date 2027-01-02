@@ -137,6 +137,86 @@ export const cases = {
     };
   },
 
+  "a click runs the handler of its own button beside a node of an extension"({ h, show, $, noted }) {
+    show(h("div", {}, h("button", { id: "edit", "@click": "edit" }), h("button", { "@click": "delete" })));
+    $("#edit").before(document.createElement("ext-icon"));
+    $("#edit").click();
+    return { heard: [noted(), "edit;"] };
+  },
+
+  // A browser extension puts an icon beside a button, a translator wraps an element.
+  "nodes that others add move no handler and no patch"({ h, show, $, noted }) {
+    const row = (k) => h("li", { key: k }, h("button", { id: k, "@click": k }, k));
+    const view = (text, ...keys) =>
+      h("div", { "@click": "div" }, ...keys.map(row), h("p", {}, text), h("i", {}, "end"));
+    const icon = () => document.createElement("ext-icon");
+    show(view("one", "a", "b"));
+    const [root, a] = [$("div"), $("#a")];
+    root.prepend(icon());
+    a.before(icon());
+    $("p").before(icon());
+    root.append(icon());
+    const wrapper = document.createElement("span");
+    const b = $("#b");
+    b.replaceWith(wrapper);
+    wrapper.append(b, icon());
+    show(view("one", "a", "b"));
+    a.click();
+    a.append(icon());
+    a.lastChild.click();
+    root.firstChild.click();
+    const heard = noted();
+    show(view("two", "b", "c", "a"));
+    const order = [...$("div").children].map((el) => el.textContent).join("");
+    show(view("three", "c"));
+    $("#c").click();
+    return {
+      heard: [heard, "a;div;a;div;div;"],
+      patched: [order, "bcatwoend"],
+      "the same element": [a.isConnected, false],
+      then: [$("div").textContent, "cthreeend"],
+      "the last click": [noted().slice(heard.length), "c;div;"],
+      "theirs stay": [$("div").querySelectorAll(":scope > ext-icon").length, 3],
+    };
+  },
+
+  "a patch goes on where others took a node away"({ h, show, $ }) {
+    const view = (tag, text, ...keys) =>
+      h("div", {}, h(tag, {}, text), ...keys.map((k) => h("b", { key: k }, k)), text);
+    show(view("p", "one", "a", "b"));
+    $("p").remove();
+    const font = document.createElement("font");
+    font.textContent = "eins";
+    $("div").lastChild.replaceWith(font);
+    show(view("p", "two", "a", "b"));
+    show(view("h1", "two", "c", "b", "a"));
+    const then = $("div").innerHTML;
+    show(h("p", {}, "done"));
+    return {
+      then: [then, "<h1>two</h1><b data-key=\"c\">c</b><b data-key=\"b\">b</b><b data-key=\"a\">a</b><font>eins</font>"],
+      root: [$("p").textContent, "done"],
+    };
+  },
+
+  async "a page patch leaves the nodes of others in their place"({ root }) {
+    const { makePageView, patchPageView } = await import("/vyrn-dom.js");
+    const page = (...words) => JSON.stringify({ El: ["main", [], words.map((w) => ({ El: ["p", [{ Key: w }], [{ Text: w }]] }))] });
+    const view = makePageView(page("a", "b"));
+    root.append(view.dom);
+    const [a] = view.dom.children;
+    a.before(document.createElement("ext-icon"));
+    const moved = [];
+    const watch = new MutationObserver(() => {});
+    watch.observe(view.dom, { childList: true });
+    patchPageView(view, page("a", "b"));
+    moved.push(watch.takeRecords().length);
+    patchPageView(view, page("b", "c", "a"));
+    return {
+      "no node moved": [moved[0], 0],
+      order: [view.dom.textContent, "bca"],
+    };
+  },
+
   async "a page patch follows the same rules"({ h, root }) {
     const { makePageView, patchPageView } = await import("/vyrn-dom.js");
     const page = (c, ...options) =>

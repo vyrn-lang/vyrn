@@ -13,8 +13,8 @@
 //   - `vyrnEvent(report: String) -> Bool`: runs the handlers of one event
 //     from the report `std/html/events` describes. Events are
 //     delegated, one listener per event type on the mount root, and the view tree in
-//     the program holds the handlers: we say which element the event met, as child
-//     indexes from the root, and the program climbs from there. `true` asks for
+//     the program holds the handlers: we say which element the event met, as its
+//     place in that view, and the program climbs from there. `true` asks for
 //     `preventDefault()`, which a `submit` always gets.
 //   - `vyrnSubs() -> String`, optional: the names of the timers and page-wide keys
 //     the view listens to. An event of one is reported under its name.
@@ -117,6 +117,17 @@ function parseAttrs(list) {
 // Tree → DOM, for a mounted view and for a page `vyrn-nav.js` paints.
 // ---------------------------------------------------------------------------
 
+/// The nodes the view put in an element, in the view's order. Browser extensions, translators
+/// and scripts add and take nodes too, so a place in `childNodes` is no place in the view.
+const KIDS = Symbol("the view's children");
+
+/// The first node at or after `at` of the view's children `kids` that is still in `parent`,
+/// which a node for the place `at` goes before, or null for the end.
+function standing(parent, kids, at) {
+  while (at < kids.length && kids[at].parentNode !== parent) at++;
+  return kids[at] ?? null;
+}
+
 /// Build `v`, whose `dom` is then its node. `onEvent` hears the type of every event
 /// the view handles.
 function build(v, onEvent) {
@@ -127,8 +138,8 @@ function build(v, onEvent) {
     dom = document.createTextNode(v.text);
   } else if (v.kind === "raw") {
     // A single wrapper (display:contents, invisible to layout) keeps the
-    // vnode↔DOM mapping 1:1, so a path indexes `childNodes`. Its namespace is the
-    // one `innerHTML` reads the markup in.
+    // vnode↔DOM mapping 1:1. Its namespace is the one `innerHTML` reads the
+    // markup in.
     dom = createEl(v.ns ? "g" : "span", v.ns);
     dom.style.display = "contents";
     dom.setAttribute("data-vyrn-raw", "");
@@ -136,7 +147,7 @@ function build(v, onEvent) {
   } else {
     dom = createEl(v.tag, v.ns);
     if (!VOID.has(v.tag)) {
-      for (const kid of v.kids) dom.appendChild(build(kid, onEvent));
+      dom[KIDS] = v.kids.map((kid) => dom.appendChild(build(kid, onEvent)));
     }
     // After the children: a `<select>` takes its value from its options.
     patchAttrs(dom, {}, v.attrs);
@@ -253,9 +264,14 @@ function patchStaticChildren(parent, oldK, newK) {
     else build(nv, noEvents);
   }
   for (const rest of left.values()) for (const v of rest) v.dom.remove();
-  newK.forEach((v, i) => {
-    if (parent.childNodes[i] !== v.dom) place(parent, v.dom, parent.childNodes[i] ?? null);
-  });
+  // `at` goes past each child in its place, and past the nodes of others.
+  const own = new Set(newK.map((v) => v.dom));
+  let at = parent.firstChild;
+  for (const { dom } of newK) {
+    while (at && !own.has(at)) at = at.nextSibling;
+    if (at === dom) at = at.nextSibling;
+    else place(parent, dom, at);
+  }
 }
 
 /// Build a page view from a JSON `Html` tree, RETAINING the vnode so a later
@@ -376,16 +392,25 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     return prevented;
   }
 
-  // The child indexes from the root to `node`, or null when it is not under it.
+  // The places in the view from the root to `node`, or null when it is not under it.
+  // A node that is none of the view's ends the path with -1: what happens in it
+  // belongs to the elements of the view around it.
   function pathOf(node) {
-    const path = [];
+    const nodes = [];
     for (let n = node; n !== rootDom; n = n.parentNode) {
-      if (!n?.parentNode) return null;
-      let at = 0;
-      for (let left = n.previousSibling; left; left = left.previousSibling) at++;
-      path.push(at);
+      if (!n) return null;
+      nodes.push(n);
     }
-    return path.reverse();
+    const path = [];
+    let inside = rootDom;
+    for (const n of nodes.reverse()) {
+      const at = inside[KIDS]?.indexOf(n) ?? -1;
+      if (at < 0) continue;
+      path.push(at);
+      inside = n;
+    }
+    if (inside !== node) path.push(-1);
+    return path;
   }
 
   // --- delegated events ---------------------------------------------------
@@ -412,8 +437,8 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
 
   // --- the patch protocol -------------------------------------------------
   // `vyrnPatch()` returns a `PatchOp` stream (std/html/diff's `diff`). Paths are
-  // child-index vectors from the mount root; each vnode is exactly one DOM node
-  // so a path indexes `childNodes` directly. Ops apply strictly in order — the
+  // child-index vectors from the mount root; each vnode is exactly one DOM node,
+  // which `KIDS` of its parent holds at its index. Ops apply strictly in order — the
   // differ emits them so each op's path/index is valid at its turn (see
   // std/html's emission-order docs), so this applier is deliberately naive.
 
@@ -424,7 +449,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   function nodeAt(path) {
     let n = rootDom;
     for (const idx of path) {
-      n = n.childNodes[idx];
+      n = n[KIDS][idx];
     }
     return n;
   }
@@ -432,7 +457,8 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
   function applyOp(op) {
     const [[kind, [path, ...args]]] = Object.entries(op);
     const n = nodeAt(path);
-    const select = (n.nodeType === 1 ? n : n.parentElement).closest("select");
+    const kids = n[KIDS];
+    const select = (n.nodeType === 1 ? n : n.parentElement)?.closest("select");
     if (select && !choices.has(select)) choices.set(select, select.value);
     if (kind === "OpSetText") {
       n.textContent = args[0];
@@ -441,18 +467,29 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
       patchAttrs(n, old.attrs, next.attrs);
       next.events.forEach(ensureDelegated);
     } else if (kind === "OpReplace") {
-      const dom = build(parseHtml(args[0], nsOf(n.parentNode)), ensureDelegated);
-      n.replaceWith(dom);
-      if (n === rootDom) rootDom = dom;
+      const parent = n === rootDom ? n.parentNode : nodeAt(path.slice(0, -1));
+      const dom = build(parseHtml(args[0], nsOf(parent)), ensureDelegated);
+      if (n === rootDom) {
+        n.replaceWith(dom);
+        rootDom = dom;
+        return;
+      }
+      const at = path.at(-1);
+      parent.insertBefore(dom, standing(parent, parent[KIDS], at));
+      parent[KIDS][at] = dom;
+      n.remove();
     } else if (kind === "OpInsert") {
       const [at, tree] = args;
-      n.insertBefore(build(parseHtml(tree, nsOf(n)), ensureDelegated), n.childNodes[at] || null);
+      const dom = build(parseHtml(tree, nsOf(n)), ensureDelegated);
+      n.insertBefore(dom, standing(n, kids, at));
+      kids.splice(at, 0, dom);
     } else if (kind === "OpRemove") {
-      n.childNodes[args[0]].remove();
+      kids.splice(args[0], 1)[0].remove();
     } else if (kind === "OpMove") {
-      // `to` is the final index, so a move rightward goes past what it leaves.
       const [from, to] = args;
-      place(n, n.childNodes[from], n.childNodes[from < to ? to + 1 : to] || null);
+      const [dom] = kids.splice(from, 1);
+      place(n, dom, standing(n, kids, to));
+      kids.splice(to, 0, dom);
     }
   }
 
