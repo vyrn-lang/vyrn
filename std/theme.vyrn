@@ -25,8 +25,12 @@
 /// the file. These are refused, each naming its place: a value that leaves out a property
 /// another value of its axis sets, a default that is not one of the values, a `var()` of
 /// a property
-/// the file does not set, a property that two axes set, and text that would end its
-/// declaration.
+/// the file does not set, a token that reads a property of an axis, a property that two axes
+/// set, and text that would end its declaration.
+///
+/// A property of one axis may read one of another, as `"--ui-face": "var(--ui-c)"`. An
+/// element then names both axes, since without `data-variant` it takes the `--ui-face` of its
+/// parent, with the parent's colour in it.
 ///
 /// `"contrast": [{ "text": "--ui-on", "on": "--ui-c", "over": "--ui-page", "least": 4.5 }]`
 /// states that one colour stays readable on another. It is computed for every
@@ -155,6 +159,15 @@ fn themeFaults(file: ThemeFile) -> Array<String> {
         }
     }
     themeRuleFaults("tokens", file.tokens, known, out)
+    for token in file.tokens {
+        for used in themeUses(file.tokens[token] ?? "") {
+            if let Some(axis) = setBy[used] {
+                out.push(
+                    "tokens.\{token}: `var(\{used})` is a property of \{axis}, and a token holds for the page and not for an element",
+                )
+            }
+        }
+    }
     for axis in file.axes {
         if themeWord(axis) == false || axis.contains("-") {
             out.push(
@@ -570,6 +583,16 @@ test "a property has one axis" {
     assertEq(
         String.join(faults, "\n"),
         "axes.tone: `--c` is a property of color too, and an element with both takes only one",
+    )
+}
+
+test "a token reads no property of an axis" {
+    let faults = themeFaults(themeOf(
+        "{\"tokens\":{\"--ring\":\"var(--c)\"},\"axes\":{\"color\":{\"default\":\"p\",\"values\":{\"p\":{\"--c\":\"#000000\"}}}}}",
+    ))
+    assertEq(
+        String.join(faults, "\n"),
+        "tokens.--ring: `var(--c)` is a property of color, and a token holds for the page and not for an element",
     )
 }
 
