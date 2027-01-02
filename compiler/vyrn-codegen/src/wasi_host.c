@@ -1154,14 +1154,21 @@ static void leave_c(void) {
 }
 #endif
 
+/* Whether the instance of a worker could be made. wasm2c's says nothing of it. */
+#ifndef VYRN_INSTANTIATE_WORKER
+#define VYRN_INSTANTIATE_WORKER(inst) (VYRN_INSTANTIATE(inst), 1)
+#endif
+
+/* Makes this thread's instance. Returns 0 where the machine has no memory for one. */
+static int make_instance(void) {
+    if ((wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf) != WASM_RT_TRAP_NONE) return 0;
+    return t_made = VYRN_INSTANTIATE_WORKER(&t_inst);
+}
+
 /* Runs `j` on this thread's instance and puts its result in the job's place.
    Returns 0 for a trap. */
 static int run_job(struct job* j) {
     if ((wasm_rt_trap_t)WASM_RT_SETJMP(g_wasm_rt_jmp_buf) != WASM_RT_TRAP_NONE) return 0;
-    if (!t_made) {
-        VYRN_INSTANTIATE(&t_inst);
-        t_made = 1;
-    }
     guest at = w2c_prog_parRoom(&t_inst, j->len);
     memcpy(t_inst.w2c_memory.data + at, j->bytes, j->len);
     const guest from = w2c_prog_parRun(&t_inst, at, at - j->at);
@@ -1200,11 +1207,21 @@ static void* work(void* unused) {
             WAIT(g_queued);
             continue;
         }
+        if (!t_made) {
+            UNLOCK();
+            WASM_RT_SAVE_STACK_DEPTH();
+            const int made = make_instance();
+            LOCK();
+            if (made) continue;
+            /* One worker fewer: another may take the job, else `join` hands it back. */
+            WAKE_ONE(g_queued);
+            break;
+        }
         j->state = RUNNING;
         UNLOCK();
         WASM_RT_SAVE_STACK_DEPTH();
         int done = run_job(j);
-        if (!done && t_made) {
+        if (!done) {
             wasm2c_prog_free(&t_inst);
             t_made = 0;
         }
@@ -1212,6 +1229,7 @@ static void* work(void* unused) {
         j->state = done ? DONE : FAILED;
         WAKE_ALL(g_ended);
     }
+    UNLOCK();
     return 0;
 }
 

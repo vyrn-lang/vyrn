@@ -25,6 +25,10 @@
 #else
 #define WIDEST (1ull << 45)
 #endif
+/* The most a worker of `std/parallel` reserves, and the least it runs with: its memory is
+   for one job, and a machine may have hundreds of them. */
+#define WORKER (1ull << 36)
+#define LEAST (1ull << 32)
 
 /* Reserves `n` bytes that nothing may touch, or gives NULL. */
 static unsigned char* reserve(uint64_t n) {
@@ -33,6 +37,15 @@ static unsigned char* reserve(uint64_t n) {
 #else
     void* p = mmap(NULL, n, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     return p == MAP_FAILED ? NULL : p;
+#endif
+}
+
+static void release(unsigned char* p, uint64_t n) {
+#ifdef _WIN32
+    (void)n;
+    VirtualFree(p, 0, MEM_RELEASE);
+#else
+    munmap(p, n);
 #endif
 }
 
@@ -50,16 +63,31 @@ static void fail(const char* what) {
     exit(1);
 }
 
-void vyrn_x64_start(wasm_rt_memory_t* m, uint64_t pages, uint64_t most, int wide,
-                    const unsigned char* data) {
-    uint64_t bytes = wide ? (most > WIDEST / PAGE ? WIDEST : most * PAGE) : ROOM;
+/* Makes a memory that grows to at most `widest` bytes, or gives 0. Where the system refuses
+   that much, half of it will do, and then as much again must stay for the workers and for
+   the C library. */
+static int start(wasm_rt_memory_t* m, uint64_t pages, uint64_t most, int wide,
+                 const unsigned char* data, uint64_t widest, uint64_t least) {
+    const uint64_t first = wide ? (most > widest / PAGE ? widest : most * PAGE) : ROOM;
+    uint64_t bytes = first;
     unsigned char* all = NULL;
-    for (; bytes >= pages * PAGE; bytes /= 2) {
+    for (; bytes >= pages * PAGE && (bytes >= least || bytes == first); bytes /= 2) {
         all = reserve(bytes + 2 * ROOM);
-        if (all) break;
+        if (!all) continue;
+        if (bytes == first) break;
+        unsigned char* spare = reserve(2 * bytes);
+        if (spare) {
+            release(spare, 2 * bytes);
+            break;
+        }
+        release(all, bytes + 2 * ROOM);
+        all = NULL;
     }
-    if (!all || !open_up(all + ROOM, pages * PAGE))
-        fail("out of memory");
+    if (!all) return 0;
+    if (!open_up(all + ROOM, pages * PAGE)) {
+        release(all, bytes + 2 * ROOM);
+        return 0;
+    }
     if (most > bytes / PAGE) most = bytes / PAGE;
     m->data = all + ROOM;
     m->data_end = m->data + bytes;
@@ -71,11 +99,22 @@ void vyrn_x64_start(wasm_rt_memory_t* m, uint64_t pages, uint64_t most, int wide
     for (;;) {
         uint64_t at, len;
         memcpy(&at, data, 8);
-        if (at == ~0ull) return;
+        if (at == ~0ull) return 1;
         memcpy(&len, data + 8, 8);
         memcpy(m->data + at, data + 16, len);
         data += 16 + len;
     }
+}
+
+void vyrn_x64_start(wasm_rt_memory_t* m, uint64_t pages, uint64_t most, int wide,
+                    const unsigned char* data) {
+    if (!start(m, pages, most, wide, data, WIDEST, 0)) fail("out of memory");
+}
+
+/* The same for a worker, or 0 if there is no memory for it. */
+int vyrn_x64_worker(wasm_rt_memory_t* m, uint64_t pages, uint64_t most, int wide,
+                    const unsigned char* data) {
+    return start(m, pages, most, wide, data, WORKER, LEAST);
 }
 
 /* `memory.grow`: the size before in pages, or -1 if there is no room. */
@@ -92,9 +131,5 @@ uint64_t vyrn_x64_grow(wasm_rt_memory_t* m, uint64_t more) {
 struct w2c_prog;
 void wasm2c_prog_free(struct w2c_prog* p) {
     wasm_rt_memory_t* m = (wasm_rt_memory_t*)p;
-#ifdef _WIN32
-    VirtualFree(m->data - ROOM, 0, MEM_RELEASE);
-#else
-    munmap(m->data - ROOM, (size_t)(m->data_end - m->data) + 2 * ROOM);
-#endif
+    release(m->data - ROOM, (uint64_t)(m->data_end - m->data) + 2 * ROOM);
 }
