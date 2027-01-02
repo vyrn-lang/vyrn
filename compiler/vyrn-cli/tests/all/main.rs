@@ -26,6 +26,7 @@ mod clib;
 mod codecs;
 mod codequotes;
 mod columns;
+mod content;
 mod contracts;
 mod coredrive;
 mod coretables;

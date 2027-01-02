@@ -133,33 +133,44 @@ type Fault = { line: Int64, message: String }
 
 type PageText = { header: Array<Line>, sections: Array<Section>, faults: Array<Fault> }
 
-type PageFile = { path: String, file: String, src: String, read: PageText }
+type PageFile = { path: String, file: String, read: PageText }
 
 /// The pages under the directory `dir`, sorted by path. `header` is the record
 /// type of a page's header, which the module `from` exports. The generated
 /// module exports `pages() -> Array<ContentPage<header>>`.
 export gen fn content(dir: String, from: String, header: String) -> Code {
-    let mut found: Array<Code> = []
-    let mut faults = vyrn""
-    for p in pageFiles(dir, "") {
-        let checked = pageFaults(p, from, header)
-        if render(checked) == "" {
-            found.push(pageCode(p, header))
-        }
-        faults = faults + checked
+    let files = pageFiles(dir, "")
+    let mut faults: Array<Code> = []
+    for p in files {
+        addFaults(p, from, header, faults)
     }
-    if found.length == 0 && render(faults) == "" {
+    if faults.length > 0 {
+        return join(faults, vyrn"")
+    }
+    if files.length == 0 {
         return reportHere(Error, "`" + dir + "` has no `.md` file")
     }
+    // A page is a function and not an element of one literal, which the compiler
+    // limits to 512 elements.
+    let mut makers: Array<Code> = []
+    let mut pushes: Array<Code> = []
+    for p in files {
+        let make = name("page\{makers.length}")
+        makers.push(pageCode(p, make, header))
+        pushes.push(vyrn"out.push(\{make}())")
+    }
     return vyrn"""
-        \{faults}
         import { \{name(header)} } from \{from}
         import { ContentPage, Section, ContentBlock, Prose, Embed } from "std/content"
 
         /// Every page, sorted by path.
         export fn pages() -> Array<ContentPage<\{name(header)}>> {
-            return [\{join(found, vyrn", ")}]
+            let mut out: Array<ContentPage<\{name(header)}>> = []
+            \{join(pushes, vyrn"\n")}
+            return out
         }
+
+        \{join(makers, vyrn"\n\n")}
         """
 }
 
@@ -168,36 +179,28 @@ gen fn pageFiles(dir: String, under: String) -> Array<PageFile> {
     for entry in listDir(dir + under) ?? [] {
         let path = under + "/" + entry.name
         if entry.isDir {
-            let kids = pageFiles(dir, path)
-            for kid in consume kids {
-                out.push(kid)
-            }
+            out.append(pageFiles(dir, path))
         } else if entry.name.endsWith(".md") {
-            let src = readFile(dir + path) ?? ""
             out.push(PageFile {
                 path: path.substring(0, path.byteLength - 3),
                 file: dir + path,
-                src: src.copy(),
-                read: readPage(src),
+                read: readPage(readFile(dir + path) ?? ""),
             })
         }
     }
     return out
 }
 
-/// What is wrong with the page `p`, each at its line; empty when nothing is.
-gen fn pageFaults(p: PageFile, from: String, header: String) -> Code {
-    let mut out = vyrn""
+/// Adds what is wrong with the page `p`, each at its line.
+gen fn addFaults(p: PageFile, from: String, header: String, faults: modify Array<Code>) {
     for f in p.read.faults {
-        out = out + report(Error, p.file, f.line, 1, f.message)
+        faults.push(report(Error, p.file, f.line, 1, f.message))
     }
     if p.read.faults.length == 0 {
-        out = match parseVon(headerVon(p.read.header, from, header)) {
-            Ok(doc) => out,
-            Err(why) => vonFault(p.file, why),
+        if let Err(why) = parseVon(headerVon(p.read.header, from, header)) {
+            faults.push(vonFault(p.file, why))
         }
     }
-    return out
 }
 
 /// The header as a VON document in which each field keeps its line.
@@ -214,11 +217,13 @@ fn headerVon(fields: Array<Line>, from: String, header: String) -> String {
     return out + "}"
 }
 
-gen fn pageCode(p: PageFile, header: String) -> Code {
+/// The function `make`, which returns the page `p`.
+gen fn pageCode(p: PageFile, make: Name, header: String) -> Code {
     let mut fields: Array<Code> = []
     for f in p.read.header {
         fields.push(codeAt(p.file, f.line, 1, f.text))
     }
+    let mut steps: Array<Code> = []
     let mut sections: Array<Code> = []
     for s in p.read.sections {
         let mut blocks: Array<Code> = []
@@ -229,10 +234,35 @@ gen fn pageCode(p: PageFile, header: String) -> Code {
             })
         }
         sections.push(
-            vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: [\{join(blocks, vyrn", ")}] }",
+            vyrn"Section { anchor: \{s.anchor}, heading: \{s.heading}, blocks: \{listOf(blocks, "ContentBlock", steps)} }",
         )
     }
-    return vyrn"ContentPage { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: [\{join(sections, vyrn", ")}] }"
+    let all = listOf(sections, "Section", steps)
+    return vyrn"""
+        fn \{make}() -> ContentPage<\{name(header)}> {
+            \{join(steps, vyrn"\n")}
+            return ContentPage { path: \{p.path}, header: \{name(header)} { \{join(fields, vyrn", ")} }, sections: \{all} }
+        }
+        """
+}
+
+/// The array of `items`, each of the type `of`. The compiler limits one literal to 512 elements,
+/// so `steps`, which run before, build a longer array.
+gen fn listOf(items: Array<Code>, of: String, steps: modify Array<Code>) -> Code {
+    if items.length <= 512 {
+        return vyrn"[\{join(items, vyrn", ")}]"
+    }
+    let all = name("list\{steps.length}")
+    steps.push(vyrn"let mut \{all}: Array<\{name(of)}> = []")
+    let mut part: Array<Code> = []
+    for i in 0..items.length {
+        part.push(items[i])
+        if part.length == 512 || i == items.length - 1 {
+            steps.push(vyrn"\{all}.append([\{join(part, vyrn", ")}])")
+            part = []
+        }
+    }
+    return vyrn"\{all}"
 }
 
 /// Reads the text of a page. A line keeps its 1-based number.

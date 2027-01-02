@@ -1,0 +1,78 @@
+//! Pages and data files read by `std/content`, through the `vyrn` binary: what a program gets,
+//! and the line of the file at which an error stands.
+
+use crate::common;
+use std::path::Path;
+
+const SHAPE: &str = r#"export type Line = String where value.byteLength > 0
+export type Header = { export title: Line, export order: Int64, export tags: Array<String> }
+"#;
+
+const SHOW: &str = r##"import { content, Prose, Embed } from "std/content"
+import { pages } from content("./c", "./shape", "Header")
+import { print } from "std/io"
+
+fn main() -> Int64 {
+    for p in pages() {
+        print("\{p.path} \{toJson(p.header)}")
+        for s in p.sections {
+            print("#\{s.anchor} \{s.heading}")
+            for b in s.blocks {
+                match b {
+                    Prose(text) => print(toJson(text)),
+                    Embed(label, target) => print("<\{label}> <\{target}>"),
+                }
+            }
+        }
+    }
+    return 0
+}
+"##;
+
+const HEADER: &str = "---\ntitle: \"t\"\norder: 1\ntags: []\n---\n";
+
+/// What `main.vyrn` prints beside `files`, or the first line of its refusal.
+fn said(tag: &str, program: &str, files: &[(&str, &[u8])]) -> String {
+    let dir = common::scratch(tag);
+    let put = |name: &str, text: &[u8]| {
+        let file = Path::new(&*dir).join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    put("shape.vyrn", SHAPE.as_bytes());
+    put("main.vyrn", program.as_bytes());
+    for (name, text) in files {
+        put(name, text);
+    }
+    let out = common::vyrn()
+        .current_dir(&*dir)
+        .args(["run", "main.vyrn"])
+        .output()
+        .expect("vyrn run");
+    if out.status.success() {
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    } else {
+        let errs = String::from_utf8_lossy(&out.stderr).into_owned();
+        errs.lines().next().unwrap_or("").to_string()
+    }
+}
+
+/// What the page `a.md` reads as.
+fn page(tag: &str, text: &str) -> String {
+    said(tag, SHOW, &[("c/a.md", text.as_bytes())])
+}
+
+#[test]
+fn pages_and_blocks_have_no_limit_of_512() {
+    let count = SHOW.replace(
+        "for p in pages() {",
+        "print(\"\\{pages().length}\")\n    for p in pages().slice(0, 1) {",
+    );
+    let long = format!("{HEADER}{}", "p\n\n".repeat(600));
+    let names: Vec<String> = (0..600).map(|n| format!("c/p{n}.md")).collect();
+    let mut files: Vec<(&str, &[u8])> = vec![("c/a.md", long.as_bytes())];
+    files.extend(names.iter().map(|n| (n.as_str(), HEADER.as_bytes())));
+    let out = said("content-many", &count, &files);
+    assert!(out.starts_with("601\n/a "), "{out}");
+    assert_eq!(out.matches("\"p\"").count(), 600, "{out}");
+}
