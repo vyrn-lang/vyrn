@@ -788,6 +788,8 @@ pub struct LoadOptions {
     /// key ([`generated_modules`]), so each import is judged by its author as in the load
     /// that generated it. `None` for a hand-written root; a generator's load clears it.
     pub root_spans: Option<std::sync::Arc<[SpanRow]>>,
+    /// The root that [`crate::exports`] wrote, which may import what `export module to` closes.
+    pub exports: Option<String>,
     /// The module state whose value is not its initializer's, in a program that continues
     /// another.
     pub held: std::sync::Arc<crate::held::States>,
@@ -1040,6 +1042,7 @@ pub(crate) fn admits(
     real_paths: &mut QuickMap<String, Option<String>>,
 ) -> bool {
     to.is_empty()
+        || opts.exports.as_deref() == Some(importer.0)
         || to.iter().any(|spec| {
             resolve_spec(spec, exporter, opts)
                 .is_ok_and(|k| same_file(&k, importer.0, opts, real_paths))
@@ -6069,6 +6072,7 @@ pub(crate) fn generator_opts(opts: &LoadOptions, caller: &str) -> Result<LoadOpt
     let mut inner = opts.clone();
     inner.root_spans = None;
     inner.doors = None;
+    inner.exports = None;
     inner.runs = Runs::Engine;
     inner.nest.depth += 1;
     inner.nest.gen = None;

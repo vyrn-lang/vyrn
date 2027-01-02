@@ -461,13 +461,14 @@ fn named<'a>(ty: &'a Type, p: &'a Program) -> Option<&'a str> {
 /// values (`GenInputs::reflected`), as `moduleInterface` answers one: a
 /// `toJson` generator's `TypeArg`, an annotation's `TypeCode` and
 /// `ModuleInterface`, a translator's `CheckedCode`, and the
-/// `ForeignLibrary` of `std/foreign`.
-const REFLECTED: [&str; 5] = [
+/// `ForeignLibrary` and `ExportedLibrary` of `std/foreign`.
+const REFLECTED: [&str; 6] = [
     "TypeArg",
     "TypeCode",
     "ModuleInterface",
     "CheckedCode",
     "ForeignLibrary",
+    "ExportedLibrary",
 ];
 
 /// How many leading parameters of `f` take a reflected value.

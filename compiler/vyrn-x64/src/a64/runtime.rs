@@ -4,7 +4,9 @@
 use super::asm::{Asm, LINK, SP};
 use crate::func::{size, Code, LEFT};
 use crate::homes::is_float;
-use crate::target::{Abi, Alu, Cond, First, Float, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
+use crate::target::{
+    Abi, Alu, Cond, First, Float, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm,
+};
 use wasmparser::{FuncType, ValType};
 
 const INSTANCE: Reg = Asm::INSTANCE;

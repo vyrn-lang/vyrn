@@ -158,6 +158,8 @@ pub fn capabilities(target: Target) -> &'static [Capability] {
         Target::Native => &[Fs, Stdin, Args, Env, Foreign, Net, Socket, Process],
         Target::Wasi => &[Fs, Stdin, Args, Env, Net, Socket, Process],
         Target::Browser => &[Extern, Net],
+        // The program that calls it has the system.
+        Target::Library => &[],
         #[cfg(test)]
         Target::Offline => &[Fs, Stdin, Args, Env],
     }
@@ -608,6 +610,7 @@ mod tests {
                 name: "app".into(),
                 entry: "/p/client/boot.vyrn".into(),
                 target,
+                by: None,
             }],
             base: "/p".into(),
             realpath: None,

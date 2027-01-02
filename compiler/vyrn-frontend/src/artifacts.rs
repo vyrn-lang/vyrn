@@ -29,6 +29,9 @@ pub enum Target {
     Wasi,
     /// The same wasm in a page: a clock and a CSPRNG, and no filesystem.
     Browser,
+    /// A package of another language, whose programs call the entry's exported functions
+    /// ([`crate::exports`]).
+    Library,
     /// A host with no network, which no manifest can name: the floor's
     /// witness that `net` is refused where it is missing.
     #[cfg(test)]
@@ -37,7 +40,7 @@ pub enum Target {
 
 /// The values `artifacts.<name>.target` accepts, for diagnostics; it must
 /// match [`Target::parse`].
-pub const TARGETS: &str = "native, wasi, browser";
+pub const TARGETS: &str = "native, wasi, browser, library";
 
 impl Target {
     pub fn parse(s: &str) -> Option<Target> {
@@ -45,6 +48,7 @@ impl Target {
             "native" => Target::Native,
             "wasi" => Target::Wasi,
             "browser" => Target::Browser,
+            "library" => Target::Library,
             _ => return None,
         })
     }
@@ -56,6 +60,7 @@ impl std::fmt::Display for Target {
             Target::Native => "native",
             Target::Wasi => "wasi",
             Target::Browser => "browser",
+            Target::Library => "library",
             #[cfg(test)]
             Target::Offline => "offline",
         })
@@ -72,6 +77,8 @@ pub struct Artifact {
     /// as an audience entry point is.
     pub entry: String,
     pub target: Target,
+    /// For [`Target::Library`], the module that writes the package, as an import names it.
+    pub by: Option<String>,
 }
 
 /// What a project builds, with the base directory and file-identity function
@@ -184,6 +191,7 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
                 name: key.to_string(),
                 entry: entry_path(rel),
                 target,
+                by: None,
             });
         }
     }
@@ -221,10 +229,23 @@ pub fn from_manifest(doc: &Json, base: &str) -> Result<Option<ArtifactMap>, Stri
                  (expected one of: {TARGETS})"
             ));
         };
+        let by = field("by");
+        if by.is_some() != (target == Target::Library) {
+            return Err(match by {
+                None => format!(
+                    "artifact `{name}` in {at} has no `by`, the module that writes the library, \
+                     such as \"std/foreign/rust\""
+                ),
+                Some(_) => format!(
+                    "artifact `{name}` in {at} has `by`, which only the target `library` takes"
+                ),
+            });
+        }
         let artifact = Artifact {
             name: name.clone(),
             entry: entry_path(&entry),
             target,
+            by,
         };
         if let Some(i) = out.iter().position(|a| a.name == artifact.name) {
             // Two entries under one name in `artifacts` are refused, even when they
@@ -329,11 +350,13 @@ mod tests {
                     name: "api".into(),
                     entry: "/p/server/main.vyrn".into(),
                     target: Target::Native,
+                    by: None,
                 },
                 Artifact {
                     name: "app".into(),
                     entry: "/p/client/boot.vyrn".into(),
                     target: Target::Browser,
+                    by: None,
                 },
             ]
         );
@@ -351,11 +374,13 @@ mod tests {
                     name: "server".into(),
                     entry: "/p/server.vyrn".into(),
                     target: Target::Native,
+                    by: None,
                 },
                 Artifact {
                     name: "client".into(),
                     entry: "/p/client/boot.vyrn".into(),
                     target: Target::Browser,
+                    by: None,
                 },
             ]
         );
@@ -442,7 +467,7 @@ mod tests {
         assert!(e.contains("unknown target `wasm`"), "{e}");
         assert!(e.contains("artifact `app`"), "{e}");
         assert!(e.contains("/p/vyrn.json"), "{e}");
-        assert!(e.contains("native, wasi, browser"), "{e}");
+        assert!(e.contains("native, wasi, browser, library"), "{e}");
     }
 
     /// A missing entry file is not refused here, so a manifest may name a file not

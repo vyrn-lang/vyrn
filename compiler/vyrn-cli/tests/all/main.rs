@@ -92,6 +92,7 @@ mod reproducible;
 mod reserved;
 mod roles;
 mod rpc;
+mod rustcrate;
 mod rustlib;
 mod serve;
 mod settings;

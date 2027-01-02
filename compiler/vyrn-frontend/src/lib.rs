@@ -19,6 +19,7 @@ pub mod ctor;
 pub mod declared;
 pub mod diagnostics;
 pub mod effects;
+pub mod exports;
 pub mod finite;
 pub mod floor;
 pub mod fmt;

@@ -253,7 +253,11 @@ pub fn from_words(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String> 
     }
     // The last register for an argument also carries what goes on the stack, so that is first.
     let place = |k: usize| at(WORDS, 8 * k as i32);
-    let whole = ty.params().iter().enumerate().filter(|(_, t)| !is_float(**t));
+    let whole = ty
+        .params()
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| !is_float(**t));
     for (n, (k, t)) in whole.enumerate().collect::<Vec<_>>().into_iter().rev() {
         let to = ARGS.get(n).copied().unwrap_or(Reg::Rax);
         a.load(size(*t), to, place(k));
@@ -261,7 +265,11 @@ pub fn from_words(ty: &FuncType, symbol: u32, abi: Abi) -> Result<Code, String> 
             a.store(Size::B8, at(Reg::Rsp, 8 * (n - ARGS.len()) as i32), to);
         }
     }
-    let floats = ty.params().iter().enumerate().filter(|(_, t)| is_float(**t));
+    let floats = ty
+        .params()
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| is_float(**t));
     for (n, (k, _)) in floats.enumerate() {
         a.fload(crate::target::Float::F64, Xmm(n as u8), place(k));
     }

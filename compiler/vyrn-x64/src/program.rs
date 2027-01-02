@@ -148,7 +148,12 @@ fn finish_for<T: Target>(
         places.push(*at.ok_or(format!("the host's `{name}`"))?);
     }
     let bytes = own.at::<T>(base, |k| places[k])?;
-    let functions = own.code.iter().zip(&own.starts).map(|(c, s)| (*s, c)).collect();
+    let functions = own
+        .code
+        .iter()
+        .zip(&own.starts)
+        .map(|(c, s)| (*s, c))
+        .collect();
     let program = Program {
         base,
         page,

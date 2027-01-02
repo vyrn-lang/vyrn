@@ -14,6 +14,7 @@
 use std::fmt::Write;
 
 use vyrn_frontend::ast::{Arg, Expr, Function, Id, Param, Program, Type};
+use vyrn_frontend::exports::Exports;
 use vyrn_frontend::foreign::{Answer, Back, Callee, Foreign, Form};
 use vyrn_frontend::layout;
 use vyrn_frontend::manifest::Library;
@@ -86,8 +87,8 @@ fn lay_out(out: &mut Vec<Vec<String>>, name: &str, ty: &Type, types: &dyn Decls)
     let places = layout::shape_of(ty, types).layout().map(|l| l.fields);
     let order = layout::in_layout_order(&fields, types);
     for ((f, _), place) in order.iter().zip(places.iter().flatten()) {
-        let inline = f.ty.as_inline();
-        let (kind, count) = match (record_fields(&represented(&f.ty, types), types), inline) {
+        let plain = represented(&f.ty, types);
+        let (kind, count) = match (record_fields(&plain, types), plain.as_inline()) {
             (Some(_), _) => {
                 let of = decl_name(&f.ty)
                     .and_then(|n| types.decl(n))
@@ -96,7 +97,7 @@ fn lay_out(out: &mut Vec<Vec<String>>, name: &str, ty: &Type, types: &dyn Decls)
                 (format!("record:{of}"), 0)
             }
             (_, Some((_, e, n))) => (scalar(e), n),
-            _ => (scalar(&f.ty), 0),
+            _ => (scalar(&plain), 0),
         };
         words.extend([f.name.clone(), kind, place.to_string(), count.to_string()]);
     }
@@ -464,6 +465,100 @@ pub fn library_expr(
             ("calls", list(calls)),
         ],
     )
+}
+
+/// A module's code for one kind of machine, as `MachineCode` of `std/foreign` says.
+pub struct Machine {
+    pub processor: &'static str,
+    pub system: &'static str,
+    pub code: Vec<u8>,
+    /// The host functions it calls.
+    pub calls: Vec<String>,
+}
+
+impl Machine {
+    fn expr(&self) -> Expr {
+        let text = |s: &str| Expr::Str(s.into(), Id::NEW);
+        let mut words = String::with_capacity(self.code.len() * 3);
+        for w in self.code.chunks(8) {
+            let mut all = [0; 8];
+            all[..w.len()].copy_from_slice(w);
+            let _ = writeln!(words, ".quad 0x{:x}", u64::from_le_bytes(all));
+        }
+        record(
+            "MachineCode",
+            vec![
+                ("processor", text(self.processor)),
+                ("system", text(self.system)),
+                ("text", text(&words)),
+                ("calls", list(self.calls.iter().map(|c| text(c)))),
+            ],
+        )
+    }
+}
+
+/// The `ExportedLibrary` of `std/foreign` for the artifact `name`, whose entry `program` is, in the
+/// file `root` as the project names it.
+pub fn exported_expr(
+    (name, root): (&str, &str),
+    program: &Program,
+    exports: &Exports,
+    code: &[Machine],
+) -> Expr {
+    let text = |s: &str| Expr::Str(s.into(), Id::NEW);
+    let mut records = Vec::new();
+    for (name, ty) in &exports.records {
+        lay_out(&mut records, name, ty, &program.type_decls);
+    }
+    let functions = exports.functions.iter().map(|f| {
+        let params = f.params.iter().map(|(name, ty, form)| {
+            let crosses = word(ty, form, &[]).expect("a parameter has one form");
+            record(
+                "Parameter",
+                vec![("name", text(name)), ("argument", form_expr(&crosses))],
+            )
+        });
+        let part = |b: &Back, k: usize| form_expr(&back_word(b, &f.parts[k]));
+        let result = match &f.result {
+            Answer::Always(b) => record("Always", vec![("of", part(b, 0))]),
+            Answer::Maybe(b) => record("Maybe", vec![("of", part(b, 0))]),
+            Answer::Either(a, b) => record("Either", vec![("ok", part(a, 0)), ("err", part(b, 1))]),
+        };
+        record(
+            "ExportedFunction",
+            vec![
+                ("name", text(&f.name)),
+                ("doc", text(f.doc.as_deref().unwrap_or_default())),
+                ("params", list(params)),
+                ("result", result),
+            ],
+        )
+    });
+    record(
+        "ExportedLibrary",
+        vec![
+            ("name", text(name)),
+            ("file", text(root)),
+            ("records", list(records.iter().map(|r| shape_expr(r, root)))),
+            ("functions", list(functions)),
+            ("code", list(code.iter().map(Machine::expr))),
+        ],
+    )
+}
+
+/// The files that the module of an artifact's `by` writes in its `answer`, each a name and the text.
+///
+/// # Errors
+///
+/// Why the module refuses the library.
+pub fn written(answer: &str) -> Result<Vec<(String, String)>, String> {
+    if let Some(why) = answer.strip_prefix('-') {
+        return Err(why.to_string());
+    }
+    let files = answer.strip_prefix('+').and_then(|a| Parts(a).many());
+    files
+        .map(pairs)
+        .ok_or_else(|| "its module answered no files".into())
 }
 
 /// One run of a tool, as `std/foreign` says.

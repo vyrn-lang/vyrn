@@ -1087,7 +1087,11 @@ impl Project {
         let from = (root, project, own);
         vyrn_cli::foreign::with_built(bytes, program, from, use_, |lib, lit| {
             let linker = (file.as_str(), &self.opts, &self.resolver as _);
-            let by = (lib.by.0.as_str(), &*format!("{}/vyrn.json", lib.by.1));
+            let by = (
+                lib.by.0.as_str(),
+                "library",
+                &*format!("{}/vyrn.json", lib.by.1),
+            );
             vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
         })
     }
@@ -5856,7 +5860,126 @@ fn build(call: &Call) -> Outcome {
     };
     (p.clang, p.quick) = (call.has("--clang"), call.has("--quick"));
     p.builds = true;
+    let library = artifact
+        .filter(|a| a.target == vyrn_frontend::artifacts::Target::Library)
+        .cloned();
+    if let Some(of) = library {
+        if wasm || p.clang {
+            return Err(call.refuse("a library has no `--target` and no `--clang`"));
+        }
+        return build_library(&p, &path, &of, call.value("-o"));
+    }
     build_to(&p, &path, call.value("-o"), wasm)
+}
+
+/// The machines a library has code for, as `MachineCode` of `std/foreign` names them.
+const MACHINES: [(&str, &str, vyrn_x64::target::Arch, vyrn_x64::target::Abi); 6] = {
+    use vyrn_x64::target::{Abi, Arch};
+    [
+        ("x86_64", "unix", Arch::X64, Abi::SysV),
+        ("x86_64", "windows", Arch::X64, Abi::Windows),
+        ("x86_64", "apple", Arch::X64, Abi::Apple),
+        ("aarch64", "unix", Arch::A64, Abi::SysV),
+        ("aarch64", "windows", Arch::A64, Abi::Windows),
+        ("aarch64", "apple", Arch::A64, Abi::Apple),
+    ]
+};
+
+/// Builds the entry `path` of the artifact `of` as a package of another language, by default in the
+/// folder of the artifact's name in the working directory.
+fn build_library(
+    p: &Project,
+    path: &str,
+    of: &vyrn_frontend::artifacts::Artifact,
+    out: Option<&str>,
+) -> Outcome {
+    let (entry, _) = p.checked(path, &read_source(path)?)?;
+    // The module that calls the entry stands beside it, under a name no file has.
+    let root = format!("{}.exports", dos_to_slash(path));
+    let exports = vyrn_frontend::exports::of(&entry, &root, &p.opts).map_err(|refused| {
+        p.say(&refused, &dos_to_slash(path), "");
+        ExitCode::FAILURE
+    })?;
+    let own = Some(root.clone());
+    let (program, world) = p
+        .checked_said(&root, &exports.root, |opts| opts.exports = own)
+        .map_err(|_| ExitCode::FAILURE)?;
+    let module = failed(p.bare(&root, &program, world))?;
+    let threads = vyrn_frontend::par::threads();
+    let missing = vyrn_frontend::trap::extern_unavailable;
+    let mut code = Vec::new();
+    for (processor, system, arch, abi) in MACHINES {
+        let piece = vyrn_x64::program::piece(&module, arch, abi, threads, missing);
+        let piece = failed(piece.map_err(|e| format!("a library cannot have {e}")))?;
+        code.push(vyrn_codegen::foreign::Machine {
+            processor,
+            system,
+            code: piece.bytes,
+            calls: piece.calls,
+        });
+    }
+    let shown = p
+        .opts
+        .artifacts
+        .as_ref()
+        .map(|m| m.display_path(&dos_to_slash(path)));
+    let shown = shown.unwrap_or_else(|| path.to_string());
+    let lit = vyrn_codegen::foreign::exported_expr((&of.name, &shown), &entry, &exports, &code);
+    let (engine, file) = (engine(), dos_to_slash(path));
+    let by = of.by.as_deref().unwrap_or_default();
+    let project = p.manifest.as_ref().map_or("", |m| m.dir.as_str());
+    let by = (by, "exports", &*format!("{project}/vyrn.json"));
+    let linker = (file.as_str(), &p.opts, &p.resolver as _);
+    let answer = vyrn_frontend::gen::foreign_library(&entry, by, &lit, Some(&*engine), linker);
+    let files = answer.and_then(|a| vyrn_codegen::foreign::written(&a));
+    let files = failed(files.map_err(|why| format!("artifact `{}`: {why}", of.name)))?;
+    let out = Path::new(out.unwrap_or(&of.name));
+    failed(write_package(out, &files))?;
+    println!("wrote {}", out.display());
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Writes `files` to the folder `out`. A file that a build did not write, as its first line says,
+/// stays as it is, and none is written then.
+fn write_package(out: &Path, files: &[(String, String)]) -> Result<(), String> {
+    const MARK: &str = "vyrn build";
+    let marked = |text: &str| text.lines().next().is_some_and(|l| l.contains(MARK));
+    let mut old = Vec::new();
+    for (name, text) in files {
+        let path = out.join(name);
+        let plain = Path::new(name)
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+        if !plain || !marked(text) {
+            return Err(format!(
+                "its module writes `{name}`, whose first line has to name `{MARK}`"
+            ));
+        }
+        let there = match std::fs::read(&path) {
+            Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        };
+        if there.as_deref().is_some_and(|t| !marked(t)) {
+            return Err(format!(
+                "{} is a file of yours, which the build would write over: name another folder with `-o`",
+                path.display()
+            ));
+        }
+        old.push(there);
+    }
+    for ((name, text), old) in files.iter().zip(old) {
+        // A file that stays the same keeps its time, so Cargo builds nothing again.
+        if old.as_deref() == Some(text) {
+            continue;
+        }
+        let path = out.join(name);
+        let dir = path.parent().unwrap_or(out);
+        std::fs::create_dir_all(dir)
+            .and_then(|()| std::fs::write(&path, text))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// The file name of `path` without its extension, which names a build.
