@@ -91,6 +91,391 @@ fn main() -> Int64 {
     }
 }
 
+/// A file too long for a String or an array is an `Err`, and the program goes on. The file
+/// has no content on the disk.
+#[cfg(unix)]
+#[test]
+fn a_file_that_does_not_fit_is_an_error() {
+    let _end = deadline("a_file_that_does_not_fit_is_an_error", 120);
+    let dir = scratch("hugefile");
+    let huge = std::fs::File::create(dir.join("huge.bin")).unwrap();
+    huge.set_len(1 << 30).unwrap();
+    let src = r#"import { readFileBytes } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(match readFileBytes("huge.bin") {
+        Ok(b) => "\{b.length}",
+        Err(why) => "\{why}",
+    })
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "cannot read `huge.bin`\n");
+    }
+}
+
+/// A listing is given back when it is read, so a server that lists for each request keeps its size.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listing_keeps_no_memory() {
+    let _end = deadline("a_listing_keeps_no_memory", 120);
+    let dir = scratch("listmemory");
+    std::fs::create_dir(dir.join("many")).unwrap();
+    for i in 0..1000 {
+        std::fs::write(dir.join(format!("many/{i}-{}", "x".repeat(30))), "").unwrap();
+    }
+    std::os::unix::fs::symlink("/proc/self", dir.join("self")).unwrap();
+    let src = r#"import { listDir, readFile } from "std/files"
+import { print } from "std/io"
+fn kilobytes() -> Int64 {
+    for line in (readFile("self/status") ?? "").split("\n") {
+        if line.startsWith("VmRSS:") {
+            return Int64.parse(line.replace("VmRSS:", "").replace("kB", "").trim()) ?? 0
+        }
+    }
+    return 0
+}
+fn list(times: Int64) {
+    for _ in 0..times {
+        let _ = listDir("many")
+    }
+}
+fn main() -> Int64 {
+    list(50)
+    let before = kilobytes()
+    list(300)
+    print("\{before > 0} \{kilobytes() - before < 8000}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "true true\n");
+    }
+}
+
+/// A program started with its output closed does not print into the files it writes.
+#[cfg(unix)]
+#[test]
+fn a_closed_output_goes_to_no_file() {
+    let _end = deadline("a_closed_output_goes_to_no_file", 120);
+    let dir = scratch("closedoutput");
+    let src = r#"import { writeFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print("printed")
+    let _ = writeFile("out.txt", "written")
+    return 0
+}
+"#;
+    for c in both(&dir, src) {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", r#"exec "$0" "$@" >&-"#]);
+        shell.arg(c.get_program()).args(c.get_args());
+        for (name, value) in c.get_envs() {
+            shell.env(name, value.unwrap_or_default());
+        }
+        said(shell.current_dir(&dir));
+        let text = std::fs::read_to_string(dir.join("out.txt")).unwrap();
+        assert_eq!(text, "written");
+    }
+}
+
+/// The C of `calls`, which answer in place of the system's, as a library for `LD_PRELOAD`.
+/// `None` on a machine with no clang.
+#[cfg(target_os = "linux")]
+fn faked(dir: &Path, calls: &str) -> Option<std::path::PathBuf> {
+    let found = vyrn_codegen::toolchain::find_clang();
+    let clang = require_tools("clang", "CLANG", found)?;
+    std::fs::write(dir.join("fake.c"), calls).unwrap();
+    let built = Command::new(clang)
+        .args(["-shared", "-fPIC", "fake.c", "-ldl", "-o", "fake.so"])
+        .current_dir(dir)
+        .status();
+    assert!(built.expect("run clang").success());
+    Some(dir.join("fake.so"))
+}
+
+/// A file system that says no types, and a disk that fails in the middle of a listing. An entry
+/// has its type on both hosts, and half a listing is an error.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_listing_is_whole_and_says_what_is_a_directory() {
+    let _end = deadline("a_listing_is_whole", 120);
+    let dir = scratch("oddlisting");
+    let fake = r#"#define _GNU_SOURCE
+#include <dirent.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <string.h>
+struct dirent* readdir(DIR* d) {
+    struct dirent* (*real)(DIR*) = dlsym(RTLD_NEXT, "readdir");
+    struct dirent* e = real(d);
+    if (e && !strcmp(e->d_name, "untyped")) e->d_type = DT_UNKNOWN;
+    if (e && !strcmp(e->d_name, "broken")) {
+        errno = EIO;
+        return 0;
+    }
+    return e;
+}
+struct dirent64* readdir64(DIR* d) { return (struct dirent64*)readdir(d); }
+"#;
+    let Some(fake) = faked(&dir, fake) else {
+        return;
+    };
+    for name in ["whole/untyped", "half/broken"] {
+        std::fs::create_dir_all(dir.join(name)).unwrap();
+    }
+    let src = r#"import { listDir } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for folder in ["whole", "half"] {
+        print(match listDir(folder) {
+            Ok(all) => String.join(all.map(e -> "\{e.name} \{e.isDir}"), ", "),
+            Err(why) => "\{why}",
+        })
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        c.env("LD_PRELOAD", &fake);
+        assert_eq!(said(&mut c), "untyped true\ncannot list `half`\n");
+    }
+}
+
+/// A file from before 1970, as an archive can hold one, has the same time on both hosts.
+#[test]
+fn a_file_from_before_1970_has_one_time() {
+    let _end = deadline("a_file_from_before_1970_has_one_time", 120);
+    let dir = scratch("oldfile");
+    let file = std::fs::File::create(dir.join("old.txt")).unwrap();
+    let day = std::time::Duration::from_secs(86_400);
+    file.set_modified(std::time::UNIX_EPOCH - day).unwrap();
+    let src = r#"import { fileInfo } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(match fileInfo("old.txt") {
+        Ok(info) => "\{info.modifiedMs}",
+        Err(why) => "\{why}",
+    })
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "0\n");
+    }
+}
+
+/// `writeAtomic` keeps the owner and the group of the file too. Only root can give a file away.
+#[cfg(unix)]
+#[test]
+fn an_atomic_write_keeps_the_owner_of_the_file() {
+    use std::os::unix::fs::{chown, MetadataExt};
+    let _end = deadline("an_atomic_write_keeps_the_owner", 120);
+    let dir = scratch("atomicowner");
+    let at = dir.join("secret.json");
+    std::fs::write(&at, "old").unwrap();
+    if chown(&at, Some(1), Some(1)).is_err() {
+        eprintln!("NOTE: not root, so who owns a saved file is not tested");
+        return;
+    }
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+fn main() -> Int64 {
+    let _ = writeAtomic("secret.json", "{}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        chown(&at, Some(1), Some(1)).unwrap();
+        said(&mut c);
+        let now = std::fs::metadata(&at).unwrap();
+        assert_eq!((now.uid(), now.gid(), now.size()), (1, 1, 2));
+    }
+}
+
+/// Who may write in the directory puts a link in the place of the temp while it is written. The
+/// file that the link names keeps its mode.
+#[cfg(unix)]
+#[test]
+fn an_atomic_write_changes_no_other_file() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let _end = deadline("an_atomic_write_changes_no_other_file", 120);
+    let dir = scratch("atomiclink");
+    let victim = dir.join("victim.txt");
+    let open = dir.join("open");
+    std::fs::create_dir(&open).unwrap();
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+fn main() -> Int64 {
+    let _ = writeAtomic("open/a.txt", "x".repeat(300000000))
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        std::fs::write(&victim, "private").unwrap();
+        std::fs::set_permissions(&victim, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = open.join("link");
+        symlink(&victim, &link).unwrap();
+        let mut child = c.spawn().expect("start it");
+        let mut swapped = false;
+        while !swapped && child.try_wait().unwrap().is_none() {
+            swapped = (std::fs::read_dir(&open).unwrap().flatten())
+                .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+                .any(|e| std::fs::rename(&link, e.path()).is_ok());
+        }
+        child.wait().unwrap();
+        assert!(swapped, "the temp was never seen");
+        let mode = std::fs::metadata(&victim).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_file(open.join("a.txt")).unwrap();
+    }
+}
+
+/// A save that has to survive a power cut flushes the temp and the directory, here and in another.
+#[test]
+fn a_durable_save_flushes_its_directory() {
+    let _end = deadline("a_durable_save_flushes_its_directory", 120);
+    let dir = scratch("durable");
+    std::fs::create_dir(dir.join("in")).unwrap();
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+import { readFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for path in ["a.json", "in/a.json"] {
+        print(match writeAtomic(path, "{}", durable: true) {
+            Ok(_) => readFile(path) ?? "gone",
+            Err(why) => "\{why}",
+        })
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "{}\n{}\n");
+    }
+}
+
+/// A copy may be read and run by whom the original may, and a file that was there keeps its mode.
+#[cfg(unix)]
+#[test]
+fn a_copy_keeps_who_may_read_the_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let _end = deadline("a_copy_keeps_who_may_read_the_file", 120);
+    let dir = scratch("copymode");
+    let src = r#"import { copyFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for to in ["secret.copy", "there.copy", "no/such.copy"] {
+        print(match copyFile("secret", to) {
+            Ok(_) => "copied",
+            Err(why) => "\{why}",
+        })
+    }
+    let _ = copyFile("tool", "tool.copy")
+    print(match copyFile("none", "none.copy") {
+        Ok(_) => "copied",
+        Err(why) => "\{why}",
+    })
+    return 0
+}
+"#;
+    let files = [("secret", 0o600), ("tool", 0o755), ("there.copy", 0o644)];
+    for mut c in both(&dir, src) {
+        for (name, mode) in files {
+            let at = dir.join(name);
+            std::fs::write(&at, name).unwrap();
+            std::fs::set_permissions(&at, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+        assert_eq!(
+            said(&mut c),
+            "copied\ncopied\ncannot find `no/such.copy`\ncannot find `none`\n"
+        );
+        for (name, mode) in [
+            ("secret.copy", 0o600),
+            ("tool.copy", 0o755),
+            ("there.copy", 0o644),
+        ] {
+            let at = dir.join(name);
+            // The mask of the test takes the same from both.
+            let now = std::fs::metadata(&at).unwrap().permissions().mode() & 0o777;
+            assert_eq!(now & 0o700, mode & 0o700, "{name}");
+            assert_eq!(now & !mode, 0, "{name}");
+            std::fs::remove_file(at).unwrap();
+        }
+    }
+}
+
+/// A path with a NUL is the same error on both hosts.
+#[test]
+fn a_rename_to_a_path_with_a_nul_is_one_error() {
+    let _end = deadline("a_rename_to_a_path_with_a_nul", 120);
+    let dir = scratch("nulname");
+    std::fs::write(dir.join("a.txt"), "a").unwrap();
+    let src = r#"import { renameFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(match renameFile("a.txt", "b\u{0}c") {
+        Ok(_) => "renamed",
+        Err(why) => "\{why}".substring(0, 12),
+    })
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "cannot write\n");
+    }
+}
+
+/// A disk that says only at the close that it is full. The write is an error, and a save leaves
+/// the old file.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_close_is_a_failed_write() {
+    let _end = deadline("a_failed_close_is_a_failed_write", 120);
+    let dir = scratch("failedclose");
+    let fake = r#"#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <errno.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+int close(int fd) {
+    int (*real)(int) = dlsym(RTLD_NEXT, "close");
+    char link[40], path[4096] = "";
+    snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(link, path, sizeof path - 1);
+    int closed = real(fd);
+    if (n < 0 || !strstr(path, "/full/")) return closed;
+    errno = ENOSPC;
+    return -1;
+}
+"#;
+    let Some(fake) = faked(&dir, fake) else {
+        return;
+    };
+    std::fs::create_dir(dir.join("full")).unwrap();
+    let src = r#"import { writeAtomic } from "std/files/safe-writes"
+import { writeFile } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    for done in [writeFile("full/a.txt", "new"), writeAtomic("full/b.txt", "new")] {
+        print(match done {
+            Ok(_) => "written",
+            Err(why) => "\{why}",
+        })
+    }
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        std::fs::write(dir.join("full/b.txt"), "old").unwrap();
+        c.env("LD_PRELOAD", &fake);
+        let want = "cannot write `full/a.txt`\ncannot write `full/b.txt`\n";
+        assert_eq!(said(&mut c), want);
+        assert_eq!(std::fs::read(dir.join("full/b.txt")).unwrap(), b"old");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]

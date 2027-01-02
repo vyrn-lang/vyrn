@@ -39,7 +39,7 @@ A program can be stopped in the middle of a write:
 | `writeFile` | cut short |
 | `writeAtomic` | the old content or the new content |
 
-After a power cut, the rename can be on disk while the content is not. For data that has to survive that, call `fsyncFile` as described in [std/files/safe-writes](/docs/std/files/safe-writes.html).
+After a power cut, the rename can be on disk while the content is not. For data that has to survive that, use `writeAtomic(path, text, durable: true)`. It waits for the disk.
 
 ## Directories {#directories}
 

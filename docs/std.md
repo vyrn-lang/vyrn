@@ -154,7 +154,7 @@ The compiler injects these declarations into every program, so a file names them
 | `std/validation` | `issue.message()`, `issue(path, rule, text)` for an issue a program words itself, and the generators behind `validate`, `checkRules` and `rulesOf`. |
 | `std/json/decoder` | The untyped half of `fromJson`, and the tree accessors (`fieldsOf`, `fieldAt`, `itemsOf`) for a parsed `Json`. The compiler generates the typed half per target type; it reads the document once and builds no `Json` tree. |
 | `std/von` | VON, Vyrn's literal grammar as a file format: `parseVon` (a `gen fn`, so a config error is a build error), `toVon`, `emitVon`, `jsonToVon`. |
-| `std/files/safe-writes` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. `loadFile(path, decode)` answers `LoadResult<T> = Missing \| Unreadable(FileError) \| Corrupt(Array<Issue>) \| Loaded(T)`, and `loadFileOr(path, decode, other)` the value or `other`. |
+| `std/files/safe-writes` | `writeAtomic(path, content)`: a temp file renamed over the target, so a crash leaves the old file or the new one. With `durable: true` it flushes both, so a power cut does too. `loadFile(path, decode)` answers `LoadResult<T> = Missing \| Unreadable(FileError) \| Corrupt(Array<Issue>) \| Loaded(T)`, and `loadFileOr(path, decode, other)` the value or `other`. |
 
 ### Programs
 
