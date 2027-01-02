@@ -908,7 +908,7 @@ pub(super) fn lower_turns(m: &mut Log, cx: &Cx<'_>, t: &Turns, k: usize) -> Resu
                 .ins(&Instruction::LocalGet(i as u32));
             match cx.repr(&g.ty, line)? {
                 Repr::Agg(l) => {
-                    b.copy(l.size);
+                    b.copy_of(&l);
                 }
                 _ => {
                     b.ins(&cx.store(&g.ty, 0));
@@ -1428,7 +1428,7 @@ impl Fn_<'_, '_> {
                 if let Slot::Copy = act {
                     b.ins(&Instruction::LocalGet(own))
                         .ins(&Instruction::LocalGet(vals[i]));
-                    b.copy(l.size);
+                    b.copy_of(&l);
                 }
                 let size = crate::wasm::round_up(l.size, WORD);
                 past(b, &|b| _ = b.addr(size));
