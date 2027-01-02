@@ -416,6 +416,12 @@ fn themeRatio(x: Float64) -> String {
 
 /// Adds each combination of values under which `pair` is not readable to `out`.
 fn themePairFaults(pair: ThemePair, file: ThemeFile, out: modify Array<String>) {
+    for prop in [pair.text.copy(), pair.on.copy(), pair.over.copy()] {
+        if themeSaid(prop, file).length == 0 {
+            out.push("contrast: `\{prop}` is a property this file does not set")
+            return
+        }
+    }
     let props = themeReach([pair.text.copy(), pair.on.copy(), pair.over.copy()], file)
     for pick in themePicks(props, file) {
         for dark in [false, true] {
@@ -646,6 +652,16 @@ test "two colours side by side are no colour" {
     assert(isNone(themeCall("var", "var(--a) var(--b)")))
     let args = themeCall("light-dark", "light-dark(rgb(0 0 0), var(--b))") ?? []
     assertEq(String.join(args, "|"), "rgb(0 0 0)|var(--b)")
+}
+
+test "a pair names properties of the file" {
+    let faults = themeFaults(themeOf(
+        "{\"tokens\":{\"--a\":\"#ffffff\"},\"axes\":{},\"contrast\":[{\"text\":\"--nope\",\"on\":\"--a\",\"over\":\"--a\",\"least\":3}]}",
+    ))
+    assertEq(
+        String.join(faults, "\n"),
+        "contrast: `--nope` is a property this file does not set",
+    )
 }
 
 test "a colour that reaches itself is no colour" {
