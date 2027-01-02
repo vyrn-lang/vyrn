@@ -1,0 +1,10 @@
+// The second of two fields with one name is the one refused.
+type Box = { width: Int64 }
+
+fn main() -> Int64 {
+    let b = Box {
+        width: 1,
+        width: 2,
+    }
+    return b.width
+}

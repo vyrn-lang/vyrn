@@ -2126,6 +2126,7 @@ rules! {
     NotRecordType { name } "`{name}` is not a record type";
     RecordNoField { name, field } "record `{name}` has no field `{field}`";
     FieldSetTwice { field } "field `{field}` set twice";
+    KeySetTwice { key } "the key `{key}` stands twice in this map, and a map holds one value for it";
     MissingField { field, name } "missing field `{field}` for `{name}`";
     CallArity { shown, want, got } "`{shown}` expects {want} argument(s), got {got}";
     RecordTypeArgs { name }

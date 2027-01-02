@@ -1309,6 +1309,37 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
             _ => None,
         }
     };
+    // The field of a record literal or the key of a map literal that stands wrong, and where.
+    let part = |e: &Expr| -> Option<Said> {
+        let refuse = |r, at: &Expr| Some(Said::of(at.start().0, at, r));
+        match e {
+            Expr::StructLit { name, fields, .. }
+                if name != TUPLE && facts.types.get(&e.id()) == Some(&Type::Err) =>
+            {
+                let named = Type::Named(name.clone().into());
+                let declared = vyrn_frontend::types::record_fields(&named, decls)?;
+                let ([], [name]) = sp.say([], [name]);
+                fields.iter().enumerate().find_map(|(k, (field, value))| {
+                    if !declared.iter().any(|f| &f.name == field) {
+                        return refuse(rule!(RecordNoField, name, field), value);
+                    }
+                    let twice = fields[..k].iter().any(|(g, _)| g == field);
+                    twice.then(|| refuse(rule!(FieldSetTwice, field), value))?
+                })
+            }
+            Expr::MapLit { entries, .. } => {
+                let mut seen = HashSet::with_capacity(entries.len());
+                entries.iter().find_map(|(key, _)| {
+                    let k = vyrn_frontend::consteval::eval(key, &HashMap::new())?.to_string();
+                    let twice = seen.contains(&k);
+                    let said = twice.then(|| refuse(rule!(KeySetTwice, key = k.clone()), key));
+                    seen.insert(k);
+                    said?
+                })
+            }
+            _ => None,
+        }
+    };
     let refusal = |e: &Expr| -> Option<Rule> {
         if let Expr::Binary {
             op: BinOp::Shl | BinOp::Shr,
@@ -1397,14 +1428,6 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
                 let Some(declared) = declared else {
                     return Some(rule!(NotRecordType, name));
                 };
-                for (k, (field, _)) in fields.iter().enumerate() {
-                    if !declared.iter().any(|f| &f.name == field) {
-                        return Some(rule!(RecordNoField, name, field));
-                    }
-                    if fields[..k].iter().any(|(g, _)| g == field) {
-                        return Some(rule!(FieldSetTwice, field));
-                    }
-                }
                 fields
                     .iter()
                     .try_for_each(|(_, v)| recorded(v).map(|_| ()))?;
@@ -1468,7 +1491,7 @@ fn judged(facts: &NodeTypes<'_>, own: &Ownership, sp: &Speech, islanded: bool) -
     facts
         .exprs
         .iter()
-        .filter_map(|(e, line)| Some(Said::of(*line as usize, e, refusal(e)?)))
+        .filter_map(|(e, line)| part(e).or_else(|| Some(Said::of(*line as usize, e, refusal(e)?))))
         .collect()
 }
 

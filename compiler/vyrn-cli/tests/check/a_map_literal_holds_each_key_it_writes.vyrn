@@ -12,7 +12,8 @@ fn of(m: Map<String, Int64>, k: Key<m>) -> Int64 {
 
 fn main() -> Int64 {
     let k = 9
-    let m: Map<Int64, Int64> = [17: 1, 42: 2, 17: 5]
+    let again = 17
+    let m: Map<Int64, Int64> = [17: 1, 42: 2, again: 5]
     let one: Map<Int64, Int64> = [k: 3]
     let named: Map<String, Int64> = ["a": 1, "b": 2]
     let copied = named.copy()
