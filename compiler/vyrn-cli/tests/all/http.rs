@@ -482,6 +482,48 @@ fn not_found_when_reads_the_codecs_own_error_and_created_at_implies_201() {
     assert_eq!(made[6], "/notes/5", "{out}");
 }
 
+/// A body that its decoder refuses never reaches the procedure, and a placeholder in
+/// the route does not change the answer.
+#[test]
+fn a_refused_body_is_the_same_422_with_and_without_a_placeholder() {
+    let dir = project("refused", "[POST(byId(\"/\")), POST(byId(\"/at/{id}\"))]");
+    write(
+        &dir,
+        "root.vyrn",
+        r#"import { mount } from "std/web/routes"
+import * as api from "./notes.http"
+import { print } from "std/io"
+import { Request, Response } from "std/http"
+
+fn hit(path: String, body: String) -> String {
+    return match mount(
+        Request { method: "POST", path: path.copy(), query: "", headers: [:], body: bytes(body) },
+        [api.routes()],
+        [],
+        [],
+    ) {
+        Some(r) => "\{r.status} \{r.bodyText() ?? ""}",
+        None => "none",
+    }
+}
+
+fn main() -> Int64 {
+    for body in ["{\"id\":1", "[1]", "null", "{\"id\":1,\"a\":1,\"a\":2}"] {
+        let bare = hit("/notes", body)
+        let bound = hit("/notes/at/1", body)
+        print("\{bare.startsWith("422 ")} \{bare == bound} \{body}: \{bound}")
+    }
+    print(hit("/notes/at/1", "{\"id\":2}"))
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run(&dir, "root.vyrn");
+    assert!(ok, "{out}");
+    assert_eq!(out.matches("true true ").count(), 4, "{out}");
+    assert!(out.contains("200 {\"id\":1,\"body\":\"note1\"}"), "{out}");
+}
+
 #[test]
 fn an_etag_is_the_same_in_a_second_process() {
     // A validator that changed per process (a seeded hash, a start time, a counter)
