@@ -99,6 +99,19 @@ fn start_server_on(src: &str, extra: &[&str]) -> Serve {
 /// The two hosts of a program whose root has a `handle` and no `main`: `vyrn serve`, and
 /// the native binary `vyrn build` makes of it.
 fn servers(src: &str) -> [Serve; 2] {
+    [start_server_on(src, &[]), native(src, &[])]
+}
+
+/// The two hosts of a program whose `main` serves: `vyrn run`, and its native binary.
+fn programs(src: &str) -> [Serve; 2] {
+    let file = write_temp_source(src);
+    let mut run = common::vyrn();
+    run.arg("run").arg(&file.path);
+    [listening(&mut run, vec![file]), native(src, &[])]
+}
+
+/// The native binary of `src`, started with `args`.
+fn native(src: &str, args: &[&str]) -> Serve {
     let file = write_temp_source(src);
     let exe = TempFile {
         path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
@@ -112,11 +125,7 @@ fn servers(src: &str) -> [Serve; 2] {
         .expect("run vyrn build");
     let said = String::from_utf8_lossy(&built.stderr);
     assert!(built.status.success(), "{said}");
-    let mut native = Command::new(&exe.path);
-    [
-        start_server_on(src, &[]),
-        listening(&mut native, vec![file, exe]),
-    ]
+    listening(Command::new(&exe.path).args(args), vec![file, exe])
 }
 
 /// Starts `cmd` on a free port and waits until it listens.
@@ -301,6 +310,79 @@ fn requests_that_come_together_cost_what_they_do_apart() {
     assert!(together < 5 * apart, "{together:?} against {apart:?}");
 }
 
+/// A program may run two servers, and each answers with its own handler.
+#[test]
+fn two_servers_answer_each_with_its_own_handler() {
+    let src = r#"
+fn open(req: Request) -> Response {
+    return Response.text(200, "text/plain", "open")
+}
+fn inner(req: Request) -> Response {
+    return Response.text(200, "text/plain", "inner")
+}
+fn first() -> Int64 {
+    return await serve(open, Listen { host: "127.0.0.1", port: 0 })
+}
+fn second() -> Int64 {
+    return await serve(inner, Listen { host: "127.0.0.1", port: 0 })
+}
+fn main() -> Int64 {
+    let ended = await both(fork first(), fork second())
+    return ended.first + ended.second
+}
+import { Request, Response } from "std/http"
+import { both } from "std/task"
+import { Listen, serve } from "std/web/server"
+"#;
+    for s in programs(src) {
+        let ports = || {
+            let said = s.stderr.lock().unwrap();
+            let whole = said.rsplit_once('\n').map_or("", |(lines, _)| lines);
+            let ports = whole
+                .lines()
+                .filter_map(|l| l.rsplit_once(':')?.1.parse().ok());
+            ports.collect::<Vec<u16>>()
+        };
+        let from = Instant::now();
+        while ports().len() < 2 {
+            assert!(from.elapsed() < Duration::from_secs(20), "one listens");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut said: Vec<String> = ports().iter().map(|p| get(*p, "/").1).collect();
+        said.sort();
+        assert_eq!(said, ["inner", "open"]);
+    }
+}
+
+/// `vyrn serve` keeps its port for the root's `handle`: a server that the program
+/// starts later listens at its own.
+#[test]
+fn a_second_server_does_not_share_the_port_of_the_command() {
+    let src = r#"
+fn handle(req: Request) -> Response {
+    if req.path == "/start" {
+        let t = fork second()
+        drop t
+    }
+    return Response.text(200, "text/plain", "open")
+}
+fn inner(req: Request) -> Response {
+    return Response.text(200, "text/plain", "inner")
+}
+fn second() -> Int64 {
+    return await serve(inner, Listen { host: "127.0.0.1", port: 0 })
+}
+import { Request, Response } from "std/http"
+import { Listen, serve } from "std/web/server"
+"#;
+    let s = start_server_on(src, &[]);
+    get(s.server.port, "/start");
+    wait_for(&s.stderr, "listening on", Duration::from_secs(20));
+    for _ in 0..4 {
+        assert_eq!(get(s.server.port, "/").1, "open");
+    }
+}
+
 /// A wait never ends before its time, though the host counts milliseconds: 100
 /// waits of 0.9 ms take 90 at least. A server refuses a limit of no time, and a
 /// sum of durations past what one holds traps.
@@ -394,20 +476,7 @@ fn handle(req: Request) -> Response {
 import { formOf } from "std/web/forms"
 import { Request, Response } from "std/http"
 "#;
-    let file = write_temp_source(src);
-    let exe = TempFile {
-        path: file.path.with_extension(std::env::consts::EXE_EXTENSION),
-    };
-    let built = (common::vyrn().arg("build").arg(&file.path))
-        .arg("-o")
-        .arg(&exe.path)
-        .output()
-        .expect("run vyrn build");
-    let said = String::from_utf8_lossy(&built.stderr);
-    assert!(built.status.success(), "{said}");
-    let mut native = Command::new(&exe.path);
-    native.args(["--max-body", "10000000"]);
-    let s = listening(&mut native, vec![file, exe]);
+    let s = native(src, &["--max-body", "10000000"]);
     let upload = |size: usize| {
         let mut body = b"--x\r\nContent-Disposition: form-data; name=\"photo\"; \
             filename=\"a.png\"\r\n\r\n"
