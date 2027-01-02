@@ -157,12 +157,10 @@ impl S3 {
             // A certificate stands for one name before the host's, and a dot
             // would make two.
             let whole = name.contains(".")
+            // A `/`, `?`, `#` or `:` would end the host's name before Amazon's part.
+            let amazon = "s3.\{urlEncode(zone)}.amazonaws.com"
             return S3 {
-                host: if whole {
-                    "s3.\{zone}.amazonaws.com"
-                } else {
-                    "\{name}.s3.\{zone}.amazonaws.com"
-                },
+                host: if whole { amazon } else { "\{urlEncode(name)}.\{amazon}" },
                 scheme: "https",
                 base: if whole { "/\{pathOf(name)}" } else { "" },
                 keys: keys,
@@ -602,6 +600,15 @@ test "a file has an address in each kind of store" {
         "https://store.example/s3/photos/a%20b/%C3%A9%2B.txt",
     )
     assertEq(homeOf("photos", "store.example"), "https://store.example/photos/a%20b/%C3%A9%2B.txt")
+}
+
+test "a bucket or a region cannot name another host" {
+    for name in ["evil.example/x?y=", "localhost:1/x?y=", "k@localhost/", "a#", "a\\b"] {
+        for zone in ["eu-central-1", "evil.example/#", "evil.example:1/"] {
+            let s = S3.at(name, S3Keys { id: "k", secret: "s" }, zone)
+            assert(s.host =~ "[a-zA-Z0-9%.-]+\\.amazonaws\\.com")
+        }
+    }
 }
 
 test "a listing and a refusal are read" {
