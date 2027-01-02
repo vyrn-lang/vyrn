@@ -651,7 +651,8 @@ fn sitemapOf(origin: String, pages: Array<PageFacts>) -> String {
     let mut out = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n"
     for p in pages {
         let name = if p.path == "/" { "" } else { staticName(p.path) }
-        out = out + "<url><loc>" + (origin + name).replace("&", "&amp;") + "</loc></url>\n"
+        let text = (origin + name).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        out = out + "<url><loc>\{text}</loc></url>\n"
     }
     return out + "</urlset>\n"
 }
@@ -1221,6 +1222,11 @@ fn demoSite(paths: Array<String>) -> StaticSite {
         moved: [Moved { from: "/old/a", to: "/a" }],
         stateful: ["/play"],
     }
+}
+
+test "an address in the sitemap is XML text" {
+    let map = sitemapOf("https://x.example/", [factsOf("/a<b&c>", "")])
+    assert(map.contains("<loc>https://x.example/a&lt;b&amp;c&gt;.html</loc>"))
 }
 
 test "a sound site has its pages, its data, its files and a sitemap" {

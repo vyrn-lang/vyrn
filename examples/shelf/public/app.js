@@ -76,7 +76,8 @@ async function bootApp(mountEl) {
 
 function bootOrReport(mountEl) {
   return bootApp(mountEl).catch((e) => {
-    if (mountEl) mountEl.innerHTML = `<p style="color:#c0392b">boot error: ${e && e.message ? e.message : e}</p>`;
+    // An error may quote what a person typed, so it is shown as text.
+    if (mountEl) mountEl.textContent = `boot error: ${e?.message ?? e}`;
   });
 }
 
