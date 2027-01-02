@@ -7,7 +7,9 @@
 //! the proofs themselves loads the module then.
 //!
 //! A row is a module's path relative to the record's directory without
-//! `.vyrn`, the protocol, the type's key and the theorems, space-joined.
+//! `.vyrn`, the protocol, the type's key and the theorems, space-joined. A key
+//! says nothing of type arguments, so only an impl for each of them has a row
+//! ([`ImplBlock::is_total`]).
 //!
 //! A project records the impls of the modules its manifest's `proved` key
 //! names the same way, as rows of its `vyrn.lock` headed [`ROW`], whose type
@@ -19,7 +21,7 @@
 
 use std::sync::OnceLock;
 
-use crate::ast::{Bound, Function, Name, Program, Type};
+use crate::ast::{Bound, Function, ImplBlock, Name, Program, Type};
 
 /// The head of a proved impl's row in a project's `vyrn.lock`.
 pub const ROW: &str = "proved:";
@@ -32,7 +34,11 @@ const STD: &str = include_str!("../../../std/proved.lock");
 /// has proved each of them.
 pub fn rows(program: &Program) -> Vec<(String, String, String)> {
     let mut out = Vec::new();
-    for i in program.impls.iter().filter(|i| i.module.is_none()) {
+    for i in program
+        .impls
+        .iter()
+        .filter(|i| i.module.is_none() && i.is_total())
+    {
         let Some(p) = program.protocols.iter().find(|p| p.name == i.protocol) else {
             continue;
         };
@@ -80,19 +86,37 @@ fn std_rows() -> &'static [(&'static str, &'static str)] {
 
 /// The first bound of `f`'s clause the type arguments `arg_of` gives do not meet,
 /// as the type and the protocol; `None` where each is met. A type meets a
-/// protocol where the program has an impl for it of a protocol that grants
-/// it, or std's record says std proved one.
+/// protocol where the program has an impl that serves it, whose own bounds it
+/// meets, of a protocol that grants it, or a record says one was proved.
 pub fn unmet<'b>(
     program: &Program,
     f: &Function,
     arg_of: &dyn Fn(&str) -> Option<&'b Bound>,
 ) -> Option<(Type, String)> {
-    unmet_by(f, arg_of, &|b, key| {
-        (program.impls.iter()).any(|i| {
-            crate::types::owner_key(&i.ty).as_deref() == Some(key)
-                && crate::prelude::grants(&program.protocols, &i.protocol, b)
-        }) || (program.proved_impls.iter()).any(|(p, k)| p == b && k == key)
-    })
+    unmet_by(f, arg_of, &|b, ty, key| meets(program, b, ty, key))
+}
+
+/// Whether the program gives `ty`, of key `key`, the protocol `b`.
+fn meets(program: &Program, b: &str, ty: &Type, key: &str) -> bool {
+    let bounds = |i: &ImplBlock| {
+        let mut solved = std::collections::HashMap::new();
+        crate::types::solve_param(&i.ty, ty, &mut solved);
+        i.type_bounds.iter().all(|(p, bs)| {
+            let Some(t) = solved.get(p).and_then(|b| b.ty()) else {
+                return false;
+            };
+            let key = crate::types::type_key(t);
+            (bs.iter().map(|b| &b.protocol)).all(|b| {
+                (key.as_deref()).is_some_and(|k| std_proves(b, k) || meets(program, b, t, k))
+            })
+        })
+    };
+    (program.impls.iter()).any(|i| {
+        crate::types::owner_key(&i.ty).as_deref() == Some(key)
+            && crate::prelude::grants(&program.protocols, &i.protocol, b)
+            && i.covers(ty, &program.type_decls)
+            && bounds(i)
+    }) || (program.proved_impls.iter()).any(|(p, k)| p == b && k == key)
 }
 
 /// The program's own impls that the clauses of [`crate::prelude::items`] ask for:
@@ -105,6 +129,7 @@ impl Walks {
         let mut met = Vec::new();
         for b in crate::prelude::item_bounds() {
             let own = (program.impls.iter())
+                .filter(|i| i.is_total())
                 .filter(|i| crate::prelude::grants(&program.protocols, &i.protocol, b))
                 .filter_map(|i| crate::types::owner_key(&i.ty).map(|k| k.to_string()));
             let proved = program.proved_impls.iter().filter(|(p, _)| p == b);
@@ -130,7 +155,7 @@ impl Walks {
             .filter_map(|(p, a)| Some((&p.name, Bound::Type(a.ty()?.clone()))))
             .collect();
         let arg_of = |tp: &str| solved.iter().find(|(p, _)| *p == tp).map(|(_, b)| b);
-        let own = |b: &str, key: &str| self.0.iter().any(|(p, k)| p == b && k == key);
+        let own = |b: &str, _: &Type, key: &str| self.0.iter().any(|(p, k)| p == b && k == key);
         crate::prelude::items(internal) == Some(0) && unmet_by(f, &arg_of, &own).is_none()
     }
 }
@@ -139,7 +164,7 @@ impl Walks {
 fn unmet_by<'b>(
     f: &Function,
     arg_of: &dyn Fn(&str) -> Option<&'b Bound>,
-    own: &dyn Fn(&str, &str) -> bool,
+    own: &dyn Fn(&str, &Type, &str) -> bool,
 ) -> Option<(Type, String)> {
     for (tp, bs) in f.clause_bounds.iter() {
         let ty = arg_of(tp).and_then(|b| b.ty());
@@ -148,7 +173,7 @@ fn unmet_by<'b>(
             .unwrap_or_else(|| Type::Param(tp.as_str().into()));
         let key = crate::types::type_key(&ty);
         for b in bs.iter().map(|b| &b.protocol) {
-            let met = (key.as_deref()).is_some_and(|key| std_proves(b, key) || own(b, key));
+            let met = (key.as_deref()).is_some_and(|key| std_proves(b, key) || own(b, &ty, key));
             if !met {
                 return Some((ty, b.clone()));
             }
@@ -208,7 +233,11 @@ fn module_rows(
     for m in &program.proved {
         let Some(module) = rel(m) else { continue };
         let mut rows = String::new();
-        for i in program.impls.iter().filter(|i| i.module == *m) {
+        for i in program
+            .impls
+            .iter()
+            .filter(|i| i.module == *m && i.is_total())
+        {
             let Some(p) = program.protocols.iter().find(|p| p.name == i.protocol) else {
                 continue;
             };

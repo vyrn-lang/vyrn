@@ -205,13 +205,18 @@ impl Implied<'_> {
             return true;
         }
         for t in [ty, &*base] {
-            let Some(key) = type_key(t) else { continue };
-            if let Some(imp) = self.impls.get(protocol, &key).filter(|i| !i.implied) {
+            if let Some(imp) = (self.impls.get(protocol, t, self.decls)).filter(|i| !i.implied) {
                 return self.fits(imp, t, here, asks);
             }
         }
+        // A constructor has one impl of a protocol, so one written for other
+        // arguments leaves `ty` with none.
+        let written = |t| type_key(t).is_some_and(|k| self.impls.declares(protocol, &k));
+        if !copies && written(ty) && self.impls.get(protocol, ty, self.decls).is_none() {
+            return false;
+        }
         if copies {
-            let declares = |r: Role, k: &str| self.impls.get(r.name(), k).is_some();
+            let declares = |r: Role, t: &Type| self.impls.get(r.name(), t, self.decls).is_some();
             return crate::declared::uncopied(ty, self.decls, &declares).is_none();
         }
         if let Some(imp) = written_home(protocol, &base) {
@@ -248,13 +253,13 @@ impl Implied<'_> {
         // The derivation reads a case's fields, so it would pass over the
         // members a case writes itself.
         let writes = |case: &Type| {
-            let own = type_key(case).and_then(|k| self.impls.get(protocol, &k));
+            let own = self.impls.get(protocol, case, self.decls);
             own.is_some_and(|i| !i.derived)
         };
         // A protocol speaks of what it requires: equal values hash alike. The
         // derivation reads the fields, so it agrees with a derived `Eq` alone.
         let apart = |r: &str| {
-            let own = type_key(ty).and_then(|k| self.impls.get(r, &k));
+            let own = self.impls.get(r, ty, self.decls);
             own.is_some_and(|i| !i.derived)
         };
         if cases.is_empty()
@@ -289,7 +294,7 @@ pub fn add(program: &mut Program, asks: &[Ask]) -> bool {
     let mut added = false;
     for (protocol, ty) in asks {
         let Some(key) = type_key(ty) else { continue };
-        if program.impls.get(protocol, &key).is_some() {
+        if program.impls.declares(protocol, &key) {
             continue;
         }
         added = true;

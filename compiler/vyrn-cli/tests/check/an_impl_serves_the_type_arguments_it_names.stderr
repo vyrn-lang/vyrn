@@ -1,0 +1,8 @@
+an_impl_serves_the_type_arguments_it_names.vyrn:53:15: Array<T> does not implement protocol `Packed` (needed for `.packed(..)`)
+an_impl_serves_the_type_arguments_it_names.vyrn:60:13: `of` requires `T: Packed`, but Array<String> does not satisfy `Packed`
+an_impl_serves_the_type_arguments_it_names.vyrn:61:19: Array<String> does not implement protocol `Packed` (needed for `.packed(..)`)
+an_impl_serves_the_type_arguments_it_names.vyrn:62:13: `of` requires `T: Packed`, but Option<String> does not satisfy `Packed`
+an_impl_serves_the_type_arguments_it_names.vyrn:63:13: `of` requires `T: Packed`, but Pair<Int64, String> does not satisfy `Packed`
+an_impl_serves_the_type_arguments_it_names.vyrn:64:13: `==`/`!=` needs matching scalar operands, or a type with `impl Eq`, found Held<String> and Held<String>
+an_impl_serves_the_type_arguments_it_names.vyrn:65:13: arithmetic needs matching numeric operands, found Held<String> and Held<String>
+an_impl_serves_the_type_arguments_it_names.vyrn:66:16: `toString` needs a number, Bool, or String, found Held<String>: say how it renders with `impl Show for Held`

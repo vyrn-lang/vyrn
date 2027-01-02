@@ -1,0 +1,43 @@
+// A proved impl meets a clause's bound at the type arguments its head names,
+// and where its own bounds hold: `LawfulEq for Tag<Int64>` says nothing of
+// `Tag<String>`, nor does `Box<T>` under `T: LawfulEq` of a `Box<Loose>`.
+import { LawfulEq } from "std/logic/lawful-equality"
+
+fn remember<V: Eq>(m: modify Map<Int64, V>, k: Int64, v: consume V) where V: LawfulEq => m.has(k) {
+    m[k] = v
+}
+
+fn found<V: Eq>(m: Map<Int64, V>, k: Int64 where m.has(value)) -> Int64 {
+    return m.length
+}
+
+type Tag<T> = { x: Int64 }
+impl<T> Eq for Tag<T> {}
+impl LawfulEq for Tag<Int64> {}
+
+type Box<T> = { v: T }
+impl<T: Eq> Eq for Box<T> {}
+impl<T: LawfulEq> LawfulEq for Box<T> {}
+
+type Loose = { x: Int64 }
+impl Eq for Loose {
+    fn eq(self, other: Loose) -> Bool {
+        return true
+    }
+}
+
+fn main() -> Int64 {
+    let mut ints: Map<Int64, Tag<Int64>> = [:]
+    remember(ints, 7, Tag { x: 1 })
+    let a = found(ints, 7)
+    let mut words: Map<Int64, Tag<String>> = [:]
+    remember(words, 7, Tag { x: 1 })
+    let b = found(words, 7)
+    let mut boxed: Map<Int64, Box<Tag<Int64>>> = [:]
+    remember(boxed, 7, Box { v: Tag { x: 1 } })
+    let c = found(boxed, 7)
+    let mut loose: Map<Int64, Box<Loose>> = [:]
+    remember(loose, 7, Box { v: Loose { x: 1 } })
+    let d = found(loose, 7)
+    return a + b + c + d
+}

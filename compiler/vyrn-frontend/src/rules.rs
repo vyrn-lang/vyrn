@@ -414,6 +414,9 @@ rules! {
         by the type constructor, and by the operand where the protocol lets it differ, \
         and the two answer one call; write one generic impl (`{whole}`) to \
         cover every instantiation";
+    ImplPart { head, whole }
+        "`{head}` is refused: how a value is released, copied or used up is stated once, for \
+        every type argument; write `{whole}`";
     ImplUnsupported { protocol, ty, why } "`impl {protocol} for {ty}` is not supported: {why}";
     NoMain {} "no `main` function found";
     MainSignature {} "`main` must have signature `fn main() -> Int64`";

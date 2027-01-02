@@ -1,0 +1,68 @@
+// An impl for `Array<UInt8>` serves no other array: a call on one, a bound
+// and the language's own asks (`==`, `+`, a hole) all miss it.
+protocol Packed {
+    fn packed(self) -> Int64
+}
+
+impl Packed for Array<UInt8> {
+    fn packed(self) -> Int64 {
+        return self.length
+    }
+}
+
+impl Packed for Option<Int64> {
+    fn packed(self) -> Int64 {
+        return 1
+    }
+}
+
+type Pair<A, B> = { a: A, b: B }
+
+// The head solves `T` from both, so the two are one type.
+impl<T> Packed for Pair<T, T> {
+    fn packed(self) -> Int64 {
+        return 2
+    }
+}
+
+type Held<T> = { value: T }
+
+impl Eq for Held<Int64> {
+    fn eq(self, other: Held<Int64>) -> Bool {
+        return self.value == other.value
+    }
+}
+
+impl Add for Held<Int64> {
+    fn add(self, other: Held<Int64>) -> Held<Int64> {
+        return Held { value: self.value + other.value }
+    }
+}
+
+impl Show for Held<Int64> {
+    fn toString(self) -> String {
+        return "held"
+    }
+}
+
+fn of<T: Packed>(x: T) -> Int64 {
+    return x.packed()
+}
+
+fn inside<T>(xs: Array<T>) -> Int64 {
+    return xs.packed()
+}
+
+fn main() -> Int64 {
+    let words: Array<String> = ["a", "b"]
+    let name: Option<String> = Some("a")
+    let held = Held { value: "a" }
+    let a = of(words)
+    let b = words.packed()
+    let c = of(name)
+    let d = of(Pair { a: 1, b: "b" })
+    let e = held == held
+    let f = held + held
+    let g = "\{held}"
+    return a + b + c + d
+}

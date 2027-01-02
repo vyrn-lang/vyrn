@@ -625,6 +625,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         };
         let Ok(Some(p)) = self.expansions.site(
             self.impls,
+            self.decls,
             Some(&recv),
             method,
             &args[0],
@@ -669,8 +670,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             return;
         }
         for role in [Hashable, Eq] {
-            let imp = vyrn_frontend::types::type_key(&key)
-                .and_then(|k| self.impls.get(role.name(), &k))
+            let imp = (self.impls.get(role.name(), &key, self.decls))
                 .filter(|i| !i.type_params.is_empty());
             if imp.is_some() {
                 self.member_instance(role, 0, &key);
@@ -681,9 +681,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// Follows the member of its role a builtin's call runs on its argument
     /// `a`, where the impl is generic: only that member has an instance.
     fn argument_member(&mut self, role: vyrn_frontend::prelude::Role, a: &Expr) {
-        let own = |t: &Type| {
-            vyrn_frontend::types::type_key(t).and_then(|k| self.impls.get(role.name(), &k))
-        };
+        let own = |t: &Type| self.impls.get(role.name(), t, self.decls);
         // A type over another without the impl answers with that type's.
         let base = |t: &Type| match t {
             Type::Named(_) if own(t).is_none() => {
@@ -713,11 +711,18 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// where the impl exists.
     fn member_instance(&mut self, role: vyrn_frontend::prelude::Role, m: usize, ty: &Type) {
         // A member that hands back its parameter is never called.
-        if self.impls.builds_nothing(role.name(), ty, role.member(m)) {
+        if self
+            .impls
+            .builds_nothing(role.name(), ty, role.member(m), self.decls)
+        {
             return;
         }
-        let imp = vyrn_frontend::types::type_key(ty).and_then(|k| self.impls.get(role.name(), &k));
-        let (Some(f), Some(imp)) = (self.impls.method(role.name(), ty, role.member(m)), imp) else {
+        let imp = self.impls.get(role.name(), ty, self.decls);
+        let (Some(f), Some(imp)) = (
+            self.impls
+                .method(role.name(), ty, role.member(m), self.decls),
+            imp,
+        ) else {
             return;
         };
         let mut solved = HashMap::new();
@@ -849,7 +854,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             &checked,
             self.decls,
         );
-        solve_consts(target, self.impls, &mut solved);
+        solve_consts(target, self.impls, self.decls, &mut solved);
         self.calls.push((f, solved));
     }
 
@@ -880,7 +885,7 @@ impl<'a, 'r> Walk<'a, 'r> {
             self.decls,
         );
         solved.extend(on);
-        solve_consts(target, self.impls, &mut solved);
+        solve_consts(target, self.impls, self.decls, &mut solved);
         self.calls.push((callee, solved));
     }
 
@@ -888,7 +893,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     /// first: the check made one for no other argument.
     fn modify_place(&mut self, arg: &Expr) {
         let ty = |e: &Expr| self.recorded(e);
-        if let Some(p) = self.expansions.modified(self.impls, arg, ty) {
+        if let Some(p) = self.expansions.modified(self.impls, self.decls, arg, ty) {
             self.projection(p);
             for place in vyrn_frontend::project::arms(&p.place) {
                 self.modify_place(place);
@@ -916,6 +921,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         };
         let Ok(Some(p)) = self.expansions.optional_site(
             self.impls,
+            self.decls,
             Some(&recv),
             name,
             &args[0],
@@ -975,18 +981,25 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
             Stmt::ForIn { iter, line, .. } if !self.impls.is_empty() => {
                 if let Some(ty) = self.recorded(iter) {
                     let impls = self.impls;
-                    if let Some((imp, size, _)) = vyrn_frontend::types::iterate_impl(impls, &ty) {
+                    if let Some((imp, size, _)) =
+                        vyrn_frontend::types::iterate_impl(impls, &ty, self.decls)
+                    {
                         let mut solved = HashMap::new();
                         vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
                         self.calls.push((size, solved));
                     }
-                    if let Some((imp, members)) = vyrn_frontend::types::lanes_impl(impls, &ty) {
+                    if let Some((imp, members)) =
+                        vyrn_frontend::types::lanes_impl(impls, &ty, self.decls)
+                    {
                         let mut solved = HashMap::new();
                         vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
                         let calls = members.map(|m| (m, solved.clone()));
                         self.calls.extend(calls);
                     }
-                    if let Ok(Some(p)) = self.expansions.for_element(impls, &ty, iter, *line) {
+                    if let Ok(Some(p)) = self
+                        .expansions
+                        .for_element(impls, self.decls, &ty, iter, *line)
+                    {
                         self.projection(p);
                     }
                 }
@@ -1027,7 +1040,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                     // The chain fixes a caller's `V`, and its impl then `V.SIZE`.
                     for i in 0..written.len() {
                         let of = |o: &str| written.iter().find(|(p, _)| p == o).map(|(_, t)| t);
-                        if let Some(size) = const_of(&written[i].0, of, self.impls) {
+                        if let Some(size) = const_of(&written[i].0, of, self.impls, self.decls) {
                             written[i].1 = size;
                         }
                     }
@@ -1841,10 +1854,11 @@ pub(crate) fn argument_role(internal: &str) -> Option<vyrn_frontend::prelude::Ro
 pub(crate) fn solve_consts(
     target: &Function,
     impls: &vyrn_frontend::types::Impls,
+    decls: &dyn vyrn_frontend::types::Decls,
     solved: &mut HashMap<String, Bound>,
 ) {
     for p in &target.type_params {
-        if let Some(size) = const_of(&p.name, |o| solved.get(o), impls) {
+        if let Some(size) = const_of(&p.name, |o| solved.get(o), impls, decls) {
             solved.insert(p.name.clone(), size);
         }
     }
@@ -1857,12 +1871,13 @@ fn const_of<'b>(
     p: &str,
     of: impl Fn(&str) -> Option<&'b Bound>,
     impls: &vyrn_frontend::types::Impls,
+    decls: &dyn vyrn_frontend::types::Decls,
 ) -> Option<Bound> {
     use vyrn_frontend::norm::Norm;
     let (owner, name) = p.split_once('.')?;
     Some(Bound::Const(match of(owner)? {
         Bound::Type(Type::Param(c)) => Norm::param(format!("{c}.{name}")),
-        Bound::Type(t) => Norm::lit(impls.assoc_const(t, name)?.ok()?),
+        Bound::Type(t) => Norm::lit(impls.assoc_const(t, name, decls)?.ok()?),
         _ => return None,
     }))
 }
