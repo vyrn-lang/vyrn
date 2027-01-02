@@ -65,8 +65,7 @@ export type StaticSite = {
     export route: fn(Request) -> Response,
     // Every path `route` has a page for: `pagePaths()` of `pagesStatic(dir)`.
     export paths: Array<String>,
-    // The address the site is served at, with its last `/`. With one, the
-    // site has a `sitemap.xml`.
+    // The address the site is served at. With one, the site has a `sitemap.xml`.
     export origin: Option<String>,
     // The files that are no page and keep their address, such as a feed.
     export files: Array<StaticFile>,
@@ -765,6 +764,10 @@ fn versioned(assets: Array<StaticFile>, out: modify StaticOutput) -> Array<Stati
 
 fn outputOf(site: StaticSite) -> StaticOutput {
     let route = site.route
+    let origin = match site.origin {
+        Some(o) => if o == "" || o.endsWith("/") { o.copy() } else { o + "/" },
+        None => "",
+    }
     let mut out = StaticOutput { files: [], problems: [] }
     let mut made: Map<String, String> = [:]
     let mut texts: Array<PageText> = []
@@ -905,7 +908,7 @@ fn outputOf(site: StaticSite) -> StaticOutput {
             out.problems.push("\{m.from}: no file under the site's directory can have that path")
         }
     }
-    if let Some(origin) = site.origin {
+    if origin != "" {
         put(
             out,
             made,
@@ -920,7 +923,7 @@ fn outputOf(site: StaticSite) -> StaticOutput {
     for f in out.files {
         names[f.name.copy()] = true
     }
-    for p in linkProblems(pages, names, site.stateful, site.origin ?? "") {
+    for p in linkProblems(pages, names, site.stateful, origin) {
         out.problems.push(p.copy())
     }
     for p in nameProblems(pages) {
@@ -1074,6 +1077,18 @@ test "a file has the decoded name of its page, and its address keeps the encoded
     assertEq(made.files[7].name, "p/a b.data.json")
     assert(match made.files[made.files.length - 1].body {
         FileText(xml) => xml.contains("<loc>https://x.test/s/p/a%20b.html</loc>"),
+        FileBytes(_) => false,
+        FileCopy(_) => false,
+    })
+}
+
+test "the address of a site may leave out its last slash" {
+    let mut site = demoSite(["/", "/a", "/play"])
+    site.origin = Some("https://x.test/s")
+    let made = outputOf(site)
+    assertEq(made.problems, [])
+    assert(match made.files[made.files.length - 1].body {
+        FileText(xml) => xml.contains("<loc>https://x.test/s/a.html</loc>"),
         FileBytes(_) => false,
         FileCopy(_) => false,
     })
