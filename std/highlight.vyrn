@@ -164,6 +164,8 @@ type InkWhen = {
     letter: Bool,
     /// No name goes on before or after it.
     word: Bool,
+    /// No name goes on before it, as it does before the `'` of `there's`.
+    start: Bool,
     /// It opens a character literal, `'x'`, which the rule takes whole.
     char: Bool,
     /// A blank or the end of the line follows it.
@@ -428,6 +430,9 @@ fn holdsAt(
         return false
     }
     if when.space && !(end >= stop || isInkBlank(src[end])) {
+        return false
+    }
+    if when.start && at > 0 && goesOn(names, src[at - 1]) {
         return false
     }
     if when.word
@@ -939,6 +944,7 @@ fn ruleText(r: InkRule, tag: Option<InkTag>) -> String {
             w.space,
             isSome(tag),
             same,
+            w.start,
         ]),
     ] {
         out = out + "\{n} "
@@ -987,6 +993,7 @@ fn ruleFrom(n: Array<Int64>, at: Int64, tag: Int64) -> InkRule {
             word: is & 16 != 0,
             char: is & 32 != 0,
             space: is & 64 != 0,
+            start: is & 512 != 0,
         },
     }
 }
@@ -1335,7 +1342,7 @@ type WhenRead = { when: InkWhen, unknown: String }
 
 fn whenOf(text: String) -> WhenRead {
     let words = text.splitWhitespace()
-    let all = ["first", "operand", "letter", "word", "char", "space"]
+    let all = ["first", "operand", "letter", "word", "start", "char", "space"]
     let mut unknown = ""
     for w in words {
         if !all.includes(w) {
@@ -1349,6 +1356,7 @@ fn whenOf(text: String) -> WhenRead {
         word: words.includes("word"),
         char: words.includes("char"),
         space: words.includes("space"),
+        start: words.includes("start"),
     }
     return WhenRead { when: when, unknown: unknown }
 }
@@ -1579,7 +1587,7 @@ gen fn languagesCode(dir: String, read: Array<LanguageRead>) -> Code {
             let conditions = whenOf(rule.when ?? "")
             if conditions.unknown != "" {
                 faults.push(
-                    "rule `\{rule.text}`: `\{conditions.unknown}` is none of first, operand, letter, word, char and space",
+                    "rule `\{rule.text}`: `\{conditions.unknown}` is none of first, operand, letter, word, start, char and space",
                 )
             }
             let mut opens = 0 - 1

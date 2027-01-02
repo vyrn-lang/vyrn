@@ -11,8 +11,9 @@
       "rules": [
         { "text": "#", "to": "text/line", "when": "first" },
         { "text": " #", "to": "text/line" },
-        { "text": "\"", "to": "string" },
-        { "text": "'", "to": "quoted" },
+        { "text": "\"", "when": "start", "to": "string" },
+        { "text": "'", "when": "start", "to": "quoted" },
+        { "text": "''", "paint": "string" },
         { "text": "- ", "paint": "mark" },
         { "text": "---", "when": "first", "paint": "mark" },
         { "text": "&", "when": "letter", "paint": "parameter", "name": "parameter" },

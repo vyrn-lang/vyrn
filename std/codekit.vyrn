@@ -997,3 +997,19 @@ test "the type parameters of an arrow function are no element" {
     }
     assert(inked("tsx", "let f = <b>it's</b>").endsWith("<span class=\"k\">b</span>&gt;"))
 }
+
+test "an apostrophe in a word of YAML opens no text" {
+    for c in [
+        "about: Join the team's server",
+        "- it isn't",
+        "- the ``id'' of",
+        "a: |\n  the files' owner\n",
+    ] {
+        assertEq(inked("yaml", c + "\nb: 'c'"), inked("yaml", c) + "\n" + inked("yaml", "b: 'c'"))
+    }
+    assert(
+        inked("yaml", "a: !Ref 'it''s'").endsWith(
+            "<span class=\"s\">&#39;it&#39;&#39;s&#39;</span>",
+        ),
+    )
+}
