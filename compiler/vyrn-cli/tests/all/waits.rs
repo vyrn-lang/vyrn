@@ -734,14 +734,14 @@ fn a_group_with_no_room_traps_at_its_making() {
 }
 
 /// A group looks at the tasks that run and not at those that returned: four times the tasks
-/// take less than eight times as long, where a look at every task takes sixteen.
+/// cost about four times the steps, where a look at every task costs sixteen.
 #[test]
 fn a_group_costs_the_same_for_each_task() {
     let dir = scratch("waits-group");
     let path = dir.join("grows.vyrn");
     let src = r#"import { sleep, Group } from "std/task"
+import { args } from "std/env"
 import { print } from "std/io"
-import { monotonic } from "std/time"
 import { Duration } from "std/time/duration"
 
 fn one(i: Int64) -> Int64 {
@@ -749,40 +749,39 @@ fn one(i: Int64) -> Int64 {
     return i
 }
 
-fn best(n: Int64) -> Duration {
-    let mut least = Duration.hours(1)
-    for _ in 0..5 {
-        let from = monotonic()
-        let mut g: Group<Int64> = Group.atMost(8)
-        for i in 0..n {
-            await g.room()
-            g.add(fork one(i))
-        }
-        let mut sum = 0
-        for i in await g.join() {
-            sum += i
-        }
-        let took = monotonic() - from
-        if sum != n * (n - 1) / 2 {
-            print("the results of \{n} tasks add up to \{sum}")
-        }
-        least = if took < least { took } else { least }
-    }
-    return least
-}
-
 fn main() -> Int64 {
-    let small = await best(2000)
-    let big = await best(8000)
-    if big > small * 8 {
-        print("\{small}, then \{big} for four times the tasks")
+    let n = Int64.parse(args()[0]) ?? 0
+    let mut g: Group<Int64> = Group.atMost(8)
+    for i in 0..n {
+        await g.room()
+        g.add(fork one(i))
     }
+    let mut sum = 0
+    for i in await g.join() {
+        sum += i
+    }
+    print("\{sum == n * (n - 1) / 2}")
     return 0
 }
 "#;
     std::fs::write(&path, src).expect("write");
-    let out = vyrn().arg("run").arg(&path).output().expect("run vyrn run");
-    assert_eq!(say(&out), "exit Some(0)\n");
+    let steps = |n: &str| -> u64 {
+        let fuel = dir.join(n);
+        let mut c = vyrn();
+        c.arg("run").arg(&path).arg(n).env("VYRN_FUEL", &fuel);
+        assert_eq!(
+            say(&c.output().expect("run vyrn run")),
+            "exit Some(0)\ntrue\n"
+        );
+        let said = std::fs::read_to_string(&fuel).expect("the fuel");
+        let (_, spent) = said.trim().rsplit_once('\t').expect("a name and a number");
+        spent.parse().expect("a number")
+    };
+    let (small, big) = (steps("1000"), steps("4000"));
+    assert!(
+        big < small * 5,
+        "{small} steps, then {big} for four times the tasks"
+    );
 }
 
 /// A program that waits shows what it printed before, though its output is a pipe: this one
