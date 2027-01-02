@@ -270,6 +270,18 @@ projection `{name}` returns a value, not a place: a `read`/`modify` result must 
 
 [Example](../compiler/vyrn-cli/tests/check/a_projection_must_yield_a_place_not_a_value.vyrn)
 
+## OwnProjectionOfProtocol
+
+`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax reads it; declare it in `impl {protocol} for {ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
+
+## OwnProjectionWrites
+
+`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; a place that a program writes is `atSet` of an `impl IndexStore for {ty}`
+
+[Example](../compiler/vyrn-cli/tests/check/a_projection_of_a_type_only_reads_a_part.vyrn)
+
 ## OptionalProjectionSugarName
 
 `{name}` is dispatched by sugar that consumes a place unconditionally: an optional projection needs a name of its own. An index that may miss returns the entry of a map it holds: `return self.m[k]`
@@ -919,6 +931,12 @@ map values must share a type: expected {val_ty}, found {vt}
 a lambda `x -> ..` needs a function type from context: pass it to a `fn`-typed parameter, or write its parameter types (e.g. `let f = (x: Int64) -> x * 2`)
 
 [Example](../compiler/vyrn-cli/tests/check/a_lambda_writes_its_parameter_types.vyrn)
+
+## GenericNeedsFnType
+
+`{name}` is generic, and nothing here says which types it takes: pass it to a `fn`-typed parameter, or annotate the binding (e.g. `let f: fn(Int64) -> Int64 = {name}`)
+
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_needs_a_function_type_to_be_a_value.vyrn)
 
 ## LambdaParamType
 
@@ -1791,9 +1809,9 @@ this lambda takes {got} parameter(s), but the expected function type `{exp}` tak
 
 ## GenericFnValue
 
-`{name}` is generic and cannot be used as a function value in v1
+`{name}` is generic and has a parameter that is a function, is not `read` or has a `where` clause, so it cannot be used as a function value
 
-[Example](../compiler/vyrn-cli/tests/check/a_generic_function_is_not_a_function_value.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/a_generic_function_that_keeps_its_argument_is_no_function_value.vyrn)
 
 ## ExternFnValue
 
@@ -3289,37 +3307,67 @@ an `extern fn` takes no `export to`: the JS host imports it, not a module
 
 ## ForeignExport
 
-a C declaration cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it
+a declaration of another language cannot be exported: the module that declares it holds what the program trusts about the library. Export a function that calls it, or give a type an `extern "name" impl`, which says that the library ends its values
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_export.vyrn)
 
+## ForeignImpl
+
+`extern impl` of `{of}`, which is no type of a library: declare `extern "name" type {of}` in this module
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
+
 ## ForeignParamType
 
-C function `{func}` parameter `{param}` has type {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or floats, a C type of this module and an Option of one)
+foreign function `{func}` parameter `{param}` has type {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an Array of integers or floats, a foreign type of this module, an Option of one, a foreign record of this module, an Array of one, and a function that takes these, an Option only of a foreign type, and returns a number, a Bool, a String or nothing)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_impl.vyrn)
+
+## ForeignFieldType
+
+record `{record}` of another language has the field `{field}` of type {ty}, which has no form there (allowed: integers, Float64, Float32, Bool, a fixed array of these such as Array<Float32, 4>, and a record that is declared the same way above this one)
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
+
+## ForeignFieldRule
+
+the field `{field}` of `{record}` has a rule, and a record of another language can have none: the library can write any value there. Check the value where the program uses it
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
 
 ## ForeignReturnType
 
-C function `{func}` returns {ty}, which has no C form (allowed: integers, Float64, Float32, Bool, String, Array<UInt8>, a C type of this module, an Option of the last three, and nothing)
+foreign function `{func}` returns {ty}, which has no form in another language (allowed: integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of this module, a foreign record of this module, an Array of one, an Option or a Result of these, and nothing)
 
-[Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_record.vyrn)
+
+## ForeignEffects
+
+foreign function `{func}` has an `effects` clause other than `effects waits`, which makes the call on another thread: what else a library does, nothing can check
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_waits.vyrn)
+
+## ForeignWaitsFunction
+
+foreign function `{func}` has `effects waits`, so another thread makes its call, and no other thread may run the function that `{param}` lends. Leave out the clause, or the parameter
+
+[Example](../compiler/vyrn-cli/tests/check/row_foreign_waits.vyrn)
 
 ## ForeignModify
 
-C function `{func}` parameter `{param}` may not be `modify` of {ty}: C has no way to replace a String. Take `modify Array<UInt8>`, a buffer C fills
+foreign function `{func}` parameter `{param}` may not be `modify` of {ty}: the library has no way to replace a String. Take `modify Array<UInt8>`, a buffer it fills
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
 
 ## ForeignConsume
 
-C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for the call and does not free them
+foreign function `{func}` parameter `{param}` may not be `consume`: the library borrows the bytes for the call and does not free them
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_signature.vyrn)
 
 ## ForeignLibrary
 
-no C library `{library}`: name it under `c` in vyrn.json, with the headers that declare it
+no library `{library}`: name it under `libraries` in vyrn.json, with `by`, the module that builds it
 
 [Example](../compiler/vyrn-cli/tests/check/row_foreign_library.vyrn)
 
@@ -3331,7 +3379,7 @@ an annotation sits on a `type` declaration, a field, a variant, a function, a pa
 
 ## ParamDefault
 
-only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a protocol's member and an impl of one take every argument
+only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument
 
 [Example](../compiler/vyrn-cli/tests/check/a_default_needs_a_function_with_a_body.vyrn)
 
@@ -4421,7 +4469,7 @@ this lambda returns {t}, but `{callee}` expects it to return {r}
 
 ## GenericFnArg
 
-`{vn}` is generic and cannot be passed as a function value in v1
+`{vn}` is generic and has a parameter that is a function, is not `read` or has a `where` clause, so it cannot be passed as a function value
 
 [Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
 

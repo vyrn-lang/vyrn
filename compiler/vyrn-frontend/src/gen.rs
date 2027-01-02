@@ -267,10 +267,11 @@ fn reindented(rope: &Rope, indent: &str) -> Vec<Span> {
     out
 }
 
-/// Returns `s` as a `Name` span, or why it is not one: a `Name` is one
-/// non-keyword Vyrn identifier.
+/// Returns `s` as a `Name` span, or why it is not one: a `Name` is one Vyrn identifier or
+/// reserved word. A reserved word names a field alone, so the parse of the generated code
+/// refuses it anywhere else.
 pub fn name_span(s: &str) -> Result<Span, String> {
-    match is_bare_identifier(s) {
+    match is_field_name(s) {
         true => Ok(Span::data(s.to_string())),
         false => Err(format!("`name` needs one identifier, and {s:?} is not one")),
     }
@@ -475,16 +476,26 @@ pub(crate) fn escape_string_literal(s: &str) -> String {
     out
 }
 
-/// Returns whether `s` is one non-keyword Vyrn identifier, decided by the
-/// lexer.
+/// Returns whether `s` is one Vyrn identifier and no reserved word, decided by the lexer.
 pub(crate) fn is_bare_identifier(s: &str) -> bool {
-    match crate::lexer::lex(s) {
-        Ok(toks) => {
-            matches!(toks.first().map(|t| &t.tok), Some(crate::lexer::Tok::Ident(n)) if n == s)
-                && toks.len() == 2 // the identifier, then EOF
-        }
-        Err(_) => false,
-    }
+    matches!(one_word(s), Some(crate::lexer::Tok::Ident(_)))
+}
+
+/// Returns whether `s` is one Vyrn identifier or reserved word, which names a field.
+pub(crate) fn is_field_name(s: &str) -> bool {
+    one_word(s).is_some()
+}
+
+/// The token of `s` where it is one word and nothing else.
+fn one_word(s: &str) -> Option<crate::lexer::Tok> {
+    use crate::lexer::Tok;
+    let mut toks = crate::lexer::lex(s).ok()?;
+    let spelled = match &toks[0].tok {
+        Tok::Ident(n) => n == s,
+        t => t.keyword_text() == Some(s),
+    };
+    // The word, and then `Eof`.
+    (spelled && toks.len() == 2).then(|| toks.swap_remove(0).tok)
 }
 
 /// What a structured builtin answers: an array of the record `of`, one row after
@@ -1326,7 +1337,18 @@ fn answer(
     engine: Option<&GenEngine>,
     linker: Option<crate::symbols::Linker<'_>>,
 ) -> Result<String, Unanswered> {
-    let (key, name) = declared(program, g);
+    written_by(program, declared(program, g), arg, memo, engine, linker)
+}
+
+/// What the `gen fn` `name` of the module `key` writes for `arg`, as [`answer`] says.
+fn written_by(
+    program: &Program,
+    (key, name): (&str, &str),
+    arg: &Expr,
+    memo: bool,
+    engine: Option<&GenEngine>,
+    linker: Option<crate::symbols::Linker<'_>>,
+) -> Result<String, Unanswered> {
     let Some((_, opts, resolver)) = linker else {
         return Err(Unanswered::Failed(format!(
             "cannot run the generator `{name}`: no load links its module"
@@ -1433,6 +1455,29 @@ pub fn translate(
     let digit = |b: u8| char::from(b).to_digit(16).ok_or_else(bad);
     let byte = |c: &[u8]| Ok((digit(c[0])? << 4 | digit(*c.get(1).ok_or_else(bad)?)?) as u8);
     hex.chunks(2).map(byte).collect()
+}
+
+/// What the `gen fn library` of the module `by`, a specifier written in `importer`, answers for
+/// `lib`, a `ForeignLibrary` of `std/foreign`.
+///
+/// # Errors
+///
+/// Why the module did not run.
+pub fn foreign_library(
+    program: &Program,
+    (by, importer): (&str, &str),
+    lib: &Expr,
+    engine: Option<&GenEngine>,
+    linker: crate::symbols::Linker<'_>,
+) -> Result<String, String> {
+    let key = crate::loader::resolve_spec(by, importer, linker.1)?;
+    (linker.2.read(&key))
+        .map_err(|e| format!("`by` in {importer} names `{by}`, which cannot be read: {e}"))?;
+    let to = (key.as_str(), "library");
+    written_by(program, to, lib, true, engine, Some(linker)).map_err(|f| match f {
+        Unanswered::Refused(d) => d.render(),
+        Unanswered::Failed(why) => format!("its module `{by}`: {why}"),
+    })
 }
 
 /// The module key and the declared name of the generator `program` links as

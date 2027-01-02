@@ -144,6 +144,7 @@ pub fn constructors(types: &[TypeDecl], asked: &QuickSet<String>) -> Vec<Functio
             let field = |p: &Param| Field {
                 name: p.name.to_string(),
                 ty: p.ty.clone(),
+                placed: false,
             };
             let over = Type::Record(f.params.iter().map(field).collect());
             (f, solved_params(decl, &over))
@@ -295,6 +296,7 @@ pub(crate) fn refinement(
         sum: None,
         limit: None,
         released: false,
+        library: None,
         name,
         exported: false,
         export_to: Default::default(),

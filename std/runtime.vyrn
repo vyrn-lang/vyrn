@@ -8,7 +8,7 @@
 /// carries a `V` (`readFileV` for `readFile`), because the builtin's name is
 /// reserved.
 
-export module to "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
+export module to "std/runtime/foreign", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
 
 import { Addr, UAddr } from "std/runtime/address"
 import {

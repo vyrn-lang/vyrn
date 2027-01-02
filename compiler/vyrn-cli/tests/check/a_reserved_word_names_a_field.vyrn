@@ -1,0 +1,54 @@
+import { assertEq } from "std/assert"
+
+type Accessor = {
+    export type: String where value.byteLength > 0,
+    count: Int64,
+    match: Option<Int64>,
+    export: Bool,
+    self: Bool,
+}
+
+type Circle = { type: "circle", r: Int64 }
+
+type Square = { type: "square", side: Int64 }
+
+type Shape = Circle | Square
+
+fn given() -> Accessor {
+    return Accessor { type: "VEC3", count: 3, match: Some(2), export: true, self: false }
+}
+
+test "it is built, read, written and matched as any field is" {
+    let mut a = given()
+    a.self = true
+    a.match = None
+    let Accessor { type: kind, count } = a
+    assertEq("\{kind} \{count} \{a.type.byteLength} \{a.self}", "VEC3 3 4 true")
+    assertEq(a.match ?? 7, 7)
+}
+
+test "JSON, its issues and its schema have the name" {
+    let text = """{"type":"VEC3","count":3,"match":2,"export":true,"self":false}"""
+    assertEq(toJson(given()), text)
+    match fromJson<Accessor>(text) {
+        Valid(a) => assertEq(a.type, "VEC3"),
+        Invalid(_) => assertEq("refused", ""),
+    }
+    match fromJson<Accessor>("""{"type":"","count":3,"export":true}""") {
+        Valid(_) => assertEq("read", ""),
+        Invalid(issues) => {
+            assertEq(issues[0].path, "type")
+            assertEq(issues[1].path, "self")
+        }
+    }
+    assertEq(jsonSchema<Circle>().contains("\"type\":{\"const\":\"circle\"}"), true)
+}
+
+test "it tells the records of a union apart" {
+    let shape: Shape = Square { type: "square", side: 2 }
+    assertEq(toJson(shape), """{"type":"square","side":2}""")
+    match fromJson<Shape>("""{"type":"circle","r":5}""") {
+        Valid(read) => assertEq(toJson(read), """{"type":"circle","r":5}"""),
+        Invalid(_) => assertEq("refused", ""),
+    }
+}

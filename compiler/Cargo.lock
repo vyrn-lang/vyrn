@@ -1298,6 +1298,7 @@ version = "0.1.0-indev"
 dependencies = [
  "cc",
  "mimalloc",
+ "object",
  "rustls",
  "rustls-ffi",
  "rustyline",

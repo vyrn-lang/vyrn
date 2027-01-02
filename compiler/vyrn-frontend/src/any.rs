@@ -279,6 +279,7 @@ pub(crate) fn close(program: &mut Program, entries: &[Entry]) -> Result<bool, Ve
         let value = Field {
             name: VALUE.into(),
             ty: (*ty).clone(),
+            placed: false,
         };
         program
             .type_decls

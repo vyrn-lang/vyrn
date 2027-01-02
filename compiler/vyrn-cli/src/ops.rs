@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::poll::{poll, For, Waker, Watch};
@@ -36,6 +36,9 @@ pub struct Net {
     tls: Clients,
     /// The TLS sessions the module holds.
     sessions: Sessions,
+    /// How many foreign libraries work, which may use the module's memory, and what says
+    /// that one ended.
+    libraries: Arc<(Mutex<usize>, Condvar)>,
 }
 
 /// An operation that waits for its socket, or until a time.
@@ -118,6 +121,16 @@ impl Bell {
 /// An operation that blocks, to run on a thread of its own.
 pub type Job = Box<dyn FnOnce(&Abort) -> Vec<u8> + Send>;
 
+/// The work of one library, which [`Net::join_libraries`] waits for. A panic ends it too.
+struct Works(Arc<(Mutex<usize>, Condvar)>);
+
+impl Drop for Works {
+    fn drop(&mut self) {
+        *vyrn_frontend::session::locked(&self.0 .0) -= 1;
+        self.0 .1.notify_all();
+    }
+}
+
 /// The operations that block and that no thread took yet, and how many threads will look
 /// for one: a thread ends only where it finds none.
 #[derive(Default)]
@@ -152,6 +165,7 @@ impl Net {
             rung: false,
             tls: Clients::new(test_roots),
             sessions: Sessions::default(),
+            libraries: Arc::default(),
         }
     }
 
@@ -182,12 +196,15 @@ impl Net {
         self.begin(id, Step::Done(reply, Undo::Tls(session)));
     }
 
-    /// Waits for the work of a C library that `request` names as operation `id`.
+    /// Waits for the work of a foreign library that `request` names as operation `id`.
     pub fn foreign(&mut self, id: i64, request: Vec<u8>) {
+        *vyrn_frontend::session::locked(&self.libraries.0) += 1;
+        let works = Works(Arc::clone(&self.libraries));
         self.run(
             id,
             Box::new(move |_| {
-                crate::clib::wait(&request);
+                let _works = works;
+                crate::foreign::wait(&request);
                 Vec::new()
             }),
         );
@@ -242,6 +259,16 @@ impl Net {
     fn unpark(&mut self, k: usize) -> Parked {
         self.watched.swap_remove(k + 1);
         self.parked.swap_remove(k)
+    }
+
+    /// Waits until no library works for the module. Nothing can stop one, so its work ends before
+    /// the module's memory does.
+    pub fn join_libraries(&mut self) {
+        let (working, ended) = &*self.libraries;
+        let mut n = vyrn_frontend::session::locked(working);
+        while *n > 0 {
+            n = ended.wait(n).unwrap_or_else(PoisonError::into_inner);
+        }
     }
 
     /// Runs `job` as operation `id` on a new thread, or on the next one that is free where

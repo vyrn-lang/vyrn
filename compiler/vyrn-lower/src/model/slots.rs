@@ -139,6 +139,7 @@ fn flat(fields: &[Field], types: &Types, prefix: &str, out: &mut Vec<Field>) -> 
             _ if bounds(&f.ty).is_some() || inner_elem(&f.ty).is_some() => out.push(Field {
                 name,
                 ty: f.ty.clone(),
+                placed: false,
             }),
             Some(fs) if out.len() + fs.len() < WIDE => flat(&fs, types, &format!("{name}."), out)?,
             Some(_) => return Err("a record of more fields than a clause numbers"),
@@ -147,6 +148,7 @@ fn flat(fields: &[Field], types: &Types, prefix: &str, out: &mut Vec<Field>) -> 
             None => out.push(Field {
                 name,
                 ty: f.ty.clone(),
+                placed: false,
             }),
         }
     }
@@ -264,6 +266,7 @@ fn kind_of(ty: &Type, types: &Types, next: &mut usize) -> Result<Kind, Unfit> {
                             Some(Field {
                                 name: f.name.clone(),
                                 ty: at(&f.ty)?,
+                                placed: f.placed,
                             })
                         })
                         .collect::<Option<_>>()

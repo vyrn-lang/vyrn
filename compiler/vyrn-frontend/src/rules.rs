@@ -431,6 +431,12 @@ rules! {
         "projection `{name}` returns a value, not a place: a `read`/`modify` \
         result must be a field or element of `self`; a projection that \
         computes a new value is an ordinary `fn` returning `-> T`";
+    OwnProjectionOfProtocol { ty, name, protocol }
+        "`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax \
+        reads it; declare it in `impl {protocol} for {ty}`";
+    OwnProjectionWrites { ty, name }
+        "`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; \
+        a place that a program writes is `atSet` of an `impl IndexStore for {ty}`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
         an optional projection needs a name of its own. An index that may miss \
@@ -674,6 +680,10 @@ rules! {
         "a lambda `x -> ..` needs a function type from context: \
         pass it to a `fn`-typed parameter, or write its parameter types \
         (e.g. `let f = (x: Int64) -> x * 2`)";
+    GenericNeedsFnType { name }
+        "`{name}` is generic, and nothing here says which types it takes: pass it to a \
+        `fn`-typed parameter, or annotate the binding \
+        (e.g. `let f: fn(Int64) -> Int64 = {name}`)";
     LambdaParamType { name, t, pty }
         "the lambda writes `{name}: {t}`, but the function type it is used as passes {pty}";
     RecordFailsPredicate { name, pred } "`{name} {{ .. }}` violates `where {pred}`";
@@ -988,8 +998,8 @@ rules! {
         here, so there is no signature to check `{name}` against. Annotate the \
         binding with a type that names `{first}`";
     GenericFnValue { name }
-        "`{name}` is generic and cannot be used as a function \
-        value in v1";
+        "`{name}` is generic and has a parameter that is a function, is not `read` or has a \
+        `where` clause, so it cannot be used as a function value";
     ExternFnValue {}
         "an `extern` function cannot be used as a function \
         value: the host boundary dispatches by name";
@@ -1651,31 +1661,52 @@ rules! {
     ExportToExtern {}
         "an `extern fn` takes no `export to`: the JS host imports it, not a module";
     ForeignExport {}
-        "a C declaration cannot be exported: the module that declares it holds what the \
-        program trusts about the library. Export a function that calls it";
+        "a declaration of another language cannot be exported: the module that declares it holds what the \
+        program trusts about the library. Export a function that calls it, or give a type an \
+        `extern \"name\" impl`, which says that the library ends its values";
+    ForeignImpl { of }
+        "`extern impl` of `{of}`, which is no type of a library: declare `extern \"name\" type {of}` in \
+        this module";
     ForeignParamType { func, param, ty }
-        "C function `{func}` parameter `{param}` has type {ty}, which has no C form (allowed: \
-        integers, Float64, Float32, Bool, String, Option<String>, an Array of integers or \
-        floats, a C type of this module and an Option of one)";
+        "foreign function `{func}` parameter `{param}` has type {ty}, which has no form in \
+        another language (allowed: integers, Float64, Float32, Bool, String, an Option of these, an \
+        Array of integers or floats, a foreign type of this module, an Option of one, a foreign \
+        record of this module, an Array of one, and a function that takes these, an Option \
+        only of a foreign type, and returns a number, a Bool, a String or nothing)";
+    ForeignFieldType { record, field, ty }
+        "record `{record}` of another language has the field `{field}` of type {ty}, which has no \
+        form there (allowed: integers, Float64, Float32, Bool, a fixed array of these such as \
+        Array<Float32, 4>, and a record that is declared the same way above this one)";
+    ForeignFieldRule { record, field }
+        "the field `{field}` of `{record}` has a rule, and a record of another language can have \
+        none: the library can write any value there. Check the value where the program uses it";
     ForeignReturnType { func, ty }
-        "C function `{func}` returns {ty}, which has no C form (allowed: integers, Float64, \
-        Float32, Bool, String, Array<UInt8>, a C type of this module, an Option of the last \
-        three, and nothing)";
+        "foreign function `{func}` returns {ty}, which has no form in another language (allowed: \
+        integers, Float64, Float32, Bool, String, an Array of integers or floats, a foreign type of \
+        this module, a foreign record of this module, an Array of one, an Option or a Result of \
+        these, and nothing)";
+    ForeignEffects { func }
+        "foreign function `{func}` has an `effects` clause other than `effects waits`, which makes \
+        the call on another thread: what else a library does, nothing can check";
+    ForeignWaitsFunction { func, param }
+        "foreign function `{func}` has `effects waits`, so another thread makes its call, and no \
+        other thread may run the function that `{param}` lends. Leave out the clause, or the \
+        parameter";
     ForeignModify { func, param, ty }
-        "C function `{func}` parameter `{param}` may not be `modify` of {ty}: C has no way to \
-        replace a String. Take `modify Array<UInt8>`, a buffer C fills";
+        "foreign function `{func}` parameter `{param}` may not be `modify` of {ty}: the \
+        library has no way to replace a String. Take `modify Array<UInt8>`, a buffer it fills";
     ForeignConsume { func, param }
-        "C function `{func}` parameter `{param}` may not be `consume`: C borrows the bytes for \
-        the call and does not free them";
+        "foreign function `{func}` parameter `{param}` may not be `consume`: the library \
+        borrows the bytes for the call and does not free them";
     ForeignLibrary { library }
-        "no C library `{library}`: name it under `c` in vyrn.json, with the headers that \
-        declare it";
+        "no library `{library}`: name it under `libraries` in vyrn.json, with `by`, the module \
+        that builds it";
     AnnotationTarget {}
         "an annotation sits on a `type` declaration, a field, a variant, a function, \
         a parameter of one or a `test`";
     ParamDefault {}
         "only a function with a body gives a parameter a default: an `extern fn`, an \
-        `intrinsic fn`, a protocol's member and an impl of one take every argument";
+        `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";
@@ -2127,7 +2158,9 @@ rules! {
         {want}";
     ValueParam { owner, a, callee, b }
         "{owner} expects a {a} argument, but `{callee}` will pass it {b}";
-    GenericFnArg { vn } "`{vn}` is generic and cannot be passed as a function value in v1";
+    GenericFnArg { vn }
+        "`{vn}` is generic and has a parameter that is a function, is not `read` or has a \
+        `where` clause, so it cannot be passed as a function value";
     FnArity { vn, got, callee, n, want }
         "`{vn}` takes {got} argument(s), but `{callee}` argument {n} expects a {want}-argument \
         function";

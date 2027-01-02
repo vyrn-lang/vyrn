@@ -461,6 +461,9 @@ type Run = {
     state: Int32,
     watch: Int64,
     outer: Int64,
+    /// Whether it waits for what nothing can stop (`holdOn`), and whether it was cancelled there.
+    holding: Bool,
+    stopping: Bool,
 }
 
 /// An operation a task waits on: its id, the task, what the wake delivered (a
@@ -652,6 +655,8 @@ fn taskBegin(root: Int32, host: Int64) -> Int64 {
         state: 2,
         watch: 0,
         outer: 0,
+        holding: false,
+        stopping: false,
     })
     running = started
     return was
@@ -676,6 +681,8 @@ fn taskFork(root: Int32, block: Addr) -> Int64 {
         state: 2,
         watch: 0,
         outer: cancelling,
+        holding: false,
+        stopping: false,
     })
     cancelling = 0
     running = started
@@ -743,17 +750,44 @@ fn forget(id: Int64) {
 /// releases may change module state, so the caller has waited (`ownStep`).
 fn stop(id: Int64) {
     let i = taskAt(id)
-    if i == runs.length || runs[i].state != 2 {
+    if i == runs.length || runs[i].state != 2 || held(i) {
         return
     }
     let was = cancelBegin(id)
     cancelEnd(id, was, hostResume(runs[i].root, runs[i].frame))
 }
 
+/// Whether the task at `i` waits for what nothing can stop. Its cancellation then ends it at
+/// `letGo`.
+fn held(i: Int64) -> Bool {
+    if runs[i].holding { runs[i].stopping = true }
+    return runs[i].holding
+}
+
+/// From here to `letGo`, a cancellation of the running task waits. One that runs ends it here.
+export to "std/runtime/foreign-work" fn holdOn() {
+    if cancelling > 0 {
+        await cancelled()
+    }
+    let i = taskAt(running)
+    if i < runs.length { runs[i].holding = true }
+}
+
+/// Ends what `holdOn` began, and the running task if it was cancelled since.
+export to "std/runtime/foreign-work" fn letGo() {
+    let i = taskAt(running)
+    if i < runs.length {
+        runs[i].holding = false
+        if runs[i].stopping {
+            await cancelled()
+        }
+    }
+}
+
 /// `stop` for a caller that may not have waited.
 fn stopNow(id: Int64) {
     let i = taskAt(id)
-    if i == runs.length || runs[i].state != 2 {
+    if i == runs.length || runs[i].state != 2 || held(i) {
         return
     }
     let was = cancelBegin(id)

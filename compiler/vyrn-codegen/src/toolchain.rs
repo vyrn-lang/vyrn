@@ -179,8 +179,8 @@ pub struct Wasm2c {
     pub version: String,
     /// `include/`, where `wasm-rt.h` is.
     pub include: PathBuf,
-    /// `share/wabt/wasm2c/`: `wasm-rt-impl.h`, `wasm-rt-impl.c` and
-    /// `wasm-rt-mem-impl.c`, compiled into every binary the route links.
+    /// `share/wabt/wasm2c/`: `wasm-rt-impl.h` and
+    /// `wasm-rt-impl.c`, compiled into every binary the route links.
     pub runtime: PathBuf,
     pub why: &'static str,
 }
@@ -283,7 +283,7 @@ pub const WASI_PROCESS_C: &str = concat!(
     include_str!("wasi_process.c")
 );
 
-/// The waits for the work of a C library, which a module that imports `vyrn_wait.foreign` links
+/// The waits for the work of a foreign library, which a module that imports `vyrn_wait.foreign` links
 /// beside the host.
 pub const WASI_FOREIGN_C: &str =
     concat!(include_str!("wasi_ops.h"), include_str!("wasi_foreign.c"));
@@ -322,14 +322,16 @@ const FOREIGN_CALLS_MARKER: &str = "/*@VYRN_FOREIGN_CALLS@*/";
 /// `extern` has no `vyrn` import (`Module::sweep`). `VYRN_WAKE` is defined when
 /// the module exports `__vyrn_wake`, a program that waits.
 ///
-/// `foreign` are the module's C functions ([`crate::cglue`]), in order: each of
+/// `foreign` are the module's C functions ([`crate::foreign`]), in order: each of
 /// their imports calls its function on the instance's memory, and a call that
 /// cannot be made ends the program as a trap does.
-pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
+pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::foreign::Row]) -> String {
     let mut stubs = String::new();
     let mut instantiate = String::from("(inst)");
     let mut wakes = false;
     let mut calls = String::new();
+    // The functions of the program that it lends to a library, each with its number.
+    let mut lent = String::new();
     for line in w2c_header.lines() {
         let line = line.trim();
         if !line.ends_with(");") {
@@ -348,7 +350,12 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             continue;
         }
         wakes |= sym == "w2c_prog_0x5F_vyrn_wake";
-        if let Some(mangled) = sym.strip_prefix("w2c_vyrn__c_") {
+        if let Some(k) = sym.strip_prefix("w2c_prog_0x5F_vyrn_callback_") {
+            lent.push_str(&format!(
+                "    if (number == {k}) return (const void*){sym};\n"
+            ));
+        }
+        if let Some(mangled) = sym.strip_prefix("w2c_vyrn__foreign_") {
             let name = demangle_w2c(mangled);
             if let Some(k) = foreign.iter().position(|r| r.import == name) {
                 calls.push_str(&foreign_call(ret, sym, inner, k));
@@ -384,11 +391,8 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             stubs.push_str(&format!("    (void)a{i};\n"));
         }
         stubs.push_str(&format!(
-            "    fputs({:?}, stderr);\n    exit(1);\n",
-            format!(
-                "error: {}\n",
-                vyrn_frontend::trap::extern_unavailable(&name)
-            )
+            "    stop({:?});\n",
+            vyrn_frontend::trap::extern_unavailable(&name)
         ));
         if ret != "void" {
             stubs.push_str("    return 0;\n");
@@ -415,14 +419,23 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
             block.push_str("#define VYRN_TURNS 1\n");
         }
     }
+    if !stubs.is_empty() || !calls.is_empty() {
+        // `stop` ends the program because of `why`, as a check that fails does.
+        block.push_str("#define VYRN_STOPS 1\nstatic void stop(const char* why);\n");
+    }
     if !stubs.is_empty() {
         block.push_str("struct w2c_vyrn {\n    int unused;\n};\nstatic struct w2c_vyrn g_vyrn;\n");
         block.push_str(&stubs);
     }
     if !calls.is_empty() {
         block.push_str(
-            "#define VYRN_C 1\nstruct w2c_vyrn__c {\n    int unused;\n};\nstatic struct w2c_vyrn__c g_vyrn__c;\n",
+            "#define VYRN_FOREIGN 1\nstruct w2c_vyrn__foreign {\n    int unused;\n};\nstatic struct w2c_vyrn__foreign g_vyrn__foreign;\n\
+             void vyrn_stop(const char* why) {\n    stop(why);\n}\n",
         );
+        calls.push_str(&format!(
+            "const void* vyrn_callback(uint64_t number, void** program) {{\n    \
+             *program = &g_inst;\n{lent}    return NULL;\n}}\n"
+        ));
     }
     // The stack pointer is an address.
     let guest = match w2c_header.contains("u64* w2c_prog_0x5F_stack_pointer(") {
@@ -439,36 +452,33 @@ pub fn wasi_host_c(w2c_header: &str, foreign: &[crate::cglue::Row]) -> String {
         )
 }
 
-/// The import `sym` of the C function at `k` of the module's rows, on the memory of the
-/// instance that calls it. One thread at a time is in a library.
+/// The import `sym` of the foreign function at `k` of the module's rows, on the memory of the
+/// instance that calls it. The library's function takes each whole argument as 64 bits.
 fn foreign_call(ret: &str, sym: &str, params: &str, k: usize) -> String {
-    use std::fmt::Write;
-    let f = crate::cglue::symbol(k);
-    let mut c = format!("const char* {f}(unsigned char*, uint64_t*);\n{ret} {sym}(");
+    let f = crate::foreign::symbol(k);
     let types: Vec<&str> = params.split(',').map(str::trim).collect();
+    let (mut own, mut theirs, mut given) = (String::new(), String::new(), String::new());
     for (i, t) in types.iter().enumerate() {
-        let _ = write!(c, "{}{t} a{i}", if i == 0 { "" } else { ", " });
+        own += &format!("{}{t} a{i}", if i == 0 { "" } else { ", " });
+        if i > 0 {
+            let wide = if t.starts_with('f') { t } else { "u64" };
+            theirs += &format!(", {wide}");
+            given += &format!(", a{i}");
+        }
     }
-    let _ = write!(c, ") {{\n    (void)a0;\n    uint64_t s[{}];\n", types.len());
-    for (i, t) in types.iter().enumerate().skip(1) {
-        let _ = match *t {
-            "f32" | "f64" => writeln!(c, "    memcpy(&s[{}], &a{i}, sizeof a{i});", i - 1),
-            _ => writeln!(c, "    s[{}] = a{i};", i - 1),
-        };
-    }
-    let _ = writeln!(
-        c,
-        "    const char* e = {f}(enter_c(), s);\n    leave_c();\n    if (e) {{\n        \
-         fprintf(stderr, \"error: %s\\n\", e);\n        exit(1);\n    }}"
-    );
-    let _ = match ret {
-        "void" => Ok(()),
-        _ => writeln!(
-            c,
-            "    {ret} r;\n    memcpy(&r, s, sizeof r);\n    return r;"
+    let (back, r, result) = match ret {
+        "void" => ("u64", "", String::new()),
+        t => (
+            if t.starts_with('f') { t } else { "u64" },
+            "u64 r = ",
+            format!("    return ({t})r;\n"),
         ),
     };
-    c + "}\n"
+    let r = r.replace("u64", back);
+    format!(
+        "{back} {f}(unsigned char*{theirs});\n{ret} {sym}({own}) {{\n    (void)a0;\n    \
+         {r}{f}(enter_c(){given});\n    leave_c();\n{result}}}\n"
+    )
 }
 
 /// Returns `w2c_c`, the C wasm2c wrote, with every function that returns
@@ -697,12 +707,12 @@ mod tests {
         assert!(some.contains("void w2c_vyrn_jsLog(struct w2c_vyrn* a0, u32 a1, u64 a2) {"));
         assert!(some.contains("f64 w2c_vyrn_jsNow(struct w2c_vyrn* a0) {"));
         // Only the non-void stub returns.
-        assert!(some.contains("error: extern `jsNow` is not available on this target\\n"));
+        assert!(some.contains("stop(\"extern `jsNow` is not available on this target\");"));
         assert!(
-            some.contains("    exit(1);\n    return 0;\n}"),
+            some.contains(" target\");\n    return 0;\n}"),
             "f64 returns"
         );
-        assert!(some.contains("    exit(1);\n}"), "void does not");
+        assert!(some.contains(" target\");\n}"), "void does not");
         // A forward declaration is not a prototype and must not become a stub.
         assert!(!some.contains("struct w2c_vyrn; {"));
     }

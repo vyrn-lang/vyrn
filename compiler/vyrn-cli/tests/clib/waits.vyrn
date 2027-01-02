@@ -1,0 +1,26 @@
+/// A call of C on another thread, `effects waits`.
+
+import { print } from "std/io"
+import { both, sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+extern "shapes" fn open_gate()
+extern "shapes" fn gate_total(xs: Array<Float64>) -> Float64 effects waits
+extern "shapes" fn scale(xs: modify Array<Int32>) effects waits
+extern "text" fn strstr(text: String, part: String) -> Option<String> effects waits
+
+fn opens() -> Int64 {
+    await sleep(Duration.millis(1))
+    print("another task runs")
+    open_gate()
+    return 1
+}
+
+fn main() -> Int64 {
+    let got = await both(fork gate_total([1.5, 2.5]), fork opens())
+    print(got.first)
+    let mut xs: Array<Int32> = [1, 2]
+    await scale(xs)
+    print("\{xs} \{await strstr("hello world", "wor") ?? "none"} \{await strstr("a", "b") ?? "none"}")
+    return 0
+}

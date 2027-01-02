@@ -761,7 +761,7 @@ fn addPair(a: Int64, b: Int64) -> Int64 {
 fn byteCount(s: String) -> Int64 {
     return s.byteLength
 }
-fn same<T>(t: T) -> T {
+fn same<T>(t: consume T) -> T {
     return t
 }
 fn slotLambdaArity() -> Int64 {

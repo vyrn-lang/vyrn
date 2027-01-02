@@ -594,7 +594,7 @@ fn a_user_import_of_std_mem_is_refused_with_or_without_a_declared_audience() {
         assert!(!out.status.success(), "{tag}: the primitives leaked");
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(
-            err.contains("`std/runtime/memory` may be imported only by `std/runtime`, `std/task`, `std/parallel`,"),
+            err.contains("`std/runtime/memory` may be imported only by `std/runtime`, `std/runtime/foreign`, `std/task`, `std/parallel`,"),
             "{tag}:\n{err}"
         );
     }
@@ -617,7 +617,7 @@ fn a_user_import_of_std_runtime_is_refused_in_the_namespace_form_too() {
     assert!(!out.status.success());
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(
-        err.contains("`std/runtime` may be imported only by `std/task`, `std/parallel`,"),
+        err.contains("`std/runtime` may be imported only by `std/runtime/foreign`, `std/task`, `std/parallel`,"),
         "{err}"
     );
 }
@@ -637,7 +637,7 @@ fn why_names_the_modules_std_mem_admits() {
     let text = String::from_utf8_lossy(&out.stdout);
     assert!(
         text.contains(
-            "audience: `std/runtime`, `std/task`, `std/parallel`, `std/allocators`, `std/parallel/turns`, named by its `export module to`"
+            "audience: `std/runtime`, `std/runtime/foreign`, `std/task`, `std/parallel`, `std/allocators`, `std/parallel/turns`, named by its `export module to`"
         ),
         "{text}"
     );

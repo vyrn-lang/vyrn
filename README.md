@@ -174,7 +174,7 @@ The install scripts above pick the archive for your machine from the newest rele
 
 - **Platforms:** Linux x86_64, Linux arm64, macOS arm64, Windows x86_64 and Windows arm64. On any other platform, build from source.
 - **Versions:** set `VYRN_VERSION=v0.1.0-indev` for a specific tag, and `VYRN_INSTALL_DIR` for another location. The [releases page](https://github.com/vyrn-lang/vyrn/releases) has every archive and its checksums.
-- **What needs what:** `run`, `check`, `test`, `fmt`, `doc` and `build` need only the archive. A project with C libraries of its own, debug symbols or another target also needs `clang` on `PATH`, and `vyrn build --clang` needs wabt's `wasm2c` and simde too, which `vyrn update --locked` fetches in a clone of this repository.
+- **What needs what:** `run`, `check`, `test`, `fmt`, `doc` and `build` need only the archive. A project with C libraries of its own, debug symbols or another target also needs `clang` on `PATH`, one with Rust crates needs Cargo, and `vyrn build --clang` needs wabt's `wasm2c` and simde too, which `vyrn update --locked` fetches in a clone of this repository.
 
 ### Build from source
 

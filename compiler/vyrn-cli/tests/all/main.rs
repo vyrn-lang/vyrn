@@ -94,6 +94,7 @@ mod reproducible;
 mod reserved;
 mod roles;
 mod rpc;
+mod rustlib;
 mod serve;
 mod settings;
 mod simd;
