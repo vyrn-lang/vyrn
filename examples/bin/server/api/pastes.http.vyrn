@@ -23,12 +23,12 @@ export fn routes() -> Array<Route> {
         GET(recent("/")).cacheFor(Duration.seconds(10)).etag(),
         // A paste is immutable once stored, so an hour is safe and `created` — the
         // wall-clock stamp the store already writes — is a true `Last-Modified`.
-        // `Err("no paste with id …")` is the one absence this resource has.
+        // `Err("no such paste")` is the one absence this resource has.
         GET(byId("/{id}"))
             .cacheFor(Duration.hours(1))
             .etag()
             .lastModified("created")
-            .notFoundWhen(why -> why.startsWith("no paste with id")),
+            .notFoundWhen(why -> why == "no such paste"),
         // 201 with a Location, built from the id the store content-addressed.
         POST(create("/")).createdAt("/pastes/{id}"),
     ]

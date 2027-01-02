@@ -13,7 +13,10 @@ An API is a module of exported functions, each with one record as its parameter 
 
 1. `type BookId = Int64 where` A request with the number 0 is refused before `byId` runs.
 2. `export fn list()` Reads. It takes no request.
-3. `export mut fn add(` `mut` marks a function that changes something.
+3. `impl Failing for BookError` Each error says the status of its response. Typed calls and Connect use it.
+4. `export mut fn add(` `mut` marks a function that changes something.
+
+An error type without an `impl Failing` is a compile error where the module is served by `rpc`. The server answers `byId` for an unknown book with the status 404 and `{"Err":"no such book"}`, and the client gives the caller the same `Err`.
 
 The sections below generate four kinds of API from this file. In all of them, a request is checked against the parameter's type before the function is called.
 

@@ -31,7 +31,9 @@ Wire semantics:
   - a `fromJson` failure: 400, `code: "invalid_argument"`, every Issue in `details`;
   - an unknown procedure under the service prefix: 501 `unimplemented`;
   - a known procedure with a non-POST method: 405, as `std/web/rpc` does;
-  - an `Err` from a `Result` procedure: 200 with the encoded value.
+  - an `Err` from a `Result` procedure: the status its type gives by `Failing` of std/http,
+    Connect's `code` for that status, the error as it prints for `message`, and the encoded
+    error in `error`, which `connectClient` reads and other clients ignore.
 
 ## connectServer
 

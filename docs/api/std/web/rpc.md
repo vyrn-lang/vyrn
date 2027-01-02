@@ -10,6 +10,10 @@ most one parameter and both ends serializable (the `Api` contract plus
   `client(dir)` and `clientInProcess(dir)` emit the calling side.
 - Single-module forms: `rpcServer`, `rpcClient` and `rpcInProcess`.
 
+An answer is a 200 with the result, or a 204 if there is none. An `Err` is sent with the
+status its type gives by `Failing` of std/http, and its body is `{"Err":..}`. A request
+that breaks a rule is a 422 with the issues.
+
 Inspect a generated module with `vyrn emit-gen <file>`, the derived table
 with `vyrn routes <file>`.
 

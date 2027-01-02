@@ -117,12 +117,10 @@ fn rpc_result_ok_is_200_with_tagged_ok() {
 }
 
 #[test]
-fn rpc_result_err_is_200_with_tagged_err() {
-    // An application-level refusal is also a 200, carrying `{"Err":".."}`: the status
-    // separates transport and validation from the application outcome.
+fn rpc_result_err_has_the_status_of_its_type() {
     let s = start_server();
     let (status, body) = post(s.port, "/_/users/del", "{\"id\":0}");
-    assert_eq!(status, "HTTP/1.1 200 OK");
+    assert_eq!(status, "HTTP/1.1 403 Forbidden");
     assert_eq!(body, "{\"Err\":\"cannot delete the root user\"}");
 }
 
@@ -153,7 +151,7 @@ fn rpc_schema_registry_reflects_result_oneof() {
         "Ok arm reflected:\n{body}"
     );
     assert!(
-        body.contains("\"properties\":{\"Err\":{\"type\":\"string\"}}"),
+        body.contains("\"properties\":{\"Err\":{\"$ref\":\"#/$defs/DeleteError\"}}"),
         "Err arm reflected:\n{body}"
     );
 }
@@ -479,6 +477,105 @@ fn main() -> Int64 {
         out.contains("procedure `feed` returns `N`, which cannot cross the wire"),
         "{out}"
     );
+}
+
+/// Every router sends an `Err` with the status its type gives, and the OpenAPI document
+/// keeps the two sides of a `Result` apart. An error that gives none does not compile.
+#[test]
+fn an_error_says_which_status_its_answer_has() {
+    let api = r#"import { Failing, FailureStatus } from "std/http"
+export type Missing = { export id: Int64 }
+export type Lent = {}
+export type Why = Missing | Lent
+impl Failing for Why {
+    fn status(self) -> FailureStatus {
+        return match self {
+            Missing(_) => 404,
+            Lent => 409,
+        }
+    }
+}
+export type Req = { export id: Int64 }
+export type Found = Result<Req, Why>
+export fn find(req: Req) -> Found {
+    return match req.id {
+        1 => Ok(req.copy()),
+        2 => Err(Lent),
+        _ => Err(Missing { id: req.id }),
+    }
+}
+"#;
+    let app = r#"import { rpc, rpcServer } from "std/web/rpc"
+import { connectServer } from "std/web/connect-rpc"
+import { openapi } from "std/web/openapi"
+import { rpcHandle } from rpc("./api")
+import { rpcHandle as oneHandle } from rpcServer("./api/n")
+import { connectHandle } from connectServer("./api/n")
+import { openapiJson } from openapi("./api")
+import { Request, Response } from "std/http"
+import { print } from "std/io"
+
+fn ask(path: String, id: Int64) -> Request {
+    return Request {
+        method: "POST",
+        path: path.copy(),
+        query: "",
+        headers: [:],
+        body: bytes("{\"id\":\{id}}"),
+    }
+}
+
+fn said(r: Option<Response>) {
+    if let Some(a) = r {
+        print("\{a.status} \{a.bodyText() ?? ""}")
+    }
+}
+
+fn main() -> Int64 {
+    for id in [1, 2, 3] {
+        said(rpcHandle(ask("/_/n/find", id)))
+        said(oneHandle(ask("/rpc/find", id)))
+        said(connectHandle(ask("/n.find", id)))
+    }
+    let doc = openapiJson()
+    print("\{doc.contains("\"default\"")} \{doc.contains("\"Err\"")}")
+    return 0
+}
+"#;
+    let out = run_beside("status", &[("api/n.vyrn", api)], app);
+    assert_eq!(
+        out,
+        r#"200 {"Ok":{"id":1}}
+200 {"Ok":{"id":1}}
+200 {"Ok":{"id":1}}
+409 {"Err":"Lent"}
+409 {"Err":"Lent"}
+409 {"code":"already_exists","message":"Lent","error":"Lent"}
+404 {"Err":{"Missing":{"id":3}}}
+404 {"Err":{"Missing":{"id":3}}}
+404 {"code":"not_found","message":"Missing { id: 3 }","error":{"Missing":{"id":3}}}
+true true
+"#
+    );
+
+    let bare =
+        "export type R = Result<Bool, String>\nexport fn go() -> R {\n    return Err(\"no\")\n}\n";
+    let named = "export type Why = \"no\"\nexport type R = Result<Bool, Why>\nexport fn go() -> R {\n    return Err(\"no\")\n}\n";
+    for (api, want) in [
+        (
+            bare,
+            "api/x.vyrn:2:11: procedure `go` fails with `String`, which says no status",
+        ),
+        (named, "Why does not implement protocol `Failing`"),
+    ] {
+        for app in [
+            "import { rpc } from \"std/web/rpc\"\nimport { rpcHandle } from rpc(\"./api\")\nfn main() -> Int64 { return 0 }\n",
+            "import { connectServer } from \"std/web/connect-rpc\"\nimport { connectHandle } from connectServer(\"./api/x\")\nfn main() -> Int64 { return 0 }\n",
+        ] {
+            let out = run_beside("nostatus", &[("api/x.vyrn", api)], app);
+            assert!(out.contains(want), "{out}");
+        }
+    }
 }
 
 /// A setting that `rpc` would ignore is reported at the `rpc.json` that has it.

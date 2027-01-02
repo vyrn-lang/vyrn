@@ -566,7 +566,7 @@ pull request.
 - What HTML allows is data, `std/html/specification.json`, which `std/html/specification` types. A rule asks the data for a category or an attribute and names no element of its own.
 - `std/vyx/hints` judges nesting and ids on the page a component renders, each call replaced by its template and each `<slot/>` by the caller's children, and reports in the file that joins the two elements. A fault inside one component is reported in that component only.
 - The component library uses the browser's own behaviour first (`<details>`, `<dialog>`, `popover`), its server HTML works with no script, and its variants are data. The design is `docs/design/components.md`.
-- Typed RPC is a library of generators over an ordinary module. An `Err` return is a 200; 422 is reserved for request validation.
+- Typed RPC is a library of generators over an ordinary module. An `Err` is sent with the status that its type gives through `Failing` of `std/http`, by `std/web/rpc` and `std/web/connect-rpc` alike, and an error type without one does not compile (decided 2027-01-02 by the user; it was a 200 before, which caches, logs and other clients took for a success). The body stays `{"Err":..}`, so a generated client tells an error from a 422 of request validation by the body.
 - Each RPC path is derived as `/_/{module}/{name}`. Overrides are data (`rpc.json`), and colliding paths are errors.
 - A procedure is serializable only if the compiler's codec can encode its types. A `Stream` is refused by name and pointed at SSE or WebSocket.
 - No single service description projected onto every transport. Each protocol has a hand-written `<stem>.<proto>.vyrn` in that protocol's vocabulary.

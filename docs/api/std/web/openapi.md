@@ -17,7 +17,7 @@ For an api directory, the paths are those of `rpc(dir)`, its `rpc.json` included
 
 The document holds one `POST` path per procedure in declaration
 order, with the responses `std/web/rpc` gives: a `200` with the result or a `204` without
-one, and a `422` with the issues of a request, `RpcIssues`, if the procedure takes one. It has
+one, a `default` with the error of a `Result`, whose status its type gives, and a `422` with the issues of a request, `RpcIssues`, if the procedure takes one. It has
 one `components/schemas` entry per type in the reachable closure,
 sorted by name. Each schema body is a runtime `jsonSchema()` call, because
 `moduleInterface` carries only a scalar's shallow bounds; each is a compile-time

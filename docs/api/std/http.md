@@ -85,6 +85,36 @@ sends: it leaves a line of these names, or a second `Content-Type`, out.
 So a handler may answer with what `fetch` gave it. A `status` below 200 or above 999
 ends no request, so the server answers 500 for it, but for the 101 of a socket.
 
+## FailureStatus
+
+```vyrn
+type FailureStatus = Int64 where 400 <= value && value <= 599
+```
+
+The status of an answer that failed: the caller's fault below 500, the server's from there.
+
+## Failing
+
+```vyrn
+protocol Failing { fn status(self) -> FailureStatus }
+```
+
+An error that says which status its answer has. `std/web/rpc` and `std/web/connect-rpc`
+send an `Err` with it:
+
+```vyrn
+export type BookError = "no such book" | "already lent"
+
+impl Failing for BookError {
+    fn status(self) -> FailureStatus {
+        return match self {
+            "no such book" => 404,
+            "already lent" => 409,
+        }
+    }
+}
+```
+
 ## Request.header
 
 ```vyrn

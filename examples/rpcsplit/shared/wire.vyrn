@@ -4,6 +4,8 @@
 /// reachable type closure, so `clientInProcess("./rpcsplit/server/api")` imports
 /// them from HERE, not from the module whose signature merely names them.
 
+import { Failing, FailureStatus } from "std/http"
+
 /// An item id (positive).
 export type Id = Int64 where value >= 1
 
@@ -13,5 +15,20 @@ export type Item = { export id: Id, export label: String }
 /// The one-field request.
 export type GetReq = { export id: Id }
 
-/// An application outcome: `Ok(item)` or an `Err` message.
-export type ItemResult = Result<Item, String>
+/// No item has this id.
+export type NoItem = { export id: Id }
+
+impl Failing for NoItem {
+    fn status(self) -> FailureStatus {
+        return 404
+    }
+}
+
+impl Show for NoItem {
+    fn toString(self) -> String {
+        return "no item \{self.id}"
+    }
+}
+
+/// An application outcome: `Ok(item)` or why there is none.
+export type ItemResult = Result<Item, NoItem>

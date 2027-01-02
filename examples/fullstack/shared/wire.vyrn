@@ -6,6 +6,8 @@
 /// the server, so a bad `age` on the wire comes back as structured 422 issues —
 /// no hand-written validation anywhere.
 
+import { Failing, FailureStatus } from "std/http"
+
 /// A human age: the `where` runs on every decode boundary (server-side).
 export type Age = Int64 where 0 <= value <= 130
 
@@ -17,6 +19,18 @@ export type CreateUserReq = { export name: Username, export age: Age }
 export type User = { export id: Int64, export name: Username, export age: Age }
 
 export type DeleteReq = { export id: Int64 }
+/// Why a user stays. The answer is sent with the status given here.
+export type DeleteError = "cannot delete the root user" | "no such user"
+
+impl Failing for DeleteError {
+    fn status(self) -> FailureStatus {
+        return match self {
+            "cannot delete the root user" => 403,
+            "no such user" => 404,
+        }
+    }
+}
+
 /// A named `Result` alias: nameable, so `fromJson`/`jsonSchema` can
 /// take it and the wire form is `{"Ok":true}` / `{"Err":"..."}`.
-export type DeleteResult = Result<Bool, String>
+export type DeleteResult = Result<Bool, DeleteError>

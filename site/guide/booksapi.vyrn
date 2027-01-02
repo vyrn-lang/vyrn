@@ -1,3 +1,5 @@
+import { Failing, FailureStatus } from "std/http"
+
 /// A book's number.
 export type BookId = Int64 where value > 0
 
@@ -11,7 +13,17 @@ export type ByIdReq = { export id: BookId }
 
 export type AddReq = { export title: Title }
 
-export type Found = Result<Book, String>
+export type BookError = "no such book"
+
+impl Failing for BookError {
+    fn status(self) -> FailureStatus {
+        return match self {
+            "no such book" => 404,
+        }
+    }
+}
+
+export type Found = Result<Book, BookError>
 
 let mut shelf: Array<Book> = [Book { id: 1, title: "Dune" }, Book { id: 2, title: "Emma" }]
 

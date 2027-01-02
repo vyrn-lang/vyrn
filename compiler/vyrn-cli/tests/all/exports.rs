@@ -70,7 +70,8 @@ fn run(root: &Path) -> String {
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
-const WIRE: &str = r#"/// A user id (positive).
+const WIRE: &str = r#"import { Failing, FailureStatus } from "std/http"
+/// A user id (positive).
 export type UserId = Int64 where value >= 1
 /// A bounded display name.
 export type UserName = String where value.byteLength >= 1 && value.byteLength <= 40
@@ -88,8 +89,14 @@ export type Colour = Red | Green | Blue
 export type User = { id: UserId, name: UserName, colour: Colour }
 /// A create request.
 export type CreateReq = { name: UserName }
+export type UserError = "nope"
+impl Failing for UserError {
+    fn status(self) -> FailureStatus {
+        return 404
+    }
+}
 /// An application outcome.
-export type UserResult = Result<User, String>
+export type UserResult = Result<User, UserError>
 /// Name -> count.
 export type Tally = Map<String, Int64>
 "#;
@@ -184,9 +191,7 @@ fn emit_gen_connect_server_shows_the_router_and_dispatchers() {
         "{src}"
     );
     assert!(
-        src.contains(
-            "Valid(input) => ConnectHttpResponse.text(200, \"application/json\", toJson(getUser(input)))"
-        ),
+        src.contains("Valid(input) => connectAnswerGetUser(getUser(input))"),
         "{src}"
     );
     assert!(
@@ -226,7 +231,7 @@ fn emit_gen_connect_client_shows_stubs_dispatchers_and_unify() {
     let src = emit_gen(&dir.join("connect_client.vyrn"));
     // The client links no server body, so the types are re-emitted.
     assert!(
-        src.contains("export type UserResult = Result<User, String>"),
+        src.contains("export type UserResult = Result<User, UserError>"),
         "{src}"
     );
     assert!(
@@ -315,7 +320,6 @@ fn openapi_document_is_wellformed_and_deterministic() {
         .and_then(|s| s.get("$ref"))
         .and_then(|r| r.as_str());
     assert_eq!(req_ref, Some("#/components/schemas/IdReq"));
-    assert_eq!(ref_of(op, "200"), "#/components/schemas/UserResult");
     assert_eq!(ref_of(op, "422"), "#/components/schemas/RpcIssues");
     let schemas = v
         .get("components")
@@ -329,6 +333,7 @@ fn openapi_document_is_wellformed_and_deterministic() {
         "UserId",
         "UserName",
         "User",
+        "UserError",
         "UserResult",
         "Tally",
         "Shape",
@@ -498,7 +503,7 @@ fn graphql_sdl_is_wellformed_and_deterministic() {
     assert!(
         sdl.contains("type UserResult {")
             && sdl.contains("Ok: User")
-            && sdl.contains("Err: String"),
+            && sdl.contains("Err: UserError"),
         "Result -> tagged:\n{sdl}"
     );
     assert!(sdl.contains("scalar JSON"), "JSON scalar:\n{sdl}");

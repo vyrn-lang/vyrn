@@ -3,6 +3,8 @@
 /// store types its `books` from these; the procedure module under `server/api`
 /// names the ones its signatures use.
 
+import { Failing, FailureStatus } from "std/http"
+
 /// A book id (non-negative). A plain Int64 on the wire.
 export type BookId = Int64 where value >= 0
 
@@ -40,10 +42,20 @@ export type RateReq = { export id: BookId, export rating: Rating }
 /// A list wrapper, so the wire stays an object.
 export type BookList = { export books: Array<Book> }
 
-/// Application outcome: an Err is a 200 carrying {"Err":..}, distinct from a 422
-/// request-validation failure.
-export type BookResult = Result<Book, String>
-export type DeleteResult = Result<Bool, String>
+/// Why a book is not given or not deleted. The answer is sent with the status given here.
+export type BookError = "no such book" | "the seed book cannot be deleted"
+
+impl Failing for BookError {
+    fn status(self) -> FailureStatus {
+        return match self {
+            "no such book" => 404,
+            "the seed book cannot be deleted" => 403,
+        }
+    }
+}
+
+export type BookResult = Result<Book, BookError>
+export type DeleteResult = Result<Bool, BookError>
 
 /// Tag -> count: a Map<String, Int64> crossing the wire as a JSON object.
 export type TagCounts = Map<String, Int64>

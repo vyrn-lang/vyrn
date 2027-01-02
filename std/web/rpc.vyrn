@@ -8,6 +8,10 @@
 ///   `client(dir)` and `clientInProcess(dir)` emit the calling side.
 /// - Single-module forms: `rpcServer`, `rpcClient` and `rpcInProcess`.
 ///
+/// An answer is a 200 with the result, or a 204 if there is none. An `Err` is sent with the
+/// status its type gives by `Failing` of std/http, and its body is `{"Err":..}`. A request
+/// that breaks a rule is a 422 with the issues.
+///
 /// Inspect a generated module with `vyrn emit-gen <file>`, the derived table
 /// with `vyrn routes <file>`.
 
@@ -19,6 +23,7 @@ import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
 // `rpc` and `client` bake a `symbolMap()` into the module they emit, so the
 // content-hash cache invalidates the map with the code it describes.
 import { Symbol, symbol, strField, symbolMapFn } from "std/generator/symbol-map"
+import { isSome } from "std/option"
 import { panic, assert, assertEq } from "std/assert"
 
 /// What a procedure module may export. Open: procedure names are the
@@ -150,18 +155,106 @@ gen fn rpcValidateClient(iface: ModuleInterface) -> Option<Code> {
     }
 }
 
+/// The two types of a `Result`, as the api spells them.
+export to "std/web/connect-rpc", "std/web/openapi" type ResultParts = {
+    export ok: String,
+    export err: String,
+}
+
+/// The types of an answer `ret` that is a `Result`, or `None`.
+export to "std/web/connect-rpc", "std/web/openapi" fn resultParts(
+    ret: String,
+    types: Array<TypeInfo>,
+) -> Option<ResultParts> {
+    for t in types {
+        let root = t.shape[0]
+        if t.name == ret && root.kind == "result" {
+            return Some(ResultParts {
+                ok: t.shape[root.args[0]].spelling.copy(),
+                err: t.shape[root.args[1]].spelling.copy(),
+            })
+        }
+    }
+    return None
+}
+
+/// Refuses an answer whose error is no type of the api, because such an error says no
+/// status. The compiler refuses a type of the api without an `impl Failing`.
+export to "std/web/connect-rpc" gen fn errorWithoutStatus(iface: ModuleInterface) -> Option<Code> {
+    for f in iface.functions {
+        let Some(parts) = resultParts(f.ret, iface.types) else {
+            continue
+        }
+        if !isNamedType(parts.err, iface) {
+            return Some(report(
+                Error,
+                f.origin.file,
+                f.origin.line,
+                f.origin.col,
+                "procedure `\{f.name}` fails with `\{parts.err}`, which says no status: name the error, as in `type BookError = \"no such book\"`, and give it an `impl Failing` of std/http",
+            ))
+        }
+    }
+    return None
+}
+
+/// Whether a procedure of `iface` answers with a `Result`.
+fn mayFail(iface: ModuleInterface) -> Bool {
+    return iface.functions.any(f -> isSome(resultParts(f.ret, iface.types)))
+}
+
+/// The protocol that gives an error its status, under a name no type of the api has.
+gen fn rpcFailingImport(ifaces: Array<ModuleInterface>) -> Code {
+    return if ifaces.any(i -> mayFail(i)) {
+        vyrn"""
+            import { Failing as RpcFailing } from "std/http"
+
+            """
+    } else {
+        vyrn""
+    }
+}
+
 /// One procedure's handler, `rpcHandle<cap>`: decode, call `real`, encode. A
-/// decode failure is a 422 with the issues; a `Unit` return is a 204.
-gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
+/// decode failure is a 422 with the issues; a `Unit` return is a 204, and an `Err` has the
+/// status of its type.
+gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code, iface: ModuleInterface) -> Code {
     let handler = name("rpcHandle" + cap)
-    let run = name("rpcRun" + cap)
+    let answer = name("rpcAnswer" + cap)
+    let fails = isSome(resultParts(f.info.ret, iface.types))
+    let said = match f.ret {
+        Some(out) => if fails {
+            vyrn"""
+                fn \{answer}(out: \{out}) -> RpcHttpResponse {
+                    let status: Int64 = match out {
+                        Ok(_) => 200,
+                        Err(why) => why::RpcFailing.status(),
+                    }
+                    return RpcHttpResponse.text(status, "application/json", toJson(out))
+                }
+
+                """
+        } else {
+            vyrn"""
+                fn \{answer}(out: \{out}) -> RpcHttpResponse {
+                    return RpcHttpResponse.text(200, "application/json", toJson(out))
+                }
+
+                """
+        },
+        None => vyrn"",
+    }
+    return said + rpcCalls(f, handler, answer, name("rpcRun" + cap), real)
+}
+
+gen fn rpcCalls(f: FnCode, handler: Name, answer: Name, run: Name, real: Code) -> Code {
     if f.params.length == 1 {
         let req = f.params[0].ty
         return match f.ret {
             Some(_) => vyrn"""
                 fn \{handler}(body: String) -> RpcHttpResponse {
                     return match fromJson<\{req}>(body) {
-                        Valid(input) => RpcHttpResponse.text(200, "application/json", toJson(\{real}(input))),
+                        Valid(input) => \{answer}(\{real}(input)),
                         Invalid(issues) => RpcHttpResponse.text(422, "application/json", toJson(RpcIssues { issues: issues })),
                     }
                 }
@@ -185,7 +278,7 @@ gen fn rpcHandlerFn(f: FnCode, cap: String, real: Code) -> Code {
     return match f.ret {
         Some(_) => vyrn"""
             fn \{handler}(body: String) -> RpcHttpResponse {
-                return RpcHttpResponse.text(200, "application/json", toJson(\{real}()))
+                return \{answer}(\{real}())
             }
 
             """,
@@ -291,7 +384,11 @@ gen fn rpcRouterArm(path: String, cap: String) -> Code {
 /// `rpcHandle(req: Request) -> Option<Response>`.
 export gen fn rpcServer(contract: String) -> Code {
     let m = moduleCode(contract)
-    return match validateContract(m.iface) {
+    let why = match validateContract(m.iface) {
+        Some(err) => Some(err),
+        None => errorWithoutStatus(m.iface),
+    }
+    return match why {
         Some(err) => err,
         None => rpcServerModule(m, contract),
     }
@@ -309,6 +406,7 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
         import { Request as RpcHttpRequest, Response as RpcHttpResponse } from "std/http"
+        \{rpcFailingImport([m.iface.copy()])}
         type RpcIssues = { issues: Array<Issue> }
 
         """
@@ -317,7 +415,7 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
     let mut i = 0
     for f in m.functions {
         let cap = f.info.name.toAsciiUpperFirst()
-        out = out + rpcHandlerFn(f, cap, vyrn"\{name(f.info.name)}")
+        out = out + rpcHandlerFn(f, cap, vyrn"\{name(f.info.name)}", m.iface)
         let lead = if i > 0 { "," } else { "" }
         entries = entries + rpcSchemaEntry(
             lead + "{\"name\":\"" + f.info.name + "\",\"request\":",
@@ -331,10 +429,10 @@ gen fn rpcServerModule(m: ModuleCode, contract: String) -> Code {
 }
 
 /// Unifies a reply in `rpcUnify<cap>`: 200 decodes into `Done` (an undecodable
-/// body is `Failed`); 204 on a `Unit` procedure is `Done(true)`; 422 is
+/// body is `Failed`), and so does the `{"Err":..}` of a `Result`, whatever its status; 204 on a `Unit` procedure is `Done(true)`; 422 is
 /// `Rejected` with the server's issues; anything else is `Failed` (status 0 =
 /// unreachable). `label` names the procedure in each failure.
-gen fn rpcUnifyFn(f: FnCode, cap: String, label: String) -> Code {
+gen fn rpcUnifyFn(f: FnCode, cap: String, label: String, iface: ModuleInterface) -> Code {
     let malformed = "procedure `" + label + "` returned a malformed reply"
     let ok = match f.ret {
         Some(r) => vyrn"""
@@ -350,12 +448,25 @@ gen fn rpcUnifyFn(f: FnCode, cap: String, label: String) -> Code {
             if status == 204 { return Done(true) }
             """,
     }
+    let refused = match f.ret {
+        Some(r) => if isSome(resultParts(f.info.ret, iface.types)) {
+            vyrn"""
+                if let Valid(v) = fromJson<\{r}>(body) {
+                    return Done(v)
+                }
+                """
+        } else {
+            vyrn""
+        },
+        None => vyrn"",
+    }
     let unparseable = "procedure `" + label + "` sent an unparseable 422 body"
     let unreachable = "procedure `" + label + "` is unreachable"
     let failed = "procedure `" + label + "` failed with status "
     return vyrn"""
         fn \{name("rpcUnify" + cap)}(status: Int64, body: String) -> RpcReply<\{f.ret ?? vyrn"Bool"}> {
             \{ok}
+            \{refused}
             if status == 422 {
                 return match fromJson<RpcIssues>(body) {
                     Valid(bag) => Rejected(consume bag.issues),
@@ -381,7 +492,13 @@ gen fn rpcCbType(f: FnCode) -> Code {
 /// id, the stub `label(req, cb)` that hands `label`, the wire `path` when it
 /// has one, and the encoded request to the shared transport, a deliver helper,
 /// and the `export extern fn` completion the host calls.
-gen fn rpcClientFns(f: FnCode, cap: String, label: String, path: Option<String>) -> Code {
+gen fn rpcClientFns(
+    f: FnCode,
+    cap: String,
+    label: String,
+    path: Option<String>,
+    iface: ModuleInterface,
+) -> Code {
     let cb = rpcCbType(f)
     let pending = name("rpcPending" + cap)
     let deliver = name("rpcDeliver" + cap)
@@ -411,7 +528,7 @@ gen fn rpcClientFns(f: FnCode, cap: String, label: String, path: Option<String>)
     // Drops the pending callback, then calls it: a fetched callback must be bound
     // to a parameter before it is called. A reply with no pending callback is
     // ignored.
-    return rpcUnifyFn(f, cap, label) + vyrn"""
+    return rpcUnifyFn(f, cap, label, iface) + vyrn"""
         let mut \{pending}: Map<String, \{cb}> = [:]
 
         """ + stub + vyrn"""
@@ -460,7 +577,7 @@ gen fn rpcClientModule(m: ModuleCode) -> Code {
     }
     out = out + rpcClientPrelude(vyrn"extern fn vyrnRpcCall(name: String, body: String) -> Int64")
     for f in m.functions {
-        out = out + rpcClientFns(f, f.info.name.toAsciiUpperFirst(), f.info.name, None)
+        out = out + rpcClientFns(f, f.info.name.toAsciiUpperFirst(), f.info.name, None, m.iface)
     }
     return out
 }
@@ -965,6 +1082,11 @@ gen fn rpcRefusal(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Option
     if let Some(err) = rpcValidateAll(mods) {
         return Some(err)
     }
+    for m in mods {
+        if let Some(err) = errorWithoutStatus(moduleInterface(m.modPath)) {
+            return Some(err)
+        }
+    }
     return match rpcConfigErr(dir, mods) {
         Some(err) => Some(err),
         None => rpcCollision(rpcRoutesOf(mods, cfg)),
@@ -997,7 +1119,7 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
         """
     out = out + rpcDirImports(mods) + vyrn"""
         import { Request as RpcHttpRequest, Response as RpcHttpResponse } from "std/http"
-
+        \{rpcFailingImport(mods.map(m -> moduleInterface(m.modPath)))}
         type RpcIssues = { issues: Array<Issue> }
 
         """
@@ -1013,7 +1135,7 @@ gen fn rpcDirServer(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
             let qual = rpcQualified(m.rel, f.info.name)
             let cap = qual.toAsciiUpperFirst()
             let path = rpcPathFor(cfg, m.rel, f.info.name)
-            out = out + rpcHandlerFn(f, cap, vyrn"\{ns}.\{name(f.info.name)}")
+            out = out + rpcHandlerFn(f, cap, vyrn"\{ns}.\{name(f.info.name)}", mc.iface)
             syms.push(rpcProcSymbol("rpcHandle" + cap, f.info, cfg, m.rel))
             let lead = if i > 0 { "," } else { "" }
             entries = entries + rpcSchemaEntry(
@@ -1123,6 +1245,7 @@ gen fn rpcDirClient(dir: String, mods: Array<RpcModule>, cfg: RpcConfig) -> Code
                 qual.toAsciiUpperFirst(),
                 qual,
                 Some(rpcPathFor(cfg, m.rel, f.info.name)),
+                mc.iface,
             )
             syms.push(rpcProcSymbol(qual, f.info, cfg, m.rel))
         }

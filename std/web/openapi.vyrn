@@ -15,14 +15,14 @@
 ///
 /// The document holds one `POST` path per procedure in declaration
 /// order, with the responses `std/web/rpc` gives: a `200` with the result or a `204` without
-/// one, and a `422` with the issues of a request, `RpcIssues`, if the procedure takes one. It has
+/// one, a `default` with the error of a `Result`, whose status its type gives, and a `422` with the issues of a request, `RpcIssues`, if the procedure takes one. It has
 /// one `components/schemas` entry per type in the reachable closure,
 /// sorted by name. Each schema body is a runtime `jsonSchema()` call, because
 /// `moduleInterface` carries only a scalar's shallow bounds; each is a compile-time
 /// constant, so the document is byte-stable. `std/json` writes it pretty-printed.
 /// No callbacks, webhooks or auth schemes.
 
-import { RpcMounted, RpcOperation, rpcMounted } from "std/web/rpc"
+import { RpcMounted, RpcOperation, resultParts, rpcMounted } from "std/web/rpc"
 import { importBlock } from "std/generator/imports"
 import { assertEq } from "std/assert"
 
@@ -79,15 +79,6 @@ fn oaSorted(names: Array<String>) -> Array<String> {
     return out
 }
 
-fn oaIsNamedType(spelling: String, iface: ModuleInterface) -> Bool {
-    for t in iface.types {
-        if t.name == spelling {
-            return true
-        }
-    }
-    return false
-}
-
 /// The component of the body `std/web/rpc` returns on a 422. No type of the api has this
 /// name, because the router declares it too.
 fn oaIssuesName() -> String {
@@ -103,14 +94,6 @@ fn oaMayCall(t: TypeInfo) -> Bool {
     }
 }
 
-/// A `$ref` to the named return type's component, or `{}` for a bare type.
-fn oaResponseSchema(f: FnInfo, iface: ModuleInterface) -> String {
-    if oaIsNamedType(f.ret, iface) {
-        return "{\"$ref\":\"#/components/schemas/" + f.ret + "\"}"
-    }
-    return "{}"
-}
-
 /// A `$ref` when the spelling names a contract type, else `{}`: `components/schemas`
 /// holds only the closure's types, so a `$ref` to `Int64` would dangle.
 fn oaRequestSchema(spelling: String, typeNames: Array<String>) -> String {
@@ -120,23 +103,48 @@ fn oaRequestSchema(spelling: String, typeNames: Array<String>) -> String {
     return "{}"
 }
 
+/// The schema of one side of a `Result` as it crosses the wire: `{"Ok":..}` or `{"Err":..}`.
+fn oaSideSchema(side: String, spelling: String, typeNames: Array<String>) -> String {
+    return "{\"type\":\"object\",\"properties\":{\"" + side + "\":"
+        + oaRequestSchema(spelling, typeNames) + "},\"required\":[\"" + side
+        + "\"],\"additionalProperties\":false}"
+}
+
+/// One `responses` member with a JSON body.
+fn oaJsonResponse(status: String, description: String, schema: String) -> String {
+    return "\"" + status + "\":{\"description\":\"" + description
+        + "\",\"content\":{\"application/json\":{\"schema\":" + schema + "}}}"
+}
+
 /// One procedure's `paths` value as compact JSON, parsed into the document at runtime.
 fn oaPathValue(op: RpcOperation, iface: ModuleInterface) -> String {
     let f = op.procedure.copy()
+    let names = oaTypeNames(iface)
+    let parts = resultParts(f.ret, iface.types)
     let mut body = "{\"post\":{\"operationId\":\"" + op.id + "\","
     if f.params.length == 1 {
         body = body
             + "\"requestBody\":{\"required\":true,\"content\":{\"application/json\":{\"schema\":"
-            + oaRequestSchema(f.params[0].spelling, oaTypeNames(iface)) + "}}},"
+            + oaRequestSchema(f.params[0].spelling, names) + "}}},"
     }
     body = body + "\"responses\":{"
+    let good = match parts {
+        Some(p) => oaSideSchema("Ok", p.ok, names),
+        None => oaRequestSchema(f.ret, names),
+    }
     body = body
         + (if f.ret == "" {
             "\"204\":{\"description\":\"success, with no body\"}"
         } else {
-            "\"200\":{\"description\":\"success\",\"content\":{\"application/json\":{\"schema\":"
-                + oaResponseSchema(f, iface) + "}}}"
+            oaJsonResponse("200", "success", good)
         })
+    if let Some(p) = parts {
+        body = body + "," + oaJsonResponse(
+            "default",
+            "the error",
+            oaSideSchema("Err", p.err, names),
+        )
+    }
     if f.params.length == 1 {
         body = body
             + ",\"422\":{\"description\":\"request validation failed\",\"content\":{\"application/json\":{\"schema\":{\"$ref\":\"#/components/schemas/"

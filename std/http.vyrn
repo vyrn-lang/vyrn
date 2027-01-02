@@ -113,6 +113,28 @@ export type Response = {
     export body: Array<UInt8>,
 }
 
+/// The status of an answer that failed: the caller's fault below 500, the server's from there.
+export type FailureStatus = Int64 where 400 <= value <= 599
+
+/// An error that says which status its answer has. `std/web/rpc` and `std/web/connect-rpc`
+/// send an `Err` with it:
+///
+/// ```vyrn
+/// export type BookError = "no such book" | "already lent"
+///
+/// impl Failing for BookError {
+///     fn status(self) -> FailureStatus {
+///         return match self {
+///             "no such book" => 404,
+///             "already lent" => 409,
+///         }
+///     }
+/// }
+/// ```
+export protocol Failing {
+    fn status(self) -> FailureStatus
+}
+
 impl Request {
     /// The value of header `name`, in any case.
     fn header(self, name: String) -> Option<String> {

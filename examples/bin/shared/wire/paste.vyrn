@@ -1,6 +1,8 @@
 /// The wire types: the record and scalar refinement types that cross the RPC boundary
 /// and define the persisted-file shape. Pure data — no state, no behavior.
 
+import { Failing, FailureStatus } from "std/http"
+
 /// A paste id: a short content-addressed base36 string.
 export type PasteId = String where 1 <= value.byteLength <= 16
 
@@ -47,9 +49,19 @@ export type IdReq = { export id: PasteId }
 /// A list wrapper, so the wire stays an object.
 export type PasteList = { export pastes: Array<Paste> }
 
-/// Application outcome: an Err is a 200 carrying {"Err":..}, distinct from a 422
-/// request-validation failure.
-export type PasteResult = Result<Paste, String>
+/// Why there is no paste to give. Its status is the one the answer is sent with.
+export type PasteError = "no such paste"
+
+impl Failing for PasteError {
+    fn status(self) -> FailureStatus {
+        return match self {
+            "no such paste" => 404,
+        }
+    }
+}
+
+/// An `Err` crosses the wire as `{"Err":"no such paste"}`.
+export type PasteResult = Result<Paste, PasteError>
 
 /// The persisted-file shape: the paste array plus the monotonic counter, written
 /// to data/pastes.json through the same codec the RPC wire uses.

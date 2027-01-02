@@ -23,8 +23,7 @@ export fn routes() -> Array<Route> {
         // 201 with a `Location` built from the created user's own `id`.
         POST(create("/")).createdAt("/users/{id}"),
         // `del` reports absence and refusal with different words; only the first
-        // is a 404. The other stays a 200 carrying `{"Err":"…"}`, exactly as the
-        // RPC surface answers it.
+        // is a 404. The other stays a 200 carrying `{"Err":"…"}` here.
         DELETE(del("/{id}")).notFoundWhen(why -> why == "no such user"),
     ]
 }

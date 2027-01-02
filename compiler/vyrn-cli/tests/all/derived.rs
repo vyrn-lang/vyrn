@@ -52,6 +52,7 @@ const MANIFEST: &str = r#"{
 "#;
 
 const WIRE: &str = "\
+import { Failing, FailureStatus } from \"std/http\"
 /// A paste id.
 export type Id = Int64 where value >= 1
 /// A stored paste.
@@ -60,12 +61,19 @@ export type Paste = { export id: Id, export body: String }
 export type PasteList = { export items: Array<Paste> }
 /// A one-field request.
 export type IdReq = { export id: Id }
+/// Why there is no paste or refund.
+export type Absent = \"no such paste\"
+impl Failing for Absent {
+    fn status(self) -> FailureStatus {
+        return 404
+    }
+}
 /// The outcome of a lookup.
-export type PasteResult = Result<Paste, String>
+export type PasteResult = Result<Paste, Absent>
 /// A refund request.
 export type RefundReq = { export order: Id }
 /// A refund outcome.
-export type RefundResult = Result<Id, String>
+export type RefundResult = Result<Id, Absent>
 ";
 
 const PASTES: &str = "\
@@ -79,7 +87,7 @@ export fn recent() -> PasteList {
 /// One paste by id.
 export fn byId(req: IdReq) -> PasteResult {
     if req.id == 1 {
-        return Ok(Paste { id: 1, body: \"hello\" })
+        return Ok(Paste { id: 1, body: \"stored here\" })
     }
     return Err(\"no such paste\")
 }
@@ -699,7 +707,7 @@ fn client_is_server_blind() {
     }
     // And no trace of a procedure body: the string literals only the server has.
     assert!(
-        !text.contains("no such paste"),
+        !text.contains("stored here"),
         "a procedure body reached the client bundle"
     );
     // What it does carry is the wire types and one stub per procedure.

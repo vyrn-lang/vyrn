@@ -29,14 +29,15 @@
 ///   - a `fromJson` failure: 400, `code: "invalid_argument"`, every Issue in `details`;
 ///   - an unknown procedure under the service prefix: 501 `unimplemented`;
 ///   - a known procedure with a non-POST method: 405, as `std/web/rpc` does;
-///   - an `Err` from a `Result` procedure: 200 with the encoded value.
+///   - an `Err` from a `Result` procedure: the status its type gives by `Failing` of std/http,
+///     Connect's `code` for that status, the error as it prints for `message`, and the encoded
+///     error in `error`, which `connectClient` reads and other clients ignore.
 
-// The `connect`-prefixed copies of `std/web/rpc`'s helpers keep this generator
-// self-contained.
 import { importBlock, procImports } from "std/generator/imports"
 
 import { reportHere, Severity, Error } from "std/generator/diagnostics"
 import { assertEq } from "std/assert"
+import { errorWithoutStatus, resultParts } from "std/web/rpc"
 
 fn connectIsNamedType(spelling: String, iface: ModuleInterface) -> Bool {
     for t in iface.types {
@@ -105,13 +106,57 @@ gen fn connectValidateContract(iface: ModuleInterface) -> Option<Code> {
             ))
         }
     }
-    return None
+    return errorWithoutStatus(iface)
+}
+
+/// The error type of a procedure that answers with a `Result`, or `None`.
+gen fn connectErrorOf(f: FnCode, iface: ModuleInterface) -> Option<Name> {
+    return match resultParts(f.info.ret, iface.types) {
+        Some(parts) => Some(name(parts.err)),
+        None => None,
+    }
+}
+
+/// What a dispatcher does with a procedure's answer: 200 with the value, or the status, the
+/// code and the error of an `Err`.
+gen fn connectAnswerFn(f: FnCode, iface: ModuleInterface) -> Code {
+    let cap = f.info.name.toAsciiUpperFirst()
+    let Some(out) = f.ret.copy() else {
+        return vyrn""
+    }
+    let Some(err) = connectErrorOf(f, iface) else {
+        return vyrn"""
+            fn \{name("connectAnswer" + cap)}(out: \{out}) -> ConnectHttpResponse {
+                return ConnectHttpResponse.text(200, "application/json", toJson(out))
+            }
+
+            """
+    }
+    return vyrn"""
+        type \{name("ConnectFailed" + cap)} = { code: String, message: String, error: \{err} }
+        fn \{name("connectAnswer" + cap)}(out: \{out}) -> ConnectHttpResponse {
+            return match out {
+                Ok(_) => ConnectHttpResponse.text(200, "application/json", toJson(out)),
+                Err(why) => \{name("connectRefuse" + cap)}(why),
+            }
+        }
+        fn \{name("connectRefuse" + cap)}(why: \{err}) -> ConnectHttpResponse {
+            let status: Int64 = why::ConnectFailing.status()
+            return ConnectHttpResponse.text(status, "application/json", toJson(\{name("ConnectFailed" + cap)} {
+                code: connectCodeOf(status),
+                message: "\\{why}",
+                error: why.copy(),
+            }))
+        }
+
+        """
 }
 
 /// One procedure's dispatcher: decode, call, encode. A decode failure is a 400
 /// `invalid_argument`; a `Unit` return is a 200 `{}`.
 gen fn connectDispatchFn(f: FnCode) -> Code {
     let cap = f.info.name.toAsciiUpperFirst()
+    let answer = name("connectAnswer" + cap)
     let handler = name("connectDispatch" + cap)
     let run = name("connectRun" + cap)
     let call = name(f.info.name)
@@ -121,7 +166,7 @@ gen fn connectDispatchFn(f: FnCode) -> Code {
             Some(_) => vyrn"""
                 fn \{handler}(body: String) -> ConnectHttpResponse {
                     return match fromJson<\{req}>(body) {
-                        Valid(input) => ConnectHttpResponse.text(200, "application/json", toJson(\{call}(input))),
+                        Valid(input) => \{answer}(\{call}(input)),
                         Invalid(issues) => connectFail400(issues),
                     }
                 }
@@ -145,7 +190,7 @@ gen fn connectDispatchFn(f: FnCode) -> Code {
     return match f.ret {
         Some(_) => vyrn"""
             fn \{handler}(body: String) -> ConnectHttpResponse {
-                return ConnectHttpResponse.text(200, "application/json", toJson(\{call}()))
+                return \{answer}(\{call}())
             }
 
             """,
@@ -207,10 +252,27 @@ gen fn connectServerModule(m: ModuleCode, contract: String) -> Code {
         """
     out = out + importBlock(m.iface, contract, procImports(m.iface, false)) + vyrn"""
 
-        import { Request as ConnectHttpRequest, Response as ConnectHttpResponse } from "std/http"
+        import { Failing as ConnectFailing, Request as ConnectHttpRequest, Response as ConnectHttpResponse } from "std/http"
         type ConnectError = { code: String, message: String, details: Array<Issue> }
         fn connectFail400(issues: Array<Issue>) -> ConnectHttpResponse {
             return ConnectHttpResponse.text(400, "application/json", toJson(ConnectError { code: "invalid_argument", message: "request validation failed", details: issues.copy() }))
+        }
+        /// The code of the protocol for an answer of `status`, by its table of HTTP statuses.
+        fn connectCodeOf(status: Int64) -> String {
+            return match status {
+                400 => "invalid_argument",
+                401 => "unauthenticated",
+                403 => "permission_denied",
+                404 => "not_found",
+                409 => "already_exists",
+                429 => "resource_exhausted",
+                499 => "canceled",
+                500 => "internal",
+                501 => "unimplemented",
+                503 => "unavailable",
+                504 => "deadline_exceeded",
+                _ => "unknown",
+            }
         }
         fn connectCodeErr(status: Int64, code: String) -> ConnectHttpResponse {
             return ConnectHttpResponse.text(status, "application/json", "{\\\"code\\\":\\\"" + code + "\\\"}")
@@ -218,25 +280,41 @@ gen fn connectServerModule(m: ModuleCode, contract: String) -> Code {
 
         """
     for f in m.functions {
-        out = out + connectDispatchFn(f)
+        out = out + connectAnswerFn(f, m.iface) + connectDispatchFn(f)
     }
     return out + connectRouterFn(m, connectServiceName(contract))
 }
 
 /// Unifies a reply: 200 decodes the body (`Valid(true)` for `Unit`), 400 surfaces
-/// the Connect error's `details`, anything else is one `connect.transport` Issue
+/// the Connect error's `details`, an `error` is the `Err` of a `Result`, anything else is one `connect.transport` Issue
 /// (status 0 = unreachable).
-gen fn connectUnifyFn(f: FnCode) -> Code {
+gen fn connectUnifyFn(f: FnCode, iface: ModuleInterface) -> Code {
     let unify = name("connectUnify" + f.info.name.toAsciiUpperFirst())
     let ok = match f.ret {
         Some(r) => vyrn"return fromJson<\{r}>(body)",
         None => vyrn"return Valid(true)",
     }
+    let cap = f.info.name.toAsciiUpperFirst()
+    let failure = connectErrorOf(f, iface)
+    let declared = match failure {
+        Some(err) => vyrn"type \{name("ConnectFailed" + cap)} = { code: String, message: String, error: \{err} }",
+        None => vyrn"",
+    }
+    let refused = match failure {
+        Some(_) => vyrn"""
+            if let Valid(failed) = fromJson<\{name("ConnectFailed" + cap)}>(body) {
+                return Valid(Err(consume failed.error))
+            }
+            """,
+        None => vyrn"",
+    }
     let unreachable = "procedure `" + f.info.name + "` is unreachable"
     let failed = "procedure `" + f.info.name + "` failed with status "
     return vyrn"""
+        \{declared}
         fn \{unify}(status: Int64, body: String) -> Validation<\{f.ret ?? vyrn"Bool"}> {
             if status == 200 { \{ok} }
+            \{refused}
             if status == 400 {
                 return match fromJson<ConnectError>(body) {
                     Valid(err) => Invalid(consume err.details),
@@ -255,7 +333,7 @@ gen fn connectUnifyFn(f: FnCode) -> Code {
 /// One procedure's client: the stub that calls the shared transport extern, and
 /// the `export extern fn` completion the host calls, which hands the unified
 /// reply to the user's `on<Proc>` handler.
-gen fn connectProcFns(f: FnCode, service: String) -> Code {
+gen fn connectProcFns(f: FnCode, service: String, iface: ModuleInterface) -> Code {
     let cap = f.info.name.toAsciiUpperFirst()
     let path = "/" + service + "." + f.info.name
     let stub = if f.params.length == 1 {
@@ -273,7 +351,7 @@ gen fn connectProcFns(f: FnCode, service: String) -> Code {
 
             """
     }
-    return connectUnifyFn(f) + stub + vyrn"""
+    return connectUnifyFn(f, iface) + stub + vyrn"""
         export extern fn \{name("connectDone" + cap)}(id: Int64, status: Int64, body: String) {
             \{name("on" + cap)}(id, \{name("connectUnify" + cap)}(status, body))
         }
@@ -304,7 +382,7 @@ gen fn connectClientModule(m: ModuleCode, contract: String) -> Code {
         """
     let service = connectServiceName(contract)
     for f in m.functions {
-        out = out + connectProcFns(f, service)
+        out = out + connectProcFns(f, service, m.iface)
     }
     return out
 }

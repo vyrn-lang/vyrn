@@ -96,7 +96,7 @@ export fn getPaste(req: IdReq) -> PasteResult {
             return Ok(copyPaste(p))
         }
     }
-    return Err("no paste with id \{req.id}")
+    return Err("no such paste")
 }
 
 /// Create a paste (title/body/lang already validated by `fromJson`). Assigns a

@@ -54,7 +54,7 @@ export fn getBook(req: IdReq) -> BookResult {
             return Ok(copyBook(b))
         }
     }
-    return Err("no book with id \{req.id}")
+    return Err("no such book")
 }
 
 /// Add a book (title/url/tags already validated by `fromJson`); `Err` never in
@@ -88,7 +88,7 @@ export fn deleteBook(req: IdReq) -> DeleteResult {
     if found {
         return Ok(true)
     }
-    return Err("no book with id \{req.id}")
+    return Err("no such book")
 }
 
 /// Set a book's rating (already validated 1..5); `Err` when the book is absent.
@@ -104,7 +104,7 @@ export fn rateBook(req: RateReq) -> BookResult {
         }
         i = i + 1
     }
-    return Err("no book with id \{req.id}")
+    return Err("no such book")
 }
 
 /// Tag histogram over the whole shelf — the `Map<String, Int64>` pillar.
