@@ -327,6 +327,11 @@ fn main() -> ExitCode {
         .spawn(|| {
             #[cfg(feature = "allocs")]
             vyrn_frontend::prof::start_allocs();
+            let _ = vyrn_frontend::document::CHECKED.set(|source, key, opts| {
+                let files = &loader::DiskResolver;
+                let loaded = vyrn_lower::load_admitting(source, key, opts, files, None, &|_| false);
+                loaded.0.map(|(program, _)| program)
+            });
             let code = real_main();
             // The phases are thread-local, so the table prints on the thread
             // that did the build.

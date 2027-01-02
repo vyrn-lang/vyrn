@@ -2642,6 +2642,7 @@ pub fn instance<'a>(ty: &Type, types: &'a dyn Decls) -> Option<Cow<'a, TypeDecl>
             base: based(ty, types, |_| true)?,
             sum: None,
             limit: None,
+            field_defaults: Vec::new(),
             released: false,
             library: None,
             ..d.clone()

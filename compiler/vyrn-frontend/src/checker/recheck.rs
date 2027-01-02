@@ -668,6 +668,7 @@ fn type_head(h: &mut impl std::fmt::Write, t: &TypeDecl) {
         members,
         annotations,
         private_fields,
+        field_defaults: _,
         measure,
         proved,
         written,

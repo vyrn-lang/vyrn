@@ -1222,6 +1222,7 @@ pub(crate) fn field_text<'a>(
             written: None,
             sum: None,
             limit: None,
+            field_defaults: _,
             released: false,
             library: None,
             base,

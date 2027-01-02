@@ -540,7 +540,7 @@ pub fn glob_name(p: &[u8], s: &[u8]) -> bool {
 fn nearest_manifest_dir(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
-        .find(|d| d.join("vyrn.json").is_file())
+        .find(|d| d.join("vyrn.von").is_file() || d.join("vyrn.json").is_file())
         .map(Path::to_path_buf)
 }
 
@@ -553,12 +553,30 @@ pub fn find(start: &Path) -> Result<Option<Manifest>, String> {
     let Some(dir) = nearest_manifest_dir(start) else {
         return Ok(None);
     };
+    let von = dir.join("vyrn.von");
+    if let Ok(text) = std::fs::read_to_string(&von) {
+        let doc = document(&text, &von)?;
+        return from_doc(doc, dos_to_slash(&dir.to_string_lossy())).map(Some);
+    }
     let candidate = dir.join("vyrn.json");
     let text = std::fs::read_to_string(&candidate)
         .map_err(|e| format!("cannot read {}: {e}", candidate.display()))?;
     let doc = crate::schema::parse_json(&text)
         .map_err(|e| format!("{} is not valid JSON: {e}", candidate.display()))?;
     from_doc(doc, dos_to_slash(&dir.to_string_lossy())).map(Some)
+}
+
+/// The manifest `text` of the file `von`.
+fn document(text: &str, von: &Path) -> Result<Json, String> {
+    let path = dos_to_slash(&von.to_string_lossy());
+    let read = crate::document::read(text, &path).map_err(|refused| {
+        let said = |d: &crate::diagnostics::Diagnostic| {
+            let file = d.file.as_deref().unwrap_or(&path);
+            format!("{file}:{}:{}: {}", d.line, d.col, d.message)
+        };
+        refused.iter().map(said).collect::<Vec<_>>().join("\n")
+    })?;
+    Ok(crate::document::manifest(read))
 }
 
 /// Returns the `format` rules of the nearest `vyrn.json` at or above the absolute directory
@@ -568,6 +586,11 @@ pub fn style(start: &Path) -> Result<(crate::fmt::Style, PathBuf), String> {
     let Some(dir) = nearest_manifest_dir(start) else {
         return Ok((crate::fmt::Style::default(), start.to_path_buf()));
     };
+    let von = dir.join("vyrn.von");
+    if let Ok(text) = std::fs::read_to_string(&von) {
+        let doc = document(&text, &von)?;
+        return Ok((crate::fmt::Style::of(doc.get("format"))?, dir));
+    }
     let file = dir.join("vyrn.json");
     let text = std::fs::read_to_string(&file)
         .map_err(|e| format!("cannot read {}: {e}", file.display()))?;

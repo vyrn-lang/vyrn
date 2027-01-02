@@ -206,6 +206,7 @@ pub fn type_decl(name: String, line: usize) -> TypeDecl {
         written: None,
         sum: None,
         limit: None,
+        field_defaults: Vec::new(),
         released: false,
         library: None,
         line,

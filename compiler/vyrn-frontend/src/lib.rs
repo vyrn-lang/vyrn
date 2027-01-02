@@ -18,6 +18,7 @@ pub mod core;
 pub mod ctor;
 pub mod declared;
 pub mod diagnostics;
+pub mod document;
 pub mod effects;
 pub mod finite;
 pub mod floor;

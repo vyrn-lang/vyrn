@@ -1100,6 +1100,9 @@ pub struct TypeDecl {
     /// its own module reads, writes or builds them. A declaration the
     /// compiler writes (a schema's, a codec's) has none.
     pub private_fields: Private,
+    /// The default of each field of its outermost record that has one, `width: Int64 = 100`.
+    /// A literal that leaves the field out holds it ([`crate::ctor::fill_fields`]).
+    pub field_defaults: Vec<(String, Expr)>,
     /// The part of a value that `x.length` reads in a clause: the one its
     /// `impl Length` member's result clause states the length equals, so
     /// `where value == self.data.length` gives `data.length`. `None` without

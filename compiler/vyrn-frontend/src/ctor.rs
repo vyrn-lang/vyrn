@@ -295,6 +295,7 @@ pub(crate) fn refinement(
         written: None,
         sum: None,
         limit: None,
+        field_defaults: Vec::new(),
         released: false,
         library: None,
         name,
@@ -691,6 +692,35 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
         _ => {}
     };
     written_sites(program, &mut |_, _| {}, Some(&mut build), None);
+}
+
+/// Gives each record literal the default of each field it leaves out ([`TypeDecl::field_defaults`]),
+/// so every later pass sees the literal whole. A default may itself leave out fields.
+pub fn fill_fields(program: &mut Program) {
+    let defaults: HashMap<String, Vec<(String, Expr)>> = (program.type_decls.iter())
+        .filter(|d| !d.field_defaults.is_empty())
+        .map(|d| (d.name.clone(), d.field_defaults.clone()))
+        .collect();
+    if defaults.is_empty() {
+        return;
+    }
+    fn fill(e: &mut Expr, all: &HashMap<String, Vec<(String, Expr)>>, depth: usize) {
+        let Expr::StructLit { name, fields, .. } = e else {
+            return;
+        };
+        let Some(of) = all.get(name.as_str()).filter(|_| depth < 32) else {
+            return;
+        };
+        for (field, value) in of {
+            if !fields.iter().any(|(f, _)| f == field) {
+                let mut value = value.clone();
+                fill(&mut value, all, depth + 1);
+                fields.push((field.clone(), value));
+            }
+        }
+    }
+    let mut value = |e: &mut Expr| fill(e, &defaults, 0);
+    written_sites(program, &mut |_, _| {}, Some(&mut value), None);
 }
 
 /// Makes `Vec4.splat(x)` the call `Simd<Float32, 4>.splat(x)`, for each alias of a

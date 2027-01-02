@@ -8468,8 +8468,9 @@ impl NsResolver<'_> {
                 let locals: HashSet<String> = std::iter::once("value".to_string()).collect();
                 body_expr_mut(pred, &locals, self);
             }
-            for a in &mut t.annotations {
-                body_expr_mut(&mut a.expr, &HashSet::new(), self);
+            let defaults = t.field_defaults.iter_mut().map(|(_, e)| e);
+            for e in (t.annotations.iter_mut().map(|a| &mut a.expr)).chain(defaults) {
+                body_expr_mut(e, &HashSet::new(), self);
             }
         }
         for pr in &mut p.protocols {
@@ -9668,6 +9669,7 @@ fn link(
         Some(gen) => keep_reached(&mut program, gen, in_std(root_key, opts)),
         None => drop_unreached(&mut program, lazy, named, &generators, !std_given(opts)),
     }
+    crate::ctor::fill_fields(&mut program);
     program.number();
     Ok(program)
 }
@@ -11943,6 +11945,7 @@ fn rewrite_module_refs(p: &mut Program, rn: &mut Renamer) {
             .into_iter()
             .chain(&mut t.limit)
             .chain(anns)
+            .chain(t.field_defaults.iter_mut().map(|(_, e)| e))
         {
             body_expr_mut(e, &HashSet::new(), rn);
         }
