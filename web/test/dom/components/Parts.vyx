@@ -1,0 +1,22 @@
+<script>
+import { CheckNode, Tab } from "std/components"
+
+props { day: String }
+
+fn place(value: String, children: consume Array<CheckNode>) -> CheckNode {
+    return CheckNode { value: value.copy(), label: value.copy(), open: true, children: children }
+}
+</script>
+<template>
+<div>
+  <input type="date" id="day" aria-label="Day" :value="day"/><Calendar label="Day" start="day"/>
+  <TagsInput label="Labels" name="labels" :values='["art", "books"]'/>
+  <Toasts label="Messages" hotkey="F9"><Toast id="sent" label="Sent" :open="true"/></Toasts>
+  <Carousel id="tour" label="Tour"><p>One</p><p>Two</p></Carousel>
+  <CheckTree label="Where" name="where" :values='["ee"]' :nodes='[place("eu", [place("ee", []), place("lv", [])])]'/>
+  <Menubar label="Editor"><MenuItem>New</MenuItem><MenuItem>Undo</MenuItem></Menubar>
+  <Tabs label="Kinds" :tabs='[Tab { id: "one", label: "one" }, Tab { id: "two", label: "two" }]'>
+    <TabPane id="one">1</TabPane><TabPane id="two">2</TabPane>
+  </Tabs>
+</div>
+</template>

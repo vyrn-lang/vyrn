@@ -53,7 +53,9 @@
 //   data-spy            the link to the section being read gets aria-current="location",
 //                       and the box it scrolls in keeps it in view
 //
-// Every listener sits on the document, so markup that arrives later needs no setup.
+// Every listener sits on the document, so markup that arrives later needs no setup. What is drawn
+// here, such as the days of a month, is drawn at the start, after a navigation (`vyrn:nav-end`)
+// and after each change of a view that a program builds (`vyrn:view`).
 // A page that must not flash the default first sets the stored value itself, in <head>.
 // Without this file a menu and a dialog still open and close, the tabs are links to
 // their panes, and the copy and theme buttons are hidden.
@@ -95,11 +97,13 @@ function select(list, chosen) {
   }
 }
 
-// The hash wins, as it does for the CSS that shows a pane without this file.
-function syncTabs(root = document) {
-  const target = named(location.hash);
-  for (const list of root.querySelectorAll('[role="tablist"]')) {
+// The hash wins, as it does for the CSS that shows a pane without this file, but not over a choice
+// made since, which `fresh` leaves alone.
+function syncTabs(fresh) {
+  const hash = named(location.hash);
+  for (const list of document.querySelectorAll('[role="tablist"]')) {
     const tabs = tabsOf(list);
+    const target = fresh && tabs.some((t) => paneOf(t)?.hasAttribute("data-state")) ? null : hash;
     const chosen =
       (target && tabs.find((t) => paneOf(t)?.contains(target))) ||
       tabs.find((t) => t.getAttribute("aria-selected") === "true") ||
@@ -424,8 +428,12 @@ function drawTags(entry) {
   listAt(entry).replaceChildren(...tagsIn(heldBy(entry).value).map(row));
 }
 
+// A list that shows its tags is left alone, and with it the focus on one of them.
 function syncTags() {
-  for (const entry of document.querySelectorAll("[data-tags]")) drawTags(entry);
+  for (const entry of document.querySelectorAll("[data-tags]")) {
+    const shown = [...listAt(entry).querySelectorAll("[data-tag]")].map((button) => button.dataset.tag);
+    if (shown.join() !== tagsIn(heldBy(entry).value).join()) drawTags(entry);
+  }
 }
 
 function setTags(entry, tags, said, which) {
@@ -849,6 +857,10 @@ const today = () => {
 
 // The day each calendar shows and moves from.
 const shownDay = new WeakMap();
+// The dates each calendar was last drawn for, as `datesOf` answers them.
+const drawnFor = new WeakMap();
+const sameDates = (a, b) =>
+  ["from", "to", "min", "max"].every((name) => Object.is(a[name], b[name])) && [...a.taken].join() === [...b.taken].join();
 // The bound the page gave the second field, which the first one narrows.
 const givenMin = new WeakMap();
 
@@ -884,6 +896,7 @@ function element(tag, attributes, ...children) {
 function drawDates(box) {
   const dates = datesOf(box);
   if (!dates) return;
+  drawnFor.set(box, dates);
   const lang = langOf(box);
   const say = (options) => new Intl.DateTimeFormat(lang, { timeZone: "UTC", calendar: "gregory", ...options });
   const at = held(shownDay.get(box) ?? (Number.isNaN(dates.from) ? today() : dates.from), dates);
@@ -942,9 +955,17 @@ function checkDates(box) {
   end.min = start.value || givenMin.get(end);
 }
 
-function syncDates() {
+// With `fresh`, a calendar that is drawn for what its fields hold stays as it is, and one whose first
+// day is another goes to its month.
+function syncDates(fresh) {
   for (const box of document.querySelectorAll("[data-dates]")) {
     checkDates(box);
+    const dates = datesOf(box);
+    const was = drawnFor.get(box);
+    if (fresh && was && dates) {
+      if (sameDates(was, dates)) continue;
+      if (was.from !== dates.from && !Number.isNaN(dates.from)) shownDay.set(box, dates.from);
+    }
     drawDates(box);
   }
 }
@@ -1032,13 +1053,13 @@ function keepInView(link) {
 
 // --- the document ------------------------------------------------------------
 
-function refresh() {
-  syncTabs();
+function refresh(fresh) {
+  syncTabs(fresh);
   syncBars();
   syncChoices();
   syncChosen();
   syncToasts();
-  syncDates();
+  syncDates(fresh);
   syncTags();
   syncSlides();
   syncAlls();
@@ -1199,6 +1220,7 @@ if (typeof document !== "undefined") {
     if (e.target.matches?.(BAR) && e.target.hasPointerCapture(e.pointerId)) dragBar(e, e.target);
   });
   addEventListener("hashchange", () => syncTabs());
-  document.addEventListener("vyrn:nav-end", refresh);
+  document.addEventListener("vyrn:nav-end", () => refresh(false));
+  document.addEventListener("vyrn:view", () => refresh(true));
   refresh();
 }

@@ -476,6 +476,43 @@ export const cases = {
       hidden: [[$("form").textContent, $("input") === input], ["", true]],
     };
   },
+
+  // Last, because vyrn-ui.js listens to the document from here on.
+  async "components that a view shows are ready without a navigation"({ app, root, h, show, $ }) {
+    await import("/vyrn-ui.js");
+    const all = (s) => [...root.querySelectorAll(s)];
+    const ready = () => ({
+      days: all("[data-day]").length,
+      tags: all("[data-tag]").map((tag) => tag.dataset.tag).join(),
+      toast: $("[data-toasts]").matches(":popover-open"),
+      slide: $("[data-place]").textContent,
+      "half checked": $("[data-all]").indeterminate,
+      "stops of the bar": all('[role="menubar"] [role="menuitem"]').map((item) => item.tabIndex).join(),
+      "stops of the tabs": all('[role="tab"]').map((tab) => tab.tabIndex).join(),
+    });
+    const render = (day) => (app.exports.showParts(day), app.rerender());
+    render("2026-12-24");
+    const first = ready();
+    $("#two-tab").click();
+    $('[data-tag="books"]').focus();
+    $('[data-step="1"]').click();
+    const month = $("h2").textContent;
+    render("2026-12-24");
+    const again = [ready()["stops of the tabs"], document.activeElement.dataset.tag, $("h2").textContent === month];
+    render("2026-02-03");
+    const moved = all("[data-day]").length;
+    const next = root.appendChild(document.createElement("section"));
+    app.remount(next);
+    return {
+      first: [first, {
+        days: 31, tags: "art,books", toast: true, slide: "1 of 2", "half checked": true,
+        "stops of the bar": "0,-1", "stops of the tabs": "0,-1",
+      }],
+      "a render leaves what the user chose": [again, ["-1,0", "books", true]],
+      "another date in the view": [moved, 28],
+      "a new mount": [next.querySelectorAll("[data-day]").length, 28],
+    };
+  },
 };
 
 // Runs in the page: every case in turn, and answers what each found.

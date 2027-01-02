@@ -512,8 +512,15 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
 
   function patchTick() {
     choices.clear();
-    for (const op of JSON.parse(exports.vyrnPatch())) applyOp(op);
+    const ops = JSON.parse(exports.vyrnPatch());
+    for (const op of ops) applyOp(op);
     for (const [select, before] of choices) keepChoice(select, before);
+    if (ops.length > 0) tellView();
+  }
+
+  // `vyrn-ui.js` draws what a component needs beside its markup when it hears this.
+  function tellView() {
+    document.dispatchEvent(new Event("vyrn:view"));
   }
 
   // --- effects (imperative escape hatch) ----------------------------------
@@ -589,6 +596,7 @@ export async function mount(wasmBytes, mountEl, opts = {}) {
     exports.vyrnPatch();
     rootDom = build(parseHtml(JSON.parse(exports.vyrnView())), ensureDelegated);
     mountEl.appendChild(rootDom);
+    tellView();
     rerender();
   }
 

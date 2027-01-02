@@ -4,7 +4,7 @@ import { panic } from "std/assert"
 import { Duration } from "std/time/duration"
 import { sleep } from "std/task"
 import { components } from "std/vyx"
-import { counters, form, list } from components("./components")
+import { counters, form, list, parts } from components("./components", "std/components")
 import {
     Sub, every, fireEvent, keydown, mountedView, patchView, preventDefault, stopEvent, subscribeTo,
 } from "std/web/dom"
@@ -114,6 +114,11 @@ fn takeDigits(typed: String) {
     if typed =~ "[0-9]*" {
         digits = typed.copy()
     }
+}
+
+/// Makes the component `Parts` the view, with the date `arg`.
+export extern fn showParts(arg: String) {
+    tree = parts(arg)
 }
 
 /// Makes the component `List` the view, over the words of `arg`.

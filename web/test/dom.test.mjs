@@ -28,6 +28,7 @@ const served = {
   "/": ["text/html", "<!doctype html><body>"],
   "/vyrn-dom.js": ["text/javascript", await readFile(new URL("vyrn-dom.js", web))],
   "/wasi-min.js": ["text/javascript", await readFile(new URL("wasi-min.js", web))],
+  "/vyrn-ui.js": ["text/javascript", await readFile(new URL("vyrn-ui.js", web))],
   "/cases.mjs": ["text/javascript", await readFile(new URL("test/dom/cases.mjs", web))],
   "/app.wasm": ["application/wasm", await readFile(wasm)],
 };
