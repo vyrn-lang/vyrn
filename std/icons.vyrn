@@ -542,12 +542,10 @@ fn aliasDepth() -> Int64 {
     return 8
 }
 
-/// An alias that asks for a transform (`rotate`, `hFlip`, `vFlip`) is refused:
-/// this module has no SVG rewriter, and an untransformed glyph is wrong.
 fn resolveGlyph(coll: Collection, want: String, hop: Int64) -> Found {
     for f in coll.icons {
         if f.key == want {
-            return glyphOf(coll, f.value)
+            return glyphOf(coll, want, f.value)
         }
     }
     for f in coll.aliases {
@@ -567,26 +565,19 @@ fn aliasGlyph(coll: Collection, want: String, entry: Json, hop: Int64) -> Found 
         )
     }
     let mut parent = ""
-    let mut extra: Array<String> = []
     for g in fieldsOf(entry) {
         if g.key == "parent" {
             parent = tagOf(g.value)
         }
-        if g.key != "parent"
-                && g.key != "width"
-                && g.key != "height"
-                && g.key != "left"
-                && g.key != "top" {
-            extra.push(g.key.copy())
-        }
-    }
-    if extra.length > 0 {
-        return notFound(
-            "`\{want}` is an alias asking for `\{String.join(extra, "`, `")}`, which std/icons does not apply \u{2014} name its parent `\{parent}` instead, or draw the transform in your own markup",
-        )
     }
     if parent == "" {
         return notFound("`\{want}` is an alias with no `parent` in `\{coll.path}`")
+    }
+    let turns = turnsOf(entry)
+    if turns.length > 0 {
+        return notFound(
+            "`\{want}` is an alias asking for `\{String.join(turns, "`, `")}`, which std/icons does not apply \u{2014} name its parent `\{parent}` instead, or draw the transform in your own markup",
+        )
     }
     let found = resolveGlyph(coll, parent, hop + 1)
     if found.error != "" {
@@ -595,7 +586,30 @@ fn aliasGlyph(coll: Collection, want: String, entry: Json, hop: Int64) -> Found 
     return overrideBox(coll, found, entry)
 }
 
-fn glyphOf(coll: Collection, entry: Json) -> Found {
+/// The turns and mirrorings that an icon or an alias asks for. Each is refused: this module
+/// has no SVG rewriter, and an unturned glyph is wrong.
+fn turnsOf(entry: Json) -> Array<String> {
+    let mut out: Array<String> = []
+    for g in fieldsOf(entry) {
+        let asked = match g.value {
+            JBool(on) => on,
+            JNum(quarters) => quarters.toString() != "0",
+            JStr(_) | JArr(_) | JObj(_) | JNull => false,
+        }
+        if asked && g.key =~ "rotate|hFlip|vFlip" {
+            out.push(g.key.copy())
+        }
+    }
+    return out
+}
+
+fn glyphOf(coll: Collection, want: String, entry: Json) -> Found {
+    let turns = turnsOf(entry)
+    if turns.length > 0 {
+        return notFound(
+            "`\{want}` in `\{coll.path}` asks for `\{String.join(turns, "`, `")}`, which std/icons does not apply \u{2014} draw the transform in your own markup",
+        )
+    }
     let mut body = ""
     let mut w = ""
     let mut h = ""
@@ -1292,4 +1306,17 @@ test "each place that names an id names it with its prefix" {
         "<path id=\"\{scope}a\" d=\"M0 0\"/><use href=\"#\{scope}a\" fill=\"url(#\{scope}a)\"/><set begin=\"0;\{scope}a.end+1s;click;.5s\"/>",
     )
     assertEq(scopeOf(red) == scopeOf(red + " "), false)
+}
+
+test "an icon that asks to be turned is refused, as an alias is" {
+    for turn in ["\"rotate\":1", "\"hFlip\":true", "\"rotate\":0,\"vFlip\":true"] {
+        let set = "{\"icons\":{\"it\":{\"body\":\"<g/>\",\{turn}}}}"
+        assert(
+            moduleText(set, "set", "it", "", 0, 0).startsWith(
+                "refused set:1:1 `it` in `set` asks for `",
+            ),
+        )
+    }
+    let still = "{\"icons\":{\"it\":{\"body\":\"<g/>\",\"rotate\":0,\"hFlip\":false}}}"
+    assertEq(moduleText(still, "set", "it", "", 0, 0).contains("refused"), false)
 }
