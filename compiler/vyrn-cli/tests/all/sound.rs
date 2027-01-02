@@ -97,7 +97,7 @@ fn an_ogg_vorbis_file_is_read() {
         .expect("run vyrn");
     assert_eq!(
         norm(&out.stdout),
-        "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n\
+        "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n3200 true\n\
          the file has 1 frames a second, and 1,000 to 768,000 are read\n\
          the file is no Ogg Vorbis file, or a damaged one\n",
         "{}",

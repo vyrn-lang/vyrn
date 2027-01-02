@@ -1,5 +1,6 @@
 // Reads `tone.ogg`, which ffmpeg made of 440 Hz at 0.5 on the left and 660 Hz at 0.25 on the right,
-// at 16,000 frames a second. Then reads it damaged in many ways.
+// at 16,000 frames a second. Then reads it damaged in many ways. `cut.ogg` is the last 0.2 s of such
+// a file, and its packets start before the cut.
 import { readFileBytes } from "std/files"
 import { print } from "std/io"
 import { abs, max, pi, sin } from "std/math"
@@ -66,6 +67,13 @@ fn main() -> Int64 {
     print("\{starts(data, false, 100)} \{starts(data, true, 100) > 2}")
     let (played, refused) = damaged(data)
     print(played > 0 && refused > 0 && played + refused == 300)
+    let Ok(whole) = readFileBytes("cut.ogg") else {
+        return 3
+    }
+    let Ok(cut) = VorbisFile.sound(whole) else {
+        return 4
+    }
+    print("\{cut.left.length} \{farthest(cut.left, 440.0, 0.5) < 0.03}")
     // The rate of the head, as 1.
     let mut slow = data.copy()
     for k in 0..4 {

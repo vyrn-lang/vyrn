@@ -107,6 +107,9 @@ export type Decoder = {
     firstPiece: Int64,
     firstBody: Int64,
     given: Int64,
+    /// The frames before the start, and how many of them were made since.
+    skip: Int64,
+    dropped: Int64,
     total: Int64,
     again: Bool,
     /// The number that the pages of this stream have.
@@ -548,6 +551,8 @@ impl Decoder {
             firstPiece: 0,
             firstBody: 0,
             given: 0,
+            skip: 0,
+            dropped: 0,
             total: 0,
             again: again,
             serial: 0,
@@ -581,13 +586,64 @@ impl Decoder {
         f.first = f.page
         f.firstPiece = f.piece
         f.firstBody = f.body
-        // The last page of the stream says how many frames it has.
-        let mut at = f.data.length - 27
-        while at > 0 && !(isPage(f.data, at) && readUInt<32>(f.data, at + 14) == f.serial) {
-            at -= 1
-        }
-        f.total = Int64(readUInt<64>(f.data, at + 6))
+        f.measure()
         return Ok(f)
+    }
+
+    /// Finds how many frames the stream has, and how many at its start are not part of it. A page
+    /// says how many frames have passed at its end. If its packets make more, the first ones are
+    /// dropped, as in a file cut out of a longer one. If they make less, it counts from a later start.
+    fn measure(modify self) {
+        // The last page where a packet ends.
+        let mut last = self.data.length - 27
+        while last > 0 && !(isPage(self.data, last)
+                && readUInt<32>(self.data, last + 14) == self.serial
+                && self.passed(last) >= 0) {
+            last -= 1
+        }
+        self.total = self.passed(last)
+        let mut made = 0
+        let mut before = 0
+        let mut page = -1
+        while self.page < self.data.length {
+            let packet = self.packet()
+            if page < 0 { page = self.page }
+            if self.page != page { break }
+            let mut bits = Bits { data: packet, at: 0, over: false }
+            if let Some(mode) = self.modeOf(bits) {
+                let n = if self.modes[mode].long { self.long } else { self.short }
+                if before > 0 { made += before / 4 + n / 4 }
+                before = n
+            }
+        }
+        // The only page with sound is cut at its end.
+        if page > 0 && page < last && self.passed(page) >= 0 {
+            let start = self.passed(page) - made
+            self.skip = max(0, -start)
+            self.total -= max(0, start)
+        }
+        self.restart()
+    }
+
+    /// The frames that have passed at the end of the page at `page`, or -1 if no packet ends there.
+    fn passed(self, page: Int64) -> Int64 { return Int64(readUInt<64>(self.data, page + 6)) }
+
+    /// Goes back to the first packet with sound.
+    fn restart(modify self) {
+        self.page = self.first
+        self.piece = self.firstPiece
+        self.body = self.firstBody
+        self.before = 0
+        self.tail = []
+        self.given = 0
+        self.dropped = 0
+    }
+
+    /// The mode of a packet with sound, whose first bits say it.
+    fn modeOf(self, bits: modify Bits) -> Option<Int64> {
+        if bits.data.length == 0 || bits.take(1) != 0 { return None }
+        let m = bits.take(ilog(self.modes.length - 1))
+        return if m < self.modes.length { Some(m) } else { None }
     }
 
     /// How many frames the file says it has, and not more than its packets could make.
@@ -794,12 +850,8 @@ impl Decoder {
 
     fn block(modify self) -> Array<Float32> {
         let mut out: Array<Float32> = []
-        let data = self.packet()
-        if data.length == 0 { return out }
-        let mut bits = Bits { data: data, at: 0, over: false }
-        if bits.take(1) != 0 { return out }
-        let m = bits.take(ilog(self.modes.length - 1))
-        if m >= self.modes.length { return out }
+        let mut bits = Bits { data: self.packet(), at: 0, over: false }
+        let Some(m) = self.modeOf(bits) else { return out }
         let long = self.modes[m].long
         let n = if long { self.long } else { self.short }
         let mut left = n
@@ -1033,20 +1085,17 @@ impl Decoder {
             while self.page < self.data.length && self.given < self.total {
                 let mut out = self.block()
                 let n = out.length / 2
-                if n > 0 {
-                    let left = self.total - self.given
-                    self.given += n
-                    return if left < n { out.slice(0, left * 2) } else { out }
+                let lost = min(n, self.skip - self.dropped)
+                self.dropped += lost
+                let kept = min(n - lost, self.total - self.given)
+                if kept > 0 {
+                    self.given += kept
+                    return if kept == n { out } else { out.slice(lost * 2, (lost + kept) * 2) }
                 }
             }
             // A file without a frame would start again for ever.
             if !self.again || self.given == 0 { return [] }
-            self.page = self.first
-            self.piece = self.firstPiece
-            self.body = self.firstBody
-            self.before = 0
-            self.tail = []
-            self.given = 0
+            self.restart()
         }
         return []
     }
