@@ -7,6 +7,7 @@ pub mod debug;
 pub mod direct;
 pub mod fncode;
 pub mod foreign;
+pub mod join;
 pub mod paths;
 pub mod session;
 pub mod toolchain;

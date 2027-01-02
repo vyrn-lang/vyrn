@@ -65,6 +65,10 @@ import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
 /// - `link`: the system's libraries, as `-l` takes them
 /// - `define`: macros defined before the headers, `NAME` or `NAME=VALUE`
 export gen fn library(lib: ForeignLibrary) -> Translation {
+    // A page has the functions in JavaScript.
+    if lib.host == "wasm" {
+        return built([], [])
+    }
     let mut search: Array<String> = []
     let mut headers = ""
     let mut link: Array<String> = []
@@ -224,6 +228,7 @@ fn compiled(host: String, flags: Array<String>, input: String, text: String) -> 
         offline: [],
         files: if text == "" { [] } else { [WrittenFile { name: "calls.c", text: text.copy() }] },
         kept: [],
+        advice: [],
     }
 }
 

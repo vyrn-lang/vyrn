@@ -1073,8 +1073,8 @@ impl Project {
         bytes: Vec<u8>,
         use_: vyrn_cli::foreign::Use,
     ) -> Result<Vec<u8>, String> {
-        // A page has the functions in JavaScript.
-        if self.opts.runs == Runs::Page {
+        // A module that only runs here as a page would.
+        if self.opts.runs == Runs::Page && use_ != vyrn_cli::foreign::Use::Module {
             return Ok(bytes);
         }
         let (engine, file) = (engine(), dos_to_slash(root));
@@ -1094,6 +1094,25 @@ impl Project {
             );
             vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
         })
+    }
+
+    /// The WebAssembly module of `program` for a host of its own, with each library in it that can
+    /// be. `given` are those that the host has.
+    fn whole(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+        given: &[String],
+    ) -> Result<Vec<u8>, String> {
+        let bytes = self.bare(root, program, world)?;
+        never_waits(&bytes)?;
+        calls_only(&bytes, &self.page_libraries()?)?;
+        let use_ = vyrn_cli::foreign::Use::Module;
+        let built = self.with_libraries(root, program, bytes.clone(), use_)?;
+        let bytes = vyrn_cli::foreign::joined(&built)?.unwrap_or(bytes);
+        calls_only(&bytes, given)?;
+        Ok(bytes)
     }
 
     /// Refuses each `where` clause of `program` about its own function that does not hold.
@@ -5259,9 +5278,7 @@ impl Watch {
                     let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
                     let given = p.page_libraries().map_err(said)?;
                     vyrn_lower::sends::place_in_page(&mut program, &given);
-                    let bytes = p.compile(&self.client, &program, world).map_err(said)?;
-                    let only = calls_only(&bytes, &given).map(|()| bytes);
-                    only.map_err(said)
+                    p.whole(&self.client, &program, world, &given).map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
@@ -6039,31 +6056,37 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
             _ => Vec::new(),
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
-        let bytes = failed(p.compile(path, &program, world))?;
-        failed(calls_only(&bytes, &given))?;
+        let bytes = failed(p.whole(path, &program, world, &given))?;
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
     Ok(ExitCode::SUCCESS)
 }
 
-/// Refuses a wasm module that calls a library its host has not, or has not in this form. `given` are
-/// the libraries of a page.
+/// Refuses a wasm module that calls a library which neither it nor its host has. `given` are the
+/// libraries of a page.
 fn calls_only(bytes: &[u8], given: &[String]) -> Result<(), String> {
     for r in vyrn_cli::foreign::rows(bytes)? {
         let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
         if library != vyrn_frontend::foreign::HOST && !given.contains(library) {
             return Err(format!(
-                "`{name}` calls the library `{library}`, and a wasm module has none: build it \
-                 without `--target`, or run it with `vyrn run`"
+                "`{name}` calls the library `{library}`, and a wasm module has it only with \
+                 `\"page\": true` in vyrn.json: build it without `--target`, or run it with \
+                 `vyrn run`"
             ));
         }
-        if r.waits {
-            return Err(format!(
-                "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
-                 another thread, and a page has none for it: leave the clause out"
-            ));
-        }
+    }
+    Ok(())
+}
+
+/// Refuses a wasm module with a call that another thread makes.
+fn never_waits(bytes: &[u8]) -> Result<(), String> {
+    for r in vyrn_cli::foreign::rows(bytes)?.iter().filter(|r| r.waits) {
+        let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
+        return Err(format!(
+            "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
+             another thread, and a page has none for it: leave the clause out"
+        ));
     }
     Ok(())
 }

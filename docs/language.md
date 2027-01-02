@@ -1554,7 +1554,7 @@ C has no form for an `Option` of a number, a `Result`, another array as a result
 - `extern "work" fn compress(data: Array<UInt8>) -> Int64 effects waits` makes each call on another thread. The call waits, so it is written `await compress(data)`, other tasks run meanwhile, and `both` runs two such calls at once. It costs about 25 microseconds more than a direct call, so it is for a function that takes longer than that.
 - The function that waits keeps what it lends until the call ends: a `modify` argument is written nowhere else, and module state is passed as a `.copy()`. Nothing can stop a library, so a task cancelled during the call ends when the call does, and a program that ends waits for it in `vyrn run`.
 - Such a function takes no function parameter. Calls of one library may then run at the same time, and from different threads. C cannot say whether it allows that, so read its documentation before you write the clause.
-- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `wasi` or `browser` artifact and `vyrn build --target wasm` refuse a program that reaches one.
+- `vyrn build` links the library, and `vyrn run`, `test`, `bench` and `serve` load it. Both need clang for C. The library of `std/gpu` needs nothing, because `vyrn` holds it. A `browser` artifact and `vyrn build --target wasm` have a library with `"page": true` in `vyrn.json`, and refuse any other: the module holds a Rust crate, and the page gives the functions of a C library. A `wasi` artifact refuses a program that calls a library.
 
 ### Rust crates
 

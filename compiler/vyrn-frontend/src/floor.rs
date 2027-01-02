@@ -145,7 +145,8 @@ impl Capability {
 }
 
 /// Returns the capabilities a target has: Rust constants, because nothing in
-/// `vyrn.json` may alter the floor.
+/// `vyrn.json` may alter the floor. What it can do is give a page a library
+/// ([`ArtifactMap::page`]), whose calls then need no capability.
 ///
 /// `wasi` and `browser` run identical bytes under two hosts. A WASI host
 /// answers `path_open`, `fd_read` and `args_get`; a page answers `NOENT`, EOF
@@ -462,6 +463,11 @@ fn refusal(
         artifact.target,
         c.cap.absence()
     );
+    if c.cap == Capability::Foreign && artifact.target == Target::Browser {
+        note.push_str(
+            "\n   = if it works in a page, give the library `\"page\": true` in vyrn.json",
+        );
+    }
     // The fence quotes the same [`crossing`], so every remedy names a module the
     // project contains.
     if c.cap == Capability::Fs && artifact.target == Target::Browser {
@@ -612,6 +618,7 @@ mod tests {
                 target,
                 by: None,
             }],
+            page: Vec::new(),
             base: "/p".into(),
             realpath: None,
         }

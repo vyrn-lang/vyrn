@@ -2398,11 +2398,22 @@ pub type GenDeps = Rc<[(String, String)]>;
 
 /// The floor's [`crate::floor::Graph`] for a linked load: every module the
 /// artifact contains, including a generator's output and the runtime
-/// modules a desugar injects, which no resolver can read.
-fn floor_graph(modules: &mut [Module]) -> crate::floor::Graph {
-    let declared = (modules.iter())
+/// modules a desugar injects, which no resolver can read. A call of a library the target has, one
+/// of `given`, carries nothing.
+fn floor_graph(modules: &mut [Module], given: &[String]) -> crate::floor::Graph {
+    let mut declared: crate::hash::QuickMap<String, crate::floor::Capability> = (modules.iter())
         .flat_map(|m| crate::floor::declared_carriers(&m.program))
         .collect();
+    if !given.is_empty() {
+        for f in modules.iter().flat_map(|m| &m.program.functions) {
+            let has = |c: &crate::foreign::Foreign| {
+                given.contains(&c.library) || c.library == crate::foreign::HOST
+            };
+            if f.foreign.as_deref().is_some_and(has) {
+                declared.remove(f.name.as_str());
+            }
+        }
+    }
     modules
         .iter_mut()
         .map(|m| {
@@ -2431,7 +2442,7 @@ pub fn capability_graph(
 ) -> Result<(crate::floor::Graph, String), Vec<Diagnostic>> {
     let (mut modules, root_key, ..) =
         load_modules(root_source, root_path, opts, resolver, engine).map_err(|(d, _)| d)?;
-    Ok((floor_graph(&mut modules), root_key))
+    Ok((floor_graph(&mut modules, &[]), root_key))
 }
 
 fn graph_of(modules: &[Module]) -> ModuleGraph {
@@ -3097,7 +3108,10 @@ fn load_modules(
     // no single import edge knows what the program needs.
     let mut pending = None;
     if let Some(map) = &opts.artifacts {
-        let graph = floor_graph(&mut w.modules);
+        let given = (map.artifact_for(&root_key))
+            .filter(|a| a.target == crate::artifacts::Target::Browser)
+            .map_or(&[][..], |_| &map.page);
+        let graph = floor_graph(&mut w.modules, given);
         // A row a judgment answers cannot be decided here: the judgment reads the
         // named core, which needs the checker's types. The load returns that
         // decision for its host to make after the check; every other row is

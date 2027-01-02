@@ -49,3 +49,9 @@ jobs:
         run: |
           cd compiler && sh ../scripts/ci/nextest.sh debug run --no-fail-fast \
             -E 'package(vyrn-x64) | package(vyrn-codegen)'
+      - name: The crates of a page
+        if: success() || failure()
+        run: |
+          rustup target add wasm32-wasip1
+          (cd compiler && cargo build --quiet --release -p vyrn-cli)
+          node --test web/test/library.test.mjs

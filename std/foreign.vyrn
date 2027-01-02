@@ -229,7 +229,8 @@ export type Setting = {
 
 /// A library and the functions of it that the program calls. A record stands after those that its
 /// fields hold. `host` is the system the program is
-/// built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
+/// built for: `linux`, `macos` or `windows`, or `wasm` for a WebAssembly module, such as a page has.
+/// `project` is the folder of the project that is built.
 /// `loaded` says that `vyrn run` loads the library, and not that a program is linked with it.
 export type ForeignLibrary = {
     export name: String,
@@ -332,6 +333,9 @@ export type WrittenFile = { export name: String, export text: String }
 /// finds it there again, also on another machine.
 export type KeptFile = { export name: String, export path: String }
 
+/// What the user can do when a tool refuses a library and its output has the text `says`.
+export type Advice = { export says: String, export answer: String }
+
 /// One run of the program `tool` with `args`, which writes an object file or a static library.
 ///
 /// In `args`, `outputFile` stands for the path to write, `inputFolder` for the folder of `files`
@@ -344,6 +348,7 @@ export type BuildStep = {
     export offline: Array<String>,
     export files: Array<WrittenFile>,
     export kept: Array<KeptFile>,
+    export advice: Array<Advice>,
 }
 
 /// What stands in `BuildStep.args` for the file the step writes.
@@ -364,6 +369,34 @@ export fn usedFiles() -> String {
 /// What stands in `BuildStep.args` for a folder that every step of the tool shares and that stays.
 export fn sharedFolder() -> String {
     return "<<shared>>"
+}
+
+/// What stands in `BuildStep.args` for the address in the program's memory where the data of a
+/// WebAssembly module begins.
+///
+/// For the host `wasm`, each step writes such a module, which `vyrn` puts into the program's own. It
+/// imports its memory and has no stack: if it exports the global `__stack_pointer`, it gets the
+/// program's. The program calls `_initialize` first, if the module exports that.
+///
+/// From the module `vyrn` it may import:
+///
+/// - `__vyrn_malloc(i64) -> i32` and `__vyrn_free(i32)`. It may not make the memory larger itself.
+/// - `__vyrn_stop(i32)`, which ends the program with the text whose block it gets.
+/// - `vyrn_callback(i64) -> i32`, the function of a `Callback` by its number, which is called as in
+///   a native program.
+///
+/// It exports what `std/runtime/foreign` calls for texts and arrays, all with numbers of 64 bits:
+/// `vyrn_take`, `vyrn_give`, `vyrn_adopt`, `vyrn_disown` and `vyrn_fail`.
+///
+/// A library with no step for this host has its functions in JavaScript.
+export fn dataPlace() -> String {
+    return "<<data>>"
+}
+
+/// What stands in `BuildStep.args` for the place in the program's table where the functions of a
+/// WebAssembly module begin.
+export fn tablePlace() -> String {
+    return "<<table>>"
 }
 
 /// How many slots the argument `a` takes.
@@ -464,7 +497,13 @@ export fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation {
             kept.push(f.name.copy())
             kept.push(f.path.copy())
         }
-        out = "\{out}\{part(s.tool)}\{list(s.args)}\{list(s.offline)}\{list(files)}\{list(kept)}"
+        let mut advice: Array<String> = []
+        for a in s.advice {
+            advice.push(a.says.copy())
+            advice.push(a.answer.copy())
+        }
+        let lists = "\{list(s.args)}\{list(s.offline)}\{list(files)}\{list(kept)}\{list(advice)}"
+        out = "\{out}\{part(s.tool)}\{lists}"
     }
     return Translation { text: "\{out}\{part("")}\{list(link)}" }
 }
