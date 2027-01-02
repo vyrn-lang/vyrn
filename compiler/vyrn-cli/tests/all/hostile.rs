@@ -107,3 +107,31 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+#[test]
+fn code_of_openers() {
+    grows_with_its_text(
+        "hostile-code",
+        r#"import { inksOf, languagesIn } from "std/highlight"
+import { languages } from languagesIn("std/highlight")
+
+/// The coloured parts of `text` in each of some languages, and one more.
+fn parts(text: String) -> Int64 {
+    let all = languages()
+    let mut n = 1
+    for lang in ["swift", "rust", "sh", "md", "tsx", "html"] {
+        n = n + inksOf(all, lang, text).length
+    }
+    return n
+}"#,
+        &[
+            ("raw strings", r##""#".repeat(n)"##),
+            ("type arguments", r#""a<".repeat(n / 2)"#),
+            ("heredocs", r#""<<a\n".repeat(n / 4)"#),
+            ("fences", r#""````\n```\n".repeat(n / 9)"#),
+            ("holes in strings", r#""\"$(".repeat(n / 3)"#),
+            ("scripts", r#""<script>`${".repeat(n / 11)"#),
+        ],
+        "parts(text)",
+    );
+}

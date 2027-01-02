@@ -860,3 +860,50 @@ test "a command in a shell or a console has its program in colour" {
         "<span class=\"c\">$ </span><span class=\"f\">vyrn</span> run\nno `<span class=\"k\">let</span>` here",
     )
 }
+
+/// `src` as coloured HTML.
+fn inked(lang: String, src: String) -> String {
+    return inkHtml(src, inksOf(LANGUAGES, lang, src))
+}
+
+test "a text whose closer repeats its opener ends at that closer" {
+    for c in [
+        ["rust", "r##\"a \"# '\"##", "; let b = \"c\";"],
+        ["rust", "br\"\\\"", "; let b = \"c\";"],
+        ["cpp", "R\"x(a )\" \" )x\"", "; f(\"c\");"],
+        ["cpp", "u8R\"(a \" b)\"", "; f(\"c\");"],
+        ["lua", "[==[ ]] \" ]==]", " .. \"c\""],
+        ["lua", "--[=[ ]] \" ]=]", " f(\"c\")"],
+        ["sql", "$$ it's $$", ", 'c'"],
+        ["sql", "$fn$ it's $$ $fn$", ", 'c'"],
+        ["swift", "##\"a \"# \" b\"##", " + \"c\""],
+        ["swift", "#\"\"\"\n\" \"\"\"\n\"\"\"#", " + \"c\""],
+        ["ruby", "<<~SQL\n  it's\n  SQL", "\nputs 'c'"],
+        ["ruby", "<<~'SQL'\n  it's\n  SQL", "\nputs 'c'"],
+        ["php", "<?php <<<EOT\nit's\nEOT", "; f('c');"],
+        ["php", "<?php <<<'EOT'\nit's\n  EOT", "; f('c');"],
+        ["sh", "<<'END'\nit's\n END.\nENDS\nEND", "\necho 'c'"],
+        ["sh", "<<-END\nit's\n\tEND", "\necho 'c'"],
+        ["sh", "<< \"END\"\nit's\nEND", "\necho 'c'"],
+        ["markdown", "````\n```\n`\n````", "\n`c`"],
+        ["markdown", "~~~~\n~~~\n~~~~", "\n`c`"],
+    ] {
+        let start = if c[0] == "php" { "<?php " } else { "" }
+        let rest = inked(c[0], start + c[2])
+        assertEq(
+            inked(c[0], c[1] + c[2]),
+            inked(c[0], c[1]) + rest.substring(inked(c[0], start).byteLength, rest.byteLength),
+        )
+    }
+}
+
+test "a shift opens no heredoc" {
+    for c in [
+        ["sh", "echo $((1 << x)); ((a << b))\n"],
+        ["sh", "echo \"$(( (1) << x ))\"\n"],
+        ["ruby", "a << b; c = 1 <<2\n"],
+        ["cpp", "a << b; c = 1 <<2;\n"],
+    ] {
+        assertEq(inked(c[0], c[1] + "x = 'c'"), inked(c[0], c[1]) + inked(c[0], "x = 'c'"))
+    }
+}

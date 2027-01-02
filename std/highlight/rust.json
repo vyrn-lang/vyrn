@@ -20,8 +20,9 @@
         { "text": "\"", "to": "string" },
         { "text": "'", "paint": "string", "when": "char" },
         { "text": "/*", "to": "text/nested" },
-        { "text": "r\"", "to": "raw" },
-        { "text": "r#\"", "to": "raw1" },
+        { "text": "r", "tag": "#", "then": "\"", "to": "raw" },
+        { "text": "br", "tag": "#", "then": "\"", "to": "raw" },
+        { "text": "cr", "tag": "#", "then": "\"", "to": "raw" },
         { "text": "'", "when": "letter", "paint": "parameter", "name": "parameter" },
         { "text": "#[", "paint": "mark", "to": "mark" },
         { "text": "#![", "paint": "mark", "to": "mark" },
@@ -31,8 +32,7 @@
       "label": "property"
     },
     "string": { "paint": "string", "escape": "\\", "rules": [{"text": "\"", "back": true}] },
-    "raw": { "paint": "string", "rules": [{"text": "\"", "back": true}] },
-    "raw1": { "paint": "string", "rules": [{"text": "\"#", "back": true}] },
+    "raw": { "paint": "string", "rules": [{"text": "\"", "same": true, "back": true}] },
     "mark": {
       "named": "function",
       "called": "function",

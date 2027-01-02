@@ -18,6 +18,10 @@
         { "text": "#", "to": "text/line" },
         { "text": "\"", "to": "string" },
         { "text": "'", "to": "text/quoted" },
+        { "text": "<<~", "tag": "name", "to": "here" },
+        { "text": "<<-", "tag": "name", "to": "here" },
+        { "text": "<<~'", "tag": "name", "then": "'", "to": "here" },
+        { "text": "<<~\"", "tag": "name", "then": "\"", "to": "here" },
         { "text": "{", "to": "braces" },
         { "text": "`", "to": "text/ticks" },
         { "text": ":", "when": "letter", "paint": "number", "name": "number" },
@@ -28,6 +32,7 @@
         { "text": "/", "when": "operand", "to": "javascript/pattern" }
       ]
     },
+    "here": { "paint": "string", "rules": [{"text": "", "same": true, "when": "first word", "back": true}] },
     "braces": { "like": "code", "rules": [{"text": "}", "back": true}] },
     "hole": { "like": "code", "rules": [{"text": "}", "paint": "mark", "back": true}] },
     "string": {
