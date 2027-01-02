@@ -261,22 +261,80 @@ fn main() -> Int64 {
 "#,
     )
     .expect("write the program");
-    let said = |cmd: &mut std::process::Command| {
-        let out = cmd.output().expect("run");
-        assert!(out.status.success(), "{}", norm(&out.stderr));
-        norm(&out.stdout)
-    };
     let wat = said(vyrn().arg("emit-wat").arg(&program));
     assert_eq!(wat.matches("br_table").count(), 3, "{wat}");
-    let run = said(vyrn().arg("run").arg(&program));
+    let run = runs_and_builds_alike(&program);
     assert!(run.contains("4294967298 other"), "{run}");
+}
+
+/// The main function gives a value while the release of a local, which stands in it, leaves
+/// early: the jump out of that took the value from the code after it.
+#[test]
+fn a_value_stays_under_a_block_left_early() {
+    let dir = scratch("value-under");
+    let program = dir.join("under.vyrn");
+    std::fs::write(
+        &program,
+        r#"import { print } from "std/io"
+
+type Held = { id: Int64 }
+
+let mut count = 0
+
+impl Owned for Held {
+    fn release(consume self) {
+        if self.id == 0 {
+            return
+        }
+        ended(self.id)
+    }
+}
+
+fn ended(id: Int64) {
+    if id > 1000 {
+        print("far")
+    }
+    count = count + id
+}
+
+fn held(id: Int64) -> Held {
+    return Held { id: id }
+}
+
+fn code() -> Int64 {
+    let a = held(count + 1)
+    let b = held(count)
+    return 7
+}
+
+fn main() -> Int64 {
+    print(code())
+    print(count)
+    return 0
+}
+"#,
+    )
+    .expect("write the program");
+    assert_eq!(runs_and_builds_alike(&program), "7\n1\n");
+}
+
+fn said(cmd: &mut std::process::Command) -> String {
+    let out = cmd.output().expect("run");
+    assert!(out.status.success(), "{}", norm(&out.stderr));
+    norm(&out.stdout)
+}
+
+/// What `program` prints under `vyrn run`, which the quick build prints too.
+fn runs_and_builds_alike(program: &std::path::Path) -> String {
+    let run = said(vyrn().arg("run").arg(program));
     if vyrn_x64::target::Arch::HERE.is_some() {
-        let built = dir.join("arms.exe");
+        let built = program.with_extension("exe");
         said(
-            (vyrn().args(["build", "--quick"]).arg(&program))
+            (vyrn().args(["build", "--quick"]).arg(program))
                 .arg("-o")
                 .arg(&built),
         );
         assert_eq!(said(&mut std::process::Command::new(&built)), run);
     }
+    run
 }

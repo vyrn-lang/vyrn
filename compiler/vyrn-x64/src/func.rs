@@ -798,6 +798,9 @@ impl<T: Target> Gen<'_, '_, T> {
         let Some(Operator::Br { relative_depth }) = ops.get(from + n).filter(|_| n <= AHEAD) else {
             return Ok(false);
         };
+        // The code after the jump still has the values under the block, which the jump on
+        // may take.
+        let stack = self.stack.clone();
         self.stack.truncate(height);
         self.recount();
         let inside = self.blocks.split_off(k);
@@ -809,6 +812,8 @@ impl<T: Target> Gen<'_, '_, T> {
             self.op(&ops[from + n])?;
         }
         self.blocks.extend(inside);
+        self.stack = stack;
+        self.recount();
         Ok(true)
     }
 
