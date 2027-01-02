@@ -1,4 +1,5 @@
 /* The helpers of the C that calls a library (`std/foreign/c`). */
+#include <errno.h>
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -77,7 +78,8 @@ VYRN_UNUSED static int vyrn_keep(const char* p, int copied, uint64_t* to) {
     return 1;
 }
 
-/* A call that another thread makes, as `ForeignCall` of `std/foreign` says. */
+/* A call that another thread makes, as `ForeignCall` of `std/foreign` says. `error` takes `errno`,
+   which is a thread's own, there and back. */
 struct vyrn_job {
     void (*run)(void*, uint64_t);
     void (*give)(void*, uint64_t, uint64_t);
@@ -85,20 +87,26 @@ struct vyrn_job {
     uint64_t slot;
     const char* (*call)(unsigned char*, uint64_t*);
     unsigned char* memory;
+    int error;
     uint64_t slots[];
 };
 
 VYRN_UNUSED static void vyrn_run(void* p, uint64_t zero) {
     struct vyrn_job* job = p;
     (void)zero;
+    errno = job->error;
     job->why = job->call(job->memory, job->slots);
+    job->error = errno;
     job->slot = job->slots[0];
 }
 
-VYRN_UNUSED static void vyrn_ran(void* slot, uint64_t one, uint64_t job) {
+VYRN_UNUSED static void vyrn_ran(void* slot, uint64_t one, uint64_t number) {
+    struct vyrn_job* job = (void*)(uintptr_t)number;
+    int error = job->error;
     (void)slot;
     (void)one;
-    free((void*)(uintptr_t)job);
+    free(job);
+    errno = error;
 }
 
 /* The address of a job that makes `call` with the `n` `slots`, or 0 if there is no memory. */
@@ -110,6 +118,7 @@ VYRN_UNUSED static uint64_t vyrn_later(const char* (*call)(unsigned char*, uint6
     job->give = vyrn_ran;
     job->call = call;
     job->memory = memory;
+    job->error = errno;
     memcpy(job->slots, slots, 8 * n);
     return (uint64_t)(uintptr_t)job;
 }

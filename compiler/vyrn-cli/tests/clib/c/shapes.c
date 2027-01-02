@@ -1,5 +1,6 @@
 #include "shapes.h"
 
+#include <errno.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -104,6 +105,11 @@ double gate_total(const double* xs, size_t n) {
     atomic_store(&gate, false);
     return total(xs, n);
 }
+int refuses(void) {
+    errno = 7;
+    return -1;
+}
+int reason(void) { return errno; }
 const char* spelled(int n) {
     static _Thread_local char text[16];
     snprintf(text, sizeof text, "%d", n);

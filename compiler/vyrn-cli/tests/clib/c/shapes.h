@@ -50,5 +50,7 @@ int64_t apart(int64_t (*by)(int64_t));
 void open_gate(void);
 double gate_total(const double* xs, size_t n);
 
-/* Its text belongs to the thread of the call. */
+/* What belongs to the thread of the call: `errno`, and the text of `spelled`. */
+int refuses(void);
+int reason(void);
 const char* spelled(int n);

@@ -8,6 +8,8 @@ extern "shapes" fn open_gate()
 extern "shapes" fn gate_total(xs: Array<Float64>) -> Float64 effects waits
 extern "shapes" fn scale(xs: modify Array<Int32>) effects waits
 extern "text" fn strstr(text: String, part: String) -> Option<String> effects waits
+extern "shapes" fn refuses() -> Int32 effects waits
+extern "shapes" fn reason() -> Int32
 extern "shapes" fn spelled(n: Int32) -> String effects waits
 
 fn spells(n: Int32) -> String {
@@ -37,5 +39,6 @@ fn main() -> Int64 {
     print(
         "\{xs} \{await strstr("hello world", "wor") ?? "none"} \{await strstr("a", "b") ?? "none"}",
     )
+    print("\{await refuses()} \{reason()}")
     return 0
 }
