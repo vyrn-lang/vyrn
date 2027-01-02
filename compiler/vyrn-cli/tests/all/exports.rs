@@ -828,13 +828,16 @@ export type Record = One | Two
 export type Circle = { radius: Int64 }
 export type Square = { side: Int64 }
 export type Shape = Circle | Square
-export type Order = { pay: Pay, parts: Array<Pay>, record: Record, shape: Shape }
+export type Dot = {}
+export type Mark = Circle | Dot
+export type Order = { pay: Pay, parts: Array<Pay>, record: Record, shape: Shape, marks: Array<Mark> }
 export fn order() -> Order {
     return Order {
         pay: Card { kind: "card", last4: "4242" },
         parts: [Cash { kind: "cash", amount: 7 }, Card { kind: "card", last4: "1" }],
         record: Two { version: 2, next: Cash { kind: "cash", amount: 8 } },
         shape: Circle { radius: 3 },
+        marks: [Dot {}, Circle { radius: 4 }],
     }
 }
 "#,
@@ -850,7 +853,8 @@ fn main() -> Int64 {
     let parts = "parts { Card { kind } Cash { amount } }"
     let record = "record { One { old } Two { next { Cash { amount } } } }"
     let shape = "shape { Circle { radius } Square { side } }"
-    let asked = "{ order { pay { Card { last4 } Cash { amount } } \{parts} \{record} \{shape} } }"
+    let marks = "marks { Dot Circle { radius } }"
+    let asked = "{ order { pay { Card { last4 } Cash { amount } } \{parts} \{record} \{shape} \{marks} } }"
     let req = Request { method: "POST", path: "/graphql", query: "", headers: [:], body: bytes(asked) }
     let Some(r) = graphqlHandle(req) else { return 1 }
     print(r.bodyText() ?? "")
@@ -860,7 +864,7 @@ fn main() -> Int64 {
     );
     assert_eq!(
         run(&dir.join("ask.vyrn")).trim_end(),
-        r#"{"data":{"order":{"pay":{"Card":{"last4":"4242"},"Cash":null},"parts":[{"Card":null,"Cash":{"amount":7}},{"Card":{"kind":"card"},"Cash":null}],"record":{"One":null,"Two":{"next":{"Cash":{"amount":8}}}},"shape":{"Circle":{"radius":3},"Square":null}}}}"#
+        r#"{"data":{"order":{"pay":{"Card":{"last4":"4242"},"Cash":null},"parts":[{"Card":null,"Cash":{"amount":7}},{"Card":{"kind":"card"},"Cash":null}],"record":{"One":null,"Two":{"next":{"Cash":{"amount":8}}}},"shape":{"Circle":{"radius":3},"Square":null},"marks":[{"Dot":true,"Circle":null},{"Dot":null,"Circle":{"radius":4}}]}}}"#
     );
 }
 

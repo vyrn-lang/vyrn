@@ -897,13 +897,19 @@ fn gqlProjectCore(
         JArr(items) => gqlProjectEach(items, sels, gqlElemRef(core), path, schema),
         JObj(fields) => gqlPickNamed(fields, sels, core, path, schema),
         // `null` under a selection is an absent nullable object and stays `null`.
-        // `gqlCheckSel` refused a selection on the other three; they answer
-        // themselves to keep the match total. A string payload is copied: `s`
-        // borrows the caller's `v`, which is released before the answer.
+        // `gqlCheckSel` refused a selection on the next two; they answer
+        // themselves to keep the match total.
         JNull => gqlOk(JNull),
         JBool(b) => gqlOk(JBool(b)),
         JNum(n) => gqlOk(JNum(n.copy())),
-        JStr(s) => gqlOk(JStr(s.copy())),
+        // A member of a union that has no field is its name in JSON.
+        JStr(s) => gqlPickNamed(
+            [JsonField { key: s.copy(), value: JBool(true) }],
+            sels,
+            core,
+            path,
+            schema,
+        ),
     }
 }
 
