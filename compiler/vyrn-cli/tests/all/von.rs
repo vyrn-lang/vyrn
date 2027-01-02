@@ -503,13 +503,13 @@ fn a_markdown_page_loads_with_a_typed_header() {
         (
             "order: 1",
             "order: 0",
-            "one.md:3:1",
+            "one.md:2:1",
             "0 does not satisfy `Order`",
         ),
         (
             "order: 1",
             "ordr: 1",
-            "one.md:3:1",
+            "one.md:2:1",
             "record `Header` has no field `ordr`",
         ),
         (

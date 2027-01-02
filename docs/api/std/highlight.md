@@ -45,10 +45,12 @@ after it. In the context, a rule with `same` finds the part again between its `t
 be empty, and its `then`. This reads Rust's `r##"a "b""##` and a shell's `<<END`:
 
 ```json
-{ "text": "r", "tag": "#", "then": "\"", "to": "raw" }
-{ "text": "\"", "same": true, "back": true }
-{ "text": "<<", "tag": "name", "to": "here" }
-{ "text": "", "same": true, "when": "first space", "back": true }
+[
+  { "text": "r", "tag": "#", "then": "\"", "to": "raw" },
+  { "text": "\"", "same": true, "back": true },
+  { "text": "<<", "tag": "name", "to": "here" },
+  { "text": "", "same": true, "when": "first space", "back": true }
+]
 ```
 
 The text is read once from start to end, and nothing in it is refused.
