@@ -148,14 +148,14 @@ fn finish_for<T: Target>(
     // Where each piece of code lies in the program. One that nothing calls, such as a
     // function that stands in its callers, takes no room.
     let mut starts = Vec::new();
-    let mut end = (HEAD + data.len()).next_multiple_of(64);
+    let mut end = (HEAD + data.len()).next_multiple_of(object::LINE);
     let used = used(&code, first_c as usize, entries.iter().flatten().copied());
     for (c, used) in code.iter_mut().zip(&used) {
         starts.push(end);
         if !used {
             *c = Code::default();
         }
-        end = (end + c.bytes.len()).next_multiple_of(16);
+        end = (end + c.bytes.len()).next_multiple_of(object::LINE);
     }
     let mut own = head(m, stack, stack_pointer, nesting, |e| {
         entries[e].map_or(0, |k| starts[k] as u32)

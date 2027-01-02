@@ -21,6 +21,10 @@ pub struct Object {
     pub header: String,
 }
 
+/// The bytes of a cache line, where each function starts. A processor reads its code in parts
+/// of such a line, so how fast a loop runs does not depend on the functions before it.
+pub(crate) const LINE: usize = 64;
+
 /// The functions of `host.c` that the code calls.
 pub(crate) const TRAP: &str = "wasm_rt_trap";
 pub(crate) const GROW: &str = "vyrn_x64_grow";
@@ -298,7 +302,7 @@ fn elf<T: Target>(
     let mut text: Vec<u8> = Vec::new();
     let mut starts = Vec::new();
     for c in code {
-        text.resize(text.len().next_multiple_of(16), T::FILL);
+        text.resize(text.len().next_multiple_of(LINE), T::FILL);
         starts.push(text.len());
         text.extend(&c.bytes);
     }
@@ -366,7 +370,7 @@ fn elf<T: Target>(
     out.resize(64, 0);
     for (k, (part, (_, kind, flags))) in parts.iter().zip(SECTIONS).enumerate() {
         if k > 0 {
-            out.resize(out.len().next_multiple_of(16), 0);
+            out.resize(out.len().next_multiple_of(LINE), 0);
         }
         let (link, info, entry) = match k {
             3 => (4, u32::from(TEXT), 24u64),
@@ -382,7 +386,7 @@ fn elf<T: Target>(
         heads.extend((part.len() as u64).to_le_bytes());
         heads.extend(u32::to_le_bytes(link));
         heads.extend(info.to_le_bytes());
-        let align: u64 = if k == 0 { 0 } else { 16 };
+        let align = if k == 0 { 0 } else { LINE as u64 };
         heads.extend(align.to_le_bytes());
         heads.extend(entry.to_le_bytes());
         out.extend(part);
