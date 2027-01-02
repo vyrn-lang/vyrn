@@ -125,3 +125,23 @@ fn a_header_of_a_wrong_type_is_refused_where_it_starts() {
         "{out}"
     );
 }
+
+#[test]
+fn a_heading_has_a_name_that_an_address_can_hold() {
+    let at = |heading: &str| page("content-name", &format!("{HEADER}\n## {heading}\n\nx\n"));
+    for bad in ["!!!", "A {#a b}", "A {#a\"b}", "A {#}", "A {#a\tb}"] {
+        let out = at(bad);
+        assert!(
+            out.starts_with("c/a.md:7:1: `#") && out.contains("names no place"),
+            "{bad}: {out}"
+        );
+    }
+    for (good, name) in [
+        ("!!! {#wow}", "wow"),
+        ("\u{e9}", "\u{e9}"),
+        ("A {#a_b-2.1:c/d}", "a_b-2.1:c/d"),
+    ] {
+        let out = at(good);
+        assert!(out.contains(&format!("\n#{name} ")), "{good}: {out}");
+    }
+}

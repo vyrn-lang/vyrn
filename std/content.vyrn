@@ -381,7 +381,13 @@ fn readPage(src: String) -> PageText {
             out.sections.push(here.copy())
         }
         here = headed(b.text.substring(3, b.text.byteLength).trim())
-        if anchors.includes(here.anchor) {
+        if !isName(here.anchor) {
+            out.faults.push(Fault {
+                line: b.line,
+                message: "`#" + here.anchor
+                    + "` names no place in a page; name this section with `{#...}` after its heading",
+            })
+        } else if anchors.includes(here.anchor) {
             out.faults.push(Fault {
                 line: b.line,
                 message: "this page has two sections named `#" + here.anchor
@@ -471,6 +477,19 @@ fn headed(line: String) -> Section {
         }
     }
     return Section { anchor: slugOf(text), heading: text.copy(), blocks: [] }
+}
+
+/// Whether an address can hold `anchor` after its `#`, as written.
+fn isName(anchor: String) -> Bool {
+    for b in bytes(anchor) {
+        match b {
+            0..=32 | '"' | '#' | '%' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' | 127 => {
+                return false
+            }
+            _ => {},
+        }
+    }
+    return anchor != ""
 }
 
 /// `Text and bytes` -> `text-and-bytes`.
