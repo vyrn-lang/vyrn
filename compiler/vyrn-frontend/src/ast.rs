@@ -1731,10 +1731,19 @@ impl Function {
 /// `Mul$Vec3*Float64$mul` ([`ImplBlock::member`]). No type key holds it.
 pub const BY: char = '*';
 
+/// The protocol of an impl that holds the projections of a type's own `impl Model { .. }`. No
+/// source spells it.
+pub const OWN: &str = "@own";
+
 /// The [`ImplBlock::selector`] of an operand that is a parameter of the impl.
 pub const ANY: &str = "_";
 
 impl ImplBlock {
+    /// Whether it holds the projections of a type's own `impl`, which implements no protocol.
+    pub fn is_own(&self) -> bool {
+        self.protocol == OWN
+    }
+
     /// The types the impl itself writes: its head's and each binding's.
     pub fn types_mut(&mut self) -> impl Iterator<Item = &mut Type> {
         std::iter::once(&mut self.ty).chain(self.assoc.iter_mut().map(|(_, t)| t))

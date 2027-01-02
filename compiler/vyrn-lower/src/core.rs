@@ -3023,6 +3023,17 @@ impl<'a> Builder<'a> {
         (self.program.impls.place(&rty, name)).map(|(_, f)| f)
     }
 
+    /// Whether `e` reads a place its owner keeps: one named in full, or one that a
+    /// projection yields, as `m.parts().a`.
+    fn yields_a_place(&self, e: &Expr) -> bool {
+        is_place_read(e)
+            || match e {
+                Expr::Field { expr, .. } => self.yields_a_place(expr),
+                Expr::Call { name, args, .. } => self.placed(name, args.first()).is_some(),
+                _ => false,
+            }
+    }
+
     fn projection(&self, name: &str) -> Option<&'a Function> {
         self.program
             .impls
@@ -5586,7 +5597,7 @@ impl<'a> Builder<'a> {
                             t
                         }
                     }
-                    _ if !*consuming && is_place_read(iter) && !self.forces(iter) => {
+                    _ if !*consuming && self.yields_a_place(iter) && !self.forces(iter) => {
                         // `for p in e.path`: the loop walks a container
                         // somebody else owns.
                         let place = self.place(iter, out)?;

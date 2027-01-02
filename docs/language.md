@@ -280,6 +280,7 @@ next.age = next.age + 1
 ```
 
 - Compatibility is by shape. A value with more fields fits where fewer are wanted, with no cast; two record types with the same fields are interchangeable. Width applies at the top of a value only: a record inside an array, an `Option`, `Result` or union's record, a `Map`, a function type or another record's field must have the same fields as the one expected. Copy explicitly, for example with `xs.map(..)`.
+- A field may have the name of a keyword, as `type` of a JSON object does: `{ type: String }`, `Accessor { type: "VEC3" }`, `accessor.type` with the word on the line of its dot, and `Accessor { type: kind }` in a pattern. A keyword names nothing else, so a pattern gives such a field another name, and the `where` of the whole record cannot read it. The field's own `where` can, as `value`.
 - A type argument counts even where no field mentions it: a `Handle<Order>` is no `Handle<Person>`, at the top of a value or inside one, as in `Array<Handle<Order>>`. Two arguments with the same fields are interchangeable, so the brand is the argument's shape. A record type with the same fields and no argument fits in either direction, which is how `Handle { .. }` builds a handle of any brand.
 - A record is built by position too: `User("Ada", 36)` is `User { name: "Ada", age: 36 }`, and `Nil` alone builds `type Nil = {}`. A field whose type is one literal, as `kind` is in `type Circle = { kind: "circle", r: Int64 }`, has one value, so either form leaves it out: `Circle(2)`, `Circle { r: 2 }`. `User(name: "Ada", age: 36)` is refused: names go in braces. A variable of the type's name hides it.
 - A field of a `mut` binding is assigned in place.
@@ -1300,6 +1301,7 @@ impl Index for Window {
 // w[2] reads self.data[self.start + 2] in place
 ```
 
+- A type's own `impl` may have projections too, without a protocol. They only read: `fn parts(self) -> read Parts { return self.inner }` in `impl Model` lends the parts, so `m.parts().names[0]` and `for n in m.parts().names` copy nothing, and `inner` stays private. A name that a prelude protocol projects, such as `at`, belongs in an `impl` of that protocol.
 - The body of a projection may read the type parameters of its impl, as `N` in `impl<T, N: UInt32> Index for Ring<T, N>` (`examples/sizedplaces.vyrn`).
 - A projection may return `x.nth(i)`, the element of an array or the key of a `Map` in place, so a container that holds one is walked by `for` without a copy: `fn nth(self, i: Int64) -> read K { return self.items.nth(i) }`. An `nth` that computes its value is no place, and is refused there.
 - The inlined body reads as the module that wrote it: a projection may use private fields and functions of its module, and every module indexes and walks the container.

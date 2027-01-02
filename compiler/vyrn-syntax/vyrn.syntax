@@ -184,6 +184,10 @@ byteBody = eof ^UnterminatedByte@q
 
 // A `!` after a refusal: the refused token is past the cursor when recovery starts.
 Ident = ident fail ^ExpectedIdent(found=found)!
+// A field's name may be a reserved word, as `type` of a JSON object is: before the `:` of
+// its type or value, or after a `.` on the same line.
+FieldName = &(word ':') word / Ident
+Member = &(nonl word) word / Ident
 Close = split '>'
 
 Module = (&(doc* ModuleHead) doc* ModuleTo)? many Item until eof recover decl ItemStart
@@ -395,8 +399,11 @@ OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 // receivers alone, so it takes the builtin's spelling from no other type.
 OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
              Ret? Clause? ';'?
-OFn = 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* / list +defaults(Param) sep ',' until ')') ')'
-      Ret? +nostruct(Clause)? Effects? SkimBody
+// `-> read T` on a method is a projection, as in an `impl` of a protocol.
+OFn = 'fn' name:OName TypeBinder? '(' ( &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* ')' ('->' RCap? Type)?
+                                      / (Alone / list +defaults(Param) sep ',' until ')') ')' Ret? )
+      +nostruct(Clause)? Effects? SkimBody
+OName = Ident
 
 // ------------------------------------------------------------------ types
 
@@ -416,7 +423,7 @@ Const = CTerm (('+' / '-') CTerm)*
 CTerm = CAtom (('*' / '/' / '%') CAtom)*
 CAtom = int / '(' Const ')' / ('min' / 'max') '(' Const (',' Const)* ')' / Ident ('.' Ident)?
 FnType = 'fn' '(' list Type sep ',' until ')' ')' ('->' Type)?
-DottedType = &(ident '.') ident ('.' Ident)+ ('<' list TypeArg sep ',' until '>' Close)?
+DottedType = &(ident '.') ident ('.' Member)+ ('<' list TypeArg sep ',' until '>' Close)?
 NamedType = TypeName (?scoped / '<' list TypeArg sep ',' until '>' Close)?
 // The host marks a name in scope as bound, and sets `scoped` as this closes: a
 // type parameter or an associated type takes no type arguments, and only a
@@ -425,7 +432,7 @@ TypeName = Ident
 // Only the outermost record of a `type` declaration may refine a field.
 RecordType = ?collect -collect(+named(RecordBody)) / -named(RecordBody)
 RecordBody = '{' (Alone / list Field sep ',' until '}') '}'
-Field = (?named doc* Annotation* / &'@' ^AnnotationAnonymous / &doc ^DocAnonymous)? 'export'? Ident ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
+Field = (?named doc* Annotation* / &'@' ^AnnotationAnonymous / &doc ^DocAnonymous)? (&('export' word) 'export')? FieldName ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
                   / Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w))? )
 
 // ------------------------------------------------------------- statements
@@ -494,7 +501,7 @@ ForkTail = 'fork' Postfix
 Postfix = r:(Primary many Link until !('?' / '.' / '[' / &('::' ident '.' ident '(')) recover nest)
           (c:'::' p:Ident ^ProtocolCallNoValue(receiver=r, protocol=p)@c)?
 // `t.0` is the first part of a tuple.
-Link = '?' / '.' (int / Ident (&'<' @(TypeArgs &'('))? Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
+Link = '?' / '.' (int / Member (&'<' @(TypeArgs &'('))? Args?) / '[' -nostruct(Expr) ']' / '::' Ident '.' Ident Args
 Args = '(' -nostruct(list Arg sep ',' until ')') ')'
 // `f(to: x)` gives `x` to the parameter `to`. The checker, which finds the callee,
 // says what is no name of it. Those with a name come last.
@@ -533,11 +540,11 @@ Folded = '.' ident
 Fallible = '?' (&('(' ident ':') '(' ^ArgNameHere)?
 TypeArgs = '<' TypeArg (',' TypeArg)* '>'
 StructBody = '{' -nostruct(Alone / list SField sep ',' until '}') '}'
-SField = Ident ':' Expr
+SField = FieldName ':' Expr
 LambdaHead = '(' ')' '->' / '(' HeadPart (',' HeadPart)* (':' / ')' '->')
 // A parameter as the lookahead reads it: a name or a pattern that is no variant.
 nest HeadPart = '(' HeadPart (',' HeadPart)* ')' / ident (('.' ident)* '{' list HeadField sep ',' until '}' '}')?
-HeadField = ident (':' HeadPart)?
+HeadField = word ':' HeadPart / ident
 Lambda = (ident / '(' list LambdaParam sep ',' until ')' ')') '->' (Block / -nostruct(Expr))
 LambdaParam = Binding (':' Type)?
 ArrayLit = '[' -nostruct( ':' ']' / ']'
@@ -546,7 +553,7 @@ Match = 'match' +nostruct(Expr) '{' (Alone / many Arm until ('}' / eof)) '}'
 Arm = Pattern '=>' (Block ','? / Expr (',' / ?quote &eof / &'}'))
 Pattern = PatAtom ('|' PatAtom)*
 nest PatAtom = '(' Pattern (',' Pattern)* ')' / End (('..=' / '..') (End / ^PatRangeEnd(found=found)))? / Literal / Ident ('.' Ident)* ('(' list Pattern sep ',' until ')' ')' / '{' list PatField sep ',' until '}' '}')?
-PatField = Ident (':' Pattern)?
+PatField = &(word ':') FieldName ':' Pattern / Ident
 // An integer a pattern compares with, alone or as the end of a range.
 End = '-'? whole / byte
 IfExpr = i:'if' IfTail

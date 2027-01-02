@@ -431,6 +431,12 @@ rules! {
         "projection `{name}` returns a value, not a place: a `read`/`modify` \
         result must be a field or element of `self`; a projection that \
         computes a new value is an ordinary `fn` returning `-> T`";
+    OwnProjectionOfProtocol { ty, name, protocol }
+        "`{ty}.{name}` is refused: `{name}` is a projection of `{protocol}`, whose syntax \
+        reads it; declare it in `impl {protocol} for {ty}`";
+    OwnProjectionWrites { ty, name }
+        "`{ty}.{name}` is refused: a projection of a type's own `impl` is `-> read T`; \
+        a place that a program writes is `atSet` of an `impl IndexStore for {ty}`";
     OptionalProjectionSugarName { name }
         "`{name}` is dispatched by sugar that consumes a place unconditionally: \
         an optional projection needs a name of its own. An index that may miss \
@@ -1676,7 +1682,7 @@ rules! {
         a parameter of one or a `test`";
     ParamDefault {}
         "only a function with a body gives a parameter a default: an `extern fn`, an \
-        `intrinsic fn`, a protocol's member and an impl of one take every argument";
+        `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";
