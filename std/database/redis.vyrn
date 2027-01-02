@@ -261,7 +261,8 @@ fn entered(p: consume Place) -> Result<Line, RedisError> {
     }
     let mut out: Array<UInt8> = []
     let mut n = 1
-    if p.password != "" {
+    // A user may need no password, and is not the default one all the same.
+    if p.user != "" || p.password != "" {
         putCommand(
             out,
             if p.user == "" {
@@ -277,9 +278,13 @@ fn entered(p: consume Place) -> Result<Line, RedisError> {
         n = n + 1
     }
     putCommand(out, ["PING"])
-    for r in await exchanged(line, out, n)? {
-        if let RedisRefused(why) = r {
-            return Err(RedisRefused(why.copy()))
+    let said = await exchanged(line, out, n)?
+    for i in 0..n {
+        if let RedisRefused(why) = said[i] {
+            // A user with few rights may not `PING`, and is logged in all the same.
+            if i + 1 < n || !why.startsWith("NOPERM") {
+                return Err(RedisRefused(why.copy()))
+            }
         }
     }
     return Ok(line)
@@ -1065,4 +1070,15 @@ test "a connection that nobody waits for any more holds up nobody" {
     assertEq(await timeout(Duration.seconds(2), fork fetched(db.copy())), Some("hi"))
     assertEq(lanes[db.lane].left.length, 0)
     cancel(server)
+}
+
+test "a user without a password logs in by name" {
+    let Ok(l) = await Listener.open("127.0.0.1", 0) else {
+        panic("no port")
+    }
+    let db = Redis.at("redis://ada@127.0.0.1:\{l.port}", 1)
+    let server = fork serving(l, ["+OK\r\n-NOPERM no `ping`\r\n", "+ada\r\n"])
+    assertEq(shown(await db.command(["ACL", "WHOAMI"])), "ada")
+    let heard = await join(server) ?? ""
+    assert(heard.startsWith("*3\r\n$4\r\nAUTH\r\n$3\r\nada\r\n$0\r\n\r\n"))
 }
