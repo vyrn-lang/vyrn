@@ -1,16 +1,17 @@
-# The four workflows, and what to do with them
+# The five workflows, and what to do with them
 
 This file is for someone who has just arrived. The workflow files themselves
 carry long comments explaining why each step exists; this one explains what the
-four are for, when they run, and how to do the jobs people actually need to do.
+five are for, when they run, and how to do the jobs people actually need to do.
 
-## The four
+## The five
 
 | workflow | what it proves | when it runs |
 | --- | --- | --- |
 | `ci.yml` | the compiler builds, the tests pass, and the wasm and native runs agree | every pull request, every push to `main` that changes more than Markdown or `editor/`, and on demand |
 | `site.yml` | the site builds and every route answers | on a pull request, on a push to `main`, when a release is published or edited, daily, and on demand |
 | `release.yml` | a tagged commit becomes a published release with binaries | when a tag starting with `v` is pushed |
+| `fuzzing.yml` | random programs end no compiler, and a valid one runs the same on the engine and as a native program | every night, and on demand |
 | `outbox.yml` | no claim: it delivers the pull requests, issues and comments queued on the `outbox` branch | every push to `outbox` |
 
 `site.yml` runs on a pull request **before** a merge, not only after. That is
@@ -21,6 +22,13 @@ broken site would only be found once it was already on `main`.
 refuses to publish a tag whose commit has no successful CI run, and a docs-only
 commit does not trigger CI at all. Start CI by hand against the tagged commit
 and the release goes through.
+
+## What to do when a night fails
+
+The log of `fuzzing.yml` says what differed, and the artifact `fuzzing-<host>` holds the program,
+without the lines it fails without. Run that program by hand. To run the night again, start the
+workflow by hand with the seed its log names. The same seed gives the same programs, and how far
+a night gets depends on the machine.
 
 ## How to set up the outbox
 

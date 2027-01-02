@@ -1,0 +1,71 @@
+name: Fuzzing
+
+# Random programs against the compiler, each night with another seed: broken ones, which it must
+# refuse without an end of its own, and valid ones, which must run the same on the engine, with
+# every check kept, and as a quick and a release build on each host. No pull request waits for
+# it: a short run finds little, and what it finds is seldom the fault of the pull request.
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: How long each of the two tests runs
+        default: '1200'
+      seed:
+        description: The seed, for a run that repeats another
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzzing-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzzing:
+    name: random programs (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Rust cache
+        # Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          workspaces: compiler
+          shared-key: release
+          save-if: false
+      - name: Build
+        working-directory: compiler
+        run: cargo test --quiet --release -p vyrn-cli --no-run
+      - name: Random programs
+        working-directory: compiler
+        env:
+          VYRN_FUZZ: ${{ inputs.seconds || '1200' }}
+          # A new one each night. The log names it, and a run by hand repeats it.
+          VYRN_FUZZ_SEED: ${{ inputs.seed || github.run_number }}
+          VYRN_FUZZ_OUT: ${{ runner.temp }}/fuzzing
+        run: |
+          set -eu
+          mkdir -p "$VYRN_FUZZ_OUT"
+          echo "seed $VYRN_FUZZ_SEED, $VYRN_FUZZ seconds a test"
+          sh ../scripts/ci/nextest.sh release run --run-ignored only --no-fail-fast \
+            --no-capture -E 'binary(fuzzing)'
+      - name: Keep the programs that failed
+        if: failure()
+        # actions/upload-artifact@v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: fuzzing-${{ matrix.os }}
+          path: ${{ runner.temp }}/fuzzing/*.vyrn
+          if-no-files-found: ignore
