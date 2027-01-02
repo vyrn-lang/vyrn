@@ -307,15 +307,25 @@ fn serverLine(name: String, code: Int64) -> Bool {
         || n == "connection" && code != 101
 }
 
-/// The status line of `r`, its content type and its headers, each line ended,
-/// without the ones only the server writes.
-fn opening(r: Response) -> String {
-    let mut out = "HTTP/1.1 \{r.status} \{reason(r.status)}\r\n"
+/// The status that ends an exchange: `status`, or 500 for one that no client takes as
+/// an answer. A status line has three digits (RFC 9112, section 4), and after a 1xx a
+/// client waits for the answer to come.
+fn finalStatus(status: Int64) -> Int64 {
+    return match status {
+        200..=999 => status,
+        _ => 500,
+    }
+}
+
+/// The status line of `code`, and the content type and the headers of `r`, each line
+/// ended, without the ones only the server writes.
+fn opening(r: Response, code: Int64) -> String {
+    let mut out = "HTTP/1.1 \{code} \{reason(code)}\r\n"
     if r.contentType != "" {
         out = out + "Content-Type: \{r.contentType}\r\n"
     }
     for h in r.headers {
-        if !serverLine(h.name, r.status) {
+        if !serverLine(h.name, code) {
             out = out + "\{h.name}: \{h.value}\r\n"
         }
     }
@@ -327,8 +337,9 @@ fn opening(r: Response) -> String {
 /// no body (RFC 9110, section 9.3.2), and a 204 or a 304
 /// with neither (sections 8.6 and 15.4.5).
 export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<UInt8> {
-    let empty = r.status == 204 || r.status == 304
-    let mut head = opening(r)
+    let code = finalStatus(r.status)
+    let empty = code == 204 || code == 304
+    let mut head = opening(r, code)
     if !empty {
         head = head + "Content-Length: \{r.body.length}\r\n"
     }
@@ -346,9 +357,11 @@ export fn responseBytes(r: consume Response, bare: Bool, keeps: Bool) -> Array<U
 /// 101's headers stand alone, because WebSocket frames follow them.
 export fn streamBytes(r: Response) -> Array<UInt8> {
     if r.status == 101 {
-        return bytes(opening(r) + "\r\n")
+        return bytes(opening(r, 101) + "\r\n")
     }
-    let mut out = bytes(opening(r) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n")
+    let mut out = bytes(
+        opening(r, finalStatus(r.status)) + "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
+    )
     out.append(r.body.copy())
     return out
 }
@@ -649,6 +662,25 @@ test "a response says its length, and a HEAD has no body" {
     assert(
         String.fromBytesOr(responseBytes(r.copy(), false, true), "")
             .endsWith("Content-Length: 3\r\n\r\nhey"),
+    )
+}
+
+test "a status that is no answer is a 500" {
+    for status in [-7, 0, 99, 100, 101, 103, 199, 1000, 99999] {
+        assert(
+            String.fromBytesOr(responseBytes(Response.text(status, "", "x"), false, true), "")
+                .startsWith("HTTP/1.1 500 Internal Server Error\r\n"),
+        )
+    }
+    for status in [200, 599, 999] {
+        assert(
+            String.fromBytesOr(streamBytes(Response.text(status, "", "x")), "")
+                .startsWith("HTTP/1.1 \{status} "),
+        )
+    }
+    assert(
+        String.fromBytesOr(streamBytes(Response.text(103, "", "x")), "")
+            .startsWith("HTTP/1.1 500 "),
     )
 }
 
