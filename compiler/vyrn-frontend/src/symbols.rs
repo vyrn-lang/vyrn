@@ -3868,7 +3868,10 @@ fn binder(params: &[ast::TypeParam], bounds: &ast::Bounds, say: &Speech) -> Stri
     }
     let bound = |b: &ast::Bounded| {
         let fixes = (b.fixes.iter())
-            .map(|(a, t)| format!("{a} = {}", say.ty(t).to_string()))
+            .map(|(a, t)| match t.ty() {
+                Some(ty) => format!("{a} = {}", say.ty(ty)),
+                None => format!("{a} = {t}"),
+            })
             .collect::<Vec<_>>();
         match fixes.is_empty() {
             true => say.name(&b.protocol).to_string(),

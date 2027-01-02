@@ -334,7 +334,7 @@ export fn png(pixels: Array<UInt32>, across: Int64 where value > 0) -> Array<UIn
     let mut packed = ByteWriter.of(Big)
     packed.writeBytes([0x78, 0x01])
     packed.writeBytes(deflate(raw))
-    packed.write(adler32(raw))
+    packed.write(UInt32(adler32(raw)))
     let mut out = ByteWriter.of(Big)
     out.writeBytes(signature())
     writeChunk(out, 0x4948_4452, head.bytes)
