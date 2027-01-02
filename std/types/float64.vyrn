@@ -215,8 +215,8 @@ test "the fast path is the correctly rounded one, at its borders" {
         },
         "5160588303184390419",
     )
-    // The integer path's ends: 19 digits at `e27` and `e-26` take it, one step
-    // past them the digit path does. Rust's `str::parse` gives the patterns.
+    // 19 digits at exponents around 27, where `5^q` stops fitting 64 bits. Rust's
+    // `str::parse` gives the patterns.
     assertEq(
         match Float64.parse("9999999999999999999e27") {
             Some(v) => float64Bits(v).toString(),
@@ -268,4 +268,43 @@ test "the fast path is the correctly rounded one, at its borders" {
         },
         "13891384759440128344",
     )
+}
+
+test "a float at the edge of its range reads to the nearest double" {
+    // The bits are Python's.
+    for (text, bits) in [
+        ("1e300", UInt64(9094988921128908188)),
+        ("1.7976931348623157e308", UInt64(9218868437227405311)),
+        ("1.7976931348623159e308", UInt64(9218868437227405312)),
+        ("2.2250738585072011e-308", UInt64(4503599627370495)),
+        ("4.9e-324", UInt64(1)),
+        ("2.4703282292062327e-324", UInt64(0)),
+        ("2.4703282292062328e-324", UInt64(1)),
+        ("9007199254740993", UInt64(4845873199050653696)),
+        ("9007199254740993.00000000000000000000000000000001", UInt64(4845873199050653697)),
+        ("7.2057594037927933e16", UInt64(4859383997932765184)),
+    ] {
+        assertEq(float64Bits(Float64.parse(text) ?? -1.0), bits)
+    }
+    // Half the smallest number, written in full, is a tie and goes to zero. One digit more
+    // goes up.
+    let mut half = "1"
+    for _ in 0..1075 { half = halved(half) }
+    let zeros = "0".repeat(1075 - half.byteLength)
+    assertEq(float64Bits(Float64.parse("0.\{zeros}\{half}") ?? -1.0), UInt64(0))
+    assertEq(float64Bits(Float64.parse("0.\{zeros}\{half}1") ?? -1.0), UInt64(1))
+}
+
+/// The digits of `digits * 5`: half of a fraction with one digit more.
+fn halved(digits: String) -> String {
+    let mut out: Array<UInt8> = []
+    let mut carry = 0
+    for i in 0..digits.byteLength {
+        let n = Int64(digits[digits.byteLength - 1 - i]) - 48
+        let m = n * 5 + carry
+        out.push(UInt8(m % 10 + 48))
+        carry = m / 10
+    }
+    if carry > 0 { out.push(UInt8(carry + 48)) }
+    return String.fromBytesOr(out.reversed(), "")
 }

@@ -104,7 +104,6 @@ The rewrite of map keys above has a speed or size reason behind it today, so it 
 
 - Std checked once, the stored core (row 1, slice 4b). A warm build still parses, types and places every reached std body: no core body is stored (`git grep -n -i 'core bod' compiler/vyrn-frontend/src/artifacts.rs` prints nothing). Estimated warm build 0.95 to 0.99 (BC, #261), a guess until 4b measures its own codec. The probe of a binary codec on site/export's rows decides it.
 - Cost per reached std function (row 1a). 5.3 allocations per `vyrn check` after #430. Left, each a type change: `Function.params` inline (it is `Vec<Param>`, `compiler/vyrn-frontend/src/ast.rs`), `Judgment.frames` and its state vectors (`compiler/vyrn-frontend/src/movecheck.rs`), the placer's effects. Measure with `compiler_scaling` and `check-allocs.sh`.
-- Eisel-Lemire for large exponents (row 6). `pow5` covers `k` in 0 to 27 only (`std/numbers.vyrn`), so 1,421 of 12,416 random-bit doubles take the digit path, about 6.0G fuel on FJ's input. Needs a 1,302-word power table, which Vyrn spells only as a constant-table form (a user decision) or a homed `pow5x128` intrinsic.
 - Regex literal prefilter (row 14). `nextMatch` runs the DFA from every start with no literal scan first (`std/regex.vyrn`). Rust `regex` and Hyperscan get most of their lead from memchr, memmem and Teddy. Needs a bench first: regexredux plus a rebar slice, with Bun and Node beside.
 
 ## Const generics, higher-kinded and value types (`docs/design/hkt.md`)
