@@ -304,3 +304,86 @@ test "merge moves a value that has a release, and each is released once" {
     }
     assertEq(String.join(events, " "), "see d1 d1 see d2 d2 d3 d4")
 }
+
+/// Counts up from its cursor without end.
+fn counted(c: Cursor) -> Option<Int64> {
+    let n = cursorGet(c)
+    cursorSet(c, n + 1)
+    asked += 1
+    return Some(n)
+}
+
+let mut asked = 0
+
+test "map, filter and take change numbers and Strings" {
+    let odd = fromArray([1, 2, 3, 4, 5]).filter(n -> n % 2 == 1).map(n -> n * 10)
+    assertEq(rest(odd), [10, 30, 50])
+    let long = fromArray(["a\{1}", "bcd\{2}", "efg\{3}"]).filter(s -> s.byteLength > 2)
+    assertEq(rest(long.map(s -> "\{s}!")), ["bcd2!", "efg3!"])
+    assertEq(rest(fromArray(["a\{1}", "b\{2}"]).map(s -> s.byteLength)), [2, 2])
+    assertEq(rest(take(fromArray(["a\{1}", "b\{2}", "c\{3}"]), 2)), ["a1", "b2"])
+}
+
+test "take asks its source once for each element" {
+    asked = 0
+    assertEq(rest(take(unfold(5, counted), 3)), [5, 6, 7])
+    assertEq(asked, 3)
+    assertEq(rest(take(unfold(0, counted), 0)).length, 0)
+    assertEq(rest(take(unfold(0, counted), -1)).length, 0)
+    assertEq(asked, 3)
+    assertEq(rest(take(fromArray([1]), 9)), [1])
+}
+
+test "a closed chain closes its sources and gives their cursors back" {
+    let open = cells.length
+    close(take(unfold(0, counted).map(n -> n + 1).filter(n -> n > 3), 2))
+    assertEq(cells.length, open)
+    for n in unfold(0, counted).map(n -> n * 2) {
+        if n == 6 {
+            break
+        }
+    }
+    assertEq(cells.length, open)
+}
+
+test "a stream of records is read to its end or to a break" {
+    assertEq(
+        String.join(rest(fromArray([row(1), row(2)])).map(r -> r.tags[0].copy()), ","),
+        "tag 1,tag 2",
+    )
+    events.clear()
+    for r in unfold(1, c -> nextRow(c)) {
+        events.push("\{r.name} \{r.tags[0]}")
+        if r.name == "row 2" {
+            break
+        }
+    }
+    assertEq(String.join(events, ","), "row 1 tag 1,row 2 tag 2")
+}
+
+fn nextRow(c: Cursor) -> Option<StreamRow> {
+    let n = cursorGet(c)
+    cursorSet(c, n + 1)
+    return Some(row(n))
+}
+
+test "a stream releases the values that nobody read" {
+    events.clear()
+    close(fromArray([door(1), door(2)]))
+    for d in fromArray([door(3), door(4), door(5)]) {
+        events.push("see \{d.name}")
+        break
+    }
+    assertEq(String.join(events, " "), "d1 d2 see d3 d3 d4 d5")
+}
+
+test "a kept stream gives its elements until it is ended" {
+    let k = keep(take(unfold(1, counted), 2).map(n -> "n\{n}"))
+    assertEq(keptNext(k) ?? "", "n1")
+    let other = keep(fromArray(["x\{1}"]))
+    assertEq(keptNext(k) ?? "", "n2")
+    assertEq(keptNext(k) ?? "end", "end")
+    keptEnd(k)
+    assertEq(keptNext(other) ?? "", "x1")
+    keptEnd(other)
+}
