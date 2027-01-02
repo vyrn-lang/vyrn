@@ -15,7 +15,7 @@
 import { assert, assertEq } from "std/assert"
 import { readUInt } from "std/bytes"
 import {
-    BitReader, BitWriter, Damaged, InflateError, Matches, TooLarge, lengthsOf,
+    BitWriter, Damaged, InflateError, Matches, TooLarge, lengthsOf,
 } from "std/compression/deflate"
 import { abs } from "std/math"
 import { isNone, isSome } from "std/option"
@@ -745,6 +745,49 @@ fn cost(counts: Array<Int64>, shares: Array<Int64>, scale: Int64) -> Int64 {
 }
 
 // ---- decompression ----
+
+/// Compressed bytes under way: the next one to take, and the bits taken and
+/// not read.
+type BitReader = { at: Int64, held: Int64, count: Int64 }
+
+impl BitReader {
+    /// Reads from the byte `at` on.
+    fn from(at: Int64) -> BitReader {
+        return BitReader { at: at, held: 0, count: 0 }
+    }
+
+    /// Takes bytes until `n` bits are held: whether there were enough.
+    fn need(modify self, data: Array<UInt8>, n: Int64) -> Bool {
+        while self.count < n {
+            if self.at >= data.length {
+                return false
+            }
+            self.held = self.held | Int64(data[self.at]) << self.count
+            self.at = self.at + 1
+            self.count = self.count + 8
+        }
+        return true
+    }
+
+    /// The next `n` bits as a number, at most 55, the first one lowest, or -1
+    /// at the end.
+    fn take(modify self, data: Array<UInt8>, n: Int64) -> Int64 {
+        if !self.need(data, n) {
+            return 0 - 1
+        }
+        let v = self.held & (1 << n) - 1
+        self.held = self.held >> n
+        self.count = self.count - n
+        return v
+    }
+
+    /// Leaves out the rest of a byte that was read in part.
+    fn align(modify self) {
+        self.at = self.at - self.count / 8
+        self.held = 0
+        self.count = 0
+    }
+}
 
 /// How to read symbols of a distribution: for each state its symbol, how many
 /// bits lead on and what to add to them, as `next << 16 | bits << 8 | symbol`.

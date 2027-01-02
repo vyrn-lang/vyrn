@@ -133,48 +133,6 @@ fn deflate(data: Array<UInt8>) -> Array<UInt8>
 
 Compresses `data` with no header.
 
-## BitReader
-
-```vyrn
-type BitReader = { at: Int64, held: Int64, count: Int64 }
-```
-
-Compressed bytes under way: the next one to take, and the bits taken and
-not read.
-
-## BitReader.from
-
-```vyrn
-fn BitReader.from(at: Int64) -> BitReader
-```
-
-Reads from the byte `at` on.
-
-## BitReader.need
-
-```vyrn
-fn BitReader.need(modify self: BitReader, data: Array<UInt8>, n: Int64) -> Bool
-```
-
-Takes bytes until `n` bits are held: whether there were enough.
-
-## BitReader.take
-
-```vyrn
-fn BitReader.take(modify self: BitReader, data: Array<UInt8>, n: Int64) -> Int64
-```
-
-The next `n` bits as a number, at most 55, the first one lowest, or -1
-at the end.
-
-## BitReader.align
-
-```vyrn
-fn BitReader.align(modify self: BitReader) -> Unit
-```
-
-Leaves out the rest of a byte that was read in part.
-
 ## inflate
 
 ```vyrn
