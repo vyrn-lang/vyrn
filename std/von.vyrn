@@ -57,7 +57,8 @@ export type VonDoc = {
 
 // The reader walks `lex()`'s tokens. `lex` emits no token for `//`, and a
 // string literal is one token, so a `{` in a comment or a string is never
-// structure. `///` arrives as `doc` tokens, skipped wherever they appear.
+// structure. `///` arrives as `doc` tokens. Vyrn reads them before a declaration and
+// refuses them inside a value, so the reader skips them only around the value.
 
 /// One lexed token. `lex()`'s `Token` can be named only inside a `gen fn`,
 /// so `vonLex` copies each row into this type and only `vonLex` needs a
@@ -170,6 +171,9 @@ fn showTok(p: VonP) -> String {
     }
     if kindAt(p) == "template" {
         return "a string with `\\{`"
+    }
+    if kindAt(p) == "doc" {
+        return "a `///` comment (write `//`)"
     }
     return "`" + textAt(p) + "`"
 }
@@ -324,7 +328,6 @@ fn readRecord(p: modify VonP, name: String, depth: Int64) -> Result<Von, String>
     let mut fs: Array<VonField> = []
     let mut seen: Map<String, Int64> = [:]
     while true {
-        skipDocs(p)
         if atPunct(p, "}") {
             bump(p)
             return Ok(VRecord(name.copy(), fs))
@@ -366,7 +369,6 @@ fn readVariantArgs(p: modify VonP, name: String, depth: Int64) -> Result<Von, St
     bump(p) // (
     let mut args: Array<Von> = []
     while true {
-        skipDocs(p)
         if atPunct(p, ")") {
             bump(p)
             return Ok(VVariant(name.copy(), args))
@@ -389,7 +391,6 @@ fn readVariantArgs(p: modify VonP, name: String, depth: Int64) -> Result<Von, St
 fn readArray(p: modify VonP, depth: Int64) -> Result<Von, String> {
     let mut xs: Array<Von> = []
     while true {
-        skipDocs(p)
         if atPunct(p, "]") {
             bump(p)
             return Ok(VArray(xs))
@@ -410,7 +411,6 @@ fn readMap(p: modify VonP, depth: Int64) -> Result<Von, String> {
     let mut es: Array<VonEntry> = []
     let mut seen: Map<String, Int64> = [:]
     while true {
-        skipDocs(p)
         if atPunct(p, "]") {
             bump(p)
             return Ok(VMap(es))
@@ -481,7 +481,6 @@ fn readNamed(p: modify VonP, depth: Int64) -> Result<Von, String> {
 }
 
 fn readValue(p: modify VonP, depth: Int64) -> Result<Von, String> {
-    skipDocs(p)
     let k = kindAt(p)
     match k {
         "string" => {
@@ -1381,6 +1380,7 @@ fn accepted() -> Array<Case> {
             answer: "T {\n    type: 1,\n    region: 2,\n    true: 3,\n    self: 4,\n}",
         },
         Case { text: "T(\"\"\"a\n\tb\"\\\"\"\"\", 1)", answer: "T(\"a\\n\\tb\\\"\\\"\", 1)" },
+        Case { text: "/// a\n// b\nT // c\n/// d\n", answer: "T" },
         Case { text: "T(\"a\n\tb\") // \"\n", answer: "T(\"a\\n\\tb\")" },
     ]
 }
@@ -1399,6 +1399,18 @@ fn refused() -> Array<Case> {
         Case {
             text: "T { type: 1, type: 2 }",
             answer: "line 2, col 14: duplicate field `type` (first at line 2)",
+        },
+        Case {
+            text: "T { /// a\na: 1 }",
+            answer: "line 2, col 5: expected a field name, found a `///` comment (write `//`)",
+        },
+        Case {
+            text: "[1 /// a\n]",
+            answer: "line 2, col 4: expected `,` or `]` in the array, found a `///` comment (write `//`)",
+        },
+        Case {
+            text: "T(/// a\n1)",
+            answer: "line 2, col 3: a `///` comment (write `//`) is not a VON value \u{2014} a VON document is pure data: no operators, no calls, no bindings",
         },
         Case {
             text: "T(\"\", // \"\n \t\"a\")",
