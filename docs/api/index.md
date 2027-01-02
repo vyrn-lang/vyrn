@@ -116,7 +116,9 @@
 - [std/sockets](std/sockets.md) — Sockets: TCP connections, listeners, Unix sockets, UDP datagrams and name
 - [std/sorting](std/sorting.md) — Orders, the comparison under one, and the functions that sort by one.
 - [std/sound](std/sound.md) — Sounds, and a mixer that plays many at once. `std/sound/speakers` lets them be heard.
+- [std/sound/flac](std/sound/flac.md) — FLAC files: music and sounds stored without any loss.
 - [std/sound/mp3](std/sound/mp3.md) — Reads music and short sounds from MP3 files: layer III of MPEG 1, 2 and 2.5.
+- [std/sound/sound-files](std/sound/sound-files.md) — Reads sound files of any format that std reads: WAV, Ogg Vorbis, MP3 and FLAC.
 - [std/sound/speakers](std/sound/speakers.md) — The machine's speakers, which play what a mixer of `std/sound` makes.
 - [std/sound/vorbis](std/sound/vorbis.md) — Ogg Vorbis files, read from the Vorbis I specification.
 - [std/stream](std/stream.md) — The linear `Stream<T>` combinators, written in Vyrn.
