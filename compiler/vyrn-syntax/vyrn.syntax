@@ -112,6 +112,7 @@ row LetEmptyVariant
 row IndexAssignTarget
 row FieldAssignTarget
 row PushNoPlace
+row DefaultNoPlace
 row SkeletonDetail
 row SkeletonUnparsable
 

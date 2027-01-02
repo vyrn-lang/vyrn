@@ -113,46 +113,49 @@ export fn plateOf(path: String) -> Plate {
 
 fn pagePlate(path: String) -> Plate {
     let mut names: Array<String> = []
-    if path == "/" {
-        return Plate { name: "ages.vyrn", body: markupString(vyrnHtml("cardProps")) }
-    }
-    if path == "/why-vyrn" {
-        return Plate { name: "ownership", body: markupString(vyrnHtml("cardOwn")) }
-    }
-    if path == "/install" {
-        for t in installTargets() {
-            names.push(commandHtml(t.name, t.cmd))
+    match path {
+        "/" => {
+            return Plate { name: "ages.vyrn", body: markupString(vyrnHtml("cardProps")) }
         }
-        return Plate { name: "one command", body: String.join(names, "") }
-    }
-    if path == "/play" {
-        for g in exampleGroups() {
-            for e in g.examples {
-                names.push(e.title.copy())
+        "/why-vyrn" => {
+            return Plate { name: "ownership", body: markupString(vyrnHtml("cardOwn")) }
+        }
+        "/install" => {
+            for t in installTargets() {
+                names.push(commandHtml(t.name, t.cmd))
             }
+            return Plate { name: "one command", body: String.join(names, "") }
         }
-        return listPlate(counted(names, "examples"), names)
-    }
-    if path == "/docs" {
-        for m in apiModules() {
-            names.push("std/" + m.name)
+        "/play" => {
+            for g in exampleGroups() {
+                for e in g.examples {
+                    names.push(e.title.copy())
+                }
+            }
+            return listPlate(counted(names, "examples"), names)
         }
-        return listPlate(counted(names, "modules"), names)
-    }
-    if path == "/docs/graph" {
-        return graphPlate()
-    }
-    if path == "/explore" {
-        for p in packages() {
-            names.push(p.name.copy())
+        "/docs" => {
+            for m in apiModules() {
+                names.push("std/" + m.name)
+            }
+            return listPlate(counted(names, "modules"), names)
         }
-        return listPlate(counted(names, "packages"), names)
-    }
-    if path == "/releases" {
-        return releasePlate()
-    }
-    if path == "/benchmarks" {
-        return benchPlate()
+        "/docs/graph" => {
+            return graphPlate()
+        }
+        "/explore" => {
+            for p in packages() {
+                names.push(p.name.copy())
+            }
+            return listPlate(counted(names, "packages"), names)
+        }
+        "/releases" => {
+            return releasePlate()
+        }
+        "/benchmarks" => {
+            return benchPlate()
+        }
+        _ => {},
     }
     return Plate { name: "", body: "" }
 }

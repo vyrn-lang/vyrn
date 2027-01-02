@@ -1,0 +1,6 @@
+fn main() -> Int64 {
+    let mut queue: Array<Int64> = [4, 8, 15]
+    let last: Int64 where value < queue.length = queue.length - 1
+    let taken = queue.pop()
+    return last
+}

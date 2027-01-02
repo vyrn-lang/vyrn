@@ -301,9 +301,7 @@ const ROWS: &[Row] = &[
         why: "`mut` does not hide who owns the value after a \
               reassignment. Rule 1 says: the binding does, and it owns whatever it holds \
               last. Releasing the OLD value on a store is `selfAppend`'s row, so this row \
-              does not reassign. An in-place append (`s = s + \"x\"`) is a second leak of \
-              its own: the accumulator shadow starts every `let` unowned, so the \
-              first append abandons the initializer's buffer",
+              does not reassign",
     },
     Row {
         export: "temporaryCall",
@@ -885,8 +883,7 @@ export extern fn prependLoop() {{
 /// Both halves of the store rule are here. The reset releases the buffer the last call
 /// built, and the self-append grows the new one IN PLACE rather than building a
 /// fresh buffer per turn and abandoning the old — which is what a module-state
-/// accumulator would do if the in-place check read one body, because a global
-/// is reachable from all of them.
+/// accumulator would do if every append joined into a text of its own.
 ///
 /// It resets, and it has to. An accumulator that only ever grows has no bounded
 /// steady state to assert: its memory IS the string it built. What that costs is
@@ -5517,7 +5514,7 @@ fn places() -> Unit {
     rows[m].push(inc(m))
     let mut held: Map<Int64, Array<Int64>> = [0: [1], 1: [2]]
     m = 0
-    (held[m] ?? []).push(inc(m))
+    held.getOrInsert(m, []).push(inc(m))
     xs.push(xs.pop() ?? 0)
     print("\{picked} \{xs[1]} \{xs[2]} \{passed} \{rows[0].length} \{rows[1].length}")
     print("\{(held[0] ?? []).length} \{(held[1] ?? []).length} \{xs.length}")

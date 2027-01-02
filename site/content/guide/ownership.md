@@ -70,6 +70,25 @@ A type that holds something to close or unlock implements `Owned`:
 
 A record, an array or a [union](/guide/unions.html) that holds such a value releases it as well.
 
+## A value you must not forget {#must-use}
+
+A transfer that is never committed is probably a bug. With `MustUse`, the compiler refuses a program that drops one silently:
+
+[mustclose](../../guide/mustclose.vyrn)
+
+1. `impl MustUse for Transfer {}` Has no methods.
+2. `fn commit(consume self)` Takes the value over.
+
+Without the call to `commit`, the program does not compile:
+
+```console
+$ vyrn check site/refused/forgotten.vyrn
+site/refused/forgotten.vyrn:6:9: `t` is a `Transfer` and is never disposed
+...
+```
+
+`drop t` ends the value on purpose.
+
 ## Free many values at once {#regions}
 
 The strings and arrays created inside a `region` are freed together at its closing brace, not one at a time:

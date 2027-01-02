@@ -159,10 +159,6 @@ pub struct Ownership {
     /// Kept after it, so a later `core::build` against this plan hoists what
     /// the placer's build hoisted.
     pub state_callees: StateCallees,
-    /// The module-state `String` accumulators of the program the placer
-    /// places (`vyrn_lower::append::global_append_candidates`). Empty before
-    /// `augment`, and kept after it for the same reason.
-    pub accumulators: std::collections::BTreeSet<String>,
     /// The type of each value a built body copies by an `impl Copy`, whose
     /// generic instances the lowering follows. Empty before `augment`.
     pub copied: Vec<Type>,
@@ -256,18 +252,5 @@ pub fn analyze(program: &Program, record: std::sync::Arc<crate::checker::Recorde
         copied: Vec::new(),
         owned: Vec::new(),
         ruled: Vec::new(),
-        accumulators: Default::default(),
     }
-}
-
-/// Groups release steps by `(exit, site)`, each binding with its row's
-/// [`Release::holes`], in run order.
-pub fn placed(steps: &[Release]) -> QuickMap<(Exit, NodeId), Vec<(NodeId, Option<Vec<String>>)>> {
-    let mut out: QuickMap<(Exit, NodeId), Vec<(NodeId, Option<Vec<String>>)>> = QuickMap::default();
-    for r in steps {
-        out.entry((r.exit, r.site))
-            .or_default()
-            .push((r.binding, r.holes.clone()));
-    }
-    out
 }

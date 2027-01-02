@@ -1,0 +1,2 @@
+a_change_of_a_value_or_its_default_is_refused.vyrn:3:24: `a ?? b` is a value, so a change of it would be lost
+  fix: `m.getOrInsert(k, b)` gives the entry of a map to change, and adds `b` if the key is missing

@@ -1,0 +1,8 @@
+/// The rules for this repository's own Vyrn code. `vyrn check hints.vyrn` reports them,
+/// and a test of the command line holds the repository to none.
+
+import { vyrnHints } from "std/generator/vyrn-hints"
+import * as _std from vyrnHints("./std")
+import * as _examples from vyrnHints("./examples")
+import * as _site from vyrnHints("./site")
+import * as _web from vyrnHints("./web")

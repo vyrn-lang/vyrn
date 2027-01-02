@@ -804,13 +804,17 @@ fn prim_guards(op: BinOp, l: &Val, r: &Val, ty: &Type, out: &mut Vec<(Rule, Guar
 }
 
 /// The index checks along `p`, outermost first. An element of a stream is
-/// the element a pull wrote, and a map's entry is a lookup: neither checks.
+/// the element a pull wrote, a map's entry is a lookup, and a column is read at a
+/// position it has: none checks.
 fn place_guards(body: &Body, tys: &Types<'_>, p: &Place, out: &mut Vec<(Rule, Guard)>) {
     match p {
         Place::Name(_) | Place::Global(_) => {}
         Place::Field(b, _) | Place::Key(b, _) => place_guards(body, tys, b, out),
         Place::Elem(b, i) => {
             place_guards(body, tys, b, out);
+            if column(body, tys, b).is_some() {
+                return;
+            }
             let rule = match place_ty(body, tys, b) {
                 Some(t) if t.is_seq() || t.map_of().is_some() => Rule::ArrayIndex,
                 Some(ref t) if t.is_string() => Rule::StringIndex,
@@ -821,12 +825,21 @@ fn place_guards(body: &Body, tys: &Types<'_>, p: &Place, out: &mut Vec<(Rule, Gu
     }
 }
 
+/// The elements of the column of a built-in type that `p` is
+/// ([`vyrn_frontend::prelude::column`]). Only the type's home names one, at a position
+/// it knows, so no check reads its length.
+fn column(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
+    let Place::Field(of, f) = p else { return None };
+    vyrn_frontend::prelude::column(&place_ty(body, tys, of)?, f).cloned()
+}
+
 /// The type of the value at `p`, resolved through its declarations.
 fn place_ty(body: &Body, tys: &Types<'_>, p: &Place) -> Option<Type> {
     let resolve = |t: &Type| vyrn_frontend::types::resolve(t, tys.decls);
     Some(resolve(&match p {
         Place::Name(n) => body.names[n.index()].ty.clone(),
         Place::Global(g) => (tys.global)(g)?,
+        Place::Field(..) if let Some(elem) = column(body, tys, p) => Type::array(elem),
         Place::Field(b, f) => match place_ty(body, tys, b)? {
             Type::Record(fs) => fs.into_iter().find(|x| &x.name == f)?.ty,
             _ => return None,

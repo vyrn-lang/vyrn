@@ -1,7 +1,7 @@
 // `m[k] ?? []` reads the entry in place, or a list made for the read, which the
 // function releases. An `if` or a `match` with such a side works the same way.
-// `(m[k] ?? []).push(v)` and `(n[k] ?? 0) += 1` change the entry in place, and add
-// it with the default if the key is missing.
+// `m.getOrInsert(k, []).push(v)` and `n.getOrInsert(k, 0) += 1` change the entry where it lies,
+// and add it with the default if the key is missing.
 import { print } from "std/io"
 
 type Page = { path: String, tags: Array<String> }
@@ -10,7 +10,7 @@ fn byTag(pages: Array<Page>) -> Map<String, Array<String>> {
     let mut found: Map<String, Array<String>> = [:]
     for page in pages {
         for tag in page.tags {
-            (found[tag.copy()] ?? []).push(page.path.copy())
+            found.getOrInsert(tag, []).push(page.path.copy())
         }
     }
     return found
@@ -40,6 +40,12 @@ impl IndexStore for Hits {
     }
 }
 
+impl GetOrInsert for Hits {
+    fn getOrInsert(modify self, path: String, missing: consume Int64) -> modify Int64 {
+        return self.byPath.getOrInsert(path, missing)
+    }
+}
+
 fn longer(a: Page, b: Page) -> String {
     let page = if a.tags.length > b.tags.length { a } else { b }
     let shown = if page.tags.length > 1 { page } else { Page { path: "\{page.path}?", tags: [] } }
@@ -60,7 +66,7 @@ fn main() -> Int64 {
     print(longer(pages[0], pages[2]))
     let mut hits = Hits { byPath: [:] }
     for path in ["/", "/maps", "/"] {
-        (hits[path.copy()] ?? 0) += 1
+        hits.getOrInsert(path, 0) += 1
     }
     print("\{hits["/"] ?? 0} \{hits["/maps"] ?? 0} \{hits["/start"] ?? 0}")
     return 0

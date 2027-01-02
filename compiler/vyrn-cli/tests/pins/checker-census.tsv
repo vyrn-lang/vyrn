@@ -1,7 +1,7 @@
 kind	lines	refusals
-the typing judgment	4311	86
-a rule the checker states	2053	93
-the checker's part in a rewrite stated elsewhere	463	22
-one arm per form, type constructor or builtin	2883	156
-shared machinery	3108	44
-tests	507	0
+the typing judgment	4528	94
+a rule the checker states	2058	93
+the checker's part in a rewrite stated elsewhere	459	22
+one arm per form, type constructor or builtin	2887	156
+shared machinery	3119	45
+tests	525	0

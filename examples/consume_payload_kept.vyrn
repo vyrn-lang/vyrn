@@ -3,10 +3,12 @@
 import { print } from "std/io"
 
 fn line(n: Int64) -> Option<Result<Option<String>, String>> {
-    if n == 0 { return None }
-    if n == 1 { return Some(Ok(None)) }
-    if n == 2 { return Some(Ok(Some("two".copy()))) }
-    return Some(Err("bad".copy()))
+    return match n {
+        0 => None,
+        1 => Some(Ok(None)),
+        2 => Some(Ok(Some("two".copy()))),
+        _ => Some(Err("bad".copy())),
+    }
 }
 
 fn take(s: consume String) {

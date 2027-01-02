@@ -1,0 +1,25 @@
+import { print } from "std/io"
+import { syntax } from "std/generator/syntax"
+import {
+    Expected, NoTime, NoTitle, OpenTitle, parsePlaylist, PlayedTwice, Row,
+} from syntax("./playlist.syntax")
+
+fn sentence(row: Row) -> String {
+    return match row {
+        NoTitle(found) => "`\{found}` needs quotes",
+        NoTime(found) => "`\{found}` is no time, write 5:37",
+        OpenTitle => "the closing quote is missing",
+        PlayedTwice(title) => "\{title} is in the list twice",
+        Expected(token, found) => "expected \{token}, found `\{found}`",
+    }
+}
+
+fn main() -> Int64 {
+    let text = "play Naima for 4:21\nplay \"So What\" for long"
+    if let Err(errors) = parsePlaylist(text) {
+        for e in errors {
+            print("\{e.line}:\{e.col} \{sentence(e.row)}")
+        }
+    }
+    return 0
+}

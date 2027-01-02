@@ -1,0 +1,22 @@
+import { print } from "std/io"
+
+fn path(parts: Array<String>, holes: Array<Value>) -> String {
+    let mut out = ""
+    for i in 0..parts.length {
+        out += parts[i]
+        if i < holes.length {
+            out += match holes[i] {
+                StrVal(s) => s.replace("/", "%2F"),
+                IntVal(n) => n.toString(),
+                BoolVal(b) => b.toString(),
+            }
+        }
+    }
+    return out
+}
+
+fn main() -> Int64 {
+    let folder = "a/b"
+    print(path"/files/\{folder}/page/\{2}")
+    return 0
+}

@@ -18,10 +18,10 @@ This program counts the different words of a text with a list it searches again 
 ```console
 $ vyrn run --profile site/guide/slowwords.vyrn
 ...
- operations   self  with callees              calls  blocks    bytes  function
-148,680,140  44.6%   148,680,140   44.6%  2,250,000       0        0  runtime$commonBytes
-122,544,212  36.7%   271,224,352   81.3%  2,250,000       0        0  runtime$strCmp
- 58,542,000  17.6%   329,766,352   98.9%      3,000       0        0  Array.includes
+operations   self  with callees              calls  blocks    bytes  function
+74,234,000  40.2%    74,234,000   40.2%  1,068,200       0        0  runtime$commonBytes
+54,042,000  29.3%   182,094,600   98.7%      3,000       0        0  Array.includes
+53,818,600  29.2%   128,052,600   69.4%  2,250,000       0        0  runtime$strSame
 ...
 ```
 

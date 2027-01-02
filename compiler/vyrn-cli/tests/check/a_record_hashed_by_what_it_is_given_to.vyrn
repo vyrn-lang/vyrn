@@ -1,0 +1,34 @@
+// A record has an implied `hash` where a function, a type or a protocol asks
+// its parameter for `Hashable`, and no module writes a `Map` keyed by it.
+
+import { print } from "std/io"
+
+type Parity = { rest: Int64 }
+
+type Tagged<K: Hashable> = { n: Int64 }
+
+protocol Key: Hashable {
+    fn label(self) -> String
+}
+
+impl Key for Parity {
+    fn label(self) -> String {
+        return "rest \{self.rest}"
+    }
+}
+
+fn labelled<K: Key>(k: K) -> String {
+    return k.label()
+}
+
+fn counted<K: Hashable>(t: Tagged<K>) -> Int64 {
+    return t.n
+}
+
+fn main() -> Int64 {
+    print([1, 2, 3].groupBy(x -> Parity { rest: x % 2 }).length)
+    let t: Tagged<Parity> = Tagged { n: 4 }
+    print(counted(t))
+    print(labelled(Parity { rest: 1 }))
+    return 0
+}

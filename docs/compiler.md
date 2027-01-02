@@ -1410,8 +1410,10 @@ cancellation runs what unblocks it (`vyrn_op_blocks`, `Abort::blocks`).
 `hostSocket`'s request is an operation on the module's sockets: `lookup` a
 host's addresses; `connect`, `listen` or `bind` an address, a host as digits and
 a port, or a path and no port for a Unix socket; `accept`; `read`, `write` and
-`finish` a connection; `receive` and `send` datagrams; or `close`. A socket is a
-number. A reply is `ok` and what the operation gives, or `error`, the word that
+`finish` a connection; `answer` on one, which writes an answer and then reads the
+next request within a time, or answers `late`; `enough`, after which a connection's
+reads end as if the other side sent no more; `receive` and `send` datagrams; or
+`close`. A socket is a number. A reply is `ok` and what the operation gives, or `error`, the word that
 `std/sockets` reads as a `NetError`, and the system's sentence. `std/sockets` packs them
 all, `std/web/server` stands on it and `std/web/http-messages` reads HTTP, so a host holds no
 protocol: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
@@ -1421,7 +1423,10 @@ No socket blocks. An operation runs as far as it can when it starts; one that ha
 to wait says for what, and the event loop polls all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
 or its time came. So a connection that waits costs no thread, a read waits beside
-a write, and a cancelled read leaves its bytes for the next. A name lookup alone
+a write, and a cancelled read leaves its bytes for the next. While replies are
+there, the loop polls once for each batch the last poll found and 16 replies more,
+so a program that never waits holds up no socket. The native host keeps the lines of
+`answer` for standard error until it polls, and writes them in one call. A name lookup alone
 takes a thread, whose reply wakes the poll through a socket of the loop's own.
 
 `hostTls` turns bytes into bytes and touches no socket, so each of its operations
