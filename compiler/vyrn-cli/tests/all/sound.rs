@@ -114,7 +114,7 @@ fn an_ogg_vorbis_file_is_read() {
 fn an_mp3_file_is_read() {
     assert_eq!(
         printed("mp3.vyrn"),
-        "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n1600 0 true\ntrue\n576\n\
+        "16000 4800 4800\ntrue\ntrue\n1 true\ntrue\n1600 0 true\ntrue\n4655\n576\n\
          the file is no MP3 file, or a damaged one\n"
     );
 }

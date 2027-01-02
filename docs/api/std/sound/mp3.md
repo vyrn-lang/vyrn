@@ -1,6 +1,6 @@
 # std/sound/mp3
 
-MP3 files: layer III of MPEG 1, 2 and 2.5.
+Reads music and short sounds from MP3 files: layer III of MPEG 1, 2 and 2.5.
 
 ```vyrn
 import { readFileBytes } from "std/files"
