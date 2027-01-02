@@ -93,6 +93,7 @@ static inline guest* w2c_prog_0x5F_vyrn_nesting(w2c_prog* i) {
 }
 
 void vyrn_x64_start(wasm_rt_memory_t*, u64, u64, int, const unsigned char*);
+int vyrn_x64_worker(wasm_rt_memory_t*, u64, u64, int, const unsigned char*);
 void wasm2c_prog_free(w2c_prog*);
 
 static void instantiate(w2c_prog* i) {
@@ -102,8 +103,17 @@ static void instantiate(w2c_prog* i) {
                    (const unsigned char*)p + p->data);
 }
 
+/* The instance of a worker, or 0 if there is no memory for it. */
+static int instantiate_worker(w2c_prog* i) {
+    const struct program* p = program();
+    memcpy(i->globals, p->words, sizeof i->globals);
+    return vyrn_x64_worker(&i->w2c_memory, p->pages, p->most, (int)p->wide,
+                           (const unsigned char*)p + p->data);
+}
+
 /* What `toolchain::wasi_host_c` defines for a program that uses all of it. */
 #define VYRN_INSTANTIATE(inst) instantiate(inst)
+#define VYRN_INSTANTIATE_WORKER(inst) instantiate_worker(inst)
 #define VYRN_WAKE 1
 #define VYRN_STOPS 1
 static void stop(const char* why);

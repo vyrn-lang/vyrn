@@ -195,6 +195,7 @@ struct Cold {
     blocks: Vec<Block>,
 }
 
+#[derive(Default)]
 pub struct Code {
     pub bytes: Vec<u8>,
     pub relocs: Vec<Reloc>,
@@ -250,7 +251,7 @@ fn on_stack<T: Target>(params: &[ValType]) -> Result<usize, String> {
 pub fn compile<T: Target>(m: &Module, k: usize) -> Result<Code, String> {
     let ty = &m.types[m.funcs[k] as usize];
     let (mut locals, ops) = inline::body(m, k)?;
-    let ops = once(ops, &mut locals, ty.params().len());
+    let ops = once(ops, &mut locals, ty.params().len(), |f| m.reads(f));
     let ops = split(ops, &mut locals, ty.params().len());
     let ops = tidy(ops, locals.len(), ty.params().len());
     let ops = sink(ops, locals.len(), ty.params().len());
@@ -1511,9 +1512,14 @@ impl<T: Target> Gen<'_, '_, T> {
     }
 
     fn call(&mut self, symbol: u32, params: usize, results: &[ValType]) -> Result<(), String> {
-        self.spill_temps_below(params);
         let first = self.around.partition_point(|a| a.0 < self.at);
         let past = self.around.partition_point(|a| a.0 <= self.at);
+        // A local that is read for the last time before this call may still wait on the stack,
+        // in the slot that one of these is saved to.
+        for k in first..past {
+            self.vacate(Home::Slot(self.around[k].2));
+        }
+        self.spill_temps_below(params);
         for k in first..past {
             let (_, l, slot) = self.around[k];
             let to = self.local_slot(slot);

@@ -466,7 +466,19 @@ fn wholes() -> Vec<(String, Function)> {
     all.extend(scaled());
     all.push(("a loop with two ways back".into(), turns()));
     all.push(("locals over a call".into(), crossing()));
-    all.extend((0..300).map(|n| (format!("a mix of work done twice, {n}"), Mix(n).function())));
+    all.extend((0..300).map(|n| {
+        (
+            format!("a mix of work done twice, {n}"),
+            Mix::few(n).function(),
+        )
+    }));
+    let many = |n| {
+        (
+            format!("a mix with calls and many locals, {n}"),
+            Mix::many(n).function(),
+        )
+    };
+    all.extend((0..300).map(many));
     all.push(("a copy read after its source changed".into(), copied()));
     all
 }
@@ -517,9 +529,28 @@ fn scaled() -> Vec<(String, Function)> {
 
 /// Writes functions that work the same values out again and again, with changes of locals
 /// and memory between, in arms, blocks and loops: few locals, constants and operations.
-struct Mix(u64);
+///
+/// Or functions with calls and more locals than registers, where a local waits in a slot for
+/// what is made around a call.
+struct Mix(u64, u64);
 
 impl Mix {
+    fn few(seed: u64) -> Mix {
+        Mix(seed, 0)
+    }
+
+    fn many(seed: u64) -> Mix {
+        Mix(seed, 16)
+    }
+
+    /// One of the numbers, which stand around the count of the turns and the address.
+    fn local(&mut self) -> u32 {
+        match self.below(5 + self.1) as u32 {
+            l @ 0..5 => l,
+            l => l + 2,
+        }
+    }
+
     /// A number below `n`.
     fn below(&mut self, n: u64) -> u64 {
         self.0 = self
@@ -531,8 +562,9 @@ impl Mix {
 
     fn function(mut self) -> Function {
         // Five numbers, the count of the turns, and an address.
-        let mut f = Function::new([(4, I64), (1, I32)]);
-        for l in 2..5 {
+        let mut f = Function::new([(4, I64), (1, I32), (self.1 as u32, I64)]);
+        let more = 7..7 + self.1 as u32;
+        for l in (2..5).chain(more.clone()) {
             f.instruction(&I::LocalGet(l % 2))
                 .instruction(&I::I64Const(i64::from(l)))
                 .instruction(&I::I64Add)
@@ -544,7 +576,7 @@ impl Mix {
                 .instruction(&I::I64Store(arg(at)));
         }
         self.steps(&mut f, 0, 0);
-        for l in 1..5 {
+        for l in (1..5).chain(more) {
             f.instruction(&I::LocalGet(0))
                 .instruction(&I::I64Const(31))
                 .instruction(&I::I64Mul)
@@ -568,7 +600,7 @@ impl Mix {
             match self.below(if open < 4 { 14 } else { 8 }) {
                 0..=3 => {
                     self.value(f, 2);
-                    f.instruction(&I::LocalSet(self.below(5) as u32));
+                    f.instruction(&I::LocalSet(self.local()));
                 }
                 4 | 5 => {
                     self.address(f);
@@ -587,7 +619,7 @@ impl Mix {
                     self.condition(f, 2);
                     f.instruction(&I::If(BlockType::Empty));
                     self.value(f, 1);
-                    f.instruction(&I::LocalSet(self.below(5) as u32))
+                    f.instruction(&I::LocalSet(self.local()))
                         .instruction(&I::Br(1 + self.below(ways.into()) as u32))
                         .instruction(&I::End);
                 }
@@ -595,15 +627,18 @@ impl Mix {
                     self.condition(f, 2);
                     f.instruction(&I::If(BlockType::Empty));
                     self.steps(f, open + 1, ways + 1);
+                    self.leaves(f, ways + 1);
                     if self.below(2) == 0 {
                         f.instruction(&I::Else);
                         self.steps(f, open + 1, ways + 1);
+                        self.leaves(f, ways + 1);
                     }
                     f.instruction(&I::End);
                 }
                 10 => {
                     f.instruction(&I::Block(BlockType::Empty));
                     self.steps(f, open + 1, ways + 1);
+                    self.leaves(f, ways + 1);
                     f.instruction(&I::End);
                 }
                 11 if open == 0 => {
@@ -627,6 +662,13 @@ impl Mix {
         }
     }
 
+    /// Perhaps a jump at the end of a block, out of one of the `ways`.
+    fn leaves(&mut self, f: &mut Function, ways: u32) {
+        if self.below(3) == 0 {
+            f.instruction(&I::Br(self.below(ways.into()) as u32));
+        }
+    }
+
     /// A value made for nothing, and the same one for a local.
     fn twice(&mut self, f: &mut Function) {
         let again = self.0;
@@ -634,7 +676,7 @@ impl Mix {
         f.instruction(&I::Drop);
         self.0 = again;
         self.value(f, 2);
-        f.instruction(&I::LocalSet(self.below(5) as u32));
+        f.instruction(&I::LocalSet(self.local()));
     }
 
     /// A comparison, and in an arm its opposite, as a condition and then as a value.
@@ -654,7 +696,7 @@ impl Mix {
             }
         }
         f.instruction(&I::I64ExtendI32U)
-            .instruction(&I::LocalSet(self.below(5) as u32))
+            .instruction(&I::LocalSet(self.local()))
             .instruction(&I::End)
             .instruction(&I::End);
     }
@@ -673,8 +715,15 @@ impl Mix {
     }
 
     fn value(&mut self, f: &mut Function, deep: u32) {
+        if deep > 0 && self.1 > 0 && self.below(8) == 0 {
+            self.value(f, deep - 1);
+            self.value(f, deep - 1);
+            // Functions that no call has in its place: `long` and `reading`.
+            f.instruction(&I::Call(3 + self.below(2) as u32));
+            return;
+        }
         match self.below(if deep > 0 { 9 } else { 3 }) {
-            0 | 1 => f.instruction(&I::LocalGet(self.below(5) as u32)),
+            0 | 1 => f.instruction(&I::LocalGet(self.local())),
             2 => f.instruction(&I::I64Const([0, 1, 7, -1][self.below(4) as usize])),
             3 | 4 => {
                 self.address(f);
@@ -1129,11 +1178,14 @@ fn module() -> Cases {
     }
     f.instruction(&I::LocalGet(9)).instruction(&I::End);
     code.function(&f);
+    // No host calls this one, and one case does.
+    funcs.function(0);
+    code.function(&kept());
     let mut add = |name: String, f: Function| {
         exports.export(
             &format!("f{}", names.len()),
             ExportKind::Func,
-            2 + names.len() as u32,
+            3 + names.len() as u32,
         );
         names.push(name);
         funcs.function(0);
@@ -1186,11 +1238,16 @@ fn module() -> Cases {
         i64::MAX as u64,
     ]
     .map(|v| Shape::Constant(1, v));
-    // The first case has the index 2.
+    // The first case has the index 3.
     add("a long function".into(), long());
+    add("a function that only reads".into(), reading());
+    add("calls that only read".into(), asked());
+    add("a dropped call that fails".into(), dropped());
     for known in [-1, 0, 7, 99, 100, 1 << 40] {
-        add(format!("a long function of {known}"), calls(2, known));
+        add(format!("a long function of {known}"), calls(3, known));
     }
+    add("a value below a block".into(), kept());
+    add("a function called from one place".into(), only(2));
     for first in [true, false] {
         add(format!("an arm that fails, first {first}"), fails(first));
     }
@@ -1311,6 +1368,130 @@ fn long() -> Function {
             .instruction(&I::LocalSet(2));
     }
     f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// The first argument for which [`reading`] ends the program.
+const ENDS: i64 = 0x7777;
+
+/// A function that no call has in its place and that gives a sum of what the memory holds.
+fn reading() -> Function {
+    let mut f = Function::new([(1, I64)]);
+    f.instruction(&I::LocalGet(0))
+        .instruction(&I::I64Const(ENDS))
+        .instruction(&I::I64Eq)
+        .instruction(&I::If(BlockType::Empty))
+        .instruction(&I::Unreachable)
+        .instruction(&I::End);
+    for k in 0..40 {
+        f.instruction(&I::LocalGet(k % 2))
+            .instruction(&I::I32WrapI64)
+            .instruction(&I::I32Const(8))
+            .instruction(&I::I32And)
+            .instruction(&I::I64Load(arg(64 + 8 * u64::from(k / 2 % 2))))
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(i64::from(k) * 91 + 3))
+            .instruction(&I::I64Mul)
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2));
+    }
+    f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// The same call of [`reading`] three times, with a store before the last, and one with its
+/// arguments the other way round.
+fn asked() -> Function {
+    let mut f = Function::new([]);
+    let call = |f: &mut Function, a: u32| {
+        f.instruction(&I::LocalGet(a))
+            .instruction(&I::LocalGet(1 - a))
+            .instruction(&I::Call(4));
+    };
+    f.instruction(&I::I32Const(64))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::I64Store(arg(0)));
+    call(&mut f, 0);
+    for a in [0, 1] {
+        call(&mut f, a);
+        f.instruction(&I::I64Const(31))
+            .instruction(&I::I64Mul)
+            .instruction(&I::I64Add);
+    }
+    f.instruction(&I::I32Const(64))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Store(arg(0)));
+    call(&mut f, 0);
+    f.instruction(&I::I64Xor).instruction(&I::End);
+    f
+}
+
+/// A call of [`reading`] that ends the program, though nothing reads what it gives.
+fn dropped() -> Function {
+    let mut f = Function::new([]);
+    for _ in 0..2 {
+        f.instruction(&I::I64Const(ENDS))
+            .instruction(&I::LocalGet(1))
+            .instruction(&I::Call(4))
+            .instruction(&I::Drop);
+    }
+    f.instruction(&I::LocalGet(0)).instruction(&I::End);
+    f
+}
+
+/// A value made before a block that three ways lead out of, and behind it a jump that takes
+/// the value along. It has more operations than a function that stands in each caller.
+fn kept() -> Function {
+    let mut f = Function::new([(1, I64)]);
+    f.instruction(&I::LocalGet(0)).instruction(&I::LocalSet(2));
+    for k in 0..12 {
+        f.instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(k * 91 + 3))
+            .instruction(&I::I64Mul)
+            .instruction(&I::LocalGet(1))
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2));
+    }
+    f.instruction(&I::Block(BlockType::Result(I64)))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Sub)
+        .instruction(&I::Block(BlockType::Empty));
+    for (below, gives) in [(1, 5), (100, 6)] {
+        f.instruction(&I::LocalGet(1))
+            .instruction(&I::I64Const(below))
+            .instruction(&I::I64LtU)
+            .instruction(&I::If(BlockType::Empty))
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(gives))
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2))
+            .instruction(&I::Br(1))
+            .instruction(&I::End);
+    }
+    f.instruction(&I::LocalGet(2))
+        .instruction(&I::I64Const(7))
+        .instruction(&I::I64Xor)
+        .instruction(&I::LocalSet(2))
+        .instruction(&I::End)
+        .instruction(&I::Br(0))
+        .instruction(&I::Unreachable)
+        .instruction(&I::End)
+        .instruction(&I::LocalGet(2))
+        .instruction(&I::I64Xor)
+        .instruction(&I::End);
+    f
+}
+
+/// The only call of the function `index`, whose result goes on into a sum.
+fn only(index: u32) -> Function {
+    let mut f = Function::new([]);
+    f.instruction(&I::LocalGet(1))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::Call(index))
+        .instruction(&I::I64Add)
+        .instruction(&I::End);
     f
 }
 
