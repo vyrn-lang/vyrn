@@ -1,0 +1,60 @@
+//! `std/sound/speakers` over an SDL of our own, `tests/sound/fake_sdl.c`, whose speakers write what
+//! they play to a file. The mixer's own tests are in `std/sound.vyrn`.
+
+use crate::common;
+use common::*;
+use std::path::Path;
+
+/// What `tests/sound/steps.vyrn` prints with the variables `set`, and the left samples it played.
+fn heard(tag: &str, set: &[(&str, &str)]) -> Option<(String, Vec<f32>)> {
+    let clang = vyrn_codegen::toolchain::find_clang();
+    let clang = require_tools("clang", "CLANG", clang)?;
+    let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/sound");
+    let dir = scratch(tag);
+    let built = std::process::Command::new(clang)
+        .args(["-shared", "-fPIC", "-pthread", "-o"])
+        .args([dir.join("libSDL3.so.0"), from.join("fake_sdl.c")])
+        .output()
+        .expect("run clang");
+    assert!(built.status.success(), "{}", norm(&built.stderr));
+    let file = dir.join("heard");
+    let out = (vyrn().arg("run").arg(from.join("steps.vyrn")))
+        .env("LD_LIBRARY_PATH", &*dir)
+        .env("HEARD", &file)
+        .envs(set.iter().copied())
+        .output()
+        .expect("run vyrn");
+    let bytes = std::fs::read(&file).unwrap_or_default();
+    let left = (bytes.chunks_exact(8))
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    Some((norm(&out.stdout), left))
+}
+
+/// The level and length of each part of `samples` that is not silent.
+fn parts(samples: &[f32]) -> Vec<(f32, usize)> {
+    (samples.chunk_by(|a, b| a == b))
+        .filter(|part| part[0] != 0.0)
+        .map(|part| (part[0], part.len()))
+        .collect()
+}
+
+/// The sound goes on while the program does something else, and each sample is heard once.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_busy_program_does_not_stop_the_sound() {
+    let Some((prints, samples)) = heard("sound", &[]) else {
+        return;
+    };
+    assert_eq!(prints, "1\n0\nthe program has the speakers open already\n");
+    assert_eq!(parts(&samples), [(0.25, 9600), (0.5, 2400)]);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn the_reason_a_system_gives_no_speakers_is_told() {
+    let Some((prints, _)) = heard("sound-refused", &[("REFUSE", "1")]) else {
+        return;
+    };
+    assert_eq!(prints, "the system gave no speakers: the fake refuses\n");
+}
