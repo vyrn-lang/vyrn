@@ -155,7 +155,7 @@ fn main() -> Int64 {
     both(m ^ m) // false false
     both(m ^ ~m) // true true
 
-    let xs: Array<Float64> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    let mut xs: Array<Float64> = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
     lanes(F64x2.load(xs, 0)) // 1 2
     lanes(F64x2.load(xs, 1)) // 2 3
     lanes(F64x2.load(xs, 4)) // 5 6

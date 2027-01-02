@@ -1,0 +1,24 @@
+// `Simd.store` writes its first argument as a `modify` parameter does.
+type Small = Int64 where 0 <= value < 4
+type Pair = Array<Int64> where value.length == 2
+
+fn read(ks: Array<Int64>) {
+    Simd<Int64, 2>.store(ks, 0, Simd<Int64, 2>.splat(7))
+}
+
+fn changed(ks: modify Array<Int64>) {
+    Simd<Int64, 2>.store(ks, 0, Simd<Int64, 2>.splat(7))
+}
+
+fn main() -> Int64 {
+    let fixed: Array<Int64> = [1, 2]
+    Simd<Int64, 2>.store(fixed, 0, Simd<Int64, 2>.splat(7))
+    let mut small: Array<Small> = [1, 2]
+    Simd<Int64, 2>.store(small, 0, Simd<Int64, 2>.splat(7))
+    let mut pair: Pair = [1, 2]
+    Simd<Int64, 2>.store(pair, 0, Simd<Int64, 2>.splat(7))
+    let mut free: Array<Int64> = [1, 2]
+    changed(free)
+    Simd<Int64, 2>.store(free, 0, Simd<Int64, 2>.splat(7))
+    return Simd<Int64, 2>.load(small, 0).total()
+}

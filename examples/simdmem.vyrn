@@ -44,7 +44,7 @@ fn abs(v: F32x4) -> F32x4 {
 }
 
 fn main() -> Int64 {
-    let xs: Array<Float32> = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0]
+    let mut xs: Array<Float32> = [10.0, 11.0, 12.0, 13.0, 14.0, 15.0, 16.0]
     lanes(F32x4.load(xs, 0)) // 10 11 12 13
     lanes(F32x4.load(xs, 3)) // 13 14 15 16   (the last index that fits)
 

@@ -8750,12 +8750,27 @@ impl<'a> Checker<'a> {
                 if store && !matches!(&args[0], Expr::Var { .. }) {
                     return Err(cerr!(line, VectorStoreTarget, what = what()));
                 }
-                let a = self.base(&self.expr(&args[0], scope, None, fn_ret)?);
+                let held = self.expr(&args[0], scope, None, fn_ret)?;
+                let a = self.base(&held);
                 if matches!(a, Type::Err) {
                     return Ok(Type::Err);
                 }
                 match &a {
-                    t if t.array_of().is_some_and(|inner| self.base(inner) == *lane) => {}
+                    t if t.array_of().is_some_and(|inner| self.base(inner) == *lane) => {
+                        // A store writes the array as a `modify` argument does, and no lane is
+                        // checked against a rule of the element.
+                        let written = match t.array_of() {
+                            Some(e) if crate::types::same(e, lane, self) => a.clone(),
+                            _ => Type::array(lane.clone()),
+                        };
+                        if store {
+                            let called = format!("{vec}.store");
+                            let names = (called.as_str(), called.as_str());
+                            self.check_modify_arg(
+                                names, 0, &args[0], &held, &written, scope, line,
+                            )?;
+                        }
+                    }
                     other => {
                         return Err(cerr!(
                             line,
