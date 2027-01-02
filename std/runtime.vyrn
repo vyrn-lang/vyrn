@@ -14,7 +14,8 @@ import { Addr, UAddr } from "std/runtime/address"
 import {
     addrBytes, addrMax, addrShift, fieldBytes, partAt, loadAddr, storeAddr, load8, load32, load64,
     store8, store32, store64, copy, fill, memorySize, grow, heapBase, trap, addr, adopt, load8At,
-    load32At, load64At, loadAddrAt, store8At, store32At, store64At, storeAddrAt, utf8Table, site,
+    load32At, load64At, loadAddrAt, store8At, store32At, store64At, storeAddrAt, utf8Table,
+    hashSecret, hashFactor, site,
     procExit, fdWrite, fdRead, fdClose, pathOpen, pathRename, pathCreateDirectory,
     pathRemoveDirectory, pathUnlinkFile, pathFilestatGet, fdSync, fdPrestatGet, argsSizesGet,
     argsGet, environSizesGet, environGet, clockTimeGet, randomGet, fdReaddir, genRead, genFetch,
@@ -234,6 +235,9 @@ intrinsic type Heap {
     // One more than the fixed clock's monotonic counter, -1 if the clock is the host's, and
     // 0 before the first read, which asks the environment.
     ticks: Int64,
+    // The two words every hash of a key starts from (`drawSecret`), 0 until then. An image
+    // of a job carries both at once (`std/parallel`), so `factor` stays behind `secret`.
+    secret: Int64, factor: Int64,
     // The number a device's host knows this memory by, the emitter's, then the end of a
     // cell for digits, which `digitsAt` writes backwards from its last byte.
     memory: Int32, digits: Array<UInt8, 28>,
@@ -698,7 +702,7 @@ export fn strFromBytes(data: Addr, len: Addr, fault: Addr, butf8: Addr) -> Resul
 //
 //   0  bytes        the address of an `Array<UInt8>` block, which a
 //                   String is; `mapHash` over its bytes; a byte compare
-//   1  Int64        an 8-byte value column; SplitMix64's finalizer; the bits
+//   1  Int64        an 8-byte value column; `hashInt64V`; the bits
 //   2  pack         `klen` canonical bytes inline; `mapHash`; a byte
 //                   compare, which is field-wise equality because the emitter
 //                   zeroes padding before packing
@@ -710,47 +714,81 @@ export fn strFromBytes(data: Addr, len: Addr, fault: Addr, butf8: Addr) -> Resul
 // Any other key is hashed and compared by its type's `hash` and `eq`, which the
 // emitter calls; the runtime reads only its stored hash, through `mapProbe`.
 //
-// The hashes are not observable: the columns decide every visible order. So a
-// `String` key's need not be the one its `hash` answers.
+// The columns decide every visible order, so a program sees a hash only where it
+// calls `hash` itself. Each run of a program has hashes of its own (`drawSecret`).
 
-/// A hash of the `n` bytes at `p`, eight a step. It reads no byte past them, so
-/// the last step takes the last eight again, or fewer than eight from both ends.
+/// `draw_secret`: two words of the host's random bytes, which every hash of a key starts
+/// from. `_start` calls it before any other code where the program hashes a key, and a
+/// worker instance has the words of the program it works for (`std/parallel`), because a
+/// map that travels takes its index along.
+///
+/// Who picks keys without them cannot tell which two share a bucket. So each step below
+/// mixes its input with a word before the product: a multiplication by a known number, or
+/// one by an unknown number of a value whose top bit alone differs, can be undone.
+///
+/// A host with no random bytes, as a generator's is, leaves a fixed pair: each map works,
+/// and keys picked for it make it slow. No variable fixes the words.
+export fn drawSecret() {
+    let at = partAt(heapBase(), "Heap.secret")
+    if load64(at + 8) != 0 {
+        return
+    }
+    if randomGet(at, 16) != 0 {
+        store64(at, 0x243f_6a88_85a3_08d3)
+        store64(at + 8, 0x1319_8a2e_0370_7344)
+    }
+    // Odd, so a product by it keeps two integers apart.
+    store64(at + 8, load64(at + 8) | 1)
+}
+
+/// A hash of the `n` bytes at `p`. Up to eight are one integer; more go sixteen a step, and
+/// the last step takes the last sixteen again. It reads no byte past them.
 fn mapHash(p: Addr, n: Addr) -> UInt64 {
-    let mut h = UInt64(n)
+    let first = hashSecret()
+    let second = hashFactor()
+    if n <= 8 {
+        let mut x: UInt64 = 0
+        if n >= 4 {
+            x = UInt64(load32(p)) << 32 | UInt64(load32(p + n - 4))
+        } else if n > 0 {
+            x = UInt64(load8(p)) << 16 | UInt64(load8(p + n / 2)) << 8 | UInt64(load8(p + n - 1))
+        }
+        return mapEnd((x + first) * second + UInt64(n))
+    }
+    // The length tells apart two texts that give the same words.
+    let mut h = second + UInt64(n)
     let mut i: Addr = 0
-    while n - i > 8 {
-        h = mapMix(h ^ load64(p + i))
-        i = i + 8
+    while n - i > 16 {
+        h = mapMix(load64(p + i) ^ first, load64(p + i + 8) ^ h)
+        i = i + 16
     }
-    let mut last: UInt64 = 0
-    if n >= 8 {
-        last = load64(p + n - 8)
-    } else if n >= 4 {
-        last = UInt64(load32(p)) << 32 | UInt64(load32(p + n - 4))
-    } else if n > 0 {
-        last = UInt64(load8(p)) << 16 | UInt64(load8(p + n / 2)) << 8 | UInt64(load8(p + n - 1))
+    let mut a = load64(p)
+    if n >= 16 {
+        a = load64(p + n - 16)
     }
-    // A bit of the text's high half reaches the low bits, which pick the bucket,
-    // only in the second step.
-    return mapMix(mapMix(h ^ last))
+    return mapEnd(mapMix(a ^ first, load64(p + n - 8) ^ h))
 }
 
-/// One step of `mapHash`: the product carries each bit up, and the shift brings
-/// the high ones down to where a bucket is read.
-fn mapMix(h: UInt64) -> UInt64 {
-    let m = h * 0x9e37_79b9_7f4a_7c15
-    return m ^ (m >> 32)
+/// The two halves of the 128-bit product of `a` and `b`, as one word.
+fn mapMix(a: UInt64, b: UInt64) -> UInt64 {
+    let low = (a & 0xffff_ffff) * (b & 0xffff_ffff)
+    let one = (a >> 32) * (b & 0xffff_ffff) + (low >> 32)
+    let two = (a & 0xffff_ffff) * (b >> 32) + (one & 0xffff_ffff)
+    let high = (a >> 32) * (b >> 32) + (one >> 32) + (two >> 32)
+    return (two << 32 | low & 0xffff_ffff) ^ high
 }
 
-/// An integer's `hash`: SplitMix64's finalizer, the mix `mapFindI64` probes a
-/// map keyed by `Int64` with.
+/// Spreads `x` over the low bits, which pick the bucket: a product alone leaves texts that
+/// differ in a few bytes close together under some secrets.
+fn mapEnd(x: UInt64) -> UInt64 {
+    let h = (x ^ (x >> 32)) * 0x94d0_49bb_1331_11eb
+    return h ^ (h >> 29)
+}
+
+/// An integer's `hash`, and the one `mapFindI64` probes a map keyed by `Int64` with. Two
+/// integers never share one.
 export fn hashInt64V(k: Int64) -> UInt64 {
-    let m1: UInt64 = 0xbf58_476d_1ce4_e5b9
-    let m2: UInt64 = 0x94d0_49bb_1331_11eb
-    let mut h: UInt64 = UInt64(k)
-    h = (h ^ (h >> 30)) * m1
-    h = (h ^ (h >> 27)) * m2
-    return h ^ (h >> 31)
+    return mapEnd((UInt64(k) + hashSecret()) * hashFactor())
 }
 
 /// `Bool`'s `hash`: the one of 1 or 0.
@@ -758,16 +796,23 @@ export fn hashBoolV(k: Bool) -> UInt64 {
     return hashInt64V(if k { 1 } else { 0 })
 }
 
-/// `String`'s `hash`: FNV-1a over the UTF-8 bytes.
+/// `String`'s `hash`, eight bytes a step. A map keyed by text probes with `mapHash`, which
+/// reads words where this reads bytes: no check here can fail, so a function that hashes is
+/// free of traps.
 export fn hashStringV(s: String) -> UInt64 {
-    let prime: UInt64 = 0x0100_0000_01b3
-    let mut h: UInt64 = 0xcbf2_9ce4_8422_2325
+    let first = hashSecret()
+    let mut h = hashFactor() + UInt64(s.byteLength)
+    let mut word: UInt64 = 0
     let mut i = 0
     while i < s.byteLength {
-        h = (h ^ UInt64(s[i])) * prime
+        word = word << 8 | UInt64(s[i])
         i = i + 1
+        if i & 7 == 0 {
+            h = mapMix(word ^ first, h)
+            word = 0
+        }
     }
-    return h
+    return mapEnd(mapMix(word ^ first, h))
 }
 
 /// `map_probe`: from bucket `from`, the first of the `nb` buckets that is empty
@@ -856,6 +901,12 @@ fn mapFindBytes(kind: Int32, klen: Addr, keys: Addr, key: Int64, idx: Addr, cap:
 /// A hash as the index stores it: its low 32 bits, the top one set.
 fn mapStored(h: UInt64) -> Int32 {
     return Int32(UInt32(h) | 0x8000_0000)
+}
+
+/// `map_own_hash`: what a key type's own `hash` answers, as the index stores it. An impl may
+/// leave its low bits alike, and those pick the bucket, so this hashes the answer as an integer.
+export fn mapOwnHash(h: UInt64) -> Int32 {
+    return mapStored(hashInt64V(Int64(h)))
 }
 
 /// Names position `i`, whose hash is `h`, in the first empty of the `nb` buckets

@@ -28,7 +28,9 @@ When the compiler releases each value is the subject of [memory.md](memory.md).
 
 ### Maps
 
-A `Map` is an insertion-ordered entry array with a power-of-two open-addressing index. A 64-bit integer key hashes with the SplitMix64 finalizer and compares by value. A `String`, a smaller integer, a `Bool` or a packed record hashes with FNV-1a and compares by bytes. Any other key stores its `Hashable` hash before its bytes; the emitted code calls the key's `hash` and `eq`, and the runtime probes by the stored hash.
+A `Map` is an insertion-ordered entry array with a power-of-two open-addressing index. A 64-bit integer key compares by value, and a `String`, a smaller integer, a `Bool` or a packed record by its bytes. Any other key stores its `Hashable` hash before its bytes; the emitted code calls the key's `hash` and `eq`, and the runtime probes by the stored hash.
+
+Every hash starts from two random words, which `_start` draws from the host in a program that hashes a key (`drawSecret` in `std/runtime`). So nobody can pick keys that share a bucket and make a map slow. The words are the same in a program and its workers, because a map keeps its index when it travels. `k.hash()` is the same within a run and differs between runs, and no order a program sees depends on it. A host with no random bytes, such as a generator's, leaves fixed words: each map works, but without this defence.
 
 ### The host boundary
 

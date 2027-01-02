@@ -1668,6 +1668,9 @@ runtime_calls! {
     // The probe for a key its impls compare: index, buckets, the stored hash and the bucket
     // to start from.
     map_probe = "mapProbe" (Addr, I32, I32, I32) -> (I32) for ["Map"];
+    map_own_hash = "mapOwnHash" (I64) -> (I32) for ["Map"];
+    /// `_start` calls it first, where the program reaches `mapFind` or one of [`hashers`].
+    draw_secret = "drawSecret" () -> () for ["Map", "hash"];
     // The arrays: `dst` and `src` are header addresses and `stride` the element size. `arrGrow`
     // takes a full block and returns the greater one; the emitter frees the old block after it
     // stores the element. `a[i]` and a `push` with room stay inline, by measurement.
@@ -1713,6 +1716,15 @@ runtime_calls! {
     audit_exit = "auditExit" () -> () for [AUDITED];
     // The instrument's count of a block another instance made.
     audit_arrive = "auditArrive" (Addr) -> () for [AUDITED];
+}
+
+/// The functions of `std/runtime` a built-in type's `hash` runs. They and `mapFind` read the words
+/// `drawSecret` leaves.
+pub fn hashers() -> impl Iterator<Item = &'static str> {
+    let of = crate::prelude::Role::Hashable.name();
+    (crate::prelude::intrinsic_ops().iter())
+        .filter(move |o| o.name.strip_prefix(of).is_some_and(|n| n.starts_with('$')))
+        .filter_map(|o| o.route(false))
 }
 
 /// The module of the host's waits and the run queue.
