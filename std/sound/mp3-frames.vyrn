@@ -4,6 +4,7 @@
 /// (CC0, named in THIRD-PARTY-NOTICES.md).
 export module to "std/sound/mp3"
 
+import { readUIntBig } from "std/bytes"
 import { cos, exp, max, min, pi, pow, sin } from "std/math"
 import { isNone } from "std/option"
 import { HighBits } from "std/sound/high-bits"
@@ -166,11 +167,15 @@ impl Mp3Decoder {
         let mut start = first.at
         let mut skip = 0
         let mut trim = 0
+        let mut told = 0
         // The first frame may hold no sound but how many samples the encoder added at both ends.
         let note = first.at + 4 + (if first.checked { 2 } else { 0 }) + sideSize(first)
         if isWord(data, note, "Xing") || isWord(data, note, "Info") {
             start = first.at + first.size
             let has = Int64(data[note + 7])
+            if has & 1 == 1 && note + 12 <= data.length {
+                told = Int64(readUIntBig<32>(data, note + 8))
+            }
             let encoder = note + 8 + (has & 1) * 4 + (has >> 1 & 1) * 4 + (has >> 2 & 1) * 100
                 + (has >> 3 & 1) * 4
             if encoder + 24 <= data.length
@@ -200,6 +205,8 @@ impl Mp3Decoder {
             p = h.at + h.size
         }
         if frames == 0 { return None }
+        // A file that lost its end lost what the encoder added there.
+        if frames < told { trim = 0 }
         let tables = tablesOf()
         return Some(Mp3Decoder {
             data: data,

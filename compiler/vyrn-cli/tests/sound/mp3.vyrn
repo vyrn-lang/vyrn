@@ -46,6 +46,12 @@ fn main() -> Int64 {
         return 7
     }
     print(joined.right.length == joined.left.length && joined.left != joined.right)
+    // Without its last frame, the file plays all that is left: 10 frames of 576, less the 1,105 at the
+    // start.
+    let Ok(cut) = Mp3File.sound(data.slice(0, data.length - 200)) else {
+        return 8
+    }
+    print(cut.left.length)
     // One frame of 24 bytes, which ends within the encoder's note.
     let mut small: Array<UInt8> = [255, 243, 20, 0]
     for _ in 0..17 {
