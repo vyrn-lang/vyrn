@@ -16,19 +16,26 @@
 
 import { Duration } from "std/time/duration"
 import { HeaderName, HeaderValue, Request } from "std/http"
-import { assertEq } from "std/assert"
+import { assert, assertEq } from "std/assert"
 
 /// A cookie's value as RFC 6265 allows it: no control character, space, quote,
-/// comma, semicolon, backslash or byte past ASCII. `std/encoding`' `urlEncode`
-/// makes one of any text.
+/// comma, semicolon, backslash or byte past ASCII, but for a pair of quotes around it.
+/// `std/encoding`'s `urlEncode` makes one of any text. A browser may send a text that
+/// is none, so a handler that sets what came asks `CookieValue?(text)` first.
 export type CookieValue = String where isCookieValue(value)
 
 /// The `Path` or `Domain` of a cookie: text no `;` or line end cuts short.
 export type CookieScope = String where isCookieScope(value)
 
 fn isCookieValue(s: String) -> Bool {
-    for c in bytes(s) {
-        if c <= 32 || c >= 127 || c == 34 || c == 44 || c == 59 || c == 92 {
+    let n = s.byteLength
+    let quoted = n > 1 && s[0] == '"' && s[n - 1] == '"'
+    for i in 0..n {
+        let c = s[i]
+        if c == '"' && quoted && (i == 0 || i == n - 1) {
+            continue
+        }
+        if c <= 32 || c >= 127 || c == '"' || c == ',' || c == ';' || c == '\\' {
             return false
         }
     }
@@ -86,7 +93,8 @@ export fn cookie(name: HeaderName, value: CookieValue) -> Cookie {
 }
 
 impl Cookie {
-    /// This cookie, kept for `time`; no time at all removes the one the browser holds.
+    /// This cookie, kept for `time`, rounded up to a second; no time at all removes the one
+    /// the browser holds.
     fn lasting(consume self, time: Duration) -> Cookie {
         let mut out = self
         out.maxAge = Some(time.copy())
@@ -103,7 +111,9 @@ impl Cookie {
             out = out + "; Domain=\{self.domain}"
         }
         if let Some(time) = self.maxAge {
-            out = out + "; Max-Age=\{time.toSeconds()}"
+            let whole = time.toSeconds()
+            let age = if Duration.seconds(whole) < time { whole + 1 } else { whole }
+            out = out + "; Max-Age=\{age}"
         }
         if self.httpOnly {
             out = out + "; HttpOnly"
@@ -148,6 +158,27 @@ test "a cookie is closed to scripts and other sites unless it says so" {
         open.line(),
         "theme=dark; Path=/; Domain=example.com; Max-Age=60; Secure; SameSite=None",
     )
+}
+
+test "a life under a second keeps the cookie, and none removes it" {
+    let a = cookie("a", "")
+    assertEq(a.copy().lasting(Duration.millis(1)).line().split("; ")[2], "Max-Age=1")
+    assertEq(a.copy().lasting(Duration.millis(1001)).line().split("; ")[2], "Max-Age=2")
+    assertEq(a.copy().lasting(Duration.seconds(2)).line().split("; ")[2], "Max-Age=2")
+    assertEq(a.copy().lasting(Duration.nanos(0)).line().split("; ")[2], "Max-Age=0")
+    assertEq(a.lasting(Duration.millis(-1)).line().split("; ")[2], "Max-Age=0")
+}
+
+test "a value in quotes is one" {
+    for text in ["", "dark", "\"dark\"", "\"\""] {
+        assert(isCookieValue(text))
+    }
+    for text in [
+        "\"", "a\"", "\"a", "\"a\"b\"", "\"a b\"", "a b", "a;b", "a,b", "a\\b", "caf\u{e9}",
+    ] {
+        assert(!isCookieValue(text))
+    }
+    assertEq(cookie("theme", "\"dark\"").line().split("; ")[0], "theme=\"dark\"")
 }
 
 test "the first cookie of a name stands" {
