@@ -1,7 +1,7 @@
 /// Theme-derived utility classes as a checked type. `utilityCss(theme)` reads
 /// a flat `theme.json` at generation time and returns a module with `UtilityClass`
-/// (one class; finite, so the LSP completes it), `UtilityClasses` (space-separated
-/// classes), `cls(c: UtilityClasses) -> Attr`, and `css() -> String`, the baked stylesheet.
+/// (one class; finite, so the LSP completes it), `UtilityClasses` (classes with
+/// whitespace between them, or none), `cls(c: UtilityClasses) -> Attr`, and `css() -> String`, the baked stylesheet.
 /// A literal passed to `cls` is checked against `UtilityClasses` at compile time.
 ///
 /// ```vyrn
@@ -652,7 +652,8 @@ gen fn twBuildModule(
     }
     let token = twTokenRegex(vocab, breakpoints, safelist)
     let one = "(" + token + ")"
-    let many = "(" + token + "( " + token + ")*)"
+    let gap = "[ \t\r\n]"
+    let many = "(\{gap}*(\{token}(\{gap}+\{token})*)?\{gap}*)"
     let css = twCssBody(vocab, breakpoints)
     // UtilityClass is finite, so the LSP enumerates it for completion. cls copies
     // rather than consumes: the Attr outlives the call, and .vyx callers pass
