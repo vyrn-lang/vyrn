@@ -281,6 +281,7 @@ Site {
                         "gpu/wgsl",
                         "graphics/scene",
                         "graphics/pose",
+                        "graphics/model",
                         "graphics/transform",
                         "graphics/vector",
                         "graphics/window",
