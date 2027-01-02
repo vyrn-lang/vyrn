@@ -110,7 +110,15 @@ uint64_t vyrn_ms(void) {
 #endif
 }
 
-#ifndef _WIN32
+#ifdef _WIN32
+/* Whether Windows is told of a socket (`g_tell`), whether that ended for good, and the
+   operations that wait for its bytes so, by its number, which is a multiple of 4. */
+struct watch {
+    struct op* first;
+    int asked, over;
+};
+#define ROW(s) ((size_t)(s) / 4)
+#else
 /* What the system tells of each socket, by its number: whether it is asked, what it said
    that no operation took yet (`SAID_..`), and the operations that wait for it. It tells
    each change once (`EPOLLET`, `EV_CLEAR`), so a socket is named to it once and a
@@ -120,29 +128,28 @@ struct watch {
     int said;
     int asked;
 };
+#define ROW(s) ((size_t)(s))
 enum { SAID_BYTES = 1, SAID_ROOM = 2, SAID_WRONG = 4, SAID_END = 8, SAID_OVER = 16 };
+static int g_news = -1; /* the `epoll` or `kqueue` */
+#endif
 static struct watch* g_watch;
 static size_t g_nwatch;
-static int g_news = -1; /* the `epoll` or `kqueue` */
 
 static struct watch* watch_of(sock_t s) {
-    if ((size_t)s >= g_nwatch) {
+    if (ROW(s) >= g_nwatch) {
         size_t n = g_nwatch ? g_nwatch : 64;
-        while (n <= (size_t)s) n *= 2;
+        while (n <= ROW(s)) n *= 2;
         g_watch = realloc(g_watch, n * sizeof *g_watch);
         if (!g_watch) oom();
         memset(g_watch + g_nwatch, 0, (n - g_nwatch) * sizeof *g_watch);
         g_nwatch = n;
     }
-    return &g_watch[s];
+    return &g_watch[ROW(s)];
 }
-#endif
 
 void vyrn_sock_open(sock_t s) {
-#ifndef _WIN32
     /* A new socket may have the number of a closed one. */
     *watch_of(s) = (struct watch){0};
-#endif
 #ifdef _WIN32
     u_long on = 1;
     ioctlsocket(s, FIONBIO, &on);
@@ -167,9 +174,9 @@ int vyrn_sock_waits(void) {
 
 #ifdef _WIN32
 /* One request to the driver of Windows' sockets, "AFD", which answers once, when its
-   socket is ready. An operation that waits for a socket has one, so a silent connection
-   costs a wait nothing. The driver has no header of its own; every Windows since Vista
-   reads this layout. */
+   socket is ready. An operation that waits for a socket has one, or `g_tell` tells of it,
+   so a silent connection costs a wait nothing. The driver has no header of its own; every
+   Windows since Vista reads this layout. */
 struct news {
     IO_STATUS_BLOCK io;
     struct {
@@ -189,6 +196,21 @@ enum { NEWS_BYTES = 1, NEWS_ROOM = 4, NEWS_END = 8, NEWS_RESET = 16, NEWS_CLOSED
 typedef NTSTATUS(NTAPI* open_t)(PHANDLE, ACCESS_MASK, POBJECT_ATTRIBUTES, PIO_STATUS_BLOCK, PLARGE_INTEGER, ULONG, ULONG, ULONG, ULONG, PVOID, ULONG);
 typedef NTSTATUS(NTAPI* ask_t)(HANDLE, HANDLE, PVOID, PVOID, PIO_STATUS_BLOCK, ULONG, PVOID, ULONG, PVOID, ULONG);
 typedef NTSTATUS(NTAPI* drop_t)(HANDLE, PIO_STATUS_BLOCK, PIO_STATUS_BLOCK);
+/* `ProcessSocketNotifications` and its structure, from Windows 11 on. It tells of a
+   socket that has bytes at every wait, so a connection is named once and no wait for its
+   next bytes is a call of its own. A change of what it tells has to wait for an answer
+   that the last one is through, so it is asked for what a read waits for, bytes and the
+   other side's end, and never again once it was stopped. */
+struct notice {
+    SOCKET s;
+    void* key;
+    UINT16 events;
+    UINT8 what, how;
+    DWORD failed;
+};
+enum { TELL_BYTES = 1, TELL_END = 4, TELL_START = 1, TELL_STOP = 2, TELL_ALWAYS = 2 | 4 };
+typedef DWORD(WINAPI* tell_t)(HANDLE, UINT32, struct notice*, UINT32, ULONG, OVERLAPPED_ENTRY*, UINT32*);
+static tell_t g_tell;
 static ask_t g_ask;
 static drop_t g_drop;
 static HANDLE g_port, g_driver;
@@ -218,6 +240,7 @@ static void open_news(void) {
     g_drop = (drop_t)of_nt("NtCancelIoFileEx");
     g_port = CreateIoCompletionPort(g_driver, NULL, 0, 1);
     if (!g_port) no_news("the port", (long)GetLastError());
+    g_tell = (tell_t)(void*)GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "ProcessSocketNotifications");
     SetFileCompletionNotificationModes(g_driver, FILE_SKIP_SET_EVENT_ON_HANDLE);
 }
 
@@ -238,8 +261,26 @@ static NTSTATUS ask(struct news* a) {
     return g_ask(g_driver, NULL, NULL, a, &a->io, ASK_NEWS, &a->ask, sizeof a->ask, &a->ask, sizeof a->ask);
 }
 
+/* Starts or stops the telling of `s`. Returns whether Windows took it. */
+static int tell_of(sock_t s, UINT8 what) {
+    struct notice n = {s, (void*)s, TELL_BYTES | TELL_END, what, TELL_ALWAYS, 0};
+    return g_tell && !g_tell(g_port, 1, &n, 0, 0, NULL, NULL) && !n.failed;
+}
+
 static void watch(struct op* q) {
     if (q->at == NO_SOCK) return;
+    struct watch* w = watch_of(q->at);
+    if (q->events == POLLIN && !w->over) {
+        if (!w->asked) {
+            w->asked = 1;
+            w->over = !tell_of(q->at, TELL_START);
+        }
+        if (!w->over) {
+            q->beside = w->first;
+            w->first = q;
+            return;
+        }
+    }
     struct news* a = g_spare_news;
     if (a) g_spare_news = a->next;
     else if (!(a = malloc(sizeof *a))) oom();
@@ -265,10 +306,16 @@ static void watch(struct op* q) {
     if (e < 0) no_news("the request", e);
 }
 
-/* The request answers all the same, to nobody. */
+/* A request answers all the same, to nobody. */
 static void unwatch(struct op* q) {
+    if (q->at == NO_SOCK) return;
+    if (!q->asked) {
+        struct op** at = &watch_of(q->at)->first;
+        while (*at && *at != q) at = &(*at)->beside;
+        if (*at) *at = q->beside;
+        return;
+    }
     IO_STATUS_BLOCK io;
-    if (!q->asked) return;
     q->asked->q = NULL;
     g_drop(g_driver, &q->asked->io, &io);
     q->asked = NULL;
@@ -468,6 +515,20 @@ void vyrn_say(void) {
 #define LOOKS 128
 
 #ifdef _WIN32
+/* Windows told of `s`. Where nobody waits for its bytes it would tell for ever, so it is
+   stopped, and each later wait on `s` asks the driver. */
+static void told(sock_t s) {
+    struct watch* w = watch_of(s);
+    if (!w->first && w->asked && !w->over) {
+        w->over = 1;
+        tell_of(s, TELL_STOP);
+    }
+    for (struct op *q = w->first, *next; q; q = next) {
+        next = q->beside;
+        again(q);
+    }
+}
+
 /* Waits at most `ms` for the sockets, and asks the operations again whose socket is
    ready. What is ready past `LOOKS` waits in the system for the next look. */
 static void look(int ms) {
@@ -476,7 +537,10 @@ static void look(int ms) {
     if (!GetQueuedCompletionStatusEx(g_port, got, LOOKS, &n, ms < 0 ? INFINITE : (DWORD)ms, FALSE)) return;
     for (ULONG k = 0; k < n; k++) {
         struct news* a = (struct news*)got[k].lpOverlapped;
-        if (!a) continue;
+        if (!a) {
+            if (got[k].lpCompletionKey) told((sock_t)got[k].lpCompletionKey);
+            continue;
+        }
         struct op* q = a->q;
         a->next = g_spare_news;
         g_spare_news = a;
