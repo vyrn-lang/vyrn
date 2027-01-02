@@ -103,8 +103,47 @@ export fn parseHead(b: Array<UInt8>, from: Int64, end: Int64) -> Result<RequestH
     }
     return match whole {
         Ok(text) => headOf(text, end - from),
-        Err(_) => Err(malformed()),
+        Err(_) => latinHead(part(b, from, end)),
     }
+}
+
+/// The head `b`, which is no UTF-8. A request line has to be text, or one path would have
+/// two spellings; a header line may hold any byte (RFC 9110, section 5.5).
+fn latinHead(b: Array<UInt8>) -> Result<RequestHead, Refused> {
+    let mut text = ""
+    let mut at = 0
+    while at < b.length {
+        let mut end = at
+        while end < b.length && b[end] != '\n' {
+            end = end + 1
+        }
+        end = if end < b.length { end + 1 } else { end }
+        let line = part(b, at, end)
+        if at == 0 && line.any(c -> c >= 128) {
+            return Err(malformed())
+        }
+        text = text + lineText(line)
+        at = end
+    }
+    return headOf(text, text.byteLength)
+}
+
+/// The bytes of a header line as text. A line that is no UTF-8 is Latin-1, where each
+/// byte is the character of its number, as HTTP once read all of them.
+export fn lineText(b: Array<UInt8>) -> String {
+    if let Ok(text) = stringFromBytes(b) {
+        return text
+    }
+    let mut out: Array<UInt8> = []
+    for c in b {
+        if c < 128 {
+            out.push(c)
+        } else {
+            out.push(0xC0 | c >> 6)
+            out.push(0x80 | c & 63)
+        }
+    }
+    return String.fromBytesOr(out, "")
 }
 
 /// Where the first byte `c` of `text` from `from` up to `end` is, or `end`.
@@ -662,6 +701,25 @@ test "a target is a path and the query after its first question mark" {
     assertEq(split("http://A.example:80/%61?b"), "/a b")
     assertEq(split("HTTPS://a.example?b/c"), "/ b/c")
     assertEq(split("http://a.example"), "/ ")
+}
+
+test "a header line that is no UTF-8 is Latin-1" {
+    let head = (line: String) -> {
+        let mut b = bytes("GET \{line} HTTP/1.0\r\nx: caf")
+        b.push(0xE9)
+        b.append(bytes("\r\ny: caf\u{e9}"))
+        return b
+    }
+    let b = head("/a")
+    match parseHead(b, 0, b.length) {
+        Ok(h) => assertEq("\{h.headers["x"] ?? ""} \{h.headers["y"] ?? ""}", "caf\u{e9} caf\u{e9}"),
+        Err(r) => assertEq(r.why, ""),
+    }
+    let raw = head("/caf\u{e9}")
+    match parseHead(raw, 0, raw.length) {
+        Ok(h) => assertEq(h.path, ""),
+        Err(r) => assertEq(r.status, 400),
+    }
 }
 
 test "the cookies of two lines are one list of cookies" {

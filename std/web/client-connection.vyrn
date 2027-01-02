@@ -5,10 +5,12 @@
 export module to "std/web/http-client", "std/web/websocket-client"
 
 import { assertEq } from "std/assert"
-import { NoReply, lengthOf, part } from "std/web/http-messages"
+import { NoReply, lengthOf, lineText, part } from "std/web/http-messages"
 import { Header, headerOf } from "std/http"
-import { Connection, Directions, Input, NetError, NotTrusted, Output, Socket } from "std/sockets"
-import { stringFromBytes } from "std/text"
+import {
+    Connection, Directions, Input, NetError, NotTrusted, Output, ReadLimit, Socket,
+} from "std/sockets"
+import { Duration } from "std/time/duration"
 import { TlsConnection } from "std/tls"
 
 type Port = Int64 where 0 <= value <= 65535
@@ -218,14 +220,11 @@ export to "std/web/http-client" fn nextLine(
                 let from = r.at
                 let cut = seen > 0 && r.held[from + seen - 1] == 13
                 r.at = from + seen + 1
-                return match stringFromBytes(part(
+                return Ok(lineText(part(
                     r.held,
                     from,
                     if cut { from + seen - 1 } else { from + seen },
-                )) {
-                    Ok(s) => Ok(s),
-                    Err(_) => Err("badResponse"),
-                }
+                )))
             }
             seen = seen + 1
         }
@@ -358,6 +357,46 @@ export to "std/web/http-client", "std/web/websocket-client" fn valueOf(
         }
     }
     return found
+}
+
+/// The input of a server that has said all.
+type Ended = {}
+
+impl Input for Ended {
+    fn read(self, most: ReadLimit) -> Result<Array<UInt8>, NetError> {
+        return Ok([])
+    }
+
+    fn readWithin(
+        self,
+        limit: Duration,
+        most: ReadLimit
+    ) -> Result<Option<Array<UInt8>>, NetError> {
+        return Ok(Some([]))
+    }
+
+    fn readExactly(self, n: Int64) -> Result<Array<UInt8>, NetError> {
+        return Ok([])
+    }
+}
+
+/// The value of `x` in the answer whose head is `lines`, or why it is none.
+fn saidX(lines: Array<UInt8>) -> String {
+    let mut held = bytes("HTTP/1.1 200 OK\r\n")
+    held.append(lines.copy())
+    held.append(bytes("\r\n\r\n"))
+    let mut r = Reader { wire: Ended {}, held: held, at: 0, heard: false }
+    return match await answerHead(r) {
+        Ok(a) => valueOf(a.lines, "x") ?? "none",
+        Err(why) => why,
+    }
+}
+
+test "a header of an answer that is no UTF-8 is Latin-1" {
+    let mut b = bytes("x: caf")
+    b.push(0xE9)
+    assertEq(await saidX(b), "caf\u{e9}")
+    assertEq(await saidX(bytes("x: caf\u{e9}")), "caf\u{e9}")
 }
 
 test "a status line is HTTP/1.x and a number of three digits" {
