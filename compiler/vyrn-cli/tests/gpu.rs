@@ -533,6 +533,12 @@ fn a_drawn_picture_has_the_pixels_its_program_asks_for() {
             "a picture whose last row is short\n3 frames as they should be\n",
         ),
         (
+            "many",
+            "400 pictures, 0 parts of a color are wrong\n\
+             one of another renderer is 0, and what lies behind is 16777215\n\
+             1023: a renderer on this GPU has at most 1023 pictures\n",
+        ),
+        (
             "limits",
             "4294967297 by 8: true\n8 by 4294967304: true\n1000000 by 1: true\n\
              64 of 64 pixels are white\n",
