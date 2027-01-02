@@ -223,7 +223,11 @@ type VhTree = {
     top: Int64,
 }
 
-/// One tag of a template and what HTML says of it. `id` is its static id, `cond` says
+/// The value of an attribute: a text, or the Vyrn code of a bound one.
+type VhValue = { text: String, bound: Bool }
+
+/// One tag of a template and what HTML says of it. `id` is its id, `gives` what a call of
+/// a component hands over by name, `cond` says
 /// a `v-if`, `v-else-if` or `v-else` guards it and `loop` that a `v-for` repeats it.
 /// `at` is its place in the file and `idAt` its id's. `known` says HTML has rules for
 /// what it holds.
@@ -234,7 +238,8 @@ type VhNode = {
     name: String,
     slot: String,
     text: Bool,
-    id: String,
+    id: VhValue,
+    gives: Map<String, VhValue>,
     cond: Bool,
     loop: Bool,
     at: VhMark,
@@ -255,8 +260,8 @@ type VhNode = {
 type VhAt = { tree: Int64, frame: Int64, site: Int64, loop: Bool, cond: Bool }
 
 /// A component call the walk is inside: its first child and whether it holds text, for the callee's `<slot/>`,
-/// and the caller's own place.
-type VhFrame = { kid: Int64, text: Bool, from: VhAt }
+/// the texts it gives by name, and the caller's own place.
+type VhFrame = { kid: Int64, text: Bool, gives: Map<String, String>, from: VhAt }
 
 /// An element the walk is inside. `site` is the node of the checked file it comes from.
 type VhOpen = {
@@ -269,8 +274,28 @@ type VhOpen = {
     never: Array<String>,
 }
 
-/// A static id the walk passed and the node of the checked file it comes from.
+/// An id the walk passed and the node of the checked file it comes from.
 type VhId = { id: String, site: Int64 }
+
+/// The attributes of a tag by name, without its events.
+fn vhGives(attrs: Array<vx.VyxAttr>) -> Map<String, VhValue> {
+    let mut out: Map<String, VhValue> = [:]
+    for a in attrs {
+        if vyxEvt(a) == false {
+            out[a.name.text.copy()] = VhValue { text: vyxAttrText(a), bound: vyxDyn(a) }
+        }
+    }
+    return out
+}
+
+/// What `v` is inside the call `frame`: its text, or what the call gives the prop that a bound
+/// value names. `""` if no template says it.
+fn vhSaid(v: VhValue, frame: Int64, frames: Array<VhFrame>) -> String {
+    if v.bound == false {
+        return v.text.copy()
+    }
+    return if frame < 0 { "" } else { (frames[frame].gives[v.text] ?? "").copy() }
+}
 
 gen fn vhTree(spec: HtmlSpec, tag: String, dir: String, src: String, kit: String) -> VhTree {
     let path = dir + "/" + tag + ".vyx"
@@ -319,7 +344,8 @@ fn vhPlant(
                 name: vhValue(e.attrs, "name"),
                 slot: vhValue(e.attrs, "slot"),
                 text: vhHasText(e.body),
-                id: vhValue(e.attrs, "id"),
+                id: vhGives(e.attrs)["id"] ?? VhValue { text: "", bound: false },
+                gives: if vyxIsComponent(e.tag.text) { vhGives(e.attrs) } else { [:] },
                 cond: vhHasAny(e.attrs, "v-if", "v-else-if", "v-else"),
                 loop: vhHas(e.attrs, "v-for"),
                 idAt: vhMarkOf(ba, e.attrs, "id", at),
@@ -480,7 +506,13 @@ fn vhWalk(
             vhWalk(set, n.kid, None, here, open, frames, ids, out)
         } else if callee >= 0 {
             if vhCalling(callee, at, frames) == false {
-                frames.push(VhFrame { kid: n.kid, text: n.text, from: here.copy() })
+                let mut gives: Map<String, String> = [:]
+                for name in n.gives.keys() {
+                    if let Some(v) = n.gives[name] {
+                        gives[name.copy()] = vhSaid(v, at.frame, frames)
+                    }
+                }
+                frames.push(VhFrame { kid: n.kid, text: n.text, gives: gives, from: here.copy() })
                 let inner = VhAt {
                     tree: callee,
                     frame: frames.length - 1,
@@ -514,9 +546,15 @@ fn vhWalk(
                     message: said,
                 })
             }
-            if n.id != "" {
+            let id = vhSaid(n.id, at.frame, frames)
+            if id != "" {
                 let mark = if at.site < 0 { n.idAt } else { set[root].nodes[site].at }
-                vhIdOnce(n.id, mine, here, mark, ids, out)
+                let cure = if n.id.bound {
+                    "give each call a value of its own"
+                } else {
+                    "write `:id` with the row key or a prop in it"
+                }
+                vhIdOnce(id, cure, mine, here, mark, ids, out)
             }
             open.push(mine)
             vhWalk(set, n.kid, None, here, open, frames, ids, out)
@@ -623,11 +661,12 @@ fn vhList(names: Array<String>) -> String {
     return out
 }
 
-/// Reports the static id `id` of `mine` if the page may render it more than once:
-/// a `v-for` repeats it, or another node of the checked file has it and no condition
-/// guards either.
+/// Reports the id `id` of `mine` if the page may render it more than once: a `v-for`
+/// repeats it, or another node of the checked file has it and no condition guards
+/// either. `cure` says what to write.
 fn vhIdOnce(
     id: String,
+    cure: String,
     mine: VhOpen,
     at: VhAt,
     mark: VhMark,
@@ -649,7 +688,7 @@ fn vhIdOnce(
             dflt: Warning,
             line: mark.line,
             col: mark.col,
-            message: "`id=\"\{id}\"` on \{vhShown(mine)} is not unique: \{why}; write `:id` with the row key or a prop in it",
+            message: "`id=\"\{id}\"` on \{vhShown(mine)} is not unique: \{why}; \{cure}",
         })
     }
 }
@@ -1531,6 +1570,32 @@ test "a component's static id fires where the page repeats the component" {
         ).contains("a11y/dup-id"),
     )
     assert(beside(field, "<div><Part/></div>") == "")
+}
+
+test "an id that a call gives fires where the page has it twice" {
+    let menu = "<div popover=\"auto\" :id=\"id\"><slot/></div>"
+    let row = "<ul><li v-for=\"o in orders\" :key=\"o.id\">"
+    assert(
+        beside(menu, row + "<Part id=\"actions\">x</Part></li></ul>").contains(
+            "`id=\"actions\"` on `<div>` (from `<Part>`) is not unique: a `v-for` renders it once per row; give each call a value of its own",
+        ),
+    )
+    assert(beside(menu, row + "<Part :id=\"o.id\">x</Part></li></ul>") == "")
+    assert(
+        beside(menu, "<div><Part id=\"a\">x</Part><Part id=\"a\">y</Part></div>").contains(
+            "another element of this page has it",
+        ),
+    )
+    assert(
+        beside(menu, "<div><Part id=\"a\">x</Part><b id=\"a\">y</b></div>").contains("a11y/dup-id"),
+    )
+    assert(beside(menu, "<div><Part id=\"a\">x</Part><Part id=\"b\">y</Part></div>") == "")
+    let field = "<button type=\"button\" :id=\"name\">x</button>"
+    assert(
+        beside(field, "<div><Part name=\"city\"/><Part name=\"city\"/></div>").contains(
+            "`id=\"city\"` on `<button>`",
+        ),
+    )
 }
 
 test "a child is judged in the slot it fills, and a fallback where it stands" {
