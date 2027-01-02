@@ -528,8 +528,8 @@ fn the_compiler_and_std_accept_the_same_documents() {
             .replace('\\', "/");
         let read = vyrn_frontend::document::read(text, &path, &opts, &DiskResolver);
         let line = |yes: bool| format!("{} {text}", if yes { "yes" } else { "no" });
-        of_compiler += &line(*yes != "no");
-        of_std += &line(*yes == "yes");
+        of_compiler += &line(["yes", "gap"].contains(yes));
+        of_std += &line(["yes", "std"].contains(yes));
         compiler += &line(read.is_ok());
     }
     assert_eq!(compiler, of_compiler, "the compiler");

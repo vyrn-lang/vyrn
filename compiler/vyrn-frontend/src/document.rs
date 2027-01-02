@@ -18,8 +18,8 @@ type Checked =
 /// The function that returns the document's value.
 const VALUE: &str = "document";
 
-/// A value a document holds. A key that is missing reads as the empty value of its kind: a type
-/// whose every field has a default leaves none out.
+/// A value a document holds. A field whose value is empty is left out, and a missing one reads as the
+/// empty value of its kind.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     None,
@@ -182,9 +182,11 @@ impl Value {
         }
         fn keyed(at: &mut &str) -> Option<Vec<(String, Value)>> {
             let n: usize = number(at)?;
-            (0..n)
-                .map(|_| Some((text(at)?, Value::read(at)?)))
-                .collect()
+            let mut out = Vec::with_capacity(n);
+            for _ in 0..n {
+                out.push((text(at)?, Value::read(at)?));
+            }
+            Some(out)
         }
         let kind = at.chars().next()?;
         *at = &at[kind.len_utf8()..];
@@ -343,14 +345,14 @@ pub fn module_text(
     program(text, path, opts, files).map(|m| m.source)
 }
 
-/// The place of the first number among `tokens` that is not plain decimal. The tokens stand in the
-/// order of `text`, so one walk over it finds them all.
-fn odd_number(text: &str, tokens: &[crate::lexer::Token]) -> Option<(usize, usize)> {
+/// The place of the first number among `tokens` that is not plain decimal or that no type holds,
+/// and what is wrong. The tokens stand in the order of `text`, so one walk over it finds them all.
+fn odd_number(text: &str, tokens: &[crate::lexer::Token]) -> Option<(usize, usize, &'static str)> {
     let mut lines = text.split('\n').enumerate();
     let mut line = (0, "");
     // The byte and the column where the walk stands in `line`.
     let mut at = (0, 1);
-    for t in tokens {
+    for (i, t) in tokens.iter().enumerate() {
         if !matches!(t.tok, Tok::Int(_) | Tok::Float(_)) {
             continue;
         }
@@ -372,7 +374,17 @@ fn odd_number(text: &str, tokens: &[crate::lexer::Token]) -> Option<(usize, usiz
             .all(|b| b.is_ascii_digit() || b".eE+-".contains(&b));
         let zero = number.len() > 1 && number.starts_with('0') && !number.starts_with("0.");
         if !digits || zero {
-            return Some((t.line, t.col));
+            let why = "a document writes a number in decimal, with no zero before it and no `_`";
+            return Some((t.line, t.col, why));
+        }
+        // The lexer keeps an integer's bits, so the sign would turn a large one into another.
+        let negative = i > 0 && tokens[i - 1].tok == Tok::Minus;
+        let held = match t.tok {
+            Tok::Int(_) => !negative || number.parse::<u64>().is_ok_and(|n| n <= 1 << 63),
+            _ => number.parse::<f64>().is_ok_and(f64::is_finite),
+        };
+        if !held {
+            return Some((t.line, t.col, "no type holds this number"));
         }
     }
     None
@@ -417,8 +429,7 @@ fn program(
         };
         return Err(error(t.line, t.col, why));
     }
-    if let Some((line, col)) = odd_number(text, &tokens[value..]) {
-        let why = "a document writes a number in decimal, with no zero before it and no `_`";
+    if let Some((line, col, why)) = odd_number(text, &tokens[value..]) {
         return Err(error(line, col, why));
     }
     let header = &tokens[..value];
@@ -552,6 +563,21 @@ pub fn read(
     Ok(value)
 }
 
+/// Whether the field value `e` reads as a field that is missing does ([`Value`]), so that no
+/// command reads the many defaults of a project file that says little. `Some([])` is not one.
+fn says_nothing(e: &Expr) -> bool {
+    match e {
+        Expr::Str(s, _) => s.is_empty(),
+        Expr::ArrayLit { elems, .. } => elems.is_empty(),
+        Expr::MapLit { entries, .. } => entries.is_empty(),
+        Expr::Var { name, .. } => name == crate::sums::option().failure(),
+        Expr::StructLit { fields, .. } => {
+            !fields.is_empty() && fields.iter().all(|(_, v)| says_nothing(v))
+        }
+        _ => false,
+    }
+}
+
 /// The program of a document, and the specifier of each module its header imports, by the
 /// module's file.
 struct Of<'a> {
@@ -598,7 +624,7 @@ impl Of<'_> {
             Expr::StructLit { name, fields, .. } => {
                 let mut record = self.record(name, fields).ok_or(e.start())?;
                 if let Value::Record { fields: of, .. } = &mut record {
-                    for (f, v) in fields {
+                    for (f, v) in fields.iter().filter(|(_, v)| !says_nothing(v)) {
                         of.push((f.clone(), self.value(v)?));
                     }
                 }

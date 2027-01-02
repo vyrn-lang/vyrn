@@ -1,6 +1,6 @@
 # Documents that the compiler (`vyrn_frontend::document`) and `std/von` read by the same rules, one
 # a line: `yes` or `no`, then the fields of a `Doc` of `von-rules.vyrn`. `⏎` stands for a line end.
-# `gap` is a document that the compiler accepts and `std/von` refuses.
+# `gap` is a document that the compiler alone accepts, and `std` one that `std/von` alone accepts.
 yes n: 1
 yes n: -1
 yes n: 0
@@ -33,3 +33,11 @@ no n: 1, n: 2
 no xs: [1, 2
 no n: 1 } Doc {
 no n: 1 } export fn more() -> Int64 { return 1
+std either: right(4)
+std n: 'a'
+no n: 99999999999999999999
+std n: -18446744073709551615
+yes n: -9223372036854775808
+std f: 1e999
+std xs: [1, /// a⏎ 2]
+yes s: """⏎    a	b⏎    """
