@@ -36,7 +36,9 @@ first-post
 
 ## Time {#time}
 
-The time of a search grows linearly with the length of the text. Patterns with one of these constructs are exceptions:
+The time of a `find` grows linearly with the length of the text. `count` and `replaceAll` search once for each match, and a search can read far past its match: `a*b|a` reads a run of `a` to its end for each `a` in it.
+
+Patterns with one of these constructs take longer:
 
 | Construct | Example |
 | --- | --- |

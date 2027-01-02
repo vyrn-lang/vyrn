@@ -597,3 +597,77 @@ fn compared(text: String) -> Int64 {
         "compared(text)",
     );
 }
+
+#[test]
+fn a_loop_of_find_with_an_assertion() {
+    grows_with_its_text(
+        "hostile-regex-loop",
+        r#"import { Regex } from "std/regex"
+
+fn walked(pattern: String, text: String) -> Int64 {
+    let mut found = 0
+    if let Ok(re) = Regex.compile(pattern) {
+        let mut from = 0
+        while let Some(m) = re.find(text, from) {
+            found += 1
+            from = m.end
+        }
+    }
+    return found
+}
+"#,
+        &[("settings", r#""key=value ".repeat(n / 10)"#)],
+        r#"walked("\\b[a-z]+=", text) + walked("(?<=key)=", text) + walked("[a-z]+(?==)", text)"#,
+    );
+}
+
+#[test]
+fn the_groups_of_a_pattern() {
+    grows_with_its_text(
+        "hostile-regex-groups",
+        r#"import { Regex } from "std/regex"
+
+fn grouped(pattern: String) -> Int64 {
+    if let Ok(re) = Regex.compile(pattern) {
+        if let Some(found) = re.captures("a".repeat(50)) {
+            return match found.group(1) { Some(m) => m.end, None => 0 }
+        }
+    }
+    return 0
+}
+"#,
+        &[(
+            "optional groups",
+            r#""(?:" + "(a)?".repeat(n / 400) + "b?)*""#,
+        )],
+        "grouped(text)",
+    );
+}
+
+#[test]
+fn a_pattern_to_compile() {
+    grows_with_its_text(
+        "hostile-regex-pattern",
+        r#"import { Regex } from "std/regex"
+
+/// `n` characters from U+10000 on, every second one.
+fn apart(n: Int64) -> String {
+    let mut out: Array<UInt8> = []
+    for i in 0..n {
+        let c = 65536 + 2 * i
+        out.push(UInt8(240 | (c >> 18)))
+        out.push(UInt8(128 | ((c >> 12) & 63)))
+        out.push(UInt8(128 | ((c >> 6) & 63)))
+        out.push(UInt8(128 | (c & 63)))
+    }
+    return String.fromBytesOr(out, "")
+}
+"#,
+        &[
+            ("empty branches", r#""a" + "|".repeat(n / 4)"#),
+            ("a class of many ranges", r#""[" + apart(n / 16) + "]""#),
+            ("groups", r#""(a)".repeat(n / 12)"#),
+        ],
+        "(match Regex.compile(text) { Ok(re) => re.count(\"a\"), Err(w) => 0 })",
+    );
+}
