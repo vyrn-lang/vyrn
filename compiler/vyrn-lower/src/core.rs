@@ -11854,6 +11854,7 @@ impl<'a> Builder<'a> {
         // a `fn read` the program declares.
         let bounded =
             (stat.filter(|_| named.is_none())).and_then(|f| self.bounded_member(name, f, None));
+        let promised = stat.and_then(|f| self.bounded_member(name, f, None));
         let name = named.as_ref().map_or(name, |(f, _)| f.as_str());
         let decls = self.proto.types();
         let via = match dest {
@@ -12100,6 +12101,17 @@ impl<'a> Builder<'a> {
         };
         if caps.len() < args.len() {
             return gap("a call with more arguments than parameters", line);
+        }
+        // One plan serves every instance of a generic body, so a call through a bound takes
+        // what the protocol's member takes. An impl may only read it: the call is then the
+        // last that holds the value, and releases it once it has run.
+        let promised = promised.or_else(|| self.protocol_member(name, args.first()?, via));
+        let (mut spent, mut given_up) = (vec![false; args.len()], Vec::new());
+        for (k, p) in promised.into_iter().flat_map(|(_, m)| m.caps()).enumerate() {
+            if let (Capability::Consume, Some(c @ Capability::Read)) = (p, caps.get_mut(k)) {
+                *c = Capability::Consume;
+                spent[k] = true;
+            }
         }
         // The capability row an argument's release reads: the impl a method
         // call dispatches to, the protocol member it resolved, else the name.
@@ -12363,7 +12375,10 @@ impl<'a> Builder<'a> {
                 }
             }
             let taken = *cap == Capability::Consume && kind.declared();
-            let cap = match taken && self.copied_in(a, &v) {
+            if let (Val::Name(n), true) = (&v, spent[k]) {
+                given_up.push(*n);
+            }
+            let cap = match spent[k] || taken && self.copied_in(a, &v) {
                 true => Capability::Read,
                 false => *cap,
             };
@@ -12451,6 +12466,23 @@ impl<'a> Builder<'a> {
             }
         }
         vs.extend(forwarded);
+        for (a, _) in &mut vs {
+            let Arg::Val(Val::Name(n)) = a else {
+                continue;
+            };
+            if !given_up.contains(n) {
+                continue;
+            }
+            let info = &self.body.names[n.index()];
+            if info.binding.is_some() {
+                let (t, v) = (self.temp(info.ty.clone(), line), Val::Name(*n));
+                self.bind(t, Rhs::Val(v), out);
+                *n = t;
+            }
+            if self.body.names[n.index()].releases {
+                temps_to_drop.push(*n);
+            }
+        }
         if drains {
             self.frame.drain -= 1;
         }
