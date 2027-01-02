@@ -775,12 +775,13 @@ fn httpFill(template: String, body: String) -> String {
 }
 
 /// The `Last-Modified` value from the named epoch-millis field; `""` when it is
-/// absent, non-numeric or negative.
+/// absent, non-numeric, negative or past the year 9999.
 fn httpStamp(body: String, field: String) -> String {
-    return match Int64.parse(httpScalar(body, field)) {
-        Some(ms) => if ms < 0 { "" } else { formatHttp(fromMillis(ms)) },
-        None => "",
+    let Some(ms) = Int64.parse(httpScalar(body, field)) else {
+        return ""
     }
+    // The form has four digits for the year.
+    return if 0 <= ms && ms < 253402300800000 { formatHttp(fromMillis(ms)) } else { "" }
 }
 
 fn httpMatch(r: Route, req: Request) -> Option<Map<String, String>> {
@@ -1383,6 +1384,14 @@ test "a HEAD is answered by the route of its GET" {
     assert(isSome(httpMatch(get, httpSent("GET", []))))
     assert(isNone(httpMatch(post, httpSent("HEAD", []))))
     assert(isNone(httpMatch(get, httpSent("POST", []))))
+}
+
+test "a time that no HTTP date has gives no Last-Modified" {
+    assertEq(httpStamp("{\"at\":0}", "at"), "Thu, 01 Jan 1970 00:00:00 GMT")
+    assertEq(httpStamp("{\"at\":253402300799999}", "at"), "Fri, 31 Dec 9999 23:59:59 GMT")
+    for at in ["-1", "253402300800000", "9223372036854775807", "1.5"] {
+        assertEq(httpStamp("{\"at\":\{at}}", "at"), "")
+    }
 }
 
 test "a body that is no object reaches the decoder as it came, placeholder or not" {
