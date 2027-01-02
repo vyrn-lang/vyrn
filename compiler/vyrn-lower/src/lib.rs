@@ -53,7 +53,8 @@ pub use pipeline::{
 pub use world::{analyze, FnRow, Fns, World};
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::{
     Arg, BinOp, Bound, CallForm, Expr, FnId, Function, Intrinsic, LambdaBody, NodeId, NodeMap,
@@ -149,7 +150,7 @@ pub struct Instance<'a> {
     pub releases: Vec<Release>,
     /// Each call the body's walk found, release dispatches included, with the
     /// callee's solved type parameters: what the worklist followed.
-    pub calls: Vec<(String, HashMap<String, Bound>)>,
+    pub calls: Vec<(String, QuickMap<String, Bound>)>,
 }
 
 /// The name an instance of `name` at `type_args` is built and emitted under:
@@ -196,7 +197,7 @@ fn shared_in<'a>(
     if shared.is_empty() || sig().any(|t| matches!(t, Type::Fn(..))) {
         return Vec::new();
     }
-    let w = walk(recorded, program, body, HashMap::new(), Some(&f.ret));
+    let w = walk(recorded, program, body, QuickMap::default(), Some(&f.ret));
     open.push(&f.name);
     let mut passed_on = |callee: &str, p: &str| {
         let g = program.functions.iter().find(|g| g.name == callee);
@@ -340,7 +341,7 @@ pub struct Unresolved {
 #[derive(Debug, Clone)]
 pub struct Lowered<'a> {
     /// Sorted by module, then name, then rendered type arguments, never in
-    /// `HashMap` order.
+    /// `QuickMap` order.
     pub instances: Vec<Instance<'a>>,
     /// The module-state initializers, in declaration order. Both
     /// backends emit them into a synthesized function.
@@ -489,13 +490,13 @@ pub(crate) fn lowered<'a>(
 /// callee's `T` renamed apart. The solution recorded on the call node applies
 /// to its subtree. It names only the callee's renamed parameters, so it never
 /// rewrites a caller's `T`.
-type Chain = Vec<HashMap<String, Bound>>;
+type Chain = Vec<QuickMap<String, Bound>>;
 
 fn apply(ty: &Type, chain: &Chain) -> Type {
     // A substitution rewrites a parameter it binds and resolves an `Elem`, so
     // a type with no `Elem` passes an empty one unchanged, and a type with
     // neither passes every one.
-    let moves = |t: &Type, s: &HashMap<String, Bound>| {
+    let moves = |t: &Type, s: &QuickMap<String, Bound>| {
         let mut elem = false;
         vyrn_frontend::types::walk_type(t, &mut |x| elem |= matches!(x, Type::Elem(_)));
         elem || !s.is_empty() && vyrn_frontend::types::mentions_param(t)
@@ -530,7 +531,7 @@ struct Walk<'a, 'r> {
     functions: &'a [Function],
     facts: NodeTypes<'a>,
     /// `(callee, its solved type arguments by name)`, already concrete.
-    calls: Vec<(String, HashMap<String, Bound>)>,
+    calls: Vec<(String, QuickMap<String, Bound>)>,
     lambda_bodies: NodeSet,
     chain: Chain,
     /// Per open expression: its recorded type, and whether it pushed a
@@ -556,7 +557,7 @@ impl<'a, 'r> Walk<'a, 'r> {
     fn new(
         recorded: &'r checker::Recorded,
         program: &'a Program,
-        subst: HashMap<String, Bound>,
+        subst: QuickMap<String, Bound>,
         ret: Option<&'a Type>,
     ) -> Self {
         Walk {
@@ -720,7 +721,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let (Some(f), Some(imp)) = (self.impls.method(role.name(), ty, role.member(m)), imp) else {
             return;
         };
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         vyrn_frontend::types::solve_param(&imp.ty, ty, &mut solved);
         self.calls.push((f, solved));
     }
@@ -750,7 +751,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         else {
             return;
         };
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         let mut solve = |p, a| {
             let a = vyrn_frontend::types::taken_as(p, a, self.decls);
             vyrn_frontend::types::solve_param(p, &a, &mut solved);
@@ -780,7 +781,7 @@ impl<'a, 'r> Walk<'a, 'r> {
         let Some((imp, f, _)) = self.impls.unary(o.protocol, o.member, &ty, self.decls) else {
             return;
         };
-        let mut solved = HashMap::new();
+        let mut solved = QuickMap::default();
         let on = vyrn_frontend::types::taken_as(&imp.ty, &ty, self.decls);
         vyrn_frontend::types::solve_param(&imp.ty, &on, &mut solved);
         if let Some(callee) = imp.member(&f.name) {
@@ -938,7 +939,7 @@ vyrn_frontend::body_scope_descent!(FactsVisit, facts_block, facts_stmt, facts_ex
 impl<'a> FactsVisit<'a> for Walk<'a, '_> {
     const SCOPED: bool = false;
 
-    fn stmt(&mut self, s: &'a Stmt, _: &std::collections::HashSet<String>) {
+    fn stmt(&mut self, s: &'a Stmt, _: &vyrn_frontend::hash::QuickSet<String>) {
         self.lines.push(s.line() as u32);
         self.trapped += u32::from(self.recorded.trapped.contains(&s.id()));
         if self.trapped > 0 {
@@ -952,7 +953,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         }
     }
 
-    fn after_stmt(&mut self, s: &'a Stmt, _: &std::collections::HashSet<String>) {
+    fn after_stmt(&mut self, s: &'a Stmt, _: &vyrn_frontend::hash::QuickSet<String>) {
         let trapped = self.trapped > 0;
         self.trapped -= u32::from(self.recorded.trapped.contains(&s.id()));
         match s {
@@ -974,12 +975,12 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
                 if let Some(ty) = self.recorded(iter) {
                     let impls = self.impls;
                     if let Some((imp, size, _)) = vyrn_frontend::types::iterate_impl(impls, &ty) {
-                        let mut solved = HashMap::new();
+                        let mut solved = QuickMap::default();
                         vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
                         self.calls.push((size, solved));
                     }
                     if let Some((imp, members)) = vyrn_frontend::types::lanes_impl(impls, &ty) {
-                        let mut solved = HashMap::new();
+                        let mut solved = QuickMap::default();
                         vyrn_frontend::types::solve_param(&imp.ty, &ty, &mut solved);
                         let calls = members.map(|m| (m, solved.clone()));
                         self.calls.extend(calls);
@@ -994,7 +995,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         self.lines.pop();
     }
 
-    fn expr(&mut self, e: &'a Expr, locals: &std::collections::HashSet<String>) -> bool {
+    fn expr(&mut self, e: &'a Expr, locals: &vyrn_frontend::hash::QuickSet<String>) -> bool {
         if self.trapped > 0 {
             return false;
         }
@@ -1079,7 +1080,7 @@ impl<'a> FactsVisit<'a> for Walk<'a, '_> {
         true
     }
 
-    fn after_expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) {
+    fn after_expr(&mut self, e: &'a Expr, _: &vyrn_frontend::hash::QuickSet<String>) {
         // An operator on a user type calls its `Eq`, `Ord`, `Add` or `Mul`
         // member, `x.length` its `Length` member, and a string literal of a
         // user type its `FromString` member: no written call records them.
@@ -1232,7 +1233,7 @@ fn has_of<'e>(e: &'e Expr, kid: impl Fn(&'e Expr) -> Option<Type>) -> Option<Typ
 /// makes and its lambda bodies.
 struct Walked<'a> {
     facts: NodeTypes<'a>,
-    calls: Vec<(String, HashMap<String, Bound>)>,
+    calls: Vec<(String, QuickMap<String, Bound>)>,
     lambda_bodies: NodeSet,
 }
 
@@ -1269,7 +1270,7 @@ fn walk<'a>(
     recorded: &checker::Recorded,
     program: &'a Program,
     body: &'a vyrn_frontend::ast::Block,
-    subst: HashMap<String, Bound>,
+    subst: QuickMap<String, Bound>,
     ret: Option<&'a Type>,
 ) -> Walked<'a> {
     let mut w = Walk::new(recorded, program, subst, ret);
@@ -1315,11 +1316,11 @@ const WALK_STALE: u64 = 2;
 /// another unit, so no entry holds it.
 struct Walks<'a> {
     now: u64,
-    kept: HashMap<(u64, Vec<Bound>), (Vec<(String, HashMap<String, Bound>)>, u64)>,
+    kept: QuickMap<(u64, Vec<Bound>), (Vec<(String, QuickMap<String, Bound>)>, u64)>,
     /// The session's slot, which holds no walk while this lowering has them.
     slot: &'a std::sync::Mutex<vyrn_frontend::session::Walks>,
     /// Each function body's serial in this check.
-    serials: HashMap<FnId, u64>,
+    serials: QuickMap<FnId, u64>,
 }
 
 impl<'a> Walks<'a> {
@@ -1407,7 +1408,7 @@ fn build<'a>(
     // Module state is the second root: an initializer instantiates generics
     // like any body. It is an expression, so it has no exit to place a release
     // at.
-    let mut gw = Walk::new(recorded, program, HashMap::new(), None);
+    let mut gw = Walk::new(recorded, program, QuickMap::default(), None);
     for g in &program.globals {
         gw.lines.push(g.line as u32);
         facts_expr(&g.init, &Default::default(), &mut gw);
@@ -1416,7 +1417,7 @@ fn build<'a>(
     let globals = std::mem::take(&mut gw.facts);
     // Predicates, test and bench bodies, and projections are walked but their
     // calls are not followed ([`Lowered::predicates`]).
-    let mut pw = Walk::new(recorded, program, HashMap::new(), None);
+    let mut pw = Walk::new(recorded, program, QuickMap::default(), None);
     for d in &program.type_decls {
         if let Some(p) = &d.predicate {
             facts_expr(p, &Default::default(), &mut pw);
@@ -1436,7 +1437,7 @@ fn build<'a>(
         &blocks,
         |b| b.stmts.len(),
         || (),
-        |_, b| walk(recorded, program, b, HashMap::new(), None).facts,
+        |_, b| walk(recorded, program, b, QuickMap::default(), None).facts,
     )
     .into_iter();
     let places: Vec<PlaceBody<'a>> = ((0..).zip(place_fns).zip(&mut facts))
@@ -1482,7 +1483,7 @@ fn build<'a>(
     // teardown drops by; an unannotated global of such a type fails the gate
     // as a missing instantiation. Only an audited build emits the teardown.
     if vyrn_frontend::loader::audit_build(program.host.gen) {
-        let mut teardown_calls: Vec<(String, HashMap<String, Bound>)> = Vec::new();
+        let mut teardown_calls: Vec<(String, QuickMap<String, Bound>)> = Vec::new();
         for g in &program.globals {
             let Some(gty) = &g.ty else { continue };
             let Some(vyrn_frontend::own::DropKind::Release(f, _)) =
@@ -1496,7 +1497,7 @@ fn build<'a>(
             if target.type_params.is_empty() {
                 continue;
             }
-            let mut solved: HashMap<String, Bound> = HashMap::new();
+            let mut solved: QuickMap<String, Bound> = QuickMap::default();
             if let Some(p) = target.params.first() {
                 vyrn_frontend::types::solve_param(&p.ty, gty, &mut solved);
             }
@@ -1515,7 +1516,7 @@ fn build<'a>(
         );
     }
 
-    let copies: Vec<(String, HashMap<String, Bound>)> = copies(ownership, &by_name)
+    let copies: Vec<(String, QuickMap<String, Bound>)> = copies(ownership, &by_name)
         .into_iter()
         .map(|(f, solved)| (f.to_string(), solved))
         .collect();
@@ -1540,7 +1541,7 @@ fn build<'a>(
     let swaps = swaps::Patterns::of(program, |f| walk_of(recorded, program, f, &[], given).calls);
     while let Some((func_id, func, type_args)) = queue.pop_front() {
         let subst = subst_of(func, &type_args);
-        let flat: HashMap<String, Bound> = subst.clone().into_iter().collect();
+        let flat: QuickMap<String, Bound> = subst.clone().into_iter().collect();
 
         if ahead.is_empty() {
             let wave: Vec<_> = std::iter::once((func_id, func, &type_args[..]))
@@ -1662,7 +1663,7 @@ fn build<'a>(
 }
 
 /// Every program function by name, with its id.
-pub(crate) fn by_name(program: &Program) -> HashMap<&str, (FnId, &Function)> {
+pub(crate) fn by_name(program: &Program) -> QuickMap<&str, (FnId, &Function)> {
     (program.functions.iter().enumerate())
         .map(|(i, f)| (f.name.as_str(), (FnId::nth(i), f)))
         .collect()
@@ -1685,7 +1686,14 @@ pub fn as_written<'a>(
         .map(|(i, func, body)| {
             let func_id = FnId::nth(i);
             let type_args: Vec<Bound> = func.type_params.iter().map(|tp| tp.bound()).collect();
-            let facts = walk(&recorded, program, body, HashMap::new(), Some(&func.ret)).facts;
+            let facts = walk(
+                &recorded,
+                program,
+                body,
+                QuickMap::default(),
+                Some(&func.ret),
+            )
+            .facts;
             Instance {
                 func,
                 func_id,
@@ -1715,8 +1723,8 @@ pub fn as_written<'a>(
 pub(crate) fn dispatched<'f>(
     releases: &[Release],
     proto: &vyrn_frontend::declared::Owned,
-    by_name: &HashMap<&str, (FnId, &'f Function)>,
-) -> Vec<(&'f str, HashMap<String, Bound>)> {
+    by_name: &QuickMap<&str, (FnId, &'f Function)>,
+) -> Vec<(&'f str, QuickMap<String, Bound>)> {
     let mut out = Vec::new();
     let mut run = |f: &str, at: &Type| run_at(f, at, by_name, &mut out);
     for r in releases {
@@ -1737,13 +1745,13 @@ pub(crate) fn dispatched<'f>(
 fn run_at<'f>(
     f: &str,
     at: &Type,
-    by_name: &HashMap<&str, (FnId, &'f Function)>,
-    out: &mut Vec<(&'f str, HashMap<String, Bound>)>,
+    by_name: &QuickMap<&str, (FnId, &'f Function)>,
+    out: &mut Vec<(&'f str, QuickMap<String, Bound>)>,
 ) {
     let Some((_, target)) = by_name.get(f).filter(|(_, t)| !t.type_params.is_empty()) else {
         return;
     };
-    let mut solved = HashMap::new();
+    let mut solved = QuickMap::default();
     if let Some(p) = target.params.first() {
         vyrn_frontend::types::solve_param(&p.ty, at, &mut solved);
     }
@@ -1760,9 +1768,9 @@ fn run_at<'f>(
 /// it captures is listed where the lambda is written.
 fn copies<'f>(
     own: &vyrn_frontend::own::Ownership,
-    by_name: &HashMap<&str, (FnId, &'f Function)>,
-) -> Vec<(&'f str, HashMap<String, Bound>)> {
-    let mut out: Vec<(&'f str, HashMap<String, Bound>)> = Vec::new();
+    by_name: &QuickMap<&str, (FnId, &'f Function)>,
+) -> Vec<(&'f str, QuickMap<String, Bound>)> {
+    let mut out: Vec<(&'f str, QuickMap<String, Bound>)> = Vec::new();
     for ty in &own.copied {
         (own.proto).parts(vyrn_frontend::declared::Walk::Copy, ty, &mut |f, at| {
             run_at(f, at, by_name, &mut out)
@@ -1787,8 +1795,8 @@ fn copies<'f>(
 pub(crate) fn dispatches_new(
     releases: &[Release],
     own: &vyrn_frontend::own::Ownership,
-    by_name: &HashMap<&str, (FnId, &Function)>,
-    had: &std::collections::HashSet<Cow<str>>,
+    by_name: &QuickMap<&str, (FnId, &Function)>,
+    had: &vyrn_frontend::hash::QuickSet<Cow<str>>,
 ) -> bool {
     (dispatched(releases, &own.proto, by_name).iter())
         .chain(&copies(own, by_name))
@@ -1836,14 +1844,14 @@ pub(crate) fn member_args<'t>(
     ret: Option<&Type>,
     checked: &[(String, Bound)],
     decls: &dyn vyrn_frontend::types::Decls,
-) -> HashMap<String, Bound> {
+) -> QuickMap<String, Bound> {
     use vyrn_frontend::types::{solve_param, taken_as};
     // No argument's type names a constructor parameter alone (`traverse`'s
     // `G` stands under a function's result), so each takes the checker's
     // solution of the protocol member's, the k-th for the k-th.
     let ctors = checked.iter().filter(|(_, b)| matches!(b, Bound::Ctor(_)));
     let own = (target.type_params.iter()).filter(|p| p.kind == vyrn_frontend::ast::Kind::Ctor);
-    let mut solved: HashMap<String, Bound> = own
+    let mut solved: QuickMap<String, Bound> = own
         .zip(ctors)
         .map(|(p, (_, b))| (p.name.clone(), b.clone()))
         .collect();
@@ -1873,11 +1881,11 @@ pub(crate) fn member_args<'t>(
 #[allow(clippy::too_many_arguments)]
 fn follow<'a>(
     caller: &str,
-    calls: &[(String, HashMap<String, Bound>)],
-    by_name: &HashMap<&str, (FnId, &'a Function)>,
+    calls: &[(String, QuickMap<String, Bound>)],
+    by_name: &QuickMap<&str, (FnId, &'a Function)>,
     program: &Program,
     recorded: &checker::Recorded,
-    decls: &HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    decls: &QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     seen: &mut Vec<(vyrn_frontend::ast::Name, String)>,
     queue: &mut VecDeque<(FnId, &'a Function, Vec<Bound>)>,
     unresolved: &mut Vec<Unresolved>,

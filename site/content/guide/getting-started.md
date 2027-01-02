@@ -70,7 +70,7 @@ The message starts with the file, the line and the column of the mistake.
 vyrn build first.vyrn -o first
 ```
 
-The build uses `clang` and two more tools. [Commands](/tooling/commands.html#output) explains how to install them.
+The build needs no other tool. [Commands](/tooling/commands.html#output) lists its options.
 
 ## Where to go next {#next}
 

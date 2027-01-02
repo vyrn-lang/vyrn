@@ -9,7 +9,7 @@
 //! its own lock, and every entry answers by its key alone, so threads may share
 //! a session and their analyses may interleave.
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{QuickMap, QuickSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::ast::Bound;
@@ -24,7 +24,7 @@ pub struct Session {
     /// [`Session::watch`], and every read goes to the disk.
     disk: Mutex<Option<Disk>>,
     /// The generator cache keys already reported as foreign.
-    warned: Mutex<HashSet<String>>,
+    warned: Mutex<QuickSet<String>>,
     pub(crate) recheck: Mutex<crate::checker::recheck::Cache>,
     pub(crate) judged: Mutex<crate::movecheck::Judged>,
     /// The walks `vyrn_lower`'s lowering keeps between lowerings.
@@ -35,7 +35,7 @@ pub struct Session {
 /// the calls one walk found and the lowering that last read or wrote them.
 pub type Walks = (
     u64,
-    HashMap<(u64, Vec<Bound>), (Vec<(String, HashMap<String, Bound>)>, u64)>,
+    QuickMap<(u64, Vec<Bound>), (Vec<(String, QuickMap<String, Bound>)>, u64)>,
 );
 
 /// The disk as a session last saw it under `roots`: each answer stands until
@@ -44,9 +44,9 @@ pub type Walks = (
 struct Disk {
     /// The watched directories, each as [`key_of`] spells it, ending in `/`.
     roots: Vec<String>,
-    reads: HashMap<String, Result<String, String>>,
-    lists: HashMap<String, Result<Vec<String>, String>>,
-    reals: HashMap<String, Option<String>>,
+    reads: QuickMap<String, Result<String, String>>,
+    lists: QuickMap<String, Result<Vec<String>, String>>,
+    reals: QuickMap<String, Option<String>>,
     /// Counts [`Session::changed`] calls, so a read that one overtook is not kept.
     forgets: u64,
 }
@@ -101,7 +101,7 @@ impl Session {
     /// Takes every judgment the memo kept.
     pub fn take_judgments(
         &self,
-    ) -> HashMap<crate::movecheck::JudgmentKey, crate::movecheck::Judgment> {
+    ) -> QuickMap<crate::movecheck::JudgmentKey, crate::movecheck::Judgment> {
         std::mem::take(&mut locked(&self.judged).1)
     }
 
@@ -117,9 +117,9 @@ impl Session {
         let forgets = disk.as_ref().map_or(0, |d| d.forgets + 1);
         *disk = Some(Disk {
             roots: (roots.iter()).map(|r| format!("{}/", key_of(r))).collect(),
-            reads: HashMap::new(),
-            lists: HashMap::new(),
-            reals: HashMap::new(),
+            reads: QuickMap::default(),
+            lists: QuickMap::default(),
+            reals: QuickMap::default(),
             forgets,
         });
     }
@@ -165,7 +165,7 @@ impl Session {
     /// lies under a watched root and no [`Session::changed`] ran during the read.
     fn on_disk<T: Clone>(
         &self,
-        table: fn(&mut Disk) -> &mut HashMap<String, T>,
+        table: fn(&mut Disk) -> &mut QuickMap<String, T>,
         path: &str,
         read: impl FnOnce() -> T,
     ) -> T {

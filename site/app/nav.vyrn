@@ -41,8 +41,8 @@ export fn navRows() -> Array<NavRow> {
     return out
 }
 
-/// The paths of the row at `path`. The first area is the book, whose row also speaks for
-/// every area without a row.
+/// The paths of the row at `path`. The row of the first area also speaks for every
+/// area without a row.
 fn rowPaths(path: String) -> Array<String> {
     let mut out: Array<String> = [path.copy()]
     if path == areas()[0].path {
@@ -69,6 +69,7 @@ test "a documentation page marks Docs or the row of its area, and the home page 
     for at in [
         ["/docs", "Docs"],
         ["/docs/std/json", "Docs"],
+        ["/language/where", "Docs"],
         ["/guide", "Docs"],
         ["/web/views", "Docs"],
         ["/tooling/editors", "Docs"],
@@ -86,10 +87,10 @@ test "a documentation page marks Docs or the row of its area, and the home page 
     }
 }
 
-test "the book is the first row, and a page of its own is no row" {
+test "the language is the first row, and a page of its own is no row" {
     let rows = navRows()
     assertEq(rows[0].label, "Docs")
-    assertEq(rows[0].href, "/guide.html")
+    assertEq(rows[0].href, "/language.html")
     for row in rows {
         assert(row.href != staticHref("/install"))
         assert(row.href != staticHref("/compare"))

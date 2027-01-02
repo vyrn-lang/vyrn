@@ -23,7 +23,8 @@
 //! the place it was taken from (`a[i].push(v)`: `take a[i]`, the call, the
 //! store) follows the take's row and states none of its own.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
+use vyrn_frontend::hash::QuickMap;
 
 use crate::lanes::{Nest, Reads, Windows};
 use vyrn_frontend::ast::{BinOp, Capability, Function, Type, TypeDecl};
@@ -74,7 +75,7 @@ pub enum Mode {
 /// the declared type of each module-state name, and the declared functions
 /// by their `FnId`.
 pub struct Types<'a> {
-    pub decls: &'a HashMap<String, TypeDecl>,
+    pub decls: &'a QuickMap<String, TypeDecl>,
     pub global: &'a dyn Fn(&str) -> Option<Type>,
     pub fns: &'a [Function],
     pub orders: &'a vyrn_frontend::order::Names,
@@ -385,7 +386,7 @@ fn live_list(ss: &[St], after: &Names, exits: &Exits<'_>) -> Names {
 /// within as many turns as the body has names.
 fn looped(b: &[St], after: &Names) -> Names {
     let mut head = Names::new();
-    let reads = Reads::new();
+    let reads = Reads::default();
     loop {
         let exits = Exits {
             broken: after,

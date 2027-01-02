@@ -5,7 +5,7 @@
 //! kernel's per-body judgment for the editor ([`Judgments`]), and answers the argument-temporary screens the core asks
 //! at a call ([`arg_verdict`]).
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{QuickMap, QuickSet};
 
 use crate::ast::*;
 use crate::diagnostics::Diagnostic;
@@ -79,7 +79,7 @@ fn returns_arg(f: &crate::ast::Function, i: usize) -> bool {
 /// a leak. `places` are the program's user projection names.
 pub fn call_may_forward(
     name: &str,
-    places: &HashSet<String>,
+    places: &QuickSet<String>,
     intrinsics: &[crate::ast::Function],
 ) -> bool {
     if let Some(f) = intrinsics.iter().find(|f| f.name == name) {
@@ -100,7 +100,7 @@ pub fn call_may_forward(
 }
 
 /// Whether `name` hands back a pointer into its argument.
-pub fn lends_result(name: &str, places: &HashSet<String>) -> bool {
+pub fn lends_result(name: &str, places: &QuickSet<String>) -> bool {
     views(name, places)
 }
 
@@ -146,7 +146,7 @@ pub fn arg_verdict(s: &ArgTemp) -> ArgVerdict {
 /// Whether `name` hands back a pointer into its argument: a seeded row whose
 /// body yields a place inside a parameter (`@at`), or a user projection.
 /// A binding to its result owns nothing, so nothing releases it.
-fn views(name: &str, places: &HashSet<String>) -> bool {
+fn views(name: &str, places: &QuickSet<String>) -> bool {
     crate::prelude::lends(name) || places.contains(name)
 }
 
@@ -224,7 +224,7 @@ thread_local! {
 /// [`proof_keys`] key. A new fingerprint drops both maps. A body's entry
 /// needs no eviction; the theorems' map holds the last analysis's theorems
 /// alone ([`Judgments::put_proofs`]).
-pub(crate) type Judged = (u64, HashMap<JudgmentKey, Judgment>, HashMap<u64, Proved>);
+pub(crate) type Judged = (u64, QuickMap<JudgmentKey, Judgment>, QuickMap<u64, Proved>);
 
 /// What the memo keeps of one theorem: its refusal, and the goals at its
 /// tactics and arms. Every line in both is counted from the theorem's own.
@@ -273,7 +273,7 @@ pub fn proof_keys(program: &Program) -> Vec<u64> {
         (program.theorem_imports.iter())
             .filter(|i| i.into.is_none() && bound(&i.local))
             .for_each(|i| i.hash(&mut h));
-        let mut seen = HashSet::new();
+        let mut seen = QuickSet::default();
         while let Some(name) = names.pop() {
             let read =
                 (program.functions.iter()).find(|f| f.module.is_none() && f.name.as_str() == name);
@@ -444,7 +444,7 @@ impl<'a> Judgments<'a> {
         let fp = declaration_fingerprint(program);
         let mut j = locked(memo);
         if j.0 != fp {
-            *j = (fp, HashMap::new(), HashMap::new());
+            *j = (fp, QuickMap::default(), QuickMap::default());
         }
         // The root has no hash of its own ([`Program::module_hashes`]); its
         // bodies' keys hold an empty one.
@@ -480,16 +480,16 @@ impl<'a> Judgments<'a> {
     /// Takes every theorem's entry out of the memo, by its key
     /// ([`proof_keys`]). The caller puts back the entries of the program's
     /// theorems ([`Judgments::put_proofs`]).
-    pub fn take_proofs(&self) -> HashMap<u64, Proved> {
+    pub fn take_proofs(&self) -> QuickMap<u64, Proved> {
         let mut j = locked(self.memo);
         match j.0 == self.fp {
             true => std::mem::take(&mut j.2),
-            false => HashMap::new(),
+            false => QuickMap::default(),
         }
     }
 
     /// Keeps `proofs` as the memo's theorems.
-    pub fn put_proofs(&self, proofs: HashMap<u64, Proved>) {
+    pub fn put_proofs(&self, proofs: QuickMap<u64, Proved>) {
         let mut j = locked(self.memo);
         if j.0 == self.fp {
             j.2 = proofs;
@@ -550,7 +550,7 @@ pub fn reset_judgment_tally() {
 /// their `impl` blocks, and its types and protocols stay in: an imported
 /// generic is instantiated at a root type and dispatches to the root's impls.
 fn declaration_fingerprint(program: &Program) -> u64 {
-    let spelled: HashSet<&str> = (program.protocols.iter())
+    let spelled: QuickSet<&str> = (program.protocols.iter())
         .flat_map(|p| p.methods.iter().map(|m| m.name.as_str()))
         .chain((program.impls.iter()).flat_map(|i| i.places.iter().map(|p| p.name.as_str())))
         .collect();
@@ -627,7 +627,7 @@ mod tests {
 
     #[test]
     fn views_read_the_seeded_rows() {
-        let none = HashSet::new();
+        let none = QuickSet::default();
         assert!(views(crate::project::AT, &none));
         // Every engine copies `bytes`, so its result is owned.
         assert!(!views("bytes", &none), "a copy is not a view");

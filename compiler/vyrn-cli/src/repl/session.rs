@@ -6,7 +6,6 @@
 //! the store `x = f()`.
 
 use super::Project;
-use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use vyrn_cli::debugger::value::{Place, Value, View};
 use vyrn_cli::wasmrun::entries::{Ended, Entries};
@@ -17,6 +16,7 @@ use vyrn_frontend::ast::{
     Expr, Held, ImportSource, Intrinsic, Program, Spellings, Stmt, Type, TypeDecl,
 };
 use vyrn_frontend::diagnostics::Diagnostic;
+use vyrn_frontend::hash::{QuickMap, QuickSet};
 use vyrn_frontend::held::{entered, root_key, Names, State, States};
 use vyrn_frontend::lexer::{lex, Tok, Token};
 use vyrn_frontend::loader::{in_std, type_heads, LoadOptions};
@@ -80,7 +80,7 @@ pub struct Session<'p> {
     declared: Vec<Declared>,
     variables: Vec<Variable>,
     /// The address of the module state of each imported module that ran, by key.
-    state: HashMap<String, u32>,
+    state: QuickMap<String, u32>,
     entered: Vec<any::Entry>,
     /// Where the next entry's statics begin.
     end: u32,
@@ -95,7 +95,7 @@ pub struct Session<'p> {
 #[derive(Default)]
 struct Known {
     names: Names,
-    types: HashMap<String, TypeDecl>,
+    types: QuickMap<String, TypeDecl>,
     spellings: Spellings,
 }
 
@@ -144,7 +144,7 @@ impl<'p> Session<'p> {
             prelude: declared(PRELUDE, 1, None).remove(0).names.remove(0),
             declared: Vec::new(),
             variables: Vec::new(),
-            state: HashMap::new(),
+            state: QuickMap::default(),
             entered: Vec::new(),
             end: vyrn_codegen::session::BASE,
             line: FIRST,
@@ -279,9 +279,9 @@ impl<'p> Session<'p> {
                 "error: each entry runs as `main`: give the function another name".into(),
             );
         }
-        let bound: HashSet<&String> = new.iter().flat_map(|d| &d.names).collect();
+        let bound: QuickSet<&String> = new.iter().flat_map(|d| &d.names).collect();
         let replaced = |d: &Declared| d.names.iter().any(|n| bound.contains(n));
-        let mut gone = HashSet::new();
+        let mut gone = QuickSet::default();
         for old in self.declared.iter().filter(|d| d.shapes && replaced(d)) {
             if new.iter().all(|d| d.text != old.text) {
                 gone.extend(old.names.iter().map(|n| root_key(n)));
@@ -298,7 +298,7 @@ impl<'p> Session<'p> {
             .cloned()
             .partition(|v| bound.contains(&v.name) || stale(&v.ty));
         let mut entered = self.entered.clone();
-        let mixed: HashSet<String> = (entered.iter())
+        let mixed: QuickSet<String> = (entered.iter())
             .filter(|(p, ty)| gone.contains(p) || stale(ty))
             .map(|(p, _)| p.clone())
             .collect();
@@ -538,7 +538,7 @@ impl<'p> Session<'p> {
         value: bool,
     ) -> Result<Answer, String> {
         let names = Names::of(&program);
-        let mut held = HashMap::new();
+        let mut held = QuickMap::default();
         for g in program
             .globals
             .iter()
@@ -568,7 +568,7 @@ impl<'p> Session<'p> {
         let ended = self.entries.run(&bytes)?;
         self.end = left.end;
         self.know(&(program, world));
-        let at: HashMap<String, u32> = (left.state.iter())
+        let at: QuickMap<String, u32> = (left.state.iter())
             .map(|(name, at, _)| (names.key(name).to_string(), *at))
             .collect();
         for (key, at) in &at {
@@ -663,7 +663,7 @@ impl<'p> Session<'p> {
             held: Held::Kept,
             ty,
         };
-        let mut state: HashMap<String, State> = (self.state.keys())
+        let mut state: QuickMap<String, State> = (self.state.keys())
             .map(|key| (key.clone(), kept(None)))
             .collect();
         for v in &self.variables {
@@ -849,7 +849,7 @@ fn slice<'t>(text: &'t str, tokens: &[Token]) -> &'t str {
 /// The statements of `text`.
 fn parsed(text: &str) -> Option<Vec<Stmt>> {
     let tokens = lex(&format!("{{ {text}\n}}")).ok()?;
-    Some(parser::body(tokens, &HashSet::new(), &[]).ok()?.stmts)
+    Some(parser::body(tokens, &QuickSet::default(), &[]).ok()?.stmts)
 }
 
 /// The `let` `s` is; `None` for another statement.
@@ -975,11 +975,11 @@ fn declared(text: &str, line: usize, dir: Option<&str>) -> Vec<Declared> {
 }
 
 /// Which declarations each one's values are made of, by key.
-struct Shape(HashMap<String, Vec<String>>);
+struct Shape(QuickMap<String, Vec<String>>);
 
 impl Shape {
     fn of(last: &Known, entered: &[any::Entry]) -> Shape {
-        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        let mut out: QuickMap<String, Vec<String>> = QuickMap::default();
         for d in last.types.values() {
             let key = last.names.key(&d.name).to_string();
             out.entry(key)
@@ -993,8 +993,8 @@ impl Shape {
     }
 
     /// Whether a value of `ty` may hold one of a declaration in `of`.
-    fn reaches(&self, ty: &Type, of: &HashSet<String>) -> bool {
-        let (mut work, mut seen) = (heads(ty), HashSet::new());
+    fn reaches(&self, ty: &Type, of: &QuickSet<String>) -> bool {
+        let (mut work, mut seen) = (heads(ty), QuickSet::default());
         while let Some(key) = work.pop() {
             if of.contains(&key) {
                 return true;
@@ -1032,8 +1032,8 @@ fn grows(e: &Expr, ty: Type) -> Type {
 }
 
 /// Whether a value of `ty` may hold a function.
-fn holds_fn(ty: &Type, types: &HashMap<String, TypeDecl>) -> bool {
-    let (mut work, mut seen) = (vec![ty.clone()], HashSet::new());
+fn holds_fn(ty: &Type, types: &QuickMap<String, TypeDecl>) -> bool {
+    let (mut work, mut seen) = (vec![ty.clone()], QuickSet::default());
     while let Some(t) = work.pop() {
         let mut found = false;
         types::walk_type(&t, &mut |t| found |= matches!(t, Type::Fn(..)));

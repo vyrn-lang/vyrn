@@ -890,7 +890,9 @@ fn main() -> Int64 {
             ..Lin::of(*t)
         };
         let shows = Contracts {
-            pre: [(first, facts.iter().map(some).collect())].into(),
+            pre: [(first, facts.iter().map(some).collect())]
+                .into_iter()
+                .collect(),
             ..Default::default()
         };
         vyrn_lower::vcgen::owes(body, &types, &Default::default(), &shows, Mode::Wraps)
@@ -905,7 +907,7 @@ fn main() -> Int64 {
 /// Whether the kernel proves each removed check of `body` and of its lambdas.
 fn whole(
     body: &vyrn_frontend::core::Body,
-    types: &std::collections::HashMap<String, vyrn_frontend::ast::TypeDecl>,
+    types: &vyrn_frontend::hash::QuickMap<String, vyrn_frontend::ast::TypeDecl>,
     contracts: &vyrn_lower::model::Contracts,
 ) -> bool {
     vyrn_lower::vcgen::removed(body, types, contracts, false).none()
@@ -1181,7 +1183,7 @@ fn with_invariant(mut body: vyrn_frontend::core::Body) -> vyrn_frontend::core::B
 /// or a result clause that says too much, prove nothing.
 #[test]
 fn count_up_is_proved_and_its_wrong_body_is_refuted() {
-    let types = model::Types::new();
+    let types = model::Types::default();
     let right = with_invariant(count_up(2));
     assert!(vcgen::closes(&right, &types), "countUp is proved");
     assert!(vcgen::refute(&right, &types).is_none(), "no call breaks it");

@@ -10,10 +10,10 @@
 //! when the call returns, and its time is [`HOST`]'s, under the function that made the call. The
 //! time between two calls into the guest counts nowhere.
 
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use vyrn_frontend::hash::QuickMap;
 use wasmtime::{CallHook, Config, Engine, Store, UpdateDeadline, WasmBacktrace};
 
 /// The time between two samples.
@@ -38,9 +38,9 @@ pub struct Path {
 pub struct Samples {
     pub paths: Vec<Path>,
     /// The time per function and offset in its body, innermost frames only.
-    pub at: HashMap<(u32, usize), u64>,
+    pub at: QuickMap<(u32, usize), u64>,
     pub taken: u64,
-    index: HashMap<(Option<usize>, u32), usize>,
+    index: QuickMap<(Option<usize>, u32), usize>,
 }
 
 impl Samples {

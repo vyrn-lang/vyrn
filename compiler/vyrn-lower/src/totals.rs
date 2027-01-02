@@ -2,7 +2,8 @@
 //! by `&`, `|` or `^`. Integers wrap, so such updates give one value in any order, and no turn
 //! sees what another added.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
+use vyrn_frontend::hash::QuickMap;
 
 use crate::lanes::{bound, each_place, meet, path, written, Path, Reads};
 use vyrn_frontend::ast::{Arg, BinOp, Head, Intrinsic, Type};
@@ -72,8 +73,8 @@ struct Turn<'a> {
     reads: &'a Reads,
     inner: BTreeSet<Name>,
     /// How many rows use each name, what binds it, and those a row changes.
-    uses: HashMap<Name, usize>,
-    lets: HashMap<Name, &'a Rhs>,
+    uses: QuickMap<Name, usize>,
+    lets: QuickMap<Name, &'a Rhs>,
     stored: BTreeSet<Name>,
 }
 
@@ -82,8 +83,8 @@ impl<'a> Turn<'a> {
         let mut t = Turn {
             reads,
             inner: bound(body),
-            uses: HashMap::new(),
-            lets: HashMap::new(),
+            uses: QuickMap::default(),
+            lets: QuickMap::default(),
             stored: BTreeSet::new(),
         };
         for (s, _) in rows(body) {

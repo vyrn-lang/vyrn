@@ -10,7 +10,8 @@
 //! sides do nothing but allocate, with the functions this place gives them, and no row
 //! between them changes what they read.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use vyrn_frontend::hash::QuickMap;
 
 use vyrn_frontend::ast::{Capability, FnId, Type};
 use vyrn_frontend::core::{rows, Arg, Body, Callee, Ctor, Name, Place, Rhs, St, Target, Val};
@@ -26,7 +27,7 @@ const STEPS: usize = 64;
 const READ: usize = 20_000;
 
 /// For the function a side ends with a call of, the sides that a cheaper one replaces.
-pub(crate) type Rules = HashMap<FnId, Vec<Rule>>;
+pub(crate) type Rules = QuickMap<FnId, Vec<Rule>>;
 
 pub(crate) struct Rule {
     /// The theorem, by its place in [`World::swaps`].
@@ -58,7 +59,7 @@ fn cheaper(a: &Cost, b: &Cost) -> bool {
 
 /// The rules the proved theorems of `world` give.
 pub(crate) fn rules(world: &World) -> Rules {
-    let mut out = Rules::new();
+    let mut out = Rules::default();
     for (i, s) in world
         .swaps
         .iter()
@@ -166,7 +167,7 @@ enum Given {
     Lambda(String, Vec<(String, Given)>),
 }
 
-type Env = HashMap<Name, Given>;
+type Env = QuickMap<Name, Given>;
 
 /// What keeps a side from being replaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -299,7 +300,7 @@ impl<'w> Tally<'w> {
         }
     }
 
-    fn types(&self) -> &'w HashMap<String, vyrn_frontend::ast::TypeDecl> {
+    fn types(&self) -> &'w QuickMap<String, vyrn_frontend::ast::TypeDecl> {
         self.world.ownership.proto.types()
     }
 
@@ -323,7 +324,7 @@ impl<'w> Tally<'w> {
         };
         let id = self.world.fn_id(name).ok_or(Stop::Unknown)?;
         let of = self.world.body_at(id).ok_or(Stop::Unknown)?;
-        let mut env = Env::new();
+        let mut env = Env::default();
         for p in &of.params {
             let i = &of.names[p.index()];
             if let Some((_, g)) = fns.iter().find(|(n, _)| *n == i.source) {
@@ -390,14 +391,14 @@ fn given(t: &Target, body: &Body, env: &Env) -> Option<Given> {
 /// The rows of one side, each value by the name it is bound to.
 struct Pattern<'a> {
     body: &'a Body,
-    lets: HashMap<Name, &'a Rhs>,
+    lets: QuickMap<Name, &'a Rhs>,
     out: Name,
 }
 
 impl<'a> Pattern<'a> {
     /// `None` for a side with a branch or a loop of its own.
     fn of(body: &'a Body) -> Option<Self> {
-        let mut lets = HashMap::new();
+        let mut lets = QuickMap::default();
         let (last, list) = placed::whole(body).split_last()?;
         for s in list {
             match s {
@@ -438,8 +439,8 @@ struct Found {
     at: Vec<usize>,
     /// What they bind.
     inner: Vec<Name>,
-    args: HashMap<Name, Arg>,
-    fns: HashMap<Name, (Target, Vec<(Arg, Capability)>)>,
+    args: QuickMap<Name, Arg>,
+    fns: QuickMap<Name, (Target, Vec<(Arg, Capability)>)>,
 }
 
 struct Match<'a> {
@@ -739,10 +740,10 @@ fn still(list: &[St], i: usize, f: &Found, body: &Body) -> Option<Vec<usize>> {
 /// Whether both sides do no more than allocate with the functions `f` found.
 fn quiet(f: &Found, sides: [&Body; 2], body: &Body, world: &World) -> Result<(), Stop> {
     for side in sides {
-        let mut env = Env::new();
+        let mut env = Env::default();
         for (p, q) in sides[0].params.iter().zip(&side.params) {
             if let Some((t, _)) = f.fns.get(p) {
-                let to = given(t, body, &Env::new()).ok_or(Stop::Unknown)?;
+                let to = given(t, body, &Env::default()).ok_or(Stop::Unknown)?;
                 env.insert(*q, to);
             }
         }

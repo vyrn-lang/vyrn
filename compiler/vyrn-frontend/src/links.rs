@@ -2,7 +2,7 @@
 //! so a search across a project analyzes only files that can name a
 //! declaration.
 
-use std::collections::{HashMap, HashSet};
+use crate::hash::{QuickMap, QuickSet};
 
 use crate::ast::ImportSource;
 use crate::loader::{normalize, resolve_spec, LoadOptions, ModuleResolver};
@@ -13,7 +13,7 @@ pub struct Links<'a> {
     opts: &'a LoadOptions,
     files: &'a dyn ModuleResolver,
     /// A module's imports by its key; `None` for one that a generator writes.
-    known: HashMap<String, Vec<Option<String>>>,
+    known: QuickMap<String, Vec<Option<String>>>,
 }
 
 impl<'a> Links<'a> {
@@ -21,7 +21,7 @@ impl<'a> Links<'a> {
         Links {
             opts,
             files,
-            known: HashMap::new(),
+            known: QuickMap::default(),
         }
     }
 
@@ -33,7 +33,7 @@ impl<'a> Links<'a> {
         if std.is_some_and(|s| normalize(to).starts_with(&format!("{s}/"))) {
             return true;
         }
-        let mut seen = HashSet::new();
+        let mut seen = QuickSet::default();
         let mut next = vec![normalize(from)];
         while let Some(module) = next.pop() {
             if same_file(&module, to) {
@@ -99,7 +99,10 @@ mod tests {
             ("g.vyrn", "import * as api from client(\"./server\")\n"),
         ];
         let files = files.map(|(p, t)| (p.to_string(), t.to_string()));
-        let (opts, files) = (LoadOptions::default(), MapResolver(files.into()));
+        let (opts, files) = (
+            LoadOptions::default(),
+            MapResolver(files.into_iter().collect()),
+        );
         let mut links = Links::new(&opts, &files);
         assert!(links.may_link("a.vyrn", "c.vyrn"));
         assert!(links.may_link("c.vyrn", "c.vyrn"));
