@@ -150,6 +150,15 @@ so this notice travels with it too.
     dealings in these Data Files or Software without prior written
     authorization of the copyright holder.
 
+## The fox of examples/fox
+
+`examples/fox/fox.glb` is the model Fox of Khronos' glTF sample assets
+(https://github.com/KhronosGroup/glTF-Sample-Assets/tree/main/Models/Fox),
+unchanged. The model is by PixelMannen (CC0 1.0), its rigging and animation by
+tomkranis (CC BY 4.0), and its conversion to glTF by @AsoboStudio and @scurest
+(CC BY 4.0, https://creativecommons.org/licenses/by/4.0/legalcode). The release
+archive does not hold it.
+
 ## Not third party, though the algorithm has a name
 
 These are independent implementations written for this repository, from published

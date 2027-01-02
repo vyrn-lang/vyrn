@@ -1,0 +1,79 @@
+/// How the fox goes about: its place, its speed and where in its step it is. Nothing here draws.
+
+import { assert, assertEq } from "std/assert"
+import { Model, Stance } from "std/graphics/model"
+import { modelNames } from "std/graphics/model-names"
+import { Pose, Turn, pose } from "std/graphics/pose"
+import { vec3 } from "std/graphics/vector"
+import { max, min } from "std/math"
+import { motion } from modelNames("./fox.glb")
+
+/// `steer` is 1 to the left and -1 to the right. `hurry` is 0 to stand, 1 to walk and 2 to run, and
+/// `pace` follows it. `part` is how much of the current step is done, from 0 to 1.
+export type Walk = {
+    export pose: Pose,
+    export steer: Float32,
+    export hurry: Float32,
+    pace: Float32,
+    part: Float32,
+    idle: Float32,
+}
+
+export fn newWalk() -> Walk {
+    return Walk {
+        pose: pose(vec3(0.0, 0.0, 0.0)),
+        steer: 0.0,
+        hurry: 0.0,
+        pace: 0.0,
+        part: 0.0,
+        idle: 0.0,
+    }
+}
+
+fn nearer(from: Float32, to: Float32, most: Float32) -> Float32 {
+    return if from < to { min(from + most, to) } else { max(from - most, to) }
+}
+
+/// Moves the fox on by `seconds`.
+export fn go(walk: modify Walk, seconds: Float32) {
+    walk.pace = nearer(walk.pace, walk.hurry, seconds * 2.5)
+    // A walk goes 1 meter in a second and a run 2.6.
+    let speed = if walk.pace < 1.0 { walk.pace } else { 1.0 + (walk.pace - 1.0) * 1.6 }
+    let left = walk.steer * seconds * 110.0 * min(walk.pace, 1.0)
+    let turn = Turn.around(vec3(0.0, 1.0, 0.0), Float64(left)).then(walk.pose.turn)
+    walk.pose = pose(walk.pose.at + walk.pose.ahead() * (speed * seconds), turn)
+    // Both motions are two steps, one of 0.71 seconds and one of 1.16.
+    walk.part += seconds * (1.4 - 0.5 * max(walk.pace - 1.0, 0.0))
+    if walk.part > 1.0 {
+        walk.part -= 1.0
+    }
+    walk.idle += seconds
+}
+
+/// The stance of the fox now. Two motions are mixed at the same part of their step, so its feet agree.
+export fn stance(fox: Model, walk: Walk) -> Stance {
+    let length = fox.parts().motions[motion("Walk")].seconds
+    let walking = fox.moving(motion("Walk"), walk.part * length)
+    if walk.pace < 1.0 {
+        return fox.moving(motion("Survey"), walk.idle).mix(walking, walk.pace)
+    }
+    let stride = fox.parts().motions[motion("Run")].seconds
+    return walking.mix(fox.moving(motion("Run"), walk.part * stride), walk.pace - 1.0)
+}
+
+test "a fox that walks goes where it looks" {
+    let mut w = newWalk()
+    w.hurry = 1.0
+    for _ in 0..200 { go(w, 0.01) }
+    assertEq(w.pose.at.x, 0.0)
+    assert(w.pose.at.z > 1.7 && w.pose.at.z < 1.9)
+}
+
+test "a fox that turns left goes to the left" {
+    let mut w = newWalk()
+    w.hurry = 2.0
+    w.steer = 1.0
+    for _ in 0..50 { go(w, 0.01) }
+    // `x` is left when `z` is ahead.
+    assert(w.pose.at.x > 0.0)
+}
