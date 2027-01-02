@@ -142,6 +142,7 @@ export gen fn content(dir: String, from: String, header: String) -> Code {
     let mut files: Array<PageFile> = []
     let mut faults: Array<Code> = []
     readPages(dir, "", files, faults)
+    files = files.sortBy(p -> p.path.copy())
     for p in files {
         addFaults(p, from, header, faults)
     }

@@ -86,3 +86,12 @@ fn a_page_that_cannot_be_read_says_why() {
     let out = said("content-none", SHOW, &[]);
     assert!(out.contains("cannot read the directory: "), "{out}");
 }
+
+#[test]
+fn pages_are_sorted_by_path() {
+    let page = HEADER.as_bytes();
+    let files = [("c/a.md", page), ("c/a-b.md", page), ("c/a/x.md", page)];
+    let out = said("content-order", SHOW, &files);
+    let paths: Vec<&str> = (out.lines().filter_map(|l| l.split(' ').next())).collect();
+    assert_eq!(paths, ["/a", "/a-b", "/a/x"]);
+}
