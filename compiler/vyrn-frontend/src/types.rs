@@ -2396,6 +2396,17 @@ pub trait Decls {
         false
     }
 
+    /// Whether the code being read may name the private fields of `d`. A table reads for
+    /// no module, so it refuses nothing the checker took.
+    fn reads_private(&self, _d: &TypeDecl) -> bool {
+        true
+    }
+
+    /// Whether an `impl Owned` states the release of `d`.
+    fn released(&self, d: &TypeDecl) -> bool {
+        d.released
+    }
+
     /// Notes that [`assignable`] or [`interchangeable`] took a record of type
     /// `from` where a record of type `to` is expected, by width or by an equal
     /// field set. The checker records each pair ([`record_node`]).
@@ -2461,6 +2472,14 @@ impl<T: Decls + ?Sized> Decls for &T {
         (**self).within(module)
     }
 
+    fn reads_private(&self, d: &TypeDecl) -> bool {
+        (**self).reads_private(d)
+    }
+
+    fn released(&self, d: &TypeDecl) -> bool {
+        (**self).released(d)
+    }
+
     fn coerced(&self, from: &Type, to: &Type) {
         (**self).coerced(from, to)
     }
@@ -2491,6 +2510,14 @@ impl Decls for Read<'_> {
 
     fn within(&self, module: Option<&str>) -> bool {
         self.module == module
+    }
+
+    fn reads_private(&self, d: &TypeDecl) -> bool {
+        d.private_to(self.module)
+    }
+
+    fn released(&self, d: &TypeDecl) -> bool {
+        self.types.released(d)
     }
 
     fn coerced(&self, from: &Type, to: &Type) {
@@ -3155,6 +3182,33 @@ fn lists(ty: &Type, n: &str, types: &dyn Decls, depth: usize) -> bool {
     }
 }
 
+/// Whether the shape of two record types says too little for one to stand for the other:
+/// the code being read may not build `to`, or may not read what `to` takes of `from`; or
+/// one declares its release, which the other would skip or run for a value it is not of.
+fn shut(from: &Type, to: &Type, types: &dyn Decls) -> bool {
+    let (f, t) = (decl_name(from), decl_name(to));
+    if f == t {
+        return false;
+    }
+    let of = |n: Option<&str>| {
+        (n.and_then(|n| types.decl(n))).filter(|d| matches!(d.base, Type::Record(_)))
+    };
+    let (f, t) = (of(f), of(t));
+    let owns = |d: Option<&TypeDecl>| d.is_some_and(|d| types.released(d) || d.library.is_some());
+    if owns(f) || owns(t) {
+        return true;
+    }
+    let hides = |d: &&TypeDecl| d.first_private_field().is_some() && !types.reads_private(d);
+    if t.is_some_and(|t| hides(&t)) {
+        return true;
+    }
+    f.filter(hides)
+        .is_some_and(|f| match &*resolved(to, types) {
+            Type::Record(fields) => fields.iter().any(|x| f.private_field(&x.name)),
+            _ => false,
+        })
+}
+
 const MAX_ASSIGNABLE_DEPTH: usize = 64;
 
 /// [`assignable`] with its descent depth, and `width` true at the top of a
@@ -3232,6 +3286,9 @@ fn assignable_d(from: &Type, to: &Type, width: bool, depth: usize, types: &dyn D
     }
     if let Some(base) = aliased(from, types) {
         return assignable_d(&base, to, width, depth + 1, types);
+    }
+    if shut(from, to, types) {
+        return false;
     }
     // A named type decays to its base scalar, and a refinement to its base.
     if let Type::Named(n) = from {
@@ -3313,6 +3370,9 @@ pub fn coercible(from: &Type, to: &Type, types: &dyn Decls) -> bool {
         return true;
     }
     if let Some(d) = decl_name(to).and_then(|n| types.decl(n)) {
+        if shut(from, to, types) {
+            return false;
+        }
         // No build checks a rule `proved` marks ([`TypeDecl::proved`]).
         if d.predicate.is_some() && !d.proved {
             return assignable(from, &resolved(to, types), types);

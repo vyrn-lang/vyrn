@@ -1,0 +1,8 @@
+a_shape_says_too_little_of_a_private_field.vyrn:23:17: `giveBack` argument 1 expects Permit, found Mine
+a_shape_says_too_little_of_a_private_field.vyrn:24:9: `named` declared Permit but initializer is Mine
+a_shape_says_too_little_of_a_private_field.vyrn:25:28: array elements must share a type: expected Mine, found Permit
+a_shape_says_too_little_of_a_private_field.vyrn:26:18: `part` argument 1 expects Pick<Permit, gate>, found Permit
+a_shape_says_too_little_of_a_private_field.vyrn:27:16: `id` argument 1 expects Id, found Door
+a_shape_says_too_little_of_a_private_field.vyrn:28:9: `opened` declared Door but initializer is Id
+a_shape_says_too_little_of_a_private_field.vyrn:31:12: `gate` argument 1 expects Mine, found Permit
+a_shape_says_too_little_of_a_private_field.vyrn:31:29: `secret` argument 1 expects Secret, found Held
