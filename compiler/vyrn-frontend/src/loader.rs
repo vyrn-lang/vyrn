@@ -4548,6 +4548,12 @@ impl Interface {
                 }
                 stateful.insert(f.name.to_string());
             }
+            // The link knows an import under the name its module gave it.
+            let renamed = (program.imports.iter().flat_map(|i| &i.names))
+                .filter(|n| n.alias.is_some() && names.contains(&n.local()))
+                .map(|n| n.original.as_str())
+                .collect::<Vec<_>>();
+            names.extend(renamed);
             let body = parsed.as_ref().or(f.body.written());
             names.extend(body.filter(|b| b.writes_await()).map(|_| GivenNames::AWAIT));
             names.sort_unstable();
