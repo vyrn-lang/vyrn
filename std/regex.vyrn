@@ -1884,15 +1884,19 @@ fn listAccepts(re: Program, list: Array<Int64>) -> Bool {
 /// Table entries one search may add beyond its first two states: 2 MB.
 let dfaCap = 262144
 
+/// The bytes the keys of one scan's states may take: 24 MB. A state of a pattern with
+/// large counts or many words holds thousands of pcs.
+let dfaKeys = 25165824
+
 /// One search's lazy DFA, and the marks both engines build pc sets with.
 ///
 /// A state is the offset of its row in `next`: the start state's row is at 0.
 /// A row holds `classCount` entries, and the table holds 256 entries past
 /// every row's offset, so a byte's class reads its row with no check.
 type Scan = {
-    // `sets[off / classCount]` holds the class and match pcs of the state at
-    // `off`, in the order a search prefers them.
-    sets: Array<Array<Int64>>,
+    // `sets[off / classCount]` is the key of the state at `off`: its class and match
+    // pcs in the order a search prefers them ([`keyOf`]).
+    sets: Array<String>,
     ids: Map<String, Int64>,
     // `next[off + k]` is the state after a byte of class `k`, or -256 until a
     // search first takes that edge. Every entry, -256 too, is at most the
@@ -1904,6 +1908,10 @@ type Scan = {
     // The state of the empty set, where every match has ended.
     dead: Int64,
     cap: Int64,
+    // The bytes the keys take in `sets` and in `ids`, against `dfaKeys`.
+    held: Int64,
+    // The offset the table was last emptied at ([`emptyScan`]).
+    emptied: Int64,
     mark: Array<Int64>,
     gen: Int64,
     // Whether a state drops each pc after its first match, the forward pass's
@@ -1916,30 +1924,65 @@ type Scan = {
     at: Int64,
 }
 
+/// The pcs `list` as a key: each in digits of 64, the lowest first, and the last one
+/// 64 above its value. Two or three bytes hold a pc, and every byte is ASCII.
+fn keyOf(list: Array<Int64>) -> String {
+    let mut out: Array<UInt8> = []
+    for pc in list {
+        let mut v = pc
+        while v >= 64 {
+            out.push(UInt8(v & 63))
+            v = v >> 6
+        }
+        out.push(UInt8((v & 63) | 64))
+    }
+    return String.fromBytesOr(out, "")
+}
+
+/// The pcs of the key `key`.
+fn pcsOf(key: String) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    let mut v = 0
+    let mut shift = 0
+    for i in 0..key.byteLength {
+        let c = Int64(key[i])
+        v = v | ((c & 63) << shift)
+        shift = shift + 6
+        if c >= 64 {
+            out.push(v)
+            v = 0
+            shift = 0
+        }
+    }
+    return out
+}
+
 /// The state of the class and match pcs `list`, added if it is new, or -1 when a new
-/// state would pass the cap.
+/// state would pass a cap. The keys of the first three always fit, so an
+/// emptied table takes the state it was emptied for.
 fn intern(re: Program, list: Array<Int64>, sc: modify Scan) -> Int64 {
     let mut set: Array<Int64> = []
-    let mut key = ""
     let mut accepts = false
     let mut k = 0
     while k < list.length && !(accepts && sc.first) {
         let pc = list[k]
         set.push(pc)
-        key = key + "\{pc},"
         accepts = accepts || pc >= 0 && pc < re.op.length && re.op[pc] == opMatch
         k = k + 1
     }
+    let key = keyOf(set)
     if let Some(off) = sc.ids[key] {
         return off
     }
-    if sc.next.length + re.classCount > sc.cap {
+    if sc.next.length + re.classCount > sc.cap
+            || sc.sets.length > 2 && sc.held + 2 * key.byteLength > dfaKeys {
         return 0 - 1
     }
+    sc.held = sc.held + 2 * key.byteLength
     // The new row starts where the last 256 entries do.
     let off = sc.next.length - 256
-    sc.ids[key] = off
-    sc.sets.push(set)
+    sc.ids[key.copy()] = off
+    sc.sets.push(key)
     let mut j = 0
     while j < re.classCount {
         sc.next.push(0 - 256)
@@ -1966,12 +2009,27 @@ fn newScan(re: Program, cap: Int64, first: Bool, bits: consume Array<Bool>) -> S
         accepts: [],
         dead: 0,
         cap: 256 + 2 * re.classCount + cap,
+        held: 0,
+        emptied: 0,
         mark: mark,
         gen: 1,
         first: first,
         bits: bits,
         at: 0,
     }
+    emptyScan(re, sc)
+    return sc
+}
+
+/// Drops every state of `sc` but the start and the dead one, whose rows stand where
+/// they stood.
+fn emptyScan(re: Program, sc: modify Scan) {
+    sc.sets = []
+    sc.ids = [:]
+    sc.next = []
+    sc.accepts = []
+    sc.held = 0
+    sc.gen = sc.gen + 1
     // The 256 entries past the start state's row, which `intern` makes first.
     while sc.next.length < 256 {
         sc.next.push(0 - 256)
@@ -1981,12 +2039,17 @@ fn newScan(re: Program, cap: Int64, first: Bool, bits: consume Array<Bool>) -> S
     addThread(re, start, sc, re.start)
     intern(re, start, sc)
     sc.dead = intern(re, [], sc)
-    return sc
 }
 
-/// The state after the state `s` takes byte `c`, built on first use, or -1 when the
-/// table is full. A walk reads a built edge itself and calls this on a miss.
-fn stepState(re: Program, s: Int64, c: Int64, sc: modify Scan) -> Int64 {
+/// The bytes a walk takes for each state it builds if the table is worth emptying once
+/// full. A walk that builds a state for fewer steps the pcs instead, which costs less
+/// than a state for each byte.
+let bytesPerState = 3
+
+/// The state after the state `s` takes byte `c` at offset `at`, built on first use, or
+/// -1 when the table is full and was filled too fast to empty it: then `s` stands. A
+/// walk reads a built edge itself and calls this on a miss.
+fn stepState(re: Program, s: Int64, c: Int64, sc: modify Scan, at: Int64) -> Int64 {
     let edge = s + Int64(re.classOf[c])
     let t = sc.next[edge]
     if t >= 0 {
@@ -1994,13 +2057,17 @@ fn stepState(re: Program, s: Int64, c: Int64, sc: modify Scan) -> Int64 {
     }
     sc.gen = sc.gen + 1
     let mut scratch: Array<Int64> = []
-    let set = s / re.classCount
-    let mut j = 0
-    while j < sc.sets[set].length {
-        addThread(re, scratch, sc, follow(re, sc.sets[set][j], c))
-        j = j + 1
+    for pc in pcsOf(sc.sets[s / re.classCount]) {
+        addThread(re, scratch, sc, follow(re, pc, c))
     }
-    let u = intern(re, scratch, sc)
+    let mut u = intern(re, scratch, sc)
+    let walked = if at > sc.emptied { at - sc.emptied } else { sc.emptied - at }
+    if u < 0 && sc.sets.length > 2 && walked >= bytesPerState * sc.sets.length {
+        emptyScan(re, sc)
+        sc.emptied = at
+        // No edge leads here: the row of `s` is gone.
+        return intern(re, scratch, sc)
+    }
     // A state is 256 entries before the table's end; the walk cannot see that
     // through `ids`, so the test states it.
     if u < 0 || u > sc.next.length - 256 {
@@ -2026,10 +2093,10 @@ fn matchEnd(
         let c = Int64(hay[i])
         let mut t = sc.next[s + Int64(re.classOf[c])]
         if t < 0 {
-            t = stepState(re, s, c, sc)
+            t = stepState(re, s, c, sc, i)
             if t < 0 || t > sc.next.length - 256 {
                 // The table is full: step the state's pcs from here on.
-                return listEnd(re, hay, i, joinHoles(sc.sets[s / re.classCount], []), sc, end)
+                return listEnd(re, hay, i, pcsOf(sc.sets[s / re.classCount]), sc, end)
             }
         }
         if t == dead {
@@ -2062,14 +2129,14 @@ fn matchStart(
         let c = Int64(hay[i - 1])
         let mut t = sc.next[s + Int64(rev.classOf[c])]
         if t < 0 {
-            t = stepState(rev, s, c, sc)
+            t = stepState(rev, s, c, sc, i)
             if t < 0 || t > sc.next.length - 256 {
                 return listStart(
                     rev,
                     hay,
                     from,
                     i,
-                    joinHoles(sc.sets[s / rev.classCount], []),
+                    pcsOf(sc.sets[s / rev.classCount]),
                     sc,
                     at,
                 )
@@ -3542,6 +3609,24 @@ test "a search finds the match a backtracking search finds from each offset" {
         }
         round = round + 1
     }
+}
+
+test "the states of a search take a bounded memory" {
+    // A state of this pattern holds about 4,000 pcs, and each byte makes a new one.
+    let re = rxOf("[ab]*a(?:[ab]{200}){40}c")
+    let mut seed = 3
+    let mut hay = ""
+    while hay.byteLength < 7000 {
+        hay = hay + (if draw(seed, 2) == 0 { "a" } else { "b" })
+    }
+    let raw = bytes(hay)
+    let mut se = newSearch(re, raw, dfaCap)
+    assert(nextMatch(re, raw, 0, se) == None)
+    let mut held = 0
+    for key in se.fwd.sets {
+        held = held + 2 * key.byteLength
+    }
+    assert(held > dfaKeys / 2 && held <= dfaKeys)
 }
 
 /// The offsets `spans` holds, joined by commas.
