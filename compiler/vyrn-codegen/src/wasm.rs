@@ -1466,6 +1466,8 @@ pub struct Frame {
     instrument_all: bool,
     /// The source and destination locals of a word copy ([`Frame::copy`]), taken at the first.
     copy_tmp: Option<(u32, u32)>,
+    /// Each [`Frame::mirror`]: a local, the local of an address, and the store there.
+    mirrors: Vec<(u32, u32, Instruction<'static>)>,
     /// Each [`Frame::hole`] not yet filled: its position in `body` and its id.
     holes: Vec<(usize, u32)>,
     /// Each [`Frame::room_of`]: its position in `body` and its function.
@@ -1511,6 +1513,7 @@ impl Frame {
             instrument: Vec::new(),
             instrument_all: false,
             copy_tmp: None,
+            mirrors: Vec::new(),
             holes: Vec::new(),
             rooms: Vec::new(),
             heap: false,
@@ -1575,7 +1578,24 @@ impl Frame {
     /// and leaks the frame; branch to the outermost block instead.
     pub fn ins(&mut self, i: &Instruction<'static>) -> &mut Self {
         self.body.push(i.clone());
+        if let Instruction::LocalSet(l) | Instruction::LocalTee(l) = i {
+            if let Some((_, at, store)) = self.mirrors.iter().find(|m| m.0 == *l) {
+                let store = store.clone();
+                (self.body).extend([Instruction::LocalGet(*at), Instruction::LocalGet(*l), store]);
+            }
+        }
         self
+    }
+
+    /// From here on, each write of the local `l` also runs `store` to the address in the local
+    /// `at`. So the memory there is right at any moment the program may stop.
+    pub fn mirror(&mut self, l: u32, at: u32, store: Instruction<'static>) {
+        self.mirrors.push((l, at, store));
+    }
+
+    /// The local of the address that [`Frame::mirror`] keeps equal to `l`.
+    pub fn mirrored(&self, l: u32) -> Option<u32> {
+        self.mirrors.iter().find(|m| m.0 == l).map(|m| m.1)
     }
 
     /// Returns the instruction count, to hand [`Frame::rewind`] later.

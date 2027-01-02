@@ -641,6 +641,89 @@ import { Request, Response } from "std/http"
     }
 }
 
+/// A server keeps its instance after a trap. A function that had module state as a `modify`
+/// argument and moved its block leaves the new block there, so the next request reads what the
+/// failed one wrote, not freed memory.
+#[test]
+fn a_trap_in_a_function_that_grows_module_state_leaves_it_whole() {
+    let src = r#"
+type Box = { items: Array<Int64>, n: Int64 }
+
+let mut xs: Array<Int64> = []
+let mut box: Box = Box { items: [], n: 0 }
+let mut names: Map<String, Int64> = [:]
+let mut rows: Array<Array<Int64>> = []
+
+fn checked(n: Int64) -> Int64 {
+    if n == 13 { panic("thirteen") }
+    return n
+}
+
+fn grow(v: modify Array<Int64>) {
+    for i in 0..30 { v.push(checked(i)) }
+}
+
+fn pass(v: modify Array<Int64>) { grow(v) }
+
+fn growMap(m: modify Map<String, Int64>) {
+    for i in 0..30 { m["key \{i}"] = checked(i) }
+}
+
+fn sum(v: Array<Int64>) -> Int64 {
+    let mut s = 0
+    for x in v { s += x }
+    return s
+}
+
+fn handle(req: Request) -> Response {
+    match req.path {
+        "/fill" => {
+            xs = [100, 200]
+            box = Box { items: [100, 200], n: 0 }
+            names = ["a": 100, "b": 200]
+            rows = [[1], [100, 200]]
+        }
+        "/array" => { grow(xs) }
+        "/passed" => { pass(xs) }
+        "/field" => { pass(box.items) }
+        "/element" => { pass(rows[1]) }
+        "/map" => { growMap(names) }
+        _ => {
+            // Blocks of every size a freed one could have, so a stale pointer reads these.
+            let mut all: Array<Array<Int64>> = []
+            for i in 0..60 {
+                let mut a: Array<Int64> = []
+                for j in 0..i { a.push(7777) }
+                all.push(a)
+            }
+        }
+    }
+    let mut m = 0
+    for k in names { m += names[k] ?? 0 }
+    let arrays = "\{sum(xs)} \{sum(box.items)} \{sum(rows[1])}"
+    return Response.text(200, "text/plain", "\{arrays} \{m}")
+}
+import { panic } from "std/assert"
+import { Request, Response } from "std/http"
+"#;
+    for s in servers(src) {
+        for (path, left) in [
+            ("/array", "378 300 300 300"),
+            ("/passed", "378 300 300 300"),
+            ("/field", "300 378 300 300"),
+            ("/element", "300 300 378 300"),
+            ("/map", "300 300 300 378"),
+        ] {
+            assert_eq!(get(s.server.port, "/fill").1, "300 300 300 300");
+            let (status, _) = get(s.server.port, path);
+            assert_eq!(status, "HTTP/1.1 500 Internal Server Error", "{path}");
+            for _ in 0..3 {
+                assert_eq!(get(s.server.port, "/state").1, left, "{path}");
+            }
+        }
+    }
+}
+
 #[test]
 fn garbage_request_yields_400_without_reaching_vyrn() {
     let s = start_server();

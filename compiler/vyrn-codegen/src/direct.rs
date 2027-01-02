@@ -3962,7 +3962,8 @@ fn lower_body(
     // host and a generator's driver pass their own out-pointer, so an `export` or `gen` function
     // with an aggregate result copies it. Otherwise
     // the prologue copies the parameter into a slot of its own. A `modify` parameter that is one
-    // word is loaded into a local here and stored back at the epilogue.
+    // word is loaded into a local here. One that owns heap is stored back at each write
+    // ([`Frame::mirror`]), any other at the epilogue.
     let stores = match core.as_ref().and_then(|c| cx.world.state_use(c.id?)) {
         _ if cx.aliasing.is_empty() => false,
         // A frame the effect judgment did not answer for may do anything.
@@ -4005,7 +4006,12 @@ fn lower_body(
             b.ins(&Instruction::LocalGet(local));
             b.ins(&cx.load(&p.ty, 0));
             b.ins(&Instruction::LocalSet(own));
-            copy_out.push((local, own, p.ty.clone()));
+            // A program that serves runs on after a trap. An array or map whose block moved must
+            // not leave its old block in the caller's place then.
+            match cx_fn.owns_heap(&p.ty) {
+                true => b.mirror(own, local, cx.store(&p.ty, 0)),
+                false => copy_out.push((local, own, p.ty.clone())),
+            }
             Place::Local(own)
         } else {
             match &r {
@@ -7255,18 +7261,23 @@ impl<'p> Fn_<'_, 'p> {
     }
 
     /// Spills the scalar in local `l` to a slot and pushes its address for a `modify`
-    /// parameter. [`reload`] writes it back into `l` after the call.
+    /// parameter. [`reload`] writes it back into `l` after the call. A `modify` parameter of this
+    /// body whose place holds the same value passes that place on.
     fn spill(&self, b: &mut Frame, l: u32, ty: &Type, line: usize) -> Result<Spill, String> {
         let Repr::Scalar(_) = self.cx.repr(ty, line)? else {
             return unsupported("a `modify` argument in a local", line);
         };
+        if let Some(at) = b.mirrored(l) {
+            b.ins(&Instruction::LocalGet(at));
+            return Ok((l, at, self.cx.load(ty, 0)));
+        }
         let l2 = self.cx.layout(ty, line)?;
         let off = b.alloc(l2.size, l2.align);
         b.ins(&Instruction::LocalGet(b.base()));
         b.ins(&Instruction::LocalGet(l));
         b.ins(&self.cx.store(ty, off));
         b.slot(off);
-        Ok((l, self.cx.load(ty, off)))
+        Ok((l, b.base(), self.cx.load(ty, off)))
     }
 
     /// The line of this body's lambda literal under a closure row's key
@@ -12547,14 +12558,14 @@ fn cmp_i32(op: BinOp) -> Option<Instruction<'static>> {
     )
 }
 
-/// A scalar spilled for a `modify` call: its local and the load of its slot from the frame
-/// base ([`Fn_::spill`]).
-type Spill = (u32, Instruction<'static>);
+/// A scalar spilled for a `modify` call: its local, the local of an address and the load of its
+/// slot from there ([`Fn_::spill`]).
+type Spill = (u32, u32, Instruction<'static>);
 
 /// Write each spilled scalar back into its local after the call.
 fn reload(b: &mut Frame, spilled: &[Spill]) {
-    for (l, load) in spilled {
-        b.ins(&Instruction::LocalGet(b.base()));
+    for (l, at, load) in spilled {
+        b.ins(&Instruction::LocalGet(*at));
         b.ins(load);
         b.ins(&Instruction::LocalSet(*l));
     }
