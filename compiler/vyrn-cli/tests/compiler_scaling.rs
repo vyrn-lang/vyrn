@@ -429,6 +429,36 @@ fn main() -> Int64 {{
     }
     s.push_str("    return s\n}\nfn main() -> Int64 { return f([1, 2], 0) }\n");
     out.push(("checks that stay", s));
+
+    // Loops inside each other, each bound checked by the innermost body. Each loop is a round of
+    // the one around it, and the proof reads each loop's counter at each, so these are the
+    // fourth root of `n`.
+    let deep = (1.5 * (n as f64).powf(0.25)) as usize;
+    let mut s = String::from("fn f(xs: Array<Int64>) -> Int64 {\n    let mut s = 0\n");
+    for i in 0..deep {
+        writeln!(s, "let mut i{i} = 0\nwhile i{i} < xs.length {{").unwrap();
+    }
+    for i in 0..deep {
+        writeln!(s, "s = s + xs[i{i}]").unwrap();
+    }
+    for i in (0..deep).rev() {
+        writeln!(s, "i{i} = i{i} + 1\n}}").unwrap();
+    }
+    s.push_str("    return s\n}\nfn main() -> Int64 { return f([1, 2]) }\n");
+    out.push(("loops inside each other", s));
+
+    // A union of `n` texts, each used once.
+    let texts: Vec<String> = (0..n).map(|i| format!("\"key{i}\"")).collect();
+    let mut s = format!(
+        "type T = {}\nfn f(t: T) -> Int64 {{ return t.byteLength }}\n\
+         fn main() -> Int64 {{\n    let mut s = 0\n",
+        texts.join(" | ")
+    );
+    for t in &texts {
+        writeln!(s, "    s = s + f({t})").unwrap();
+    }
+    s.push_str("    return s\n}\n");
+    out.push(("a union of texts", s));
     out
 }
 
