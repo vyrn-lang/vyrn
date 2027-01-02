@@ -21,7 +21,7 @@
 import { Duration } from "std/time/duration"
 import { panic } from "std/assert"
 import { Handle, Slots } from "std/collections/slots"
-import { Bell, runningTask, sleep } from "std/task"
+import { Bell, runningTask, sleep, timeout } from "std/task"
 import { Request } from "std/http"
 import {
     CloseCode, closeFrame, inbound, messageFrames, messageLimit, part, pingFrame, pongFrame,
@@ -50,8 +50,8 @@ export type WebSocket = { line: Handle<Line> }
 /// What a socket holds between the task that reads it, the task that writes it
 /// and the tasks that talk.
 type Line = {
-    // The first message of its inbox that nobody took, and the bytes of all
-    // that nobody did.
+    // The first message of its inbox that nobody took, and what all that nobody
+    // did take (`sizeOf`).
     taken: Int64,
     unread: Int64,
     // The opcode of the message whose last frame did not come, 0 for none.
@@ -104,8 +104,8 @@ type Opening = { task: Int64, talk: Talk, request: Request, params: Map<String, 
 
 let mut openings: Array<Opening> = []
 
-/// The bytes that wait on one socket before `send` waits, and before a client
-/// that sends more is not read.
+/// The bytes of memory that wait on one socket before `send` waits, and before a
+/// client that sends more is not read.
 fn enough() -> Int64 {
     return 1048576
 }
@@ -246,8 +246,10 @@ fn spread(topic: String, m: SocketMessage, but: Option<Handle<Line>>) -> Int64 {
     return n
 }
 
+/// The memory a message takes until somebody reads it: its bytes, and 64 for
+/// its record and its place in the inbox, which an empty one has too.
 fn sizeOf(m: SocketMessage) -> Int64 {
-    return match m {
+    return 64 + match m {
         TextMessage(t) => t.byteLength,
         BytesMessage(b) => b.length,
     }
@@ -526,7 +528,6 @@ fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) 
     let whole = halves.replace(h.slot, [])
     let text = lines[h].kind == 1
     lines[h].kind = 0
-    let size = whole.length
     if text {
         match stringFromBytes(whole) {
             Ok(s) => inboxes[h.slot].push(TextMessage { text: s }),
@@ -538,7 +539,7 @@ fn takeFrame(h: Handle<Line>, opcode: UInt8, last: Bool, payload: Array<UInt8>) 
     } else {
         inboxes[h.slot].push(BytesMessage { bytes: whole })
     }
-    lines[h].unread = lines[h].unread + size
+    lines[h].unread = lines[h].unread + sizeOf(inboxes[h.slot][inboxes[h.slot].length - 1])
     lines[h].inward.ring()
 }
 
@@ -701,5 +702,15 @@ test "a client that reads nothing has one pong waiting, whatever it asks" {
         await socketHears(w, sent(137, "\{i % 10}"))
     }
     assertEq(await socketSays(w) ?? [], [138, 1, '9'])
+    socketEnd(w)
+}
+
+test "a client that sends empty messages nobody reads is not read on" {
+    let w = socketBegin(0, true)
+    let mut b: Array<UInt8> = []
+    for _ in 0..20000 {
+        b.append(sent(129, ""))
+    }
+    assert(isNone(await timeout(Duration.millis(20), fork socketHears(w, b))))
     socketEnd(w)
 }
