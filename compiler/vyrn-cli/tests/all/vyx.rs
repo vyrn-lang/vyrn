@@ -2585,7 +2585,7 @@ fn a_table_names_itself_its_columns_and_its_rows() {
         "uikittable",
         "std/uikit",
         "import { TableRow } from \"std/uikit\"",
-        r#"<Table caption="Plans" :columns='["Plan", "Seats"]' :rows='[TableRow { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
+        r#"<Table caption="Plans" :columns='["Plan", "Plan"]' :rows='[TableRow { id: "f", cells: ["Free", "1"] }]'/><Progress label="Up" :value="Some(140)"/><Avatar name="Ada Lovelace"/>"#,
     );
     assert!(ok, "{out}");
     for part in [
@@ -2597,6 +2597,10 @@ fn a_table_names_itself_its_columns_and_its_rows() {
     ] {
         assert!(out.contains(part), "no {part} in {out}");
     }
+    assert!(
+        !out.contains(r#"data-key="Plan""#),
+        "two columns of one key in {out}"
+    );
 }
 
 #[test]

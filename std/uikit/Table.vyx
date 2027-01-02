@@ -15,7 +15,7 @@ props {
 <template>
 <div class="frame" role="region" tabindex="0" :aria-label="caption"><table class="table">
 <caption>{{ caption }}</caption>
-<thead><tr><th v-for="c in columns" :key="c" scope="col">{{ c }}</th></tr></thead>
+<thead><tr><th v-for="i in 0..columns.length" :key="i" scope="col">{{ columns[i] }}</th></tr></thead>
 <tbody><tr v-for="r in rows" :key="r.id"><th scope="row">{{ headOf(r) }}</th><td v-for="c in cellsOf(r)" :key="c.at">{{ c.text }}</td></tr></tbody>
 </table></div>
 </template>
