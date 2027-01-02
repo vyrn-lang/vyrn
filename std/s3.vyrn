@@ -496,11 +496,15 @@ fn plain(s: String) -> String {
         .replace("&amp;", "&")
 }
 
-/// The region that the store names for the bucket, or "". A signature is valid for
-/// one host and one region, so a request is not sent on to another.
-fn regionIn(r: Response, xml: String) -> String {
+/// The region that the store names because the request went to another, or "". A
+/// signature is valid for one host and one region, so a request is not sent on.
+fn regionIn(r: Response, xml: String, code: String) -> String {
     let moved = r.status == 301 || r.status == 302 || r.status == 307 || r.status == 308
-    let named = if moved { headerIn(r, "x-amz-bucket-region") } else { "" }
+    // MinIO names its region in every refusal.
+    if !moved && code != "AuthorizationHeaderMalformed" {
+        return ""
+    }
+    let named = headerIn(r, "x-amz-bucket-region")
     return if named == "" { plain(inside(xml, "Region")) } else { named }
 }
 
@@ -508,7 +512,7 @@ fn regionIn(r: Response, xml: String) -> String {
 fn refusal(r: Response) -> S3Refused {
     let xml = String.fromBytesOr(r.body, "")
     let code = plain(inside(xml, "Code"))
-    let zone = regionIn(r, xml)
+    let zone = regionIn(r, xml, code)
     if zone != "" {
         return S3Refused {
             status: r.status,
@@ -684,6 +688,12 @@ test "a listing and a refusal are read" {
     )
     let wrong: S3Error = refusal(w)
     assertEq(wrong.toString(), "\{elsewhere} (400 AuthorizationHeaderMalformed)")
+    let denied: S3Error = refusal(Response.text(
+        403,
+        "application/xml",
+        "<Error><Code>AccessDenied</Code><Message>No</Message><Region>eu-west-1</Region></Error>",
+    ))
+    assertEq(denied.toString(), "No (403 AccessDenied)")
 }
 
 test "the time of a signature has no part of a second" {
