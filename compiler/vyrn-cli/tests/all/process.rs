@@ -275,3 +275,38 @@ fn main() -> Int64 {
         assert_eq!(norm(&out.expect("run it").stdout), "ours\n");
     }
 }
+
+/// Commands that the system has no thread for wait for one that is free; the program goes on.
+/// The limits leave room for about twenty threads of a native program.
+#[cfg(target_os = "linux")]
+#[test]
+fn more_commands_than_threads_end_no_program() {
+    let _end = deadline("more_commands_than_threads", 120);
+    let dir = scratch("manycommands");
+    let src = r#"import { print } from "std/io"
+import { Command, CommandError, CommandOutput, runCommand } from "std/process"
+import { joinAll } from "std/task"
+
+fn main() -> Int64 {
+    let mut all: Array<Task<Result<CommandOutput, CommandError>>> = []
+    for i in 0..100 {
+        all.push(fork runCommand(Command.of("sleep", ["0.1"])))
+    }
+    let got = await joinAll(all)
+    print("\{got.length}")
+    return 0
+}
+"#;
+    std::fs::write(dir.join("many.vyrn"), src).expect("write the program");
+    let exe = dir.join("many.exe");
+    hosts(&dir, "many.vyrn", &exe);
+    let out = Command::new("sh")
+        .args(["-c", "ulimit -s 2000000; ulimit -v 60000000; exec \"$0\""])
+        .arg(&exe)
+        .output()
+        .expect("run it");
+    assert_eq!(
+        (norm(&out.stdout), norm(&out.stderr)),
+        ("100\n".into(), String::new())
+    );
+}

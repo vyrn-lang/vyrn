@@ -20,6 +20,7 @@ pub struct Net {
     /// Each operation in flight by its id, which counts up, so in start order:
     /// what reaches its thread, for one that has a thread.
     flying: BTreeMap<i64, Option<Arc<Abort>>>,
+    todo: Arc<Mutex<Todo>>,
     /// The operations that wait for a socket. Row `k + 1` of `watched` is what
     /// the operation at `k` waits for; row 0 is the waker's.
     parked: Vec<Parked>,
@@ -117,6 +118,14 @@ impl Bell {
 /// An operation that blocks, to run on a thread of its own.
 pub type Job = Box<dyn FnOnce(&Abort) -> Vec<u8> + Send>;
 
+/// The operations that block and that no thread took yet, and how many threads will look
+/// for one: a thread ends only where it finds none.
+#[derive(Default)]
+struct Todo {
+    jobs: VecDeque<(i64, Arc<Abort>, Job)>,
+    threads: usize,
+}
+
 impl Net {
     /// How many replies are delivered, beside those the last look at the sockets
     /// found, before the next one while more replies are there: operations that
@@ -135,6 +144,7 @@ impl Net {
             post,
             rx,
             flying: BTreeMap::new(),
+            todo: Arc::default(),
             parked: Vec::new(),
             watched: Vec::new(),
             held: VecDeque::new(),
@@ -234,17 +244,37 @@ impl Net {
         self.parked.swap_remove(k)
     }
 
-    /// Runs `job` as operation `id` on a thread of its own.
+    /// Runs `job` as operation `id` on a new thread, or on the next one that is free where
+    /// the system gives no more.
     fn run(&mut self, id: i64, job: Job) {
         let abort = Arc::new(Abort::default());
         self.flying.insert(id, Some(Arc::clone(&abort)));
-        let post = self.post.clone();
-        std::thread::spawn(move || {
+        {
+            let mut all = vyrn_frontend::session::locked(&self.todo);
+            all.jobs.push_back((id, abort, job));
+            all.threads += 1;
+        }
+        let (post, todo) = (self.post.clone(), Arc::clone(&self.todo));
+        let work = move || loop {
+            let next = {
+                let mut all = vyrn_frontend::session::locked(&todo);
+                let next = all.jobs.pop_front();
+                if next.is_none() {
+                    all.threads -= 1;
+                }
+                next
+            };
+            let Some((id, abort, job)) = next else { return };
             let reply = job(&abort);
             if !abort.cancelled() {
                 post.send(id, reply);
             }
-        });
+        };
+        if let Err(e) = std::thread::Builder::new().spawn(work) {
+            let mut all = vyrn_frontend::session::locked(&self.todo);
+            all.threads -= 1;
+            assert!(all.threads > 0, "no thread for an operation: {e}");
+        }
     }
 
     /// Whether an operation waits for a socket.
