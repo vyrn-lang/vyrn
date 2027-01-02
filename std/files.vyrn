@@ -36,8 +36,9 @@ export type NotText = { export path: String }
 /// `path` is on another device than the file to rename.
 export type AcrossDevices = { export path: String }
 
-/// Anything else: the disk is full, a directory is where a file has to be, or a
-/// directory to remove is not empty. `act` is what failed, such as `read`.
+/// Anything else: the disk is full, a file to read has 1 GiB or more, a directory is
+/// where a file has to be, or a directory to remove is not empty. `act` is what failed,
+/// such as `read`.
 export type FileFault = { export path: String, export act: String }
 
 /// Why a file or a directory could not be used. It prints as a sentence that

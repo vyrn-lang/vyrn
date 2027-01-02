@@ -1695,7 +1695,8 @@ export fn openAt(path: Addr, oflags: Int32, rights: Int64, fdFlags: Int32) -> In
 /// `read_all`: the whole descriptor as the block of an `Array<UInt8>` with
 /// `cap == len`, its length also in `Heap.slurped`; 0 on a read error, the
 /// block freed and the errno in `Heap.slurped`. A read loop, so a pipe reads like a file; 1,024 bytes, then
-/// doubling.
+/// doubling up to 1 GiB. `malloc` gives no block for twice that, so a longer file is
+/// `nomem` (48) and not the end of the program.
 fn readAll(fd: Int32) -> Addr {
     let base = heapBase()
     let iov = partAt(base, "Heap.scratch")
@@ -1704,8 +1705,12 @@ fn readAll(fd: Int32) -> Addr {
     let mut len: Addr = 0
     while true {
         if UAddr(len) >= UAddr(cap) {
-            // In 64 bits: doubling 2 GiB is 0 in an `Int32`.
-            let nb = malloc(Int64(UAddr(cap)) * 2 + 16)
+            if cap == 1073741824 {
+                free(buf)
+                store32At(base, "Heap.slurped", 48)
+                return 0
+            }
+            let nb = malloc(Int64(cap) * 2 + 16)
             cap = cap << 1
             copy(nb + 16, buf + 16, len)
             free(buf)

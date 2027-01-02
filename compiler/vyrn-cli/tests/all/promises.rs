@@ -91,6 +91,30 @@ fn main() -> Int64 {
     }
 }
 
+/// A file too long for a String or an array is an `Err`, and the program goes on. The file
+/// has no content on the disk.
+#[cfg(unix)]
+#[test]
+fn a_file_that_does_not_fit_is_an_error() {
+    let _end = deadline("a_file_that_does_not_fit_is_an_error", 120);
+    let dir = scratch("hugefile");
+    let huge = std::fs::File::create(dir.join("huge.bin")).unwrap();
+    huge.set_len(1 << 30).unwrap();
+    let src = r#"import { readFileBytes } from "std/files"
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(match readFileBytes("huge.bin") {
+        Ok(b) => "\{b.length}",
+        Err(why) => "\{why}",
+    })
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        assert_eq!(said(&mut c), "cannot read `huge.bin`\n");
+    }
+}
+
 /// A program with no file descriptor left still gets random bytes.
 #[cfg(target_os = "linux")]
 #[test]
