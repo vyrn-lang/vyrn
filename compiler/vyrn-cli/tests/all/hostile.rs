@@ -668,7 +668,7 @@ fn apart(n: Int64) -> String {
             ("a class of many ranges", r#""[" + apart(n / 16) + "]""#),
             ("groups", r#""(a)".repeat(n / 12)"#),
         ],
-        "(match Regex.compile(text) { Ok(re) => re.count(\"a\"), Err(w) => 0 })",
+        "(match Regex.compile(text) { Ok(re) => 1 + re.count(\"a\"), Err(w) => 0 })",
     );
 }
 

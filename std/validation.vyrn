@@ -152,7 +152,7 @@ export fn mostIssues() -> Int64 {
 
 /// Puts `place` before the path of each rule in `out` from `start` on. So a map builds
 /// no path for an entry that reports nothing.
-export fn under(out: modify Array<RuleCheck>, start: Int64, place: String) -> Unit {
+export fn putUnder(out: modify Array<RuleCheck>, start: Int64, place: String) -> Unit {
     for i in start..out.length {
         let below = out[i].path.copy()
         out[i].path = if below.startsWith("[") { place + below } else if below == "" {
@@ -366,7 +366,7 @@ gen fn checkBody(t: TypeArg, i: Int64) -> Code {
                         }
                     }
                     if out.length > start {
-                        VyrnVd_under(out, start, VyrnVd_keyPath(path, \{key}))
+                        VyrnVd_putUnder(out, start, VyrnVd_keyPath(path, \{key}))
                     }
                 }
             }
@@ -666,7 +666,7 @@ test "a place goes before the paths of its rules" {
     for path in ["first", "", "[3]", "a.b"] {
         pushCheck(out, path, "R", [:], 2)
     }
-    under(out, 1, "m")
+    putUnder(out, 1, "m")
     assertEq(String.join(out.map(c -> c.path.copy()), " "), "first m m[3] m.a.b")
 }
 
