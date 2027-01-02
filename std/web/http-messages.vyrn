@@ -192,9 +192,11 @@ fn headOf(text: String, end: Int64) -> Result<RequestHead, Refused> {
             || !text.substring(second + 1, top).startsWith("HTTP/") {
         return Err(malformed())
     }
-    // No control character stands in the line (RFC 9112, section 3).
+    // No control character stands in the line (RFC 9112, section 3): the access line shows
+    // it, and a terminal takes U+009B for the start of a command.
     for i in 0..second {
-        if text[i] < ' ' || text[i] == 127 {
+        let c1 = text[i] == 0xC2 && i + 1 < second && text[i + 1] < 0xA0
+        if text[i] < ' ' || text[i] == 127 || c1 {
             return Err(malformed())
         }
     }
@@ -701,6 +703,13 @@ test "a target is a path and the query after its first question mark" {
     assertEq(split("http://A.example:80/%61?b"), "/a b")
     assertEq(split("HTTPS://a.example?b/c"), "/ b/c")
     assertEq(split("http://a.example"), "/ ")
+}
+
+test "a target holds no control character of any kind" {
+    for c in ["\u{1b}", "\u{7f}", "\u{80}", "\u{9b}2J", "\u{9f}"] {
+        assertEq(refusal("GET /a\{c} HTTP/1.0"), 400)
+    }
+    assertEq(refusal("GET /a\u{a0}\u{e9} HTTP/1.0"), 0)
 }
 
 test "a header line that is no UTF-8 is Latin-1" {
