@@ -939,6 +939,22 @@ impl Lay<'_> {
         w
     }
 
+    /// The last of `ends`, in order, that the line from `s` may end before.
+    fn last_fit(&self, s: usize, ends: &[usize], depth: u16) -> Option<usize> {
+        let (mut w, mut at, mut fit) = (u32::from(depth) * self.style.indent, s, None);
+        for &e in ends {
+            while at < e && !(at > s && self.items[at].kind == Kind::Comment) {
+                w += self.cost(at, at > s);
+                at += 1;
+            }
+            if w > self.style.width {
+                break;
+            }
+            fit = Some(e);
+        }
+        fit
+    }
+
     fn cost(&self, i: usize, spaced: bool) -> u32 {
         self.width[i]
             + u32::from(spaced && self.space[i] && self.width[i] > 0)
@@ -970,15 +986,8 @@ impl Lay<'_> {
             .collect();
         if !elements.is_empty() {
             if self.fills(home) {
-                let room = self.style.width;
-                let mut fit = None;
-                for &i in &elements {
-                    if self.measure(s, i, depth) <= room {
-                        fit = Some(i);
-                    }
-                }
-                let i = fit.unwrap_or(elements[0]);
-                self.brk(i);
+                let fit = self.last_fit(s, &elements, depth);
+                self.brk(fit.unwrap_or(elements[0]));
             } else {
                 elements.iter().for_each(|&i| self.brk(i));
                 if home != NONE {
@@ -1070,9 +1079,7 @@ impl Lay<'_> {
             if let Some(i) = ops.iter().copied().find(|&j| !self.shares(j)) {
                 self.spread(i, l);
             } else {
-                let fit = (ops.iter().copied())
-                    .filter(|&j| self.measure(s, j, depth) <= self.style.width)
-                    .last();
+                let fit = self.last_fit(s, &ops, depth);
                 self.spread(fit.unwrap_or(ops[0]), l);
             }
             return true;
@@ -1114,9 +1121,7 @@ impl Lay<'_> {
             })
             .collect();
         if !bound.is_empty() {
-            let fit = (bound.iter().copied())
-                .filter(|&i| self.measure(s, i, depth) <= self.style.width)
-                .last();
+            let fit = self.last_fit(s, &bound, depth);
             self.brk(fit.unwrap_or(bound[0]));
             return true;
         }
