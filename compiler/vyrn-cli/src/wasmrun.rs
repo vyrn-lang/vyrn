@@ -586,7 +586,10 @@ fn guarded(
         }
         let mut host = [Val::I64(0)];
         if let Some(trapped) = inst.get_func(&mut *store, TRAPPED) {
-            let _ = enter(&mut *store, trapped, &[], &mut host);
+            // What cannot be put right after a trap ends the program.
+            if enter(&mut *store, trapped, &[], &mut host).is_err() {
+                host = [Val::I64(-1)];
+            }
         }
         (e, host[0].i64().unwrap_or(0))
     })
@@ -1828,9 +1831,19 @@ impl Resident {
             };
             self.ends.push((task, end));
         }
-        if ran.is_err() {
-            if let Some(wake) = self.inst.get_func(&mut self.store, WAKE) {
-                self.wake(wake, &Wake::default().args(0));
+        match &ran {
+            Ok(()) => {}
+            // The program is over, and so is each task.
+            Err((_, task)) if *task < 0 => {
+                for id in std::mem::take(&mut self.open).into_keys() {
+                    let over = wasmtime::Error::from(wasi::Exit(1));
+                    self.ends.push((id, Err(over)));
+                }
+            }
+            Err(_) => {
+                if let Some(wake) = self.inst.get_func(&mut self.store, WAKE) {
+                    self.wake(wake, &Wake::default().args(0));
+                }
             }
         }
         ran

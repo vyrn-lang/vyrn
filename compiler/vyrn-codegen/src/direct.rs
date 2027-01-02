@@ -21,6 +21,7 @@
 //!   before the branch and each arm copies into it.
 
 mod turns;
+mod undo;
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -526,6 +527,8 @@ fn compile_linked(
     // calls them.
     let mut vyrn_rt = VyrnRt::reserve(&mut m);
     let rt = runtime(&mut m, &wasi, &vyrn_rt);
+    let called = serves || program.functions.iter().any(|f| f.is_export_extern);
+    let undo = (called.then(|| undo::Undo::of(&mut m, &rt, program, types))).flatten();
 
     // `base` takes `world`; its type declarations are borrowed through this second handle.
     let analysis = Arc::clone(&world);
@@ -587,6 +590,7 @@ fn compile_linked(
         device_state: Default::default(),
         device_code: !program.host.gen && !program.host.no_device,
         rt,
+        undo,
         gen,
         generics,
         higher_order,
@@ -1236,6 +1240,7 @@ fn compile_linked(
                 };
                 let root = roots.len() as i32 + i32::from(roots.is_empty());
                 let step = m.func(&takes, &[], &[], 0, |b| {
+                    cx.undo.iter().for_each(|u| u.enter(b));
                     let (was, st) = (b.local(ValType::I64), b.addr_local());
                     b.ins(&Instruction::I32Const(root))
                         .ins(&Instruction::LocalGet(0))
@@ -1265,7 +1270,14 @@ fn compile_linked(
                 m.export(&f.name, step);
             }
             _ if f.is_export_extern => {
-                m.export(&f.name, sig.index);
+                let index = match cx.undo {
+                    Some(u) => {
+                        let (params, results) = cx.wasm_sig(sig, f.line)?;
+                        u.entry(&mut m, sig.index, &params, &results)
+                    }
+                    None => sig.index,
+                };
+                m.export(&f.name, index);
             }
             _ => {}
         }
@@ -1341,6 +1353,7 @@ fn compile_linked(
         let (wake, due) = (run_queue("wake")?, run_queue("exitDue")?);
         let params = [ValType::I64, ValType::I32, ValType::I64];
         let export = m.func(&params, &[ValType::I32], &[], 0, |b| {
+            cx.undo.iter().for_each(|u| u.enter(b));
             let (n, code) = (b.local(ValType::I32), b.local(ValType::I64));
             b.ins(&Instruction::LocalGet(0))
                 .ins(&Instruction::LocalGet(1))
@@ -1358,7 +1371,11 @@ fn compile_linked(
             b.ins(&Instruction::End).ins(&Instruction::LocalGet(n));
         });
         m.export("__vyrn_wake", export);
-        m.export(TRAPPED_EXPORT, run_queue("taskTrapped")?);
+        let mut trapped = run_queue("taskTrapped")?;
+        if let Some(u) = cx.undo {
+            trapped = u.entry(&mut m, trapped, &[], &[ValType::I64]);
+        }
+        m.export(TRAPPED_EXPORT, trapped);
     }
     if serves || user.iter().any(|f| f.is_export_extern) {
         m.export_entry_state(cx.rt.region_sp);
@@ -2344,6 +2361,8 @@ struct Base<'a> {
     /// lane ([`vyrn_frontend::ast::Host`]).
     device_code: bool,
     rt: Rt,
+    /// The note of a program that runs on after a trap.
+    undo: Option<undo::Undo>,
     /// The `vyrn_gen` host imports on the generator path. `None` in an ordinary build, where those
     /// builtins are refused by name.
     gen: Option<Gen>,
@@ -3601,6 +3620,7 @@ struct Fn_<'a, 'p> {
     core_w: Walked,
     /// Tables over [`Fn_::core`], built on first use. Empty again after [`Fn_::core_enter`].
     facts: std::cell::OnceCell<BodyFacts<'a>>,
+    undo: undo::Groups,
     lists: std::cell::OnceCell<Vec<(Name, Name)>>,
     handed: std::cell::OnceCell<Vec<bool>>,
     /// A waiting body's point locals; `None` in a body that does not wait.
@@ -3694,6 +3714,7 @@ fn top_level<'a, 'p>(cx: &'a Cx<'p>) -> Fn_<'a, 'p> {
         core_rows: Vec::new(),
         core_w: Walked::default(),
         facts: Default::default(),
+        undo: Default::default(),
         lists: Default::default(),
         handed: Default::default(),
         resume: None,
@@ -4064,6 +4085,10 @@ fn lower_body(
                 cx_fn.core_w.at[n.index()] = Some((place, ty));
             }
         }
+    }
+
+    if let Some(core) = cx_fn.core {
+        cx_fn.undo_groups(core, f);
     }
 
     // The trap site: a failed check stores its trap-table row and value in these two locals
@@ -13710,6 +13735,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                 continue;
             }
             if let Some(j) = last {
+                if !matches!(ss[j], St::If { .. }) {
+                    self.undo_after(m, b, &ss[j])?;
+                }
                 self.note_row(b, &ss[j]);
                 core_row_done(b, &self.core_w, &ss[j], mark);
                 self.core_give_back(b, &mut due, &ends[j]);
@@ -13723,6 +13751,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             (last, mark) = (Some(i), b.mark());
             self.row = b.here();
             self.core_line(b, s);
+            self.undo_open(b, s)?;
             self.core_site(m, b, s);
             if let St::Store {
                 place: vyrn_frontend::core::Place::Name(n),
@@ -14342,7 +14371,13 @@ impl<'a, 'p> Fn_<'a, 'p> {
                             }
                         }
                     }
-                    self.free_snap(m, b, snap, *line)?;
+                    let kept = match &snap {
+                        Some((Place::Local(l), _)) => self.undo_keeps(s, *l),
+                        _ => false,
+                    };
+                    if !kept {
+                        self.free_snap(m, b, snap, *line)?;
+                    }
                 }
                 St::Loop {
                     body: inner, lanes, ..
@@ -14514,6 +14549,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }
         }
         if let Some(j) = last {
+            if !matches!(ss[j], St::If { .. }) {
+                self.undo_after(m, b, &ss[j])?;
+            }
             core_row_done(b, &self.core_w, &ss[j], mark);
             self.core_give_back(b, &mut due, &ends[j]);
         }
@@ -21160,6 +21198,7 @@ mod tests {
             waits: None,
             // Every index 0: a `Cx` for a type-level test never emits a call.
             rt: Rt::default(),
+            undo: None,
             seed: Caches::default(),
         }));
         Cx::new(base, Reg::default())
