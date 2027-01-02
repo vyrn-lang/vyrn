@@ -117,23 +117,25 @@ fn sum(xs: Array<Int64>) -> Int64 {
 
 /// The symbol of each state of a distribution on a scale of `scale` bits. A
 /// share of -1 is less than one state: it takes one from the end.
-fn spread(shares: Array<Int64>, scale: Int64) -> Array<Int64> {
+fn spread(shares: Array<Int64>, scale: Int64) -> Array<UInt32> {
     let size = 1 << scale
-    let mut out = Array.filled(size, 0)
+    let mut out = Array.filled(size, UInt32(0))
     let mut high = size - 1
     for s in 0..shares.length {
         if shares[s] < 0 {
-            out[high] = s
+            out[high] = UInt32(s)
             high = high - 1
         }
     }
+    let by = (size >> 1) + (size >> 3) + 3
     let mut at = 0
     for s in 0..shares.length {
-        for k in 0..shares[s] {
-            out[at] = s
-            at = at + (size >> 1) + (size >> 3) + 3 & size - 1
+        let symbol = UInt32(s)
+        for _ in 0..shares[s] {
+            out[at] = symbol
+            at = at + by & size - 1
             while at > high {
-                at = at + (size >> 1) + (size >> 3) + 3 & size - 1
+                at = at + by & size - 1
             }
         }
     }
@@ -155,7 +157,7 @@ fn writerOf(shares: consume Array<Int64>, scale: Int64) -> Writer {
     let mut next = starts.copy()
     let mut states = Array.filled(cells.length, 0)
     for at in 0..cells.length {
-        let s = cells[at]
+        let s = Int64(cells[at])
         states[next[s]] = at
         next[s] = next[s] + 1
     }
@@ -749,18 +751,18 @@ fn cost(counts: Array<Int64>, shares: Array<Int64>, scale: Int64) -> Int64 {
 
 /// How to read symbols of a distribution: for each state its symbol, how many
 /// bits lead on and what to add to them, as `next << 16 | bits << 8 | symbol`.
-type Reader = { scale: Int64, cells: Array<Int64> }
+type Reader = { scale: Int64, cells: Array<UInt32> }
 
 fn readerOf(shares: Array<Int64>, scale: Int64) -> Reader {
     let size = 1 << scale
     let mut cells = spread(shares, scale)
     let mut next = shares.map(v -> abs(v))
     for at in 0..size {
-        let s = cells[at]
+        let s = Int64(cells[at])
         let x = next[s]
         next[s] = x + 1
         let bits = scale - highest(x)
-        cells[at] = (x << bits) - size << 16 | bits << 8 | s
+        cells[at] = UInt32((x << bits) - size << 16 | bits << 8 | s)
     }
     return Reader { scale: scale, cells: cells }
 }
@@ -1004,9 +1006,9 @@ fn opened(
     let mut m = r.take(data, c.lengths.scale)
     let mut used = 0
     for i in 0..n {
-        let lc = c.runs.cells[l]
-        let oc = c.offsets.cells[o]
-        let mc = c.lengths.cells[m]
+        let lc = Int64(c.runs.cells[l])
+        let oc = Int64(c.offsets.cells[o])
+        let mc = Int64(c.lengths.cells[m])
         // One word holds the offset of at most 31 bits and the length of at most 16.
         let mut word = r.word(data)
         let mut bits = offsetKind.more[oc & 255]
@@ -1075,7 +1077,7 @@ fn chosenReader(
             if one >= k.base.length {
                 return false
             }
-            r = Reader { scale: 0, cells: [one] }
+            r = Reader { scale: 0, cells: [UInt32(one)] }
         }
         2 => {
             let Some(own) = stated(s, data, k.base.length, k.most) else {
@@ -1164,7 +1166,7 @@ fn readStream(
         // One word holds five codes of at most 11 bits.
         let mut word = r.word(data)
         for _ in 0..min(left, 5) {
-            let cell = code.cells[first<Backwards>(word, code.scale)]
+            let cell = Int64(code.cells[first<Backwards>(word, code.scale)])
             word = rest<Backwards>(word, cell >> 8)
             r.skip(cell >> 8)
             out.bytes[out.at] = UInt8(cell & 255)
@@ -1210,12 +1212,12 @@ fn readCode(
             if weights.length > 254 {
                 return None
             }
-            let cell = w.cells[state]
+            let cell = Int64(w.cells[state])
             weights.push(cell & 255)
             state = other
             other = (cell >> 16) + r.take(data, cell >> 8 & 15)
         }
-        weights.push(w.cells[state] & 255)
+        weights.push(Int64(w.cells[state]) & 255)
         s.place = end * 8
     }
     let mut total = 0
@@ -1235,17 +1237,39 @@ fn readCode(
         return None
     }
     weights.push(highest(rest) + 1)
-    let mut cells: Array<Int64> = []
-    for w in 1..depth + 1 {
-        for symbol in 0..weights.length {
-            if weights[symbol] == w {
-                for k in 0..1 << w - 1 {
-                    cells.push(depth + 1 - w << 8 | symbol)
-                }
-            }
+    // The codes lie in the order of their weights, those of one weight in the order of their symbols.
+    let mut next = Array.filled(13, 0)
+    for w in weights {
+        next[w + 1] += 1 << w >> 1
+    }
+    for w in 1..13 {
+        next[w] += next[w - 1]
+    }
+    let mut cells = Array.filled(1 << depth, UInt32(0))
+    for symbol in 0..weights.length {
+        let w = weights[symbol]
+        if w > 0 {
+            fill(cells, next[w], 1 << w - 1, UInt32(depth + 1 - w << 8 | symbol))
+            next[w] += 1 << w - 1
         }
     }
     return Some(Reader { scale: depth, cells: cells })
+}
+
+/// Sets the `n` cells from `at` on, a power of two, to `v`.
+fn fill(cells: modify Array<UInt32>, at: Int64, n: Int64, v: UInt32) {
+    if n < 16 {
+        for i in at..at + n {
+            cells[i] = v
+        }
+        return
+    }
+    let many = Simd<UInt32, 16>.splat(v)
+    let mut i = at
+    while i < at + n {
+        Simd<UInt32, 16>.store(cells, i, many)
+        i += 16
+    }
 }
 
 // ---- the checksum ----
@@ -1418,21 +1442,21 @@ test "the checksum is XXH64" {
     assertEq(xxh64(bytes("abc"), 0), 0x44bc_2cf5_ad77_0999)
 }
 
-/// The shortest time of five in which a frame of `blocks` blocks is read `times`
-/// times. Each block has one match of 3 bytes, in the usual distributions.
-fn shortest(blocks: Int64, times: Int64) -> Int64 {
+/// The shortest time of five in which a frame of the literals `abcdefgh`, `times` times `block` and an
+/// empty last block is read `calls` times. Each `block` adds `n` bytes.
+fn shortest(block: Array<UInt8>, n: Int64, times: Int64, calls: Int64) -> Int64 {
     let mut data: Array<UInt8> = [
         40, 181, 47, 253, 0, 88, 64, 0, 0, 97, 98, 99, 100, 101, 102, 103, 104,
     ]
-    for _ in 0..blocks {
-        data.append([52, 0, 0, 0, 1, 0, 0, 0, 2])
+    for _ in 0..times {
+        data.append(block.copy())
     }
     data.append([1, 0, 0])
     let mut best = 1 << 62
     for _ in 0..5 {
         let start = monotonic()
-        for _ in 0..times {
-            if (unzstd(data, 1000000) ?? []).length != 8 + 3 * blocks {
+        for _ in 0..calls {
+            if (unzstd(data, 1000000) ?? []).length != 8 + n * times {
                 return -1
             }
         }
@@ -1443,5 +1467,16 @@ fn shortest(blocks: Int64, times: Int64) -> Int64 {
 }
 
 test "blocks with the usual distributions share their tables" {
-    assert(shortest(2000, 1) * 3 < shortest(1, 2000))
+    // One match of 3 bytes.
+    let block: Array<UInt8> = [52, 0, 0, 0, 1, 0, 0, 0, 2]
+    assert(shortest(block, 3, 2000, 1) * 3 < shortest(block, 3, 1, 2000))
+}
+
+test "a long code of the literals costs at most a few short ones" {
+    // One literal each, in codes of 11 bits and of 1 bit at most.
+    let long: Array<UInt8> = [100, 0, 0, 18, 0, 2, 138, 186, 152, 118, 84, 50, 16, 3, 0]
+    let short: Array<UInt8> = [60, 0, 0, 18, 192, 0, 128, 16, 2, 0]
+    let (a, b) = (shortest(long, 1, 2000, 1), shortest(short, 1, 2000, 1))
+    assert(a > 0 && b > 0)
+    assert(a < 14 * b)
 }
