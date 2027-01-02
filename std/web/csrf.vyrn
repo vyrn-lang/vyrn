@@ -39,7 +39,8 @@ export fn csrfToken(key: CsrfKey, session: String, time: Duration) -> String {
 }
 
 /// Whether `token` is one `csrfToken` made with `key` for `session` and its time
-/// has not run out.
+/// has not run out. An empty `session` has no valid token: it names every visitor
+/// without a session, so one visitor's token would serve for all.
 export fn csrfValid(key: CsrfKey, session: String, token: String) -> Bool {
     return validAt(key, session, token, now())
 }
@@ -60,7 +61,7 @@ fn tokenUntil(key: CsrfKey, session: String, end: Int64, nonce: consume Array<UI
 fn validAt(key: CsrfKey, session: String, token: String, at: Int64) -> Bool {
     let sent = base64UrlDecode(token) ?? []
     // The last digit has two bits that name no byte, so four texts decode alike.
-    if sent.length != 56 || base64UrlEncode(sent) != token {
+    if session == "" || sent.length != 56 || base64UrlEncode(sent) != token {
         return false
     }
     let mut head: Array<UInt8> = []
@@ -122,6 +123,11 @@ test "a changed token is refused" {
     for bad in ["", "a", token + "AAAA", "=" + token] {
         assert(!csrfValid(key, "ann", bad))
     }
+}
+
+test "visitors without a session share no token" {
+    let key = keyOf(7)
+    assert(!csrfValid(key, "", csrfToken(key, "", Duration.hours(1))))
 }
 
 test "no other text stands for a token" {
