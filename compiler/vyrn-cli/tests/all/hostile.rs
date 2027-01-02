@@ -87,3 +87,23 @@ fn markdown_of_marks_and_images() {
         "markdownHtml(text, plainLook()).byteLength",
     );
 }
+
+#[test]
+fn a_tree_of_files_of_long_paths() {
+    grows_with_its_text(
+        "hostile-tree",
+        r#"import { patchTree } from "std/codekit"
+import { patchFiles } from "std/text/diff""#,
+        &[
+            (
+                "one path",
+                r#""--- /dev/null\n+++ b/" + "a/".repeat(n / 2) + "x\n@@ -0,0 +1 @@\n+q\n""#,
+            ),
+            (
+                "many paths",
+                r#""--- /dev/null\n+++ b/a/x\n@@ -0,0 +1 @@\n+q\n".repeat(n / 40)"#,
+            ),
+        ],
+        "patchTree(patchFiles(text)).length",
+    );
+}
