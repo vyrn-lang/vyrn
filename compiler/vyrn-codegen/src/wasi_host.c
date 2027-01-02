@@ -27,15 +27,11 @@
 #include <direct.h>
 #include <io.h>
 #include <malloc.h>
-#define vh_open _open
 #define vh_read _read
 #define vh_write _write
 #define vh_close _close
-#define vh_mkdir(p) _mkdir(p)
-#define vh_rmdir _rmdir
-#define vh_unlink _unlink
-#define vh_stat _stat64
-#define vh_lstat _stat64
+#define vh_lstat vh_stat
+typedef struct _stat64 vh_stat_t;
 #define VH_BINARY _O_BINARY
 #else
 #include <dirent.h>
@@ -52,6 +48,7 @@
 #define vh_unlink unlink
 #define vh_stat stat
 #define vh_lstat lstat
+typedef struct stat vh_stat_t;
 #define VH_BINARY 0
 #endif
 #include "wasm-rt.h"
@@ -442,9 +439,51 @@ static char* path_at(guest at, uint32_t len) {
     return s;
 }
 
+#ifdef _WIN32
+/* `s` as UTF-8, which every string of the module is. */
+static char* utf8(const WCHAR* s) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
+    char* out = malloc((size_t)n);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    WideCharToMultiByte(CP_UTF8, 0, s, -1, out, n, NULL, NULL);
+    return out;
+}
+
+/* `s`, which is UTF-8, for the calls that take any letter: those that take bytes read
+   them in the machine's code page. */
+static WCHAR* wide(const char* s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
+    WCHAR* out = malloc((size_t)n * sizeof *out);
+    if (!out) {
+        fputs("host: out of memory\n", stderr);
+        exit(1);
+    }
+    MultiByteToWideChar(CP_UTF8, 0, s, -1, out, n);
+    return out;
+}
+
+/* Returns what `call` answers about the path `p`, which it has as `w`. */
+#define ON_PATH(p, call)   \
+    WCHAR* w = wide(p);    \
+    int answer = (call);   \
+    int why = errno;       \
+    free(w);               \
+    errno = why;           \
+    return answer
+
+static int vh_open(const char* p, int flags, int mode) { ON_PATH(p, _wopen(w, flags, mode)); }
+static int vh_mkdir(const char* p) { ON_PATH(p, _wmkdir(w)); }
+static int vh_rmdir(const char* p) { ON_PATH(p, _wrmdir(w)); }
+static int vh_unlink(const char* p) { ON_PATH(p, _wunlink(w)); }
+static int vh_stat(const char* p, vh_stat_t* st) { ON_PATH(p, _wstat64(w, st)); }
+#endif
+
 static int is_dir(const char* path) {
-    struct stat st;
-    return stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
+    vh_stat_t st;
+    return vh_stat(path, &st) == 0 && (st.st_mode & S_IFMT) == S_IFDIR;
 }
 
 static uint8_t filetype(unsigned mode) {
@@ -513,18 +552,24 @@ static int list_dir(struct desc* d, const char* path) {
     push_ent(d, ".", FILETYPE_DIRECTORY);
     push_ent(d, "..", FILETYPE_DIRECTORY);
 #ifdef _WIN32
-    char pat[MAX_PATH + 4];
-    snprintf(pat, sizeof pat, "%s\\*", path);
-    WIN32_FIND_DATAA fd;
-    HANDLE h = FindFirstFileA(pat, &fd);
+    char* all = malloc(strlen(path) + 3);
+    if (!all) return E_IO;
+    sprintf(all, "%s\\*", path);
+    WCHAR* pat = wide(all);
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW(pat, &fd);
+    free(pat);
+    free(all);
     if (h == INVALID_HANDLE_VALUE) return is_dir(path) ? E_IO : E_NOENT;
     do {
-        if (!strcmp(fd.cFileName, ".") || !strcmp(fd.cFileName, "..")) continue;
+        if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
         uint8_t kind = (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) ? FILETYPE_SYMBOLIC_LINK
                      : (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)   ? FILETYPE_DIRECTORY
                                                                           : FILETYPE_REGULAR_FILE;
-        push_ent(d, fd.cFileName, kind);
-    } while (FindNextFileA(h, &fd));
+        char* name = utf8(fd.cFileName);
+        push_ent(d, name, kind);
+        free(name);
+    } while (FindNextFileW(h, &fd));
     FindClose(h);
 #else
     DIR* dir = opendir(path);
@@ -866,9 +911,12 @@ uint32_t w2c_wasi__snapshot__preview1_path_rename(struct w2c_wasi__snapshot__pre
 #ifdef _WIN32
         /* `rename` refuses an existing target on Windows; the engine's host
            replaces it, as POSIX does. */
-        rc = MoveFileExA(from, to, MOVEFILE_REPLACE_EXISTING) ? E_SUCCESS : E_IO;
+        WCHAR *before = wide(from), *after = wide(to);
+        rc = MoveFileExW(before, after, MOVEFILE_REPLACE_EXISTING) ? E_SUCCESS : E_IO;
+        DWORD e = GetLastError();
+        free(before);
+        free(after);
         if (rc != E_SUCCESS) {
-            DWORD e = GetLastError();
             rc = e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND ? E_NOENT
                : e == ERROR_ACCESS_DENIED                               ? E_ACCES
                                                                         : E_IO;
@@ -908,7 +956,9 @@ uint32_t w2c_wasi__snapshot__preview1_path_create_directory(
     /* The C library says of a path that is too long what it says of a missing directory,
        and `createDir` would then make each directory above it. A directory's whole path has
        at most 247 characters, and one past 32,767 has no length here. */
-    DWORD whole = rc == E_NOENT ? GetFullPathNameA(name, 0, NULL, NULL) : 1;
+    WCHAR* w = wide(name);
+    DWORD whole = rc == E_NOENT ? GetFullPathNameW(w, 0, NULL, NULL) : 1;
+    free(w);
     if (!whole || whole > 248) rc = E_IO;
 #endif
     free(name);
@@ -956,7 +1006,7 @@ uint32_t w2c_wasi__snapshot__preview1_path_filestat_get(struct w2c_wasi__snapsho
     uint32_t rc;
     char* name = named(fd, path, len, &rc);
     if (!name) return rc;
-    struct vh_stat st;
+    vh_stat_t st;
     int bad = flags & LOOKUP_SYMLINK_FOLLOW ? vh_stat(name, &st) : vh_lstat(name, &st);
     rc = bad ? wasi_errno(errno) : E_SUCCESS;
     free(name);
@@ -1917,18 +1967,6 @@ static void stop(const char* why) {
 #endif
 
 #ifdef _WIN32
-/* `s` as UTF-8, which every string of the module is. */
-static char* utf8(const WCHAR* s) {
-    int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, NULL, 0, NULL, NULL);
-    char* out = malloc((size_t)n);
-    if (!out) {
-        fputs("host: out of memory\n", stderr);
-        exit(1);
-    }
-    WideCharToMultiByte(CP_UTF8, 0, s, -1, out, n, NULL, NULL);
-    return out;
-}
-
 /* The strings of `from` as UTF-8, with a NULL after them. */
 static char** utf8_all(WCHAR** from) {
     size_t n = 0;

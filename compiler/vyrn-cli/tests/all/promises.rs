@@ -91,6 +91,49 @@ fn main() -> Int64 {
     }
 }
 
+/// A name in any alphabet is the name on the disk: each call about a path takes it.
+#[test]
+fn a_name_in_any_alphabet_is_the_name_on_the_disk() {
+    let _end = deadline("a_name_in_any_alphabet_is_the_name_on_the_disk", 120);
+    let dir = scratch("alphabets");
+    let src = r#"import {
+    createDir, exists, fileInfo, listDir, readFile, removeDir, removeFile, renameFile, writeFile,
+} from "std/files"
+import { print } from "std/io"
+import { FileError } from "std/files"
+
+fn isOk<T>(r: Result<T, FileError>) -> Bool {
+    return match r {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}
+
+fn main() -> Int64 {
+    let dir = "нотатки"
+    print("\{isOk(createDir(dir))} \{isOk(writeFile("\{dir}/一.txt", "one"))}")
+    print("\{isOk(renameFile("\{dir}/一.txt", "\{dir}/ž.txt"))}")
+    for e in listDir(dir) ?? [] {
+        print("\{e.name}: \{readFile("\{dir}/\{e.name}") ?? "nothing"}")
+    }
+    print("\{isOk(fileInfo("\{dir}/ž.txt"))}")
+    print("\{isOk(createDir("\{dir}/ї"))} \{isOk(removeDir("\{dir}/ї"))} \{exists("\{dir}/ї")}")
+    print("\{isOk(writeFile("\{dir}/b.txt", ""))} \{isOk(removeFile("\{dir}/b.txt"))}")
+    return 0
+}
+"#;
+    for mut c in both(&dir, src) {
+        let there = dir.join("нотатки");
+        let _ = std::fs::remove_dir_all(&there);
+        assert_eq!(
+            said(&mut c),
+            "true true\ntrue\nž.txt: one\ntrue\ntrue true false\ntrue true\n"
+        );
+        assert_eq!(std::fs::read_to_string(there.join("ž.txt")).unwrap(), "one");
+        assert_eq!(std::fs::read_dir(&there).unwrap().count(), 1);
+    }
+}
+
 /// A file too long for a String or an array is an `Err`, and the program goes on. The file
 /// has no content on the disk.
 #[cfg(unix)]
