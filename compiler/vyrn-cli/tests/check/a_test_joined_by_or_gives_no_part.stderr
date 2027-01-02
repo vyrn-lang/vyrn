@@ -1,2 +1,2 @@
-a_test_joined_by_or_gives_no_part.vyrn:14:0: the call to `first` needs `small(value)`, and nothing shows it holds here
+a_test_joined_by_or_gives_no_part.vyrn:14:0: the call to `first` needs `small(n)`, and nothing shows it holds here
 a_test_joined_by_or_gives_no_part.vyrn:14:0: `first` needs `sorted<Asc<Int64>>` of `xs`, and nothing shows it holds

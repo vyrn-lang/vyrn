@@ -1,1 +1,1 @@
-a_flag_in_a_record_a_call_modifies_gives_nothing.vyrn:17:0: the call to `low` needs `small(value)`, and nothing shows it holds here
+a_flag_in_a_record_a_call_modifies_gives_nothing.vyrn:17:0: the call to `low` needs `small(n)`, and nothing shows it holds here

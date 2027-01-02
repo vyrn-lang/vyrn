@@ -569,6 +569,13 @@ pub fn binop_text(op: BinOp) -> &'static str {
         .unwrap_or_else(|| unreachable!("every `BinOp` is spelled by one token"))
 }
 
+/// The level of a binary operator, loosest first, as the grammar's table has it.
+pub fn binop_level(op: BinOp) -> usize {
+    crate::lexer::punct_tok(binop_text(op))
+        .and_then(|t| crate::recognizer::operator_level(&t))
+        .unwrap_or(0)
+}
+
 /// Returns how a unary operator is written.
 pub fn unop_text(op: UnOp) -> &'static str {
     match op {

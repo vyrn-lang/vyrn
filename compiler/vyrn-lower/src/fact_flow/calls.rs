@@ -313,10 +313,25 @@ impl<'a> Judge<'a> {
             },
             _ => Some(Operand::of(arg(j)?)),
         };
-        for (_, s) in c.opaque.iter().filter(|(k, _)| k.is_some()) {
+        for (k, s) in c.opaque.iter().filter(|(k, _)| k.is_some()) {
             let o = (s.atom.at(&operand)).map(|o| self.typed(&o, solved));
             if !o.as_ref().is_some_and(|o| st.shows(o)) {
-                self.unshown(st, o.as_ref(), line, &s.says, callee.clone());
+                let says = at_call(&s.says, |word| {
+                    let named = || f.params.iter().position(|p| p.name.as_str() == word);
+                    let j = (*k).filter(|_| word == "value").or_else(named)?;
+                    match arg(j)? {
+                        Val::Lit(Lit::Int(i)) => Some(i.to_string()),
+                        Val::Lit(Lit::Bool(b)) => Some(b.to_string()),
+                        Val::Lit(Lit::Str(t)) => Some(format!("{t:?}")),
+                        Val::Lit(_) => None,
+                        Val::Name(n) => {
+                            let i = &body.names[n.index()];
+                            let of = i.path.as_ref().unwrap_or(&i.source);
+                            (!of.starts_with('@')).then(|| of.clone())
+                        }
+                    }
+                });
+                self.unshown(st, o.as_ref(), line, &says, callee.clone());
             }
         }
         for r in reqs {
@@ -717,4 +732,23 @@ impl<'a> Judge<'a> {
         }
         out
     }
+}
+
+/// The clause `says` with each name that `arg` gives a text replaced by it: a clause of a
+/// parameter as the call that owes it reads.
+fn at_call(says: &str, arg: impl Fn(&str) -> Option<String>) -> String {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let (mut out, mut rest, mut quoted) = (String::new(), says, false);
+    while let Some(c) = rest.chars().next() {
+        let len = rest.find(|c| !word(c)).unwrap_or(rest.len());
+        let (piece, after) = rest.split_at(if len == 0 { c.len_utf8() } else { len });
+        quoted ^= piece == "\"";
+        let whole = quoted || out.ends_with('.') || after.starts_with('(');
+        match arg(piece).filter(|_| !whole) {
+            Some(text) => out.push_str(&text),
+            None => out.push_str(piece),
+        }
+        rest = after;
+    }
+    out
 }

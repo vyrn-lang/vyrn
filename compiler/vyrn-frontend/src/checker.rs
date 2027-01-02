@@ -12519,7 +12519,10 @@ pub fn pred_summary(expr: &Expr) -> String {
         ),
         Expr::Var { name, .. } => name.clone(),
         Expr::Unary { op, expr, .. } => {
-            let s = pred_summary(expr);
+            let s = match &**expr {
+                Expr::Binary { .. } => format!("({})", pred_summary(expr)),
+                _ => pred_summary(expr),
+            };
             match op {
                 UnOp::Neg => format!("-{s}"),
                 UnOp::Not => format!("!{s}"),
@@ -12528,7 +12531,16 @@ pub fn pred_summary(expr: &Expr) -> String {
         }
         Expr::Binary { op, lhs, rhs, .. } => {
             let o = crate::parser::binop_text(*op);
-            format!("{} {o} {}", pred_summary(lhs), pred_summary(rhs))
+            let at = crate::parser::binop_level(*op);
+            let side = |e: &Expr, last: bool| match e {
+                Expr::Binary { op, .. }
+                    if crate::parser::binop_level(*op) < at + usize::from(last) =>
+                {
+                    format!("({})", pred_summary(e))
+                }
+                _ => pred_summary(e),
+            };
+            format!("{} {o} {}", side(lhs, false), side(rhs, true))
         }
         Expr::Call { name, args, .. } if name == crate::project::AT && args.len() == 2 => {
             format!("{}[{}]", pred_summary(&args[0]), pred_summary(&args[1]))

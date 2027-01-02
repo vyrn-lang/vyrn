@@ -1,5 +1,5 @@
-a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:10:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:20:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:29:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:39:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:50:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
+a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:10:0: the call to `Map.get` needs `r.has(2)`, and nothing shows it holds here
+a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:20:0: the call to `Map.get` needs `r.has(2)`, and nothing shows it holds here
+a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:29:0: the call to `Map.get` needs `r.has(2)`, and nothing shows it holds here
+a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:39:0: the call to `Map.get` needs `r.has(2)`, and nothing shows it holds here
+a_function_that_may_lose_a_key_keeps_none_is_refused.vyrn:50:0: the call to `Map.get` needs `r.has(2)`, and nothing shows it holds here

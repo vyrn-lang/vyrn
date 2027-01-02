@@ -1068,7 +1068,7 @@ fn census() -> Vec<Row> {
         row(
             "r198_a_map_key_of_another_map.vyrn",
             "a key of one map is no key of another",
-            "the call to `keyOf` needs `rows.has(value)`, and nothing shows it holds here",
+            "the call to `keyOf` needs `b.has(key)`, and nothing shows it holds here",
             Kernel::Its,
         ),
         row(
@@ -1086,13 +1086,13 @@ fn census() -> Vec<Row> {
         row(
             "r201_a_map_key_used_after_remove.vyrn",
             "a remove drops what `has` said of the map",
-            "this call drops `rows.has(value)`, which the call to `keyOf` on line 14 needs",
+            "this call drops `rows.has(key)`, which the call to `keyOf` on line 14 needs",
             Kernel::Its,
         ),
         row(
             "r202_a_map_key_parameter_after_remove.vyrn",
             "a remove through a modify parameter drops its keys",
-            "this call drops `rows.has(value)`, which the call to `keyOf` on line 10 needs",
+            "this call drops `rows.has(k)`, which the call to `keyOf` on line 10 needs",
             Kernel::Its,
         ),
         row(
@@ -1146,7 +1146,7 @@ fn census() -> Vec<Row> {
         row(
             "r242_a_key_of_a_declared_container_without_has.vyrn",
             "a key of a declared container needs its has",
-            "the call to `slot` needs `shelf.has(value)`, and nothing shows it holds here",
+            "the call to `slot` needs `shelf.has(1)`, and nothing shows it holds here",
             Kernel::Its,
         ),
         row(

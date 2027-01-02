@@ -1,2 +1,2 @@
-a_joined_flag_a_call_modifies_gives_no_part.vyrn:23:0: the call to `low` needs `small(value)`, and nothing shows it holds here
-a_joined_flag_a_call_modifies_gives_no_part.vyrn:26:0: the call to `low` needs `small(value)`, and nothing shows it holds here
+a_joined_flag_a_call_modifies_gives_no_part.vyrn:23:0: the call to `low` needs `small(n)`, and nothing shows it holds here
+a_joined_flag_a_call_modifies_gives_no_part.vyrn:26:0: the call to `low` needs `small(n)`, and nothing shows it holds here

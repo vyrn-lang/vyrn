@@ -1,6 +1,6 @@
-a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:7:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:18:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:26:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:35:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:45:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
-a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:56:0: the call to `Map.get` needs `self.has(value)`, and nothing shows it holds here
+a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:7:0: the call to `Map.get` needs `m.has(k)`, and nothing shows it holds here
+a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:18:0: the call to `Map.get` needs `m.has(k)`, and nothing shows it holds here
+a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:26:0: the call to `Map.get` needs `o.has(k)`, and nothing shows it holds here
+a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:35:0: the call to `Map.get` needs `m.has(k)`, and nothing shows it holds here
+a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:45:0: the call to `Map.get` needs `m.has(k)`, and nothing shows it holds here
+a_key_of_changed_keys_is_not_in_the_map_is_refused.vyrn:56:0: the call to `Map.get` needs `m.has(k)`, and nothing shows it holds here

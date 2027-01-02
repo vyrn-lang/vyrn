@@ -1,0 +1,19 @@
+// A rule keeps the parentheses it was written with, and what a call needs is said of the values
+// the call passes.
+
+type Even = Int64 where (value + 1) * 2 > 4
+
+type Pos = { x: Int64 }
+
+fn named(m: Map<String, Int64>, key: String) -> Int64 {
+    return m.get(key) + m.get("zz")
+}
+
+fn computed(m: Map<String, Int64>, p: Pos) -> Int64 {
+    return m.get("a\{p.x}")
+}
+
+fn main() -> Int64 {
+    let r: Even = 0
+    return r
+}

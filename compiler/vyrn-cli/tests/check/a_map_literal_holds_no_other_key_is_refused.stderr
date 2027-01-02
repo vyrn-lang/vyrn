@@ -1,2 +1,2 @@
-a_map_literal_holds_no_other_key_is_refused.vyrn:10:0: the call to `at` needs `m.has(value)`, and nothing shows it holds here
-a_map_literal_holds_no_other_key_is_refused.vyrn:15:0: this call drops `m.has(value)`, which the call to `at` on line 16 needs
+a_map_literal_holds_no_other_key_is_refused.vyrn:10:0: the call to `at` needs `m.has(43)`, and nothing shows it holds here
+a_map_literal_holds_no_other_key_is_refused.vyrn:15:0: this call drops `m.has(17)`, which the call to `at` on line 16 needs
