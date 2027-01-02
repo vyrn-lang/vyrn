@@ -1,5 +1,5 @@
-// The speakers of a page in headless Chrome: `compiler/vyrn-cli/tests/sound/steps.vyrn`, with the worker that mixes
-// and without it. The worklet sends each block it plays to the page too, which is what a user hears.
+// The speakers of a page in headless Chrome: `steps.vyrn` and `places.vyrn` of `compiler/vyrn-cli/tests/sound`, with
+// the worker that mixes and without it. The worklet sends each block it plays to the page too, which is what a user hears.
 //
 // Needs the release `vyrn` (`cargo build --release -p vyrn-cli`) and Chrome, at `$CHROME` or its usual place.
 import { test } from "node:test";
@@ -14,26 +14,31 @@ import { mayLackChrome, withPage } from "../../scripts/chrome.mjs";
 
 const web = new URL("../", import.meta.url);
 const scratch = await mkdtemp(join(tmpdir(), "vyrn-sound-"));
-const wasm = join(scratch, "steps.wasm");
 const exe = process.platform === "win32" ? "vyrn.exe" : "vyrn";
-execFileSync(fileURLToPath(new URL(`../compiler/target/release/${exe}`, web)), [
-  "build", fileURLToPath(new URL("../compiler/vyrn-cli/tests/sound/steps.vyrn", web)), "-o", wasm, "--target", "wasm",
-]);
+async function built(name) {
+  const wasm = join(scratch, `${name}.wasm`);
+  execFileSync(fileURLToPath(new URL(`../compiler/target/release/${exe}`, web)), [
+    "build", fileURLToPath(new URL(`../compiler/vyrn-cli/tests/sound/${name}.vyrn`, web)), "-o", wasm, "--target", "wasm",
+  ]);
+  return ["application/wasm", await readFile(wasm)];
+}
 const script = async (name) => ["text/javascript", await readFile(new URL(name, web))];
 const served = {
   "/": ["text/html", "<!doctype html><body>"],
   "/wasi-min.js": await script("wasi-min.js"),
   "/vyrn-sound.js": await script("vyrn-sound.js"),
-  "/steps.wasm": ["application/wasm", await readFile(wasm)],
+  "/steps.wasm": await built("steps"),
+  "/places.wasm": await built("places"),
 };
 await rm(scratch, { recursive: true });
 
-// What the program prints, and the frames of each level that was heard: how many, and from the first to the last.
-async function play(worker) {
+// What the program `name` prints, the frames of each level that was heard (how many, and from the first to the last),
+// and how strong each side was in each sound.
+async function play(worker, name) {
   if (!worker) globalThis.Worker = undefined;
   const addModule = AudioWorklet.prototype.addModule;
   AudioWorklet.prototype.addModule = async function (url) {
-    const text = (await (await fetch(url)).text()).replace("return true;", "this.port.postMessage([currentFrame, left.slice()]); return true;");
+    const text = (await (await fetch(url)).text()).replace("return true;", "this.port.postMessage([currentFrame, left.slice(), right.slice()]); return true;");
     return addModule.call(this, URL.createObjectURL(new Blob([text], { type: "text/javascript" })));
   };
   const blocks = [], Node = AudioWorkletNode;
@@ -44,12 +49,22 @@ async function play(worker) {
     }
   };
   const { runVyrn } = await import("/wasi-min.js");
-  const { stdout } = await runVyrn(await (await fetch("/steps.wasm")).arrayBuffer());
+  const { stdout } = await runVyrn(await (await fetch(`/${name}.wasm`)).arrayBuffer());
   const levels = [0.25, 0.5].map((level) => {
     const at = blocks.flatMap(([from, left]) => [...left].flatMap((x, i) => (x === level ? [from + i] : [])));
     return { frames: at.length, span: at.at(-1) - at[0] + 1 };
   });
-  return { stdout, levels };
+  const sounds = [];
+  let silent = Infinity;
+  for (const [, left, right] of blocks) {
+    const [l, r] = [left, right].map((side) => side.reduce((sum, x) => sum + x * x, 0));
+    if (l + r === 0) { silent += left.length; continue; }
+    if (silent > 1000) sounds.push([0, 0]);
+    silent = 0;
+    sounds.at(-1)[0] += l;
+    sounds.at(-1)[1] += r;
+  }
+  return { stdout, levels, sounds };
 }
 
 const skip = mayLackChrome();
@@ -62,8 +77,10 @@ if (!skip) {
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   await withPage(async ({ goto, run }) => {
     for (const worker of [true, false]) {
-      await goto(`http://127.0.0.1:${server.address().port}/`);
-      results[worker] = await run(`(${play})(${worker})`);
+      for (const name of ["steps", "places"]) {
+        await goto(`http://127.0.0.1:${server.address().port}/`);
+        results[`${name} ${worker}`] = await run(`(${play})(${worker}, "${name}")`);
+      }
     }
   }, ["--autoplay-policy=no-user-gesture-required"]);
   server.close();
@@ -74,7 +91,7 @@ if (!skip) {
 const whole = ({ frames }, n) => assert.ok(frames > n * 0.9 && frames <= n, `${frames} of ${n} frames were heard`);
 
 test("the sound goes on in a page that does something else", { skip }, () => {
-  const { stdout, levels: [long, short] } = results[true];
+  const { stdout, levels: [long, short] } = results["steps true"];
   assert.equal(stdout, "1\n0\nthe program has the speakers open already\n");
   whole(long, 9600);
   whole(short, 2400);
@@ -82,9 +99,21 @@ test("the sound goes on in a page that does something else", { skip }, () => {
 });
 
 test("a page whose browser starts no worker mixes its sound itself", { skip }, () => {
-  const { stdout, levels: [long, short] } = results[false];
+  const { stdout, levels: [long, short] } = results["steps false"];
   assert.equal(stdout, "1\n0\nthe program has the speakers open already\n");
   whole(short, 2400);
   // It mixes 100 ms ahead and stands still for 150, so the sound pauses, and fades before and after.
   assert.ok(long.frames > 9600 * 0.8, `${long.frames} of 9600 frames were heard`);
+});
+
+test("a sound at a place is heard from there, by recorded ears if a worker mixes", { skip }, () => {
+  for (const worker of [true, false]) {
+    const { stdout, sounds } = results[`places ${worker}`];
+    assert.equal(stdout, "");
+    assert.equal(sounds.length, 3, JSON.stringify(sounds));
+    const [left, ahead, behind] = sounds;
+    assert.ok(left[0] > left[1] * 2, `${left}`);
+    const more = ahead[0] / behind[0];
+    assert.ok(worker ? more > 1.1 : more > 0.9 && more < 1.1, `${more}`);
+  }
 });

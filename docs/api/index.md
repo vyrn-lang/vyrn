@@ -64,6 +64,7 @@
 - [std/graphics/jpeg](std/graphics/jpeg.md) — JPEG pictures, in which photographs and the surfaces of most 3D models are stored, read into pixels.
 - [std/graphics/paragraph](std/graphics/paragraph.md) — Measures a text once and breaks it into lines at any width. `lines` is arithmetic
 - [std/graphics/png](std/graphics/png.md) — PNG pictures, read into pixels and written from them.
+- [std/graphics/pose](std/graphics/pose.md) — Where a thing is and which way it is turned, for a model, a body, a sound or a camera.
 - [std/graphics/scene](std/graphics/scene.md) — Draws triangles on a GPU into a window, with shaders that are functions of the program.
 - [std/graphics/transform](std/graphics/transform.md) — How a thing is moved, turned and stretched: one value that takes each of its points to where it is drawn.
 - [std/graphics/vector](std/graphics/vector.md) — Points, directions and colors: one type `Vec<T, N>` of `N` numbers, for the CPU, a kernel or a shader.

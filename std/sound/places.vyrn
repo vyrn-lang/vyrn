@@ -1,0 +1,297 @@
+/// How a sound at a place is heard: how loud, how high, and how each ear hears its direction.
+///
+/// `ears.txt` holds what a dummy head heard from 1,008 directions. Bill Gardner and Keith Martin
+/// recorded it at the MIT Media Lab in 1994, and THIRD-PARTY-NOTICES.md names them.
+export module to "std/sound"
+
+import { embedFile } from "std/embed"
+import { embedded } from embedFile("./ears.txt")
+import { base64DecodeBytes } from "std/encoding"
+import { Pose, pose } from "std/graphics/pose"
+import { Vec3 } from "std/graphics/vector"
+import { acos, asin, atan2, clamp, cos, max, pi } from "std/math"
+import { closer, silence } from "std/sound/samples"
+
+type F4 = Simd<Float32, 4>
+
+/// 64 weights and a delay for each of 72 directions around the head at 14 heights, from 40 degrees
+/// below to right above. Directions count from behind, and go past the front towards the ear.
+export type Ears = { weights: Array<Float32>, late: Array<Float32> }
+
+/// The ears of the recordings.
+export fn recorded() -> Ears {
+    let data = base64DecodeBytes(embedded()) ?? []
+    let n = data.length / 130
+    let mut weights: Array<Float32> = []
+    let mut late: Array<Float32> = []
+    for i in 0..n * 64 { weights.push(Float32(word(data, i)) / 8191.75) }
+    for i in n * 64..n * 65 { late.push(Float32(word(data, i)) / 256.0) }
+    return Ears { weights: weights, late: late }
+}
+
+fn word(data: Array<UInt8>, i: Int64) -> Int64 {
+    let n = Int64(data[i * 2]) + Int64(data[i * 2 + 1]) * 256
+    return if n > 32767 { n - 65536 } else { n }
+}
+
+impl Ears {
+    /// No recordings: the head is a ball.
+    fn none() -> Ears { return Ears { weights: [], late: [] } }
+
+    fn has(self) -> Bool { return self.weights.length > 0 }
+
+    /// The weights for a sound from `way`, the last one first, as the ear on the side of `side` hears it:
+    /// 1 is the left ear and -1 the right. Returns the delay in samples.
+    fn at(self, way: Vec3, side: Float32, to: modify Array<Float32>) -> Float32 {
+        let degrees: Float32 = 57.29578
+        let high = clamp((asin(clamp(way.y, -1.0, 1.0)) * degrees + 40.0) / 10.0, 0.0, 12.999)
+        let round = (atan2(way.x * side, way.z) * degrees + 180.0) / 5.0
+        let (row, around) = (Int64(high), Int64(round))
+        let (v, u) = (high - Float32(row), round - Float32(around))
+        let (left, right) = (row * 72 + around % 72, row * 72 + (around + 1) % 72)
+        let one: Float32 = 1.0
+        let parts = [(one - u) * (one - v), u * (one - v), (one - u) * v, u * v]
+        let from = [left, right, left + 72, right + 72]
+        let mut late: Float32 = 0.0
+        for k in 0..64 { to[k] = 0.0 }
+        for c in 0..4 {
+            late += self.late[from[c]] * parts[c]
+            let w = F4.splat(parts[c])
+            let mut k = 0
+            while k < 64 {
+                F4.store(to, k, F4.load(to, k) + F4.load(self.weights, from[c] * 64 + k) * w)
+                k += 4
+            }
+        }
+        return late
+    }
+}
+
+/// Who hears: where the head is, how fast it goes, and whether the sound comes from headphones.
+export type Hearer = { export head: Pose, export going: Vec3, export headphones: Bool }
+
+export fn hearer() -> Hearer {
+    return Hearer { head: pose([0.0, 0.0, 0.0]), going: [0.0, 0.0, 0.0], headphones: false }
+}
+
+/// How an ear hears a sound: as loud, as late and as dark as this.
+type Aim = { gain: Float32, late: Float64, shade: Float32 }
+
+/// What an ear hears of a sound, at the start of a block and at its end.
+export type Ear = {
+    export wasGain: Float32,
+    export gain: Float32,
+    /// The delay in samples.
+    export wasLate: Float64,
+    export late: Float64,
+    /// How much of the high tones it gets past a head that is a ball, and the state of that filter.
+    shade: Float32,
+    x: Float32,
+    y: Float32,
+    /// The weights for its direction, and the last samples.
+    was: Array<Float32>,
+    now: Array<Float32>,
+    past: Array<Float32>,
+}
+
+fn freshEar() -> Ear {
+    return Ear {
+        wasGain: 0.0,
+        gain: 0.0,
+        wasLate: 0.0,
+        late: 0.0,
+        shade: 1.0,
+        x: 0.0,
+        y: 0.0,
+        was: [],
+        now: silence(64),
+        past: silence(64),
+    }
+}
+
+/// A round head of 8.75 cm (Woodworth 1938, Brown and Duda 1998), or two speakers that share the power.
+/// `side` is 1 for a sound right before the ear, and -1 behind the head.
+fn ball(gain: Float32, side: Float32, headphones: Bool) -> Aim {
+    let toward = Float64(clamp(side, -1.0, 1.0))
+    if !headphones {
+        return Aim { gain: gain * Float32((0.5 + 0.5 * toward).sqrt()), late: 0.0, shade: 1.0 }
+    }
+    let angle = acos(toward)
+    let way = if angle < pi() / 2.0 { -toward } else { angle - pi() / 2.0 }
+    return Aim {
+        gain: gain,
+        late: 48000.0 * 0.0875 / 343.0 * (1.0 + way),
+        shade: Float32(1.05 + 0.95 * cos(angle * 1.2)),
+    }
+}
+
+impl Ear {
+    /// Goes a part of the way to `to`, or the whole way at the start of a sound.
+    fn follow(modify self, to: Aim, first: Bool, from: Option<Float32>) {
+        if first {
+            self.gain = to.gain
+            self.wasGain = from ?? to.gain
+            self.wasLate = to.late
+            self.late = to.late
+            self.shade = to.shade
+            return
+        }
+        self.wasGain = self.gain
+        self.wasLate = self.late
+        self.gain = closer(self.gain, to.gain)
+        self.late += (to.late - self.late) * 0.35
+        self.shade += (to.shade - self.shade) * 0.35
+    }
+
+    /// Whether anything of a sound reaches it in this block.
+    fn hears(self) -> Bool { return self.wasGain > 0.00003 || self.gain > 0.00003 }
+
+    /// Changes `piece` as the head and the ear do.
+    fn pass(modify self, piece: modify Array<Float32>, ears: Ears) {
+        if ears.has() {
+            self.filter(piece)
+        } else {
+            self.darken(piece)
+        }
+    }
+
+    /// An ear in the shade of the head hears less of the high tones.
+    fn darken(modify self, piece: modify Array<Float32>) {
+        let beta: Float32 = 7840.0
+        let k: Float32 = 96000.0
+        let a = (self.shade * k + beta) / (k + beta)
+        let b = (beta - self.shade * k) / (k + beta)
+        let back = (k - beta) / (k + beta)
+        for i in 0..piece.length {
+            let x = piece[i]
+            self.y = a * x + b * self.x + back * self.y
+            self.x = x
+            piece[i] = self.y
+        }
+    }
+
+    /// Passes `piece` through the weights, from the ones before evenly to the new ones.
+    fn filter(modify self, piece: modify Array<Float32>) {
+        let mut line = consume self.past
+        self.past = piece.copy()
+        for x in piece { line.push(x) }
+        let moves = self.was.length > 0
+        let mut n = 0
+        while n < 64 {
+            let mut new = F4.splat(0.0)
+            let mut old = F4.splat(0.0)
+            for j in 0..64 {
+                let x = F4.load(line, n + 1 + j)
+                new = new + x * F4.splat(self.now[j])
+                if moves { old = old + x * F4.splat(self.was[j]) }
+            }
+            if moves {
+                let k = Float32(n)
+                new = old + (new - old) * F4.of([k, k + 1.0, k + 2.0, k + 3.0]) * F4.splat(0.015625)
+            }
+            F4.store(piece, n, new)
+            n += 4
+        }
+    }
+}
+
+/// Where a sound is, and how it is heard. `near` and `far` are meters.
+export type Spot = {
+    export at: Vec3,
+    export going: Vec3,
+    near: Float32,
+    far: Float32,
+    export left: Ear,
+    export right: Ear,
+    /// Whether it was aimed before, and the direction the weights are for.
+    aimed: Bool,
+    way: Option<Vec3>,
+    /// The delays that go with the weights.
+    lates: (Float64, Float64),
+}
+
+/// Meters a sound goes in a second.
+fn soundSpeed() -> Float32 { return 343.0 }
+
+impl Spot {
+    fn of(at: Vec3, going: Vec3, near: Float32, far: Float32) -> Spot {
+        return Spot {
+            at: at,
+            going: going,
+            near: near,
+            far: far,
+            left: freshEar(),
+            right: freshEar(),
+            aimed: false,
+            way: None,
+            lates: (0.0, 0.0),
+        }
+    }
+
+    /// The volume at the head: all of it up to `near`, about half at twice that, and nothing from `far`
+    /// on.
+    fn loudness(self, head: Vec3) -> Float32 {
+        let d = (self.at - head).length()
+        if d >= self.far { return 0.0 }
+        let r = d * d / (self.far * self.far)
+        return self.near / max(d, self.near) * (1.0 - r * r)
+    }
+
+    /// Turns both ears to where the sound is now. The first time it goes
+    /// there from the volume `start`, if it has one.
+    /// Returns how much faster it is heard than it plays, which is the Doppler effect.
+    fn aim(
+        modify self,
+        by: Hearer,
+        ears: Ears,
+        volume: Float32,
+        start: Option<Float32>
+    ) -> Float64 {
+        let from = by.head.local(self.at)
+        let d = from.length()
+        let way: Vec3 = if d > 0.001 { from * (1.0 / d) } else { [0.0, 0.0, 1.0] }
+        let gain = volume * self.loudness(by.head.at)
+        let mut left = ball(gain, way.x, by.headphones)
+        let mut right = ball(gain, -way.x, by.headphones)
+        if by.headphones && ears.has() {
+            self.turn(ears, way)
+            left = Aim { gain: gain, late: self.lates.0, shade: 1.0 }
+            right = Aim { gain: gain, late: self.lates.1, shade: 1.0 }
+        }
+        self.left.follow(left, !self.aimed, start)
+        self.right.follow(right, !self.aimed, start)
+        self.aimed = true
+        if d <= 0.001 { return 1.0 }
+        let line = (self.at - by.head.at) * (1.0 / d)
+        // Nothing is faster than nine tenths of the speed of sound.
+        let least = soundSpeed() * 0.1
+        let toward = max(soundSpeed() + by.going.dot(line), least)
+        return Float64(toward / max(soundSpeed() + self.going.dot(line), least))
+    }
+
+    /// Takes the weights for a direction. They go over to the new ones within the block.
+    fn turn(modify self, ears: Ears, way: Vec3) {
+        let mut to = way
+        self.left.was = []
+        self.right.was = []
+        if let Some(before) = self.way {
+            let turned = way - before
+            let d = turned.length()
+            if d < 0.0001 { return }
+            self.left.was = self.left.now.copy()
+            self.right.was = self.right.now.copy()
+            // A jump to the other side goes around the head in a few blocks.
+            if d > 0.2 {
+                let mut aside = turned - before * turned.dot(before)
+                if aside.length() < 0.001 { aside = before.cross([0.0, 1.0, 0.0]) }
+                if aside.length() < 0.001 { aside = [0.0, 0.0, 1.0] }
+                to = (before + aside.unit() * 0.2).unit()
+            }
+        }
+        self.way = Some(to)
+        self.lates = (
+            Float64(ears.at(to, 1.0, self.left.now)),
+            Float64(ears.at(to, -1.0, self.right.now))
+        )
+    }
+}

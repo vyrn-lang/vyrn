@@ -61,6 +61,29 @@ A mixer plays at most 64 sounds at once. If there are more, it chooses by `prior
 mixer.play(voice, priority: 10)
 ```
 
+## Sounds at a place {#places}
+
+A sound can come from a place in the world, in meters:
+
+```vyrn
+let bird = mixer.playAt(song, [3.0, 2.0, 5.0], repeat: true, near: 2.0, far: 60.0)
+```
+
+Up to 2 meters away it is as loud as it was made. At twice that it is about half as loud, and from 60 meters on it is silent.
+
+Say where the listener is in each frame, and move what moves:
+
+```vyrn
+mixer.listen(camera, headphones: true)
+mixer.move(car, place, going: speed)
+```
+
+`camera` is a `Pose` from `std/graphics/pose`: a place and a turn, where `x` is left, `y` is up and `z` is ahead. `speed` is in meters a second along each axis, and makes a car that comes closer sound higher.
+
+With `headphones: true` each sound goes through recordings of real ears, so you hear if it is ahead, behind, above or below. They add about 100 KB to the program. Without headphones a sound only goes from the left to the right speaker.
+
+Where the sound is not mixed on a thread of its own, the head is a simple ball, because the recordings take too long there.
+
 ## Groups {#groups}
 
 A group holds sounds that change together:

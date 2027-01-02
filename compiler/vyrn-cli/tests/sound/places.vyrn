@@ -1,0 +1,41 @@
+// Plays one noise of 200 ms three times on headphones: on the left, ahead and behind. The recordings of
+// ears tell ahead from behind, and a head that is a ball does not. `all/sound.rs` and
+// `web/test/sound.test.mjs` look at what was heard.
+import { print } from "std/io"
+import { pose } from "std/graphics/pose"
+import { Vec3 } from "std/graphics/vector"
+import { Mixer, Sound } from "std/sound"
+import { Speakers } from "std/sound/speakers"
+import { sleep } from "std/task"
+import { Duration } from "std/time/duration"
+
+fn noise() -> Sound {
+    let mut seed: UInt64 = 1
+    let mut out: Array<Float32> = []
+    for _ in 0..9600 {
+        seed = seed * 6364136223846793005 + 1442695040888963407
+        out.push(Float32(Int64(seed >> 33) % 2001 - 1000) / 8000.0)
+    }
+    return Sound.mono(48000, out)
+}
+
+fn places(speakers: Speakers) {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(noise())
+    mixer.listen(pose([0.0, 0.0, 0.0]), headphones: true)
+    let around: Array<Vec3> = [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]]
+    for at in around {
+        mixer.playAt(clip, at)
+        await speakers.finish(mixer)
+        await sleep(Duration.millis(60))
+        speakers.play(mixer)
+    }
+}
+
+fn main() -> Int64 {
+    match Speakers.open() {
+        Ok(speakers) => await places(speakers),
+        Err(e) => print(e),
+    }
+    return 0
+}
