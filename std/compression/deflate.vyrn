@@ -1129,6 +1129,7 @@ export fn gunzip(data: Array<UInt8>, most: Int64) -> Result<Array<UInt8>, Inflat
 
 /// Reads the header of a gzip file: whether it is one.
 fn header(s: modify BitReader<Lowest>, data: Array<UInt8>) -> Bool {
+    let start = s.nextByte()
     if s.take(data, 24) != 0x08_8b1f {
         return false
     }
@@ -1146,10 +1147,12 @@ fn header(s: modify BitReader<Lowest>, data: Array<UInt8>) -> Bool {
             while s.take(data, 8) > 0 {}
         }
     }
-    if flags & 2 != 0 {
-        s.skip(16)
-    }
-    return s.left() >= 0
+    // The header may have a checksum, half of a CRC-32.
+    let end = s.nextByte()
+    let stated = flags & 2 == 0
+        || end <= data.length
+            && s.take(data, 16) == Int64(crcOf(data, start, end) & 0xffff)
+    return stated && s.left() >= 0
 }
 
 /// What `data` decompresses to, `None` if that fails.
@@ -1232,6 +1235,26 @@ test "damaged and oversized data is refused" {
     match gunzip(big, 99999) {
         Ok(_) => assert(false),
         Err(e) => assertEq(e.reason(), "the data is larger than allowed"),
+    }
+}
+
+test "the checksum of a gzip header is checked" {
+    // Each header has a checksum, and the second an extra part, a name and a comment too.
+    for head in [[31, 139, 8, 2, 0, 0, 0, 0, 0, 3], [
+        31, 139, 8, 30, 0, 0, 0, 0, 0, 3, 2, 0, 65, 66, 97, 0, 98, 0,
+    ]] {
+        let mut file = head.map(v -> UInt8(v))
+        let sum = crc32(file)
+        file.push(UInt8(sum & 255))
+        file.push(UInt8(sum >> 8 & 255))
+        let whole = gzip(bytes("text"))
+        file.append(whole.slice(10, whole.length))
+        for i in 0..head.length + 2 {
+            let mut bent = file.copy()
+            bent[i] = bent[i] ^ 1
+            assertEq(back(bent), None)
+        }
+        assertEq(back(file), Some(bytes("text")))
     }
 }
 
