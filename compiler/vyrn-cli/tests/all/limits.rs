@@ -647,6 +647,16 @@ fn a_metric_that_contradicts_itself_traps() {
             "`page name` is no name of a label",
         ),
         (
+            "metricname",
+            "    Gauge.of(\"x\", \"one\").set(1.0, [\"__name__\": \"a\"])\n",
+            "`__name__` is no name of a label",
+        ),
+        (
+            "metricle",
+            "    Histogram.of(\"x\", \"one\").observe(1.0, [\"le\": \"a\"])\n",
+            "the histogram x writes the label `le` itself",
+        ),
+        (
             "metricnanbound",
             "    let h = Histogram.of(\"x\", \"one\", [0.0 / 0.0])\n",
             "the histogram x has the bound NaN, which is not finite",
