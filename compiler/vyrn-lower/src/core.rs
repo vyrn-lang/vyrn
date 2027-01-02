@@ -8226,8 +8226,9 @@ impl<'a> Builder<'a> {
             };
             let mut binds = Vec::new();
             let value = match reads {
-                None => Val::Lit(Lit::Bool(tag == 1)),
-                Some(true) => {
+                None if !consuming => Val::Lit(Lit::Bool(tag == 1)),
+                // The arm of a taken value binds its part, so that it releases it.
+                None | Some(true) => {
                     let binder = Binder {
                         id: Id::of(recv.id()),
                         ..Binder::synthetic("@part")
@@ -8240,6 +8241,7 @@ impl<'a> Builder<'a> {
                     binds =
                         self.bind_pattern(&pattern, &ity, &r, consuming, line, from, &mut body)?;
                     match binds.first() {
+                        _ if m == 0 => Val::Lit(Lit::Bool(tag == 1)),
                         Some(&b) if self.owns(&ret) => {
                             let copy = self.copy_rhs(Val::Name(b), d)?;
                             let c = self.temp(ret.clone(), line);
