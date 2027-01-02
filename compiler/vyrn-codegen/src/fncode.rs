@@ -14,7 +14,7 @@ use vyrn_frontend::ast::{
 };
 use vyrn_frontend::core::check::{Atom, Check, Guard, Raises, Side};
 use vyrn_frontend::core::{
-    rows, Arg, Arm, Body, Callee, Ctor, Lit, Name, Op, Place, Rhs, St, Target, Test, Val,
+    Arg, Arm, Body, Callee, Ctor, Lanes, Lit, Name, Op, Place, Rhs, St, Target, Test, Val,
 };
 use vyrn_frontend::diagnostics::Diagnostic;
 use vyrn_frontend::gen::Untranslated;
@@ -131,6 +131,8 @@ pub enum Step {
     /// Sets number `.1` of one.
     SetNth(usize, usize, usize),
     Call(usize, Vec<usize>, Vec<usize>),
+    /// Calls `.0` with `.2` and then each number below the value `.1`, in any order.
+    Turns(usize, usize, Vec<usize>),
     If(usize, Vec<Row>, Vec<Row>),
     Loop(Vec<Row>),
     Break,
@@ -171,6 +173,8 @@ pub struct Func {
     pub file: Option<String>,
     pub results: Vec<Kind>,
     pub params: Vec<Param>,
+    /// The arrays of its own, which its [`Step::Turns`] share, and how many elements each has.
+    shared: Vec<(Element, u32)>,
     pub values: Vec<(Kind, bool)>,
     pub rows: Vec<Row>,
 }
@@ -365,11 +369,7 @@ pub fn turns(
 ) -> Result<(Code, Vec<Capture>), String> {
     let mut w = Writer::new(program, world, erased);
     w.returns.extend(body.id.map(|id| (id, Type::Unit)));
-    let turns = |s: &St| matches!(s, St::Loop { lanes: Some(_), .. });
-    let made = match rows(&body.stmts).any(|(s, _)| turns(s)) {
-        false => w.turns(body, given, writes, totals),
-        true => Err("another `parallel` loop, which only a CPU runs inside a turn".into()),
-    };
+    let made = w.turns(body, given, writes, totals);
     let what = format!("the `parallel` loop of line {line}");
     let captures = made.map_err(|why| w.refused(&what, body, &why))?;
     let code = Code {
@@ -616,9 +616,9 @@ struct Array {
     total: Option<BinOp>,
 }
 
-/// A function of the code: its row, the functions it takes, what its array parameters are and
-/// which parameters it modifies.
-type Made = (FnId, Vec<Target>, Vec<Array>, Vec<bool>);
+/// A function of the code: its row, the functions it takes, what its array parameters are, which
+/// parameters it modifies and whether its loops may share turns.
+type Made = (FnId, Vec<Target>, Vec<Array>, Vec<bool>, bool);
 
 struct Writer<'p> {
     program: &'p Program,
@@ -955,7 +955,7 @@ impl<'p> Writer<'p> {
                 }));
             }
         }
-        self.function(body, targets, &arrays, written, true)
+        self.function(body, targets, &arrays, written, true, true)
             .map(drop)
     }
 
@@ -1049,7 +1049,7 @@ impl<'p> Writer<'p> {
         }
         entry.params.push(Param::Value(turn));
         self.out.push(entry);
-        let callee = self.function(body, &[], &arrays, &[], true)?;
+        let callee = self.function(body, &[], &arrays, &[], true, true)?;
         self.out[0].rows.push(Row {
             line: 0,
             does: Step::Call(callee, Vec::new(), args),
@@ -1059,7 +1059,7 @@ impl<'p> Writer<'p> {
 
     /// The function of `body` whose array parameters are `arrays`, in order. Each parameter
     /// `modified` marks is the caller's value. A `host` gives its arguments and takes its result
-    /// as memory holds them.
+    /// as memory holds them. Its `parallel` loops are [`Step::Turns`] where it `splits`.
     fn function(
         &mut self,
         body: &Body,
@@ -1067,12 +1067,19 @@ impl<'p> Writer<'p> {
         arrays: &[Array],
         modified: &[bool],
         host: bool,
+        splits: bool,
     ) -> Result<usize, String> {
         let of = body.id.ok_or("a frame with no row")?;
         if (self.path.iter()).any(|p| p.of == of && p.targets == targets) {
             return Err("a call of itself".into());
         }
-        let key = (of, targets.to_vec(), arrays.to_vec(), modified.to_vec());
+        let key = (
+            of,
+            targets.to_vec(),
+            arrays.to_vec(),
+            modified.to_vec(),
+            splits,
+        );
         if let Some((_, at)) = self.made.iter().find(|(k, _)| *k == key) {
             return Ok(*at);
         }
@@ -1099,6 +1106,8 @@ impl<'p> Writer<'p> {
             says: None,
             answers: self.answers(body)?,
             host,
+            splits,
+            shares: if splits { shares(body)? } else { Vec::new() },
             body,
             w: self,
         };
@@ -1143,7 +1152,16 @@ impl<'p> Writer<'p> {
             if host {
                 held = f.unpacked(held, whole)?;
             }
-            f.held[p.index()] = Some(Held::of(held));
+            let held = Held::of(held);
+            if f.shares
+                .iter()
+                .any(|at| at.0 == *p && below(&held, &at.1).is_some_and(|h| h.values().is_some()))
+            {
+                return Err(
+                    "an inner `parallel` loop that changes a fixed array its function takes".into(),
+                );
+            }
+            f.held[p.index()] = Some(held);
         }
         let goes = f.stmts(&body.stmts)?;
         if goes && !f.f.results.is_empty() {
@@ -1171,6 +1189,41 @@ struct Frame<'w, 'p, 'b> {
     /// The type of its result, and whether a host takes it and gives the arguments.
     answers: Type,
     host: bool,
+    /// Whether the turns of its `parallel` loops may run at once, and what they change.
+    splits: bool,
+    shares: Vec<lanes::Path>,
+}
+
+/// What the turns of the `parallel` loops of `body` change, but for the loops inside those.
+fn shares(body: &Body) -> Result<Vec<lanes::Path>, String> {
+    fn find(ss: &[St], body: &Body, out: &mut Vec<lanes::Path>) -> Result<(), String> {
+        for s in ss {
+            if let St::Loop { lanes: Some(l), .. } = s {
+                let parts = outline(body, *l)?.parts.into_iter();
+                out.extend(parts.filter(|p| p.written).map(|p| p.array));
+                continue;
+            }
+            for l in s.lists() {
+                find(l, body, out)?;
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    find(&body.stmts, body, &mut out)?;
+    Ok(out)
+}
+
+/// The loop of `body` whose turns are `lanes`, alone.
+fn outline(body: &Body, lanes: Lanes) -> Result<lanes::Outline, String> {
+    lanes::outline(body, lanes).ok_or_else(|| {
+        "an inner `parallel` loop that reads an element through a name from before it".into()
+    })
+}
+
+/// What is at the fields `path` of `held`.
+fn below(held: &Held, path: &[String]) -> Option<Held> {
+    path.iter().try_fold(held.clone(), |h, f| h.field(f))
 }
 
 type Bin = BinOp;
@@ -1183,7 +1236,7 @@ fn one(vs: Vec<usize>) -> Result<usize, String> {
     }
 }
 
-impl<'b> Frame<'_, '_, 'b> {
+impl<'p, 'b> Frame<'_, 'p, 'b> {
     fn value(&mut self, kind: Kind, once: bool) -> usize {
         self.f.values.push((kind, once));
         self.f.values.len() - 1
@@ -1406,11 +1459,19 @@ impl<'b> Frame<'_, '_, 'b> {
 
     /// One side of a clause's comparison, as a `want`.
     fn side(&mut self, side: &Side, want: Kind) -> Result<usize, String> {
-        let one = side.alone().ok_or("a `where` clause that adds")?;
-        match (&one.of, one.part.as_deref()) {
+        let side = side.alone().ok_or("a `where` clause that adds")?;
+        match (&side.of, side.part.as_deref()) {
             (v, None) => self.val(v, want),
             (Val::Name(n), Some(part)) if vyrn_frontend::prelude::is_length(part) => {
                 let v = self.length(&Place::Name(*n))?;
+                self.converted(v, want)
+            }
+            (Val::Name(n), Some(part)) => {
+                let mut of = Place::Name(*n);
+                for f in part.split('.') {
+                    of = Place::Field(Box::new(of), f.to_string());
+                }
+                let v = one(self.read(&of)?)?;
                 self.converted(v, want)
             }
             _ => Err("a `where` clause over a part of a value".into()),
@@ -2155,7 +2216,8 @@ impl<'b> Frame<'_, '_, 'b> {
             .whole(place)
             .is_some_and(|held| held.values().is_none())
         {
-            return Err("a store of a whole array from outside it".into());
+            let from = self.vals(value, &ty)?;
+            return self.fill(place, from);
         }
         let site = self.site(place)?;
         let site = site.ok_or("a store into no array it holds")?;
@@ -2263,6 +2325,7 @@ impl<'b> Frame<'_, '_, 'b> {
             args,
             solved,
             targets,
+            ret,
             ..
         } = rhs
         else {
@@ -2274,6 +2337,16 @@ impl<'b> Frame<'_, '_, 'b> {
         if let Some(Spec::Away(op)) = vyrn_frontend::prelude::intrinsic_op(callee).map(|o| &o.spec)
         {
             return Ok(vec![self.on_device(*op, callee, args)?]);
+        }
+        // Who runs the turns of a loop in a turn: the device that runs the turn.
+        let op = vyrn_frontend::prelude::intrinsic_op(callee);
+        if op.is_some_and(|o| matches!(o.spec, Spec::DeviceTurns)) {
+            return Ok(vec![self.number(PLAIN, 1)]);
+        }
+        if let ("filled", [(Arg::Val(v), _)], Some(Type::App(..))) =
+            (callee.as_str(), &args[..], ret)
+        {
+            return self.filled(v, ret.as_ref().ok_or("an array of no type")?);
         }
         if let Some(v) = self.instruction(callee, args)? {
             return Ok(vec![v]);
@@ -2315,6 +2388,36 @@ impl<'b> Frame<'_, '_, 'b> {
         let bound: Vec<_> = taken.zip(targets.iter().cloned()).collect();
         let body = vyrn_lower::core::specialize(&body, &bound).ok_or(unknown)?;
         self.run(&body, targets, &args)
+    }
+
+    /// The values of a `ty`, a fixed array with `v` as each element.
+    fn filled(&mut self, v: &Val, ty: &Type) -> Result<Vec<usize>, String> {
+        let (elem, n) = self
+            .w
+            .fixed(ty)
+            .ok_or("a `filled` that is no fixed array")?;
+        let kinds = self.w.kinds(ty)?;
+        if let (Val::Lit(_), [kind]) = (v, kinds.as_slice()) {
+            let one = self.val(v, kind.one().0)?;
+            if let Some(Row {
+                does: Step::Const(_, bits),
+                ..
+            }) = self
+                .f
+                .rows
+                .pop_if(|r| matches!(r.does, Step::Const(to, _) if to == one))
+            {
+                let all = self.value(*kind, false);
+                self.row(Step::Const(all, bits));
+                return Ok(vec![all]);
+            }
+        }
+        let one = self.vals(v, &elem)?;
+        let all: Vec<usize> = kinds.into_iter().map(|k| self.value(k, false)).collect();
+        self.each(n, |f, k| {
+            f.put(&Site::Held(all.clone(), Some(k)), &elem, one.clone())
+        })?;
+        Ok(all)
     }
 
     /// What a call that is one instruction answers; `None` for any other.
@@ -2391,6 +2494,7 @@ impl<'b> Frame<'_, '_, 'b> {
             return Err("a call with arguments its function does not take".into());
         }
         let (mut given, mut arrays, mut through) = (Vec::new(), Vec::new(), Vec::new());
+        let mut back = Vec::new();
         let modified: Vec<bool> = (args.iter())
             .map(|(_, c)| *c == Capability::Modify)
             .collect();
@@ -2408,10 +2512,16 @@ impl<'b> Frame<'_, '_, 'b> {
             let fixed = |leaves: Vec<Leaf>| leaves.iter().any(|l| !l.many.is_empty());
             let whole = match whole {
                 Some(held) if held.values().is_none() && fixed(self.w.leaves(ty)) => {
-                    if *c == Capability::Modify {
-                        return Err("a call that modifies a whole array from outside it".into());
+                    let settled = self.settled(&held, ty)?;
+                    if let (Capability::Modify, Some(vs)) = (c, settled.values()) {
+                        let place = match arg {
+                            Arg::Val(Val::Name(n)) => Place::Name(*n),
+                            Arg::Place(p) => p.clone(),
+                            Arg::Val(_) => return Err("a call that modifies no place".into()),
+                        };
+                        back.push((place, vs));
                     }
-                    Some(self.settled(&held, ty)?)
+                    Some(settled)
                 }
                 whole => whole,
             };
@@ -2482,7 +2592,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 }
             }
         }
-        let callee = self.w.function(body, targets, &arrays, &modified, false)?;
+        let callee = (self.w).function(body, targets, &arrays, &modified, false, self.splits)?;
         let results = self.w.results(body, false)?.into_iter();
         let to = results.map(|kind| self.value(kind, kind.one().1.is_none()));
         let to: Vec<usize> = to.collect();
@@ -2490,6 +2600,9 @@ impl<'b> Frame<'_, '_, 'b> {
         for (site, vars, ty, of) in through {
             let vs = self.fit(vars, &ty, &of)?;
             self.put(&site, &of, vs)?;
+        }
+        for (place, vs) in back {
+            self.fill(&place, vs)?;
         }
         Ok(to)
     }
@@ -2589,17 +2702,16 @@ impl<'b> Frame<'_, '_, 'b> {
                     }
                     rhs => self.rhs(rhs)?,
                 };
-                let to = self.vars(*n)?;
-                self.set(&to, &from)?;
+                self.share(*n)?;
+                self.fill(&Place::Name(*n), from)?;
             }
             St::Store {
-                place: Place::Name(n),
+                place: place @ Place::Name(n),
                 value,
                 ..
             } => {
-                let to = self.vars(*n)?;
                 let from = self.vals(value, &self.body.names[n.index()].ty)?;
-                self.set(&to, &from)?;
+                self.fill(place, from)?;
             }
             St::Store { place, value, .. } => self.write(place, value)?,
             St::Check(c) if c.runs() => self.check(c)?,
@@ -2629,6 +2741,7 @@ impl<'b> Frame<'_, '_, 'b> {
                 self.row(Step::If(holds, then, other));
                 return Ok(a || b);
             }
+            St::Loop { lanes: Some(l), .. } if self.splits => self.inner(*l)?,
             St::Loop { body, .. } => {
                 self.loops.push(false);
                 let (rows, _) = self.block(|f| f.stmts(body))?;
@@ -2665,6 +2778,195 @@ impl<'b> Frame<'_, '_, 'b> {
             }
         }
         Ok(true)
+    }
+
+    /// Gives the name `n` an array of the function's own for each fixed array in it that turns of a
+    /// loop change.
+    fn share(&mut self, n: Name) -> Result<(), String> {
+        if self.held[n.index()].is_some() || !self.shares.iter().any(|at| at.0 == n) {
+            return Ok(());
+        }
+        let ty = &self.body.names[n.index()].ty;
+        let mut held = Vec::new();
+        for (path, leaf) in verdict::leaves(ty, self.w.world.ownership.proto.types()) {
+            let fixed = self.w.fixed(&leaf);
+            if let Some((elem, n)) = fixed.filter(|_| self.shares.contains(&(n, path.clone()))) {
+                let element = self.w.element_of(&elem)?;
+                self.f.shared.push((element.clone(), n));
+                held.push((path, Held::Array(self.arrays.len())));
+                self.arrays.push(Array {
+                    element,
+                    written: true,
+                    total: None,
+                });
+                continue;
+            }
+            for inside in self.w.leaves(&leaf) {
+                let kind = self.w.kind_of(&inside)?;
+                let v = Held::Value(self.value(kind, false));
+                held.push(([&path[..], &inside.path].concat(), v));
+            }
+        }
+        self.held[n.index()] = Some(Held::of(held));
+        Ok(())
+    }
+
+    /// Whether array `a` is one of the function's own.
+    fn owns(&self, a: usize) -> bool {
+        a >= self.arrays.len() - self.f.shared.len()
+    }
+
+    /// Sets `place`, which a name holds whole, to `from`, its leaves.
+    fn fill(&mut self, place: &Place, from: Vec<usize>) -> Result<(), String> {
+        if let Place::Name(n) = place {
+            if self.held[n.index()].is_none() {
+                self.vars(*n)?;
+            }
+        }
+        let held = self.whole(place).ok_or("a store into no array it holds")?;
+        if let Some(to) = held.values() {
+            return self.set(&to, &from);
+        }
+        let ty = self.place_type(place)?;
+        let mut from = from.into_iter();
+        for (path, leaf) in verdict::leaves(&ty, self.w.world.ownership.proto.types()) {
+            let many = self.w.leaves(&leaf).len();
+            let from: Vec<usize> = from.by_ref().take(many).collect();
+            match (below(&held, &path), self.w.fixed(&leaf)) {
+                (Some(Held::Array(a)), Some((elem, n))) if self.owns(a) => {
+                    let n = self.number(PLAIN, n.into());
+                    self.turns(self.body, &[(a, None)], &from, n, |f, from, k| {
+                        let one = f.get(&Site::Held(from.to_vec(), Some(k)), &elem)?;
+                        f.put(&Site::Element(0, k, Vec::new()), &elem, one)
+                    })?;
+                }
+                (Some(held), _) => {
+                    let to = held.values();
+                    self.set(
+                        &to.ok_or("a store of a whole array from outside it")?,
+                        &from,
+                    )?;
+                }
+                (None, _) => return Err("a field nothing fills".into()),
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the loop whose turns are `lanes`.
+    fn inner(&mut self, lanes: Lanes) -> Result<(), String> {
+        let out = outline(self.body, lanes)?;
+        let (mut arrays, mut values) = (Vec::new(), Vec::new());
+        // What each parameter of the loop's body is there, by the numbers of `arrays` and `values`.
+        let mut given = Vec::new();
+        for (n, at) in &out.paths {
+            let ty = &self.body.names[n.index()].ty;
+            if [lanes.counter, lanes.count].contains(n) || self.w.text(ty) {
+                continue;
+            }
+            if self.held[n.index()].is_none() {
+                self.vars(*n)?;
+            }
+            let held = self.held[n.index()].clone().ok_or("a name nothing binds")?;
+            let leaves = match held {
+                Held::Record(leaves) => leaves,
+                one => vec![(Vec::new(), one)],
+            };
+            let mut inside = Vec::new();
+            for (path, leaf) in leaves {
+                let leaf = match leaf {
+                    Held::Array(a) => {
+                        let whole = (at.0, [&at.1[..], &path].concat());
+                        let part = out.parts.iter().find(|p| p.written && p.array == whole);
+                        arrays.push((a, part.and_then(|p| p.total)));
+                        Held::Array(arrays.len() - 1)
+                    }
+                    Held::Value(v) => {
+                        values.push(v);
+                        Held::Value(values.len() - 1)
+                    }
+                    Held::Record(_) => return Err("a record in a leaf".into()),
+                };
+                inside.push((path, leaf));
+            }
+            given.push((*n, Held::of(inside)));
+        }
+        let count = self.var(lanes.count)?;
+        self.turns(&out.body, &arrays, &values, count, |f, values, turn| {
+            for (n, mut held) in given {
+                match &mut held {
+                    Held::Value(v) => *v = values[*v],
+                    Held::Array(_) => {}
+                    Held::Record(leaves) => {
+                        for (_, leaf) in leaves {
+                            if let Held::Value(v) = leaf {
+                                *v = values[*v];
+                            }
+                        }
+                    }
+                }
+                f.held[n.index()] = Some(held);
+            }
+            let one = f.number(PLAIN, 1);
+            let past = f.two(BinOp::Add, PLAIN, turn, one);
+            f.held[lanes.counter.index()] = Some(Held::Value(turn));
+            f.held[lanes.count.index()] = Some(Held::Value(past));
+            f.stmts(&out.body.stmts).map(drop)
+        })
+    }
+
+    /// Runs `write` for each turn below `count`, in a function that takes `arrays`, each with what
+    /// joins two turns' updates of an element, and `values`. It gets the values there, and the turn.
+    fn turns<'c>(
+        &mut self,
+        body: &'c Body,
+        arrays: &[(usize, Option<BinOp>)],
+        values: &[usize],
+        count: usize,
+        write: impl FnOnce(&mut Frame<'_, 'p, 'c>, &[usize], usize) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let at = self.w.out.len();
+        self.w.out.push(Func {
+            name: "the inner `parallel` loop".into(),
+            file: body.file.as_deref().map(str::to_string),
+            ..Func::default()
+        });
+        let of = |(a, total): &(usize, Option<BinOp>)| Array {
+            total: self.arrays[*a].total.or(*total),
+            ..self.arrays[*a].clone()
+        };
+        let mut f = Frame {
+            f: self.w.out[at].clone(),
+            held: vec![None; body.names.len()],
+            arrays: arrays.iter().map(of).collect(),
+            loops: Vec::new(),
+            says: None,
+            answers: Type::Unit,
+            host: false,
+            splits: false,
+            shares: Vec::new(),
+            body,
+            w: self.w,
+        };
+        for a in &f.arrays {
+            f.f.params.push(Param::Array {
+                element: a.element.clone(),
+                written: a.written,
+            });
+        }
+        let mut given = Vec::new();
+        for kind in values.iter().map(|v| self.f.values[*v].0).chain([PLAIN]) {
+            let v = f.value(kind, false);
+            f.f.params.push(Param::Value(v));
+            given.push(v);
+        }
+        let turn = given.pop().ok_or("a turn with no number")?;
+        write(&mut f, &given, turn)?;
+        let made = f.f;
+        self.w.out[at] = made;
+        let args = arrays.iter().map(|(a, _)| *a).chain(values.iter().copied());
+        self.row(Step::Turns(at, count, args.collect()));
+        Ok(())
     }
 
     /// Runs the first of `arms` whose test holds of `on`, and returns whether control leaves its
@@ -2896,6 +3198,14 @@ impl Step {
                     ("args", all(args)),
                 ],
             ),
+            Step::Turns(callee, count, args) => record(
+                "Turns",
+                vec![
+                    ("callee", at(*callee)),
+                    ("count", at(*count)),
+                    ("args", all(args)),
+                ],
+            ),
             Step::If(holds, then, other) => record(
                 "If",
                 vec![
@@ -2941,6 +3251,12 @@ impl Func {
                 ],
             ),
         };
+        let shared = |(element, n): &(Element, u32)| {
+            record(
+                "Shared",
+                vec![("element", element.lit()), ("length", at(*n as usize))],
+            )
+        };
         let answer = |kind: &Kind| {
             record(
                 "Answer",
@@ -2967,6 +3283,7 @@ impl Func {
                 ),
                 ("results", list(self.results.iter().map(answer))),
                 ("params", list(self.params.iter().map(param))),
+                ("shared", list(self.shared.iter().map(shared))),
                 ("values", list(self.values.iter().map(value))),
                 ("rows", block(&self.rows)),
             ],
@@ -3047,7 +3364,7 @@ impl Code {
         fn calls(rows: &[Row], out: &mut Vec<(usize, usize)>) {
             for r in rows {
                 match &r.does {
-                    Step::Call(callee, ..) => out.push((r.line, *callee)),
+                    Step::Call(callee, ..) | Step::Turns(callee, ..) => out.push((r.line, *callee)),
                     Step::If(_, a, b) => {
                         calls(a, out);
                         calls(b, out);

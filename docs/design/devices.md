@@ -106,6 +106,31 @@ data, stated by a protocol. A refusal names the reason, the line and the call
 chain: "`weigh` allocates at line 12 via `Array.push`". A device picked at run
 time holds a function to the rules of every device it may be.
 
+## Turns that share memory
+
+A `parallel` loop inside another is a group of lanes, and a fixed array the outer turn makes is
+their memory. There is no word for a group, its memory or a barrier: an inner loop ends before the
+next statement starts, so the translator knows where the lanes must wait. One program means the
+same on CPU threads, where the inner loops run in order.
+
+`std/gpu/spirv` gives each outer turn one workgroup of 64 lanes, which take the numbers of an inner
+loop 64 at a time. A GPU promises 16,384 bytes of such memory. A kernel that shares more gives each
+outer turn one lane, which runs its inner loops in order. A kernel of groups holds both forms, and
+`std/c/gpu.c` takes the second from 2,048 outer turns on, because they fill a GPU by themselves.
+Best of 7 on a Tesla T4, in ms, for 16,777,216 numbers counted into a table of 256 per group:
+
+| Groups | 64 lanes each | One lane each |
+|---|---|---|
+| 16 | 11.2 | 154 |
+| 256 | 1.9 | 11.7 |
+| 1,024 | 2.4 | 3.6 |
+| 4,096 | 4.0 | 1.9 |
+| 16,384 | 26.0 | 3.1 |
+
+So does `std/gpu/wgsl` always: WGSL
+refuses a barrier inside a branch or a loop if it cannot prove that all lanes reach it, and the
+failed checks of a kernel are such branches.
+
 ## Results
 
 A type gives one result on every device. `Int64` and narrower integers do so on

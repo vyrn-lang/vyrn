@@ -780,8 +780,34 @@ A turn may not read a written array through a name from before the loop, as `row
 after `let row = rows[0]`, because another turn may write what it reads. Copy the
 element first: `let row = rows[0].copy()`.
 
-A loop inside another runs on a CPU only: an `await parallel` loop that a GPU may
-run and that holds another is refused.
+On a GPU, the turns of an inner loop run at once too, and a fixed array that the
+outer turn makes is memory they share. Here each block of 4,096 numbers gets a
+table of its own:
+
+```vyrn
+import { filled } from "std/arrays/fixed"
+import { Device } from "std/gpu"
+import { DeviceArray, Kernels } from "std/gpu/kernels"
+
+fn tables(dev: Device, xs: DeviceArray<Int32>, out: modify DeviceArray<Int32>) {
+    await parallel g in dev.lanes(xs.length / 4096) {
+        let mut seen: Array<Int32, 256> = filled(Int32(0))
+        parallel i in dev.lanes(4096) {
+            seen[Int64(xs[g * 4096 + i]) & 255] += 1
+        }
+        parallel i in dev.lanes(256) {
+            out[g * 256 + i] = seen[i]
+        }
+    }
+}
+```
+
+The inner loops wait for nothing outside the turn, so they have no `await`. The
+rules for a write are the ones above: a turn writes its own elements or adds to a
+total. A parallel loop inside an inner one runs its turns in order on a GPU.
+`vyrn check` refuses an inner loop that a GPU may run if it reads an element
+through a name from before it, as `row` after `let row = kept[g]`. Write
+`let row = kept[g].copy()` instead.
 
 The threads read and write the arrays where they are. The loop runs its first
 turns on the thread that reached it, to see how long they take, and wakes other

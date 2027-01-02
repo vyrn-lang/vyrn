@@ -55,6 +55,7 @@ struct kernel {
     VkDescriptorSetLayout set;
     VkPipelineLayout layout;
     VkPipeline pipeline;
+    int groups;
 };
 
 #define VK_EXT_LENT "VK_EXT_external_memory_host"
@@ -508,6 +509,22 @@ static int asks_for(const uint8_t* code, size_t words, uint32_t c) {
     return 0;
 }
 
+/* Whether each turn of the module `code` of `words` words is a group of lanes, as the name of its
+   entry point says. */
+static int has_groups(const uint8_t* code, size_t words) {
+    const uint32_t entry = 15;
+    for (size_t at = 5; at + 3 < words;) {
+        uint32_t word;
+        memcpy(&word, code + 4 * at, sizeof word);
+        const size_t len = word >> 16;
+        if (!len || at + len > words) return 0;
+        if ((word & 0xffff) == entry)
+            return (len - 3) * 4 >= sizeof VYRN_ENTRY_TURNS && !memcmp(code + 4 * (at + 3), VYRN_ENTRY_TURNS, sizeof VYRN_ENTRY_TURNS);
+        at += len;
+    }
+    return 0;
+}
+
 /* Whether `g` has each capability the module `code` of `words` words names. */
 static int is_able(const struct gpu* g, const uint8_t* code, size_t words) {
     const struct {
@@ -536,8 +553,9 @@ static int is_exact(const struct gpu* g, const uint8_t* code, size_t words) {
 }
 
 /* The first form of the kernel `*code` that `g` runs with the CPU's results, and its bytes in `*len`; 0 if
-   there is none. Each form is a module after its number of words (`std/gpu/spirv`). */
-static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
+   there is none. Each form is a module after its number of words (`std/gpu/spirv`). After one whose turns
+   are groups stands the same kernel with a lane for each turn, and `lanes` turns choose. */
+static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len, uint32_t lanes) {
     const uint8_t* at = *code;
     because("%s has no form of it to run", g->name);
     for (size_t left = *len; left >= 4;) {
@@ -546,7 +564,7 @@ static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
         at += 4;
         left -= 4;
         if (words > left / 4) break;
-        if (is_able(g, at, words) && is_exact(g, at, words)) {
+        if (is_able(g, at, words) && is_exact(g, at, words) && (lanes < VYRN_MANY_TURNS || !has_groups(at, words))) {
             *code = at;
             *len = 4 * (size_t)words;
             return 1;
@@ -557,9 +575,9 @@ static int pick_form(const struct gpu* g, const uint8_t** code, size_t* len) {
     return 0;
 }
 
-/* The kernel `code`, made on first use; NULL where the device refuses it. */
-static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uint32_t buffers) {
-    if (!pick_form(g, &code, &len)) return NULL;
+/* The kernel `code` for `lanes` turns, made on first use; NULL where the device refuses it. */
+static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uint32_t buffers, uint32_t lanes) {
+    if (!pick_form(g, &code, &len, lanes)) return NULL;
     for (uint32_t i = 0; i < g->made; i++) {
         struct kernel* k = &g->kernels[i];
         if (k->len == len && k->buffers == buffers && !memcmp(k->code, code, len))
@@ -583,6 +601,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
     k->len = len;
     k->buffers = buffers;
     k->pipeline = VK_NULL_HANDLE;
+    k->groups = has_groups(code, len / 4);
     g->made++;
     size_t count = len / 4;
     vyrn_gpu_adapt(words, &count, g->floats);
@@ -615,7 +634,7 @@ static struct kernel* kernel(struct gpu* g, const uint8_t* code, size_t len, uin
         info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         info.stage.module = module;
-        info.stage.pName = VYRN_ENTRY;
+        info.stage.pName = k->groups ? VYRN_ENTRY_TURNS : VYRN_ENTRY;
         info.layout = k->layout;
         VkSpecializationMapEntry constants[3];
         for (uint32_t i = 0; i < 3; i++) constants[i] = (VkSpecializationMapEntry){i, 4 * i, 4};
@@ -1062,7 +1081,8 @@ static void dispatch(struct job* j, uint32_t lanes) {
     g->vkCmdBindPipeline(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, j->kernel->pipeline);
     g->vkCmdBindDescriptorSets(j->run, VK_PIPELINE_BIND_POINT_COMPUTE, j->kernel->layout, 0, 1, &j->set, 0, NULL);
     /* A row of groups is as long as every device allows; the kernel counts the rows. */
-    const uint32_t groups = lanes / VYRN_GROUP + (lanes % VYRN_GROUP != 0);
+    const uint32_t each = j->kernel->groups ? 1 : VYRN_GROUP;
+    const uint32_t groups = lanes / each + (lanes % each != 0);
     g->vkCmdDispatch(j->run, groups < VYRN_ROW ? groups : VYRN_ROW, (groups + VYRN_ROW - 1) / VYRN_ROW, 1);
 }
 
@@ -1662,7 +1682,7 @@ static int run_kernel(uint32_t mask, const struct run* r) {
             because("it uses %u buffers, and %s allows %u", r->count, g->name, g->of.limits.maxPerStageDescriptorStorageBuffers);
             continue;
         }
-        struct kernel* k = kernel(g, r->code, r->len, r->count);
+        struct kernel* k = kernel(g, r->code, r->len, r->count, r->lanes);
         if (!k) continue;
         parts[of].on = g;
         parts[of++].kernel = k;
@@ -1786,7 +1806,7 @@ static void drawn_shared(void* gpu) {
         if (!g_held[i].key.memory && g_held[i].on == gpu) forget(&g_held[i]);
 }
 
-static int pick_shared(const void* gpu, const uint8_t** code, size_t* len) { return pick_form(gpu, code, len); }
+static int pick_shared(const void* gpu, const uint8_t** code, size_t* len) { return pick_form(gpu, code, len, 0); }
 
 /* What `hostForeign` calls. The jobs of a device that is lost are done. */
 static void wait_shared(void* gpu, uint64_t number) { wait_for(gpu, number, UINT64_MAX); }
