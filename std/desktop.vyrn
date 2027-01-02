@@ -27,7 +27,7 @@ import { Font } from "std/graphics/font"
 import { readFileBytes } from "std/files"
 import { Device, Gpu } from "std/gpu"
 import { El, Html, Key, attr, el, keyed, on, text } from "std/html"
-import { KeyEvent, onKey } from "std/html/events"
+import { KeyEvent, onKey, onPlain } from "std/html/events"
 import { printError } from "std/io"
 import { Cpu, Kernels } from "std/gpu/kernels"
 import {
@@ -845,6 +845,9 @@ impl AppPage {
         let at = self.layout.boxes[b].path.copy()
         let kind = self.kindOf(b)
         if kind == "checkbox" || kind == "radio" {
+            if kind == "radio" && self.attribute(b, "checked") != None {
+                return
+            }
             let checked = kind == "radio" || self.attribute(b, "checked") == None
             let now = [("value", self.valueOf(b)), ("checked", if checked { "true" } else { "" })]
             fireEvent(report("input", at, true, now))
@@ -2529,4 +2532,28 @@ test "the wheel scrolls the page once the list under it is at its end" {
     page.show(view.copy())
     assertEq("\{page.scroll(10.0)} \{page.layout.scrolled[""] ?? 0.0}", "true 10.0")
     assertEq("\{page.scroll(0.0 / 0.0)} \{page.layout.scrolled[""] ?? 0.0}", "false 10.0")
+}
+
+/// What the handlers of the tests heard.
+let mut heard: Array<String> = []
+
+fn hear() {
+    heard.push("event")
+}
+
+fn told() -> String {
+    let all = String.join(heard, " ")
+    heard = []
+    return all
+}
+
+test "a click on the chosen radio button changes nothing" {
+    let mut page = blankPage()
+    page.show(el(
+        "input",
+        [attr("type", "radio"), attr("checked", ""), on("change", onPlain(hear))],
+        [],
+    ))
+    page.click(5.0, 5.0)
+    assertEq(told(), "")
 }
