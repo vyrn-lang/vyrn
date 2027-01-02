@@ -1,0 +1,1 @@
+a_field_default_keeps_the_fields_rule.vyrn:2:0: 0 does not satisfy `Box.w` (predicate `where value >= 1` is false)

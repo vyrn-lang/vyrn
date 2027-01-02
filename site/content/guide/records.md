@@ -19,6 +19,15 @@ Inside an array, the fields have to be the same. An `Array<User>` is not an `Arr
 
 [Ownership](/guide/ownership.html) covers moves and copies.
 
+## Fields with a default {#defaults}
+
+[fielddefaults](../../guide/fielddefaults.vyrn)
+
+1. `where value >= 1 = 100` The rule comes first, then the default, which has to keep it.
+2. `Page { title: "Home" }` Holds the defaults of the two fields it leaves out.
+
+A default is a constant. It reads no variable and calls no function.
+
 ## Methods {#methods}
 
 A method is a function in an `impl` block:

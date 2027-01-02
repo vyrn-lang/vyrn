@@ -1700,6 +1700,14 @@ rules! {
     ParamDefault {}
         "only a function with a body gives a parameter a default: an `extern fn`, an \
         `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument";
+    DefaultAnonymous {}
+        "only a field of the outermost record of a `type` declaration has a default: \
+        name this record type and give the default there";
+    FieldDefaultType { field, ty, vty }
+        "the default of `{field}` is {vty}, and the field is {ty}";
+    FieldDefaultConstant { field }
+        "the default of `{field}` is not a constant: write a literal, or an array, a map, a \
+        record or a member of constants";
     DocAnonymous {}
         "a `///` doc on a field needs the outermost record of a `type` declaration; \
         name this record type and document it there, or write `//`";

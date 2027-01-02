@@ -435,6 +435,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         written: None,
         sum: None,
         limit: None,
+        field_defaults: Vec::new(),
         released: false,
         library: None,
         name: name.into(),

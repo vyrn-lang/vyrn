@@ -1178,6 +1178,8 @@ struct Build<'a> {
     /// The fields of a `type` declaration's outermost record not marked
     /// `export`, drained into its [`TypeDecl::private_fields`].
     member_private: crate::ast::Private,
+    /// The defaults of its fields, drained into its [`TypeDecl::field_defaults`].
+    member_defaults: Vec<(String, Expr)>,
     /// Extra statements from a one-statement desugar. `stmt` returns the first and
     /// stashes the rest here; `block` drains them right after.
     extra_stmts: Vec<Stmt>,
@@ -1379,6 +1381,7 @@ impl<'a> Build<'a> {
             defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
+            member_defaults: Vec::new(),
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::lease(),
@@ -1405,6 +1408,7 @@ impl<'a> Build<'a> {
             defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
+            member_defaults: Vec::new(),
             extra_stmts: Vec::new(),
             cases: 0,
             consts: Params::default(),
@@ -2974,6 +2978,7 @@ impl<'a> Build<'a> {
                     written: None,
                     sum: None,
                     limit: None,
+                    field_defaults: Vec::new(),
                     released: false,
                     library: None,
                     exported: false,
@@ -3001,6 +3006,7 @@ impl<'a> Build<'a> {
                 written: None,
                 sum: None,
                 limit: t.limit,
+                field_defaults: std::mem::take(&mut self.member_defaults),
                 released: false,
                 library: None,
                 name,
@@ -3091,6 +3097,12 @@ impl<'a> Build<'a> {
             let ty = b.type_();
             let ty = if lazy { Type::Lazy(Box::new(ty)) } else { ty };
             local.extend(b.rules(false).map(|r| (name.clone(), r)));
+            if b.eat(&Tok::Eq) {
+                let at = (b.line(), b.col());
+                let mut value = b.expr();
+                value.starts(at);
+                b.member_defaults.push((name.clone(), value));
+            }
             fields.push(Field {
                 name,
                 ty,
@@ -5169,6 +5181,7 @@ impl<'a> Build<'a> {
             defaults: Vec::new(),
             member_docs: Vec::new(),
             member_private: Default::default(),
+            member_defaults: Vec::new(),
             extra_stmts: Vec::new(),
             cases: 0,
             consts: std::mem::take(&mut self.consts),

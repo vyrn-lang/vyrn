@@ -1,0 +1,1 @@
+a_field_default_is_a_constant.vyrn:3:25: the default of `w` is not a constant: write a literal, or an array, a map, a record or a member of constants

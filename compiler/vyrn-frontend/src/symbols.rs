@@ -17,7 +17,7 @@ use crate::checker;
 use crate::diagnostics::Diagnostic;
 use crate::lexer::{self, Tok};
 use crate::parser;
-use crate::schema_reflect::field_text;
+use crate::schema_reflect::member_text;
 use crate::symbolmap::MappedSymbol;
 
 /// Kind of a top-level symbol or a local binding (returned by [`resolve`]).
@@ -1024,7 +1024,8 @@ fn analyze_inner(
                         kind: SymbolKind::Field,
                         detail: {
                             let say = signature_speech(&spellings, &[&f.ty], &[]);
-                            field_text(
+                            member_text(
+                                t,
                                 f,
                                 |n| member_src.type_decls.iter().find(|d| d.name == n),
                                 &|t| say.ty(t).to_string(),
@@ -3859,7 +3860,7 @@ pub(crate) fn type_decl_detail(t: &TypeDecl, all: &[TypeDecl], sp: &Spellings) -
             let fs = fields
                 .iter()
                 .map(|f| {
-                    field_text(f, |n| all.iter().find(|d| d.name == n), &|t| {
+                    member_text(t, f, |n| all.iter().find(|d| d.name == n), &|t| {
                         say.ty(t).to_string()
                     })
                 })
@@ -3884,7 +3885,7 @@ fn member_doc_lines(t: &TypeDecl, all: &[TypeDecl]) -> Vec<(String, String)> {
     let find = |n: &str| all.iter().find(|d| d.name == n);
     let members: Vec<(&str, String)> = match &t.base {
         Type::Record(fields) => (fields.iter())
-            .map(|f| (f.name.as_str(), field_text(f, find, &written)))
+            .map(|f| (f.name.as_str(), member_text(t, f, find, &written)))
             .collect(),
         _ => Vec::new(),
     };

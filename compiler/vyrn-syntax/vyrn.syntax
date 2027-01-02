@@ -434,7 +434,7 @@ TypeName = Ident
 RecordType = ?collect -collect(+named(RecordBody)) / -named(RecordBody)
 RecordBody = '{' (Alone / list Field sep ',' until '}') '}'
 Field = (?named doc* Annotation* / &'@' ^AnnotationAnonymous / &doc ^DocAnonymous)? (&('export' word) 'export')? FieldName ':' ( l:'lazy' (?named / ^LazyAnonymous@l) Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w) ^LazyWhere@w)?
-                  / Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w))? )
+                  / Type (w:'where' RuleName? Expr ('where' RuleName? Expr)* (?named / ^WhereAnonymous@w))? (?named '=' Expr / &'=' ^DefaultAnonymous)? )
 
 // ------------------------------------------------------------- statements
 

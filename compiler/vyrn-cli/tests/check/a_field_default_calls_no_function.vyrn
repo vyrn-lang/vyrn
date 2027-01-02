@@ -1,0 +1,10 @@
+// A default calls no function.
+fn base() -> Int64 {
+    return 7
+}
+
+type Box = { w: Int64 = base() }
+
+fn main() -> Int64 {
+    return Box { w: 1 }.w
+}

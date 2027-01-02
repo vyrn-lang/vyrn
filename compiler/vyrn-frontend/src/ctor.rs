@@ -295,6 +295,7 @@ pub(crate) fn refinement(
         written: None,
         sum: None,
         limit: None,
+        field_defaults: Vec::new(),
         released: false,
         library: None,
         name,
@@ -528,9 +529,13 @@ impl RecordVisit for RecordForms<'_> {
 /// rewrites the functions from `at` on, and with them, where `at` is
 /// 0, everything else the program evaluates.
 pub fn record_forms(program: &mut Program, at: usize) {
-    // The rules are taken out, so the pass rewrites them and reads the types.
+    // The rules and the defaults are taken out, so the pass rewrites them and reads the types.
     let mut decls = std::mem::take(&mut program.type_decls);
     let mut rules: Vec<_> = decls.iter_mut().map(|d| d.predicate.take()).collect();
+    let mut defaults: Vec<_> = decls
+        .iter_mut()
+        .map(|d| std::mem::take(&mut d.field_defaults))
+        .collect();
     let mut named = HashMap::with_capacity(decls.len());
     for (d, rule) in decls.iter().zip(&rules) {
         if matches!(
@@ -561,12 +566,13 @@ pub fn record_forms(program: &mut Program, at: usize) {
     let bare = program.globals.iter_mut().map(|g| &mut g.init);
     for e in bare
         .chain(rules.iter_mut().flatten().map(|r| &mut **r))
+        .chain(defaults.iter_mut().flatten().map(|(_, e)| e))
         .filter(|_| whole)
     {
         record_expr(e, &HashSet::new(), &mut forms);
     }
-    for (d, rule) in decls.iter_mut().zip(rules) {
-        d.predicate = rule;
+    for ((d, rule), of) in decls.iter_mut().zip(rules).zip(defaults) {
+        (d.predicate, d.field_defaults) = (rule, of);
     }
     program.type_decls = decls;
     program.units += 1;
@@ -691,6 +697,52 @@ fn build_by_alias(program: &mut Program, aliases: &HashMap<String, TypeDecl>) {
         _ => {}
     };
     written_sites(program, &mut |_, _| {}, Some(&mut build), None);
+}
+
+/// Gives each record literal the default of each field it leaves out ([`TypeDecl::field_defaults`]),
+/// so every later pass sees the literal whole. A default may itself leave out fields.
+pub fn fill_fields(program: &mut Program) {
+    let declared: HashSet<&str> = program.type_decls.iter().map(|d| d.name.as_str()).collect();
+    // A member is written `Low {}`, which no local of the function around a literal hides.
+    let mut whole = |e: &mut Expr| match e {
+        Expr::Var { name, line, id } if declared.contains(name.as_str()) => {
+            *e = Expr::StructLit {
+                name: std::mem::take(name),
+                fields: Vec::new(),
+                line: *line,
+                id: *id,
+            };
+        }
+        _ => {}
+    };
+    let defaults: HashMap<String, Vec<(String, Expr)>> = (program.type_decls.iter())
+        .filter(|d| !d.field_defaults.is_empty())
+        .map(|d| {
+            let mut of = d.field_defaults.clone();
+            (of.iter_mut()).for_each(|(_, e)| crate::project::walk_bare(e, &mut whole));
+            (d.name.clone(), of)
+        })
+        .collect();
+    if defaults.is_empty() {
+        return;
+    }
+    fn fill(e: &mut Expr, all: &HashMap<String, Vec<(String, Expr)>>, depth: usize) {
+        let Expr::StructLit { name, fields, .. } = e else {
+            return;
+        };
+        let Some(of) = all.get(name.as_str()).filter(|_| depth < 32) else {
+            return;
+        };
+        for (field, value) in of {
+            if !fields.iter().any(|(f, _)| f == field) {
+                let mut value = value.clone();
+                fill(&mut value, all, depth + 1);
+                fields.push((field.clone(), value));
+            }
+        }
+    }
+    let mut value = |e: &mut Expr| fill(e, &defaults, 0);
+    written_sites(program, &mut |_, _| {}, Some(&mut value), None);
 }
 
 /// Makes `Vec4.splat(x)` the call `Simd<Float32, 4>.splat(x)`, for each alias of a
@@ -3261,6 +3313,9 @@ fn written_sites<'f>(
     for d in &mut program.type_decls {
         let line = d.line;
         (d.types_mut()).for_each(|t| walk(t, line, &mut sites));
+        for (_, e) in &mut d.field_defaults {
+            sites_expr(e, &mut HashSet::new(), &mut sites);
+        }
     }
     let fns = (program.impls.iter_mut()).flat_map(|i| i.methods.iter_mut().chain(&mut i.places));
     for f in program.functions.iter_mut().chain(fns) {

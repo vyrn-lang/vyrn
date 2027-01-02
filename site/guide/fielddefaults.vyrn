@@ -1,0 +1,14 @@
+import { print } from "std/io"
+
+type Page = {
+    title: String,
+    width: Int64 where value >= 1 = 100,
+    tags: Array<String> = [],
+}
+
+fn main() -> Int64 {
+    let home = Page { title: "Home" }
+    let wide = Page { title: "Map", width: 160 }
+    print("\{home.width}, \{wide.width}")
+    return 0
+}

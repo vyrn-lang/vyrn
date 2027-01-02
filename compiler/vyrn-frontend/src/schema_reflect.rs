@@ -1181,7 +1181,7 @@ fn render_type_decl(t: &TypeDecl, types: &HashMap<String, TypeDecl>) -> String {
                 if i > 0 {
                     out.push_str(", ");
                 }
-                out.push_str(&field_text(fld, |n| types.get(n), &|t| t.to_string()));
+                out.push_str(&member_text(t, fld, |n| types.get(n), &|t| t.to_string()));
             }
             out.push_str(" }");
         }
@@ -1209,9 +1209,23 @@ pub(crate) fn synthetic_decl<'a>(
     }
 }
 
+/// [`field_text`] of a field of `of`, with its default.
+pub(crate) fn member_text<'a>(
+    of: &TypeDecl,
+    f: &Field,
+    decl: impl Fn(&str) -> Option<&'a TypeDecl>,
+    spell: &dyn Fn(&Type) -> String,
+) -> String {
+    let text = field_text(f, decl, spell);
+    match of.field_defaults.iter().find(|(n, _)| *n == f.name) {
+        Some((_, value)) => format!("{text} = {}", crate::checker::pred_summary(value)),
+        None => text,
+    }
+}
+
 /// A record field as the author wrote it: `name: Type`, or `name: Base where
 /// pred` when its type is a synthetic refinement. `spell` renders a type.
-pub(crate) fn field_text<'a>(
+fn field_text<'a>(
     f: &Field,
     decl: impl Fn(&str) -> Option<&'a TypeDecl>,
     spell: &dyn Fn(&Type) -> String,
@@ -1222,6 +1236,7 @@ pub(crate) fn field_text<'a>(
             written: None,
             sum: None,
             limit: None,
+            field_defaults: _,
             released: false,
             library: None,
             base,
