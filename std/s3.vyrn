@@ -230,12 +230,13 @@ impl S3 {
     fn request(self, a: Wanted, at: Instant) -> Result<FetchRequest, S3Error> {
         let stamp = stampOf(at)
         let sum = hex(a.body)
-        let typed = a.kind != ""
+        let kind = oneSpaced(a.kind)
+        let typed = kind != ""
         let ask = Ask {
             method: a.method.copy(),
             path: a.path.copy(),
             query: a.query.copy(),
-            headers: "\{if typed { "content-type:\{a.kind}\n" } else { "" }}host:\{self.host}\nx-amz-content-sha256:\{sum}\nx-amz-date:\{stamp}\n",
+            headers: "\{if typed { "content-type:\{kind}\n" } else { "" }}host:\{self.host}\nx-amz-content-sha256:\{sum}\nx-amz-date:\{stamp}\n",
             signed: "\{if typed { "content-type;" } else { "" }}host;x-amz-content-sha256;x-amz-date",
             body: sum.copy(),
         }
@@ -246,7 +247,7 @@ impl S3 {
         addHeader(headers, "x-amz-date", stamp)?
         addHeader(headers, "authorization", proof)?
         if typed {
-            addHeader(headers, "content-type", a.kind)?
+            addHeader(headers, "content-type", kind)?
         }
         let mark = if a.query == "" { "" } else { "?" }
         return Ok(FetchRequest {
@@ -454,6 +455,12 @@ fn addHeader(headers: modify Array<Header>, name: String, value: String) -> Resu
     return Ok(true)
 }
 
+/// `s` with one space for each run of spaces and tabs, and none at its ends. A store
+/// signs the value of a header so.
+fn oneSpaced(s: String) -> String {
+    return String.join(s.replace("\t", " ").split(" ").filter(p -> p != ""), " ")
+}
+
 /// Whether a status says to ask again later.
 fn isBusy(status: Int64) -> Bool {
     return status == 500 || status == 502 || status == 503 || status == 504
@@ -586,6 +593,27 @@ test "a request is signed as Amazon's guide shows" {
     assert(link.endsWith(
         "&X-Amz-Signature=aeeed9bbccd4d02ee5c0109b86d86835f995330da4c265957d157751f604d404",
     ))
+}
+
+test "a content type is signed as a store reads it" {
+    let at = fromMillis(1369353600000)
+    let mut proofs: Array<String> = []
+    for kind in ["text/plain; a=b", "  text/plain; \t a=b\t"] {
+        let mut a = wanted("PUT", "/x", "")
+        a.kind = kind
+        let Ok(r) = example().request(a, at) else {
+            panic("no request")
+        }
+        assertEq(r.headers[3].value, "text/plain; a=b")
+        proofs.push(r.headers[2].value.copy())
+    }
+    assertEq(proofs[0], proofs[1])
+    let mut broken = wanted("PUT", "/x", "")
+    broken.kind = "text/plain\r\nx-amz-acl: public-read"
+    assert(match example().request(broken, at) {
+        Ok(_) => false,
+        Err(_) => true,
+    })
 }
 
 fn homeOf(name: String, endpoint: String) -> String {
