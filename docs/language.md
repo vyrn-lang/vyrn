@@ -1595,6 +1595,16 @@ extern "regex" impl Regex {
 - A crate needs Cargo and a linker: clang, or on Linux and macOS the `cc` that Rust itself needs.
 - What stays trusted is what the crate's own `unsafe` code does.
 
+### A module as a library
+
+An artifact with `"target": "library"` is a package of another language, which the module `by` names writes: `std/foreign/rust` writes a Rust crate ([tooling.md](tooling.md), Packages). The package has each function that the entry marks `export`.
+
+- A parameter is a number, a `Bool`, a `String`, an `Option` of one of these, a record whose fields are exported and hold numbers, `Bool`s, fixed arrays of these or such records, or an `Array` of numbers or of such a record. A result is also an `Option` or a `Result` of all these, or nothing. Anything else is refused at the function, as are type parameters, `modify` and a function that waits.
+- Each rule of a parameter, of its fields and of its elements is checked at the call.
+- A trap or a failed check ends the call, and the caller gets its message. Changes of module state before it stay.
+- The caller makes values of the package. Each has its own memory and module state, and its initializers run when it is made.
+- The entry may not reach a capability such as `fs` or `net`. It can print, read the clock and take random numbers.
+
 ## Input and output
 
 `print(x)`, imported from `std/io`, writes `x` and a newline to standard output. A module imports each call below; the file calls are `std/files`'s. Paths are relative to the working directory.
