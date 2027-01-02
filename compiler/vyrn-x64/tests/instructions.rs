@@ -627,15 +627,18 @@ impl Mix {
                     self.condition(f, 2);
                     f.instruction(&I::If(BlockType::Empty));
                     self.steps(f, open + 1, ways + 1);
+                    self.leaves(f, ways + 1);
                     if self.below(2) == 0 {
                         f.instruction(&I::Else);
                         self.steps(f, open + 1, ways + 1);
+                        self.leaves(f, ways + 1);
                     }
                     f.instruction(&I::End);
                 }
                 10 => {
                     f.instruction(&I::Block(BlockType::Empty));
                     self.steps(f, open + 1, ways + 1);
+                    self.leaves(f, ways + 1);
                     f.instruction(&I::End);
                 }
                 11 if open == 0 => {
@@ -656,6 +659,13 @@ impl Mix {
                 13 => self.opposites(f),
                 _ => {}
             }
+        }
+    }
+
+    /// Perhaps a jump at the end of a block, out of one of the `ways`.
+    fn leaves(&mut self, f: &mut Function, ways: u32) {
+        if self.below(3) == 0 {
+            f.instruction(&I::Br(self.below(ways.into()) as u32));
         }
     }
 
@@ -708,8 +718,8 @@ impl Mix {
         if deep > 0 && self.1 > 0 && self.below(8) == 0 {
             self.value(f, deep - 1);
             self.value(f, deep - 1);
-            // The function that no call has in its place.
-            f.instruction(&I::Call(2));
+            // `long`, which no call has in its place.
+            f.instruction(&I::Call(3));
             return;
         }
         match self.below(if deep > 0 { 9 } else { 3 }) {
