@@ -6103,20 +6103,13 @@ impl<'a> Checker<'a> {
                 first = member
             ));
         }
-        let Some(mut given) = self.place_result(&recv, member, args, scope, Some(ret), line)?
-        else {
+        let Some(given) = self.place_result(&recv, member, args, scope, Some(ret), line)? else {
             return Err(cerr!(line, MemberGivesValue, member));
         };
-        for step in rest {
-            let Step::Field(field, _) = step else { break };
-            match self.base(&given) {
-                Type::Record(fields) => match fields.iter().find(|f| &f.name == field) {
-                    Some(f) => given = crate::types::forced(&f.ty),
-                    None => return Err(cerr!(line, NoField, ty = given, field)),
-                },
-                _ => break,
-            }
-        }
+        let before = self.errors.borrow().len();
+        let source = self.given_store(member, &given, rest, value, ret, scope, line);
+        let said = self.errors.borrow().len();
+        let trapped = self.acc.borrow().trapped.len();
         // The impl of a named type, or of the type it names.
         let of = match self.impls.place(&recv, member) {
             Some(_) => recv,
@@ -6127,10 +6120,73 @@ impl<'a> Checker<'a> {
                 let outer = std::mem::replace(&mut self.frame.borrow_mut().expanding, true);
                 self.block(blk, ret, &mut scope.clone());
                 self.frame.borrow_mut().expanding = outer;
-                Ok(())
+                // The expansion repeats what the source was refused for, and the source's
+                // statement is the one that stops.
+                if said > before || source.is_err() {
+                    self.errors.borrow_mut().truncate(said);
+                    self.acc.borrow_mut().trapped.truncate(trapped);
+                }
+                source
             }
             _ => Err(cerr!(line, MemberGivesValue, member)),
         }
+    }
+
+    /// Checks a store of `value` at the steps `rest` below the place of type `given` that
+    /// `member` gives, as the source writes it: what stands in the source reads as the
+    /// module that wrote it, and a refusal names the source's line. The statements of the
+    /// expansion read as the member's module.
+    #[allow(clippy::too_many_arguments)]
+    fn given_store(
+        &self,
+        member: &str,
+        given: &Type,
+        rest: &[Step],
+        value: &Expr,
+        ret: &Type,
+        scope: &Scope,
+        line: usize,
+    ) -> Result<(), Diagnostic> {
+        let place = Expr::var(crate::project::GIVEN, line);
+        let Some(store) = crate::project::stored_at(&place, rest, value, line) else {
+            unreachable!("a name is a place")
+        };
+        let mut scope = scope.clone();
+        let (ty, mutable, at) = (given.clone(), true, (line, 0));
+        scope.push(HashMap::from([(
+            crate::project::GIVEN.to_string(),
+            Binding { ty, mutable, at },
+        )]));
+        let mut of = given.clone();
+        for step in rest {
+            let Step::Field(field, _) = step else { break };
+            let found = match self.base(&of) {
+                Type::Err => return Ok(()),
+                Type::Record(fields) => fields.iter().find(|f| &f.name == field).cloned(),
+                _ => None,
+            };
+            match found {
+                Some(f) => of = crate::types::forced(&f.ty),
+                None => return Err(cerr!(line, NoField, ty = of, field)),
+            }
+        }
+        let said = self.errors.borrow().len();
+        self.stmt(&store, ret, &mut scope)?;
+        if self.errors.borrow().len() > said {
+            return Ok(());
+        }
+        let mut to = given.clone();
+        for step in rest {
+            match self.store_step(&to, step, &scope, ret, line)? {
+                Some(next) => to = next,
+                None => return Ok(()),
+            }
+        }
+        let got = self.expr(value, &scope, Some(&to), Some(ret))?;
+        if self.coercible(&got, &to) || self.base(&got) == Type::Err {
+            return Ok(());
+        }
+        Err(cerr!(line, GivenPlaceHolds, member, want = to, got))
     }
 
     /// Refuses a place `e` to change where a member call on the way gives a value.

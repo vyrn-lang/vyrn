@@ -1308,6 +1308,8 @@ rules! {
     MemberOfGivenPlace { member, first }
         "`{member}` may not change what `{first}` gives in the same statement: pass what \
         `{first}` gives to a function with a `modify` parameter, and call `{member}` there";
+    GivenPlaceHolds { member, want, got }
+        "the place that `{member}` gives holds {want}, and the value is {got}";
     GivenPlaceChanged { place }
         "`{place}` is changed here while this statement holds one of its entries, which may be \
         gone after the change"

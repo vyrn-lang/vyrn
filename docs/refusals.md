@@ -2451,6 +2451,12 @@ a module-state initializer cannot wait, and `{callee}` waits: state is set befor
 
 [Example](../compiler/vyrn-cli/tests/check/only_a_member_that_gives_a_place_may_be_changed_through.vyrn)
 
+## GivenPlaceHolds
+
+the place that `{member}` gives holds {want}, and the value is {got}
+
+[Example](../compiler/vyrn-cli/tests/check/what_a_statement_writes_reads_as_the_writers_own.vyrn)
+
 ## GivenPlaceChanged
 
 `{place}` is changed here while this statement holds one of its entries, which may be gone after the change
@@ -4270,7 +4276,7 @@ String has no `length`: use `byteLength` for bytes or `charCount()` for Unicode 
 
 cannot access field `{field}` on non-record type {other}
 
-[Example](../compiler/vyrn-cli/tests/checker-rules.vyrn)
+[Example](../compiler/vyrn-cli/tests/check/what_a_statement_writes_reads_as_the_writers_own.vyrn)
 
 ## FieldOnSum
 
