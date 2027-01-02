@@ -1660,7 +1660,7 @@ fn compare(cc: &Path, run: &[&str]) {
     assert!(built.success(), "built {}", dir.display());
     let host = std::fs::read(at("host")).unwrap();
     let none = |_: &str| None;
-    let made = program::finish(&[&host], &c.wasm, 4, 1 << 20, none, str::to_string).unwrap();
+    let made = program::finish(&[&host], &c.wasm, 4, 1 << 20, none, str::to_string, "").unwrap();
     // The copy is as executable as the host.
     std::fs::copy(at("host"), at("p")).unwrap();
     std::fs::write(at("p"), made).unwrap();
