@@ -1125,9 +1125,7 @@ fn compile_linked(
             b.instrument_since(at);
         }
         if let Some(draw) = draws {
-            let at = b.here();
             b.ins(&Instruction::Call(draw));
-            b.instrument_since(at);
         }
         if has_globals {
             b.ins(&Instruction::Call(init_index));
