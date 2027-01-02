@@ -126,6 +126,8 @@ export type Seen = { export sounds: Array<Found>, export sides: Array<EchoSide> 
 /// How a sound arrives.
 export type Found = {
     export id: Int64,
+    /// Where the sound was as the look was asked for.
+    export at: Vec3,
     /// How far from its place it seems to be, and the energy of each tone against that of a free sound
     /// from there.
     export aside: Vec3,
@@ -731,6 +733,7 @@ fn found(w: Way, ear: Vec3) -> Found {
     let d = (w.at - ear).length()
     return Found {
         id: w.id,
+        at: w.at,
         aside: w.seems - w.at,
         tones: w.tones,
         echo: w.echo,

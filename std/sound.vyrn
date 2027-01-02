@@ -731,8 +731,6 @@ type Around = {
     scout: any Scout,
     /// What the last look found.
     last: Array<Found>,
-    /// Where the sounds were that it was asked for.
-    asked: Array<Sounding>,
     /// What the next look has to hear first.
     entered: Array<any Scout>,
     shifts: Array<Shift>,
@@ -852,7 +850,6 @@ impl Engine {
             self.around = [Around {
                 scout: scout.copy(),
                 last: [],
-                asked: [],
                 entered: [scout],
                 shifts: [],
                 moved: [],
@@ -879,11 +876,11 @@ impl Engine {
         let at = self.live.voices[i].spot[0].at
         let mut like: Option<Found> = None
         let mut near: Float32 = 1000000.0
-        for k in 0..self.around[0].last.length {
-            let d = (self.around[0].asked[k].at - at).length()
+        for found in self.around[0].last {
+            let d = (found.at - at).length()
             if d < near {
                 near = d
-                like = Some(self.around[0].last[k].copy())
+                like = Some(found.copy())
             }
         }
         if self.around[0].moved.length > 0 {
@@ -919,7 +916,6 @@ impl Engine {
         }
         self.around[0].since = 0
         self.around[0].waits = true
-        self.around[0].asked = sounds.copy()
         let look = Glance {
             ear: ear,
             sounds: sounds,
@@ -1412,6 +1408,34 @@ test "a closed room rings after a short sound, and the open air does not" {
         let (left, _) = strengths(mixer.take(4800))
         assertEq(left > 0.01, rings)
     }
+}
+
+test "a sound that starts while a look is under way takes the echo of the look before" {
+    let mut mixer = Mixer.of()
+    let clip = mixer.add(noise(960))
+    mixer.goThrough(room())
+    mixer.listen(pose([-1.0, 1.5, 0.0]))
+    mixer.playAt(clip, [1.0, 1.5, 0.0])
+    mixer.playAt(clip, [1.0, 1.5, 1.0])
+    let mut engine = mixer.own()
+    engine.away = true
+    let mut scout: Array<any Scout> = []
+    engine.take(64)
+    let Some(first) = engine.ask() else { panic("no look") }
+    assertEq(first.sounds.length, 3)
+    engine.told(looked(scout, first))
+    // Both sounds end, so the next look is asked for the head alone.
+    engine.take(48000)
+    let Some(second) = engine.ask() else { panic("no look") }
+    assertEq(second.sounds.length, 1)
+    mixer.keep(engine)
+
+    mixer.playAt(clip, [1.0, 1.5, 0.0])
+    engine = mixer.own()
+    engine.take(4800)
+    let (left, _) = strengths(engine.take(4800))
+    assert(left > 0.01)
+    engine.told(looked(scout, second))
 }
 
 test "a listener that turns round hears the sound on the other side" {
