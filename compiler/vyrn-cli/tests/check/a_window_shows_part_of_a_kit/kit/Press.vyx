@@ -1,5 +1,8 @@
+<script>
+props { style: String, popover: String }
+</script>
 <template>
-<button class="press"><Mark/><slot/></button>
+<button class="press" :data-style="style" :data-popover="popover"><Mark/><slot/></button>
 </template>
 <style>
 .press { color: light-dark(#111111, #eeeeee) }

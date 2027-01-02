@@ -265,6 +265,12 @@ export fn unshown(tag: String, attrs: Array<(String, String)>) -> Option<String>
     if absent(tag) {
         return Some("the element `\{tag}`")
     }
+    for (name, value) in attrs {
+        // A page hides what has the one and follows the other.
+        if name == "popover" || (name == "style" && value.trim() != "") {
+            return Some("the attribute `\{name}`")
+        }
+    }
     if tag == "img"
             && (attrOf(attrs, "src")
                 ?? "").toLower() =~ ".*[.](jpg|jpeg|gif|webp|svg|avif|bmp|ico)" {
@@ -274,18 +280,24 @@ export fn unshown(tag: String, attrs: Array<(String, String)>) -> Option<String>
             && (attrOf(attrs, "multiple") != None || !((attrOf(attrs, "size") ?? "") =~ "|0|1")) {
         return Some("a `select` that shows several options at once")
     }
-    let kind = attrOf(attrs, "type") ?? ""
+    let kind = (attrOf(attrs, "type") ?? "").toLower()
     if tag == "input" && !(kind =~ "|text|search|email|tel|url|password|number|checkbox|radio") {
         return Some("an `input` of type `\{kind}`")
     }
     return None
 }
 
+/// The number that attribute `name` gives, or `None` for one that HTML does not take.
+fn counted(attrs: Array<(String, String)>, name: String, least: Float64) -> Option<Float64> {
+    let Some(n) = Float64.parse(attrOf(attrs, name) ?? "") else { return None }
+    return if n >= least { Some(lesser(n, 33554428.0)) } else { None }
+}
+
 /// How wide a field is by itself, or 0 for another element: `cols` characters, or 12 em.
 fn fieldWidth(tag: String, attrs: Array<(String, String)>, size: Float64) -> Float64 {
     return match tag {
         "input" => size * 12.0,
-        "textarea" => size * 0.6 * (Float64.parse(attrOf(attrs, "cols") ?? "") ?? 20.0),
+        "textarea" => size * 0.6 * (counted(attrs, "cols", 1.0) ?? 20.0),
         _ => 0.0,
     }
 }
@@ -426,7 +438,15 @@ impl PlacedView {
         page: Canvas
     ) -> Int64 {
         if let El(tag, given, kids) = node {
-            let attrs = attrsOf(given)
+            let mut attrs = attrsOf(given)
+            if tag == "input" {
+                // HTML does not mind the case of a type, and neither do the rules that ask for one.
+                for n in 0..attrs.length {
+                    if attrs[n].0 == "type" {
+                        attrs[n] = ("type", attrs[n].1.toLower())
+                    }
+                }
+            }
             let mut e = elementOf(tag, attrs)
             if path.length == 0 {
                 e.states.push("root")
@@ -482,6 +502,12 @@ impl PlacedView {
             if style.display != "none" {
                 if let Some(what) = unshown(tag, attrs) {
                     sheet.refuse(what)
+                }
+                if style.wrap
+                        && flexed(style.display)
+                        && style.direction == "column"
+                        && (style.height != None || style.maxHeight != None) {
+                    sheet.refuse("`flex-wrap: wrap` in a column of a given height")
                 }
             }
             let me = self.boxes.length
@@ -608,8 +634,8 @@ impl PlacedView {
     fn pictureOf(self, attrs: Array<(String, String)>) -> Option<(Float64, Float64)> {
         let Some((wide, high)) = self.pictures[attrOf(attrs, "src") ?? ""] else { return None }
         let (w, h) = (bigger(Float64(wide), 1.0), bigger(Float64(high), 1.0))
-        let across = Float64.parse(attrOf(attrs, "width") ?? "")
-        let down = Float64.parse(attrOf(attrs, "height") ?? "")
+        let across = counted(attrs, "width", 0.0)
+        let down = counted(attrs, "height", 0.0)
         if let Some(a) = across {
             return Some((a, down ?? a * h / w))
         }
@@ -1065,7 +1091,7 @@ impl PlacedView {
             content = bigger(content, self.boxes[i].style.line * size)
         }
         if self.boxes[i].tag == "textarea" {
-            content = (Float64.parse(attrOf(self.boxes[i].attrs, "rows") ?? "")
+            content = (counted(self.boxes[i].attrs, "rows", 1.0)
                 ?? 2.0) * self.boxes[i].style.line * size
         }
         if let Some((w, h)) = self.boxes[i].picture {
@@ -2212,7 +2238,10 @@ test "what a window cannot show has a name" {
     assertEq(unshown("video", []), Some("the element `video`"))
     assertEq(unshown("input", [("type", "range")]), Some("an `input` of type `range`"))
     assertEq(unshown("input", [("type", "text")]), None)
-    assertEq(unshown("p", []), None)
+    assertEq(unshown("input", [("type", "TEXT")]), None)
+    assertEq(unshown("p", [("style", " "), ("class", "popover")]), None)
+    assertEq(unshown("p", [("style", "display: none")]), Some("the attribute `style`"))
+    assertEq(unshown("div", [("popover", "")]), Some("the attribute `popover`"))
 }
 
 /// A font of 564 bytes whose letters, hyphen and space are all half an em wide and have no outline.
@@ -2540,4 +2569,34 @@ test "a text is measured in its own font, and once" {
     placed.paragraphs.push(page.measured(fonts[0].face, "a mark"))
     placed.show(many, sheet, screen, at, fonts, page)
     assertEq(placed.paragraphs.length, 5001)
+}
+
+test "a number that HTML does not take is as if it were not there" {
+    let mut placed = PlacedView.of()
+    placed.pictures["a.png"] = (30, 20)
+    let size = (wide: String, high: String) -> placed.pictureOf([
+        ("src", "a.png"), ("width", wide.copy()), ("height", high.copy()),
+    ])
+    assertEq(size("-5", ""), Some((30.0, 20.0)))
+    assertEq(size("nan", "10"), Some((15.0, 10.0)))
+    assertEq(size("1e300", "4"), Some((33554428.0, 4.0)))
+    assertEq(size("0", "4"), Some((0.0, 4.0)))
+    for cols in ["-1", "0", "x", "inf", "nan"] {
+        let wide = fieldWidth("textarea", [("cols", cols.copy())], 10.0)
+        assertEq("\{cols} \{wide == 120.0 || cols == "inf"}", "\{cols} true")
+    }
+}
+
+test "what a page hides or wraps is named" {
+    let css = ".c { display: flex; flex-direction: column; flex-wrap: wrap } .h { height: 50px }"
+    assertEq(
+        places(css, "<div class=c popover=auto>a</div>"),
+        "refused: [the attribute `popover`]",
+    )
+    assertEq(places(css, "<div style=height:50px>a</div>"), "refused: [the attribute `style`]")
+    assertEq(places(css, "<div class=c>a</div>"), "0 0 400 20")
+    assertEq(
+        places("\{css} .c { height: 50px }", "<div class=c>a</div>"),
+        "refused: [`flex-wrap: wrap` in a column of a given height]",
+    )
 }

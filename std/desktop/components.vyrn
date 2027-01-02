@@ -141,6 +141,9 @@ fn ofNodes(nodes: Array<vx.VyxNode>, faults: modify Array<Fault>) {
             let mut attrs: Array<(String, String)> = []
             for a in e.attrs {
                 let written = isNone(a.dyn) && isNone(a.evt)
+                if a.name.text =~ "style|popover" && !isNone(a.dyn) {
+                    attrs.push((a.name.text.copy(), a.name.text.copy()))
+                }
                 if a.name.text == "type" && !written {
                     // `app` reads the value when it shows the element.
                     attrs.push(("type", "text"))
@@ -157,8 +160,11 @@ fn ofNodes(nodes: Array<vx.VyxNode>, faults: modify Array<Fault>) {
                     attrs.push((a.name.text.copy(), said))
                 }
             }
-            if let Some(what) = unshown(e.tag.text, attrs) {
-                faults.push(Fault { what: what, at: e.start })
+            // What a component takes is no attribute of an element.
+            if !(e.tag.text =~ "[A-Z].*|.*[.].*") {
+                if let Some(what) = unshown(e.tag.text, attrs) {
+                    faults.push(Fault { what: what, at: e.start })
+                }
             }
             if let Some(kids) = e.body {
                 ofNodes(kids.nodes, faults)
