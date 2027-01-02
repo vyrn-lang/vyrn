@@ -125,16 +125,18 @@ pub struct Waker {
 
 impl Waker {
     /// The socket to watch.
-    pub fn fd(&self) -> Fd {
-        fd(self.socket.get_or_init(|| {
-            UdpSocket::bind(("127.0.0.1", 0))
-                .and_then(|s| {
-                    s.connect(s.local_addr()?)?;
-                    s.set_nonblocking(true)?;
-                    Ok(s)
-                })
-                .unwrap_or_else(|e| panic!("no socket of this machine's own: {e}"))
-        }))
+    ///
+    /// # Errors
+    ///
+    /// The system gives the program no socket.
+    pub fn fd(&self) -> std::io::Result<Fd> {
+        if let Some(s) = self.socket.get() {
+            return Ok(fd(s));
+        }
+        let s = UdpSocket::bind(("127.0.0.1", 0))?;
+        s.connect(s.local_addr()?)?;
+        s.set_nonblocking(true)?;
+        Ok(fd(self.socket.get_or_init(|| s)))
     }
 
     /// The event loop is about to look at its channel and to poll.

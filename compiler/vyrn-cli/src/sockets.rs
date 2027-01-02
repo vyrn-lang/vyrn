@@ -289,7 +289,7 @@ pub fn refusal(word: &str, why: &str) -> Vec<u8> {
 }
 
 /// `e` as a reply: the word `std/sockets` reads, and the sentence.
-fn failed(e: &Error) -> Vec<u8> {
+pub fn failed(e: &Error) -> Vec<u8> {
     let word = match e.kind() {
         // A path with no socket behind it has no server either.
         ErrorKind::ConnectionRefused | ErrorKind::NotFound => "refused",
@@ -797,7 +797,7 @@ impl Sockets {
         Some(n)
     }
 
-    /// `act` was cancelled while it waited: the writes after it go on.
+    /// `act` was cancelled while it waited, or cannot wait: the writes after it go on.
     pub fn cancelled(&mut self, act: &Act) {
         if let Act::Write { conn, ticket, .. } = act {
             if let Some(Handle::Stream(s)) = self.open.get_mut(conn) {

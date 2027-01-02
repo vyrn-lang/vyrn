@@ -1,0 +1,4 @@
+let mut s: Array<String> = []
+
+export extern fn step(i: Int64) { s.push("item \{i}") }
+export extern fn seen() -> String { return toJson(s) }

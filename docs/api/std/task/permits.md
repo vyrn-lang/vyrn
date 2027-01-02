@@ -33,10 +33,12 @@ and a forked task may hold it.
 ## Permit
 
 ```vyrn
-type Permit = { gate: Int64, undo: Undo }
+type Permit = { gate: Int64, number: Int64, undo: Undo }
 ```
 
-One permit. Its release gives it back, and so does a trap of the task that took it.
+One permit, or a place in the queue for it: `number` is the place's, and 0 for a permit that
+was free. Its release gives the permit back or leaves the queue, and so does a trap of the
+task that took it. So a task that is cancelled or traps while a permit is handed to it loses none.
 
 ## permits
 

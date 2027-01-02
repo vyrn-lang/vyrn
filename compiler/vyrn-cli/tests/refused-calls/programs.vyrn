@@ -1,0 +1,29 @@
+import { panic } from "std/assert"
+import { printError } from "std/io"
+import { Command, runCommand } from "std/process"
+
+fn same(got: String, want: String) {
+    if got != want { panic("`\{got}` and not `\{want}`") }
+}
+
+fn main() -> Int64 {
+    printError("begin")
+    let first = await runCommand(Command.of("sh", ["-c", "echo one; echo two >&2; exit 3"]))
+    let second = await runCommand(Command.of("sh", ["-c", "echo more"]))
+    printError("end")
+    for r in [first, second] {
+        if let Ok(o) = r {
+            let more = o.code == 0
+            same(o.text(), if more { "more" } else { "one" })
+            same(o.errorText(), if more { "" } else { "two" })
+            same("\{o.code}", if more { "0" } else { "3" })
+        }
+    }
+    // One refused call is over with its command.
+    let last = await runCommand(Command.of("sh", ["-c", "echo last"]))
+    match last {
+        Ok(o) => { same(o.text(), "last") }
+        Err(e) => { same(e.reason(), "") }
+    }
+    return 0
+}

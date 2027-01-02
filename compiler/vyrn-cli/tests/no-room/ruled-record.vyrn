@@ -1,0 +1,16 @@
+type Pairs = { names: Array<String>, values: Array<Int64> } where names.length == values.length
+
+let mut s: Pairs = Pairs { names: [], values: [] }
+
+fn add(p: modify Pairs, name: consume String, value: Int64) {
+    p.names.push(name)
+    p.values.push(value)
+}
+
+export extern fn step(i: Int64) { add(s, "name \{i}", i) }
+
+export extern fn seen() -> String {
+    let mut out = "\{s.names.length} \{s.values.length}: "
+    for i in 0..s.names.length { out += "\{s.names[i]} \{s.values[i]}, " }
+    return out
+}

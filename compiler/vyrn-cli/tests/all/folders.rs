@@ -39,6 +39,16 @@ struct Ran {
     dir: Scratch,
 }
 
+impl Ran {
+    /// `out` holds on both hosts the one file that it had before the run.
+    fn left_outside_alone(&self) {
+        for host in ["engine", "native"] {
+            let out = std::fs::read_dir(self.dir.join(host).join("out")).unwrap();
+            assert_eq!(out.count(), 1, "something was made outside");
+        }
+    }
+}
+
 /// What both printed, which is the same.
 fn said(ran: &Ran) -> String {
     let [engine, native] = (ran.all.each_ref()).map(|out| {
@@ -173,10 +183,7 @@ fn main() -> Int64 {
         said(&ran),
         "a no\nno false\nfalse false\nfalse false\nfalse false\n"
     );
-    for host in ["engine", "native"] {
-        let out = std::fs::read_dir(ran.dir.join(host).join("out")).unwrap();
-        assert_eq!(out.count(), 1, "something was made outside");
-    }
+    ran.left_outside_alone();
 }
 
 /// A locked program changes nothing outside, and not its folder itself.
@@ -208,10 +215,12 @@ fn main() -> Int64 {
     return 0
 }
 "#;
+    let ran = both("lockedwrites", src, Some("in"), two_files);
     assert_eq!(
-        said(&both("lockedwrites", src, Some("in"), two_files)),
+        said(&ran),
         "true true\ntrue true\ntrue true\nfalse false\nfalse false\nfalse true true\nfalse false\n"
     );
+    ran.left_outside_alone();
 }
 
 /// What a locked program starts would not be locked, and a socket is a file too.

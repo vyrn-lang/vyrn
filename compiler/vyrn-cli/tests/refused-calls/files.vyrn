@@ -1,0 +1,55 @@
+import { panic } from "std/assert"
+import { printError } from "std/io"
+import { appendFile, copyFile, createDir, listDir, readFile, writeFile } from "std/files"
+import { writeAtomic } from "std/files/safe-writes"
+
+/// The text at `path`. Nothing is refused while the program tests.
+fn at(path: String) -> String { return readFile(path) ?? "nothing" }
+
+fn holds(ok: Bool, what: String) {
+    if !ok { panic(what) }
+}
+
+fn main() -> Int64 {
+    let old = "old\n".repeat(5000)
+    let new = "new\n".repeat(7000)
+    let _ = writeFile("saved", old)
+    let _ = writeFile("grown", old)
+    let _ = createDir("folder")
+    for name in ["a", "b", "c"] {
+        let _ = writeFile("folder/\{name}", name)
+    }
+    printError("begin")
+    let written = writeFile("written", new)
+    let grown = appendFile("grown", new)
+    let saved = writeAtomic("saved", new)
+    let durable = writeAtomic("durable", new, true)
+    let copied = copyFile("saved", "copied")
+    let read = readFile("saved")
+    let listed = listDir("folder")
+    let made = createDir("made")
+    printError("end")
+
+    if let Ok(_) = written { holds(at("written") == new, "writeFile said Ok") }
+    if let Ok(_) = grown { holds(at("grown") == old + new, "appendFile said Ok") }
+    match saved {
+        Ok(_) => { holds(at("saved") == new, "writeAtomic said Ok") }
+        Err(_) => { holds(at("saved") == old, "writeAtomic said Err") }
+    }
+    if let Ok(_) = durable { holds(at("durable") == new, "a durable write said Ok") }
+    if let Ok(_) = copied { holds(at("copied") == at("saved"), "copyFile said Ok") }
+    if let Ok(text) = read { holds(text == at("saved"), "readFile said Ok") }
+    if let Ok(all) = listed { holds(all.length == 3, "listDir said Ok") }
+    if let Ok(_) = made { holds(isOk(listDir("made")), "createDir said Ok") }
+    for e in listDir(".") ?? [] {
+        holds(!e.name.startsWith(".tmp."), "a temp is left")
+    }
+    return 0
+}
+
+fn isOk<T, E>(r: consume Result<T, E>) -> Bool {
+    return match r {
+        Ok(_) => true,
+        Err(_) => false,
+    }
+}

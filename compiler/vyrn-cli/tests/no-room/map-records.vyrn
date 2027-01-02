@@ -1,0 +1,18 @@
+type Place = { x: Int64, name: String }
+
+let mut s: Map<Place, String> = [:]
+
+export extern fn step(i: Int64) {
+    let at = Place { x: i % 8, name: "place \{i % 8}" }
+    if i % 5 == 4 {
+        s.remove(at)
+    } else {
+        s[at] = "value \{i}"
+    }
+}
+
+export extern fn seen() -> String {
+    let mut out = "\{s.length}: "
+    for k in s { out += "\{k.x} \{k.name} \{s[k] ?? "none"}, " }
+    return out
+}

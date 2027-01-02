@@ -1,0 +1,13 @@
+import { ByteWriter, Little } from "std/binary"
+
+let mut s: ByteWriter = ByteWriter.of(Little {})
+
+export extern fn step(i: Int64) {
+    if i % 2 == 0 {
+        s.write(i)
+    } else {
+        s.writeBytes([1, 2, 3])
+    }
+}
+
+export extern fn seen() -> String { return toJson(s.bytes) }

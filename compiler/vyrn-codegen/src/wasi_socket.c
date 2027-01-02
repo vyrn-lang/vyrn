@@ -742,6 +742,7 @@ static int step_on(struct op* q, struct span* f, size_t nf) {
 
 /* The operation of `vyrn_wait.socket`, as far as it can go without waiting. */
 int vyrn_socket_now(struct op* q) {
+    q->fail = failed_as;
     if (q->wrote) return op_exchange(q, 0, (struct span){0});
     if (!q->f) q->nf = fields(q->bytes, q->len, &q->f);
     return step_on(q, q->f, q->nf);

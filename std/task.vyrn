@@ -172,12 +172,11 @@ impl Bell {
         let op = newOp()
         let i = placeOf(bellPlaces, id)
         if i < 0 {
-            place(bellPlaces, id, bells.length)
+            roomFor(bellPlaces)
             bells.push(Hung { id: id, ops: [op] })
+            place(bellPlaces, id, bells.length - 1)
         } else {
-            let mut h = bells.replace(i, Hung { id: id, ops: [] })
-            h.ops.push(op)
-            bells[i] = h
+            bells[i].ops.push(op)
         }
         if await waitAware(op) {
             unhang(id, op)
@@ -350,7 +349,14 @@ impl<T> Group<T> {
         await settle(self.ids, self.limit)
         // `join` takes the results of those that returned. Without their ids the next `room`
         // looks at no more tasks than the limit.
-        self.ids = self.ids.filter(id -> stateOf(id) == 2)
+        let mut k = 0
+        while k < self.ids.length {
+            if stateOf(self.ids[k]) == 2 {
+                k = k + 1
+            } else {
+                self.ids.swapRemove(k)
+            }
+        }
     }
 
     /// Adds `t`.
@@ -511,24 +517,31 @@ fn placeOf(p: Places, id: Int64) -> Int64 {
     return if p.cells[c] == id { p.cells[c + 1] } else { -1 }
 }
 
-/// Sets the position of `id`. At most half of the cells are taken.
-fn place(p: modify Places, id: Int64, i: Int64) {
-    if p.count * 4 >= p.cells.length {
-        let old = p.cells.copy()
-        p.cells.clear()
-        while p.cells.length < old.length * 2 || p.cells.length < 32 {
-            p.cells.push(0)
-        }
-        let mut k = 0
-        while k < old.length {
-            if old[k] != 0 {
-                let c = cellOf(p, old[k])
-                p.cells[c] = old[k]
-                p.cells[c + 1] = old[k + 1]
-            }
-            k = k + 2
-        }
+// A request for memory that is refused ends the running task, and the others run on with
+// these tables. So what adds a row asks for all its memory first: `roomFor`, then the `push`,
+// then `place`, which asks for none.
+
+/// Makes room for one more id. At most half of the cells are taken.
+fn roomFor(p: modify Places) {
+    if p.count * 4 < p.cells.length {
+        return
     }
+    let size = if p.cells.length < 16 { 32 } else { p.cells.length * 2 }
+    let mut more = Places { cells: Array.filled(size, 0), count: p.count }
+    let mut k = 0
+    while k < p.cells.length {
+        if p.cells[k] != 0 {
+            let c = cellOf(more, p.cells[k])
+            more.cells[c] = p.cells[k]
+            more.cells[c + 1] = p.cells[k + 1]
+        }
+        k = k + 2
+    }
+    p = more
+}
+
+/// Sets the position of `id`, after `roomFor` if it has none.
+fn place(p: modify Places, id: Int64, i: Int64) {
     let c = cellOf(p, id)
     if p.cells[c] == 0 {
         p.cells[c] = id
@@ -573,6 +586,10 @@ let mut waitPlaces: Places = Places { cells: [], count: 0 }
 /// The woken tasks' ids from `readyAt`, in wake order.
 let mut ready: Array<Int64> = []
 
+/// How many ids `ready` holds without a request for memory. Each wait has its place there from
+/// its start, so waking a task asks for none: a task whose wake failed would never run again.
+let mut readyRoom: Int64 = 0
+
 let mut readyAt: Int64 = 0
 
 /// The running task's id, 0 between steps.
@@ -602,8 +619,10 @@ fn taskAt(id: Int64) -> Int64 {
 
 /// Adds the task `r`, which runs.
 fn enter(r: Run) {
-    place(runPlaces, r.id, runs.length)
+    let id = r.id
+    roomFor(runPlaces)
     runs.push(r)
+    place(runPlaces, id, runs.length - 1)
     live = live + 1
 }
 
@@ -631,8 +650,14 @@ fn waitAt(id: Int64) -> Int64 {
 
 /// The running task waits on operation `id`.
 fn hang(id: Int64, code: Int32, aware: Bool, left: Int64 = 1) {
-    place(waitPlaces, id, waits.length)
+    roomFor(waitPlaces)
+    let most = ready.length + waits.length + 1
+    if most > readyRoom {
+        ready.reserve(most * 2 - ready.length)
+        readyRoom = most * 2
+    }
     waits.push(Wait { id: id, task: running, code: code, payload: 0, aware: aware, left: left })
+    place(waitPlaces, id, waits.length - 1)
 }
 
 /// Task `id` ended with status `st`, 0 returned or 1 cancelled. An owned
@@ -1085,7 +1110,7 @@ fn drain() {
             running = 0
         }
     }
-    ready = []
+    ready.clear()
     readyAt = 0
 }
 
@@ -1196,9 +1221,10 @@ impl Owned for Undo {
 export to "std/database/pool", "std/database/sqlite", "std/task/permits" fn onTrap(
     undo: consume fn(Trap),
 ) -> Undo {
+    roomFor(undoPlaces)
     undoesMade = undoesMade + 1
-    place(undoPlaces, undoesMade, undoes.length)
     undoes.push(Undoing { number: undoesMade, task: running, run: undo })
+    place(undoPlaces, undoesMade, undoes.length - 1)
     return Undo { number: undoesMade }
 }
 

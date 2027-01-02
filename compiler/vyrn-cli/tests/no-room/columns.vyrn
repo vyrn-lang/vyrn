@@ -1,0 +1,9 @@
+import { columns } from "std/collections/columns"
+
+@columns
+type Body = { x: Float64, name: String, mass: Int64 }
+
+let mut s: BodyColumns = bodyColumns(0)
+
+export extern fn step(i: Int64) { pushBody(s, Body { x: 0.5, name: "body \{i}", mass: i }) }
+export extern fn seen() -> String { return "\{toJson(s.x)} \{toJson(s.name)} \{toJson(s.mass)}" }

@@ -137,6 +137,8 @@ type Server = {
     local: Bool,
     front: Bool,
     tail: String,
+    /// Whether its task was cancelled.
+    gone: Bool,
 }
 
 /// The servers of this program, each named by its position, which it keeps. They are
@@ -332,7 +334,9 @@ fn answerAll(
         local: local,
         front: front,
         tail: fieldText(on, 4),
+        gone: false,
     })
+    let mut open = Serving { server: s, door: fieldText(on, 1), over: false }
     if fieldText(on, 3) == "" {
         printError("listening on http://\{at.host}:\{fieldText(on, 2)}")
     }
@@ -344,8 +348,38 @@ fn answerAll(
     }
     let asked = await race(fork accepting(s, door.copy()), fork stopSignal())
     drop asked
+    open.over = true
     await askSocket(field("close"), bytes(door))
     await finish(s)
+}
+
+/// Server `server`, which answers at `door`. `over` once it ends by itself. If its task is
+/// cancelled, its door and its connections close, which would hold the program open otherwise.
+type Serving = { server: Int64, door: String, over: Bool }
+
+impl Owned for Serving {
+    fn release(consume self) {
+        if self.over {
+            return
+        }
+        servers[self.server].gone = true
+        let t = fork closing(self.door.copy())
+        drop t
+        for h in held.handles() {
+            if held.alive(h) && held[h].server == self.server {
+                stopTask(if held[h].handler != 0 { held[h].handler } else { held[h].talk })
+            }
+        }
+    }
+}
+
+fn closing(door: consume String) {
+    await askSocket(field("close"), bytes(door))
+}
+
+/// Whether server `s` takes no more requests.
+fn ends(s: Int64) -> Bool {
+    return stopping || servers[s].gone
 }
 
 /// Takes one connection of server `s`'s listener `door` after another, each a task.
@@ -361,6 +395,11 @@ fn accepting(s: Int64, door: consume String) {
                 ClientAddress { host: fieldText(c, 2), port: Int64.parse(fieldText(c, 3)) ?? 0 },
             )
             drop t
+        } else if servers[s].gone {
+            return
+        } else {
+            // The host may have no room to wait for a client. The next try is not at once.
+            await sleep(Duration.millis(10))
         }
     }
 }
@@ -485,14 +524,14 @@ fn connection(s: Int64, c: consume String, client: consume ClientAddress) {
         let left = if isNone(ended) { takeAsked(h) } else { None }
         if let Some(was) = left {
             let mut a = was
-            let r = if stopping {
+            let r = if ends(s) {
                 Response.text(503, "text/plain", "the server stopped")
             } else {
                 Response.text(500, "text/plain", "internal error")
             }
             dropOpening(held[h].talk)
             answers(a.line, r.status, "")
-            let stays = a.keeps && !stopping
+            let stays = a.keeps && !ends(s)
             open = await send(c, responseBytes(r, a.bare, stays)) && stays
             sent = consume a.rest
             limit = servers[s].limits.idle.copy()
@@ -534,7 +573,7 @@ fn converse(
     let mut line = ""
     let mut wait = exchanging(c, limit)
     let idle = exchanging(c, servers[s].limits.idle)
-    while !stopping {
+    while !ends(s) {
         if first.at == first.bytes.length {
             held[h].idle = true
             first = Input { bytes: await exchange(wait, line, out), at: 0 }

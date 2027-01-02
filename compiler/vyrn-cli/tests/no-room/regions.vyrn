@@ -1,0 +1,14 @@
+let mut s: Array<Int64> = []
+
+/// The texts of the region are gone after it. Its memory comes from the same requests.
+export extern fn step(i: Int64) {
+    let mut n = 0
+    region {
+        let mut text = ""
+        for k in 0..i * 40 + 2 { text = text + "part \{k} of \{i}, " }
+        n = text.byteLength
+    }
+    s.push(n)
+}
+
+export extern fn seen() -> String { return toJson(s) }

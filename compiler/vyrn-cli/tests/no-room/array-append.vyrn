@@ -1,0 +1,11 @@
+let mut s: Array<Int64> = []
+
+export extern fn step(i: Int64) {
+    match i % 3 {
+        0 => { s.append([i, i, i]) }
+        1 => { s.reserve(s.length * 2 + 5) }
+        _ => { s.copyFrom([i, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]) }
+    }
+}
+
+export extern fn seen() -> String { return toJson(s) }

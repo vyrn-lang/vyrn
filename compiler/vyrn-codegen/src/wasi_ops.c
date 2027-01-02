@@ -216,32 +216,31 @@ static drop_t g_drop;
 static HANDLE g_port, g_driver;
 static struct news* g_spare_news;
 
-static void no_news(const char* what, long why) {
-    fprintf(stderr, "host: no wait for a socket: %s: %lx\n", what, (unsigned long)why);
-    exit(1);
-}
-
 static void* of_nt(const char* name) {
-    void* f = (void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), name);
-    if (!f) no_news(name, (long)GetLastError());
-    return f;
+    return (void*)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), name);
 }
 
-static void open_news(void) {
+/* Returns 0, or the error for which no operation can wait. */
+static int open_news(void) {
     static WCHAR path[] = L"\\Device\\Afd\\Vyrn";
-    if (g_port) return;
+    if (g_port) return 0;
     UNICODE_STRING name = {sizeof path - sizeof *path, sizeof path, path};
     OBJECT_ATTRIBUTES at;
     IO_STATUS_BLOCK io;
     InitializeObjectAttributes(&at, &name, 0, NULL, NULL);
-    NTSTATUS e = ((open_t)of_nt("NtCreateFile"))(&g_driver, SYNCHRONIZE, &at, &io, NULL, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, 0);
-    if (e < 0) no_news("the driver", e);
+    open_t open = (open_t)of_nt("NtCreateFile");
     g_ask = (ask_t)of_nt("NtDeviceIoControlFile");
     g_drop = (drop_t)of_nt("NtCancelIoFileEx");
+    if (!open || !g_ask || !g_drop) return WSASYSNOTREADY;
+    if (!g_driver && open(&g_driver, SYNCHRONIZE, &at, &io, NULL, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, 0) < 0) {
+        g_driver = NULL;
+        return WSAENOBUFS;
+    }
     g_port = CreateIoCompletionPort(g_driver, NULL, 0, 1);
-    if (!g_port) no_news("the port", (long)GetLastError());
+    if (!g_port) return WSAENOBUFS;
     g_tell = (tell_t)(void*)GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "ProcessSocketNotifications");
     SetFileCompletionNotificationModes(g_driver, FILE_SKIP_SET_EVENT_ON_HANDLE);
+    return 0;
 }
 
 /* Ends the event loop's wait, from another thread. */
@@ -267,8 +266,9 @@ static int tell_of(sock_t s, UINT8 what) {
     return g_tell && !g_tell(g_port, 1, &n, 0, 0, NULL, NULL) && !n.failed;
 }
 
-static void watch(struct op* q) {
-    if (q->at == NO_SOCK) return;
+/* Returns 0, or the error for which `q` cannot wait for its socket. */
+static int watch(struct op* q) {
+    if (q->at == NO_SOCK) return 0;
     struct watch* w = watch_of(q->at);
     if (q->events == POLLIN && !w->over) {
         if (!w->asked) {
@@ -278,7 +278,7 @@ static void watch(struct op* q) {
         if (!w->over) {
             q->beside = w->first;
             w->first = q;
-            return;
+            return 0;
         }
     }
     struct news* a = g_spare_news;
@@ -294,7 +294,7 @@ static void watch(struct op* q) {
     if (q->events & POLLOUT) a->ask.events |= NEWS_ROOM | NEWS_REFUSED;
     q->asked = a;
     NTSTATUS e = ask(a);
-    if (e >= 0) return;
+    if (e >= 0) return 0;
     /* A program that sits between Windows and its sockets gives each a second handle,
        which the driver does not know. */
     SOCKET base;
@@ -303,7 +303,11 @@ static void watch(struct op* q) {
         a->ask.of = (HANDLE)base;
         e = ask(a);
     }
-    if (e < 0) no_news("the request", e);
+    if (e >= 0) return 0;
+    q->asked = NULL;
+    a->next = g_spare_news;
+    g_spare_news = a;
+    return WSAENOBUFS;
 }
 
 /* A request answers all the same, to nobody. */
@@ -329,18 +333,27 @@ void vyrn_sock_more(sock_t s) {
    it ends the event loop's wait. */
 static sock_t g_wake = NO_SOCK;
 
-static void open_news(void) {
-    if (g_wake != NO_SOCK) return;
+static int ask(sock_t s, short events, int asked);
+
+/* Returns 0, or the error for which no operation can wait. */
+static int open_news(void) {
+    if (g_wake != NO_SOCK) return 0;
     struct sockaddr_in a = {0};
     socklen_t n = sizeof a;
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-    g_wake = socket(AF_INET, SOCK_DGRAM, 0);
-    if (g_wake == NO_SOCK || bind(g_wake, (struct sockaddr*)&a, n) || getsockname(g_wake, (struct sockaddr*)&a, &n) || connect(g_wake, (struct sockaddr*)&a, n)) {
-        fputs("host: no socket of this machine's own\n", stderr);
-        exit(1);
+    sock_t s = socket(AF_INET, SOCK_DGRAM, 0);
+    if (s == NO_SOCK) return errno;
+    int e = bind(s, (struct sockaddr*)&a, n) || getsockname(s, (struct sockaddr*)&a, &n) || connect(s, (struct sockaddr*)&a, n) ? errno : 0;
+    if (!e) {
+        vyrn_sock_open(s);
+        e = ask(s, POLLIN, 0);
     }
-    vyrn_sock_open(g_wake);
+    if (e)
+        sock_close(s);
+    else
+        g_wake = s;
+    return e;
 }
 
 static void ring(void) {
@@ -379,41 +392,40 @@ static int came(struct op* q) {
     return said != 0;
 }
 
-static void no_news(void) {
-    perror("host: no wait for a socket");
-    exit(1);
-}
-
 #ifdef __linux__
-/* Has the system tell of `s`, which waits for `events` and may be `asked` already. */
-static void ask(sock_t s, short events, int asked) {
+/* Has the system tell of `s`, which waits for `events` and may be `asked` already. Returns 0,
+   or the error for which it does not. */
+static int ask(sock_t s, short events, int asked) {
     (void)events;
-    if (asked) return;
+    if (asked) return 0;
     struct epoll_event e = {.events = EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, .data = {.fd = s}};
     if (g_news < 0) g_news = epoll_create1(EPOLL_CLOEXEC);
-    if (g_news < 0 || (epoll_ctl(g_news, EPOLL_CTL_ADD, s, &e) && errno != EEXIST)) no_news();
+    return g_news < 0 || (epoll_ctl(g_news, EPOLL_CTL_ADD, s, &e) && errno != EEXIST) ? errno : 0;
 }
 #else
 /* As on Linux. Room is asked for each time: the system would tell of it after each
    write, and most writes never wait. */
-static void ask(sock_t s, short events, int asked) {
+static int ask(sock_t s, short events, int asked) {
     struct kevent e[2];
     int n = 0;
     if (!asked) EV_SET(&e[n++], s, EVFILT_READ, EV_ADD | EV_CLEAR, 0, 0, NULL);
     if (events & POLLOUT) EV_SET(&e[n++], s, EVFILT_WRITE, EV_ADD | EV_ONESHOT, 0, 0, NULL);
-    if (!n) return;
+    if (!n) return 0;
     if (g_news < 0) g_news = kqueue();
-    if (g_news < 0 || kevent(g_news, e, n, NULL, 0, NULL)) no_news();
+    return g_news < 0 || kevent(g_news, e, n, NULL, 0, NULL) ? errno : 0;
 }
 #endif
 
-static void watch(struct op* q) {
-    if (q->at == NO_SOCK) return;
+/* As on Windows. */
+static int watch(struct op* q) {
+    if (q->at == NO_SOCK) return 0;
     struct watch* w = watch_of(q->at);
+    int e = ask(q->at, q->events, w->asked);
+    if (e) return e;
+    w->asked = 1;
     q->beside = w->first;
     w->first = q;
-    ask(q->at, q->events, w->asked);
-    w->asked = 1;
+    return 0;
 }
 
 static void unwatch(struct op* q) {
@@ -438,9 +450,11 @@ void vyrn_op_due(struct op* q) {
     if (q->place) due(1);
 }
 
-/* Parks `q`, which waits. */
-static void park(struct op* q) {
-    open_news();
+/* Parks `q`, which waits. Returns 0, or the error for which it cannot. */
+static int park(struct op* q) {
+    int e = open_news();
+    if (!e) e = watch(q);
+    if (e) return e;
     if (g_nparked + 1 >= g_capparked) {
         g_capparked = g_capparked ? g_capparked * 2 : 16;
         if (!(g_parked = realloc(g_parked, g_capparked * sizeof *g_parked))) oom();
@@ -449,7 +463,7 @@ static void park(struct op* q) {
     q->kin = *KIN(q->of);
     *KIN(q->of) = q;
     due(q->until);
-    watch(q);
+    return 0;
 }
 
 /* Takes `q` from its place, which the last one gets. */
@@ -463,6 +477,15 @@ static void unpark(struct op* q) {
     q->place = 0;
 }
 
+/* The system has no room for `q` to wait, with the error `e`: its socket operation failed, and
+   the others go on. */
+static int unheard(struct op* q, int e) {
+    if (q->end) q->end(q->on);
+    q->end = NULL;
+    q->undo = NULL;
+    return q->fail(q, e);
+}
+
 /* Runs `q` as far as it can. */
 static int step(struct op* q) {
     for (;;) {
@@ -472,8 +495,8 @@ static int step(struct op* q) {
         q->began = 1;
         if (how != OP_WAITS) return how;
         if (came(q)) continue;
-        park(q);
-        return how;
+        int e = park(q);
+        return e ? unheard(q, e) : how;
     }
 }
 
@@ -565,8 +588,6 @@ static void told(sock_t s, int said) {
 
 /* As on Windows. */
 static void look(int ms) {
-    static int asked;
-    if (!asked) asked = 1, ask(g_wake, POLLIN, 0);
 #ifdef __linux__
     static struct epoll_event got[LOOKS];
     int n = epoll_wait(g_news, got, LOOKS, ms);
@@ -654,6 +675,31 @@ static void* work(void* arg) {
     return 0;
 }
 
+/* The system gives the program no thread at all, so `q` runs here, and the program waits for
+   it. One that ends only when it is stopped, as a command or the wait for a signal may, is
+   stopped and failed. */
+static void threadless(struct op* q) {
+    LOCK();
+    g_todo = NULL;
+    g_todo_end = &g_todo;
+    g_wanted = 0;
+    UNLOCK();
+    int stops = q->stop != NULL;
+    if (stops) q->stop(q->on);
+    q->run(q);
+    q->stop = NULL;
+    if (q->end) q->end(q->on);
+    q->end = NULL;
+    if (stops) {
+        q->reply.n = 0;
+        field(&q->reply, "failed", 6);
+        field(&q->reply, "the system gave no thread", 25);
+    }
+    LOCK();
+    finished(q);
+    UNLOCK();
+}
+
 /* Runs the packed `bytes` as operation `id`: `now`, where there is one, as far
    as it can, and `run` on a thread where that says so. */
 void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(struct op*), void (*run)(struct op*)) {
@@ -703,7 +749,7 @@ void vyrn_op_start(int64_t id, const uint8_t* bytes, size_t len, int (*now)(stru
     if (!refused)
         threads++;
     else if (!threads)
-        oom();
+        threadless(q);
 }
 
 /* Aborts operation `id`: its reply is never handed over. What came for it already

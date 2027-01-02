@@ -1,0 +1,13 @@
+type Line = { name: String, words: Array<String> }
+
+let mut s: Array<Line> = []
+
+export extern fn step(i: Int64) {
+    if i % 2 == 0 {
+        s.push(Line { name: "line \{i}", words: ["a \{i}"] })
+    } else {
+        s[i / 2].words.push("word \{i}")
+    }
+}
+
+export extern fn seen() -> String { return toJson(s) }

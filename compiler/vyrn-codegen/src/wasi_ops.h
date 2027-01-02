@@ -130,6 +130,8 @@ struct op {
     size_t nf;
     int (*now)(struct op*);
     void (*run)(struct op*);
+    /* Answers with the system's error, for one that waits for a socket. Returns OP_DONE. */
+    int (*fail)(struct op*, int);
     /* What an operation that waits keeps between two calls of `now`. */
     size_t sent;       /* how much of a write went out */
     int began;         /* whether `now` ran before */
