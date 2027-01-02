@@ -270,6 +270,8 @@ fn unpatched<S, C>(
     )
 }
 
+// `std/gpu/spirv` takes `i` from what comes first. A record keeps its widest fields first, and those
+// as wide by name.
 type Drawn<S> = { s: S, i: Int64 }
 
 fn compiled<S>(f: fn(Drawn<S>) -> Ink effects trap + lane) -> Array<UInt8> {
