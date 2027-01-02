@@ -978,6 +978,9 @@ pub struct Builtin {
     /// The operand whose elements a call changes in place, for a row with no signature to
     /// say it. Its length stays.
     pub changes: Option<usize>,
+    /// The operand whose block the whole result is a copy of, byte for byte, at another
+    /// type: a caller that only reads the result may read the operand.
+    pub views: Option<usize>,
 }
 
 /// What the editor says of a builtin.
@@ -1195,6 +1198,13 @@ impl Builtin {
             ..self
         }
     }
+    fn views(self, at: usize) -> Self {
+        Builtin {
+            views: Some(at),
+            ..self
+        }
+    }
+
     fn indexes(self, indexes: Indexes) -> Self {
         Builtin {
             indexes: Some(indexes),
@@ -1465,6 +1475,7 @@ fn table() -> Vec<Builtin> {
                 }),
             )
             .stops(1)
+            .views(0)
             .indexes(Indexes::Bytes),
         // The stamped form: the site is a literal the loader wrote, which no
         // user can spell because `@panicAt` does not lex. A desugar writes it
@@ -1911,6 +1922,12 @@ pub fn flows(internal: &str) -> &'static [Flow] {
     let mut rows = resizes::RESIZES.iter();
     rows.find(|(n, ..)| *n == internal)
         .map_or(&[], |(.., f)| *f)
+}
+
+/// The operand that the builtin `internal`, called with its `n` operands, answers a copy
+/// of at another type ([`Builtin::views`]). More operands than its first name a part.
+pub fn views(internal: &str, n: usize) -> Option<usize> {
+    builtin(internal)?.views.filter(|_| n == 1)
 }
 
 /// The parameter whose items, in the order a walk meets them, the builtin

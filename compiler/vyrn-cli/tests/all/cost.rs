@@ -335,6 +335,48 @@ import { print } from "std/io"
     assert!(blocks < 100, "{blocks} blocks");
 }
 
+/// `bytes(text)` copies only where the program keeps or changes the bytes, or changes the
+/// text while it reads them.
+#[test]
+fn bytes_that_are_only_read_are_the_texts_own() {
+    let (out, blocks) = profiled(
+        "bytes-read",
+        r#"import { print } from "std/io"
+type Doc = { text: String, n: Int64 }
+fn sum(text: String) -> Int64 {
+    let mut n = 0
+    for b in bytes(text) { n += Int64(b) }
+    return n
+}
+fn field(d: Doc) -> Int64 {
+    let bs = bytes(d.text)
+    return bs.length + Int64(bs[0])
+}
+fn changed(text: String) -> Array<UInt8> {
+    let mut bs = bytes(text)
+    bs[0] = 'z'
+    return bs
+}
+fn while_it_changes(d: modify Doc) -> Int64 {
+    let bs = bytes(d.text)
+    d.text = "-"
+    return Int64(bs[1])
+}
+fn main() -> Int64 {
+    let text = "ab"
+    let mut d = Doc { text: "ab", n: 0 }
+    let mut n = 0
+    for i in 0..1000 { n += sum(text) + field(d) }
+    let kept = changed(text)
+    print("\{n} \{kept[0]} \{text} \{while_it_changes(d)} \{d.text}")
+    return 0
+}
+"#,
+    );
+    assert_eq!(out, "294000 122 ab 98 -");
+    assert!(blocks < 50, "{blocks} blocks");
+}
+
 /// A call in an append that may write the place runs after the sum before it is made.
 #[test]
 fn an_append_to_state_that_a_part_writes_joins_first() {
