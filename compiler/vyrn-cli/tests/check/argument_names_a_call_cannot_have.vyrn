@@ -1,11 +1,7 @@
-// A name that no parameter has, one given twice, a parameter left out, and a default that
-// reads the arguments before it. A value of function type and a type have no names.
+// A name that no parameter has, one given twice and a parameter left out. A value of function
+// type and a type have no names.
 fn two(a: Int64, b: Int64) -> Int64 {
     return a - b
-}
-
-fn rule(n: Int64, by: Int64 = n + 1, last: Int64 = 0) -> Int64 {
-    return n + by + last
 }
 
 type Age = Int64 where value > 0
@@ -20,10 +16,6 @@ fn twice() -> Int64 {
 
 fn missing() -> Int64 {
     return two(b: 2)
-}
-
-fn skipped() -> Int64 {
-    return rule(1, last: 2)
 }
 
 fn value(f: fn(Int64) -> Int64) -> Int64 {

@@ -8,6 +8,11 @@ fn same<T>(x: consume T, ms: Int64 = 1) -> T {
     return x
 }
 
+fn later(n: Int64, text: String = "x", ms: Int64 = 1) -> Int64 {
+    await sleep(Duration.millis(ms))
+    return n + text.byteLength
+}
+
 fn given(work: fn(Int64) -> Int64, n: Int64 = 4) -> Int64 {
     return await work(n) + 5
 }
@@ -15,6 +20,6 @@ fn given(work: fn(Int64) -> Int64, n: Int64 = 4) -> Int64 {
 fn main() -> Int64 {
     let c = Cache { base: 20 }
     let t = fork slow(3, 7)
-    print("\{await slow(1)} \{await c.set(1)} \{await same(4)} \{await given(n -> n)} \{await given(n -> await same(n))} \{await join(t)}")
+    print("\{await slow(1)} \{await c.set(1)} \{await same(4)} \{await given(n -> n)} \{await given(n -> await same(n))} \{await join(t)} \{await later(1, ms: 2)}")
     return 0
 }

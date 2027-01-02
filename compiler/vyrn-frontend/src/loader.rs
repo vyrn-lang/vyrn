@@ -11034,7 +11034,7 @@ pub(crate) fn resolve_owned_calls(p: &mut Program, record: &crate::checker::Reco
     // the first `n` arguments. A literal keeps its node, whose type the check
     // recorded.
     let filled = |callee: &str, mut n: usize| {
-        let full = crate::ast::full_name(callee)?;
+        let full = crate::ast::full_name(callee).filter(|_| !crate::ast::skips(callee))?;
         let mut out: Vec<Expr> = Vec::new();
         while let Some(d) = defaults.get(crate::ast::short_name(full, n).as_str()) {
             out.push(d.scalar_literal(NodeId::NONE).map(|_| d.clone())?);

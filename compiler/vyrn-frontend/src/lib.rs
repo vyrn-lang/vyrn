@@ -17,6 +17,7 @@ pub mod contracts;
 pub mod core;
 pub mod ctor;
 pub mod declared;
+pub mod defaults;
 pub mod diagnostics;
 pub mod effects;
 pub mod finite;

@@ -1029,6 +1029,16 @@ pub fn short_name(f: &str, n: usize) -> String {
     format!("{f}@{n}")
 }
 
+/// The function that a call of `f` with its first `n` arguments but those at `skipped` calls
+/// ([`crate::defaults`]).
+pub fn skip_name(f: &str, n: usize, skipped: &[usize]) -> String {
+    let mut name = short_name(f, n);
+    for k in skipped {
+        name += &format!("-{k}");
+    }
+    name
+}
+
 /// The function that answers what the `where` clause of `f` claims of `f` itself. The parser
 /// declares it beside `f`, and nothing calls it: a build settles it.
 pub fn claim_name(f: &str) -> String {
@@ -1037,17 +1047,23 @@ pub fn claim_name(f: &str) -> String {
 
 const CLAIM: &str = "where";
 
+/// Whether [`skip_name`] made `name`.
+pub fn skips(name: &str) -> bool {
+    full_name(name).is_some_and(|f| name[f.len()..].contains('-'))
+}
+
 /// The function whose clause `name` answers, where [`claim_name`] made it.
 pub fn claimed(name: &str) -> Option<&str> {
     let (f, of) = name.rsplit_once('@')?;
     (!f.is_empty() && of == CLAIM).then_some(f)
 }
 
-/// The function whose defaults `name` passes or whose clause it answers, where [`short_name`]
-/// or [`claim_name`] made it.
+/// The function whose defaults `name` passes or whose clause it answers, where [`short_name`],
+/// [`skip_name`] or [`claim_name`] made it.
 pub fn full_name(name: &str) -> Option<&str> {
     let (f, n) = name.rsplit_once('@')?;
-    (!f.is_empty() && (n == CLAIM || n.bytes().all(|b| b.is_ascii_digit()))).then_some(f)
+    (!f.is_empty() && (n == CLAIM || n.bytes().all(|b| b.is_ascii_digit() || b == b'-')))
+        .then_some(f)
 }
 
 /// Reports whether `name` is a synthetic inline-refinement type, `Decl.field`.

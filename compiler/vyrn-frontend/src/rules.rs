@@ -1748,9 +1748,6 @@ rules! {
     ArgGivenTwice { name, arg } "the call gives `{arg}` of `{name}` twice";
     ArgBeforeNamed {} "an argument without a name comes before those with one";
     ArgLeftOut { name, arg } "the call of `{name}` gives no `{arg}`";
-    ArgSkipsDefault { name, arg }
-        "the call of `{name}` leaves out `{arg}`, whose default is no literal, and gives a later one"
-        fix "give `{arg}` too";
     SkeletonDetail { detail } "`vyrn\"..\"` skeleton does not parse: {detail}";
     SkeletonUnparsable {} "`vyrn\"..\"` skeleton does not parse as Vyrn code";
     ImportNamespaceBuiltin { spec }

@@ -2,6 +2,11 @@ a:80/80
 a:1/1
 a:1/x
 asked 1 time
+b:80/y
+a, b, z 2
+a, end 7
+a-b-end 0
+asked 2 times
 5 values, the last 7
 hey!
 2 and 10

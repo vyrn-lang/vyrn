@@ -466,6 +466,7 @@ impl<'a> Sigs<'a> {
 /// implied impls the program rests on ([`crate::implied`]), so a program with
 /// one is checked again with them added.
 pub fn check_accum_with_sites(program: &mut Program) -> (Appended, Binders, Recorded) {
+    crate::defaults::add(program);
     // One at a time, because a call sorts the cases it adds. The check below states again
     // what a case is refused for.
     for held in std::mem::take(&mut program.entered) {
@@ -6904,13 +6905,13 @@ impl<'a> Checker<'a> {
             } => {
                 let at = (expr.id(), form);
                 let placed;
-                let args = match given.names() {
-                    [] => args,
+                let (args, called) = match given.names() {
+                    [] => (args, name),
                     names => {
                         placed = self
                             .place(name, at, (args, names), *line, scope, fn_ret)
                             .map_err(|d| spelled_at(d, *line, id.col(), name, self.spellings))?;
-                        &placed
+                        (&placed.0, placed.1.as_ref().unwrap_or(name))
                     }
                 };
                 // `fork f(..)` is the task of the call, so the call answers inside it.
@@ -6924,7 +6925,7 @@ impl<'a> Checker<'a> {
                     _ => expected,
                 };
                 let t = self
-                    .call(name, at, args, type_args, *line, scope, expected, fn_ret)
+                    .call(called, at, args, type_args, *line, scope, expected, fn_ret)
                     .map_err(|d| spelled_at(d, *line, id.col(), name, self.spellings))?;
                 if *mark == Mark::Fork {
                     self.forkable(name, form, &t, *line, scope)
@@ -8931,8 +8932,8 @@ impl<'a> Checker<'a> {
         t
     }
 
-    /// The parameters of what `name` calls, each with its name and, if it has a
-    /// default, what its short function passes for it. `None` if no declaration names
+    /// The function `name` calls, where one is declared, and its parameters, each with its name and,
+    /// if it has a default, what its short function passes for it. `None` if no declaration names
     /// them, as for a function value.
     fn given_params(
         &self,
@@ -8942,7 +8943,7 @@ impl<'a> Checker<'a> {
         line: usize,
         scope: &Scope,
         fn_ret: Option<&Type>,
-    ) -> Result<Option<Vec<(Argument, Option<Option<Expr>>)>>, Diagnostic> {
+    ) -> Result<Option<(String, Vec<(Argument, Option<Option<Expr>>)>)>, Diagnostic> {
         let of = |callee: &str| {
             let declared = self.resolve_fn(callee).map(|d| &self.functions[d.index()]);
             let f = declared
@@ -8965,7 +8966,7 @@ impl<'a> Checker<'a> {
                     p.default.as_ref().map(|_| passed(k)),
                 )
             });
-            Some(of.collect())
+            Some((callee.to_string(), of.collect()))
         };
         let surface = crate::prelude::method_surface(name);
         let member = |via: Option<&str>| {
@@ -8979,7 +8980,10 @@ impl<'a> Checker<'a> {
             };
             let recv = sig.recv.iter().map(|_| of("self", &Type::Err));
             let named = sig.names.iter().zip(&sig.params);
-            Some(recv.chain(named.map(|(n, t)| of(n, t))).collect())
+            Some((
+                String::new(),
+                recv.chain(named.map(|(n, t)| of(n, t))).collect(),
+            ))
         };
         Ok(match form {
             CallForm::Plain if self.lookup(scope, name).is_some() => None,
@@ -9005,8 +9009,9 @@ impl<'a> Checker<'a> {
     }
 
     /// The arguments of the call `at` in the order of its parameters, where the
-    /// last of them have the names `names`. A parameter left out before the last
-    /// one given takes its default.
+    /// last of them have the names `names`, and the function that takes them if it is not the
+    /// one `name` says: a parameter left out before the last one given takes its default, which
+    /// the call passes if it can, and otherwise a function of [`crate::defaults`].
     fn place(
         &self,
         name: &str,
@@ -9015,13 +9020,14 @@ impl<'a> Checker<'a> {
         line: usize,
         scope: &Scope,
         fn_ret: Option<&Type>,
-    ) -> Result<Vec<Expr>, Diagnostic> {
+    ) -> Result<(Vec<Expr>, Option<String>), Diagnostic> {
         let shown = || DeclName(crate::prelude::method_surface(name));
         if form.has_receiver() {
             // A receiver nothing declares is the better refusal.
             self.receiver(&args[0], scope, fn_ret)?;
         }
-        let Some(params) = self.given_params(name, (node, form), args, line, scope, fn_ret)? else {
+        let found = self.given_params(name, (node, form), args, line, scope, fn_ret)?;
+        let Some((callee, params)) = found else {
             let decl = self.decl(name);
             let case = decl.is_some() || crate::sums::of_variant(name).is_some();
             if case && self.lookup(scope, name).is_none() {
@@ -9081,6 +9087,18 @@ impl<'a> Checker<'a> {
         while slots.last() == Some(&None) {
             slots.pop();
         }
+        let skipped: Vec<usize> = (0..slots.len()).filter(|k| slots[*k].is_none()).collect();
+        let mut by = None;
+        if skipped.iter().any(|k| matches!(params[*k].1, Some(None))) {
+            let skips = crate::ast::skip_name(&callee, slots.len(), &skipped);
+            if self.fn_decls.contains_key(skips.as_str()) {
+                for k in &mut runs {
+                    *k -= skipped.iter().filter(|s| *s < k).count();
+                }
+                slots.retain(Option::is_some);
+                by = Some(skips);
+            }
+        }
         let mut out = Vec::with_capacity(slots.len());
         for (k, slot) in slots.iter().enumerate() {
             let given = match slot {
@@ -9088,14 +9106,12 @@ impl<'a> Checker<'a> {
                 None => params[k].1.clone().flatten(),
             };
             let arg = || params[k].0.name.as_str();
-            out.push(
-                given.ok_or_else(|| cerr!(line, ArgSkipsDefault, name = shown(), arg = arg()))?,
-            );
+            out.push(given.ok_or_else(|| cerr!(line, ArgLeftOut, name = shown(), arg = arg()))?);
         }
         if let Some(r) = &mut self.acc.borrow_mut().record {
             r.placed.insert(node, Placed { slots, runs });
         }
-        Ok(out)
+        Ok((out, by))
     }
 
     /// Types the call `at` (its node, and how it is written).

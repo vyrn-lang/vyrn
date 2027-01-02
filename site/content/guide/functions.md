@@ -50,7 +50,7 @@ An argument can be written with the name of its parameter:
 
 [argument-names](../../guide/argument-names.vyrn)
 
-1. `path: "/docs"` The port keeps its default.
+1. `path: "/docs"` The port keeps its default. A call can skip any default this way.
 2. `port: 8080, host: "localhost"` Arguments with names can be in any order. They run in the order they are written.
 
 Arguments without names come first. A name that the function does not have is a compile error.

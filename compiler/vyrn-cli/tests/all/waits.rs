@@ -584,7 +584,7 @@ fn a_call_that_leaves_arguments_out_waits() {
     assert_eq!(
         on_every_host(&waits_dir(), "defaults.vyrn"),
         "exit Some(0)
-12 23 4 9 9 31
+12 23 4 9 9 31 2
 "
     );
 }

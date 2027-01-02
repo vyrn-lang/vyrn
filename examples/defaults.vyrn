@@ -29,6 +29,21 @@ fn shout(s: consume String, end: String = "!") -> String {
     return s + end
 }
 
+// A call may skip any default and name a later argument.
+fn listed(
+    items: Array<String>,
+    between: String = ", ",
+    last: Option<String> = None,
+    from: Int64 = between.byteLength,
+) -> String {
+    let mut out = ""
+    for item in items {
+        out += item
+        out += between
+    }
+    return "\{out}\{last ?? "end"} \{from}"
+}
+
 // A generic function, a function-typed parameter and a clause.
 fn total<T>(xs: Array<T>, of: fn(T) -> Int64 = x -> 1) -> Int64 {
     let mut sum = 0
@@ -68,6 +83,12 @@ fn main() -> Int64 {
     print(connect("a", 1))
     print(connect("a", 1, "/x"))
     print("asked \{asked} time")
+
+    print(connect("b", path: "/y"))
+    print(listed(["a", "b"], last: Some("z")))
+    print(listed(["a"], from: 7))
+    print(listed(["a", "b"], "-", from: 0))
+    print("asked \{asked} times")
 
     let mut xs = [1, 2]
     fill(xs)

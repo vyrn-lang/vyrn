@@ -1319,6 +1319,14 @@ struct TypeParts {
     preds: Vec<(String, Rules)>,
 }
 
+/// The result clause `rule` of a call that passes `value` for the parameter `name` ([`put_in`]).
+pub(crate) fn passing(rule: Option<Rules>, name: &str, value: &Expr) -> Option<Rules> {
+    (rule.into_iter())
+        .flat_map(Rules::into_rules)
+        .filter_map(|(of, r)| Some(Rules::one(of, put_in(&r, name, value)?)))
+        .reduce(Rules::and)
+}
+
 /// The conjuncts of the result clause `rule` that hold of a call which passes
 /// `value` for the parameter `name`, with `value` in its place. A conjunct over
 /// a parameter whose default a clause cannot say, such as a call, is left out,
@@ -3586,13 +3594,7 @@ impl<'a> Build<'a> {
         let mut shorter: Vec<Function> = Vec::with_capacity(defaults.len());
         for (k, value) in defaults.into_iter().enumerate().rev() {
             let n = first + k;
-            rule = (rule.into_iter())
-                .flat_map(Rules::into_rules)
-                .filter_map(|(of, r)| {
-                    let put = put_in(&r, &f.params[n].name, &value)?;
-                    Some(Rules::one(of, put))
-                })
-                .reduce(Rules::and);
+            rule = passing(rule, &f.params[n].name, &value);
             let params: Vec<Param> = (f.params[..n].iter())
                 .map(|p| Param {
                     id: Id::NEW,
