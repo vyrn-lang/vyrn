@@ -107,3 +107,39 @@ import { patchFiles } from "std/text/diff""#,
         "patchTree(patchFiles(text)).length",
     );
 }
+
+/// Two pieces of text that each lead FNV-1a's low 20 bits back to where they were, so
+/// every row of them has one hash there.
+const MADE_UP_KEYS: &str = r#"
+fn madeUp(n: Int64) -> String {
+    let mut keys: Array<String> = []
+    for i in 0..n / 70 {
+        let mut key = ""
+        for b in 0..12 {
+            key = key + (if (i >> b) & 1 == 1 { "527aa" } else { "lccfb" })
+        }
+        keys.push("\"\{key}\":1")
+    }
+    return "{" + String.join(keys, ",") + "}"
+}
+"#;
+
+#[test]
+fn json_as_a_tree() {
+    grows_with_its_text(
+        "hostile-json-tree",
+        &format!("import {{ parseJson }} from \"std/json/reader\"\n{MADE_UP_KEYS}"),
+        &[("made-up keys", "madeUp(n)")],
+        "match parseJson(text) { Ok(_) => 1, Err(_) => 0 }",
+    );
+}
+
+#[test]
+fn json_as_a_type() {
+    grows_with_its_text(
+        "hostile-json-type",
+        &format!("type Few = {{ id: Option<Int64> }}\n{MADE_UP_KEYS}"),
+        &[("made-up keys", "madeUp(n)")],
+        "match fromJson<Few>(text) { Valid(_) => 1, Invalid(_) => 0 }",
+    );
+}

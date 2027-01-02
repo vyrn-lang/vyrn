@@ -164,13 +164,13 @@ follows, the cursor on it.
 ## JsonKeySet
 
 ```vyrn
-type JsonKeySet = { keys: Array<String>, slots: Array<Int64>, mask: Int64 }
+type JsonKeySet = { keys: Map<String, Bool> }
 ```
 
-The keys one object has shown: linear probing over FNV-1a-64, capacity a
-power of two (`mask = cap - 1`), grown at 70% load. A scan per member would
-make an N-key object O(N^2), which one wide untrusted body could exploit.
-Empty, it holds no slots, so a set no key reaches allocates nothing.
+The keys one object has shown. A scan per member would make an N-key object
+O(N^2), and a stranger picks the keys, so the set is a `Map`: a defence
+against keys made to collide has its one home there. Empty, it allocates
+nothing.
 
 ## jsonKeySet
 

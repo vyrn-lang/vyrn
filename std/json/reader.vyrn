@@ -23,7 +23,6 @@ import {
     Json, JsonField, JsonNumber, JsonReader, NumberScan, numberFault, numberOf, scanNumber, emit,
     emitPretty, jsonEq, JNull, JBool, JNum, JStr, JArr, JObj,
 } from "std/json"
-import { fnv1a } from "std/hash"
 import { assert, assertEq, panic } from "std/assert"
 
 /// The deepest nesting the reader accepts. Past the engine's call cap the
@@ -483,76 +482,24 @@ fn next(p: modify JsonReader, close: Int64, trailing: String, open: String, othe
     return false
 }
 
-/// The keys one object has shown: linear probing over FNV-1a-64, capacity a
-/// power of two (`mask = cap - 1`), grown at 70% load. A scan per member would
-/// make an N-key object O(N^2), which one wide untrusted body could exploit.
-/// Empty, it holds no slots, so a set no key reaches allocates nothing.
-export type JsonKeySet = { keys: Array<String>, slots: Array<Int64>, mask: Int64 }
+/// The keys one object has shown. A scan per member would make an N-key object
+/// O(N^2), and a stranger picks the keys, so the set is a `Map`: a defence
+/// against keys made to collide has its one home there. Empty, it allocates
+/// nothing.
+export type JsonKeySet = { keys: Map<String, Bool> }
 
 export fn jsonKeySet() -> JsonKeySet {
-    return JsonKeySet { keys: [], slots: [], mask: 0 }
+    return JsonKeySet { keys: [:] }
 }
 
-/// The slot holding `key`, or -1 when absent. `slots[i]` stores the key's
-/// index in `keys` plus one, so 0 marks an empty slot.
-fn ksFind(s: JsonKeySet, key: String) -> Int64 {
-    if s.keys.length == 0 {
-        return -1
-    }
-    let mut i = Int64(fnv1a(key)) & s.mask
-    while true {
-        if s.slots[i] == 0 {
-            return -1
-        }
-        if s.keys[s.slots[i] - 1] == key {
-            return i
-        }
-        i = (i + 1) & s.mask
-    }
-    return -1
-}
-
-/// Places key index `ki` at the first empty slot from its key's hash `h`.
-fn ksPlace(s: modify JsonKeySet, h: UInt64, ki: Int64) -> Unit {
-    let mut i = Int64(h) & s.mask
-    while s.slots[i] != 0 {
-        i = (i + 1) & s.mask
-    }
-    s.slots[i] = ki + 1
-}
-
-/// Records `key`. If the new entry pushes load past 70%, grows first and
-/// rehashes every key, the new one included, so a probe always finds an empty
-/// slot.
 fn ksAdd(s: modify JsonKeySet, key: String) -> Unit {
-    s.keys.push(key.copy())
-    let cap = s.slots.length
-    if s.keys.length * 10 > cap * 7 {
-        let mut slots: Array<Int64> = []
-        let newCap = if cap == 0 { 8 } else { cap * 2 }
-        let mut n = 0
-        while n < newCap {
-            slots.push(0)
-            n = n + 1
-        }
-        s.mask = newCap - 1
-        s.slots = slots
-        let mut ki = 0
-        while ki < s.keys.length {
-            let h = fnv1a(s.keys[ki])
-            ksPlace(s, h, ki)
-            ki = ki + 1
-        }
-        return
-    }
-    let last = s.keys.length - 1
-    ksPlace(s, fnv1a(key), last)
+    s.keys[key.copy()] = true
 }
 
 /// Records `key` in `seen` and answers `true`, or refuses it as a duplicate
 /// and answers `false`.
 export fn admitJsonKey(p: modify JsonReader, seen: modify JsonKeySet, key: String) -> Bool {
-    if ksFind(seen, key) != -1 {
+    if seen.keys.has(key) {
         refuseJsonDuplicate(p, key)
         return false
     }
