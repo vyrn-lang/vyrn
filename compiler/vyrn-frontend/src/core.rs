@@ -1797,7 +1797,7 @@ impl Body {
     }
 
     /// How many times a row names each name, bindings and releases included.
-    /// `vyrn_lower::core::extent_ends` compares a list against it to know that no row outside
+    /// `vyrn_lower::core::Extents` compares a list against it to know that no row outside
     /// the list names a name.
     pub fn occurrences(&self) -> Vec<u32> {
         let mut ns = Vec::new();

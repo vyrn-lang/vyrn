@@ -4364,9 +4364,9 @@ impl<'a> Builder<'a> {
             // `Err` (a use of a refused binding), states nothing, and the
             // rows after it are judged. The last of a list that may return ends
             // it, so the frame does not fall through.
-            let ends = i + 1 == ss.len() && holds_return(s);
+            let ends = || i + 1 == ss.len() && holds_return(s);
             if self.own.record.trapped.contains(&s.id()) {
-                self.refused_stmt(s, out, scope, at, ends);
+                self.refused_stmt(s, out, scope, at, ends());
             } else if let Err(g) = self.held_stmt(s, &open, out) {
                 // The checker typed an unknown name or a shrink of a fixed
                 // array `Err` and went on, so a gap may come before the
@@ -4393,7 +4393,7 @@ impl<'a> Builder<'a> {
                 });
                 shrunk.retain(|s| !self.body.mistyped.contains(s));
                 if poisoned && named.is_empty() && shrunk.is_empty() {
-                    self.refused_stmt(s, out, scope, at, ends);
+                    self.refused_stmt(s, out, scope, at, ends());
                 } else {
                     self.body.refused.extend(named);
                     self.body.mistyped.extend(shrunk);
@@ -13311,84 +13311,195 @@ pub fn runs<'a>(s: &St, names: &'a [NameInfo]) -> Vec<&'a str> {
     out
 }
 
-/// Each name a `let` of `ss` binds, at the row of `ss` its extent ends at.
+/// Where the extent of each `let` of a body ends, by the list that binds it.
 ///
-/// A name holds its value from its `let` to the last row that names it,
-/// itself or under it. A release names what it releases, so a name that owns
-/// heap holds to its release. A name read out of a place may hold the
+/// A name holds its value from its `let` to the last row of its list that
+/// names it, itself or under it. A release names what it releases, so a name
+/// that owns heap holds to its release. A name read out of a place may hold the
 /// place's address, so the place's root holds as long as the name. A name
-/// that `occurs` (from [`Body::occurrences`]) counts outside `ss` ends at no
-/// row of `ss`. A [`Memory::Placed`] block reads the allocator that the row
-/// before it opened, so that row's names hold through the block.
-pub fn extent_ends(ss: &[St], occurs: &[u32]) -> Vec<Vec<Name>> {
-    let mut seen: QuickMap<Name, (usize, u32)> = QuickMap::default();
-    let mut ns = Vec::new();
-    for (i, s) in ss.iter().enumerate() {
-        ns.clear();
-        names_in(s, &mut ns);
-        let placed = |s: &St| {
-            matches!(
-                s,
-                St::Block {
-                    memory: Memory::Placed,
-                    ..
-                }
-            )
+/// named outside its list ends at no row of it. A [`Memory::Placed`] block
+/// reads the allocator that the row before it opened, so that row's names hold
+/// through the block.
+#[derive(Default)]
+pub struct Extents {
+    /// Each list's names with where their extents end, as a distance from the
+    /// list's end, so a suffix of a list reads the same. The farthest first.
+    ends: Vec<(u32, Name)>,
+    /// The names of a list in `ends`, by the address the list ends at.
+    of: QuickMap<*const St, std::ops::Range<usize>>,
+    /// Each name's list, by the same address, and its distance in `ends`.
+    end: Vec<Option<(*const St, u32)>>,
+}
+
+/// What the rows of a list say of names that rows outside it name too: how
+/// often each is named, and each `(n, x)` where `n` may hold the address of
+/// what `x` holds, in row order.
+#[derive(Default)]
+struct Outside {
+    names: Vec<(Name, u32)>,
+    held: Vec<(Name, Name)>,
+}
+
+impl Extents {
+    /// The extents of the lists of `ss`, a body's rows, where `occurs` is its
+    /// [`Body::occurrences`].
+    pub fn of(ss: &[St], occurs: &[u32]) -> Extents {
+        let mut out = Extents {
+            end: vec![None; occurs.len()],
+            ..Default::default()
         };
-        let to = i + usize::from(ss.get(i + 1).is_some_and(placed));
-        for &n in &ns {
-            let e = seen.entry(n).or_insert((to, 0));
-            *e = (to, e.1 + 1);
-        }
+        out.list(ss, occurs, &mut vec![(0, 0); occurs.len()]);
+        out
     }
-    let mut end: QuickMap<Name, Option<usize>> = seen
-        .iter()
-        .map(|(&n, &(i, k))| (n, (k == occurs[n.index()]).then_some(i)))
-        .collect();
-    // A join may hold the address of the place its branch read, so what the
-    // place lies in holds as long as the join.
-    let mut held = Vec::new();
-    for s in ss.iter().rev() {
-        if let St::If { .. } | St::Switch { .. } = s {
-            held.clear();
-            held.extend(s.rows().filter_map(|(r, _)| match r {
-                St::Store {
-                    place: Place::Name(n),
-                    value: Val::Name(x),
-                    ..
-                } => Some((*n, *x)),
-                St::Let(n, Rhs::Read(p)) => match root_name(p) {
-                    Some(Val::Name(r)) => Some((*n, r)),
-                    _ => None,
-                },
-                _ => None,
-            }));
-            for (n, x) in held.iter().rev() {
-                // A join named outside `ss` holds no address of a place in it.
-                let to = end.get(n).copied().flatten();
-                if let (Some(Some(e)), Some(to)) = (end.get_mut(x), to) {
-                    *e = to.max(*e);
+
+    /// The names whose extent ends at row `i` of `ss`.
+    pub fn at(&self, ss: &[St], i: usize) -> impl Iterator<Item = Name> + '_ {
+        let (ends, back) = (self.list_of(ss), (ss.len() - i) as u32);
+        let from = ends.partition_point(|&(e, _)| e > back);
+        (ends[from..].iter().take_while(move |&&(e, _)| e == back)).map(|&(_, n)| n)
+    }
+
+    /// The row of `ss` where the extent of `n`, which a `let` of it binds, ends.
+    pub fn end(&self, ss: &[St], n: Name) -> Option<usize> {
+        let (of, back) = self.end[n.index()]?;
+        (of == ss.as_ptr_range().end).then(|| ss.len() - back as usize)
+    }
+
+    fn list_of(&self, ss: &[St]) -> &[(u32, Name)] {
+        let at = self
+            .of
+            .get(&ss.as_ptr_range().end)
+            .filter(|_| !ss.is_empty());
+        at.map_or(&[], |r| &self.ends[r.clone()])
+    }
+
+    /// Notes the lists under `ss`, then `ss`. What a list alone names is told
+    /// to no list around it, so a deep nest is not read again at each depth.
+    /// `seen` is the last row and the count of each name, all 0 between calls.
+    fn list(&mut self, ss: &[St], occurs: &[u32], seen: &mut [(u32, u32)]) -> Outside {
+        // No row of `ss`.
+        const NONE: u32 = u32::MAX;
+        let mut out = Outside::default();
+        // The rows that hold lists, with what those say.
+        let mut under: Vec<(usize, std::ops::Range<usize>)> = Vec::new();
+        let mut held: Vec<(Name, Name)> = Vec::new();
+        let mut inner: Vec<(usize, Outside)> = Vec::new();
+        for (i, s) in ss.iter().enumerate() {
+            vyrn_frontend::prof::visit();
+            inner.extend(s.lists().map(|l| (i, self.list(l, occurs, seen))));
+        }
+        let mut inner = inner.into_iter().peekable();
+        for (i, s) in ss.iter().enumerate() {
+            let placed =
+                |s: &St| matches!(s, St::Block { memory, .. } if *memory == Memory::Placed);
+            let to = (i + usize::from(ss.get(i + 1).is_some_and(placed))) as u32;
+            let mut name = |n: Name, k: u32| {
+                let e = &mut seen[n.index()];
+                if e.1 == 0 {
+                    out.names.push((n, 0));
+                }
+                *e = (to, e.1 + k);
+            };
+            s.operands(&mut |v, _| {
+                if let Val::Name(n) = v {
+                    name(*n, 1);
+                }
+            });
+            let from = held.len();
+            held.extend(holds(s));
+            while let Some((_, o)) = inner.next_if(|(j, _)| *j == i) {
+                o.names.iter().for_each(|&(n, k)| name(n, k));
+                held.extend(o.held);
+            }
+            if held.len() > from {
+                under.push((i, from..held.len()));
+            }
+        }
+        let whole = |seen: &[(u32, u32)], n: Name| {
+            let (to, k) = seen[n.index()];
+            (k == occurs[n.index()] && to != NONE).then_some(to)
+        };
+        // A join may hold the address of the place its branch read, so what the
+        // place lies in holds as long as the join. One named outside `ss` holds
+        // no address of a place in it.
+        for (i, at) in under.iter().rev() {
+            let bound = matches!(&ss[*i], St::Let(..));
+            if !bound && !matches!(&ss[*i], St::If { .. } | St::Switch { .. }) {
+                continue;
+            }
+            for &(n, x) in held[at.clone()].iter().rev() {
+                match whole(seen, n) {
+                    Some(to) => seen[x.index()].0 = seen[x.index()].0.max(to),
+                    None if bound => seen[x.index()].0 = NONE,
+                    None => {}
                 }
             }
         }
-        if let St::Let(n, Rhs::Read(p)) = s {
-            let held = end.get(n).copied().flatten();
-            if let Some(Val::Name(r)) = root_name(p) {
-                if let Some(e) = end.get_mut(&r) {
-                    *e = e.zip(held).map(|(a, b)| a.max(b));
+        let from = self.ends.len();
+        for s in ss {
+            if let St::Let(n, _) = s {
+                if let Some(to) = whole(seen, *n) {
+                    let back = ss.len() as u32 - to;
+                    self.ends.push((back, *n));
+                    self.end[n.index()] = Some((ss.as_ptr_range().end, back));
                 }
             }
         }
+        if self.ends.len() > from {
+            self.ends[from..].sort_by_key(|(back, _)| std::cmp::Reverse(*back));
+            self.of.insert(ss.as_ptr_range().end, from..self.ends.len());
+        }
+        out.held = outside(&held, |n| seen[n.index()].1 != occurs[n.index()]);
+        out.names.retain_mut(|(n, k)| {
+            *k = seen[n.index()].1;
+            seen[n.index()] = (0, 0);
+            *k != occurs[n.index()]
+        });
+        out
     }
-    let mut out = vec![Vec::new(); ss.len()];
-    for s in ss {
-        if let St::Let(n, _) = s {
-            if let Some(i) = end.get(n).copied().flatten() {
-                out[i].push(*n);
+}
+
+/// The name the row `s` itself gives an address to, with the name that holds
+/// what lies there.
+fn holds(s: &St) -> Option<(Name, Name)> {
+    match s {
+        St::Store {
+            place: Place::Name(n),
+            value: Val::Name(x),
+            ..
+        } => Some((*n, *x)),
+        St::Let(n, Rhs::Read(p)) => match root_name(p) {
+            Some(Val::Name(r)) => Some((*n, r)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The pairs of `held` between names that are `out` of their list, one that
+/// goes through names inside it counting as one.
+fn outside(held: &[(Name, Name)], out: impl Fn(Name) -> bool) -> Vec<(Name, Name)> {
+    let mut through: QuickMap<Name, Vec<Name>> = QuickMap::default();
+    let mut pairs = Vec::new();
+    for &(n, x) in held.iter().rev() {
+        let by = match out(n) {
+            true => vec![n],
+            false => through.get(&n).cloned().unwrap_or_default(),
+        };
+        match out(x) {
+            true => pairs.extend(by.into_iter().map(|n| (n, x))),
+            false => {
+                let to = through.entry(x).or_default();
+                to.extend(by);
+                to.sort_unstable();
+                to.dedup();
             }
         }
     }
-    out
+    pairs.reverse();
+    let mut met = QuickSet::default();
+    pairs.retain(|p| met.insert(*p));
+    pairs
 }
 
 /// The parameter every `return` of `body` yields: the parameter itself or a

@@ -47,7 +47,7 @@ use vyrn_frontend::own::DropKind;
 use vyrn_frontend::own::Exit as ExitKind;
 use vyrn_frontend::types as ftypes;
 use vyrn_frontend::types::INT32;
-use vyrn_lower::core::Spec;
+use vyrn_lower::core::{Extents, Spec};
 
 use vyrn_frontend::prelude;
 use vyrn_frontend::prelude::layouts::{array, bounded_array, map};
@@ -12927,6 +12927,7 @@ struct Walked {
     reads: Vec<u32>,
     /// [`vyrn_frontend::core::Body::occurrences`], for the slot's extent.
     occurs: Vec<u32>,
+    extents: Extents,
     /// The frame slot each name took, until [`Fn_::core_give_back`] hands it back.
     slot: slots::Slots,
     /// The name the operand stack is holding, if any.
@@ -13273,10 +13274,12 @@ impl<'a, 'p> Fn_<'a, 'p> {
         self.facts = Default::default();
         self.lists = Default::default();
         self.handed = Default::default();
+        let occurs = core.occurrences();
         self.core_w = Walked {
             at: vec![None; core.names.len()],
             reads: core.reads(),
-            occurs: core.occurrences(),
+            extents: Extents::of(&core.stmts, &occurs),
+            occurs,
             slot: slots::Slots::new(core.names.len()),
             held: None,
             stacked: Vec::new(),
@@ -13579,7 +13582,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
         base: u32,
     ) -> Result<(), String> {
         let body = self.body();
-        let ends = vyrn_lower::core::extent_ends(ss, &self.core_w.occurs);
         let mut due = Vec::new();
         let (mut last, mut mark): (Option<usize>, u32) = (None, b.mark());
         // In a waiting body, row `i` holds the points after `firsts[i]`; a list that holds one
@@ -13619,7 +13621,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             if let Some(j) = last {
                 self.note_row(b, &ss[j]);
                 core_row_done(b, &self.core_w, &ss[j], mark);
-                self.core_give_back(b, &mut due, &ends[j]);
+                self.core_give_back(b, &mut due, ss, j);
             }
             if landings.contains(&i) {
                 b.ins(&Instruction::End);
@@ -13725,7 +13727,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         // With no store to put it back, the result holds the receiver's
                         // slot for its own extent.
                         if back.is_none() {
-                            self.core_hand_slot(&ends, *x, *n);
+                            self.core_hand_slot(ss, *x, *n);
                         }
                         self.core_bind(b, *n, place, body.names[n.index()].ty.clone());
                     }
@@ -13933,7 +13935,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let Some((place, _)) = self.core_place(x) else {
                         return internal("a list of a literal with no place", info.line);
                     };
-                    self.core_hand_slot(&ends, x, *n);
+                    self.core_hand_slot(ss, x, *n);
                     self.core_bind(b, *n, place, info.ty.clone());
                 }
                 // A move of a layout: the name takes the moved name's place and slot extent.
@@ -13943,7 +13945,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     let Some((place, _)) = self.core_place(x) else {
                         return internal("a move of a name with no place", info.line);
                     };
-                    self.core_hand_slot(&ends, x, *n);
+                    self.core_hand_slot(ss, x, *n);
                     self.core_bind(b, *n, place, info.ty.clone());
                     self.core_cross_check(m, b, *n, rhs)?;
                 }
@@ -13998,7 +14000,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         _ => None,
                     };
                     mark = b.mark();
-                    let back = self.core_back(ss, i, &ends[i]);
+                    let back = self.core_back(ss, i);
                     let (dest, place) = if lands {
                         (Some(Dest::Addr(self.core_out(line)?, 0)), None)
                     } else if part.is_some() {
@@ -14007,7 +14009,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                         (Some(d), Some(p))
                     } else if let Some((d, p, from)) = back {
                         if let Some(a) = from {
-                            self.core_hand_slot(&ends, a, *n);
+                            self.core_hand_slot(ss, a, *n);
                         }
                         (Some(d), Some(p))
                     } else if self.core_w.home == Some(*n) {
@@ -14101,9 +14103,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     // goes to the name that ends last: a name read again keeps its own.
                     let barrier = self.core_barrier(rhs);
                     if let Some(x) = barrier {
-                        let end = |m: Name| ends.iter().position(|e| e.contains(&m));
+                        let end = |m: Name| self.core_w.extents.end(ss, m);
                         if end(x) <= end(*n) {
-                            self.core_hand_slot(&ends, x, *n);
+                            self.core_hand_slot(ss, x, *n);
                         }
                     }
                     // A temporary the next statement reads once, first, and nothing else reads
@@ -14343,7 +14345,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
                     b.ins(&Instruction::Br(d));
                 }
                 St::If { .. } => {
-                    let to = self.core_if(m, b, ss, i, first, pt(i) > 0, &ends, &mut due)?;
+                    let to = self.core_if(m, b, ss, i, first, pt(i) > 0, &mut due)?;
                     (last, next) = (Some(to), to + 1);
                 }
                 // `region { .. }` is the same block inside an arena scope. The depth is counted
@@ -14462,7 +14464,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
         }
         if let Some(j) = last {
             core_row_done(b, &self.core_w, &ss[j], mark);
-            self.core_give_back(b, &mut due, &ends[j]);
+            self.core_give_back(b, &mut due, ss, j);
         }
         Ok(())
     }
@@ -14700,17 +14702,17 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// Hands the slot of `x` to `n`, which takes its place. A name that a row outside this list
     /// reads keeps it: the other branch of an `if` still holds its value there, and `n` ends
     /// inside the row of the outer list that `x` ends at.
-    fn core_hand_slot(&mut self, ends: &[Vec<Name>], x: Name, n: Name) {
-        if ends.iter().any(|e| e.contains(&x)) {
+    fn core_hand_slot(&mut self, ss: &[St], x: Name, n: Name) {
+        if self.core_w.extents.end(ss, x).is_some() {
             let s = self.core_w.slot.take(x);
             self.core_w.slot.set(n, s);
         }
     }
 
-    /// Gives back the slots of names whose extent ended at the row just walked. A release
+    /// Gives back the slots of names whose extent ended at row `i` of `ss`, just walked. A release
     /// deferred to the row's exit still reads its slot, so `due` waits until `core_rows` is empty.
-    fn core_give_back(&mut self, b: &mut Frame, due: &mut Vec<Name>, ended: &[Name]) {
-        due.extend_from_slice(ended);
+    fn core_give_back(&mut self, b: &mut Frame, due: &mut Vec<Name>, ss: &[St], i: usize) {
+        due.extend(self.core_w.extents.at(ss, i));
         if self.core_rows.is_empty() {
             for n in due.drain(..) {
                 if let Some((from, to)) = self.core_w.slot.take(n) {
@@ -16705,7 +16707,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             _ => None,
         };
         let place = read(n)?;
-        let extent = core_extent(&body.stmts, n, &self.core_w.occurs)?;
+        let extent = core_extent(&body.stmts, n, &self.core_w.extents)?;
         // The name is read through itself and through what still points into it. A scalar
         // copied out that owns no heap holds nothing of it, so the judged rows end at the
         // last row that reads a holder: `xs[0] + eat(b)` reads `xs[0]` before the call.
@@ -17014,7 +17016,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
 
     /// Emits the `if` at `ss[i]` and returns the last row it emitted: `i`, or the last row it
     /// threads into ([`Fn_::core_threads`]). `resumes` says whether a side holds a resume
-    /// point; `ends` and `due` are [`Fn_::core_stmts`]'s for `ss`.
+    /// point; `due` is [`Fn_::core_rows`]'s for `ss`.
     #[allow(clippy::too_many_arguments)]
     fn core_if(
         &mut self,
@@ -17024,7 +17026,6 @@ impl<'a, 'p> Fn_<'a, 'p> {
         i: usize,
         first: u32,
         resumes: bool,
-        ends: &[Vec<Name>],
         due: &mut Vec<Name>,
     ) -> Result<usize, String> {
         let St::If {
@@ -17058,7 +17059,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
             self.core_val(m, b, cond, &Type::Bool, 0)?;
             b.ins(&Instruction::Drop);
             self.core_attempt(m, b, (then, els), first, resumes)?;
-            self.core_give_back(b, due, &ends[i]);
+            self.core_give_back(b, due, ss, i);
             return Ok(i);
         }
         // A resume takes the side that holds its point.
@@ -17097,16 +17098,16 @@ impl<'a, 'p> Fn_<'a, 'p> {
             self.core_w.stacked.pop();
             self.core_w.held = Some(n);
             self.leave(b, mark);
-            self.core_give_back(b, due, &ends[i]);
+            self.core_give_back(b, due, ss, i);
             let mut j = i + 1;
             while let Some(x) = self.core_passes(ss, j) {
                 self.core_site(m, b, &ss[j]);
                 self.core_w.held = Some(x);
-                self.core_give_back(b, due, &ends[j]);
+                self.core_give_back(b, due, ss, j);
                 j += 1;
             }
             self.core_site(m, b, &ss[j]);
-            let to = self.core_if(m, b, ss, j, first, false, ends, due)?;
+            let to = self.core_if(m, b, ss, j, first, false, due)?;
             self.depth -= 1;
             b.ins(&Instruction::End);
             return Ok(to);
@@ -17524,7 +17525,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     /// read, and not a copy: every branch stores a name that holds one
     /// ([`Fn_::core_alias`]), and no row up to the join's last use writes, takes or releases
     /// what the places lie in, or writes the join. The roots outlive the join
-    /// ([`vyrn_lower::core::extent_ends`]).
+    /// ([`Extents`]).
     fn core_picks(&self, n: Name) -> bool {
         let body = self.body();
         let info = &body.names[n.index()];
@@ -18649,12 +18650,7 @@ impl<'a, 'p> Fn_<'a, 'p> {
     ///
     /// Every other argument is a scalar or a layout in frame bytes apart from `x`'s, so none
     /// reads that storage while the callee writes it: `x = step(x, x.p)` reads a copy of `x.p`.
-    fn core_back(
-        &self,
-        ss: &[St],
-        i: usize,
-        ended: &[Name],
-    ) -> Option<(Dest, Place, Option<Name>)> {
+    fn core_back(&self, ss: &[St], i: usize) -> Option<(Dest, Place, Option<Name>)> {
         let body = self.body();
         let St::Let(
             t,
@@ -18685,7 +18681,9 @@ impl<'a, 'p> Fn_<'a, 'p> {
             }) if s == x && v == t
                 && body.names[t.index()].source.starts_with('@')
                 && self.core_w.reads[t.index()] == 1);
-        if !stored && !(ended.contains(x) && self.core_w.slot.get(*x).is_some()) {
+        if !stored
+            && !(self.core_w.extents.end(ss, *x) == Some(i) && self.core_w.slot.get(*x).is_some())
+        {
             return None;
         }
         let (place, _) = self.core_place(*x)?;
@@ -20526,18 +20524,16 @@ fn core_joined(ss: &[St], n: Name) -> Option<(&St, &[St])> {
 }
 
 /// The rows of `ss`, or of a list inside it, from the `let` of `n` to the row
-/// its extent ends at ([`vyrn_lower::core::extent_ends`]). `None` where no
+/// its extent ends at ([`Extents`]). `None` where no
 /// list both binds `n` and holds every row that names it.
-fn core_extent<'r>(ss: &'r [St], n: Name, occurs: &[u32]) -> Option<&'r [St]> {
+fn core_extent<'r>(ss: &'r [St], n: Name, ends: &Extents) -> Option<&'r [St]> {
     if let Some(at) = ss
         .iter()
         .position(|s| matches!(s, St::Let(m, _) if *m == n))
     {
-        let ends = vyrn_lower::core::extent_ends(ss, occurs);
-        let end = ends.iter().position(|e| e.contains(&n))?;
-        return Some(&ss[at..=end]);
+        return Some(&ss[at..=ends.end(ss, n)?]);
     }
-    (ss.iter().flat_map(St::lists)).find_map(|l| core_extent(l, n, occurs))
+    (ss.iter().flat_map(St::lists)).find_map(|l| core_extent(l, n, ends))
 }
 
 /// The signature of one instance of the generic `f`: its parameters and its
