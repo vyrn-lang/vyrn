@@ -161,11 +161,11 @@ impl Histogram {
         return Histogram { at: declare(name, "histogram", help, bounds) }
     }
 
-    /// Adds the observation `v` to the series with `labels`.
+    /// Adds the observation `v` to the series with `labels`. NaN lies above each bound.
     fn observe(self, v: Float64, labels: Labels = [:]) {
         let bounds = metrics[self.at].bounds.copy()
         let mut bucket = 0
-        while bucket < bounds.length && v > bounds[bucket] {
+        while bucket < bounds.length && !(v <= bounds[bucket]) {
             bucket = bucket + 1
         }
         let key = seriesOf(self.at, labels)
@@ -337,4 +337,17 @@ test "a series with long labels counts with the rest" {
     bodies.add(1.0, ["a": "\n".repeat(4000)])
     assertEq(metrics[bodies.at].series.length, 2)
     assertEq(valueOf(bodies.at, "overflow=\"true\""), 2.0)
+}
+
+test "NaN lies above each bound" {
+    let odd = Histogram.of("odd", "Odd numbers", [-1.0, 1.0])
+    let zero = 0.0
+    for v in [zero / zero, 1.0 / zero, -1.0 / zero, -zero, 1.0] {
+        odd.observe(v)
+    }
+    let buckets = match metrics[odd.at].series[""] {
+        Some(s) => s.buckets.copy(),
+        None => [],
+    }
+    assertEq(buckets, [1, 2, 2])
 }
