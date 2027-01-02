@@ -1,0 +1,28 @@
+import { print } from "std/io"
+import { Set } from "std/collections/set"
+import { syntax } from "std/generator/syntax"
+import { parsePlaylist, PlayedTwice, Playlist, Row } from syntax("./playlist.syntax")
+
+fn repeated(list: Playlist) -> Array<Row> {
+    let mut seen: Set<String> = []
+    let mut rows: Array<Row> = []
+    for song in list.songs {
+        let title = song.title.text.text.copy()
+        if !seen.add(title.copy()) {
+            rows.push(PlayedTwice(title))
+        }
+    }
+    return rows
+}
+
+fn main() -> Int64 {
+    let text = "play \"Naima\" for 4:21\nplay \"Naima\" for 4:21"
+    if let Ok(list) = parsePlaylist(text) {
+        for row in repeated(list) {
+            if let PlayedTwice(title) = row {
+                print("\{title} is in the list twice")
+            }
+        }
+    }
+    return 0
+}
