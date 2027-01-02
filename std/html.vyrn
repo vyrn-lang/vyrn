@@ -112,9 +112,10 @@ fn withKey(attrs: consume Array<Attr>, k: consume String) -> Array<Attr> {
 // Escaping is byte-level: every special character is ASCII and never a
 // continuation byte, so multi-byte UTF-8 passes through.
 
-/// Adds `s` to `out` escaped: `&` and `"`, which are all that can leave a double-quoted
-/// value, and `<` and `>` too if `inText`. The bytes between two of them go as one piece.
-fn escaped(out: modify String, s: String, inText: Bool) {
+/// Adds `s` to `out` with the marks of HTML as entities, for text and for a value alike. A
+/// value inside `<noscript>`, `<iframe>` or `<title>` is text to the browser, which ends the
+/// element at a `</` within the quotes. The bytes between two marks go as one piece.
+fn escaped(out: modify String, s: String) {
     let mut from = 0
     for i in 0..s.byteLength {
         let b = s[i]
@@ -124,8 +125,8 @@ fn escaped(out: modify String, s: String, inText: Bool) {
         let entity = match b {
             '&' => "&amp;",
             '"' => "&quot;",
-            '<' => if inText { "&lt;" } else { "" },
-            '>' => if inText { "&gt;" } else { "" },
+            '<' => "&lt;",
+            '>' => "&gt;",
             _ => "",
         }
         if entity != "" {
@@ -210,7 +211,7 @@ fn addPair(out: modify String, n: String, v: String) {
     out += " "
     out += n
     out += "=\""
-    escaped(out, v, false)
+    escaped(out, v)
     out += "\""
 }
 
@@ -245,7 +246,7 @@ fn addEl(out: modify String, tag: String, attrs: Array<Attr>, kids: Array<Html>)
 fn addHtml(out: modify String, h: Html) {
     match h {
         Empty => {},
-        Text(s) => escaped(out, s, true),
+        Text(s) => escaped(out, s),
         Raw(TrustedMarkup(s)) => {
             out += s
         }
@@ -287,7 +288,7 @@ export fn document(title: String, root: Array<Attr>, head: Array<Html>, body: Ht
         addAttr(out, a)
     }
     out += ">\n<head>\n<meta charset=\"utf-8\">\n<title>"
-    escaped(out, title, true)
+    escaped(out, title)
     out += "</title>\n"
     for h in head {
         addHtml(out, h)

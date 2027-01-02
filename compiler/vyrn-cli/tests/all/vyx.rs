@@ -2768,3 +2768,39 @@ fn a_menu_and_a_dialog_name_what_they_open() {
         assert!(out.contains(part), "no {part} in {out}");
     }
 }
+
+/// Each way a template writes a value escapes it, so none ends the `<noscript>` around it.
+#[test]
+fn a_value_in_a_template_cannot_end_its_noscript() {
+    let dir = scratch("noscript");
+    write(
+        &dir.join("c/Photo.vyx"),
+        r#"<script>
+props { u: String }
+</script>
+<template><noscript><img alt="</noscript><b>" :title="u" :class="u" :id="u" /><i v-for="k in [u.copy()]" :key="k"></i></noscript></template>
+"#,
+    );
+    write(&dir.join("vyrn.json"), "{}");
+    write(
+        &dir.join("app.vyrn"),
+        r#"import { components } from "std/vyx"
+import { print } from "std/io"
+import { toHtmlString } from "std/html"
+import { photo } from components("./c")
+fn main() -> Int64 {
+    print(toHtmlString(photo("</noscript><script>document.title = 'PWNED'</script>")))
+    return 0
+}
+"#,
+    );
+    let (ok, out) = run_app(&dir);
+    assert!(ok, "{out}");
+    let u = "&lt;/noscript&gt;&lt;script&gt;document.title = 'PWNED'&lt;/script&gt;";
+    assert_eq!(
+        out.trim(),
+        format!(
+            r#"<noscript><img alt="&lt;/noscript&gt;&lt;b&gt;" title="{u}" class="{u}" id="{u}"><i data-key="{u}"></i></noscript>"#
+        )
+    );
+}
