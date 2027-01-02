@@ -1,0 +1,5 @@
+a_projection_of_a_type_only_reads_a_part.vyrn:7:8: `Model.at` is refused: `at` is a projection of `Index`, whose syntax reads it; declare it in `impl Index for Model`
+a_projection_of_a_type_only_reads_a_part.vyrn:9:8: `Model.change` is refused: a projection of a type's own `impl` is `-> read T`; a place that a program writes is `atSet` of an `impl IndexStore for Model`
+a_projection_of_a_type_only_reads_a_part.vyrn:11:8: only a function with a body gives a parameter a default: an `extern fn`, an `intrinsic fn`, a projection, a protocol's member and an impl of one take every argument
+a_projection_of_a_type_only_reads_a_part.vyrn:13:8: `Model.inner` is refused: `Model` has a field `inner`, and `.inner` on a `Model` names one or the other
+a_projection_of_a_type_only_reads_a_part.vyrn:15:8: function `Model.twice` defined twice

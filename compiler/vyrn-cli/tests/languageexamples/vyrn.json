@@ -1,1 +1,5 @@
-{ "main": "main.vyrn", "c": { "sqlite3": { "headers": ["sqlite3.h"], "link": ["sqlite3"] } } }
+{ "main": "main.vyrn", "libraries": {
+    "sqlite3": { "by": "std/foreign/c", "headers": ["sqlite3.h"], "link": ["sqlite3"] },
+    "shapes": { "by": "std/foreign/c", "headers": ["shapes.h"] },
+    "regex": { "by": "std/foreign/rust", "crate": "regex@1.13" }
+} }

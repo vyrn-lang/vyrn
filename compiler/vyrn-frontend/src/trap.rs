@@ -148,8 +148,8 @@ pub fn region_depth() -> String {
 
 /// The rows of the trap table: the seven checks the emitter inserts because
 /// the core told it to, and the stack overflow the engine raises, which the
-/// host hands back to the module's overflow export
-/// (`vyrn_codegen::wasm::OVERFLOW_EXPORT`).
+/// host hands back to the module's stop export
+/// (`vyrn_codegen::wasm::STOP_EXPORT`).
 ///
 /// A row is an index: the wasm route lays out the halves of each row as one
 /// data table, and every trap site becomes `trapAt(rule, value)`. The order is

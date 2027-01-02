@@ -181,6 +181,7 @@ fn makeAdder(n: Int64) -> Transform {
 ```
 
 - A function with a `consume` or `modify` parameter is no value of such a type.
+- The name of a function is a value: `xs.map(twice)`. A generic function needs a place that gives its types, such as `let f: fn(Int64) -> Int64 = same`.
 - A function type can return a function, but cannot take one as a parameter.
 - A function passed to a parameter is called directly. A stored one is called through a `match` over the functions stored in the program. There are no function pointers.
 - If one stored function of a type waits, each call through that type needs [`await`](/language/tasks.html).

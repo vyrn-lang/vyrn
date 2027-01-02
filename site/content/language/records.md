@@ -27,6 +27,7 @@ fn main() -> Int64 {
 - A type without fields, `type Nil = {}`, is built with its name alone.
 - A field whose type is one literal, such as `kind: "circle"`, is left out of both forms.
 - A field of a `let mut` record can be assigned.
+- A field can have the name of a keyword, such as `type`. A pattern gives it another name, `{ type: kind }`, and a `where` of the whole record cannot read it.
 
 ## Which record fits where {#shape}
 

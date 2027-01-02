@@ -1,0 +1,402 @@
+/// How a program calls the libraries of another language.
+///
+/// A program declares each function it calls, as in `extern "zlib" fn crc32(..)`, and `vyrn.json`
+/// says which module writes the code between the two languages. That module, such as
+/// `std/foreign/c`, exports a `gen fn library`, which gets the declarations as a `ForeignLibrary`
+/// while the program compiles and answers the steps that build the library:
+///
+/// ```vyrn
+/// import { built, ForeignLibrary } from "std/foreign"
+/// import { Translation } from "std/generator/checked-code"
+///
+/// export gen fn library(lib: ForeignLibrary) -> Translation {
+///     return built([], [])
+/// }
+/// ```
+///
+/// Each call becomes one function with the name `ForeignCall.entry`. A native program is linked
+/// with it, and then it takes the program's `unsigned char* memory` and the arguments after it,
+/// each in as many numbers as `slots` of this module says, and then the addresses that `Answer`
+/// asks for. Each number is a `uint64_t`, or the float that `passed` says. It returns what `Answer`
+/// puts in slot 0, as `answered` says. An address counts from `memory`, except that of a
+/// `ForeignPointer`. If the call cannot be made, it calls `void vyrn_stop(const char* why)`, which
+/// the program has and which does not come back.
+///
+/// `vyrn run` loads the library instead, where `ForeignLibrary.loaded` is set. The function is then
+/// `const char* entry(unsigned char* memory, uint64_t* slots)`, with the same numbers in `slots`, a
+/// float as its bits. It writes slot 0 and returns NULL, or why the call cannot be made.
+
+import { BoolKind, IntKind, Translation } from "std/generator/checked-code"
+
+/// A floating-point number of 32 or 64 bits.
+export type FloatKind = { export bits: Int64 }
+
+/// A number or a `Bool`, which takes one slot. A float is there as its bits.
+export type ScalarKind = IntKind | FloatKind | BoolKind
+
+/// The library's record `of`, which `ForeignLibrary.records` describes.
+export type RecordKind = { export of: String }
+
+/// What stands behind an address.
+export type PlaceKind = IntKind | FloatKind | BoolKind | RecordKind
+
+/// A function with no result.
+export type Nothing = {}
+
+export type Scalar = { export kind: ScalarKind }
+
+/// A String: its address and its length. Nothing says where it ends but the length.
+export type LentText = {}
+
+/// An `Option<String>`: 1 or 0 for `None`, then the address and the length.
+export type MaybeText = {}
+
+/// An `Option` of a scalar: 1 or 0 for `None`, then the scalar.
+export type MaybeScalar = { export kind: ScalarKind }
+
+/// An array lent for the call: the address of its elements and how many they are.
+export type Elements = { export kind: PlaceKind, export written: Bool }
+
+/// A scalar or a record the function may change: its address.
+export type Place = { export kind: PlaceKind }
+
+/// The library's record `of` by value: its address.
+export type Whole = { export of: String }
+
+/// A pointer to the library's type `of`, which takes one slot. With `maybe` it may be NULL. With
+/// `written` the function may change the value behind it, and with `given` the value is the
+/// library's from now on.
+export type ForeignPointer = {
+    export of: String,
+    export maybe: Bool,
+    export written: Bool,
+    export given: Bool,
+}
+
+/// A pointer to the library's type `of` that the function may replace by another: the address of
+/// 8 bytes that hold it. With `maybe` it may be NULL, before the call and after.
+export type PointerPlace = { export of: String, export maybe: Bool }
+
+/// A function of the program that the library may call until its own call ends, and on no other
+/// thread. Of `args`, an `Elements` is never written, and the value behind a `ForeignPointer` stays
+/// the library's.
+///
+/// It takes one slot, which holds the address of a value of the program. To call it, hand over that
+/// address and then, for each argument, the numbers:
+///
+/// - a `Scalar` itself. Less than 64 bits cross as an `int32_t`, and a float as it is.
+/// - a `LentText`: the address of the text and its length in bytes.
+/// - an `Elements`: the address, the count of elements and their bytes. A `Whole` is an array of
+///   one.
+/// - a `ForeignPointer` itself.
+///
+/// These addresses are those of the process. The result is a `Scalar`, `Nothing` or a `KeptText`,
+/// which comes as the address of `struct { void (*give)(void*); uint64_t length; char text[]; }`,
+/// or as 0 if there is no memory. The library reads it and then hands it to its `give`.
+///
+/// In a native program, `const void* vyrn_callback(uint64_t number, void** program)` gives the
+/// function that makes the call. It takes `program` before the address. What the call says while
+/// it runs ends the program past the library, which may not go on then: add 1 to
+/// `uint32_t vyrn_lent` before the library's function and take it away after.
+///
+/// In a loaded library, slot -1 holds the address of
+/// `int call(uint64_t number, uint64_t* slots)`, which takes the same numbers in `slots`, a float as
+/// its bits, and writes the result to slot 0. If it does not return 0, the program has ended: leave
+/// the library's function at once and return any text. With the number `UINT64_MAX` it ends the
+/// process and says why, the text whose address is in slot 0.
+export type Callback = {
+    export number: Int64,
+    export args: Array<Argument>,
+    export result: Returned,
+}
+
+/// How an argument crosses.
+export type Argument = Scalar
+    | LentText
+    | MaybeText
+    | MaybeScalar
+    | Elements
+    | Place
+    | Whole
+    | ForeignPointer
+    | PointerPlace
+    | Callback
+
+/// A pointer to the library's type `of`, never NULL. With `owned` it is the program's, which ends
+/// it with a `Release`.
+export type ReturnedPointer = { export of: String, export owned: Bool }
+
+/// A text in the library's memory, written as `KeptElements` is.
+export type KeptText = {}
+
+/// An array in the library's memory, as five numbers of 64 bits: the address of its elements, how
+/// many they are, how many bytes they take, the address of the function that gives the memory back
+/// to the library, and a number for it. The program copies the elements and then calls
+/// `void give(void* address, uint64_t count, uint64_t number)`, unless its address is 0.
+export type KeptElements = { export kind: PlaceKind }
+
+/// A value that a library hands back.
+export type Returned = Nothing | Scalar | Whole | ReturnedPointer | KeptText | KeptElements
+
+/// A result of one kind. A `Scalar` and a `ReturnedPointer` go in slot 0. The slot after the
+/// arguments holds the address to write any other to.
+export type Always = { export of: Returned }
+
+/// An `Option`: slot 0 takes 1, or 0 for `None`. The slot after the arguments holds the address to
+/// write `of` to, if it is not `Nothing`.
+export type Maybe = { export of: Returned }
+
+/// A `Result`: slot 0 takes 1 for `Ok`, or 0 for `Err`. The slots after the arguments hold the
+/// address to write `ok` to and then the one for `err`, each if it is not `Nothing`.
+export type Either = { export ok: Returned, export err: Returned }
+
+/// How a result crosses.
+export type Answer = Always | Maybe | Either
+
+/// A function of the library.
+export type FreeFunction = { export name: String }
+
+/// The function `name` of the library's type `of`. If it takes a value of it, that is the first
+/// argument.
+export type MemberFunction = { export name: String, export of: String }
+
+/// What ends a value of the library's type `of`, the one argument.
+export type Release = { export of: String }
+
+/// What a call reaches.
+export type Callee = FreeFunction | MemberFunction | Release
+
+/// A function the program calls, declared at `line` of `file`.
+///
+/// With `waits` the call is made on another thread, and `entry` only prepares it. It puts the
+/// address of this in slot 0, in the memory of the library:
+///
+/// ```c
+/// struct {
+///     void (*run)(void* job, uint64_t zero);
+///     void (*give)(void* slot, uint64_t one, uint64_t job);
+///     const char* why;
+///     uint64_t slot;
+/// };
+/// ```
+///
+/// The program has `run` called on a thread, which makes the call. It writes why the call cannot be
+/// made, a text that stays, or NULL, and what the result puts in slot 0. What the arguments
+/// point at stays until then. Then the program calls `give`, which frees it. `run` may not
+/// call `vyrn_stop`, and no argument is a `Callback`.
+export type ForeignCall = {
+    export callee: Callee,
+    export entry: String,
+    export file: String,
+    export line: Int64,
+    export args: Array<Argument>,
+    export result: Answer,
+    export waits: Bool,
+}
+
+/// The field `name` of a record, `at` bytes after its start: a fixed array of `count`, or no array
+/// if that is 0.
+export type Member = {
+    export name: String,
+    export kind: PlaceKind,
+    export at: Int64,
+    export count: Int64,
+}
+
+/// A record the program declares at `line` of `file` and a library takes: where its fields stand
+/// in the program's memory. The module that builds the library has to check that the library
+/// puts them there too.
+export type Shape = {
+    export name: String,
+    export file: String,
+    export line: Int64,
+    export size: Int64,
+    export members: Array<Member>,
+}
+
+/// A key of the library in `vyrn.json` with its strings. A relative path in it starts at `folder`.
+export type Setting = {
+    export name: String,
+    export values: Array<String>,
+    export folder: String,
+}
+
+/// A library and the functions of it that the program calls. A record stands after those that its
+/// fields hold. `host` is the system the program is
+/// built for: `linux`, `macos` or `windows`. `project` is the folder of the project that is built.
+/// `loaded` says that `vyrn run` loads the library, and not that a program is linked with it.
+export type ForeignLibrary = {
+    export name: String,
+    export host: String,
+    export project: String,
+    export loaded: Bool,
+    export settings: Array<Setting>,
+    export records: Array<Shape>,
+    export calls: Array<ForeignCall>,
+}
+
+/// A file that stands in `inputFolder` when the tool runs, such as `src/lib.rs`.
+///
+/// A line of `text` that starts with `//@ ` and goes on with a file and a line, as in
+/// `//@ main.vyrn:12`, says what the lines after it were written for. What the tool says of them
+/// is then said of that line.
+export type WrittenFile = { export name: String, export text: String }
+
+/// A file that the tool writes to `inputFolder` and the project keeps at `path`. A later build
+/// finds it there again, also on another machine.
+export type KeptFile = { export name: String, export path: String }
+
+/// One run of the program `tool` with `args`, which writes an object file or a static library.
+///
+/// In `args`, `outputFile` stands for the path to write, `inputFolder` for the folder of `files`
+/// and `sharedFolder` for one that all steps of the tool share. `usedFiles` stands for a file to
+/// list what the tool read, as `make` takes it: with it, the step runs again only if one of those
+/// files changed. `offline` are more arguments for a build that may not use the network.
+export type BuildStep = {
+    export tool: String,
+    export args: Array<String>,
+    export offline: Array<String>,
+    export files: Array<WrittenFile>,
+    export kept: Array<KeptFile>,
+}
+
+/// What stands in `BuildStep.args` for the file the step writes.
+export fn outputFile() -> String {
+    return "<<out>>"
+}
+
+/// What stands in `BuildStep.args` for the folder that holds `BuildStep.files`.
+export fn inputFolder() -> String {
+    return "<<in>>"
+}
+
+/// What stands in `BuildStep.args` for the file that lists what the tool read.
+export fn usedFiles() -> String {
+    return "<<used>>"
+}
+
+/// What stands in `BuildStep.args` for a folder that every step of the tool shares and that stays.
+export fn sharedFolder() -> String {
+    return "<<shared>>"
+}
+
+/// How many slots the argument `a` takes.
+export fn slots(a: Argument) -> Int64 {
+    return match a {
+        Scalar(_) => 1,
+        ForeignPointer(_, _, _, _) => 1,
+        LentText => 2,
+        MaybeText => 3,
+        MaybeScalar(_) => 2,
+        Elements(_, _) => 2,
+        Place(_) => 1,
+        Whole(_) => 1,
+        PointerPlace(_, _) => 1,
+        Callback(_, _, _) => 1,
+    }
+}
+
+/// The bits of the float that each slot of `c` holds, which the function `entry` takes as a
+/// `float` or a `double`, or 0 for a slot that it takes as a `uint64_t`.
+export fn passed(c: ForeignCall) -> Array<Int64> {
+    let mut out: Array<Int64> = []
+    for a in c.args {
+        for _ in 1..slots(a) { out.push(0) }
+        let mut bits = 0
+        if let Scalar(kind) = a { bits = floatBits(kind) }
+        if let MaybeScalar(kind) = a { bits = floatBits(kind) }
+        out.push(bits)
+    }
+    let places = match c.result {
+        Always(of) => if returnsIt(of) { 0 } else { place(of) },
+        Maybe(of) => place(of),
+        Either(ok, err) => place(ok) + place(err),
+    }
+    for _ in 0..places { out.push(0) }
+    return out
+}
+
+/// The bits of the float that the function `entry` of `c` returns, or 0 if it returns a
+/// `uint64_t`, which is also what it does for a function with no result.
+export fn answered(c: ForeignCall) -> Int64 {
+    if c.waits { return 0 }
+    if let Always(of) = c.result {
+        if let Scalar(kind) = of { return floatBits(kind) }
+    }
+    return 0
+}
+
+/// Whether slot 0 takes `r` if it is the whole result.
+fn returnsIt(r: Returned) -> Bool {
+    if let Scalar(_) = r { return true }
+    if let ReturnedPointer(_, _) = r { return true }
+    return false
+}
+
+fn place(r: Returned) -> Int64 {
+    if let Nothing = r { return 0 }
+    return 1
+}
+
+fn floatBits(kind: ScalarKind) -> Int64 {
+    if let FloatKind(bits) = kind { return bits }
+    return 0
+}
+
+/// The path `path` of a setting whose folder is `folder`.
+export fn under(folder: String, path: String) -> String {
+    let drive = path.byteLength > 2 && bytes(path)[1] == ':'
+    return if path.startsWith("/") || path.startsWith("\\") || drive {
+        path.copy()
+    } else {
+        "\{folder}/\{path}"
+    }
+}
+
+/// The name of what `c` reaches, as the program spells it.
+export fn named(c: Callee) -> String {
+    return match c {
+        FreeFunction(name) => name.copy(),
+        MemberFunction(name, of) => "\{of}.\{name}",
+        Release(of) => of.copy(),
+    }
+}
+
+/// Answers the `steps` that build a library, and the arguments that `link` a program with it, as
+/// clang takes them. One that stands twice is passed once, so a pair is one argument, such as
+/// `-Wl,-framework,Security`.
+export fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation {
+    let mut out = "+"
+    for s in steps {
+        let mut files: Array<String> = []
+        for f in s.files {
+            files.push(f.name.copy())
+            files.push(f.text.copy())
+        }
+        let mut kept: Array<String> = []
+        for f in s.kept {
+            kept.push(f.name.copy())
+            kept.push(f.path.copy())
+        }
+        out = "\{out}\{part(s.tool)}\{list(s.args)}\{list(s.offline)}\{list(files)}\{list(kept)}"
+    }
+    return Translation { text: "\{out}\{part("")}\{list(link)}" }
+}
+
+/// Refuses the library because of `why`, a sentence with no full stop.
+export fn refusedLibrary(why: String) -> Translation {
+    return Translation { text: "-\{why}" }
+}
+
+/// Refuses the declaration at `line` of `file` because of `why`, a sentence with no full stop.
+export fn refusedAt(file: String, line: Int64, why: String) -> Translation {
+    return refusedLibrary("\{file}:\{line}: \{why}")
+}
+
+fn part(s: String) -> String {
+    return "\{s.byteLength}:\{s}"
+}
+
+fn list(items: Array<String>) -> String {
+    return part("\{items.length}") + String.join(items.map(part))
+}

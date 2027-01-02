@@ -105,6 +105,35 @@ fn an_email_pattern_runs_its_tests() {
     assert!(text.contains("1 passed, 0 failed"), "{text}");
 }
 
+/// A field called by a reserved word is read, written and matched, and JSON has its name.
+#[test]
+fn a_reserved_word_that_names_a_field_runs_its_tests() {
+    let out = vyrn()
+        .arg("test")
+        .arg("a_reserved_word_names_a_field.vyrn")
+        .current_dir(check_dir())
+        .output()
+        .expect("run vyrn test");
+    let text = norm(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("3 passed, 0 failed"), "{text}");
+}
+
+/// A projection of a type's own `impl` lends a part: a loop walks it, a call borrows it, and a
+/// function of its name stays another thing.
+#[test]
+fn a_projection_of_a_type_runs_its_tests() {
+    let out = vyrn()
+        .arg("test")
+        .arg("an_impl_of_a_type_lends_a_part.vyrn")
+        .current_dir(check_dir())
+        .output()
+        .expect("run vyrn test");
+    let text = norm(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{text}");
+    assert!(text.contains("5 passed, 0 failed"), "{text}");
+}
+
 /// A refinement type over a pattern with a backreference is never proved: its
 /// tests match on the backtracking search, and a constant that breaks the rule,
 /// which the check accepts, traps when it is made.

@@ -280,6 +280,8 @@ fn native_compile_flags(cmd: &mut Command, target: NativeTarget) {
 ///   `truncf`/`rintf`, in libm on Unix. Windows links them from the UCRT by
 ///   default, so a Windows-only check cannot see this missing.
 /// - `/STACK`: the run stack; see `trap::RUN_STACK_BYTES`.
+/// - `-S`: a library can bring debug info that nobody asked for. Rust's std does, 4 MB of it.
+///   On Windows it stands in a file of its own.
 /// - `-lbcrypt`: `random_get` is `BCryptGenRandom`, as in
 ///   `vyrn-genwasm/src/wasi.rs`.
 fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
@@ -289,7 +291,9 @@ fn native_link_flags(cmd: &mut Command, uses: &nativec::Uses) {
             "-lbcrypt".to_string(),
         ]
     } else {
-        vec!["-lm".to_string()]
+        let plain = std::env::var_os("VYRN_DEBUG_SYMBOLS").is_none();
+        let plain = plain.then(|| "-Wl,-S".to_string());
+        ["-lm".to_string()].into_iter().chain(plain).collect()
     };
     let tls = TLS_SYSTEM_LIBS
         .iter()
@@ -347,6 +351,7 @@ fn real_main() -> ExitCode {
 
 fn dispatch(args: &mut Vec<String>) -> Outcome {
     let flags = GlobalFlags::take(args)?;
+    vyrn_cli::foreign::OFFLINE.store(flags.offline, std::sync::atomic::Ordering::Relaxed);
     // Where a program runs, `--profile` measures it; elsewhere it reports the build phases, and
     // `main` prints that table.
     let runs = args
@@ -842,7 +847,13 @@ fn checks(p: &Project, path: &str, source: &str) -> Result<(), ExitCode> {
                 ExitCode::FAILURE
             })?;
             match calls {
-                true => passed(p.emit(path, &program, world).map(drop)),
+                true => passed(
+                    p.emit(path, &program, world)
+                        .and_then(|b| {
+                            p.with_libraries(path, &program, b, vyrn_cli::foreign::Use::Load)
+                        })
+                        .map(drop),
+                ),
                 false => Ok(()),
             }
         })?;
@@ -1017,6 +1028,17 @@ impl Project {
         program: &vyrn_frontend::ast::Program,
         world: std::sync::Arc<vyrn_lower::World>,
     ) -> Result<Vec<u8>, String> {
+        let bytes = self.bare(root, program, world)?;
+        self.with_libraries(root, program, bytes, vyrn_cli::foreign::Use::Load)
+    }
+
+    /// [`Project::compile`], without how the program's libraries are built.
+    fn bare(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        world: std::sync::Arc<vyrn_lower::World>,
+    ) -> Result<Vec<u8>, String> {
         self.settle(root, program, &world).map_err(|refused| {
             let root = dos_to_slash(root);
             let said = |d: &Diagnostic| {
@@ -1028,7 +1050,7 @@ impl Project {
         self.emit(root, program, world)
     }
 
-    /// [`Project::compile`], for a program whose `where` clauses about a function are settled.
+    /// [`Project::bare`], for a program whose `where` clauses about a function are settled.
     fn emit(
         &self,
         root: &str,
@@ -1040,6 +1062,34 @@ impl Project {
             false => vyrn_codegen::direct::compile_to_run,
         };
         self.translating(root, program, |t| compile(program, world, t))
+    }
+
+    /// The module `bytes` of `program`, which this project loaded from `root`, with how each
+    /// library of another language is built ([`vyrn_cli::foreign::with_built`]).
+    fn with_libraries(
+        &self,
+        root: &str,
+        program: &vyrn_frontend::ast::Program,
+        bytes: Vec<u8>,
+        use_: vyrn_cli::foreign::Use,
+    ) -> Result<Vec<u8>, String> {
+        // A page has the functions in JavaScript.
+        if self.opts.runs == Runs::Page {
+            return Ok(bytes);
+        }
+        let (engine, file) = (engine(), dos_to_slash(root));
+        let own = (self.manifest.as_ref()).map_or(&[][..], |m| &m.libraries);
+        let dir = Path::new(&file)
+            .parent()
+            .filter(|d| !d.as_os_str().is_empty());
+        let here = dir.unwrap_or(Path::new(".")).to_string_lossy();
+        let project = (self.manifest.as_ref()).map_or(&*here, |m| m.dir.as_str());
+        let from = (root, project, own);
+        vyrn_cli::foreign::with_built(bytes, program, from, use_, |lib, lit| {
+            let linker = (file.as_str(), &self.opts, &self.resolver as _);
+            let by = (lib.by.0.as_str(), &*format!("{}/vyrn.json", lib.by.1));
+            vyrn_frontend::gen::foreign_library(program, by, lit, Some(&*engine), linker)
+        })
     }
 
     /// Refuses each `where` clause of `program` about its own function that does not hold.
@@ -1082,7 +1132,10 @@ impl Project {
 
     /// [`Project::at`], with the error unprinted.
     fn read_at(dir: &Path, flags: GlobalFlags) -> Result<Project, String> {
-        let manifest = find_manifest(dir)?;
+        let mut manifest = find_manifest(dir)?;
+        if fetched_packages(manifest.as_ref(), flags.offline)? {
+            manifest = find_manifest(dir)?;
+        }
         let mut opts = loader::LoadOptions {
             std_root: std_root(),
             ..Default::default()
@@ -1126,7 +1179,7 @@ impl Project {
         })
     }
 
-    /// The C libraries of the project and of std whose functions a web page gives.
+    /// The libraries of the project and of std whose functions a web page gives.
     fn page_libraries(&self) -> Result<Vec<String>, String> {
         let own = self.manifest.as_ref().map_or(&[][..], |m| &m.libraries);
         let std = vyrn_frontend::manifest::std_libraries()?;
@@ -3904,6 +3957,28 @@ fn update_tool(
     Ok(())
 }
 
+/// Fetches the packages `manifest` takes libraries from and this machine does not hold, and
+/// saves their pins. Whether there was one.
+fn fetched_packages(manifest: Option<&Manifest>, offline: bool) -> Result<bool, String> {
+    let Some(m) = manifest else { return Ok(false) };
+    let missing: std::collections::BTreeSet<&str> = (m.libraries.iter())
+        .filter_map(|l| l.package.as_ref())
+        .filter(|p| !p.held)
+        .map(|p| p.spec.as_str())
+        .collect();
+    if missing.is_empty() {
+        return Ok(false);
+    }
+    let mut lock = remote::Lock::in_project(&m.dir)?;
+    for spec in missing {
+        remote::fetch_package(spec, &mut lock, offline)?;
+    }
+    if lock.dirty {
+        lock.save()?;
+    }
+    Ok(true)
+}
+
 /// `vyrn update --locked` for one tool: makes this machine hold what the lock
 /// pins for its platform, and never rewrites the lock.
 ///
@@ -3995,7 +4070,12 @@ fn update(call: &Call) -> Outcome {
             (n.clone(), s)
         })
         .collect();
-    if targets.is_empty() && tools.is_empty() {
+    // `Project::of` fetched what the lock pins, so a locked run has nothing left to do.
+    let packages: Vec<(&str, &str)> = (manifest.libraries.iter())
+        .filter(|l| alias.is_none_or(|a| a == l.name))
+        .filter_map(|l| Some((l.name.as_str(), l.package.as_ref()?.spec.as_str())))
+        .collect();
+    if targets.is_empty() && tools.is_empty() && packages.is_empty() {
         // A known tool the manifest does not declare: "nothing to update"
         // would read as "up to date".
         if let Some(a) = alias.filter(|a| vyrn_frontend::toolpin::KNOWN_TOOLS.contains(a)) {
@@ -4016,6 +4096,12 @@ fn update(call: &Call) -> Outcome {
         } else {
             update_tool(name, version, &mut lock, flags.offline)
         })?;
+    }
+    for (name, spec) in packages.iter().filter(|_| !locked) {
+        let mut lock = remote::held(&p.resolver.lock);
+        println!("re-resolving `{name}` ({spec})");
+        lock.entries.remove(*spec);
+        failed(remote::fetch_package(spec, &mut lock, flags.offline))?;
     }
     for (name, spec) in &targets {
         let mut lock = remote::held(&p.resolver.lock);
@@ -5158,11 +5244,11 @@ impl Watch {
                 // The client runs in the browser, which reads no counter.
                 let bytes = loader::unmeasured(|| {
                     let (mut program, world) = p.checked_said(&self.client, &client, |_| {})?;
-                    vyrn_lower::sends::place_in_page(
-                        &mut program,
-                        &p.page_libraries().map_err(said)?,
-                    );
-                    p.compile(&self.client, &program, world).map_err(said)
+                    let given = p.page_libraries().map_err(said)?;
+                    vyrn_lower::sends::place_in_page(&mut program, &given);
+                    let bytes = p.compile(&self.client, &program, world).map_err(said)?;
+                    let only = calls_only(&bytes, &given).map(|()| bytes);
+                    only.map_err(said)
                 })?;
                 place_wasm(&p, &self.client, bytes, &self.out)
                     .map_err(|()| SEE_TERMINAL.to_string())?;
@@ -5514,6 +5600,9 @@ fn debugged(launch: &debugger::Launch, flags: GlobalFlags) -> Result<debugger::L
         vyrn_codegen::direct::compile_debug(&program, world, t)
     }))
     .map_err(said)?;
+    let bytes = p
+        .with_libraries(&path, &program, bytes, vyrn_cli::foreign::Use::Load)
+        .map_err(said)?;
     let file = |f: &vyrn_frontend::ast::Function| f.module.as_ref().map(|m| m.to_string());
     Ok(debugger::Loaded {
         bytes,
@@ -5809,21 +5898,32 @@ fn build_to(p: &Project, path: &str, out: Option<&str>, wasm: bool) -> Outcome {
         };
         vyrn_lower::sends::place_in_page(&mut program, &given);
         let bytes = failed(p.compile(path, &program, world))?;
-        let c = failed(vyrn_cli::clib::rows(&bytes))?;
-        if let Some(r) = (c.iter())
-            .find(|r| r.library != vyrn_frontend::foreign::HOST && !given.contains(&r.library))
-        {
-            return failed(Err(format!(
-                "`{}` calls the C library `{}`, and a wasm module has none: build it without \
-                 `--target`, or run it with `vyrn run`",
-                vyrn_frontend::foreign::spoken(&r.import),
-                r.library
-            )));
-        }
+        failed(calls_only(&bytes, &given))?;
         place_wasm(p, path, bytes, Path::new(&out_path)).map_err(|()| ExitCode::FAILURE)?;
     }
     println!("wrote {out_path}");
     Ok(ExitCode::SUCCESS)
+}
+
+/// Refuses a wasm module that calls a library its host has not, or has not in this form. `given` are
+/// the libraries of a page.
+fn calls_only(bytes: &[u8], given: &[String]) -> Result<(), String> {
+    for r in vyrn_cli::foreign::rows(bytes)? {
+        let (name, library) = (vyrn_frontend::foreign::spoken(&r.import), &r.library);
+        if library != vyrn_frontend::foreign::HOST && !given.contains(library) {
+            return Err(format!(
+                "`{name}` calls the library `{library}`, and a wasm module has none: build it \
+                 without `--target`, or run it with `vyrn run`"
+            ));
+        }
+        if r.waits {
+            return Err(format!(
+                "`{name}` of the library `{library}` has `effects waits`, which makes its call on \
+                 another thread, and a page has none for it: leave the clause out"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Writes the wasm `bytes` built from `path` to `out` through a stage beside
@@ -6018,7 +6118,7 @@ fn build_wasm2c(
         false => Ok(tools.found(&start)?),
     };
 
-    let mut bytes = match p.compile(path, program, world) {
+    let mut bytes = match p.bare(path, program, world) {
         Ok(b) => b,
         Err(e) => {
             eprintln!("error: {e}");
@@ -6034,27 +6134,38 @@ fn build_wasm2c(
         bytes = std::fs::read(&wasm_path)
             .map_err(|e| eprintln!("error: cannot read {}: {e}", wasm_path.display()))?;
     }
-    let foreign = vyrn_cli::clib::rows(&bytes).map_err(|e| eprintln!("error: {e}"))?;
+    let said = |e: String| eprintln!("error: {e}");
+    let foreign = vyrn_cli::foreign::rows(&bytes).map_err(said)?;
     if own {
-        match nativec::ready(&bytes, &foreign) {
+        let whole = p.with_libraries(path, program, bytes.clone(), vyrn_cli::foreign::Use::Link);
+        let whole = whole.map_err(said)?;
+        let libraries = vyrn_cli::foreign::built(&whole).map_err(said)?;
+        match nativec::ready(&bytes, &foreign, &libraries) {
             Ok(program) => {
                 let stage = vyrn_frontend::manifest::stage_beside(&out);
                 return place_built(&stage, &out, write_program(&stage, &program));
             }
-            Err(why) => eprintln!("note: clang builds this program, because of {why}"),
+            Err(nativec::Unready::Library(why)) => return Err(said(why)),
+            Err(nativec::Unready::Clang(why)) => {
+                eprintln!("note: clang builds this program, because of {why}")
+            }
         }
     }
     let (w2c, simde, clang) = tools.or_else(|t| t.found(&start))?;
     let native = nativec::Native::open(&clang, &w2c, &simde, target)?;
-    let said = |e: String| eprintln!("error: {e}");
-    let c = vyrn_cli::clib::build(&foreign, path).map_err(said)?;
-    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign, own)?;
+    let bytes = p
+        .with_libraries(path, program, bytes, vyrn_cli::foreign::Use::Clang)
+        .map_err(said)?;
+    let c = (vyrn_cli::foreign::built(&bytes))
+        .and_then(|libraries| vyrn_cli::foreign::build(&libraries))
+        .map_err(said)?;
+    let nativec::Objects { paths, uses } = native.program(&bytes, &foreign)?;
     let stage = vyrn_frontend::manifest::stage_beside(&out);
     // The link order fixes where the program's functions land.
     let mut cmd = native.cc();
     cmd.args(&paths)
         .arg(native.runtime("wasm-rt-impl")?)
-        .arg(native.runtime("wasm-rt-mem-impl")?);
+        .arg(native.host_part("memory", vyrn_x64::WASM2C_MEMORY_C)?);
     if uses.throws {
         cmd.arg(native.runtime("wasm-rt-exceptions-impl")?);
     }
@@ -6075,7 +6186,7 @@ fn build_wasm2c(
     if uses.op("tls") {
         cmd.args(native.tls(trusted_test_root()?.as_deref())?);
     }
-    cmd.args(&c.objects).args(&c.link);
+    cmd.args(&c.paths).args(&c.link);
     cmd.arg("-o").arg(&stage);
     native_link_flags(&mut cmd, &uses);
     let linked = match cmd.status() {

@@ -436,6 +436,7 @@ fn helper(name: impl Into<String>, base: Type, predicate: Option<Expr>) -> TypeD
         sum: None,
         limit: None,
         released: false,
+        library: None,
         name: name.into(),
         exported: false,
         export_to: Default::default(),
@@ -937,6 +938,7 @@ fn convert(
                 rec_fields.push(Field {
                     name: fname.clone(),
                     ty: fty,
+                    placed: false,
                 });
             }
             Ok((Type::Record(rec_fields), None, refs))

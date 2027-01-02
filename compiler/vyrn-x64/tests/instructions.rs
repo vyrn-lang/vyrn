@@ -1,14 +1,15 @@
 //! Each instruction of a module on the values where one goes wrong, in each place an
 //! operand can be, against wasmtime.
 //!
-//! One module exports a function per case. A program of C calls every one on every
-//! pair of values and prints what it gives; wasmtime does the same here.
+//! One module exports a function per case, and one that calls the case of a number. A
+//! program of C calls every one on every pair of values and prints what it gives; wasmtime
+//! does the same here.
 #![cfg(target_os = "linux")]
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use vyrn_x64::target::Arch;
+use vyrn_x64::program;
 use wasm_encoder::{
     BlockType, CodeSection, ConstExpr, DataSection, ExportKind, ExportSection, Function,
     FunctionSection, GlobalSection, GlobalType, ImportSection, Instruction as I, MemArg,
@@ -627,15 +628,18 @@ impl Mix {
                     self.condition(f, 2);
                     f.instruction(&I::If(BlockType::Empty));
                     self.steps(f, open + 1, ways + 1);
+                    self.leaves(f, ways + 1);
                     if self.below(2) == 0 {
                         f.instruction(&I::Else);
                         self.steps(f, open + 1, ways + 1);
+                        self.leaves(f, ways + 1);
                     }
                     f.instruction(&I::End);
                 }
                 10 => {
                     f.instruction(&I::Block(BlockType::Empty));
                     self.steps(f, open + 1, ways + 1);
+                    self.leaves(f, ways + 1);
                     f.instruction(&I::End);
                 }
                 11 if open == 0 => {
@@ -656,6 +660,13 @@ impl Mix {
                 13 => self.opposites(f),
                 _ => {}
             }
+        }
+    }
+
+    /// Perhaps a jump at the end of a block, out of one of the `ways`.
+    fn leaves(&mut self, f: &mut Function, ways: u32) {
+        if self.below(3) == 0 {
+            f.instruction(&I::Br(self.below(ways.into()) as u32));
         }
     }
 
@@ -708,8 +719,8 @@ impl Mix {
         if deep > 0 && self.1 > 0 && self.below(8) == 0 {
             self.value(f, deep - 1);
             self.value(f, deep - 1);
-            // The function that no call has in its place.
-            f.instruction(&I::Call(2));
+            // Functions that no call has in its place: `long` and `reading`.
+            f.instruction(&I::Call(3 + self.below(2) as u32));
             return;
         }
         match self.below(if deep > 0 { 9 } else { 3 }) {
@@ -1134,12 +1145,15 @@ fn choices() -> Vec<(String, Function)> {
 }
 
 fn module() -> Cases {
+    /// The index of the first case, behind the functions no case names.
+    const CASES: u32 = 3;
     let mut types = TypeSection::new();
     types.ty().function([I64, I64], [I64]);
     let mut nine = vec![I64; 9];
     nine.insert(5, F64);
     types.ty().function(nine, [I64, I64]);
     types.ty().function([I32], []);
+    types.ty().function([I64, I32, I64], [I64]);
     let mut imports = ImportSection::new();
     imports.import(
         "wasi_snapshot_preview1",
@@ -1167,11 +1181,14 @@ fn module() -> Cases {
     }
     f.instruction(&I::LocalGet(9)).instruction(&I::End);
     code.function(&f);
+    // No host calls this one, and one case does.
+    funcs.function(0);
+    code.function(&kept());
     let mut add = |name: String, f: Function| {
         exports.export(
             &format!("f{}", names.len()),
             ExportKind::Func,
-            2 + names.len() as u32,
+            CASES + names.len() as u32,
         );
         names.push(name);
         funcs.function(0);
@@ -1224,11 +1241,15 @@ fn module() -> Cases {
         i64::MAX as u64,
     ]
     .map(|v| Shape::Constant(1, v));
-    // The first case has the index 2.
     add("a long function".into(), long());
+    add("a function that only reads".into(), reading());
+    add("calls that only read".into(), asked());
+    add("a dropped call that fails".into(), dropped());
     for known in [-1, 0, 7, 99, 100, 1 << 40] {
-        add(format!("a long function of {known}"), calls(2, known));
+        add(format!("a long function of {known}"), calls(3, known));
     }
+    add("a value below a block".into(), kept());
+    add("a function called from one place".into(), only(2));
     for first in [true, false] {
         add(format!("an arm that fails, first {first}"), fails(first));
     }
@@ -1246,6 +1267,29 @@ fn module() -> Cases {
     for (name, f) in wholes().into_iter().chain(choices()) {
         add(name, f);
     }
+    // The entry: the case of its second argument, of the other two. It asks a function that
+    // knows some of them, as the generator takes long for one with a call of each.
+    const SOME: u32 = 64;
+    let count = names.len() as u32;
+    let some = count.div_ceil(SOME);
+    for k in 0..some {
+        let of = CASES + k * SOME..CASES + ((k + 1) * SOME).min(count);
+        funcs.function(3);
+        code.function(&picks(of, &[0, 2], |f| {
+            f.instruction(&I::I32Const(SOME as i32))
+                .instruction(&I::I32RemU)
+        }));
+    }
+    exports.export("__vyrn_wake", ExportKind::Func, CASES + count + some);
+    funcs.function(3);
+    code.function(&picks(
+        CASES + count..CASES + count + some,
+        &[0, 1, 2],
+        |f| {
+            f.instruction(&I::I32Const(SOME as i32))
+                .instruction(&I::I32DivU)
+        },
+    ));
     let mut memories = MemorySection::new();
     memories.memory(MemoryType {
         minimum: 2,
@@ -1281,6 +1325,32 @@ fn module() -> Cases {
     }
 }
 
+/// Calls the function of `all` whose place `place` makes of the second argument, with `args`.
+fn picks(
+    all: std::ops::Range<u32>,
+    args: &[u32],
+    place: impl Fn(&mut Function) -> &mut Function,
+) -> Function {
+    let mut f = Function::new([]);
+    let count = all.len() as u32;
+    for _ in 0..=count {
+        f.instruction(&I::Block(BlockType::Empty));
+    }
+    place(f.instruction(&I::LocalGet(1)))
+        .instruction(&I::BrTable((0..count).collect(), count))
+        .instruction(&I::End);
+    for k in all {
+        for x in args {
+            f.instruction(&I::LocalGet(*x));
+        }
+        f.instruction(&I::Call(k))
+            .instruction(&I::Return)
+            .instruction(&I::End);
+    }
+    f.instruction(&I::Unreachable).instruction(&I::End);
+    f
+}
+
 /// A function that no call has in its place, and that is short if the first argument is
 /// known to be below 100.
 fn long() -> Function {
@@ -1304,6 +1374,130 @@ fn long() -> Function {
             .instruction(&I::LocalSet(2));
     }
     f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// The first argument for which [`reading`] ends the program.
+const ENDS: i64 = 0x7777;
+
+/// A function that no call has in its place and that gives a sum of what the memory holds.
+fn reading() -> Function {
+    let mut f = Function::new([(1, I64)]);
+    f.instruction(&I::LocalGet(0))
+        .instruction(&I::I64Const(ENDS))
+        .instruction(&I::I64Eq)
+        .instruction(&I::If(BlockType::Empty))
+        .instruction(&I::Unreachable)
+        .instruction(&I::End);
+    for k in 0..40 {
+        f.instruction(&I::LocalGet(k % 2))
+            .instruction(&I::I32WrapI64)
+            .instruction(&I::I32Const(8))
+            .instruction(&I::I32And)
+            .instruction(&I::I64Load(arg(64 + 8 * u64::from(k / 2 % 2))))
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(i64::from(k) * 91 + 3))
+            .instruction(&I::I64Mul)
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2));
+    }
+    f.instruction(&I::LocalGet(2)).instruction(&I::End);
+    f
+}
+
+/// The same call of [`reading`] three times, with a store before the last, and one with its
+/// arguments the other way round.
+fn asked() -> Function {
+    let mut f = Function::new([]);
+    let call = |f: &mut Function, a: u32| {
+        f.instruction(&I::LocalGet(a))
+            .instruction(&I::LocalGet(1 - a))
+            .instruction(&I::Call(4));
+    };
+    f.instruction(&I::I32Const(64))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::I64Store(arg(0)));
+    call(&mut f, 0);
+    for a in [0, 1] {
+        call(&mut f, a);
+        f.instruction(&I::I64Const(31))
+            .instruction(&I::I64Mul)
+            .instruction(&I::I64Add);
+    }
+    f.instruction(&I::I32Const(64))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Store(arg(0)));
+    call(&mut f, 0);
+    f.instruction(&I::I64Xor).instruction(&I::End);
+    f
+}
+
+/// A call of [`reading`] that ends the program, though nothing reads what it gives.
+fn dropped() -> Function {
+    let mut f = Function::new([]);
+    for _ in 0..2 {
+        f.instruction(&I::I64Const(ENDS))
+            .instruction(&I::LocalGet(1))
+            .instruction(&I::Call(4))
+            .instruction(&I::Drop);
+    }
+    f.instruction(&I::LocalGet(0)).instruction(&I::End);
+    f
+}
+
+/// A value made before a block that three ways lead out of, and behind it a jump that takes
+/// the value along. It has more operations than a function that stands in each caller.
+fn kept() -> Function {
+    let mut f = Function::new([(1, I64)]);
+    f.instruction(&I::LocalGet(0)).instruction(&I::LocalSet(2));
+    for k in 0..12 {
+        f.instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(k * 91 + 3))
+            .instruction(&I::I64Mul)
+            .instruction(&I::LocalGet(1))
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2));
+    }
+    f.instruction(&I::Block(BlockType::Result(I64)))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::I64Sub)
+        .instruction(&I::Block(BlockType::Empty));
+    for (below, gives) in [(1, 5), (100, 6)] {
+        f.instruction(&I::LocalGet(1))
+            .instruction(&I::I64Const(below))
+            .instruction(&I::I64LtU)
+            .instruction(&I::If(BlockType::Empty))
+            .instruction(&I::LocalGet(2))
+            .instruction(&I::I64Const(gives))
+            .instruction(&I::I64Add)
+            .instruction(&I::LocalSet(2))
+            .instruction(&I::Br(1))
+            .instruction(&I::End);
+    }
+    f.instruction(&I::LocalGet(2))
+        .instruction(&I::I64Const(7))
+        .instruction(&I::I64Xor)
+        .instruction(&I::LocalSet(2))
+        .instruction(&I::End)
+        .instruction(&I::Br(0))
+        .instruction(&I::Unreachable)
+        .instruction(&I::End)
+        .instruction(&I::LocalGet(2))
+        .instruction(&I::I64Xor)
+        .instruction(&I::End);
+    f
+}
+
+/// The only call of the function `index`, whose result goes on into a sum.
+fn only(index: u32) -> Function {
+    let mut f = Function::new([]);
+    f.instruction(&I::LocalGet(1))
+        .instruction(&I::LocalGet(1))
+        .instruction(&I::LocalGet(0))
+        .instruction(&I::Call(index))
+        .instruction(&I::I64Add)
+        .instruction(&I::End);
     f
 }
 
@@ -1399,30 +1593,29 @@ fn expected(c: &Cases) -> String {
     out
 }
 
-/// The C that calls every case. Its trap handler is wasm-rt's name.
-fn caller(c: &Cases, header: &str) -> String {
-    let mut out = String::from("#include <setjmp.h>\n#include <stdio.h>\n#include <stdlib.h>\n");
-    out += header;
-    out += "static jmp_buf back;\n\
-            void wasm_rt_trap(wasm_rt_trap_t t) { longjmp(back, 1); }\n\
-            void w2c_wasi__snapshot__preview1_proc_exit(struct w2c_wasi__snapshot__preview1* w, u32 c) {}\n";
-    writeln!(out, "static u64 (*const all[])(w2c_prog*, u64, u64) = {{").unwrap();
-    for k in 0..c.names.len() {
-        writeln!(out, "  w2c_prog_f{k},").unwrap();
-    }
-    out += "};\nstatic const u64 values[] = {";
+/// The host: C that calls every case through the module's one entry. Its trap handler is
+/// wasm-rt's name.
+fn caller(c: &Cases) -> String {
+    let mut out = String::from(
+        "#include <setjmp.h>\n#include <stdint.h>\n#include <stdio.h>\n#include \"wasm-rt.h\"\n\
+         #include \"program.h\"\n\
+         static jmp_buf back;\n\
+         void wasm_rt_trap(wasm_rt_trap_t t) { longjmp(back, 1); }\n\
+         void w2c_wasi__snapshot__preview1_proc_exit(void* w, u32 c) {}\n\
+         static const u64 values[] = {",
+    );
     for v in VALUES {
         write!(out, "{v}ull,").unwrap();
     }
     write!(
         out,
-        "}};\nint main(void) {{\n  static w2c_prog p;\n  wasm2c_prog_instantiate(&p, 0);\n\
+        "}};\nint main(void) {{\n  static w2c_prog p;\n  instantiate(&p);\n\
          \x20 for (volatile int k = 0; k < {}; k++)\n\
          \x20   for (volatile int a = 0; a < {n}; a++)\n\
          \x20     for (volatile int b = 0; b < {n}; b++) {{\n\
          \x20       printf(\"%d %llx %llx \", k, (unsigned long long)values[a], (unsigned long long)values[b]);\n\
          \x20       if (setjmp(back)) puts(\"trap\");\n\
-         \x20       else printf(\"%llx\\n\", (unsigned long long)all[k](&p, values[a], values[b]));\n\
+         \x20       else printf(\"%llx\\n\", (unsigned long long)CALL(WAKE, u64 (*)(w2c_prog*, u64, u32, u64))(&p, values[a], k, values[b]));\n\
          \x20     }}\n  return 0;\n}}\n",
         c.names.len(),
         n = VALUES.len()
@@ -1431,53 +1624,46 @@ fn caller(c: &Cases, header: &str) -> String {
     out
 }
 
-/// wabt's headers, beside the `wasm2c` that `VYRN_WASM2C` names.
-fn wabt_include() -> PathBuf {
-    let w = std::env::var_os("VYRN_WASM2C").expect("VYRN_WASM2C names wabt's wasm2c");
-    Path::new(&w)
-        .parent()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .join("include")
-}
-
-/// Needs clang and wabt's headers.
+/// Needs clang.
 #[test]
 #[cfg(target_arch = "x86_64")]
-#[ignore = "needs clang and wabt"]
+#[ignore = "needs clang"]
 fn each_instruction_gives_what_wasmtime_gives() {
     let clang = std::env::var_os("CLANG").unwrap_or("clang".into());
-    compare(Arch::X64, Path::new(&clang), &[]);
+    compare(Path::new(&clang), &[]);
 }
 
-/// Needs `aarch64-linux-gnu-gcc` and `qemu-aarch64`, and wabt's headers.
+/// Needs `aarch64-linux-gnu-gcc` and `qemu-aarch64`.
 #[test]
-#[ignore = "needs a compiler for AArch64, qemu and wabt"]
+#[ignore = "needs a compiler for AArch64 and qemu"]
 fn each_instruction_gives_what_wasmtime_gives_on_aarch64() {
     let run = ["qemu-aarch64", "-L", "/usr/aarch64-linux-gnu"];
-    compare(Arch::A64, Path::new("aarch64-linux-gnu-gcc"), &run);
+    compare(Path::new("aarch64-linux-gnu-gcc"), &run);
 }
 
-/// Builds the module's program for `arch` with `cc`, runs it behind `run`, and compares.
-fn compare(arch: Arch, cc: &Path, run: &[&str]) {
+/// Builds a host with `cc`, puts the module's program behind it, runs it behind `run`, and compares.
+fn compare(cc: &Path, run: &[&str]) {
     let c = module();
-    let made = vyrn_x64::object::compile(arch, &c.wasm, 4).unwrap();
-    let dir = std::env::temp_dir().join(format!("vyrn-{arch:?}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("vyrn-cases-{}-{}", run.len(), std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let at = |n: &str| dir.join(n);
-    std::fs::write(at("p.o"), &made.elf).unwrap();
-    std::fs::write(at("main.c"), caller(&c, &made.header)).unwrap();
+    std::fs::write(at("main.c"), caller(&c)).unwrap();
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let built = Command::new(cc)
-        .args(["-O1", "-w", "-I"])
-        .arg(wabt_include())
-        .args([at("main.c"), at("p.o")])
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/src/memory.c"))
+        .args(["-O1", "-w", "-fPIE", "-pie", "-I"])
+        .arg(src.join("host"))
+        .args([at("main.c"), src.join("memory.c")])
         .arg("-o")
-        .arg(at("p"))
+        .arg(at("host"))
         .status()
         .unwrap();
     assert!(built.success(), "built {}", dir.display());
+    let host = std::fs::read(at("host")).unwrap();
+    let none = |_: &str| None;
+    let made = program::finish(&[&host], &c.wasm, 4, 1 << 20, none, str::to_string).unwrap();
+    // The copy is as executable as the host.
+    std::fs::copy(at("host"), at("p")).unwrap();
+    std::fs::write(at("p"), made).unwrap();
     let (want, got) = std::thread::scope(|s| {
         let want = s.spawn(|| expected(&c));
         let line: Vec<PathBuf> = run.iter().map(PathBuf::from).chain([at("p")]).collect();

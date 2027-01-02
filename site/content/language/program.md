@@ -67,7 +67,7 @@ fn main() -> Int64 {
 | `export setting` | a constant that a [build can change](/language/modules.html#settings) |
 | `theorem` | a statement with a [proof](/language/proofs.html) |
 | `gen fn`, `contract` | a [generator](/language/generators.html), and the exports it requires |
-| `extern fn`, `export extern fn` | a function of the [host or of a C library](/language/outside.html) |
+| `extern fn`, `export extern fn` | a function of the [host or of a library](/language/outside.html) |
 | `test "name" { .. }`, `bench "name" { .. }` | a [test or a benchmark](/language/tests.html) |
 
 - `export` before a declaration makes it visible to other modules.

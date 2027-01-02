@@ -1,12 +1,13 @@
 {
   "main": "main.vyrn",
-  "c": {
+  "libraries": {
     "shapes": {
+      "by": "std/foreign/c",
       "headers": ["shapes.h"],
       "include": ["c"],
       "sources": ["c/shapes.c"],
       "define": ["SHAPES_SCALE=2"]
     },
-    "text": { "headers": ["string.h"] }
+    "text": { "by": "std/foreign/c", "headers": ["string.h"] }
   }
 }

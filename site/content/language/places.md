@@ -27,7 +27,7 @@ fn main() -> Int64 {
 }
 ```
 
-The compiler puts the body at each place of use, so the place cannot outlive the access. Only a method of a protocol can have such a result.
+The compiler puts the body at each place of use, so the place cannot outlive the access. A method of a protocol can have such a result, and so can one of the type's own `impl` if it only reads: `fn parts(self) -> read Parts`.
 
 ## The body {#body}
 

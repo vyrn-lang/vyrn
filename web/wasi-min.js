@@ -23,8 +23,8 @@
 // promise of its result, which `vyrn_wait.done` delivers when its task ends.
 // A module that sends requests imports `vyrn_wait.fetch` too, which the page's
 // `fetch` answers; `runVyrn` settles every request as it settles every timer.
-// A module that calls a C library imports its functions from `vyrn_c`. A page has no C: `c` gives
-// the functions of each library, by its name, and a library it does not name is the file
+// A module that calls a library of another language imports its functions from `vyrn_foreign`. In a
+// page `libraries` gives the functions of each by its name, and one it does not name is the file
 // `vyrn-<name>.js` beside this one. std has one, `vyrn-gpu.js`, for a program that asks for a GPU
 // (`std/gpu`). Without the file the program runs on, and hears that there is no GPU.
 // A module that starts jobs (`std/parallel`) imports `vyrn_par`: a page may not
@@ -34,7 +34,7 @@
 //   const { exitCode, stdout, stdoutRaw, stderr, exports } = await runVyrn(bytes, {
 //     onStdout: line => ..., onStderr: line => ...,   // optional, per-chunk
 //     stdin: "one line then another",              // optional; EOF without it
-//     c: { mylib: ({ memory, wait }) => functions },   // optional; `cLibraries` below
+//     libraries: { mylib: ({ memory, wait }) => functions },   // optional; `foreignLibraries` below
 //     gpu: "off",                                  // optional; or a part of a GPU's name
 //     extern: {                                        // optional
 //       jsLog: (msg) => console.log(msg),              //   String param decoded
@@ -156,12 +156,13 @@ class VyrnExit extends Error {
   }
 }
 
-// The imports `vyrn_c` of a module. Its section `vyrn:c` holds seven texts for each C function,
-// each after its length in bytes: the library's name and the import's are the first two. A page's
-// library answers its functions by their C names, from `{ memory, wait, named }`. An array comes
-// as the address of its elements and a BigInt, their count.
-async function cLibraries(module, hooks, host) {
-  const [section] = WebAssembly.Module.customSections(module, "vyrn:c");
+// The imports `vyrn_foreign` of a module. Its section `vyrn:foreign` holds texts, each after its
+// length in bytes: for each function the library's name, the import's, two more, a list of
+// what it calls, a list of how its values cross, and one that is empty in a page. A page's library answers
+// its functions by their declared names, from `{ memory, wait, named }`. An array comes as the
+// address of its elements and a BigInt, their count.
+async function foreignLibraries(module, hooks, host) {
+  const [section] = WebAssembly.Module.customSections(module, "vyrn:foreign");
   if (!section) return {};
   const b = new Uint8Array(section), parts = [];
   for (let at = 0; at < b.length; ) {
@@ -171,13 +172,15 @@ async function cLibraries(module, hooks, host) {
     at = end + 1 + n;
   }
   const libraries = {}, out = {};
-  for (let k = 0; k < parts.length; k += 7) {
+  const past = (k) => k + 1 + Number(parts[k]); // a list, which begins with its count
+  for (let k = 0; k < parts.length; ) {
     const [name, field] = [parts[k], parts[k + 1]];
     if (!libraries[name]) {
-      const own = hooks.c?.[name];
+      const own = hooks.libraries?.[name];
       const load = own ?? (await import(`./vyrn-${name}.js`).catch(() => null))?.library;
       libraries[name] = load ? await load({ ...host, named: hooks[name] }) : {};
     }
+    k = past(past(k + 4)) + 1;
     out[field] = libraries[name][field.replace(/\$c$/, "")] ?? (() => 0);
   }
   return out;
@@ -564,9 +567,9 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     settled.then(() => waited.delete(number));
     return number;
   };
-  const vyrnC = await cLibraries(module, hooks, { memory: () => memory, wait });
+  const vyrnForeign = await foreignLibraries(module, hooks, { memory: () => memory, wait });
   const instance = await WebAssembly.instantiate(module, {
-    vyrn_c: vyrnC,
+    vyrn_foreign: vyrnForeign,
     wasi_snapshot_preview1: wasi,
     vyrn,
     vyrn_wait: vyrnWait,
@@ -836,16 +839,16 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     return Number(BigInt.asIntN(32, w));
   };
 
-  // A stack overflow goes back to the module: `__vyrn_overflow` flushes stdout
+  // A stack overflow goes back to the module: `__vyrn_stop` flushes stdout
   // and traps with Vyrn's sentence, as `vyrn run` does. It is the engine's
   // `RangeError`, or the shadow stack's: an out-of-bounds access with the
   // stack pointer past the end of memory, where a frame push that wrapped
   // below 0 leaves it.
-  const { __stack_pointer: sp, __vyrn_overflow: overflow } = instance.exports;
+  const { __stack_pointer: sp, __vyrn_stop: stop } = instance.exports;
   const top = sp && sp.value;
   const overflowed = (e) =>
     sp &&
-    overflow &&
+    stop &&
     (e instanceof RangeError ||
       (e instanceof WebAssembly.RuntimeError && sp.value >>> 0 >= memory.buffer.byteLength));
   const guarded = (f) => {
@@ -854,7 +857,7 @@ export async function runVyrn(wasmBytes, hooks = {}) {
     } catch (e) {
       if (!overflowed(e)) throw e;
       sp.value = top;
-      overflow();
+      stop(0);
     }
   };
   // A `main` that waits returns from `_start` and ends in a wake. `settle`

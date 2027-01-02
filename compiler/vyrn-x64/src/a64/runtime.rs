@@ -4,7 +4,7 @@
 use super::asm::{Asm, LINK, SP};
 use crate::func::Code;
 use crate::homes::is_float;
-use crate::target::{Abi, Alu, Cond, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
+use crate::target::{Abi, Alu, Cond, First, Lane, Mem, Narrow, Reg, Shift, Size, Target, Xmm};
 use wasmparser::{FuncType, ValType};
 
 const INSTANCE: Reg = Asm::INSTANCE;
@@ -32,7 +32,7 @@ fn arguments(ty: &FuncType) -> Result<(Vec<ValType>, usize), String> {
 }
 
 /// See [`Target::to_c`].
-pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<Code, String> {
+pub fn to_c(ty: &FuncType, symbol: u32, first: First, abi: Abi) -> Result<Code, String> {
     let (ints, on_stack) = arguments(ty)?;
     let mut a = Asm::new();
     // C keeps only the low half of these, and a function of the module all of each.
@@ -51,18 +51,26 @@ pub fn to_c(ty: &FuncType, symbol: u32, first: Option<i32>, abi: Abi) -> Result<
         .zip((size..).step_by(8))
     {
         let (room, bytes) = match (abi, t) {
-            (Abi::Apple, ValType::I32) => (Size::B4, 4),
+            (Abi::Apple, ValType::I32) if first == First::Instance => (Size::B4, 4),
             _ => (Size::B8, 8),
         };
         to = (to + bytes - 1) & -bytes;
-        a.load(room, FIRST, Mem::at(SP, from));
+        a.load(
+            if *t == ValType::I32 { Size::B4 } else { room },
+            FIRST,
+            Mem::at(SP, from),
+        );
         a.store(room, Mem::at(SP, to), FIRST);
         to += bytes;
     }
-    match first {
-        Some(at) => a.load(Size::B8, FIRST, Mem::at(INSTANCE, at)),
-        None => a.mov(Size::B8, FIRST, INSTANCE),
+    if first == First::Memory {
+        for (t, r) in ints.iter().zip(Asm::ARGS) {
+            if *t == ValType::I32 {
+                a.mov(Size::B4, *r, *r);
+            }
+        }
     }
+    a.mov(Size::B8, FIRST, first.register(INSTANCE, MEMORY));
     a.call(symbol);
     for ((x, y), at) in KEPT.iter().zip((floats..).step_by(32)) {
         a.pair(true, true, *x, *y, SP, at);
@@ -84,21 +92,13 @@ pub fn from_c(ty: &FuncType, symbol: u32) -> Result<Code, String> {
         return Err("an export with many arguments".into());
     }
     // What C keeps and a function of the module may change.
-    const KEPT: [(u8, u8); 6] = [(19, 20), (21, 22), (23, 24), (25, 26), (27, 28), (29, 30)];
-    let size = 16 * KEPT.len() as i32 + 64;
+    const KEPT: [(u8, u8); 2] = [(27, 28), (29, 30)];
+    let size = 16 * KEPT.len() as i32;
     let mut a = Asm::new();
     a.add_imm(Size::B8, SP, SP, -size);
     let around = |a: &mut Asm, load: bool| {
         for ((x, y), at) in KEPT.iter().zip((0..).step_by(16)) {
             a.pair(load, false, *x, *y, SP, at);
-        }
-        for (x, at) in (8..16).zip((size - 64..).step_by(8)) {
-            let m = Mem::at(SP, at);
-            if load {
-                a.fload(crate::target::Float::F64, Xmm(x), m);
-            } else {
-                a.fstore(crate::target::Float::F64, m, Xmm(x));
-            }
         }
     };
     around(&mut a, false);

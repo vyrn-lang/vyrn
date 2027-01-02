@@ -892,6 +892,8 @@ const CONST_PARAM: usize = INT_N + 17;
 const CONST_BOOL: usize = INT_N + 18;
 const CONST_VARIANT: usize = INT_N + 19;
 const ORDER: usize = INT_N + 20;
+/// A [`RECORD`] whose fields are placed.
+const PLACED: usize = INT_N + 21;
 
 /// One bit per effect of `set`, at its place in [`Effect::ALL`].
 fn mask_of(set: Effects) -> usize {
@@ -1123,7 +1125,10 @@ impl<'a> Enc<'a> {
                 self.ty(r);
             }
             Type::Record(fs) => {
-                self.u(RECORD);
+                self.u(match vyrn_frontend::foreign::is_placed(fs) {
+                    true => PLACED,
+                    false => RECORD,
+                });
                 self.list(fs.iter(), |e, f| {
                     e.s(&f.name);
                     e.ty(&f.ty);
@@ -1426,9 +1431,12 @@ impl<'t> Dec<'t> {
             APP => Type::App(Head::Decl(self.name()?), self.list(Dec::arg)?),
             UNION => Type::Union(self.tys()?),
             FN => Type::Fn(self.tys()?, self.boxed()?),
-            RECORD => Type::Record(self.list(|d| {
-                let name = d.s()?;
-                Some(vyrn_frontend::ast::Field { name, ty: d.ty()? })
+            tag @ (RECORD | PLACED) => Type::Record(self.list(|d| {
+                Some(vyrn_frontend::ast::Field {
+                    name: d.s()?,
+                    ty: d.ty()?,
+                    placed: tag == PLACED,
+                })
             })?),
             ENUM => Type::Enum(self.list(|d| {
                 let name = d.s()?;

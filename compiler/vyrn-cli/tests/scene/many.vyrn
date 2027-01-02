@@ -1,0 +1,84 @@
+/// One draw whose tiles each read a picture of their own, out of as many as a renderer holds.
+import { print } from "std/io"
+import { Gpu } from "std/gpu"
+import { Ink, Picture, Pixel, Placed, Renderer, flat, ink } from "std/graphics/scene"
+import { Vec4, vec3 } from "std/graphics/vector"
+
+type Wall = { tiles: Array<Picture> }
+
+type Corner = { at: Vec4, tile: Int64 }
+
+impl Placed for Corner {
+    fn place(self) -> Vec4 { return self.at }
+}
+
+/// Tiles of one pixel, 32 in a row.
+fn corner(wall: Wall, i: Int64) -> Corner {
+    let tile = i / 6
+    let k = i % 6
+    let right: Float32 = if k == 1 || k == 2 || k == 4 { 1.0 } else { 0.0 }
+    let down: Float32 = if k == 2 || k == 4 || k == 5 { 0.0 } else { 1.0 }
+    let x = (Float32(tile % 32) + right) / 16.0 - 1.0
+    let y = 1.0 - (Float32(tile / 32) + down) / 16.0
+    return Corner { at: flat(x, y), tile: tile }
+}
+
+fn color(wall: Wall, c: Corner, pixel: Pixel) -> Ink {
+    let seen = wall.tiles[c.tile].at(0.5, 0.5, pixel)
+    return ink(vec3(seen.x, seen.y, seen.z))
+}
+
+/// A color of its own for each picture, in steps that an sRGB picture keeps.
+fn shade(i: Int64) -> UInt32 {
+    return UInt32(0xff000000 | (i % 32 * 8) << 16 | (i / 32 * 8) << 8 | 0x80)
+}
+
+fn main() -> Int64 {
+    let Some(gpu) = Gpu.open() else { return 1 }
+    let Ok(renderer) = Renderer.hidden(gpu, 32, 32, 1) else { return 1 }
+    let Ok(other) = Renderer.hidden(gpu, 8, 8, 1) else { return 1 }
+    let Ok(tiles) = renderer.pipeline(corner, color) else {
+        print(renderer.failure())
+        return 1
+    }
+    let mut wall = Wall { tiles: [] }
+    for i in 0..400 {
+        let Ok(one) = renderer.picture([shade(i)], 1) else {
+            print("\{i} pictures: \{renderer.failure()}")
+            return 1
+        }
+        wall.tiles.push(one)
+    }
+    // A picture of another renderer, past the last of this one.
+    let mut far: Array<Picture> = []
+    for i in 0..500 {
+        let Ok(one) = other.picture([0xffffffff], 1) else { return 1 }
+        far.push(one)
+    }
+    wall.tiles.push(far[499])
+    let Some(frame) = renderer.next() else { return 1 }
+    frame.background(vec3(1.0, 1.0, 1.0))
+    frame.draw(tiles, 6 * wall.tiles.length, wall)
+    let _ = move(frame)
+    let px = renderer.pixels() ?? []
+    let mut wrong = 0
+    for i in 0..400 {
+        for shift in [0, 8, 16] {
+            let by = Int64(px[i] >> UInt32(shift) & 255) - Int64(shade(i) >> UInt32(shift) & 255)
+            if by > 1 || by < -1 {
+                wrong += 1
+            }
+        }
+    }
+    print("400 pictures, \{wrong} parts of a color are wrong")
+    print("one of another renderer is \{px[400]}, and what lies behind is \{px[401]}")
+    let mut made = 400
+    while true {
+        let Ok(_) = renderer.picture([0xffffffff], 1) else { break }
+        made += 1
+    }
+    print("\{made}: \{renderer.failure()}")
+    return 0
+}
+
+fn move<T>(v: consume T) -> Int64 { return 0 }

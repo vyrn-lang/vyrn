@@ -51,7 +51,7 @@ sysroot. A crate is judged on what it costs, not on a rule against crates.
 | `vyrn-syntax` | `vyrn.syntax` (Vyrn's grammar) and `std/generator/syntax.syntax` (the file format), `lexer` and `recognizer`, which write the lexer's scanner and the recognizer from a grammar, `parser`, which writes a grammar as a Vyrn module for `std/generator/syntax`, `bytes`, which writes a grammar with no tokens as a Rust parser (`std/regex.syntax` for `=~`), and `textmate`, which writes a grammar's editor files; `vyrn-frontend` serves `syntaxParser` with it | nothing |
 | `vyrn-logic` | the logic kernel: checks declarations of Lean 4's type theory, and reads Lean's export format | `num-bigint` |
 | `vyrn-prove` | the tactics: build proof terms the logic kernel checks | `vyrn-logic` |
-| `vyrn-x64` | the native generator of `vyrn build`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler (`program`), or into an object file for a program that clang links with C (`object`) | |
+| `vyrn-x64` | the native generator of `vyrn build`: turns a finished module into x86-64 or AArch64 code, and puts it behind a host built once with the compiler, or linked with the program's libraries (`program`) | |
 
 `vyrn-lsp`, `vyrn-genwasm` and `vyrn-play` are excluded from the workspace.
 Test and format the first two with `--manifest-path`. Build `vyrn-play` from
@@ -194,8 +194,8 @@ the playground serves an embedded `std/`. The loader:
   imports it, and `std/json` and similar modules when a builtin that lives in
   one is mentioned;
 - refuses an import that the module's own `export module to` or `export to` leaves out
-  (`loader::admits`). `std/runtime/memory`, `std/runtime` and `std/runtime/c` each name their importers this
-  way; `foreign::expand` writes the import of `std/runtime/c`, at no line, and it is not judged.
+  (`loader::admits`). `std/runtime/memory`, `std/runtime` and `std/runtime/foreign` each name their importers this
+  way; `foreign::expand` writes the import of `std/runtime/foreign`, at no line, and it is not judged.
   The audience (`audience.rs`) and the floor (`floor.rs`) fence the rest.
 
 A thread's later loads reuse what one text alone decides: a module's parse and
@@ -990,8 +990,9 @@ The module's shape:
   A body waits when its core holds an awaited call and the program waits.
   Each awaited call row is a resume point, numbered in source order; one
   into a frame that does not wait is a plain call, never suspended at. A
-  suspension saves every local into the frame (`Frame::save_locals`) and
-  returns. A resume restores them, and at each structured construct on the
+  suspension saves into the frame each local that the body may read before it
+  writes it (`Frame::save_locals`, `live::first_read`), or every local in a
+  debugger's module, and returns. A resume restores them, and at each structured construct on the
   path to the point a `br_table` enters the arm that holds it
   (`Fn_::resume_dispatch`), so no relooper exists. A cancelled callee sends
   the caller down the row's cancellation edge, then out with status 1
@@ -1233,7 +1234,7 @@ there. A function that hands work to a device has the effect `device`, which eve
 allows, and the floor counts the host itself for no artifact (`sends::hosts_alone`).
 
 In a page `web/vyrn-gpu.js` is the host: the library `gpu` has the key `page`, so the module
-imports `vyrn_gpu_work` from `vyrn_c`, and its section `vyrn:c` names the library. `wasi-min.js`
+imports `vyrn_gpu_work` from `vyrn_foreign`, and its section `vyrn:foreign` names the library. `wasi-min.js`
 loads `vyrn-<library>.js` and gives the import. It reads the table of `gpu.h` as `gpu.c`
 does, with these differences:
 
@@ -1347,10 +1348,13 @@ roots' object name hashes the PEM, so a `VYRN_TEST_TLS_ROOT` build gets an
 entry of its own. `wasi_tls.c` loads the PEM through rustls-ffi's
 `rustls_root_cert_store_builder_add_pem`.
 
-### C libraries
+### Libraries of other languages
 
-`foreign.rs` holds what an `extern "library"` declaration means. A C type is a
-record of one private field no source can spell. `foreign::expand` runs at the
+`foreign.rs` holds what an `extern "library"` declaration means. An opaque type is a
+record of one private field no source can spell. A record with fields is a record whose
+`Field::placed` is set: `layout::in_order` keeps its order, and `types::assignable` gives it
+to nothing but the same record. One by value is an array of one element, its result an array the
+library writes, so the layout of a row names each field's place and the library's compiler checks it. `foreign::expand` runs at the
 end of a module's parse and keeps a bodiless function that takes only scalars,
 byte blocks and arrays. A Vyrn function around it, parsed from text, has the
 signature as written and is what the module's calls and function values reach.
@@ -1358,20 +1362,62 @@ So the checker, the memory judgment and the emitter see an extern and an
 ordinary function. The program's names stand in that text by number, so none is
 taken for a generated one.
 
-The emitter imports the bodiless one from `vyrn_c`, and `cglue.rs` writes its
-C into the custom section `vyrn:c`, for each import the sweep keeps. Every C
-function has one shape: the module's memory and an array of 64-bit slots in,
-the result in slot 0, and an error text or `NULL` out. `clib.rs` compiles the
-text beside the library's headers with the flags that hold a declaration to
-them (`cglue::FLAGS`). A native build links the objects, and `wasi_host_c`
-writes each import's call; `vyrn run` links them into a shared library and
-calls it through `dlopen`, one call at a time.
+The emitter imports the bodiless one from `vyrn_foreign`, and writes a row into the
+custom section `vyrn:foreign` for each import the sweep keeps
+(`vyrn_codegen::foreign`): the library, the declaration's place and how each value
+crosses. `ForeignLibrary.loaded` tells the library's module which of two shapes to write. A
+function that is linked takes the module's memory and each number in a register, and ends the
+program through `vyrn_stop`. One that `vyrn run` loads takes the memory and an array of 64-bit
+slots, and returns an error text or `NULL`. A number or a pointer comes back in slot 0. An
+`Option` or a `Result` has its case there. Every other value goes to a place whose address is in a
+slot after the arguments. A text or an array comes back as its address, its length and the
+function that frees it: `std/runtime/foreign` allocates, copies and then calls that function.
+
+A function that the program lends crosses as the address of its value. `Around::callback` first
+makes a lambda around it that takes and returns only numbers. So the effects, the borrows and
+the waiting rules judge a lent function as one the caller runs itself. The module exports a dispatcher
+`__vyrn_callback_<n>` for each type of such a value, and `vyrn_callback(n, ..)` of the host
+gives the library its machine code. If the lambda only passes its numbers on, the emitter
+stores the program's function itself (`Body::forwards`). A trap jumps over the library, so the host
+counts the calls that lend (`vyrn_lent`), and one inside them ends the process. The memory never moves (`vyrn-x64/src/memory.c`),
+so what a library borrows stays where it is when such a function allocates.
+
+A function with `effects waits` crosses as two calls. The first, made at once, gives the
+address of a *job* in the library's memory (`std/foreign.vyrn`, `ForeignCall`): the arguments, and
+two functions. `hostForeign` has the host run the first one on a thread, as it does for a kernel
+of a GPU, and the wake ends the wait. Then `worked` of `std/runtime/foreign-work` reads the result
+from the job and calls the second, which frees it. `Around::finish` names each argument again after the
+wait, so the borrow rules keep what is lent until then, and refuse module state. `holdOn` of
+`std/task` makes a cancellation wait for the call, because the library still reads the frame.
+`vyrn run` joins those threads before the memory goes (`wasmrun::Opened`). A native program leaves
+its memory in place, and the system ends the threads with it.
+
+`extern "x" impl T` is an impl whose methods are bodiless, and `foreign::release` adds an `impl
+Owned` beside it, whose `release` is one more call to the library. An argument given away with
+`consume` leaves address 0 behind, for which `release` does nothing.
+
+The compiler knows no other language. `vyrn_cli::foreign::with_built` hands the rows
+of a library and its keys in `vyrn.json` to the module that `by` names, as the value
+`ForeignLibrary` of `std/foreign`. That module runs as a generator does, sandboxed and
+cached. It answers the code between the two languages and the commands that build it,
+which become the section `vyrn:built`. std has two. The flags of `std/foreign/c`
+make clang hold a declaration to the library's header. `std/foreign/rust` writes a Cargo package
+whose functions call the crate. A line `//@ file:line` in what it writes says which declaration
+the lines after it are for, and `vyrn` puts that place in front of rustc's message.
+
+The library of TLS is Rust too. `build.rs` gives the names that every Rust library has, such as
+`rust_eh_personality`, another last letter in it, so that a program can hold both.
+
+`foreign::build` runs those commands. A native build links the objects with the host's own
+into a new host, which the cache keeps, and `vyrn-x64` calls each function directly. For
+`--clang`, `wasi_host_c` writes each call. `vyrn run` links the objects into a shared library
+and calls it through `dlopen`, one call at a time.
 
 ### Host waits
 
 A host wait is an `intrinsic fn` whose `prelude::intrinsic_ops` row is
 `Spec::HostWait`: `hostSleep` (`std/task`), `hostFetch` (`std/web/http-client.page`),
-`hostSocket` (`std/sockets`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/gpu/kernels`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
+`hostSocket` (`std/sockets`), `hostTls` (`std/tls`), `hostProcess` (`std/process`) and `hostForeign` (`std/runtime/foreign-work`), each an import of `vyrn_wait`. Its call starts the operation, takes the host's id
 and waits on it; the wake's payload is its result. `hostFetch` declares `net`,
 so it is the floor's `net` carrier (`floor::declared_carriers`), as `hostSocket`
 is the `socket` one and `hostProcess` the `process` one. `print`'s buffer is
@@ -1420,14 +1466,20 @@ protocol: the embedded one is `vyrn-cli/src/sockets.rs`, the native one
 `wasi_socket.c`.
 
 No socket blocks. An operation runs as far as it can when it starts; one that has
-to wait says for what, and the event loop polls all of those at once
+to wait says for what, and the event loop waits for all of those at once
 (`fetch::Net::wait`, `vyrn_op_wait`) and runs each again when its socket is ready
-or its time came. So a connection that waits costs no thread, a read waits beside
+or its time came. A native program hears only of the sockets with news, so a silent
+connection costs it nothing. On Linux (`epoll`) and macOS (`kqueue`) it names each
+socket to the system once. On Windows 11 it does so too for the
+sockets it reads (`ProcessSocketNotifications`). Every other wait there, and each one on
+Windows 10, leaves one request with the driver of the system's sockets (AFD). Both
+answer at a completion port.
+The embedded host hands the whole list to `poll` each time. So a connection that waits costs no thread, a read waits beside
 a write, and a cancelled read leaves its bytes for the next. While replies are
 there, the loop polls once for each batch the last poll found and 16 replies more,
 so a program that never waits holds up no socket. The native host keeps the lines of
 `answer` for standard error until it polls, and writes them in one call. A name lookup alone
-takes a thread, whose reply wakes the poll through a socket of the loop's own.
+takes a thread, whose reply wakes the loop, through a socket of its own or the completion port.
 
 `hostTls` turns bytes into bytes and touches no socket, so each of its operations
 is done when it starts: a `step` takes what came off the wire and what the
