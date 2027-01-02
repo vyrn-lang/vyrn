@@ -85,6 +85,9 @@ pub enum Why {
     /// The fact walk removes it, and the logic kernel has no proof that the
     /// function never traps without it.
     NoProof,
+    /// As [`Why::NoProof`], but the search for the proof ended at its limit, so
+    /// a shorter function may have one.
+    GaveUp,
 }
 
 /// What a failed check raises.
@@ -243,7 +246,7 @@ pub enum Guard {
 /// with the body's file and name it names one check in the program. The AST
 /// states no column for an operator or a call, so the ordinal stands in for
 /// one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Site {
     pub line: usize,
     pub ordinal: u32,

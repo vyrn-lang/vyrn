@@ -16,13 +16,14 @@ use vyrn_genwasm::engine;
 
 mod contracts;
 mod cost;
+mod proofs;
 mod references;
 mod rename;
 
 use lsp_server::{Connection, Message, Notification, Request, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument,
-    Notification as _, PublishDiagnostics,
+    DidSaveTextDocument, Notification as _, PublishDiagnostics,
 };
 use lsp_types::request::{RegisterCapability, Request as _, UnregisterCapability};
 use lsp_types::{
@@ -31,10 +32,10 @@ use lsp_types::{
     CompletionList, CompletionOptions, CompletionParams, CompletionResponse, CompletionTextEdit,
     Diagnostic as LspDiagnostic, DiagnosticSeverity, DidChangeTextDocumentParams,
     DidChangeWatchedFilesParams, DidChangeWatchedFilesRegistrationOptions,
-    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DocumentFormattingParams,
-    DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams, DocumentSymbol,
-    DocumentSymbolParams, DocumentSymbolResponse, Documentation, FileSystemWatcher, GlobPattern,
-    GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
+    DidCloseTextDocumentParams, DidOpenTextDocumentParams, DidSaveTextDocumentParams,
+    DocumentFormattingParams, DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams,
+    DocumentSymbol, DocumentSymbolParams, DocumentSymbolResponse, Documentation, FileSystemWatcher,
+    GlobPattern, GotoDefinitionParams, GotoDefinitionResponse, Hover, HoverContents, HoverParams,
     InitializeResult, InlayHint, InlayHintKind, InlayHintLabel, InlayHintLabelPart,
     InlayHintOptions, InlayHintParams, InlayHintServerCapabilities, InsertTextFormat, Location,
     LocationLink, MarkupContent, MarkupKind, OneOf, Position, PrepareRenameResponse,
@@ -43,15 +44,15 @@ use lsp_types::{
     SemanticTokens, SemanticTokensFullOptions, SemanticTokensLegend, SemanticTokensOptions,
     SemanticTokensParams, SemanticTokensRangeParams, SemanticTokensRangeResult,
     SemanticTokensResult, SemanticTokensServerCapabilities, ServerCapabilities, ServerInfo,
-    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextEdit, Url,
-    WorkspaceEdit,
+    TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind,
+    TextDocumentSyncOptions, TextEdit, Url, WorkspaceEdit,
 };
 
 use vyrn_frontend::audience::ClaimKind;
 use vyrn_frontend::chains;
 use vyrn_frontend::imports;
 use vyrn_frontend::symbolmap::{same_file, MappedSymbol};
-use vyrn_frontend::symbols::RunNote;
+use vyrn_frontend::symbols::FnNote;
 use vyrn_frontend::{
     analyze_judged, class_completions, class_site, class_token_hover, member_completions,
     member_context, references, resolve, scope_completions, string_context,
@@ -130,6 +131,18 @@ fn built<T>(
     };
     opts.session = Some(BUILT.get_or_init(|| Session::new(false)).clone());
     read(&path, &opts, &resolver)
+}
+
+/// What a build of `text`, the document `uri`, keeps and proves, read under `session`
+/// ([`vyrn_genwasm::proved`]).
+fn proved_by(
+    session: &Arc<Session>,
+    uri: &Url,
+    text: &str,
+    overlays: &HashMap<String, String>,
+) -> Option<(Vec<vyrn_frontend::FnCost>, Vec<FnNote>)> {
+    let (opts, resolver, path, _) = load_context(session, uri, overlays)?;
+    vyrn_genwasm::proved(text, &path, &opts, &resolver, &*engine())
 }
 
 /// [`analyze_doc`] through `judge`.
@@ -374,6 +387,10 @@ fn main() {
                 contract_cache: RefCell::new(HashMap::new()),
                 route_facts: RefCell::new(HashMap::new()),
                 run_places: RefCell::new(HashMap::new()),
+                proofs: proofs::Proofs::start({
+                    let client = connection.sender.clone();
+                    move |m| _ = client.send(m)
+                }),
                 watched: Vec::new(),
             };
             // An error here means the client left before `initialize`.
@@ -440,7 +457,9 @@ struct Server {
     route_facts: RefCell<HashMap<String, Rc<Vec<MappedSymbol>>>>,
     /// Per document, where its functions run, with the names its text said then ([`run_places`]).
     /// An analysis of another document drops it, because that one may be a root of this.
-    run_places: RefCell<HashMap<String, (Vec<String>, Rc<Vec<RunNote>>)>>,
+    run_places: RefCell<HashMap<String, (Vec<String>, Rc<Vec<FnNote>>)>>,
+    /// What a build proves of each open document, as of its last save.
+    proofs: proofs::Proofs,
     /// The directories whose file events the client was asked to send. The
     /// session keeps what it read under them once the client accepts.
     watched: Vec<String>,
@@ -506,7 +525,14 @@ fn handle_initialize(
     let _ = COST_DECORATIONS.set(rendering.and_then(|s| s.as_str()) == Some("decorations"));
 
     let capabilities = ServerCapabilities {
-        text_document_sync: Some(TextDocumentSyncCapability::Kind(TextDocumentSyncKind::FULL)),
+        text_document_sync: Some(TextDocumentSyncCapability::Options(
+            TextDocumentSyncOptions {
+                open_close: Some(true),
+                change: Some(TextDocumentSyncKind::FULL),
+                save: Some(true.into()),
+                ..Default::default()
+            },
+        )),
         hover_provider: Some(true.into()),
         definition_provider: Some(OneOf::Left(true)),
         completion_provider: Some(CompletionOptions {
@@ -772,6 +798,7 @@ fn main_loop(connection: &Connection, server: &mut Server) {
         };
         match msg {
             Message::Request(req) => {
+                take_proofs(server);
                 // Return so `main` can drain the io threads.
                 if connection.handle_shutdown(&req).unwrap_or(false) {
                     return;
@@ -833,6 +860,28 @@ fn main_loop(connection: &Connection, server: &mut Server) {
                 }
             }
         }
+    }
+}
+
+/// Gives the analysis of each document the costs its build was found to have.
+fn take_proofs(server: &mut Server) {
+    for uri in server.proofs.arrived() {
+        let analysis = server.analyses.get_mut(&uri).and_then(Rc::get_mut);
+        if let (Some(a), Some(text)) = (analysis, server.docs.get(&uri)) {
+            server.proofs.apply(&uri, text, a);
+        }
+    }
+}
+
+/// Asks what a build proves of the document `uri`, which was opened or saved. Only a hint or a
+/// lens shows it.
+fn ask_proofs(server: &Server, uri: &Url) {
+    if let Some(text) = server
+        .docs
+        .get(uri)
+        .filter(|_| cost_hints() && is_vyrn_uri(uri))
+    {
+        (server.proofs).ask(uri.clone(), text.clone(), overlays_of(server));
     }
 }
 
@@ -1004,17 +1053,18 @@ fn handle_cost_lenses(server: &Server, params: serde_json::Value) -> Vec<serde_j
         return Vec::new();
     };
     let mut out = cost::lenses(&analysis, uri_path(&uri).as_deref(), &src);
-    out.extend(cost::run_places(
+    out.extend(cost::note_lenses(
         &analysis,
         &run_places(server, &uri, &src, &analysis),
     ));
+    out.extend(cost::note_lenses(&analysis, server.proofs.notes(&uri)));
     out
 }
 
 /// Where the functions of the document run. A module that hands no function to a translator does
 /// not say it: a root that imports it does. Kept until the document's functions, or what one of
 /// them says, change: so an edit inside a line asks nothing again.
-fn run_places(server: &Server, uri: &Url, text: &str, analysis: &Analysis) -> Rc<Vec<RunNote>> {
+fn run_places(server: &Server, uri: &Url, text: &str, analysis: &Analysis) -> Rc<Vec<FnNote>> {
     let Some(path) = uri_path(uri) else {
         return Rc::default();
     };
@@ -1148,13 +1198,14 @@ fn handle_cost_rows(server: &Server, params: serde_json::Value) -> Vec<serde_jso
     };
     let path = uri_path(&uri);
     let rows = cost::rows(&analysis, path.as_deref(), &src, 1, usize::MAX);
+    let lines = Lines::of(&src);
     (rows.into_iter())
         .map(|r| {
             serde_json::json!({
                 "line": r.line - 1,
                 "glyph": r.glyph,
                 "count": r.count,
-                "spans": r.spans.iter().map(|s| cost::range(&src, s)).collect::<Vec<_>>(),
+                "spans": r.spans.iter().map(|s| cost::range(&lines, s)).collect::<Vec<_>>(),
                 "hover": format!("{}\n\n{}", r.hover, cost::link(r.more, uri.as_str(), r.line)),
             })
         })
@@ -1324,15 +1375,19 @@ fn handle_hover(server: &Server, params: serde_json::Value) -> Option<Hover> {
                 lines.join("\n")
             ))
         });
-    // Where the function under the cursor runs, which its lens says in a word.
+    // Where the function under the cursor runs and the proofs it has not, which its lenses say
+    // in a word.
     let place = (is_vyrn_uri(uri).then(|| lookup(server, uri)).flatten()).and_then(|(a, _)| {
         let r = resolve(&a, line, col)?;
         if r.kind != vyrn_frontend::SymbolKind::Function || r.target_file.is_some() {
             return None;
         }
         let notes = run_places(server, uri, &text, &a);
-        let note = notes.iter().find(|n| n.is_of(&r))?;
-        Some(note.why.clone())
+        let said: Vec<&str> = (notes.iter().chain(server.proofs.notes(uri)))
+            .filter(|n| n.is_of(&r))
+            .map(|n| n.why.as_str())
+            .collect();
+        (!said.is_empty()).then(|| said.join("\n\n"))
     });
     let cost_said = cost.as_ref().map(|c| c.0.clone());
     let parts: Vec<String> = [ordinary, place, note, cost_said, goal]
@@ -1658,10 +1713,11 @@ fn handle_document_highlight(
     let text = doc_text(server, uri).unwrap_or_default();
     let (line, col) = to_frontend(&text, &p.text_document_position_params.position);
     let refs = document_references(server, uri, line, col);
+    let lines = Lines::of(&text);
     Some(
         refs.into_iter()
             .map(|r| DocumentHighlight {
-                range: lsp_range(&text, r.line, r.col, r.end_col),
+                range: lsp_range(&lines, r.line, r.col, r.end_col),
                 kind: Some(if r.write {
                     DocumentHighlightKind::WRITE
                 } else {
@@ -2343,11 +2399,12 @@ fn handle_document_symbol(
     let text = doc_text(server, uri).unwrap_or_default();
     let symbols: Vec<DocumentSymbol> = if is_vyrn_uri(uri) {
         let (analysis, _) = lookup(server, uri)?;
+        let lines = Lines::of(&text);
         analysis
             .symbols
             .iter()
             .filter(|s| s.file.is_none())
-            .filter_map(|s| to_document_symbol(s, &text))
+            .filter_map(|s| to_document_symbol(s, &lines))
             .collect()
     } else {
         input_document_symbols(server, uri, &text)
@@ -2359,6 +2416,7 @@ fn handle_document_symbol(
 /// top-level symbols whose name lies in a verbatim origin region, at the input
 /// columns. The view functions a template becomes lie in no region.
 fn input_document_symbols(server: &Server, input_uri: &Url, text: &str) -> Vec<DocumentSymbol> {
+    let lines = Lines::of(text);
     input_back_map(
         server,
         input_uri,
@@ -2378,7 +2436,7 @@ fn input_document_symbols(server: &Server, input_uri: &Url, text: &str) -> Vec<D
                     end_col,
                     ..s.clone()
                 };
-                out.extend(to_document_symbol(&at, text));
+                out.extend(to_document_symbol(&at, &lines));
             }
         },
         |d| (d.range.start.line, d.range.start.character),
@@ -2630,12 +2688,13 @@ fn handle_inlay_hint(server: &Server, params: serde_json::Value) -> Option<Vec<I
     }
     let (analysis, _) = lookup(server, &p.text_document.uri)?;
     let src = doc_text(server, &p.text_document.uri);
+    let lines = src.as_deref().map(Lines::of);
     let mut hints: Vec<InlayHint> = vyrn_frontend::inlay_hints(&analysis)
         .into_iter()
         .filter(|h| h.line >= from && h.line <= to)
         .map(|h| {
-            let line_text = src
-                .as_deref()
+            let line_text = lines
+                .as_ref()
                 .map(|t| line_of_text(t, h.line.saturating_sub(1)))
                 .unwrap_or("");
             InlayHint {
@@ -2872,9 +2931,10 @@ type Placed = (u32, u32, u32, u32, u32);
 /// The classified tokens, sorted and placed in 0-based UTF-16 units.
 fn placed_tokens(mut toks: Vec<vyrn_frontend::SemToken>, text: &str) -> Vec<Placed> {
     toks.sort_by_key(|t| (t.line, t.col));
+    let lines = Lines::of(text);
     let placed = toks.into_iter().map(|t| {
         let line = t.line.saturating_sub(1) as u32;
-        let line_text = line_of_text(text, line as usize);
+        let line_text = line_of_text(&lines, line as usize);
         let start = t.col.saturating_sub(1);
         let col = char_col_to_utf16(line_text, start);
         let len = char_col_to_utf16(line_text, start + t.len) - col;
@@ -2996,7 +3056,7 @@ fn align_expr_span(input_line: &str, origin_col: usize, gen_line: &str) -> Optio
 
 /// An outline entry for a top-level symbol; `None` for a key, field, param or local,
 /// which the top-level index never holds.
-fn to_document_symbol(sym: &vyrn_frontend::Symbol, text: &str) -> Option<DocumentSymbol> {
+fn to_document_symbol(sym: &vyrn_frontend::Symbol, text: &impl Text) -> Option<DocumentSymbol> {
     let kind = match sym.kind {
         SymbolKind::Function => lsp_types::SymbolKind::FUNCTION,
         SymbolKind::Method => lsp_types::SymbolKind::METHOD,
@@ -3382,8 +3442,41 @@ pub(crate) fn utf16_to_char_col(line: &str, units: u32) -> usize {
 }
 
 /// The 0-based `line`-th line of `text`, or "" when out of range.
-pub(crate) fn line_of_text(text: &str, line: usize) -> &str {
-    text.lines().nth(line).unwrap_or("")
+pub(crate) fn line_of_text(text: &(impl Text + ?Sized), line: usize) -> &str {
+    text.line(line).unwrap_or("")
+}
+
+/// A document to take lines from: its text, walked from the start for each line, or
+/// [`Lines`] for more than a few.
+pub(crate) trait Text {
+    fn line(&self, n: usize) -> Option<&str>;
+}
+
+/// The lines of a document, split once.
+pub(crate) struct Lines<'a>(Vec<&'a str>);
+
+impl<'a> Lines<'a> {
+    pub(crate) fn of(text: &'a str) -> Self {
+        Lines(text.lines().collect())
+    }
+}
+
+impl Text for Lines<'_> {
+    fn line(&self, n: usize) -> Option<&str> {
+        self.0.get(n).copied()
+    }
+}
+
+impl Text for str {
+    fn line(&self, n: usize) -> Option<&str> {
+        self.lines().nth(n)
+    }
+}
+
+impl Text for String {
+    fn line(&self, n: usize) -> Option<&str> {
+        self.as_str().line(n)
+    }
 }
 
 /// The live text of `uri`: the open buffer, else the file on disk.
@@ -3404,7 +3497,7 @@ fn to_frontend(text: &str, pos: &Position) -> (usize, usize) {
 /// Frontend 1-based `(line, col, end_col)` in `text`'s char columns -> LSP
 /// `Range`. A col of 0 means an unknown column: a zero-length range at the
 /// line start.
-fn lsp_range(text: &str, line: usize, col: usize, end_col: usize) -> Range {
+fn lsp_range(text: &(impl Text + ?Sized), line: usize, col: usize, end_col: usize) -> Range {
     let l = line.saturating_sub(1) as u32;
     let line_text = line_of_text(text, l as usize);
     let c = if col == 0 {
@@ -3508,7 +3601,7 @@ fn install_root(
     server: &mut Server,
     root_uri: &Url,
     text: &str,
-    analysis: Analysis,
+    mut analysis: Analysis,
 ) {
     if let Some(c) = connection {
         let version = server.versions.get(root_uri).copied();
@@ -3542,6 +3635,9 @@ fn install_root(
     let is_own = |p: &str| own.as_deref().is_some_and(|o| same_file(o, p));
     server.run_places.borrow_mut().retain(|p, _| is_own(p));
     server.synth_cache.borrow_mut().remove(root_uri);
+    if let Some(text) = server.docs.get(root_uri) {
+        server.proofs.apply(root_uri, text, &mut analysis);
+    }
     server.analyses.insert(root_uri.clone(), Rc::new(analysis));
 }
 
@@ -4209,7 +4305,12 @@ fn handle_notification(connection: &Connection, server: &mut Server, notif: Noti
             if generated_key(&uri).is_some() {
                 return Owed::Nothing;
             }
+            ask_proofs(server, &uri);
             return Owed::Analyze(uri);
+        }
+    } else if DidSaveTextDocument::METHOD == notif.method {
+        if let Ok(params) = serde_json::from_value::<DidSaveTextDocumentParams>(notif.params) {
+            ask_proofs(server, &params.text_document.uri);
         }
     } else if DidChangeTextDocument::METHOD == notif.method {
         if let Ok(params) = serde_json::from_value::<DidChangeTextDocumentParams>(notif.params) {
@@ -4241,6 +4342,7 @@ fn handle_notification(connection: &Connection, server: &mut Server, notif: Noti
             server.docs.remove(&params.text_document.uri);
             server.versions.remove(&params.text_document.uri);
             server.analyses.remove(&params.text_document.uri);
+            server.proofs.forget(&params.text_document.uri);
             let closed = params.text_document.uri.clone();
             let _ = connection
                 .sender

@@ -1704,22 +1704,33 @@ impl Body {
     /// lambdas, and returns how many it kept. A proof row is left out: no
     /// build runs one ([`check::Raises::proof`]).
     pub fn keep_checks(&mut self, which: impl Fn(&check::Check) -> bool) -> usize {
-        fn walk(ss: &mut [St], which: &impl Fn(&check::Check) -> bool, kept: &mut usize) {
+        self.keep_checks_for(|c| which(c).then_some(check::Why::NoProof))
+    }
+
+    /// [`Body::keep_checks`] of each row `why` answers a reason for.
+    pub fn keep_checks_for(&mut self, why: impl Fn(&check::Check) -> Option<check::Why>) -> usize {
+        fn walk(
+            ss: &mut [St],
+            why: &impl Fn(&check::Check) -> Option<check::Why>,
+            kept: &mut usize,
+        ) {
             for s in ss {
                 if let St::Check(c) = s {
-                    if c.verdict == check::Verdict::Proved && c.rule.runs() && which(c) {
-                        c.verdict = check::Verdict::Kept;
-                        c.why = check::Why::NoProof;
-                        *kept += 1;
+                    if c.verdict == check::Verdict::Proved && c.rule.runs() {
+                        if let Some(why) = why(c) {
+                            c.verdict = check::Verdict::Kept;
+                            c.why = why;
+                            *kept += 1;
+                        }
                     }
                 }
                 for l in s.lists_mut() {
-                    walk(l, which, kept);
+                    walk(l, why, kept);
                 }
             }
         }
         let mut kept = 0;
-        self.each_frame_mut(&mut |b| walk(&mut b.stmts, &which, &mut kept));
+        self.each_frame_mut(&mut |b| walk(&mut b.stmts, &why, &mut kept));
         kept
     }
 
@@ -1822,7 +1833,7 @@ impl Body {
     }
 
     /// How many times a row names each name, bindings and releases included.
-    /// `vyrn_lower::core::extent_ends` compares a list against it to know that no row outside
+    /// `vyrn_lower::core::Extents` compares a list against it to know that no row outside
     /// the list names a name.
     pub fn occurrences(&self) -> Vec<u32> {
         let mut ns = Vec::new();
@@ -1929,7 +1940,9 @@ impl Body {
         let word = match c.verdict {
             _ if !c.rule.runs() => "proof",
             // The fact walk shows it, and the logic kernel has no proof.
-            check::Verdict::Kept if matches!(c.why, check::Why::NoProof) => "unproven",
+            check::Verdict::Kept if matches!(c.why, check::Why::NoProof | check::Why::GaveUp) => {
+                "unproven"
+            }
             check::Verdict::Kept => "check",
             check::Verdict::Proved => "proved",
         };

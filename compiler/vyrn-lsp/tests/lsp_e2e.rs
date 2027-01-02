@@ -1011,6 +1011,70 @@ fn main() -> Int64 {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Where the kernel's search for the proofs of a long function ends at its limit, a build keeps
+/// checks the analysis shows as proved. After the open, a lens and the hover say how many, and
+/// the hints are the build's.
+#[test]
+fn a_function_whose_proofs_were_given_up_says_so() {
+    let guard = |i: usize| {
+        format!("    if k >= 0 && k + {i} < xs.length {{\n        s = s + xs[k + {i}]\n    }}\n")
+    };
+    let of = |n: usize| {
+        format!(
+            "fn sum(xs: Array<Int64>, k: Int64) -> Int64 {{\n    let mut s = 0\n{}    return s\n}}\n\
+             fn main() -> Int64 {{\n    return sum([1, 2, 3], 1)\n}}\n",
+            (0..n).map(guard).collect::<String>()
+        )
+    };
+    let dir = std::env::temp_dir().join(format!("vyrn_lsp_gave_up_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("long.vyrn");
+    std::fs::write(&path, of(40)).unwrap();
+    let (mut client, uri) = open_for_cost(&path, &of(40));
+    let lenses = |client: &mut LspClient| {
+        client.send(&serde_json::json!({
+            "jsonrpc": "2.0", "id": 93, "method": "vyrn/costLenses",
+            "params": { "textDocument": { "uri": uri } }
+        }));
+        let found = client.read_response(&serde_json::json!(93));
+        (found["result"].as_array().expect("lenses").iter())
+            .filter(|l| l["tooltip"].is_string())
+            .map(|l| {
+                (
+                    l["title"].as_str().unwrap().to_string(),
+                    l["tooltip"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    client.read_notification("vyrn/proofsFound");
+    let said = lenses(&mut client);
+    assert_eq!(said.len(), 1, "{said:?}");
+    let (title, why) = &said[0];
+    let n: usize = title
+        .strip_suffix(" checks stay")
+        .and_then(|n| n.parse().ok())
+        .expect(title);
+    assert!((1..40).contains(&n), "{title}");
+    assert!(why.contains("ended at its limit"), "{why}");
+    let hover = hover_value(&mut client, &uri, 0, 4).unwrap_or_default();
+    assert!(hover.ends_with(why), "{hover}");
+
+    // A shorter function has every proof, and the save says so.
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didChange", "params": {
+            "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": of(5) }]
+        }
+    }));
+    client.send(&serde_json::json!({
+        "jsonrpc": "2.0", "method": "textDocument/didSave",
+        "params": { "textDocument": { "uri": uri } }
+    }));
+    client.read_notification("vyrn/proofsFound");
+    assert_eq!(lenses(&mut client), []);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A type's own function is offered and shown where it is called on the type
 /// with its arguments, in a file and in a document that has none yet.
 #[test]

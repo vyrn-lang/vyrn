@@ -213,6 +213,15 @@ function activate(context) {
       // The server is up: expose it to the CodeLens provider and nudge VS Code
       // to recompute lenses now that "▶ Run dev server" can be answered.
       lspState.client = client;
+      // A build's proofs arrive after the save that asked for them, so the lenses and the
+      // hints are read again without an edit.
+      client.onNotification("vyrn/proofsFound", ({ uri }) => {
+        vsc.commands.executeCommand("vyrn._refreshDevLens");
+        const hints = client.getFeature("textDocument/inlayHint");
+        for (const d of vsc.workspace.textDocuments.filter((d) => d.uri.toString() === uri)) {
+          hints.getProvider(d)?.onDidChangeInlayHints.fire();
+        }
+      });
       vsc.commands.executeCommand("vyrn._refreshDevLens");
     })
     .catch((err) => {

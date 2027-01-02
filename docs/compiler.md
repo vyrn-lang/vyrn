@@ -841,13 +841,13 @@ the rest. Where a goal of no row stays open, or the proof runs past its limit,
 it asks for each half with the rest run, down to a row alone. The proof asks
 nothing of the result clause, which the function's own proof shows, and leaves
 out a loop's quantifier the model does not read at the instance's types. A row no proof
-shows is kept (`check::Why::NoProof`). Before that, `vcgen` asks for each check
+shows is kept (`check::Why::NoProof`, or `GaveUp` where the search ended at its limit). Before that, `vcgen` asks for each check
 by itself: `model::alone` cuts the body to the rows the check depends on, so the
 counting loop of a `for` is the same claim in every body and is proved once. The
 proof of the whole body is asked only for the rows this leaves. What the walk assumed of callers, callees and
 types is a `Contracts` each body proves, a greatest fixpoint
 (`World::contracts`). An analysis that feeds no emitter, an editor's, shows
-what the walk removed.
+what the walk removed, until the proofs of the saved file are there (`vyrn-lsp`'s `proofs`).
 
 The model has no reading yet of these shapes, so a check the walk shows there
 stays: a borrow of a global, an element of an array of arrays, a `BoundedArray`,

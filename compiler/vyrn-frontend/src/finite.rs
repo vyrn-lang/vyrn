@@ -206,6 +206,10 @@ pub fn prove_string_flow(
     resolve: &dyn Fn(&Expr) -> Option<Type>,
 ) -> Proof {
     if let Some(ms) = crate::types::union_of(to, types) {
+        // A constant with no hole flows by its value, whatever the members are.
+        if flatten_template(expr).is_some_and(|p| !has_hole(&p)) {
+            return Proof::NotApplicable;
+        }
         // A checked union holds no union, so a refused one that names itself ends here.
         let one = |m: &Type| {
             crate::types::union_of(m, types).is_none()

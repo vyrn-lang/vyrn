@@ -24,7 +24,8 @@ pub fn alone(ss: &[Stmt], pre: &[Poly], row: &[Site], test: usize) -> (Vec<Stmt>
 }
 
 /// [`alone`] in pieces, one for each of the outermost rows that holds a goal:
-/// that row and what comes since the last loop or branch before it. A claim
+/// that row and what comes since the last loop or branch before it. Checks with no
+/// other row between them are one piece. A claim
 /// holds from every state its facts allow, so with the facts of what the rows
 /// before write gone, a goal shown of a piece holds of every run that gets to
 /// it. `always` is what holds of every state of a run. `None` where the one piece
@@ -39,8 +40,10 @@ pub fn pieces(
     let turns = |s: &Stmt| matches!(s, Stmt::Loop { .. } | Stmt::Ite(..));
     let (mut from, mut split, mut out) = (0, false, Vec::new());
     let mut gone = BTreeSet::new();
+    let checks = |s: &Stmt| matches!(s, Stmt::Check(..)) && asks(std::slice::from_ref(s));
     for (i, s) in ss.iter().enumerate() {
-        if asks(std::slice::from_ref(s)) {
+        let more = checks(s) && ss.get(i + 1).is_some_and(checks);
+        if asks(std::slice::from_ref(s)) && !more {
             let mut pre = pre.to_vec();
             pre.retain(|p| {
                 let mut of = BTreeSet::new();

@@ -417,13 +417,31 @@ pub fn places(
     opts: &vyrn_frontend::loader::LoadOptions,
     resolver: &dyn vyrn_frontend::loader::ModuleResolver,
     engine: &vyrn_frontend::gen::GenEngine,
-) -> Vec<vyrn_frontend::symbols::RunNote> {
+) -> Vec<vyrn_frontend::symbols::FnNote> {
     let loaded = vyrn_frontend::loader::load(text, root, opts, resolver, Some(engine));
     if !loaded.is_ok_and(|p| p.intrinsics().iter().any(hands)) {
         return Vec::new();
     }
     let notes = vyrn_lower::runs_on::notes;
     built(text, root, opts, resolver, engine, notes).unwrap_or_default()
+}
+
+/// What a build of the file `root` that holds `text` keeps and proves: the costs of its functions
+/// ([`vyrn_lower::insight::fn_costs`]) and a note per function whose proofs were given up
+/// ([`vyrn_lower::insight::given_up`]). `None` for a program that does not check.
+pub fn proved(
+    text: &str,
+    root: &str,
+    opts: &vyrn_frontend::loader::LoadOptions,
+    resolver: &dyn vyrn_frontend::loader::ModuleResolver,
+    engine: &vyrn_frontend::gen::GenEngine,
+) -> Option<(
+    Vec<vyrn_frontend::FnCost>,
+    Vec<vyrn_frontend::symbols::FnNote>,
+)> {
+    use vyrn_lower::insight::{fn_costs, given_up};
+    let read = |p: &Program, w: &World| (fn_costs(p, w), given_up(p, w));
+    built(text, root, opts, resolver, engine, read)
 }
 
 /// What `read` finds in the program at `root`, loaded as a build loads it, so with every body.

@@ -695,3 +695,38 @@ fn a_metric_that_contradicts_itself_traps() {
         assert_eq!(out.status.code(), Some(1), "{name}");
     }
 }
+
+/// Each type stays small and each function calls the next with 41 new ones, so
+/// only the count of copies, 41^3, passes a limit.
+#[test]
+fn a_function_with_too_many_copies_is_refused_by_check_and_by_the_backends() {
+    let mut src = String::new();
+    for t in 0..41 {
+        src += &format!("type T{t}<T> = {{ a: T }}\n");
+    }
+    for f in 0..3 {
+        src += &format!("fn f{f}<T>(x: T) -> Int64 {{\n    let mut n = 0\n");
+        for t in 0..41 {
+            src += &format!("    n += f{}(T{t} {{ a: x.copy() }})\n", f + 1);
+        }
+        src += "    return n\n}\n";
+    }
+    src += "fn f3<T>(x: T) -> Int64 {\n    return 1\n}\n\
+            fn main() -> Int64 {\n    return f0(1)\n}\n";
+    let line = src.lines().position(|l| l.starts_with("fn f3")).unwrap() + 1;
+    for cmd in ["check", "emit-wat"] {
+        let out = run(cmd, &src, "monocopies");
+        let got = text(&out);
+        for part in [
+            vyrn_codegen::MONO_LIMIT_NEEDLE.to_string(),
+            format!(
+                "`f3` needs more than {} copies",
+                vyrn_codegen::MONO_COPIES_LIMIT
+            ),
+            format!("`f3` is declared on line {line}"),
+        ] {
+            assert!(got.contains(&part), "{cmd}: expected {part}, got:\n{got}");
+        }
+        assert_eq!(out.status.code(), Some(1), "{cmd}: got:\n{got}");
+    }
+}

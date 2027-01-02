@@ -622,8 +622,8 @@ impl<'a> Walk<'a> {
         &self,
         seen: std::collections::BTreeSet<Vec<usize>>,
         new: usize,
-    ) -> (Vec<usize>, Vec<Poly>) {
-        let hs: Vec<(usize, &Poly)> = self.differences().collect();
+    ) -> (Vec<usize>, Vec<Rc<Poly>>) {
+        let hs: Vec<(usize, &Rc<Poly>)> = self.differences().collect();
         // Most terms are one atom, which a table answers for.
         let mut atoms = Seen::default();
         let mut products: vyrn_logic::FxSet<&[usize]> = Default::default();
@@ -669,7 +669,7 @@ impl<'a> Walk<'a> {
         mu: i128,
         uses: &vcgen::PCert,
         from: &[usize],
-        hs: &[Poly],
+        hs: &[Rc<Poly>],
     ) -> Res<ExprId> {
         let goal = b.poly.plus(&a.poly, -1);
         let mut spare = match mu {

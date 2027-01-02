@@ -352,7 +352,7 @@ pub const TAG_F32: i32 = 6;
 
 /// The instantiation bounds. They live in `vyrn_frontend::types` because
 /// `vyrn-lower`, below this crate, runs the same worklist.
-pub use vyrn_frontend::types::{MONO_DEPTH_LIMIT, MONO_SIZE_LIMIT};
+pub use vyrn_frontend::types::{MONO_COPIES_LIMIT, MONO_DEPTH_LIMIT, MONO_SIZE_LIMIT};
 
 /// The phrase every instantiation-limit refusal contains. `vyrn check` matches
 /// it to promote this one codegen error to a check failure.
@@ -425,6 +425,17 @@ pub fn check_instantiations(
 ) -> Result<(), String> {
     let decls = world.ownership.proto.types();
     let stops = (world.unresolved.as_ref()).expect("the placer ran to its fixpoint");
+    let many = (stops.iter()).find(|u| u.why == vyrn_lower::Why::TooManyCopies);
+    if let Some(u) = many {
+        let (name, line) = (&u.callee, u.line);
+        return Err(program.spellings.unlinked(format!(
+            "`{name}` needs more than {MONO_COPIES_LIMIT} copies, {MONO_LIMIT_NEEDLE}\n  \
+             note: `{name}` is declared on line {line}, and each list of type arguments it \
+             is called with is a copy\n  \
+             note: where generic functions call each other with two new types, the copies \
+             double at each call; pass one type on, or a value in place of a type"
+        )));
+    }
     let past = (stops.iter()).filter(|u| u.why == vyrn_lower::Why::PastTheLimit);
     let at = |u: &&vyrn_lower::Unresolved| {
         (

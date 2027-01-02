@@ -5,6 +5,8 @@
 //! impl an operator calls, and each check a crossing makes. A row it does not know decides
 //! nothing. No arithmetic is folded, because a sum wraps at the width of its type.
 
+use std::cell::RefCell;
+
 use vyrn_frontend::hash::{QuickMap, QuickSet};
 
 use vyrn_frontend::ast::{BinOp, Capability, FnId, Function, NodeId, Program, Type, UnOp};
@@ -20,7 +22,7 @@ use crate::World;
 /// How many calls deep a constant is looked for.
 const DEPTH: u8 = 8;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Const {
     Int(i64),
     Bool(bool),
@@ -131,7 +133,12 @@ pub(crate) struct Decide<'w> {
     pub state: &'w QuickMap<String, Const>,
     /// What answers whether a translator takes a function, where a claim asks.
     pub ask: Option<Ask<'w>>,
+    pub said: RefCell<Said>,
 }
+
+/// What each call answered, by its arguments and how deep it stands, which bounds how far it
+/// looks. Without it `n` levels of functions that each call the next `k` times take `k^n` runs.
+pub(crate) type Said = QuickMap<(FnId, Vec<Const>, u8), Option<Const>>;
 
 /// Whether the translator named last, given the type in the middle, takes the function named first.
 pub type Ask<'w> = &'w dyn Fn(&str, Option<&Type>, &str) -> bool;
@@ -241,16 +248,22 @@ impl Decide<'_> {
             return None;
         }
         let mut known = Known::default();
-        for (n, c) in body.params.iter().zip(args) {
-            if !fits(&c, &body.names[n.index()].ty, self.decls()) {
+        for (n, c) in body.params.iter().zip(&args) {
+            if !fits(c, &body.names[n.index()].ty, self.decls()) {
                 return None;
             }
-            known.0.insert(*n, c);
+            known.0.insert(*n, c.clone());
         }
-        match self.run(body, &body.stmts, &mut known, depth + 1)? {
-            End::Returns(c) => Some(c),
-            End::Falls => None,
+        let key = (id, args, depth);
+        if let Some(c) = self.said.borrow().get(&key) {
+            return c.clone();
         }
+        let c = match self.run(body, &body.stmts, &mut known, depth + 1) {
+            Some(End::Returns(c)) => Some(c),
+            _ => None,
+        };
+        self.said.borrow_mut().insert(key, c.clone());
+        c
     }
 
     /// Runs `ss`, or `None` at the first row that is no constant's.
@@ -332,6 +345,7 @@ pub fn claims<'p>(
         world,
         state: &world.constants,
         ask: Some(ask),
+        said: RefCell::default(),
     };
     (program.functions.iter())
         .filter(|f| vyrn_frontend::ast::claimed(&f.name).is_some())
@@ -465,8 +479,13 @@ fn fill(
             fill(program, world, init, ss, known, state);
             continue;
         }
-        let ask = None;
-        Decide { world, state, ask }.row(init, s, known);
+        let decide = Decide {
+            world,
+            state,
+            ask: None,
+            said: RefCell::default(),
+        };
+        decide.row(init, s, known);
         let St::Store {
             place: Place::Global(g),
             value,

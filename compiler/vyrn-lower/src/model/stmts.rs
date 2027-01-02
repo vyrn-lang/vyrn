@@ -207,26 +207,42 @@ pub fn obligations(
     if !any_obligation(&ss) {
         return Ok(None);
     }
-    let mut goals = Vec::new();
+    let mut goals = Goal::default();
     let ss = numbered(ss, &mut goals);
+    let goals = goals.each;
     Ok(Some((
         sliced(ended(ss, true), slots.test, Goals::Clauses),
         goals,
     )))
 }
 
+/// The goals of [`numbered`], in the order met, and the place of each.
+#[derive(Default)]
+struct Goal {
+    each: Vec<Poly>,
+    at: vyrn_logic::FxMap<Poly, usize>,
+}
+
 /// `ss` with each fact of a check a check of its own, its row the fact's
-/// place in `goals`, which it joins where it is new.
-fn numbered(ss: Vec<Stmt>, goals: &mut Vec<Poly>) -> Vec<Stmt> {
+/// place in `goals`, which it joins where it is new. A fact checked twice with no
+/// other row between is checked once.
+fn numbered(ss: Vec<Stmt>, goals: &mut Goal) -> Vec<Stmt> {
     let mut out = Vec::with_capacity(ss.len());
+    let mut met = vyrn_logic::FxSet::default();
     for s in ss {
+        if !matches!(s, Stmt::Check(..)) {
+            met.clear();
+        }
         match s {
             Stmt::Check(ps, rule, _) => {
                 for p in ps {
-                    let n = goals.iter().position(|g| *g == p).unwrap_or_else(|| {
-                        goals.push(p.clone());
-                        goals.len() - 1
+                    let n = *goals.at.entry(p.clone()).or_insert_with(|| {
+                        goals.each.push(p.clone());
+                        goals.each.len() - 1
                     });
+                    if !met.insert(n) {
+                        continue;
+                    }
                     let row = Site {
                         line: n,
                         ordinal: 0,

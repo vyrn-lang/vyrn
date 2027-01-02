@@ -1333,6 +1333,18 @@ program for this, which takes 0.6 s on `examples/rocks`, and asks
 again only if a name in the document changed or another document was edited.
 While the document has an error, the lenses stay as they were.
 
+#### Checks that stay in a long function
+
+A build leaves a check out only if the logic kernel proves the function without it. The search for
+that proof has a limit, and a long function can reach it. Such a function has a lens, `19 checks
+stay`. Its tooltip and the hover of the function name the lines. To remove the checks, move a part
+of the function to one of its own.
+
+The analysis while you type does not search for these proofs. The server asks for them on a
+thread of its own when a document is opened or saved (`vyrn/proofsFound` tells the client that
+they are there). Then the hints in the code also show each check as the build has it. After an
+edit they show the analysis again, until the next save. With `vyrn.costHints` off it asks for none.
+
 ### The VS Code extension
 
 `editor/vscode/` is plain JavaScript with no compile step. `extension.js` starts

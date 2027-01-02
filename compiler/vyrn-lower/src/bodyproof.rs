@@ -223,6 +223,8 @@ struct Walk<'a> {
     atom_of: QuickMap<ExprId, usize>,
     seqs: Vec<(ExprId, Write)>,
     facts: Vec<(ExprId, Fact)>,
+    /// The fact that states each order, by its difference.
+    order_of: vyrn_logic::FxMap<Rc<Poly>, usize>,
     /// How many facts, from the first, are known to agree.
     quiet: usize,
     /// What the facts already say of an atom, and each quantified fact read
@@ -437,6 +439,7 @@ impl<'a> Walk<'a> {
             atom_of: QuickMap::default(),
             seqs: Vec::new(),
             facts: Vec::new(),
+            order_of: Default::default(),
             quiet: 0,
             said: Said::default(),
             locals: Vec::new(),

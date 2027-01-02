@@ -20,6 +20,8 @@ use crate::parser;
 use crate::schema_reflect::field_text;
 use crate::symbolmap::MappedSymbol;
 
+mod index;
+
 /// Kind of a top-level symbol or a local binding (returned by [`resolve`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SymbolKind {
@@ -209,6 +211,7 @@ pub struct Analysis {
     /// How hover, completion and type hints spell a declaration the loader
     /// renamed apart. Empty for a document no load linked.
     pub spellings: std::sync::Arc<Spellings>,
+    index: std::sync::OnceLock<index::Index>,
 }
 
 /// One goal of a proof in Vyrn: each hypothesis as `name: Type`, in the
@@ -337,22 +340,23 @@ pub struct ContractNote {
     pub text: String,
 }
 
-/// Where a function runs, if the program hands it to a translator or such a function calls it.
+/// A short note on a function, which an editor shows above it, and the rest for its hover: where
+/// it runs, or that the proofs of its checks were given up.
 #[derive(Debug, Clone)]
-pub struct RunNote {
+pub struct FnNote {
     /// The function, as its module writes it.
     pub name: String,
     /// The module that declares it; `None` for this document.
     pub file: Option<String>,
     /// 1-based line of the declaration.
     pub line: usize,
-    /// The machines, as short as a lens: `GPU, CPU`.
-    pub on: String,
-    /// The same as a sentence, with who hands the function over or calls it, for a hover.
+    /// The note, as short as a lens: `GPU, CPU`.
+    pub title: String,
+    /// The same in sentences, for a hover.
     pub why: String,
 }
 
-impl RunNote {
+impl FnNote {
     /// Whether `r` names the function of the note, both of the same document. The note may be of
     /// an earlier text of it, so only a member, whose name may stand twice, is found by its line.
     pub fn is_of(&self, r: &Resolution) -> bool {
@@ -1179,6 +1183,7 @@ fn analyze_inner(
         remapped,
         symbol_maps: origin_index.all,
         spellings,
+        index: Default::default(),
     }
 }
 
@@ -1326,6 +1331,7 @@ fn empty_analysis(diagnostics: Vec<Diagnostic>) -> Analysis {
         islands: Vec::new(),
         module_hashes: Default::default(),
         spellings: Default::default(),
+        index: Default::default(),
     }
 }
 
@@ -1451,12 +1457,14 @@ fn resolve_token<'a, M>(
     tok: &TokenInfo,
     member: impl FnOnce() -> Option<M>,
 ) -> Option<Named<'a, M>> {
-    if analysis.words.contains(&(tok.line, tok.col)) {
+    if analysis.is_word((tok.line, tok.col)) {
         return None;
     }
     if let Some(a) = analysis.members.args.get(&(tok.line, tok.col)) {
-        let here = |b: &&LocalBinding| a.site == Some((None, (b.line, b.col)));
-        let local = analysis.locals.iter().find(here);
+        let local = match &a.site {
+            Some((None, at)) => analysis.local_declared(*at),
+            _ => None,
+        };
         return Some(local.map_or(Named::Argument(a), Named::Local));
     }
     if !is_member_position(analysis, tok) {
@@ -1471,21 +1479,22 @@ fn resolve_token<'a, M>(
         }
     }
     if let Some(recv) = receiver_before_dot(analysis, tok.line, tok.col) {
-        let ns = (analysis.namespaces.iter().chain(&analysis.homes)).find(|n| n.name == recv.text);
-        if let (None, Some(ns)) = (local_at(analysis, recv), ns) {
-            if let Some(m) = ns.members.iter().find(|m| m.name == tok.text) {
-                return Some(Named::NsMember(ns, m));
-            }
+        let space = |home| analysis.space(home, &recv.text, &tok.text);
+        if let (None, Some((ns, Some(m)))) = (
+            local_at(analysis, recv),
+            space(false).or_else(|| space(true)),
+        ) {
+            return Some(Named::NsMember(ns, m));
         }
     }
     if is_member_position(analysis, tok) {
         return declared_member(analysis, tok).or_else(|| Some(Named::Member(member()?)));
     }
-    if let Some(ns) = analysis.namespaces.iter().find(|n| n.name == tok.text) {
+    if let Some((ns, _)) = analysis.space(false, &tok.text, "") {
         return Some(Named::Namespace(ns));
     }
-    let home = analysis.homes.iter().find(|h| h.name == tok.text);
-    if let Some(decl) = home.and_then(|h| h.decl.as_ref()) {
+    let home = analysis.space(true, &tok.text, "");
+    if let Some(decl) = home.and_then(|(h, _)| h.decl.as_ref()) {
         return Some(Named::Symbol(decl));
     }
     top_symbol(analysis, &tok.text).map(Named::Symbol)
@@ -1497,26 +1506,14 @@ fn declared_here<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Named
     if let Some(local) = analysis.aliased.get(&(tok.line, tok.col)) {
         return top_symbol(analysis, local).map(Named::Symbol);
     }
-    let at = |s: &Option<Site>| {
-        (s.as_ref()).is_some_and(|s| s.is_here() && (s.line, s.col) == (tok.line, tok.col))
-    };
-    let label = analysis.members.fields.get(&(tok.line, tok.col));
-    let field = (analysis.record_fields.iter()).find(|f| match label {
-        Some((of, name)) => f.of == *of && f.completion.label == *name,
-        None => at(&f.site),
-    });
-    let method = || {
-        (analysis.impl_members.iter().map(|(_, m)| m))
-            .chain(&analysis.protocol_members)
-            .find(|m| at(&m.site))
-    };
-    let symbol = || {
-        (analysis.symbols.iter())
-            .find(|s| s.file.is_none() && (s.line, s.col) == (tok.line, tok.col))
+    let at = (tok.line, tok.col);
+    let field = match analysis.members.fields.get(&at) {
+        Some((of, name)) => analysis.field_named(of, name),
+        None => analysis.field_at(at),
     };
     (field.map(Named::Field))
-        .or_else(|| method().map(Named::Method))
-        .or_else(|| symbol().map(Named::Symbol))
+        .or_else(|| analysis.method_at(at).map(Named::Method))
+        .or_else(|| analysis.symbol_at(at).map(Named::Symbol))
 }
 
 /// The member `tok` names on its receiver: a field of a declared record, a
@@ -1525,9 +1522,8 @@ fn declared_here<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Named
 fn declared_member<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Named<'a, M>> {
     let named = |m: &&MethodDecl| m.completion.label == tok.text;
     if let Some(p) = protocol_qualifier(analysis, tok.line, tok.col) {
-        let of = |m: &&MethodDecl| m.protocol == p.text;
-        let mut members = analysis.protocol_members.iter().filter(named);
-        return members.find(of).map(Named::Method);
+        let mut members = analysis.members_of_protocols(&[&p.text]);
+        return members.find(named).map(Named::Method);
     }
     let ty = resolve_receiver_type(analysis, tok.line, tok.col)?;
     member_of(analysis, &ty, tok)
@@ -1537,67 +1533,44 @@ fn declared_member<'a, M>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<Nam
 /// The member `tok` names on a receiver of `ty` itself, no base of it.
 fn member_of<'a, M>(analysis: &'a Analysis, ty: &Type, tok: &TokenInfo) -> Option<Named<'a, M>> {
     let named = |m: &&MethodDecl| m.completion.label == tok.text;
-    let field = declared_name(ty).and_then(|n| {
-        (analysis.record_fields.iter()).find(|f| f.of == n && f.completion.label == tok.text)
-    });
+    let field = declared_name(ty).and_then(|n| analysis.field_named(n, &tok.text));
     if let Some(f) = field {
         return Some(Named::Field(f));
     }
     let key = crate::types::home_key(ty);
-    let home = analysis
-        .homes
-        .iter()
-        .find(|h| Some(&*h.name) == key.as_deref());
-    if let Some((h, m)) =
-        home.and_then(|h| Some((h, h.members.iter().find(|m| m.name == tok.text)?)))
-    {
+    let home = key.and_then(|k| analysis.space(true, &k, &tok.text));
+    if let Some((h, Some(m))) = home {
         return Some(Named::NsMember(h, m));
     }
-    let mut methods = bound_members(analysis, ty, tok.line).chain(impl_members_of(analysis, ty));
+    let mut methods = bound_members(analysis, ty, tok.line).chain(analysis.impls_for(ty));
     methods.find(named).map(Named::Method)
-}
-
-/// The methods every impl for `ty` defines. A generic type's impl answers for
-/// each of its instances.
-fn impl_members_of<'a, 't>(
-    analysis: &'a Analysis,
-    ty: &'t Type,
-) -> impl Iterator<Item = &'a MethodDecl> + use<'a, 't> {
-    let key = crate::types::type_key(ty);
-    (analysis.impl_members.iter())
-        .filter(move |(t, _)| t == ty || key.is_some() && crate::types::type_key(t) == key)
-        .map(|(_, m)| m)
 }
 
 /// The methods the bounds of the type parameter `ty` name, in the function
 /// that holds `line` (`x: T` in `fn f<T: Show>` has `Show`'s), and `P`'s for an
 /// `any P`.
-fn bound_members<'a, 't>(
+fn bound_members<'a>(
     analysis: &'a Analysis,
-    ty: &'t Type,
+    ty: &Type,
     line: usize,
-) -> impl Iterator<Item = &'a MethodDecl> + use<'a, 't> {
+) -> impl Iterator<Item = &'a MethodDecl> + use<'a> {
     // `Named` is matched with `Param` because the two render alike.
     let param = match ty {
         Type::Named(n) | Type::Param(n) | Type::App(Head::Param(n), _) => Some(n),
         _ => None,
     };
     let any = param.and_then(|n| crate::any::protocol(n));
-    let in_fn = enclosing_fn_line(analysis, line);
-    let bounds: Vec<&String> = (analysis.type_param_bounds.iter())
-        .filter(|(at, tp, _)| Some(*at) == in_fn && param.is_some_and(|p| tp == p))
-        .flat_map(|(.., bounds)| bounds)
-        .collect();
-    (analysis.protocol_members.iter())
-        .filter(move |m| any == Some(m.protocol.as_str()) || bounds.contains(&&m.protocol))
+    let in_fn = param.and_then(|p| Some((enclosing_fn_line(analysis, line)?, p)));
+    let bounds = (in_fn.into_iter()).flat_map(|(f, p)| analysis.bounds_of(f, p));
+    let names: Vec<&str> = (bounds.map(String::as_str)).chain(any).collect();
+    analysis.members_of_protocols(&names)
 }
 
 /// The top-level symbol named `name`. One of the open document (`file: None`)
 /// shadows an imported one; among candidates the latest declaration wins. A
 /// prelude type ([`prelude_symbols`]) answers last.
 fn top_symbol<'a>(analysis: &'a Analysis, name: &str) -> Option<&'a Symbol> {
-    (analysis.symbols.iter())
-        .filter(|s| s.name == name)
+    (analysis.symbols_named(name))
         .max_by_key(|s| (s.file.is_none(), s.line))
         .or_else(|| prelude_symbols().iter().find(|s| s.name == name))
 }
@@ -1936,18 +1909,11 @@ fn word_type(name: &str) -> Option<(String, Option<String>)> {
 /// not attributed to the preceding function.
 fn enclosing_fn_line(analysis: &Analysis, cursor_line: usize) -> Option<usize> {
     // The segment the cursor falls in: the greatest decl line at or before it.
-    let seg_start = analysis
-        .decl_lines
-        .iter()
-        .rev()
-        .find(|&&l| l <= cursor_line)
-        .copied()?;
+    let past = analysis.decl_lines.partition_point(|&l| l <= cursor_line);
+    let seg_start = analysis.decl_lines[..past].last().copied()?;
     // The segment is a function exactly when its decl line is a function line.
-    analysis
-        .fn_lines
-        .iter()
-        .any(|&l| l == seg_start)
-        .then_some(seg_start)
+    let is_fn = analysis.fn_lines.binary_search(&seg_start).is_ok();
+    is_fn.then_some(seg_start)
 }
 
 /// Whether the 1-based `(line, col)` cursor sits at module scope in `source`,
@@ -2224,7 +2190,9 @@ fn members_of(analysis: &Analysis, ty: &Type, line: usize) -> Vec<Completion> {
                 .flat_map(|h| h.members.iter().map(home_completion)),
         );
     }
-    let methods = impl_members_of(analysis, ty).chain(bound_members(analysis, ty, line));
+    let methods = analysis
+        .impls_for(ty)
+        .chain(bound_members(analysis, ty, line));
     // An `any P` has `P`'s members, and an impl of `P` that repeats them.
     let mut seen = crate::hash::QuickSet::default();
     out.extend(
@@ -2548,33 +2516,33 @@ fn expected_string_type(
 /// receiver of a `.foo` access (namespaces use it too).
 fn receiver_before_dot(analysis: &Analysis, line: usize, col: usize) -> Option<&TokenInfo> {
     let dot = analysis
-        .tokens
+        .tokens_on(line)
         .iter()
-        .filter(|t| t.line == line && t.text == "." && t.col <= col)
+        .filter(|t| t.text == "." && t.col <= col)
         .max_by_key(|t| t.col)?;
     if let Some(name) = dot.of {
         return analysis.tokens.get(name);
     }
     let recv = analysis
-        .tokens
+        .tokens_on(line)
         .iter()
-        .filter(|t| t.line == line && t.text != "." && t.end_col <= dot.col)
+        .filter(|t| t.text != "." && t.end_col <= dot.col)
         .max_by_key(|t| t.end_col)?;
     Some(recv)
 }
 
 /// The token just before `t` on its line.
 fn token_before<'a>(analysis: &'a Analysis, t: &TokenInfo) -> Option<&'a TokenInfo> {
-    (analysis.tokens.iter())
-        .filter(|u| u.line == t.line && u.end_col <= t.col)
+    (analysis.tokens_on(t.line).iter())
+        .filter(|u| u.end_col <= t.col)
         .max_by_key(|u| u.end_col)
 }
 
 /// The receiver of the `::` the cursor completes after: `x` in `x::|` or
 /// `x::Pa|`.
 fn protocol_link(analysis: &Analysis, line: usize, col: usize) -> Option<&TokenInfo> {
-    let link = (analysis.tokens.iter())
-        .filter(|t| t.line == line && (t.text == "." || t.text == "::") && t.col <= col)
+    let link = (analysis.tokens_on(line).iter())
+        .filter(|t| (t.text == "." || t.text == "::") && t.col <= col)
         .max_by_key(|t| t.col)?;
     (link.text == "::").then(|| token_before(analysis, link))?
 }
@@ -2621,9 +2589,9 @@ fn receiver_protocols(analysis: &Analysis, recv: &TokenInfo, line: usize) -> Vec
 /// the member on ([`Analysis::members`]), or, in a buffer it did not type,
 /// what the receiver's local and its fields say.
 fn resolve_receiver_type(analysis: &Analysis, line: usize, col: usize) -> Option<Type> {
-    let at = |t: &&TokenInfo| t.line == line && (t.col..=t.end_col).contains(&col);
+    let at = |t: &&TokenInfo| (t.col..=t.end_col).contains(&col);
     let read = |t: &TokenInfo| analysis.members.on.get(&(t.line, t.col));
-    if let Some(ty) = analysis.tokens.iter().filter(at).find_map(read) {
+    if let Some(ty) = (analysis.tokens_on(line).iter().filter(at)).find_map(read) {
         return Some(ty.clone());
     }
     let recv = receiver_before_dot(analysis, line, col)?;
@@ -2634,9 +2602,7 @@ fn resolve_receiver_type(analysis: &Analysis, line: usize, col: usize) -> Option
     // recursion ends because each receiver sits left of the one before.
     let outer = resolve_receiver_type(analysis, recv.line, recv.col)?;
     let n = declared_name(&outer)?;
-    (analysis.record_fields.iter())
-        .find(|f| f.of == n && f.completion.label == recv.text)
-        .map(|f| f.ty.clone())
+    (analysis.field_named(n, &recv.text)).map(|f| f.ty.clone())
 }
 
 /// The local binding the identifier `tok` names. The check's record answers
@@ -2648,8 +2614,8 @@ fn local_at<'a>(analysis: &'a Analysis, tok: &TokenInfo) -> Option<&'a LocalBind
         return named.map(|i| &analysis.locals[i]);
     }
     let fn_line = enclosing_fn_line(analysis, tok.line)?;
-    (analysis.locals.iter())
-        .filter(|b| b.fn_line == fn_line && b.name == tok.text && b.line <= tok.line)
+    (analysis.locals_named(fn_line, &tok.text))
+        .filter(|b| b.line <= tok.line)
         .max_by_key(|b| b.line)
 }
 
@@ -4336,15 +4302,15 @@ pub fn inlay_hints(analysis: &Analysis) -> Vec<InlayHint> {
         // move is the last use (`pack(a, g(a))` moves the second `a`), skipping
         // member positions. If the source moved on since the analysis, no hint.
         let Some(tok) = analysis
-            .tokens
+            .tokens_on(at)
             .iter()
-            .filter(|t| t.line == at && t.text == m.name && !is_member_position(analysis, t))
+            .filter(|t| t.text == m.name && !is_member_position(analysis, t))
             .last()
         else {
             continue;
         };
-        let written = (analysis.tokens.iter())
-            .filter(|t| t.line == at && t.end_col <= tok.col)
+        let written = (analysis.tokens_on(at).iter())
+            .filter(|t| t.end_col <= tok.col)
             .last()
             .is_some_and(|t| t.text == "consume");
         if written {
@@ -4456,14 +4422,11 @@ pub struct RefRange {
 /// The test is the preceding token, not a zero-gap column check: `u . age` is
 /// the same member access as `u.age`.
 fn is_member_position(analysis: &Analysis, tok: &TokenInfo) -> bool {
-    let mut prev_dot = false;
-    for t in &analysis.tokens {
-        if t.line == tok.line && t.col == tok.col && t.end_col == tok.end_col {
-            return prev_dot;
-        }
-        prev_dot = t.text == "." && t.line == tok.line;
-    }
-    false
+    let line = analysis.tokens_on(tok.line);
+    let at = line
+        .iter()
+        .position(|t| (t.col, t.end_col) == (tok.col, tok.end_col));
+    at.is_some_and(|i| i > 0 && line[i - 1].text == ".")
 }
 
 /// What an identifier stands for: two that [`target_at`] answers alike are
@@ -4669,9 +4632,7 @@ fn classify_token(analysis: &Analysis, tok: &TokenInfo) -> Option<(SemKind, SemM
             let declaration = b.line == tok.line && b.col == tok.col;
             // The occurrence where an owning value stops being live, a move or a
             // `drop`, is marked so a reader need not infer it.
-            let last_use = !declaration
-                && (analysis.memory.iter())
-                    .any(|m| m.name == b.name && m.line == b.line && m.last_use == Some(tok.line));
+            let last_use = !declaration && analysis.ends_on(b, tok.line);
             let mods = SemMods {
                 declaration,
                 readonly: matches!(

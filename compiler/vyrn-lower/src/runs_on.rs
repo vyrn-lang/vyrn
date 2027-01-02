@@ -13,7 +13,7 @@ use vyrn_frontend::ast::{Expr, FnId, Name as Text, Program, Type};
 use vyrn_frontend::core::{Body, Callee, Ctor, Name, Rhs, St, Target, Use, Val};
 use vyrn_frontend::hash::{QuickMap, QuickSet};
 use vyrn_frontend::prelude::{intrinsic_op, Spec};
-use vyrn_frontend::symbols::RunNote;
+use vyrn_frontend::symbols::FnNote;
 
 /// A `fn` parameter, by its body and its place among the body's `fn` parameters.
 type Taken = (FnId, usize);
@@ -259,7 +259,7 @@ fn parts(t: &Type) -> Vec<&Type> {
 
 /// Where each function of the program's modules runs that a translator gets, or that such a
 /// function calls. A function that runs on the CPU alone has no note.
-pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
+pub fn notes(program: &Program, world: &World) -> Vec<FnNote> {
     let ids = (0..world.fn_rows().len()).map(FnId::nth);
     let bodies: Vec<(FnId, &Body)> = ids.filter_map(|i| Some((i, world.body_at(i)?))).collect();
     let is = |s: &Spec| matches!(s, Spec::Translated | Spec::DeviceTurns);
@@ -454,11 +454,11 @@ pub fn notes(program: &Program, world: &World) -> Vec<RunNote> {
                 let needs: Vec<String> = n.needs.iter().map(|t| format!("`{t}`")).collect();
                 text += &format!(" Needs {}.", needs.join(", "));
             }
-            RunNote {
+            FnNote {
                 name: program.spellings.speech(f.module.as_deref()).name(&f.name),
                 file: f.module.as_ref().map(|m| m.to_string()),
                 line: f.line,
-                on: short.join(", "),
+                title: short.join(", "),
                 why: text,
             }
         })
