@@ -83,8 +83,12 @@ fn a_panic_of_rust_ends_the_program() {
     let program = "import { print } from \"std/io\"\n\
                    extern \"kinds\" fn boom(text: String)\n\
                    fn main() -> Int64 {\n    print(\"before\")\n    boom(\"way\")\n    return 0\n}\n";
-    let says = "error: the Rust function boom panicked at kinds/src/lib.rs:";
-    for said in ends(&placed("rustlib-panic", program), says) {
+    let file = Path::new("kinds").join("src").join("lib.rs");
+    let says = format!(
+        "error: the Rust function boom panicked at {}:",
+        file.display()
+    );
+    for said in ends(&placed("rustlib-panic", program), &says) {
         assert!(said.ends_with(": no way (main.vyrn:2)\n"), "{said}");
         assert_eq!(said.lines().count(), 1, "{said}");
     }
