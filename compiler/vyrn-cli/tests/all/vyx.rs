@@ -2877,3 +2877,31 @@ fn a_reference_to_a_character_is_refused_where_it_stands() {
         assert!(out.contains(says), "{markup}:\n{out}");
     }
 }
+
+/// A quote ends the text of an attribute. In code a backslash keeps one, as in Vyrn.
+#[test]
+fn a_backslash_in_the_text_of_an_attribute_is_a_backslash() {
+    for (markup, says) in [
+        (r#"<input value="C:\"/>"#, r#"<input value="C:\">"#),
+        (
+            r#"<p title='\' id="a\b">x</p>"#,
+            r#"<p title="\" id="a\b">x</p>"#,
+        ),
+        (
+            r#"<div><template title="\">a</template></div>"#,
+            r#"<div><template title="\">a</template></div>"#,
+        ),
+        (
+            r#"<p :title='"a \" > </template>"'>x</p>"#,
+            r#"<p title="a &quot; > </template>">x</p>"#,
+        ),
+        (
+            r#"<p title="say \"hi\"">x</p>"#,
+            "Widget.vyx:2:1: an attribute name is expected here",
+        ),
+    ] {
+        let (ok, out) = html_of("slash", &format!("<template>\n{markup}\n</template>\n"));
+        assert_eq!(ok, says.starts_with('<'), "{markup}:\n{out}");
+        assert!(out.contains(says), "{markup}:\n{out}");
+    }
+}
