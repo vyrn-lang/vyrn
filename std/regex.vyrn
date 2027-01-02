@@ -3001,7 +3001,7 @@ impl Captures {
         if k == 0 {
             return Some(self.whole)
         }
-        if k < 1 || 2 * k > self.spans.length {
+        if k < 1 || k > self.spans.length / 2 {
             return None
         }
         let at = self.spans[2 * k - 2]
@@ -3729,6 +3729,17 @@ test "the groups of a long match are those of its last turns" {
         let spans = ["0..4001", "4000..4001", "4000..4001", "3999..4000", "none", "none"]
         for k in 0..spans.length {
             assertEq(spanText(c.group(k)), spans[k])
+        }
+    } else {
+        panic("no match")
+    }
+}
+
+test "a group of any number answers" {
+    if let Some(c) = rxOf("(a)").captures("a") {
+        assertEq(spanText(c.group(1)), "0..1")
+        for k in [-9223372036854775807, -1, 2, 4611686018427387905, 9223372036854775807] {
+            assertEq(spanText(c.group(k)), "none")
         }
     } else {
         panic("no match")
