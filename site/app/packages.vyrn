@@ -412,7 +412,7 @@ test "the export scan reads the names the source declares" {
     assertEq(exportName("export impl Show for Book {"), "")
     assertEq(exportName("export to \"./editor\" fn helper() -> Int64 {"), "")
     assertEq(exportName("export type to = Int64"), "to")
-    assertEq(exportNames("examples/shelf/shared/wire.vyrn").length, 14)
+    assertEq(exportNames("examples/shelf/shared/wire.vyrn").length, 15)
     assertEq(exportNames("examples/leak/shared/format.vyrn").length, 2)
     assertEq(exportNames("nope/nothing.vyrn").length, 0)
     let mut files = 0
