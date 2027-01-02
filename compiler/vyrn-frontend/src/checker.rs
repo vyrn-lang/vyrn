@@ -2483,11 +2483,12 @@ struct Checker<'a> {
     /// typed to pick the callee and stands in the arguments too, and typing it twice
     /// at every link would double the work of a chain with its length.
     received: RefCell<Vec<(NodeId, Type)>>,
-    /// The serial [`Checker::rename_apart`] gives the next instantiation.
+    /// The serial [`Checker::rename_apart`] gives the next instantiation of the body
+    /// ([`Checker::reading`]).
     fresh: std::cell::Cell<u32>,
     /// The bounds of each renamed-apart constructor parameter of a call:
     /// inference takes an argument's hole from the impl of one of them.
-    /// Fresh names are never reused, so an entry is never stale.
+    /// A body reuses no fresh name, and the next one starts with none of these.
     ctor_bounds: RefCell<QuickMap<String, Vec<String>>>,
     /// The per-body reuse, on the loading thread's checker when the host
     /// rechecks per function ([`Cx::record_reads`]).
@@ -12140,9 +12141,12 @@ impl<'a> Checker<'a> {
         None
     }
 
-    /// Makes `body` the reader of every lookup until the next call, when the
-    /// check records read rows ([`Cx::record_reads`]).
+    /// Starts on `body`: the reader of every lookup until the next call, when the
+    /// check records read rows ([`Cx::record_reads`]). Its fresh names count from
+    /// 0, so its record is the same whatever bodies this checker typed before.
     fn reading(&self, body: SourceBody) {
+        self.fresh.set(0);
+        self.ctor_bounds.borrow_mut().clear();
         self.reader.set(self.record_reads.then_some(body));
     }
 
@@ -13330,6 +13334,24 @@ mod tests {
         let src = "fn id<T>(x: T) -> T { return x; } \
                    fn main() -> Int64 { print(id(\"hi\")); return id(5); }";
         assert!(check_src(src).is_ok());
+    }
+
+    /// A worker types several bodies with one checker, and which ones is up to the
+    /// scheduler.
+    #[test]
+    fn a_refusal_does_not_depend_on_the_bodies_before_it() {
+        let refused = "type G<T> = { width: fn(T) -> Int64 } \
+                       fn w(s: String) -> Int64 { return 1 } \
+                       fn main() -> Int64 { let g = G { width: w } return 0 }";
+        // The heaviest body is the first.
+        let before = "fn id<T>(x: T) -> T { return x } \
+                      fn sum() -> Int64 { return id(1) + id(2) + id(3) + id(4) + id(5) } ";
+        let rule = |src: &str| {
+            let program = parse(lex(src).unwrap()).unwrap();
+            let all = check_accum_inner(&program, false, 0, None).0;
+            format!("{:?}", all.first().map(|d| &d.rule))
+        };
+        assert_eq!(rule(refused), rule(&format!("{before}{refused}")));
     }
 
     #[test]
