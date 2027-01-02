@@ -127,6 +127,10 @@ impl CommandError {
 /// 256 MiB to one of its outputs, which is killed. A `race` or `timeout`
 /// that cancels the wait kills the program. It kills that one alone: a program
 /// it started runs on, and nobody reads what that one writes.
+///
+/// The wait also lasts until no program holds the two outputs. So a program left in
+/// the background holds it up, unless its own outputs lead elsewhere:
+/// `server > log 2>&1 &`.
 export fn runCommand(c: Command) -> Result<CommandOutput, CommandError> {
     let mut head = field("run") + field(c.program) + field(c.folder ?? "")
     let mut input: Array<UInt8> = []
