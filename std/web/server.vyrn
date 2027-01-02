@@ -54,7 +54,7 @@
 /// A program that calls `serve` needs the `socket` and `process` capabilities,
 /// which a page's artifact lacks.
 
-import { isNone } from "std/option"
+import { isNone, isSome } from "std/option"
 import { Duration } from "std/time/duration"
 import { Handle, Slots } from "std/collections/slots"
 import { args } from "std/env"
@@ -775,6 +775,11 @@ fn respond(
     requests = requests + 1
     let id = requests
     held[h].request = id
+    let mut given = req
+    if servers[s].tail != "" {
+        // The tail is plain text, and nothing stands after a body that has a coding.
+        given.headers.remove("accept-encoding")
+    }
     asked[h.slot] = Some(Asked {
         line: line,
         bare: bare,
@@ -784,7 +789,7 @@ fn respond(
     })
     handles(h, id)
     let run = servers[s].run.copy()
-    let r = await run(req)
+    let r = await run(given)
     let Some(mine) = takeAsked(h) else {
         return None
     }
@@ -834,10 +839,10 @@ fn isHtml(kind: String) -> Bool {
     return kind.startsWith("text/html")
 }
 
-/// `r` with `tail` after its body if it is an HTML page. It loses its
-/// validators then: they name the page without the tail.
+/// `r` with `tail` after its body if it is an HTML page whose body has no coding. It loses
+/// its validators then: they name the page without the tail.
 fn tailed(r: consume Response, tail: String) -> Response {
-    if tail == "" || !isHtml(r.contentType) {
+    if tail == "" || !isHtml(r.contentType) || isSome(r.header("content-encoding")) {
         return r
     }
     let mut out = r

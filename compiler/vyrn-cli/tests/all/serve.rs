@@ -1346,8 +1346,9 @@ fn request_raw(port: u16, raw: &str) -> (String, String) {
     let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
     stream.write_all(raw.as_bytes()).expect("write request");
     stream.flush().ok();
-    let mut resp = String::new();
-    stream.read_to_string(&mut resp).expect("read response");
+    let mut resp = Vec::new();
+    stream.read_to_end(&mut resp).expect("read response");
+    let resp = String::from_utf8_lossy(&resp).into_owned();
     let status = resp.lines().next().unwrap_or("").to_string();
     (status, resp)
 }
@@ -2173,6 +2174,41 @@ fn dev_serves_the_request_after_an_edit_from_the_new_build() {
     let (status, body) = get(d.server.port, "/");
     assert_eq!(status, "HTTP/1.1 200 OK");
     assert!(body.starts_with("<p>two</p>"), "{body}");
+}
+
+/// The page that `dev` shows has its reload script after the body and no coding, though the
+/// browser takes one. A body that a handler codes unasked goes out as it is.
+#[test]
+fn dev_reloads_a_page_that_the_program_compresses() {
+    let d = start_dev_on(
+        r#"import { Request, Response } from "std/http"
+import { compressed } from "std/web/compressed"
+
+fn handle(req: Request) -> Response {
+    let page = Response.text(200, "text/html", "<p>".repeat(1000))
+    if req.path == "/coded" {
+        return page.with("Content-Encoding", "br")
+    }
+    return compressed(req, page)
+}
+"#,
+    );
+    let ask = |path: &str| {
+        let (_, raw) = request_raw(
+            d.server.port,
+            &format!(
+                "GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\
+                 Accept-Encoding: gzip, br\r\n\r\n"
+            ),
+        );
+        raw
+    };
+    let page = ask("/");
+    assert!(!page.contains("Content-Encoding"), "{page}");
+    assert!(page.contains("<p><script>"), "{page}");
+    let coded = ask("/coded");
+    assert!(coded.contains("Content-Encoding: br"), "{coded}");
+    assert!(coded.ends_with("<p>"), "{coded}");
 }
 
 #[test]
