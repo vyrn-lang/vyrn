@@ -5949,6 +5949,9 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
         if let Stmt::Assign { name, .. } | Stmt::Store { name, .. } | Stmt::Drop { name, .. } = s {
             self.0.push(name);
         }
+        if let Stmt::Region { .. } = s {
+            self.0.push(crate::loader::REGION);
+        }
     }
 
     fn expr(&mut self, e: &'a Expr, _: &std::collections::HashSet<String>) -> bool {
@@ -5969,6 +5972,9 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
             Expr::Field { field, .. } => self.0.push(field),
             Expr::MapLit { .. } => self.0.push(Intrinsic::Map.name()),
             Expr::Float(..) => self.0.push("Float64"),
+            Expr::Binary {
+                op: BinOp::Match, ..
+            } => self.0.push(crate::gen::REGEX_ISLAND),
             _ => {}
         }
         true
@@ -5976,7 +5982,7 @@ impl<'a> AstVisit<'a> for Spelled<'a, '_> {
 }
 
 /// Pushes onto `out` every name `b` spells as a callee, a variable, a field or
-/// a store target, and the type of a map or a float literal. A local and a
+/// a store target, the type of a map or a float literal, `=~` and `region`. A local and a
 /// field count too, so the names hold every function and module state `b`
 /// reaches, before the link or after it: a namespace member `ns.f` is a field
 /// until the link resolves it.

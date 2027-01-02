@@ -40,7 +40,7 @@ A program crosses to its host in three places.
 | The `vyrn` import namespace | `extern fn` declarations. `export extern fn` functions go the other way, as module exports. |
 | The `vyrn_gen` imports (`read`, `fetch`) | A `gen fn` running in the compiler reads files through the loader instead of WASI. An ordinary build lowers these to `unreachable` and removes their callers. |
 
-`vyrn run` executes the module under an embedded wasmtime. `vyrn build` translates the same module to C with `wasm2c` and compiles it with `clang`, so a native binary is the same program. In a browser, `web/wasi-min.js` supplies the WASI imports and `web/vyrn-dom.js` applies view patches.
+`vyrn run` executes the module under an embedded wasmtime. `vyrn build` writes the machine code of the same module, so a native binary is the same program. In a browser, `web/wasi-min.js` supplies the WASI imports and `web/vyrn-dom.js` applies view patches.
 
 ## Unsigned integers hold bits; Int64 counts
 

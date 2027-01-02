@@ -2226,6 +2226,10 @@ fn main() -> Int64 {
                     include_str!("../../../std/runtime/memory.vyrn").to_string(),
                 ),
                 (
+                    "std/runtime/address.vyrn".to_string(),
+                    include_str!("../../../std/runtime/address.vyrn").to_string(),
+                ),
+                (
                     "std/text.vyrn".to_string(),
                     include_str!("../../../std/text.vyrn").to_string(),
                 ),

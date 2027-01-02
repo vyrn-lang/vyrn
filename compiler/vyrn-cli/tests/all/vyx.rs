@@ -1471,7 +1471,7 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
     // `wasm/` directory is the compiled engine's store, not a generation, the
     // build mark says when the build last ran, and an `interface-`, `rows-`,
     // `closed-` or `proof-` entry is a std module's interface, rows or closed
-    // functions, or a proof's answer.
+    // functions, or a proof's answer. `pack-` holds the interfaces once more.
     let stamp = |cache: &Path| -> Vec<(String, std::time::SystemTime)> {
         let mut v: Vec<_> = std::fs::read_dir(common::build_cache(cache))
             .unwrap()
@@ -1484,6 +1484,7 @@ fn an_unchanged_rebuild_regenerates_no_provider() {
                         && !name.starts_with("rows-")
                         && !name.starts_with("closed-")
                         && !name.starts_with("proof-")
+                        && !name.starts_with("pack-")
                 })
             })
             .map(|e| {

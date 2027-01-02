@@ -28,7 +28,7 @@ pub enum Width {
 }
 
 impl Width {
-    /// The width of the integer that `std/runtime/memory` declares its `Addr` as. A table
+    /// The width of the integer that `std/runtime/address` declares its `Addr` as. A table
     /// without it belongs to no program that has an address.
     pub fn of(types: &dyn Decls) -> Width {
         match types.decl(ADDR).map(|d| &d.base) {
@@ -57,9 +57,9 @@ impl Width {
     }
 }
 
-/// `std/runtime/memory`'s `Addr` as a linked program names it: `loader::MEM_PREFIX` is
+/// `std/runtime/address`'s `Addr` as a linked program names it: `loader::ADDRESS_PREFIX` is
 /// reserved, so no other declaration has the name.
-const ADDR: &str = "mem$Addr";
+const ADDR: &str = "address$Addr";
 
 /// One machine scalar: what a load, a store or a call boundary moves.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

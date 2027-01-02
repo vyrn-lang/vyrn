@@ -1,0 +1,9 @@
+/// `std/runtime/address` in a program for the machine, whose addresses have 64 bits.
+
+export module to "std/runtime", "std/runtime/memory", "std/task", "std/parallel", "std/allocators", "std/parallel/turns"
+
+/// An address: 64 bits.
+export type Addr = Int64
+
+/// The bits of an `Addr` as a number that is never negative.
+export type UAddr = UInt64

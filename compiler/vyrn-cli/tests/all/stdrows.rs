@@ -199,12 +199,22 @@ fn a_damaged_entry_reads_as_a_miss_and_is_written_again() {
         for name in &names {
             std::fs::write(t.entry(name), "interface1 0000\n1\n").expect("damage");
         }
+        // It holds the interfaces once more, and would answer for the damaged files.
+        std::fs::remove_file(t.entry("pack-interfaces")).expect("remove");
         assert_eq!(t.check(false), first);
         let again = (names.iter())
             .filter(|name| std::fs::read_to_string(t.entry(name)).expect("read").len() > 32)
             .count();
         assert!(again > 0, "no damaged {kind} entry was written again");
     }
+    // The file that holds every interface, with one of them changed in place.
+    let pack = t.entry("pack-interfaces");
+    let text = std::fs::read_to_string(&pack).expect("read");
+    std::fs::write(&pack, text.replace(" sleep\n", " sloop\n")).expect("damage");
+    assert_eq!(t.check(false), first);
+    let again = std::fs::read_to_string(&pack).expect("read");
+    assert_eq!(text.len(), again.len());
+    assert!(again.contains(" sleep\n") && !again.contains(" sloop\n"));
 }
 
 #[test]
