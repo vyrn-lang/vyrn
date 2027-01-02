@@ -26,7 +26,7 @@ import { Area, Canvas, Color } from "std/graphics/draw"
 import { Font } from "std/graphics/font"
 import { readFileBytes } from "std/files"
 import { Device, Gpu } from "std/gpu"
-import { Html } from "std/html"
+import { El, Html, Key, attr, el, keyed, text } from "std/html"
 import { printError } from "std/io"
 import { Cpu, Kernels } from "std/gpu/kernels"
 import {
@@ -129,6 +129,8 @@ export type AppPage = {
     y: Float64,
     edit: Edit,
     written: Map<String, String>,
+    /// The names that `marked` gives the elements of the view, by their paths.
+    marks: Map<String, String>,
     pictures: Map<String, Png>,
     sized: Map<String, Png>,
     menu: Option<Menu>,
@@ -165,6 +167,92 @@ fn pressedWith(with: Modifiers) -> Array<(String, String)> {
         out.push(("shiftKey", "true"))
     }
     return out
+}
+
+/// Names each element of a list with keys by its key and its tag, or by its place among those
+/// without a key, as a browser pairs the elements of two views. `marks` gains the names of those
+/// below `h`, by their paths. `h` stands at `path`, and its own name is `around`.
+fn marked(h: Html, path: String, around: String, marks: modify Map<String, String>) {
+    let El(_, _, kids) = h else { return }
+    let keys = kids.map(k -> keyOf(k))
+    let listed = keys.any(k -> k != None)
+    let mut seen: Map<String, Int64> = [:]
+    let mut loose = 0
+    for i in 0..kids.length {
+        let at = if path == "" { "\{i}" } else { "\{path}.\{i}" }
+        let mut name = if around == "" { "\{i}" } else { "\{around}.\{i}" }
+        if listed {
+            if let Some(key) = keys[i] {
+                // A key that stands twice names the first, then the second.
+                let nth = seen[key] ?? 0
+                seen[key.copy()] = nth + 1
+                name = "\{around}/\{nth} \{key.byteLength}:\{key}"
+            } else {
+                name = "\{around}/\{loose}"
+                loose += 1
+            }
+            if let El(tag, _, _) = kids[i] {
+                name = "\{name} \{tag}"
+                marks[at.copy()] = name.copy()
+            }
+        }
+        marked(kids[i], at, name, marks)
+    }
+}
+
+fn keyOf(h: Html) -> Option<String> {
+    let El(_, attrs, _) = h else { return None }
+    for a in attrs {
+        if let Key(k) = a {
+            return Some(k.copy())
+        }
+    }
+    return None
+}
+
+/// The path of the element that stood at `path` in the view whose names are `before`. `now` has
+/// the path of each name in the next view. It is `None` if that view left the element out.
+fn follows(
+    path: String,
+    before: Map<String, String>,
+    now: Map<String, String>,
+) -> Option<String> {
+    let mut end = path.byteLength
+    while end > 0 {
+        if let Some(name) = before[part(path, 0, end)] {
+            let Some(to) = now[name] else { return None }
+            return Some(to + part(path, end, path.byteLength))
+        }
+        end -= 1
+        while end > 0 && path.bytes()[end] != '.' {
+            end -= 1
+        }
+    }
+    return Some(path.copy())
+}
+
+fn pathOf(name: String) -> Array<Int64> {
+    return if name == "" { [] } else { name.split(".").map(n -> Int64.parse(n) ?? 0) }
+}
+
+/// [`follows`] for child indexes.
+fn led(
+    path: Option<Array<Int64>>,
+    before: Map<String, String>,
+    now: Map<String, String>,
+) -> Option<Array<Int64>> {
+    let Some(p) = path else { return None }
+    let Some(to) = follows(pathName(p), before, now) else { return None }
+    return Some(pathOf(to))
+}
+
+/// Whether `h` has a field where `path` leads from its place `from` on.
+fn hasField(h: Html, path: Array<Int64>, from: Int64) -> Bool {
+    let El(tag, _, kids) = h else { return false }
+    if from == path.length {
+        return tag =~ "input|select|textarea"
+    }
+    return path[from] < kids.length && hasField(kids[path[from]], path, from + 1)
 }
 
 fn part(text: String, from: Int64, to: Int64) -> String { return text.slice(from, to) ?? "" }
@@ -293,6 +381,7 @@ impl AppPage {
             y: -1.0,
             edit: untouched(),
             written: [:],
+            marks: [:],
             pictures: [:],
             sized: [:],
             menu: None,
@@ -343,6 +432,7 @@ impl AppPage {
 
     /// Places `view`. Call it with a new view after each thing the user did.
     fn show(modify self, view: consume Html) {
+        self.carry(view)
         self.place(view)
         // What stood under the pointer may have moved.
         let over = self.under()
@@ -378,6 +468,42 @@ impl AppPage {
                     self.edit.caret = self.edit.value.byteLength
                     self.edit.anchor = self.edit.caret
                 }
+            }
+        }
+    }
+
+    /// Takes what the user did to each element to where `view` has it.
+    fn carry(modify self, view: Html) {
+        let before = self.marks.copy()
+        self.marks = [:]
+        marked(view, "", "", self.marks)
+        let mut now: Map<String, String> = [:]
+        for path in self.marks.keys() {
+            now[(self.marks[path] ?? "").copy()] = path.copy()
+        }
+        let mut written: Map<String, String> = [:]
+        for path in self.written.keys() {
+            if let Some(to) = follows(path, before, now) {
+                if hasField(view, pathOf(to), 0) {
+                    written[to] = (self.written[path] ?? "").copy()
+                }
+            }
+        }
+        self.written = written
+        let mut scrolled: Map<String, Float64> = [:]
+        for path in self.layout.scrolled.keys() {
+            if let Some(to) = follows(path, before, now) {
+                scrolled[to] = self.layout.scrolled[path] ?? 0.0
+            }
+        }
+        self.layout.scrolled = scrolled
+        self.focus = led(self.focus, before, now)
+        self.over = led(self.over, before, now)
+        self.held = led(self.held, before, now)
+        if let Some(menu) = self.menu.copy() {
+            self.menu = None
+            if let Some(path) = led(Some(menu.path.copy()), before, now) {
+                self.menu = Some(Menu { path: path, at: menu.at, first: menu.first })
             }
         }
     }
@@ -1962,3 +2088,94 @@ test "an event is written as a page's is" {
 }
 
 test "what the usual rules ask for is there" { assertEq("\{Sheet.read([usual()]).refused}", "[]") }
+
+/// An app's font whose every character is half an em wide and has no ink.
+fn blankFont() -> Array<AppFont> {
+    // Words of 16 bits.
+    let mut head: Array<Int64> = []
+    let mut hhea: Array<Int64> = []
+    for i in 0..27 {
+        head.push(if i == 9 { 1000 } else { 0 })
+    }
+    for i in 0..18 {
+        hhea.push(match i {
+            2 => 800,
+            3 => 65336,
+            17 => 1,
+            _ => 0,
+        })
+    }
+    let tables = [
+        ("head", head),
+        ("hhea", hhea),
+        ("maxp", [0, 0, 1]),
+        ("hmtx", [500, 0]),
+        ("loca", [0, 0]),
+        ("glyf", [0]),
+        ("cmap", [0, 1, 3, 10, 0, 12, 12, 0, 0, 28, 0, 0, 0, 1, 0, 0, 16, 65535, 0, 0]),
+    ]
+    let mut out: Array<UInt8> = [0, 1, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0]
+    let mut body: Array<UInt8> = []
+    for (name, words) in tables {
+        let at = 12 + tables.length * 16 + body.length
+        for b in name.bytes() {
+            out.push(b)
+        }
+        for n in [0, 0, 0, 0, 0, 0, at >> 8, at & 255, 0, 0, 0, words.length * 2] {
+            out.push(UInt8(n))
+        }
+        for w in words {
+            body.push(UInt8(w >> 8))
+            body.push(UInt8(w & 255))
+        }
+    }
+    for b in body {
+        out.push(b)
+    }
+    let Some(font) = Font.read(out) else { return [] }
+    return [AppFont { family: "", weight: 400, font: font }]
+}
+
+/// A page with no rules of its own, 200 by 100 units.
+fn blankPage() -> AppPage {
+    let mut page = AppPage.of([], blankFont())
+    page.resize(200.0, 100.0)
+    return page
+}
+
+/// A form with a field for each of `names`, by which each is keyed, after a heading.
+fn fields(names: Array<String>) -> Html {
+    let mut out = [el("h1", [], [text("\{names.length} people")])]
+    for n in names {
+        out.push(keyed(n.copy(), el("input", [attr("name", n.copy())], [])))
+    }
+    return el("form", [], out)
+}
+
+/// What each field of `page` holds, `*` after the one with the focus.
+fn filled(page: AppPage) -> String {
+    let mut out: Array<String> = []
+    for b in 0..page.layout.boxes.length {
+        if page.layout.boxes[b].tag == "input" {
+            let mark = if page.focus == Some(page.layout.boxes[b].path.copy()) { "*" } else { "" }
+            out.push("\{page.attribute(b, "name") ?? ""}=\{page.valueOf(b)}\{mark}")
+        }
+    }
+    return String.join(out, " ")
+}
+
+test "a field keeps its text and the focus by its key" {
+    let mut page = blankPage()
+    page.show(fields(["Ann", "Bob"]))
+    page.key("Tab")
+    page.write("for Ann")
+    page.show(fields(["Zoe", "Ann", "Bob"]))
+    page.write("!")
+    assertEq(filled(page), "Zoe= Ann=for Ann!* Bob=")
+    page.show(fields(["Bob", "Ann"]))
+    assertEq(filled(page), "Bob= Ann=for Ann!*")
+    page.show(fields(["Bob", "Zoe"]))
+    assertEq(filled(page), "Bob= Zoe=")
+    page.show(fields(["Bob", "Ann"]))
+    assertEq(filled(page), "Bob= Ann=")
+}
