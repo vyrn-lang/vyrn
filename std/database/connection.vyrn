@@ -15,13 +15,13 @@ import { TlsConnection } from "std/tls"
 /// A connection to a server, which may be encrypted after its first messages.
 export to "std/database/postgres", "std/database/mysql", "std/database/pool", "std/database/redis" protocol Wire: Socket {
     /// Speaks TLS from here, as `TlsConnection.over` does.
-    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError>
+    fn encrypted(consume self, host: String, roots: Option<String>) -> Result<any Wire, NetError>
 
     fn isEncrypted(self) -> Bool
 }
 
 impl Wire for Connection {
-    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError> {
+    fn encrypted(consume self, host: String, roots: Option<String>) -> Result<any Wire, NetError> {
         return Ok(await TlsConnection.over(self, host, roots)?)
     }
 
@@ -31,7 +31,7 @@ impl Wire for Connection {
 }
 
 impl Wire for TlsConnection {
-    fn encrypted(consume self, host: String, roots: String) -> Result<any Wire, NetError> {
+    fn encrypted(consume self, host: String, roots: Option<String>) -> Result<any Wire, NetError> {
         return Ok(self)
     }
 
@@ -213,7 +213,7 @@ export to "std/database/postgres", "std/database/mysql", "std/database/pool", "s
     export password: String,
     export database: String,
     export encrypted: Encrypted,
-    export roots: String,
+    export roots: Option<String>,
 }
 
 /// A connection to a server. `known` is the number of the prepared statement of

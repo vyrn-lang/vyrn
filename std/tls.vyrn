@@ -30,10 +30,10 @@
 /// capability, which a page's artifact lacks.
 
 import { Duration } from "std/time/duration"
+import { assertEq } from "std/assert"
 import {
-    Connection, ConnectionClosed, Directions, Input, NetError, Output, ReadLimit, Socket, askSocket,
-    netReply, readAll,
-    takeSocket,
+    Connection, ConnectionClosed, Directions, Input, Listener, NetError, NotTrusted, Output,
+    ReadLimit, Socket, askSocket, netReply, readAll, takeSocket,
 } from "std/sockets"
 import {
     Fields, field, fieldBytes, fieldText, noFields, packed, unpacked,
@@ -202,16 +202,27 @@ impl TlsConnection {
         host: String,
         port: Int64 where 0 <= value <= 65535,
     ) -> Result<TlsConnection, NetError> {
-        return await TlsConnection.over(await Connection.open(host, port)?, host, "")
+        return await TlsConnection.over(await Connection.open(host, port)?, host)
     }
 
     /// Speaks TLS on `c` from here. The certificate has to name `host` and lead
     /// to one of the PEM certificates `roots`, or to a public authority's root
-    /// if `roots` is "". `NotTrusted` if it does not.
-    fn over(c: consume Connection, host: String, roots: String) -> Result<TlsConnection, NetError> {
+    /// if there are no `roots`. `NotTrusted` if it does not, or if `roots` holds
+    /// no certificate. A server's certificate that signed itself is refused as
+    /// its own root: sign it with an authority of your own, and pass that one's.
+    fn over(
+        c: consume Connection,
+        host: String,
+        roots: Option<String> = None,
+    ) -> Result<TlsConnection, NetError> {
+        // The host takes "" for the public authorities, and a file that is
+        // missing may not widen the trust to them.
+        if let Some("") = roots {
+            return Err(NotTrusted { why: "the roots are no PEM certificates" })
+        }
         let at = c.peerHost.copy()
         let port = c.peerPort
-        let made = netReply(await askTls(field("client") + field(host), bytes(roots)))?
+        let made = netReply(await askTls(field("client") + field(host), bytes(roots ?? "")))?
         let session = Int64.parse(fieldText(made, 1)) ?? 0
         let t = TlsConnection {
             channel: Channel { session: session, socket: takeSocket(c), side: 0 },
@@ -296,4 +307,28 @@ impl Output for TlsOutput {
     fn write(self, b: Array<UInt8>) -> Result<Bool, NetError> {
         return await writeTls(self.channel, b)
     }
+}
+
+fn refusal(port: Int64, roots: Option<String>) -> Result<TlsConnection, NetError> {
+    return await TlsConnection.over(await Connection.open("127.0.0.1", port)?, "localhost", roots)
+}
+
+/// Why a server that never answers is not trusted, or "" if it is waited for.
+fn mistrust(port: Int64, roots: Option<String>) -> String {
+    let r = await timeout(Duration.seconds(1), fork refusal(port, roots.copy()))
+    if let Some(Err(NotTrusted(why))) = r {
+        return why.copy()
+    }
+    return ""
+}
+
+test "roots that hold no certificate trust nobody" {
+    if let Ok(l) = await Listener.open("127.0.0.1", 0) {
+        // A file that is missing may not stand for the public authorities.
+        assertEq(await mistrust(l.port, Some("")), "the roots are no PEM certificates")
+        assertEq(await mistrust(l.port, Some("ca.pem")), "the roots are no PEM certificates")
+        assertEq(await mistrust(l.port, None), "")
+        return
+    }
+    assertEq("no port", "")
 }

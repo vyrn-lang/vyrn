@@ -312,7 +312,7 @@ fn held<T>(r: consume Result<T, Fault>) -> Result<T, RedisError> {
 }
 
 /// The `Place` that an address names, or why it names none.
-fn placed(address: String, roots: String) -> Result<Place, String> {
+fn placed(address: String, roots: Option<String>) -> Result<Place, String> {
     let a = parseAddress(address, ["redis", "rediss", "redis+unix"])?
     let bySocket = a.scheme == "redis+unix"
     let asked = match a.asks["db"] {
@@ -536,7 +536,11 @@ impl Redis {
     /// `rediss://` encrypts, and the server's certificate has to name the host
     /// and lead to a public authority or to one of the PEM certificates
     /// `roots`. `redis+unix:///run/redis.sock?db=1` names a Unix socket.
-    fn at(address: String, most: Int64 where value >= 1 = 10, roots: String = "") -> Redis {
+    fn at(
+        address: String,
+        most: Int64 where value >= 1 = 10,
+        roots: Option<String> = None,
+    ) -> Redis {
         lanes.push(Lane { out: [], asks: [], busy: false })
         return Redis { pool: newPool(placed(address, roots), most), lane: lanes.length - 1 }
     }
@@ -763,7 +767,7 @@ fn shown(r: Result<RedisReply, RedisError>) -> String {
 }
 
 fn place(address: String) -> String {
-    return match placed(address, "") {
+    return match placed(address, None) {
         Ok(p) => "\{p.host} \{p.port} \{p.user} \{p.password} \{p.database} \{p.encrypted}",
         Err(why) => why.copy(),
     }
