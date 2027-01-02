@@ -1891,7 +1891,8 @@ impl<'a> Build<'a> {
                 self.at -= 1;
                 let mut f = self.extern_function(false);
                 f.doc = doc;
-                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, &f.name)));
+                let callee = crate::foreign::Callee::Function(f.name.to_string());
+                f.foreign = Some(Box::new(crate::foreign::Foreign::new(library, callee)));
                 program.functions.push(f);
             }
             _ if self.at_word("extern") => {

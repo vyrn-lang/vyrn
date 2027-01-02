@@ -7,8 +7,8 @@
 //!
 //! [`expand`] rewrites each foreign function a module declares. The bodiless
 //! function that crosses takes only scalars, byte blocks and arrays, and
-//! [`Foreign`] says what each stands for in C; the module that
-//! builds the library (`std/foreign`) writes the C that calls it from that. A Vyrn function stands around that one
+//! [`Foreign`] says what each stands for; the module that
+//! builds the library (`std/foreign`) writes the code that calls it from that. A Vyrn function stands around that one
 //! and has the signature as written, such as one with `Option<Statement>`; the
 //! module's calls reach it.
 
@@ -22,12 +22,15 @@ use crate::rules::refuse;
 /// The field of a foreign type: the pointer, never 0.
 const ADDRESS: &str = "c$address";
 
-/// The library of `std/c/vyrn.json` that says how
-/// `std/runtime/c` reads the text a library hands back.
+/// The library of `std/c/vyrn.json` with which
+/// `std/runtime/foreign` takes what another library hands back.
 pub const HOST: &str = "vyrn";
 
 /// The module the functions [`expand`] writes call.
-pub const SPEC: &str = "std/runtime/c";
+pub const SPEC: &str = "std/runtime/foreign";
+
+/// The type of [`SPEC`] that says where a text or an array of a library stands.
+const KEPT: &str = "Kept";
 
 /// What ends the name of the function that crosses. The one around it has the
 /// name the program wrote.
@@ -43,44 +46,106 @@ pub fn spoken(name: &str) -> &str {
 pub struct Foreign {
     /// The key under `libraries` in `vyrn.json`.
     pub library: String,
-    /// The function's name in C.
-    pub symbol: String,
-    /// What each parameter stands for in C.
+    /// What it calls there.
+    pub callee: Callee,
+    /// What each parameter stands for.
     pub args: Vec<Form>,
-    pub ret: Form,
+    pub ret: Answer,
 }
 
-/// How a value that crosses reads in C.
+/// What a call of a library reaches.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Callee {
+    Function(String),
+    /// The function `name` of the type `of`.
+    Member {
+        of: String,
+        name: String,
+    },
+    /// What ends a value of this type.
+    Release(String),
+}
+
+/// How a value that crosses reads in the library.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
-    /// No value.
-    Nothing,
     /// A scalar.
     Value,
-    /// A String as a NUL-terminated copy, or a result that is one.
+    /// A String.
     Text,
-    /// Bytes that end in a NUL, or none for NULL.
+    /// Two parameters: 1 for the `Some` of a String, and the text.
     MaybeText,
+    /// Two parameters: 1 for the `Some` of a scalar, and the scalar.
+    MaybeValue,
+    /// The second parameter of the two.
+    Rest,
     /// An array of scalars, or of this record: the address of its elements, then how many.
     Elements { writes: bool, of: Option<String> },
     /// An array of one element, a scalar or this record: its address.
     Out(Option<String>),
-    /// This record by value: an array of one. As a result, the array is the last parameter.
+    /// This record by value: an array of one.
     Record(String),
-    /// A pointer to this foreign type, as an `Int64`.
+    /// A pointer to a foreign type, as an `Int64`.
+    Pointer(Pointer),
+    /// An array of one pointer to this foreign type: its address. With `maybe`, it may be NULL.
+    PointerOut { of: String, maybe: bool },
+}
+
+/// A pointer to the foreign type `of` that a program hands over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pointer {
+    pub of: String,
+    /// It may be NULL.
+    pub maybe: bool,
+    /// The library may change the value behind it.
+    pub writes: bool,
+    /// The value is the library's from now on.
+    pub given: bool,
+}
+
+/// What a library answers. `Maybe` and `Either` answer an `Int64`, 1 for the success. Each [`Back`]
+/// they hold, and the one of `Always` where it is no scalar and no pointer, is written to an array
+/// of one that stands after the arguments, a [`Back::Nothing`] to none.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Answer {
+    Always(Back),
+    Maybe(Back),
+    Either(Back, Back),
+}
+
+/// A value that a library hands back.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Back {
+    Nothing,
+    Value,
+    /// A pointer to this foreign type.
     Pointer(String),
-    /// An array of one pointer to this foreign type: its address.
-    PointerOut(String),
+    Record(String),
+    Text,
+    /// An array of scalars, or of this record.
+    Elements(Option<String>),
+}
+
+impl Answer {
+    /// What it writes after the arguments, in order.
+    pub fn places(&self) -> Vec<&Back> {
+        let some = |b: &&Back| **b != Back::Nothing;
+        match self {
+            Answer::Always(Back::Value | Back::Pointer(_)) => vec![],
+            Answer::Always(b) | Answer::Maybe(b) => [b].into_iter().filter(some).collect(),
+            Answer::Either(a, b) => [a, b].into_iter().filter(some).collect(),
+        }
+    }
 }
 
 impl Foreign {
-    /// The declaration `extern "library" fn symbol`, before [`expand`].
-    pub fn new(library: String, symbol: &str) -> Foreign {
+    /// The declaration of `callee` in `library`, before [`expand`].
+    pub fn new(library: String, callee: Callee) -> Foreign {
         Foreign {
             library,
-            symbol: symbol.to_string(),
+            callee,
             args: Vec::new(),
-            ret: Form::Nothing,
+            ret: Answer::Always(Back::Nothing),
         }
     }
 }
@@ -135,17 +200,14 @@ pub fn is_pointer(base: &Type) -> bool {
     matches!(base, Type::Record(fields) if matches!(&fields[..], [f] if f.name == ADDRESS))
 }
 
-/// A type of a C signature, read in the module that declares it.
+/// A type of a foreign signature, read in the module that declares it.
 enum Shape {
     Scalar,
     Text,
-    Bytes,
-    /// An array of the scalar.
-    Numbers,
+    /// An array of a scalar, or of this record.
+    Elements(Option<String>),
     Pointer(String),
     Record(String),
-    /// An array of the record.
-    Records(String),
 }
 
 /// The types a module declares of its libraries, by name.
@@ -217,30 +279,30 @@ fn scalar_zero(ty: &Type) -> &'static str {
     }
 }
 
-/// What `ty` is in C, and whether it is an `Option` of that.
-fn shape(ty: &Type, types: &Declared) -> Option<(Shape, bool)> {
-    let (inner, option) = match ty {
-        Type::Enum(vs) if crate::sums::option().is(vs) => {
-            (crate::sums::option().args(vs).next()?, true)
-        }
+/// The type in the `Option` that `ty` is, or `ty`, and whether it is one.
+fn optional(ty: &Type) -> (&Type, bool) {
+    let option = crate::sums::option();
+    match ty {
+        Type::Enum(vs) if option.is(vs) => (option.args(vs).next().unwrap_or(ty), true),
         _ => (ty, false),
-    };
-    let shape = match inner {
+    }
+}
+
+/// What `ty` is in another language.
+fn shape(ty: &Type, types: &Declared) -> Option<Shape> {
+    Some(match ty {
         t if t.is_string() => Shape::Text,
-        t if t.is_scalar() && !option => Shape::Scalar,
-        t if t.is_bytes() => Shape::Bytes,
+        t if t.is_scalar() => Shape::Scalar,
         Type::Named(n) if types.pointers.iter().any(|p| *p == **n) => Shape::Pointer(n.to_string()),
-        Type::Named(n) if !option && types.record(inner).is_some() => Shape::Record(n.to_string()),
-        t if !option => {
-            let e = t.clone().into_array()?;
-            match shape(&e, types)? {
-                (Shape::Record(r), false) => Shape::Records(r),
-                _ => e.is_numeric().then_some(Shape::Numbers)?,
+        Type::Named(n) if types.record(ty).is_some() => Shape::Record(n.to_string()),
+        t => {
+            let e = t.array_of()?;
+            match types.record(e) {
+                Some((r, _)) => Shape::Elements(Some(r.clone())),
+                None => e.is_numeric().then_some(Shape::Elements(None))?,
             }
         }
-        _ => return None,
-    };
-    Some((shape, option))
+    })
 }
 
 /// Rewrites each foreign function `program` declares: the one that crosses, and the
@@ -299,7 +361,7 @@ struct Around {
     params: Vec<Param>,
     args: Vec<Form>,
     ret: Option<Type>,
-    ret_form: Option<Form>,
+    answer: Option<Answer>,
     before: String,
     call: Vec<String>,
     after: String,
@@ -336,7 +398,8 @@ impl Around {
 
     /// The local `c_a<i>`, which `value` starts, crosses as `form`.
     fn local(&mut self, i: usize, ty: Type, modify: bool, value: &str, form: Form) {
-        let _ = writeln!(self.before, "let mut c_a{i}: {ty} = {value}");
+        let spelled = ty.to_string().replace("c$", "c_");
+        let _ = writeln!(self.before, "let mut c_a{i}: {spelled} = {value}");
         self.params.push(Param {
             capability: match modify {
                 true => Capability::Modify,
@@ -358,14 +421,16 @@ impl Around {
         let name = &p.name;
         let refused = |rule| Diagnostic::refusal(p.line, p.col, "check", rule);
         let of = |ty: &Type| ty.clone();
-        let Some((shape, option)) = shape(&p.ty, types) else {
-            return Err(refused(crate::rules::rule!(
+        let no_form = || {
+            refused(crate::rules::rule!(
                 ForeignParamType,
                 func = f.name,
                 param = name,
                 ty = of(&p.ty)
-            )));
+            ))
         };
+        let (inner, option) = optional(&p.ty);
+        let shape = shape(inner, types).ok_or_else(no_form)?;
         let modify = p.capability == Capability::Modify;
         if p.capability == Capability::Consume
             && !matches!(shape, Shape::Pointer(_) | Shape::Scalar)
@@ -377,10 +442,10 @@ impl Around {
             )));
         }
         let word = &self.word(&p.name);
-        // A value type's rule would not see what C wrote, and no scalar here
+        // A value type's rule would not see what the library wrote, and no scalar here
         // is one: `shape` reads the type as written.
         match (shape, option, modify) {
-            (Shape::Text, _, true) | (Shape::Bytes, true, true) => {
+            (Shape::Text, _, true) => {
                 return Err(refused(crate::rules::rule!(
                     ForeignModify,
                     func = f.name,
@@ -388,31 +453,26 @@ impl Around {
                     ty = of(&p.ty)
                 )))
             }
-            (Shape::Bytes, true, false) => {
-                return Err(refused(crate::rules::rule!(
-                    ForeignParamType,
-                    func = f.name,
-                    param = name,
-                    ty = of(&p.ty)
-                )))
-            }
-            (Shape::Scalar, _, false) => self.as_is(p, Form::Value),
-            (Shape::Scalar, _, true) => {
+            (Shape::Scalar, true, true)
+            | (Shape::Elements(_), true, _)
+            | (Shape::Record(_), true, _) => return Err(no_form()),
+            (Shape::Scalar, false, false) => self.as_is(p, Form::Value),
+            (Shape::Scalar, false, true) => {
                 self.local(i, one(&p.ty), true, &format!("[{word}]"), Form::Out(None));
                 let _ = writeln!(self.after, "{word} = c_a{i}[0]");
             }
-            (Shape::Text, false, false) => {
-                let _ = writeln!(self.before, "c_textForC({word}, \"{}\")", f.name);
-                self.as_is(p, Form::Text)
+            (Shape::Text, false, false) => self.as_is(p, Form::Text),
+            (Shape::Scalar | Shape::Text, true, false) => {
+                let (zero, form) = match inner.is_string() {
+                    true => ("\"\"", Form::MaybeText),
+                    false => (scalar_zero(inner), Form::MaybeValue),
+                };
+                let there = format!("match {word} {{ Some(_) => 1, None => 0 }}");
+                self.local(i, Type::Int, false, &there, form);
+                let value = format!("match {word} {{ Some(c_v) => c_v.copy(), None => {zero} }}");
+                self.local(i + f.params.len(), inner.clone(), false, &value, Form::Rest);
             }
-            (Shape::Text, true, false) => {
-                let value = format!(
-                    "match {word} {{ Some(c_v) => c_bytesForC(c_v, \"{}\"), None => [] }}",
-                    f.name
-                );
-                self.local(i, Type::array(byte()), false, &value, Form::MaybeText);
-            }
-            (Shape::Record(r), _, _) => {
+            (Shape::Record(r), false, _) => {
                 let form = match modify {
                     true => Form::Out(Some(r)),
                     false => Form::Record(r),
@@ -423,38 +483,28 @@ impl Around {
                     let _ = writeln!(self.after, "{word} = c_a{i}[0]");
                 }
             }
-            (Shape::Records(r), _, _) => self.as_is(
-                p,
-                Form::Elements {
-                    writes: modify,
-                    of: Some(r),
-                },
-            ),
-            (Shape::Bytes | Shape::Numbers, _, _) => self.as_is(
-                p,
-                Form::Elements {
-                    writes: modify,
-                    of: None,
-                },
-            ),
+            (Shape::Elements(of), false, writes) => self.as_is(p, Form::Elements { writes, of }),
             (Shape::Pointer(t), _, _) => {
                 let address = match option {
                     true => format!("match {word} {{ Some(c_v) => c_v.c_address, None => 0 }}"),
                     false => format!("{word}.c_address"),
                 };
                 if !modify {
-                    self.local(i, Type::Int, false, &address, Form::Pointer(t));
+                    let form = Form::Pointer(Pointer {
+                        of: t,
+                        maybe: option,
+                        writes: false,
+                        given: false,
+                    });
+                    self.local(i, Type::Int, false, &address, form);
                     return Ok(());
                 }
-                let value = format!("[{address}]");
-                self.local(
-                    i,
-                    one(&Type::Int),
-                    true,
-                    &value,
-                    Form::PointerOut(t.clone()),
-                );
-                let value = self.made(&t, option, &format!("c_a{i}[0]"), f);
+                let form = Form::PointerOut {
+                    of: t.clone(),
+                    maybe: option,
+                };
+                self.local(i, one(&Type::Int), true, &format!("[{address}]"), form);
+                let value = self.made(&t, option, &format!("c_a{i}[0]"));
                 let _ = writeln!(self.after, "{word} = {value}");
             }
         }
@@ -475,60 +525,35 @@ impl Around {
         format!("{} {{ {} }}", self.word(name), fields.join(", "))
     }
 
-    /// The value of the foreign type `t` at `address`, or an `Option` of one. A NULL
-    /// where the signature promises a pointer ends the program.
-    fn made(&mut self, t: &str, option: bool, address: &str, f: &Function) -> String {
+    /// The value of the foreign type `t` at `address`, or an `Option` of one, `None` for 0.
+    fn made(&mut self, t: &str, option: bool, address: &str) -> String {
         let t = self.word(t);
         match option {
             true => format!(
                 "if {address} == 0 {{ None }} else {{ Some({t} {{ c_address: {address} }}) }}"
             ),
-            false => format!(
-                "{t} {{ c_address: c_needPointer({address}, \"{}\") }}",
-                f.name
-            ),
+            false => format!("{t} {{ c_address: {address} }}"),
         }
     }
 
-    fn returns(&mut self, f: &Function, types: &Declared) -> Result<(), Diagnostic> {
-        if f.ret == Type::Unit {
-            (self.ret, self.ret_form) = (Some(Type::Unit), Some(Form::Nothing));
-            return Ok(());
-        }
-        let symbol = &f.name;
-        let (form, result) = match shape(&f.ret, types) {
-            Some((Shape::Scalar, _)) => {
-                (self.ret, self.ret_form) = (Some(f.ret.clone()), Some(Form::Value));
-                self.result = "return c_r".to_string();
-                return Ok(());
-            }
-            Some((Shape::Text, true)) => (Form::Text, "c_textFromC(c_r)".to_string()),
-            Some((Shape::Text, false)) => {
-                (Form::Text, format!("c_needTextFromC(c_r, \"{symbol}\")"))
-            }
-            Some((Shape::Bytes, true)) => (Form::Text, "c_bytesFromC(c_r)".to_string()),
-            Some((Shape::Bytes, false)) => {
-                (Form::Text, format!("c_needBytesFromC(c_r, \"{symbol}\")"))
-            }
-            Some((Shape::Pointer(t), option)) => {
-                let r = self.made(&t, option, "c_r", f);
-                (Form::Pointer(t), r)
-            }
-            Some((Shape::Record(r), _)) => {
-                let zero = self.zero(&f.ret, types);
-                self.local(
-                    f.params.len(),
-                    one(&f.ret),
-                    true,
-                    &format!("[{zero}]"),
-                    Form::Nothing,
-                );
-                self.args.pop();
-                (self.ret, self.ret_form) = (Some(Type::Unit), Some(Form::Record(r)));
-                self.result = format!("return c_a{}[0]", f.params.len());
-                return Ok(());
-            }
-            Some((Shape::Numbers | Shape::Records(_), _)) | None => {
+    /// The form of `ty`, one of the values that `f` answers, and the source of the value, which
+    /// is read from the place `c_a<i>`, or from `c_r` for one that needs none.
+    fn back(
+        &mut self,
+        f: &Function,
+        ty: &Type,
+        i: usize,
+        direct: bool,
+        types: &Declared,
+    ) -> Result<(Back, String), Diagnostic> {
+        let there = match direct {
+            true => "c_r".to_string(),
+            false => format!("c_a{i}[0]"),
+        };
+        let kept = |e: Type| Type::app(format!("c${KEPT}"), [e]);
+        let (back, place, start, value) = match (ty, shape(ty, types)) {
+            (Type::Unit, _) => return Ok((Back::Nothing, "()".into())),
+            (_, None) => {
                 return Err(refuse!(
                     "check",
                     f.line,
@@ -538,9 +563,63 @@ impl Around {
                     ty = f.ret
                 ))
             }
+            (_, Some(Shape::Scalar)) => (Back::Value, ty.clone(), scalar_zero(ty).into(), there),
+            (_, Some(Shape::Pointer(t))) => {
+                let value = self.made(&t, false, &there);
+                (Back::Pointer(t), Type::Int, "0".into(), value)
+            }
+            (_, Some(Shape::Record(r))) => {
+                (Back::Record(r), ty.clone(), self.zero(ty, types), there)
+            }
+            (_, Some(Shape::Text)) => {
+                let value = format!("c_takenText({there}, \"{}\")", f.name);
+                (Back::Text, kept(byte()), "c_nothingKept()".into(), value)
+            }
+            (_, Some(Shape::Elements(of))) => {
+                let e = ty.array_of().cloned().unwrap_or(Type::Unit);
+                let value = format!("c_taken({there})");
+                (Back::Elements(of), kept(e), "c_nothingKept()".into(), value)
+            }
         };
-        (self.ret, self.ret_form) = (Some(Type::Int), Some(form));
-        self.result = format!("return {result}");
+        if !direct {
+            self.local(i, one(&place), true, &format!("[{start}]"), Form::Rest);
+            self.args.pop();
+        }
+        Ok((back, value))
+    }
+
+    fn returns(&mut self, f: &Function, types: &Declared) -> Result<(), Diagnostic> {
+        let (sum, n) = (crate::sums::result(), 2 * f.params.len());
+        let (inner, option) = optional(&f.ret);
+        let (answer, ret, result) = match &f.ret {
+            Type::Enum(vs) if sum.is(vs) => {
+                let args: Vec<&Type> = sum.args(vs).collect();
+                let (ok, good) = self.back(f, args[0], n, false, types)?;
+                let (err, bad) = self.back(f, args[1], n + 1, false, types)?;
+                let value = format!("if c_r == 1 {{ Ok({good}) }} else {{ Err({bad}) }}");
+                (Answer::Either(ok, err), Type::Int, value)
+            }
+            _ if option => {
+                let (some, value) = self.back(f, inner, n, false, types)?;
+                let value = format!("if c_r == 1 {{ Some({value}) }} else {{ None }}");
+                (Answer::Maybe(some), Type::Int, value)
+            }
+            ty => {
+                let form = shape(ty, types);
+                let direct = matches!(form, Some(Shape::Scalar | Shape::Pointer(_)));
+                let (back, value) = self.back(f, ty, n, direct, types)?;
+                let ret = match form {
+                    Some(Shape::Scalar) => ty.clone(),
+                    Some(Shape::Pointer(_)) => Type::Int,
+                    _ => Type::Unit,
+                };
+                (Answer::Always(back), ret, value)
+            }
+        };
+        if f.ret != Type::Unit {
+            self.result = format!("return {result}");
+        }
+        (self.ret, self.answer) = (Some(ret), Some(answer));
         Ok(())
     }
 
@@ -550,7 +629,7 @@ impl Around {
         let ret = self.ret.unwrap_or(Type::Unit);
         if let Some(c) = &mut f.foreign {
             c.args = self.args;
-            c.ret = self.ret_form.unwrap_or(Form::Nothing);
+            c.ret = self.answer.unwrap_or(Answer::Always(Back::Nothing));
         }
         let raw = format!("{}{RAW}", f.name);
         let call = format!("c_call({})", self.call.join(", "));
@@ -596,8 +675,7 @@ fn byte() -> Type {
 const WORD: &str = "c_word";
 
 /// Parses `text`, every token at `line`. `c_word3` is `words[3]`, `c_x` is the
-/// name `c$x`, `c_call` is `raw`, and any other `c_x(` calls the function `x` of
-/// [`SPEC`].
+/// name `c$x`, `c_call` is `raw`, and [`KEPT`] and any other `c_x(` are of [`SPEC`].
 fn block(
     text: &str,
     line: usize,
@@ -623,7 +701,7 @@ fn block(
         *w = Spelling::Own(match rest {
             "call" => raw.to_string(),
             _ => {
-                if called && !used.iter().any(|u| u == rest) {
+                if (called || rest == KEPT) && !used.iter().any(|u| u == rest) {
                     used.push(rest.to_string());
                 }
                 format!("c${rest}")

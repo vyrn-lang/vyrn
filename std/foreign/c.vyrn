@@ -9,30 +9,42 @@
 
 import { readFile } from "std/files"
 import {
+    Always,
+    Answer,
     Argument,
     built,
-    ForeignCall,
+    BuildStep,
+    Either,
     Elements,
     FloatKind,
+    ForeignCall,
     ForeignLibrary,
+    ForeignPointer,
+    FreeFunction,
     inputFile,
+    KeptElements,
+    KeptText,
+    LentText,
+    Maybe,
+    MaybeScalar,
     MaybeText,
+    Member,
+    named,
     Nothing,
     outputFile,
-    Member,
     Place,
     PlaceKind,
-    ForeignPointer,
     PointerPlace,
-    refusedLibrary,
     RecordKind,
+    refusedAt,
+    refusedLibrary,
+    ReturnedPointer,
+    Returned,
     Scalar,
     ScalarKind,
     Setting,
     Shape,
     slots,
-    BuildStep,
-    LentText,
     under,
     usedFiles,
     Whole,
@@ -105,6 +117,11 @@ fn steps(
     sources: Array<String>,
     link: Array<String>,
 ) -> Translation {
+    for c in lib.calls {
+        if let Some(why) = foreign(c) {
+            return refusedAt(c.file, c.line, why)
+        }
+    }
     let calls = String.join(lib.records.map(checked)) + String.join(lib.calls.map(written))
     let mut each = [
         compiled(lib.host, joined(search, strict()), inputFile(), "\{head}\{calls}"),
@@ -113,6 +130,57 @@ fn steps(
         each.push(compiled(lib.host, search, s, ""))
     }
     return built(each, link)
+}
+
+/// Why C has no function such as `c` declares, if it has none.
+fn foreign(c: ForeignCall) -> Option<String> {
+    let name = named(c.callee)
+    if let FreeFunction(_) = c.callee {} else {
+        return Some(
+            "`extern impl` of `\{name}`: a type of C has no functions of its own. Declare each as an `extern fn`",
+        )
+    }
+    for a in c.args {
+        if let MaybeScalar(_) = a {
+            return Some(
+                "`\{name}` takes an Option of a number, and C has none. Take the number and a Bool",
+            )
+        }
+    }
+    if let Either(_, _) = c.result {
+        return Some(
+            "`\{name}` returns a Result, and C has none. Return what the C function returns",
+        )
+    }
+    let (back, maybe) = returned(c.result)
+    let array = "`\{name}` returns an array, and C does not say how long it is. Lend it a `modify Array` to fill"
+    let plain = "`\{name}` returns an Option of a value that is no pointer, and C has none"
+    return match back {
+        KeptText => None,
+        ReturnedPointer(_) => None,
+        KeptElements(kind) => if isByte(kind) { None } else { Some(array) },
+        Nothing => if maybe { Some(plain) } else { None },
+        Scalar(_) => if maybe { Some(plain) } else { None },
+        Whole(_) => if maybe { Some(plain) } else { None },
+    }
+}
+
+/// The value that `a` hands back, and whether it is an `Option` of it.
+fn returned(a: Answer) -> (Returned, Bool) {
+    return match a {
+        Always(of) => (of.copy(), false),
+        Maybe(of) => (of.copy(), true),
+        Either(ok, _) => (ok.copy(), false),
+    }
+}
+
+fn isByte(kind: PlaceKind) -> Bool {
+    return match kind {
+        IntKind(bits, signed) => bits == 8 && !signed,
+        FloatKind(_) => false,
+        BoolKind => false,
+        RecordKind(_) => false,
+    }
 }
 
 /// The paths of the setting `s`.
@@ -165,37 +233,36 @@ fn checked(r: Shape) -> String {
 }
 
 fn checkedMember(record: String, m: Member) -> String {
-    let at = "((\{record}*)0)->\{m.path}"
-    let (one, count) = if m.count == 1 {
-        (at.copy(), "1")
+    let at = "((\{record}*)0)->\{m.name}"
+    let (one, count) = if m.count == 0 {
+        (at.copy(), "")
     } else {
-        ("\{at}[0]", "sizeof(\{at}) / sizeof(\{at}[0])")
+        ("\{at}[0]", "sizeof(\{at}) / sizeof(\{at}[0]) == \{m.count} && ")
     }
-    let (size, test) = match m.kind {
-        IntKind(bits, signed) => (
-            bits / 8,
-            "VYRN_IS_INTEGER(\{one}, \{if signed { "1" } else { "0" }})"
-        ),
-        FloatKind(bits) => (bits / 8, "VYRN_IS_FLOAT(\{one})"),
-        BoolKind => (1, "VYRN_IS_BOOL(\{one})"),
+    let test = match m.kind {
+        RecordKind(of) => "__builtin_types_compatible_p(__typeof__(\{one}), \{of})",
+        IntKind(bits, signed) => "sizeof(\{one}) == \{bits / 8} && VYRN_IS_INTEGER(\{one}, \{if signed { "1" } else { "0" }})",
+        FloatKind(bits) => "sizeof(\{one}) == \{bits / 8} && VYRN_IS_FLOAT(\{one})",
+        BoolKind => "VYRN_IS_BOOL(\{one})",
     }
-    return "_Static_assert(__builtin_offsetof(\{record}, \{m.path}) == \{m.at} && sizeof(\{one}) == \{size} && \{count} == \{m.count} && \{test}, \"\{record}.\{m.path} has another type or place in C\");\n"
+    return "_Static_assert(__builtin_offsetof(\{record}, \{m.name}) == \{m.at} && \{count}\{test}, \"\{record}.\{m.name} has another type or place in C\");\n"
 }
 
 /// The C of one call as its arguments are read.
-type Body = { before: String, args: Array<String>, after: String }
+type Body = { name: String, before: String, args: Array<String>, after: String }
 
 /// The function of the call `c`, with the call itself at the declaration's line.
 fn written(c: ForeignCall) -> String {
-    let mut b = Body { before: "", args: [], after: "" }
+    let mut b = Body { name: named(c.callee), before: "", args: [], after: "" }
     let mut slot = 0
     let mut copied = false
     for a in c.args {
         b.arg(a, slot)
         if let LentText = a { copied = true }
+        if let MaybeText = a { copied = true }
         slot = slot + slots(a)
     }
-    let call = "\{c.name}(\{String.join(b.args, ", ")})"
+    let call = "\{b.name}(\{String.join(b.args, ", ")})"
     let (value, check, result) = answered(c, call, copied, slot)
     return """
         VYRN_EXPORT const char* \{c.entry}(unsigned char* m, uint64_t* s) {
@@ -210,25 +277,28 @@ fn written(c: ForeignCall) -> String {
 }
 
 /// The statement that makes the `call` of `c`, what checks its type, and what hands its result
-/// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot` follows those of the arguments.
+/// back. `copied` says whether an argument is a copy, in which a text it answers may lie. `slot`
+/// follows those of the arguments.
 fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String, String, String) {
-    return match c.result {
+    let name = named(c.callee)
+    let (back, maybe) = returned(c.result)
+    let missing = "if (!r) return \"\{name} gave NULL, and its declaration has no Option\";\n"
+    return match back {
         Nothing => (
             call.copy(),
-            "_Static_assert(__builtin_types_compatible_p(__typeof__(\{call}), void), \"\{c.name} returns a value, and its declaration none\");\n",
+            "_Static_assert(__builtin_types_compatible_p(__typeof__(\{call}), void), \"\{name} returns a value, and its declaration none\");\n",
             ""
         ),
-        LentText => (
-            "const void* r = \{call}",
-            "_Static_assert(VYRN_IS_TEXT(\{call}), \"\{c.name} returns no text\");\n",
-            if copied {
-                "s[0] = (uint64_t)(uintptr_t)vyrn_keep(r);\n"
+        Whole(of) => ("*(\{of}*)(m + (size_t)s[\{slot}]) = \{call}", "", ""),
+        ReturnedPointer(of) => (
+            "const \{of}* r = \{call}",
+            "",
+            if maybe {
+                "*(uint64_t*)(m + (size_t)s[\{slot}]) = (uint64_t)(uintptr_t)r;\ns[0] = r != 0;\n"
             } else {
-                "s[0] = (uint64_t)(uintptr_t)r;\n"
+                "\{missing}s[0] = (uint64_t)(uintptr_t)r;\n"
             }
         ),
-        Whole(of) => ("*(\{of}*)(m + (size_t)s[\{slot}]) = \{call}", "", ""),
-        ForeignPointer(of) => ("const \{of}* r = \{call}", "", "s[0] = (uint64_t)(uintptr_t)r;\n"),
         Scalar(kind) => (
             "\{spelled(kind)} r = \{call}",
             "",
@@ -238,10 +308,41 @@ fn answered(c: ForeignCall, call: String, copied: Bool, slot: Int64) -> (String,
                 BoolKind => "s[0] = (uint64_t)r;\n",
             }
         ),
+        KeptText => text(name, call, copied, maybe, slot),
+        KeptElements(_) => text(name, call, copied, maybe, slot),
     }
 }
 
+/// `answered` for a text that ends in a NUL.
+fn text(
+    name: String,
+    call: String,
+    copied: Bool,
+    maybe: Bool,
+    slot: Int64,
+) -> (String, String, String) {
+    let missing = if maybe {
+        ""
+    } else {
+        "if (!r) return \"\{name} gave NULL, and its declaration has no Option\";\n"
+    }
+    return (
+        "const void* r = \{call}",
+        "_Static_assert(VYRN_IS_TEXT(\{call}), \"\{name} returns no text\");\n",
+        """
+        \{missing}if (r && !vyrn_keep(r, \{if copied { "1" } else { "0" }}, (uint64_t*)(m + (size_t)s[\{slot}]))) return VYRN_MEMORY;
+        s[0] = r != 0;
+
+        """
+    )
+}
+
 impl Body {
+    /// The C text that refuses an argument with a NUL in it.
+    fn holdsNul(self) -> String {
+        return "\"\{self.name} takes a text that holds a NUL, where C would end it\""
+    }
+
     /// Adds the argument `a`, which begins at slot `s`.
     fn arg(modify self, a: Argument, s: Int64) {
         let i = self.args.length
@@ -257,6 +358,7 @@ impl Body {
             ),
             LentText => (
                 """
+                if (memchr(\{at}, 0, (size_t)s[\{s + 1}])) return \{self.holdsNul()};
                 char b\{i}[256];
                 const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
                     vyrn_text(\{at}, s[\{s + 1}], b\{i});
@@ -265,7 +367,18 @@ impl Body {
                 """,
                 "p\{i}"
             ),
-            MaybeText => ("const char* p\{i} = s[\{s + 1}] ? (const char*)\{at} : 0;\n", "p\{i}"),
+            MaybeText => (
+                """
+                if (memchr(m + (size_t)s[\{s + 1}], 0, (size_t)s[\{s + 2}])) return \{self.holdsNul()};
+                char b\{i}[256];
+                const char* p\{i} __attribute__((cleanup(vyrn_drop_text))) =
+                    s[\{s}] ? vyrn_text(m + (size_t)s[\{s + 1}], s[\{s + 2}], b\{i}) : 0;
+                if (s[\{s}] && !p\{i}) return VYRN_MEMORY;
+
+                """,
+                "p\{i}"
+            ),
+            MaybeScalar(_) => ("", "0"),
             Elements(kind, writes) => (
                 """
                 if (s[\{s + 1}] > 0x7fffffff) return VYRN_LONG;
@@ -277,8 +390,11 @@ impl Body {
             ),
             Place(kind) => ("\{lent(kind)}* p\{i} = (\{lent(kind)}*)\{at};\n", "p\{i}"),
             Whole(of) => ("\{of} p\{i} = *(const \{of}*)\{at};\n", "p\{i}"),
-            ForeignPointer(of) => ("\{of}* p\{i} = (\{of}*)(uintptr_t)s[\{s}];\n", "p\{i}"),
-            PointerPlace(of) => (
+            ForeignPointer(of, _, _, _) => (
+                "\{of}* p\{i} = (\{of}*)(uintptr_t)s[\{s}];\n",
+                "p\{i}"
+            ),
+            PointerPlace(of, _) => (
                 """
                 uint64_t* a\{i} = (uint64_t*)\{at};
                 \{of}* p\{i} = (\{of}*)(uintptr_t)*a\{i};
@@ -287,8 +403,13 @@ impl Body {
                 "&p\{i}"
             ),
         }
-        if let PointerPlace(_) = a {
-            self.after = "\{self.after}*a\{i} = (uint64_t)(uintptr_t)p\{i};\n"
+        if let PointerPlace(_, maybe) = a {
+            let missing = if maybe {
+                ""
+            } else {
+                "if (!p\{i}) return \"\{self.name} gave NULL, and its declaration has no Option\";\n"
+            }
+            self.after = "\{self.after}\{missing}*a\{i} = (uint64_t)(uintptr_t)p\{i};\n"
         }
         self.before = self.before + before
         self.args.push(arg)

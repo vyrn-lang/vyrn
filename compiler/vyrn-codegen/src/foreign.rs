@@ -12,10 +12,11 @@
 //! that `vyrn.json` names for the library (`std/foreign`), and adds its answers
 //! as the section [`BUILT`].
 
+use std::collections::HashSet;
 use std::fmt::Write;
 
-use vyrn_frontend::ast::{Expr, Function, Id, Type};
-use vyrn_frontend::foreign::{spoken, Foreign, Form};
+use vyrn_frontend::ast::{Arg, Expr, Function, Id, Param, Type};
+use vyrn_frontend::foreign::{Answer, Back, Callee, Foreign, Form};
 use vyrn_frontend::layout;
 use vyrn_frontend::manifest::Library;
 use vyrn_frontend::types::{decl_name, record_fields, represented, Decls};
@@ -42,9 +43,11 @@ pub struct Row {
     pub module: String,
     /// Where it is declared.
     pub line: usize,
+    /// What it calls there ([`callee_expr`]).
+    callee: Vec<String>,
     /// How each argument crosses, and then the result ([`word`]).
     forms: Vec<String>,
-    /// The records it takes and answers ([`laid_out`]).
+    /// The records it takes and answers ([`lay_out`]).
     records: Vec<Vec<String>>,
 }
 
@@ -64,49 +67,52 @@ fn scalar(ty: &Type) -> String {
     }
 }
 
-/// The record `name`, which is `ty`, as its name, its size, the line and the module that declare
-/// it and, for each scalar in it, the path, the kind, the place and how many stand there.
-fn laid_out(name: &str, ty: &Type, types: &dyn Decls) -> Vec<String> {
-    fn members(out: &mut Vec<String>, path: &str, at: u32, ty: &Type, types: &dyn Decls) {
-        let ty = &*represented(ty, types);
-        if let Some(fields) = record_fields(ty, types) {
-            let places = layout::shape_of(ty, types).layout().map(|l| l.fields);
-            let order = layout::in_layout_order(&fields, types);
-            for ((f, _), place) in order.iter().zip(places.iter().flatten()) {
-                let dot = if path.is_empty() { "" } else { "." };
-                members(
-                    out,
-                    &format!("{path}{dot}{}", f.name),
-                    at + place,
-                    &f.ty,
-                    types,
-                );
-            }
-            return;
-        }
-        let (of, n) = match ty.as_inline() {
-            Some((_, e, n)) => (e, n),
-            None => (ty, 1),
-        };
-        out.extend([path.to_string(), scalar(of), at.to_string(), n.to_string()]);
+/// Adds the record `name`, what `place` holds, to `out`, after the records that its fields hold:
+/// its name, its size, the line and the module that declare it and, for each field, the name, the
+/// kind, the place and how many stand there, 0 for one that is no array.
+fn lay_out(out: &mut Vec<Vec<String>>, name: &str, ty: &Type, types: &dyn Decls) {
+    if out.iter().any(|r| r[0] == name) {
+        return;
     }
-    let size = layout::bytes_of(ty, types).unwrap_or_default();
-    let decl = decl_name(ty).and_then(|n| types.decl(n));
+    let (size, decl) = (layout::bytes_of(ty, types), decl_name(ty));
+    let decl = decl.and_then(|n| types.decl(n));
     let (line, module) = decl.map_or((0, None), |d| (d.line, d.module.as_ref()));
-    let module = module.map(|m| m.to_string()).unwrap_or_default();
-    let mut out = vec![name.to_string(), size.to_string(), line.to_string(), module];
-    members(&mut out, "", 0, ty, types);
-    out
+    let mut words = vec![
+        name.to_string(),
+        size.unwrap_or_default().to_string(),
+        line.to_string(),
+        module.map(|m| m.to_string()).unwrap_or_default(),
+    ];
+    let ty = &*represented(ty, types);
+    let fields = record_fields(ty, types).unwrap_or_default();
+    let places = layout::shape_of(ty, types).layout().map(|l| l.fields);
+    let order = layout::in_layout_order(&fields, types);
+    for ((f, _), place) in order.iter().zip(places.iter().flatten()) {
+        let inline = f.ty.as_inline();
+        let (kind, count) = match (record_fields(&represented(&f.ty, types), types), inline) {
+            (Some(_), _) => {
+                let of = decl_name(&f.ty)
+                    .and_then(|n| types.decl(n))
+                    .map_or_else(|| f.ty.to_string(), |d| d.written().to_string());
+                lay_out(out, &of, &f.ty, types);
+                (format!("record:{of}"), 0)
+            }
+            (_, Some((_, e, n))) => (scalar(e), n),
+            _ => (scalar(&f.ty), 0),
+        };
+        words.extend([f.name.clone(), kind, place.to_string(), count.to_string()]);
+    }
+    out.push(words);
 }
 
-/// The `Shape` of `std/foreign` that [`laid_out`] wrote.
+/// The `Shape` of `std/foreign` that [`lay_out`] wrote.
 fn shape_expr(words: &[String], root: &str) -> Expr {
     let number = |w: &str| Expr::int(w.parse().unwrap_or_default());
     let members = words[4..].chunks_exact(4).map(|m| {
         record(
             "Member",
             vec![
-                ("path", Expr::Str(m[0].clone(), Id::NEW)),
+                ("name", Expr::Str(m[0].clone(), Id::NEW)),
                 ("kind", kind_expr(&m[1])),
                 ("at", number(&m[2])),
                 ("count", number(&m[3])),
@@ -131,42 +137,112 @@ fn element(ty: &Type) -> Option<&Type> {
 }
 
 /// How `form`, a value of type `ty`, crosses: the record of `std/foreign` and its fields.
-fn word(ty: &Type, form: &Form) -> String {
-    let kind = |of: &Option<String>| match of {
-        Some(r) => format!("record:{r}"),
-        None => scalar(element(ty).expect("an array crosses")),
-    };
-    match form {
-        Form::Nothing => "Nothing".into(),
+/// `None` for the second of two parameters.
+fn word(ty: &Type, form: &Form) -> Option<String> {
+    Some(match form {
         Form::Value => format!("Scalar {}", scalar(ty)),
         Form::Text => "LentText".into(),
         Form::MaybeText => "MaybeText".into(),
-        Form::Elements { writes, of } => format!("Elements {} {writes}", kind(of)),
-        Form::Out(of) => format!("Place {}", kind(of)),
+        Form::MaybeValue => format!("MaybeScalar {}", scalar(ty)),
+        Form::Rest => return None,
+        Form::Elements { writes, of } => format!("Elements {} {writes}", kind(ty, of)),
+        Form::Out(of) => format!("Place {}", kind(ty, of)),
         Form::Record(r) => format!("Whole {r}"),
-        Form::Pointer(t) => format!("ForeignPointer {t}"),
-        Form::PointerOut(t) => format!("PointerPlace {t}"),
+        Form::Pointer(p) => {
+            format!("ForeignPointer {} {} {} {}", p.of, p.maybe, p.writes, p.given)
+        }
+        Form::PointerOut { of, maybe } => format!("PointerPlace {of} {maybe}"),
+    })
+}
+
+/// The record `of`, or what the array `ty` holds.
+fn kind(ty: &Type, of: &Option<String>) -> String {
+    match of {
+        Some(r) => format!("record:{r}"),
+        None => scalar(element(ty).expect("an array crosses")),
     }
 }
 
-/// The value of `std/foreign` that [`word`] wrote as `word`.
-fn form_expr(word: &str) -> Expr {
-    let mut parts = word.split(' ');
-    let name = parts.next().unwrap_or_default();
-    let fields = match (name, parts.next(), parts.next()) {
-        ("ForeignPointer" | "PointerPlace" | "Whole", Some(of), _) => {
-            vec![("of", Expr::Str(of.into(), Id::NEW))]
-        }
-        (_, Some(kind), Some(writes)) => {
-            vec![
-                ("kind", kind_expr(kind)),
-                ("written", Expr::Bool(writes == "true", Id::NEW)),
-            ]
-        }
-        (_, Some(kind), None) => vec![("kind", kind_expr(kind))],
-        _ => vec![],
+/// The type of what the place `ty`, an array of one, takes: for an array, of its elements, which
+/// the type of the place names.
+fn back_of<'a>(back: &Back, ty: &'a Type) -> &'a Type {
+    let place = element(ty).unwrap_or(ty);
+    match (back, place) {
+        (Back::Elements(_), Type::App(_, args)) => args.first().and_then(Arg::ty).unwrap_or(ty),
+        _ => place,
+    }
+}
+
+/// How `back` crosses, in the words of [`word`]: `ty` is its type, or for an array of its elements.
+fn back_word(back: &Back, ty: &Type) -> String {
+    match back {
+        Back::Nothing => "Nothing".into(),
+        Back::Value => format!("Scalar {}", scalar(ty)),
+        Back::Pointer(t) => format!("ReturnedPointer {t}"),
+        Back::Record(r) => format!("Whole {r}"),
+        Back::Text => "KeptText".into(),
+        Back::Elements(Some(r)) => format!("KeptElements record:{r}"),
+        Back::Elements(None) => format!("KeptElements {}", scalar(ty)),
+    }
+}
+
+/// How `answer` crosses, its parts after it: `ret` is the function's type and `places` the types
+/// of the parameters it is written to.
+fn answer_words(answer: &Answer, ret: &Type, places: &[Param]) -> String {
+    let mut places = places.iter();
+    let mut part = |b: &Back| {
+        let direct = matches!(answer, Answer::Always(Back::Value | Back::Pointer(_)));
+        let ty = match direct || *b == Back::Nothing {
+            true => ret,
+            false => back_of(b, &places.next().expect("each part has a place").ty),
+        };
+        let word = back_word(b, ty);
+        format!("|{word}")
     };
-    record(name, fields)
+    match answer {
+        Answer::Always(b) => format!("Always{}", part(b)),
+        Answer::Maybe(b) => format!("Maybe{}", part(b)),
+        Answer::Either(a, b) => format!("Either{}{}", part(a), part(b)),
+    }
+}
+
+/// The value of `std/foreign` that [`word`] or [`answer_words`] wrote as `word`.
+fn form_expr(word: &str) -> Expr {
+    let mut parts = word.split('|');
+    let head = parts.next().unwrap_or_default();
+    let of: Vec<Expr> = parts.map(form_expr).collect();
+    if !of.is_empty() {
+        let names = if of.len() == 1 { &["of"][..] } else { &["ok", "err"] };
+        return record(head, names.iter().copied().zip(of).collect());
+    }
+    let mut words = head.split(' ');
+    let name = words.next().unwrap_or_default();
+    let fields: &[&str] = match name {
+        "ForeignPointer" => &["of", "maybe", "written", "given"],
+        "PointerPlace" => &["of", "maybe"],
+        "ReturnedPointer" | "Whole" => &["of"],
+        _ => &["kind", "written"],
+    };
+    let value = |(f, w): (&&'static str, &str)| {
+        let value = match *f {
+            "of" => Expr::Str(w.into(), Id::NEW),
+            "kind" => kind_expr(w),
+            _ => Expr::Bool(w == "true", Id::NEW),
+        };
+        (*f, value)
+    };
+    record(name, fields.iter().zip(words).map(value).collect())
+}
+
+/// The `Callee` of `std/foreign` that a row says in `words`.
+fn callee_expr(words: &[String]) -> Expr {
+    let names: &[&'static str] = match words[0].as_str() {
+        "Release" => &["of"],
+        "MemberFunction" => &["name", "of"],
+        _ => &["name"],
+    };
+    let text = |(n, w): (&&'static str, &String)| (*n, Expr::Str(w.clone(), Id::NEW));
+    record(&words[0], names.iter().zip(&words[1..]).map(text).collect())
 }
 
 fn kind_expr(kind: &str) -> Expr {
@@ -195,21 +271,32 @@ fn file<'a>(module: &'a str, root: &'a str) -> &'a str {
 /// The part of [`SECTION`] that says what the import of `f` calls.
 pub fn row(f: &Function, c: &Foreign, types: &dyn Decls) -> Vec<u8> {
     let module = f.module.as_ref().map(|m| m.to_string()).unwrap_or_default();
-    let mut words: Vec<String> = (f.params.iter().zip(&c.args))
-        .map(|(p, form)| word(&p.ty, form))
-        .collect();
-    words.push(word(&f.ret, &c.ret));
-    // A record answered is the last parameter, an array of one.
-    let mut records: Vec<Vec<String>> = (f.params.iter().zip(c.args.iter().chain([&c.ret])))
-        .filter_map(|(p, form)| match form {
-            Form::Elements { of: Some(r), .. } | Form::Out(Some(r)) | Form::Record(r) => {
-                Some(laid_out(r, element(&p.ty)?, types))
-            }
-            _ => None,
+    let args = f.params.iter().zip(&c.args);
+    let mut words: Vec<String> = (args.clone().enumerate())
+        .filter_map(|(i, (p, form))| match form {
+            // The scalar stands after the word that says whether there is one.
+            Form::MaybeValue => word(&f.params[i + 1].ty, form),
+            _ => word(&p.ty, form),
         })
         .collect();
-    records.sort_unstable();
-    records.dedup();
+    let places = &f.params[c.args.len()..];
+    words.push(answer_words(&c.ret, &f.ret, places));
+    let callee: Vec<String> = match &c.callee {
+        Callee::Function(name) => vec!["FreeFunction".into(), name.clone()],
+        Callee::Member { of, name } => vec!["MemberFunction".into(), name.clone(), of.clone()],
+        Callee::Release(of) => vec!["Release".into(), of.clone()],
+    };
+    let mut records: Vec<Vec<String>> = Vec::new();
+    for (p, form) in args {
+        if let Form::Elements { of: Some(r), .. } | Form::Out(Some(r)) | Form::Record(r) = form {
+            lay_out(&mut records, r, element(&p.ty).unwrap_or(&p.ty), types);
+        }
+    }
+    for (p, back) in places.iter().zip(c.ret.places()) {
+        if let Back::Record(r) | Back::Elements(Some(r)) = back {
+            lay_out(&mut records, r, back_of(back, &p.ty), types);
+        }
+    }
     let mut out = String::new();
     for p in [
         &c.library,
@@ -219,6 +306,7 @@ pub fn row(f: &Function, c: &Foreign, types: &dyn Decls) -> Vec<u8> {
     ] {
         part(&mut out, p);
     }
+    parts(&mut out, &callee);
     parts(&mut out, &words);
     part(&mut out, &records.len().to_string());
     records.iter().for_each(|r| parts(&mut out, r));
@@ -268,6 +356,7 @@ pub fn rows(payload: &str) -> Option<Vec<Row>> {
             import: p.one()?.into(),
             module: p.one()?.into(),
             line: p.one()?.parse().ok()?,
+            callee: p.many()?,
             forms: p.many()?,
             records: (0..p.one()?.parse().ok()?)
                 .map(|_| p.many())
@@ -291,14 +380,15 @@ pub fn library_expr(lib: &Library, calls: &[(usize, &Row)], root: &str) -> Expr 
         )
     });
     let mut records: Vec<&Vec<String>> = calls.iter().flat_map(|(_, r)| &r.records).collect();
-    records.sort_unstable();
-    records.dedup();
+    // A record stands after those its fields hold, and each once.
+    let mut seen = HashSet::new();
+    records.retain(|r| seen.insert(r.as_slice()));
     let calls = calls.iter().map(|(k, r)| {
         let (result, args) = r.forms.split_last().expect("a row ends with its result");
         record(
             "ForeignCall",
             vec![
-                ("name", text(spoken(&r.import))),
+                ("callee", callee_expr(&r.callee)),
                 ("entry", text(&symbol(*k))),
                 ("file", text(file(&r.module, root))),
                 ("line", Expr::int(r.line as i64)),
