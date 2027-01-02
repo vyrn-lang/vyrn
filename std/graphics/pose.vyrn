@@ -65,11 +65,19 @@ impl Turn {
         let near = d * side
         let mut a = 1.0 - k
         let mut b = k * side
-        if near < 0.9995 {
+        if near < 0.95 {
             let angle = acos(Float64(near))
             let whole = sin(angle)
             a = Float32(sin(Float64(1.0 - k) * angle) / whole)
             b = Float32(sin(Float64(k) * angle) / whole) * side
+        } else {
+            // A straight way between turns that are close is too fast in the middle by a term of the
+            // angle squared, which is about this. What is left is below 0.001 degrees.
+            let apart = 1.0 - near
+            let square = apart * (2.0 + apart / 3.0)
+            let part = k + k * (k - 0.5) * (k - 1.0) * square / 3.0
+            a = 1.0 - part
+            b = part * side
         }
         let m = self.numbers() * a + other.numbers() * b
         return Turn.of(m.x, m.y, m.z, m.w)
