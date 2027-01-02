@@ -96,9 +96,26 @@ pub(crate) fn reads_of(names: &[NameInfo], ss: &[St]) -> Reads {
             St::Let(n, Rhs::Val(Val::Name(m))) if names[n.index()].borrow => {
                 Some((*n, Place::Name(*m)))
             }
+            St::Let(n, rhs) => Some((*n, asks_element(rhs)?)),
             _ => None,
         })
         .collect()
+}
+
+/// The element that a call of `at` reads. An editor's program keeps the call where a build puts
+/// the body of a type's own `at` in its place.
+fn asks_element(rhs: &Rhs) -> Option<Place> {
+    let Rhs::Call { callee, args, .. } = rhs else {
+        return None;
+    };
+    match &args[..] {
+        [(Arg::Val(Val::Name(of)), _), (Arg::Val(i), _)]
+            if callee == vyrn_frontend::project::AT =>
+        {
+            Some(Place::Elem(Box::new(Place::Name(*of)), i.clone()))
+        }
+        _ => None,
+    }
 }
 
 /// The path of `p` up to its first element, and that element's index where it has one.
@@ -833,7 +850,8 @@ const MOST: usize = 8;
 fn whole(b: &Body, reads: &Reads, body: &[St], f: &mut dyn FnMut(Path, bool, usize)) {
     let borrows = |n: Name| b.names[n.index()].borrow || b.names[n.index()].heap;
     for (s, _) in rows(body) {
-        if claim(reads, s).is_some() {
+        if claim(reads, s).is_some() || matches!(s, St::Let(_, rhs) if asks_element(rhs).is_some())
+        {
             continue;
         }
         let line = crate::verdict::line_of(s, b).unwrap_or(0);
