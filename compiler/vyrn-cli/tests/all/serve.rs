@@ -407,7 +407,7 @@ fn main() -> Int64 {
     }
     print(monotonic() - start >= Duration.millis(90))
     let usual = usualLimits()
-    let none = Limits { body: 1, request: Duration.nanos(0), idle: usual.idle.copy(), stop: usual.stop.copy() }
+    let none = Limits { body: 1, request: Duration.nanos(0), idle: usual.idle.copy(), stop: usual.stop.copy(), write: usual.write.copy() }
     print(await serveWithin(req -> Response.text(200, "text/plain", ""), Listen { host: "127.0.0.1", port: 0 }, none))
     print(Duration.days(106751) + Duration.days(106751))
     return 0
@@ -423,7 +423,7 @@ fn main() -> Int64 {
     let err = String::from_utf8_lossy(&out.stderr);
     assert_eq!(String::from_utf8_lossy(&out.stdout), "true\n1\n", "{err}");
     assert!(
-        err.contains("`request` and `idle` must be longer than 0 s"),
+        err.contains("`request`, `idle` and `write` must be longer than 0 s"),
         "{err}"
     );
     assert!(err.contains("a duration is at most 292 years"), "{err}");
@@ -499,6 +499,67 @@ import { Request, Response } from "std/http"
     assert!(took.ends_with("\r\n\r\na.png 9000000 255"), "{took}");
     let refused = upload(10_000_000);
     assert!(refused.starts_with("HTTP/1.1 413 "), "{refused}");
+}
+
+/// A client that takes no byte of its answer for as long as `Limits.write` says loses
+/// its connection. One that takes longer for the whole, a little at a time, gets it all.
+#[test]
+fn a_client_that_takes_nothing_is_cut_and_a_slow_one_is_not() {
+    const BODY: usize = 24 << 20;
+    let src = r#"
+fn answer(req: Request) -> Response {
+    if req.path == "/open" {
+        return Response.text(200, "text/plain", serverStats().connections.toString())
+    }
+    return Response.text(200, "text/plain", "a".repeat(25165824))
+}
+fn main() -> Int64 {
+    let usual = usualLimits()
+    return await serveWithin(
+        answer,
+        Listen { host: "127.0.0.1", port: 0 },
+        Limits {
+            body: usual.body,
+            request: usual.request.copy(),
+            idle: usual.idle.copy(),
+            stop: usual.stop.copy(),
+            write: Duration.seconds(1),
+        },
+    )
+}
+import { Duration } from "std/time/duration"
+import { Request, Response } from "std/http"
+import { Limits, Listen, serveWithin, serverStats, usualLimits } from "std/web/server"
+"#;
+    for s in programs(src) {
+        let port = s.server.port;
+        let ask = || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+            write!(
+                c,
+                "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+            )
+            .expect("write");
+            c
+        };
+        let deaf = ask();
+        let mut slow = ask();
+        let (mut got, mut piece) = (0, vec![0; 1 << 20]);
+        loop {
+            match slow.read(&mut piece).expect("its next bytes") {
+                0 => break,
+                n => got += n,
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        assert!(got > BODY, "{got} bytes");
+        let from = Instant::now();
+        while get(port, "/open").1 != "1" {
+            assert!(from.elapsed() < Duration::from_secs(20), "it is held");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        drop(deaf);
+    }
 }
 
 /// A page of metrics counts what the server answered, with the program's own.
