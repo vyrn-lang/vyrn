@@ -1,0 +1,13 @@
+// A dot call reaches the receiver's own members. So a name it lacks is refused with its type, and
+// no import is offered, though std/logic/map-model exports a function `get`.
+fn main() -> Int64 {
+    let xs = [1, 2]
+    let a = xs.get(0) ?? 7
+    return a.zork()
+}
+
+type Rule = { test: fn(Int64) -> Bool }
+
+fn holds(r: Rule) -> Bool {
+    return r.test(1)
+}

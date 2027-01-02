@@ -1,0 +1,3 @@
+a_member_no_type_has_names_the_receiver.vyrn:5:16: Array<Int64, 2> has no member `get`
+a_member_no_type_has_names_the_receiver.vyrn:12:14: `test` is a field of Rule, and a dot call reaches only members
+  fix: read it with no `()`, as `v.test`. Where it holds a function, call that as `(v.test)(..)`

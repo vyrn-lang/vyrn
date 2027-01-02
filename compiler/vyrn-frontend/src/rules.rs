@@ -1004,6 +1004,11 @@ rules! {
         "`{name}` is a projection, and a projection inlines at its \
         access site: a `<T: ..>` receiver has no body to inline, \
         so call `.{name}(..)` on a concrete type";
+    FieldCalled { ty, name }
+        "`{name}` is a field of {ty}, and a dot call reaches only members"
+        fix "read it with no `()`, as `v.{name}`. Where it holds a function, call that as \
+        `(v.{name})(..)`";
+    NoSuchMember { ty, name } "{ty} has no member `{name}`";
     UnknownFunction { name } "call to unknown function `{name}`";
     BoundUnsatisfied { shown, tp, b, concrete }
         "`{shown}` requires `{tp}: {b}`, but {concrete} does not satisfy `{b}`";

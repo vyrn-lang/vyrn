@@ -10711,6 +10711,19 @@ impl<'a> Checker<'a> {
                 let recv = receiver_text(args.first());
                 return Err(cerr!(line, DotCallsFunction, recv, name = DeclName(name)));
             }
+            // No import answers a dot call of a name that no protocol in scope declares.
+            (None, None) if dot => {
+                let ty = self.receiver(&args[0], scope, fn_ret)?;
+                let at = self.base(&ty);
+                let field = crate::types::record_fields(&at, self)
+                    .is_some_and(|fs| fs.iter().any(|f| f.name == name))
+                    || self.impls.part(&ty, name, self).is_some();
+                return Err(match at == Type::Err {
+                    true => self.built_from(name, args.len(), line),
+                    false if field => cerr!(line, FieldCalled, ty, name = DeclName(name)),
+                    false => cerr!(line, NoSuchMember, ty, name = DeclName(name)),
+                });
+            }
             (None, None) => return Err(self.built_from(name, args.len(), line)),
         };
         let seeded_generics = seeded.map(|f| &f.type_params).filter(|tps| !tps.is_empty());
