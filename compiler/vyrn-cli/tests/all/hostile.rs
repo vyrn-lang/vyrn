@@ -394,3 +394,26 @@ fn walked(pattern: String, text: String) -> Int64 {
         r#"walked("\\b[a-z]+=", text) + walked("(?<=key)=", text) + walked("[a-z]+(?==)", text)"#,
     );
 }
+
+#[test]
+fn the_groups_of_a_pattern() {
+    grows_with_its_text(
+        "hostile-regex-groups",
+        r#"import { Regex } from "std/regex"
+
+fn grouped(pattern: String) -> Int64 {
+    if let Ok(re) = Regex.compile(pattern) {
+        if let Some(found) = re.captures("a".repeat(50)) {
+            return match found.group(1) { Some(m) => m.end, None => 0 }
+        }
+    }
+    return 0
+}
+"#,
+        &[(
+            "optional groups",
+            r#""(?:" + "(a)?".repeat(n / 400) + "b?)*""#,
+        )],
+        "grouped(text)",
+    );
+}

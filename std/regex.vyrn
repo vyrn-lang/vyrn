@@ -2996,99 +2996,165 @@ fn patternStart(re: Regex) -> Int64 {
 /// A thread that matches drops every thread after it.
 fn spansOf(re: Regex, hay: Array<UInt8>, m: Match, win: Array<Window>) -> Array<Int64> {
     let p = re.fwd
-    let mut none: Array<Int64> = []
-    while none.length < 2 * re.names.length {
-        none.push(0 - 1)
+    let mut sv = Saves {
+        slots: 2 * re.names.length,
+        rows: 1,
+        row: [],
+        slot: [],
+        at: [],
+        prev: [],
     }
-    let mut mark: Array<Int64> = []
-    while mark.length < p.op.length {
-        mark.push(0)
+    while sv.row.length < sv.slots {
+        sv.row.push(0 - 1)
     }
-    let mut gen = 1
+    let mut seen = newMarks(p.op.length)
     let mut pcs: Array<Int64> = []
-    let mut spans: Array<Array<Int64>> = []
-    addSpans(p, pcs, spans, mark, gen, patternStart(re), none, m.at, win)
-    let mut best = joinHoles(none, [])
+    // The head of each thread, and last the head of the best match so far.
+    let mut heads: Array<Int64> = []
+    addSpans(p, pcs, heads, seen, sv, patternStart(re), 0, m.at, win)
+    heads.push(0)
     let mut i = m.at
     while pcs.length > 0 {
         let mut k = 0
         while k < pcs.length && p.op[pcs[k]] != opMatch {
             k = k + 1
         }
-        if k < pcs.length {
-            best = joinHoles(spans[k], [])
-            while pcs.length > k {
-                pcs.pop()
-                spans.pop()
-            }
+        let best = if k < pcs.length { heads[k] } else { heads[pcs.length] }
+        while pcs.length > k {
+            pcs.pop()
+        }
+        heads[pcs.length] = best
+        while heads.length > pcs.length + 1 {
+            heads.pop()
         }
         if i >= m.end || i >= hay.length {
-            return best
+            pcs = []
         }
-        gen = gen + 1
+        packSaves(sv, heads)
+        seen.gen = seen.gen + 1
         let mut nextPcs: Array<Int64> = []
-        let mut nextSpans: Array<Array<Int64>> = []
-        let mut j = 0
-        while j < pcs.length {
+        let mut nextHeads: Array<Int64> = []
+        for j in 0..pcs.length {
             let t = follow(p, pcs[j], Int64(hay[i]))
-            if t >= 0 {
-                addSpans(p, nextPcs, nextSpans, mark, gen, t, spans[j], i + 1, win)
-            }
-            j = j + 1
+            addSpans(p, nextPcs, nextHeads, seen, sv, t, heads[j], i + 1, win)
         }
+        nextHeads.push(heads[heads.length - 1])
         pcs = nextPcs
-        spans = nextSpans
+        heads = nextHeads
         i = i + 1
     }
-    return best
+    let mut out: Array<Int64> = []
+    readSpans(sv, heads[heads.length - 1], out)
+    return out
 }
 
 /// Adds `pc` at offset `i` and everything reachable from it without consuming, each
-/// class or match pc with the spans `held` and the saves on its way.
+/// class or match pc with the head `held` and the saves on its way.
 fn addSpans(
     p: Program,
     pcs: modify Array<Int64>,
-    spans: modify Array<Array<Int64>>,
-    mark: modify Array<Int64>,
-    gen: Int64,
+    heads: modify Array<Int64>,
+    seen: modify Marks,
+    sv: modify Saves,
     pc: Int64,
-    held: Array<Int64>,
+    held: Int64,
     i: Int64,
     win: Array<Window>,
 ) {
     let mut todo: Array<Int64> = [pc]
-    let mut with: Array<Array<Int64>> = [joinHoles(held, [])]
+    let mut with: Array<Int64> = [held]
     while todo.length > 0 && with.length > 0 {
         let q = todo[todo.length - 1]
-        let mut sp = joinHoles(with[with.length - 1], [])
+        let head = with[with.length - 1]
         todo.pop()
         with.pop()
-        if q < 0 || q >= p.op.length || q >= mark.length || mark[q] == gen {
+        if q < 0 || q >= p.op.length || q >= seen.mark.length || seen.mark[q] == seen.gen {
             continue
         }
-        mark[q] = gen
+        seen.mark[q] = seen.gen
         if p.op[q] == opSplit {
             todo.push(p.b[q])
-            with.push(joinHoles(sp, []))
+            with.push(head)
             todo.push(p.a[q])
-            with.push(sp)
+            with.push(head)
         } else if p.op[q] == opSave {
-            let slot = p.a[q]
-            if slot >= 0 && slot < sp.length {
-                sp[slot] = i
-            }
             todo.push(p.b[q])
-            with.push(sp)
+            with.push(saved(sv, p.a[q], i, head))
         } else if p.op[q] == opAssert {
             if holds(p, q, win, i) {
                 todo.push(p.b[q])
-                with.push(sp)
+                with.push(head)
             }
         } else {
             pcs.push(q)
-            spans.push(sp)
+            heads.push(head)
         }
     }
+}
+
+/// The spans that the threads of a simulation hold, as the saves on the way of each. A
+/// thread is a head: a row of `rows`, which is all its offsets, or at `rows` and after a
+/// save, which sets `slot` to `at` over what the head `prev` holds. Two threads share
+/// the way they went together, so a step copies no spans.
+type Saves = {
+    slots: Int64,
+    rows: Int64,
+    row: Array<Int64>,
+    slot: Array<Int64>,
+    at: Array<Int64>,
+    prev: Array<Int64>,
+}
+
+/// The head that sets `slot` to `at` over the head `prev`.
+fn saved(sv: modify Saves, slot: Int64, at: Int64, prev: Int64) -> Int64 {
+    sv.slot.push(slot)
+    sv.at.push(at)
+    sv.prev.push(prev)
+    return sv.rows + sv.slot.length - 1
+}
+
+/// Appends the offsets the head `head` holds to `out`.
+fn readSpans(sv: Saves, head: Int64, out: modify Array<Int64>) {
+    let base = out.length
+    for k in 0..sv.slots {
+        // No save on the way has set the slot: -2.
+        out.push(0 - 2)
+    }
+    let mut h = head
+    while h >= sv.rows {
+        let i = h - sv.rows
+        if out[base + sv.slot[i]] == 0 - 2 {
+            out[base + sv.slot[i]] = sv.at[i]
+        }
+        h = sv.prev[i]
+    }
+    for k in 0..sv.slots {
+        if out[base + k] == 0 - 2 {
+            out[base + k] = sv.row[h * sv.slots + k]
+        }
+    }
+}
+
+/// The saves a simulation keeps at least before it packs them.
+let savesLeast = 1024
+
+/// Makes each of `heads` a row and drops every save, once there are as many saves as
+/// those rows hold offsets. So the memory is that of one step's spans and not of the
+/// match's length, and the rows cost no more than the saves did.
+fn packSaves(sv: modify Saves, heads: modify Array<Int64>) {
+    if sv.slot.length < savesLeast || sv.slot.length < heads.length * sv.slots {
+        return
+    }
+    let mut row: Array<Int64> = []
+    for k in 0..heads.length {
+        readSpans(sv, heads[k], row)
+        heads[k] = k
+    }
+    sv.row = row
+    sv.rows = heads.length
+    sv.slot = []
+    sv.at = []
+    sv.prev = []
 }
 
 test "a literal is found, counted and replaced" {
@@ -3596,6 +3662,18 @@ test "captures give each group's span, by number or by name" {
     match re.captures("k=1;x") {
         Some(c) => assertEq(spanText(c.group(3)), "4..5"),
         None => panic("no match"),
+    }
+}
+
+test "the groups of a long match are those of its last turns" {
+    let hay = String.repeat("ab", 2000) + "a"
+    if let Some(c) = rxOf("(?:((a)|(b)(x)?)|(y))*").captures(hay) {
+        let spans = ["0..4001", "4000..4001", "4000..4001", "3999..4000", "none", "none"]
+        for k in 0..spans.length {
+            assertEq(spanText(c.group(k)), spans[k])
+        }
+    } else {
+        panic("no match")
     }
 }
 
