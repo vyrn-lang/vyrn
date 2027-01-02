@@ -1,4 +1,4 @@
-/// The machine's microphone. What it hears comes as samples.
+/// The machine's microphone, whose sound a program gets as samples.
 ///
 /// ```vyrn
 /// import { writeFile } from "std/files"

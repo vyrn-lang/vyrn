@@ -78,7 +78,9 @@ mixer.listen(camera, headphones: true)
 mixer.move(car, place, going: speed)
 ```
 
-`camera` is a `Pose` from `std/graphics/pose`: a place and a turn, where `x` is left, `y` is up and `z` is ahead. `speed` is in meters a second along each axis, and makes a car that comes closer sound higher.
+`camera` is a `Pose`, which is a place and a turn. In it x is left, y is up and z is ahead.
+
+`speed` is in meters a second along each axis. It makes a car that comes closer sound higher.
 
 With `headphones: true` each sound goes through recordings of real ears, so you hear if it is ahead, behind, above or below. They add about 100 KB to the program. Without headphones a sound only goes from the left to the right speaker.
 
@@ -116,7 +118,7 @@ Move a solid to open a door. Its box turns around its own zero, which is the hin
 mixer.moveSolid(door, pose([0.0, 0.0, 8.0], Turn.around([0.0, 1.0, 0.0], 90.0)))
 ```
 
-A solid is a `Box`, a `Ball`, a `Capsule` or a `Triangle`. Simple shapes are enough: use one box for a wall, and leave out chairs and cups.
+A solid is a box, a ball, a capsule or a triangle of `std/geometry`. Simple shapes are enough: use one box for a wall, and leave out chairs and cups.
 
 A material says what share of low, middle and high tones it takes at each bounce, and what share comes through:
 
@@ -221,4 +223,9 @@ test "a shot is heard" {
 
 ## In a web page {#web}
 
-The same program plays in a [web page](/guide/webassembly.html). Serve `vyrn-sound.js` beside `wasi-min.js`, and `vyrn-microphone.js` if the program records. A browser plays nothing before the user's first click or key, and the sounds wait for it.
+The same program plays in a [web page](/guide/webassembly.html). Serve these files beside `wasi-min.js`:
+
+- `vyrn-sound.js` for a program that plays sound
+- `vyrn-microphone.js` for one that records
+
+A browser plays nothing before the user's first click or key, and the sounds wait for it.

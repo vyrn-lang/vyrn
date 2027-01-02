@@ -389,7 +389,8 @@ fn built(steps: Array<BuildStep>, link: Array<String>) -> Translation
 ```
 
 Answers the `steps` that build a library, and the arguments that `link` a program with it, as
-clang takes them.
+clang takes them. One that stands twice is passed once, so a pair is one argument, such as
+`-Wl,-framework,Security`.
 
 ## refusedLibrary
 
