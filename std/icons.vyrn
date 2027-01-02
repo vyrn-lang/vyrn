@@ -23,6 +23,7 @@
 /// A body is someone else's markup in your page, so only what draws is read: shapes,
 /// gradients, filters and animations whose addresses stay inside the icon. An icon that
 /// holds a script, a style sheet, text, a link, a picture or an `on..` attribute is refused.
+/// An id in a body gets a prefix of its own, so no two icons on a page share one.
 ///
 /// A template's `<Icon name="ui:github"/>` needs a project provider module:
 ///
@@ -45,6 +46,7 @@ import {
     el, toHtmlString, Html, Attr, Cls, Id, A, On, Key, TrustedMarkup, Empty, Text, Raw, El,
 } from "std/html"
 import { report, reportHere, Severity, Error } from "std/generator/diagnostics"
+import { sha1Hex } from "std/hash"
 import { syntax } from "std/generator/syntax"
 import * as svg from syntax("./icons.syntax")
 import { assert, assertEq } from "std/assert"
@@ -425,6 +427,7 @@ fn drawnOf(found: consume Found, want: String, path: String) -> Found {
 /// this gives and the body is someone else's text, so only what it names here passes.
 fn bodyMarkup(body: String) -> Result<String, String> {
     let tags = bodyTags(body)?
+    let scope = scopeOf(body)
     let mut out = ""
     let mut open: Array<String> = []
     for t in tags {
@@ -450,7 +453,7 @@ fn bodyMarkup(body: String) -> Result<String, String> {
                         "holds `\{a.name.text}=\"\{a.text.text}\"`, which could run code or load a file",
                     )
                 }
-                out += " \{a.name.text}=\"\{a.text.text}\""
+                out += " \{a.name.text}=\"\{scoped(a.name.text.toLower(), a.text.text, scope)}\""
             }
             if let Some(slash) = t.alone {
                 out += "/>"
@@ -497,6 +500,32 @@ fn isPaint(name: String, value: String) -> Bool {
     }
     // Each `url(` is one of `url(#`.
     return value.toLower().split("url(").length == value.split("url(#").length
+}
+
+/// What stands before each id of an icon: a hash of its body, so two icons share an id only
+/// if they are the same. It ends in `_`, since a `-` in `begin` is a minus.
+fn scopeOf(body: String) -> String {
+    return "i\{sha1Hex(body).substring(0, 10)}_"
+}
+
+/// The value of an attribute with each id of the icon in it after `scope`.
+fn scoped(name: String, value: String, scope: String) -> String {
+    if name == "id" {
+        return scope + value
+    }
+    if name.endsWith("href") {
+        return value.replace("#", "#\{scope}")
+    }
+    if name == "begin" || name == "end" {
+        return String.join(value.split(";").map(t -> scopedTime(t.trim(), scope)), ";")
+    }
+    return value.replace("url(#", "url(#\{scope}")
+}
+
+/// One time of `begin` or `end`: `a.end+0.2s` waits for the element `a`, `0.2s` and `click`
+/// for none.
+fn scopedTime(time: String, scope: String) -> String {
+    return if time =~ "[A-Za-z_][^.(]*[.][\\s\\S]*" { scope + time } else { time.copy() }
 }
 
 fn qualified(coll: Collection, want: String) -> String {
@@ -1229,7 +1258,7 @@ test "an icon that runs code or loads a file is refused" {
 }
 
 test "an icon that only draws keeps its body" {
-    let body = "<defs><path id=\"a\" d=\"M0 0h4\"/></defs><g fill=\"#f00\" style=\"mask-type:alpha\"><use href=\"#a\"/><animate attributeName=\"d\" begin=\"0;a.end+1s\" values=\"M0 0;M1 1\"/></g>"
+    let body = "<defs><path d=\"M0 0h4\"/></defs><g fill=\"#f00\" style=\"mask-type:alpha\"><animate attributeName=\"d\" begin=\"0;1s\" values=\"M0 0;M1 1\"/></g>"
     let src = bodyText(
         "<!-- x --><title>An icon</title>\n" + body.replace("<g ", "<g data-nav-swap=\"main\" "),
     )
@@ -1239,4 +1268,28 @@ test "an icon that only draws keeps its body" {
 test "ten thousand groups inside each other are one icon" {
     let src = bodyText("<g>".repeat(10000) + "</g>".repeat(10000))
     assertEq(src.contains("refused"), false)
+}
+
+test "two icons of a set share no id" {
+    let src = moduleText(
+        "{\"icons\":{\"a\":{\"body\":\"<g id=\\\"x\\\"/>\"},\"b\":{\"body\":\"<g id=\\\"x\\\"/><path/>\"}}}",
+        "o",
+        "a b",
+        "",
+        0,
+        0,
+    )
+    assert(src.contains("x\\\"/>"))
+    assertEq(src.contains("id=\\\"x\\\""), false)
+}
+
+test "each place that names an id names it with its prefix" {
+    let red = "<path id=\"a\" d=\"M0 0\"/><use href=\"#a\" fill=\"url(#a)\"/><set begin=\"0;a.end+1s;click;.5s\"/>"
+    let drawn = bodyMarkup(red) ?? ""
+    let scope = scopeOf(red)
+    assertEq(
+        drawn,
+        "<path id=\"\{scope}a\" d=\"M0 0\"/><use href=\"#\{scope}a\" fill=\"url(#\{scope}a)\"/><set begin=\"0;\{scope}a.end+1s;click;.5s\"/>",
+    )
+    assertEq(scopeOf(red) == scopeOf(red + " "), false)
 }

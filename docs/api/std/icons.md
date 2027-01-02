@@ -25,6 +25,7 @@ camel-case to one identifier are refused.
 A body is someone else's markup in your page, so only what draws is read: shapes,
 gradients, filters and animations whose addresses stay inside the icon. An icon that
 holds a script, a style sheet, text, a link, a picture or an `on..` attribute is refused.
+An id in a body gets a prefix of its own, so no two icons on a page share one.
 
 A template's `<Icon name="ui:github"/>` needs a project provider module:
 
