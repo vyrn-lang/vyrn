@@ -1,0 +1,19 @@
+import { setLogging, logger, LogLine, LogSink, Info, Logging, Warn, Level } from "std/log"
+
+type Keeping = { name: String }
+
+let mut lines: Array<String> = []
+
+impl LogSink for Keeping {
+    fn write(self, line: LogLine) { lines.push("\{self.name}: \{line.text()}") }
+}
+
+export extern fn step(i: Int64) {
+    if i % 3 == 0 {
+        let before = setLogging(Info, Keeping { name: "sink \{i}" })
+    } else if i > 0 {
+        logger("part \{i}").with("n", i).info("said \{i}")
+    }
+}
+
+export extern fn seen() -> String { return toJson(lines) }

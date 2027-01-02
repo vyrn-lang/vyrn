@@ -1,0 +1,6 @@
+import { BitSet } from "std/collections/bit-set"
+
+let mut s: BitSet = BitSet.of([])
+
+export extern fn step(i: Int64) { s.add(i * 90) }
+export extern fn seen() -> String { return toJson(s.toArray()) }

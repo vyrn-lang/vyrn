@@ -1,0 +1,14 @@
+import { Graph } from "std/graph"
+
+let mut s: Graph<String> = Graph.new()
+
+export extern fn step(i: Int64) { s.connect("place \{i / 2}", "place \{i + 1}", 1.0) }
+
+export extern fn seen() -> String {
+    let mut out = "\{s.length}: "
+    for l in s.links() { out += "\{l.from} to \{l.to}, " }
+    return out
+}
+
+/// `connect` adds the places first, then the link.
+export extern fn sound() -> Bool { return s.links().length <= 12 }

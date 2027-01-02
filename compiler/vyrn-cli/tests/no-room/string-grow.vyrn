@@ -1,0 +1,4 @@
+let mut s: String = ""
+
+export extern fn step(i: Int64) { s += "piece \{i}, " }
+export extern fn seen() -> String { return s.copy() }

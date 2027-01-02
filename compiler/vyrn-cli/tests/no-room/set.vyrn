@@ -1,0 +1,13 @@
+import { Set } from "std/collections/set"
+
+let mut s: Set<String> = Set.of([])
+
+export extern fn step(i: Int64) {
+    if i % 4 == 3 {
+        s.remove("item \{i - 2}")
+    } else {
+        s.add("item \{i}")
+    }
+}
+
+export extern fn seen() -> String { return toJson(s.toArray()) }

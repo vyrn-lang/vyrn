@@ -1,0 +1,13 @@
+import { Counter, Histogram, metricsText } from "std/metrics"
+
+export extern fn step(i: Int64) {
+    match i % 3 {
+        0 => { Counter.of("made_\{"a".repeat(i)}", "Things made").add(1.0, ["kind": "k\{i}"]) }
+        1 => { Counter.of("total", "All").add(2.0) }
+        _ => { Histogram.of("size", "Sizes", [1.0, 5.0]).observe(3.0, ["at": "p\{i}"]) }
+    }
+}
+
+/// A metric is declared first and counts then.
+export extern fn sound() -> Bool { return true }
+export extern fn seen() -> String { return metricsText() }

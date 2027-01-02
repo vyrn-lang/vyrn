@@ -84,6 +84,10 @@ object = { version = "0.40", default-features = false, features = ["read_core", 
 vyrn-logic = { path = "../vyrn-logic" }
 vyrn-prove = { path = "../vyrn-prove" }
 vyrn-syntax = { path = "../vyrn-syntax" }
+# Put a count into a built module's allocator (`tests/all/no_room.rs`). The versions that `vyrn-codegen`
+# brings.
+wasm-encoder = { version = "0.221", features = ["wasmparser"] }
+wasmparser = "0.221"
 
 # `allocs` wraps the allocator in a per-phase counter (`VYRN_BUILD_PROFILE=allocs`).
 # Off by default: the counter's load in every allocation cost 2.5% to 3.7% of a

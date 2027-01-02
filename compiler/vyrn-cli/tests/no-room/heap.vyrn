@@ -1,0 +1,18 @@
+import { Heap } from "std/collections/heap"
+
+let mut s: Heap<String> = Heap.of([])
+
+export extern fn step(i: Int64) {
+    if i % 4 == 3 {
+        let gone = s.pop()
+    } else {
+        s.push("item \{(i * 7) % 11}")
+    }
+}
+
+export extern fn seen() -> String {
+    let mut left = s.copy()
+    let mut out = "\{s.length}: "
+    while let Some(x) = left.pop() { out += "\{x}, " }
+    return out
+}
