@@ -139,8 +139,9 @@ type PageFile = { path: String, file: String, read: PageText }
 /// type of a page's header, which the module `from` exports. The generated
 /// module exports `pages() -> Array<ContentPage<header>>`.
 export gen fn content(dir: String, from: String, header: String) -> Code {
-    let files = pageFiles(dir, "")
+    let mut files: Array<PageFile> = []
     let mut faults: Array<Code> = []
+    readPages(dir, "", files, faults)
     for p in files {
         addFaults(p, from, header, faults)
     }
@@ -174,21 +175,45 @@ export gen fn content(dir: String, from: String, header: String) -> Code {
         """
 }
 
-gen fn pageFiles(dir: String, under: String) -> Array<PageFile> {
-    let mut out: Array<PageFile> = []
-    for entry in listDir(dir + under) ?? [] {
-        let path = under + "/" + entry.name
-        if entry.isDir {
-            out.append(pageFiles(dir, path))
-        } else if entry.name.endsWith(".md") {
-            out.push(PageFile {
-                path: path.substring(0, path.byteLength - 3),
-                file: dir + path,
-                read: readPage(readFile(dir + path) ?? ""),
-            })
+/// Adds the pages under `dir` + `under` to `out`, and each name that cannot be read to `faults`.
+gen fn readPages(
+    dir: String,
+    under: String,
+    out: modify Array<PageFile>,
+    faults: modify Array<Code>,
+) {
+    match listDir(dir + under) {
+        Ok(entries) => {
+            for entry in entries {
+                let path = under + "/" + entry.name
+                if entry.isDir {
+                    readPages(dir, path, out, faults)
+                } else if entry.name.endsWith(".md") {
+                    match readFile(dir + path) {
+                        Ok(src) => {
+                            out.push(PageFile {
+                                path: path.substring(0, path.byteLength - 3),
+                                file: dir + path,
+                                read: readPage(src),
+                            })
+                        }
+                        Err(why) => {
+                            faults.push(report(
+                                Error,
+                                dir + path,
+                                1,
+                                1,
+                                "cannot read this page: \{why}",
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+        Err(why) => {
+            faults.push(reportHere(Error, "cannot read the directory: \{why}"))
         }
     }
-    return out
 }
 
 /// Adds what is wrong with the page `p`, each at its line.
