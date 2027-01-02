@@ -44,6 +44,10 @@ fn exported_names(src: &str) -> Vec<(String, usize)> {
 /// Collisions that have been reviewed and kept, with why.
 const REVIEWED: &[(&str, &str)] = &[
     (
+        "Channel",
+        "std/graphics/gltf-file's part of a motion, glTF's own word, and std/parallel's line to a thread; a program that needs both renames one",
+    ),
+    (
         "Shape",
         "std/geometry's protocol of shapes and std/foreign's record a library of another language takes; a program that needs both renames one",
     ),
