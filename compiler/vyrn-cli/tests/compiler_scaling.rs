@@ -39,10 +39,29 @@ const LIMIT: f64 = 4.6;
 const TINY_COUNT: f64 = 64.0;
 const TINY_BYTES: f64 = 65536.0;
 
-/// Phases that are superlinear today, as `(shape, phase)`, each with its
-/// cause. The test fails when one stops being superlinear, so a fix removes
-/// its row.
-const KNOWN: &[(&str, &str, &str)] = &[];
+/// Phases that are superlinear today, as `(shape, phase, most, cause)`: each
+/// grows at most `most` times. The test fails when one stops being
+/// superlinear, so a fix removes its row.
+const KNOWN: &[(&str, &str, f64, &str)] = &[
+    (
+        "ordered parameters",
+        "vcgen",
+        40.0,
+        "a proof reads the pairs of parameters once for each check, up to bodyproof::WORK",
+    ),
+    (
+        "ordered parameters",
+        "codegen: checks",
+        8.0,
+        "each walk of the body holds the pairs of parameters",
+    ),
+    (
+        "checks that stay",
+        "elide: summaries",
+        18.0,
+        "facts::State::prover indexes every fact of the state for each check",
+    ),
+];
 
 /// A union `T` of `n` records `V0`, `V1`, .. that are each `record`.
 fn union(n: usize, record: &str) -> String {
@@ -346,11 +365,75 @@ fn main() -> Int64 {{
         calls("w")
     );
     out.push(("many method calls", s));
+
+    // A `match` on a number and one on a text, `n` arms each, and an `else if`
+    // chain of `n` tests: each arm is a branch inside the one before it.
+    let arms = |arm: &dyn Fn(usize) -> String| -> String { (0..n).map(arm).collect() };
+    let s = format!(
+        "fn f(x: Int64) -> Int64 {{\n    return match x {{\n{}        _ => 0,\n    }}\n}}\n\
+         fn main() -> Int64 {{ return f(3) }}\n",
+        arms(&|i| format!("        {i} => {},\n", i + 1))
+    );
+    out.push(("match on numbers", s));
+    let s = format!(
+        "fn f(x: String) -> Int64 {{\n    return match x {{\n{}        _ => 0,\n    }}\n}}\n\
+         fn main() -> Int64 {{ return f(\"k3\") }}\n",
+        arms(&|i| format!("        \"k{i}\" => {i},\n"))
+    );
+    out.push(("match on texts", s));
+    let s = format!(
+        "fn f(x: Int64) -> Int64 {{\n    {}{{ return 0 }}\n}}\n\
+         fn main() -> Int64 {{ return f(3) }}\n",
+        arms(&|i| format!("if x == {} {{ return {i} }} else ", 3 * i))
+    );
+    out.push(("else if chain", s));
+
+    // `String` locals that each early return after them releases. The releases
+    // are the square of the locals, so the locals are the root of `n`.
+    let root = n.isqrt();
+    let mut s = String::from("fn f(a: String, k: Int64) -> Int64 {\n    let mut t = 0\n");
+    for i in 0..2 * root {
+        writeln!(
+            s,
+            "    let s{i} = a + \"{i}\"\n    if k == {i} {{ return {i} }}\n    t = t + s{i}.byteLength"
+        )
+        .unwrap();
+    }
+    s.push_str("    return t\n}\nfn main() -> Int64 { return f(\"a\", 0) }\n");
+    out.push(("early returns past strings", s));
+
+    // Parameters that guards put in order, then an index by each. The facts
+    // are the pairs of parameters, so these are the root of `n` too.
+    let params: String = (0..root).map(|i| format!(", k{i}: Int64")).collect();
+    let mut s = format!("fn f(xs: Array<Int64>{params}) -> Int64 {{\n    let mut s = 0\n");
+    s.push_str("    if k0 < 0 { return 0 }\n");
+    for i in 1..root {
+        writeln!(s, "    if k{i} < k{} {{ return {i} }}", i - 1).unwrap();
+    }
+    writeln!(s, "    if k{} >= xs.length {{ return 0 }}", root - 1).unwrap();
+    for i in 0..root {
+        writeln!(s, "    s = s + xs[k{i}]").unwrap();
+    }
+    let zeros = ", 0".repeat(root);
+    write!(
+        s,
+        "    return s\n}}\nfn main() -> Int64 {{ return f([1, 2]{zeros}) }}\n"
+    )
+    .unwrap();
+    out.push(("ordered parameters", s));
+
+    // Index checks that no fact proves, one after the other.
+    let mut s = String::from("fn f(xs: Array<Int64>, k: Int64) -> Int64 {\n    let mut s = 0\n");
+    for i in 0..n / 4 {
+        writeln!(s, "    s = s + xs[k + {i}]").unwrap();
+    }
+    s.push_str("    return s\n}\nfn main() -> Int64 { return f([1, 2], 0) }\n");
+    out.push(("checks that stay", s));
     out
 }
 
 #[test]
-#[ignore = "builds twenty-six generated programs on one thread; named in the gate list"]
+#[ignore = "builds forty generated programs on one thread; named in the gate list"]
 fn no_phase_allocates_faster_than_its_input() {
     let dir = scratch("scaling");
     let cache = scratch("scaling-gen");
@@ -374,6 +457,7 @@ fn no_phase_allocates_faster_than_its_input() {
             .collect()
     };
     let (small, large) = (build(SMALL), build(4 * SMALL));
+
     let mut failures = Vec::new();
     for ((name, a), (_, b)) in small.iter().zip(&large) {
         for (phase, allocs, bytes, rows) in b {
@@ -381,18 +465,25 @@ fn no_phase_allocates_faster_than_its_input() {
                 .iter()
                 .find(|p| p.0 == *phase)
                 .map_or((0, 0, 0), |p| (p.1, p.2, p.3));
-            let over = |big: u64, little: u64, tiny: f64| big as f64 > LIMIT * little as f64 + tiny;
-            let grew = over(*allocs, a_allocs, TINY_COUNT)
-                || over(*bytes, a_bytes, TINY_BYTES)
-                || over(*rows, a_rows, TINY_COUNT);
-            let known = KNOWN.iter().any(|k| (k.0, k.1) == (*name, phase.as_str()));
+            let over = |limit: f64| {
+                let over =
+                    |big: u64, little: u64, tiny: f64| big as f64 > limit * little as f64 + tiny;
+                over(*allocs, a_allocs, TINY_COUNT)
+                    || over(*bytes, a_bytes, TINY_BYTES)
+                    || over(*rows, a_rows, TINY_COUNT)
+            };
+            let grew = over(LIMIT);
+            let known = (KNOWN.iter()).find(|k| (k.0, k.1) == (*name, phase.as_str()));
             let report = format!(
                 "{name}: phase `{phase}`: allocations {a_allocs} to {allocs}, bytes {a_bytes} to {bytes}, rows {a_rows} to {rows}, from {SMALL} to {} items (limit {LIMIT} times)",
                 4 * SMALL
             );
             match (grew, known) {
-                (true, false) => failures.push(report),
-                (false, true) => failures.push(format!(
+                (true, None) => failures.push(report),
+                (true, Some(k)) if over(k.2) => {
+                    failures.push(format!("{report}; KNOWN allows {} times", k.2));
+                }
+                (false, Some(_)) => failures.push(format!(
                     "{report}; it is no longer superlinear, so remove its row from KNOWN"
                 )),
                 _ => {}
