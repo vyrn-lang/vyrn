@@ -293,7 +293,7 @@ Foreign = &('extern' plainStr ('fn' / 'type' / 'impl')) 'extern' plainStr
           ( 'type' DeclName ('=' +collect(RecordType))? ';'? / 'fn' DeclName Params ('->' Type)? ( &'{' ^ExternBody / ';'? )
           / 'impl' Ident '{' (Alone / many ForeignItem until '}') '}' )
 ForeignItem = doc* (&'}' / &'@' ^AnnotationTarget / ForeignFn)
-ForeignFn = 'fn' name:Ident '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')' ('->' Type)?
+ForeignFn = 'fn' name:Ident '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' list Param sep ',' until ')')? / list Param sep ',' until ')') ')' ('->' Type)?
             ( &'{' ^ExternBody / ';'? )
 // A function the machine supplies: a signature, a doc, the clause a call assumes and the
 // effects a call has. Its name is no PName, so it answers to no method spelling: the
@@ -364,7 +364,7 @@ PMethod = 'fn' PName TypeBinder? '(' MParams ')' ('->' RCap? Type)? Rules? Effec
 PName = DeclName
 MName = Ident
 // A member's parameters: `self`, typed or not, first, or none for a static.
-MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' MParam)* / list MParam sep ',' until ')'
+MParams = &(SelfCap? 'self') Recv 'self' (':' Type)? (',' list MParam sep ',' until ')')? / list MParam sep ',' until ')'
 MParam = (&'@' ^AnnotationTarget)? Ident ':' Cap? Type Effects? (&'=' ^ParamDefault)?
 Recv = SelfCap?
 SelfCap = &(CapWord 'self') CapWord
@@ -398,10 +398,10 @@ ISig = 'fn' MName TypeBinder? '(' MParams ')' ('->' RCap? Type +nostruct(Clause)
 OItem = doc* (&'}' / &'@' ^AnnotationTarget / OIntrinsic / OFn)
 // A builtin's declaration. No name in an `impl` is a PName: a method answers its own
 // receivers alone, so it takes the builtin's spelling from no other type.
-OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' Param)* / list Param sep ',' until ')') ')'
+OIntrinsic = &('intrinsic' 'fn') 'intrinsic' 'fn' name:Ident TypeBinder? '(' (Alone / &(SelfCap? 'self') Recv 'self' (',' list Param sep ',' until ')')? / list Param sep ',' until ')') ')'
              Ret? Clause? ';'?
 // `-> read T` on a method is a projection, as in an `impl` of a protocol.
-OFn = 'fn' name:OName TypeBinder? '(' ( &(SelfCap? 'self') Recv 'self' (',' +defaults(Param))* ')' ('->' RCap? Type)?
+OFn = 'fn' name:OName TypeBinder? '(' ( &(SelfCap? 'self') Recv 'self' (',' list +defaults(Param) sep ',' until ')')? ')' ('->' RCap? Type)?
                                       / (Alone / list +defaults(Param) sep ',' until ')') ')' Ret? )
       +nostruct(Clause)? Effects? SkimBody
 OName = Ident

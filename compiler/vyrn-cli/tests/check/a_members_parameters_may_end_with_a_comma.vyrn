@@ -1,0 +1,27 @@
+// A parameter list may end with a comma after `self` and the parameters of a member too.
+type A = { n: Int64 }
+protocol P { fn q(self, a: Int64,) -> Int64 }
+
+impl A {
+    fn f(self, a: Int64, b: Int64,) -> Int64 { return a + b + self.n }
+
+    fn h(self,) -> Int64 {
+        return self.n
+    }
+
+    fn long(
+        self,
+        a: Int64,
+        b: Int64,
+    ) -> Int64 {
+        return a
+    }
+}
+
+impl P for A {
+    fn q(self, a: Int64,) -> Int64 { return a }
+}
+
+fn main() -> Int64 {
+    return A { n: 1 }.f(1, 2) + A { n: 1 }.h() + A { n: 1 }.q(3) + A { n: 1 }.long(3, 1)
+}

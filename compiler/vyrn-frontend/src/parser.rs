@@ -2724,7 +2724,7 @@ impl<'a> Build<'a> {
                 effects: None,
                 default: None,
             });
-            more = self.eat(&Tok::Comma);
+            more = self.eat(&Tok::Comma) && !matches!(self.peek(), Tok::RParen);
         }
         while more {
             let (line, col) = self.binder_pos();
