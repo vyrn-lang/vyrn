@@ -1,0 +1,36 @@
+import { print } from "std/io"
+
+protocol Start {
+    let SIZE: Int64
+
+    fn empty() -> Self
+}
+
+type Packet = { count: Int64 }
+
+impl Start for Packet {
+    let SIZE: Int64 = 16
+
+    fn empty() -> Packet {
+        return Packet { count: 0 }
+    }
+}
+
+fn several<T: Start>(n: Int64) -> Array<T> {
+    let mut out: Array<T> = []
+    for _ in 0..n {
+        out.push(T.empty())
+    }
+    return out
+}
+
+fn room<T: Start>(xs: Array<T>) -> Int64 {
+    return xs.length * T.SIZE
+}
+
+fn main() -> Int64 {
+    let ps = several<Packet>(3)
+    print(ps.length)
+    print(room(ps))
+    return 0
+}

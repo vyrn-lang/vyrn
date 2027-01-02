@@ -1,0 +1,18 @@
+import { print } from "std/io"
+import { syntax } from "std/generator/syntax"
+import { Letter, parseLetter, PartHole, PartWords } from syntax("./letter.syntax")
+
+fn main() -> Int64 {
+    match parseLetter("You owe {20+5} euros") {
+        Ok(letter) => {
+            for part in letter.parts {
+                match part {
+                    PartWords(w) => print("text \{w.text.text}"),
+                    PartHole(h) => print("sum of \{h.sum.numbers.length} numbers"),
+                }
+            }
+        }
+        Err(errors) => print("column \{errors[0].col}"),
+    }
+    return 0
+}

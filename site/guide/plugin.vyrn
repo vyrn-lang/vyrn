@@ -1,0 +1,16 @@
+import { checkContract } from "std/generator/contract"
+import { Error, reportHere } from "std/generator/diagnostics"
+
+contract Plugin {
+    fn title() -> String
+    fn run(n: Int64) -> Int64
+    let hidden: Bool = false
+}
+
+export gen fn plugin(path: String) -> Code {
+    let mut out = vyrn""
+    for issue in checkContract(moduleInterface(path), contractOf(Plugin)) {
+        out = out + reportHere(Error, issue.message())
+    }
+    return out + vyrn"export fn checked() -> Bool { return true }"
+}

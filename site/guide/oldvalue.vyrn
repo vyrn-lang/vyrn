@@ -1,0 +1,13 @@
+import { print } from "std/io"
+
+fn add(xs: modify Array<Int64>, v: Int64) -> Unit where xs.length == old(xs.length) + 1 {
+    xs.push(v)
+}
+
+fn main() -> Int64 {
+    let mut xs = [1, 2]
+    let n = xs.length
+    add(xs, 7)
+    print(xs[n])
+    return 0
+}

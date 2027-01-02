@@ -44,6 +44,32 @@ This program prints five results that often cause bugs:
 
 Division of an integer by zero stops the program.
 
+## Ways to write a number {#forms}
+
+These are all ordinary numbers after compiling:
+
+[numberforms](../../guide/numberforms.vyrn)
+
+1. `1_000_000` Underscores are ignored.
+2. `0xff` Hexadecimal.
+3. `0b1010` Binary.
+4. `'A'` The byte of an ASCII letter, as a `UInt8`.
+5. `1.5e3` 1.5 times 1000.
+
+## Bits {#bits}
+
+Several yes-or-no settings fit into one number, with a bit for each:
+
+[flags](../../guide/flags.vyrn)
+
+1. `read | write` The bits that are set in at least one.
+2. `allowed & write != 0` Tests a bit.
+3. `allowed & ~write` Clears a bit.
+4. `popcount()` The number of bits that are set.
+5. `1 << 10` Moves the bits 10 places to the left.
+
+`clz()` counts the zeros before the highest set bit, and `ctz()` those after the lowest one.
+
 ## Prices {#decimals}
 
 `Decimal` stores decimal fractions exactly:
@@ -69,11 +95,22 @@ A condition has the type `Bool`, and a number is not a condition. Write `if n !=
 | `a \|\| b` | at least one is true |
 | `!a` | `a` is false |
 
+Comparisons can be chained: `1 <= n <= 10` is true if both are, and `n` is computed once.
+
 ## Text {#text}
 
 A `String` is UTF-8, where a letter such as `ï` takes two bytes:
 
 [text](../../guide/text.vyrn)
+
+Special characters and longer texts have their own forms:
+
+[quotes](../../guide/quotes.vyrn)
+
+1. `\t` A tab. `\n` starts a new line, and `\"` is a quote.
+2. `\u{1F600}` A character by its Unicode number.
+3. `"""` Quotes need no backslash inside three quotes.
+4. `"two` A text can continue on the next line.
 
 Positions in a string are counted in bytes, and a position can fall in the middle of a letter:
 

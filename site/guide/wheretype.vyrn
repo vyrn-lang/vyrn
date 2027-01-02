@@ -1,0 +1,18 @@
+import { print } from "std/io"
+
+type Volume = Int64 where 0 <= value <= 100
+
+fn play(volume: Volume) {
+    print("play at \{volume}")
+}
+
+fn main() -> Int64 {
+    play(80)
+    for typed in [30, 200] {
+        match Volume?(typed) {
+            Some(volume) => play(volume),
+            None => print("\{typed} is too loud"),
+        }
+    }
+    return 0
+}
