@@ -1,0 +1,19 @@
+export gen fn parsed(t: TypeCode, iface: ModuleInterface) -> Code {
+    let n = name(t.info.name)
+    return vyrn"""
+        impl \{n} {
+            fn one() -> \{n} {
+                return \{n} { x: 1 }
+            }
+
+            fn twice(self) -> Int64 {
+                return self.x * 2
+            }
+        }
+
+        fn two() -> \{n} {
+            let a = \{n}.one()
+            return \{n} { x: a.twice() }
+        }
+        """
+}

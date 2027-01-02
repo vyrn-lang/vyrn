@@ -562,6 +562,13 @@ pub fn generator_call(key: &str) -> Option<&str> {
     rest.split(GEN_SEP).next()
 }
 
+/// The module the declarations of the module `key` belong to: the file an annotation stands in
+/// for what it wrote ([`Module::joins`]), or `key` itself.
+pub fn declares_for(key: &str) -> &str {
+    let annotation = generator_call(key).is_some_and(|c| c.starts_with('@'));
+    (generated_importer(key).filter(|_| annotation)).unwrap_or(key)
+}
+
 /// Whether the banner keys `a` and `b` name one generation: the same call from files in
 /// the same directory, so a load gives them one module ([`run_generator`]'s identity). A load
 /// keys that module by its first importer, so another load can spell it as the other key.
@@ -7945,17 +7952,21 @@ fn resolve_aliases(
         .iter()
         .map(|m| type_heads_of(m, modules, homes))
         .collect();
-    // The functions of each module's `impl T { .. }` blocks, as `T.f`.
-    let module_owned: HashMap<String, HashSet<String>> = (modules.iter())
-        .filter_map(|m| {
-            let owned = m.program.functions.iter().map(|f| &f.name);
-            let owned: HashSet<String> = owned
-                .filter(|n| crate::ast::owner_of(n).is_some())
-                .map(Name::to_string)
-                .collect();
-            (!owned.is_empty()).then(|| (m.key.clone(), owned))
-        })
-        .collect();
+    // The functions of each module's `impl T { .. }` blocks, as `T.f`, with the module that
+    // writes them: itself, or one an annotation wrote that joins it.
+    let mut module_owned: HashMap<String, Vec<(String, HashSet<String>)>> = HashMap::new();
+    for m in modules.iter() {
+        let owned = m.program.functions.iter().map(|f| &f.name);
+        let owned: HashSet<String> = owned
+            .filter(|n| crate::ast::owner_of(n).is_some())
+            .map(Name::to_string)
+            .collect();
+        if !owned.is_empty() {
+            let home = m.joins.as_ref().unwrap_or(&m.key);
+            let of = module_owned.entry(home.clone()).or_default();
+            of.push((m.key.clone(), owned));
+        }
+    }
     // The names of protocol members with no receiver: `T.wrap(x)` may call one.
     let statics: HashSet<String> = (modules.iter())
         .flat_map(|m| m.program.protocols.iter().flat_map(|p| &p.methods))
@@ -8042,15 +8053,19 @@ fn type_heads_of(
     let p = &m.program;
     let declares =
         |m: &Module, t: &str| (m.program.type_decls.iter()).any(|d| d.line != 0 && d.name == t);
+    // What an annotation wrote sees what its module declares and imports.
+    let joined = (m.joins.as_ref()).and_then(|k| modules.iter().find(|o| o.key == *k));
     let home = |t: &str| {
-        if declares(m, t) {
-            return Some(m.key.clone());
-        }
-        let imported = p.imports.iter().zip(&m.import_targets);
-        let from = imported.filter(|(i, _)| i.names.iter().any(|n| n.original == t));
-        for (_, target) in from {
-            if modules.iter().any(|o| &o.key == target && declares(o, t)) {
-                return Some(target.clone());
+        for m in std::iter::once(m).chain(joined) {
+            if declares(m, t) {
+                return Some(m.key.clone());
+            }
+            let imported = m.program.imports.iter().zip(&m.import_targets);
+            let from = imported.filter(|(i, _)| i.names.iter().any(|n| n.original == t));
+            for (_, target) in from {
+                if modules.iter().any(|o| &o.key == target && declares(o, t)) {
+                    return Some(target.clone());
+                }
             }
         }
         homes.get(t).cloned()
@@ -8463,7 +8478,7 @@ struct NsResolver<'a> {
     /// Exported decl names (originals) per module: the namespace-reachable surface.
     module_exports: &'a HashMap<String, HashSet<String>>,
     /// The functions of each module's `impl T { .. }` blocks, as `T.f`.
-    module_owned: &'a HashMap<String, HashSet<String>>,
+    module_owned: &'a HashMap<String, Vec<(String, HashSet<String>)>>,
     bare_records: &'a HashMap<String, HashSet<String>>,
     /// By module, the types that name another type, whose functions the
     /// checker finds (`ctor::name_unions`).
@@ -8702,9 +8717,12 @@ impl BodyVisitMut for NsResolver<'_> {
                         let member = crate::prelude::method_surface(name);
                         let written = self.spellings.written(head);
                         let owned = crate::ast::owned_name(written, member);
-                        let linked = resolved_name(self.foreign_renames, home, &owned);
-                        let owns = self.module_owned.get(home);
-                        if owns.is_some_and(|s| s.contains(&owned) || s.contains(&linked)) {
+                        let mut writers = self.module_owned.get(home).into_iter().flatten();
+                        let linked = writers.find_map(|(key, s)| {
+                            let linked = resolved_name(self.foreign_renames, key, &owned);
+                            (s.contains(&owned) || s.contains(&linked)).then_some(linked)
+                        });
+                        if let Some(linked) = linked {
                             *name = linked;
                             self.type_calls.insert(name.clone());
                             args.remove(0);

@@ -1,0 +1,16 @@
+// What an annotation writes joins the type's module, an `impl` of the type's own included.
+import { assertEq } from "std/assert"
+import { parsed } from "./an_annotation_writes_a_types_own_functions_lib"
+
+@parsed
+type A = { x: Int64 }
+
+test "the type answers to what was written for it" {
+    assertEq(A.one().x, 1)
+    assertEq(A.one().twice(), 2)
+    assertEq(two().x, 2)
+}
+
+fn main() -> Int64 {
+    return 0
+}

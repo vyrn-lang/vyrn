@@ -933,11 +933,14 @@ fn check_accum_inner(
         // program's own type of that name is not meant.
         let spec = (crate::prelude::TYPE_HOMES.iter()).find(|(t, _)| *t == ty);
         let linked = program.homes.get(ty).map(String::as_str);
-        let at_home = linked.is_some() && linked == f.module.as_deref();
+        let root = program.spellings.root.as_str();
+        let own = crate::loader::declares_for(f.module.as_deref().unwrap_or(root));
+        let of_own = |d: &TypeDecl| d.module.as_deref().unwrap_or(root) == own;
+        let at_home = linked == Some(own);
         let decl = (types.values())
             .filter(|(_, d)| d.line != 0 && program.spellings.written(&d.name) == ty)
-            .filter(|(_, d)| !at_home || d.module == f.module)
-            .min_by_key(|(id, d)| (d.module != f.module, id.index));
+            .filter(|(_, d)| !at_home || of_own(d))
+            .min_by_key(|(id, d)| (!of_own(d), id.index));
         let home = match decl {
             Some((_, d)) => d.module.as_ref().map(Name::to_string),
             None => linked.or_else(|| Some(spec?.1)).map(str::to_string),
@@ -945,8 +948,7 @@ fn check_accum_inner(
         let field =
             |d: &TypeDecl| matches!(&d.base, Type::Record(fs) if fs.iter().any(|x| x.name == name));
         let known = decl.is_some() || spec.is_some();
-        let root = Some(program.spellings.root.as_str());
-        let rule = if !known || home.as_deref().or(root) != f.module.as_deref().or(root) {
+        let rule = if !known || home.as_deref().unwrap_or(root) != own {
             if !away.insert((&f.module, ty.to_string())) {
                 continue;
             }
@@ -2465,8 +2467,8 @@ impl<'a> ProtocolMethods<'a> {
 /// The functions of every `impl T { .. }` ([`crate::ast::owned_name`]).
 #[derive(Default)]
 struct Owned<'a> {
-    /// Each one's module, written type key `T` and linked name, by the `f` a
-    /// dot call spells.
+    /// Each one's module ([`crate::loader::declares_for`]), written type key `T` and linked
+    /// name, by the `f` a dot call spells.
     by: HashMap<&'a str, Vec<(Option<&'a str>, &'a str, &'a str)>>,
 }
 
@@ -2476,7 +2478,9 @@ impl<'a> Owned<'a> {
         for f in functions.iter().filter(|f| !f.is_short()) {
             let written = spellings.written(&f.name);
             if let Some((ty, short)) = crate::ast::owner_of(written) {
-                let at = (f.module.as_deref(), ty, f.name.as_str());
+                let module = (f.module.as_deref().map(crate::loader::declares_for))
+                    .filter(|m| *m != spellings.root);
+                let at = (module, ty, f.name.as_str());
                 out.by.entry(short).or_default().push(at);
             }
         }
