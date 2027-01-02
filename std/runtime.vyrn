@@ -43,6 +43,24 @@ fn commonBytes(a: Addr, b: Addr, n: Addr) -> Addr {
     return i
 }
 
+/// How many of the `n` bytes at `a` come before the first `\n`; `n` if none is one. The
+/// lowest byte of `hit` that is not zero marks the first zero byte of `w ^ 0x0a0a..`.
+fn newlineAt(a: Addr, n: Addr) -> Addr {
+    let mut i: Addr = 0
+    while n - i >= 8 {
+        let w = load64(a + i) ^ 0x0a0a_0a0a_0a0a_0a0a
+        let hit = (w - 0x0101_0101_0101_0101) & ~w & 0x8080_8080_8080_8080
+        if hit != 0 {
+            return i + Addr(hit.ctz() >> 3)
+        }
+        i = i + 8
+    }
+    while i < n && load8(a + i) != '\n' {
+        i = i + 1
+    }
+    return i
+}
+
 /// `strcmp`: unsigned byte order, then length, which is `String` order.
 /// Negative, zero or positive.
 export fn strCmp(a: Addr, b: Addr) -> Int32 {
@@ -152,6 +170,10 @@ export fn utf8Valid(s: Addr, len: Addr, table: Addr) -> Bool {
             break
         }
         i = i + 8
+    }
+    // The last eight bytes again, where only some of them are left to test.
+    if len >= 8 && len - i < 8 && (load64(s + len - 8) & hi) == 0 {
+        return true
     }
     let mut st: Addr = 0
     while i < len {
@@ -1599,15 +1621,8 @@ export fn readLineV() -> Option<String> {
             buf = strNew(0, cap)
         }
         let from = pos
-        let mut nl = false
-        while UAddr(pos) < UAddr(end) {
-            let c = load8(inBuf + pos)
-            if c == '\n' {
-                nl = true
-                break
-            }
-            pos = pos + 1
-        }
+        pos = pos + newlineAt(inBuf + pos, end - pos)
+        let nl = pos < end
         let n = pos - from
         if UAddr(len + n) > UAddr(cap) {
             while UAddr(len + n) > UAddr(cap) {
