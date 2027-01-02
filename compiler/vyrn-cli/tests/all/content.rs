@@ -146,3 +146,39 @@ fn a_heading_has_a_name_that_an_address_can_hold() {
         assert!(out.contains(&format!("\n#{name} ")), "{good}: {out}");
     }
 }
+
+#[test]
+fn a_fault_of_a_data_file_stands_at_its_record() {
+    let program = r#"import { von } from "std/content"
+import { document } from von("./d.von")
+import { print } from "std/io"
+fn main() -> Int64 {
+    print(toJson(document()))
+    return 0
+}
+"#;
+    let text = "import type { List, Row } from \"./list\"\n\nList {\n  rows: [\n    Row {\n      name: \"a\",\n    },\n    Row { name: \"\"\"b\nc\"\"\" }, // b\n  ],\n}\n";
+    let list = "import { Line } from \"./shape\"\nexport type Row = { export name: Line }\nexport type List = { export rows: Array<Row> }\n";
+    let at = |text: &str| {
+        said(
+            "content-von",
+            program,
+            &[("list.vyrn", list.as_bytes()), ("d.von", text.as_bytes())],
+        )
+    };
+    assert_eq!(
+        at(text),
+        "{\"rows\":[{\"name\":\"a\"},{\"name\":\"b\\nc\"}]}\n"
+    );
+    for (from, to, place) in [
+        ("\"a\"", "\"\"", "d.von:5:5: \"\" does not satisfy `Line`"),
+        (
+            "Row { name",
+            "Row { nam",
+            "d.von:8:5: record `Row` has no field `nam`",
+        ),
+    ] {
+        let out = at(&text.replace(from, to));
+        assert!(out.starts_with(place), "{out}");
+    }
+}

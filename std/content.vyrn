@@ -95,7 +95,7 @@ gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
     }
     let at = lineOffset(src, doc.line) + doc.col - 1
     let head = codeAt(path, 1, 1, src.substring(0, at))
-    let value = codeAt(path, doc.line, doc.col, src.substring(at, src.byteLength))
+    let value = codeByLine(path, doc.line, doc.col, src.substring(at, src.byteLength))
     return vyrn"""
         \{head}
         /// The document.
@@ -103,6 +103,27 @@ gen fn vonValue(path: String, src: String, doc: VonDoc) -> Code {
             return \{value}
         }
         """
+}
+
+/// `text` of the file `path` from its line `line` and column `col`, a copy for each line. The
+/// compiler knows one place for a whole copy, so an error in one copy of a document would stand
+/// at its first line. Each copy costs a walk to its line, so a text of more than 1000 lines gets
+/// 1000 copies, and an error in it stands at most that part of its lines too early.
+gen fn codeByLine(path: String, line: Int64, col: Int64, text: String) -> Code {
+    let mut out: Array<Code> = []
+    let mut from = 0
+    let mut at = (line, col)
+    let step = text.split("\n").length / 1000 + 1
+    for t in lex(text) {
+        // A copy starts at a token, so a text over several lines stays whole.
+        if t.line > 1 && t.line + line - 1 >= at.0 + step {
+            out.push(codeAt(path, at.0, at.1, text.substring(from, t.start)))
+            from = t.start
+            at = (t.line + line - 1, t.col)
+        }
+    }
+    out.push(codeAt(path, at.0, at.1, text.substring(from, text.byteLength)))
+    return join(out, vyrn"")
 }
 
 /// The byte offset of the 1-based line `line` of `src`.
